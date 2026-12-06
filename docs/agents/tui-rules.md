@@ -1,3 +1,36 @@
 # TUI rules
 
-Rules for changing the companion's terminal UI: rendering, keymap, theme and snapshots.
+*Audience: coding agents changing the companion's terminal UI.*
+
+These rules govern the companion's rendering, keymap, theme and view tests in
+`crates/agent-filetree`.
+
+## Rendering
+
+- **Render only the visible rows.** A repo can hold many thousands of files, so each frame
+  draws the rows on screen and nothing more.
+- **Animate only while something is lit.** A row is lit while it shows live activity, and
+  the shimmer redraws only then. When nothing is lit, the companion stops redrawing.
+- **Strip or escape control characters before rendering.** Any text that comes from the
+  repo or the agent can carry C0 and C1 control characters, OSC sequences or CSI
+  sequences, which would let it move the cursor or rewrite the terminal. That covers file
+  names, commands, reasons, snippets and file contents.
+
+## Keys
+
+- **Route every key through the keymap.** Each binding is a keymap entry, and every entry
+  shows in the `?` help. The model follows neo-tree and nvim-tree (`j`/`k`, `h`/`l`,
+  `gg`/`G`, folds with `z`), and every binding is remappable.
+
+## Theme and design
+
+- **Take colours and glyphs from the theme tokens.** EXC-2473 defines the tokens. Never
+  pick a colour or glyph ad hoc in a view.
+- **Make gut calls with `/taste`.** `/taste` is the user's design skill. Until the repo
+  has a `design/` directory holding a design direction, run `/taste` on any layout, colour
+  or wording choice the tokens don't settle.
+
+## Snapshots
+
+- **Give every view an insta snapshot.** Render the view to a test backend and snapshot it
+  with insta, so a change to how it looks shows up in review.

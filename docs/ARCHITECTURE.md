@@ -1,4 +1,57 @@
 # Architecture
 
-How the pieces of agent-filetree fit together, one section per component: `crates/core`,
-`crates/agent-filetree`, `plugins/opencode/reporter` and `plugins/opencode/guards`.
+agent-filetree is a companion process that follows one OpenCode pane. It learns which
+session the pane shows from the reporter plugin, and what the agent does from OpenCode's
+event stream. Each component below has its own section; a PR that changes a component
+extends that section and leaves the others alone. "Phase N" names a phase of the MVP epic,
+EXC-2448, and the issues listed with it build that component.
+
+## System map
+
+```text
+OpenCode TUI pane                        OpenCode server
+  └─ reporter plugin ──pane socket──┐      ├─ SSE event stream ──┐
+                                    ▼      │                     ▼
+                               companion (crates/agent-filetree)
+                                 ├─ OpenCode adapter → crates/core
+                                 └─ writes guard file ──► guards plugin (server)
+```
+
+The reporter sends its pane's Focus over a per-pane socket. The companion reads raw tool
+and session events from the server-sent events (SSE) stream, and the OpenCode adapter
+turns them into Activity and Gap. The guards plugin reads the guard file the companion
+writes.
+
+## Core model: `crates/core`
+
+The agent-agnostic model, built from the normalized Activity, Focus and Gap events each
+agent's adapter feeds it. It depends on no async runtime, filesystem-watching, network or
+terminal crate. Phase 2 (EXC-2455, EXC-2456) builds it out.
+
+## OpenCode adapter
+
+Discovers the OpenCode service, subscribes to its SSE stream, joins tool events into
+Activity, resolves each session to its root, and signals a Gap after a reconnect. It runs
+inside the companion binary; Phase 3 (EXC-2458 to EXC-2461) builds it and names its module
+here.
+
+## Reporter plugin: `plugins/opencode/reporter`
+
+The reporter runs inside the OpenCode TUI as a plugin. It polls the pane's route,
+publishes Focus as newline-delimited JSON on a unix socket per pane under
+`$XDG_STATE_HOME/agent-filetree/`, and keeps a state file there as a cold-start fallback.
+The same socket carries the companion's requests back to the TUI, such as a toast. Its
+`/filetree` command opens and closes the companion's split. It lands in Phase 4 (EXC-2463,
+EXC-2464).
+
+## Guards plugin: `plugins/opencode/guards`
+
+An OpenCode server plugin. On every permission check it reads the worktree's guard file,
+denies edits to guarded paths and asks before shell commands that name one. It lands in
+Phase 4 (EXC-2465). Setting guards from the tree lands in Phase 10 (EXC-2491).
+
+## Companion: `crates/agent-filetree`
+
+The binary the user runs in a split beside the OpenCode pane. It connects to the
+reporter's pane socket and to the OpenCode service, feeds the core, and renders the tree
+with ratatui. Its shell lands in Phase 5 (EXC-2467 to EXC-2470).

@@ -1,3 +1,35 @@
 # Rust rules
 
-Rules for changing the Rust crates under `crates/`.
+*Audience: coding agents changing the Rust crates.*
+
+These rules govern every change under `crates/`: the agent-agnostic model in `crates/core`
+and the companion binary in `crates/agent-filetree`.
+
+## Module seams
+
+- **Keep `crates/core` free of I/O.** The core is the agent-agnostic model, built from the
+  normalized Activity, Focus and Gap events each agent's adapter feeds it. It depends on
+  no async runtime, filesystem-watching, network or terminal crate, so it can be tested
+  with plain values.
+- **Put adapters at the edge.** Code that talks to an agent, such as the OpenCode adapter
+  reading the server's event stream, turns what it hears into core events. Nothing
+  agent-specific reaches the core.
+- **Build the UI on top.** The terminal UI in `crates/agent-filetree` reads the core's
+  model and renders it. It never parses agent events itself.
+
+## Clocks and I/O
+
+- **Pass in clocks and I/O.** A function that needs the time, a file, a socket or a
+  process takes it as a parameter. Tests then supply a fixed clock and in-memory input
+  instead of staging the real world.
+
+## The UI loop
+
+The UI loop is the companion's main loop: it reads input and events, updates the model,
+and draws each frame.
+
+- **Do no blocking work on the UI loop.** Reading files, scanning folders, running git and
+  waiting on the network happen off the loop, which receives their results as messages. A
+  blocking call freezes the tree while the agent works.
+- **Always restore the terminal.** Every exit path, including errors and panics, calls
+  `ratatui::restore()` so the user's shell gets its normal mode back.

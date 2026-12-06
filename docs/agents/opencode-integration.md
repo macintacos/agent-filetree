@@ -1,4 +1,70 @@
 # OpenCode integration
 
-Rules for changing the OpenCode adapter and the OpenCode plugins under
-`plugins/opencode/`.
+*Audience: coding agents changing the OpenCode adapter or the OpenCode plugins.*
+
+These rules govern the OpenCode adapter in the Rust crates, the reporter plugin in
+`plugins/opencode/reporter` and the guards plugin in `plugins/opencode/guards`.
+
+## Version
+
+- **Target OpenCode 2.4.5.** The adapter and plugins are tested against 2.4.5, and the
+  plugins pin `@opencode/plugin` to that version.
+- **Degrade unknown events and tools to `other`.** An event type or tool id the adapter
+  doesn't know becomes an `other` activity. It never crashes the companion.
+
+## Events
+
+- **Join tool events on their id.** `session.tool.input.started` carries the tool name,
+  `session.tool.called` the input, then `session.tool.success` or `session.tool.failed`
+  ends the call. All four share `data.id`.
+- **Resolve the root session from `session.created`.** A child session's `session.created`
+  carries `parentID` and arrives before the child's first tool event, so the adapter ties
+  the child to its root live. Fall back to `session.get` when the event was missed.
+- **Filter by session family yourself.** The server-sent events (SSE) stream isn't scoped
+  by directory, so the companion keeps only events whose session belongs to the followed
+  root's family.
+- **Know the tool ids.** The 2.4.5 tools are `read`, `write`, `edit`, `patch`, `shell`,
+  `grep`, `glob`, `subagent` and `todowrite`. Every file tool takes `path`. `subagent`
+  returns at once and the child works in the background, so child activity can arrive
+  after the calling session has moved on.
+- **Re-root on `session.moved`.** A moved session reports its new directory in this event.
+- **Rediscover on every reconnect.** The service's port and password change when it
+  restarts. OpenCode doesn't replay events from the gap on resubscribe, so the adapter
+  signals a Gap and the tree rescans.
+
+## Paths
+
+- **Resolve paths against `location.directory`.** Tool paths are relative to the session's
+  directory, which every event carries as `location.directory`. `shell`'s `input.workdir`
+  is already absolute. Never call `location.get()` without a directory header: it returns
+  the server process's own working directory.
+
+## Plugins
+
+- **Ship plugins as directories.** OpenCode loads a plugin from a directory holding
+  `package.json` and `index.ts`, never from a single file.
+- **Install the reporter through the global `cli.json`.** A TUI plugin loads only from the
+  `plugins` list in the user's global `cli.json`. A project-level `cli.json` is ignored.
+  Server plugins, such as guards, load from `opencode.jsonc`.
+- **Survive hot reload.** OpenCode reloads a plugin when its source or options change:
+  `setup` runs again and closures reset. Keep state that must outlive a reload, such as
+  the companion's pane handle, in `ctx.storage.memory`.
+
+## Guards and context
+
+- **Guard through the permission hook.** The guards plugin sets `deny` for `edit` and
+  `write` actions on a guarded path, and `ask` for `shell` sub-commands that name one,
+  from `permission.hook("evaluate")`. Don't throw from `execute.before`: it can't ask, and
+  its error isn't a permission error.
+- **Send selections as an instructions entry.** The companion adds selected files to the
+  agent's context with `experimental.session.instructions.entry.put` and clears them with
+  `remove`. Each change adds a message to history, so debounce it.
+
+## Servers
+
+- **Test against a private `opencode serve`.** Use the harness from EXC-2453, which starts
+  a private server and writes a service file for it. Never pass `--service` to
+  `opencode serve`: it defers to the user's shared OpenCode service and never starts a
+  private one. Never point a test at that shared service.
+- **Never print the password.** A private server prints its password on start, and the
+  service file holds it. Keep both out of logs, test output and fixtures.
