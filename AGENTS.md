@@ -10,8 +10,10 @@ TypeScript.
 - **Never touch the user's shared OpenCode service.** The shared OpenCode service is the
   long-running server the user's own sessions connect to, found through its default
   service file. Run every test, spike and manual check against a private `opencode serve`
-  instance instead, started without `--service`. An OpenCode CLI of another version can
-  replace the shared service, so never run one against it.
+  instance instead, started without `--service`. Never run an `opencode` CLI whose version
+  differs from the shared service's, even with `--server` pointed at a private instance:
+  in a spike, the shared service was replaced while a newer `opencode run --server`
+  targeted a private server (cause unconfirmed).
 - **Keep fixtures scrubbed.** A recorded fixture must hold no home paths, user names,
   hostnames or other personal details, because the repo is public. EXC-2455 adds a scrub
   check to `mise run check` that fails when one slips through.
@@ -48,7 +50,8 @@ Run `mise run check` before you hand a change back. It runs `setup`, then `docs-
 - `mise run lint`: runs every linter through hk, the repo's git-hook and lint runner.
 - `mise run format`: applies every formatter, including rumdl's Markdown reflow.
 - `mise run test`: runs the Rust and Bun test suites, then `docs-map-test`.
-- `mise run docs-map`: checks that every doc is in the docs map.
+- `mise run docs-map`: checks every doc is on the doc landscape and every crate and plugin
+  is named in `docs/ARCHITECTURE.md`.
 - `mise run docs-map-test`: runs the docs-map check's own tests.
 
 ## Routing
@@ -85,3 +88,6 @@ When your change makes a doc wrong or incomplete, update that doc in the same ch
 A new rule goes in this file until its area needs a rule file of its own. Add that file's
 exit to `## Routing` in the same change. `mise run docs-map` fails when a doc is missing
 from the map.
+
+When your change lands a piece a doc names as forthcoming, run
+`git grep -n <your issue id>` and rewrite each mention to describe what now exists.

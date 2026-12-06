@@ -25,7 +25,7 @@ plugin under `plugins/opencode/`.
 | `mise run lint` | every linter, through `hk check --all` |
 | `mise run format` | every formatter, through `hk fix --all --no-stage` |
 | `mise run test` | the Rust and Bun test suites, then `docs-map-test` |
-| `mise run docs-map` | checks every doc is in the docs map |
+| `mise run docs-map` | checks every doc is on the doc landscape and every crate and plugin is named in `docs/ARCHITECTURE.md` |
 | `mise run docs-map-test` | the docs-map check's own tests |
 
 ## Running against a private OpenCode server
@@ -40,21 +40,24 @@ The companion will read the default service file,
 
 ## Loading the plugins
 
-OpenCode loads the reporter, a TUI plugin, only from the `plugins` list in your global
-`cli.json`. To try this repo's reporter without editing your global `cli.json`, set
-`OPENCODE_CLI_CONFIG_CONTENT` to a config that lists its directory. The EXC-2453 harness
-sets it for you; to set it by hand:
+OpenCode loads the reporter, a TUI plugin, from the `plugins` list in your global
+`cli.json` or in `OPENCODE_CLI_CONFIG_CONTENT`. To try this repo's reporter without
+editing your global `cli.json`, set that variable to a config that lists its directory.
+The EXC-2453 harness sets it for you. To set it by hand, set it for one command only and
+start a standalone TUI, so it never attaches to your shared service:
 
 ```bash
-export OPENCODE_CLI_CONFIG_CONTENT='{"plugins":["/path/to/agent-filetree/plugins/opencode/reporter"]}'
+OPENCODE_CLI_CONFIG_CONTENT='{"plugins":["/path/to/agent-filetree/plugins/opencode/reporter"]}' opencode --standalone
 ```
+
+Run only an `opencode` CLI whose version matches your shared service's.
 
 The guards plugin is a server plugin, so the private server loads it from the `plugins`
 list in its `opencode.jsonc`, as a directory path.
 
 ## Fixtures
 
-Test fixtures live in `tests/fixtures/`. They are recorded from real sessions, so scrub
-every one of home paths, user names, hostnames and other personal details before you
-commit it. EXC-2455 adds a scrub check to `mise run check`. It reads your personal
-patterns from a gitignored local file.
+EXC-2455 adds test fixtures under `tests/fixtures/` at the repo root. They are recorded
+from real sessions, so scrub every one of home paths, user names, hostnames and other
+personal details before you commit it. EXC-2455 adds a scrub check to `mise run check`. It
+reads your personal patterns from a gitignored local file.

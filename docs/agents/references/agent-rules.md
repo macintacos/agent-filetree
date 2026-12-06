@@ -2,9 +2,9 @@
 
 *Audience: coding agents and the maintainers of their rules.*
 
-The rule files hold the rules for one area of the repo each: `rust-rules.md`,
-`tui-rules.md`, `opencode-integration.md` and `testing-rules.md`. An agent loads a rule
-file through `AGENTS.md`'s `## Routing` fence before it edits that area.
+The rule files in `docs/agents/`, other than `documentation-rules.md`, each hold the rules
+for one area of the repo. An agent loads a rule file through `AGENTS.md`'s `## Routing`
+fence before it edits that area.
 
 When to edit one:
 

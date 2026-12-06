@@ -17,8 +17,9 @@ session's root. _Avoid_: Selection, current session
 reconnect, so the tree must rescan instead of trusting its activity. _Avoid_: Disconnect,
 missed events
 
-**Adapter**: The per-agent code that turns one agent's events into Activity, Focus and Gap
-for the core. _Avoid_: Driver, integration, connector
+**Adapter**: The per-agent code that turns one agent's events into Activity and Gap for
+the core. Focus comes from the agent's Reporter instead. _Avoid_: Driver, integration,
+connector
 
 ### Sessions
 

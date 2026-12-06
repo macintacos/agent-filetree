@@ -2,8 +2,8 @@
 
 *Audience: coding agents writing tests, fixtures or test servers.*
 
-These rules govern every test in the repo, the fixtures under `tests/fixtures/`, and the
-servers tests run against.
+These rules govern every test in the repo, the fixtures under `tests/fixtures/` at the
+repo root (added by EXC-2455), and the servers tests run against.
 
 ## Fixtures
 

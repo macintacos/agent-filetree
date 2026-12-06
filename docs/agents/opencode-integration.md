@@ -24,9 +24,11 @@ These rules govern the OpenCode adapter in the Rust crates, the reporter plugin 
   by directory, so the companion keeps only events whose session belongs to the followed
   root's family.
 - **Know the tool ids.** The 2.4.5 tools are `read`, `write`, `edit`, `patch`, `shell`,
-  `grep`, `glob`, `subagent` and `todowrite`. Every file tool takes `path`. `subagent`
-  returns at once and the child works in the background, so child activity can arrive
-  after the calling session has moved on.
+  `grep`, `glob`, `subagent` and `todowrite`, among others such as `skill` and MCP tools.
+  `read` and `write` take `path`. `patch` takes one `patchText` that can touch several
+  files; its success `metadata.files[]` lists each one, relative to the session's
+  directory. `subagent` returns at once and the child works in the background, so child
+  activity can arrive after the calling session has moved on.
 - **Re-root on `session.moved`.** A moved session reports its new directory in this event.
 - **Rediscover on every reconnect.** The service's port and password change when it
   restarts. OpenCode doesn't replay events from the gap on resubscribe, so the adapter
@@ -34,18 +36,23 @@ These rules govern the OpenCode adapter in the Rust crates, the reporter plugin 
 
 ## Paths
 
-- **Resolve paths against `location.directory`.** Tool paths are relative to the session's
-  directory, which every event carries as `location.directory`. `shell`'s `input.workdir`
-  is already absolute. Never call `location.get()` without a directory header: it returns
-  the server process's own working directory.
+- **Resolve paths against `location.directory`.** Resolve relative paths against the
+  session's directory, which every event carries as `location.directory`; some tools
+  report absolute paths, such as `read` and `write` when the model wrote one, and `grep`
+  and `glob` output. `shell`'s `input.workdir` is already absolute. Never call
+  `location.get()` without a directory header: it returns the server process's own working
+  directory.
 
 ## Plugins
 
-- **Ship plugins as directories.** OpenCode loads a plugin from a directory holding
-  `package.json` and `index.ts`, never from a single file.
-- **Install the reporter through the global `cli.json`.** A TUI plugin loads only from the
-  `plugins` list in the user's global `cli.json`. A project-level `cli.json` is ignored.
-  Server plugins, such as guards, load from `opencode.jsonc`.
+- **Ship plugins as directories.** A `plugins` entry must name a directory; OpenCode
+  rejects a file path. The directory's `package.json` `exports` maps `"."` to a server
+  entry and `"./tui"` to a TUI entry, as `plugins/opencode/guards` (`index.ts`) and
+  `plugins/opencode/reporter` (`tui.ts`) do.
+- **Install the reporter through the global `cli.json`.** A TUI plugin loads from the
+  `plugins` list in the user's global `cli.json` or in `OPENCODE_CLI_CONFIG_CONTENT`. A
+  project-level `cli.json` is ignored. Server plugins, such as guards, load from
+  `opencode.jsonc`.
 - **Survive hot reload.** OpenCode reloads a plugin when its source or options change:
   `setup` runs again and closures reset. Keep state that must outlive a reload, such as
   the companion's pane handle, in `ctx.storage.memory`.
@@ -64,7 +71,9 @@ These rules govern the OpenCode adapter in the Rust crates, the reporter plugin 
 
 - **Test against a private `opencode serve`.** Use the harness from EXC-2453, which starts
   a private server and writes a service file for it. Never pass `--service` to
-  `opencode serve`: it defers to the user's shared OpenCode service and never starts a
-  private one. Never point a test at that shared service.
+  `opencode serve`: in a spike, a `--service` server with an isolated state directory
+  wrote no registration file, never listened, and exited. Never point a test at the shared
+  service, and never run an `opencode` CLI whose version differs from the shared
+  service's.
 - **Never print the password.** A private server prints its password on start, and the
   service file holds it. Keep both out of logs, test output and fixtures.

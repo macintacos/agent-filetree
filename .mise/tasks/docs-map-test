@@ -1,7 +1,20 @@
 #!/usr/bin/env bash
 #MISE description="Test the docs-map check against throwaway fixture repos"
+# docs-map-test — run .mise/tasks/docs-map against throwaway fixture repos.
+#
+# Each case writes a minimal repo (git init, no commit) in a fresh temp directory, applies one
+# mutation, runs the check there, and asserts its exit status and that stderr names the
+# offending path. A passing case must also print nothing. Prints one ok/FAIL line per case.
+#
+# Requires: git, awk
+# Exit codes:
+#   0  every case passed
+#   1  at least one case failed
 
 set -euo pipefail
+
+# Hooks and `git rebase --exec` export GIT_DIR, which would point the fixtures' `git init` at the caller's repo.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
 
 check="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/docs-map"
 failed=0
@@ -57,6 +70,10 @@ mutate() {
 	extra_plugin) mkdir -p plugins/opencode/extra && echo '{}' >plugins/opencode/extra/package.json ;;
 	unlinked_bullet) add_bullet "- **${bt}README.md${bt}** — no pointer link here." ;;
 	broad_dir_key) add_bullet "- **${bt}docs/${bt}** — everything. See [pointer](references/architecture.md)." ;;
+	keyless_bullet) add_bullet "- **docs/foo.md**: no code span. See [pointer](references/readme.md)." ;;
+	non_ascii_doc) echo '# Café' >docs/café.md ;;
+	no_rules) rm docs/agents/documentation-rules.md ;;
+	no_landscape) printf '# Documentation rules\n' >docs/agents/documentation-rules.md ;;
 	esac
 }
 
@@ -69,7 +86,7 @@ run_case() {
 	status=0
 	(cd "$tmp" && "$check") 2>"$tmp/.stderr" >/dev/null || status=$?
 	if [[ $expected == pass ]]; then
-		[[ $status -eq 0 ]] || ok=0
+		[[ $status -eq 0 && ! -s $tmp/.stderr ]] || ok=0
 	else
 		[[ $status -ne 0 ]] || ok=0
 		for needle in "$@"; do
@@ -88,12 +105,16 @@ run_case() {
 
 run_case clean pass
 run_case stray_doc fail docs/stray.md
-run_case deleted_pointer fail README.md
+run_case deleted_pointer fail 'README.md has no pointer file'
 run_case orphan_pointer fail docs/agents/references/orphan.md
-run_case missing_key fail docs/gone.md
+run_case missing_key fail 'names docs/gone.md'
 run_case extra_crate fail crates/extra
 run_case extra_plugin fail plugins/opencode/extra
 run_case unlinked_bullet fail 'README.md has no pointer file'
 run_case broad_dir_key fail docs/ARCHITECTURE.md 'directory key docs/'
+run_case keyless_bullet fail 'has no backticked path key'
+run_case non_ascii_doc fail 'docs/café.md is missing'
+run_case no_rules fail 'documentation-rules.md does not exist'
+run_case no_landscape fail 'has no bullets under ## The doc landscape'
 
 exit "$failed"

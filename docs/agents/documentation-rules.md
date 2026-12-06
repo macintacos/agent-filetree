@@ -57,8 +57,8 @@ change with it. Its pointer file says when and how to edit it.
 
 - **`AGENTS.md`**: the entry file coding agents load first. It holds the rules every
   change needs, the verify commands, and the routing to rule files. A rule that applies to
-  one area belongs in that area's rule file instead. Adding a rule file changes its
-  `## Routing` exit here too. See [agents-md](references/agents-md.md).
+  one area belongs in that area's rule file instead. Adding a rule file adds its exit to
+  `AGENTS.md`'s `## Routing` too. See [agents-md](references/agents-md.md).
 - **`CONTEXT.md`**: the domain glossary, read by agents and contributors. It holds the
   project's own terms, one or two sentences each, and the words to avoid. Code, docs and
   ADRs that use a new term change with it. See [context](references/context.md).
@@ -112,5 +112,6 @@ in `AGENTS.md` and move to a rule file once they need one.
 Adding, removing or renaming a doc updates, in the same change, its exit and bullet here,
 its pointer file under `references/` (the shared `references/agent-rules.md` for a rule
 file), and for a rule file its `AGENTS.md` exit. A doc under `docs/` that serves a new
-reader task also gets a row in `docs/README.md`. `mise run docs-map` fails until the exit,
-bullet and pointer exist.
+reader task also gets a row in `docs/README.md`. `mise run docs-map` fails until the
+bullet and pointer exist. It doesn't read either `router` fence, so add the exit here and
+the `AGENTS.md` `Load` step by hand.

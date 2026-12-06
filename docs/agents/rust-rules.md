@@ -8,9 +8,9 @@ and the companion binary in `crates/agent-filetree`.
 ## Module seams
 
 - **Keep `crates/core` free of I/O.** The core is the agent-agnostic model, built from the
-  normalized Activity, Focus and Gap events each agent's adapter feeds it. It depends on
-  no async runtime, filesystem-watching, network or terminal crate, so it can be tested
-  with plain values.
+  normalized events it consumes: Activity and Gap from each agent's adapter, and Focus
+  from each agent's reporter. It depends on no async runtime, filesystem-watching, network
+  or terminal crate, so it can be tested with plain values.
 - **Put adapters at the edge.** Code that talks to an agent, such as the OpenCode adapter
   reading the server's event stream, turns what it hears into core events. Nothing
   agent-specific reaches the core.

@@ -1,5 +1,19 @@
 #!/usr/bin/env bash
 #MISE description="Check every doc, pointer file, crate and plugin is on the docs map"
+# docs-map — fail when the doc landscape in docs/agents/documentation-rules.md drifts from the repo.
+#
+# A doc is every tracked or untracked *.md outside docs/agents/references/, so a doc that is
+# written but not yet committed fails too. Each doc needs a landscape bullet keyed by its path
+# in a code span, or by a directory key ending in / above it, and a directory key may not sit
+# above a file key. Each bullet's pointer link must resolve, and every pointer file must be
+# linked. Every crate (crates/*/Cargo.toml) and plugin (plugins/opencode/*/package.json) must
+# be named in docs/ARCHITECTURE.md. A missing rules file, an empty landscape or no docs at all
+# fails outright. The router fences are not checked.
+#
+# Requires: git, awk
+# Exit codes:
+#   0  the map is complete; prints nothing
+#   1  one or more gaps, one stderr line each
 
 set -euo pipefail
 
@@ -12,9 +26,8 @@ fail() {
 	failed=1
 }
 
-# Prints one `key<TAB>pointer` line per landscape bullet; continuation lines join their bullet.
+# Prints one `key|pointer` line per landscape bullet; continuation lines join their bullet.
 landscape_bullets() {
-	[[ -f $rules ]] || return 0
 	awk '
 		/^## / { inmap = ($0 == "## The doc landscape"); next }
 		!inmap { next }
@@ -27,7 +40,7 @@ landscape_bullets() {
 			key = ""; ptr = ""
 			if (match(b, /`[^`]+`/)) key = substr(b, RSTART + 1, RLENGTH - 2)
 			if (match(b, /\(references\/[^)]+[.]md\)/)) ptr = substr(b, RSTART + 1, RLENGTH - 2)
-			print key "\t" ptr
+			print key "|" ptr
 			b = ""
 		}
 	' "$rules"
@@ -58,15 +71,34 @@ cd -- "$root"
 
 keys=()
 ptrs=()
-while IFS=$'\t' read -r key ptr; do
+if [[ ! -f $rules ]]; then
+	fail "$rules does not exist"
+	exit 1
+fi
+
+bullets=$(landscape_bullets)
+if [[ -z $bullets ]]; then
+	fail "$rules has no bullets under ## The doc landscape"
+	exit 1
+fi
+while IFS= read -r bullet; do
+	key=${bullet%%|*}
+	ptr=${bullet#*|}
+	if [[ -z $key ]]; then
+		fail "a landscape bullet has no backticked path key${ptr:+ (it links $ptr)}"
+		continue
+	fi
 	keys+=("$key")
 	ptrs+=("$ptr")
-done < <(landscape_bullets)
+done <<<"$bullets"
 
+docs=$(git -c core.quotePath=false ls-files --cached --others --exclude-standard -- '*.md' ":!$refs/")
+[[ -n $docs ]] || fail "git ls-files found no docs"
 while IFS= read -r doc; do
+	# A doc deleted but not yet staged is still listed by git ls-files.
 	[[ -f $doc ]] || continue
 	covered "$doc" || fail "$doc is missing from the landscape in $rules"
-done < <(git ls-files --cached --others --exclude-standard -- '*.md' ":!$refs/")
+done <<<"$docs"
 
 for i in ${keys[@]+"${!keys[@]}"}; do
 	key=${keys[$i]}

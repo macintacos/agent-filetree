@@ -18,7 +18,7 @@ How to edit it:
 
 - Put a rule that applies to one area in that area's rule file, not here. A new area's
   rules stay here until they need a file of their own.
-- Keep the `router` fence a checklist: one exit per rule file, each leading to a
-  `Load docs/agents/<file>.md` step, all ending at `edit!`.
+- Keep the `router` fence a checklist: one exit per rule file and one for the docs router,
+  each leading to a `Load docs/agents/<file>.md` step, all ending at `edit!`.
 
 After the edit, run `mise run docs-map` and `mise run lint`.

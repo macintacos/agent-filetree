@@ -24,9 +24,10 @@ writes.
 
 ## Core model: `crates/core`
 
-The agent-agnostic model, built from the normalized Activity, Focus and Gap events each
-agent's adapter feeds it. It depends on no async runtime, filesystem-watching, network or
-terminal crate. Phase 2 (EXC-2455, EXC-2456) builds it out.
+The agent-agnostic model, built from the normalized events it consumes: Activity and Gap
+from each agent's adapter, and Focus from each agent's reporter. It depends on no async
+runtime, filesystem-watching, network or terminal crate. Phase 2 (EXC-2455, EXC-2456)
+builds it out.
 
 ## OpenCode adapter
 
@@ -39,10 +40,10 @@ here.
 
 The reporter runs inside the OpenCode TUI as a plugin. It polls the pane's route,
 publishes Focus as newline-delimited JSON on a unix socket per pane under
-`$XDG_STATE_HOME/agent-filetree/`, and keeps a state file there as a cold-start fallback.
-The same socket carries the companion's requests back to the TUI, such as a toast. Its
-`/filetree` command opens and closes the companion's split. It lands in Phase 4 (EXC-2463,
-EXC-2464).
+`${XDG_STATE_HOME:-~/.local/state}/agent-filetree/`, and keeps a state file there as a
+cold-start fallback. The same socket carries the companion's requests back to the TUI,
+such as a toast. Its `/filetree` command opens and closes the companion's split. It lands
+in Phase 4 (EXC-2463, EXC-2464).
 
 ## Guards plugin: `plugins/opencode/guards`
 

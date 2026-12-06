@@ -7,7 +7,8 @@ what they came to do.
 
 When to edit it:
 
-- A doc or directory under `docs/` is added, removed or renamed.
+- A doc under `docs/` that serves a new reader task is added, or a doc a row links is
+  removed or renamed.
 - A doc's purpose changes, so its row no longer describes it.
 
 How to edit it:
