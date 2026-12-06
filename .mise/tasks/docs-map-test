@@ -59,17 +59,17 @@ add_bullet() {
 }
 
 mutate() {
-	local bt='`'
+	local backtick='`'
 	case $1 in
 	clean) ;;
 	stray_doc) echo '# Stray' >docs/stray.md ;;
 	deleted_pointer) rm docs/agents/references/readme.md ;;
 	orphan_pointer) echo '# Orphan' >docs/agents/references/orphan.md ;;
-	missing_key) add_bullet "- **${bt}docs/gone.md${bt}** — gone. See [pointer](references/readme.md)." ;;
+	missing_key) add_bullet "- **${backtick}docs/gone.md${backtick}** — gone. See [pointer](references/readme.md)." ;;
 	extra_crate) mkdir -p crates/extra && echo '[package]' >crates/extra/Cargo.toml ;;
 	extra_plugin) mkdir -p plugins/opencode/extra && echo '{}' >plugins/opencode/extra/package.json ;;
-	unlinked_bullet) add_bullet "- **${bt}README.md${bt}** — no pointer link here." ;;
-	broad_dir_key) add_bullet "- **${bt}docs/${bt}** — everything. See [pointer](references/architecture.md)." ;;
+	unlinked_bullet) add_bullet "- **${backtick}README.md${backtick}** — no pointer link here." ;;
+	broad_dir_key) add_bullet "- **${backtick}docs/${backtick}** — everything. See [pointer](references/architecture.md)." ;;
 	keyless_bullet) add_bullet "- **docs/foo.md**: no code span. See [pointer](references/readme.md)." ;;
 	non_ascii_doc) echo '# Café' >docs/café.md ;;
 	no_rules) rm docs/agents/documentation-rules.md ;;
@@ -79,28 +79,28 @@ mutate() {
 
 # run_case <mutation> <expected: pass|fail> [needle...]
 run_case() {
-	local mutation="$1" expected="$2" tmp status needle ok=1
+	local mutation="$1" expected="$2" fixture_dir status needle ok=1
 	shift 2
-	tmp="$(mktemp -d)"
-	(cd "$tmp" && write_fixture && mutate "$mutation")
+	fixture_dir="$(mktemp -d)"
+	(cd "$fixture_dir" && write_fixture && mutate "$mutation")
 	status=0
-	(cd "$tmp" && "$check") 2>"$tmp/.stderr" >/dev/null || status=$?
+	(cd "$fixture_dir" && "$check") 2>"$fixture_dir/.stderr" >/dev/null || status=$?
 	if [[ $expected == pass ]]; then
-		[[ $status -eq 0 && ! -s $tmp/.stderr ]] || ok=0
+		[[ $status -eq 0 && ! -s $fixture_dir/.stderr ]] || ok=0
 	else
 		[[ $status -ne 0 ]] || ok=0
 		for needle in "$@"; do
-			grep -qF -- "$needle" "$tmp/.stderr" || ok=0
+			grep -qF -- "$needle" "$fixture_dir/.stderr" || ok=0
 		done
 	fi
 	if [[ $ok -eq 1 ]]; then
 		echo "ok   $mutation"
 	else
 		echo "FAIL $mutation (exit $status)"
-		sed 's/^/     /' "$tmp/.stderr"
+		sed 's/^/     /' "$fixture_dir/.stderr"
 		failed=1
 	fi
-	rm -rf "${tmp:?}"
+	rm -rf "${fixture_dir:?}"
 }
 
 run_case clean pass

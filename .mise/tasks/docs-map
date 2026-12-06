@@ -31,17 +31,17 @@ landscape_bullets() {
 	awk '
 		/^## / { inmap = ($0 == "## The doc landscape"); next }
 		!inmap { next }
-		/^- / { emit(); b = $0; next }
-		/^[[:space:]]+[^[:space:]]/ && b != "" { b = b " " $0; next }
+		/^- / { emit(); bullet = $0; next }
+		/^[[:space:]]+[^[:space:]]/ && bullet != "" { bullet = bullet " " $0; next }
 		{ emit() }
 		END { emit() }
 		function emit(  key, ptr) {
-			if (b == "") return
+			if (bullet == "") return
 			key = ""; ptr = ""
-			if (match(b, /`[^`]+`/)) key = substr(b, RSTART + 1, RLENGTH - 2)
-			if (match(b, /\(references\/[^)]+[.]md\)/)) ptr = substr(b, RSTART + 1, RLENGTH - 2)
+			if (match(bullet, /`[^`]+`/)) key = substr(bullet, RSTART + 1, RLENGTH - 2)
+			if (match(bullet, /\(references\/[^)]+[.]md\)/)) ptr = substr(bullet, RSTART + 1, RLENGTH - 2)
 			print key "|" ptr
-			b = ""
+			bullet = ""
 		}
 	' "$rules"
 }
@@ -57,9 +57,9 @@ covered() {
 }
 
 linked() {
-	local pointer="$1" ptr
-	for ptr in ${ptrs[@]+"${ptrs[@]}"}; do
-		if [[ $pointer == "docs/agents/$ptr" ]]; then
+	local pointer_file="$1" link
+	for link in ${pointer_links[@]+"${pointer_links[@]}"}; do
+		if [[ $pointer_file == "docs/agents/$link" ]]; then
 			return 0
 		fi
 	done
@@ -70,7 +70,7 @@ root=$(git rev-parse --show-toplevel)
 cd -- "$root"
 
 keys=()
-ptrs=()
+pointer_links=()
 if [[ ! -f $rules ]]; then
 	fail "$rules does not exist"
 	exit 1
@@ -83,13 +83,13 @@ if [[ -z $bullets ]]; then
 fi
 while IFS= read -r bullet; do
 	key=${bullet%%|*}
-	ptr=${bullet#*|}
+	pointer_link=${bullet#*|}
 	if [[ -z $key ]]; then
-		fail "a landscape bullet has no backticked path key${ptr:+ (it links $ptr)}"
+		fail "a landscape bullet has no backticked path key${pointer_link:+ (it links $pointer_link)}"
 		continue
 	fi
 	keys+=("$key")
-	ptrs+=("$ptr")
+	pointer_links+=("$pointer_link")
 done <<<"$bullets"
 
 docs=$(git -c core.quotePath=false ls-files --cached --others --exclude-standard -- '*.md' ":!$refs/")
@@ -102,17 +102,17 @@ done <<<"$docs"
 
 for i in ${keys[@]+"${!keys[@]}"}; do
 	key=${keys[$i]}
-	ptr=${ptrs[$i]}
-	if [[ -z $ptr || ! -f docs/agents/$ptr ]]; then
-		fail "$key has no pointer file (docs/agents/${ptr:-references/<name>.md})"
+	pointer_link=${pointer_links[$i]}
+	if [[ -z $pointer_link || ! -f docs/agents/$pointer_link ]]; then
+		fail "$key has no pointer file (docs/agents/${pointer_link:-references/<name>.md})"
 	fi
 	if [[ ! -e $key ]]; then
 		fail "the landscape names $key, which does not exist"
 	fi
 	if [[ $key == */ ]]; then
-		for other in "${keys[@]}"; do
-			if [[ $other != */ && $other == "$key"* ]]; then
-				fail "$other sits under directory key $key, which claims every doc under it"
+		for other_key in "${keys[@]}"; do
+			if [[ $other_key != */ && $other_key == "$key"* ]]; then
+				fail "$other_key sits under directory key $key, which claims every doc under it"
 			fi
 		done
 	fi
