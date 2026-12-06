@@ -8,3 +8,4 @@ for plugin_dir in plugins/opencode/*/; do
 	# TODO: drop --pass-with-no-tests once a plugin has a test
 	(cd "$plugin_dir" && bun test --pass-with-no-tests)
 done
+mise run docs-map-test

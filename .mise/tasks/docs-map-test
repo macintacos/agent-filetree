@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+#MISE description="Test the docs-map check against throwaway fixture repos"
+
+set -euo pipefail
+
+check="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/docs-map"
+failed=0
+
+write_fixture() {
+	mkdir -p docs/adr docs/agents/references crates/core plugins/opencode/guards
+	git init -q
+	echo '# Readme' >README.md
+	echo '# ADR 1' >docs/adr/0001-x.md
+	echo '[package]' >crates/core/Cargo.toml
+	echo '{}' >plugins/opencode/guards/package.json
+	cat >docs/ARCHITECTURE.md <<-'EOF'
+		# Architecture
+
+		`crates/core` and `plugins/opencode/guards`.
+	EOF
+	for pointer in readme adr architecture documentation-rules; do
+		echo "# Editing $pointer" >"docs/agents/references/$pointer.md"
+	done
+	cat >docs/agents/documentation-rules.md <<-'EOF'
+		# Documentation rules
+
+		## The doc landscape
+
+		- **`README.md`** — the front page. See [pointer](references/readme.md).
+		- **`docs/adr/`** — decision records, one per file, wrapped onto a continuation line.
+		  See [pointer](references/adr.md).
+		- **`docs/ARCHITECTURE.md`** — modules. See [pointer](references/architecture.md).
+		- **`docs/agents/documentation-rules.md`** — this router. See
+		  [pointer](references/documentation-rules.md).
+
+		## The maintenance rule
+
+		- **`not/a/key.md`** sits outside the landscape and is ignored.
+	EOF
+}
+
+add_bullet() {
+	awk -v line="$1" '{ print } /^## The doc landscape$/ { getline; print; print line }' \
+		docs/agents/documentation-rules.md >docs/agents/documentation-rules.md.new
+	mv docs/agents/documentation-rules.md.new docs/agents/documentation-rules.md
+}
+
+mutate() {
+	local bt='`'
+	case $1 in
+	clean) ;;
+	stray_doc) echo '# Stray' >docs/stray.md ;;
+	deleted_pointer) rm docs/agents/references/readme.md ;;
+	orphan_pointer) echo '# Orphan' >docs/agents/references/orphan.md ;;
+	missing_key) add_bullet "- **${bt}docs/gone.md${bt}** — gone. See [pointer](references/readme.md)." ;;
+	extra_crate) mkdir -p crates/extra && echo '[package]' >crates/extra/Cargo.toml ;;
+	extra_plugin) mkdir -p plugins/opencode/extra && echo '{}' >plugins/opencode/extra/package.json ;;
+	unlinked_bullet) add_bullet "- **${bt}README.md${bt}** — no pointer link here." ;;
+	broad_dir_key) add_bullet "- **${bt}docs/${bt}** — everything. See [pointer](references/architecture.md)." ;;
+	esac
+}
+
+# run_case <mutation> <expected: pass|fail> [needle...]
+run_case() {
+	local mutation="$1" expected="$2" tmp status needle ok=1
+	shift 2
+	tmp="$(mktemp -d)"
+	(cd "$tmp" && write_fixture && mutate "$mutation")
+	status=0
+	(cd "$tmp" && "$check") 2>"$tmp/.stderr" >/dev/null || status=$?
+	if [[ $expected == pass ]]; then
+		[[ $status -eq 0 ]] || ok=0
+	else
+		[[ $status -ne 0 ]] || ok=0
+		for needle in "$@"; do
+			grep -qF -- "$needle" "$tmp/.stderr" || ok=0
+		done
+	fi
+	if [[ $ok -eq 1 ]]; then
+		echo "ok   $mutation"
+	else
+		echo "FAIL $mutation (exit $status)"
+		sed 's/^/     /' "$tmp/.stderr"
+		failed=1
+	fi
+	rm -rf "${tmp:?}"
+}
+
+run_case clean pass
+run_case stray_doc fail docs/stray.md
+run_case deleted_pointer fail README.md
+run_case orphan_pointer fail docs/agents/references/orphan.md
+run_case missing_key fail docs/gone.md
+run_case extra_crate fail crates/extra
+run_case extra_plugin fail plugins/opencode/extra
+run_case unlinked_bullet fail 'README.md has no pointer file'
+run_case broad_dir_key fail docs/ARCHITECTURE.md 'directory key docs/'
+
+exit "$failed"

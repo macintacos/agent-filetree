@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+#MISE description="Check every doc, pointer file, crate and plugin is on the docs map"
+
+set -euo pipefail
+
+rules=docs/agents/documentation-rules.md
+refs=docs/agents/references
+failed=0
+
+fail() {
+	printf 'docs-map: %s\n' "$1" >&2
+	failed=1
+}
+
+# Prints one `key<TAB>pointer` line per landscape bullet; continuation lines join their bullet.
+landscape_bullets() {
+	[[ -f $rules ]] || return 0
+	awk '
+		/^## / { inmap = ($0 == "## The doc landscape"); next }
+		!inmap { next }
+		/^- / { emit(); b = $0; next }
+		/^[[:space:]]+[^[:space:]]/ && b != "" { b = b " " $0; next }
+		{ emit() }
+		END { emit() }
+		function emit(  key, ptr) {
+			if (b == "") return
+			key = ""; ptr = ""
+			if (match(b, /`[^`]+`/)) key = substr(b, RSTART + 1, RLENGTH - 2)
+			if (match(b, /\(references\/[^)]+[.]md\)/)) ptr = substr(b, RSTART + 1, RLENGTH - 2)
+			print key "\t" ptr
+			b = ""
+		}
+	' "$rules"
+}
+
+covered() {
+	local doc="$1" key
+	for key in ${keys[@]+"${keys[@]}"}; do
+		if [[ $doc == "$key" || ($key == */ && $doc == "$key"*) ]]; then
+			return 0
+		fi
+	done
+	return 1
+}
+
+linked() {
+	local pointer="$1" ptr
+	for ptr in ${ptrs[@]+"${ptrs[@]}"}; do
+		if [[ $pointer == "docs/agents/$ptr" ]]; then
+			return 0
+		fi
+	done
+	return 1
+}
+
+root=$(git rev-parse --show-toplevel)
+cd -- "$root"
+
+keys=()
+ptrs=()
+while IFS=$'\t' read -r key ptr; do
+	keys+=("$key")
+	ptrs+=("$ptr")
+done < <(landscape_bullets)
+
+while IFS= read -r doc; do
+	[[ -f $doc ]] || continue
+	covered "$doc" || fail "$doc is missing from the landscape in $rules"
+done < <(git ls-files --cached --others --exclude-standard -- '*.md' ":!$refs/")
+
+for i in ${keys[@]+"${!keys[@]}"}; do
+	key=${keys[$i]}
+	ptr=${ptrs[$i]}
+	if [[ -z $ptr || ! -f docs/agents/$ptr ]]; then
+		fail "$key has no pointer file (docs/agents/${ptr:-references/<name>.md})"
+	fi
+	if [[ ! -e $key ]]; then
+		fail "the landscape names $key, which does not exist"
+	fi
+	if [[ $key == */ ]]; then
+		for other in "${keys[@]}"; do
+			if [[ $other != */ && $other == "$key"* ]]; then
+				fail "$other sits under directory key $key, which claims every doc under it"
+			fi
+		done
+	fi
+done
+
+for pointer in "$refs"/*.md; do
+	[[ -f $pointer ]] || continue
+	linked "$pointer" || fail "$pointer has no doc in the landscape"
+done
+
+for manifest in crates/*/Cargo.toml plugins/opencode/*/package.json; do
+	[[ -f $manifest ]] || continue
+	module=${manifest%/*}
+	if [[ ! -f docs/ARCHITECTURE.md ]] || ! grep -qF -- "$module" docs/ARCHITECTURE.md; then
+		fail "$module is not named in docs/ARCHITECTURE.md"
+	fi
+done
+
+exit "$failed"

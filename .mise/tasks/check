@@ -4,5 +4,6 @@
 
 set -euo pipefail
 
+mise run docs-map
 mise run lint
 mise run test
