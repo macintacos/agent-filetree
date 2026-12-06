@@ -1,5 +1,7 @@
+mod app;
 mod cli;
 mod logging;
+mod ui;
 
 use std::env;
 use std::fs;
@@ -10,8 +12,8 @@ use std::process::ExitCode;
 use clap::Parser;
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind};
-use ratatui::widgets::Paragraph;
 
+use crate::app::App;
 use crate::cli::Cli;
 
 fn main() -> ExitCode {
@@ -51,8 +53,10 @@ fn run() -> io::Result<()> {
         "starting"
     );
 
+    let app = App::new(root);
+
     let mut terminal = ratatui::init();
-    let result = show_placeholder_until_quit(&mut terminal);
+    let result = show_placeholder_until_quit(&mut terminal, &app);
     ratatui::restore();
     result
 }
@@ -71,14 +75,9 @@ fn resolve_root(root: &Path) -> io::Result<PathBuf> {
     Ok(resolved)
 }
 
-fn show_placeholder_until_quit(terminal: &mut DefaultTerminal) -> io::Result<()> {
+fn show_placeholder_until_quit(terminal: &mut DefaultTerminal, app: &App) -> io::Result<()> {
     loop {
-        terminal.draw(|frame| {
-            frame.render_widget(
-                Paragraph::new("agent-filetree: nothing to show yet. Press q to quit."),
-                frame.area(),
-            );
-        })?;
+        terminal.draw(|frame| ui::draw(frame, app))?;
         if let Event::Key(key) = event::read()?
             && key.kind == KeyEventKind::Press
             && key.code == KeyCode::Char('q')
