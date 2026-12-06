@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+#MISE description="Run one cheap-model OpenCode turn inside opencode-sandbox (local only)"
+# opencode-turn — drive one scripted `opencode run` turn against the sandbox's private server.
+#
+# Runs from $OPENCODE_SANDBOX_DIR, so teardown finds and deletes the session. Prints the turn's
+# NDJSON on stdout; every line carries a top-level sessionID.
+#
+# Requires: opencode, the env exported by `mise run opencode-sandbox -- …`
+# Exit codes:
+#   0  the turn finished
+#   1  not inside the sandbox, or the model or provider failed (see the "type":"error" line)
+
+set -euo pipefail
+
+if [[ -z ${OPENCODE_SANDBOX_URL-} ]]; then
+	echo "opencode-turn: run it inside: mise run opencode-sandbox -- …" >&2
+	exit 1
+fi
+
+[[ ${1-} == -- ]] && shift
+
+cd "$OPENCODE_SANDBOX_DIR"
+exec opencode --server "$OPENCODE_SANDBOX_URL" run --model openai/gpt-6-luna-fast --archived --format json "$@"
