@@ -23,7 +23,7 @@ fn placeholder(terminal: &mut DefaultTerminal) -> io::Result<()> {
             frame.render_widget(
                 Paragraph::new("agent-filetree: nothing to show yet. Press q to quit."),
                 frame.area(),
-            )
+            );
         })?;
         if let Event::Key(key) = event::read()?
             && key.kind == KeyEventKind::Press

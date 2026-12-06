@@ -1,10 +1,10 @@
 # Parity checklist
 
-What agent-filetree's companion keeps of claude-code-filetree's behaviour, one row per feature and setting. The rows and their companion cells are copied from the parity checklist in the OpenCode port research report. The cells are the report's words as written, so a few name mechanisms from its Bun and OpenTUI design, such as `<image>`, rather than the Rust companion's.
+What agent-filetree's companion keeps of claude-code-filetree's behaviour, one row per feature and setting. The rows and companion cells were seeded from the parity checklist in the epic's research report, and this file is now the authoritative copy. The cells keep the report's words, except F42's, which records the supported platforms, so a few name mechanisms from its Bun and OpenTUI design, such as `<image>`, rather than the Rust companion's.
 
 Status values: **same** (behaviour unchanged), **adapted** (same outcome, different mechanism), **degraded** (works with less), **dropped (no equivalent)**, **dropped (obsolete)** (it existed only to work around Claude Code or its Desktop app), and **new**.
 
-**Owner** is the issue under [EXC-2448](https://linear.app/macintacos/issue/EXC-2448) whose Parity section names the row. A child of the post-MVP parent [EXC-2499](https://linear.app/macintacos/issue/EXC-2499) shows as `post-MVP (<issue>)`, and a row that exists only to work around Claude Code shows as `dropped (obsolete)`. A row two issues share names both. [EXC-2469](https://linear.app/macintacos/issue/EXC-2469) decides every setting.
+**Owner** is the issue under [EXC-2448](https://linear.app/macintacos/issue/EXC-2448) whose Parity section names the row. A child of the post-MVP parent [EXC-2499](https://linear.app/macintacos/issue/EXC-2499) shows as `post-MVP (<issue>)`, and a row that exists only to work around Claude Code shows as `dropped (obsolete)`. A row two issues share names both. [EXC-2469](https://linear.app/macintacos/issue/EXC-2469) decides every setting. F42 belongs to EXC-2450, which records the supported platforms.
 
 Issues don't edit this file as they land. Each one names its rows in its PR body, and [EXC-2497](https://linear.app/macintacos/issue/EXC-2497) ticks the Done column and sets every row's final status in one pass.
 
@@ -67,7 +67,7 @@ macOS and Linux. Windows is out of scope (F42).
 
 ## Settings
 
-The reporter passes the plugin's `ctx.options` to the companion at spawn, and header-button choices persist in a state file.
+In the report's design, the reporter passes the plugin's `ctx.options` to the companion at spawn, and header-button choices persist in a state file.
 
 | Done | # | Setting | Values (default first) | Companion: how / status | Owner |
 | --- | --- | --- | --- | --- | --- |

@@ -1,6 +1,6 @@
 {
   "name": "agent-filetree-guards",
-  "description": "OpenCode server plugin that enforces agent-filetree's guards.",
+  "description": "OpenCode server plugin that denies the agent's edits under paths guarded in agent-filetree.",
   "private": true,
   "type": "module",
   "exports": {
