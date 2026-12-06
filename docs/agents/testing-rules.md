@@ -22,5 +22,15 @@ repo root (added by EXC-2455), and the servers tests run against.
 - **Replay streams through the fake SSE server.** Adapter tests replay a recorded
   server-sent events (SSE) stream through the fake server EXC-2458 adds, rather than
   calling a live OpenCode.
-- **Run live tests against a private `opencode serve`.** Start it through the EXC-2453
-  harness. Never use the shared OpenCode service.
+
+## Live OpenCode tests
+
+- **Run them inside the sandbox.** Run every live test inside
+  `mise run opencode-sandbox -- <command>`, never against the shared OpenCode service.
+- **Keep them local.** Wire them into `mise run test-opencode`, never into `check`, `test`
+  or a git hook, because CI has no OpenCode and no model credentials.
+- **Drive turns with `opencode-turn`.** Spend one cheap-model turn per check, with a tiny
+  prompt.
+- **Run every client from `$OPENCODE_SANDBOX_DIR`.** Teardown deletes only the sessions
+  under it; a session made elsewhere stays in your OpenCode database.
+- **Keep the password out of output and fixtures.**

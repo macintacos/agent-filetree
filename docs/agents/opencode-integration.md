@@ -69,8 +69,8 @@ These rules govern the OpenCode adapter in the Rust crates, the reporter plugin 
 
 ## Servers
 
-- **Test against a private `opencode serve`.** Use the harness from EXC-2453, which starts
-  a private server and writes a service file for it. Never pass `--service` to
+- **Test against a private `opencode serve`.** Use `mise run opencode-sandbox`, which
+  starts a private server and writes a service file for it. Never pass `--service` to
   `opencode serve`: in a spike, a `--service` server with an isolated state directory
   wrote no registration file, never listened, and exited. Never point a test at the shared
   service, and never run an `opencode` CLI whose version differs from the shared

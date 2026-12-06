@@ -54,6 +54,15 @@ Run `mise run check` before you hand a change back. It runs `setup`, then `docs-
   is named in `docs/ARCHITECTURE.md`.
 - `mise run docs-map-test`: runs the docs-map check's own tests.
 
+The OpenCode tasks are local only and outside `check` and CI, because they need OpenCode
+and model credentials:
+
+- `mise run opencode-sandbox`: starts a throwaway private OpenCode server, alone or around
+  a command.
+- `mise run opencode-turn`: runs one cheap-model turn inside the sandbox.
+- `mise run test-opencode`: checks one turn emits tool events on the private server's SSE
+  stream.
+
 ## Routing
 
 Walk the `router` fence from `@changing` as a checklist, not a single path: load every
