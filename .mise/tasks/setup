@@ -7,6 +7,6 @@ set -euo pipefail
 mise install
 # cargo comes from rustup (rust-toolchain.toml), not mise.
 cargo fetch --locked
-for pkg in plugins/opencode/*/; do
-	(cd "$pkg" && bun install --frozen-lockfile)
+for plugin_dir in plugins/opencode/*/; do
+	(cd "$plugin_dir" && bun install --frozen-lockfile)
 done

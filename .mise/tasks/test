@@ -4,7 +4,7 @@
 set -euo pipefail
 
 cargo test --workspace --locked
-for pkg in plugins/opencode/*/; do
+for plugin_dir in plugins/opencode/*/; do
 	# TODO: drop --pass-with-no-tests once a plugin has a test
-	(cd "$pkg" && bun test --pass-with-no-tests)
+	(cd "$plugin_dir" && bun test --pass-with-no-tests)
 done
