@@ -50,7 +50,7 @@ has_event() { # has_event FILE JQ_FILTER
 }
 
 inner() {
-	local session_id count
+	local session_id tool_event_count
 	work="$(mktemp -d)"
 	stream_pid=""
 	trap 'if [[ -n $stream_pid ]]; then kill "$stream_pid" 2>/dev/null || true; fi; rm -rf "${work:?}"' EXIT
@@ -78,13 +78,13 @@ inner() {
 	kill "$stream_pid" 2>/dev/null || true
 	stream_pid=""
 
-	count="$(grep '^data: ' "$work/events" | sed 's/^data: //' |
+	tool_event_count="$(grep '^data: ' "$work/events" | sed 's/^data: //' |
 		jq -s --arg sid "$session_id" '[.[] | select((.type | startswith("session.tool.")) and .data.sessionID == $sid)] | length')"
-	if ((count == 0)); then
+	if ((tool_event_count == 0)); then
 		echo "FAIL: no tool events for $session_id on the SSE stream" >&2
 		exit 1
 	fi
-	echo "ok: $count tool events for $session_id on the private server's SSE stream"
+	echo "ok: $tool_event_count tool events for $session_id on the private server's SSE stream"
 }
 
 if [[ -z ${OPENCODE_SANDBOX_URL-} ]]; then
