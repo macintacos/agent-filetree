@@ -12,12 +12,12 @@ fn main() -> io::Result<()> {
     }
 
     let mut terminal = ratatui::init();
-    let result = placeholder(&mut terminal);
+    let result = show_placeholder_until_quit(&mut terminal);
     ratatui::restore();
     result
 }
 
-fn placeholder(terminal: &mut DefaultTerminal) -> io::Result<()> {
+fn show_placeholder_until_quit(terminal: &mut DefaultTerminal) -> io::Result<()> {
     loop {
         terminal.draw(|frame| {
             frame.render_widget(
