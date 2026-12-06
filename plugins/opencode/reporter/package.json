@@ -1,0 +1,14 @@
+{
+  "name": "agent-filetree-reporter",
+  "description": "OpenCode TUI plugin that reports the session's activity to the agent-filetree companion.",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./tui": "./tui.ts"
+  },
+  "devDependencies": {
+    "@opencode/plugin": "2.4.5",
+    "@types/bun": "1.4.5",
+    "typescript": "7.0.2"
+  }
+}

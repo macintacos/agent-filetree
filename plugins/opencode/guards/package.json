@@ -1,0 +1,14 @@
+{
+  "name": "agent-filetree-guards",
+  "description": "OpenCode server plugin that enforces agent-filetree's guards.",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "devDependencies": {
+    "@opencode/plugin": "2.4.5",
+    "@types/bun": "1.4.5",
+    "typescript": "7.0.2"
+  }
+}
