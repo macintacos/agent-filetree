@@ -8,8 +8,12 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
-ignore  = "0.4.35"
-ratatui = "0.30.2"
+clap               = { version = "4.6.10", features = ["derive"] }
+ignore             = "0.4.35"
+ratatui            = "0.30.2"
+tracing            = "0.1.44"
+tracing-appender   = "0.2.5"
+tracing-subscriber = "0.3.23"
 
 [dev-dependencies]
 tempfile = "3.27.0"
