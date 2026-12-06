@@ -1,5 +1,6 @@
 mod app;
 mod cli;
+mod event_loop;
 mod logging;
 mod ui;
 
@@ -10,8 +11,9 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::Parser;
-use ratatui::DefaultTerminal;
-use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind};
+use crossterm::event::EventStream;
+use nix::unistd::Pid;
+use tokio::sync::mpsc;
 
 use crate::app::App;
 use crate::cli::Cli;
@@ -55,8 +57,29 @@ fn run() -> io::Result<()> {
 
     let app = App::new(root);
 
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let _context = runtime.enter();
+    let (events_tx, mut events) = mpsc::channel(64);
+    event_loop::spawn_termination_signals(events_tx.clone())?;
+    if let Some(pid) = cli.parent_pid {
+        event_loop::spawn_parent_watch(Pid::from_raw(pid), events_tx);
+    }
+
     let mut terminal = ratatui::init();
-    let result = show_placeholder_until_quit(&mut terminal, &app);
+    logging::log_panics();
+    #[cfg(debug_assertions)]
+    assert!(
+        env::var_os("AGENT_FILETREE_TEST_PANIC").is_none(),
+        "AGENT_FILETREE_TEST_PANIC is set"
+    );
+    let result = runtime.block_on(event_loop::run(
+        &mut terminal,
+        &app,
+        EventStream::new(),
+        &mut events,
+    ));
     ratatui::restore();
     result
 }
@@ -73,16 +96,4 @@ fn resolve_root(root: &Path) -> io::Result<PathBuf> {
     }
 
     Ok(resolved)
-}
-
-fn show_placeholder_until_quit(terminal: &mut DefaultTerminal, app: &App) -> io::Result<()> {
-    loop {
-        terminal.draw(|frame| ui::draw(frame, app))?;
-        if let Event::Key(key) = event::read()?
-            && key.kind == KeyEventKind::Press
-            && key.code == KeyCode::Char('q')
-        {
-            return Ok(());
-        }
-    }
 }

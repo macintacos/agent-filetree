@@ -46,6 +46,15 @@ pub fn init(dir: &Path, level: LevelFilter) -> io::Result<WorkerGuard> {
     Ok(guard)
 }
 
+/// Logs every panic, then hands it to the hook already installed (ratatui's, which restores the terminal).
+pub fn log_panics() {
+    let restore = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        tracing::error!("{info}");
+        restore(info);
+    }));
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
