@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+#MISE description="Install pinned tools, register git hooks, and fetch Rust and Bun dependencies"
+
+set -euo pipefail
+
+mise install
+cargo fetch --locked
+for pkg in plugins/opencode/*/; do
+	(cd "$pkg" && bun install --frozen-lockfile)
+done

@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+#MISE description="Run the Rust and Bun test suites"
+
+set -euo pipefail
+
+cargo test --workspace --locked
+for pkg in plugins/opencode/*/; do
+	(cd "$pkg" && bun test --pass-with-no-tests)
+done
