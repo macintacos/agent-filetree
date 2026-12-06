@@ -1,6 +1,7 @@
 //! The file tree model: lazily loaded folders, sorting, and the flattened visible rows.
 
 mod fs;
+mod scan;
 mod sort;
 
 use std::collections::{HashMap, VecDeque};
@@ -10,6 +11,9 @@ use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 
 pub use fs::{DirEntry, EntryKind, Fs, RealFs};
+pub use scan::{
+    CancelToken, SCAN_WORKERS, ScanDone, ScanJob, ScanLimits, ScanState, Scanner, Totals,
+};
 pub use sort::{GitStatus, SortOrder};
 
 /// `expand_all` expands folders at row depths `0..=EXPAND_ALL_MAX_DEPTH`.
@@ -62,6 +66,7 @@ pub struct Node {
     expanded: bool,
     /// `None` until the folder is first loaded.
     children: Option<Vec<NodeId>>,
+    scan: ScanState,
 }
 
 impl Node {
@@ -93,6 +98,12 @@ impl Node {
     #[must_use]
     pub fn is_expanded(&self) -> bool {
         self.expanded
+    }
+
+    /// The folder's background scan state; files and symlinks stay `Unscanned`.
+    #[must_use]
+    pub fn scan(&self) -> &ScanState {
+        &self.scan
     }
 
     fn is_dir(&self) -> bool {
@@ -131,6 +142,7 @@ impl Tree {
                 git_status: None,
                 expanded: true,
                 children: None,
+                scan: ScanState::Unscanned,
             }],
         };
 
@@ -184,9 +196,15 @@ impl Tree {
         Ok(())
     }
 
-    /// Hides a folder's children and keeps them loaded.
+    /// Hides a folder's children and keeps them loaded, cancelling their folders' scans.
     pub fn collapse(&mut self, id: NodeId) {
         self.nodes[id.0].expanded = false;
+
+        let mut stack = self.children(id).to_vec();
+        while let Some(child) = stack.pop() {
+            self.cancel_scan(child);
+            stack.extend_from_slice(self.children(child));
+        }
     }
 
     /// Expands folders breadth-first down to [`EXPAND_ALL_MAX_DEPTH`], skipping `.git`,
@@ -224,8 +242,63 @@ impl Tree {
 
     /// Collapses every folder.
     pub fn collapse_all(&mut self) {
-        for node in &mut self.nodes[1..] {
-            node.expanded = false;
+        for id in 1..self.nodes.len() {
+            self.nodes[id].expanded = false;
+            if self.nodes[id].parent != Some(ROOT) {
+                self.cancel_scan(NodeId(id));
+            }
+        }
+    }
+
+    /// Marks visible, unscanned folders as scanning and returns their jobs. Heavy
+    /// folders such as `.git` go `Blank` instead.
+    pub fn take_scan_requests(&mut self) -> Vec<ScanJob> {
+        let mut jobs = Vec::new();
+
+        for row in self.visible_rows() {
+            let node = self.node(row.id);
+            if !node.is_dir() || !matches!(node.scan, ScanState::Unscanned) {
+                continue;
+            }
+
+            if scan::HEAVY_DIRS.iter().any(|&heavy| node.name == heavy) {
+                self.nodes[row.id.0].scan = ScanState::Blank;
+                continue;
+            }
+
+            let cancel = CancelToken::new();
+            self.nodes[row.id.0].scan = ScanState::Scanning(cancel.clone());
+            jobs.push(ScanJob {
+                path: self.path(row.id),
+                cancel,
+            });
+        }
+
+        jobs
+    }
+
+    /// Records a finished scan on its folder, unless that scan was cancelled.
+    pub fn apply_scan(&mut self, done: ScanDone) {
+        let ScanDone { path, totals } = done;
+        let Some(id) = self.find(&path) else {
+            return;
+        };
+        let node = &mut self.nodes[id.0];
+        let ScanState::Scanning(cancel) = &node.scan else {
+            return;
+        };
+        if cancel.is_cancelled() {
+            return;
+        }
+
+        node.scan = totals.map_or(ScanState::Blank, ScanState::Done);
+    }
+
+    fn cancel_scan(&mut self, id: NodeId) {
+        let node = &mut self.nodes[id.0];
+        if let ScanState::Scanning(cancel) = &node.scan {
+            cancel.cancel();
+            node.scan = ScanState::Unscanned;
         }
     }
 
@@ -336,6 +409,7 @@ impl Tree {
                 git_status: None,
                 expanded: false,
                 children: None,
+                scan: ScanState::Unscanned,
             });
             self.nodes[id.0].git_status = self.statuses.get(&self.relative(id)).copied();
             children.push(id);
@@ -403,5 +477,15 @@ impl Tree {
                 _ => None,
             })
             .collect()
+    }
+}
+
+impl Drop for Tree {
+    fn drop(&mut self) {
+        for node in &self.nodes {
+            if let ScanState::Scanning(cancel) = &node.scan {
+                cancel.cancel();
+            }
+        }
     }
 }
