@@ -19,5 +19,8 @@ fi
 
 [[ ${1-} == -- ]] && shift
 
+model=openai/gpt-6-luna-fast # cheap model; needs OpenAI credentials in your OpenCode data dir
+
 cd "$OPENCODE_SANDBOX_DIR"
-exec opencode --server "$OPENCODE_SANDBOX_URL" run --model openai/gpt-6-luna-fast --archived --format json "$@"
+# --archived: the data dir is shared, so a session that escapes teardown stays out of your session list
+exec opencode --server "$OPENCODE_SANDBOX_URL" run --model "$model" --archived --format json "$@"

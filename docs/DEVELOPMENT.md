@@ -27,7 +27,7 @@ plugin under `plugins/opencode/`.
 | `mise run test` | the Rust and Bun test suites, then `docs-map-test` |
 | `mise run docs-map` | checks every doc is on the doc landscape and every crate and plugin is named in `docs/ARCHITECTURE.md` |
 | `mise run docs-map-test` | the docs-map check's own tests |
-| `mise run opencode-sandbox` | a throwaway private `opencode serve` with the plugins loaded; local only |
+| `mise run opencode-sandbox` | a throwaway private `opencode serve` with the guards plugin loaded; local only |
 | `mise run opencode-turn` | one cheap-model `opencode run` turn inside the sandbox, printing its NDJSON; local only |
 | `mise run test-opencode` | the live test: one turn in a fresh sandbox must emit tool events on its SSE stream; local only, not part of `check` or CI |
 
@@ -39,9 +39,9 @@ CLI whose version matches your shared service's, and exits 1 before starting any
 they differ.
 
 The sandbox starts the server in a temp root with its own XDG config and state dirs, loads
-the guards plugin into its config, and writes a service file for it at
-`<temp root>/state/opencode/service.json`. Its output goes to stderr and names the URL,
-never the password:
+the guards plugin into its config and denies skills, generates the server's password, and
+writes a service file for it at `<temp root>/state/opencode/service.json`. Its output goes
+to stderr and names the URL, never the password:
 
 ```text
 opencode-sandbox: ready at http://127.0.0.1:<port>
@@ -52,7 +52,9 @@ opencode-sandbox: ready at http://127.0.0.1:<port>
 It runs in one of two modes:
 
 - **No command.** `mise run opencode-sandbox` waits until Ctrl-C or SIGTERM, then tears
-  down and exits 0. It exits 1 if the server exits on its own.
+  down and exits 0. It exits 1 if the server exits on its own. Use it to attach a client
+  from another terminal: the client reads the password from the service file and must run
+  from the project dir, or its sessions escape teardown.
 - **With a command.** `mise run opencode-sandbox -- <command> [args…]` runs the command
   with the sandbox env exported, tears down when it exits, and exits with its status.
 
@@ -76,6 +78,9 @@ Run one scripted turn, or attach a TUI:
 mise run opencode-sandbox -- mise run opencode-turn -- "<prompt>"
 mise run opencode-sandbox -- sh -c 'cd "$OPENCODE_SANDBOX_DIR" && exec opencode --server "$OPENCODE_SANDBOX_URL"'
 ```
+
+`opencode-turn` uses `openai/gpt-6-luna-fast`, so it needs OpenAI credentials in your
+OpenCode data dir.
 
 `mise run test-opencode` runs one turn in a fresh sandbox, checks the SSE stream for that
 session's tool events, and checks your shared service file is unchanged. It spends one

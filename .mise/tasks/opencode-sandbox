@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-#MISE description="Start a throwaway private OpenCode server with the plugins loaded (local only)"
+#MISE description="Start a throwaway private OpenCode server with the guards plugin loaded (local only)"
 # opencode-sandbox — run a private `opencode serve` in temp XDG config and state dirs.
 #
 # With no arguments it prints where the server is and waits for Ctrl-C. With a command it runs
 # that command with OPENCODE_SANDBOX_URL, OPENCODE_SANDBOX_DIR, OPENCODE_SANDBOX_SERVICE_FILE,
 # OPENCODE_PASSWORD and OPENCODE_CLI_CONFIG_CONTENT exported, then exits with its status.
 # Either way, teardown deletes the sessions under the sandbox project dir, stops the server and
-# removes the temp root. Never touches the shared OpenCode service.
+# removes the temp root. Never touches the shared OpenCode service. XDG_DATA_HOME stays shared
+# for the credentials, so sessions briefly land in your OpenCode database.
 #
-# Requires: opencode (same version as the shared service), curl, jq, uuidgen
+# Requires: opencode (same version as the shared service), curl, jq, openssl, uuidgen
 # Exit codes:
 #   0  stopped cleanly (no-command mode)
 #   1  precondition failed, server never got ready, or teardown left sessions behind
@@ -33,11 +34,18 @@ die() {
 api() { # api METHOD PATH [curl args…]
 	local method=$1 path=$2
 	shift 2
+	# credentials on stdin, never argv: ps shows argv to every user
 	printf 'user = "opencode:%s"\n' "$OPENCODE_PASSWORD" |
-		curl -sS -f -K - -X "$method" "$@" "$OPENCODE_SANDBOX_URL$path"
+		curl -sS -f --max-time 10 -K - -X "$method" "$@" "$OPENCODE_SANDBOX_URL$path"
 }
 
-list_session_ids() { api GET /api/session -G --data-urlencode "directory=$project_dir" | jq -r '.data[].id'; }
+# Always filter by directory: the data dir is shared, so an unfiltered list holds the user's
+# own sessions, and teardown deletes every id listed here. Fails if any listed session lies
+# outside the project dir.
+list_session_ids() {
+	api GET /api/session -G --data-urlencode "directory=${project_dir:?}" |
+		jq -r --arg d "$project_dir" 'if all(.data[]; .location.directory == $d) then .data[].id else error("session outside \($d)") end'
+}
 
 check_version() {
 	local cli shared_file shared
@@ -54,6 +62,7 @@ check_version() {
 
 delete_sessions() { # prints the number deleted; fails if any remain after 5 rounds
 	local deleted=0 ids id
+	# the list is paged, so re-list until it comes back empty
 	for _ in 1 2 3 4 5; do
 		ids="$(list_session_ids)" || return 1
 		if [[ -z $ids ]]; then
@@ -91,45 +100,49 @@ cleanup() {
 	exit "$status"
 }
 
-wait_for_log() { # waits up to 30 s for the URL and password lines
-	local tries=150
-	until grep -q 'server listening on' "$root/server.log" && grep -q 'server password' "$root/server.log"; do
-		kill -0 "$server_pid" 2>/dev/null || return 1
+wait_for() { # wait_for SECONDS COMMAND…
+	local tries=$(($1 * 5))
+	shift
+	until "$@"; do
 		tries=$((tries - 1))
 		((tries > 0)) || return 1
 		sleep 0.2
 	done
 }
 
+fail_start() { # fail_start MESSAGE: print the log tail and exit 1
+	log "$1; last log lines:"
+	tail -n 20 "$root/server.log" >&2
+	exit 1
+}
+
+log_ready() {
+	kill -0 "$server_pid" 2>/dev/null || fail_start "server exited before it was ready"
+	grep -q 'server listening on' "$root/server.log"
+}
+
 guards_active() {
+	# keep in sync with id in plugins/opencode/guards/index.ts
 	api GET /api/plugin -G --data-urlencode "directory=$project_dir" 2>/dev/null |
 		jq -e 'any(.data[]; .id == "agent-filetree-guards" and .state.status == "active")' >/dev/null
 }
 
-wait_for_guards() {
-	local tries=150
-	until guards_active; do
-		tries=$((tries - 1))
-		((tries > 0)) || return 1
-		sleep 0.2
-	done
-}
-
 start_server() {
+	OPENCODE_PASSWORD="$(openssl rand -hex 32)"
+
+	# own process group, so Ctrl-C can't stop the server before teardown deletes its sessions
 	set -m
-	(cd "$project_dir" && XDG_CONFIG_HOME="$root/config" XDG_STATE_HOME="$root/state" exec opencode serve --port 0) >"$root/server.log" 2>&1 &
+	# XDG_DATA_HOME stays shared for credentials; the unset vars would leak the user's config in
+	(cd "$project_dir" && exec env -u OPENCODE_PASSWORD -u OPENCODE_CONFIG -u OPENCODE_CONFIG_CONTENT -u OPENCODE_CONFIG_DIR \
+		OPENCODE_SERVER_PASSWORD="$OPENCODE_PASSWORD" XDG_CONFIG_HOME="$root/config" XDG_STATE_HOME="$root/state" \
+		opencode serve --port 0) >"$root/server.log" 2>&1 &
 	server_pid=$!
 	set +m
 
-	if ! wait_for_log; then
-		log "server did not start; last log lines:"
-		tail -n 20 "$root/server.log" | sed -E 's/(server password )[^[:space:]]+/\1<redacted>/' >&2
-		exit 1
-	fi
+	wait_for 30 log_ready || fail_start "server did not start within 30 s"
 	OPENCODE_SANDBOX_URL="$(sed -n -E 's/.*server listening on (http:[^[:space:]]+).*/\1/p' "$root/server.log" | head -n 1)"
-	OPENCODE_PASSWORD="$(sed -n -E 's/.*server password ([^[:space:]]+).*/\1/p' "$root/server.log" | head -n 1)"
 
-	wait_for_guards || die "guards plugin did not report active within 30 s"
+	wait_for 30 guards_active || die "guards plugin did not report active within 30 s"
 }
 
 write_service_file() { # write_service_file VERSION
@@ -137,6 +150,7 @@ write_service_file() { # write_service_file VERSION
 	id="$(uuidgen | tr '[:upper:]' '[:lower:]')"
 	mkdir -p "$root/state/opencode"
 	OPENCODE_SANDBOX_SERVICE_FILE="$root/state/opencode/service.json"
+	# env, not --arg: keeps the password out of argv
 	OPENCODE_PASSWORD=$OPENCODE_PASSWORD jq -n --arg id "$id" --arg version "$1" --arg url "$OPENCODE_SANDBOX_URL" \
 		--argjson pid "$server_pid" \
 		'{id: $id, version: $version, url: $url, pid: $pid, password: env.OPENCODE_PASSWORD}' >"$OPENCODE_SANDBOX_SERVICE_FILE"
@@ -149,11 +163,10 @@ root="$(mktemp -d)"
 trap 'cleanup' EXIT
 mkdir -p "$root/config/opencode" "$root/project"
 project_dir="$(cd "$root/project" && pwd -P)"
+# skill: deny makes the model call tools rather than load a skill; test-opencode relies on it.
 jq -n --arg guards "$repo/plugins/opencode/guards" '{plugins: [$guards], permission: {skill: "deny"}}' \
 	>"$root/config/opencode/opencode.jsonc"
 
-# XDG_DATA_HOME stays shared: it holds the provider credentials, so sessions land in the user's
-# database and teardown deletes the ones under $project_dir.
 start_server
 write_service_file "$version"
 

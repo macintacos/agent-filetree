@@ -7,7 +7,7 @@
 # through `opencode-turn`, and counts that session's `session.tool.*` events. Spends one model
 # turn; not part of `check` or CI.
 #
-# Requires: opencode, curl, jq, shasum
+# Requires: opencode, curl, jq, shasum, OpenAI credentials in your OpenCode data dir
 # Exit codes:
 #   0  tool events seen and the shared service file unchanged
 #   1  any check failed
@@ -57,6 +57,7 @@ inner() {
 
 	echo "plum" >"$OPENCODE_SANDBOX_DIR/note.txt"
 
+	# keep in sync with opencode-sandbox's api(): user opencode, credentials on stdin
 	printf 'user = "opencode:%s"\n' "$OPENCODE_PASSWORD" |
 		curl -sS -N -K - "$OPENCODE_SANDBOX_URL/api/event" >"$work/events" &
 	stream_pid=$!
@@ -65,9 +66,14 @@ inner() {
 		exit 1
 	fi
 
-	"$tasks/opencode-turn" "Read note.txt with your read tool and reply with only the word in it." >"$work/turn.ndjson"
+	if ! "$tasks/opencode-turn" "Read note.txt with your read tool and reply with only the word in it." >"$work/turn.ndjson"; then
+		echo "FAIL: the turn failed:" >&2
+		grep -F '"type":"error"' "$work/turn.ndjson" >&2 || tail -n 5 "$work/turn.ndjson" >&2
+		exit 1
+	fi
 	session_id="$(head -n 1 "$work/turn.ndjson" | jq -r .sessionID)"
 
+	# events can arrive after `opencode run` exits; a timeout is fine, since the count below is the check
 	wait_for 10 has_event "$work/events" "any(.type == \"session.tool.success\" and .data.sessionID == \"$session_id\")" || true
 	kill "$stream_pid" 2>/dev/null || true
 	stream_pid=""

@@ -26,11 +26,13 @@ repo root (added by EXC-2455), and the servers tests run against.
 ## Live OpenCode tests
 
 - **Run them inside the sandbox.** Run every live test inside
-  `mise run opencode-sandbox -- <command>`, never against the shared OpenCode service.
-- **Keep them local.** Wire them into `mise run test-opencode`, never into `check`, `test`
+  `mise run opencode-sandbox -- <command>`, because the sandbox isolates config and state
+  and deletes its sessions on teardown.
+- **Keep them local.** Add them to `.mise/tasks/test-opencode`, never to `check`, `test`
   or a git hook, because CI has no OpenCode and no model credentials.
 - **Drive turns with `opencode-turn`.** Spend one cheap-model turn per check, with a tiny
-  prompt.
+  prompt, because every turn costs money and time.
 - **Run every client from `$OPENCODE_SANDBOX_DIR`.** Teardown deletes only the sessions
   under it; a session made elsewhere stays in your OpenCode database.
-- **Keep the password out of output and fixtures.**
+- **Keep the password out of output and fixtures.** The service file and the command's env
+  hold it, and fixtures are public.

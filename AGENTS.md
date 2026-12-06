@@ -10,10 +10,10 @@ TypeScript.
 - **Never touch the user's shared OpenCode service.** The shared OpenCode service is the
   long-running server the user's own sessions connect to, found through its default
   service file. Run every test, spike and manual check against a private `opencode serve`
-  instance instead, started without `--service`. Never run an `opencode` CLI whose version
-  differs from the shared service's, even with `--server` pointed at a private instance:
-  in a spike, the shared service was replaced while a newer `opencode run --server`
-  targeted a private server (cause unconfirmed).
+  instance instead, started without `--service`; `mise run opencode-sandbox` starts one.
+  Never run an `opencode` CLI whose version differs from the shared service's, even with
+  `--server` pointed at a private instance: in a spike, the shared service was replaced
+  while a newer `opencode run --server` targeted a private server (cause unconfirmed).
 - **Keep fixtures scrubbed.** A recorded fixture must hold no home paths, user names,
   hostnames or other personal details, because the repo is public. EXC-2455 adds a scrub
   check to `mise run check` that fails when one slips through.
