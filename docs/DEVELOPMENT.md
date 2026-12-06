@@ -113,3 +113,7 @@ EXC-2455 adds test fixtures under `tests/fixtures/` at the repo root. They are r
 from real sessions, so scrub every one of home paths, user names, hostnames and other
 personal details before you commit it. EXC-2455 adds a scrub check to `mise run check`. It
 reads your personal patterns from a gitignored local file.
+
+Tests that need a git repo build one with `fixture_repo()` in
+`crates/agent-filetree/tests/it/support.rs`, which uses a neutral identity and no personal
+details.
