@@ -1,7 +1,7 @@
 name: CI
 on:
+  # No branches filter: a stacked PR targets the branch below it, not trunk.
   pull_request:
-    types: [opened, reopened, synchronize]
   push:
     branches: [trunk]
 permissions:
@@ -19,6 +19,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
+      # Job-level so `mise run check`'s own `mise install` is authenticated too.
       MISE_GITHUB_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -26,5 +27,6 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
+          # Only trunk saves: a PR's cache serves that PR alone and evicts trunk's.
           cache_save: ${{ github.event_name == 'push' }}
       - run: mise run check

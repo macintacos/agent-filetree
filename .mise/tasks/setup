@@ -3,7 +3,9 @@
 
 set -euo pipefail
 
+# mise.toml's postinstall hook runs `hk install --mise`, which registers the git hooks.
 mise install
+# cargo comes from rustup (rust-toolchain.toml), not mise.
 cargo fetch --locked
 for pkg in plugins/opencode/*/; do
 	(cd "$pkg" && bun install --frozen-lockfile)

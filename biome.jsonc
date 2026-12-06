@@ -1,6 +1,6 @@
 {
-  // Run `biome migrate --write` after `mise install`: it bumps $schema to the
-  // installed biome and rewrites keys that version deprecates.
+  // Keep $schema on mise.lock's biome version: after bumping biome, run
+  // `biome migrate --write`, which updates it and rewrites deprecated keys.
   "$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
   "vcs": {
     "enabled": true,

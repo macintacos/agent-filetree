@@ -1,8 +1,6 @@
 [settings]
 # Commit mise.lock for reproducible, version-pinned tool versions.
 lockfile = true
-# mise's npm backend defaults to npm; this project is on bun.
-npm.package_manager = "bun"
 
 # HK_MISE routes hk's git-hook subprocesses through `mise x`, so each hook step
 # uses the versions pinned below — even for committers who never activated mise.
@@ -15,7 +13,7 @@ HK_MISE = 1
 hk  = "latest"
 pkl = "latest"
 
-# The cross-language baseline. Rust comes from rust-toolchain.toml, not mise.
+# The cross-language baseline.
 "aqua:google/yamlfmt" = "latest" # YAML format
 taplo                 = "latest" # TOML format + lint (config in taplo.toml)
 shellcheck            = "latest" # Shell lint
@@ -26,6 +24,9 @@ rumdl                 = "latest" # Markdown lint + format (config in .rumdl.toml
 actionlint = "latest"
 zizmor     = "latest"
 
+# No rust entry: rust-toolchain.toml is the single pin, and mise's RUSTUP_TOOLCHAIN would override it.
+
+# TypeScript. node runs tsc, whose bin is `#!/usr/bin/env node`.
 bun   = "latest"
 node  = "latest"
 biome = "latest"

@@ -13,6 +13,18 @@ import "package://github.com/jdx/hk/releases/download/v2.15.0/hk@2.15.0#/Builtin
 // Step keys use a uniform `Language(Action)  [[builtins.tool]]` scheme,
 // column-aligned on the bracket tag, so hk's per-run output reads consistently.
 
+local biomeGlob =
+  List(
+    "**/*.js",
+    "**/*.jsx",
+    "**/*.mjs",
+    "**/*.cjs",
+    "**/*.ts",
+    "**/*.tsx",
+    "**/*.json",
+    "**/*.jsonc",
+  )
+
 // Formatters — rewrite files into canonical form.
 local formatters = new Mapping<String, Step> {
   // rumdl owns Markdown — one tool for both lint and format. The format step runs
@@ -40,17 +52,7 @@ local formatters = new Mapping<String, Step> {
   ["Rust(Format)      [[builtins.cargo_fmt]]"] = Builtins.cargo_fmt
 
   ["TS(Format)        [[builtins.biome]]"] = (Builtins.biome) {
-    glob =
-      List(
-        "**/*.js",
-        "**/*.jsx",
-        "**/*.mjs",
-        "**/*.cjs",
-        "**/*.ts",
-        "**/*.tsx",
-        "**/*.json",
-        "**/*.jsonc",
-      )
+    glob = biomeGlob
     check = "biome format --no-errors-on-unmatched {{ files }}"
     fix = "biome format --write --no-errors-on-unmatched {{ files }}"
   }
@@ -75,29 +77,20 @@ local linters = new Mapping<String, Step> {
   ["Pkl(Lint)         [[builtins.pkl]]"] = Builtins.pkl
 
   // Warnings denied; no `fix`, so a commit never rewrites code to pass clippy.
+  // One run from the root: `--workspace` already covers every crate.
   ["Rust(Lint)        [[builtins.cargo_clippy]]"] = (Builtins.cargo_clippy) {
-    check =
-      "cargo clippy --manifest-path {{workspace_indicator}} --workspace --all-targets --locked --quiet -- -D warnings"
+    workspace_indicator = null
+    check = "cargo clippy --workspace --all-targets --locked --quiet -- -D warnings"
     fix = null
   }
 
   ["TS(Lint)          [[builtins.biome]]"] = (Builtins.biome) {
-    glob =
-      List(
-        "**/*.js",
-        "**/*.jsx",
-        "**/*.mjs",
-        "**/*.cjs",
-        "**/*.ts",
-        "**/*.tsx",
-        "**/*.json",
-        "**/*.jsonc",
-      )
+    glob = biomeGlob
     check = "biome check --formatter-enabled=false --no-errors-on-unmatched {{ files }}"
     fix = "biome check --formatter-enabled=false --write --no-errors-on-unmatched {{ files }}"
   }
 
-  // Each plugin package has its own node_modules; there is no root package.
+  // Each plugin package has its own node_modules, filled by `mise run setup`; there is no root package.
   ["TS(Type)          [[builtins.tsc]]"] = (Builtins.tsc) {
     check =
       #""$(dirname {{workspace_indicator}})/node_modules/.bin/tsc" --noEmit -p {{workspace_indicator}}"#
@@ -114,14 +107,16 @@ local linters = new Mapping<String, Step> {
   }
 }
 
+local allSteps = new Mapping<String, Step> {
+  ...formatters
+  ...linters
+}
+
 hooks {
   ["pre-commit"] {
     fix = true
     stash = "git"
-    steps = new Mapping<String, Step> {
-      ...formatters
-      ...linters
-    }
+    steps = allSteps
   }
 
   // `mise run format` — formatters only, in write mode.
@@ -132,10 +127,7 @@ hooks {
 
   // `mise run lint` — formatters too, read-only, so it fails an unformatted file.
   ["check"] {
-    steps = new Mapping<String, Step> {
-      ...formatters
-      ...linters
-    }
+    steps = allSteps
   }
 
   // `mise run test` on push. hk shows a step's stderr even when it passes, so the
@@ -146,7 +138,7 @@ hooks {
         glob =
           List(
             "**/*.rs",
-            "Cargo.toml",
+            "**/Cargo.toml",
             "Cargo.lock",
             "rust-toolchain.toml",
             "**/*.ts",
