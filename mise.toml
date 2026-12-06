@@ -1,5 +1,4 @@
 [settings]
-# Commit mise.lock for reproducible, version-pinned tool versions.
 lockfile = true
 
 # HK_MISE routes hk's git-hook subprocesses through `mise x`, so each hook step
@@ -8,8 +7,7 @@ lockfile = true
 HK_MISE = 1
 
 [tools]
-# hk evaluates hk.pkl itself; pkl powers the Pkl(Format) / Pkl(Lint) steps
-# (`pkl format` and `pkl eval`).
+# hk evaluates hk.pkl itself; pkl is only for the Pkl(Format) / Pkl(Lint) steps.
 hk  = "latest"
 pkl = "latest"
 
@@ -31,6 +29,5 @@ bun   = "latest"
 node  = "latest"
 biome = "latest"
 
-# (Re)register git hooks whenever tools are installed or updated.
 [hooks]
 postinstall = "hk install --mise"

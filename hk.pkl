@@ -27,9 +27,7 @@ local biomeGlob =
 
 // Formatters — rewrite files into canonical form.
 local formatters = new Mapping<String, Step> {
-  // rumdl owns Markdown — one tool for both lint and format. The format step runs
-  // `rumdl fmt` (applies fixes, formatter exit codes — won't fail the commit on
-  // leftover lint). yamlfmt owns YAML, taplo TOML.
+  // `rumdl fmt` uses formatter exit codes, so leftover lint won't fail the commit.
   // `check_diff = null` on rumdl_format and taplo_format: hk applies a builtin's
   // check_diff patch instead of running `fix`, and their diffs don't apply cleanly.
   // Nulling it leaves no read-mode command, so each step supplies its own `check`.
@@ -62,8 +60,7 @@ local formatters = new Mapping<String, Step> {
 local linters = new Mapping<String, Step> {
   ["Shell(Lint)       [[builtins.shellcheck]]"] = Builtins.shellcheck
 
-  // Same tool, read-only lint: `rumdl check` reports violations (exit 1);
-  // pre-commit autofixes via the builtin's `rumdl check --fix`. Config: .rumdl.toml.
+  // pre-commit autofixes via the builtin's `rumdl check --fix`.
   ["Markdown(Lint)    [[builtins.rumdl]]"] = (Builtins.rumdl) {
     check_diff = null
     check_after_diff = false
@@ -71,9 +68,7 @@ local linters = new Mapping<String, Step> {
 
   ["TOML(Lint)        [[builtins.taplo]]"] = Builtins.taplo
 
-  // pkl lints by evaluating the file (`pkl eval`), which resolves the remote
-  // amends/import package (cached after first run). Exclude template/fixture
-  // .pkl files you don't want evaluated.
+  // Lints by evaluating each file, so exclude .pkl files that must not be evaluated.
   ["Pkl(Lint)         [[builtins.pkl]]"] = Builtins.pkl
 
   // Warnings denied; no `fix`, so a commit never rewrites code to pass clippy.
