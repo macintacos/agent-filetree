@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
@@ -93,6 +94,12 @@ describe("userVisibleSurface", () => {
     for (const path of [...USER_VISIBLE.flatMap((entry) => entry.globs), ...USER_DOCS])
       expect(section).toContain(`\`${path}\``);
   });
+
+  test("every config section's module is gated", () => {
+    for (const file of new Bun.Glob("crates/*/src/**/*.rs").scanSync({ cwd: ROOT }))
+      if (/^impl Section for /m.test(readFileSync(join(ROOT, file), "utf8")))
+        expect(userVisibleSurface(file), file).not.toBeNull();
+  });
 });
 
 describe("the entry point", () => {
@@ -114,6 +121,10 @@ describe("the entry point", () => {
     const { exit, stdout } = runGate(`["${SKIP_LABEL}"]`);
     expect(exit).toBe(0);
     expect(stdout).toBe("");
+  });
+
+  test("fails closed on labels that are not a JSON array", () => {
+    expect(runGate(`"${SKIP_LABEL}"`).exit).not.toBe(0);
   });
 });
 

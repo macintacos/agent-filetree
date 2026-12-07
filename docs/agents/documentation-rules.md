@@ -149,12 +149,13 @@ the `AGENTS.md` `Load` step by hand.
 
 The `docs gate` PR check keeps the user docs in step with the code. `scripts/docs-gate.ts`
 reads the PR's changed paths and fails when one is user-visible and no user doc changed.
-Its `USER_VISIBLE` table is the source of truth, and the first matching entry wins. It
-gates:
+Its `USER_VISIBLE` table is the source of truth, and a path is reported under the first
+entry it matches. It gates:
 
 - CLI flags: `crates/agent-filetree/src/cli.rs`
 - config keys and defaults: `crates/agent-filetree/src/config.rs`,
-  `crates/agent-filetree/src/settings.rs`
+  `crates/agent-filetree/src/settings.rs`, `crates/agent-filetree/src/launch.rs`,
+  `crates/agent-filetree/src/preview.rs`
 - the OpenCode plugins, `/filetree`, its keybind, plugin options and the guard file
   format: `plugins/opencode/*/*.ts`, `crates/core/src/guard.rs`
 - what the badges and the feed show: `crates/agent-filetree/src/ui/tree_view.rs`,
@@ -163,6 +164,9 @@ gates:
 - the keymap, the `?` overlay, and each feature's keys and config section:
   `crates/agent-filetree/src/keymap.rs`, `crates/agent-filetree/src/ui/help.rs`,
   `crates/agent-filetree/src/app.rs`, `crates/agent-filetree/src/app/**`
+
+A file that starts drawing, keying or configuring something a user doc describes joins its
+surface's entry, or a new entry, in the same change.
 
 The user docs are the script's `USER_DOCS`: `README.md`, `docs/keys.md` and
 `docs/config.md`. A new user page joins that list. `AGENTS.md`, `docs/DEVELOPMENT.md` and

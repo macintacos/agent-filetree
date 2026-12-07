@@ -14,8 +14,6 @@ jobs:
     name: docs gate
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    env:
-      MISE_GITHUB_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,9 +23,9 @@ jobs:
           # Only ci.yml's trunk run saves: a PR's cache would evict trunk's.
           cache_save: false
       - name: A user-visible change updates a user doc
-        # bash runs with -e -o pipefail, so a failed gh api fails the step rather than feed
-        # the gate a partial list. Labels are read now, not from the event, so a re-run
-        # judges the labels the PR has now.
+        # bash's -e stops the step when either gh api call fails, before the gate reads
+        # anything. Labels are read now, not from the event, so a re-run judges the labels
+        # the PR has now.
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -35,4 +33,5 @@ jobs:
         run: |
           PR_LABELS=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '[.labels[].name]')
           export PR_LABELS
-          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[].filename' | bun scripts/docs-gate.ts
+          files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[].filename')
+          bun scripts/docs-gate.ts <<<"$files"

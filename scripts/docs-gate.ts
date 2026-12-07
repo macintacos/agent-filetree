@@ -2,6 +2,7 @@
 // Reads a pull request's changed paths on stdin and fails when one is user-visible but no
 // user doc changed. Run by .github/workflows/docs-gate.yml. PR_LABELS holds the PR's label
 // names as a JSON array (unset = none); a failure prints a ::error:: annotation and exits 1.
+// ponytail: scripts/ has no tsconfig, so tsc never checks it; give it a package.json and tsconfig.json (typescript, @types/bun) when a second script lands.
 
 export const SKIP_LABEL = "docs-not-needed";
 
@@ -9,13 +10,19 @@ export const SKIP_LABEL = "docs-not-needed";
  * gate and AGENTS.md § The docs gate. */
 export const USER_DOCS: readonly string[] = ["README.md", "docs/keys.md", "docs/config.md"];
 
-/** What a user sees, and the paths that define it. First match wins. Keep in sync with
- * docs/agents/documentation-rules.md § The docs gate. */
+/** What a user sees, and the paths that define it. A path is reported under the first
+ * entry it matches. Keep in sync with docs/agents/documentation-rules.md § The docs gate
+ * and AGENTS.md § The docs gate. */
 export const USER_VISIBLE: readonly { surface: string; globs: readonly string[] }[] = [
   { surface: "CLI flags", globs: ["crates/agent-filetree/src/cli.rs"] },
   {
     surface: "config keys and defaults",
-    globs: ["crates/agent-filetree/src/config.rs", "crates/agent-filetree/src/settings.rs"],
+    globs: [
+      "crates/agent-filetree/src/config.rs",
+      "crates/agent-filetree/src/settings.rs",
+      "crates/agent-filetree/src/launch.rs",
+      "crates/agent-filetree/src/preview.rs",
+    ],
   },
   {
     surface:
@@ -78,7 +85,12 @@ if (import.meta.main) {
     .split("\n")
     .map((line) => line.trim())
     .filter(Boolean);
-  const labels: string[] = JSON.parse(process.env.PR_LABELS ?? "[]");
+  const labels: unknown = JSON.parse(process.env.PR_LABELS ?? "[]");
+  if (
+    !Array.isArray(labels) ||
+    !labels.every((label): label is string => typeof label === "string")
+  )
+    throw new Error(`PR_LABELS must be a JSON array of label names, got ${process.env.PR_LABELS}`);
 
   const report = docsGateReport(changed, labels);
   if (report !== null) {
