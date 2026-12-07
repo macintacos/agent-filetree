@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync, type Stats, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 
 export type GuardList = { readonly paths: readonly string[] } | { readonly invalid: string };
@@ -8,14 +8,18 @@ export type GuardList = { readonly paths: readonly string[] } | { readonly inval
 export function guardDir(xdgStateHome: string | undefined, home: string): string {
   const base =
     xdgStateHome && isAbsolute(xdgStateHome) ? xdgStateHome : join(home, ".local", "state");
-  return join(base, "agent-filetree", "guards");
+  return join(base, GUARD_SUBDIR);
 }
+
+/** The guard directory's tail under the state directory. */
+export const GUARD_SUBDIR = "agent-filetree/guards";
 
 /** Lowercase hex SHA-256 of the root's UTF-8 bytes; keep in step with `repo_key` in crates/core/src/guard.rs. */
 export function repoKey(root: string): string {
   return createHash("sha256").update(root).digest("hex");
 }
 
+/** The guard file for root: root must be the worktree's realpath, unnormalized, since the key hashes its bytes. */
 export function guardFile(dir: string, root: string): string {
   return join(dir, `${repoKey(root)}.json`);
 }
@@ -47,19 +51,25 @@ export function parseGuardFile(value: unknown): readonly string[] {
   });
 }
 
-/** Stats `file` on every call and re-parses it only when its mtime changes. A missing file means no guards; an unreadable or invalid one is `{ invalid: "<file>: <reason>" }`. */
+/** Stats `file` on every call and re-parses it only when its mtime, inode or size changes. A missing file means no guards; an unreadable or invalid one is `{ invalid: "<file>: <reason>" }`. */
 export function guardReader(file: string): () => GuardList {
-  let cache: { mtimeMs: number; list: GuardList } | undefined;
+  let cache: { key: string; list: GuardList } | undefined;
   return () => {
-    const stat = statSync(file, { throwIfNoEntry: false });
+    let stat: Stats | undefined;
+    try {
+      stat = statSync(file, { throwIfNoEntry: false });
+    } catch (error) {
+      cache = undefined;
+      return invalid(file, error);
+    }
     if (!stat) {
       cache = undefined;
       return { paths: [] };
     }
 
-    if (cache?.mtimeMs !== stat.mtimeMs) {
-      cache = { mtimeMs: stat.mtimeMs, list: readGuards(file) };
-    }
+    // mtime alone misses two writes in one clock tick; a rename gives a new inode
+    const key = `${stat.mtimeMs}:${stat.ino}:${stat.size}`;
+    if (cache?.key !== key) cache = { key, list: readGuards(file) };
     return cache.list;
   };
 }
@@ -68,7 +78,11 @@ function readGuards(file: string): GuardList {
   try {
     return { paths: parseGuardFile(JSON.parse(readFileSync(file, "utf8"))) };
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    return { invalid: `${file}: ${message}` };
+    return invalid(file, error);
   }
+}
+
+function invalid(file: string, error: unknown): GuardList {
+  const message = error instanceof Error ? error.message : String(error);
+  return { invalid: `${file}: ${message}` };
 }

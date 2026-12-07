@@ -4,7 +4,8 @@
 #
 # With no arguments it prints where the server is and waits for Ctrl-C. With a command it runs
 # that command with OPENCODE_SANDBOX_URL, OPENCODE_SANDBOX_DIR, OPENCODE_SANDBOX_SERVICE_FILE,
-# OPENCODE_SANDBOX_STATE_HOME, OPENCODE_PASSWORD and OPENCODE_CLI_CONFIG_CONTENT exported, then exits with its status.
+# OPENCODE_SANDBOX_STATE_HOME, OPENCODE_PASSWORD and OPENCODE_CLI_CONFIG_CONTENT exported,
+# then exits with its status.
 # Either way, teardown deletes the sessions under the sandbox project dir, stops the server and
 # removes the temp root. Never touches the shared OpenCode service. XDG_DATA_HOME stays shared
 # for the credentials, so sessions briefly land in your OpenCode database.
@@ -21,6 +22,7 @@ set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 temp_root=""
+state_home=""
 project_dir=""
 server_pid=""
 OPENCODE_SANDBOX_URL=""
@@ -134,7 +136,7 @@ start_server() {
 	set -m
 	# XDG_DATA_HOME stays shared for credentials; the unset vars would leak the user's config in
 	(cd "$project_dir" && exec env -u OPENCODE_PASSWORD -u OPENCODE_CONFIG -u OPENCODE_CONFIG_CONTENT -u OPENCODE_CONFIG_DIR \
-		OPENCODE_SERVER_PASSWORD="$OPENCODE_PASSWORD" XDG_CONFIG_HOME="$temp_root/config" XDG_STATE_HOME="$temp_root/state" \
+		OPENCODE_SERVER_PASSWORD="$OPENCODE_PASSWORD" XDG_CONFIG_HOME="$temp_root/config" XDG_STATE_HOME="$state_home" \
 		opencode serve --port 0) >"$temp_root/server.log" 2>&1 &
 	server_pid=$!
 	set +m
@@ -148,8 +150,8 @@ start_server() {
 write_service_file() { # write_service_file VERSION
 	local id
 	id="$(uuidgen | tr '[:upper:]' '[:lower:]')"
-	mkdir -p "$temp_root/state/opencode"
-	OPENCODE_SANDBOX_SERVICE_FILE="$temp_root/state/opencode/service.json"
+	mkdir -p "$state_home/opencode"
+	OPENCODE_SANDBOX_SERVICE_FILE="$state_home/opencode/service.json"
 	# env, not --arg: keeps the password out of argv
 	OPENCODE_PASSWORD=$OPENCODE_PASSWORD jq -n --arg id "$id" --arg version "$1" --arg url "$OPENCODE_SANDBOX_URL" \
 		--argjson pid "$server_pid" \
@@ -163,6 +165,7 @@ temp_root="$(mktemp -d)"
 trap 'cleanup' EXIT
 mkdir -p "$temp_root/config/opencode" "$temp_root/project"
 project_dir="$(cd "$temp_root/project" && pwd -P)"
+state_home="$temp_root/state"
 # skill: deny makes the model call tools rather than load a skill; test-opencode relies on it.
 jq -n --arg guards "$repo/plugins/opencode/guards" '{plugins: [$guards], permission: {skill: "deny"}}' \
 	>"$temp_root/config/opencode/opencode.jsonc"
@@ -183,7 +186,7 @@ fi
 trap 'exit 130' INT
 trap 'exit 143' TERM
 export OPENCODE_SANDBOX_URL OPENCODE_SANDBOX_DIR="$project_dir" OPENCODE_SANDBOX_SERVICE_FILE OPENCODE_PASSWORD
-export OPENCODE_SANDBOX_STATE_HOME="$temp_root/state"
+export OPENCODE_SANDBOX_STATE_HOME="$state_home"
 export OPENCODE_CLI_CONFIG_CONTENT
 OPENCODE_CLI_CONFIG_CONTENT="$(jq -cn --arg reporter "$repo/plugins/opencode/reporter" '{plugins: [$reporter]}')"
 "$@"

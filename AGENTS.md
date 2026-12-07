@@ -66,7 +66,9 @@ and model credentials:
   a command.
 - `mise run opencode-turn`: runs one cheap-model turn inside the sandbox.
 - `mise run test-opencode`: checks one turn emits tool events on the private server's SSE
-  stream, then runs the companion's live test through `--service-file` on a second turn.
+  stream, runs three guard turns (a guarded edit and an edit in the guard directory are
+  denied; a shell command naming a guarded path asks), then runs the companion's live test
+  through `--service-file` on a fifth turn.
 
 ## Routing
 

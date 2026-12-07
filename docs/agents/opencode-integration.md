@@ -126,7 +126,12 @@ them before live events.
   throw from `execute.before`: it can't ask, and its error isn't a permission error.
 - **Realpath both sides.** Resources keep the model's spelling (`/var/…` where
   `ctx.location.directory` is `/private/var/…`) and are relative to the session's
-  directory. One plugin instance serves one directory.
+  directory. Realpath each guard too, so a guarded symlink protects its target.
+- **Never weaken a deny.** Leave an evaluation already at `deny` alone, so the user's
+  config wins and its message stays.
+- **Protect the guard directory.** Deny edits and ask before shell commands naming it or
+  its parent, even with no guards set, always folding case, so the agent cannot switch
+  guards off.
 - **Send selections as an instructions entry.** The companion adds selected files to the
   agent's context with `experimental.session.instructions.entry.put` and clears them with
   `remove`. Each change adds a message to history, so debounce it.

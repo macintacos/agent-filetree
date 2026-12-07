@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { guardDir, guardFile, guardReader, parseGuardFile, repoKey } from "./guard-file.ts";
@@ -92,12 +92,38 @@ describe("guardReader", () => {
     expect(read()).toEqual({ paths: ["other"] });
   });
 
-  test("keeps the cached paths while the mtime is unchanged", () => {
+  test("keeps the cached paths while the mtime, inode and size are unchanged", () => {
+    const read = guardReader(file);
+    write(["secret"], 1000);
+    read();
+    write(["sacret"], 1000);
+    expect(read()).toEqual({ paths: ["secret"] });
+  });
+
+  test("re-reads the file when its size changes under the same mtime", () => {
     const read = guardReader(file);
     write(["secret"], 1000);
     read();
     write(["other"], 1000);
-    expect(read()).toEqual({ paths: ["secret"] });
+    expect(read()).toEqual({ paths: ["other"] });
+  });
+
+  test("re-reads the file when it is replaced under the same mtime and size", () => {
+    const read = guardReader(file);
+    write(["secret"], 1000);
+    read();
+    const next = join(dir, "next.json");
+    writeFileSync(next, JSON.stringify({ version: 1, paths: ["sacret"] }));
+    utimesSync(next, 1000, 1000);
+    renameSync(next, file);
+    expect(read()).toEqual({ paths: ["sacret"] });
+  });
+
+  test("reports a file it cannot stat as invalid, naming the file", () => {
+    writeFileSync(join(dir, "not-a-dir"), "");
+    const blocked = join(dir, "not-a-dir", "key.json");
+    const list = guardReader(blocked)();
+    expect("invalid" in list && list.invalid).toContain(blocked);
   });
 
   test("gives no guards again once the file is deleted", () => {

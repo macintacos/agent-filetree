@@ -41,8 +41,10 @@ writes it and the guards plugin reads it, and both find it the same way:
   directory outside git.
 - The repo key is the lowercase hex SHA-256 of the root path's UTF-8 bytes (`repo_key`).
 - The file is `${XDG_STATE_HOME:-~/.local/state}/agent-filetree/guards/<repo key>.json`.
-- A guard covers a path when the guard's segments are a prefix of the path's segments,
-  compared after NFC normalization, and case-insensitively when the worktree sits on a
+- A guard covers a path when the guard's segments are a prefix of the path's segments.
+  Both are first realpathed through their deepest existing ancestor, the guard joined to
+  the worktree root, so a guard on a symlink covers its target. Segments are compared
+  after NFC normalization, and case-insensitively when the worktree sits on a
   case-insensitive volume, such as default APFS.
 
 `tests/fixtures/contracts/` holds valid and invalid Focus and guard-file examples and
@@ -114,11 +116,15 @@ user level, in the global `opencode.jsonc`.
 - `index.ts` computes the worktree root once per plugin instance and registers
   `permission.hook("evaluate")`.
 - `guard-file.ts` stats the guard file on every check and re-reads it when its mtime
-  changes. An invalid file makes every edit in the worktree ask.
-- `paths.ts` resolves each path through its deepest existing ancestor's realpath, and
-  detects a case-insensitive volume by statting the case-swapped root.
+  changes (keyed on mtime, inode and size), and reports a file it cannot read or validate
+  as invalid.
+- `paths.ts` resolves each path through its deepest existing ancestor's realpath (guards
+  and resources are both realpathed, so a guarded symlink protects its target), and
+  detects a case-insensitive volume by statting the root with only its deepest lettered
+  component case-swapped, so the probe stays on the root's own volume.
 - `decide.ts` denies `edit`s under a guard or the guard directory, and asks before `shell`
-  sub-commands whose words resolve under one.
+  sub-commands whose words resolve under one, asks before every edit in the worktree while
+  the guard file is invalid, and never weakens a deny already set.
 
 Setting guards from the tree lands in Phase 10 (EXC-2491).
 

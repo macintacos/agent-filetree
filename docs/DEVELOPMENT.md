@@ -31,7 +31,7 @@ plugin under `plugins/opencode/`.
 | `mise run scrub-test` | the scrub check's own tests |
 | `mise run opencode-sandbox` | a throwaway private `opencode serve` with the guards plugin loaded; local only |
 | `mise run opencode-turn` | one cheap-model `opencode run` turn inside the sandbox, printing its NDJSON; local only |
-| `mise run test-opencode` | the live test: one turn in a fresh sandbox must emit tool events on its SSE stream, and the companion must stream live events through `--service-file` on a second turn; local only, not part of `check` or CI |
+| `mise run test-opencode` | the live test: one turn in a fresh sandbox must emit tool events on its SSE stream, three guard turns must be denied or asked, and the companion must stream live events through `--service-file` on a fifth turn; local only, not part of `check` or CI |
 
 ## Running against a private OpenCode server
 

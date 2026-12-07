@@ -1,21 +1,22 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { decide, type Evaluation, type Scope } from "./decide.ts";
 import type { GuardList } from "./guard-file.ts";
+import { type RealPath, realpathDeep } from "./paths.ts";
 
-let home: string;
-let state: string;
-let root: string;
+let home: RealPath;
+let state: RealPath;
+let root: RealPath;
 let scope: Scope;
 let guards: GuardList;
 
 beforeEach(() => {
-  home = realpathSync.native(mkdtempSync(join(tmpdir(), "guards-home-")));
-  state = realpathSync.native(mkdtempSync(join(tmpdir(), "guards-state-")));
-  root = join(home, "proj");
-  mkdirSync(join(root, "src", "secret"), { recursive: true });
+  home = realpathDeep(mkdtempSync(join(tmpdir(), "guards-home-")));
+  state = realpathDeep(mkdtempSync(join(tmpdir(), "guards-state-")));
+  mkdirSync(join(home, "proj", "src", "secret"), { recursive: true });
+  root = realpathDeep(join(home, "proj"));
   mkdirSync(join(root, "notes"));
   writeFileSync(join(root, "src", "secret", "plan.txt"), "plum");
   writeFileSync(join(root, "src", "secretary.txt"), "");
@@ -24,8 +25,8 @@ beforeEach(() => {
   scope = {
     directory: root,
     root,
-    fold: false,
-    guardDir: join(state, "agent-filetree", "guards"),
+    pathCase: "sensitive",
+    guardDir: realpathDeep(join(state, "agent-filetree", "guards")),
     home,
   };
   guards = { paths: ["src/secret", "notes/Plan.md"] };
@@ -84,9 +85,43 @@ describe("edit", () => {
   });
 });
 
+describe("guarded symlink", () => {
+  test("denies an edit naming a guarded file symlink", () => {
+    writeFileSync(join(root, "AGENTS.md"), "");
+    symlinkSync(join(root, "AGENTS.md"), join(root, "CLAUDE.md"));
+    guards = { paths: ["CLAUDE.md"] };
+    expect(check("edit", "CLAUDE.md")?.effect).toBe("deny");
+  });
+
+  test("denies an edit under a guarded directory symlink", () => {
+    mkdirSync(join(root, "docs"));
+    symlinkSync(join(root, "src", "secret"), join(root, "docs", "link"));
+    guards = { paths: ["docs/link"] };
+    expect(check("edit", "docs/link/x")?.effect).toBe("deny");
+  });
+
+  test("denies an edit naming a guarded symlink to outside the worktree, by absolute path", () => {
+    writeFileSync(join(home, "config.json"), "");
+    symlinkSync(join(home, "config.json"), join(root, "config.json"));
+    guards = { paths: ["config.json"] };
+    const decision = check("edit", "config.json");
+    expect(decision?.effect).toBe("deny");
+    expect(decision?.message).toStartWith(
+      `agent-filetree: ${join(home, "config.json")} is guarded`,
+    );
+  });
+
+  test("asks before a shell command naming a guarded file symlink", () => {
+    writeFileSync(join(root, "AGENTS.md"), "");
+    symlinkSync(join(root, "AGENTS.md"), join(root, "CLAUDE.md"));
+    guards = { paths: ["CLAUDE.md"] };
+    expect(check("shell", "cat CLAUDE.md")?.effect).toBe("ask");
+  });
+});
+
 describe("case", () => {
   test("folds case when the volume ignores it", () => {
-    scope = { ...scope, fold: true };
+    scope = { ...scope, pathCase: "insensitive" };
     expect(check("edit", "notes/plan.md")?.effect).toBe("deny");
   });
 
@@ -111,6 +146,16 @@ describe("shell", () => {
 
   test("asks before a redirect into a guard", () => {
     expect(check("shell", "printf 'x' > src/secret/new.txt")?.effect).toBe("ask");
+  });
+
+  test.each([
+    'cmd --out="src/secret/x"',
+    'PLAN="src/secret/plan.txt"',
+    'cat src/"secret"/plan.txt',
+    "cat 'src'/secret/plan.txt",
+    "cat src/sec\\ret/plan.txt",
+  ])("asks before a quoted or escaped spelling of a guarded path: %s", (command) => {
+    expect(check("shell", command)?.effect).toBe("ask");
   });
 
   test("expands a leading ~/ to the home directory", () => {
@@ -145,6 +190,16 @@ describe("guard directory", () => {
     'cat "$XDG_STATE_HOME/agent-filetree/guards/k.json"',
   ])("asks before a shell command naming it: %s", (command) => {
     const decision = check("shell", command);
+    expect(decision?.effect).toBe("ask");
+    expect(decision?.message).toContain("guard directory");
+  });
+
+  test("asks before a shell command naming the state directory holding it", () => {
+    scope = {
+      ...scope,
+      guardDir: realpathDeep(join(home, ".local", "state", "agent-filetree", "guards")),
+    };
+    const decision = check("shell", "rm -rf ~/.local/state/agent-filetree");
     expect(decision?.effect).toBe("ask");
     expect(decision?.message).toContain("guard directory");
   });
