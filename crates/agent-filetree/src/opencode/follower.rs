@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use agent_filetree_core::{Activity, Focus, Gap};
 use anyhow::Context as _;
 use tokio::sync::mpsc::{self, error::SendError};
-use tokio::task::{JoinHandle, spawn_blocking};
+use tokio::task::{JoinSet, spawn_blocking};
 
 use super::backfill::latest_root_under;
 use super::stream::read_service_file;
@@ -42,14 +42,43 @@ pub struct FollowConfig {
 pub struct Target {
     pub directory: PathBuf,
     /// `None` on the agent's home screen.
-    pub session_id: Option<String>,
-    pub root_session_id: Option<String>,
+    pub session: Option<SessionIds>,
+}
+
+/// A session and the root of its family.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionIds {
+    pub id: String,
+    pub root: String,
+}
+
+impl SessionIds {
+    fn root(root: String) -> Self {
+        Self {
+            id: root.clone(),
+            root,
+        }
+    }
+}
+
+impl From<Focus> for Target {
+    fn from(focus: Focus) -> Self {
+        Self {
+            directory: focus.directory,
+            session: focus
+                .session_id
+                .zip(focus.root_session_id)
+                .map(|(id, root)| SessionIds { id, root }),
+        }
+    }
 }
 
 /// What [`follow_session`] sends.
 #[derive(Debug, PartialEq)]
 pub enum Followed {
+    /// The stream's connection changed.
     Connection(ConnectionState),
+    /// The session to show changed, or its directory moved.
     Target(Target),
     /// The followed family's Activity, oldest first, commits resolved.
     Activity(Vec<Activity>),
@@ -69,13 +98,11 @@ pub async fn follow_session(config: FollowConfig, out: mpsc::Sender<Followed>) {
         adapter: Adapter::default(),
         gate: BackfillGate::default(),
         target: None,
-        fetch: None,
+        fetches: JoinSet::new(),
     };
     // Returning drops `updates`, which stops the stream.
     tokio::join!(stream, follower.run(updates));
 }
-
-type Fetch = JoinHandle<anyhow::Result<Backfill>>;
 
 /// The one owner of the live [`Adapter`] and its [`BackfillGate`], as the gate requires.
 struct Follower {
@@ -84,31 +111,27 @@ struct Follower {
     adapter: Adapter,
     gate: BackfillGate,
     target: Option<Target>,
-    /// The followed root's Backfill while it loads.
-    fetch: Option<(String, Fetch)>,
+    /// The followed root's Backfill while it loads, keyed by the root it was asked for; at most
+    /// one, though one aborted too late may still finish.
+    fetches: JoinSet<(String, anyhow::Result<Backfill>)>,
 }
 
 type Sent = Result<(), SendError<Followed>>;
 
 impl Follower {
     async fn run(mut self, mut updates: mpsc::Receiver<Update>) {
-        // Every branch but the fetch's is cancel-safe; a fetch survives losing the race, since
-        // only a mutable borrow of its handle is polled.
         loop {
             let sent = tokio::select! {
                 update = updates.recv() => match update {
                     Some(update) => self.update(update).await,
                     None => return,
                 },
-                focus = next_focus(&mut self.config.follow) => self.switch(Target {
-                    directory: focus.directory,
-                    session_id: focus.session_id,
-                    root_session_id: focus.root_session_id,
-                }).await,
-                (root, backfill) = fetched(&mut self.fetch) => {
-                    self.fetch = None;
-                    self.release(&root, backfill).await
-                }
+                focus = next_focus(&mut self.config.follow) => self.switch(focus.into()).await,
+                Some(joined) = self.fetches.join_next() => match joined {
+                    Ok((root, backfill)) => self.release(&root, backfill).await,
+                    Err(error) if error.is_cancelled() => Ok(()),
+                    Err(error) => std::panic::resume_unwind(error.into_panic()),
+                },
                 () = self.out.closed() => return,
             };
             if sent.is_err() {
@@ -118,22 +141,31 @@ impl Follower {
     }
 
     fn root(&self) -> Option<&str> {
-        self.target.as_ref()?.root_session_id.as_deref()
+        Some(&self.target.as_ref()?.session.as_ref()?.root)
     }
 
     async fn update(&mut self, update: Update) -> Sent {
         match update {
             Update::State(state) => {
-                if matches!(state, ConnectionState::Connected { .. }) {
-                    if let Some(gap) = self.adapter.connected((self.config.now)()) {
-                        self.out.send(Followed::EventsLost(gap)).await?;
-                    }
-                    if let Follow::Under(root) = &self.config.follow {
-                        let root = root.clone();
-                        self.follow_latest_root(&root).await?;
-                    }
+                let connected = matches!(state, ConnectionState::Connected { .. });
+                let gap = connected
+                    .then(|| self.adapter.connected((self.config.now)()))
+                    .flatten();
+                if let Some(gap) = gap {
+                    self.out.send(Followed::EventsLost(gap)).await?;
                 }
-                self.out.send(Followed::Connection(state)).await
+                self.out.send(Followed::Connection(state)).await?;
+
+                // The Backfill brings back the gap's calls and the sessions created in it.
+                if gap.is_some() && self.root().is_some() {
+                    self.reload();
+                }
+                if connected && let Follow::Under(root) = &self.config.follow {
+                    let root = root.clone();
+                    self.follow_latest_root(&root).await?;
+                }
+
+                Ok(())
             }
             Update::Event(event) => {
                 // tests/it/lifecycle.rs waits for this line.
@@ -166,8 +198,7 @@ impl Follower {
 
         Some(Target {
             directory: directory.to_owned(),
-            session_id: Some(root.clone()),
-            root_session_id: Some(root.clone()),
+            session: Some(SessionIds::root(root.clone())),
         })
     }
 
@@ -183,8 +214,7 @@ impl Follower {
             Ok(Some((id, directory))) => {
                 self.switch(Target {
                     directory,
-                    session_id: Some(id.clone()),
-                    root_session_id: Some(id),
+                    session: Some(SessionIds::root(id)),
                 })
                 .await
             }
@@ -204,27 +234,32 @@ impl Follower {
         if let Ok(canonical) = tokio::fs::canonicalize(&target.directory).await {
             target.directory = canonical;
         }
-        let root_changed = self.root() != target.root_session_id.as_deref();
+        let root_changed = self.root() != target.session.as_ref().map(|ids| ids.root.as_str());
         self.target = Some(target.clone());
         self.out.send(Followed::Target(target)).await?;
 
         if root_changed {
-            if let Some((_, superseded)) = self.fetch.take() {
-                superseded.abort();
-            }
-            match self.root().map(str::to_owned) {
-                Some(root) => {
-                    self.gate.hold();
-                    let fetch = tokio::spawn(fetch(self.config.service_file.clone(), root.clone()));
-                    self.fetch = Some((root, fetch));
-                }
-                None => {
-                    self.gate.release(&mut self.adapter, Backfill::default());
-                }
-            }
+            self.reload();
         }
 
         Ok(())
+    }
+
+    /// Drops any pending fetch and loads the followed family's Backfill, holding live events
+    /// until it arrives; on the home screen, releases them instead.
+    fn reload(&mut self) {
+        self.fetches.abort_all();
+        let Some(root) = self.root().map(str::to_owned) else {
+            self.gate.release(&mut self.adapter, Backfill::default());
+            return;
+        };
+
+        self.gate.hold();
+        let service_file = self.config.service_file.clone();
+        self.fetches.spawn(async move {
+            let backfill = fetch(&service_file, &root).await;
+            (root, backfill)
+        });
     }
 
     async fn release(&mut self, root: &str, backfill: anyhow::Result<Backfill>) -> Sent {
@@ -240,6 +275,17 @@ impl Follower {
             Backfill::default()
         });
 
+        // A manual run can first see a child, its session.created missed; follow its root.
+        if !backfill.root().is_empty()
+            && backfill.root() != root
+            && let Some(target) = self.target.as_mut()
+        {
+            target.session = Some(SessionIds::root(backfill.root().to_owned()));
+            let target = target.clone();
+            self.out.send(Followed::Target(target)).await?;
+        }
+
+        // TODO(EXC-2481): carry Released.truncated to the feed.
         let released = self.gate.release(&mut self.adapter, backfill);
         let mut batch = released.backfill;
         batch.extend(released.live);
@@ -287,23 +333,10 @@ async fn next_focus(follow: &mut Follow) -> Focus {
     pending().await
 }
 
-/// The pending fetch's root and result; never resolves while none is pending.
-async fn fetched(fetch: &mut Option<(String, Fetch)>) -> (String, anyhow::Result<Backfill>) {
-    let Some((root, handle)) = fetch else {
-        return pending().await;
-    };
-    let backfill = match handle.await {
-        Ok(backfill) => backfill,
-        Err(error) => Err(error.into()),
-    };
-
-    (root.clone(), backfill)
-}
-
-async fn fetch(service_file: PathBuf, root: String) -> anyhow::Result<Backfill> {
-    let service = read_service_file(&service_file)
+async fn fetch(service_file: &Path, root: &str) -> anyhow::Result<Backfill> {
+    let service = read_service_file(service_file)
         .await
         .context("no OpenCode service file")?;
 
-    fetch_backfill(&Client::new(&service)?, &root, BACKFILL_CAP).await
+    fetch_backfill(&Client::new(&service)?, root, BACKFILL_CAP).await
 }

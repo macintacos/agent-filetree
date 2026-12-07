@@ -88,8 +88,12 @@ function isFocus(value: unknown): boolean {
     typeof focus.pane === "string" &&
     stringOrNull(focus.sessionId) &&
     stringOrNull(focus.rootSessionId) &&
+    (focus.sessionId === null) === (focus.rootSessionId === null) &&
     typeof focus.directory === "string" &&
+    focus.directory.startsWith("/") &&
     count(focus.pid) &&
+    (focus.pid as number) >= 1 &&
+    (focus.pid as number) <= 2 ** 31 - 1 &&
     count(focus.at) &&
     oneOf(["rex", "tmux", "herdr", "none"], focus.multiplexer) &&
     (focus.source === undefined ||

@@ -6,7 +6,8 @@
 //! [`ConnectionState`] change as an [`Update`]. An [`Adapter`] turns the stream's events into
 //! Activity, and each reconnect into a Gap. [`fetch_backfill`] loads a session family's earlier
 //! calls as a [`Backfill`], and a [`BackfillGate`] folds it before the live events that arrive
-//! meanwhile.
+//! meanwhile. [`follow_session`] runs them for the followed session family and sends each change
+//! as [`Followed`]; [`TESTED_VERSION`] is the version the header doesn't warn about.
 
 mod adapter;
 mod backfill;
@@ -16,7 +17,7 @@ mod stream;
 
 pub use adapter::Adapter;
 pub use backfill::{BACKFILL_CAP, Backfill, BackfillGate, Released, fetch_backfill};
-pub use follower::{Follow, FollowConfig, Followed, Target, follow_session};
+pub use follower::{Follow, FollowConfig, Followed, SessionIds, Target, follow_session};
 pub use stream::{ConnectionState, StreamLimits, Update, follow};
 
 /// The `OpenCode` version the adapter is tested against.

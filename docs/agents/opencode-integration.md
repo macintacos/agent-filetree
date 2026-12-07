@@ -46,7 +46,9 @@ These rules govern the OpenCode adapter in the Rust crates, the reporter plugin 
 - **Re-root on `session.moved`.** A moved session reports its new directory in this event.
 - **Rediscover on every reconnect.** The service's port and password change when it
   restarts. OpenCode doesn't replay events from the gap on resubscribe, so the adapter
-  signals a Gap and the tree rescans.
+  signals a Gap and the tree rescans. While a root is followed, the follower also reloads
+  that family's Backfill, which seeds sessions created in the gap and brings back its
+  calls.
 - **Authenticate as `opencode`.** The event stream and every other route take Basic auth
   with the user `opencode` and the service file's password; any other user gets 401.
 - **Treat 30 s of silence as a dead stream.** The service sends a `: heartbeat` comment
@@ -61,7 +63,9 @@ them before live events.
 - **Use the session routes.** All take Basic auth; times are epoch-ms numbers. The message
   routes are experimental in 2.4.5.
   - `GET /api/session/{sessionID}` returns `{ "data": Info }`, with `id`, optional
-    `parentID` and `location.directory`.
+    `parentID` and `location.directory`. `fetch_backfill` follows `parentID` up to the top
+    session and loads that session's family, so a manual run never follows a subagent as
+    its root.
   - `GET /api/session?parentID={id}` returns direct children only, so walk the tree
     breadth-first. Follow `cursor.next` by sending `cursor=<next>` alone: a session cursor
     carries its filters.

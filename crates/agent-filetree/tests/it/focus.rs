@@ -45,6 +45,7 @@ async fn assert_quiet(focus: &mut mpsc::Receiver<Focus>) {
 }
 
 fn scratch() -> tempfile::TempDir {
+    // macOS's `$TMPDIR` pushes socket paths past the 103-byte limit.
     tempfile::Builder::new().tempdir_in("/tmp").unwrap()
 }
 

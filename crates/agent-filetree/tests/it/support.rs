@@ -20,7 +20,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 
 use base64::prelude::{BASE64_STANDARD, Engine as _};
@@ -306,6 +306,7 @@ pub struct FakeOpenCode {
     password: String,
     subscriptions: Arc<AtomicUsize>,
     requests: Arc<Mutex<Vec<String>>>,
+    held: Arc<Mutex<HashMap<String, mpsc::Receiver<()>>>>,
     stopping: Arc<AtomicBool>,
     open_connections: Arc<Mutex<Vec<TcpStream>>>,
     accept_loop: Option<JoinHandle<()>>,
@@ -318,6 +319,7 @@ struct Service {
     routes: HashMap<String, String>,
     subscriptions: Arc<AtomicUsize>,
     requests: Arc<Mutex<Vec<String>>>,
+    held: Arc<Mutex<HashMap<String, mpsc::Receiver<()>>>>,
 }
 
 impl FakeOpenCode {
@@ -334,12 +336,14 @@ impl FakeOpenCode {
         let addr = listener.local_addr().unwrap();
         let subscriptions = Arc::new(AtomicUsize::new(0));
         let requests = Arc::new(Mutex::new(Vec::new()));
+        let held = Arc::new(Mutex::new(HashMap::new()));
         let service = Service {
             auth: format!("Basic {}", basic_credential(password)),
             stream,
             routes,
             subscriptions: Arc::clone(&subscriptions),
             requests: Arc::clone(&requests),
+            held: Arc::clone(&held),
         };
         let stopping = Arc::new(AtomicBool::new(false));
         let open_connections = Arc::new(Mutex::new(Vec::new()));
@@ -363,10 +367,19 @@ impl FakeOpenCode {
             password: password.to_owned(),
             subscriptions,
             requests,
+            held,
             stopping,
             open_connections,
             accept_loop: Some(accept_loop),
         }
+    }
+
+    /// Holds the answer to the next request for `target` until the returned sender sends or
+    /// drops; other requests are answered meanwhile.
+    pub fn hold_route(&self, target: &str) -> mpsc::Sender<()> {
+        let (release, held) = mpsc::channel();
+        self.held.lock().unwrap().insert(target.to_owned(), held);
+        release
     }
 
     /// Every authorized request target this fake has answered, in order.
@@ -459,11 +472,22 @@ fn answer(conn: &TcpStream, service: &Service) -> bool {
             ),
             |body| ("200 OK", body.as_str()),
         );
-        let _ = write!(
-            conn,
+        let response = format!(
             "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
             body.len()
         );
+        match service.held.lock().unwrap().remove(&target) {
+            Some(released) => {
+                let mut conn = conn.try_clone().unwrap();
+                thread::spawn(move || {
+                    let _ = released.recv();
+                    let _ = conn.write_all(response.as_bytes());
+                });
+            }
+            None => {
+                let _ = conn.write_all(response.as_bytes());
+            }
+        }
         false
     } else {
         let _ = conn.write_all(b"HTTP/1.1 401 Unauthorized\r\ncontent-type: application/json\r\ncontent-length: 64\r\nconnection: close\r\n\r\n{\"_tag\":\"UnauthorizedError\",\"message\":\"Authentication required\"}");

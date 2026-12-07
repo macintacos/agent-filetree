@@ -68,6 +68,8 @@ pub struct Glyphs {
     pub pending: &'static str,
     /// A truncated name.
     pub ellipsis: &'static str,
+    /// Joins related words in a label.
+    pub separator: &'static str,
     /// The help overlay's frame.
     pub border: border::Set<'static>,
     badges: Badges,
@@ -147,6 +149,7 @@ static NERD: Glyphs = Glyphs {
     guide: "\u{2502}",         // box drawings light vertical
     pending: "\u{2026}",       // horizontal ellipsis
     ellipsis: "\u{2026}",      // horizontal ellipsis
+    separator: "\u{b7}",       // middle dot
     border: border::ROUNDED,
     badges: Badges {
         read: "\u{f06e}",      // nf-fa-eye
@@ -194,6 +197,7 @@ static PLAIN: Glyphs = Glyphs {
     guide: "\u{2502}",         // box drawings light vertical
     pending: "\u{2026}",       // horizontal ellipsis
     ellipsis: "\u{2026}",      // horizontal ellipsis
+    separator: "\u{b7}",       // middle dot
     border: border::ROUNDED,
     badges: Badges {
         read: "\u{25cb}",      // white circle
@@ -216,6 +220,7 @@ static TEXT: Glyphs = Glyphs {
     guide: "|",
     pending: ".",
     ellipsis: "~",
+    separator: "-",
     border: border::Set {
         top_left: "+",
         top_right: "+",

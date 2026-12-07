@@ -200,6 +200,23 @@ async fn stops_paging_once_the_cap_is_reached() {
 }
 
 #[tokio::test]
+async fn a_child_loads_its_root_family() {
+    let server = FakeOpenCode::start_with_routes(
+        PASSWORD,
+        b"",
+        family(&IDS, &[settled("call_root", 1)], Some(&[])),
+    );
+
+    let backfill = fetch_backfill(&client(&server), CHILD, BACKFILL_CAP)
+        .await
+        .unwrap();
+
+    assert_eq!(backfill.root(), ROOT);
+    let released = release(backfill);
+    assert!(released.backfill.iter().any(|a| a.call_id == "call_root"));
+}
+
+#[tokio::test]
 async fn a_missing_session_fails_the_fetch() {
     let server = FakeOpenCode::start_with_routes(PASSWORD, b"", HashMap::new());
     let client = client(&server);

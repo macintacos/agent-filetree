@@ -29,48 +29,6 @@ fn pane_channel_vectors() {
 }
 
 #[test]
-fn check_accepts_every_valid_example() {
-    for case in cases("contracts/focus-valid.jsonl") {
-        let focus: Focus = serde_json::from_value(case.value).expect("parses");
-        assert_eq!(focus.check(), Ok(()), "{}", case.case);
-    }
-    for line in fixture_lines("opencode/focus-state-files.jsonl") {
-        let focus: Focus = serde_json::from_str(&line).expect("parses");
-        assert_eq!(focus.check(), Ok(()), "{line}");
-    }
-}
-
-type Break = (&'static str, fn(&mut Focus));
-
-#[test]
-fn check_rejects_contract_breaks() {
-    let valid: Focus = serde_json::from_value(json!({
-        "agent": "opencode",
-        "pane": "%3",
-        "sessionId": "ses_child",
-        "rootSessionId": "ses_root",
-        "directory": "/work/repo",
-        "pid": 1,
-        "at": 1,
-        "multiplexer": "tmux",
-    }))
-    .expect("parses");
-    let breaks: [Break; 5] = [
-        ("root without a session", |f| f.session_id = None),
-        ("session without a root", |f| f.root_session_id = None),
-        ("relative directory", |f| f.directory = "work/repo".into()),
-        ("pid 0", |f| f.pid = 0),
-        ("pid past i32::MAX", |f| f.pid = 2_147_483_648),
-    ];
-
-    for (name, change) in breaks {
-        let mut focus = valid.clone();
-        change(&mut focus);
-        assert!(focus.check().is_err(), "{name}: accepted");
-    }
-}
-
-#[test]
 fn recorded_focus_round_trips() {
     let file = "opencode/focus-state-files.jsonl";
     for (index, line) in fixture_lines(file).iter().enumerate() {

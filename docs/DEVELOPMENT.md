@@ -97,10 +97,11 @@ model turns, so it stays out of `check` and CI.
 The companion reads the default service file,
 `${XDG_STATE_HOME:-~/.local/state}/opencode/service.json`. Its `--service-file <path>`
 flag points it at another one, such as the sandbox's. The log records each connection
-change at `info` and each event's type at `debug`:
+change at `info` and each event's type at `debug`. Without `--pane`, it follows the most
+recently active root session under `--root`:
 
 ```sh
-mise run opencode-sandbox -- sh -c 'cargo run -q -p agent-filetree -- --service-file "$OPENCODE_SANDBOX_SERVICE_FILE" --log-level debug'
+mise run opencode-sandbox -- sh -c 'cargo run -q -p agent-filetree -- --service-file "$OPENCODE_SANDBOX_SERVICE_FILE" --root "$OPENCODE_SANDBOX_DIR" --log-level debug'
 ```
 
 ## Logs

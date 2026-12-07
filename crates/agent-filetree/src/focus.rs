@@ -49,7 +49,7 @@ async fn follow_until_closed(
                 let Ok(Some(line)) = line else { break };
                 match accept(&line, &channel.pane) {
                     Ok(next) => send_new(focus, &mut last_sent, next).await?,
-                    Err(reason) => tracing::warn!(reason, "ignoring a malformed Focus"),
+                    Err(reason) => tracing::warn!(%reason, "ignoring a malformed Focus"),
                 }
             }
         }
@@ -66,14 +66,13 @@ async fn follow_until_closed(
 }
 
 /// The Focus `line` holds, when it keeps the contract and names `pane`'s `OpenCode`.
-fn accept(line: &str, pane: &str) -> Result<Focus, &'static str> {
-    let focus: Focus = serde_json::from_str(line).map_err(|_| "not a Focus record")?;
-    focus.check()?;
+fn accept(line: &str, pane: &str) -> Result<Focus, String> {
+    let focus: Focus = serde_json::from_str(line).map_err(|error| error.to_string())?;
     if focus.agent != Agent::Opencode {
-        return Err("not an OpenCode Focus");
+        return Err("not an OpenCode Focus".to_owned());
     }
     if focus.pane != pane {
-        return Err("another pane's Focus");
+        return Err("another pane's Focus".to_owned());
     }
 
     Ok(focus)
@@ -85,8 +84,7 @@ async fn read_state_file(channel: &PaneChannel) -> Option<Focus> {
         .await
         .ok()?;
     let saved = accept(line.trim(), &channel.pane).ok()?;
-    // `check` bounds the pid to i32.
-    let pid = Pid::from_raw(i32::try_from(saved.pid).ok()?);
+    let pid = Pid::from_raw(i32::try_from(saved.pid).expect("decoding bounds the pid to i32"));
 
     is_running(pid).then_some(saved)
 }

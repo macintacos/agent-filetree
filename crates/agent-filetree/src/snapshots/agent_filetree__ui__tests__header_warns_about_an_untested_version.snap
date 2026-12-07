@@ -2,7 +2,7 @@
 source: crates/agent-filetree/src/ui.rs
 expression: terminal.backend()
 ---
-"agent-filetree      ses_abc  connected · OpenCode 2.5.0 untested"
+"agent-filetree      ses_abc  connected - OpenCode 2.5.0 untested"
 "+ .git                                                      5m  "
 "- crates                                          .     .   2h  "
 "| - core                                        41K  1.2k   2h  "

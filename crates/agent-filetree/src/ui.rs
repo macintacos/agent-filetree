@@ -239,10 +239,10 @@ fn split(area: Rect, position: PreviewPosition) -> [Rect; 2] {
 fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
     // tests/it/lifecycle.rs waits for this name as its first-frame signal.
     let name = root_name(app.root());
-    let labels = header_labels(app.session(), app.connection());
+    let labels = header_labels(app.glyphs(), app.session(), app.connection());
 
     let width = u16::try_from(labels.width()).unwrap_or(u16::MAX);
-    let fits = usize::from(area.width) > name.chars().count() + labels.width();
+    let fits = usize::from(area.width) > Span::raw(name.as_str()).width() + labels.width();
     if fits && width > 0 {
         let [left, right] =
             Layout::horizontal([Constraint::Fill(1), Constraint::Length(width)]).areas(area);
@@ -254,8 +254,13 @@ fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
 }
 
 /// The session's short id (or `no session`) and the connection state, muted; an untested
-/// `OpenCode` version draws in the warning colour with `untested` after it.
-fn header_labels(session: Option<&str>, connection: Option<&ConnectionState>) -> Line<'static> {
+/// `OpenCode` version draws in the warning colour with `untested` after it. Empty, session
+/// included, until the first connection state arrives.
+fn header_labels(
+    glyphs: &Glyphs,
+    session: Option<&str>,
+    connection: Option<&ConnectionState>,
+) -> Line<'static> {
     let Some(connection) = connection else {
         return Line::default();
     };
@@ -265,7 +270,10 @@ fn header_labels(session: Option<&str>, connection: Option<&ConnectionState>) ->
     match connection {
         ConnectionState::Connected { version } => {
             let version = printable(OsStr::new(version));
-            spans.push(Span::styled("connected · OpenCode ", theme::MUTED));
+            spans.push(Span::styled(
+                format!("connected {} OpenCode ", glyphs.separator),
+                theme::MUTED,
+            ));
             if version == TESTED_VERSION {
                 spans.push(Span::styled(version, theme::MUTED));
             } else {
@@ -383,9 +391,10 @@ mod tests {
     use ratatui_image::picker::{Picker, ProtocolType};
 
     use super::{
-        ConnectionState, Feed, TESTED_VERSION, draw, root_name, split, status_line, theme,
+        ConnectionState, Feed, TESTED_VERSION, draw, header_labels, root_name, split, status_line,
+        theme,
     };
-    use agent_filetree::opencode::{Followed, Target};
+    use agent_filetree::opencode::{Followed, SessionIds, Target};
 
     use crate::app::{App, AppEvent, Notice, Sections, actions, flow_for_event, flow_for_input};
     use crate::test_fs::{self, MemFs};
@@ -677,8 +686,10 @@ mod tests {
     fn session(id: Option<&str>) -> Followed {
         Followed::Target(Target {
             directory: PathBuf::from(test_fs::ROOT),
-            session_id: id.map(Into::into),
-            root_session_id: id.map(Into::into),
+            session: id.map(|id| SessionIds {
+                id: id.into(),
+                root: id.into(),
+            }),
         })
     }
 
@@ -740,6 +751,48 @@ mod tests {
         let text = terminal.backend().to_string();
         let header = text.lines().next().unwrap();
         assert_eq!(header.trim_matches('"').trim_end(), "agent-filetree");
+    }
+
+    #[test]
+    fn a_narrow_header_keeps_a_wide_root_name_whole() {
+        let root = PathBuf::from("/work/日本語のプロジェクト名前です");
+        let tree = Tree::new(&root, SortOrder::default(), &MemFs::default()).unwrap();
+        let mut app = app(tree);
+        flow_for_event(
+            &mut app,
+            AppEvent::Followed(connected(TESTED_VERSION)),
+            &test_fs::fixture_fs(),
+        );
+
+        let terminal = render_at(&mut app, 64);
+
+        let text = terminal.backend().to_string();
+        let header = text.lines().next().unwrap();
+        assert!(header.contains("で"), "{header}");
+        assert!(!header.contains("connected"), "{header}");
+    }
+
+    #[test]
+    fn the_header_separator_comes_from_the_glyph_set() {
+        let connection = ConnectionState::Connected {
+            version: TESTED_VERSION.into(),
+        };
+        let separator = |set: GlyphSet| {
+            header_labels(set.glyphs(), None, Some(&connection))
+                .spans
+                .iter()
+                .map(|span| span.content.to_string())
+                .collect::<String>()
+                .contains(&format!("connected {} OpenCode", set.glyphs().separator))
+        };
+
+        assert_eq!(GlyphSet::Text.glyphs().separator, "-");
+        assert_eq!(GlyphSet::Plain.glyphs().separator, "\u{b7}");
+        assert!(
+            [GlyphSet::Nerd, GlyphSet::Plain, GlyphSet::Text]
+                .into_iter()
+                .all(separator)
+        );
     }
 
     #[test]

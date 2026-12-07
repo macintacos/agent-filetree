@@ -19,7 +19,9 @@ pub struct ChannelPaths {
 
 /// Names a pane's socket and state file in `dir` as the agents' reporters do: the pane id
 /// made file-safe, or a hash of it when the socket path would pass [`MAX_SOCKET_PATH_BYTES`].
-/// `None` when even the hashed socket path is too long.
+/// `None` when even the hashed socket path is too long. Mirrors `channelPaths` in
+/// `plugins/opencode/reporter/channel.ts`; `tests/fixtures/contracts/pane-channels.jsonl`
+/// pins both.
 #[must_use]
 pub fn channel_paths(dir: &Path, pane: &str) -> Option<ChannelPaths> {
     // JavaScript's regex replaces each UTF-16 code unit, so one char may become two `_`.
@@ -47,7 +49,7 @@ pub fn channel_paths(dir: &Path, pane: &str) -> Option<ChannelPaths> {
 
 /// The session a pane shows, as the agent's reporter last saw it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", try_from = "FocusJson")]
 pub struct Focus {
     pub agent: Agent,
     /// The multiplexer's pane id; under Rex, a block id such as `block:…`.
@@ -73,25 +75,54 @@ pub struct Focus {
     pub ended: bool,
 }
 
-impl Focus {
-    /// The rules serde can't state: ids null together, an absolute directory, a pid kill(2)
-    /// can probe.
-    ///
-    /// # Errors
-    ///
-    /// The rule the Focus breaks.
-    pub fn check(&self) -> Result<(), &'static str> {
-        if self.session_id.is_some() != self.root_session_id.is_some() {
+/// [`Focus`] as it arrives, before the rules serde can't state: ids null together, an
+/// absolute directory, a pid kill(2) can probe.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FocusJson {
+    agent: Agent,
+    pane: String,
+    session_id: Option<String>,
+    root_session_id: Option<String>,
+    directory: PathBuf,
+    pid: u32,
+    at: u64,
+    multiplexer: Multiplexer,
+    #[serde(default)]
+    source: Option<Source>,
+    #[serde(default)]
+    transcript_path: Option<PathBuf>,
+    #[serde(default)]
+    ended: bool,
+}
+
+impl TryFrom<FocusJson> for Focus {
+    type Error = &'static str;
+
+    fn try_from(json: FocusJson) -> Result<Self, Self::Error> {
+        if json.session_id.is_some() != json.root_session_id.is_some() {
             return Err("sessionId and rootSessionId must be null together");
         }
-        if !self.directory.is_absolute() {
+        if !json.directory.is_absolute() {
             return Err("directory must be absolute");
         }
-        if self.pid == 0 || i32::try_from(self.pid).is_err() {
+        if json.pid == 0 || i32::try_from(json.pid).is_err() {
             return Err("pid must be between 1 and i32::MAX");
         }
 
-        Ok(())
+        Ok(Self {
+            agent: json.agent,
+            pane: json.pane,
+            session_id: json.session_id,
+            root_session_id: json.root_session_id,
+            directory: json.directory,
+            pid: json.pid,
+            at: json.at,
+            multiplexer: json.multiplexer,
+            source: json.source,
+            transcript_path: json.transcript_path,
+            ended: json.ended,
+        })
     }
 }
 

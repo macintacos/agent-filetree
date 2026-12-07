@@ -4,14 +4,15 @@ use std::time::Duration;
 
 use agent_filetree::focus::{PaneChannel, follow_pane};
 use agent_filetree::opencode::{
-    ConnectionState, Follow, FollowConfig, Followed, StreamLimits, Target, follow_session,
+    ConnectionState, Follow, FollowConfig, Followed, SessionIds, StreamLimits, Target,
+    follow_session,
 };
 use agent_filetree_core::{Activity, Agent, Focus, Gap, Phase, channel_paths};
 use serde_json::json;
 use tokio::sync::mpsc;
 use tokio::time::timeout;
 
-use crate::support::{FakeOpenCode, FakeReporter, FamilyIds, family, info, settled};
+use crate::support::{FakeOpenCode, FakeReporter, FamilyIds, family, info, messages_path, settled};
 
 const PASSWORD: &str = "follower-secret";
 const PANE: &str = "block:1";
@@ -84,6 +85,7 @@ async fn start(
 /// A reporter for `PANE`, and the `Follow` that reads it. Bind the directory first so it
 /// outlives the reporter, whose shutdown connects to its socket.
 fn reporter() -> (tempfile::TempDir, FakeReporter, Follow) {
+    // macOS's `$TMPDIR` pushes socket paths past the 103-byte limit.
     let dir = tempfile::Builder::new().tempdir_in("/tmp").unwrap();
     let paths = channel_paths(dir.path(), PANE).unwrap();
     let reporter = FakeReporter::bind(&paths.socket);
@@ -107,8 +109,10 @@ fn focus_line(session: Option<&str>, root: Option<&str>, dir: &str) -> String {
 fn target(dir: &str, session: Option<&str>, root: Option<&str>) -> Target {
     Target {
         directory: PathBuf::from(dir),
-        session_id: session.map(str::to_owned),
-        root_session_id: root.map(str::to_owned),
+        session: session.zip(root).map(|(id, root)| SessionIds {
+            id: id.to_owned(),
+            root: root.to_owned(),
+        }),
     }
 }
 
@@ -483,4 +487,122 @@ async fn an_unreadable_commit_asks_for_a_git_rescan() {
             .any(|a| a.commit.as_deref() == Some("abc1234"))
     );
     assert_eq!(next_but_connection(&mut run.out).await, Followed::GitRescan);
+}
+
+#[tokio::test]
+async fn a_root_switch_drops_the_superseded_backfill() {
+    let mut routes = family(
+        &FamilyIds {
+            root: A,
+            child: A_CHILD,
+            dir: DIR_A,
+        },
+        &[settled("call_a_old", 1)],
+        None,
+    );
+    routes.extend(family(
+        &FamilyIds {
+            root: B,
+            child: "ses_b_child",
+            dir: DIR_B,
+        },
+        &[settled("call_b_old", 2)],
+        None,
+    ));
+    let server = FakeOpenCode::start_with_routes(PASSWORD, b"", routes);
+    let release_a = server.hold_route(&messages_path(A));
+    let (_socket_dir, reporter, follow) = reporter();
+    let mut run = start(&server, follow, unreadable).await;
+
+    reporter.publish(&focus_line(Some(A), Some(A), DIR_A));
+    next_target(&mut run.out).await;
+    reporter.publish(&focus_line(Some(B), Some(B), DIR_B));
+    next_target(&mut run.out).await;
+    push_all(&server, &read_call(B, DIR_B, "call_b_live", 10));
+    drop(release_a);
+
+    let first = match next_but_connection(&mut run.out).await {
+        Followed::Activity(batch) => batch,
+        other => panic!("expected Activity, got {other:?}"),
+    };
+    assert_eq!(calls(&first)[0], "call_b_old");
+    let mut all = first;
+    if !all.iter().any(|a| a.call_id == "call_b_live") {
+        all.extend(activity_until(&mut run.out, "call_b_live").await);
+    }
+    assert_eq!(calls(&all), ["call_b_old", "call_b_live"]);
+    assert_no_activity(&mut run.out).await;
+}
+
+#[tokio::test]
+async fn a_reconnect_reloads_the_followed_family() {
+    let server = FakeOpenCode::start_with_routes(PASSWORD, b"", routes_for_a_and_b());
+    let (_socket_dir, reporter, follow) = reporter();
+    let mut run = start(&server, follow, unreadable).await;
+    reporter.publish(&focus_line(Some(A), Some(A), DIR_A));
+    next_target(&mut run.out).await;
+
+    drop(server);
+    let family_ids = FamilyIds {
+        root: A,
+        child: A_CHILD,
+        dir: DIR_A,
+    };
+    let restarted = FakeOpenCode::start_with_routes(
+        PASSWORD,
+        b"",
+        family(&family_ids, &[], Some(&[settled("call_gap", 3)])),
+    );
+    restarted.write_service_file(&run.service_file);
+    while !matches!(next(&mut run.out).await, Followed::EventsLost(_)) {}
+    push_all(&restarted, &read_call(A_CHILD, DIR_A, "call_child", 30));
+
+    let activity = activity_until(&mut run.out, "call_child").await;
+    assert_eq!(calls(&activity), ["call_gap", "call_child"]);
+    assert!(activity.iter().all(|a| a.root_session_id == A));
+}
+
+#[tokio::test]
+async fn manual_run_follows_the_root_of_a_child_seen_first() {
+    let (_dir, root, project) = manual_root();
+    let mut routes = family(
+        &FamilyIds {
+            root: "ses_r2",
+            child: "ses_c2",
+            dir: &project,
+        },
+        &[],
+        Some(&[]),
+    );
+    routes.extend([root_list(&[])]);
+    let server = FakeOpenCode::start_with_routes(PASSWORD, b"", routes);
+    let mut run = start(&server, Follow::Under(root), unreadable).await;
+
+    push_all(&server, &read_call("ses_c2", &project, "call_c2", 10));
+
+    assert_eq!(
+        next_target(&mut run.out).await,
+        target(&project, Some("ses_c2"), Some("ses_c2"))
+    );
+    assert_eq!(
+        next_target(&mut run.out).await,
+        target(&project, Some("ses_r2"), Some("ses_r2"))
+    );
+    let activity = activity_until(&mut run.out, "call_c2").await;
+    assert!(activity.iter().all(|a| a.root_session_id == "ses_r2"));
+}
+
+#[tokio::test]
+async fn manual_run_reports_the_connection_before_listing_roots() {
+    let (_dir, root, _project) = manual_root();
+    let (list, body) = root_list(&[]);
+    let server =
+        FakeOpenCode::start_with_routes(PASSWORD, b"", HashMap::from([(list.clone(), body)]));
+    let _release = server.hold_route(&list);
+    let mut run = start(&server, Follow::Under(root), unreadable).await;
+
+    assert!(matches!(
+        next(&mut run.out).await,
+        Followed::Connection(ConnectionState::Connected { .. })
+    ));
 }

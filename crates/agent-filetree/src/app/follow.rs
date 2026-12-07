@@ -65,22 +65,23 @@ pub(super) fn followed(app: &mut App, followed: Followed, fs: &impl Fs) -> Flow 
 
 /// Re-roots on a session's directory and shows its family; the home screen keeps the tree.
 fn show(app: &mut App, target: Target, fs: &impl Fs) {
-    app.session = target.session_id;
-
-    let Some(root) = target.root_session_id else {
+    let Some(session) = target.session else {
+        app.session = None;
         return;
     };
+    app.session = Some(session.id);
 
     if target.directory != app.root() && app.re_root(&target.directory, None, fs) {
         app.clear_root_views();
     }
-    app.store.show(&root);
+    app.store.show(&session.root);
 }
 
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
 
+    use agent_filetree::opencode::SessionIds;
     use agent_filetree_core::{Agent, Gap, Kind, Outcome, Phase};
 
     use super::*;
@@ -116,8 +117,10 @@ mod tests {
     fn target(directory: PathBuf, session: Option<&str>) -> Followed {
         Followed::Target(Target {
             directory,
-            session_id: session.map(Into::into),
-            root_session_id: session.map(Into::into),
+            session: session.map(|id| SessionIds {
+                id: id.into(),
+                root: id.into(),
+            }),
         })
     }
 

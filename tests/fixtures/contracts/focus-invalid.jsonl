@@ -7,3 +7,8 @@
 {"case":"negative time","value":{"agent":"opencode","pane":"%3","sessionId":"ses_root","rootSessionId":"ses_root","directory":"/work/repo","pid":4242,"at":-1,"multiplexer":"tmux"}}
 {"case":"ended is a string","value":{"agent":"opencode","pane":"%3","sessionId":"ses_root","rootSessionId":"ses_root","directory":"/work/repo","pid":4242,"at":1796585746746,"multiplexer":"tmux","ended":"yes"}}
 {"case":"not an object","value":"opencode"}
+{"case":"session without a root","value":{"agent":"opencode","pane":"%3","sessionId":"ses_root","rootSessionId":null,"directory":"/work/repo","pid":4242,"at":1796585746746,"multiplexer":"tmux"}}
+{"case":"root without a session","value":{"agent":"opencode","pane":"%3","sessionId":null,"rootSessionId":"ses_root","directory":"/work/repo","pid":4242,"at":1796585746746,"multiplexer":"tmux"}}
+{"case":"relative directory","value":{"agent":"opencode","pane":"%3","sessionId":"ses_root","rootSessionId":"ses_root","directory":"work/repo","pid":4242,"at":1796585746746,"multiplexer":"tmux"}}
+{"case":"pid 0","value":{"agent":"opencode","pane":"%3","sessionId":"ses_root","rootSessionId":"ses_root","directory":"/work/repo","pid":0,"at":1796585746746,"multiplexer":"tmux"}}
+{"case":"pid past i32::MAX","value":{"agent":"opencode","pane":"%3","sessionId":"ses_root","rootSessionId":"ses_root","directory":"/work/repo","pid":2147483648,"at":1796585746746,"multiplexer":"tmux"}}
