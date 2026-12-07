@@ -3,10 +3,10 @@ source: crates/agent-filetree/src/ui/jump.rs
 expression: "render(Some(&labels), 0, 30)"
 ---
 "agent-filetree                "
-"+ .git                    5m  "
-"- crates                  2h  "
-"| - core                  2h  "
-"| | * CLAUDE.md           1w  "
+"+ .git                      5m"
+"- crates                    2h"
+"| - core                    2h"
+"| | * CLAUDE.md             1w"
 "+ Recent folders ------------+"
 "|  + ~ても長いフォルダの名前 |" Hidden by multi-width symbols: [(7, " "), (9, " "), (11, " "), (13, " "), (15, " "), (17, " "), (19, " "), (21, " "), (23, " "), (25, " "), (27, " ")]
 "+---- <CR> jump  <Esc> close +"

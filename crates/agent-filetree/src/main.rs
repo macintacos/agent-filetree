@@ -18,6 +18,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use agent_filetree::config::{self, Config};
 use agent_filetree::focus::{self, PaneChannel};
+use agent_filetree::git_status::GitReader;
 use agent_filetree::grep::Grepper;
 use agent_filetree::keymap::Keymap;
 use agent_filetree::launch::Launcher;
@@ -44,6 +45,8 @@ use crate::cli::Cli;
 
 /// How long the cursor rests on a file before the preview loads it.
 const PREVIEW_DEBOUNCE: Duration = Duration::from_millis(100);
+/// How often git status is read again with no request; the backstop for missed changes.
+const GIT_POLL: Duration = Duration::from_secs(5);
 /// How long the terminal has to say which image protocol it speaks.
 const IMAGE_QUERY_TIMEOUT_MS: i32 = 500;
 
@@ -199,6 +202,7 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, sources: Sources) -> anyh
         events_tx.clone(),
         AppEvent::Changed,
     ));
+    let git = spawn_git_reader(&mut producers, events_tx.clone());
     // Lives until run_tui returns, after the terminal is restored; dropping it stops each
     // worker, which ends its forwarder.
     let mut workers = event_loop::Workers {
@@ -209,6 +213,7 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, sources: Sources) -> anyh
         recent,
         watcher,
         launcher: Launcher::new(env::var_os("REX_BLOCK")),
+        git,
     };
 
     if let Some(pid) = cli.parent_pid {
@@ -252,6 +257,14 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, sources: Sources) -> anyh
     std::mem::forget(terminal);
 
     result
+}
+
+/// Starts the git worker and forwards its reads into the loop's events.
+fn spawn_git_reader(producers: &mut JoinSet<()>, events: mpsc::Sender<AppEvent>) -> GitReader {
+    let (git, reads) = GitReader::spawn(GIT_POLL, commits::run_git);
+    producers.spawn_blocking(event_loop::forward(reads, events, AppEvent::GitRead));
+
+    git
 }
 
 /// Asks the terminal which image protocol it speaks, falling back to half-blocks.

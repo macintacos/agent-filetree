@@ -4,6 +4,7 @@ mod commits;
 mod config;
 mod focus;
 mod follower;
+mod git_status;
 mod grep;
 mod lifecycle;
 mod opencode;

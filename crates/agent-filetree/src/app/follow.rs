@@ -6,7 +6,7 @@ use std::path::Path;
 use agent_filetree::opencode::{Followed, Target};
 use agent_filetree::tree::Fs;
 use agent_filetree::watch::Changes;
-use agent_filetree_core::Activity;
+use agent_filetree_core::{Activity, Kind, Phase};
 
 use super::{App, Flow};
 
@@ -23,6 +23,10 @@ pub(super) fn followed(app: &mut App, followed: Followed, fs: &impl Fs) -> Flow 
                 app.store.apply(activity);
             }
             tracing::debug!(calls = batch.len(), "folded activity into the store");
+
+            if batch.iter().any(changes_git) {
+                app.request_git();
+            }
 
             let folders = batch
                 .iter()
@@ -63,6 +67,12 @@ pub(super) fn followed(app: &mut App, followed: Followed, fs: &impl Fs) -> Flow 
     }
 }
 
+/// Whether a finished call may have changed what git reports.
+fn changes_git(activity: &Activity) -> bool {
+    matches!(activity.phase, Phase::Succeeded | Phase::Failed)
+        && matches!(activity.kind, Kind::Write | Kind::Shell | Kind::Git)
+}
+
 /// Re-roots on a session's directory and shows its family; the home screen keeps the tree.
 fn show(app: &mut App, target: Target, fs: &impl Fs) {
     let Some(session) = target.session else {
@@ -82,14 +92,21 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use agent_filetree::opencode::SessionIds;
-    use agent_filetree_core::{Agent, Gap, Kind, Outcome, Phase};
+    use agent_filetree_core::{Agent, Gap, Outcome};
 
     use super::*;
     use crate::app::tests::app;
     use crate::app::{AppEvent, flow_for_event};
     use crate::test_fs::{self, ROOT};
 
-    fn read(phase: Phase) -> Activity {
+    fn activity(kind: Kind, phase: Phase) -> Activity {
+        let tool = match kind {
+            Kind::Read => "read",
+            Kind::Write => "edit",
+            Kind::Search => "grep",
+            Kind::Shell | Kind::Git => "bash",
+            Kind::Other => "other",
+        };
         Activity {
             agent: Agent::Opencode,
             session_id: "ses_a".into(),
@@ -98,8 +115,8 @@ mod tests {
             agent_id: None,
             agent_type: None,
             call_id: "call_1".into(),
-            tool: "read".into(),
-            kind: Kind::Read,
+            tool: tool.into(),
+            kind,
             write_kind: None,
             git_action: None,
             commit: None,
@@ -132,7 +149,10 @@ mod tests {
     fn focus_re_roots_and_shows_its_family() {
         let mut app = app();
         let crates = Path::new(ROOT).join("crates");
-        follow(&mut app, Followed::Activity(vec![read(Phase::Started)]));
+        follow(
+            &mut app,
+            Followed::Activity(vec![activity(Kind::Read, Phase::Started)]),
+        );
 
         let flow = follow(&mut app, target(crates.clone(), Some("ses_a")));
 
@@ -156,7 +176,10 @@ mod tests {
         let mut app = app();
         follow(&mut app, target(PathBuf::from(ROOT), Some("ses_a")));
 
-        follow(&mut app, Followed::Activity(vec![read(Phase::Succeeded)]));
+        follow(
+            &mut app,
+            Followed::Activity(vec![activity(Kind::Read, Phase::Succeeded)]),
+        );
 
         let feed = &app.store.shown().unwrap().feed;
         assert_eq!(feed.len(), 1);
@@ -166,7 +189,10 @@ mod tests {
     #[test]
     fn lost_events_end_calls_in_progress() {
         let mut app = app();
-        follow(&mut app, Followed::Activity(vec![read(Phase::Started)]));
+        follow(
+            &mut app,
+            Followed::Activity(vec![activity(Kind::Read, Phase::Started)]),
+        );
         let gap = Gap {
             agent: Agent::Opencode,
             from: 1,
@@ -177,5 +203,38 @@ mod tests {
 
         let feed = &app.store.family("ses_a").unwrap().feed;
         assert_eq!(feed[0].outcome, Outcome::Unknown);
+    }
+
+    #[test]
+    fn a_write_or_a_commit_asks_for_git_and_a_read_does_not() {
+        let mut app = app();
+        app.take_git_request();
+
+        for (kind, phase, asks) in [
+            (Kind::Read, Phase::Succeeded, false),
+            (Kind::Write, Phase::Started, false),
+            (Kind::Write, Phase::Succeeded, true),
+            (Kind::Shell, Phase::Failed, true),
+            (Kind::Git, Phase::Succeeded, true),
+        ] {
+            follow(&mut app, Followed::Activity(vec![activity(kind, phase)]));
+
+            assert_eq!(app.take_git_request().is_some(), asks, "{kind:?} {phase:?}");
+        }
+    }
+
+    #[test]
+    fn lost_events_ask_for_git() {
+        let mut app = app();
+        app.take_git_request();
+        let gap = Gap {
+            agent: Agent::Opencode,
+            from: 1,
+            to: 2,
+        };
+
+        follow(&mut app, Followed::EventsLost(gap));
+
+        assert_eq!(app.take_git_request(), Some(PathBuf::from(ROOT)));
     }
 }

@@ -166,9 +166,9 @@ impl App {
     /// Re-roots the tree at `dir`, with the cursor on `keep` when the new tree holds it, else on
     /// the first row; the old tree's expansion and git statuses are not carried over. Logs and
     /// returns false, leaving the tree as it is, when `dir` cannot be listed.
-    // ponytail: graft the old subtree if users miss its expansion; EXC-2476's git-status
-    // source must re-supply statuses after a re-root, and the watcher's git folder stays the
-    // startup repository's.
+    // ponytail: graft the old subtree if users miss its expansion. The watcher's git folder
+    // stays the startup repository's, so after a re-root into another repo only the git poll
+    // sees its commits.
     pub(super) fn re_root(&mut self, dir: &Path, keep: Option<&Path>, fs: &impl Fs) -> bool {
         let tree = match Tree::new(dir, self.tree.sort(), fs) {
             Ok(tree) => tree,
@@ -179,6 +179,8 @@ impl App {
         };
         let keep = keep.and_then(|path| tree.find(path));
         self.tree = tree;
+        self.repo = None;
+        self.request_git();
 
         self.refresh_rows(keep);
         // refresh_rows keeps the old index without a keep; a new root starts at the top.

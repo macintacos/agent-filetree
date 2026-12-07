@@ -3,11 +3,11 @@ source: crates/agent-filetree/src/ui/search.rs
 expression: terminal.backend()
 ---
 "agent-filetree                          "
-"- crates                  .     .   2h  "
-"| - core                41K  1.2k   2h  "
-"| | * CLAUDE.md        600B   100   1w  "
-"| | . lib.rs            41K     .   2h  "
-"| . Cargo.toml         900B   100   5d  "
+"- crates                    .     .   2h"
+"| - core                  41K  1.2k   2h"
+"| | * CLAUDE.md          600B   100   1w"
+"| | . lib.rs              41K     .   2h"
+"| . Cargo.toml           900B   100   5d"
 "No activity yet                         "
 "                                        "
 "                                        "

@@ -74,7 +74,14 @@ viewer, peek
 **Active region**: The tree or the preview, whichever the Move keys act on. _Avoid_: Focus
 (Focus is already a term), active pane, current window
 
+**Branch row**: The row showing the root's branch or detached HEAD, its commits ahead of
+and behind its upstream, and the count of changed entries. _Avoid_: Status line (the
+Git/GitHub status line, a different row)
+
 ### Tree
+
+**Git status**: A path's state in git as the Git column shows it; a folder shows its
+strongest entry's. _Avoid_: VCS status
 
 **Folder scan**: The background count of a folder's total bytes and lines. It skips
 gitignored files, `.git/`, `node_modules/` and `target/`, and shows blank when the folder

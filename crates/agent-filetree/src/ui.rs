@@ -7,12 +7,15 @@ mod preview_view;
 mod search;
 mod tree_view;
 
+pub use tree_view::diff_line;
+
 use std::ffi::OsStr;
 use std::num::NonZeroU16;
 use std::path::Path;
 use std::time::SystemTime;
 
 use agent_filetree::config::Section;
+use agent_filetree::git_status::{Branch, Head};
 use agent_filetree::keymap::Keymap;
 use agent_filetree::opencode::{ConnectionState, TESTED_VERSION};
 use agent_filetree::preview::PreviewPosition;
@@ -50,7 +53,8 @@ impl Section for Feed {
     const NAME: &'static str = "feed";
 }
 
-/// Draws the header, tree, activity feed and footer (the `g/` or `/` line while a search is
+/// Draws the header, the branch row while the root is in a repo, the tree (with its git
+/// columns only in a repo), activity feed and footer (the `g/` or `/` line while a search is
 /// active, with the terminal cursor in its open prompt), the hits list below the tree while it
 /// shows, and the jump picker then the help overlay over them when open; `now` dates the tree's
 /// ages. Records the tree area's height with `App::set_viewport`, so scrolling knows the page
@@ -59,8 +63,9 @@ impl Section for Feed {
 /// tree area, less the list, and the preview's area with `App::set_areas`, so clicks and the
 /// wheel know what they hit.
 pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
-    let [header, tree, feed, footer] = Layout::vertical([
+    let [header, branch, tree, feed, footer] = Layout::vertical([
         Constraint::Length(1),
+        Constraint::Length(u16::from(app.repo().is_some())),
         Constraint::Fill(1),
         Constraint::Length(app.feed_height().get()),
         Constraint::Length(1),
@@ -68,6 +73,9 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     .areas(frame.area());
 
     draw_header(frame, app, header);
+    if let Some(repo) = app.repo() {
+        frame.render_widget(branch_line(app.glyphs(), &repo.branch), branch);
+    }
 
     let tree = if app.grep().is_list_open() {
         let [tree, list] =
@@ -97,6 +105,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
             now,
             matcher: app.search().matcher(),
             marks: app.marks(),
+            repo: app.repo(),
         },
         tree,
     );
@@ -291,6 +300,38 @@ fn header_labels(
     Line::from(spans)
 }
 
+/// The branch name, or the detached marker and short commit; then commits ahead and behind
+/// the upstream and the count of changed entries, each left out when zero.
+fn branch_line(glyphs: &Glyphs, branch: &Branch) -> Line<'static> {
+    let (mark, name) = match &branch.head {
+        Head::Branch(name) => (glyphs.branch, name),
+        Head::Detached(commit) => (glyphs.detached, commit),
+    };
+    let mut spans = vec![Span::styled(
+        format!("{mark} {}", printable(OsStr::new(name))),
+        theme::BRANCH,
+    )];
+
+    let (ahead, behind) = branch.ahead_behind.unwrap_or_default();
+    for (glyph, count) in [(glyphs.ahead, ahead), (glyphs.behind, behind)] {
+        if count > 0 {
+            spans.push(Span::styled(format!(" {glyph}{count}"), theme::MUTED));
+        }
+    }
+    if branch.dirty > 0 {
+        spans.push(Span::styled(
+            format!(" {} ", glyphs.separator),
+            theme::MUTED,
+        ));
+        spans.push(Span::styled(
+            format!("{} changed", branch.dirty),
+            theme::BRANCH_DIRTY,
+        ));
+    }
+
+    Line::from(spans)
+}
+
 /// A session id's last 8 characters, printable.
 fn short_id(id: &str) -> String {
     let id = printable(OsStr::new(id));
@@ -370,7 +411,11 @@ fn overlay_block<'a>(glyphs: &Glyphs, title: &'a str, hint: &'a str) -> Block<'a
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
     use std::path::{Path, PathBuf};
+
+    use agent_filetree::git_status::{Branch, GitRead, Head, LineCounts, Repo};
+    use agent_filetree::tree::GitStatus;
 
     use agent_filetree::config::Config;
     use agent_filetree::keymap::{KeySequence, Keymap};
@@ -802,6 +847,64 @@ mod tests {
             "evil[2Jname"
         );
         assert_eq!(root_name(Path::new("/work/evil\u{9b}2Jname")), "evil2Jname");
+    }
+
+    /// The fixture app after a read that puts it in a repo on `head`.
+    fn in_repo(head: Head, ahead_behind: Option<(u64, u64)>, dirty: usize) -> App {
+        let mut app = app(test_fs::fixture());
+        let read = GitRead {
+            root: PathBuf::from(test_fs::ROOT),
+            repo: Some(Repo {
+                branch: Branch {
+                    head,
+                    ahead_behind,
+                    dirty,
+                },
+                statuses: HashMap::from([(PathBuf::from("modified.rs"), GitStatus::Modified)]),
+                line_counts: HashMap::from([(
+                    PathBuf::from("modified.rs"),
+                    LineCounts {
+                        added: 12,
+                        deleted: 3,
+                    },
+                )]),
+            }),
+        };
+        flow_for_event(&mut app, AppEvent::GitRead(read), &test_fs::fixture_fs());
+        app
+    }
+
+    #[test]
+    fn branch_row_shows_ahead_behind_and_the_dirty_count() {
+        let mut app = in_repo(Head::Branch("main".into()), Some((2, 1)), 3);
+
+        insta::assert_snapshot!(render_at(&mut app, 60).backend());
+    }
+
+    #[test]
+    fn branch_row_shows_a_detached_head() {
+        let mut app = in_repo(Head::Detached("1a2b3c4".into()), None, 0);
+
+        insta::assert_snapshot!(render_at(&mut app, 60).backend());
+    }
+
+    #[test]
+    fn branch_row_shows_a_clean_branch_without_an_upstream() {
+        let mut app = in_repo(Head::Branch("feature/x\u{1b}[2J".into()), None, 0);
+
+        insta::assert_snapshot!(render_at(&mut app, 60).backend());
+    }
+
+    #[test]
+    fn outside_a_repo_the_branch_row_and_git_column_hide() {
+        let mut app = app(test_fs::fixture());
+        let read = GitRead {
+            root: PathBuf::from(test_fs::ROOT),
+            repo: None,
+        };
+        flow_for_event(&mut app, AppEvent::GitRead(read), &test_fs::fixture_fs());
+
+        insta::assert_snapshot!(render_at(&mut app, 60).backend());
     }
 
     #[test]

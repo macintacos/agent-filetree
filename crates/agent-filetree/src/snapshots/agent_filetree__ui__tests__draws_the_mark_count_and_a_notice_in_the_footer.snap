@@ -3,11 +3,11 @@ source: crates/agent-filetree/src/ui.rs
 expression: terminal.backend()
 ---
 "w                                               "
-". f096                           1B        now  "
-". f097                           1B        now  "
-". f098                           1B        now  "
-". f099                           1B        now  "
-". f100                           1B        now  "
+". f096                             1B        now"
+". f097                             1B        now"
+". f098                             1B        now"
+". f099                             1B        now"
+". f100                             1B        now"
 "No activity yet                                 "
 "                                                "
 "                                                "

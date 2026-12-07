@@ -3,9 +3,9 @@ source: crates/agent-filetree/src/ui/grep.rs
 expression: terminal.backend()
 ---
 "agent-filetree                          "
-"+ .git                              5m  "
-"- crates                  .     .   2h  "
-"| - core                41K  1.2k   2h  "
+"+ .git                                5m"
+"- crates                    .     .   2h"
+"| - core                  41K  1.2k   2h"
 ". searching                             "
 "                                        "
 "No activity yet                         "

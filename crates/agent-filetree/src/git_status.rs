@@ -1,0 +1,541 @@
+//! Reads git status for the tree: each path's status, line counts and the branch.
+
+use std::collections::HashMap;
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use crate::tree::{GitStatus, status_rank};
+
+/// Runs git in a folder and returns its stdout, as [`crate::commits::run_git`] does.
+pub type GitRunner = fn(&Path, &[&str]) -> anyhow::Result<Vec<u8>>;
+
+/// One read of the repo holding the root: its branch, and each path's status and line counts,
+/// root-relative.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Repo {
+    /// HEAD, its upstream distance and the count of changed entries.
+    pub branch: Branch,
+    /// Root-relative; a folder carries its strongest entry's status.
+    pub statuses: HashMap<PathBuf, GitStatus>,
+    /// Root-relative files changed against HEAD; binary files are left out.
+    pub line_counts: HashMap<PathBuf, LineCounts>,
+}
+
+/// What the branch row shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Branch {
+    pub head: Head,
+    /// Commits (ahead, behind) the upstream; `None` without one.
+    pub ahead_behind: Option<(u64, u64)>,
+    /// Every changed, untracked and conflicted entry in the repo; ignored ones don't count.
+    pub dirty: usize,
+}
+
+/// What HEAD points at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Head {
+    /// A branch's short name, such as main.
+    Branch(String),
+    /// The commit's first seven hex digits.
+    Detached(String),
+}
+
+/// Lines a file adds and deletes against HEAD.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LineCounts {
+    pub added: u64,
+    pub deleted: u64,
+}
+
+/// `git status --porcelain=v2 -z --branch` output: the branch and each entry, repo-relative.
+#[must_use]
+pub fn parse_status(porcelain: &[u8]) -> (Branch, Vec<(PathBuf, GitStatus)>) {
+    let (mut oid, mut name, mut ahead_behind) = (String::new(), None, None);
+    let mut entries = Vec::new();
+    let mut dirty = 0;
+
+    let mut records = porcelain.split(|&b| b == 0);
+    while let Some(record) = records.next() {
+        if let Some(header) = record.strip_prefix(b"# ") {
+            let header = String::from_utf8_lossy(header);
+            if let Some(value) = header.strip_prefix("branch.oid ") {
+                oid = value.chars().take(7).collect();
+            } else if let Some(value) = header.strip_prefix("branch.head ") {
+                name = Some(value.to_owned());
+            } else if let Some(value) = header.strip_prefix("branch.ab +")
+                && let Some((ahead, behind)) = value.split_once(" -")
+            {
+                ahead_behind = ahead.parse().ok().zip(behind.parse().ok());
+            }
+            continue;
+        }
+
+        let entry = match record.first() {
+            Some(b'1') => xy_and_path(record, 9).map(|(xy, path)| (ordinary_status(xy), path)),
+            Some(b'2') => {
+                // A rename's original path follows as its own field.
+                records.next();
+                xy_and_path(record, 10).map(|(_, path)| (GitStatus::Renamed, path))
+            }
+            Some(b'u') => xy_and_path(record, 11).map(|(_, path)| (GitStatus::Conflicted, path)),
+            Some(b'?') => record.get(2..).map(|path| (GitStatus::Untracked, path)),
+            Some(b'!') => record.get(2..).map(|path| (GitStatus::Ignored, path)),
+            _ => None,
+        };
+        let Some((status, path)) = entry else {
+            continue;
+        };
+        if status != GitStatus::Ignored {
+            dirty += 1;
+        }
+        entries.push((path_from(path), status));
+    }
+
+    let head = match name {
+        Some(name) if name != "(detached)" => Head::Branch(name),
+        _ => Head::Detached(oid),
+    };
+
+    (
+        Branch {
+            head,
+            ahead_behind,
+            dirty,
+        },
+        entries,
+    )
+}
+
+/// `git diff --numstat -z` output, repo-relative; a rename keys by its new path, and
+/// binary or zero/zero lines (a pure rename or mode change) are left out.
+#[must_use]
+pub fn parse_numstat(numstat: &[u8]) -> Vec<(PathBuf, LineCounts)> {
+    let mut counts = Vec::new();
+
+    let mut fields = numstat.split(|&b| b == 0);
+    while let Some(line) = fields.next() {
+        let mut parts = line.splitn(3, |&b| b == b'\t');
+        let (Some(added), Some(deleted), Some(path)) = (parts.next(), parts.next(), parts.next())
+        else {
+            continue;
+        };
+        let path = if path.is_empty() {
+            // A rename: old path, then new.
+            fields.next();
+            fields.next().unwrap_or_default()
+        } else {
+            path
+        };
+        if let (Some(added), Some(deleted)) = (parse_count(added), parse_count(deleted))
+            && (added, deleted) != (0, 0)
+        {
+            counts.push((path_from(path), LineCounts { added, deleted }));
+        }
+    }
+
+    counts
+}
+
+/// The entries under `prefix`, made relative to it, with every ancestor folder given its
+/// strongest non-ignored entry's status.
+#[must_use]
+pub fn root_statuses(
+    prefix: &Path,
+    entries: Vec<(PathBuf, GitStatus)>,
+) -> HashMap<PathBuf, GitStatus> {
+    // ponytail: folders only roll up, so the files inside a wholly untracked or ignored
+    // folder carry no letter; pass git's whole-folder entries to the tree to push them down.
+    // A folder whose contents are all ignored, but which no pattern names, isn't marked whole.
+    let mut statuses = HashMap::new();
+    let mut keep_strongest = |path: &Path, status: GitStatus| {
+        statuses
+            .entry(path.to_path_buf())
+            .and_modify(|held: &mut GitStatus| {
+                if status_rank(Some(status)) < status_rank(Some(*held)) {
+                    *held = status;
+                }
+            })
+            .or_insert(status);
+    };
+
+    for (path, status) in entries {
+        let Ok(path) = path.strip_prefix(prefix) else {
+            continue;
+        };
+        keep_strongest(path, status);
+        if status != GitStatus::Ignored {
+            for folder in path.ancestors().skip(1) {
+                if !folder.as_os_str().is_empty() {
+                    keep_strongest(folder, status);
+                }
+            }
+        }
+    }
+
+    statuses
+}
+
+/// The repo holding `root`, seen from it; `Ok(None)` when `root` is in no work tree.
+///
+/// # Errors
+///
+/// When `git status` or `git diff-index` fails inside a work tree.
+pub fn read(root: &Path, git: GitRunner) -> anyhow::Result<Option<Repo>> {
+    // --no-optional-locks: a rewritten index reaches the watcher as a git change and asks for
+    // another read.
+    let Ok(prefix) = git(root, &["--no-optional-locks", "rev-parse", "--show-prefix"]) else {
+        return Ok(None);
+    };
+    let prefix = path_from(prefix.strip_suffix(b"\n").unwrap_or(&prefix));
+
+    let porcelain = git(
+        root,
+        &[
+            "--no-optional-locks",
+            "status",
+            "--porcelain=v2",
+            "-z",
+            "--branch",
+            // Explicit, to override the user's status.* config.
+            "--untracked-files=normal",
+            "--ignored=matching",
+            "--renames",
+        ],
+    )?;
+    let (branch, entries) = parse_status(&porcelain);
+
+    let unborn = porcelain
+        .split(|&b| b == 0)
+        .any(|record| record == b"# branch.oid (initial)");
+    let numstat = if unborn {
+        Vec::new()
+    } else {
+        // Plumbing: porcelain diff refreshes the index even under --no-optional-locks.
+        git(
+            root,
+            &[
+                "--no-optional-locks",
+                "diff-index",
+                "--numstat",
+                "-z",
+                "-M",
+                "HEAD",
+                "--",
+            ],
+        )?
+    };
+    let line_counts = parse_numstat(&numstat)
+        .into_iter()
+        .filter_map(|(path, counts)| Some((path.strip_prefix(&prefix).ok()?.to_path_buf(), counts)))
+        .collect();
+
+    Ok(Some(Repo {
+        branch,
+        statuses: root_statuses(&prefix, entries),
+        line_counts,
+    }))
+}
+
+/// What one read found for `root`; `repo` is `None` outside a work tree.
+#[derive(Debug)]
+pub struct GitRead {
+    pub root: PathBuf,
+    pub repo: Option<Repo>,
+}
+
+/// One background thread that reads the newest submitted root, and again every `poll`.
+/// Dropping it joins the thread.
+#[derive(Debug)]
+pub struct GitReader {
+    jobs: Option<Sender<PathBuf>>,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl GitReader {
+    /// Starts the thread; each read it sends arrives on the returned receiver.
+    #[must_use]
+    pub fn spawn(poll: Duration, git: GitRunner) -> (GitReader, Receiver<GitRead>) {
+        let (jobs, queue) = mpsc::channel::<PathBuf>();
+        let (results, reads) = mpsc::channel();
+
+        // ponytail: reads the whole repo per burst and per poll; `--ignored` bypasses the
+        // untracked cache, so read ignored entries less often if a large repo lags.
+        let worker = thread::spawn(move || {
+            let mut current_root: Option<PathBuf> = None;
+            let mut last_sent: Option<Option<Repo>> = None;
+            loop {
+                let requested = match queue.recv_timeout(poll) {
+                    Ok(root) => {
+                        current_root = Some(queue.try_iter().last().unwrap_or(root));
+                        true
+                    }
+                    Err(RecvTimeoutError::Timeout) => false,
+                    Err(RecvTimeoutError::Disconnected) => return,
+                };
+                let Some(root) = &current_root else {
+                    continue;
+                };
+                let repo = match read(root, git) {
+                    Ok(repo) => repo,
+                    Err(error) => {
+                        tracing::warn!(%error, root = %root.display(), "reading git status");
+                        continue;
+                    }
+                };
+                if !requested && last_sent.as_ref() == Some(&repo) {
+                    continue;
+                }
+                last_sent = Some(repo.clone());
+                let read = GitRead {
+                    root: root.clone(),
+                    repo,
+                };
+                if results.send(read).is_err() {
+                    return;
+                }
+            }
+        });
+
+        let reader = GitReader {
+            jobs: Some(jobs),
+            worker: Some(worker),
+        };
+
+        (reader, reads)
+    }
+
+    /// Asks for a read of `root`; a burst of requests coalesces into one read.
+    pub fn submit(&self, root: PathBuf) {
+        if let Some(jobs) = &self.jobs {
+            // Fails only after the worker panicked, when nothing would run it.
+            let _ = jobs.send(root);
+        }
+    }
+}
+
+impl Drop for GitReader {
+    fn drop(&mut self) {
+        self.jobs.take();
+        if let Some(worker) = self.worker.take() {
+            // A worker panic was already reported by the panic hook.
+            let _ = worker.join();
+        }
+    }
+}
+
+/// Splits a record into `field_count` space-separated fields and returns its `XY` and its path,
+/// the last field, which may itself hold spaces.
+fn xy_and_path(record: &[u8], field_count: usize) -> Option<(&[u8], &[u8])> {
+    let mut parts = record.splitn(field_count, |&b| b == b' ');
+    let xy = parts.nth(1)?;
+    let path = parts.nth(field_count - 3)?;
+
+    Some((xy, path))
+}
+
+fn ordinary_status(xy: &[u8]) -> GitStatus {
+    match xy {
+        [b'A', _] => GitStatus::Added,
+        [b'D', _] | [_, b'D'] => GitStatus::Deleted,
+        _ => GitStatus::Modified,
+    }
+}
+
+fn parse_count(count: &[u8]) -> Option<u64> {
+    std::str::from_utf8(count).ok()?.parse().ok()
+}
+
+fn path_from(bytes: &[u8]) -> PathBuf {
+    PathBuf::from(OsStr::from_bytes(bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    const SAMPLE: &[u8] = b"# branch.oid 1234567890abcdef1234567890abcdef12345678\0\
+# branch.head main\0\
+# branch.upstream origin/main\0\
+# branch.ab +2 -1\0\
+1 .M N... 100644 100644 100644 aaaa aaaa src/main.rs\0\
+1 A. N... 000000 100644 100644 0000 bbbb new file.rs\0\
+1 D. N... 100644 000000 000000 cccc 0000 gone.rs\0\
+2 R. N... 100644 100644 100644 dddd dddd R100 new name.txt\0old name.txt\0\
+u UU N... 100644 100644 100644 100644 eeee ffff 0000 conflict.txt\0\
+? line\nbreak.txt\0\
+? build/\0\
+! target/\0";
+
+    const NUMSTAT: &[u8] = b"3\t1\tsrc/main.rs\0\
+-\t-\timage.png\0\
+0\t2\t\0old name.txt\0new name.txt\0";
+
+    fn entries(porcelain: &[u8]) -> HashMap<PathBuf, GitStatus> {
+        parse_status(porcelain).1.into_iter().collect()
+    }
+
+    fn replace(haystack: &[u8], from: &str, to: &str) -> Vec<u8> {
+        String::from_utf8(haystack.to_vec())
+            .unwrap()
+            .replace(from, to)
+            .into_bytes()
+    }
+
+    #[test]
+    fn parses_each_record_kind() {
+        let entries = entries(SAMPLE);
+
+        for (path, status) in [
+            ("src/main.rs", GitStatus::Modified),
+            ("new file.rs", GitStatus::Added),
+            ("gone.rs", GitStatus::Deleted),
+            ("conflict.txt", GitStatus::Conflicted),
+            ("build", GitStatus::Untracked),
+            ("target", GitStatus::Ignored),
+        ] {
+            assert_eq!(entries.get(Path::new(path)), Some(&status), "{path}");
+        }
+    }
+
+    #[test]
+    fn parses_a_rename_and_paths_with_spaces_and_newlines() {
+        let entries = entries(SAMPLE);
+
+        assert_eq!(
+            entries.get(Path::new("new name.txt")),
+            Some(&GitStatus::Renamed)
+        );
+        assert_eq!(entries.get(Path::new("old name.txt")), None);
+        assert_eq!(
+            entries.get(Path::new("line\nbreak.txt")),
+            Some(&GitStatus::Untracked)
+        );
+    }
+
+    #[test]
+    fn parses_the_branch_headers() {
+        assert_eq!(
+            parse_status(SAMPLE).0,
+            Branch {
+                head: Head::Branch("main".into()),
+                ahead_behind: Some((2, 1)),
+                dirty: 7,
+            }
+        );
+
+        let detached = replace(SAMPLE, "# branch.head main", "# branch.head (detached)");
+        assert_eq!(
+            parse_status(&detached).0.head,
+            Head::Detached("1234567".into())
+        );
+
+        let no_upstream = replace(
+            &replace(SAMPLE, "# branch.upstream origin/main\0", ""),
+            "# branch.ab +2 -1\0",
+            "",
+        );
+        assert_eq!(parse_status(&no_upstream).0.ahead_behind, None);
+    }
+
+    #[test]
+    fn parses_numstat_with_binaries_and_renames() {
+        let counts: HashMap<_, _> = parse_numstat(NUMSTAT).into_iter().collect();
+
+        assert_eq!(
+            counts,
+            HashMap::from([
+                (
+                    PathBuf::from("src/main.rs"),
+                    LineCounts {
+                        added: 3,
+                        deleted: 1
+                    }
+                ),
+                (
+                    PathBuf::from("new name.txt"),
+                    LineCounts {
+                        added: 0,
+                        deleted: 2
+                    }
+                ),
+            ])
+        );
+    }
+
+    fn path_bytes() -> impl Strategy<Value = Vec<u8>> {
+        proptest::collection::vec(any::<u8>().prop_filter("no NUL", |&b| b != 0), 1..40)
+    }
+
+    proptest! {
+        #[test]
+        fn any_bytes_parse_without_panicking(bytes in any::<Vec<u8>>()) {
+            let _ = parse_status(&bytes);
+            let _ = parse_numstat(&bytes);
+        }
+
+        #[test]
+        fn any_path_survives_an_ordinary_record(path in path_bytes()) {
+            let record = [b"1 .M N... 100644 100644 100644 aaaa aaaa ".as_slice(), &path].concat();
+            prop_assert_eq!(parse_status(&record).1, vec![(path_from(&path), GitStatus::Modified)]);
+        }
+
+        #[test]
+        fn any_path_survives_a_rename_record(path in path_bytes()) {
+            let record = [
+                b"2 R. N... 100644 100644 100644 dddd dddd R100 ".as_slice(),
+                &path,
+                b"\0old",
+            ]
+            .concat();
+            prop_assert_eq!(parse_status(&record).1, vec![(path_from(&path), GitStatus::Renamed)]);
+        }
+
+        #[test]
+        fn any_path_survives_a_numstat_rename(path in path_bytes()) {
+            let line = [b"1\t2\t\0old\0".as_slice(), &path, b"\0"].concat();
+            prop_assert_eq!(
+                parse_numstat(&line),
+                vec![(path_from(&path), LineCounts { added: 1, deleted: 2 })]
+            );
+        }
+    }
+
+    #[test]
+    fn numstat_leaves_out_a_change_with_no_lines() {
+        assert_eq!(parse_numstat(b"0\t0\tscript.sh\0"), vec![]);
+    }
+
+    #[test]
+    fn rolls_entries_up_from_under_the_root() {
+        let entries = || {
+            vec![
+                (PathBuf::from("src/a/b.rs"), GitStatus::Modified),
+                (PathBuf::from("src/a/new.rs"), GitStatus::Untracked),
+                (PathBuf::from("src/c.rs"), GitStatus::Added),
+                (PathBuf::from("src/target"), GitStatus::Ignored),
+                (PathBuf::from("docs/x.md"), GitStatus::Modified),
+            ]
+        };
+
+        assert_eq!(
+            root_statuses(Path::new("src/"), entries()),
+            HashMap::from([
+                (PathBuf::from("a/b.rs"), GitStatus::Modified),
+                (PathBuf::from("a/new.rs"), GitStatus::Untracked),
+                (PathBuf::from("a"), GitStatus::Modified),
+                (PathBuf::from("c.rs"), GitStatus::Added),
+                (PathBuf::from("target"), GitStatus::Ignored),
+            ])
+        );
+        assert_eq!(
+            root_statuses(Path::new(""), entries()).get(Path::new("docs")),
+            Some(&GitStatus::Modified)
+        );
+    }
+}

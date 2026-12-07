@@ -21,6 +21,7 @@ pub use scan::{
     CancelToken, SCAN_WORKERS, ScanDone, ScanJob, ScanLimits, ScanState, Scanner, Totals,
 };
 pub(crate) use scan::{HEAVY_DIRS, looks_binary, walker};
+pub(crate) use sort::status_rank;
 pub use sort::{GitStatus, SortOrder};
 
 /// [`Tree::expand_all`] expands folders at row depths `0..=EXPAND_ALL_MAX_DEPTH`. Depth 0
@@ -513,6 +514,12 @@ impl Tree {
         self.resort();
     }
 
+    /// The git status snapshot, keyed by root-relative path.
+    #[must_use]
+    pub fn git_statuses(&self) -> &HashMap<PathBuf, GitStatus> {
+        &self.statuses
+    }
+
     /// Replaces the git status snapshot, keyed by root-relative path.
     pub fn set_git_statuses(&mut self, statuses: HashMap<PathBuf, GitStatus>) {
         self.statuses = statuses;
@@ -670,7 +677,9 @@ impl Tree {
             .find(|&id| self.node(id).name == name)
     }
 
-    fn relative_path(&self, id: NodeId) -> PathBuf {
+    /// `id`'s path below the root; empty for the root itself.
+    #[must_use]
+    pub fn relative_path(&self, id: NodeId) -> PathBuf {
         let mut names = Vec::new();
         let mut current = id;
         while let Some(parent) = self.node(current).parent {
