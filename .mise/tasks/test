@@ -7,6 +7,7 @@ cargo test --workspace --locked
 for plugin_dir in plugins/opencode/*/; do
 	(cd "$plugin_dir" && bun test)
 done
+bun test ./scripts/
 mise run docs-map-test
 mise run scrub-test
 mise run try-test

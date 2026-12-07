@@ -19,7 +19,7 @@ docs: Edit every doc the change affects
   every key and what it does > keys
   feature parity rows > parity
   settled decisions > adr
-  this router and its landscape > documentation-rules
+  this router, its landscape and the docs gate's paths > documentation-rules
   Rust rules > rust-rules
   TUI rules > tui-rules
   OpenCode integration rules > opencode-integration
@@ -113,8 +113,10 @@ change with it. Its pointer file says when and how to edit it.
   can change `docs/ARCHITECTURE.md` and the rule file the decision governs. See
   [adr](references/adr.md).
 - **`docs/agents/documentation-rules.md`**: this router and landscape, read by agents
-  changing any doc. It holds one exit and one bullet per doc. Adding, removing or renaming
-  a doc changes it. See [documentation-rules](references/documentation-rules.md).
+  changing any doc. It holds one exit and one bullet per doc, and the paths the docs gate
+  checks. Adding, removing or renaming a doc changes it, and so does a change to the
+  `USER_VISIBLE` table or `USER_DOCS` list in `scripts/docs-gate.ts`. See
+  [documentation-rules](references/documentation-rules.md).
 - **`docs/agents/rust-rules.md`**: rules for the Rust crates, read by agents changing
   `crates/`. It holds module seams, clocks and I/O, and the UI loop. A change to a seam
   also changes `docs/ARCHITECTURE.md`. See [agent-rules](references/agent-rules.md).
@@ -142,3 +144,37 @@ file), and for a rule file its `AGENTS.md` exit. A doc under `docs/` that serves
 reader task also gets a row in `docs/README.md`. `mise run docs-map` fails until the
 bullet and pointer exist. It doesn't read either `router` fence, so add the exit here and
 the `AGENTS.md` `Load` step by hand.
+
+## The docs gate
+
+The `docs gate` PR check keeps the user docs in step with the code. `scripts/docs-gate.ts`
+reads the PR's changed paths and fails when one is user-visible and no user doc changed.
+Its `USER_VISIBLE` table is the source of truth, and a path is reported under the first
+entry it matches. It gates:
+
+- CLI flags: `crates/agent-filetree/src/cli.rs`
+- config keys and defaults: `crates/agent-filetree/src/config.rs`,
+  `crates/agent-filetree/src/settings.rs`, `crates/agent-filetree/src/launch.rs`,
+  `crates/agent-filetree/src/preview.rs`
+- the OpenCode plugins, `/filetree`, its keybind, plugin options and the guard file
+  format: `plugins/opencode/*/*.ts`, `crates/core/src/guard.rs`
+- what the badges and the feed show: `crates/agent-filetree/src/ui/tree_view.rs`,
+  `crates/agent-filetree/src/ui/feed.rs`, `crates/agent-filetree/src/theme.rs`,
+  `crates/core/src/store.rs`
+- the keymap, the `?` overlay, and each feature's keys and config section:
+  `crates/agent-filetree/src/keymap.rs`, `crates/agent-filetree/src/ui/help.rs`,
+  `crates/agent-filetree/src/app.rs`, `crates/agent-filetree/src/app/**`
+
+A file that starts drawing, keying or configuring something a user doc describes joins its
+surface's entry, or a new entry, in the same change.
+
+The user docs are the script's `USER_DOCS`: `README.md`, `docs/keys.md` and
+`docs/config.md`. A new user page joins that list. `AGENTS.md`, `docs/DEVELOPMENT.md` and
+every other doc on the landscape is for agents or contributors, so changing one doesn't
+satisfy the gate.
+
+`*.test.ts` files never count, and nor does a path outside the table: integration tests,
+snapshots, fixtures, or a dependency-only bump (`Cargo.toml`, `Cargo.lock`, `mise.toml`,
+`mise.lock`, a plugin's `package.json` or `bun.lock`). The script sees only paths, so a
+test-only edit to a gated Rust file's inline `mod tests` trips the gate and takes the
+`docs-not-needed` label.

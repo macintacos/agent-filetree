@@ -117,3 +117,23 @@ from the map.
 
 When your change lands a piece a doc names as forthcoming, run
 `git grep -n <your issue id>` and rewrite each mention to describe what now exists.
+
+### The docs gate
+
+The `docs gate` PR check fails a PR that changes a user-visible path but none of the user
+docs: `README.md`, `docs/keys.md` and `docs/config.md`. A change needs a user doc when it
+changes a key binding or the `?` overlay, a config key or default, a CLI flag, either
+OpenCode plugin (`/filetree`, its keybind, plugin options or the guard file format), or
+what the badges and the feed show. Update that doc in the same change. A file that starts
+drawing, keying or configuring something a user doc describes joins the `USER_VISIBLE`
+table in `scripts/docs-gate.ts` in the same change.
+
+Apply `docs-not-needed` only when the change leaves every user doc accurate (a refactor, a
+test-only edit inside a gated file, a typo no doc quotes), with
+`gh pr edit <number> --add-label docs-not-needed`, and say in the PR body why every doc is
+still accurate. To check a branch before pushing, run
+`git diff --name-only origin/trunk... | bun scripts/docs-gate.ts`. For a stacked PR, use
+its base branch in place of `trunk`. To simulate the label, set `PR_LABELS` to a JSON
+array of label names, such as `PR_LABELS='["docs-not-needed"]'`; unset means no labels.
+Which paths count:
+[`docs/agents/documentation-rules.md` § The docs gate](docs/agents/documentation-rules.md#the-docs-gate).

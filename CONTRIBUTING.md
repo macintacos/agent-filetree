@@ -20,7 +20,11 @@ mise run setup
 
 ## Everyday tasks
 
-- `mise run check` runs everything CI runs. Run it before you push.
+- `mise run check` runs everything CI runs except the docs gate. Run it before you push.
+  The docs gate is a PR check that fails when a change to something a user sees updates
+  none of `README.md`, `docs/keys.md` and `docs/config.md`;
+  [AGENTS.md § The docs gate](AGENTS.md#the-docs-gate) has the local command and the
+  `docs-not-needed` label.
 - `mise run format` applies every formatter.
 - `mise run lint` runs every linter.
 - `mise run test` runs the Rust and Bun test suites and the repo checks' own tests.
