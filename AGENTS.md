@@ -15,8 +15,9 @@ TypeScript.
   `--server` pointed at a private instance: in a spike, the shared service was replaced
   while a newer `opencode run --server` targeted a private server (cause unconfirmed).
 - **Keep fixtures scrubbed.** A recorded fixture must hold no home paths, user names,
-  hostnames or other personal details, because the repo is public. EXC-2455 adds a scrub
-  check to `mise run check` that fails when one slips through.
+  hostnames or other personal details, because the repo is public. `mise run scrub`, part
+  of `mise run check`, fails when one slips through; put your own names and hostnames in
+  `.scrub-patterns` at the root of the main checkout, which is gitignored.
 - **Name parity rows in the PR body.** List the `docs/parity.md` rows your PR satisfies in
   its body. Leave `docs/parity.md` itself unedited, because EXC-2497 ticks every row in a
   single pass.
@@ -44,15 +45,19 @@ looks or how a key feels, in the PR body under "What to test".
 ## Verifying changes
 
 Run `mise run check` before you hand a change back. It runs `setup`, then `docs-map`,
-`lint` and `test`. The tasks also run alone:
+`scrub`, `lint` and `test`. The tasks also run alone:
 
 - `mise run setup`: installs the pinned tools and the Rust and Bun dependencies.
 - `mise run lint`: runs every linter through hk, the repo's git-hook and lint runner.
 - `mise run format`: applies every formatter, including rumdl's Markdown reflow.
-- `mise run test`: runs the Rust and Bun test suites, then `docs-map-test`.
+- `mise run test`: runs the Rust and Bun test suites, then `docs-map-test` and
+  `scrub-test`.
 - `mise run docs-map`: checks every doc is on the doc landscape and every crate and plugin
   is named in `docs/ARCHITECTURE.md`.
 - `mise run docs-map-test`: runs the docs-map check's own tests.
+- `mise run scrub`: checks every fixture under `tests/fixtures/` for personal data,
+  including the patterns in `.scrub-patterns`.
+- `mise run scrub-test`: runs the scrub check's own tests.
 
 The OpenCode tasks are local only and outside `check` and CI, because they need OpenCode
 and model credentials:

@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+#MISE description="Test the scrub check against throwaway fixture repos"
+# scrub-test — run .mise/tasks/scrub against throwaway fixture repos.
+#
+# Each case makes a repo with one committed clean fixture in a fresh temp directory, applies one
+# mutation, runs the check there, and asserts its exit status and that stderr names the class of
+# the match. A passing case must also print nothing. Prints one ok/FAIL line per case.
+#
+# Requires: git 2.31+
+# Exit codes:
+#   0  every case passed
+#   1  at least one case failed
+
+set -euo pipefail
+
+# Hooks and `git rebase --exec` export GIT_DIR, which would point the fixtures' `git init` at the caller's repo.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
+
+check="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/scrub"
+failed=0
+
+commit() {
+	git add -A
+	git -c user.name=fixture -c user.email=fixture@example.invalid commit -q -m fixture
+}
+
+write_fixture() {
+	mkdir -p tests/fixtures
+	echo '{"location":"/work/repo","paths":["/work/repo/src/a.txt"]}' >tests/fixtures/clean.jsonl
+	git init -q
+	commit
+}
+
+plant() {
+	echo "$1" >tests/fixtures/plant.txt
+}
+
+# mutate <case> — runs in the main repo; prints the directory the check runs in.
+mutate() {
+	case $1 in
+	clean) ;;
+	users_path) plant '{"path":"/Users/someone/x"}' ;;
+	home_path) plant '/home/someone/x' ;;
+	email) plant 'mail someone@example.com' ;;
+	authorization_header) plant 'Authorization: Bearer abc' ;;
+	authorization_json) plant '{"Authorization":"Bearer abc"}' ;;
+	password_value) plant '{"password":"hunter2"}' ;;
+	git_remote_scp) plant 'git@example.com:someone/repo.git' ;;
+	git_remote_https) plant 'https://example.com/someone/repo.git' ;;
+	tracked_plant) plant '{"path":"/Users/someone/x"}' && commit ;;
+	outside_fixtures) mkdir -p src && echo '/Users/someone/x' >src/notes.txt ;;
+	authorization_prose) plant 'Do not infer authorization for work' ;;
+	local_pattern) echo zzplanthost >.scrub-patterns && plant 'ZZPLANTHOST.local' ;;
+	local_pattern_blank_lines) printf 'zzplanthost\n\n   ' >.scrub-patterns ;;
+	local_pattern_from_worktree)
+		echo zzplanthost >.scrub-patterns
+		git worktree add -q ../linked
+		echo zzplanthost >../linked/tests/fixtures/plant.txt
+		echo ../linked
+		return
+		;;
+	esac
+	echo .
+}
+
+# run_case <mutation> <expected: pass|fail|error> [needle...] — error means exit 2.
+run_case() {
+	local mutation="$1" expected="$2" dir run_dir status needle ok=1
+	shift 2
+	dir="$(mktemp -d)"
+	mkdir "$dir/repo"
+	if [[ $mutation == not_a_repo ]]; then
+		mkdir -p "$dir/repo/tests/fixtures"
+		echo '{"location":"/work/repo"}' >"$dir/repo/tests/fixtures/clean.jsonl"
+		run_dir="$dir/repo"
+	else
+		run_dir="$dir/repo/$(cd "$dir/repo" && write_fixture && mutate "$mutation")"
+	fi
+	status=0
+	(cd "$run_dir" && "$check") 2>"$dir/stderr" >/dev/null || status=$?
+	case $expected in
+	pass) [[ $status -eq 0 && ! -s $dir/stderr ]] || ok=0 ;;
+	fail) [[ $status -eq 1 ]] || ok=0 ;;
+	error) [[ $status -eq 2 ]] || ok=0 ;;
+	esac
+	for needle in "$@"; do
+		grep -qF -- "$needle" "$dir/stderr" || ok=0
+	done
+	if grep -qi zzplanthost "$dir/stderr"; then
+		ok=0
+	fi
+	if [[ $ok -eq 1 ]]; then
+		echo "ok   $mutation"
+	else
+		echo "FAIL $mutation (exit $status)"
+		sed 's/^/     /' "$dir/stderr"
+		failed=1
+	fi
+	rm -rf "${dir:?}"
+}
+
+run_case clean pass
+run_case users_path fail 'tests/fixtures/plant.txt:1: home path'
+run_case home_path fail ': home path'
+run_case email fail ': email address'
+run_case authorization_header fail ': Authorization header'
+run_case authorization_json fail ': Authorization header'
+run_case password_value fail ': password value'
+run_case git_remote_scp fail ': git remote URL'
+run_case git_remote_https fail ': git remote URL'
+run_case tracked_plant fail ': home path'
+run_case outside_fixtures pass
+run_case authorization_prose pass
+run_case local_pattern fail ': a .scrub-patterns entry'
+run_case local_pattern_blank_lines pass
+run_case local_pattern_from_worktree fail ': a .scrub-patterns entry'
+run_case not_a_repo error 'scrub: git grep failed'
+
+exit "$failed"

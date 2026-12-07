@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Run the Rust and Bun test suites, then the docs-map check's tests"
+#MISE description="Run the Rust and Bun test suites, then the docs-map and scrub checks' tests"
 
 set -euo pipefail
 
@@ -9,3 +9,4 @@ for plugin_dir in plugins/opencode/*/; do
 	(cd "$plugin_dir" && bun test --pass-with-no-tests)
 done
 mise run docs-map-test
+mise run scrub-test

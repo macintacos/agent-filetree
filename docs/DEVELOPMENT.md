@@ -21,12 +21,14 @@ plugin under `plugins/opencode/`.
 
 | Task | What it runs |
 | --- | --- |
-| `mise run check` | `setup`, then `docs-map`, `lint` and `test`; run it before you open a PR |
+| `mise run check` | `setup`, then `docs-map`, `scrub`, `lint` and `test`; run it before you open a PR |
 | `mise run lint` | every linter, through `hk check --all` |
 | `mise run format` | every formatter, through `hk fix --all --no-stage` |
-| `mise run test` | the Rust and Bun test suites, then `docs-map-test` |
+| `mise run test` | the Rust and Bun test suites, then `docs-map-test` and `scrub-test` |
 | `mise run docs-map` | checks every doc is on the doc landscape and every crate and plugin is named in `docs/ARCHITECTURE.md` |
 | `mise run docs-map-test` | the docs-map check's own tests |
+| `mise run scrub` | checks every file under `tests/fixtures/` for home paths, email addresses, credentials, git remote URLs and the patterns in `.scrub-patterns` |
+| `mise run scrub-test` | the scrub check's own tests |
 | `mise run opencode-sandbox` | a throwaway private `opencode serve` with the guards plugin loaded; local only |
 | `mise run opencode-turn` | one cheap-model `opencode run` turn inside the sandbox, printing its NDJSON; local only |
 | `mise run test-opencode` | the live test: one turn in a fresh sandbox must emit tool events on its SSE stream, and the companion must stream live events through `--service-file` on a second turn; local only, not part of `check` or CI |
@@ -123,10 +125,14 @@ list in its `opencode.jsonc`, as a directory path.
 
 ## Fixtures
 
-EXC-2455 adds test fixtures under `tests/fixtures/` at the repo root. They are recorded
-from real sessions, so scrub every one of home paths, user names, hostnames and other
-personal details before you commit it. EXC-2455 adds a scrub check to `mise run check`. It
-reads your personal patterns from a gitignored local file.
+Test fixtures live under `tests/fixtures/` at the repo root. They are recorded from real
+sessions, so scrub every one of home paths, user names, hostnames and other personal
+details before you commit it. `mise run scrub`, which `mise run check` runs, fails on home
+paths, email addresses, `Authorization` headers, `password` values and git remote URLs in
+any file there, committed or not. Put your own names, handles and hostnames in
+`.scrub-patterns` at the root of the main checkout, one per line: the file is gitignored,
+every worktree reads it from there, and the check matches each line as a case-insensitive
+fixed string.
 
 Tests that need a git repo build one with `fixture_repo()` in
 `crates/agent-filetree/tests/it/support.rs`, which ignores your git config and any `GIT_*`

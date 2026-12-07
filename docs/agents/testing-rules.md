@@ -3,13 +3,14 @@
 *Audience: coding agents writing tests, fixtures or test servers.*
 
 These rules govern every test in the repo, the fixtures under `tests/fixtures/` at the
-repo root (added by EXC-2455), and the servers tests run against.
+repo root, and the servers tests run against.
 
 ## Fixtures
 
 - **Scrub every fixture.** A recorded fixture holds no home paths, user names, hostnames
-  or other personal details. EXC-2455 adds a scrub check to `mise run check`. It reads its
-  personal patterns from a gitignored local file, so the patterns never land in the repo.
+  or other personal details. `mise run scrub` checks every file under `tests/fixtures/` as
+  part of `mise run check`. It reads personal patterns from `.scrub-patterns` at the root
+  of the main checkout, which is gitignored, so the patterns never land in the repo.
 - **Build git fixtures with the shared builder.** `fixture_repo()` in
   `crates/agent-filetree/tests/it/support.rs` makes a scratch git repo with a rename;
   untracked, ignored and conflicted files; a binary; a PNG; a file over 1 MB; and good and
