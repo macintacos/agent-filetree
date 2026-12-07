@@ -174,7 +174,36 @@ fn resolve_root(root: &Path) -> anyhow::Result<PathBuf> {
 mod tests {
     use std::path::Path;
 
-    use super::resolve_root;
+    use agent_filetree::config::{Config, Section};
+    use agent_filetree::keymap::Keymap;
+    use agent_filetree::settings;
+
+    use super::{app, load_config, resolve_root, ui};
+
+    #[test]
+    fn the_documented_config_is_the_default() {
+        let doc = include_str!("../../../docs/config.md");
+        let (_, rest) = doc.split_once("```toml\n").expect("a toml block");
+        let (defaults, _) = rest.split_once("```").expect("a closed toml block");
+
+        let (keymap, feed) = load_config(defaults).unwrap();
+
+        assert_eq!(
+            keymap,
+            Keymap::load(&mut Config::new(""), app::ACTIONS).unwrap()
+        );
+        assert_eq!(feed, ui::Feed::default());
+        assert_default::<settings::Theme>(defaults);
+        assert_default::<settings::TreeColumns>(defaults);
+        assert_default::<settings::Shimmer>(defaults);
+        assert_default::<settings::AutoCollapse>(defaults);
+        assert_default::<settings::Preview>(defaults);
+        assert_default::<settings::Editor>(defaults);
+    }
+
+    fn assert_default<T: Section + Default + PartialEq + std::fmt::Debug>(text: &str) {
+        assert_eq!(Config::new(text).section::<T>().unwrap(), T::default());
+    }
 
     #[test]
     fn resolve_root_names_a_missing_root() {

@@ -96,3 +96,12 @@ limits, reveals a path, and flattens the visible rows. Two background threads sc
 sizes and line counts and send the results back as messages. Expanding and revealing list
 one folder at a time on the caller's thread, so `reveal` can return a row; recursive walks
 run on the two scan threads.
+
+At startup `main.rs` reads `${XDG_CONFIG_HOME:-~/.config}/agent-filetree/config.toml`.
+Before logging or the terminal starts, it takes each feature's section from
+`config::Config` (`src/config.rs`). It then builds the `Keymap` (`src/keymap.rs`) from
+each feature's `keymap::Action` constants. `Config::finish` rejects any table no feature
+took, and any bad key or value exits 1, before the terminal starts, naming the file and
+line. Sections of features not built yet live in `src/settings.rs` until their features
+land. The keys are listed in
+[config.md](config.md).

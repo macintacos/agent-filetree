@@ -14,6 +14,7 @@ docs: Edit every doc the change affects
   the docs index > docs-readme
   the system map and its modules > architecture
   setup, tasks, private servers, fixtures > development
+  config file keys and defaults > config
   feature parity rows > parity
   settled decisions > adr
   this router and its landscape > documentation-rules
@@ -32,6 +33,8 @@ docs-readme: Edit docs/README.md
 architecture: Edit docs/ARCHITECTURE.md
   > done
 development: Edit docs/DEVELOPMENT.md
+  > done
+config: Edit docs/config.md
   > done
 parity: Edit docs/parity.md
   > done
@@ -77,6 +80,10 @@ change with it. Its pointer file says when and how to edit it.
   contributors. It holds the commands and environment a contributor runs. A new or renamed
   mise task changes it and the `## Verifying changes` list in `AGENTS.md`. See
   [development](references/development.md).
+- **`docs/config.md`**: the config file reference, read by users tuning the companion and
+  by agents adding a setting or key action. It holds every section, key and default, and
+  the key notation. A feature that adds a config key or a key action changes it. See
+  [config](references/config.md).
 - **`docs/parity.md`**: the parity checklist against claude-code-filetree, the Claude Code
   file tree this project ports, read by reviewers and the issue that consolidates parity.
   It holds one row per feature and setting. Issues never edit it. See
