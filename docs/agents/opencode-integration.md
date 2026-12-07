@@ -155,9 +155,20 @@ them before live events.
 - **Protect the guard directory.** Deny edits and ask before shell commands naming it or
   its parent, even with no guards set, always folding case, so the agent cannot switch
   guards off.
-- **Send selections as an instructions entry.** The companion adds selected files to the
-  agent's context with `experimental.session.instructions.entry.put` and clears them with
-  `remove`. Each change adds a message to history, so debounce it.
+- **Send marked paths as an instructions entry.** The companion keeps one entry per
+  session under the fixed key `agent-filetree`. It reads the service file on every send,
+  so a restarted service's port and password are picked up. Each change adds a message to
+  history, so sends are debounced by about a second, and put and remove share one queue
+  where the latest wins. Neither PUT nor DELETE emits an event: the server appends
+  `session.instructions.updated`, whose `data.delta` holds the key `api/agent-filetree`,
+  at the start of the session's next turn. An unknown session is 404
+  `SessionNotFoundError`, and the entry survives a server restart. The routes:
+  - list: `GET /api/experimental/session/{sessionID}/instructions/entries`, 200 with
+    `[{key, value}]`.
+  - put: `PUT /api/experimental/session/{sessionID}/instructions/entries/{key}` with body
+    `{"value": "<text>"}`, 204; 413 when the value is too large.
+  - remove: `DELETE /api/experimental/session/{sessionID}/instructions/entries/{key}`,
+    204, also for a key never put.
 
 ## Servers
 

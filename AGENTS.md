@@ -69,7 +69,7 @@ and model credentials:
 - `mise run test-opencode`: checks one turn emits tool events on the private server's SSE
   stream, runs three guard turns (a guarded edit and an edit in the guard directory are
   denied; a shell command naming a guarded path asks), then runs the companion's live test
-  through `--service-file` on a fifth turn.
+  through `--service-file` on a fifth turn and its context-send test on a sixth.
 
 `mise run install` installs the companion with cargo, and `mise run try` opens an OpenCode
 TUI on the user's shared service with the reporter loaded. Both are for the user. Never

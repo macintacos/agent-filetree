@@ -55,6 +55,8 @@ expression: text
 "|  <Esc>         clear every mark              |"
 "|  y             copy the relative path        |"
 "|  Y             copy the absolute path        |"
+"|  a             send to the agent as context  |"
+"|  A             clear the agent's context     |"
 "|                                              |"
 "| Feed                                         |"
 "|  F             show or hide the feed         |"

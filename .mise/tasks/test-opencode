@@ -1,19 +1,21 @@
 #!/usr/bin/env bash
-#MISE description="Live test: five cheap-model turns on a private OpenCode server emit tool events, hit the guards plugin and stream through the companion (local only)"
-# test-opencode — prove a scripted turn produces tool events on a private server's SSE stream, and that the companion streams them through --service-file, and that the guards plugin denies guarded edits and asks before guarded shell commands.
+#MISE description="Live test: six cheap-model turns on a private OpenCode server emit tool events, hit the guards plugin, stream through the companion and pick up sent context (local only)"
+# test-opencode — prove a scripted turn produces tool events on a private server's SSE stream, and that the companion streams them through --service-file, that the guards plugin denies guarded edits and asks before guarded shell commands, and that a context send reaches the session.
 #
 # Run bare, it re-runs itself inside `opencode-sandbox` and, after teardown, checks the shared
 # service file is byte-identical. Inside the sandbox it captures the SSE stream, runs one turn
 # through `opencode-turn`, and counts that session's `session.tool.*` events. The inner run
 # then runs three guard turns, checking the guards plugin denies guarded edits and edits in its
 # guard directory and asks before a shell command naming a guarded path, and finally the
-# companion's live Rust test. Spends five model turns, one per check; not part of `check` or CI.
+# companion's live Rust tests: streaming through --service-file, then a context send that the
+# session's next turn reports as session.instructions.updated. Spends six model turns, one per
+# check; not part of `check` or CI.
 #
 # Requires: opencode, curl, jq, shasum, cargo, OpenAI credentials in your OpenCode data dir, or credentials
 #           for $OPENCODE_TURN_MODEL
 # Exit codes:
 #   0  tool events seen, the guards plugin denied and asked as expected, the companion streamed
-#      them, and the shared service file unchanged
+#      them, a context send was picked up, and the shared service file unchanged
 #   1  any check failed
 
 set -euo pipefail
@@ -148,6 +150,11 @@ inner() {
 		exit 1
 	fi
 	echo "ok: the companion streamed live events through --service-file"
+
+	# spends the sixth turn: the server appends the event at the start of the session's next turn
+	cargo test --manifest-path "$tasks/../../Cargo.toml" -p agent-filetree --locked --test it -- --ignored --exact context::a_send_reaches_the_session_stream ||
+		die "a context send produced no session.instructions.updated"
+	echo "ok: a context send produced session.instructions.updated"
 }
 
 if [[ -z ${OPENCODE_SANDBOX_URL-} ]]; then

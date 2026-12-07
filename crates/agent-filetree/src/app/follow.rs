@@ -8,7 +8,7 @@ use agent_filetree::tree::Fs;
 use agent_filetree::watch::Changes;
 use agent_filetree_core::{Activity, Kind, Phase};
 
-use super::{App, Flow};
+use super::{App, Flow, Focused};
 
 /// Re-roots on a new session's directory and shows its family, folds Activity into the
 /// store and relists the folders it rescans, ends calls whose events may be lost, and marks a
@@ -84,7 +84,10 @@ fn show(app: &mut App, target: Target, fs: &impl Fs) {
         app.session = None;
         return;
     };
-    app.session = Some(session.id);
+    app.session = Some(Focused {
+        id: session.id,
+        directory: target.directory.clone(),
+    });
     // Feed lines are indexed per family, so a new family hands the keys back.
     if app.store.shown_root() != Some(session.root.as_str()) {
         app.leave_feed();
@@ -161,6 +164,18 @@ mod tests {
 
         assert_eq!(flow, Flow::Redraw);
         assert_eq!(app.root(), Path::new(ROOT));
+    }
+
+    #[test]
+    fn a_target_sets_the_session_directory_and_the_home_screen_clears_it() {
+        let mut app = app();
+        let crates = Path::new(ROOT).join("crates");
+
+        follow(&mut app, target(crates.clone(), Some("ses_a")));
+        assert_eq!(app.session.as_ref().map(|s| &s.directory), Some(&crates));
+
+        follow(&mut app, target(crates, None));
+        assert!(app.session.is_none());
     }
 
     #[test]

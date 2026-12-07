@@ -56,6 +56,8 @@ toggle_feed = ["F"]
 feed_taller = ["<C-w>+"]
 feed_shorter = ["<C-w>-"]
 enter_feed = ["<C-w>j"]
+send_context = ["a"]
+clear_context = ["A"]
 help = ["?"]
 quit = ["q", "<C-c>"]
 
@@ -149,6 +151,8 @@ default keys:
 | `feed_taller` | `<C-w>+` | grows a shown feed by the count (default 1), always leaving the tree one row |
 | `feed_shorter` | `<C-w>-` | shrinks a shown feed by the count (default 1), never below one row |
 | `enter_feed` | `<C-w>j` | moves the keys to the feed, or back to the tree, showing a hidden feed first; while the feed holds the keys, `open` reveals the line's file, and `close_node`, `clear_marks`, `switch_region` and `quit` hand the keys back |
+| `send_context` | `a` | sends the marked paths, or else the cursor row's, to the focused OpenCode session as context, relative to its directory, after a second's pause |
+| `clear_context` | `A` | removes the context sent to the focused session |
 | `help` | `?` | opens the help overlay, which lists every key action by group; any key closes it and does nothing else |
 | `quit` | `q`, `<C-c>` | leaves the companion |
 
@@ -187,6 +191,13 @@ as `l` does. The wheel scrolls the tree or the preview, whichever is under the p
 three rows a turn. The mouse does nothing while the help overlay, a search prompt, the
 content-search hits list or the jump picker is open. To select text in the pane anyway,
 hold Shift while dragging in most terminals, or Option in iTerm2.
+
+`a` sends the marked paths, or else the cursor row's, to the focused OpenCode session as
+context the agent sees on its next turn, and `A` removes it. While the focused session
+holds context sent from this companion, the footer shows "context: N files". When a send
+or clear fails, the footer says why: "no session to send context to" on the home screen,
+or "context not updated:" followed by "OpenCode isn't running", "can't reach OpenCode" or
+"OpenCode answered" and the status code.
 
 ## Jumping to a recent folder
 
