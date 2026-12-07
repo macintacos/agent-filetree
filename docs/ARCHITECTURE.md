@@ -97,6 +97,16 @@ sizes and line counts and send the results back as messages. Expanding and revea
 one folder at a time on the caller's thread, so `reveal` can return a row; recursive walks
 run on the two scan threads.
 
+The scans cover visible files as well as folders, so a file's row shows its own bytes and
+lines. The scanner's results reach the loop through a forwarding thread that batches
+whatever is queued into one `AppEvent::Scanned`, and that thread ends when the scanner
+drops.
+
+The theme tokens live in the library's `src/theme.rs`: the palette, the glyph sets, a
+colour per activity kind and the badge glyphs. Every view draws its colours and glyphs
+from them. The tree view, `src/ui/tree_view.rs`, draws only the rows on screen, so a large
+tree scrolls at the same cost as a small one.
+
 At startup `main.rs` reads `${XDG_CONFIG_HOME:-~/.config}/agent-filetree/config.toml`.
 Before logging or the terminal starts, it takes each feature's section from
 `config::Config` (`src/config.rs`) and builds the `Keymap` (`src/keymap.rs`) from each
