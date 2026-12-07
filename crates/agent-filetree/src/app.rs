@@ -54,7 +54,6 @@ pub struct App {
     pending: Pending,
     help_open: bool,
     preview: preview::PreviewState,
-    region: preview::Region,
     glyphs: GlyphSet,
     sections: Sections,
     // TODO: the activity shimmer sets this.
@@ -70,7 +69,6 @@ impl App {
             pending: Pending::default(),
             help_open: false,
             preview: preview::PreviewState::new(),
-            region: preview::Region::Tree,
             glyphs,
             sections,
             animating: false,
@@ -135,15 +133,11 @@ impl App {
             self.help_open = true;
             return Flow::Redraw;
         }
-        let flow = preview::perform(self, action)
-            .or_else(|| navigate::perform(self, action, count, fs))
+        navigate::perform(self, action, count, fs)
             .or_else(|| folds::perform(self, action, fs))
             .or_else(|| sort::perform(self, action))
-            .unwrap_or(Flow::Continue);
-
-        self.follow_cursor();
-
-        flow
+            .or_else(|| preview::perform(self, action))
+            .unwrap_or(Flow::Continue)
     }
 
     fn cursor_node(&self) -> Option<NodeId> {
@@ -318,7 +312,7 @@ mod tests {
         } else {
             ""
         };
-        let active = if app.region() == preview::Region::Preview {
+        let active = if app.active_region() == preview::Region::Preview {
             " active"
         } else {
             ""

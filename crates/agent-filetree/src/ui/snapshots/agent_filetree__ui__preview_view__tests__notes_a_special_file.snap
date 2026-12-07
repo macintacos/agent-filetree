@@ -1,0 +1,10 @@
+---
+source: crates/agent-filetree/src/ui/preview_view.rs
+expression: terminal.backend()
+---
+"+ pipe ----------------------------------------+"
+"|not a regular file                            |"
+"|                                              |"
+"|                                              |"
+"|                                              |"
+"+----------------------------------------------+"

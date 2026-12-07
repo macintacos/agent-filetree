@@ -1,7 +1,8 @@
 use std::path::Path;
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
+use std::{fs, io, thread};
 
 use agent_filetree::preview::{
     Content, Highlighter, MAX_BYTES, PreviewDone, PreviewJob, Previewer, load,
@@ -75,8 +76,35 @@ fn a_broken_symlink_or_a_folder_cannot_be_read() {
         other => panic!("{name}: {other:?}"),
     };
 
-    assert_eq!(unreadable("link-broken"), "entity not found");
-    assert_eq!(unreadable("src"), "is a directory");
+    assert_eq!(unreadable("link-broken"), io::ErrorKind::NotFound);
+    assert_eq!(unreadable("src"), io::ErrorKind::IsADirectory);
+}
+
+#[test]
+fn a_fifo_is_special_and_never_opened() {
+    let dir = tempfile::tempdir().unwrap();
+    let fifo = dir.path().join("pipe");
+    nix::unistd::mkfifo(&fifo, nix::sys::stat::Mode::S_IRWXU).unwrap();
+
+    let (sent, loaded) = mpsc::channel();
+    thread::spawn(move || sent.send(load_at(&fifo)));
+
+    assert_eq!(loaded.recv_timeout(WAIT).unwrap(), Content::Special);
+}
+
+#[test]
+fn an_empty_file_has_no_lines() {
+    let dir = tempfile::tempdir().unwrap();
+    let empty = dir.path().join("empty.txt");
+    fs::write(&empty, "").unwrap();
+
+    assert_eq!(
+        load_at(&empty),
+        Content::Text {
+            lines: Vec::new(),
+            truncated: None
+        }
+    );
 }
 
 #[test]
@@ -109,12 +137,13 @@ fn the_worker_reuses_an_unchanged_file() {
 fn a_cancelled_job_sends_nothing_and_the_next_still_runs() {
     let repo = fixture_repo();
     let (previewer, done) = Previewer::spawn(Duration::from_millis(1));
-    let cancelled = job(&repo.path().join("README.md"));
+    // A binary, which never polls the job's cancel while loading.
+    let cancelled = job(&repo.path().join("binary.bin"));
     cancelled.cancel.cancel();
 
     previewer.submit(cancelled);
-    previewer.submit(job(&repo.path().join("src/main.rs")));
+    assert!(done.recv_timeout(Duration::from_secs(2)).is_err());
 
+    previewer.submit(job(&repo.path().join("src/main.rs")));
     assert_eq!(next(&done).path, repo.path().join("src/main.rs"));
-    assert!(done.recv_timeout(Duration::from_millis(200)).is_err());
 }

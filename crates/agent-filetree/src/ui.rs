@@ -43,7 +43,8 @@ impl Section for Feed {
 
 /// Draws the header, tree, activity feed and footer, and the help overlay over them when it is
 /// open; `now` dates the tree's ages. Records the tree area's height with `App::set_viewport`,
-/// so scrolling knows the page size.
+/// so scrolling knows the page size. Draws the preview beside or below the tree when it shows,
+/// recording its height with `App::set_preview_viewport`.
 pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     let [header, tree, feed, footer] = Layout::vertical([
         Constraint::Length(1),
@@ -58,23 +59,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
 
     let tree = if app.is_preview_visible() {
         let [tree, preview] = split(tree, app.preview_position());
-        // Less the top and bottom borders.
-        app.set_preview_viewport(usize::from(preview.height.saturating_sub(2)));
-        let active = app.region() == Region::Preview;
-        frame.render_widget(
-            PreviewView {
-                name: app
-                    .preview_path()
-                    .and_then(Path::file_name)
-                    .map_or_default(printable),
-                content: app.preview_content(),
-                offset: app.preview_offset(),
-                cursor: active.then(|| app.preview_cursor()),
-                active,
-                glyphs: app.glyphs(),
-            },
-            preview,
-        );
+        draw_preview(frame, app, preview);
         tree
     } else {
         tree
@@ -104,6 +89,26 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
             frame.area(),
         );
     }
+}
+
+/// Draws the preview in `area`, recording its body's height with `App::set_preview_viewport`.
+fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
+    app.set_preview_viewport(usize::from(preview_view::body(area).height));
+
+    let active = app.active_region() == Region::Preview;
+    frame.render_widget(
+        PreviewView {
+            name: app
+                .preview_path()
+                .and_then(Path::file_name)
+                .map_or_default(printable),
+            content: app.preview_content(),
+            offset: app.preview_offset(),
+            cursor: active.then(|| app.preview_cursor()),
+            glyphs: app.glyphs(),
+        },
+        area,
+    );
 }
 
 /// The narrowest tree region `Auto` puts the preview beside rather than below.
@@ -232,6 +237,7 @@ mod tests {
         let mut app = app(test_fs::fixture());
         let toggle = Event::Key(KeyEvent::new(KeyCode::Char('P'), KeyModifiers::NONE));
         flow_for_input(&mut app, &toggle, &MemFs::default());
+        app.take_preview_request();
 
         let mut terminal = Terminal::new(TestBackend::new(120, 12)).unwrap();
         terminal

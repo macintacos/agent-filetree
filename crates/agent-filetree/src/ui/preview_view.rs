@@ -20,16 +20,20 @@ pub struct PreviewView<'a> {
     pub content: Option<&'a Content>,
     /// The first line on screen.
     pub offset: usize,
-    /// The highlighted line, shown only while the preview takes the Move keys.
+    /// The highlighted line; `Some` while the preview takes the Move keys.
     pub cursor: Option<usize>,
-    /// Whether the preview takes the Move keys.
-    pub active: bool,
     pub glyphs: &'static Glyphs,
+}
+
+/// Where [`PreviewView`] draws its lines within `area`.
+#[must_use]
+pub fn body(area: Rect) -> Rect {
+    Block::bordered().inner(area)
 }
 
 impl Widget for PreviewView<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
-        let border = if self.active {
+        let border = if self.cursor.is_some() {
             theme::ACTIVE_BORDER
         } else {
             theme::MUTED
@@ -50,33 +54,22 @@ impl Widget for PreviewView<'_> {
             );
             block = block.title_bottom(Line::styled(notice, theme::MUTED).right_aligned());
         }
-        let inner = block.inner(area);
+        let inner = body(area);
         block.render(area, buf);
 
-        match self.content {
-            None => {}
-            Some(Content::Binary { len }) => {
-                let notice = format!("binary file ({})", format_size(*len));
-                buf.set_line(
-                    inner.x,
-                    inner.y,
-                    &Line::styled(notice, theme::MUTED),
-                    inner.width,
-                );
-            }
-            Some(Content::Unreadable(kind)) => {
-                let notice = format!("can't read: {kind}");
-                buf.set_line(
-                    inner.x,
-                    inner.y,
-                    &Line::styled(notice, theme::MUTED),
-                    inner.width,
-                );
-            }
-            Some(Content::Text { lines, .. }) => {
-                self.render_lines(lines, inner, buf);
-            }
-        }
+        let notice = match self.content {
+            None => return,
+            Some(Content::Text { lines, .. }) => return self.render_lines(lines, inner, buf),
+            Some(Content::Binary { len }) => format!("binary file ({})", format_size(*len)),
+            Some(Content::Special) => "not a regular file".to_owned(),
+            Some(Content::Unreadable(kind)) => format!("can't read: {kind}"),
+        };
+        buf.set_line(
+            inner.x,
+            inner.y,
+            &Line::styled(notice, theme::MUTED),
+            inner.width,
+        );
     }
 }
 
@@ -106,6 +99,7 @@ impl PreviewView<'_> {
 
 #[cfg(test)]
 mod tests {
+    use std::io;
     use std::sync::LazyLock;
 
     use agent_filetree::preview::{Content, Highlighter};
@@ -134,7 +128,6 @@ mod tests {
             content,
             offset: 0,
             cursor: None,
-            active: false,
             glyphs: GlyphSet::Text.glyphs(),
         }
     }
@@ -225,9 +218,16 @@ mod tests {
 
     #[test]
     fn names_an_unreadable_file() {
-        let content = Content::Unreadable("permission denied".to_owned());
+        let content = Content::Unreadable(io::ErrorKind::PermissionDenied);
 
         let terminal = render(view("secret", Some(&content)), 48, 6);
+
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn notes_a_special_file() {
+        let terminal = render(view("pipe", Some(&Content::Special)), 48, 6);
 
         insta::assert_snapshot!(terminal.backend());
     }
@@ -239,14 +239,8 @@ mod tests {
             "let s = \"\x1b[2J\x1b]0;title\x07ok\tx\"; // \u{9b}31m\n",
         );
 
-        let buffer = terminal.backend().buffer();
-        assert!(
-            buffer
-                .content()
-                .iter()
-                .all(|cell| !cell.symbol().chars().any(char::is_control)),
-            "{buffer:?}"
-        );
+        let text = terminal.backend().to_string();
+        assert!(text.contains("^[[2J"), "{text}");
         insta::assert_snapshot!(terminal.backend());
     }
 
@@ -278,7 +272,6 @@ mod tests {
         let active = render(
             PreviewView {
                 cursor: Some(2),
-                active: true,
                 ..view("a.txt", Some(&content))
             },
             20,

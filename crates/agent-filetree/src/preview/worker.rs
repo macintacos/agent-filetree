@@ -2,7 +2,8 @@
 //! caches recent results.
 
 use std::collections::VecDeque;
-use std::fs::{self, File};
+use std::fs::{self, File, Metadata};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -13,7 +14,7 @@ use super::{Content, Highlighter, Start, read_start};
 use crate::tree::CancelToken;
 
 /// How many recent previews the worker keeps.
-pub const CACHE_SIZE: usize = 16;
+const CACHE_SIZE: usize = 16;
 
 /// A request to preview one file.
 #[derive(Debug, Clone)]
@@ -133,37 +134,58 @@ fn preview(
     cache: &mut Cache,
     shutdown: &CancelToken,
 ) -> Option<Arc<Content>> {
-    let stamp = fs::metadata(&job.path)
-        .ok()
-        .and_then(|meta| Some((meta.len(), meta.modified().ok()?)));
-    if let Some((len, modified)) = stamp
-        && let Some(content) = cache.get(&job.path, len, modified)
+    let meta = fs::metadata(&job.path);
+    let stamp = meta.as_ref().ok().and_then(|meta| {
+        Some(Stamp {
+            len: meta.len(),
+            modified: meta.modified().ok()?,
+        })
+    });
+    if let Some(stamp) = stamp
+        && let Some(content) = cache.get(&job.path, stamp)
     {
         return Some(content);
     }
 
     let stop = || job.cancel.is_cancelled() || shutdown.is_cancelled();
-    let content = Arc::new(load(&job.path, highlighter, &stop)?);
+    let content = Arc::new(load_stated(&job.path, meta, highlighter, &stop)?);
 
-    if let Some((len, modified)) = stamp {
-        cache.insert(job.path.clone(), len, modified, Arc::clone(&content));
+    if let Some(stamp) = stamp
+        && matches!(*content, Content::Text { .. } | Content::Binary { .. })
+    {
+        cache.insert(job.path.clone(), stamp, Arc::clone(&content));
     }
     Some(content)
 }
 
-/// Reads and highlights the file at `path`; `None` once `stop` returns true.
+/// Reads and highlights the file at `path`, opening only a regular file; `None` once `stop`
+/// returns true.
 #[must_use]
 pub fn load(path: &Path, highlighter: &Highlighter, stop: &dyn Fn() -> bool) -> Option<Content> {
-    let unreadable = |error: std::io::Error| Content::Unreadable(error.kind().to_string());
+    load_stated(path, fs::metadata(path), highlighter, stop)
+}
 
-    let opened = File::open(path).and_then(|file| Ok((file.metadata()?.len(), file)));
-    let (len, mut file) = match opened {
-        Ok(opened) => opened,
-        Err(error) => return Some(unreadable(error)),
+/// [`load`], given what `fs::metadata` (which follows symlinks) said of `path`.
+fn load_stated(
+    path: &Path,
+    meta: io::Result<Metadata>,
+    highlighter: &Highlighter,
+    stop: &dyn Fn() -> bool,
+) -> Option<Content> {
+    let meta = match meta {
+        Ok(meta) => meta,
+        Err(error) => return Some(Content::Unreadable(error.kind())),
     };
+    if meta.is_dir() {
+        return Some(Content::Unreadable(io::ErrorKind::IsADirectory));
+    }
+    if !meta.is_file() {
+        return Some(Content::Special);
+    }
 
-    match read_start(&mut file) {
-        Err(error) => Some(unreadable(error)),
+    let len = meta.len();
+    match File::open(path).and_then(|mut file| read_start(&mut file)) {
+        Err(error) => Some(Content::Unreadable(error.kind())),
         Ok(Start::Binary) => Some(Content::Binary { len }),
         Ok(Start::Text { text, truncated }) => {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -175,37 +197,61 @@ pub fn load(path: &Path, highlighter: &Highlighter, stop: &dyn Fn() -> bool) -> 
     }
 }
 
-/// The most recent previews, newest first, keyed by path, length and modified time.
+/// What marks a file as unchanged since it was cached.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    len: u64,
+    modified: SystemTime,
+}
+
+#[derive(Debug)]
+struct Entry {
+    path: PathBuf,
+    stamp: Stamp,
+    content: Arc<Content>,
+}
+
+/// The most recent previews, newest first, keyed by path and [`Stamp`].
 // ponytail: bounded by entry count, not bytes; bound by bytes if many 1 MiB previews ever
 // show in memory.
 #[derive(Debug, Default)]
-struct Cache(VecDeque<(PathBuf, u64, SystemTime, Arc<Content>)>);
+struct Cache(VecDeque<Entry>);
 
 impl Cache {
     /// The entry for an unchanged file, moved to the front.
-    fn get(&mut self, path: &Path, len: u64, modified: SystemTime) -> Option<Arc<Content>> {
+    fn get(&mut self, path: &Path, stamp: Stamp) -> Option<Arc<Content>> {
         let at = self
             .0
             .iter()
-            .position(|(p, l, m, _)| p == path && *l == len && *m == modified)?;
+            .position(|entry| entry.path == path && entry.stamp == stamp)?;
         let entry = self.0.remove(at)?;
-        let content = Arc::clone(&entry.3);
+        let content = Arc::clone(&entry.content);
         self.0.push_front(entry);
         Some(content)
     }
 
-    fn insert(&mut self, path: PathBuf, len: u64, modified: SystemTime, content: Arc<Content>) {
-        self.0.retain(|(p, ..)| *p != path);
-        self.0.push_front((path, len, modified, content));
+    fn insert(&mut self, path: PathBuf, stamp: Stamp, content: Arc<Content>) {
+        self.0.retain(|entry| entry.path != path);
+        self.0.push_front(Entry {
+            path,
+            stamp,
+            content,
+        });
         self.0.truncate(CACHE_SIZE);
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
     use super::*;
 
     const T0: SystemTime = SystemTime::UNIX_EPOCH;
+
+    fn stamp(len: u64, modified: SystemTime) -> Stamp {
+        Stamp { len, modified }
+    }
 
     fn path(n: usize) -> PathBuf {
         PathBuf::from(format!("f{n}"))
@@ -219,12 +265,12 @@ mod tests {
     fn the_cache_keeps_the_newest_sixteen() {
         let mut cache = Cache::default();
         for n in 0..=CACHE_SIZE {
-            cache.insert(path(n), 0, T0, content());
+            cache.insert(path(n), stamp(0, T0), content());
         }
 
-        assert!(cache.get(&path(0), 0, T0).is_none());
+        assert!(cache.get(&path(0), stamp(0, T0)).is_none());
         for n in 1..=CACHE_SIZE {
-            assert!(cache.get(&path(n), 0, T0).is_some(), "f{n}");
+            assert!(cache.get(&path(n), stamp(0, T0)).is_some(), "f{n}");
         }
     }
 
@@ -232,27 +278,50 @@ mod tests {
     fn a_cache_hit_moves_to_the_front() {
         let mut cache = Cache::default();
         for n in 0..CACHE_SIZE {
-            cache.insert(path(n), 0, T0, content());
+            cache.insert(path(n), stamp(0, T0), content());
         }
 
-        assert!(cache.get(&path(0), 0, T0).is_some());
-        cache.insert(path(CACHE_SIZE), 0, T0, content());
+        assert!(cache.get(&path(0), stamp(0, T0)).is_some());
+        cache.insert(path(CACHE_SIZE), stamp(0, T0), content());
 
-        assert!(cache.get(&path(0), 0, T0).is_some());
-        assert!(cache.get(&path(1), 0, T0).is_none());
+        assert!(cache.get(&path(0), stamp(0, T0)).is_some());
+        assert!(cache.get(&path(1), stamp(0, T0)).is_none());
     }
 
     #[test]
     fn a_changed_length_or_time_misses() {
         let mut cache = Cache::default();
-        cache.insert(path(0), 1, T0, content());
+        cache.insert(path(0), stamp(1, T0), content());
 
-        assert!(cache.get(&path(0), 2, T0).is_none());
+        assert!(cache.get(&path(0), stamp(2, T0)).is_none());
         assert!(
             cache
-                .get(&path(0), 1, T0 + Duration::from_secs(1))
+                .get(&path(0), stamp(1, T0 + Duration::from_secs(1)))
                 .is_none()
         );
-        assert!(cache.get(&path(0), 1, T0).is_some());
+        assert!(cache.get(&path(0), stamp(1, T0)).is_some());
+    }
+
+    #[test]
+    fn an_unreadable_file_reads_once_it_becomes_readable() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("secret");
+        fs::write(&file, "hi\n").unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+        let highlighter = Highlighter::load();
+        let mut cache = Cache::default();
+        let job = PreviewJob {
+            path: file.clone(),
+            cancel: CancelToken::new(),
+        };
+        let mut preview = || preview(&job, &highlighter, &mut cache, &CancelToken::new()).unwrap();
+
+        assert_eq!(
+            *preview(),
+            Content::Unreadable(io::ErrorKind::PermissionDenied)
+        );
+
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(preview().line_count(), 1);
     }
 }

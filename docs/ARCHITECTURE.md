@@ -165,3 +165,5 @@ only the latest, and caches results by path, length and modified time. While the
 shows, the app requests the file under the tree cursor; a folder or a broken symlink names
 nothing to load. The loop submits the request before drawing, and results come back as
 `AppEvent::Previewed`. `src/ui/preview_view.rs` draws it beside or below the tree.
+`src/app/preview.rs` holds the active region and `App::show_in_preview(path, line)`, which
+content search calls after moving the tree cursor onto the hit.

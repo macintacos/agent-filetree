@@ -10,7 +10,7 @@ use ratatui::text::Line;
 use serde::Deserialize;
 
 pub use highlight::Highlighter;
-pub use worker::{CACHE_SIZE, PreviewDone, PreviewJob, Previewer, load};
+pub use worker::{PreviewDone, PreviewJob, Previewer, load};
 
 use crate::config::Section;
 use crate::tree::looks_binary;
@@ -18,7 +18,7 @@ use crate::tree::looks_binary;
 /// The most of a file the preview reads: 1 MiB.
 pub const MAX_BYTES: usize = 1024 * 1024;
 
-/// `[preview]`: where the preview pane opens.
+/// `[preview]`: where the preview opens.
 #[derive(Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Preview {
@@ -50,41 +50,39 @@ pub enum Content {
     },
     /// The first 8 KiB hold a NUL byte; `len` is the file's length.
     Binary { len: u64 },
-    /// Reading failed; the error kind's text, such as "permission denied".
-    Unreadable(String),
+    /// Not a regular file, such as a FIFO, socket or device, so never opened.
+    Special,
+    /// Reading failed, such as with [`io::ErrorKind::PermissionDenied`].
+    Unreadable(io::ErrorKind),
 }
 
 impl Content {
-    /// The number of text lines; 0 for a binary or unreadable file.
+    /// The number of text lines; 0 for anything but text.
     #[must_use]
     pub fn line_count(&self) -> usize {
         match self {
             Content::Text { lines, .. } => lines.len(),
-            Content::Binary { .. } | Content::Unreadable(_) => 0,
+            Content::Binary { .. } | Content::Special | Content::Unreadable(_) => 0,
         }
     }
 }
 
 /// The start of a file, as [`read_start`] read it.
 #[derive(Debug, PartialEq, Eq)]
-pub enum Start {
+enum Start {
     /// At most [`MAX_BYTES`], cut after the last line break when `truncated`.
-    Text {
-        text: String,
-        truncated: bool,
-    },
+    Text { text: String, truncated: bool },
+    /// A NUL in the first 8 KiB.
     Binary,
 }
 
-/// Reads at most [`MAX_BYTES`] of `file`, cutting a longer file after the last line break in
-/// them (at [`MAX_BYTES`] when there is none) and replacing invalid UTF-8.
-///
-/// # Errors
-///
-/// Returns the error reading `file` fails with.
-pub fn read_start(file: &mut impl Read) -> io::Result<Start> {
+/// Reads at most [`MAX_BYTES`] of `file`, cutting a longer file after the last line break
+/// within the first [`MAX_BYTES`] (at [`MAX_BYTES`] when there is none) and replacing invalid
+/// UTF-8.
+fn read_start(file: &mut impl Read) -> io::Result<Start> {
     let mut bytes = Vec::new();
-    file.take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes)?;
+    let limit = u64::try_from(MAX_BYTES).expect("MAX_BYTES fits in u64") + 1;
+    file.take(limit).read_to_end(&mut bytes)?;
 
     if looks_binary(&bytes) {
         return Ok(Start::Binary);
@@ -106,6 +104,8 @@ pub fn read_start(file: &mut impl Read) -> io::Result<Start> {
 
 #[cfg(test)]
 mod tests {
+    use std::assert_matches;
+
     use super::*;
     use crate::config::Config;
 
@@ -144,12 +144,17 @@ mod tests {
     }
 
     #[test]
+    fn read_start_reads_an_empty_file_as_empty_text() {
+        assert_eq!(read(b""), text("", false));
+    }
+
+    #[test]
     fn read_start_spots_a_nul_in_the_first_8_kib() {
         assert_eq!(read(b"a\0b"), Start::Binary);
 
         let mut late = vec![b'a'; 9001];
         late[9000] = 0;
-        assert!(matches!(read(&late), Start::Text { .. }));
+        assert_matches!(read(&late), Start::Text { .. });
     }
 
     #[test]

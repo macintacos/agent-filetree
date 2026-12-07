@@ -1,5 +1,7 @@
 //! Syntax highlighting for the preview, in the terminal's own palette.
 
+use std::borrow::Cow;
+
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use syntect::easy::HighlightLines;
@@ -12,6 +14,12 @@ use crate::theme;
 
 /// Columns between tab stops.
 const TAB_WIDTH: usize = 4;
+
+/// Bytes of a line the preview highlights; far wider than any pane, which never scrolls
+/// sideways.
+// ponytail: past the cap a line shows unstyled, and a string cut at the cap may colour the
+// lines after it oddly; raise the cap if long lines ever need full colour.
+const MAX_LINE_BYTES: usize = 4096;
 
 /// The syntaxes and theme the preview highlights with.
 #[derive(Debug)]
@@ -67,22 +75,35 @@ impl Highlighter {
         stop: &dyn Fn() -> bool,
     ) -> Option<Vec<Line<'static>>> {
         let first_line = text.lines().next().unwrap_or_default();
-        let mut highlighter = HighlightLines::new(self.syntax_for(name, first_line), &self.theme);
+        let syntax = self.syntax_for(name, first_line);
+        let mut highlighter = HighlightLines::new(syntax, &self.theme);
         let mut lines = Vec::new();
 
         for line in LinesWithEndings::from(text) {
             if stop() {
                 return None;
             }
-            let segments = highlighter
-                .highlight_line(line, &self.syntaxes)
-                .unwrap_or_else(|_| vec![(syntect::highlighting::Style::default(), line)]);
+
             let content = line.strip_suffix('\n').unwrap_or(line);
             let content = content.strip_suffix('\r').unwrap_or(content);
+            let (head, tail) = content.split_at(content.floor_char_boundary(MAX_LINE_BYTES));
+            // The capped head still ends with the line's own ending, so syntect closes the line.
+            let fed = if tail.is_empty() {
+                Cow::Borrowed(line)
+            } else {
+                Cow::Owned(format!("{head}{}", &line[content.len()..]))
+            };
+
+            let segments = highlighter
+                .highlight_line(&fed, &self.syntaxes)
+                .unwrap_or_else(|error| {
+                    tracing::debug!(syntax = syntax.name, %error, "highlighting failed");
+                    vec![(syntect::highlighting::Style::default(), &fed)]
+                });
             let styled = segments
                 .into_iter()
                 .map(|(style, text)| (to_ratatui(style), text));
-            lines.push(inert_line(styled, content.len()));
+            lines.push(inert_line(styled, head.len(), tail));
         }
 
         Some(lines)
@@ -120,13 +141,15 @@ fn to_ratatui(style: syntect::highlighting::Style) -> Style {
     out
 }
 
-/// One line's styled segments cut to its first `content_len` bytes, which drops the line
-/// ending, with control characters in caret notation and tabs expanded.
+/// One line's styled segments cut to their first `head_len` bytes, which drops the line
+/// ending, then the unstyled `tail`, with control characters in caret notation and tabs
+/// expanded.
 fn inert_line<'a>(
     segments: impl Iterator<Item = (Style, &'a str)>,
-    content_len: usize,
+    head_len: usize,
+    tail: &str,
 ) -> Line<'static> {
-    let mut remaining = content_len;
+    let mut remaining = head_len;
     let mut column = 0;
     let mut spans = Vec::new();
 
@@ -135,6 +158,7 @@ fn inert_line<'a>(
         remaining -= text.len();
         inert(text, style, &mut column, &mut spans);
     }
+    inert(tail, Style::new(), &mut column, &mut spans);
 
     Line::from(spans)
 }
@@ -182,6 +206,8 @@ fn caret(c: char) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::LazyLock;
+
     use ratatui::style::Color;
 
     use super::*;
@@ -190,8 +216,10 @@ mod tests {
         false
     }
 
+    static HIGHLIGHTER: LazyLock<Highlighter> = LazyLock::new(Highlighter::load);
+
     fn lines(name: &str, text: &str) -> Vec<Line<'static>> {
-        Highlighter::load().highlight(name, text, &never).unwrap()
+        HIGHLIGHTER.highlight(name, text, &never).unwrap()
     }
 
     fn plain(line: &Line) -> String {
@@ -203,7 +231,7 @@ mod tests {
 
     #[test]
     fn picks_a_syntax_by_name_extension_and_first_line() {
-        let highlighter = Highlighter::load();
+        let highlighter = &*HIGHLIGHTER;
         let cases = [
             ("main.rs", "", "Rust"),
             ("app.ts", "", "TypeScript"),
@@ -293,9 +321,25 @@ mod tests {
     #[test]
     fn stops_when_asked() {
         assert!(
-            Highlighter::load()
+            HIGHLIGHTER
                 .highlight("main.rs", "fn main() {}\n", &|| true)
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_line_past_the_cap_keeps_its_text_and_its_tail_is_unstyled() {
+        let source = format!("let s = 1;{}\n", " fn".repeat(MAX_LINE_BYTES));
+
+        let lines = lines("main.rs", &source);
+
+        assert_eq!(plain(&lines[0]), source.trim_end());
+        let mut at = 0;
+        for span in &lines[0].spans {
+            if at >= MAX_LINE_BYTES {
+                assert_eq!(span.style.fg, None, "{:?}", span.content);
+            }
+            at += span.content.len();
+        }
     }
 }

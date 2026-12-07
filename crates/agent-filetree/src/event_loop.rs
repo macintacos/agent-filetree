@@ -27,7 +27,8 @@ const PARENT_POLL: Duration = Duration::from_millis(500);
 
 /// Draws `app`, then redraws only when input, an event or an animation frame asks for it,
 /// until one of them asks to quit, a producer in `producers` fails, or the terminal hangs up
-/// mid-draw. Before each draw, the tree's new scan requests are queued on `scanner`.
+/// mid-draw. Before each draw, the tree's new scan requests are queued on `scanner`, and the
+/// preview's request on `previewer`.
 pub async fn run(
     terminal: &mut DefaultTerminal,
     app: &mut App,
@@ -202,15 +203,13 @@ mod tests {
     use std::assert_matches;
     use std::io;
     use std::path::PathBuf;
+    use std::sync::Arc;
 
+    use agent_filetree::preview::{Content, PreviewDone};
     use agent_filetree::tree::ScanDone;
     use nix::errno::Errno;
     use tokio::sync::mpsc;
     use tokio::task::JoinSet;
-
-    use std::sync::Arc;
-
-    use agent_filetree::preview::{Content, PreviewDone};
 
     use super::{parent_gone, spawn_preview_results, spawn_scan_results, terminal_gone};
     use crate::app::AppEvent;

@@ -6,7 +6,6 @@ use std::num::NonZeroUsize;
 use agent_filetree::keymap::Action;
 use agent_filetree::tree::{Fs, Kind, Tree};
 
-use super::preview::Region;
 use super::view::Direction;
 use super::{App, Flow};
 
@@ -129,8 +128,7 @@ impl App {
     /// In the preview, returns the keys to the tree; in the tree, collapses the expanded
     /// folder under the cursor, or else moves to its parent folder.
     fn close_node(&mut self) {
-        if self.region == Region::Preview {
-            self.region = Region::Tree;
+        if self.leave_preview() {
             return;
         }
         let Some(id) = self.cursor_node() else { return };

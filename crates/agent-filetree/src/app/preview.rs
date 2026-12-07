@@ -34,67 +34,92 @@ pub enum Region {
     Preview,
 }
 
+/// Whether the preview shows, and whether it holds the keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Hidden,
+    Shown,
+    Active,
+}
+
+/// What the preview names: the tree cursor's node, or `show_in_preview`'s file.
+#[derive(Debug)]
+enum Target {
+    /// A folder or a broken link: named, with nothing to load.
+    Named(PathBuf),
+    /// Waiting on the worker; the cursor goes to the 1-based `line` once it loads.
+    Loading {
+        path: PathBuf,
+        line: Option<NonZeroUsize>,
+        cancel: CancelToken,
+    },
+    Loaded {
+        path: PathBuf,
+        content: Arc<Content>,
+    },
+}
+
+impl Target {
+    fn path(&self) -> &Path {
+        match self {
+            Self::Named(path) | Self::Loading { path, .. } | Self::Loaded { path, .. } => path,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(super) struct PreviewState {
-    visible: bool,
-    /// The file or folder the preview names: the tree cursor's, or `show_in_preview`'s.
-    path: Option<PathBuf>,
-    /// `None` while loading, and for a folder.
-    content: Option<Arc<Content>>,
-    /// Where the cursor goes once the file loads, 1-based.
-    line: Option<NonZeroUsize>,
+    mode: Mode,
+    target: Option<Target>,
     /// The next job for the loop to submit.
     request: Option<PreviewJob>,
-    /// The latest job's token, cancelled when the preview moves on.
-    cancel: Option<CancelToken>,
     view: View,
 }
 
 impl PreviewState {
     pub(super) fn new() -> Self {
         Self {
-            visible: false,
-            path: None,
-            content: None,
-            line: None,
+            mode: Mode::Hidden,
+            target: None,
             request: None,
-            cancel: None,
             view: View::new(),
         }
     }
 
     /// Forgets the file shown and stops any job in flight; the view keeps its height.
     fn clear(&mut self) {
-        if let Some(cancel) = self.cancel.take() {
+        if let Some(Target::Loading { cancel, .. }) = self.target.take() {
             cancel.cancel();
         }
-        self.path = None;
-        self.content = None;
-        self.line = None;
         self.request = None;
         self.view.move_to(0, 0);
+    }
+
+    fn content(&self) -> Option<&Content> {
+        match &self.target {
+            Some(Target::Loaded { content, .. }) => Some(content),
+            _ => None,
+        }
     }
 }
 
 /// Performs `action` when it is one of this module's.
 pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
+    let preview = &mut app.preview;
     if action == &TOGGLE_PREVIEW {
-        if app.preview.visible {
-            app.preview.clear();
-            app.preview.visible = false;
-            app.region = Region::Tree;
+        if preview.mode == Mode::Hidden {
+            preview.mode = Mode::Shown;
         } else {
-            app.preview.visible = true;
+            preview.clear();
+            preview.mode = Mode::Hidden;
         }
         return Some(Flow::Redraw);
     }
     if action == &SWITCH_REGION {
-        if !app.preview.visible {
-            return Some(Flow::Continue);
-        }
-        app.region = match app.region {
-            Region::Tree => Region::Preview,
-            Region::Preview => Region::Tree,
+        preview.mode = match preview.mode {
+            Mode::Hidden => return Some(Flow::Continue),
+            Mode::Shown => Mode::Active,
+            Mode::Active => Mode::Shown,
         };
         return Some(Flow::Redraw);
     }
@@ -104,23 +129,26 @@ pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
 
 impl App {
     pub fn is_preview_visible(&self) -> bool {
-        self.preview.visible
+        self.preview.mode != Mode::Hidden
     }
 
     pub fn preview_path(&self) -> Option<&Path> {
-        self.preview.path.as_deref()
+        self.preview.target.as_ref().map(Target::path)
     }
 
     pub fn preview_position(&self) -> PreviewPosition {
         self.sections.preview.position
     }
 
-    pub fn region(&self) -> Region {
-        self.region
+    pub fn active_region(&self) -> Region {
+        match self.preview.mode {
+            Mode::Active => Region::Preview,
+            Mode::Hidden | Mode::Shown => Region::Tree,
+        }
     }
 
     pub fn preview_content(&self) -> Option<&Content> {
-        self.preview.content.as_deref()
+        self.preview.content()
     }
 
     pub fn preview_cursor(&self) -> usize {
@@ -137,26 +165,42 @@ impl App {
         self.preview.view.set_height(rows, len);
     }
 
-    /// The job the preview waits on, once; the loop submits it to the `Previewer`.
+    /// Points the preview at the tree cursor's node, then hands over the job it waits on,
+    /// once; the loop calls it before each draw and submits the job to the `Previewer`.
     pub fn take_preview_request(&mut self) -> Option<PreviewJob> {
+        self.follow_cursor();
         self.preview.request.take()
     }
 
     /// Shows `path` in the preview with its cursor on `line`, centred, once the file loads.
-    /// The preview follows the tree cursor, so a caller such as content search moves that
-    /// onto `path` first (`Tree::reveal` gives its row).
+    /// The preview follows the tree cursor at the next `take_preview_request`, so a caller
+    /// such as content search moves that onto `path` first (`Tree::reveal` gives its row).
     pub fn show_in_preview(&mut self, path: PathBuf, line: Option<NonZeroUsize>) {
-        self.preview.visible = true;
+        if self.preview.mode == Mode::Hidden {
+            self.preview.mode = Mode::Shown;
+        }
 
-        if self.preview.path.as_deref() == Some(path.as_path()) {
-            match (line, self.preview.content.as_deref()) {
-                (Some(line), Some(content)) => {
+        match &mut self.preview.target {
+            Some(Target::Loaded {
+                path: shown,
+                content,
+            }) if *shown == path => {
+                if let Some(line) = line {
                     center_on(&mut self.preview.view, line, content.line_count());
                 }
-                (Some(_), None) => self.preview.line = line,
-                (None, _) => {}
+                return;
             }
-            return;
+            Some(Target::Loading {
+                path: shown,
+                line: pending,
+                ..
+            }) if *shown == path => {
+                if line.is_some() {
+                    *pending = line;
+                }
+                return;
+            }
+            _ => {}
         }
 
         self.preview.clear();
@@ -165,21 +209,26 @@ impl App {
             path: path.clone(),
             cancel: cancel.clone(),
         });
-        self.preview.cancel = Some(cancel);
-        self.preview.path = Some(path);
-        self.preview.line = line;
+        self.preview.target = Some(Target::Loading { path, line, cancel });
     }
 
-    /// Shows the preview on the tree cursor's file and moves the keys into it.
+    /// Shows the preview and moves the keys into it.
     pub(super) fn enter_preview(&mut self) {
-        self.preview.visible = true;
-        self.follow_cursor();
-        self.region = Region::Preview;
+        self.preview.mode = Mode::Active;
+    }
+
+    /// Returns the keys to the tree when the preview holds them; says whether it did.
+    pub(super) fn leave_preview(&mut self) -> bool {
+        if self.preview.mode != Mode::Active {
+            return false;
+        }
+        self.preview.mode = Mode::Shown;
+        true
     }
 
     /// The active region's view and its row count, which the Move keys act on.
     pub(super) fn active_view(&mut self) -> (&mut View, usize) {
-        match self.region {
+        match self.active_region() {
             Region::Tree => (&mut self.view, self.rows.len()),
             Region::Preview => {
                 let len = self.preview_line_count();
@@ -189,13 +238,17 @@ impl App {
     }
 
     /// Points a visible preview at the tree cursor's node: a file or a resolving symlink is
-    /// requested, a folder or a broken link is named with nothing to load.
-    pub(super) fn follow_cursor(&mut self) {
-        if !self.preview.visible {
+    /// requested, a folder or a broken link is named with nothing to load. Leaves the
+    /// preview as it is when it already names that node.
+    fn follow_cursor(&mut self) {
+        if self.preview.mode == Mode::Hidden {
             return;
         }
         let Some(id) = self.cursor_node() else { return };
         let path = self.tree.path(id);
+        if self.preview_path() == Some(path.as_path()) {
+            return;
+        }
 
         match self.tree.node(id).kind() {
             Kind::File
@@ -209,32 +262,36 @@ impl App {
                 ..
             } => {
                 self.preview.clear();
-                self.preview.path = Some(path);
+                self.preview.target = Some(Target::Named(path));
             }
         }
     }
 
-    /// Shows a loaded file when it is still the one the preview names; a stale result is
+    /// Shows a loaded file when it is still the one the preview waits on; a stale result is
     /// dropped.
     pub(super) fn apply_preview(&mut self, done: PreviewDone) -> Flow {
-        if self.preview.path.as_deref() != Some(done.path.as_path())
-            || self.preview.content.is_some()
-        {
+        let Some(Target::Loading { path, line, .. }) = &self.preview.target else {
+            return Flow::Continue;
+        };
+        if *path != done.path {
             return Flow::Continue;
         }
 
         let len = done.content.line_count();
-        match self.preview.line.take() {
+        match *line {
             Some(line) => center_on(&mut self.preview.view, line, len),
             None => self.preview.view.move_to(0, len),
         }
-        self.preview.content = Some(done.content);
+        self.preview.target = Some(Target::Loaded {
+            path: done.path,
+            content: done.content,
+        });
 
         Flow::Redraw
     }
 
     fn preview_line_count(&self) -> usize {
-        self.preview.content.as_ref().map_or(0, |c| c.line_count())
+        self.preview.content().map_or(0, Content::line_count)
     }
 }
 
@@ -288,6 +345,20 @@ mod tests {
     }
 
     #[test]
+    fn the_request_follows_a_cursor_moved_outside_a_key_action() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        feed(&mut app, "P", &fs);
+        app.take_preview_request();
+
+        let len = app.rows.len();
+        app.view.move_to(7, len);
+
+        let job = app.take_preview_request().expect("a request");
+        assert_eq!(job.path, cursor_path(&app));
+    }
+
+    #[test]
     fn a_folder_or_a_hidden_preview_requests_nothing() {
         let fs = test_fs::fixture_fs();
 
@@ -306,8 +377,10 @@ mod tests {
         let fs = test_fs::fixture_fs();
         let mut app = app();
         feed(&mut app, "P7j", &fs);
+        app.take_preview_request();
         let a = cursor_path(&app);
         feed(&mut app, "j", &fs);
+        app.take_preview_request();
         let b = cursor_path(&app);
 
         assert_eq!(app.apply_preview(done(a, 3)), Flow::Continue);
@@ -322,6 +395,7 @@ mod tests {
         let fs = test_fs::fixture_fs();
         let mut app = app();
         feed(&mut app, "7jl", &fs);
+        app.take_preview_request();
         app.apply_preview(done(cursor_path(&app), 100));
         app.set_preview_viewport(10);
 
@@ -363,7 +437,7 @@ mod tests {
         feed(&mut app, "P", &fs);
 
         assert!(!app.is_preview_visible());
-        assert_eq!(app.region(), Region::Tree);
+        assert_eq!(app.active_region(), Region::Tree);
         assert!(job.cancel.is_cancelled());
     }
 }
