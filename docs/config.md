@@ -131,7 +131,7 @@ default keys:
 | `search_prev` | `N` | reveals the previous match above the tree cursor, wrapping around |
 | `search_regex` | `<C-r>` | in either prompt, switches between literal text and a regex |
 | `search_folder` | `<C-f>` | in either prompt, limits the search to the folder under the tree cursor, or lifts the limit |
-| `grep` | `g/` | opens the content search prompt; `<CR>` searches file contents with `rg`, `git grep` or `grep` and lists the first 200 hits, where the Move keys pick a hit, `open` reveals it in the tree and the preview at its line, and `quit` or `close_node` closes the list |
+| `grep` | `g/` | opens the content search prompt; see [Content search](#content-search) |
 | `mark` | `v` | marks or unmarks the cursor row, and makes it the range's anchor |
 | `mark_range` | `V` | starts a marked range at the cursor row, keeping the marks already made |
 | `extend_down` | `J` | moves down and marks every row from the range's anchor to the cursor |
@@ -197,6 +197,28 @@ cursor even while the preview is the active region, and the preview follows it. 
 the tree cannot show, such as a file created after its folder was opened, is skipped and
 drops out of the count. The search honours `.gitignore` and never enters `.git`,
 `node_modules` or `target`.
+
+## Content search
+
+`g/` opens the same footer prompt as `/`, with the same editing keys, `<C-r>` and `<C-f>`
+toggles, and smart case. Typing only checks the query, so an invalid regex shows at once;
+`<CR>` runs the search and opens a list of hits across the bottom of the screen, each
+shown as `file:line: snippet`.
+
+The search runs the first tool installed, in this order:
+
+- `rg`, which honours `.gitignore` and searches hidden files. A regex uses Rust's syntax.
+- `git grep`, inside a git repository, which searches tracked and untracked files but not
+  ignored ones. A regex is an extended regex.
+- `grep`, which searches every file. A regex is an extended regex.
+
+Each skips binary files and never enters `.git`, `node_modules` or `target`. The query is
+always passed as a pattern, never run by a shell or read as a flag. The list keeps the
+first 200 hits and says so when there were more.
+
+In the list, the Move keys move between hits. `l` or `<CR>` reveals the hit's file in the
+tree and opens the preview at its line, leaving the list open; `q` or `h` closes the list.
+Every other key works as usual.
 
 ## Key notation
 
