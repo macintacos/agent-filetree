@@ -11,7 +11,8 @@ use agent_filetree_core::{Activity, Kind, Phase};
 use super::{App, Flow};
 
 /// Re-roots on a new session's directory and shows its family, folds Activity into the
-/// store and relists the folders it rescans, and ends calls whose events may be lost.
+/// store and relists the folders it rescans, ends calls whose events may be lost, and marks a
+/// family whose Backfill left older calls out.
 pub(super) fn followed(app: &mut App, followed: Followed, fs: &impl Fs) -> Flow {
     match followed {
         Followed::Target(target) => {
@@ -60,6 +61,10 @@ pub(super) fn followed(app: &mut App, followed: Followed, fs: &impl Fs) -> Flow 
             },
             fs,
         ),
+        Followed::Truncated(root) => {
+            app.store.mark_truncated(&root);
+            Flow::Redraw
+        }
         Followed::Connection(state) => {
             app.connection = Some(state);
             Flow::Redraw
@@ -184,6 +189,16 @@ mod tests {
         let feed = &app.store.shown().unwrap().feed;
         assert_eq!(feed.len(), 1);
         assert_eq!(feed[0].call_id, "call_1");
+    }
+
+    #[test]
+    fn a_truncated_backfill_marks_the_family() {
+        let mut app = app();
+        follow(&mut app, Followed::Activity(vec![read(Phase::Succeeded)]));
+
+        follow(&mut app, Followed::Truncated("ses_a".into()));
+
+        assert!(app.store.family("ses_a").unwrap().truncated);
     }
 
     #[test]

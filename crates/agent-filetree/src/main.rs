@@ -22,7 +22,7 @@ use agent_filetree::git_status::GitReader;
 use agent_filetree::grep::Grepper;
 use agent_filetree::keymap::Keymap;
 use agent_filetree::launch::Launcher;
-use agent_filetree::opencode::{Follow, FollowConfig, StreamLimits};
+use agent_filetree::opencode::{BACKFILL_CAP, Follow, FollowConfig, StreamLimits};
 use agent_filetree::preview::Previewer;
 use agent_filetree::recent::{self, Recent, RecentJob, Sources};
 use agent_filetree::search::{SearchLimits, Searcher};
@@ -165,6 +165,7 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, sources: Sources) -> anyh
         follow,
         now: epoch_ms,
         commit_files: commits::git_commit_files,
+        backfill_cap: BACKFILL_CAP,
     };
     event_loop::spawn_session(&mut producers, config, events_tx.clone());
 

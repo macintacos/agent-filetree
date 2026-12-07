@@ -11,8 +11,8 @@ use tokio::task::{JoinSet, spawn_blocking};
 use super::backfill::latest_root_under;
 use super::stream::read_service_file;
 use super::{
-    Adapter, BACKFILL_CAP, Backfill, BackfillGate, Client, ConnectionState, StreamLimits, Update,
-    fetch_backfill, follow,
+    Adapter, Backfill, BackfillGate, Client, ConnectionState, StreamLimits, Update, fetch_backfill,
+    follow,
 };
 use crate::commits;
 
@@ -35,6 +35,8 @@ pub struct FollowConfig {
     pub now: fn() -> u64,
     /// `commits::git_commit_files` outside tests.
     pub commit_files: fn(&Path, &str) -> anyhow::Result<Vec<PathBuf>>,
+    /// The most earlier calls a family's Backfill keeps; [`super::BACKFILL_CAP`] outside tests.
+    pub backfill_cap: usize,
 }
 
 /// The session the companion shows.
@@ -86,6 +88,8 @@ pub enum Followed {
     EventsLost(Gap),
     /// A commit's files could not be read.
     GitRescan,
+    /// The followed family's Backfill left its older calls out; holds the root session id.
+    Truncated(String),
 }
 
 /// Follows the service and the target until `out` closes.
@@ -256,8 +260,9 @@ impl Follower {
 
         self.gate.hold();
         let service_file = self.config.service_file.clone();
+        let cap = self.config.backfill_cap;
         self.fetches.spawn(async move {
-            let backfill = fetch(&service_file, &root).await;
+            let backfill = fetch(&service_file, &root, cap).await;
             (root, backfill)
         });
     }
@@ -285,12 +290,17 @@ impl Follower {
             self.out.send(Followed::Target(target)).await?;
         }
 
-        // TODO(EXC-2481): carry Released.truncated to the feed.
         let released = self.gate.release(&mut self.adapter, backfill);
+        let truncated = released.truncated;
         let mut batch = released.backfill;
         batch.extend(released.live);
 
-        self.forward(batch).await
+        self.forward(batch).await?;
+        if truncated && let Some(root) = self.root() {
+            self.out.send(Followed::Truncated(root.to_owned())).await?;
+        }
+
+        Ok(())
     }
 
     /// Sends the followed family's part of `batch`, commits resolved off the loop.
@@ -333,10 +343,10 @@ async fn next_focus(follow: &mut Follow) -> Focus {
     pending().await
 }
 
-async fn fetch(service_file: &Path, root: &str) -> anyhow::Result<Backfill> {
+async fn fetch(service_file: &Path, root: &str, cap: usize) -> anyhow::Result<Backfill> {
     let service = read_service_file(service_file)
         .await
         .context("no OpenCode service file")?;
 
-    fetch_backfill(&Client::new(&service)?, root, BACKFILL_CAP).await
+    fetch_backfill(&Client::new(&service)?, root, cap).await
 }
