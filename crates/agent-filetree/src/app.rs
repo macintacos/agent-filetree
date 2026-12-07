@@ -266,10 +266,9 @@ impl App {
         }
     }
 
-    /// Lists again each changed folder whose listing shows — every shown folder after a
-    /// rescan — and redraws when a listing changed, keeping the cursor on its node or, if
-    /// that went, its nearest visible ancestor; any change, a rescan or a git signal asks for a
-    /// git read.
+    /// Lists again each changed folder whose listing shows — every shown folder after a rescan —
+    /// and redraws when a listing changed, keeping the cursor on its node or, if that went, its
+    /// nearest visible ancestor; any change, a rescan or a git signal asks for a git read.
     fn apply_changes(&mut self, changes: Changes, fs: &impl Fs) -> Flow {
         let folders = if changes.rescan {
             self.tree.shown_folders()

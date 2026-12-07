@@ -13,7 +13,8 @@ use crate::tree::{GitStatus, status_rank};
 /// Runs git in a folder and returns its stdout, as [`crate::commits::run_git`] does.
 pub type GitRunner = fn(&Path, &[&str]) -> anyhow::Result<Vec<u8>>;
 
-/// One read of the repo holding the root: its branch, and each path's status and line counts, root-relative.
+/// One read of the repo holding the root: its branch, and each path's status and line counts,
+/// root-relative.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Repo {
     /// HEAD, its upstream distance and the count of changed entries.
@@ -184,7 +185,8 @@ pub fn root_statuses(
 ///
 /// When `git status` or `git diff-index` fails inside a work tree.
 pub fn read(root: &Path, git: GitRunner) -> anyhow::Result<Option<Repo>> {
-    // --no-optional-locks: a rewritten index reaches the watcher as a git change and asks for another read.
+    // --no-optional-locks: a rewritten index reaches the watcher as a git change and asks for
+    // another read.
     let Ok(prefix) = git(root, &["--no-optional-locks", "rev-parse", "--show-prefix"]) else {
         return Ok(None);
     };

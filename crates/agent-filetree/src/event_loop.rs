@@ -83,8 +83,8 @@ impl Workers {
 /// Draws `app`, then redraws only when input, an event or an animation frame asks for it,
 /// until one of them asks to quit, a producer in `producers` fails, or the terminal hangs up
 /// mid-draw. Before each draw, the app's new requests are queued on `workers`; a git read
-/// request goes out at the top of every turn. A yank goes to
-/// the terminal as OSC 52 as soon as the input that made it.
+/// request goes out at the top of every turn. A yank goes to the terminal as OSC 52 as soon as
+/// the input that made it.
 pub async fn run(
     terminal: &mut DefaultTerminal,
     app: &mut App,
