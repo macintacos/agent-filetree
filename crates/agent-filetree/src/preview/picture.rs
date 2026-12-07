@@ -156,12 +156,12 @@ mod tests {
             0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, // Orientation = 6
             0, 0, 0, 0, // no next IFD
         ];
-        let length = u16::try_from(2 + 6 + tiff.len()).unwrap().to_be_bytes();
+        let exif_segment_length = u16::try_from(2 + 6 + tiff.len()).unwrap().to_be_bytes();
         let jpeg = encode(&two_tone(32, 16), ImageFormat::Jpeg);
         let bytes = [
             &jpeg[..2],
             &[0xff, 0xe1],
-            &length,
+            &exif_segment_length,
             b"Exif\0\0",
             tiff,
             &jpeg[2..],
@@ -188,12 +188,12 @@ mod tests {
     #[test]
     fn refuses_a_picture_over_50_mp_by_its_header() {
         let mut bytes = encode(&two_tone(16, 16), ImageFormat::Jpeg);
-        let sof = bytes
+        let start_of_frame = bytes
             .windows(2)
             .position(|w| w == [0xff, 0xc0])
             .expect("baseline SOF0");
-        bytes[sof + 5..sof + 7].copy_from_slice(&7000u16.to_be_bytes());
-        bytes[sof + 7..sof + 9].copy_from_slice(&8000u16.to_be_bytes());
+        bytes[start_of_frame + 5..start_of_frame + 7].copy_from_slice(&7000u16.to_be_bytes());
+        bytes[start_of_frame + 7..start_of_frame + 9].copy_from_slice(&8000u16.to_be_bytes());
 
         assert_eq!(
             load_whole(&bytes, ImageFormat::Jpeg),
