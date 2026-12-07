@@ -119,7 +119,8 @@ impl Drop for Recent {
 
 /// The folders to offer while `root` is shown: zoxide's, else the history file's.
 fn rank(sources: &Sources, root: &Path) -> Vec<RecentFolder> {
-    // zoxide keeps the logical path, so a symlink to the canonical root must not count as another folder.
+    // zoxide keeps the logical path, so a symlink to the canonical root must not count as
+    // another folder.
     let canonical_root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let offered = |path: &Path| {
         path.is_dir() && fs::canonicalize(path).is_ok_and(|path| path != canonical_root)
