@@ -67,6 +67,9 @@ whether the agent read, wrote or committed it. _Avoid_: Highlight, flash, glow
 **Feed**: The list of recent activity events, one line each, at the bottom of the
 companion. _Avoid_: Log, history, timeline
 
+**Git status line**: The footer's report of the agent's last `git` or `gh` command and its
+result. _Avoid_: Git bar, status bar
+
 **Preview**: The region beside or below the tree that shows the file under the tree
 cursor, highlighted, with line numbers. _Avoid_: Preview pane (Pane is already a term),
 viewer, peek

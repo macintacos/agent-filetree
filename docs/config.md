@@ -92,7 +92,7 @@ the issue in the Read by column lands.
 | `keymap.<action>` | each action's default keys | a list of key sequences | `src/keymap.rs` |
 | `theme.glyphs` | `"auto"` | `auto`, `nerd`, `plain`, `text` | EXC-2473 |
 | `tree.columns` | all four | any of `size`, `lines`, `modified`, `git` | EXC-2473 |
-| `feed.height` | `5` | a whole number of rows, at least 1 | `src/ui.rs` |
+| `feed.height` | `5` | a whole number of the feed's rows, its title rule included, at least 1 | `src/ui.rs` |
 | `shimmer.enabled` | `true` | `true`, `false` | EXC-2479 |
 | `auto_collapse.enabled` | `false` | `true`, `false` | EXC-2479 |
 | `auto_collapse.delay_seconds` | `10` | whole seconds, at least 1 | EXC-2479 |

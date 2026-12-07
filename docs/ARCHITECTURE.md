@@ -64,6 +64,21 @@ changes nothing, so a backfill can replay history the store already holds. The s
 `FEED_LINES`, 500, feed lines per family and the `FAMILIES`, 20, most recently used
 families, and reads no clock.
 
+A `FeedLine` takes its `agent_type` and `subagent` from the call's first record:
+`subagent` is the record's agent id, else its session id when the call ran in a child
+session, and `None` for the root session's own calls. Its `write_kind` is the first write
+kind any phase reported, and its `git_actions` every git action the phases named, in the
+order first seen, so `git commit && git push` keeps both. `Family::truncated` records that
+the family's history was loaded without its older calls.
+
+The companion draws the feed with `src/ui/feed.rs`: a title rule, then one line per call,
+newest at the bottom, each with its age, kind glyph, verb, target, the reason a call was
+denied or failed, and its subagent tag. Every drawn string is stripped of control
+characters. The rule counts the subagents in the feed and their calls; one is active while
+it has a call in progress or one under 60 s old. The footer's git status line draws the
+newest git call the same way. `src/app/feed.rs` holds the feed's runtime state and keys:
+show, hide, resize and focus, and while focused, reveal a line's file.
+
 ## OpenCode adapter
 
 Discovers the OpenCode service, subscribes to its SSE stream, joins tool events into
@@ -87,8 +102,10 @@ family; `Backfill::root()` names that top. The store folds each family oldest fi
 `follow_session` sends `Released.backfill` before any of that family's live Activity; its
 touches keep their recorded times, so only calls seconds old still shimmer. The gate
 de-duplicates only the live events it holds or sees after its release, so the store
-tolerates a repeated `(callId, phase)`: folding it again changes nothing. The feed
-(EXC-2481) shows "older activity not loaded" when `Released.truncated` is set.
+tolerates a repeated `(callId, phase)`: folding it again changes nothing. When
+`Released.truncated` is set, `follow_session` sends `Followed::Truncated` with the
+family's root after the batch, `app/follow.rs` calls `Store::mark_truncated`, and the
+feed's title rule shows "older activity not loaded" while `Family::truncated` is set.
 
 The adapter splits each `shell` call with `shell::parse`. On success it gives one Activity
 per write or git action the exit status proves: a zero exit proves only the sub-commands
