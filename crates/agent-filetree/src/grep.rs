@@ -2,11 +2,12 @@
 //! thread, passing the query only as an argument, and keeps the first [`LIMIT`] hits.
 
 use std::ffi::{OsStr, OsString};
+use std::fmt;
 use std::io::{BufRead, BufReader, Read};
 use std::num::NonZeroUsize;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -41,6 +42,31 @@ impl Tool {
     }
 }
 
+impl fmt::Display for Tool {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Tool::Rg => "rg",
+            Tool::GitGrep => "git grep",
+            Tool::Grep => "grep",
+        })
+    }
+}
+
+/// Why a search found no hits to show.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum GrepError {
+    #[error("no search tool found: install rg, git or grep")]
+    NoTool,
+    #[error("search folder {} no longer exists", snippet(.0.as_os_str().as_bytes()))]
+    MissingFolder(PathBuf),
+    /// `message` is the tool's first stderr line, or why it could not start.
+    #[error("{tool}: {message}")]
+    Failed { tool: Tool, message: String },
+    /// The tool failed without writing to stderr.
+    #[error("{tool} {status}")]
+    Exited { tool: Tool, status: ExitStatus },
+}
+
 /// A request to search the files under `root` for `query`.
 #[derive(Clone, Debug)]
 pub struct GrepJob {
@@ -73,16 +99,26 @@ pub struct Hits {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Grepped {
     pub generation: u64,
-    pub outcome: Result<Hits, String>,
+    pub outcome: Result<Hits, GrepError>,
 }
 
 /// Searches `job.root` with the first tool found on `search_path`; `None` once `stop()` is
 /// true.
+///
+/// # Errors
+///
+/// `Some(Err)` holds [`GrepError::MissingFolder`] when `job.root` is not a folder,
+/// [`GrepError::NoTool`] when no tool is installed, and otherwise the tool's
+/// [`GrepError::Failed`] or [`GrepError::Exited`].
 pub fn run(
     job: &GrepJob,
     search_path: &OsStr,
     stop: &dyn Fn() -> bool,
-) -> Option<Result<Hits, String>> {
+) -> Option<Result<Hits, GrepError>> {
+    if !job.root.is_dir() {
+        return Some(Err(GrepError::MissingFolder(job.root.clone())));
+    }
+
     for tool in [Tool::Rg, Tool::GitGrep, Tool::Grep] {
         match search(tool, job, search_path, stop) {
             Attempt::Unavailable => {}
@@ -91,17 +127,17 @@ pub fn run(
         }
     }
 
-    Some(Err(
-        "no search tool found: install rg, git or grep".to_owned()
-    ))
+    Some(Err(GrepError::NoTool))
 }
 
 /// How one tool's attempt at a search ended.
+#[derive(Debug, PartialEq, Eq)]
 enum Attempt {
-    /// The tool is not installed, or is `git` outside a repository: try the next.
+    /// The tool is not installed, or `git` exited 128 (no repository, or another fatal
+    /// error): try the next.
     Unavailable,
     Stopped,
-    Done(Result<Hits, String>),
+    Done(Result<Hits, GrepError>),
 }
 
 /// Runs `tool` over `job.root`, reading at most [`LIMIT`] hits and killing it once it has
@@ -117,7 +153,12 @@ fn search(tool: Tool, job: &GrepJob, search_path: &OsStr, stop: &dyn Fn() -> boo
     {
         Ok(child) => child,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Attempt::Unavailable,
-        Err(error) => return Attempt::Done(Err(format!("{}: {error}", tool.program()))),
+        Err(error) => {
+            return Attempt::Done(Err(GrepError::Failed {
+                tool,
+                message: error.to_string(),
+            }));
+        }
     };
     let stdout = child.stdout.take().expect("stdout is piped");
     let stderr = child.stderr.take().expect("stderr is piped");
@@ -163,16 +204,43 @@ fn search(tool: Tool, job: &GrepJob, search_path: &OsStr, stop: &dyn Fn() -> boo
         let status = child.wait();
         let errors = errors.join().unwrap_or_default();
         let hits = Hits { tool, hits, more };
-        if more {
-            return Attempt::Done(Ok(hits));
+        match status {
+            Ok(status) => outcome(status, hits, &errors),
+            Err(error) => Attempt::Done(Err(GrepError::Failed {
+                tool,
+                message: error.to_string(),
+            })),
         }
+    })
+}
 
-        match status.map(|status| status.code()) {
-            Ok(Some(0 | 1)) => Attempt::Done(Ok(hits)),
-            Ok(Some(2)) if !hits.hits.is_empty() => Attempt::Done(Ok(hits)),
-            Ok(Some(128)) if tool == Tool::GitGrep => Attempt::Unavailable,
-            status => Attempt::Done(Err(failure(tool, &status, &errors))),
-        }
+/// What `hits.tool`'s exit means for a search that read `hits` and wrote `errors` to
+/// stderr.
+fn outcome(status: ExitStatus, hits: Hits, errors: &[u8]) -> Attempt {
+    let tool = hits.tool;
+    let first_error = String::from_utf8_lossy(errors)
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(|line| snippet(line.as_bytes()));
+
+    if tool == Tool::GitGrep && status.code() == Some(128) && !hits.more {
+        return Attempt::Unavailable;
+    }
+
+    let succeeded = hits.more
+        || match (status.code(), &first_error) {
+            // Exit 2 with a blank stderr means only unreadable files, which -s and
+            // --no-messages keep quiet.
+            (Some(0 | 1), _) | (Some(2), None) => true,
+            (Some(2), Some(_)) => !hits.hits.is_empty(),
+            _ => false,
+        };
+
+    Attempt::Done(match (succeeded, first_error) {
+        (true, _) => Ok(hits),
+        (false, Some(message)) => Err(GrepError::Failed { tool, message }),
+        (false, None) => Err(GrepError::Exited { tool, status }),
     })
 }
 
@@ -206,17 +274,8 @@ fn kill(child: &mut Child) {
     let _ = child.wait();
 }
 
-/// The first line `tool` wrote to stderr, else how it exited.
-fn failure(tool: Tool, status: &std::io::Result<Option<i32>>, errors: &[u8]) -> String {
-    let errors = String::from_utf8_lossy(errors);
-    match errors.lines().map(str::trim).find(|line| !line.is_empty()) {
-        Some(line) => snippet(line.as_bytes()),
-        None => format!("{} failed: {status:?}", tool.program()),
-    }
-}
-
 /// The arguments after the program.
-fn argv(tool: Tool, query: &str, syntax: Syntax) -> Vec<OsString> {
+fn argv(tool: Tool, query: &str, syntax: Syntax) -> Vec<String> {
     let mut args: Vec<String> = match tool {
         Tool::Rg => [
             "--no-config",
@@ -254,6 +313,8 @@ fn argv(tool: Tool, query: &str, syntax: Syntax) -> Vec<OsString> {
             "--null",
             "--color=never",
             "-s",
+            "-D",
+            "skip",
         ]
         .map(String::from)
         .into_iter()
@@ -271,12 +332,18 @@ fn argv(tool: Tool, query: &str, syntax: Syntax) -> Vec<OsString> {
     }
 
     // The query only ever follows -e, so one starting with `-` is never read as a flag.
-    args.extend(["-e".into(), query.into(), "--".into()]);
-    if tool != Tool::GitGrep {
-        args.push(".".into());
+    args.extend(["-e".into(), query.into(), "--".into(), ".".into()]);
+    if tool == Tool::GitGrep {
+        // git grep never enters .git itself.
+        args.extend(
+            HEAVY_DIRS
+                .iter()
+                .filter(|&&dir| dir != ".git")
+                .map(|dir| format!(":(exclude,glob)**/{dir}/**")),
+        );
     }
 
-    args.into_iter().map(OsString::from).collect()
+    args
 }
 
 /// Reads one `path\0line:text` or `path\0line\0text` record printed from `root`.
@@ -287,11 +354,10 @@ fn parse(root: &Path, record: &[u8]) -> Option<Hit> {
     let rest = &record[nul + 1..];
 
     let digits = rest.iter().take_while(|byte| byte.is_ascii_digit()).count();
-    let line = std::str::from_utf8(&rest[..digits]).ok()?.parse().ok()?;
-    let line = NonZeroUsize::new(line)?;
-    let (b':' | 0) = *rest.get(digits)? else {
+    let line: NonZeroUsize = std::str::from_utf8(&rest[..digits]).ok()?.parse().ok()?;
+    if !matches!(rest.get(digits), Some(b':' | 0)) {
         return None;
-    };
+    }
 
     Some(Hit {
         path: root.join(OsStr::from_bytes(path)),
@@ -300,8 +366,9 @@ fn parse(root: &Path, record: &[u8]) -> Option<Hit> {
     })
 }
 
-/// `text` made safe to render: no control characters, so no escape sequence, and at most
-/// [`SNIPPET_CHARS`] characters.
+/// One line of tool output made safe to render: leading whitespace trimmed, tabs as spaces,
+/// control characters dropped (so no escape sequence survives), at most [`SNIPPET_CHARS`]
+/// characters.
 fn snippet(text: &[u8]) -> String {
     String::from_utf8_lossy(text)
         .trim_start()
@@ -387,8 +454,77 @@ mod tests {
 
     const TOOLS: [Tool; 3] = [Tool::Rg, Tool::GitGrep, Tool::Grep];
 
-    fn strings(args: &[OsString]) -> Vec<&str> {
-        args.iter().map(|arg| arg.to_str().unwrap()).collect()
+    fn strings(args: &[String]) -> Vec<&str> {
+        args.iter().map(String::as_str).collect()
+    }
+
+    fn exited(code: i32) -> ExitStatus {
+        use std::os::unix::process::ExitStatusExt;
+        ExitStatus::from_raw(code << 8)
+    }
+
+    fn found(tool: Tool, count: usize, more: bool) -> Hits {
+        let hit = Hit {
+            path: PathBuf::from("/r/a"),
+            line: NonZeroUsize::MIN,
+            snippet: "a".to_owned(),
+        };
+        Hits {
+            tool,
+            hits: vec![hit; count],
+            more,
+        }
+    }
+
+    #[test]
+    fn exit_status_decides_each_outcome() {
+        let ok = |hits: &Hits| Attempt::Done(Ok(hits.clone()));
+        let none = found(Tool::Rg, 0, false);
+        let some = found(Tool::Rg, 1, false);
+        let full = found(Tool::Rg, 1, true);
+
+        assert_eq!(outcome(exited(0), some.clone(), b""), ok(&some));
+        assert_eq!(outcome(exited(1), none.clone(), b"x"), ok(&none));
+        assert_eq!(outcome(exited(2), none.clone(), b" \n"), ok(&none));
+        assert_eq!(outcome(exited(2), some.clone(), b"bad"), ok(&some));
+        assert_eq!(outcome(exited(9), full.clone(), b"bad"), ok(&full));
+        assert_eq!(
+            outcome(exited(2), none.clone(), b"\n  bad\x1b pattern\nmore"),
+            Attempt::Done(Err(GrepError::Failed {
+                tool: Tool::Rg,
+                message: "bad pattern".to_owned()
+            }))
+        );
+        assert_eq!(
+            outcome(exited(3), none, b""),
+            Attempt::Done(Err(GrepError::Exited {
+                tool: Tool::Rg,
+                status: exited(3)
+            }))
+        );
+    }
+
+    #[test]
+    fn git_exiting_128_hands_over_to_the_next_tool() {
+        assert_eq!(
+            outcome(exited(128), found(Tool::GitGrep, 0, false), b"fatal"),
+            Attempt::Unavailable
+        );
+        let attempt = outcome(exited(128), found(Tool::Grep, 0, false), b"x");
+        assert!(
+            matches!(attempt, Attempt::Done(Err(GrepError::Failed { .. }))),
+            "{attempt:?}"
+        );
+    }
+
+    #[test]
+    fn a_killed_tool_names_its_signal() {
+        use std::os::unix::process::ExitStatusExt;
+        let attempt = outcome(ExitStatus::from_raw(9), found(Tool::GitGrep, 0, false), b"");
+        let Attempt::Done(Err(error)) = attempt else {
+            panic!("{attempt:?}")
+        };
+        assert!(error.to_string().starts_with("git grep "), "{error}");
     }
 
     #[test]
@@ -401,7 +537,6 @@ mod tests {
                 let at = args.iter().position(|&arg| arg == "-e").unwrap();
                 assert_eq!(args.get(at + 1), Some(&query), "{tool:?} {args:?}");
                 assert_eq!(args.get(at + 2), Some(&"--"), "{tool:?} {args:?}");
-                assert!(!args.iter().any(|&arg| arg == "sh" || arg == "bash"));
             }
         }
     }

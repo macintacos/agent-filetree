@@ -17,8 +17,8 @@ pub use grep::{Grep, List};
 pub use marks::{MAX_MARKS, Marks};
 pub use mouse::flow_for_mouse;
 pub use preview::Region;
-pub use prompt::Prompt;
-pub use search::{Query, Search};
+pub use prompt::{Prompt, Query};
+pub use search::Search;
 
 use std::io;
 use std::num::{NonZeroU16, NonZeroUsize};
@@ -178,6 +178,7 @@ impl App {
             .or_else(|| preview::perform(self, action))
             .or_else(|| search::perform(self, action, count, fs))
             .or_else(|| grep::perform(self, action))
+            .or_else(|| prompt::perform(action))
             .or_else(|| marks::perform(self, action, count))
             .or_else(|| yank::perform(self, action))
             .unwrap_or(Flow::Continue)
@@ -293,11 +294,8 @@ pub enum Flow {
     Quit,
 }
 
-/// Key presses go through the keymap and perform the action they complete, except that any
-/// press while the help overlay is open only closes it, and presses while the search prompt is
-/// open edit the prompt, as do presses while the `g/` prompt is open; while its hits list
-/// shows, the list takes them; a resize redraws; anything else, mouse events included (the loop
-/// sends those to `flow_for_mouse`), is ignored.
+/// A key press clears the notice and goes to `flow_for_key`; a resize redraws; anything else,
+/// mouse events included (the loop sends those to `flow_for_mouse`), is ignored.
 pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
     match input {
         Event::Key(key) if key.kind == KeyEventKind::Press => {
@@ -308,6 +306,8 @@ pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
     }
 }
 
+/// A press while help is open only closes it; while a prompt is open it edits that prompt;
+/// while the hits list shows, the list takes it; otherwise it goes through the keymap.
 fn flow_for_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     if app.help_open {
         app.help_open = false;
@@ -347,6 +347,7 @@ pub fn actions() -> Vec<&'static Action> {
         preview::ACTIONS,
         search::ACTIONS,
         grep::ACTIONS,
+        prompt::ACTIONS,
         marks::ACTIONS,
         yank::ACTIONS,
         ACTIONS,

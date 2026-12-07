@@ -5,7 +5,7 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use agent_filetree::grep::{GrepJob, Grepper, Hits, LIMIT, Tool, run};
+use agent_filetree::grep::{GrepError, GrepJob, Grepper, Hits, LIMIT, Tool, run};
 use agent_filetree::search::Syntax;
 use agent_filetree::tree::CancelToken;
 use tempfile::TempDir;
@@ -160,12 +160,22 @@ fn falls_back_from_rg_to_git_grep_to_grep() {
         empty.path().as_os_str(),
         &|| false,
     );
-    assert_eq!(
-        outcome,
-        Some(Err(
-            "no search tool found: install rg, git or grep".to_owned()
-        ))
+    assert_eq!(outcome, Some(Err(GrepError::NoTool)));
+}
+
+#[test]
+fn a_missing_folder_is_named_rather_than_searched() {
+    let path = search_path(&["grep"]).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let gone = dir.path().join("gone");
+
+    let outcome = run(
+        &job(&gone, "x", Syntax::Literal),
+        path.path().as_os_str(),
+        &|| false,
     );
+
+    assert_eq!(outcome, Some(Err(GrepError::MissingFolder(gone))));
 }
 
 #[test]
@@ -221,4 +231,92 @@ fn grepper_tags_results_with_the_jobs_generation() {
 
     let result = outcomes.recv_timeout(Duration::from_secs(10)).unwrap();
     assert_eq!(result.generation, 7);
+}
+
+#[test]
+fn an_unreadable_folder_does_not_fail_a_search_with_no_hits() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let repo = fixture_repo();
+    let locked = repo.path().join("locked");
+    fs::create_dir(&locked).unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read_dir(&locked).is_ok() {
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        return;
+    }
+
+    let outcomes: Vec<_> = each_tool()
+        .into_iter()
+        .map(|(tool, path)| {
+            let outcome = run(
+                &job(repo.path(), "absent-needle", Syntax::Literal),
+                path.path().as_os_str(),
+                &|| false,
+            );
+            (tool, outcome)
+        })
+        .collect();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+
+    for (tool, outcome) in outcomes {
+        let hits = outcome
+            .unwrap()
+            .unwrap_or_else(|e| panic!("{tool:?}: {e:?}"));
+        assert!(hits.hits.is_empty(), "{tool:?}");
+    }
+}
+
+#[test]
+fn grep_skips_a_fifo() {
+    // macOS's BSD grep reads a FIFO by default; GNU grep, often first on PATH, skips it.
+    let path = tempfile::tempdir().unwrap();
+    let bsd = Path::new("/usr/bin/grep");
+    let program = if bsd.is_file() {
+        bsd.to_path_buf()
+    } else {
+        search_path(&["grep"])
+            .unwrap()
+            .path()
+            .join("grep")
+            .canonicalize()
+            .unwrap()
+    };
+    symlink(program, path.path().join("grep")).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("a.txt"), "needle\n").unwrap();
+    let status = std::process::Command::new("mkfifo")
+        .arg(dir.path().join("pipe"))
+        .status()
+        .unwrap();
+    assert!(status.success());
+
+    let (sent, received) = std::sync::mpsc::channel();
+    let root = dir.path().to_path_buf();
+    let cancel = CancelToken::new();
+    let mut searched = job(&root, "needle", Syntax::Literal);
+    searched.cancel = cancel.clone();
+    let stopper = cancel.clone();
+    std::thread::spawn(move || {
+        let stop = || stopper.is_cancelled();
+        let _ = sent.send(run(&searched, path.path().as_os_str(), &stop));
+    });
+
+    let outcome = received.recv_timeout(Duration::from_secs(5));
+    cancel.cancel();
+    let hits = outcome.expect("grep returns").unwrap().unwrap();
+    assert_eq!(lines(&hits), [(root.join("a.txt"), 1)]);
+}
+
+#[test]
+fn git_grep_skips_an_untracked_node_modules() {
+    let path = search_path(&["git"]).unwrap();
+    let repo = fixture_repo();
+    let modules = repo.path().join("sub/node_modules");
+    fs::create_dir_all(&modules).unwrap();
+    fs::write(modules.join("x.js"), "needle\n").unwrap();
+
+    let hits = grep(repo.path(), "needle", Syntax::Literal, &path);
+
+    assert!(hits.hits.is_empty(), "{hits:?}");
 }

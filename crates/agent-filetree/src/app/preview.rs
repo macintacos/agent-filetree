@@ -18,7 +18,7 @@ const TOGGLE_PREVIEW: Action = Action {
     group: "Preview",
     description: "show or hide the preview",
 };
-const SWITCH_REGION: Action = Action {
+pub(super) const SWITCH_REGION: Action = Action {
     name: "switch_region",
     default_keys: &["<Tab>", "<C-w>w"],
     group: "Preview",
@@ -255,7 +255,8 @@ impl App {
         true
     }
 
-    /// The active region's view and its row count, which the Move keys act on.
+    /// The view the Move keys act on: the hits list's while it shows, else the active
+    /// region's; with its row count.
     pub(super) fn active_view(&mut self) -> (&mut View, usize) {
         if self.grep.is_list_open() {
             return self.grep.list_view().expect("the list is open");
@@ -341,7 +342,7 @@ fn center_on(view: &mut View, line: NonZeroUsize, len: usize) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use agent_filetree::launch::Launch;
     use ratatui::text::Line;
 
@@ -467,7 +468,7 @@ mod tests {
         assert_eq!((app.preview_cursor(), app.preview_offset()), (79, 74));
     }
 
-    fn launched_edit(app: &mut App) -> (PathBuf, Option<NonZeroUsize>) {
+    pub(in crate::app) fn launched_edit(app: &mut App) -> (PathBuf, Option<NonZeroUsize>) {
         match app.take_launch() {
             Some(Launch::Edit { path, line, .. }) => (path, line),
             other => panic!("expected an edit, got {other:?}"),

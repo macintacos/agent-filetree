@@ -5,11 +5,11 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
 use agent_filetree::keymap::Action;
-use agent_filetree::search::{Found, Matcher, SearchJob, Syntax};
+use agent_filetree::search::{Found, Matcher, SearchJob};
 use agent_filetree::tree::{CancelToken, Fs};
 use crossterm::event::KeyEvent;
 
-use super::prompt::{self, Edit, Prompt, SEARCH_FOLDER, SEARCH_REGEX};
+use super::prompt::{self, Edit, Prompt, Query};
 use super::{App, Flow};
 
 const SEARCH: Action = Action {
@@ -31,32 +31,15 @@ const SEARCH_PREV: Action = Action {
     description: "previous match",
 };
 /// The key actions this module performs.
-pub(super) const ACTIONS: &[&Action] = &[
-    &SEARCH,
-    &SEARCH_NEXT,
-    &SEARCH_PREV,
-    &SEARCH_REGEX,
-    &SEARCH_FOLDER,
-];
+pub(super) const ACTIONS: &[&Action] = &[&SEARCH, &SEARCH_NEXT, &SEARCH_PREV];
 
 /// The prompt's query and the matches its walk has found so far.
 #[derive(Debug, Default)]
 pub struct Search {
     prompt: Prompt,
-    query: Query,
     /// Tags the current walk; a Found batch with another generation is stale.
     generation: u64,
     walk: Walk,
-}
-
-/// The prompt's text, compiled.
-#[derive(Debug, Default)]
-pub enum Query {
-    #[default]
-    Empty,
-    /// A regex that does not compile.
-    Invalid,
-    Valid(Matcher),
 }
 
 /// What the current query's walk has found; replaced whole on every restart.
@@ -82,12 +65,8 @@ impl Search {
         &self.prompt
     }
 
-    pub fn query(&self) -> &Query {
-        &self.query
-    }
-
     pub fn matcher(&self) -> Option<&Matcher> {
-        if let Query::Valid(matcher) = &self.query {
+        if let Query::Valid(matcher) = self.prompt.query() {
             Some(matcher)
         } else {
             None
@@ -101,15 +80,6 @@ impl Search {
     /// Whether the walk has sent its last batch.
     pub fn is_done(&self) -> bool {
         self.walk.done
-    }
-}
-
-impl Query {
-    pub(super) fn new(text: &str, syntax: Syntax) -> Query {
-        if text.is_empty() {
-            return Query::Empty;
-        }
-        Matcher::new(text, syntax).map_or(Query::Invalid, Query::Valid)
     }
 }
 
@@ -135,7 +105,6 @@ pub(super) fn perform(
         }
         a if a == &SEARCH_NEXT => Some(app.reveal_match(Direction::Next, count, fs)),
         a if a == &SEARCH_PREV => Some(app.reveal_match(Direction::Prev, count, fs)),
-        a if a == &SEARCH_REGEX || a == &SEARCH_FOLDER => Some(Flow::Continue),
         _ => None,
     }
 }
@@ -146,14 +115,18 @@ pub(super) fn perform(
 ///
 /// The editing keys are fixed, as in vim's cmdline; only the two toggles go through the keymap.
 pub(super) fn type_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
-    let folder = app.folder_under_cursor();
-    match prompt::edit(&mut app.search.prompt, key, &app.sections.keymap, folder) {
+    match prompt::edit(&mut app.search.prompt, key, &app.sections.keymap) {
         Edit::Changed => app.restart_search(),
+        Edit::FolderToggled => {
+            let folder = app.folder_under_cursor();
+            app.search.prompt.toggle_folder(folder);
+            app.restart_search();
+        }
         Edit::Cleared => app.clear_search(),
         Edit::Submitted => {
             app.search.prompt.close();
             let walk = &mut app.search.walk;
-            if let Query::Valid(_) = app.search.query
+            if let Query::Valid(_) = app.search.prompt.query()
                 && walk.matches.is_empty()
                 && !walk.done
             {
@@ -222,7 +195,6 @@ impl App {
         let search = &mut self.search;
         search.walk.cancel.cancel();
         search.generation += 1;
-        search.query = Query::new(search.prompt.text(), search.prompt.syntax());
 
         let cancel = CancelToken::new();
         let job = search.matcher().cloned().map(|matcher| SearchJob {
@@ -318,6 +290,7 @@ mod tests {
     use std::collections::HashMap;
     use std::time::{Duration, Instant};
 
+    use agent_filetree::search::Syntax;
     use agent_filetree::tree::{SortOrder, Tree};
     use crossterm::event::{Event, KeyCode, KeyModifiers};
 
@@ -549,7 +522,7 @@ mod tests {
         feed(&mut app, "/<C-r>(", &fs);
 
         assert!(app.take_search_job().is_none());
-        assert_matches!(app.search().query(), Query::Invalid);
+        assert_matches!(app.search().prompt().query(), Query::Invalid);
     }
 
     #[test]

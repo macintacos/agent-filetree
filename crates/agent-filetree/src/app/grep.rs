@@ -3,14 +3,15 @@
 
 use std::path::Path;
 
-use agent_filetree::grep::{GrepJob, Grepped, Hit, Hits};
+use agent_filetree::grep::{GrepError, GrepJob, Grepped, Hit, Hits};
 use agent_filetree::keymap::Action;
 use agent_filetree::tree::{CancelToken, Fs};
 use crossterm::event::KeyEvent;
 
+use super::marks::CLEAR_MARKS;
 use super::navigate::{CLOSE_NODE, OPEN};
-use super::prompt::{self, Edit, Prompt};
-use super::search::Query;
+use super::preview::SWITCH_REGION;
+use super::prompt::{self, Edit, Prompt, Query};
 use super::view::View;
 use super::{App, Flow, QUIT};
 
@@ -27,8 +28,6 @@ pub(super) const ACTIONS: &[&Action] = &[&GREP];
 #[derive(Debug, Default)]
 pub struct Grep {
     prompt: Prompt,
-    /// The prompt's text, compiled, so the footer shows an invalid regex while typing.
-    query: Query,
     /// Tags the current search; a [`Grepped`] with another generation is stale.
     generation: u64,
     cancel: CancelToken,
@@ -41,17 +40,13 @@ pub struct Grep {
 /// The hits list: the search's outcome, `None` while it runs, and the list's cursor.
 #[derive(Debug)]
 pub struct List {
-    outcome: Option<Result<Hits, String>>,
+    outcome: Option<Result<Hits, GrepError>>,
     view: View,
 }
 
 impl Grep {
     pub fn prompt(&self) -> &Prompt {
         &self.prompt
-    }
-
-    pub fn query(&self) -> &Query {
-        &self.query
     }
 
     pub fn list(&self) -> Option<&List> {
@@ -76,7 +71,7 @@ impl Grep {
 }
 
 impl List {
-    pub fn outcome(&self) -> Option<&Result<Hits, String>> {
+    pub fn outcome(&self) -> Option<&Result<Hits, GrepError>> {
         self.outcome.as_ref()
     }
 
@@ -97,7 +92,8 @@ impl List {
 }
 
 /// Performs `action` when it is this module's: drops any search and opens an empty prompt,
-/// taking the keys from the preview.
+/// taking the keys from the preview so closing the list returns them to the tree, where `open`
+/// revealed the hit.
 pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
     if action != &GREP {
         return None;
@@ -111,14 +107,14 @@ pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
 
 /// Edits the open prompt as `/` does; `<CR>` on a valid query runs it and opens the list.
 pub(super) fn type_key(app: &mut App, key: &KeyEvent) -> Flow {
-    let folder = app.folder_under_cursor();
-    match prompt::edit(&mut app.grep.prompt, key, &app.sections.keymap, folder) {
-        Edit::Changed => {
-            let prompt = &app.grep.prompt;
-            app.grep.query = Query::new(prompt.text(), prompt.syntax());
+    match prompt::edit(&mut app.grep.prompt, key, &app.sections.keymap) {
+        Edit::Changed => {}
+        Edit::FolderToggled => {
+            let folder = app.folder_under_cursor();
+            app.grep.prompt.toggle_folder(folder);
         }
         Edit::Cleared => app.clear_grep(),
-        Edit::Submitted => match app.grep.query {
+        Edit::Submitted => match app.grep.prompt.query() {
             Query::Empty => app.grep.prompt.close(),
             Query::Invalid => {}
             Query::Valid(_) => app.run_grep(),
@@ -129,20 +125,20 @@ pub(super) fn type_key(app: &mut App, key: &KeyEvent) -> Flow {
     Flow::Redraw
 }
 
-/// Presses `key` through the keymap while the list shows: `open` reveals the hit, `quit` and
-/// `close_node` close the list, and every other action performs as usual, the Move actions on
-/// the list.
+/// Presses `key` through the keymap while the list shows: `open` reveals the hit, `quit`,
+/// `close_node` and `clear_marks` close the list, `switch_region` does nothing, and every other
+/// action performs as usual, the Move actions on the list.
 pub(super) fn list_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     let Some(fired) = app.sections.keymap.press(&mut app.pending, key) else {
         return Flow::Continue;
     };
     match fired.action {
         a if a == &OPEN => app.open_hit(fs),
-        a if a == &QUIT || a == &CLOSE_NODE => {
-            app.grep.cancel.cancel();
-            app.grep.list = None;
+        a if a == &QUIT || a == &CLOSE_NODE || a == &CLEAR_MARKS => {
+            app.clear_grep();
             Flow::Redraw
         }
+        a if a == &SWITCH_REGION => Flow::Continue,
         action => app.perform(action, fired.count, fs),
     }
 }
@@ -252,8 +248,9 @@ mod tests {
     use ratatui::text::Line;
 
     use super::*;
+    use crate::app::preview::tests::launched_edit;
     use crate::app::tests::{app, feed};
-    use crate::app::{AppEvent, flow_for_event};
+    use crate::app::{AppEvent, Notice, Region, flow_for_event};
     use crate::test_fs::{self, ROOT};
 
     fn hit(relative: &str, line: usize) -> Hit {
@@ -430,5 +427,85 @@ mod tests {
 
         assert!(!app.is_preview_visible());
         assert!(app.grep().is_list_open());
+    }
+
+    /// An app whose list shows `docs/config.md:50` after `g/config<CR>`.
+    fn app_with_config_hit(fs: &test_fs::MemFs) -> App {
+        let mut app = app();
+        feed(&mut app, "g/config<CR>", fs);
+        let job = app.take_grep_job().unwrap();
+        inject(
+            &mut app,
+            &job,
+            vec![hit("docs/config.md", 50), hit("README.md", 1)],
+        );
+        app
+    }
+
+    #[test]
+    fn enter_on_an_empty_query_closes_the_prompt_without_a_search() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+
+        feed(&mut app, "g/<CR>", &fs);
+
+        assert!(!app.grep().is_active());
+        assert!(app.take_grep_job().is_none());
+    }
+
+    #[test]
+    fn switch_region_leaves_the_keys_with_the_list() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app_with_config_hit(&fs);
+        feed(&mut app, "<CR>", &fs);
+        assert!(app.is_preview_visible());
+
+        feed(&mut app, "<Tab>j", &fs);
+
+        assert_eq!(app.active_region(), Region::Tree);
+        assert_eq!(app.grep().list().unwrap().cursor(), 1);
+    }
+
+    #[test]
+    fn edit_after_opening_a_hit_opens_its_file_at_its_line() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app_with_config_hit(&fs);
+
+        feed(&mut app, "<CR>e", &fs);
+
+        assert_eq!(
+            launched_edit(&mut app),
+            (
+                Path::new(ROOT).join("docs/config.md"),
+                NonZeroUsize::new(50)
+            )
+        );
+    }
+
+    #[test]
+    fn esc_closes_the_list_before_it_clears_the_marks() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        feed(&mut app, "jvg/a<CR>", &fs);
+
+        feed(&mut app, "<Esc>", &fs);
+
+        assert!(!app.grep().is_list_open());
+        assert_eq!(app.marks().len(), 1);
+
+        feed(&mut app, "<Esc>", &fs);
+
+        assert!(app.marks().is_empty());
+    }
+
+    #[test]
+    fn yank_after_opening_a_hit_copies_the_hits_file() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app_with_config_hit(&fs);
+
+        feed(&mut app, "<CR>y", &fs);
+
+        assert_eq!(app.take_clipboard().unwrap(), b"docs/config.md");
+        assert_eq!(app.notice(), Some(Notice::Copied(1)));
     }
 }

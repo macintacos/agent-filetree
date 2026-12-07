@@ -1,4 +1,4 @@
-//! The footer's search line: the `/` prompt and what the search has found.
+//! The footer's prompt line, shared by `/` and `g/`, and the name search's status.
 
 use std::ffi::OsStr;
 
@@ -12,12 +12,12 @@ use ratatui::widgets::Widget;
 use crate::app::{Prompt, Query, Search};
 use crate::ui::printable;
 
-/// A prompt's sigil and text on the left; its status right-aligned.
+/// A prompt's sigil and text on the left; its status parts right-aligned, two spaces apart.
 #[derive(Debug)]
 pub(super) struct PromptLine<'a> {
     pub sigil: &'static str,
     pub prompt: &'a Prompt,
-    pub status: Line<'static>,
+    pub status: Vec<Span<'static>>,
 }
 
 impl PromptLine<'_> {
@@ -53,10 +53,10 @@ pub(super) fn flags(prompt: &Prompt) -> Vec<Span<'static>> {
     parts
 }
 
-/// The name search's flags and match status, two spaces apart.
-pub(super) fn search_status(search: &Search, glyphs: &Glyphs) -> Line<'static> {
+/// The name search's flags and match status.
+pub(super) fn search_status(search: &Search, glyphs: &Glyphs) -> Vec<Span<'static>> {
     let mut parts = flags(search.prompt());
-    let match_status = match search.query() {
+    let match_status = match search.prompt().query() {
         Query::Empty => None,
         Query::Invalid => Some(Span::styled("invalid regex", theme::ERROR)),
         Query::Valid(_) => Some(match search.match_count() {
@@ -67,21 +67,19 @@ pub(super) fn search_status(search: &Search, glyphs: &Glyphs) -> Line<'static> {
         }),
     };
     parts.extend(match_status);
-
-    let mut spans = Vec::new();
-    for (i, part) in parts.into_iter().enumerate() {
-        if i > 0 {
-            spans.push(Span::raw("  "));
-        }
-        spans.push(part);
-    }
-    Line::from(spans)
+    parts
 }
 
 impl Widget for PromptLine<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
         let query = Line::from(self.query());
-        let status = self.status;
+        let mut status = Line::default();
+        for (i, part) in self.status.into_iter().enumerate() {
+            if i > 0 {
+                status.push_span("  ");
+            }
+            status.push_span(part);
+        }
         let query_width = query.width();
         query.render(area, buf);
 
@@ -94,24 +92,12 @@ impl Widget for PromptLine<'_> {
 
 #[cfg(test)]
 mod tests {
-    use agent_filetree::keymap::KeySequence;
     use agent_filetree::search::Found;
-    use crossterm::event::Event;
     use ratatui::backend::Backend;
 
-    use crate::app::{App, AppEvent, flow_for_event, flow_for_input};
+    use crate::app::{App, AppEvent, flow_for_event};
     use crate::test_fs;
-    use crate::ui::tests::{app_with_config, render};
-
-    fn typed(keys: &str) -> App {
-        let fs = test_fs::fixture_fs();
-        let mut app = app_with_config(test_fs::fixture(), "");
-        let sequence: KeySequence = keys.parse().unwrap();
-        for key in sequence.events() {
-            flow_for_input(&mut app, &Event::Key(key), &fs);
-        }
-        app
-    }
+    use crate::ui::tests::{render, typed};
 
     fn found(app: &mut App, relative: &[&str], done: bool) {
         let job = app.take_search_job().unwrap();

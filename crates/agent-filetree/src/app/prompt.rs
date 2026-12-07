@@ -3,11 +3,11 @@
 use std::path::{Path, PathBuf};
 
 use agent_filetree::keymap::{Action, Keymap};
-use agent_filetree::search::Syntax;
+use agent_filetree::search::{Matcher, Syntax};
 use agent_filetree::tree::Kind;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use super::App;
+use super::{App, Flow};
 
 pub(super) const SEARCH_REGEX: Action = Action {
     name: "search_regex",
@@ -21,9 +21,16 @@ pub(super) const SEARCH_FOLDER: Action = Action {
     group: "Search",
     description: "in / and g/: only this folder",
 };
+/// The key actions this module declares; the prompts apply them in [`edit`].
+pub(super) const ACTIONS: &[&Action] = &[&SEARCH_REGEX, &SEARCH_FOLDER];
 
-/// A vim-cmdline-style prompt: its text, how the text is read, and the folder it limits a
-/// search to.
+/// Swallows the prompt's toggles pressed outside a prompt.
+pub(super) fn perform(action: &Action) -> Option<Flow> {
+    ACTIONS.contains(&action).then_some(Flow::Continue)
+}
+
+/// A vim-cmdline-style prompt: its text, how the text is read, the folder it limits a search
+/// to, and the text compiled.
 #[derive(Debug, Default)]
 pub struct Prompt {
     open: bool,
@@ -31,9 +38,41 @@ pub struct Prompt {
     syntax: Syntax,
     /// Absolute.
     folder: Option<PathBuf>,
+    /// Kept in step with `text` and `syntax` by [`edit`].
+    query: Query,
+}
+
+/// A prompt's text, compiled.
+#[derive(Debug, Default)]
+pub enum Query {
+    #[default]
+    Empty,
+    /// A regex that does not compile.
+    Invalid,
+    Valid(Matcher),
+}
+
+impl Query {
+    fn new(text: &str, syntax: Syntax) -> Query {
+        if text.is_empty() {
+            return Query::Empty;
+        }
+        Matcher::new(text, syntax).map_or(Query::Invalid, Query::Valid)
+    }
 }
 
 impl Prompt {
+    pub fn query(&self) -> &Query {
+        &self.query
+    }
+
+    pub(super) fn toggle_folder(&mut self, folder: Option<PathBuf>) {
+        self.folder = match self.folder {
+            Some(_) => None,
+            None => folder,
+        };
+    }
+
     pub fn is_open(&self) -> bool {
         self.open
     }
@@ -60,34 +99,36 @@ impl Prompt {
 }
 
 /// What one key did to the prompt.
+#[derive(Debug)]
 pub(super) enum Edit {
     Changed,
+    /// The folder toggle was pressed; the caller runs [`Prompt::toggle_folder`].
+    FolderToggled,
     Submitted,
     Cleared,
     Ignored,
 }
 
-/// The toggles first (through the keymap), then the fixed cmdline keys: a typed character or
-/// `<BS>` changes the text, `<BS>` on empty text, `<Esc>` and `<C-c>` clear, `<CR>` submits.
-/// `folder` is what the folder toggle limits the search to. Submitted and Cleared leave the
-/// prompt as it is; the caller decides what they mean.
-pub(super) fn edit(
-    prompt: &mut Prompt,
-    key: &KeyEvent,
-    keymap: &Keymap,
-    folder: Option<PathBuf>,
-) -> Edit {
+/// Applies `key` to `prompt`: the toggles first (through the keymap), then the fixed cmdline
+/// keys: a typed character or `<BS>` changes the text, `<BS>` on empty text, `<Esc>` and
+/// `<C-c>` clear, `<CR>` submits. Submitted and Cleared leave the prompt as it is; the caller
+/// decides what they mean.
+pub(super) fn edit(prompt: &mut Prompt, key: &KeyEvent, keymap: &Keymap) -> Edit {
+    if keymap.binds_key(&SEARCH_FOLDER, key) {
+        return Edit::FolderToggled;
+    }
+    let edit = edit_text(prompt, key, keymap);
+    if let Edit::Changed = edit {
+        prompt.query = Query::new(&prompt.text, prompt.syntax);
+    }
+    edit
+}
+
+fn edit_text(prompt: &mut Prompt, key: &KeyEvent, keymap: &Keymap) -> Edit {
     if keymap.binds_key(&SEARCH_REGEX, key) {
         prompt.syntax = match prompt.syntax {
             Syntax::Literal => Syntax::Regex,
             Syntax::Regex => Syntax::Literal,
-        };
-        return Edit::Changed;
-    }
-    if keymap.binds_key(&SEARCH_FOLDER, key) {
-        prompt.folder = match prompt.folder {
-            Some(_) => None,
-            None => folder,
         };
         return Edit::Changed;
     }
