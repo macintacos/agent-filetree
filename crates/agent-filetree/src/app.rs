@@ -118,6 +118,7 @@ pub struct App {
     attached_by_session: HashMap<String, usize>,
     /// Rows denied edits flash, each until its own wall-clock end.
     flash: Vec<(PathBuf, SystemTime)>,
+    shimmer: shimmer::ShimmerState,
 }
 
 /// The focused session and the directory its relative paths resolve against.
@@ -159,6 +160,7 @@ impl App {
             guard_toggle: None,
             attached_by_session: HashMap::new(),
             flash: Vec::new(),
+            shimmer: shimmer::ShimmerState::default(),
         }
     }
 

@@ -124,8 +124,9 @@ pub async fn run(
         workers.submit_git(app);
         workers.submit_guards(app);
         if needs_redraw {
-            workers.submit(app);
             drawn_at = SystemTime::now();
+            app.advance(drawn_at, &RealFs);
+            workers.submit(app);
             match terminal.draw(|frame| ui::draw(frame, app, drawn_at)) {
                 Ok(_) => {}
                 Err(error) if terminal_gone(&error) => {
@@ -138,10 +139,14 @@ pub async fn run(
         }
         let flow = tokio::select! {
             input = input.next() => match input {
-                Some(input) => match input.context("reading terminal input")? {
-                    Event::Mouse(mouse) => flow_for_mouse(app, mouse, &RealFs, Instant::now()),
-                    input => flow_for_input(app, &input, &RealFs),
-                },
+                Some(input) => {
+                    let input = input.context("reading terminal input")?;
+                    app.note_input(&input, SystemTime::now());
+                    match input {
+                        Event::Mouse(mouse) => flow_for_mouse(app, mouse, &RealFs, Instant::now()),
+                        input => flow_for_input(app, &input, &RealFs),
+                    }
+                }
                 None => Flow::Quit,
             },
             Some(event) = events.recv() => {

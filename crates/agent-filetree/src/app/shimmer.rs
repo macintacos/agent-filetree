@@ -1,13 +1,15 @@
 //! The live activity on the tree: rows the agent is touching shimmer, reveal and scroll into
 //! view, and folders activity opened close again.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agent_filetree::config::Section;
 use agent_filetree::theme;
+use agent_filetree::tree::Fs;
 use agent_filetree_core::Touch;
+use crossterm::event::{Event, KeyEventKind, MouseEventKind};
 use serde::Deserialize;
 
 use super::App;
@@ -40,7 +42,94 @@ pub(super) fn is_lit(at: u64, now: SystemTime) -> bool {
     touch_age(at, now) < theme::SHIMMER_FADE
 }
 
+/// How long after a key press or click the tree leaves the view where the user put it.
+const HANDS_OFF: Duration = Duration::from_secs(5);
+
+/// What the live activity remembers between frames.
+#[derive(Debug, Default)]
+pub(super) struct ShimmerState {
+    /// Each lit path revealed, with the `at` of the touch that revealed it; dropped once unlit.
+    revealed: HashMap<PathBuf, u64>,
+    /// The last key press, click, drag or wheel turn.
+    last_input: Option<SystemTime>,
+}
+
 impl App {
+    /// Records `input` at `now` when it is a key press or a mouse event other than a move.
+    pub fn note_input(&mut self, input: &Event, now: SystemTime) {
+        let is_input = match input {
+            Event::Key(key) => key.kind == KeyEventKind::Press,
+            Event::Mouse(mouse) => mouse.kind != MouseEventKind::Moved,
+            _ => false,
+        };
+        if is_input {
+            self.shimmer.last_input = Some(now);
+        }
+    }
+
+    /// Brings the live activity up to `now` before a frame: reveals each newly lit file,
+    /// keeping the cursor on its node, then scrolls the newest lit row into view unless a key
+    /// or click came within `HANDS_OFF`.
+    pub fn advance(&mut self, now: SystemTime, fs: &impl Fs) {
+        let lit = self.lit(now);
+
+        self.reveal_lit(&lit, fs);
+        self.shimmer.revealed.retain(|_, at| is_lit(*at, now));
+
+        if !self.hands_on(now) {
+            self.follow(&lit);
+        }
+    }
+
+    /// The shown family's touches lit at `now`, oldest first, whether or not the shimmer
+    /// draws.
+    fn lit(&self, now: SystemTime) -> Vec<(PathBuf, u64)> {
+        let mut lit: Vec<_> = self
+            .shown_family()
+            .into_iter()
+            .flat_map(|family| &family.shimmer)
+            .filter(|(_, touch)| is_lit(touch.at, now))
+            .map(|(path, touch)| (path.clone(), touch.at))
+            .collect();
+        lit.sort_by_key(|&(_, at)| at);
+        lit
+    }
+
+    fn reveal_lit(&mut self, lit: &[(PathBuf, u64)], fs: &impl Fs) {
+        let keep = self.cursor_node();
+        let mut revealed = false;
+        for (path, at) in lit {
+            if self.shimmer.revealed.get(path) == Some(at) {
+                continue;
+            }
+            if let Err(error) = self.tree.reveal(path, fs) {
+                tracing::warn!(path = %path.display(), %error, "revealing a touched file failed");
+            }
+            self.shimmer.revealed.insert(path.clone(), *at);
+            revealed = true;
+        }
+        if revealed {
+            self.refresh_rows(keep);
+        }
+    }
+
+    fn hands_on(&self, now: SystemTime) -> bool {
+        self.shimmer
+            .last_input
+            .is_some_and(|input| now.duration_since(input).unwrap_or_default() < HANDS_OFF)
+    }
+
+    /// Scrolls the newest lit path that has a row into view.
+    fn follow(&mut self, lit: &[(PathBuf, u64)]) {
+        let row = lit.iter().rev().find_map(|(path, _)| {
+            let id = self.tree.find(path)?;
+            self.rows.iter().position(|row| row.id == id)
+        });
+        if let Some(row) = row {
+            self.view.show(row, self.rows.len());
+        }
+    }
+
     /// The shown family's touches by absolute path, while the shimmer is on.
     pub fn touches(&self) -> Option<&BTreeMap<PathBuf, Touch>> {
         if !self.sections.shimmer.enabled {
@@ -59,7 +148,9 @@ mod tests {
     use agent_filetree_core::{Activity, Kind, Phase};
 
     use super::*;
-    use crate::app::tests::{app, app_with_config};
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
+
+    use crate::app::tests::{app, app_with_config, feed};
     use crate::app::{AppEvent, flow_for_event};
     use crate::test_fs::{self, NOW_MS, ROOT};
 
@@ -151,6 +242,149 @@ mod tests {
 
         assert!(!app.is_animating(test_fs::now()));
         assert!(app.touches().is_none());
+    }
+
+    fn read_of(file: &str, at: u64) -> Activity {
+        Activity {
+            paths: vec![Path::new(ROOT).join(file)],
+            ..read(at)
+        }
+    }
+
+    fn docs_expanded(app: &App) -> bool {
+        let docs = app.tree().find(&Path::new(ROOT).join("docs")).unwrap();
+        app.tree().node(docs).is_expanded()
+    }
+
+    fn row_of(app: &App, file: &str) -> Option<usize> {
+        let path = Path::new(ROOT).join(file);
+        app.rows()
+            .iter()
+            .position(|row| app.tree().path(row.id) == path)
+    }
+
+    fn cursor_path(app: &App) -> PathBuf {
+        app.tree().path(app.rows()[app.cursor()].id)
+    }
+
+    fn readme_shown(app: &App) -> bool {
+        let row = row_of(app, "README.md").unwrap();
+        (app.offset()..app.offset() + 5).contains(&row)
+    }
+
+    fn key_press() -> Event {
+        Event::Key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE))
+    }
+
+    #[test]
+    fn a_touch_reveals_its_file_and_keeps_the_cursor() {
+        let mut app = app();
+        app.set_viewport(20);
+        touch(&mut app, read_of("docs/config.md", NOW_MS));
+
+        app.advance(test_fs::now(), &test_fs::fixture_fs());
+
+        assert!(docs_expanded(&app));
+        assert!(row_of(&app, "docs/config.md").is_some());
+        assert_eq!(cursor_path(&app), Path::new(ROOT).join(".git"));
+    }
+
+    #[test]
+    fn a_touch_past_the_fade_reveals_nothing() {
+        let mut app = app();
+        touch(&mut app, read_of("docs/config.md", NOW_MS - 10_000));
+
+        app.advance(test_fs::now(), &test_fs::fixture_fs());
+
+        assert!(!docs_expanded(&app));
+    }
+
+    #[test]
+    fn another_familys_touch_reveals_nothing() {
+        let mut app = app();
+        touch(
+            &mut app,
+            Activity {
+                root_session_id: "ses_b".into(),
+                ..read_of("docs/config.md", NOW_MS)
+            },
+        );
+
+        app.advance(test_fs::now(), &test_fs::fixture_fs());
+
+        assert!(!docs_expanded(&app));
+    }
+
+    #[test]
+    fn a_touch_is_revealed_once() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        app.set_viewport(20);
+        touch(&mut app, read_of("docs/config.md", NOW_MS));
+        app.advance(test_fs::now(), &fs);
+
+        feed(&mut app, "6jzc", &fs);
+        app.advance(test_fs::now() + Duration::from_secs(1), &fs);
+
+        assert!(!docs_expanded(&app));
+    }
+
+    #[test]
+    fn the_newest_lit_row_scrolls_into_view() {
+        let mut app = app();
+        app.set_viewport(5);
+        touch(&mut app, read(NOW_MS));
+
+        app.advance(test_fs::now(), &test_fs::fixture_fs());
+
+        assert!(readme_shown(&app));
+    }
+
+    #[test]
+    fn a_key_within_five_seconds_holds_the_view() {
+        let now = test_fs::now();
+        for (ago, shown) in [(1, false), (5, true)] {
+            let mut app = app();
+            app.set_viewport(5);
+            app.note_input(&key_press(), now - Duration::from_secs(ago));
+            touch(&mut app, read(NOW_MS));
+
+            app.advance(now, &test_fs::fixture_fs());
+
+            assert_eq!(readme_shown(&app), shown, "key {ago} s ago");
+            if !shown {
+                assert_eq!(app.offset(), 0);
+            }
+        }
+    }
+
+    #[test]
+    fn a_moving_pointer_is_not_input() {
+        let now = test_fs::now();
+        let mut app = app();
+        app.set_viewport(5);
+        let moved = Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Moved,
+            column: 0,
+            row: 0,
+            modifiers: KeyModifiers::NONE,
+        });
+        app.note_input(&moved, now - Duration::from_secs(1));
+        touch(&mut app, read(NOW_MS));
+
+        app.advance(now, &test_fs::fixture_fs());
+
+        assert!(readme_shown(&app));
+    }
+
+    #[test]
+    fn the_tree_follows_with_the_shimmer_off() {
+        let mut app = app_with_config("[shimmer]\nenabled = false\n");
+        touch(&mut app, read_of("docs/config.md", NOW_MS));
+
+        app.advance(test_fs::now(), &test_fs::fixture_fs());
+
+        assert!(docs_expanded(&app));
     }
 
     #[test]

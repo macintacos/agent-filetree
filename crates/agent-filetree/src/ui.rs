@@ -1087,6 +1087,42 @@ mod tests {
         insta::assert_snapshot!(terminal.backend());
     }
 
+    #[test]
+    fn a_touch_reveals_its_file_and_lights_it() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app(test_fs::fixture());
+        let touch = Followed::Activity(vec![Activity {
+            paths: vec![Path::new(test_fs::ROOT).join("docs/config.md")],
+            at: test_fs::NOW_MS - 500,
+            ..test_fs::activity("call_1", Kind::Read, Phase::Started)
+        }]);
+        for followed in [session(Some("ses_a")), touch] {
+            flow_for_event(&mut app, AppEvent::Followed(followed), &fs);
+        }
+        render_at(&mut app, 64);
+
+        app.advance(test_fs::now(), &fs);
+        let terminal = render_at(&mut app, 64);
+
+        insta::assert_snapshot!(terminal.backend());
+        let buffer = terminal.backend().buffer();
+        let width = usize::from(buffer.area.width);
+        let row = buffer
+            .content
+            .chunks(width)
+            .find(|line| {
+                line.iter()
+                    .map(ratatui::buffer::Cell::symbol)
+                    .collect::<String>()
+                    .contains("config.md")
+            })
+            .unwrap();
+        assert!(
+            row.iter()
+                .any(|cell| cell.fg == theme::activity_color(Kind::Read))
+        );
+    }
+
     fn git(phase: Phase, reason: Option<&str>) -> Followed {
         Followed::Activity(vec![Activity {
             git_action: Some(GitAction::Push),
