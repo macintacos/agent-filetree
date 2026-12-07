@@ -1,13 +1,15 @@
 //! The agent-agnostic model, built from the normalized events it consumes: Activity and Gap
 //! from each agent's adapter, and Focus from each agent's reporter. It also defines the guard
-//! file the companion writes and the guards plugin reads.
+//! file the companion writes and the guards plugin reads. Its store folds Activity into each session family's badges, feed and shimmer.
 //!
 //! It depends on no async runtime, filesystem-watching, network or terminal crate.
 
 mod activity;
 mod focus;
 mod guard;
+mod store;
 
 pub use activity::{Activity, Agent, Gap, GitAction, Kind, Phase, WriteKind};
 pub use focus::{Focus, Multiplexer, Source};
 pub use guard::{GuardFile, GuardPath, repo_key};
+pub use store::{Badge, FEED_LINES, Family, FeedLine, FileBadge, Outcome, Store, Touch};

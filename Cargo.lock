@@ -45,6 +45,7 @@ dependencies = [
 name = "agent-filetree-core"
 version = "0.1.0"
 dependencies = [
+ "insta",
  "serde",
  "serde_json",
  "sha2",

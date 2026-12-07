@@ -1,0 +1,25 @@
+---
+source: crates/core/tests/it/store.rs
+expression: "badges_by_family(&store, &roots)"
+---
+{
+    "1630dd52-1983-4dbe-b30f-37829199a2b6": {
+        "/work/claude/sandbox/new2.txt": FileBadge {
+            badge: Edited,
+            at: 1796585434437,
+        },
+        "/work/claude/sandbox/notes.md": FileBadge {
+            badge: Edited,
+            at: 1796585440721,
+        },
+        "/work/claude/sandbox/src/a.txt": FileBadge {
+            badge: Read,
+            at: 1796585431659,
+        },
+        "/work/claude/sandbox/src/b.txt": FileBadge {
+            badge: Edited,
+            at: 1796585439134,
+        },
+    },
+    "9607c579-385f-4a40-aa7b-476ca61272aa": {},
+}

@@ -1,0 +1,554 @@
+//! The store's fold: badges, feed and shimmer per session family, from the shared fixtures and
+//! from records built here.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+
+use agent_filetree_core::{
+    Activity, Agent, Badge, FEED_LINES, FileBadge, GitAction, Kind, Outcome, Phase, Store, Touch,
+    WriteKind,
+};
+
+use crate::support::fixture_lines;
+
+fn fold_fixture(relative: &str) -> (Store, BTreeSet<String>) {
+    let mut store = Store::default();
+    let mut roots = BTreeSet::new();
+    for line in fixture_lines(relative) {
+        let activity: Activity = serde_json::from_str(&line).expect("parses");
+        roots.insert(activity.root_session_id.clone());
+        store.apply(&activity);
+    }
+    (store, roots)
+}
+
+fn badges_by_family<'a>(
+    store: &'a Store,
+    roots: &'a BTreeSet<String>,
+) -> BTreeMap<&'a str, &'a BTreeMap<PathBuf, FileBadge>> {
+    roots
+        .iter()
+        .map(|root| (root.as_str(), &store.family(root).expect("family").badges))
+        .collect()
+}
+
+fn record(root: &str, call: &str, phase: Phase) -> Activity {
+    Activity {
+        agent: Agent::Opencode,
+        session_id: root.into(),
+        root_session_id: root.into(),
+        parent_session_id: None,
+        agent_id: None,
+        agent_type: None,
+        call_id: call.into(),
+        tool: "tool".into(),
+        kind: Kind::Read,
+        write_kind: None,
+        git_action: None,
+        commit: None,
+        paths: Vec::new(),
+        location: "/w".into(),
+        commands: Vec::new(),
+        phase,
+        reason: None,
+        error: None,
+        truncated: None,
+        at: 0,
+    }
+}
+
+fn paths(list: &[&str]) -> Vec<PathBuf> {
+    list.iter().map(PathBuf::from).collect()
+}
+
+fn succeeded(kind: Kind, list: &[&str], at: u64) -> Activity {
+    let call = format!("{kind:?} {list:?} {at}");
+    Activity {
+        kind,
+        paths: paths(list),
+        at,
+        ..record("r", &call, Phase::Succeeded)
+    }
+}
+
+fn read(path: &str, at: u64) -> Activity {
+    succeeded(Kind::Read, &[path], at)
+}
+
+fn write(path: &str, at: u64) -> Activity {
+    succeeded(Kind::Write, &[path], at)
+}
+
+fn written(write_kind: WriteKind, list: &[&str], at: u64) -> Activity {
+    Activity {
+        write_kind: Some(write_kind),
+        call_id: format!("{write_kind:?} {list:?} {at}"),
+        ..succeeded(Kind::Write, list, at)
+    }
+}
+
+fn commit(list: &[&str], at: u64) -> Activity {
+    Activity {
+        git_action: Some(GitAction::Commit),
+        ..succeeded(Kind::Git, list, at)
+    }
+}
+
+fn push(at: u64) -> Activity {
+    Activity {
+        git_action: Some(GitAction::Push),
+        call_id: format!("push {at}"),
+        ..succeeded(Kind::Git, &[], at)
+    }
+}
+
+fn search(list: &[&str], at: u64) -> Activity {
+    succeeded(Kind::Search, list, at)
+}
+
+fn git(list: &[&str], at: u64) -> Activity {
+    Activity {
+        call_id: format!("git {list:?} {at}"),
+        ..succeeded(Kind::Git, list, at)
+    }
+}
+
+fn fold(records: &[Activity]) -> Store {
+    let mut store = Store::default();
+    for activity in records {
+        store.apply(activity);
+    }
+    store
+}
+
+fn family(store: &Store) -> &agent_filetree_core::Family {
+    store.family("r").expect("family r")
+}
+
+fn badge(badge: Badge, at: u64) -> FileBadge {
+    FileBadge { badge, at }
+}
+
+#[test]
+fn opencode_fixture_yields_the_expected_badges() {
+    let (store, roots) = fold_fixture("opencode/s1-activity.jsonl");
+
+    insta::assert_debug_snapshot!(badges_by_family(&store, &roots));
+
+    let skill = PathBuf::from("/work/.config/opencode/skills/using-superpowers/SKILL.md");
+    let feed = &store
+        .family("ses_db328def5ffeL45Ik1B4W7VPIu")
+        .expect("family")
+        .feed;
+    let line = feed
+        .iter()
+        .find(|line| line.kind == Kind::Read && line.paths.contains(&skill))
+        .expect("the SKILL.md read reaches the feed");
+    let Outcome::Failed { error: Some(error) } = &line.outcome else {
+        panic!("SKILL.md read is {:?}", line.outcome);
+    };
+    assert!(error.starts_with("File not found"), "{error}");
+}
+
+#[test]
+fn claude_fixture_yields_badges_through_the_same_store() {
+    let (store, roots) = fold_fixture("claude/activity.jsonl");
+
+    insta::assert_debug_snapshot!(badges_by_family(&store, &roots));
+
+    let feed: Vec<(&str, &Outcome)> = store
+        .family("9607c579-385f-4a40-aa7b-476ca61272aa")
+        .expect("family")
+        .feed
+        .iter()
+        .map(|line| (line.call_id.as_str(), &line.outcome))
+        .collect();
+    assert_eq!(
+        feed,
+        [
+            ("toolu_01Fs4g4AnGdJZuDkTCyMBKr7", &Outcome::InProgress),
+            (
+                "toolu_01AZ1D9hQiUHbqjN3oQJ5hut",
+                &Outcome::Failed { error: None }
+            ),
+        ]
+    );
+}
+
+#[test]
+fn subagent_activity_rolls_up_into_its_root_family() {
+    let child = Activity {
+        session_id: "root/child".into(),
+        parent_session_id: Some("root".into()),
+        paths: paths(&["/w/a"]),
+        ..record("root", "c1", Phase::Succeeded)
+    };
+    let other = Activity {
+        paths: paths(&["/w/b"]),
+        ..record("other", "c2", Phase::Succeeded)
+    };
+
+    let store = fold(&[child, other]);
+
+    let root: Vec<_> = store.family("root").expect("root").badges.keys().collect();
+    assert_eq!(root, [&PathBuf::from("/w/a")]);
+    let other: Vec<_> = store
+        .family("other")
+        .expect("other")
+        .badges
+        .keys()
+        .collect();
+    assert_eq!(other, [&PathBuf::from("/w/b")]);
+    assert!(store.family("root/child").is_none());
+}
+
+#[test]
+fn failed_calls_reach_the_feed_without_a_badge() {
+    let started = Activity {
+        kind: Kind::Write,
+        paths: paths(&["/w/a"]),
+        ..record("r", "c1", Phase::Started)
+    };
+    let failed = Activity {
+        error: Some("boom".into()),
+        phase: Phase::Failed,
+        at: 1,
+        ..started.clone()
+    };
+
+    let store = fold(&[started, failed]);
+
+    let outcomes: Vec<_> = family(&store)
+        .feed
+        .iter()
+        .map(|line| &line.outcome)
+        .collect();
+    assert_eq!(
+        outcomes,
+        [&Outcome::Failed {
+            error: Some("boom".into())
+        }]
+    );
+    assert!(family(&store).badges.is_empty());
+}
+
+#[test]
+fn denied_calls_reach_the_feed_with_their_reason() {
+    let started = Activity {
+        kind: Kind::Write,
+        paths: paths(&["/w/a"]),
+        ..record("r", "c1", Phase::Started)
+    };
+    let denied = Activity {
+        reason: Some("guarded".into()),
+        phase: Phase::Denied,
+        at: 1,
+        ..started.clone()
+    };
+
+    let store = fold(&[started, denied]);
+
+    let outcomes: Vec<_> = family(&store)
+        .feed
+        .iter()
+        .map(|line| &line.outcome)
+        .collect();
+    assert_eq!(
+        outcomes,
+        [&Outcome::Denied {
+            reason: Some("guarded".into())
+        }]
+    );
+    assert!(family(&store).badges.is_empty());
+}
+
+#[test]
+fn badges_keep_what_the_family_did_last() {
+    let (a, b) = ("/w/a", "/w/b");
+    let moved = vec![written(WriteKind::Moved, &[a, b], 1)];
+    let cases: Vec<(Vec<Activity>, &str, FileBadge)> = vec![
+        (vec![read(a, 1)], a, badge(Badge::Read, 1)),
+        (vec![write(a, 1)], a, badge(Badge::Edited, 1)),
+        (vec![read(a, 1), write(a, 2)], a, badge(Badge::Edited, 2)),
+        (vec![write(a, 5), read(a, 9)], a, badge(Badge::Edited, 9)),
+        (
+            vec![written(WriteKind::Created, &[a], 1)],
+            a,
+            badge(Badge::Created, 1),
+        ),
+        (
+            vec![written(WriteKind::Created, &[a], 1), write(a, 2)],
+            a,
+            badge(Badge::Created, 2),
+        ),
+        (
+            vec![written(WriteKind::Deleted, &[a], 1)],
+            a,
+            badge(Badge::Deleted, 1),
+        ),
+        (
+            vec![
+                written(WriteKind::Created, &[a], 1),
+                written(WriteKind::Deleted, &[a], 2),
+            ],
+            a,
+            badge(Badge::Deleted, 2),
+        ),
+        (
+            vec![write(a, 1), commit(&[a], 2)],
+            a,
+            badge(Badge::Committed, 2),
+        ),
+        (
+            vec![write(a, 1), commit(&[a], 2), write(a, 3)],
+            a,
+            badge(Badge::Edited, 3),
+        ),
+        (moved.clone(), a, badge(Badge::Deleted, 1)),
+        (moved, b, badge(Badge::Created, 1)),
+        (vec![write(a, 9), read(a, 5)], a, badge(Badge::Edited, 9)),
+        (
+            vec![write(a, 5), commit(&[a], 10), write(a, 5)],
+            a,
+            badge(Badge::Committed, 10),
+        ),
+    ];
+
+    for (records, path, expected) in cases {
+        let store = fold(&records);
+        let actual = family(&store).badges.get(&PathBuf::from(path)).copied();
+        assert_eq!(actual, Some(expected), "{path} after {records:#?}");
+    }
+
+    for unmarked in [search(&[a], 1), git(&[a], 1)] {
+        let store = fold(std::slice::from_ref(&unmarked));
+        assert!(family(&store).badges.is_empty(), "{unmarked:#?}");
+    }
+}
+
+#[test]
+fn a_push_promotes_committed_files_to_pushed() {
+    let failed_push = Activity {
+        phase: Phase::Failed,
+        at: 15,
+        ..push(15)
+    };
+    let mut store = fold(&[
+        write("/w/a", 1),
+        write("/w/b", 2),
+        commit(&["/w/a"], 10),
+        failed_push,
+    ]);
+    assert_eq!(
+        family(&store).badges[&PathBuf::from("/w/a")],
+        FileBadge {
+            badge: Badge::Committed,
+            at: 10
+        }
+    );
+
+    store.apply(&push(20));
+    assert_eq!(
+        family(&store).badges[&PathBuf::from("/w/a")],
+        FileBadge {
+            badge: Badge::Pushed,
+            at: 20
+        }
+    );
+    assert_eq!(
+        family(&store).badges[&PathBuf::from("/w/b")],
+        FileBadge {
+            badge: Badge::Edited,
+            at: 2
+        }
+    );
+
+    for activity in [write("/w/b", 25), commit(&["/w/b"], 30), push(20)] {
+        store.apply(&activity);
+    }
+    assert_eq!(
+        family(&store).badges[&PathBuf::from("/w/b")],
+        FileBadge {
+            badge: Badge::Committed,
+            at: 30
+        }
+    );
+}
+
+#[test]
+fn a_call_reported_per_file_joins_one_feed_line() {
+    let started = Activity {
+        kind: Kind::Write,
+        tool: "patch".into(),
+        paths: paths(&["/w/a", "/w/b"]),
+        ..record("r", "p1", Phase::Started)
+    };
+    let a = Activity {
+        write_kind: Some(WriteKind::Modified),
+        paths: paths(&["/w/a"]),
+        phase: Phase::Succeeded,
+        at: 1,
+        ..started.clone()
+    };
+    let b = Activity {
+        write_kind: Some(WriteKind::Created),
+        paths: paths(&["/w/b"]),
+        ..a.clone()
+    };
+    let mut store = fold(&[started.clone(), a, b]);
+
+    let feed = &family(&store).feed;
+    assert_eq!(feed.len(), 1);
+    assert_eq!(feed[0].outcome, Outcome::Succeeded);
+    assert_eq!(feed[0].paths, paths(&["/w/a", "/w/b"]));
+    assert_eq!(
+        family(&store).badges[&PathBuf::from("/w/a")].badge,
+        Badge::Edited
+    );
+    assert_eq!(
+        family(&store).badges[&PathBuf::from("/w/b")].badge,
+        Badge::Created
+    );
+
+    store.apply(&started);
+    let feed = &family(&store).feed;
+    assert_eq!(feed.len(), 1);
+    assert_eq!(feed[0].outcome, Outcome::Succeeded);
+}
+
+#[test]
+fn started_and_succeeded_records_light_their_rows() {
+    let a = PathBuf::from("/w/a");
+    let started = Activity {
+        paths: paths(&["/w/a"]),
+        at: 1,
+        ..record("r", "c1", Phase::Started)
+    };
+    let mut store = fold(std::slice::from_ref(&started));
+    assert_eq!(
+        family(&store).shimmer[&a],
+        Touch {
+            kind: Kind::Read,
+            at: 1
+        }
+    );
+
+    store.apply(&Activity {
+        phase: Phase::Succeeded,
+        at: 2,
+        ..started
+    });
+    assert_eq!(
+        family(&store).shimmer[&a],
+        Touch {
+            kind: Kind::Read,
+            at: 2
+        }
+    );
+
+    store.apply(&search(&["/w/a", "/w/b"], 3));
+    assert_eq!(
+        family(&store).shimmer[&a],
+        Touch {
+            kind: Kind::Search,
+            at: 3
+        }
+    );
+    assert_eq!(
+        family(&store).shimmer[&PathBuf::from("/w/b")],
+        Touch {
+            kind: Kind::Search,
+            at: 3
+        }
+    );
+
+    store.apply(&Activity {
+        kind: Kind::Write,
+        paths: paths(&["/w/a"]),
+        at: 4,
+        ..record("r", "c3", Phase::Failed)
+    });
+    assert_eq!(
+        family(&store).shimmer[&a],
+        Touch {
+            kind: Kind::Search,
+            at: 3
+        }
+    );
+}
+
+#[test]
+fn the_feed_stays_bounded_over_a_long_session() {
+    let mut store = Store::default();
+    for i in 0..50_000 {
+        let started = Activity {
+            paths: vec![PathBuf::from(format!("/w/f{}", i % 50))],
+            ..record("r", &format!("c{i}"), Phase::Started)
+        };
+        store.apply(&started);
+        store.apply(&Activity {
+            phase: Phase::Succeeded,
+            ..started
+        });
+    }
+    let fam = family(&store);
+    assert_eq!(fam.feed.len(), FEED_LINES);
+    assert_eq!(fam.feed.back().expect("line").call_id, "c49999");
+    assert_eq!(fam.badges.len(), 50);
+    assert_eq!(fam.shimmer.len(), 50);
+
+    for i in 0..10_000 {
+        store.apply(&record("r", &format!("u{i}"), Phase::Started));
+    }
+    let fam = family(&store);
+    assert_eq!(fam.feed.len(), FEED_LINES);
+    assert!(
+        fam.feed
+            .iter()
+            .all(|line| line.outcome == Outcome::InProgress)
+    );
+    assert_eq!(fam.feed.front().expect("line").call_id, "u9500");
+}
+
+#[test]
+fn folding_history_again_changes_nothing() {
+    let read_b = Activity {
+        paths: paths(&["/w/b"]),
+        at: 25,
+        ..record("r", "rb", Phase::Started)
+    };
+    let history = [
+        write("/w/a", 5),
+        commit(&["/w/a"], 10),
+        push(20),
+        read_b.clone(),
+        Activity {
+            phase: Phase::Succeeded,
+            at: 26,
+            ..read_b
+        },
+        Activity {
+            kind: Kind::Write,
+            paths: paths(&["/w/c"]),
+            at: 27,
+            ..record("r", "wc", Phase::Failed)
+        },
+        Activity {
+            paths: paths(&["/w/d"]),
+            at: 30,
+            ..record("r", "rd", Phase::Started)
+        },
+    ];
+    let mut store = fold(&history);
+    let fam = family(&store);
+    let (badges, shimmer, feed) = (fam.badges.clone(), fam.shimmer.clone(), fam.feed.clone());
+
+    for activity in &history {
+        store.apply(activity);
+    }
+
+    let fam = family(&store);
+    assert_eq!(fam.badges, badges);
+    assert_eq!(fam.shimmer, shimmer);
+    assert_eq!(fam.feed, feed);
+}
