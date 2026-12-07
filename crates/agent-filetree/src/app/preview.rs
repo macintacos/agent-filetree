@@ -424,7 +424,7 @@ impl App {
         if done.kind != self.preview.kind {
             return Flow::Continue;
         }
-        let (path, line, refresh) = match &self.preview.target {
+        let (path, line, is_refresh) = match &self.preview.target {
             Some(Target::Loading { path, line, .. }) => (path, *line, false),
             Some(Target::Loaded { path, line, .. })
                 if self.preview.refreshing.is_some() && done.kind == PreviewKind::Diff =>
@@ -438,7 +438,7 @@ impl App {
         }
 
         let len = done.content.line_count();
-        if refresh {
+        if is_refresh {
             let cursor = self.preview.view.cursor();
             self.preview.view.move_to(cursor, len);
         } else {

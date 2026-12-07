@@ -146,11 +146,13 @@ pub fn read(
             continue;
         }
 
-        let left = fit_to_budget(&mut body, budget);
-        truncated |= cut || left.is_none();
+        let budget_left = fit_to_budget(&mut body, budget);
+        truncated |= cut || budget_left.is_none();
         files.push(FileDiff { path, change, body });
-        let Some(left) = left else { break };
-        budget = left;
+        let Some(budget_left) = budget_left else {
+            break;
+        };
+        budget = budget_left;
     }
 
     Ok(Some(RepoDiff::Files { files, truncated }))
