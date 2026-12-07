@@ -56,6 +56,8 @@ toggle_feed = ["F"]
 feed_taller = ["<C-w>+"]
 feed_shorter = ["<C-w>-"]
 enter_feed = ["<C-w>j"]
+send_context = ["a"]
+clear_context = ["A"]
 help = ["?"]
 quit = ["q", "<C-c>"]
 
@@ -149,6 +151,8 @@ default keys:
 | `feed_taller` | `<C-w>+` | grows a shown feed by the count (default 1), always leaving the tree one row |
 | `feed_shorter` | `<C-w>-` | shrinks a shown feed by the count (default 1), never below one row |
 | `enter_feed` | `<C-w>j` | moves the keys to the feed, or back to the tree, showing a hidden feed first; while the feed holds the keys, `open` reveals the line's file, and `close_node`, `clear_marks`, `switch_region` and `quit` hand the keys back |
+| `send_context` | `a` | sends the marked paths, or else the cursor row's, to the focused session as an instructions entry the agent sees on its next turn |
+| `clear_context` | `A` | removes that entry from the focused session |
 | `help` | `?` | opens the help overlay, which lists every key action by group; any key closes it and does nothing else |
 | `quit` | `q`, `<C-c>` | leaves the companion |
 

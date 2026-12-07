@@ -22,7 +22,7 @@ use agent_filetree::git_status::GitReader;
 use agent_filetree::grep::Grepper;
 use agent_filetree::keymap::Keymap;
 use agent_filetree::launch::Launcher;
-use agent_filetree::opencode::{BACKFILL_CAP, Follow, FollowConfig, StreamLimits};
+use agent_filetree::opencode::{BACKFILL_CAP, ContextJob, Follow, FollowConfig, StreamLimits};
 use agent_filetree::preview::Previewer;
 use agent_filetree::recent::{self, Recent, RecentJob, Sources};
 use agent_filetree::search::{SearchLimits, Searcher};
@@ -47,6 +47,8 @@ use crate::cli::Cli;
 const PREVIEW_DEBOUNCE: Duration = Duration::from_millis(100);
 /// How often git status is read again with no request; the backstop for missed changes.
 const GIT_POLL: Duration = Duration::from_secs(5);
+/// How long context sends rest before the latest goes out; each one adds a session history item.
+const CONTEXT_DEBOUNCE: Duration = Duration::from_secs(1);
 /// How long the terminal has to say which image protocol it speaks.
 const IMAGE_QUERY_TIMEOUT_MS: i32 = 500;
 
@@ -139,6 +141,41 @@ struct Session {
     pane: Option<PaneChannel>,
 }
 
+/// Follows `session`, or the latest root session under `root` when it has no pane, and
+/// returns the sender its context jobs go to.
+fn spawn_opencode(
+    producers: &mut JoinSet<()>,
+    session: Session,
+    root: &Path,
+    events: &mpsc::Sender<AppEvent>,
+) -> mpsc::UnboundedSender<ContextJob> {
+    let follow = match session.pane {
+        Some(channel) => {
+            let (focus_tx, focus_rx) = mpsc::channel(16);
+            producers.spawn(focus::follow_pane(channel, focus::RECONNECT, focus_tx));
+            Follow::Pane(focus_rx)
+        }
+        None => Follow::Under(root.to_path_buf()),
+    };
+    let context = event_loop::spawn_context(
+        producers,
+        session.service_file.clone(),
+        CONTEXT_DEBOUNCE,
+        events.clone(),
+    );
+    let config = FollowConfig {
+        service_file: session.service_file,
+        limits: StreamLimits::DEFAULT,
+        follow,
+        now: epoch_ms,
+        commit_files: commits::git_commit_files,
+        backfill_cap: BACKFILL_CAP,
+    };
+    event_loop::spawn_session(producers, config, events.clone());
+
+    context
+}
+
 fn run_tui(cli: &Cli, app: &mut App, session: Session, sources: Sources) -> anyhow::Result<()> {
     // Current-thread: tasks poll inside the entered companion span, so their lines carry pid and pane.
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -151,23 +188,7 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, sources: Sources) -> anyh
     let (events_tx, mut events) = mpsc::channel(64);
     let mut producers = JoinSet::new();
     event_loop::spawn_termination_signals(&mut producers, events_tx.clone())?;
-    let follow = match session.pane {
-        Some(channel) => {
-            let (focus_tx, focus_rx) = mpsc::channel(16);
-            producers.spawn(focus::follow_pane(channel, focus::RECONNECT, focus_tx));
-            Follow::Pane(focus_rx)
-        }
-        None => Follow::Under(app.root().to_path_buf()),
-    };
-    let config = FollowConfig {
-        service_file: session.service_file,
-        limits: StreamLimits::DEFAULT,
-        follow,
-        now: epoch_ms,
-        commit_files: commits::git_commit_files,
-        backfill_cap: BACKFILL_CAP,
-    };
-    event_loop::spawn_session(&mut producers, config, events_tx.clone());
+    let context = spawn_opencode(&mut producers, session, app.root(), &events_tx);
 
     let (scanner, scan_results) = Scanner::spawn(ScanLimits::DEFAULT, Instant::now);
     event_loop::spawn_scan_results(&mut producers, scan_results, events_tx.clone());
@@ -215,6 +236,7 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, sources: Sources) -> anyh
         watcher,
         launcher: Launcher::new(env::var_os("REX_BLOCK")),
         git,
+        context,
     };
 
     if let Some(pid) = cli.parent_pid {

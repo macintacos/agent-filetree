@@ -16,7 +16,7 @@ use std::time::SystemTime;
 
 use agent_filetree::git_status::{Branch, Head};
 use agent_filetree::keymap::Keymap;
-use agent_filetree::opencode::{ConnectionState, TESTED_VERSION};
+use agent_filetree::opencode::{ConnectionState, ContextError, TESTED_VERSION};
 use agent_filetree::preview::PreviewPosition;
 use agent_filetree::theme::{self, Glyphs};
 use ratatui::Frame;
@@ -99,7 +99,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     );
     draw_feed(frame, app, feed, now);
 
-    let footer = match status_line(app.marks().len(), app.notice()) {
+    let footer = match status_line(app.marks().len(), app.attached_files(), app.notice()) {
         Some(status) => {
             let width = u16::try_from(status.width()).unwrap_or(u16::MAX);
             let [left, right] =
@@ -362,14 +362,37 @@ fn short_id(id: &str) -> String {
     id.chars().skip(skip).collect()
 }
 
-/// The footer's right-hand status: the mark count, shaded like marked rows, then the notice;
-/// `None` when there is neither.
-fn status_line(marked: usize, notice: Option<Notice>) -> Option<Line<'static>> {
+/// The footer's right-hand status: the mark count, shaded like marked rows, the files
+/// attached as context, then the notice; `None` when there is none of them.
+fn status_line(
+    marked: usize,
+    attached: Option<usize>,
+    notice: Option<Notice>,
+) -> Option<Line<'static>> {
     let mut spans = Vec::new();
     if marked > 0 {
         spans.push(Span::styled(format!(" {marked} marked "), theme::MARKED));
     }
+    match attached {
+        Some(1) => spans.push(Span::styled(" context: 1 file", theme::MUTED)),
+        Some(n) => spans.push(Span::styled(format!(" context: {n} files"), theme::MUTED)),
+        None => {}
+    }
+    let not_updated =
+        |why: &str| Span::styled(format!(" context not updated: {why}"), theme::ERROR);
     match notice {
+        Some(Notice::NoSession) => {
+            spans.push(Span::styled(" no session to send context to", theme::ERROR));
+        }
+        Some(Notice::ContextFailed(ContextError::NoService)) => {
+            spans.push(not_updated("OpenCode isn't running"));
+        }
+        Some(Notice::ContextFailed(ContextError::Unreachable)) => {
+            spans.push(not_updated("can't reach OpenCode"));
+        }
+        Some(Notice::ContextFailed(ContextError::Status(code))) => {
+            spans.push(not_updated(&format!("OpenCode answered {code}")));
+        }
         Some(Notice::MarkLimit) => spans.push(Span::styled(
             format!(" at most {MAX_MARKS} marks"),
             theme::ERROR,
@@ -462,7 +485,7 @@ mod tests {
     use super::{
         ConnectionState, TESTED_VERSION, draw, header_labels, root_name, split, status_line, theme,
     };
-    use agent_filetree::opencode::{Followed, SessionIds, Target};
+    use agent_filetree::opencode::{ContextDone, ContextError, Followed, SessionIds, Target};
 
     use crate::app::{
         App, AppEvent, Feed, Notice, Sections, actions, flow_for_event, flow_for_input,
@@ -679,10 +702,71 @@ mod tests {
 
     #[test]
     fn the_footer_counts_the_paths_a_yank_copied() {
-        let text = |n| status_line(0, Some(Notice::Copied(n))).unwrap().to_string();
+        let text = |n| {
+            status_line(0, None, Some(Notice::Copied(n)))
+                .unwrap()
+                .to_string()
+        };
 
         assert_eq!(text(1).trim(), "copied 1 path");
         assert_eq!(text(3).trim(), "copied 3 paths");
+    }
+
+    #[test]
+    fn the_footer_counts_the_files_attached_as_context() {
+        let text = |n| status_line(0, Some(n), None).unwrap().to_string();
+
+        assert_eq!(text(1).trim(), "context: 1 file");
+        assert_eq!(text(3).trim(), "context: 3 files");
+    }
+
+    #[test]
+    fn the_footer_says_why_context_did_not_reach_the_agent() {
+        let text = |notice| status_line(0, None, Some(notice)).unwrap().to_string();
+
+        assert_eq!(
+            text(Notice::NoSession).trim(),
+            "no session to send context to"
+        );
+        assert_eq!(
+            text(Notice::ContextFailed(ContextError::NoService)).trim(),
+            "context not updated: OpenCode isn't running"
+        );
+        assert_eq!(
+            text(Notice::ContextFailed(ContextError::Unreachable)).trim(),
+            "context not updated: can't reach OpenCode"
+        );
+        assert_eq!(
+            text(Notice::ContextFailed(ContextError::Status(404))).trim(),
+            "context not updated: OpenCode answered 404"
+        );
+    }
+
+    #[test]
+    fn draws_the_attached_context_in_the_footer() {
+        let fs = test_fs::flat_fs(3);
+        let tree = Tree::new(Path::new("/w"), SortOrder::default(), &fs).unwrap();
+        let mut app = app(tree);
+        let target = Target {
+            directory: PathBuf::from("/w"),
+            session: Some(SessionIds {
+                id: "ses_a".into(),
+                root: "ses_a".into(),
+            }),
+        };
+        flow_for_event(&mut app, AppEvent::Followed(Followed::Target(target)), &fs);
+        flow_for_event(
+            &mut app,
+            AppEvent::Context(ContextDone::Attached {
+                session: "ses_a".into(),
+                files: 3,
+            }),
+            &fs,
+        );
+
+        let terminal = render_at(&mut app, 48);
+
+        insta::assert_snapshot!(terminal.backend());
     }
 
     #[test]

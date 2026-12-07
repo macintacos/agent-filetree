@@ -82,9 +82,11 @@ fn changes_git(activity: &Activity) -> bool {
 fn show(app: &mut App, target: Target, fs: &impl Fs) {
     let Some(session) = target.session else {
         app.session = None;
+        app.session_directory = None;
         return;
     };
     app.session = Some(session.id);
+    app.session_directory = Some(target.directory.clone());
     // Feed lines are indexed per family, so a new family hands the keys back.
     if app.store.shown_root() != Some(session.root.as_str()) {
         app.leave_feed();
@@ -161,6 +163,18 @@ mod tests {
 
         assert_eq!(flow, Flow::Redraw);
         assert_eq!(app.root(), Path::new(ROOT));
+    }
+
+    #[test]
+    fn a_target_sets_the_session_directory_and_the_home_screen_clears_it() {
+        let mut app = app();
+        let crates = Path::new(ROOT).join("crates");
+
+        follow(&mut app, target(crates.clone(), Some("ses_a")));
+        assert_eq!(app.session_directory, Some(crates.clone()));
+
+        follow(&mut app, target(crates, None));
+        assert_eq!(app.session_directory, None);
     }
 
     #[test]

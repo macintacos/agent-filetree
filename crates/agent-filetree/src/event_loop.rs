@@ -1,12 +1,13 @@
 //! The companion's async loop and the producers that feed it events.
 
 use std::io;
+use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
 use agent_filetree::git_status::GitReader;
 use agent_filetree::grep::Grepper;
 use agent_filetree::launch::Launcher;
-use agent_filetree::opencode::{self, FollowConfig, Followed};
+use agent_filetree::opencode::{self, ContextJob, FollowConfig, Followed};
 use agent_filetree::preview::Previewer;
 use agent_filetree::recent::Recent;
 use agent_filetree::search::Searcher;
@@ -40,13 +41,14 @@ pub struct Workers {
     pub watcher: Watcher,
     pub launcher: Launcher,
     pub git: GitReader,
+    pub context: mpsc::UnboundedSender<ContextJob>,
 }
 
 impl Workers {
     /// Queues what `app` asked for since the last call: the tree's new scans, the preview's
     /// file, the name search's new walk, the content search's job and the recent-folder work,
-    /// points the watcher at the folders whose listings show, and queues the launch a key
-    /// asked for.
+    /// points the watcher at the folders whose listings show, and queues the launch and the
+    /// context send or clear a key asked for.
     fn submit(&mut self, app: &mut App) {
         // ponytail: walks every visible row per redraw; queue jobs where rows change if slow.
         for job in app.take_scan_requests() {
@@ -68,6 +70,9 @@ impl Workers {
             .set_folders(app.root(), app.tree().shown_folders());
         if let Some(launch) = app.take_launch() {
             self.launcher.submit(&launch);
+        }
+        if let Some(job) = app.take_context_job() {
+            let _ = self.context.send(job);
         }
     }
 
@@ -223,6 +228,32 @@ pub fn spawn_session(
             }
         }
     });
+}
+
+/// Sends the context jobs queued on the returned sender to the session, `debounce` apart,
+/// reporting each outcome as `Context`.
+pub fn spawn_context(
+    producers: &mut JoinSet<()>,
+    service_file: PathBuf,
+    debounce: Duration,
+    events: mpsc::Sender<AppEvent>,
+) -> mpsc::UnboundedSender<ContextJob> {
+    let (jobs_tx, jobs) = mpsc::unbounded_channel();
+    let (done_tx, mut done) = mpsc::channel(8);
+    producers.spawn(opencode::send_context(
+        service_file,
+        debounce,
+        jobs,
+        done_tx,
+    ));
+    producers.spawn(async move {
+        while let Some(outcome) = done.recv().await {
+            if events.send(AppEvent::Context(outcome)).await.is_err() {
+                return;
+            }
+        }
+    });
+    jobs_tx
 }
 
 /// Forwards finished scans as one `Scanned` batch per wake-up, on the blocking pool

@@ -1,5 +1,6 @@
 //! The companion's state and how inputs and events change the loop's course.
 
+mod context;
 mod feed;
 mod folds;
 mod follow;
@@ -35,7 +36,7 @@ use agent_filetree::git_status::GitRead;
 use agent_filetree::grep::Grepped;
 use agent_filetree::keymap::{Action, Keymap, Pending};
 use agent_filetree::launch::Launch;
-use agent_filetree::opencode::{ConnectionState, Followed};
+use agent_filetree::opencode::{ConnectionState, ContextDone, ContextError, ContextJob, Followed};
 use agent_filetree::preview::PreviewDone;
 use agent_filetree::recent::{Ranking, RecentJob};
 use agent_filetree::search::Found;
@@ -98,6 +99,11 @@ pub struct App {
     git_requested: bool,
     /// `Some` only while the root is in a repo.
     repo: Option<RepoView>,
+    session_directory: Option<PathBuf>,
+    context_job: Option<ContextJob>,
+    // ponytail: the count is what this companion attached; an entry from an earlier run or
+    // another companion is not listed on focus. List the entries on focus if that confuses.
+    attached: Option<(String, usize)>,
     // TODO: the activity shimmer sets this.
     animating: bool,
 }
@@ -128,6 +134,9 @@ impl App {
             session: None,
             git_requested: true,
             repo: None,
+            session_directory: None,
+            context_job: None,
+            attached: None,
             animating: false,
         }
     }
@@ -232,6 +241,7 @@ impl App {
             .or_else(|| marks::perform(self, action, count))
             .or_else(|| yank::perform(self, action))
             .or_else(|| feed::perform(self, action, count))
+            .or_else(|| context::perform(self, action))
             .unwrap_or(Flow::Continue)
     }
 
@@ -312,6 +322,10 @@ pub enum Notice {
     MarkLimit,
     /// A yank copied this many paths.
     Copied(usize),
+    /// A context send or clear had no focused session to go to.
+    NoSession,
+    /// A context send or clear failed.
+    ContextFailed(ContextError),
 }
 
 /// What the loop hears besides terminal input.
@@ -337,6 +351,8 @@ pub enum AppEvent {
     Changed(Changes),
     /// The recent-folder worker ranked the folders to offer.
     Ranked(Ranking),
+    /// A context send or clear finished.
+    Context(ContextDone),
 }
 
 /// What the loop does after one input, event or frame tick.
@@ -415,6 +431,7 @@ pub fn actions() -> Vec<&'static Action> {
         marks::ACTIONS,
         yank::ACTIONS,
         feed::ACTIONS,
+        context::ACTIONS,
         ACTIONS,
     ]
     .concat()
@@ -425,7 +442,8 @@ pub fn actions() -> Vec<&'static Action> {
 /// list; ranked recent folders fill the open jump picker; outside changes list again each
 /// changed folder that shows, redrawing only when a listing changed; the parent exiting or a
 /// signal quits; the followed session's news goes to `follow::followed`; a git read of the
-/// shown root stamps its statuses on the tree.
+/// shown root stamps its statuses on the tree; a finished context send or clear updates the
+/// footer.
 pub fn flow_for_event(app: &mut App, event: AppEvent, fs: &impl Fs) -> Flow {
     match event {
         AppEvent::Scanned(batch) => {
@@ -440,6 +458,7 @@ pub fn flow_for_event(app: &mut App, event: AppEvent, fs: &impl Fs) -> Flow {
         AppEvent::ParentExited | AppEvent::Terminated => Flow::Quit,
         AppEvent::Followed(followed) => follow::followed(app, followed, fs),
         AppEvent::GitRead(read) => git::refreshed(app, read),
+        AppEvent::Context(done) => context::done(app, done),
     }
 }
 
@@ -1040,6 +1059,18 @@ mod tests {
             "",
             "<C-w>j",
             "Redraw agent-filetree cursor=0 .git offset=0 rows=17 feed-active",
+        ),
+        (
+            "send_context",
+            "",
+            "a",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 notice=NoSession",
+        ),
+        (
+            "clear_context",
+            "",
+            "A",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 notice=NoSession",
         ),
     ];
 

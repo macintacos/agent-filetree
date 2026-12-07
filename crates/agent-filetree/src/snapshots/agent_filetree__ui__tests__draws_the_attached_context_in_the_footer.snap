@@ -1,0 +1,16 @@
+---
+source: crates/agent-filetree/src/ui.rs
+expression: terminal.backend()
+---
+"w                                               "
+". f000                           1B        now  "
+". f001                           1B        now  "
+". f002                           1B        now  "
+"                                                "
+"                                                "
+"No activity yet                                 "
+"                                                "
+"                                                "
+"                                                "
+"                                                "
+"? help  q quit                  context: 3 files"
