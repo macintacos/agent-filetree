@@ -84,7 +84,7 @@ the issue in the Read by column lands.
 | `auto_collapse.enabled` | `false` | `true`, `false` | EXC-2479 |
 | `auto_collapse.delay_seconds` | `10` | whole seconds, at least 1 | EXC-2479 |
 | `preview.position` | `"auto"` | `auto` (beside the tree at 100 columns or wider, below otherwise), `below`, `beside` | `src/preview.rs` |
-| `editor.command` | `"nvim"` | a program run as `<command> +<line> <file>` | EXC-2493 |
+| `editor.command` | `"nvim"` | a program's name or path, never blank, run without a shell as `<command> +<line> <file>`; put arguments in a wrapper script | `src/launch.rs` |
 
 ## Key actions
 

@@ -115,3 +115,7 @@ remap it. _Avoid_: Command, shortcut
 
 **Help overlay**: The list of every key action, grouped, that `?` opens over the tree.
 _Avoid_: Cheat sheet, help screen
+
+**Launch**: Opening the node under the cursor outside the companion: in the editor or a
+shell in a Rex split below it, with the default app, or in Quick Look. _Avoid_: Open (the
+`l` key action), external open
