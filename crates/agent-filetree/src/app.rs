@@ -2,18 +2,23 @@
 
 mod folds;
 mod launch;
+mod marks;
+mod mouse;
 mod navigate;
 mod preview;
 mod search;
 mod sort;
 mod view;
+mod yank;
 
+pub use marks::{MAX_MARKS, Marks};
+pub use mouse::flow_for_mouse;
 pub use preview::Region;
 pub use search::{Query, Search};
 
 use std::io;
 use std::num::{NonZeroU16, NonZeroUsize};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use agent_filetree::keymap::{Action, Keymap, Pending};
 use agent_filetree::launch::Launch;
@@ -23,7 +28,7 @@ use agent_filetree::search::Found;
 use agent_filetree::theme::{GlyphSet, Glyphs};
 use agent_filetree::tree::{Fs, NodeId, Row, ScanDone, ScanJob, Tree};
 use agent_filetree::watch::Changes;
-use crossterm::event::{Event, KeyEventKind};
+use crossterm::event::{Event, KeyEvent, KeyEventKind};
 
 use crate::ui;
 
@@ -64,6 +69,10 @@ pub struct App {
     help_open: bool,
     preview: preview::PreviewState,
     search: Search,
+    marks: Marks,
+    notice: Option<Notice>,
+    clipboard: Option<Vec<u8>>,
+    mouse: mouse::Mouse,
     glyphs: GlyphSet,
     sections: Sections,
     launch: Option<Launch>,
@@ -81,6 +90,10 @@ impl App {
             help_open: false,
             preview: preview::PreviewState::new(),
             search: Search::default(),
+            marks: Marks::default(),
+            notice: None,
+            clipboard: None,
+            mouse: mouse::Mouse::default(),
             glyphs,
             sections,
             launch: None,
@@ -129,6 +142,11 @@ impl App {
         self.sections.feed.height
     }
 
+    /// The notice the footer shows until the next key, click or wheel turn.
+    pub fn notice(&self) -> Option<Notice> {
+        self.notice
+    }
+
     pub fn take_scan_requests(&mut self) -> Vec<ScanJob> {
         self.tree.take_scan_requests()
     }
@@ -152,11 +170,17 @@ impl App {
             .or_else(|| sort::perform(self, action))
             .or_else(|| preview::perform(self, action))
             .or_else(|| search::perform(self, action, count, fs))
+            .or_else(|| marks::perform(self, action, count))
+            .or_else(|| yank::perform(self, action))
             .unwrap_or(Flow::Continue)
     }
 
     fn cursor_node(&self) -> Option<NodeId> {
         self.rows.get(self.view.cursor()).map(|row| row.id)
+    }
+
+    fn row_path(&self, row: usize) -> Option<PathBuf> {
+        self.rows.get(row).map(|r| self.tree.path(r.id))
     }
 
     /// Refreshes `rows` from the tree, puts the cursor on `keep` or its nearest visible
@@ -220,6 +244,15 @@ impl App {
     }
 }
 
+/// A transient message the footer shows until the next key, click or wheel turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Notice {
+    /// A mark was refused because `MAX_MARKS` paths are marked.
+    MarkLimit,
+    /// A yank copied this many paths.
+    Copied(usize),
+}
+
 /// What the loop hears besides terminal input.
 #[derive(Debug)]
 pub enum AppEvent {
@@ -252,24 +285,38 @@ pub enum Flow {
 
 /// Key presses go through the keymap and perform the action they complete, except that any
 /// press while the help overlay is open only closes it, and presses while the search prompt is
-/// open edit the prompt; a resize redraws; anything else is ignored.
+/// open edit the prompt; a resize redraws; anything else, mouse events included (the loop
+/// sends those to `flow_for_mouse`), is ignored.
 pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
     match input {
-        Event::Key(key) if key.kind == KeyEventKind::Press && app.help_open => {
-            app.help_open = false;
-            Flow::Redraw
-        }
-        Event::Key(key) if key.kind == KeyEventKind::Press && app.search.is_open() => {
-            search::type_key(app, key, fs)
-        }
         Event::Key(key) if key.kind == KeyEventKind::Press => {
-            match app.sections.keymap.press(&mut app.pending, key) {
-                Some(fired) => app.perform(fired.action, fired.count, fs),
-                None => Flow::Continue,
-            }
+            clearing_notice(app, |app| flow_for_key(app, key, fs))
         }
         Event::Resize(..) => Flow::Redraw,
         _ => Flow::Continue,
+    }
+}
+
+fn flow_for_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
+    if app.help_open {
+        app.help_open = false;
+        return Flow::Redraw;
+    }
+    if app.search.is_open() {
+        return search::type_key(app, key, fs);
+    }
+    match app.sections.keymap.press(&mut app.pending, key) {
+        Some(fired) => app.perform(fired.action, fired.count, fs),
+        None => Flow::Continue,
+    }
+}
+
+/// Runs `act` with the notice cleared first, redrawing when clearing it is all `act` changed.
+fn clearing_notice(app: &mut App, act: impl FnOnce(&mut App) -> Flow) -> Flow {
+    let had_notice = app.notice.take().is_some();
+    match act(app) {
+        Flow::Continue if had_notice => Flow::Redraw,
+        flow => flow,
     }
 }
 
@@ -282,6 +329,8 @@ pub fn actions() -> Vec<&'static Action> {
         sort::ACTIONS,
         preview::ACTIONS,
         search::ACTIONS,
+        marks::ACTIONS,
+        yank::ACTIONS,
         ACTIONS,
     ]
     .concat()
@@ -366,9 +415,17 @@ mod tests {
             .unwrap()
     }
 
+    /// The marked rows' indices.
+    pub(super) fn marked(app: &App) -> Vec<usize> {
+        (0..app.rows().len())
+            .filter(|&row| app.marks().contains(&app.tree().path(app.rows()[row].id)))
+            .collect()
+    }
+
     /// The state a case checks: the flow, the root's name, the cursor's index and
     /// root-relative path, the offset, the visible row count, whether help and the preview
-    /// show and which region is active, the search, and the launch a key asked for.
+    /// show and which region is active, the search, the launch a key asked for, and the
+    /// mark count and notice when there are any.
     pub(super) fn summary(app: &App, flow: &Flow) -> String {
         let root = app.root().file_name().unwrap().to_string_lossy();
         let path = app.rows().get(app.cursor()).map_or_default(|row| {
@@ -388,12 +445,20 @@ mod tests {
         };
         let search = search_summary(app);
         let launch = launch_summary(app);
-        format!(
+        let mut out = format!(
             "{flow:?} {root} cursor={} {path} offset={} rows={}{help}{preview}{active}{search}{launch}",
             app.cursor(),
             app.offset(),
             app.rows().len(),
-        )
+        );
+        if !app.marks().is_empty() {
+            write!(out, " marked={}", app.marks().len()).unwrap();
+        }
+        if let Some(notice) = app.notice() {
+            write!(out, " notice={notice:?}").unwrap();
+        }
+
+        out
     }
 
     fn launch_summary(app: &App) -> String {
@@ -796,6 +861,48 @@ mod tests {
             "5j",
             "<Space>",
             "Redraw agent-filetree cursor=5 crates/Cargo.toml offset=1 rows=17 launch=quick-look crates/Cargo.toml",
+        ),
+        (
+            "mark",
+            "",
+            "v",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 marked=1",
+        ),
+        (
+            "mark_range",
+            "j",
+            "V",
+            "Redraw agent-filetree cursor=1 crates offset=0 rows=17 marked=1",
+        ),
+        (
+            "extend_down",
+            "",
+            "J",
+            "Redraw agent-filetree cursor=1 crates offset=0 rows=17 marked=2",
+        ),
+        (
+            "extend_up",
+            "G",
+            "K",
+            "Redraw agent-filetree cursor=15 modified.rs offset=12 rows=17 marked=2",
+        ),
+        (
+            "clear_marks",
+            "v",
+            "<Esc>",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17",
+        ),
+        (
+            "yank_relative",
+            "",
+            "y",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 notice=Copied(1)",
+        ),
+        (
+            "yank_absolute",
+            "",
+            "Y",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 notice=Copied(1)",
         ),
     ];
 

@@ -1,0 +1,424 @@
+//! Clicks and the wheel: what a mouse event does to the tree and the preview.
+
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use agent_filetree::tree::Fs;
+use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use ratatui::layout::{Position, Rect};
+
+use super::preview::Region;
+use super::view::Direction;
+use super::{App, Flow, clearing_notice};
+
+/// What clicks and the wheel need from earlier frames and clicks.
+#[derive(Debug, Default)]
+pub(super) struct Mouse {
+    /// The tree area the last frame drew, which clicks and the wheel hit-test.
+    tree: Rect,
+    /// The preview area the last frame drew, when it showed.
+    preview: Option<Rect>,
+    /// The last plain click's row path and time; a second click on it within
+    /// `DOUBLE_CLICK` opens it.
+    last_click: Option<(PathBuf, Instant)>,
+}
+
+impl Mouse {
+    /// The region drawn at `at`, if any.
+    fn region_at(&self, at: Position) -> Option<Region> {
+        if self.preview.is_some_and(|area| area.contains(at)) {
+            Some(Region::Preview)
+        } else if self.tree.contains(at) {
+            Some(Region::Tree)
+        } else {
+            None
+        }
+    }
+}
+
+/// The longest gap between two clicks on one row that opens it.
+const DOUBLE_CLICK: Duration = Duration::from_millis(500);
+/// How many rows one turn of the wheel scrolls.
+const WHEEL_ROWS: usize = 3;
+
+/// A left click on a tree row moves the cursor there (Ctrl toggles its mark, Shift extends the
+/// range to it, and a second click within `DOUBLE_CLICK` opens it); the wheel scrolls the
+/// region under the pointer. Anything else, and everything while help or the search prompt is
+/// open, is ignored. A click or a wheel turn also clears the notice; `now` times double-clicks.
+pub fn flow_for_mouse(app: &mut App, event: MouseEvent, fs: &impl Fs, now: Instant) -> Flow {
+    if app.help_open || app.search.is_open() {
+        return Flow::Continue;
+    }
+
+    let at = Position::new(event.column, event.row);
+    match event.kind {
+        MouseEventKind::Down(MouseButton::Left) => clearing_notice(app, |app| {
+            match row_at(app.mouse.tree, app.offset(), app.rows.len(), at) {
+                Some(index) => app.click(index, event.modifiers, now, fs),
+                None => Flow::Continue,
+            }
+        }),
+        MouseEventKind::ScrollDown => clearing_notice(app, |app| app.wheel(at, Direction::Down)),
+        MouseEventKind::ScrollUp => clearing_notice(app, |app| app.wheel(at, Direction::Up)),
+        _ => Flow::Continue,
+    }
+}
+
+/// The index of the row drawn at `at` in a tree drawn in `area` from row `offset`, among
+/// `len` rows.
+fn row_at(area: Rect, offset: usize, len: usize, at: Position) -> Option<usize> {
+    if !area.contains(at) {
+        return None;
+    }
+    let index = offset + usize::from(at.y - area.y);
+
+    (index < len).then_some(index)
+}
+
+impl App {
+    /// Records the areas the tree and the preview were drawn in, for hit-testing.
+    pub fn set_areas(&mut self, tree: Rect, preview: Option<Rect>) {
+        self.mouse.tree = tree;
+        self.mouse.preview = preview;
+    }
+
+    fn click(&mut self, row: usize, modifiers: KeyModifiers, now: Instant, fs: &impl Fs) -> Flow {
+        self.leave_preview();
+        if modifiers.contains(KeyModifiers::CONTROL) {
+            self.toggle_mark_at(row);
+        } else if modifiers.contains(KeyModifiers::SHIFT) {
+            self.extend_marks_to(row);
+        } else {
+            self.plain_click(row, now, fs);
+        }
+
+        Flow::Redraw
+    }
+
+    /// Moves the cursor to `row`, opening it when this is a double-click.
+    fn plain_click(&mut self, row: usize, now: Instant, fs: &impl Fs) {
+        let path = self.row_path(row);
+        let is_double_click =
+            self.mouse
+                .last_click
+                .as_ref()
+                .is_some_and(|(last_path, clicked_at)| {
+                    Some(last_path) == path.as_ref()
+                        && now.duration_since(*clicked_at) <= DOUBLE_CLICK
+                });
+        self.marks.drop_range();
+        self.view.move_to(row, self.rows.len());
+        if is_double_click {
+            self.open(fs);
+            self.mouse.last_click = None;
+        } else {
+            self.mouse.last_click = path.map(|path| (path, now));
+        }
+    }
+
+    fn wheel(&mut self, at: Position, direction: Direction) -> Flow {
+        let Some(region) = self.mouse.region_at(at) else {
+            return Flow::Continue;
+        };
+        let (view, len) = self.region_view(region);
+        view.scroll(direction, WHEEL_ROWS, len);
+        Flow::Redraw
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+
+    use agent_filetree::preview::{Content, PreviewDone};
+    use agent_filetree::tree::Kind;
+    use ratatui::text::Line;
+
+    use super::*;
+    use agent_filetree::tree::{SortOrder, Tree};
+
+    use crate::app::Notice;
+    use crate::app::tests::{app, app_with_tree, feed, marked, summary};
+    use crate::test_fs;
+
+    const TREE: Rect = Rect::new(0, 1, 40, 5);
+
+    fn mouse(kind: MouseEventKind, column: u16, row: u16, modifiers: KeyModifiers) -> MouseEvent {
+        MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers,
+        }
+    }
+
+    fn click(row: u16, modifiers: KeyModifiers) -> MouseEvent {
+        mouse(MouseEventKind::Down(MouseButton::Left), 2, row, modifiers)
+    }
+
+    /// The fixture app, five tree rows tall, drawn at `TREE` with no preview.
+    fn mouse_app() -> App {
+        let mut app = app();
+        app.set_viewport(5);
+        app.set_areas(TREE, None);
+        app
+    }
+
+    /// An app over `fs`'s `/w`, five tree rows tall, drawn at `TREE` with no preview.
+    fn flat_mouse_app(fs: &test_fs::MemFs) -> App {
+        let mut app = app_with_tree(Tree::new(Path::new("/w"), SortOrder::default(), fs).unwrap());
+        app.set_viewport(5);
+        app.set_areas(TREE, None);
+        app
+    }
+
+    fn cursor_path(app: &App) -> PathBuf {
+        app.tree().path(app.rows()[app.cursor()].id)
+    }
+
+    #[test]
+    fn a_click_moves_the_cursor_to_the_row() {
+        let fs = test_fs::fixture_fs();
+        let mut app = mouse_app();
+        let t0 = Instant::now();
+
+        let flow = flow_for_mouse(&mut app, click(3, KeyModifiers::NONE), &fs, t0);
+
+        assert_eq!(flow, Flow::Redraw);
+        assert_eq!(app.cursor(), 2);
+    }
+
+    #[test]
+    fn a_click_outside_the_rows_does_nothing() {
+        let fs = test_fs::fixture_fs();
+        let mut app = mouse_app();
+        let t0 = Instant::now();
+
+        let outside = mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            50,
+            3,
+            KeyModifiers::NONE,
+        );
+        assert_eq!(flow_for_mouse(&mut app, outside, &fs, t0), Flow::Continue);
+        assert_eq!(
+            flow_for_mouse(&mut app, click(0, KeyModifiers::NONE), &fs, t0),
+            Flow::Continue
+        );
+
+        app.set_viewport(20);
+        app.set_areas(Rect::new(0, 1, 40, 20), None);
+        let rows = u16::try_from(app.rows().len()).unwrap();
+        let below = click(1 + rows, KeyModifiers::NONE);
+        assert_eq!(flow_for_mouse(&mut app, below, &fs, t0), Flow::Continue);
+        assert_eq!(app.cursor(), 0);
+    }
+
+    #[test]
+    fn ctrl_click_toggles_a_mark() {
+        let fs = test_fs::fixture_fs();
+        let mut app = mouse_app();
+        let t0 = Instant::now();
+
+        flow_for_mouse(&mut app, click(3, KeyModifiers::CONTROL), &fs, t0);
+        assert_eq!(marked(&app), [2]);
+        assert_eq!(app.cursor(), 2);
+
+        let later = t0 + Duration::from_millis(100);
+        flow_for_mouse(&mut app, click(3, KeyModifiers::CONTROL), &fs, later);
+        assert!(app.marks().is_empty());
+    }
+
+    #[test]
+    fn shift_click_marks_the_range_from_the_last_click() {
+        let fs = test_fs::fixture_fs();
+        let mut app = mouse_app();
+        let t0 = Instant::now();
+
+        flow_for_mouse(&mut app, click(2, KeyModifiers::NONE), &fs, t0);
+        let later = t0 + Duration::from_millis(1000);
+        flow_for_mouse(&mut app, click(5, KeyModifiers::SHIFT), &fs, later);
+
+        assert_eq!(marked(&app), [1, 2, 3, 4]);
+        assert_eq!(app.cursor(), 4);
+    }
+
+    #[test]
+    fn a_double_click_opens_the_row() {
+        let fs = test_fs::fixture_fs();
+        let t0 = Instant::now();
+        let soon = t0 + Duration::from_millis(300);
+
+        let mut folder = mouse_app();
+        feed(&mut folder, "6j", &fs);
+        let rows = folder.rows().len();
+        flow_for_mouse(&mut folder, click(5, KeyModifiers::NONE), &fs, t0);
+        flow_for_mouse(&mut folder, click(5, KeyModifiers::NONE), &fs, soon);
+        assert_eq!(folder.rows().len(), rows + 1);
+
+        let mut file = mouse_app();
+        feed(&mut file, "7j", &fs);
+        flow_for_mouse(&mut file, click(5, KeyModifiers::NONE), &fs, t0);
+        let flow = flow_for_mouse(&mut file, click(5, KeyModifiers::NONE), &fs, soon);
+        assert_eq!(
+            summary(&file, &flow),
+            "Redraw agent-filetree cursor=7 a-file-name-longer-than-thirty-cells.txt offset=3 rows=17 preview active",
+        );
+    }
+
+    #[test]
+    fn slow_or_separate_clicks_do_not_open() {
+        let fs = test_fs::fixture_fs();
+        let t0 = Instant::now();
+
+        let mut slow = mouse_app();
+        feed(&mut slow, "7j", &fs);
+        flow_for_mouse(&mut slow, click(5, KeyModifiers::NONE), &fs, t0);
+        let late = t0 + Duration::from_millis(600);
+        flow_for_mouse(&mut slow, click(5, KeyModifiers::NONE), &fs, late);
+        assert!(!slow.is_preview_visible());
+
+        let mut separate = mouse_app();
+        feed(&mut separate, "7j", &fs);
+        flow_for_mouse(&mut separate, click(4, KeyModifiers::NONE), &fs, t0);
+        let soon = t0 + Duration::from_millis(100);
+        flow_for_mouse(&mut separate, click(5, KeyModifiers::NONE), &fs, soon);
+        assert!(!separate.is_preview_visible());
+        assert_ne!(
+            separate
+                .tree()
+                .node(separate.rows()[separate.cursor()].id)
+                .kind(),
+            &Kind::Dir
+        );
+    }
+
+    #[test]
+    fn a_click_on_another_row_after_navigating_up_does_not_open_it() {
+        let fs = test_fs::fixture_fs();
+        let mut app = mouse_app();
+        let t0 = Instant::now();
+        let soon = t0 + Duration::from_millis(100);
+
+        flow_for_mouse(&mut app, click(1, KeyModifiers::NONE), &fs, t0);
+        feed(&mut app, "-", &fs);
+        let rows = app.rows().len();
+        flow_for_mouse(&mut app, click(1, KeyModifiers::NONE), &fs, soon);
+
+        assert_eq!(app.rows().len(), rows);
+        assert!(!app.is_preview_visible());
+    }
+
+    #[test]
+    fn ctrl_click_past_the_cap_shows_the_notice() {
+        let fs = test_fs::flat_fs(101);
+        let mut app = flat_mouse_app(&fs);
+        feed(&mut app, "V99Jj", &fs);
+        assert_eq!(app.marks().len(), 100);
+
+        // The viewport has followed the cursor to the unmarked row 100, drawn last.
+        flow_for_mouse(
+            &mut app,
+            click(5, KeyModifiers::CONTROL),
+            &fs,
+            Instant::now(),
+        );
+
+        assert_eq!(app.marks().len(), 100);
+        assert_eq!(app.notice(), Some(Notice::MarkLimit));
+    }
+
+    #[test]
+    fn a_click_clears_the_notice() {
+        let fs = test_fs::flat_fs(101);
+        let mut app = flat_mouse_app(&fs);
+        feed(&mut app, "V100J", &fs);
+        assert_eq!(app.notice(), Some(Notice::MarkLimit));
+
+        flow_for_mouse(&mut app, click(2, KeyModifiers::NONE), &fs, Instant::now());
+
+        assert_eq!(app.notice(), None);
+    }
+
+    #[test]
+    fn ctrl_click_returns_the_keys_to_the_tree() {
+        let fs = test_fs::fixture_fs();
+        let mut app = mouse_app();
+        feed(&mut app, "7jP", &fs);
+        app.take_preview_request();
+        feed(&mut app, "<Tab>", &fs);
+        assert_eq!(app.active_region(), Region::Preview);
+
+        flow_for_mouse(
+            &mut app,
+            click(2, KeyModifiers::CONTROL),
+            &fs,
+            Instant::now(),
+        );
+
+        assert_eq!(app.active_region(), Region::Tree);
+    }
+
+    #[test]
+    fn the_wheel_scrolls_the_region_under_it() {
+        let fs = test_fs::fixture_fs();
+        let mut app = mouse_app();
+        let t0 = Instant::now();
+        feed(&mut app, "P7j", &fs);
+        app.take_preview_request();
+        app.apply_preview(PreviewDone {
+            path: cursor_path(&app),
+            content: Arc::new(Content::Text {
+                lines: (1..=100).map(|n| Line::from(n.to_string())).collect(),
+                truncated: None,
+            }),
+        });
+        app.set_preview_viewport(5);
+        app.set_areas(TREE, Some(Rect::new(40, 1, 40, 5)));
+
+        let over_preview = mouse(MouseEventKind::ScrollDown, 45, 2, KeyModifiers::NONE);
+        assert_eq!(
+            flow_for_mouse(&mut app, over_preview, &fs, t0),
+            Flow::Redraw
+        );
+        assert_eq!((app.preview_offset(), app.offset()), (3, 3));
+
+        let over_tree = mouse(MouseEventKind::ScrollUp, 2, 2, KeyModifiers::NONE);
+        assert_eq!(flow_for_mouse(&mut app, over_tree, &fs, t0), Flow::Redraw);
+        assert_eq!((app.preview_offset(), app.offset()), (3, 0));
+    }
+
+    #[test]
+    fn moves_and_releases_do_nothing() {
+        let fs = test_fs::fixture_fs();
+        let mut app = mouse_app();
+        let t0 = Instant::now();
+
+        for kind in [
+            MouseEventKind::Moved,
+            MouseEventKind::Up(MouseButton::Left),
+            MouseEventKind::Drag(MouseButton::Left),
+            MouseEventKind::Down(MouseButton::Right),
+        ] {
+            let event = mouse(kind, 2, 3, KeyModifiers::NONE);
+            assert_eq!(flow_for_mouse(&mut app, event, &fs, t0), Flow::Continue);
+        }
+        assert_eq!(app.cursor(), 0);
+    }
+
+    #[test]
+    fn the_mouse_does_nothing_while_help_or_the_prompt_is_open() {
+        let fs = test_fs::fixture_fs();
+        let t0 = Instant::now();
+
+        for keys in ["?", "/"] {
+            let mut app = mouse_app();
+            feed(&mut app, keys, &fs);
+            let flow = flow_for_mouse(&mut app, click(3, KeyModifiers::CONTROL), &fs, t0);
+            assert_eq!(flow, Flow::Continue);
+            assert_eq!(app.cursor(), 0);
+            assert!(app.marks().is_empty());
+        }
+    }
+}

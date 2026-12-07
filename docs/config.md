@@ -43,6 +43,13 @@ search_next = ["n"]
 search_prev = ["N"]
 search_regex = ["<C-r>"]
 search_folder = ["<C-f>"]
+mark = ["v"]
+mark_range = ["V"]
+extend_down = ["J"]
+extend_up = ["K"]
+clear_marks = ["<Esc>"]
+yank_relative = ["y"]
+yank_absolute = ["Y"]
 help = ["?"]
 quit = ["q", "<C-c>"]
 
@@ -123,20 +130,51 @@ default keys:
 | `search_prev` | `N` | reveals the previous match above the tree cursor, wrapping around |
 | `search_regex` | `<C-r>` | in the prompt, switches between literal text and a regex |
 | `search_folder` | `<C-f>` | in the prompt, limits the search to the folder under the tree cursor, or lifts the limit |
+| `mark` | `v` | marks or unmarks the cursor row, and makes it the range's anchor |
+| `mark_range` | `V` | starts a marked range at the cursor row, keeping the marks already made |
+| `extend_down` | `J` | moves down and marks every row from the range's anchor to the cursor |
+| `extend_up` | `K` | moves up and marks every row from the range's anchor to the cursor |
+| `clear_marks` | `<Esc>` | clears every mark; after typed keys or a count it only cancels them |
+| `yank_relative` | `y` | copies the marked paths, one per line, or else the cursor row's, relative to the root, through OSC 52 |
+| `yank_absolute` | `Y` | copies the marked paths, one per line, or else the cursor row's, as absolute paths, through OSC 52 |
 | `help` | `?` | opens the help overlay, which lists every key action by group; any key closes it and does nothing else |
 | `quit` | `q`, `<C-c>` | leaves the companion |
 
 While the preview is the active region, the Move actions move its cursor and scroll it.
 
 Digits typed before an action's keys are a count, such as `5j` or `10G`. A count starts
-with `1` to `9`, so `0` alone is a key. Counts apply to the Move actions and to `n` and
-`N`; the others ignore them. A count moves `j` and `k` that many rows, and `<C-e>` and
-`<C-y>` scroll that many rows. A count on `<C-d>` or `<C-u>` scrolls that many rows for
-that press only, and later presses scroll half the view again, unlike vim's `'scroll'`
-option.
+with `1` to `9`, so `0` alone is a key. Counts apply to the Move actions, to `n` and `N`,
+and to `J` and `K`; the others ignore them. A count moves `j`, `k`, `J` and `K` that many
+rows, and `<C-e>` and `<C-y>` scroll that many rows. A count on `<C-d>` or `<C-u>` scrolls
+that many rows for that press only, and later presses scroll half the view again, unlike
+vim's `'scroll'` option.
 
 An entry under `[keymap]` replaces that action's default keys rather than adding to them,
 so `quit = ["x"]` makes `x` the only quit key, and `quit = []` unbinds it.
+
+## Marks, copying and the mouse
+
+A mark is a path, not a row, so it stays through folds, sorts and `-`, even while its row
+is hidden. At most 100 paths can be marked at once; a mark past that is refused, and the
+footer shows "at most 100 marks" beside the "N marked" count.
+
+`v` marks or unmarks the cursor row and makes it the range's anchor, as does a Ctrl-click.
+`V` starts a new range at the cursor row, keeping the marks already made. `J` and `K` move
+the cursor down or up, a count's worth of rows, and mark every row from the anchor to the
+cursor; moving back toward the anchor shrinks the range again. `<Esc>` clears every mark,
+but after typed keys or a count it only cancels them.
+
+`y` copies the marked paths relative to the root, one per line, and `Y` copies them as
+absolute paths; with nothing marked, both copy the cursor row's path. The copy goes
+through OSC 52, so it needs a terminal that allows OSC 52 clipboard writes.
+
+With the mouse, a click on a tree row moves the cursor there, a Ctrl-click marks or
+unmarks the row, and a Shift-click extends the range to it, though the terminal may keep
+Shift-click for its own selection. A second click on the same row within 500 ms opens it,
+as `l` does. The wheel scrolls the tree or the preview, whichever is under the pointer,
+three rows a turn. The mouse does nothing while the help overlay or the search prompt is
+open. To select text in the pane anyway, hold Shift while dragging in most terminals, or
+Option in iTerm2.
 
 ## Name search
 
@@ -164,9 +202,11 @@ Keys are written in vim's notation, one string per key sequence:
 
 - A plain character is that key, and its case matters: `G` is Shift+g. Several keys in one
   string are a sequence pressed in order, such as `gg` or `g<Tab>`. A sequence fires on
-  its last key, and a key that continues no sequence starts over, tried on its own. A
-  sequence that equals or starts another bound sequence is an error, since the longer one
-  could never fire, and so is one that starts with `1` to `9`, which types a count.
+  its last key, and a key that continues no sequence starts over, tried on its own;
+  `<Esc>` instead only cancels the typed keys or count. A sequence that equals or starts
+  another bound sequence is an error, since the longer one could never fire, and so is one
+  that starts with `1` to `9`, which types a count, or has `<Esc>` after its first key,
+  which cancels it.
 - A named key goes in angle brackets, case ignored: `<Esc>`, `<CR>` (or `<Enter>`,
   `<Return>`), `<Tab>`, `<BS>` (or `<Backspace>`), `<Space>`, `<Del>` (or `<Delete>`),
   `<Insert>`, `<Up>`, `<Down>`, `<Left>`, `<Right>`, `<Home>`, `<End>`, `<PageUp>`,

@@ -240,7 +240,8 @@ impl Keymap {
     /// # Errors
     ///
     /// When the file is not TOML, or `[keymap]` names an unknown action or a bad key; when one bound
-    /// sequence equals or starts another, or starts with a count digit `1`–`9`.
+    /// sequence equals or starts another, starts with a count digit `1`–`9`, or has `<Esc>` after
+    /// its first key.
     ///
     /// # Panics
     ///
@@ -290,7 +291,13 @@ impl Keymap {
     ///
     /// Digits typed while no key is pending build a count (`0` only continues one). A key that
     /// continues no bound sequence drops the pending keys and count, then is tried on its own.
+    /// `<Esc>` after pending keys or a count only cancels them, as in vim.
     pub fn press(&self, pending: &mut Pending, event: &KeyEvent) -> Option<Fired> {
+        if event.code == KeyCode::Esc && (!pending.keys.is_empty() || pending.count.is_some()) {
+            *pending = Pending::default();
+            return None;
+        }
+
         let key = Key::from(event);
 
         if pending.keys.is_empty()
@@ -378,7 +385,8 @@ fn count_digit(key: Key, count: Option<NonZeroUsize>) -> Option<usize> {
 }
 
 /// Rejects a sequence that another one equals or starts, since the longer could never fire,
-/// and one starting with `1`–`9`, which types a count instead.
+/// one starting with `1`–`9`, which types a count instead, and one with `<Esc>` after its first
+/// key, which cancels instead.
 fn check_conflicts(bindings: &[Binding]) -> Result<(), String> {
     let bound: Vec<_> = bindings
         .iter()
@@ -399,6 +407,11 @@ fn check_conflicts(bindings: &[Binding]) -> Result<(), String> {
         {
             return Err(format!(
                 "`{name}` key `{keys}` starts with a digit, which types a count"
+            ));
+        }
+        if keys.0.iter().skip(1).any(|key| key.code == KeyCode::Esc) {
+            return Err(format!(
+                "`{name}` key `{keys}` has `<Esc>` after its first key, which cancels the sequence"
             ));
         }
         for &(other_name, other_keys) in &bound[i + 1..] {
@@ -566,6 +579,27 @@ mod tests {
     }
 
     #[test]
+    fn an_esc_after_pending_keys_or_a_count_only_cancels_them() {
+        const CLEAR: Action = Action {
+            name: "clear",
+            default_keys: &["<Esc>"],
+            group: "Move",
+            description: "clear",
+        };
+        let keymap = Keymap::load(&mut Config::new(""), &[&TOP, &CLEAR]).unwrap();
+
+        for text in ["g<Esc>", "5<Esc>"] {
+            let mut pending = Pending::default();
+            assert_eq!(press_all(&keymap, &mut pending, text), None, "{text}");
+            assert!(pending.keys.is_empty() && pending.count.is_none(), "{text}");
+        }
+        assert_eq!(
+            press_all(&keymap, &mut Pending::default(), "<Esc>"),
+            Some(fired(&CLEAR, None))
+        );
+    }
+
+    #[test]
     fn a_huge_count_saturates() {
         let keymap = keymap("").unwrap();
         let mut pending = Pending::default();
@@ -593,6 +627,17 @@ mod tests {
             .to_string();
         assert!(
             message.contains("`quit`") && message.contains("`top`"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn esc_after_the_first_key_of_a_sequence_is_an_error() {
+        let message = keymap("[keymap]\nquit = [\"g<Esc>\"]\n")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            message.contains("`quit`") && message.contains("<Esc>"),
             "{message}"
         );
     }

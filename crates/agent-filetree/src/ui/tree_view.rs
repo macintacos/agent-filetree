@@ -11,6 +11,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Widget;
 
+use crate::app::Marks;
 use crate::ui::printable;
 
 /// Draws `rows[offset..]` that fit the area, highlighting `cursor`.
@@ -26,6 +27,8 @@ pub struct TreeView<'a> {
     pub now: SystemTime,
     /// Highlights the matching parts of names.
     pub matcher: Option<&'a Matcher>,
+    /// Shades the marked rows.
+    pub marks: &'a Marks,
 }
 
 impl Widget for TreeView<'_> {
@@ -61,6 +64,9 @@ impl Widget for TreeView<'_> {
 
             if row.dimmed {
                 buf.set_style(row_area, theme::DIMMED);
+            }
+            if !self.marks.is_empty() && self.marks.contains(&self.tree.path(row.id)) {
+                buf.set_style(row_area, theme::MARKED);
             }
             if index == self.cursor {
                 buf.set_style(row_area, theme::CURSOR_ROW);
@@ -271,10 +277,13 @@ mod tests {
     use agent_filetree::search::Syntax;
     use agent_filetree::theme::{self, GlyphSet};
     use agent_filetree::tree::{Kind, SortOrder};
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+    use ratatui::style::Modifier;
 
     use super::*;
+    use crate::app::{Marks, flow_for_input};
     use crate::test_fs::{self, MemFs, SyntheticFs};
 
     fn render(tree: &Tree, glyphs: GlyphSet, width: u16) -> Terminal<TestBackend> {
@@ -300,6 +309,7 @@ mod tests {
                         glyphs: glyphs.glyphs(),
                         now: test_fs::now(),
                         matcher,
+                        marks: &Marks::default(),
                     },
                     frame.area(),
                 );
@@ -417,6 +427,50 @@ mod tests {
             assert!(buffer[(x, 2)].modifier.contains(modifiers), "x={x}");
         }
         assert!(!buffer[(0, 3)].modifier.contains(modifiers));
+    }
+
+    #[test]
+    fn a_marked_row_is_shaded_and_the_cursor_still_shows() {
+        let mut app = crate::ui::tests::app_with_config(test_fs::fixture(), "");
+        for code in [
+            KeyCode::Char('2'),
+            KeyCode::Char('j'),
+            KeyCode::Char('V'),
+            KeyCode::Char('J'),
+        ] {
+            let key = Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
+            flow_for_input(&mut app, &key, &MemFs::default());
+        }
+        let mut terminal = Terminal::new(TestBackend::new(80, 20)).unwrap();
+        terminal
+            .draw(|frame| {
+                frame.render_widget(
+                    TreeView {
+                        tree: app.tree(),
+                        rows: app.rows(),
+                        offset: 0,
+                        cursor: app.cursor(),
+                        glyphs: GlyphSet::Nerd.glyphs(),
+                        now: test_fs::now(),
+                        matcher: None,
+                        marks: app.marks(),
+                    },
+                    frame.area(),
+                );
+            })
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let cursor = u16::try_from(app.cursor()).unwrap();
+        assert_eq!(cursor, 3);
+
+        for x in 0..80 {
+            assert_eq!(buffer[(x, 2)].bg, theme::MARKED.bg.unwrap(), "x={x}");
+            assert!(
+                buffer[(x, cursor)].modifier.contains(Modifier::REVERSED),
+                "x={x}"
+            );
+        }
+        assert_ne!(buffer[(0, 4)].bg, theme::MARKED.bg.unwrap());
     }
 
     #[test]
@@ -566,6 +620,7 @@ mod tests {
                                         glyphs: GlyphSet::Nerd.glyphs(),
                                         now: test_fs::now(),
                                         matcher: Some(&matcher),
+                                        marks: &Marks::default(),
                                     },
                                     frame.area(),
                                 );

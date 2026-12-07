@@ -19,6 +19,7 @@ use tempfile::TempDir;
 use crate::support::{FakeOpenCode, assert_secret_absent};
 
 const LEAVE_ALTERNATE_SCREEN: &str = "\x1b[?1049l";
+const DISABLE_MOUSE: &str = "\x1b[?1000l";
 /// The header shows the root directory's name once the first frame is drawn.
 const ROOT_NAME: &str = "tree-root";
 /// A file in the root, which the tree lists.
@@ -240,6 +241,7 @@ fn assert_quits_and_restores(mut companion: Companion, quit: impl FnOnce(&mut Co
     let status = companion.wait_for_exit(Duration::from_secs(2));
     assert!(status.success(), "{status:?}");
     assert!(companion.text().contains(LEAVE_ALTERNATE_SCREEN));
+    assert!(companion.text().contains(DISABLE_MOUSE));
 }
 
 fn assert_exits_cleanly_after_hangup(mut companion: Companion, quit: impl FnOnce(&mut Companion)) {
@@ -320,10 +322,14 @@ fn restores_the_terminal_after_a_forced_panic() {
     let restored = text
         .find(LEAVE_ALTERNATE_SCREEN)
         .expect("terminal not restored");
+    let mouse_released = text
+        .find(DISABLE_MOUSE)
+        .expect("mouse capture not released");
     let panicked = text
         .find("AGENT_FILETREE_TEST_PANIC is set")
         .expect("panic message missing");
     assert!(restored < panicked, "{text:?}");
+    assert!(mouse_released < panicked, "{text:?}");
     let log = companion.log();
     assert!(log.contains("AGENT_FILETREE_TEST_PANIC is set"), "{log}");
 }
@@ -388,6 +394,42 @@ fn the_first_frame_lists_the_roots_files() {
     companion.wait_for(ROOT_FILE);
     companion.press(b"q");
     assert!(companion.wait_for_exit(Duration::from_secs(2)).success());
+}
+
+#[test]
+fn y_copies_the_selected_path_to_the_terminal_clipboard() {
+    let mut companion = Companion::start(&[], &[]);
+    companion.wait_for(ROOT_FILE);
+    companion.press(b"y");
+    companion.wait_for("\x1b]52;c;");
+    companion.press(b"q");
+    assert!(companion.wait_for_exit(Duration::from_secs(2)).success());
+}
+
+#[test]
+fn a_ctrl_click_on_a_tree_row_marks_it() {
+    let mut companion = Companion::start(&[], &[]);
+    companion.wait_for(ROOT_FILE);
+    let (row, column) = cursor_before(&companion.text(), ROOT_FILE);
+    companion.press(format!("\x1b[<16;{column};{row}M\x1b[<16;{column};{row}m").as_bytes());
+    companion.wait_for("marked");
+    companion.press(b"q");
+    assert!(companion.wait_for_exit(Duration::from_secs(2)).success());
+}
+
+/// The 1-based row and column of the last cursor move written before `word` first appears.
+fn cursor_before(output: &str, word: &str) -> (u16, u16) {
+    let before = &output[..output.find(word).expect("word should be drawn")];
+    let start = before
+        .rfind("\x1b[")
+        .expect("a cursor move precedes the word")
+        + 2;
+    let (row, column) = before[start..]
+        .strip_suffix('H')
+        .and_then(|position| position.split_once(';'))
+        .expect("the escape before the word should be a cursor move");
+
+    (row.parse().unwrap(), column.parse().unwrap())
 }
 
 #[test]

@@ -245,6 +245,8 @@ pub const INSTRUCTION: Style = Style::new().fg(ACCENT);
 pub const MUTED: Style = Style::new().fg(Color::DarkGray);
 /// Patched over a git-ignored row.
 pub const DIMMED: Style = Style::new().fg(Color::DarkGray).add_modifier(Modifier::DIM);
+/// Patched over a marked row, and the footer's mark count.
+pub const MARKED: Style = Style::new().fg(Color::Black).bg(ACCENT);
 pub const CURSOR_ROW: Style = Style::new().add_modifier(Modifier::REVERSED);
 /// The border of the region the Move keys act on.
 pub const ACTIVE_BORDER: Style = Style::new().fg(ACCENT);

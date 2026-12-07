@@ -90,6 +90,19 @@ const MINUTE: u64 = 60;
 const HOUR: u64 = 60 * MINUTE;
 const DAY: u64 = 24 * HOUR;
 
+/// A `/w` folder holding `files` files, `f000` onwards.
+pub fn flat_fs(files: usize) -> MemFs {
+    MemFs {
+        dirs: HashMap::from([(
+            PathBuf::from("/w"),
+            (0..files)
+                .map(|i| file(&format!("f{i:03}"), 1, 1))
+                .collect(),
+        )]),
+        ..MemFs::default()
+    }
+}
+
 /// The listings [`fixture`] is built from; `/work` and `docs` stay unread until a test
 /// re-roots or expands.
 pub fn fixture_fs() -> MemFs {

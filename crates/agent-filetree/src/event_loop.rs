@@ -2,7 +2,7 @@
 
 use std::io;
 use std::path::PathBuf;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use agent_filetree::launch::Launcher;
 use agent_filetree::opencode::{self, StreamLimits, Update};
@@ -22,8 +22,8 @@ use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 use tokio::time::{MissedTickBehavior, interval};
 
-use crate::app::{App, AppEvent, Flow, flow_for_event, flow_for_input};
-use crate::ui;
+use crate::app::{App, AppEvent, Flow, flow_for_event, flow_for_input, flow_for_mouse};
+use crate::{clipboard, ui};
 
 const FRAME: Duration = Duration::from_millis(33);
 const PARENT_POLL: Duration = Duration::from_millis(500);
@@ -63,7 +63,8 @@ impl Workers {
 
 /// Draws `app`, then redraws only when input, an event or an animation frame asks for it,
 /// until one of them asks to quit, a producer in `producers` fails, or the terminal hangs up
-/// mid-draw. Before each draw, the app's new requests are queued on `workers`.
+/// mid-draw. Before each draw, the app's new requests are queued on `workers`. A yank goes to
+/// the terminal as OSC 52 as soon as the input that made it.
 pub async fn run(
     terminal: &mut DefaultTerminal,
     app: &mut App,
@@ -90,7 +91,10 @@ pub async fn run(
         }
         let flow = tokio::select! {
             input = input.next() => match input {
-                Some(input) => flow_for_input(app, &input.context("reading terminal input")?, &RealFs),
+                Some(input) => match input.context("reading terminal input")? {
+                    Event::Mouse(mouse) => flow_for_mouse(app, mouse, &RealFs, Instant::now()),
+                    input => flow_for_input(app, &input, &RealFs),
+                },
                 None => Flow::Quit,
             },
             Some(event) = events.recv() => {
@@ -124,6 +128,9 @@ pub async fn run(
             }
             _ = frame_tick.tick(), if app.is_animating() => Flow::Redraw,
         };
+        if let Some(text) = app.take_clipboard() {
+            clipboard::copy(terminal.backend_mut(), &text);
+        }
         match flow {
             Flow::Quit => return Ok(()),
             Flow::Redraw => needs_redraw = true,

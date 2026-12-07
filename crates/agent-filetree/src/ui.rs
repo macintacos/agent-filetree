@@ -13,12 +13,14 @@ use std::time::SystemTime;
 use agent_filetree::config::Section;
 use agent_filetree::keymap::Keymap;
 use agent_filetree::preview::PreviewPosition;
+use agent_filetree::theme;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use serde::Deserialize;
 
-use crate::app::{self, App, Region};
+use crate::app::{self, App, MAX_MARKS, Notice, Region};
 use crate::ui::help::Help;
 use crate::ui::preview_view::PreviewView;
 use crate::ui::search::SearchLine;
@@ -47,7 +49,8 @@ impl Section for Feed {
 /// with the terminal cursor in its open prompt), and the help overlay over them when it is
 /// open; `now` dates the tree's ages. Records the tree area's height with `App::set_viewport`,
 /// so scrolling knows the page size. Draws the preview beside or below the tree when it shows,
-/// recording its height with `App::set_preview_viewport`.
+/// recording its height with `App::set_preview_viewport`. Records both areas with
+/// `App::set_areas`, so clicks and the wheel know what they hit.
 pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     let [header, tree, feed, footer] = Layout::vertical([
         Constraint::Length(1),
@@ -60,15 +63,16 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     // tests/it/lifecycle.rs waits for this name as its first-frame signal.
     frame.render_widget(Paragraph::new(root_name(app.root())), header);
 
-    let tree = if app.is_preview_visible() {
+    let (tree, preview) = if app.is_preview_visible() {
         let [tree, preview] = split(tree, app.preview_position());
         draw_preview(frame, app, preview);
-        tree
+        (tree, Some(preview))
     } else {
-        tree
+        (tree, None)
     };
 
     app.set_viewport(usize::from(tree.height));
+    app.set_areas(tree, preview);
     frame.render_widget(
         TreeView {
             tree: app.tree(),
@@ -78,10 +82,22 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
             glyphs: app.glyphs(),
             now,
             matcher: app.search().matcher(),
+            marks: app.marks(),
         },
         tree,
     );
     frame.render_widget(Paragraph::new("No activity yet"), feed);
+
+    let footer = match status_line(app.marks().len(), app.notice()) {
+        Some(status) => {
+            let width = u16::try_from(status.width()).unwrap_or(u16::MAX);
+            let [left, right] =
+                Layout::horizontal([Constraint::Fill(1), Constraint::Length(width)]).areas(footer);
+            frame.render_widget(status.right_aligned(), right);
+            left
+        }
+        None => footer,
+    };
     if app.search().is_active() {
         let line = SearchLine {
             search: app.search(),
@@ -144,6 +160,28 @@ fn split(area: Rect, position: PreviewPosition) -> [Rect; 2] {
     }
 }
 
+/// The footer's right-hand status: the mark count, shaded like marked rows, then the notice;
+/// `None` when there is neither.
+fn status_line(marked: usize, notice: Option<Notice>) -> Option<Line<'static>> {
+    let mut spans = Vec::new();
+    if marked > 0 {
+        spans.push(Span::styled(format!(" {marked} marked "), theme::MARKED));
+    }
+    match notice {
+        Some(Notice::MarkLimit) => spans.push(Span::styled(
+            format!(" at most {MAX_MARKS} marks"),
+            theme::ERROR,
+        )),
+        Some(Notice::Copied(1)) => spans.push(Span::styled(" copied 1 path", theme::MUTED)),
+        Some(Notice::Copied(n)) => {
+            spans.push(Span::styled(format!(" copied {n} paths"), theme::MUTED));
+        }
+        None => {}
+    }
+
+    (!spans.is_empty()).then(|| Line::from(spans))
+}
+
 /// The help and quit actions' first keys and names, leaving out one with no key.
 fn key_hint(keymap: &Keymap) -> String {
     [&app::HELP, &app::QUIT]
@@ -185,12 +223,16 @@ mod tests {
     use ratatui::backend::TestBackend;
     use ratatui::layout::Rect;
 
-    use super::{Feed, draw, root_name, split};
-    use crate::app::{App, Sections, actions, flow_for_input};
+    use super::{Feed, draw, root_name, split, status_line};
+    use crate::app::{App, Notice, Sections, actions, flow_for_input};
     use crate::test_fs::{self, MemFs};
 
     pub(super) fn render(app: &mut App) -> Terminal<TestBackend> {
-        let mut terminal = Terminal::new(TestBackend::new(40, 12)).unwrap();
+        render_at(app, 40)
+    }
+
+    fn render_at(app: &mut App, width: u16) -> Terminal<TestBackend> {
+        let mut terminal = Terminal::new(TestBackend::new(width, 12)).unwrap();
         terminal
             .draw(|frame| draw(frame, app, test_fs::now()))
             .unwrap();
@@ -256,10 +298,7 @@ mod tests {
         flow_for_input(&mut app, &toggle, &MemFs::default());
         app.take_preview_request();
 
-        let mut terminal = Terminal::new(TestBackend::new(120, 12)).unwrap();
-        terminal
-            .draw(|frame| draw(frame, &mut app, test_fs::now()))
-            .unwrap();
+        let terminal = render_at(&mut app, 120);
 
         insta::assert_snapshot!(terminal.backend());
     }
@@ -269,6 +308,32 @@ mod tests {
         let terminal = render(&mut app(test_fs::fixture()));
 
         insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn draws_the_mark_count_and_a_notice_in_the_footer() {
+        let fs = test_fs::flat_fs(101);
+        let tree = Tree::new(Path::new("/w"), SortOrder::default(), &fs).unwrap();
+        let mut app = app(tree);
+        for code in "V100J".chars().map(KeyCode::Char) {
+            flow_for_input(
+                &mut app,
+                &Event::Key(KeyEvent::new(code, KeyModifiers::NONE)),
+                &fs,
+            );
+        }
+
+        let terminal = render_at(&mut app, 48);
+
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn the_footer_counts_the_paths_a_yank_copied() {
+        let text = |n| status_line(0, Some(Notice::Copied(n))).unwrap().to_string();
+
+        assert_eq!(text(1).trim(), "copied 1 path");
+        assert_eq!(text(3).trim(), "copied 3 paths");
     }
 
     #[test]
