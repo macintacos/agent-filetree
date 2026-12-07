@@ -1,0 +1,24 @@
+---
+source: crates/agent-filetree/src/ui/tree_view.rs
+expression: terminal.backend()
+---
+" .git                                                               5m         "
+" crates                                                   …     …   2h         "
+"│  core                                                 41K  1.2k   2h         "
+"│ │ 󰧑 CLAUDE.md                                         600B   100   1w         "
+"│ │  lib.rs                                             41K     …   2h         "
+"│  Cargo.toml                                          900B   100   5d         "
+" docs                                                  2.8M  2.5M   3d         "
+" a-file-name-longer-than-thirty-cells.txt               12B   100  40m        ?"
+"󰧑 AGENTS.md                                             2.3K   100   2w  +1.5k A"
+" CLAUDE.md                                             180B   100  3mo        R"
+" ignored.log                                            85K   100  now        !"
+" image.png                                             2.1M     0   6d        D"
+" link-broken → missing.txt                                          1y         "
+" link-in-root → README.md                                           4h         "
+" link-out → /etc/hosts                                              1w         "
+" modified.rs                                            14K   100  now        U"
+" README.md                                             5.1K   100   2y +12 -3 M"
+"                                                                                "
+"                                                                                "
+"                                                                                "

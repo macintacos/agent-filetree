@@ -671,7 +671,9 @@ impl Tree {
             .find(|&id| self.node(id).name == name)
     }
 
-    fn relative_path(&self, id: NodeId) -> PathBuf {
+    /// `id`'s path below the root; empty for the root itself.
+    #[must_use]
+    pub fn relative_path(&self, id: NodeId) -> PathBuf {
         let mut names = Vec::new();
         let mut current = id;
         while let Some(parent) = self.node(current).parent {

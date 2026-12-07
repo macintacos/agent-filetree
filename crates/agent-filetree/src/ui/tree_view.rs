@@ -1,7 +1,10 @@
 //! The file tree: one row per visible node, with icons, guides and right-aligned columns.
 
+use std::collections::HashMap;
+use std::path::PathBuf;
 use std::time::SystemTime;
 
+use agent_filetree::git_status::LineCounts;
 use agent_filetree::search::Matcher;
 use agent_filetree::theme::{self, Glyphs};
 use agent_filetree::tree::{Kind, NodeId, Row, ScanState, Totals, Tree};
@@ -29,11 +32,14 @@ pub struct TreeView<'a> {
     pub matcher: Option<&'a Matcher>,
     /// Shades the marked rows.
     pub marks: &'a Marks,
+    /// Root-relative line counts of changed files; `None` outside a repo, which hides the
+    /// Git and Diff columns.
+    pub line_counts: Option<&'a HashMap<PathBuf, LineCounts>>,
 }
 
 impl Widget for TreeView<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
-        let columns = columns_for_width(area.width);
+        let columns = columns_for_width(area.width, &offered(self.line_counts));
         let columns_width: u16 = columns.iter().map(|column| column.width() + 1).sum();
         let name_width = area.width.saturating_sub(columns_width);
 
@@ -54,11 +60,10 @@ impl Widget for TreeView<'_> {
 
             let mut x = area.x + name_width;
             for &column in &columns {
-                let (text, style) = self.cell(column, row.id);
-                let text_width =
-                    u16::try_from(Span::raw(text.as_str()).width()).unwrap_or(u16::MAX);
+                let cell = self.cell(column, row.id);
+                let text_width = u16::try_from(cell.width()).unwrap_or(u16::MAX);
                 let pad = (column.width() + 1).saturating_sub(text_width);
-                buf.set_stringn(x + pad, y, &text, usize::from(column.width()), style);
+                buf.set_line(x + pad, y, &cell, column.width());
                 x += column.width() + 1;
             }
 
@@ -118,14 +123,14 @@ impl TreeView<'_> {
         Line::from(spans)
     }
 
-    fn cell(&self, column: Column, id: NodeId) -> (String, Style) {
+    fn cell(&self, column: Column, id: NodeId) -> Line<'static> {
         let node = self.tree.node(id);
         let scanned = |format: fn(&Totals) -> String| match node.scan() {
             ScanState::Done(totals) => format(totals),
             ScanState::Scanning(_) => self.glyphs.pending.to_owned(),
             ScanState::Unscanned | ScanState::Blank => String::new(),
         };
-        let muted = |text| (text, theme::MUTED);
+        let muted = |text: String| Line::styled(text, theme::MUTED);
 
         match (column, node.kind()) {
             (Column::Size | Column::Lines, Kind::Symlink { .. }) => muted(String::new()),
@@ -140,9 +145,14 @@ impl TreeView<'_> {
                 || muted(String::new()),
                 |status| {
                     let (glyph, style) = theme::git_status_glyph(status);
-                    (glyph.to_owned(), style)
+                    Line::styled(glyph, style)
                 },
             ),
+            (Column::Diff(_), Kind::File) => self
+                .line_counts
+                .and_then(|counts| counts.get(&self.tree.relative_path(id)))
+                .map_or_default(|&counts| diff_line(counts)),
+            (Column::Diff(_), _) => Line::default(),
         }
     }
 }
@@ -172,6 +182,8 @@ enum Column {
     Size,
     Lines,
     Modified,
+    /// `+added -deleted`, as wide as the widest file's.
+    Diff(u16),
     Git,
 }
 
@@ -180,17 +192,57 @@ impl Column {
         match self {
             Column::Size | Column::Lines => 5,
             Column::Modified => 4,
+            Column::Diff(width) => width,
             Column::Git => 1,
         }
     }
 }
 
-/// The columns that leave the name at least [`NAME_MIN`], keeping Git longest and Size
-/// shortest, each with a one-cell gap before it.
-fn columns_for_width(width: u16) -> Vec<Column> {
+/// The columns the tree can fill, most important first: Git only in a repo, and Diff only
+/// when some file has line counts.
+fn offered(line_counts: Option<&HashMap<PathBuf, LineCounts>>) -> Vec<Column> {
+    let git = line_counts.map(|counts| {
+        let widest = counts
+            .values()
+            .map(|&counts| diff_line(counts).width())
+            .max();
+        let diff = widest.map(|width| Column::Diff(u16::try_from(width).unwrap_or(u16::MAX)));
+        [Some(Column::Git), diff]
+    });
+
+    git.into_iter()
+        .flatten()
+        .flatten()
+        .chain([Column::Modified, Column::Lines, Column::Size])
+        .collect()
+}
+
+/// `+added -deleted`, each side left out when zero.
+fn diff_line(counts: LineCounts) -> Line<'static> {
+    let added = (counts.added > 0).then(|| {
+        Span::styled(
+            format!("+{}", format_lines(counts.added)),
+            theme::DIFF_ADDED,
+        )
+    });
+    let deleted = (counts.deleted > 0).then(|| {
+        Span::styled(
+            format!("-{}", format_lines(counts.deleted)),
+            theme::DIFF_DELETED,
+        )
+    });
+    let gap = (added.is_some() && deleted.is_some()).then(|| Span::raw(" "));
+
+    Line::from_iter([added, gap, deleted].into_iter().flatten())
+}
+
+/// The `offered` columns that leave the name at least [`NAME_MIN`], dropping the least
+/// important first, each with a one-cell gap before it.
+fn columns_for_width(width: u16, offered: &[Column]) -> Vec<Column> {
     let mut used = NAME_MIN;
-    let mut kept: Vec<Column> = [Column::Git, Column::Modified, Column::Lines, Column::Size]
-        .into_iter()
+    let mut kept: Vec<Column> = offered
+        .iter()
+        .copied()
         .take_while(|column| {
             used += column.width() + 1;
             used <= width
@@ -274,8 +326,10 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::time::{Duration, Instant};
 
+    use agent_filetree::git_status::LineCounts;
     use agent_filetree::search::Syntax;
     use agent_filetree::theme::{self, GlyphSet};
+    use agent_filetree::tree::GitStatus;
     use agent_filetree::tree::{Kind, SortOrder};
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     use ratatui::Terminal;
@@ -296,6 +350,16 @@ mod tests {
         width: u16,
         matcher: Option<&Matcher>,
     ) -> Terminal<TestBackend> {
+        render_counted(tree, glyphs, width, matcher, &HashMap::new())
+    }
+
+    fn render_counted(
+        tree: &Tree,
+        glyphs: GlyphSet,
+        width: u16,
+        matcher: Option<&Matcher>,
+        line_counts: &HashMap<PathBuf, LineCounts>,
+    ) -> Terminal<TestBackend> {
         let rows = tree.visible_rows();
         let mut terminal = Terminal::new(TestBackend::new(width, 20)).unwrap();
         terminal
@@ -310,6 +374,7 @@ mod tests {
                         now: test_fs::now(),
                         matcher,
                         marks: &Marks::default(),
+                        line_counts: Some(line_counts),
                     },
                     frame.area(),
                 );
@@ -454,6 +519,7 @@ mod tests {
                         now: test_fs::now(),
                         matcher: None,
                         marks: app.marks(),
+                        line_counts: Some(&HashMap::new()),
                     },
                     frame.area(),
                 );
@@ -506,22 +572,101 @@ mod tests {
         ));
     }
 
+    /// The fixture with all seven statuses, and line counts on two files.
+    fn git_fixture() -> (Tree, HashMap<PathBuf, LineCounts>) {
+        let mut tree = test_fs::fixture();
+        tree.set_git_statuses(HashMap::from([
+            (PathBuf::from("modified.rs"), GitStatus::Conflicted),
+            (PathBuf::from("README.md"), GitStatus::Modified),
+            (PathBuf::from("AGENTS.md"), GitStatus::Added),
+            (PathBuf::from("CLAUDE.md"), GitStatus::Renamed),
+            (PathBuf::from("image.png"), GitStatus::Deleted),
+            (
+                PathBuf::from("a-file-name-longer-than-thirty-cells.txt"),
+                GitStatus::Untracked,
+            ),
+            (PathBuf::from("ignored.log"), GitStatus::Ignored),
+        ]));
+        let counts = HashMap::from([
+            (
+                PathBuf::from("README.md"),
+                LineCounts {
+                    added: 12,
+                    deleted: 3,
+                },
+            ),
+            (
+                PathBuf::from("AGENTS.md"),
+                LineCounts {
+                    added: 1_500,
+                    deleted: 0,
+                },
+            ),
+        ]);
+        (tree, counts)
+    }
+
+    #[test]
+    fn renders_every_git_status_and_line_counts() {
+        let (tree, counts) = git_fixture();
+
+        let terminal = render_counted(&tree, GlyphSet::Nerd, 80, None, &counts);
+
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn line_counts_take_the_added_and_deleted_styles() {
+        let (tree, counts) = git_fixture();
+        let terminal = render_counted(&tree, GlyphSet::Text, 80, None, &counts);
+        let buffer = terminal.backend().buffer();
+        let y = row_of(&tree, "README.md");
+        let text: String = (0..80).map(|x| buffer[(x, y)].symbol()).collect();
+        let x = |needle: &str| u16::try_from(text.find(needle).unwrap()).unwrap();
+
+        assert_eq!(buffer[(x("+12"), y)].fg, theme::DIFF_ADDED.fg.unwrap());
+        assert_eq!(buffer[(x("-3"), y)].fg, theme::DIFF_DELETED.fg.unwrap());
+    }
+
     #[test]
     fn columns_drop_in_priority_order_as_the_pane_narrows() {
-        use Column::{Git, Lines, Modified, Size};
+        use Column::{Diff, Git, Lines, Modified, Size};
 
-        let cases: [(u16, &[Column]); 7] = [
-            (80, &[Size, Lines, Modified, Git]),
-            (39, &[Size, Lines, Modified, Git]),
-            (38, &[Lines, Modified, Git]),
-            (32, &[Modified, Git]),
-            (26, &[Git]),
+        let in_repo = [Git, Diff(6), Modified, Lines, Size];
+        let cases: [(u16, &[Column]); 8] = [
+            (80, &[Size, Lines, Modified, Diff(6), Git]),
+            (46, &[Size, Lines, Modified, Diff(6), Git]),
+            (45, &[Lines, Modified, Diff(6), Git]),
+            (39, &[Modified, Diff(6), Git]),
+            (33, &[Diff(6), Git]),
+            (28, &[Git]),
             (21, &[]),
             (0, &[]),
         ];
         for (width, expected) in cases {
-            assert_eq!(columns_for_width(width), expected, "width {width}");
+            assert_eq!(
+                columns_for_width(width, &in_repo),
+                expected,
+                "width {width}"
+            );
         }
+
+        let outside = [Modified, Lines, Size];
+        assert_eq!(columns_for_width(37, &outside), [Size, Lines, Modified]);
+        assert_eq!(columns_for_width(36, &outside), [Lines, Modified]);
+    }
+
+    #[test]
+    fn a_repo_offers_diff_only_when_a_file_has_counts() {
+        use Column::{Diff, Git, Lines, Modified, Size};
+        let (_, counts) = git_fixture();
+
+        assert_eq!(offered(None), [Modified, Lines, Size]);
+        assert_eq!(offered(Some(&HashMap::new())), [Git, Modified, Lines, Size]);
+        assert_eq!(
+            offered(Some(&counts)),
+            [Git, Diff(6), Modified, Lines, Size]
+        );
     }
 
     #[test]
@@ -621,6 +766,7 @@ mod tests {
                                         now: test_fs::now(),
                                         matcher: Some(&matcher),
                                         marks: &Marks::default(),
+                                        line_counts: Some(&HashMap::new()),
                                     },
                                     frame.area(),
                                 );

@@ -72,6 +72,14 @@ pub struct Glyphs {
     pub separator: &'static str,
     /// The help overlay's frame.
     pub border: border::Set<'static>,
+    /// Leads the branch row's branch name.
+    pub branch: &'static str,
+    /// Leads the branch row's commit when HEAD is detached.
+    pub detached: &'static str,
+    /// Commits ahead of the upstream.
+    pub ahead: &'static str,
+    /// Commits behind the upstream.
+    pub behind: &'static str,
     badges: Badges,
     /// File name or extension, then its icon.
     file_types: &'static [(&'static str, &'static str)],
@@ -151,6 +159,10 @@ static NERD: Glyphs = Glyphs {
     ellipsis: "\u{2026}",      // horizontal ellipsis
     separator: "\u{b7}",       // middle dot
     border: border::ROUNDED,
+    branch: "\u{e0a0}",   // powerline branch
+    detached: "\u{f417}", // nf-oct-git_commit
+    ahead: "\u{21e1}",    // upwards dashed arrow
+    behind: "\u{21e3}",   // downwards dashed arrow
     badges: Badges {
         read: "\u{f06e}",      // nf-fa-eye
         edited: "\u{f040}",    // nf-fa-pencil
@@ -199,6 +211,10 @@ static PLAIN: Glyphs = Glyphs {
     ellipsis: "\u{2026}",      // horizontal ellipsis
     separator: "\u{b7}",       // middle dot
     border: border::ROUNDED,
+    branch: "\u{2387}", // alternative key symbol
+    detached: "@",      // commercial at
+    ahead: "\u{2191}",  // upwards arrow
+    behind: "\u{2193}", // downwards arrow
     badges: Badges {
         read: "\u{25cb}",      // white circle
         edited: "\u{270e}",    // lower right pencil
@@ -231,6 +247,10 @@ static TEXT: Glyphs = Glyphs {
         horizontal_top: "-",
         horizontal_bottom: "-",
     },
+    branch: "git",
+    detached: "HEAD",
+    ahead: "^",
+    behind: "v",
     badges: Badges {
         read: "R",
         edited: "E",
@@ -265,6 +285,14 @@ pub const HELP_KEY: Style = Style::new().fg(ACCENT);
 pub const ERROR: Style = Style::new().fg(Color::Red);
 /// Text that flags something that may not work, such as an untested `OpenCode` version.
 pub const WARNING: Style = Style::new().fg(Color::Yellow);
+
+/// Lines a changed file adds, and the deleted count beside them.
+pub const DIFF_ADDED: Style = Style::new().fg(Color::Green);
+pub const DIFF_DELETED: Style = Style::new().fg(Color::Red);
+/// The branch row's branch glyph and name.
+pub const BRANCH: Style = Style::new().fg(Color::Magenta);
+/// The branch row's count of changed entries, coloured like a modified file.
+pub const BRANCH_DIRTY: Style = Style::new().fg(Color::Yellow);
 
 /// An ANSI palette index as a colour: 0–7 as the named colours, the rest `Color::Indexed`.
 #[must_use]
@@ -389,6 +417,10 @@ mod tests {
             glyphs.guide,
             glyphs.pending,
             glyphs.ellipsis,
+            glyphs.branch,
+            glyphs.detached,
+            glyphs.ahead,
+            glyphs.behind,
         ];
         all.extend(BADGES.iter().map(|&badge| glyphs.badge(badge)));
         all.extend(glyphs.file_types.iter().map(|(_, icon)| *icon));
