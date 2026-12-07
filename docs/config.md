@@ -74,7 +74,7 @@ the issue in the Read by column lands.
 | `shimmer.enabled` | `true` | `true`, `false` | EXC-2479 |
 | `auto_collapse.enabled` | `false` | `true`, `false` | EXC-2479 |
 | `auto_collapse.delay_seconds` | `10` | whole seconds, at least 1 | EXC-2479 |
-| `preview.position` | `"auto"` | `auto` (picks by pane width), `below`, `beside` | EXC-2487 |
+| `preview.position` | `"auto"` | `auto` (beside the tree at 100 columns or wider, below otherwise), `below`, `beside` | `src/preview.rs` |
 | `editor.command` | `"nvim"` | a program run as `<command> +<line> <file>` | EXC-2493 |
 
 ## Key actions
