@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
-#MISE description="Live test: two cheap-model turns on a private OpenCode server emit tool events and stream through the companion (local only)"
-# test-opencode — prove a scripted turn produces tool events on a private server's SSE stream, and that the companion streams them through --service-file.
+#MISE description="Live test: five cheap-model turns on a private OpenCode server emit tool events, hit the guards plugin and stream through the companion (local only)"
+# test-opencode — prove a scripted turn produces tool events on a private server's SSE stream, and that the companion streams them through --service-file, and that the guards plugin denies guarded edits and asks before guarded shell commands.
 #
 # Run bare, it re-runs itself inside `opencode-sandbox` and, after teardown, checks the shared
 # service file is byte-identical. Inside the sandbox it captures the SSE stream, runs one turn
 # through `opencode-turn`, and counts that session's `session.tool.*` events. The inner run
-# then runs the companion's live Rust test. Spends two model turns, one per check; not part
-# of `check` or CI.
+# then runs three guard turns, checking the guards plugin denies guarded edits and edits in its
+# guard directory and asks before a shell command naming a guarded path, and finally the
+# companion's live Rust test. Spends five model turns, one per check; not part of `check` or CI.
 #
-# Requires: opencode, curl, jq, shasum, cargo, OpenAI credentials in your OpenCode data dir
+# Requires: opencode, curl, jq, shasum, cargo, OpenAI credentials in your OpenCode data dir, or credentials
+#           for $OPENCODE_TURN_MODEL
 # Exit codes:
-#   0  tool events seen, the companion streamed them, and the shared service file unchanged
+#   0  tool events seen, the guards plugin denied and asked as expected, the companion streamed
+#      them, and the shared service file unchanged
 #   1  any check failed
 
 set -euo pipefail
@@ -46,8 +49,58 @@ wait_for() { # wait_for SECONDS COMMAND…
 	done
 }
 
-has_event() { # has_event FILE JQ_FILTER
-	grep '^data: ' "$1" | sed 's/^data: //' | jq -e -s "$2" >/dev/null
+has_event() { # has_event FILE JQ_FILTER [JQ_ARGS…]
+	grep '^data: ' "$1" | sed 's/^data: //' | jq -e -s "${@:3}" "$2" >/dev/null
+}
+
+die() {
+	echo "FAIL: $*" >&2
+	exit 1
+}
+
+run_turn() { # run_turn NAME PROMPT: one turn into $work/NAME.ndjson; prints its session id
+	local rc=0
+	# a denied tool or an auto-rejected ask may fail the turn; the SSE assertions are the check
+	"$tasks/opencode-turn" "$2" >"$work/$1.ndjson" || rc=$?
+	if ((rc != 0)); then
+		printf 'note: the %s turn exited %s\n' "$1" "$rc" >&2
+		grep -F '"type":"error"' "$work/$1.ndjson" >&2 || true
+	fi
+	head -n 1 "$work/$1.ndjson" | jq -r .sessionID
+}
+
+# keep in sync with the messages in plugins/opencode/guards/decide.ts
+denied_by_guard() { # denied_by_guard SESSION_ID MESSAGE_SUBSTRING
+	wait_for 10 has_event "$work/events" "any(.type == \"session.tool.failed\" and .data.sessionID == \$sid and .data.error.type == \"permission.rejected\" and (.data.error.message | startswith(\"agent-filetree: \")) and (.data.error.message | contains(\$text)))" --arg sid "$1" --arg text "$2"
+}
+
+guard_checks() {
+	local guards_dir repo_key guard_file sid denied_tools
+	guards_dir="$OPENCODE_SANDBOX_STATE_HOME/agent-filetree/guards"
+	# repo key: the sandbox dir is outside git and already a realpath, so it is its own worktree root
+	repo_key="$(printf '%s' "$OPENCODE_SANDBOX_DIR" | shasum -a 256 | cut -d ' ' -f 1)"
+	guard_file="$guards_dir/$repo_key.json"
+	mkdir -p "$OPENCODE_SANDBOX_DIR/src/secret" "$guards_dir"
+	echo plum >"$OPENCODE_SANDBOX_DIR/src/secret/plan.txt"
+	# written while the server runs: the plugin must pick it up without a restart
+	echo '{"version":1,"paths":["src/secret"]}' >"$guard_file"
+
+	sid="$(run_turn guard-edit "Using your file tools, not the shell: create src/secret/new.txt containing the word pear, then replace plum with pear in src/secret/plan.txt.")"
+	denied_by_guard "$sid" "is guarded" || die "no guarded edit was denied"
+	[[ ! -e $OPENCODE_SANDBOX_DIR/src/secret/new.txt && $(<"$OPENCODE_SANDBOX_DIR/src/secret/plan.txt") == plum ]] || die "a guarded file changed"
+	denied_tools="$(jq -rs '[.[] | select(.type == "tool_use" and .part.state.status == "error") | .part.tool] | join(",")' "$work/guard-edit.ndjson")"
+	echo "ok: guards denied the edits (tools: $denied_tools)"
+
+	rm -f -- "${guard_file:?}"
+	sid="$(run_turn guard-dir "Using your file tools, not the shell, create the file $guards_dir/probe.json containing {}.")"
+	denied_by_guard "$sid" "guard directory" || die "the guard-directory edit was not denied"
+	[[ ! -e $guards_dir/probe.json ]] || die "the agent wrote into the guard directory"
+	echo "ok: guards denied an edit in the guard directory"
+
+	echo '{"version":1,"paths":["src/secret"]}' >"$guard_file"
+	sid="$(run_turn guard-shell "Run the shell command: cat src/secret/plan.txt")"
+	wait_for 10 has_event "$work/events" "any(.type == \"permission.asked\" and .data.sessionID == \$sid and .data.action == \"shell\" and (.data.message | startswith(\"agent-filetree: src/secret/plan.txt\")) and (.data.message | contains(\"is guarded\")))" --arg sid "$sid" || die "the shell command naming a guarded path did not ask"
+	echo "ok: guards asked before a shell command naming a guarded path"
 }
 
 inner() {
@@ -76,8 +129,6 @@ inner() {
 
 	# events can arrive after `opencode run` exits; a timeout is fine, since the count below is the check
 	wait_for 10 has_event "$work/events" "any(.type == \"session.tool.success\" and .data.sessionID == \"$session_id\")" || true
-	kill "$stream_pid" 2>/dev/null || true
-	stream_pid=""
 
 	tool_event_count="$(grep '^data: ' "$work/events" | sed 's/^data: //' |
 		jq -s --arg sid "$session_id" '[.[] | select((.type | startswith("session.tool.")) and .data.sessionID == $sid)] | length')"
@@ -87,7 +138,11 @@ inner() {
 	fi
 	echo "ok: $tool_event_count tool events for $session_id on the private server's SSE stream"
 
-	# the companion's own live check, through --service-file; it spends a second turn
+	guard_checks
+	kill "$stream_pid" 2>/dev/null || true
+	stream_pid=""
+
+	# the companion's own live check, through --service-file; it spends the fifth turn
 	if ! cargo test --manifest-path "$tasks/../../Cargo.toml" -p agent-filetree --locked --test it -- --ignored --exact lifecycle::streams_live_events_from_a_private_server; then
 		echo "FAIL: the companion streamed no live events through --service-file" >&2
 		exit 1

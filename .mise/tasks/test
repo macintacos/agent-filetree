@@ -5,8 +5,7 @@ set -euo pipefail
 
 cargo test --workspace --locked
 for plugin_dir in plugins/opencode/*/; do
-	# TODO: drop --pass-with-no-tests once the guards plugin has a test
-	(cd "$plugin_dir" && bun test --pass-with-no-tests)
+	(cd "$plugin_dir" && bun test)
 done
 mise run docs-map-test
 mise run scrub-test

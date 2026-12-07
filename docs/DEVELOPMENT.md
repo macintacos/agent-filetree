@@ -31,7 +31,7 @@ plugin under `plugins/opencode/`.
 | `mise run scrub-test` | the scrub check's own tests |
 | `mise run opencode-sandbox` | a throwaway private `opencode serve` with the guards plugin loaded; local only |
 | `mise run opencode-turn` | one cheap-model `opencode run` turn inside the sandbox, printing its NDJSON; local only |
-| `mise run test-opencode` | the live test: one turn in a fresh sandbox must emit tool events on its SSE stream, and the companion must stream live events through `--service-file` on a second turn; local only, not part of `check` or CI |
+| `mise run test-opencode` | the live test: one turn in a fresh sandbox must emit tool events on its SSE stream, three guard turns must be denied or asked, and the companion must stream live events through `--service-file` on a fifth turn; local only, not part of `check` or CI |
 
 ## Running against a private OpenCode server
 
@@ -65,6 +65,8 @@ The command sees these variables:
 - `OPENCODE_SANDBOX_URL`: the server's URL, `http://127.0.0.1:<port>`.
 - `OPENCODE_SANDBOX_DIR`: the sandbox project dir. Run clients from here.
 - `OPENCODE_SANDBOX_SERVICE_FILE`: the path to the service file.
+- `OPENCODE_SANDBOX_STATE_HOME`: the server's `XDG_STATE_HOME`, where the guards plugin
+  finds guard files.
 - `OPENCODE_PASSWORD`: the server password, which `opencode --server` reads.
 - `OPENCODE_CLI_CONFIG_CONTENT`: a config that loads this repo's reporter plugin.
 
@@ -82,12 +84,15 @@ mise run opencode-sandbox -- sh -c 'cd "$OPENCODE_SANDBOX_DIR" && exec opencode 
 ```
 
 `opencode-turn` uses `openai/gpt-6-luna-fast`, so it needs OpenAI credentials in your
-OpenCode data dir.
+OpenCode data dir. `OPENCODE_TURN_MODEL` picks another model, such as
+`opencode/claude-haiku-5-5`, whose tool set has `edit` and `write`.
 
 `mise run test-opencode` runs one turn in a fresh sandbox and checks the SSE stream for
-that session's tool events. It then runs the companion's live test, which follows the
-sandbox through `--service-file` across a second turn, and checks your shared service file
-is unchanged. It spends two model turns, so it stays out of `check` and CI.
+that session's tool events. Three guard turns follow: a guarded edit and an edit in the
+guard directory must be denied, and a shell command naming a guarded path must ask. It
+then runs the companion's live test, which follows the sandbox through `--service-file`
+across a fifth turn, and checks your shared service file is unchanged. It spends five
+model turns, so it stays out of `check` and CI.
 
 The companion reads the default service file,
 `${XDG_STATE_HOME:-~/.local/state}/opencode/service.json`. Its `--service-file <path>`
@@ -133,8 +138,9 @@ nc -U "${XDG_STATE_HOME:-$HOME/.local/state}/agent-filetree/block_<uuid>.sock"
 files are named after a hash of the pane id instead, as `docs/ARCHITECTURE.md` § Reporter
 plugin describes.
 
-The guards plugin is a server plugin, so the private server loads it from the `plugins`
-list in its `opencode.jsonc`, as a directory path.
+The guards plugin is a server plugin. To install it at user level, add its directory to
+the `plugins` list in `${XDG_CONFIG_HOME:-~/.config}/opencode/opencode.jsonc`. The private
+server loads it from its own `opencode.jsonc` the same way.
 
 ## Fixtures
 
