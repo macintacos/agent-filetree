@@ -15,7 +15,7 @@ use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
 use tempfile::TempDir;
 
-use crate::support::FakeOpenCode;
+use crate::support::{FakeOpenCode, assert_secret_absent};
 
 const LEAVE_ALTERNATE_SCREEN: &str = "\x1b[?1049l";
 /// The header shows the root directory's name once the first frame is drawn.
@@ -354,7 +354,7 @@ fn follows_the_service_file_flag_without_logging_the_password() {
 
     let log = companion.log();
     assert!(log.contains("Connected"), "{log}");
-    assert!(!log.contains(PASSWORD), "{log}");
+    assert_secret_absent(&log, PASSWORD);
 }
 
 #[test]

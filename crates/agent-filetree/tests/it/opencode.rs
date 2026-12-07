@@ -6,22 +6,26 @@ use agent_filetree::opencode::{self, Client, ConnectionState, ServiceFile, Strea
 use reqwest::Method;
 use serde_json::Value;
 use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
-use crate::support::FakeOpenCode;
+use crate::support::{FakeOpenCode, assert_secret_absent};
 
 const WAIT: Duration = Duration::from_secs(10);
 /// One cheap-model tool turn recorded from a private `OpenCode` 2.4.5 server.
 const RECORDED: &[u8] = include_bytes!("../../../../tests/fixtures/opencode/tool-turn.sse");
 
-fn start_following(service_file: &Path, limits: StreamLimits) -> mpsc::Receiver<Update> {
+fn start_following(
+    service_file: &Path,
+    limits: StreamLimits,
+) -> (mpsc::Receiver<Update>, JoinHandle<()>) {
     let (updates, received) = mpsc::channel(64);
-    tokio::spawn(opencode::follow(
+    let following = tokio::spawn(opencode::follow(
         service_file.to_path_buf(),
         limits,
         updates,
     ));
-    received
+    (received, following)
 }
 
 async fn next(updates: &mut mpsc::Receiver<Update>) -> Update {
@@ -61,7 +65,7 @@ async fn replays_every_recorded_event_in_order() {
     let dir = tempfile::tempdir().unwrap();
     let service_file = dir.path().join("service.json");
     server.write_service_file(&service_file);
-    let mut updates = start_following(&service_file, StreamLimits::DEFAULT);
+    let (mut updates, _following) = start_following(&service_file, StreamLimits::DEFAULT);
 
     assert_eq!(next(&mut updates).await, connected());
     let expected = recorded_ids();
@@ -80,7 +84,7 @@ async fn reconnects_to_a_restarted_service_within_five_seconds() {
     let dir = tempfile::tempdir().unwrap();
     let service_file = dir.path().join("service.json");
     first.write_service_file(&service_file);
-    let mut updates = start_following(&service_file, StreamLimits::DEFAULT);
+    let (mut updates, _following) = start_following(&service_file, StreamLimits::DEFAULT);
     assert_eq!(next(&mut updates).await, connected());
     assert_eq!(next_event_id(&mut updates).await, "first");
 
@@ -106,7 +110,7 @@ async fn reconnects_to_a_restarted_service_within_five_seconds() {
 async fn reports_no_service_and_keeps_retrying() {
     let dir = tempfile::tempdir().unwrap();
     let service_file = dir.path().join("service.json");
-    let mut updates = start_following(&service_file, StreamLimits::DEFAULT);
+    let (mut updates, _following) = start_following(&service_file, StreamLimits::DEFAULT);
     assert_eq!(
         next(&mut updates).await,
         Update::State(ConnectionState::NoService)
@@ -120,6 +124,39 @@ async fn reports_no_service_and_keeps_retrying() {
 }
 
 #[tokio::test]
+async fn stops_once_the_receiver_is_dropped_while_waiting_for_a_service() {
+    let dir = tempfile::tempdir().unwrap();
+    let service_file = dir.path().join("service.json");
+    let (mut updates, following) = start_following(&service_file, StreamLimits::DEFAULT);
+    assert_eq!(
+        next(&mut updates).await,
+        Update::State(ConnectionState::NoService)
+    );
+
+    drop(updates);
+
+    timeout(WAIT, following).await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn stops_once_the_receiver_is_dropped_on_a_quiet_stream() {
+    let server = FakeOpenCode::start("quiet-password", b"");
+    let dir = tempfile::tempdir().unwrap();
+    let service_file = dir.path().join("service.json");
+    server.write_service_file(&service_file);
+    let limits = StreamLimits {
+        idle: Duration::from_secs(60),
+        ..StreamLimits::DEFAULT
+    };
+    let (mut updates, following) = start_following(&service_file, limits);
+    assert_eq!(next(&mut updates).await, connected());
+
+    drop(updates);
+
+    timeout(WAIT, following).await.unwrap().unwrap();
+}
+
+#[tokio::test]
 async fn reconnects_when_the_stream_goes_silent() {
     let server = FakeOpenCode::start("quiet-password", b"data: {\"id\":\"only\"}\n\n");
     let dir = tempfile::tempdir().unwrap();
@@ -129,7 +166,7 @@ async fn reconnects_when_the_stream_goes_silent() {
         idle: Duration::from_millis(300),
         ..StreamLimits::DEFAULT
     };
-    let mut updates = start_following(&service_file, limits);
+    let (mut updates, _following) = start_following(&service_file, limits);
 
     assert_eq!(next(&mut updates).await, connected());
     assert_eq!(next_event_id(&mut updates).await, "only");
@@ -192,6 +229,6 @@ async fn keeps_the_password_out_of_debug_and_errors() {
         format!("{refused} {refused:?}"),
     ];
     for output in outputs {
-        assert!(!output.contains(PASSWORD), "{output}");
+        assert_secret_absent(&output, PASSWORD);
     }
 }

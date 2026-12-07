@@ -100,7 +100,8 @@ pub fn spawn_parent_watch(
 }
 
 /// Follows the `OpenCode` service `service_file` names, sending each connection change as
-/// `Connection`.
+/// `Connection`, and logs each event's type at debug; `tests/it/lifecycle.rs` waits for
+/// those log lines.
 pub fn spawn_opencode(
     producers: &mut JoinSet<()>,
     service_file: PathBuf,
@@ -120,7 +121,8 @@ pub fn spawn_opencode(
                         return;
                     }
                 }
-                // TODO: map events to Activity (EXC-2459).
+                // TODO: map events to Activity (EXC-2459). Keep logging each type at debug:
+                // tests/it/lifecycle.rs waits for event types in the log.
                 Update::Event(event) => {
                     tracing::debug!(event_type = event["type"].as_str(), "OpenCode event");
                 }

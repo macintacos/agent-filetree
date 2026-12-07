@@ -166,6 +166,17 @@ fn fixture_repo_ignores_an_inherited_git_dir() {
     assert_eq!(before, after);
 }
 
+/// The Basic auth credential the service expects for `password`.
+fn basic_credential(password: &str) -> String {
+    BASE64_STANDARD.encode(format!("opencode:{password}"))
+}
+
+/// Asserts `text` holds `password` neither in plain text nor as its Basic credential.
+pub fn assert_secret_absent(text: &str, password: &str) {
+    assert!(!text.contains(password), "{text}");
+    assert!(!text.contains(&basic_credential(password)), "{text}");
+}
+
 /// A fake `OpenCode` service on 127.0.0.1. `GET /api/event` with Basic auth for `opencode`
 /// and its password gets `stream` as a server-sent events body, and the connection then
 /// stays open until the fake drops, which closes it as a stopping service does. Any other
@@ -183,10 +194,7 @@ impl FakeOpenCode {
     pub fn start(password: &str, stream: &'static [u8]) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
-        let auth = format!(
-            "Basic {}",
-            BASE64_STANDARD.encode(format!("opencode:{password}"))
-        );
+        let auth = format!("Basic {}", basic_credential(password));
         let subscriptions = Arc::new(AtomicUsize::new(0));
         let stopping = Arc::new(AtomicBool::new(false));
         let open = Arc::new(Mutex::new(Vec::new()));

@@ -33,16 +33,18 @@ pub enum Update {
 /// How [`follow`] paces itself.
 #[derive(Clone, Copy, Debug)]
 pub struct StreamLimits {
-    /// The wait after a failed attempt; each further failure in a row doubles it.
+    /// The wait after an attempt fails or a stream ends; each further failure in a row
+    /// doubles it.
     pub backoff_min: Duration,
     /// The longest wait between attempts.
     pub backoff_max: Duration,
     /// How long the stream may stay silent before it counts as dead. Keep it above the
-    /// service's 15 s heartbeat.
+    /// service's 15 s heartbeat. Also bounds how long subscribing may take.
     pub idle: Duration,
 }
 
 impl StreamLimits {
+    /// 0.5 s to 5 s between attempts; 30 s of silence ends a stream.
     pub const DEFAULT: Self = Self {
         backoff_min: Duration::from_millis(500),
         backoff_max: Duration::from_secs(5),
@@ -54,7 +56,7 @@ impl StreamLimits {
 /// file again, since a restarted service has a new port and password, then subscribes to
 /// `GET /api/event` and sends each event. Sends the connection state whenever it changes.
 pub async fn follow(service_file: PathBuf, limits: StreamLimits, updates: mpsc::Sender<Update>) {
-    // Ends only once the receiver is gone, which is how a caller stops it.
+    // Returns promptly once the receiver is gone, even mid-wait; that is how a caller stops it.
     let _ = follow_until_closed(&service_file, limits, &updates).await;
 }
 
@@ -88,7 +90,10 @@ async fn follow_until_closed(
             },
         };
         report(updates, &mut last, state).await?;
-        sleep(backoff(limits, retries)).await;
+        tokio::select! {
+            () = sleep(backoff(limits, retries)) => {}
+            () = updates.closed() => return Ok(()),
+        }
         retries = retries.saturating_add(1);
     }
 }
@@ -111,7 +116,7 @@ async fn read_service_file(path: &Path) -> Option<ServiceFile> {
     let json = tokio::fs::read(path).await.ok()?;
     ServiceFile::parse(&json)
         .inspect_err(|error| {
-            tracing::debug!(%error, path = %path.display(), "unreadable OpenCode service file");
+            tracing::debug!(%error, path = %path.display(), "malformed OpenCode service file");
         })
         .ok()
 }
@@ -134,7 +139,11 @@ async fn forward_events(
 ) -> Result<(), SendError<Update>> {
     let mut frames = Frames::default();
     loop {
-        let chunk = match timeout(idle, response.chunk()).await {
+        let read = tokio::select! {
+            read = timeout(idle, response.chunk()) => read,
+            () = updates.closed() => return Ok(()),
+        };
+        let chunk = match read {
             Ok(Ok(Some(chunk))) => chunk,
             Ok(Ok(None)) => {
                 tracing::info!("OpenCode closed its event stream");

@@ -44,7 +44,8 @@ pub fn default_service_file(
 pub struct ServiceFile {
     /// The service's `OpenCode` version, such as `2.4.5`.
     pub version: String,
-    /// The service's base URL, such as `http://127.0.0.1:4096`, with no trailing slash.
+    /// The service's base URL, such as `http://127.0.0.1:4096`. `OpenCode` writes it without a trailing slash,
+    /// which `Client::request` relies on.
     pub url: String,
     password: Password,
 }
@@ -86,7 +87,7 @@ impl Client {
     ///
     /// When the HTTP client cannot be built.
     pub fn new(service: &ServiceFile) -> reqwest::Result<Self> {
-        // The service is always on 127.0.0.1, so a proxy from the environment never applies.
+        // The service is always local, so never let a proxy from the environment reroute it.
         let http = reqwest::Client::builder().no_proxy().build()?;
         Ok(Self {
             http,
