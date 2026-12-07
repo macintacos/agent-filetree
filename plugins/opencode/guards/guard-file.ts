@@ -43,7 +43,7 @@ export function parseGuardFile(value: unknown): readonly string[] {
   return paths.map((path) => {
     if (
       typeof path !== "string" ||
-      path.split("/").some((s) => s === "" || s === "." || s === "..")
+      path.split("/").some((segment) => segment === "" || segment === "." || segment === "..")
     ) {
       throw new Error("guard path must be relative with no empty, `.` or `..` segment");
     }
@@ -53,7 +53,7 @@ export function parseGuardFile(value: unknown): readonly string[] {
 
 /** Stats `file` on every call and re-parses it only when its mtime, inode or size changes. A missing file means no guards; an unreadable or invalid one is `{ invalid: "<file>: <reason>" }`. */
 export function guardReader(file: string): () => GuardList {
-  let cache: { key: string; list: GuardList } | undefined;
+  let cache: { fingerprint: string; list: GuardList } | undefined;
   return () => {
     let stat: Stats | undefined;
     try {
@@ -68,8 +68,8 @@ export function guardReader(file: string): () => GuardList {
     }
 
     // mtime alone misses two writes in one clock tick; a rename gives a new inode
-    const key = `${stat.mtimeMs}:${stat.ino}:${stat.size}`;
-    if (cache?.key !== key) cache = { key, list: readGuards(file) };
+    const fingerprint = `${stat.mtimeMs}:${stat.ino}:${stat.size}`;
+    if (cache?.fingerprint !== fingerprint) cache = { fingerprint, list: readGuards(file) };
     return cache.list;
   };
 }

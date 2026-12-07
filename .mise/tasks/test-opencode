@@ -75,11 +75,11 @@ denied_by_guard() { # denied_by_guard SESSION_ID MESSAGE_SUBSTRING
 }
 
 guard_checks() {
-	local guards_dir key guard_file sid tools
+	local guards_dir repo_key guard_file sid denied_tools
 	guards_dir="$OPENCODE_SANDBOX_STATE_HOME/agent-filetree/guards"
 	# repo key: the sandbox dir is outside git and already a realpath, so it is its own worktree root
-	key="$(printf '%s' "$OPENCODE_SANDBOX_DIR" | shasum -a 256 | cut -d ' ' -f 1)"
-	guard_file="$guards_dir/$key.json"
+	repo_key="$(printf '%s' "$OPENCODE_SANDBOX_DIR" | shasum -a 256 | cut -d ' ' -f 1)"
+	guard_file="$guards_dir/$repo_key.json"
 	mkdir -p "$OPENCODE_SANDBOX_DIR/src/secret" "$guards_dir"
 	echo plum >"$OPENCODE_SANDBOX_DIR/src/secret/plan.txt"
 	# written while the server runs: the plugin must pick it up without a restart
@@ -88,8 +88,8 @@ guard_checks() {
 	sid="$(run_turn guard-edit "Using your file tools, not the shell: create src/secret/new.txt containing the word pear, then replace plum with pear in src/secret/plan.txt.")"
 	denied_by_guard "$sid" "is guarded" || die "no guarded edit was denied"
 	[[ ! -e $OPENCODE_SANDBOX_DIR/src/secret/new.txt && $(<"$OPENCODE_SANDBOX_DIR/src/secret/plan.txt") == plum ]] || die "a guarded file changed"
-	tools="$(jq -rs '[.[] | select(.type == "tool_use" and .part.state.status == "error") | .part.tool] | join(",")' "$work/guard-edit.ndjson")"
-	echo "ok: guards denied the edits (tools: $tools)"
+	denied_tools="$(jq -rs '[.[] | select(.type == "tool_use" and .part.state.status == "error") | .part.tool] | join(",")' "$work/guard-edit.ndjson")"
+	echo "ok: guards denied the edits (tools: $denied_tools)"
 
 	rm -f -- "${guard_file:?}"
 	sid="$(run_turn guard-dir "Using your file tools, not the shell, create the file $guards_dir/probe.json containing {}.")"

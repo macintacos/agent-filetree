@@ -35,12 +35,12 @@ export function decide(
     case "edit":
       return evaluation.resources
         .values()
-        .map((r) => decideEdit(r, scope, guards))
+        .map((resource) => decideEdit(resource, scope, guards))
         .find((d) => d !== undefined);
     case "shell":
       return evaluation.resources
         .values()
-        .map((c) => decideShell(c, scope, guards))
+        .map((subcommand) => decideShell(subcommand, scope, guards))
         .find((d) => d !== undefined);
     default:
       return undefined;
@@ -73,8 +73,9 @@ function decideEdit(resource: string, scope: Scope, guards: GuardList): Decision
 
 function decideShell(subcommand: string, scope: Scope, guards: GuardList): Decision | undefined {
   // Catches `$XDG_STATE_HOME/…` and `"$HOME"/…` spellings that word resolution cannot expand.
-  const text = subcommand.replace(/["'\\]/g, "").replace(/\/(\.?\/)+/g, "/");
-  if (text.toLowerCase().includes(GUARD_SUBDIR)) return { effect: "ask", message: GUARD_DIR_SHELL };
+  const unquoted = subcommand.replace(/["'\\]/g, "").replace(/\/(\.?\/)+/g, "/");
+  if (unquoted.toLowerCase().includes(GUARD_SUBDIR))
+    return { effect: "ask", message: GUARD_DIR_SHELL };
 
   return shellWords(subcommand)
     .values()
@@ -110,7 +111,9 @@ function guardedBy(
   scope: Scope,
   guards: { readonly paths: readonly string[] },
 ): boolean {
-  return guards.paths.some((g) => covers(realpathDeep(join(scope.root, g)), real, scope.pathCase));
+  return guards.paths.some((guard) =>
+    covers(realpathDeep(join(scope.root, guard)), real, scope.pathCase),
+  );
 }
 
 /** `real` relative to the worktree when inside it, else absolute. */

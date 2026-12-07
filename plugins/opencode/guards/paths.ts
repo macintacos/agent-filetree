@@ -61,8 +61,8 @@ function realpath(path: string): RealPath {
 /** Whether `base`'s segments prefix `path`'s, after lowercasing (when `pathCase` is insensitive), then NFC normalization. */
 export function covers(base: string, path: string, pathCase: PathCase): boolean {
   const fold = pathCase === "insensitive";
-  const key = (s: string) => (fold ? s.toLowerCase().normalize("NFC") : s.normalize("NFC"));
-  const segments = (p: string) => p.split("/").filter(Boolean).map(key);
+  const comparable = (s: string) => (fold ? s.toLowerCase().normalize("NFC") : s.normalize("NFC"));
+  const segments = (p: string) => p.split("/").filter(Boolean).map(comparable);
   const want = segments(base);
   const have = segments(path);
   return want.length <= have.length && want.every((s, i) => s === have[i]);
