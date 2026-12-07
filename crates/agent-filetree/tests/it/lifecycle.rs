@@ -87,8 +87,8 @@ impl Companion {
     fn wait_for_first_frame(&mut self) {
         let deadline = Instant::now() + Duration::from_secs(5);
         while !self.text().contains(ROOT_NAME) {
-            let left = deadline.saturating_duration_since(Instant::now());
-            let Ok(chunk) = self.chunks.recv_timeout(left) else {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            let Ok(chunk) = self.chunks.recv_timeout(remaining) else {
                 panic!("no frame drawn: {:?}", self.text());
             };
             self.output.extend(chunk);
@@ -284,10 +284,10 @@ fn stays_quiet_while_idle() {
     companion.wait_for_first_frame();
     thread::sleep(Duration::from_millis(500));
 
-    let settled = companion.text().len();
+    let settled_len = companion.text().len();
     thread::sleep(Duration::from_secs(2));
 
-    assert_eq!(companion.text().len(), settled);
+    assert_eq!(companion.text().len(), settled_len);
     companion.press(b"q");
     let status = companion.wait_for_exit(Duration::from_secs(2));
     assert!(status.success(), "{status:?}");

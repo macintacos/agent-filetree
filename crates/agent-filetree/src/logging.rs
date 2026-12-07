@@ -13,7 +13,7 @@ use tracing_appender::rolling::{RollingFileAppender, Rotation};
 /// `$HOME/.local/state/agent-filetree/logs` when `XDG_STATE_HOME` is unset, empty or relative.
 /// `None` when neither gives a directory.
 pub fn log_dir(xdg_state_home: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
-    let state = xdg_state_home
+    let state_dir = xdg_state_home
         .map(PathBuf::from)
         .filter(|dir| dir.is_absolute())
         .or_else(|| {
@@ -22,7 +22,7 @@ pub fn log_dir(xdg_state_home: Option<OsString>, home: Option<OsString>) -> Opti
                 .map(|home| home.join(".local/state"))
         })?;
 
-    Some(state.join("agent-filetree/logs"))
+    Some(state_dir.join("agent-filetree/logs"))
 }
 
 /// Sends tracing output at `level` to a daily `agent-filetree.<date>.log` in `dir`, keeping
@@ -54,7 +54,7 @@ pub fn init(dir: &Path, level: LevelFilter) -> anyhow::Result<WorkerGuard> {
 pub fn log_panics() {
     // Drops ratatui's hook, whose restore() panics again on a dead tty and aborts.
     drop(std::panic::take_hook());
-    let default = std::panic::take_hook();
+    let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let payload = info.payload_as_str().unwrap_or("non-string panic payload");
         tracing::error!(
@@ -63,7 +63,7 @@ pub fn log_panics() {
             "panicked"
         );
         let _ = ratatui::try_restore();
-        default(info);
+        default_hook(info);
     }));
 }
 

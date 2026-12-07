@@ -22,23 +22,23 @@ const FRAME: Duration = Duration::from_millis(33);
 const PARENT_POLL: Duration = Duration::from_millis(500);
 
 /// Draws `app`, then redraws only when input, an event or an animation frame asks for it,
-/// until one of them asks to quit or a producer in `sources` fails.
+/// until one of them asks to quit or a producer in `producers` fails.
 pub async fn run(
     terminal: &mut DefaultTerminal,
     app: &App,
     mut input: impl Stream<Item = io::Result<Event>> + Unpin,
     events: &mut mpsc::Receiver<AppEvent>,
-    sources: &mut JoinSet<()>,
+    producers: &mut JoinSet<()>,
 ) -> anyhow::Result<()> {
-    let mut frame = interval(FRAME);
-    frame.set_missed_tick_behavior(MissedTickBehavior::Skip);
-    let mut dirty = true;
+    let mut frame_tick = interval(FRAME);
+    frame_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    let mut needs_redraw = true;
     loop {
-        if dirty {
+        if needs_redraw {
             terminal
-                .draw(|f| ui::draw(f, app))
+                .draw(|frame| ui::draw(frame, app))
                 .context("drawing the frame")?;
-            dirty = false;
+            needs_redraw = false;
         }
         let flow = tokio::select! {
             input = input.next() => match input {
@@ -49,14 +49,14 @@ pub async fn run(
                 tracing::info!(?event, "app event");
                 flow_for_event(&event)
             }
-            Some(Err(failed)) = sources.join_next() => {
+            Some(Err(failed)) = producers.join_next() => {
                 return Err(failed).context("an event producer failed");
             }
-            _ = frame.tick(), if app.is_animating() => Flow::Redraw,
+            _ = frame_tick.tick(), if app.is_animating() => Flow::Redraw,
         };
         match flow {
             Flow::Quit => return Ok(()),
-            Flow::Redraw => dirty = true,
+            Flow::Redraw => needs_redraw = true,
             Flow::Continue => {}
         }
     }
@@ -64,12 +64,12 @@ pub async fn run(
 
 /// Registers SIGTERM and SIGHUP handlers now, then sends `Terminated` when either arrives.
 pub fn spawn_termination_signals(
-    sources: &mut JoinSet<()>,
+    producers: &mut JoinSet<()>,
     events: mpsc::Sender<AppEvent>,
 ) -> anyhow::Result<()> {
     let mut terminate = signal(SignalKind::terminate()).context("handling SIGTERM")?;
     let mut hangup = signal(SignalKind::hangup()).context("handling SIGHUP")?;
-    sources.spawn(async move {
+    producers.spawn(async move {
         tokio::select! {
             _ = terminate.recv() => {}
             _ = hangup.recv() => {}
@@ -80,11 +80,15 @@ pub fn spawn_termination_signals(
 }
 
 /// Sends `ParentExited` once `parent` no longer exists, checking every `PARENT_POLL`.
-pub fn spawn_parent_watch(sources: &mut JoinSet<()>, parent: Pid, events: mpsc::Sender<AppEvent>) {
-    sources.spawn(async move {
-        let mut every = interval(PARENT_POLL);
+pub fn spawn_parent_watch(
+    producers: &mut JoinSet<()>,
+    parent: Pid,
+    events: mpsc::Sender<AppEvent>,
+) {
+    producers.spawn(async move {
+        let mut poll = interval(PARENT_POLL);
         loop {
-            every.tick().await;
+            poll.tick().await;
             if parent_gone(kill(parent, None)) {
                 let _ = events.send(AppEvent::ParentExited).await;
                 return;

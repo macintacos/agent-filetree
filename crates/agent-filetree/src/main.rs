@@ -70,14 +70,14 @@ fn run_tui(cli: &Cli, app: &App) -> anyhow::Result<()> {
         .enable_all()
         .build()
         .context("building the async runtime")?;
-    let _context = runtime.enter();
+    let _runtime_guard = runtime.enter();
 
     // Before ratatui::try_init: no signal meets a raw terminal without a handler, and a failure here exits before the terminal changes.
     let (events_tx, mut events) = mpsc::channel(64);
-    let mut sources = JoinSet::new();
-    event_loop::spawn_termination_signals(&mut sources, events_tx.clone())?;
+    let mut producers = JoinSet::new();
+    event_loop::spawn_termination_signals(&mut producers, events_tx.clone())?;
     if let Some(pid) = cli.parent_pid {
-        event_loop::spawn_parent_watch(&mut sources, Pid::from_raw(pid), events_tx);
+        event_loop::spawn_parent_watch(&mut producers, Pid::from_raw(pid), events_tx);
     }
 
     let mut terminal = ratatui::try_init().context("setting up the terminal")?;
@@ -95,7 +95,7 @@ fn run_tui(cli: &Cli, app: &App) -> anyhow::Result<()> {
         app,
         EventStream::new(),
         &mut events,
-        &mut sources,
+        &mut producers,
     ));
 
     if let Err(error) = terminal.show_cursor().and(ratatui::try_restore()) {
