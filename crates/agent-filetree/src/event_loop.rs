@@ -4,8 +4,10 @@ use std::io;
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
+use agent_filetree::commits;
 use agent_filetree::git_status::GitReader;
 use agent_filetree::grep::Grepper;
+use agent_filetree::guards;
 use agent_filetree::launch::Launcher;
 use agent_filetree::opencode::{self, ContextJob, FollowConfig, Followed};
 use agent_filetree::preview::Previewer;
@@ -42,6 +44,8 @@ pub struct Workers {
     pub launcher: Launcher,
     pub git: GitReader,
     pub context: watch::Sender<Option<ContextJob>>,
+    /// Where `guards::open` finds guard files.
+    pub state_home: PathBuf,
 }
 
 impl Workers {
@@ -83,12 +87,24 @@ impl Workers {
             self.git.submit(root);
         }
     }
+
+    /// Opens the guards `app` asked for and writes the toggle it queued, here on the loop.
+    // ponytail: one small file write, and one `git rev-parse` per re-root, block the loop; move
+    // both to a worker thread if a slow disk or git stalls the UI.
+    fn submit_guards(&self, app: &mut App) {
+        if let Some(root) = app.take_guards_request() {
+            app.guards_opened(guards::open(&root, &self.state_home, commits::run_git));
+        }
+        if let Some(job) = app.take_guard_toggle() {
+            app.guards_toggled(guards::toggle(&job));
+        }
+    }
 }
 
 /// Draws `app`, then redraws only when input, an event or an animation frame asks for it,
 /// until one of them asks to quit, a producer in `producers` fails, or the terminal hangs up
 /// mid-draw. Before each draw, the app's new requests are queued on `workers`; a git read
-/// request goes out at the top of every turn. A yank goes to the terminal as OSC 52 as soon as
+/// request goes out, and guards are opened and toggled, at the top of every turn. A yank goes to the terminal as OSC 52 as soon as
 /// the input that made it.
 pub async fn run(
     terminal: &mut DefaultTerminal,
@@ -103,6 +119,7 @@ pub async fn run(
     let mut needs_redraw = true;
     loop {
         workers.submit_git(app);
+        workers.submit_guards(app);
         if needs_redraw {
             workers.submit(app);
             match terminal.draw(|frame| ui::draw(frame, app, SystemTime::now())) {

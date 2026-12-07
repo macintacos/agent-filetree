@@ -6,6 +6,7 @@ mod folds;
 mod follow;
 mod git;
 mod grep;
+mod guard;
 mod jump;
 mod launch;
 mod marks;
@@ -35,6 +36,7 @@ use std::path::{Path, PathBuf};
 
 use agent_filetree::git_status::GitRead;
 use agent_filetree::grep::Grepped;
+use agent_filetree::guards::{GuardError, GuardToggle, Guards};
 use agent_filetree::keymap::{Action, Keymap, Pending};
 use agent_filetree::launch::Launch;
 use agent_filetree::opencode::{ConnectionState, ContextDone, ContextError, ContextJob, Followed};
@@ -102,6 +104,11 @@ pub struct App {
     /// `Some` only while the root is in a repo.
     repo: Option<RepoView>,
     context_job: Option<ContextJob>,
+    // ponytail: re-read on toggle and re-root only; watch the file if outside edits confuse.
+    guards: Result<Guards, GuardError>,
+    /// The tree root to open guards for next.
+    guards_request: Option<PathBuf>,
+    guard_toggle: Option<GuardToggle>,
     // ponytail: the count is what this companion attached; an entry from an earlier run or
     // another companion is not listed on focus. List the entries on focus if that confuses.
     /// Session id → how many files this companion attached to it.
@@ -121,6 +128,7 @@ impl App {
     pub fn new(tree: Tree, glyphs: GlyphSet, sections: Sections) -> Self {
         Self {
             rows: tree.visible_rows(),
+            guards_request: Some(tree.root().to_path_buf()),
             tree,
             view: view::View::new(),
             pending: Pending::default(),
@@ -144,6 +152,8 @@ impl App {
             git_requested: true,
             repo: None,
             context_job: None,
+            guards: Err(GuardError::Unavailable),
+            guard_toggle: None,
             attached_by_session: HashMap::new(),
             animating: false,
         }
@@ -250,6 +260,7 @@ impl App {
             .or_else(|| yank::perform(self, action))
             .or_else(|| feed::perform(self, action, count))
             .or_else(|| context::perform(self, action))
+            .or_else(|| guard::perform(self, action))
             .unwrap_or(Flow::Continue)
     }
 
@@ -259,6 +270,15 @@ impl App {
 
     fn row_path(&self, row: usize) -> Option<PathBuf> {
         self.rows.get(row).map(|r| self.tree.path(r.id))
+    }
+
+    /// The marked paths, or the cursor row's when nothing is marked.
+    fn picked_paths(&self) -> Vec<PathBuf> {
+        if self.marks.is_empty() {
+            self.row_path(self.cursor()).into_iter().collect()
+        } else {
+            self.marks.iter().map(Path::to_path_buf).collect()
+        }
     }
 
     /// Refreshes `rows` from the tree and the shown family's deleted files, puts the cursor on
@@ -347,6 +367,12 @@ pub enum Notice {
     NoSession,
     /// A context send or clear failed.
     ContextFailed(ContextError),
+    /// A toggle guarded this many paths.
+    Guarded(usize),
+    /// A toggle unguarded this many paths.
+    Unguarded(usize),
+    /// Guards could not be opened or changed.
+    GuardFailed(GuardError),
 }
 
 /// What the loop hears besides terminal input.
@@ -453,6 +479,7 @@ pub fn actions() -> Vec<&'static Action> {
         yank::ACTIONS,
         feed::ACTIONS,
         context::ACTIONS,
+        guard::ACTIONS,
         ACTIONS,
     ]
     .concat()
@@ -1100,6 +1127,12 @@ mod tests {
             "A",
             "Redraw agent-filetree cursor=0 .git offset=0 rows=17 notice=NoSession",
         ),
+        (
+            "toggle_guard",
+            "",
+            "x",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 notice=GuardFailed(Unavailable)",
+        ),
     ];
 
     #[test]
@@ -1205,7 +1238,7 @@ mod tests {
 
     #[test]
     fn a_remapped_quit_key_quits_and_the_old_one_does_not() {
-        let mut app = app_with_config("[keymap]\nquit = [\"x\"]\n");
+        let mut app = app_with_config("[keymap]\nquit = [\"x\"]\ntoggle_guard = []\n");
 
         assert_eq!(
             flow_for_input(

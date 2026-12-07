@@ -59,6 +59,7 @@ feed_shorter = ["<C-w>-"]
 enter_feed = ["<C-w>j"]
 send_context = ["a"]
 clear_context = ["A"]
+toggle_guard = ["x"]
 help = ["?"]
 quit = ["q", "<C-c>"]
 
@@ -155,6 +156,7 @@ default keys:
 | `enter_feed` | `<C-w>j` | moves the keys to the feed, or back to the tree, showing a hidden feed first; while the feed holds the keys, `open` reveals the line's file, and `close_node`, `clear_marks`, `switch_region` and `quit` hand the keys back |
 | `send_context` | `a` | sends the marked paths, or else the cursor row's, to the focused OpenCode session as context, relative to its directory, after a second's pause |
 | `clear_context` | `A` | removes the context sent to the focused session |
+| `toggle_guard` | `x` | guards the marked paths, or else the cursor row's, from agent edits by writing the worktree's guard file; unguards them when every one is already guarded |
 | `help` | `?` | opens the help overlay, which lists every key action by group; any key closes it and does nothing else |
 | `quit` | `q`, `<C-c>` | leaves the companion |
 

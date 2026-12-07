@@ -62,11 +62,7 @@ impl App {
 
     /// Copies the marked paths, or the cursor row's when nothing is marked.
     fn yank(&mut self, form: Form) {
-        let paths: Vec<PathBuf> = if self.marks.is_empty() {
-            self.row_path(self.cursor()).into_iter().collect()
-        } else {
-            self.marks.iter().map(Path::to_path_buf).collect()
-        };
+        let paths = self.picked_paths();
         if paths.is_empty() {
             return;
         }

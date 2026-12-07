@@ -331,6 +331,8 @@ pub const DIFF_DELETED: Style = Style::new().fg(Color::Red);
 pub const DIFF_HUNK: Style = Style::new().fg(Color::Cyan);
 /// A diff's file path, above its hunks.
 pub const DIFF_FILE: Style = Style::new().add_modifier(Modifier::BOLD);
+/// The footer's guard count and guard notices.
+pub const GUARDED: Style = Style::new().fg(Color::LightMagenta);
 /// The branch row's branch glyph and name.
 pub const BRANCH: Style = Style::new().fg(Color::Magenta);
 /// The branch row's count of changed entries, coloured like a modified file.
