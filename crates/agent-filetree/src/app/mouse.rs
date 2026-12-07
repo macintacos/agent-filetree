@@ -98,12 +98,17 @@ impl App {
     /// Moves the cursor to `row`, opening it when this is a double-click.
     fn plain_click(&mut self, row: usize, now: Instant, fs: &impl Fs) {
         let path = self.row_path(row);
-        let double = self.mouse.last_click.as_ref().is_some_and(|(last, at)| {
-            Some(last) == path.as_ref() && now.duration_since(*at) <= DOUBLE_CLICK
-        });
+        let is_double_click =
+            self.mouse
+                .last_click
+                .as_ref()
+                .is_some_and(|(last_path, clicked_at)| {
+                    Some(last_path) == path.as_ref()
+                        && now.duration_since(*clicked_at) <= DOUBLE_CLICK
+                });
         self.marks.drop_range();
         self.view.move_to(row, self.rows.len());
-        if double {
+        if is_double_click {
             self.open(fs);
             self.mouse.last_click = None;
         } else {

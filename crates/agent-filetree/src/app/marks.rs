@@ -183,10 +183,10 @@ impl App {
     /// Marks the rows from the range's anchor to `row`, clamped to the last row, first
     /// starting a range at the cursor when there is none or its anchor is not on a visible row.
     pub(super) fn extend_marks_to(&mut self, row: usize) {
-        let Some(last) = self.rows.len().checked_sub(1) else {
+        let Some(last_row) = self.rows.len().checked_sub(1) else {
             return;
         };
-        let row = row.min(last);
+        let row = row.min(last_row);
 
         let anchor_row = self
             .marks

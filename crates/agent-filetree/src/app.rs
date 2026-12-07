@@ -313,9 +313,9 @@ fn flow_for_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
 
 /// Runs `act` with the notice cleared first, redrawing when clearing it is all `act` changed.
 fn clearing_notice(app: &mut App, act: impl FnOnce(&mut App) -> Flow) -> Flow {
-    let cleared = app.notice.take().is_some();
+    let had_notice = app.notice.take().is_some();
     match act(app) {
-        Flow::Continue if cleared => Flow::Redraw,
+        Flow::Continue if had_notice => Flow::Redraw,
         flow => flow,
     }
 }
