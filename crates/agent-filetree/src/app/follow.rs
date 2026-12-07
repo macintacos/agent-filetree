@@ -8,7 +8,7 @@ use agent_filetree::tree::Fs;
 use agent_filetree::watch::Changes;
 use agent_filetree_core::{Activity, Kind, Phase};
 
-use super::{App, Flow};
+use super::{App, Flow, Focused};
 
 /// Re-roots on a new session's directory and shows its family, folds Activity into the
 /// store and relists the folders it rescans, ends calls whose events may be lost, and marks a
@@ -82,11 +82,12 @@ fn changes_git(activity: &Activity) -> bool {
 fn show(app: &mut App, target: Target, fs: &impl Fs) {
     let Some(session) = target.session else {
         app.session = None;
-        app.session_directory = None;
         return;
     };
-    app.session = Some(session.id);
-    app.session_directory = Some(target.directory.clone());
+    app.session = Some(Focused {
+        id: session.id,
+        directory: target.directory.clone(),
+    });
     // Feed lines are indexed per family, so a new family hands the keys back.
     if app.store.shown_root() != Some(session.root.as_str()) {
         app.leave_feed();
@@ -171,10 +172,10 @@ mod tests {
         let crates = Path::new(ROOT).join("crates");
 
         follow(&mut app, target(crates.clone(), Some("ses_a")));
-        assert_eq!(app.session_directory, Some(crates.clone()));
+        assert_eq!(app.session.as_ref().map(|s| &s.directory), Some(&crates));
 
         follow(&mut app, target(crates, None));
-        assert_eq!(app.session_directory, None);
+        assert!(app.session.is_none());
     }
 
     #[test]

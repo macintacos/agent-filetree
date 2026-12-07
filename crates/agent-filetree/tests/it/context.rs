@@ -8,7 +8,7 @@ use agent_filetree::opencode::{
 };
 use reqwest::Method;
 use serde_json::Value;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio::time::timeout;
 
 use crate::support::{Call, FakeOpenCode, assert_secret_absent};
@@ -23,10 +23,10 @@ const ENTRY: &str = "/api/experimental/session/ses_context/instructions/entries/
 fn start_sending(
     service_file: &Path,
 ) -> (
-    mpsc::UnboundedSender<ContextJob>,
+    watch::Sender<Option<ContextJob>>,
     mpsc::Receiver<ContextDone>,
 ) {
-    let (jobs, jobs_rx) = mpsc::unbounded_channel();
+    let (jobs, jobs_rx) = watch::channel(None);
     let (done_tx, done) = mpsc::channel(8);
     tokio::spawn(send_context(
         service_file.to_path_buf(),
@@ -91,11 +91,11 @@ async fn sends_resends_and_clears() {
     fake.write_service_file(&service_file);
     let (jobs, mut done) = start_sending(&service_file);
 
-    jobs.send(put("A", 1)).unwrap();
+    jobs.send_replace(Some(put("A", 1)));
     assert_eq!(next(&mut done).await, attached(1));
-    jobs.send(put("B", 2)).unwrap();
+    jobs.send_replace(Some(put("B", 2)));
     assert_eq!(next(&mut done).await, attached(2));
-    jobs.send(remove()).unwrap();
+    jobs.send_replace(Some(remove()));
     assert_eq!(next(&mut done).await, cleared());
 
     assert_eq!(
@@ -116,9 +116,9 @@ async fn a_burst_inside_the_debounce_sends_only_the_last() {
     fake.write_service_file(&service_file);
     let (jobs, mut done) = start_sending(&service_file);
 
-    jobs.send(put("A", 1)).unwrap();
-    jobs.send(put("B", 2)).unwrap();
-    jobs.send(remove()).unwrap();
+    jobs.send_replace(Some(put("A", 1)));
+    jobs.send_replace(Some(put("B", 2)));
+    jobs.send_replace(Some(remove()));
 
     assert_eq!(next(&mut done).await, cleared());
     assert!(timeout(QUIET, done.recv()).await.is_err());
@@ -127,7 +127,7 @@ async fn a_burst_inside_the_debounce_sends_only_the_last() {
 
 async fn failure(service_file: PathBuf) -> ContextDone {
     let (jobs, mut done) = start_sending(&service_file);
-    jobs.send(put("A", 1)).unwrap();
+    jobs.send_replace(Some(put("A", 1)));
     next(&mut done).await
 }
 
@@ -207,22 +207,26 @@ async fn a_send_reaches_the_session_stream() {
         StreamLimits::DEFAULT,
         updates_tx,
     ));
-    while !matches!(
-        timeout(WAIT, updates.recv())
+    loop {
+        let Some(update) = timeout(WAIT, updates.recv())
             .await
-            .expect("never connected"),
-        Some(Update::State(ConnectionState::Connected { .. }))
-    ) {}
+            .expect("never connected")
+        else {
+            panic!("follow stopped");
+        };
+        if matches!(update, Update::State(ConnectionState::Connected { .. })) {
+            break;
+        }
+    }
 
     let session = create_session(&service_file, &dir).await;
     std::fs::write(dir.join("note.txt"), "plum\n").unwrap();
     let (jobs, mut done) = start_sending(&service_file);
-    jobs.send(ContextJob::Put {
+    jobs.send_replace(Some(ContextJob::Put {
         session: session.clone(),
         text: context_entry(&[dir.join("note.txt")], &dir),
         files: 1,
-    })
-    .unwrap();
+    }));
     assert_eq!(
         next(&mut done).await,
         ContextDone::Attached {
@@ -253,9 +257,8 @@ async fn a_send_reaches_the_session_stream() {
     .expect("no session.instructions.updated for the session in time");
     assert!(turn.await.unwrap().unwrap().success(), "the turn failed");
 
-    jobs.send(ContextJob::Remove {
+    jobs.send_replace(Some(ContextJob::Remove {
         session: session.clone(),
-    })
-    .unwrap();
+    }));
     assert_eq!(next(&mut done).await, ContextDone::Cleared { session });
 }

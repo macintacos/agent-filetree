@@ -155,9 +155,9 @@ them before live events.
 - **Protect the guard directory.** Deny edits and ask before shell commands naming it or
   its parent, even with no guards set, always folding case, so the agent cannot switch
   guards off.
-- **Send selections as an instructions entry.** The companion keeps one entry per session
-  under the fixed key `agent-filetree`. It reads the service file on every send, so a
-  restarted service's port and password are picked up. Each change adds a message to
+- **Send marked paths as an instructions entry.** The companion keeps one entry per
+  session under the fixed key `agent-filetree`. It reads the service file on every send,
+  so a restarted service's port and password are picked up. Each change adds a message to
   history, so sends are debounced by about a second, and put and remove share one queue
   where the latest wins. Neither PUT nor DELETE emits an event: the server appends
   `session.instructions.updated`, whose `data.delta` holds the key `api/agent-filetree`,

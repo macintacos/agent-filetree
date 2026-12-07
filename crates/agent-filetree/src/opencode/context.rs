@@ -5,11 +5,12 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use reqwest::Method;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio::time::timeout;
 
-use super::Client;
+use super::backfill::REQUEST_TIMEOUT;
 use super::stream::read_service_file;
+use super::{Client, ServiceFile};
 
 /// The instructions-entry key every send replaces and every clear removes.
 pub const CONTEXT_KEY: &str = "agent-filetree";
@@ -30,8 +31,11 @@ pub enum ContextJob {
 /// How a [`ContextJob`] ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ContextDone {
+    /// The session's entry now lists `files` paths.
     Attached { session: String, files: usize },
+    /// The session holds no entry under [`CONTEXT_KEY`].
     Cleared { session: String },
+    /// Nothing changed; the session keeps whatever entry it had.
     Failed(ContextError),
 }
 
@@ -63,32 +67,22 @@ pub fn context_entry(paths: &[PathBuf], directory: &Path) -> String {
 }
 
 /// Runs until `jobs` closes: waits for a job, lets newer ones replace it until `debounce`
-/// passes with none, then sends the survivor and reports it on `done`.
+/// passes with none, then sends the latest and reports it on `done`, reading
+/// `service_file` afresh for each job so a restarted service is found.
 pub async fn send_context(
     service_file: PathBuf,
     debounce: Duration,
-    mut jobs: mpsc::UnboundedReceiver<ContextJob>,
+    mut jobs: watch::Receiver<Option<ContextJob>>,
     done: mpsc::Sender<ContextDone>,
 ) {
-    while let Some(job) = settled(&mut jobs, debounce).await {
-        let outcome = apply(&service_file, job).await;
-        if done.send(outcome).await.is_err() {
-            return;
-        }
-    }
-}
+    while jobs.changed().await.is_ok() {
+        while let Ok(Ok(())) = timeout(debounce, jobs.changed()).await {}
+        let Some(job) = jobs.borrow_and_update().clone() else {
+            continue;
+        };
 
-/// The latest job once `debounce` passes with no newer one; a closed channel still yields
-/// the pending job so a last change goes out.
-async fn settled(
-    jobs: &mut mpsc::UnboundedReceiver<ContextJob>,
-    debounce: Duration,
-) -> Option<ContextJob> {
-    let mut job = jobs.recv().await?;
-    loop {
-        match timeout(debounce, jobs.recv()).await {
-            Ok(Some(newer)) => job = newer,
-            Ok(None) | Err(_) => return Some(job),
+        if done.send(apply(&service_file, job).await).await.is_err() {
+            return;
         }
     }
 }
@@ -104,7 +98,7 @@ async fn apply(service_file: &Path, job: ContextJob) -> ContextDone {
             ContextJob::Remove { session } => ContextDone::Cleared { session },
         },
         Err(error) => {
-            tracing::warn!(%error, "context entry not sent");
+            tracing::warn!(%error, "context entry not updated");
             ContextDone::Failed(error.status().map_or(ContextError::Unreachable, |status| {
                 ContextError::Status(status.as_u16())
             }))
@@ -112,7 +106,7 @@ async fn apply(service_file: &Path, job: ContextJob) -> ContextDone {
     }
 }
 
-async fn request(service: &super::ServiceFile, job: &ContextJob) -> reqwest::Result<()> {
+async fn request(service: &ServiceFile, job: &ContextJob) -> reqwest::Result<()> {
     let client = Client::new(service)?;
     let entry = |session: &str| {
         format!("/api/experimental/session/{session}/instructions/entries/{CONTEXT_KEY}")
@@ -125,7 +119,11 @@ async fn request(service: &super::ServiceFile, job: &ContextJob) -> reqwest::Res
         ContextJob::Remove { session } => client.request(Method::DELETE, &entry(session)),
     };
 
-    builder.send().await?.error_for_status()?;
+    builder
+        .timeout(REQUEST_TIMEOUT)
+        .send()
+        .await?
+        .error_for_status()?;
     Ok(())
 }
 

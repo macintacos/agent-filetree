@@ -106,14 +106,19 @@ folder whose listing shows as rows, and the only folders the companion watches f
 changes. _Avoid_: Open folder, visible folder, watched folder
 
 **Mark**: A path the user picked in the tree with the mark keys or the mouse, kept until
-cleared; yank copies the marked paths, and guards and send-to-agent act on them. _Avoid_:
-Selection, bookmark
+cleared; yank copies the marked paths, and guards and the context send act on them.
+_Avoid_: Selection, bookmark
 
 **Recent folder**: A folder the `zi` picker offers to root the tree at, ranked by zoxide
 when it is installed, otherwise by the root history. _Avoid_: Bookmark
 
 **Root history**: The companion's own file of the roots it showed, most recent first,
 which ranks recent folders when zoxide lists none. _Avoid_: Record, recents
+
+**Context**: The instructions entry the companion keeps on the focused session under the
+key `agent-filetree`, listing the paths `a` sent: the marked paths, or else the cursor
+row's. The agent sees it from its next turn, and `A` removes it. _Avoid_: Attachment,
+selection
 
 ### Guards
 

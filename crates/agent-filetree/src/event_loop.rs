@@ -20,7 +20,7 @@ use nix::errno::Errno;
 use nix::unistd::Pid;
 use ratatui::DefaultTerminal;
 use tokio::signal::unix::{SignalKind, signal};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
 use tokio::time::{MissedTickBehavior, interval};
 
@@ -41,7 +41,7 @@ pub struct Workers {
     pub watcher: Watcher,
     pub launcher: Launcher,
     pub git: GitReader,
-    pub context: mpsc::UnboundedSender<ContextJob>,
+    pub context: watch::Sender<Option<ContextJob>>,
 }
 
 impl Workers {
@@ -72,7 +72,7 @@ impl Workers {
             self.launcher.submit(&launch);
         }
         if let Some(job) = app.take_context_job() {
-            let _ = self.context.send(job);
+            self.context.send_replace(Some(job));
         }
     }
 
@@ -230,15 +230,16 @@ pub fn spawn_session(
     });
 }
 
-/// Sends the context jobs queued on the returned sender to the session, `debounce` apart,
-/// reporting each outcome as `Context`.
+/// Runs [`opencode::send_context`] on the jobs queued on the returned sender, sending the
+/// latest once `debounce` passes with no newer one, and forwards each outcome as
+/// `AppEvent::Context`.
 pub fn spawn_context(
     producers: &mut JoinSet<()>,
     service_file: PathBuf,
     debounce: Duration,
     events: mpsc::Sender<AppEvent>,
-) -> mpsc::UnboundedSender<ContextJob> {
-    let (jobs_tx, jobs) = mpsc::unbounded_channel();
+) -> watch::Sender<Option<ContextJob>> {
+    let (jobs_tx, jobs) = watch::channel(None);
     let (done_tx, mut done) = mpsc::channel(8);
     producers.spawn(opencode::send_context(
         service_file,

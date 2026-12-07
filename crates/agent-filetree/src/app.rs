@@ -28,6 +28,7 @@ pub use preview::Region;
 pub use prompt::{Prompt, Query};
 pub use search::Search;
 
+use std::collections::HashMap;
 use std::io;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
@@ -95,17 +96,24 @@ pub struct App {
     launch: Option<Launch>,
     store: agent_filetree_core::Store,
     connection: Option<ConnectionState>,
-    session: Option<String>,
+    session: Option<Focused>,
     git_requested: bool,
     /// `Some` only while the root is in a repo.
     repo: Option<RepoView>,
-    session_directory: Option<PathBuf>,
     context_job: Option<ContextJob>,
     // ponytail: the count is what this companion attached; an entry from an earlier run or
     // another companion is not listed on focus. List the entries on focus if that confuses.
-    attached: Option<(String, usize)>,
+    /// Session id → how many files this companion attached to it.
+    attached: HashMap<String, usize>,
     // TODO: the activity shimmer sets this.
     animating: bool,
+}
+
+/// The focused session and the directory its relative paths resolve against.
+#[derive(Debug)]
+struct Focused {
+    id: String,
+    directory: PathBuf,
 }
 
 impl App {
@@ -134,9 +142,8 @@ impl App {
             session: None,
             git_requested: true,
             repo: None,
-            session_directory: None,
             context_job: None,
-            attached: None,
+            attached: HashMap::new(),
             animating: false,
         }
     }
@@ -209,7 +216,7 @@ impl App {
 
     /// The followed session's id; `None` on the agent's home screen.
     pub fn session(&self) -> Option<&str> {
-        self.session.as_deref()
+        self.session.as_ref().map(|s| s.id.as_str())
     }
 
     pub fn take_scan_requests(&mut self) -> Vec<ScanJob> {

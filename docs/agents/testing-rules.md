@@ -33,8 +33,10 @@ repo root, and the servers tests run against.
   server-sent events (SSE) stream from `tests/fixtures/opencode/` through `FakeOpenCode`
   in `crates/agent-filetree/tests/it/support.rs`, rather than calling a live OpenCode.
   `FakeOpenCode::push` sends a live event mid-test, `FakeOpenCode::hold_route` holds the
-  next answer for one route until its sender sends or drops, and `support::family`,
-  `settled` and `info` build its session routes.
+  next answer for one route until its sender sends or drops, `FakeOpenCode::calls` returns
+  each authorized request as a `Call { method, target, body }` (PUT and DELETE are
+  answered with 204), and `support::family`, `settled` and `info` build its session
+  routes.
 - **Fake the reporter with `FakeReporter`.** Focus tests serve the pane's Focus from
   `FakeReporter` in the same `support.rs`, rather than a live reporter socket.
 

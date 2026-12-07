@@ -148,7 +148,7 @@ fn spawn_opencode(
     session: Session,
     root: &Path,
     events: &mpsc::Sender<AppEvent>,
-) -> mpsc::UnboundedSender<ContextJob> {
+) -> tokio::sync::watch::Sender<Option<ContextJob>> {
     let follow = match session.pane {
         Some(channel) => {
             let (focus_tx, focus_rx) = mpsc::channel(16);

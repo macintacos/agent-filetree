@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use agent_filetree::keymap::Action;
 use agent_filetree::opencode::{ContextDone, ContextJob, context_entry};
 
-use super::{App, Flow, Notice};
+use super::{App, Flow, Focused, Notice};
 
 const SEND_CONTEXT: Action = Action {
     name: "send_context",
@@ -38,11 +38,11 @@ pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
 /// Folds a finished send or clear into the footer's state.
 pub(super) fn done(app: &mut App, done: ContextDone) -> Flow {
     match done {
-        ContextDone::Attached { session, files } => app.attached = Some((session, files)),
+        ContextDone::Attached { session, files } => {
+            app.attached.insert(session, files);
+        }
         ContextDone::Cleared { session } => {
-            if app.attached.as_ref().is_some_and(|(s, _)| *s == session) {
-                app.attached = None;
-            }
+            app.attached.remove(&session);
         }
         ContextDone::Failed(error) => app.notice = Some(Notice::ContextFailed(error)),
     }
@@ -57,12 +57,11 @@ impl App {
 
     /// How many files this companion attached to the focused session.
     pub fn attached_files(&self) -> Option<usize> {
-        let (session, files) = self.attached.as_ref()?;
-        (self.session.as_deref() == Some(session)).then_some(*files)
+        self.attached.get(self.session()?).copied()
     }
 
     fn send_context(&mut self) {
-        let (Some(session), Some(directory)) = (&self.session, &self.session_directory) else {
+        let Some(Focused { id, directory }) = &self.session else {
             self.notice = Some(Notice::NoSession);
             return;
         };
@@ -76,19 +75,19 @@ impl App {
         }
 
         self.context_job = Some(ContextJob::Put {
-            session: session.clone(),
+            session: id.clone(),
             text: context_entry(&paths, directory),
             files: paths.len(),
         });
     }
 
     fn clear_context(&mut self) {
-        let Some(session) = &self.session else {
+        let Some(session) = self.session() else {
             self.notice = Some(Notice::NoSession);
             return;
         };
         self.context_job = Some(ContextJob::Remove {
-            session: session.clone(),
+            session: session.to_owned(),
         });
     }
 }
@@ -136,6 +135,19 @@ mod tests {
         let (text, files) = put_text(app.take_context_job());
         assert_eq!(files, 2);
         assert!(text.ends_with("\n- \"f000\"\n- \"f002\""), "{text}");
+    }
+
+    #[test]
+    fn send_resolves_paths_against_the_session_directory_not_the_root() {
+        let fs = test_fs::flat_fs(1);
+        let mut app = flat_app(&fs);
+        focus(&mut app, "ses_a", "/w", &fs);
+
+        feed(&mut app, "v-a", &fs);
+
+        assert_eq!(app.root(), Path::new("/"));
+        let (text, _) = put_text(app.take_context_job());
+        assert!(text.ends_with("\n- \"f000\""), "{text}");
     }
 
     #[test]
@@ -210,6 +222,26 @@ mod tests {
 
         focus(&mut app, "ses_b", "/w", &fs);
         assert_eq!(app.attached_files(), None);
+    }
+
+    #[test]
+    fn each_session_keeps_its_own_attached_count() {
+        let fs = test_fs::flat_fs(1);
+        let mut app = flat_app(&fs);
+        for (session, files) in [("ses_a", 3), ("ses_b", 5)] {
+            focus(&mut app, session, "/w", &fs);
+            done(
+                &mut app,
+                ContextDone::Attached {
+                    session: session.into(),
+                    files,
+                },
+            );
+        }
+
+        focus(&mut app, "ses_a", "/w", &fs);
+
+        assert_eq!(app.attached_files(), Some(3));
     }
 
     #[test]

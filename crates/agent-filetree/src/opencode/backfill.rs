@@ -22,7 +22,7 @@ const PAGE_SIZE: usize = 200;
 
 /// Bounds each request from connect to the end of its body, so a hung service can't hold the
 /// gate's live events forever.
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+pub(super) const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// A session family's earlier tool calls, mapped to Activity.
 #[derive(Debug, Default)]
