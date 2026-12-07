@@ -3,14 +3,14 @@
 
 use std::collections::VecDeque;
 use std::fs::{self, File, Metadata};
-use std::io;
+use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime};
 
-use super::{Content, Highlighter, Start, read_start};
+use super::{Content, Highlighter, Start, picture, read_start};
 use crate::tree::CancelToken;
 
 /// How many recent previews the worker keeps.
@@ -151,7 +151,13 @@ fn preview(
     let content = Arc::new(load_with_metadata(&job.path, meta, highlighter, &stop)?);
 
     if let Some(stamp) = stamp
-        && matches!(*content, Content::Text { .. } | Content::Binary { .. })
+        && matches!(
+            *content,
+            Content::Text { .. }
+                | Content::Binary { .. }
+                | Content::Picture(_)
+                | Content::TooLarge(_)
+        )
     {
         cache.insert(job.path.clone(), stamp, Arc::clone(&content));
     }
@@ -184,7 +190,23 @@ fn load_with_metadata(
     }
 
     let len = meta.len();
-    match File::open(path).and_then(|mut file| read_start(&mut file)) {
+    let mut file = match File::open(path) {
+        Ok(file) => BufReader::new(file),
+        Err(error) => return Some(Content::Unreadable(error.kind())),
+    };
+
+    let format = match file.fill_buf() {
+        Ok(start) => picture::sniff(start),
+        Err(error) => return Some(Content::Unreadable(error.kind())),
+    };
+    if let Some(format) = format {
+        return Some(
+            picture::load_picture(file, format, len)
+                .unwrap_or_else(|error| Content::Unreadable(error.kind())),
+        );
+    }
+
+    match read_start(&mut file) {
         Err(error) => Some(Content::Unreadable(error.kind())),
         Ok(Start::Binary) => Some(Content::Binary { len }),
         Ok(Start::Text { text, truncated }) => {
@@ -212,8 +234,9 @@ struct Entry {
 }
 
 /// The most recent previews, newest first, keyed by path and [`Stamp`].
-// ponytail: bounded by entry count, not bytes; bound by bytes if many 1 MiB previews ever
-// show in memory.
+// ponytail: bounded by entry count, not bytes: an entry holds up to 1 MiB of text or a
+// picture of at most 1024×1024 pixels (4 MiB as RGBA), so 16 stay under about 64 MiB; bound
+// by bytes if that ever shows in memory.
 #[derive(Debug, Default)]
 struct Cache(VecDeque<Entry>);
 

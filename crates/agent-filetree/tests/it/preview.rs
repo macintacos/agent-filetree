@@ -1,13 +1,17 @@
-use std::path::Path;
+use std::assert_matches;
+use std::fs::File;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 use std::{fs, io, thread};
 
 use agent_filetree::preview::{
-    Content, Highlighter, MAX_BYTES, PreviewDone, PreviewJob, Previewer, load,
+    Content, Highlighter, MAX_BYTES, MAX_PICTURE_BYTES, Oversize, PreviewDone, PreviewJob,
+    Previewer, load,
 };
 use agent_filetree::tree::CancelToken;
+use image::{DynamicImage, ImageFormat};
 
 use crate::support::fixture_repo;
 
@@ -146,4 +150,71 @@ fn a_cancelled_job_sends_nothing_and_the_next_still_runs() {
 
     previewer.submit(job(&repo.path().join("src/main.rs")));
     assert_eq!(next(&done).path, repo.path().join("src/main.rs"));
+}
+
+/// `image.png` copied to `huge.png` and grown, sparse, past [`MAX_PICTURE_BYTES`].
+fn huge_png(repo: &Path) -> PathBuf {
+    let huge = repo.join("huge.png");
+    fs::copy(repo.join("image.png"), &huge).unwrap();
+    File::options()
+        .write(true)
+        .open(&huge)
+        .unwrap()
+        .set_len(MAX_PICTURE_BYTES + 1)
+        .unwrap();
+    huge
+}
+
+#[track_caller]
+fn assert_picture(content: Content, width: u32, height: u32) {
+    let Content::Picture(picture) = content else {
+        panic!("not a picture: {content:?}");
+    };
+    assert_eq!((picture.width, picture.height), (width, height));
+}
+
+#[test]
+fn a_png_loads_as_a_picture() {
+    let repo = fixture_repo();
+
+    assert_picture(load_at(&repo.path().join("image.png")), 1, 1);
+}
+
+#[test]
+fn a_jpeg_loads_as_a_picture() {
+    let repo = fixture_repo();
+    let photo = repo.path().join("photo.jpg");
+    DynamicImage::new_rgb8(16, 16)
+        .save_with_format(&photo, ImageFormat::Jpeg)
+        .unwrap();
+
+    assert_picture(load_at(&photo), 16, 16);
+}
+
+#[test]
+fn a_picture_over_50_mib_is_refused_unread() {
+    let repo = fixture_repo();
+
+    assert_eq!(
+        load_at(&huge_png(repo.path())),
+        Content::TooLarge(Oversize::Bytes(MAX_PICTURE_BYTES + 1))
+    );
+}
+
+#[test]
+fn the_worker_refuses_an_oversized_picture_and_previews_the_next() {
+    let repo = fixture_repo();
+    let (previewer, done) = Previewer::spawn(Duration::from_millis(50));
+
+    previewer.submit(job(&huge_png(repo.path())));
+    assert_eq!(
+        *done.recv_timeout(Duration::from_secs(2)).unwrap().content,
+        Content::TooLarge(Oversize::Bytes(MAX_PICTURE_BYTES + 1))
+    );
+
+    previewer.submit(job(&repo.path().join("README.md")));
+    assert_matches!(
+        *done.recv_timeout(Duration::from_secs(2)).unwrap().content,
+        Content::Text { .. }
+    );
 }

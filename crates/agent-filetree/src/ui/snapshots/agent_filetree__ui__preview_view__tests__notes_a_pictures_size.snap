@@ -1,0 +1,10 @@
+---
+source: crates/agent-filetree/src/ui/preview_view.rs
+expression: terminal.backend()
+---
+"+ photo.jpg -----------------------------------+"
+"|                                              |"
+"|                                              |"
+"|                                              |"
+"|                                              |"
+"+----------------------------------- 4032×3024 +"
