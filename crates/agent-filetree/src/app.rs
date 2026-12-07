@@ -104,7 +104,7 @@ pub struct App {
     // ponytail: the count is what this companion attached; an entry from an earlier run or
     // another companion is not listed on focus. List the entries on focus if that confuses.
     /// Session id → how many files this companion attached to it.
-    attached: HashMap<String, usize>,
+    attached_by_session: HashMap<String, usize>,
     // TODO: the activity shimmer sets this.
     animating: bool,
 }
@@ -143,7 +143,7 @@ impl App {
             git_requested: true,
             repo: None,
             context_job: None,
-            attached: HashMap::new(),
+            attached_by_session: HashMap::new(),
             animating: false,
         }
     }

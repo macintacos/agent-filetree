@@ -39,10 +39,10 @@ pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
 pub(super) fn done(app: &mut App, done: ContextDone) -> Flow {
     match done {
         ContextDone::Attached { session, files } => {
-            app.attached.insert(session, files);
+            app.attached_by_session.insert(session, files);
         }
         ContextDone::Cleared { session } => {
-            app.attached.remove(&session);
+            app.attached_by_session.remove(&session);
         }
         ContextDone::Failed(error) => app.notice = Some(Notice::ContextFailed(error)),
     }
@@ -57,7 +57,7 @@ impl App {
 
     /// How many files this companion attached to the focused session.
     pub fn attached_files(&self) -> Option<usize> {
-        self.attached.get(self.session()?).copied()
+        self.attached_by_session.get(self.session()?).copied()
     }
 
     fn send_context(&mut self) {

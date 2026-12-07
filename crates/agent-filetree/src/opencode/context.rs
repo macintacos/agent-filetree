@@ -108,15 +108,15 @@ async fn apply(service_file: &Path, job: ContextJob) -> ContextDone {
 
 async fn request(service: &ServiceFile, job: &ContextJob) -> reqwest::Result<()> {
     let client = Client::new(service)?;
-    let entry = |session: &str| {
+    let entry_path = |session: &str| {
         format!("/api/experimental/session/{session}/instructions/entries/{CONTEXT_KEY}")
     };
     let builder = match job {
         ContextJob::Put { session, text, .. } => client
-            .request(Method::PUT, &entry(session))
+            .request(Method::PUT, &entry_path(session))
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .body(serde_json::json!({ "value": text }).to_string()),
-        ContextJob::Remove { session } => client.request(Method::DELETE, &entry(session)),
+        ContextJob::Remove { session } => client.request(Method::DELETE, &entry_path(session)),
     };
 
     builder
