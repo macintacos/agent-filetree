@@ -78,3 +78,6 @@ block
 **Guard file**: The file outside the repo, keyed per worktree, that holds a worktree's
 guards and that both the companion and the guards plugin read. _Avoid_: Guard list,
 guards.json
+
+**Repo key**: The lowercase hex SHA-256 of a worktree root's path, naming that worktree's
+guard file. _Avoid_: Repo hash, worktree id

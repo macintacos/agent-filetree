@@ -1,3 +1,5 @@
+//! The guard file, and `repo_key`, the key that names a worktree's guard file.
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 

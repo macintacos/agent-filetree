@@ -138,8 +138,17 @@ fixed string.
 recordings, the reference adapter's expected Activity and the reporter's Focus records;
 `tests/fixtures/claude/` holds a Claude Code hook and transcript recording and the
 Activity they map to; `tests/fixtures/contracts/` holds the Focus and guard-file examples
-and repo-key vectors both languages test against. Every fixture is JSONL, one record per
-line, or a raw SSE stream like `tool-turn.sse`, so no formatter rewrites it.
+and repo-key vectors both languages test against. Both recorded Activity files are the
+spike mappers' output renamed to the contract's field names, so they omit optional fields
+the recordings could support; `opencode/adapter-activity.jsonl` comes from a separate live
+run whose events were not recorded, so it is a sample of the shape, not the expected
+output of `s1-events.jsonl`, and `claude/activity.jsonl` is the hook mapping (lines 1–26)
+followed by the transcript mapping (lines 27–50) of one session, so each call appears in
+both halves. Each line of a `contracts/*-valid.jsonl` or `*-invalid.jsonl` file is
+`{"case": "<what it shows>", "value": <the example>}`, where invalid values are
+well-formed JSON that breaks the schema, and `repo-keys.jsonl` lines are
+`{"root": …, "key": …}`. Every fixture is JSONL, one record per line, or a raw SSE stream
+like `tool-turn.sse`, so no formatter rewrites it.
 
 Tests that need a git repo build one with `fixture_repo()` in
 `crates/agent-filetree/tests/it/support.rs`, which ignores your git config and any `GIT_*`

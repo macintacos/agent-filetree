@@ -4,9 +4,10 @@
 #
 # Each case makes a repo with one committed clean fixture in a fresh temp directory, applies one
 # mutation, runs the check there, and asserts its exit status and that stderr names the class of
-# the match. A passing case must also print nothing. Prints one ok/FAIL line per case.
+# the match. A passing case must also print nothing. No case's stderr may contain the planted
+# `.scrub-patterns` entry. Prints one ok/FAIL line per case.
 #
-# Requires: git 2.31+
+# Requires: git 2.32+
 # Exit codes:
 #   0  every case passed
 #   1  at least one case failed
@@ -15,6 +16,7 @@ set -euo pipefail
 
 # Hooks and `git rebase --exec` export GIT_DIR, which would point the fixtures' `git init` at the caller's repo.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 
 check="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/scrub"
 failed=0
@@ -52,6 +54,15 @@ mutate() {
 	authorization_prose) plant 'Do not infer authorization for work' ;;
 	local_pattern) echo zzplanthost >.scrub-patterns && plant 'ZZPLANTHOST.local' ;;
 	local_pattern_blank_lines) printf 'zzplanthost\n\n   ' >.scrub-patterns ;;
+	local_pattern_trailing_space) echo 'zzplanthost ' >.scrub-patterns && plant 'zzplanthost/' ;;
+	local_pattern_crlf) printf 'zzplanthost\r\n' >.scrub-patterns && plant '"zzplanthost"' ;;
+	no_fixtures) git rm -q tests/fixtures/clean.jsonl && commit ;;
+	from_subdirectory)
+		plant '{"path":"/Users/someone/x"}'
+		mkdir src
+		echo src
+		return
+		;;
 	local_pattern_from_worktree)
 		echo zzplanthost >.scrub-patterns
 		git worktree add -q ../linked
@@ -114,6 +125,10 @@ run_case authorization_prose pass
 run_case local_pattern fail ': a .scrub-patterns entry'
 run_case local_pattern_blank_lines pass
 run_case local_pattern_from_worktree fail ': a .scrub-patterns entry'
-run_case not_a_repo error 'scrub: git grep failed'
+run_case local_pattern_trailing_space fail ': a .scrub-patterns entry'
+run_case local_pattern_crlf fail ': a .scrub-patterns entry'
+run_case no_fixtures error 'scrub: found no fixtures under tests/fixtures/'
+run_case from_subdirectory fail 'tests/fixtures/plant.txt:1: home path'
+run_case not_a_repo error 'scrub: not inside a git repo'
 
 exit "$failed"

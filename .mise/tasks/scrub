@@ -5,17 +5,31 @@
 # A fixture is every tracked or untracked file under tests/fixtures/, so one written but not
 # yet committed fails too. Each is checked for home paths, email addresses, Authorization
 # headers, password values and git remote URLs, and for every line of .scrub-patterns at the
-# root of the main checkout: a fixed string matched case-insensitively, blank lines skipped.
-# That file is gitignored and read from the main checkout so every linked worktree shares it;
-# without it only the built-in classes run.
+# root of the main checkout: a fixed string, trimmed, blank lines skipped. Every check matches
+# case-insensitively. That file is gitignored and read from the main checkout so every linked
+# worktree shares it; without it only the built-in classes run. Runs from the repo root
+# whatever the cwd, so reported paths are root-relative.
 #
 # Requires: git 2.31+
 # Exit codes:
 #   0  no fixture matches; prints nothing
 #   1  one stderr line per match, `scrub: <path>:<line>: <class>`, never the matched text
-#   2  git grep failed (outside a repo, or a bad pattern); stderr names the check
+#   2  not inside a git repo, no fixtures under tests/fixtures/, or a git command failed;
+#      stderr says which
 
 set -euo pipefail
+
+if ! root=$(git rev-parse --show-toplevel); then
+	printf 'scrub: not inside a git repo\n' >&2
+	exit 2
+fi
+cd -- "$root"
+
+fixtures=$(git ls-files --cached --others --exclude-standard -- tests/fixtures/)
+if [[ -z $fixtures ]]; then
+	printf 'scrub: found no fixtures under tests/fixtures/\n' >&2
+	exit 2
+fi
 
 failed=0
 
@@ -41,11 +55,17 @@ check 'Authorization header' -E -e 'authorization"?[[:space:]]*[:=]'
 check 'password value' -E -e 'password"?[[:space:]]*[:=]'
 check 'git remote URL' -E -e '(ssh|git)://|[[:alnum:]._-]+@[[:alnum:].-]+:[[:alnum:]~]|https?://[^[:space:]"]+\.git([^[:alnum:]]|$)'
 
-patterns_file="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.scrub-patterns"
+if ! common_dir=$(git rev-parse --path-format=absolute --git-common-dir); then
+	printf 'scrub: git rev-parse --git-common-dir failed\n' >&2
+	exit 2
+fi
+patterns_file=${common_dir%/*}/.scrub-patterns
 patterns=()
 if [[ -f $patterns_file ]]; then
 	while IFS= read -r entry || [[ -n $entry ]]; do
-		[[ $entry =~ [^[:space:]] ]] && patterns+=(-e "$entry")
+		entry=${entry#"${entry%%[![:space:]]*}"}
+		entry=${entry%"${entry##*[![:space:]]}"}
+		if [[ -n $entry ]]; then patterns+=(-e "$entry"); fi
 	done <"$patterns_file"
 fi
 if ((${#patterns[@]})); then

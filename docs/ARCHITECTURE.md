@@ -29,13 +29,13 @@ from each agent's adapter, and Focus from each agent's reporter. It depends on n
 runtime, filesystem-watching, network or terminal crate. EXC-2456 folds Activity into
 per-session state in Phase 2.
 
-`activity.rs` defines Activity, one phase of one tool call, and Gap, the signal that
-events between two times may have been lost. `focus.rs` defines Focus, the session a pane
-shows, with `ended` set on its last record. Both serialize as camelCase JSON and ignore
-unknown fields. `guard.rs` defines the guard file, `{"version": 1, "paths": [...]}`, whose
-paths are relative to the worktree root, `/`-separated, with no empty, `.` or `..` segment
-and no trailing `/`. The companion writes it and the guards plugin reads it, and both find
-it the same way:
+`src/activity.rs` defines Activity, one phase of one tool call, and Gap, the signal that
+events between two times may have been lost. `src/focus.rs` defines Focus, the session a
+pane shows, with `ended` set on its last record. Both serialize as camelCase JSON and
+ignore unknown fields. `src/guard.rs` defines the guard file,
+`{"version": 1, "paths": [...]}`, whose paths are relative to the worktree root,
+`/`-separated, with no empty, `.` or `..` segment and no trailing `/`. The companion
+writes it and the guards plugin reads it, and both find it the same way:
 
 - The worktree root is the realpath of `git rev-parse --show-toplevel`, or of the session
   directory outside git.
