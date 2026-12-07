@@ -1,0 +1,3 @@
+{"case":"no guards","value":{"version":1,"paths":[]}}
+{"case":"a file, a folder and a nested file","value":{"version":1,"paths":["GUARD.md","secret","src/deep/file.rs"]}}
+{"case":"names with spaces, leading dots and non-ASCII","value":{"version":1,"paths":["docs/my notes.md",".env","café/menu.txt"]}}
