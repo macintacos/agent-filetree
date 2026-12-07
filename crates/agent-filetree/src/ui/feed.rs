@@ -52,7 +52,8 @@ impl Widget for FeedView<'_> {
         } else {
             theme::MUTED
         };
-        title_rule(self.glyphs, self.truncated, rule_style, width)
+        let subagents = subagents(self.lines, self.now);
+        title_rule(self.glyphs, self.truncated, &subagents, rule_style, width)
             .render(Rect { height: 1, ..area }, buf);
 
         let body = Rect {
@@ -83,8 +84,14 @@ impl Widget for FeedView<'_> {
 }
 
 /// `── Activity ───` drawn in `rule_style`, with a note on its right when older activity was
-/// left out.
-fn title_rule(glyphs: &Glyphs, truncated: bool, rule_style: Style, width: usize) -> Line<'static> {
+/// left out, then the subagents' calls, dropped from the right when they do not fit.
+fn title_rule(
+    glyphs: &Glyphs,
+    truncated: bool,
+    subagents: &[SubagentCalls],
+    rule_style: Style,
+    width: usize,
+) -> Line<'static> {
     let rule = glyphs.border.horizontal_top;
     let title = " Activity ";
     let note = if truncated {
@@ -92,16 +99,46 @@ fn title_rule(glyphs: &Glyphs, truncated: bool, rule_style: Style, width: usize)
     } else {
         ""
     };
-    let used = 2 + title.len() + note.len() + 2;
+    let mut summary = summary_spans(subagents);
+    let fixed = 2 + title.len() + note.len() + 2;
+    while !summary.is_empty() && fixed + summary.iter().map(Span::width).sum::<usize>() + 1 > width
+    {
+        summary.pop();
+    }
+    if !summary.is_empty() {
+        summary.push(Span::raw(" "));
+    }
+    let used = fixed + summary.iter().map(Span::width).sum::<usize>();
     let fill = rule.repeat(width.saturating_sub(used));
 
-    Line::from(vec![
+    let mut spans = vec![
         Span::styled(rule.repeat(2), rule_style),
         Span::styled(title, theme::HELP_HEADING),
         Span::styled(fill, rule_style),
         Span::styled(note, theme::MUTED),
-        Span::styled(rule.repeat(2), rule_style),
-    ])
+    ];
+    spans.extend(summary);
+    spans.push(Span::styled(rule.repeat(2), rule_style));
+    Line::from(spans)
+}
+
+/// ` 1 active  explore 14  general 3`: the active count, then each subagent's calls, active
+/// ones in the accent.
+fn summary_spans(subagents: &[SubagentCalls]) -> Vec<Span<'static>> {
+    if subagents.is_empty() {
+        return Vec::new();
+    }
+    let active = subagents.iter().filter(|subagent| subagent.active).count();
+    let mut spans = vec![Span::styled(format!(" {active} active"), theme::MUTED)];
+    spans.extend(subagents.iter().map(|subagent| {
+        let style = if subagent.active {
+            Style::new().fg(theme::ACCENT)
+        } else {
+            theme::MUTED
+        };
+        Span::styled(format!("  {} {}", subagent.label, subagent.calls), style)
+    }));
+    spans
 }
 
 /// What the call did, in the past tense: its outcome when it did not succeed, then its git
@@ -266,6 +303,69 @@ pub(super) fn feed_line(
     Line::from(spans)
 }
 
+/// One subagent's calls in the feed: its label, how many, and whether it looks active.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct SubagentCalls {
+    pub label: String,
+    pub calls: usize,
+    pub active: bool,
+}
+
+/// How long after its newest call a subagent still counts as active.
+const ACTIVE_FOR: Duration = Duration::from_secs(60);
+
+/// The feed's subagents in the order they first called, each with its call count; active
+/// while it has a call in progress or called within the last minute.
+// ponytail: counts only calls still in the feed (500); per-family counters in core::Family
+// if exact totals matter.
+// ponytail: "active" is a 60 s heuristic, as no child-session lifecycle event reaches the
+// store; use one once the adapter reports it.
+pub(super) fn subagents(feed: &VecDeque<FeedLine>, now: SystemTime) -> Vec<SubagentCalls> {
+    let mut found: Vec<(&str, SubagentCalls)> = Vec::new();
+    for line in feed {
+        let Some(id) = line.subagent.as_deref() else {
+            continue;
+        };
+        let active = line.outcome == Outcome::InProgress
+            || now
+                .duration_since(UNIX_EPOCH + Duration::from_millis(line.at))
+                .is_ok_and(|age| age < ACTIVE_FOR);
+        match found.iter_mut().find(|(seen, _)| *seen == id) {
+            Some((_, entry)) => {
+                entry.calls += 1;
+                entry.active |= active;
+            }
+            None => found.push((
+                id,
+                SubagentCalls {
+                    label: printable(OsStr::new(line.agent_type.as_deref().unwrap_or(id))),
+                    calls: 1,
+                    active,
+                },
+            )),
+        }
+    }
+
+    found.into_iter().map(|(_, entry)| entry).collect()
+}
+
+/// The newest git or gh call drawn as a feed line `width` columns wide, before the agent's
+/// first one `None`.
+pub(super) fn git_status(
+    feed: &VecDeque<FeedLine>,
+    root: &Path,
+    glyphs: &Glyphs,
+    now: SystemTime,
+    width: usize,
+) -> Option<Line<'static>> {
+    let line = feed
+        .iter()
+        .rev()
+        .find(|line| line.kind == Kind::Git || !line.git_actions.is_empty())?;
+
+    Some(feed_line(line, root, glyphs, now, width))
+}
+
 /// The fewest target columns a line keeps before it drops its subagent tag.
 const MIN_TARGET: usize = 16;
 
@@ -279,7 +379,7 @@ mod tests {
     use ratatui::backend::TestBackend;
     use ratatui::style::Modifier;
 
-    use super::{FeedView, Focus, target, verb};
+    use super::{FeedView, Focus, SubagentCalls, git_status, subagents, target, verb};
     use crate::test_fs::{self, ROOT};
 
     const AT: u64 = 1_699_999_000_000;
@@ -509,6 +609,132 @@ mod tests {
         let terminal = render(&[read], true, 64, 2);
 
         insta::assert_snapshot!(terminal.backend());
+    }
+
+    /// `n` successful reads by the subagent `session`, typed `agent_type`, the last at `last`.
+    fn reads_by(session: &str, agent_type: Option<&str>, n: u64, last: u64) -> Vec<Activity> {
+        (0..n)
+            .map(|i| {
+                let mut read = call(&format!("{session}{i}"), Kind::Read, Phase::Succeeded);
+                read.session_id = session.into();
+                read.agent_type = agent_type.map(Into::into);
+                read.paths = at("src/lib.rs");
+                read.at = last - (n - 1 - i) * 1_000;
+                read
+            })
+            .collect()
+    }
+
+    /// Milliseconds since the epoch `secs` before the tests' `now`.
+    fn ago(secs: u64) -> u64 {
+        1_700_000_000_000 - secs * 1_000
+    }
+
+    #[test]
+    fn counts_each_subagents_calls() {
+        let mut calls = reads_by("ses_explore", Some("explore"), 3, ago(10));
+        calls.extend(reads_by("ses_general", None, 2, ago(120)));
+        let mut own = call("own", Kind::Read, Phase::Succeeded);
+        own.paths = at("README.md");
+        calls.push(own);
+        let store = folded(&calls);
+
+        let counted = subagents(&store.family("ses_a").unwrap().feed, test_fs::now());
+
+        assert_eq!(
+            counted,
+            [
+                SubagentCalls {
+                    label: "explore".into(),
+                    calls: 3,
+                    active: true,
+                },
+                SubagentCalls {
+                    label: "ses_general".into(),
+                    calls: 2,
+                    active: false,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_subagent_with_a_call_in_progress_is_active() {
+        let mut calls = reads_by("ses_child", None, 1, ago(600));
+        let mut running = call("run", Kind::Shell, Phase::Started);
+        running.session_id = "ses_child".into();
+        running.at = ago(600);
+        calls.push(running);
+        let store = folded(&calls);
+
+        let counted = subagents(&store.family("ses_a").unwrap().feed, test_fs::now());
+
+        assert!(counted[0].active);
+    }
+
+    #[test]
+    fn draws_the_subagent_count() {
+        let mut calls = reads_by("ses_explore", Some("explore"), 14, ago(5));
+        calls.extend(reads_by("ses_general", Some("general"), 3, ago(300)));
+
+        let terminal = render(&calls, false, 64, 3);
+
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    fn git(id: &str, phase: Phase, commands: &[&str]) -> Activity {
+        let mut git = call(id, Kind::Git, phase);
+        git.commands = commands.iter().map(|&c| c.into()).collect();
+        git
+    }
+
+    fn git_status_text(calls: &[Activity]) -> Option<String> {
+        let store = folded(calls);
+        let feed = &store.family("ses_a").unwrap().feed;
+        git_status(
+            feed,
+            Path::new(ROOT),
+            GlyphSet::Text.glyphs(),
+            test_fs::now(),
+            64,
+        )
+        .map(|line| line.to_string())
+    }
+
+    #[test]
+    fn the_git_status_line_shows_the_last_git_command() {
+        let mut ran = call("2", Kind::Shell, Phase::Succeeded);
+        ran.commands = vec!["cargo test".into()];
+        let mut push = git("3", Phase::Failed, &["git push"]);
+        push.git_action = Some(GitAction::Push);
+        push.error = Some("rejected".into());
+        let calls = [git("1", Phase::Succeeded, &["git status"]), ran, push];
+
+        let text = git_status_text(&calls).unwrap();
+
+        assert!(text.contains("failed    git push: rejected"), "{text}");
+    }
+
+    #[test]
+    fn the_git_status_line_keeps_only_git_and_gh_sub_commands() {
+        let calls = [git(
+            "1",
+            Phase::Succeeded,
+            &["cd crates", "git add -A", "gh pr view"],
+        )];
+
+        let text = git_status_text(&calls).unwrap();
+
+        assert!(text.contains("git add -A && gh pr view"), "{text}");
+        assert!(!text.contains("cd crates"), "{text}");
+    }
+
+    #[test]
+    fn there_is_no_git_status_line_before_a_git_command() {
+        let mut ran = call("1", Kind::Shell, Phase::Succeeded);
+        ran.commands = vec!["cargo test".into()];
+
+        assert_eq!(git_status_text(&[ran]), None);
     }
 
     #[test]

@@ -59,10 +59,11 @@ impl Section for Feed {
 /// Draws the header, the branch row while the root is in a repo, the tree (with its git
 /// columns only in a repo), activity feed (the shown family's calls, while the feed shows) and
 /// footer (the `g/` or `/` line while a search is active, with the terminal cursor in its open
-/// prompt), the hits list below the tree while it shows, and the jump picker then the help
-/// overlay over them when open; `now` dates the tree's ages. Records the tree area's height
-/// with `App::set_viewport` and the feed's line rows with `App::set_feed_viewport`, so
-/// scrolling knows the page size. Draws the preview beside or below the tree when it shows, recording its height with
+/// prompt, else the agent's last git command, else the key hint), the hits list below the tree
+/// while it shows, and the jump picker then the help overlay over them when open; `now` dates
+/// the tree's ages. Records the tree area's height with `App::set_viewport` and the feed's line
+/// rows with `App::set_feed_viewport`, so scrolling knows the page size. Draws the preview
+/// beside or below the tree when it shows, recording its height with
 /// `App::set_preview_viewport`, and draws a loaded picture into the preview's body. Records the
 /// tree area, less the list, and the preview's area with `App::set_areas`, so clicks and the
 /// wheel know what they hit.
@@ -151,7 +152,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
         }
         frame.render_widget(line, footer);
     } else {
-        frame.render_widget(Paragraph::new(key_hint(app.keymap())), footer);
+        frame.render_widget(Paragraph::new(idle_footer(app, now, footer.width)), footer);
     }
 
     if let Some(jump) = app.jump() {
@@ -172,6 +173,22 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
             frame.area(),
         );
     }
+}
+
+/// The footer's left side with no prompt open: the agent's last git command, else the key
+/// hint.
+fn idle_footer(app: &App, now: SystemTime, width: u16) -> Line<'static> {
+    let git = app.shown_family().and_then(|family| {
+        feed::git_status(
+            &family.feed,
+            app.root(),
+            app.glyphs(),
+            now,
+            usize::from(width),
+        )
+    });
+
+    git.unwrap_or_else(|| key_hint(app.keymap()).into())
 }
 
 /// Draws the shown family's feed in `area`, or its empty state before any activity, recording
@@ -797,6 +814,68 @@ mod tests {
 
         assert_eq!(app.shown_family().unwrap().feed.len(), 1);
         insta::assert_snapshot!(terminal.backend());
+    }
+
+    fn git(phase: agent_filetree_core::Phase, reason: Option<&str>) -> Followed {
+        let Followed::Activity(mut calls) = read(phase) else {
+            unreachable!("read is an Activity");
+        };
+        let call = &mut calls[0];
+        call.call_id = "call_git".into();
+        call.tool = "bash".into();
+        call.kind = agent_filetree_core::Kind::Git;
+        call.git_action = Some(agent_filetree_core::GitAction::Push);
+        call.paths = Vec::new();
+        call.commands = vec!["git push origin main".into()];
+        call.reason = reason.map(Into::into);
+        Followed::Activity(calls)
+    }
+
+    #[test]
+    fn footer_shows_the_last_git_command() {
+        let terminal = render_followed(vec![
+            session(Some("ses_a")),
+            git(agent_filetree_core::Phase::Succeeded, None),
+        ]);
+
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn footer_shows_a_denied_git_command_with_its_reason() {
+        let terminal = render_followed(vec![
+            session(Some("ses_a")),
+            git(
+                agent_filetree_core::Phase::Denied,
+                Some("pushes need approval"),
+            ),
+        ]);
+
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn a_prompt_line_takes_the_footer_from_the_git_status() {
+        let mut app = app(test_fs::fixture());
+        let fs = test_fs::fixture_fs();
+        for followed in [
+            session(Some("ses_a")),
+            git(agent_filetree_core::Phase::Succeeded, None),
+        ] {
+            flow_for_event(&mut app, AppEvent::Followed(followed), &fs);
+        }
+        flow_for_input(
+            &mut app,
+            &Event::Key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE)),
+            &fs,
+        );
+
+        let terminal = render_at(&mut app, 64);
+
+        let text = terminal.backend().to_string();
+        let footer = text.lines().last().unwrap();
+        assert!(footer.starts_with("\"/"), "{footer}");
+        assert!(!footer.contains("git push"), "{footer}");
     }
 
     fn connected(version: &str) -> Followed {
