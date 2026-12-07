@@ -175,4 +175,6 @@ cancels the last walk and queues a `SearchJob` tagged with a new generation; `Se
 and batches from an older generation are dropped. `n` and `N` list a pick's folders with
 `Tree::load_ancestors` so `Tree::row_order` orders it exactly, reveal it with
 `Tree::reveal`, and drop a match the tree cannot reveal, so the count shows what `n` can
-reach.
+reach. Before each draw, the loop's `event_loop::Workers::submit` queues the walk along
+with the scans and the preview's request, and `main.rs` keeps the workers until the
+terminal is restored.

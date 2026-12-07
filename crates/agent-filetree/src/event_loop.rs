@@ -34,10 +34,26 @@ pub struct Workers {
     pub searcher: Searcher,
 }
 
+impl Workers {
+    /// Queues what `app` asked for since the last call: the tree's new scans, the preview's
+    /// file and the search's new walk.
+    fn submit(&self, app: &mut App) {
+        // ponytail: walks every visible row per redraw; queue jobs where rows change if slow.
+        for job in app.take_scan_requests() {
+            self.scanner.submit(job);
+        }
+        if let Some(job) = app.take_preview_request() {
+            self.previewer.submit(job);
+        }
+        if let Some(job) = app.take_search_job() {
+            self.searcher.submit(job);
+        }
+    }
+}
+
 /// Draws `app`, then redraws only when input, an event or an animation frame asks for it,
 /// until one of them asks to quit, a producer in `producers` fails, or the terminal hangs up
-/// mid-draw. Before each draw, the tree's new scan requests, the preview's request and the
-/// search's new walk are queued on `workers`.
+/// mid-draw. Before each draw, the app's new requests are queued on `workers`.
 pub async fn run(
     terminal: &mut DefaultTerminal,
     app: &mut App,
@@ -51,16 +67,7 @@ pub async fn run(
     let mut needs_redraw = true;
     loop {
         if needs_redraw {
-            // ponytail: walks every visible row per redraw; queue jobs where rows change if slow.
-            for job in app.take_scan_requests() {
-                workers.scanner.submit(job);
-            }
-            if let Some(job) = app.take_preview_request() {
-                workers.previewer.submit(job);
-            }
-            if let Some(job) = app.take_search_job() {
-                workers.searcher.submit(job);
-            }
+            workers.submit(app);
             match terminal.draw(|frame| ui::draw(frame, app, SystemTime::now())) {
                 Ok(_) => {}
                 Err(error) if terminal_gone(&error) => {

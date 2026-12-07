@@ -384,15 +384,13 @@ mod tests {
     use std::collections::HashMap;
     use std::time::{Duration, Instant};
 
-    use agent_filetree::theme::GlyphSet;
     use agent_filetree::tree::{SortOrder, Tree};
     use crossterm::event::Event;
 
     use super::*;
-    use crate::app::tests::{app, app_with_config, feed, keymap};
-    use crate::app::{AppEvent, Sections, flow_for_event, flow_for_input};
+    use crate::app::tests::{app, app_with_config, app_with_tree, feed};
+    use crate::app::{AppEvent, Region, flow_for_event, flow_for_input};
     use crate::test_fs::{self, MemFs, SyntheticFs};
-    use crate::ui;
 
     const ROOT: &str = "/work/agent-filetree";
 
@@ -543,15 +541,7 @@ mod tests {
             ..MemFs::default()
         };
         let tree = Tree::new(root, SortOrder::default(), &fs).unwrap();
-        let mut app = App::new(
-            tree,
-            GlyphSet::Nerd,
-            Sections {
-                keymap: keymap(""),
-                feed: ui::Feed::default(),
-                preview: agent_filetree::preview::Preview::default(),
-            },
-        );
+        let mut app = app_with_tree(tree);
         feed(&mut app, "/config", &fs);
         let job = app.take_search_job().unwrap();
         let found = Found {
@@ -666,15 +656,7 @@ mod tests {
         for row in tree.visible_rows() {
             tree.expand(row.id, &SyntheticFs).unwrap();
         }
-        let mut app = App::new(
-            tree,
-            GlyphSet::Nerd,
-            Sections {
-                keymap: keymap(""),
-                feed: ui::Feed::default(),
-                preview: agent_filetree::preview::Preview::default(),
-            },
-        );
+        let mut app = app_with_tree(tree);
         assert_eq!(app.rows().len(), 20_000);
         feed(&mut app, "/", &SyntheticFs);
 
@@ -700,5 +682,26 @@ mod tests {
         assert_eq!(step("b", Direction::Prev), Some(PathBuf::from("a")));
         assert_eq!(step("z", Direction::Next), Some(PathBuf::from("a")));
         assert_eq!(step("0", Direction::Prev), Some(PathBuf::from("c")));
+    }
+
+    #[test]
+    fn a_match_moves_the_tree_cursor_and_the_active_preview_follows() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        feed(&mut app, "7jl", &fs);
+        assert_eq!(app.active_region(), Region::Preview);
+        app.take_preview_request();
+        feed(&mut app, "/config", &fs);
+        let job = app.take_search_job().unwrap();
+        inject(&mut app, &job, &["docs/config.md"], true);
+
+        feed(&mut app, "<CR>", &fs);
+
+        assert_eq!(cursor_path(&app), Path::new("docs/config.md"));
+        assert_eq!(app.active_region(), Region::Preview);
+        let job = app
+            .take_preview_request()
+            .expect("the preview follows the match");
+        assert_eq!(job.path, Path::new(ROOT).join("docs/config.md"));
     }
 }

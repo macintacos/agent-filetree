@@ -105,14 +105,14 @@ fn run_tui(cli: &Cli, app: &mut App, service_file: PathBuf) -> anyhow::Result<()
     event_loop::spawn_termination_signals(&mut producers, events_tx.clone())?;
     event_loop::spawn_opencode(&mut producers, service_file, events_tx.clone());
 
-    // Each lives until run_tui returns, after the terminal is restored; dropping it ends its
-    // forwarder.
     let (scanner, scan_results) = Scanner::spawn(ScanLimits::DEFAULT, Instant::now);
     event_loop::spawn_scan_results(&mut producers, scan_results, events_tx.clone());
     let (previewer, preview_results) = Previewer::spawn(PREVIEW_DEBOUNCE);
     event_loop::spawn_preview_results(&mut producers, preview_results, events_tx.clone());
     let (searcher, search_results) = Searcher::spawn(SearchLimits::DEFAULT, Instant::now);
     event_loop::spawn_search_results(&mut producers, search_results, events_tx.clone());
+    // Lives until run_tui returns, after the terminal is restored; dropping it stops each
+    // worker, which ends its forwarder.
     let workers = event_loop::Workers {
         scanner,
         previewer,

@@ -3,11 +3,11 @@
 mod folds;
 mod navigate;
 mod preview;
-pub use preview::Region;
 mod search;
 mod sort;
 mod view;
 
+pub use preview::Region;
 pub use search::{Query, Search};
 
 use std::num::{NonZeroU16, NonZeroUsize};
@@ -243,9 +243,9 @@ pub fn actions() -> Vec<&'static Action> {
     .concat()
 }
 
-/// Scan results land in the tree and redraw; search results land in the search; the parent
-/// exiting or a signal quits; connection changes draw nothing yet; a loaded preview shows when
-/// it is still the one asked for.
+/// Scan results land in the tree and redraw; a loaded preview shows when it is still the one
+/// asked for; search results land in the search; the parent exiting or a signal quits;
+/// connection changes draw nothing yet.
 pub fn flow_for_event(app: &mut App, event: AppEvent, fs: &impl Fs) -> Flow {
     match event {
         AppEvent::Scanned(batch) => {
@@ -289,16 +289,20 @@ mod tests {
         Keymap::load(&mut Config::new(text), &actions()).unwrap()
     }
 
+    fn sections(text: &str) -> Sections {
+        Sections {
+            keymap: keymap(text),
+            feed: ui::Feed::default(),
+            preview: agent_filetree::preview::Preview::default(),
+        }
+    }
+
     pub(super) fn app_with_config(text: &str) -> App {
-        App::new(
-            test_fs::fixture(),
-            GlyphSet::Nerd,
-            Sections {
-                keymap: keymap(text),
-                feed: ui::Feed::default(),
-                preview: agent_filetree::preview::Preview::default(),
-            },
-        )
+        App::new(test_fs::fixture(), GlyphSet::Nerd, sections(text))
+    }
+
+    pub(super) fn app_with_tree(tree: Tree) -> App {
+        App::new(tree, GlyphSet::Nerd, sections(""))
     }
 
     pub(super) fn app() -> App {
@@ -316,7 +320,8 @@ mod tests {
     }
 
     /// The state a case checks: the flow, the root's name, the cursor's index and
-    /// root-relative path, the offset, the visible row count, and the search.
+    /// root-relative path, the offset, the visible row count, whether help and the preview
+    /// show and which region is active, and the search.
     pub(super) fn summary(app: &App, flow: &Flow) -> String {
         let root = app.root().file_name().unwrap().to_string_lossy();
         let path = app.rows().get(app.cursor()).map_or_default(|row| {
@@ -334,12 +339,12 @@ mod tests {
         } else {
             ""
         };
+        let search = search_summary(app);
         format!(
-            "{flow:?} {root} cursor={} {path} offset={} rows={}{help}{preview}{active}{}",
+            "{flow:?} {root} cursor={} {path} offset={} rows={}{help}{preview}{active}{search}",
             app.cursor(),
             app.offset(),
             app.rows().len(),
-            search_summary(app)
         )
     }
 

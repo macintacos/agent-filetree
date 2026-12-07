@@ -111,10 +111,10 @@ default keys:
 | `toggle_preview` | `P` | shows the preview of the node under the cursor beside or below the tree, or hides it |
 | `switch_region` | `<Tab>`, `<C-w>w` | moves the keys between the tree and the shown preview; does nothing while it is hidden |
 | `search` | `/` | opens the name search prompt in the footer |
-| `search_next` | `n` | reveals the next match below the cursor, wrapping around |
-| `search_prev` | `N` | reveals the previous match above the cursor, wrapping around |
+| `search_next` | `n` | reveals the next match below the tree cursor, wrapping around |
+| `search_prev` | `N` | reveals the previous match above the tree cursor, wrapping around |
 | `search_regex` | `<C-r>` | in the prompt, switches between literal text and a regex |
-| `search_folder` | `<C-f>` | in the prompt, limits the search to the folder under the cursor, or lifts the limit |
+| `search_folder` | `<C-f>` | in the prompt, limits the search to the folder under the tree cursor, or lifts the limit |
 | `help` | `?` | opens the help overlay, which lists every key action by group; any key closes it and does nothing else |
 | `quit` | `q`, `<C-c>` | leaves the companion |
 
@@ -138,15 +138,17 @@ query with no uppercase letter ignores case; in a regex, a letter after a backsl
 `\S`, doesn't count.
 
 In the prompt, `<C-r>` switches between literal text and a regex, and `<C-f>` limits the
-search to the folder under the cursor. Bind each of these two to a single key: a longer
-sequence never fires, and a printable key can no longer be typed in the prompt. `<BS>`
-deletes a character, and on an empty query closes the prompt. `<CR>` keeps the search and
-moves to the next match; `<Esc>` or `<C-c>` clears it.
+search to the folder under the tree cursor. Bind each of these two to a single key: a
+longer sequence never fires, and a printable key can no longer be typed in the prompt.
+`<BS>` deletes a character, and on an empty query closes the prompt. `<CR>` keeps the
+search and moves to the next match; `<Esc>` or `<C-c>` clears it.
 
-`n` and `N` reveal the next and previous match below or above the cursor, opening the
-folders on the way and wrapping around at the ends. A match the tree cannot show, such as
-a file created after its folder was opened, is skipped and drops out of the count. The
-search honours `.gitignore` and never enters `.git`, `node_modules` or `target`.
+`n` and `N` reveal the next and previous match below or above the tree cursor, opening the
+folders on the way and wrapping around at the ends. `n`, `N` and `<CR>` move the tree
+cursor even while the preview is the active region, and the preview follows it. A match
+the tree cannot show, such as a file created after its folder was opened, is skipped and
+drops out of the count. The search honours `.gitignore` and never enters `.git`,
+`node_modules` or `target`.
 
 ## Key notation
 
