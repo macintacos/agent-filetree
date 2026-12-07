@@ -1,0 +1,396 @@
+//! Opening the node under the cursor outside the companion: in the editor or a shell in a Rex
+//! split below it, with the default app, or in Quick Look.
+
+use std::ffi::{OsStr, OsString};
+use std::io;
+use std::num::NonZeroUsize;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+
+use serde::Deserialize;
+
+use crate::config::Section;
+
+/// `[editor]`: the program the editor key runs, as `<command> +<line> <file>`.
+#[derive(Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Editor {
+    pub command: Program,
+}
+
+impl Section for Editor {
+    const NAME: &'static str = "editor";
+}
+
+/// A program's name or path, run as one argv element with no shell.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub struct Program(String);
+
+impl Default for Program {
+    fn default() -> Self {
+        Self("nvim".to_owned())
+    }
+}
+
+impl TryFrom<String> for Program {
+    type Error = &'static str;
+
+    fn try_from(name: String) -> Result<Self, Self::Error> {
+        if name.trim().is_empty() {
+            return Err("names no program; set a program such as \"nvim\"");
+        }
+        Ok(Self(name))
+    }
+}
+
+/// What to open, and how.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Launch {
+    Edit {
+        editor: Program,
+        path: PathBuf,
+        line: Option<NonZeroUsize>,
+    },
+    Shell {
+        dir: PathBuf,
+    },
+    DefaultApp {
+        path: PathBuf,
+    },
+    QuickLook {
+        path: PathBuf,
+    },
+}
+
+/// The operating system whose openers a launch uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Os {
+    MacOs,
+    Linux,
+}
+
+impl Os {
+    /// The system the companion was built for.
+    pub const HOST: Self = if cfg!(target_os = "macos") {
+        Self::MacOs
+    } else {
+        Self::Linux
+    };
+}
+
+/// Why a launch can't run here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unavailable {
+    NotInRex,
+    NeedsMacOs,
+}
+
+/// A program and its arguments, run with no shell.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Argv {
+    pub program: &'static str,
+    pub args: Vec<OsString>,
+}
+
+/// The argv that runs `launch`, splitting below the companion's Rex `block` where it needs one.
+///
+/// # Errors
+///
+/// [`Unavailable::NotInRex`] for a Rex split with no block, and [`Unavailable::NeedsMacOs`] for
+/// Quick Look on Linux.
+pub fn argv(launch: &Launch, block: Option<&OsStr>, os: Os) -> Result<Argv, Unavailable> {
+    let split = |tail: Vec<OsString>| {
+        let block = block.ok_or(Unavailable::NotInRex)?;
+        let mut args: Vec<OsString> = vec!["split".into(), "-b".into(), block.to_owned()];
+        args.extend(["--split".into(), "below".into()]);
+        args.extend(tail);
+        Ok(Argv {
+            program: "rex",
+            args,
+        })
+    };
+
+    match launch {
+        Launch::Edit { editor, path, line } => {
+            let mut tail = vec!["--".into(), editor.0.clone().into()];
+            tail.extend(line.map(|line| format!("+{line}").into()));
+            tail.push(path.as_os_str().to_owned());
+            split(tail)
+        }
+        Launch::Shell { dir } => split(vec!["--cwd".into(), dir.as_os_str().to_owned()]),
+        Launch::DefaultApp { path } => Ok(Argv {
+            program: match os {
+                Os::MacOs => "open",
+                Os::Linux => "xdg-open",
+            },
+            args: vec![path.as_os_str().to_owned()],
+        }),
+        Launch::QuickLook { path } => match os {
+            Os::MacOs => Ok(Argv {
+                program: "qlmanage",
+                args: vec!["-p".into(), path.as_os_str().to_owned()],
+            }),
+            Os::Linux => Err(Unavailable::NeedsMacOs),
+        },
+    }
+}
+
+/// Starts `argv` and returns once the program runs, reaping it on a thread that logs a failed
+/// exit with what the program wrote to stderr.
+///
+/// # Errors
+///
+/// When the program can't start.
+pub fn spawn(Argv { program, args }: Argv) -> io::Result<()> {
+    let child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    std::thread::spawn(move || match child.wait_with_output() {
+        Ok(output) if !output.status.success() => tracing::warn!(
+            program,
+            status = %output.status,
+            stderr = %String::from_utf8_lossy(&output.stderr).trim(),
+            "launch failed"
+        ),
+        Ok(_) => {}
+        Err(error) => tracing::warn!(program, %error, "launch not reaped"),
+    });
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Config;
+
+    fn block() -> &'static OsStr {
+        OsStr::new("block:X")
+    }
+
+    fn args(words: &[&str]) -> Vec<OsString> {
+        words.iter().map(OsString::from).collect()
+    }
+
+    fn nvim() -> Program {
+        Program::default()
+    }
+
+    fn edit(path: &str, line: Option<usize>) -> Launch {
+        Launch::Edit {
+            editor: nvim(),
+            path: path.into(),
+            line: line.and_then(NonZeroUsize::new),
+        }
+    }
+
+    fn error(text: &str) -> String {
+        Config::new(text)
+            .section::<Editor>()
+            .unwrap_err()
+            .to_string()
+    }
+
+    #[test]
+    fn edit_splits_below_the_companion_at_the_line() {
+        let argv = argv(&edit("/r/src/main.rs", Some(12)), Some(block()), Os::MacOs).unwrap();
+
+        assert_eq!(argv.program, "rex");
+        assert_eq!(
+            argv.args,
+            args(&[
+                "split",
+                "-b",
+                "block:X",
+                "--split",
+                "below",
+                "--",
+                "nvim",
+                "+12",
+                "/r/src/main.rs"
+            ])
+        );
+    }
+
+    #[test]
+    fn edit_without_a_line_passes_only_the_file() {
+        let argv = argv(&edit("/r/src/main.rs", None), Some(block()), Os::MacOs).unwrap();
+
+        assert_eq!(
+            argv.args,
+            args(&[
+                "split",
+                "-b",
+                "block:X",
+                "--split",
+                "below",
+                "--",
+                "nvim",
+                "/r/src/main.rs"
+            ])
+        );
+    }
+
+    #[test]
+    fn edit_runs_a_custom_editor() {
+        let editor = Config::new("[editor]\ncommand = \"/opt/My Editors/hx\"\n")
+            .section::<Editor>()
+            .unwrap();
+        let launch = Launch::Edit {
+            editor: editor.command,
+            path: "/r/a.rs".into(),
+            line: NonZeroUsize::new(3),
+        };
+
+        let argv = argv(&launch, Some(block()), Os::MacOs).unwrap();
+
+        assert_eq!(
+            argv.args,
+            args(&[
+                "split",
+                "-b",
+                "block:X",
+                "--split",
+                "below",
+                "--",
+                "/opt/My Editors/hx",
+                "+3",
+                "/r/a.rs"
+            ])
+        );
+    }
+
+    #[test]
+    fn paths_with_spaces_and_unicode_stay_one_argument() {
+        let path = PathBuf::from("/r/a b/ünï code.md");
+        let launches = [
+            edit("/r/a b/ünï code.md", Some(1)),
+            Launch::Shell { dir: path.clone() },
+            Launch::DefaultApp { path: path.clone() },
+            Launch::QuickLook { path: path.clone() },
+        ];
+
+        for launch in launches {
+            let argv = argv(&launch, Some(block()), Os::MacOs).unwrap();
+            assert_eq!(
+                argv.args.last(),
+                Some(&path.clone().into_os_string()),
+                "{launch:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn shell_splits_below_in_the_folder() {
+        let argv = argv(
+            &Launch::Shell {
+                dir: "/r/src".into(),
+            },
+            Some(block()),
+            Os::MacOs,
+        )
+        .unwrap();
+
+        assert_eq!(argv.program, "rex");
+        assert_eq!(
+            argv.args,
+            args(&[
+                "split", "-b", "block:X", "--split", "below", "--cwd", "/r/src"
+            ])
+        );
+    }
+
+    #[test]
+    fn default_app_uses_open_on_macos_and_xdg_open_on_linux() {
+        let launch = Launch::DefaultApp {
+            path: "/r/a.pdf".into(),
+        };
+
+        assert_eq!(
+            argv(&launch, None, Os::MacOs),
+            Ok(Argv {
+                program: "open",
+                args: args(&["/r/a.pdf"])
+            })
+        );
+        assert_eq!(
+            argv(&launch, None, Os::Linux),
+            Ok(Argv {
+                program: "xdg-open",
+                args: args(&["/r/a.pdf"])
+            })
+        );
+    }
+
+    #[test]
+    fn quick_look_runs_qlmanage_on_macos_only() {
+        let launch = Launch::QuickLook {
+            path: "/r/a.pdf".into(),
+        };
+
+        assert_eq!(
+            argv(&launch, None, Os::MacOs),
+            Ok(Argv {
+                program: "qlmanage",
+                args: args(&["-p", "/r/a.pdf"])
+            })
+        );
+        assert_eq!(argv(&launch, None, Os::Linux), Err(Unavailable::NeedsMacOs));
+    }
+
+    #[test]
+    fn rex_splits_need_the_companions_block() {
+        let shell = Launch::Shell { dir: "/r".into() };
+        let default_app = Launch::DefaultApp {
+            path: "/r/a.pdf".into(),
+        };
+
+        assert_eq!(
+            argv(&edit("/r/a.rs", None), None, Os::MacOs),
+            Err(Unavailable::NotInRex)
+        );
+        assert_eq!(argv(&shell, None, Os::MacOs), Err(Unavailable::NotInRex));
+        assert!(argv(&default_app, None, Os::MacOs).is_ok());
+    }
+
+    #[test]
+    fn reads_the_editor() {
+        assert_eq!(
+            Config::new("[editor]\ncommand = \"hx\"\n")
+                .section::<Editor>()
+                .unwrap(),
+            Editor {
+                command: Program("hx".to_owned())
+            }
+        );
+        let default = Config::new("").section::<Editor>().unwrap();
+        assert_eq!(default, Editor::default());
+        assert_eq!(default.command, Program("nvim".to_owned()));
+    }
+
+    #[test]
+    fn rejects_a_blank_editor() {
+        for text in ["[editor]\ncommand = \"\"\n", "[editor]\ncommand = \"  \"\n"] {
+            let error = error(text);
+            assert!(error.contains("line 2"), "{error}");
+            assert!(error.contains("names no program"), "{error}");
+        }
+
+        let error = error("[editor]\ncommand = 3\n");
+        assert!(error.contains("line 2"), "{error}");
+    }
+
+    #[test]
+    fn spawn_reports_a_program_that_cannot_start() {
+        let error = spawn(Argv {
+            program: "agent-filetree-no-such-program",
+            args: vec![],
+        })
+        .unwrap_err();
+
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+    }
+}

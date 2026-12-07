@@ -5,6 +5,7 @@
 pub mod commits;
 pub mod config;
 pub mod keymap;
+pub mod launch;
 pub mod opencode;
 pub mod preview;
 pub mod search;
