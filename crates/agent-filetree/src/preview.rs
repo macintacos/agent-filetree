@@ -2,6 +2,7 @@
 //! thread, and the `[preview]` config section.
 
 mod highlight;
+mod worker;
 
 use std::io::{self, Read};
 
@@ -9,6 +10,7 @@ use ratatui::text::Line;
 use serde::Deserialize;
 
 pub use highlight::Highlighter;
+pub use worker::{CACHE_SIZE, PreviewDone, PreviewJob, Previewer, load};
 
 use crate::config::Section;
 use crate::tree::looks_binary;

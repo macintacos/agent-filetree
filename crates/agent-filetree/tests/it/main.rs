@@ -3,6 +3,7 @@ mod backfill;
 mod config;
 mod lifecycle;
 mod opencode;
+mod preview;
 mod scan;
 mod support;
 mod tree;
