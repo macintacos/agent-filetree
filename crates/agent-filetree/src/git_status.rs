@@ -75,13 +75,13 @@ pub fn parse_status(porcelain: &[u8]) -> (Branch, Vec<(PathBuf, GitStatus)>) {
         }
 
         let entry = match record.first() {
-            Some(b'1') => field(record, 9).map(|(xy, path)| (ordinary(xy), path)),
+            Some(b'1') => xy_and_path(record, 9).map(|(xy, path)| (ordinary_status(xy), path)),
             Some(b'2') => {
                 // A rename's original path follows as its own field.
                 records.next();
-                field(record, 10).map(|(_, path)| (GitStatus::Renamed, path))
+                xy_and_path(record, 10).map(|(_, path)| (GitStatus::Renamed, path))
             }
-            Some(b'u') => field(record, 11).map(|(_, path)| (GitStatus::Conflicted, path)),
+            Some(b'u') => xy_and_path(record, 11).map(|(_, path)| (GitStatus::Conflicted, path)),
             Some(b'?') => record.get(2..).map(|path| (GitStatus::Untracked, path)),
             Some(b'!') => record.get(2..).map(|path| (GitStatus::Ignored, path)),
             _ => None,
@@ -130,7 +130,7 @@ pub fn parse_numstat(numstat: &[u8]) -> Vec<(PathBuf, LineCounts)> {
         } else {
             path
         };
-        if let (Some(added), Some(deleted)) = (number(added), number(deleted))
+        if let (Some(added), Some(deleted)) = (parse_count(added), parse_count(deleted))
             && (added, deleted) != (0, 0)
         {
             counts.push((path_from(path), LineCounts { added, deleted }));
@@ -151,7 +151,7 @@ pub fn root_statuses(
     // folder carry no letter; pass git's whole-folder entries to the tree to push them down.
     // A folder whose contents are all ignored, but which no pattern names, isn't marked whole.
     let mut statuses = HashMap::new();
-    let mut give = |path: &Path, status: GitStatus| {
+    let mut keep_strongest = |path: &Path, status: GitStatus| {
         statuses
             .entry(path.to_path_buf())
             .and_modify(|held: &mut GitStatus| {
@@ -166,11 +166,11 @@ pub fn root_statuses(
         let Ok(path) = path.strip_prefix(prefix) else {
             continue;
         };
-        give(path, status);
+        keep_strongest(path, status);
         if status != GitStatus::Ignored {
             for folder in path.ancestors().skip(1) {
                 if !folder.as_os_str().is_empty() {
-                    give(folder, status);
+                    keep_strongest(folder, status);
                 }
             }
         }
@@ -265,18 +265,18 @@ impl GitReader {
         // ponytail: reads the whole repo per burst and per poll; `--ignored` bypasses the
         // untracked cache, so read ignored entries less often if a large repo lags.
         let worker = thread::spawn(move || {
-            let mut current: Option<PathBuf> = None;
-            let mut last: Option<Option<Repo>> = None;
+            let mut current_root: Option<PathBuf> = None;
+            let mut last_sent: Option<Option<Repo>> = None;
             loop {
                 let requested = match queue.recv_timeout(poll) {
                     Ok(root) => {
-                        current = Some(queue.try_iter().last().unwrap_or(root));
+                        current_root = Some(queue.try_iter().last().unwrap_or(root));
                         true
                     }
                     Err(RecvTimeoutError::Timeout) => false,
                     Err(RecvTimeoutError::Disconnected) => return,
                 };
-                let Some(root) = &current else {
+                let Some(root) = &current_root else {
                     continue;
                 };
                 let repo = match read(root, git) {
@@ -286,10 +286,10 @@ impl GitReader {
                         continue;
                     }
                 };
-                if !requested && last.as_ref() == Some(&repo) {
+                if !requested && last_sent.as_ref() == Some(&repo) {
                     continue;
                 }
-                last = Some(repo.clone());
+                last_sent = Some(repo.clone());
                 let read = GitRead {
                     root: root.clone(),
                     repo,
@@ -327,17 +327,17 @@ impl Drop for GitReader {
     }
 }
 
-/// Splits a record into `fields` space-separated fields and returns its `XY` and its path,
+/// Splits a record into `field_count` space-separated fields and returns its `XY` and its path,
 /// the last field, which may itself hold spaces.
-fn field(record: &[u8], fields: usize) -> Option<(&[u8], &[u8])> {
-    let mut parts = record.splitn(fields, |&b| b == b' ');
+fn xy_and_path(record: &[u8], field_count: usize) -> Option<(&[u8], &[u8])> {
+    let mut parts = record.splitn(field_count, |&b| b == b' ');
     let xy = parts.nth(1)?;
-    let path = parts.nth(fields - 3)?;
+    let path = parts.nth(field_count - 3)?;
 
     Some((xy, path))
 }
 
-fn ordinary(xy: &[u8]) -> GitStatus {
+fn ordinary_status(xy: &[u8]) -> GitStatus {
     match xy {
         [b'A', _] => GitStatus::Added,
         [b'D', _] | [_, b'D'] => GitStatus::Deleted,
@@ -345,7 +345,7 @@ fn ordinary(xy: &[u8]) -> GitStatus {
     }
 }
 
-fn number(count: &[u8]) -> Option<u64> {
+fn parse_count(count: &[u8]) -> Option<u64> {
     std::str::from_utf8(count).ok()?.parse().ok()
 }
 

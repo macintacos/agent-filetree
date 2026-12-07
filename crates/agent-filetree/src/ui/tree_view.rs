@@ -340,7 +340,7 @@ mod tests {
         width: u16,
         matcher: Option<&Matcher>,
     ) -> Terminal<TestBackend> {
-        render_counted(tree, glyphs, width, matcher, &HashMap::new())
+        render_with_line_counts(tree, glyphs, width, matcher, &HashMap::new())
     }
 
     fn repo_view(line_counts: HashMap<PathBuf, LineCounts>) -> RepoView {
@@ -352,7 +352,7 @@ mod tests {
         RepoView::new(branch, line_counts)
     }
 
-    fn render_counted(
+    fn render_with_line_counts(
         tree: &Tree,
         glyphs: GlyphSet,
         width: u16,
@@ -610,7 +610,7 @@ mod tests {
     fn renders_every_git_status_and_line_counts() {
         let (tree, counts) = git_fixture();
 
-        let terminal = render_counted(&tree, GlyphSet::Nerd, 80, None, &counts);
+        let terminal = render_with_line_counts(&tree, GlyphSet::Nerd, 80, None, &counts);
 
         insta::assert_snapshot!(terminal.backend());
     }
@@ -618,14 +618,20 @@ mod tests {
     #[test]
     fn line_counts_take_the_added_and_deleted_styles() {
         let (tree, counts) = git_fixture();
-        let terminal = render_counted(&tree, GlyphSet::Text, 80, None, &counts);
+        let terminal = render_with_line_counts(&tree, GlyphSet::Text, 80, None, &counts);
         let buffer = terminal.backend().buffer();
         let y = row_of(&tree, "README.md");
         let text: String = (0..80).map(|x| buffer[(x, y)].symbol()).collect();
-        let x = |needle: &str| u16::try_from(text.find(needle).unwrap()).unwrap();
+        let column_of = |needle: &str| u16::try_from(text.find(needle).unwrap()).unwrap();
 
-        assert_eq!(buffer[(x("+12"), y)].fg, theme::DIFF_ADDED.fg.unwrap());
-        assert_eq!(buffer[(x("-3"), y)].fg, theme::DIFF_DELETED.fg.unwrap());
+        assert_eq!(
+            buffer[(column_of("+12"), y)].fg,
+            theme::DIFF_ADDED.fg.unwrap()
+        );
+        assert_eq!(
+            buffer[(column_of("-3"), y)].fg,
+            theme::DIFF_DELETED.fg.unwrap()
+        );
     }
 
     #[test]
