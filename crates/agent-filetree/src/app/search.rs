@@ -699,9 +699,9 @@ mod tests {
 
         assert_eq!(cursor_path(&app), Path::new("docs/config.md"));
         assert_eq!(app.active_region(), Region::Preview);
-        let job = app
+        let preview_job = app
             .take_preview_request()
             .expect("the preview follows the match");
-        assert_eq!(job.path, Path::new(ROOT).join("docs/config.md"));
+        assert_eq!(preview_job.path, Path::new(ROOT).join("docs/config.md"));
     }
 }
