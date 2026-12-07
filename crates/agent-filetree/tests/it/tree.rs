@@ -703,3 +703,94 @@ fn flattening_20000_visible_rows_takes_under_5ms() {
         .unwrap();
     assert!(fastest < Duration::from_millis(5), "{fastest:?}");
 }
+
+fn ghost_tree() -> (tempfile::TempDir, Tree) {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("folder")).unwrap();
+    fs::create_dir(dir.path().join("sibling")).unwrap();
+    fs::write(dir.path().join("folder/a"), "").unwrap();
+    fs::write(dir.path().join("folder/c"), "").unwrap();
+    let mut tree = Tree::new(dir.path(), SortOrder::Name, &RealFs).unwrap();
+    tree.expand(id(&tree, "folder"), &RealFs).unwrap();
+    (dir, tree)
+}
+
+fn row_names(tree: &Tree, rows: &[agent_filetree::tree::Row]) -> Vec<(String, usize, bool)> {
+    rows.iter()
+        .map(|r| {
+            let name = tree.node(r.id).name().to_string_lossy().into_owned();
+            (name, r.depth, r.ghost)
+        })
+        .collect()
+}
+
+#[test]
+fn a_deleted_file_trails_its_folder_as_a_ghost_row() {
+    let (dir, mut tree) = ghost_tree();
+
+    let deleted = [dir.path().join("gone.txt"), dir.path().join("folder/b")];
+    let rows = tree.rows_with_ghosts(deleted.iter().map(PathBuf::as_path));
+
+    let s = |n: &str, d, g| (n.to_owned(), d, g);
+    assert_eq!(
+        row_names(&tree, &rows),
+        [
+            s("folder", 0, false),
+            s("a", 1, false),
+            s("c", 1, false),
+            s("b", 1, true),
+            s("sibling", 0, false),
+            s("gone.txt", 0, true),
+        ]
+    );
+}
+
+#[test]
+fn a_ghost_under_a_collapsed_folder_has_no_row() {
+    let (dir, mut tree) = ghost_tree();
+
+    let deleted = dir.path().join("sibling/x");
+    let rows = tree.rows_with_ghosts([deleted.as_path()]);
+
+    assert_eq!(rows.len(), tree.visible_rows().len());
+}
+
+#[test]
+fn a_file_back_on_disk_is_not_a_ghost() {
+    let (dir, mut tree) = ghost_tree();
+
+    let back = dir.path().join("folder/a");
+    let rows = tree.rows_with_ghosts([back.as_path()]);
+
+    let a: Vec<_> = row_names(&tree, &rows)
+        .into_iter()
+        .filter(|(name, ..)| name == "a")
+        .collect();
+    assert_eq!(a, [("a".to_owned(), 1, false)]);
+}
+
+#[test]
+fn a_ghost_keeps_its_node_across_refreshes() {
+    let (dir, mut tree) = ghost_tree();
+    let deleted = dir.path().join("folder/b");
+    let ghost_id =
+        |rows: Vec<agent_filetree::tree::Row>| rows.into_iter().find(|r| r.ghost).unwrap().id;
+
+    let first = ghost_id(tree.rows_with_ghosts([deleted.as_path()]));
+    let second = ghost_id(tree.rows_with_ghosts([deleted.as_path()]));
+
+    assert_eq!(first, second);
+    assert_eq!(tree.path(first), deleted);
+    assert_eq!(tree.find(&deleted), None);
+}
+
+#[test]
+fn a_path_outside_the_root_is_no_ghost() {
+    let (_dir, mut tree) = ghost_tree();
+    let outside = tempfile::tempdir().unwrap();
+
+    let deleted = outside.path().join("b");
+    let rows = tree.rows_with_ghosts([deleted.as_path()]);
+
+    assert!(rows.iter().all(|r| !r.ghost));
+}

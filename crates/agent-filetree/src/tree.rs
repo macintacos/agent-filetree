@@ -68,6 +68,8 @@ pub struct Row {
     pub depth: usize,
     /// The node or an ancestor is git-ignored.
     pub dimmed: bool,
+    /// A file the agent deleted, shown where it was; see [`Tree::rows_with_ghosts`].
+    pub ghost: bool,
 }
 
 /// A file, folder or symlink in the tree.
@@ -139,6 +141,9 @@ pub struct Tree {
     sort: SortOrder,
     statuses: HashMap<PathBuf, GitStatus>,
     nodes: Vec<Node>,
+    /// Ghost nodes by root-relative path. They hang off their folder but are never among
+    /// its children.
+    ghosts: HashMap<PathBuf, NodeId>,
 }
 
 impl Tree {
@@ -165,6 +170,7 @@ impl Tree {
                 children: None,
                 scan: ScanState::Unscanned,
             }],
+            ghosts: HashMap::new(),
         };
 
         tree.load(ROOT, fs)?;
@@ -457,7 +463,12 @@ impl Tree {
         while let Some((id, depth, parent_dimmed)) = stack.pop() {
             let node = self.node(id);
             let dimmed = parent_dimmed || node.git_status == Some(GitStatus::Ignored);
-            rows.push(Row { id, depth, dimmed });
+            rows.push(Row {
+                id,
+                depth,
+                dimmed,
+                ghost: false,
+            });
 
             if node.expanded {
                 stack.extend(
@@ -470,6 +481,91 @@ impl Tree {
         }
 
         rows
+    }
+
+    /// [`Tree::visible_rows`] plus a ghost row for each `deleted` path under the root whose
+    /// folder shows but no longer lists it, after the folder's listed rows, by name.
+    pub fn rows_with_ghosts<'a>(
+        &mut self,
+        deleted: impl IntoIterator<Item = &'a Path>,
+    ) -> Vec<Row> {
+        let mut rows = self.visible_rows();
+
+        let mut by_folder: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+        for path in deleted {
+            if let Some((folder, id)) = self.ghost(&rows, path) {
+                by_folder.entry(folder).or_default().push(id);
+            }
+        }
+
+        // ponytail: one scan of the rows per folder with ghosts; index rows by id if
+        // ghost-heavy trees slow refreshes.
+        for (folder, mut ghosts) in by_folder {
+            ghosts.sort_by(|&a, &b| sort::compare_names(&self.node(a).name, &self.node(b).name));
+            ghosts.dedup();
+            let (at, depth, dimmed) = match rows.iter().position(|row| row.id == folder) {
+                Some(i) => {
+                    let end = rows[i + 1..]
+                        .iter()
+                        .position(|row| row.depth <= rows[i].depth)
+                        .map_or(rows.len(), |n| i + 1 + n);
+                    (end, rows[i].depth + 1, rows[i].dimmed)
+                }
+                None => (rows.len(), 0, false),
+            };
+            let ghost_rows = ghosts.into_iter().map(|id| Row {
+                id,
+                depth,
+                dimmed,
+                ghost: true,
+            });
+            rows.splice(at..at, ghost_rows);
+        }
+
+        rows
+    }
+
+    /// The folder and ghost node for a deleted `path`, or `None` when it gets no row.
+    fn ghost(&mut self, rows: &[Row], path: &Path) -> Option<(NodeId, NodeId)> {
+        let components = self.relative_components(path)?;
+        let (name, folders) = components.split_last()?;
+
+        let mut folder = ROOT;
+        for component in folders {
+            folder = self.child(folder, component)?;
+        }
+        let shows = folder == ROOT
+            || (self.node(folder).expanded && rows.iter().any(|row| row.id == folder));
+        if !self.node(folder).is_dir()
+            || self.node(folder).children.is_none()
+            || !shows
+            || self.child(folder, name).is_some()
+        {
+            return None;
+        }
+
+        let relative: PathBuf = components.iter().collect();
+        if let Some(&id) = self.ghosts.get(&relative) {
+            return Some((folder, id));
+        }
+
+        // ponytail: a deleted folder's ghost draws as a file, because the store does not
+        // record what kind of entry went; carry the entry kind on the Activity to fix.
+        let id = NodeId(self.nodes.len());
+        self.nodes.push(Node {
+            parent: Some(folder),
+            name: (*name).to_owned(),
+            kind: Kind::File,
+            len: 0,
+            modified: None,
+            git_status: self.statuses.get(&relative).copied(),
+            expanded: false,
+            children: None,
+            scan: ScanState::Blank,
+        });
+        self.ghosts.insert(relative, id);
+
+        Some((folder, id))
     }
 
     /// Orders two paths as their rows would show once revealed, exactly once every folder
