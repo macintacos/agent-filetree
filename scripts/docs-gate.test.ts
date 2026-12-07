@@ -83,8 +83,8 @@ describe("userVisibleSurface", () => {
   test("every glob and user doc names a file in the repo", () => {
     const globs = [...USER_VISIBLE.flatMap((entry) => entry.globs), ...USER_DOCS];
     for (const glob of globs) {
-      const [first] = new Bun.Glob(glob).scanSync({ cwd: ROOT });
-      expect(first, glob).toBeDefined();
+      const [firstMatch] = new Bun.Glob(glob).scanSync({ cwd: ROOT });
+      expect(firstMatch, glob).toBeDefined();
     }
   });
 
