@@ -93,7 +93,7 @@ impl TreeView<'_> {
             format!("{} ", self.glyphs.guide).repeat(row.depth),
             theme::MUTED,
         )];
-        let (icon_style, base) = if row.ghost {
+        let (icon_style, name_style) = if row.ghost {
             (theme::DIMMED, theme::GHOST)
         } else {
             (Style::new(), Style::new())
@@ -124,14 +124,14 @@ impl TreeView<'_> {
                     theme::INSTRUCTION.patch(icon_style),
                 ));
                 spans.push(Span::raw(" "));
-                spans.extend(name_spans(&name, base, self.matcher));
+                spans.extend(name_spans(&name, name_style, self.matcher));
             }
             Kind::File => {
                 spans.push(Span::styled(
                     format!("{} ", self.glyphs.file_icon(&name)),
                     icon_style,
                 ));
-                spans.extend(name_spans(&name, base, self.matcher));
+                spans.extend(name_spans(&name, name_style, self.matcher));
             }
         }
 

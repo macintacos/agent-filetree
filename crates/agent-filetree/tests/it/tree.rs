@@ -731,16 +731,16 @@ fn a_deleted_file_trails_its_folder_as_a_ghost_row() {
     let deleted = [dir.path().join("gone.txt"), dir.path().join("folder/b")];
     let rows = tree.rows_with_ghosts(deleted.iter().map(PathBuf::as_path));
 
-    let s = |n: &str, d, g| (n.to_owned(), d, g);
+    let row = |n: &str, d, g| (n.to_owned(), d, g);
     assert_eq!(
         row_names(&tree, &rows),
         [
-            s("folder", 0, false),
-            s("a", 1, false),
-            s("c", 1, false),
-            s("b", 1, true),
-            s("sibling", 0, false),
-            s("gone.txt", 0, true),
+            row("folder", 0, false),
+            row("a", 1, false),
+            row("c", 1, false),
+            row("b", 1, true),
+            row("sibling", 0, false),
+            row("gone.txt", 0, true),
         ]
     );
 }
@@ -762,11 +762,11 @@ fn a_file_back_on_disk_is_not_a_ghost() {
     let back = dir.path().join("folder/a");
     let rows = tree.rows_with_ghosts([back.as_path()]);
 
-    let a: Vec<_> = row_names(&tree, &rows)
+    let rows_named_a: Vec<_> = row_names(&tree, &rows)
         .into_iter()
         .filter(|(name, ..)| name == "a")
         .collect();
-    assert_eq!(a, [("a".to_owned(), 1, false)]);
+    assert_eq!(rows_named_a, [("a".to_owned(), 1, false)]);
 }
 
 #[test]
@@ -821,16 +821,16 @@ fn ghosts_in_nested_folders_each_trail_their_own_folders_rows() {
     let deleted = [dir.path().join("folder/b"), dir.path().join("folder/sub/x")];
     let rows = tree.rows_with_ghosts(deleted.iter().map(PathBuf::as_path));
 
-    let s = |n: &str, d, g| (n.to_owned(), d, g);
+    let row = |n: &str, d, g| (n.to_owned(), d, g);
     assert_eq!(
         row_names(&tree, &rows),
         [
-            s("folder", 0, false),
-            s("sub", 1, false),
-            s("y", 2, false),
-            s("x", 2, true),
-            s("b", 1, true),
-            s("sibling", 0, false),
+            row("folder", 0, false),
+            row("sub", 1, false),
+            row("y", 2, false),
+            row("x", 2, true),
+            row("b", 1, true),
+            row("sibling", 0, false),
         ]
     );
 }

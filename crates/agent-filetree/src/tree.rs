@@ -463,31 +463,31 @@ impl Tree {
         &mut self,
         deleted: impl IntoIterator<Item = &'a Path>,
     ) -> Vec<Row> {
-        let mut ghosts: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+        let mut ghosts_by_folder: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
         for path in deleted {
             if let Some((folder, id)) = self.ghost_node(path) {
-                ghosts.entry(folder).or_default().push(id);
+                ghosts_by_folder.entry(folder).or_default().push(id);
             }
         }
-        for ids in ghosts.values_mut() {
+        for ids in ghosts_by_folder.values_mut() {
             ids.sort_by(|&a, &b| sort::compare_names(&self.node(a).name, &self.node(b).name));
             // The root and canonical-root forms of one path resolve to the same ghost.
             ids.dedup();
         }
 
-        self.rows(&ghosts)
+        self.rows(&ghosts_by_folder)
     }
 
-    /// A pre-order walk of the expanded folders, each folder's `ghosts` after its listed
+    /// A pre-order walk of the expanded folders, each folder's `ghosts_by_folder` after its listed
     /// rows.
-    fn rows(&self, ghosts: &HashMap<NodeId, Vec<NodeId>>) -> Vec<Row> {
+    fn rows(&self, ghosts_by_folder: &HashMap<NodeId, Vec<NodeId>>) -> Vec<Row> {
         // Reversed onto the stack, so the listed rows and their subtrees pop before ghosts.
         let listing = |dir, depth, dimmed| {
             let listed = self
                 .children(dir)
                 .iter()
                 .map(move |&id| (id, depth, dimmed, false));
-            let gone = ghosts
+            let gone = ghosts_by_folder
                 .get(&dir)
                 .into_iter()
                 .flatten()
