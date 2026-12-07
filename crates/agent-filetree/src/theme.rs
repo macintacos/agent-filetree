@@ -7,8 +7,11 @@ use crate::tree::{GitStatus, SymlinkTarget};
 /// Which glyphs the terminal can show.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GlyphSet {
+    /// Nerd Font icons.
     Nerd,
+    /// Unicode symbols, no Nerd Font.
     Plain,
+    /// ASCII only.
     Text,
 }
 
@@ -21,6 +24,7 @@ impl GlyphSet {
         if matches!(env("TERM").as_deref(), Some("dumb" | "linux")) {
             return GlyphSet::Text;
         }
+
         let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
             .into_iter()
             .find_map(|key| env(key).filter(|value| !value.is_empty()));
@@ -46,6 +50,7 @@ fn names_utf8(locale: &str) -> bool {
 }
 
 /// One glyph set's tokens.
+#[derive(Debug)]
 pub struct Glyphs {
     pub folder_closed: &'static str,
     pub folder_open: &'static str,
@@ -62,21 +67,39 @@ pub struct Glyphs {
     pub pending: &'static str,
     /// A truncated name.
     pub ellipsis: &'static str,
-    badges: [&'static str; 6],
+    badges: Badges,
     /// File name or extension, then its icon.
     file_types: &'static [(&'static str, &'static str)],
+}
+
+#[derive(Debug)]
+struct Badges {
+    read: &'static str,
+    edited: &'static str,
+    created: &'static str,
+    deleted: &'static str,
+    committed: &'static str,
+    pushed: &'static str,
 }
 
 impl Glyphs {
     #[must_use]
     pub fn badge(&self, badge: Badge) -> &'static str {
-        self.badges[badge as usize]
+        match badge {
+            Badge::Read => self.badges.read,
+            Badge::Edited => self.badges.edited,
+            Badge::Created => self.badges.created,
+            Badge::Deleted => self.badges.deleted,
+            Badge::Committed => self.badges.committed,
+            Badge::Pushed => self.badges.pushed,
+        }
     }
 
     /// The icon for a file name: exact name first, then extension, then `file`.
     #[must_use]
     pub fn file_icon(&self, name: &str) -> &'static str {
         let extension = name.rsplit_once('.').map(|(_, extension)| extension);
+
         self.lookup(name)
             .or_else(|| extension.and_then(|extension| self.lookup(extension)))
             .unwrap_or(self.file)
@@ -90,7 +113,7 @@ impl Glyphs {
     }
 }
 
-/// What the agent did to a file. The discriminant indexes `Glyphs::badges`.
+/// What the agent did to a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Badge {
     Read,
@@ -101,6 +124,7 @@ pub enum Badge {
     Pushed,
 }
 
+/// What the agent is doing to a row right now, which colours its shimmer and feed line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActivityKind {
     Read,
@@ -120,14 +144,14 @@ static NERD: Glyphs = Glyphs {
     guide: "\u{2502}",         // box drawings light vertical
     pending: "\u{2026}",       // horizontal ellipsis
     ellipsis: "\u{2026}",      // horizontal ellipsis
-    badges: [
-        "\u{f06e}", // nf-fa-eye
-        "\u{f040}", // nf-fa-pencil
-        "\u{f067}", // nf-fa-plus
-        "\u{f1f8}", // nf-fa-trash
-        "\u{f417}", // nf-oct-git_commit
-        "\u{f062}", // nf-fa-arrow_up
-    ],
+    badges: Badges {
+        read: "\u{f06e}",      // nf-fa-eye
+        edited: "\u{f040}",    // nf-fa-pencil
+        created: "\u{f067}",   // nf-fa-plus
+        deleted: "\u{f1f8}",   // nf-fa-trash
+        committed: "\u{f417}", // nf-oct-git_commit
+        pushed: "\u{f062}",    // nf-fa-arrow_up
+    },
     file_types: &[
         ("Cargo.toml", "\u{e7a8}"), // nf-dev-rust
         ("Cargo.lock", "\u{e7a8}"), // nf-dev-rust
@@ -166,13 +190,14 @@ static PLAIN: Glyphs = Glyphs {
     guide: "\u{2502}",         // box drawings light vertical
     pending: "\u{2026}",       // horizontal ellipsis
     ellipsis: "\u{2026}",      // horizontal ellipsis
-    badges: [
-        "\u{25cb}", // white circle
-        "\u{270e}", // lower right pencil
-        "+", "\u{2715}", // multiplication x
-        "\u{25cf}", // black circle
-        "\u{2191}", // upwards arrow
-    ],
+    badges: Badges {
+        read: "\u{25cb}",      // white circle
+        edited: "\u{270e}",    // lower right pencil
+        created: "+",          // plus sign
+        deleted: "\u{2715}",   // multiplication x
+        committed: "\u{25cf}", // black circle
+        pushed: "\u{2191}",    // upwards arrow
+    },
     file_types: &[],
 };
 
@@ -186,10 +211,18 @@ static TEXT: Glyphs = Glyphs {
     guide: "|",
     pending: ".",
     ellipsis: "~",
-    badges: ["R", "E", "N", "D", "C", "P"],
+    badges: Badges {
+        read: "R",
+        edited: "E",
+        created: "N",
+        deleted: "D",
+        committed: "C",
+        pushed: "P",
+    },
     file_types: &[],
 };
 
+/// The one accent colour beside the terminal's named palette.
 pub const ACCENT: Color = Color::Cyan;
 pub const FOLDER: Style = Style::new().fg(Color::Blue);
 pub const INSTRUCTION: Style = Style::new().fg(ACCENT);

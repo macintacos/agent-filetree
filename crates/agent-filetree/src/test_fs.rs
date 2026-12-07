@@ -9,7 +9,8 @@ use std::time::{Duration, SystemTime};
 use agent_filetree::tree::{DirEntry, EntryKind, Fs, GitStatus, ScanDone, SortOrder, Totals, Tree};
 
 /// Folders mapped to their listings, and symlinks to their resolved target (`None` when broken).
-#[derive(Default)]
+/// Unlisted folders list empty; any other path canonicalizes to itself.
+#[derive(Debug, Default)]
 pub struct MemFs {
     pub dirs: HashMap<PathBuf, Vec<DirEntry>>,
     pub links: HashMap<PathBuf, Option<PathBuf>>,
@@ -30,6 +31,7 @@ impl Fs for MemFs {
 }
 
 /// `/synthetic` lists 100 folders of 199 files each: 20,000 rows fully expanded.
+#[derive(Debug)]
 pub struct SyntheticFs;
 
 impl Fs for SyntheticFs {
@@ -88,7 +90,8 @@ const MINUTE: u64 = 60;
 const HOUR: u64 = 60 * MINUTE;
 const DAY: u64 = 24 * HOUR;
 
-/// A small repo exercising every icon, symlink state, git status and scan state.
+/// A small repo with every symlink state, both instruction-file cases, an ignored and a
+/// modified file, and every scan state.
 pub fn fixture() -> Tree {
     let root = Path::new(ROOT);
     let fs = MemFs {
@@ -137,17 +140,14 @@ pub fn fixture() -> Tree {
         .unwrap();
 
     let still_scanning = [root.join("crates"), root.join("crates/core/lib.rs")];
-    for (i, job) in tree.take_scan_requests().into_iter().enumerate() {
+    for job in tree.take_scan_requests() {
         if still_scanning.contains(&job.path) {
             continue;
         }
-        let n = u64::try_from(i).unwrap();
+        let totals = scan_totals(job.path.strip_prefix(root).unwrap());
         tree.apply_scan(ScanDone {
             path: job.path,
-            totals: Some(Totals {
-                bytes: 3_000 * n * n,
-                lines: 70 * n * n,
-            }),
+            totals: Some(totals),
         });
     }
 
@@ -156,4 +156,16 @@ pub fn fixture() -> Tree {
         (PathBuf::from("modified.rs"), GitStatus::Modified),
     ]));
     tree
+}
+
+/// The fixture's scan results, spanning plain, `k` and `M` values; `image.png` counts no
+/// lines, as the scanner reports for binary content.
+fn scan_totals(path: &Path) -> Totals {
+    let (bytes, lines) = match path.to_str().unwrap() {
+        "crates/core" => (42_600, 1_200),
+        "docs" => (3_000_000, 2_500_000),
+        "image.png" => (2_300_000, 0),
+        _ => (4_000, 100),
+    };
+    Totals { bytes, lines }
 }

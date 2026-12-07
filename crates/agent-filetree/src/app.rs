@@ -29,7 +29,8 @@ pub struct Sections {
 /// The state views read.
 pub struct App {
     tree: Tree,
-    /// `tree.visible_rows()`, recomputed only when the tree's shape changes.
+    /// `tree.visible_rows()`; refresh after anything that changes which nodes show, their
+    /// depth, or their git status (`Row::dimmed`).
     rows: Vec<Row>,
     cursor: usize,
     offset: usize,
@@ -92,6 +93,13 @@ impl App {
     pub fn is_animating(&self) -> bool {
         self.animating
     }
+
+    /// Records finished scans; a scan changes no row, so `rows` stays valid.
+    fn apply_scans(&mut self, batch: Vec<ScanDone>) {
+        for done in batch {
+            self.tree.apply_scan(done);
+        }
+    }
 }
 
 /// What the loop hears besides terminal input.
@@ -136,9 +144,7 @@ pub fn flow_for_input(input: &Event, keymap: &Keymap) -> Flow {
 pub fn flow_for_event(app: &mut App, event: AppEvent) -> Flow {
     match event {
         AppEvent::Scanned(batch) => {
-            for done in batch {
-                app.tree.apply_scan(done);
-            }
+            app.apply_scans(batch);
             Flow::Redraw
         }
         AppEvent::ParentExited | AppEvent::Terminated => Flow::Quit,
@@ -154,6 +160,8 @@ pub fn flow_for_event(app: &mut App, event: AppEvent) -> Flow {
 
 #[cfg(test)]
 mod tests {
+    use std::assert_matches;
+
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
 
     use agent_filetree::config::Config;
@@ -256,7 +264,7 @@ mod tests {
         let flow = flow_for_event(&mut app, AppEvent::Scanned(vec![done]));
 
         assert_eq!(flow, Flow::Redraw);
-        assert!(matches!(app.tree().node(crates).scan(), ScanState::Done(t) if *t == totals));
+        assert_matches!(app.tree().node(crates).scan(), ScanState::Done(t) if *t == totals);
     }
 
     #[test]

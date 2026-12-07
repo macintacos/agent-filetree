@@ -128,7 +128,7 @@ impl Node {
 }
 
 /// A folder's tree, loaded one folder at a time as folders expand. Dropping it cancels
-/// its outstanding folder scans.
+/// its outstanding scans.
 #[derive(Debug)]
 pub struct Tree {
     root: PathBuf,
@@ -217,7 +217,7 @@ impl Tree {
     }
 
     /// Hides a folder's children and keeps them loaded, cancelling the scans of every
-    /// folder below it.
+    /// node below it.
     pub fn collapse(&mut self, id: NodeId) {
         self.nodes[id.0].expanded = false;
 
@@ -266,7 +266,7 @@ impl Tree {
         first_err.map_or(Ok(()), Err)
     }
 
-    /// Collapses every folder and cancels the scans of folders below depth 0.
+    /// Collapses every folder and cancels the scans below depth 0.
     pub fn collapse_all(&mut self) {
         for node in &mut self.nodes[1..] {
             node.expanded = false;
@@ -307,7 +307,7 @@ impl Tree {
         jobs
     }
 
-    /// Records a finished scan on its folder, if that folder's scan is outstanding.
+    /// Records a finished scan on its file or folder, if that node's scan is outstanding.
     pub fn apply_scan(&mut self, done: ScanDone) {
         let ScanDone { path, totals } = done;
         let Some(id) = self.find(&path) else {

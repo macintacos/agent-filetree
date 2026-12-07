@@ -25,7 +25,8 @@ const FRAME: Duration = Duration::from_millis(33);
 const PARENT_POLL: Duration = Duration::from_millis(500);
 
 /// Draws `app`, then redraws only when input, an event or an animation frame asks for it,
-/// until one of them asks to quit or a producer in `producers` fails.
+/// until one of them asks to quit, a producer in `producers` fails, or the terminal hangs up
+/// mid-draw.
 pub async fn run(
     terminal: &mut DefaultTerminal,
     app: &mut App,
@@ -141,13 +142,14 @@ pub fn spawn_opencode(
     });
 }
 
-/// Forwards finished scans as one `Scanned` batch per wake-up, on a plain thread because
-/// `done` blocks; it ends when either channel closes.
+/// Forwards finished scans as one `Scanned` batch per wake-up, on the blocking pool
+/// because `done` blocks; it ends when either channel closes.
 pub fn spawn_scan_results(
+    producers: &mut JoinSet<()>,
     done: std::sync::mpsc::Receiver<ScanDone>,
     events: mpsc::Sender<AppEvent>,
 ) {
-    std::thread::spawn(move || {
+    producers.spawn_blocking(move || {
         while let Ok(first) = done.recv() {
             let batch = std::iter::once(first).chain(done.try_iter()).collect();
             if events.blocking_send(AppEvent::Scanned(batch)).is_err() {
@@ -157,10 +159,10 @@ pub fn spawn_scan_results(
     });
 }
 
-/// A hung-up pty fails writes with `EIO`; a scan landing after the pane closed must not
-/// turn the exit into an error.
+/// A hung-up pty fails writes with `EIO`; a redraw that races the hang-up ends the loop
+/// cleanly, as the hang-up itself would.
 fn terminal_gone(error: &io::Error) -> bool {
-    error.raw_os_error() == Some(Errno::EIO as i32)
+    error.raw_os_error().map(Errno::from_raw) == Some(Errno::EIO)
 }
 
 /// Only `ESRCH` means gone: `EPERM` means the process exists under another user.
@@ -170,18 +172,20 @@ fn parent_gone(probe: nix::Result<()>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use nix::errno::Errno;
-
+    use std::assert_matches;
+    use std::io;
     use std::path::PathBuf;
 
     use agent_filetree::tree::ScanDone;
+    use nix::errno::Errno;
     use tokio::sync::mpsc;
+    use tokio::task::JoinSet;
 
     use super::{parent_gone, spawn_scan_results, terminal_gone};
     use crate::app::AppEvent;
 
-    #[test]
-    fn forwards_finished_scans_in_one_batch_then_stops() {
+    #[tokio::test]
+    async fn forwards_finished_scans_in_one_batch_then_stops() {
         let (done_tx, done) = std::sync::mpsc::channel();
         let scans: Vec<ScanDone> = ["a", "b", "c"]
             .into_iter()
@@ -196,21 +200,19 @@ mod tests {
         drop(done_tx);
         let (events_tx, mut events) = mpsc::channel(4);
 
-        spawn_scan_results(done, events_tx);
+        let mut producers = JoinSet::new();
+        spawn_scan_results(&mut producers, done, events_tx);
 
-        assert!(matches!(events.blocking_recv(), Some(AppEvent::Scanned(batch)) if batch == scans));
-        assert!(events.blocking_recv().is_none());
+        assert_matches!(events.recv().await, Some(AppEvent::Scanned(batch)) if batch == scans);
+        assert!(events.recv().await.is_none());
+        assert!(producers.join_next().await.unwrap().is_ok());
     }
 
     #[test]
     fn only_eio_means_the_terminal_is_gone() {
-        assert!(terminal_gone(&std::io::Error::from_raw_os_error(
-            Errno::EIO as i32
-        )));
-        assert!(!terminal_gone(&std::io::Error::from_raw_os_error(
-            Errno::EINTR as i32
-        )));
-        assert!(!terminal_gone(&std::io::Error::other("boom")));
+        assert!(terminal_gone(&io::Error::from(Errno::EIO)));
+        assert!(!terminal_gone(&io::Error::from(Errno::EINTR)));
+        assert!(!terminal_gone(&io::Error::other("boom")));
     }
 
     #[test]

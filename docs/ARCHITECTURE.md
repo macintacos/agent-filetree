@@ -92,15 +92,13 @@ rest of Phase 5 lands in EXC-2468 to EXC-2470.
 
 The `tree` module (`src/tree.rs` and `src/tree/`) holds the file tree model: it loads a
 folder's children as the folder expands, sorts them, expands and collapses all within
-limits, reveals a path, and flattens the visible rows. Two background threads scan folder
-sizes and line counts and send the results back as messages. Expanding and revealing list
-one folder at a time on the caller's thread, so `reveal` can return a row; recursive walks
-run on the two scan threads.
+limits, reveals a path, and flattens the visible rows. Two background threads scan file
+and folder sizes and line counts and send the results back as messages. Expanding and
+revealing list one folder at a time on the caller's thread, so `reveal` can return a row;
+recursive walks run on the two scan threads.
 
 The scans cover visible files as well as folders, so a file's row shows its own bytes and
-lines. The scanner's results reach the loop through a forwarding thread that batches
-whatever is queued into one `AppEvent::Scanned`, and that thread ends when the scanner
-drops.
+lines.
 
 The theme tokens live in the library's `src/theme.rs`: the palette, the glyph sets, a
 colour per activity kind and the badge glyphs. Every view draws its colours and glyphs

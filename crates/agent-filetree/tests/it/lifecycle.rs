@@ -107,7 +107,7 @@ impl Companion {
         while !self.text().contains(word) {
             let remaining = deadline.saturating_duration_since(Instant::now());
             let Ok(chunk) = self.chunks.recv_timeout(remaining) else {
-                panic!("no frame drawn: {:?}", self.text());
+                panic!("{word:?} never drawn: {:?}", self.text());
             };
             self.output.extend(chunk);
         }
@@ -331,7 +331,8 @@ fn exits_within_a_second_of_its_parent_dying() {
 #[test]
 fn stays_quiet_while_idle() {
     let mut companion = Companion::start(&[], &[]);
-    companion.wait_for_first_frame();
+    companion.wait_for("3.0k");
+    // The root file's scan has nothing on screen to wait for.
     thread::sleep(Duration::from_millis(500));
 
     let settled_len = companion.text().len();

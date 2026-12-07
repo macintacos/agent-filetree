@@ -13,6 +13,7 @@ use ratatui::widgets::Widget;
 use crate::ui::printable;
 
 /// Draws `rows[offset..]` that fit the area, highlighting `cursor`.
+#[derive(Debug)]
 pub struct TreeView<'a> {
     pub tree: &'a Tree,
     pub rows: &'a [Row],
@@ -30,9 +31,13 @@ impl Widget for TreeView<'_> {
         let columns_width: u16 = columns.iter().map(|column| column.width() + 1).sum();
         let name_width = area.width.saturating_sub(columns_width);
 
-        let end = self.rows.len().min(self.offset + usize::from(area.height));
-        let on_screen = self.rows.get(self.offset..end).unwrap_or_default();
-        for (y, (index, row)) in (area.y..).zip((self.offset..).zip(on_screen)) {
+        let on_screen = self
+            .rows
+            .iter()
+            .enumerate()
+            .skip(self.offset)
+            .take(usize::from(area.height));
+        for (y, (index, row)) in (area.y..).zip(on_screen) {
             let row_area = Rect::new(area.x, y, area.width, 1);
 
             let line = self.name_line(row);
@@ -104,33 +109,30 @@ impl TreeView<'_> {
 
     fn cell(&self, column: Column, id: NodeId) -> (String, Style) {
         let node = self.tree.node(id);
-        let is_symlink = matches!(node.kind(), Kind::Symlink { .. });
         let scanned = |format: fn(&Totals) -> String| match node.scan() {
             ScanState::Done(totals) => format(totals),
             ScanState::Scanning(_) => self.glyphs.pending.to_owned(),
             ScanState::Unscanned | ScanState::Blank => String::new(),
         };
+        let muted = |text| (text, theme::MUTED);
 
-        let text = match column {
-            _ if is_symlink && matches!(column, Column::Size | Column::Lines) => String::new(),
-            Column::Size if matches!(node.kind(), Kind::File) => format_size(node.size()),
-            Column::Size => scanned(|totals| format_size(totals.bytes)),
-            Column::Lines => scanned(|totals| format_lines(totals.lines)),
-            Column::Modified => node
-                .modified()
-                .map_or_default(|modified| format_age(modified, self.now)),
-            Column::Git => {
-                return node.git_status().map_or_else(
-                    || (String::new(), theme::MUTED),
-                    |status| {
-                        let (glyph, style) = theme::git_status_glyph(status);
-                        (glyph.to_owned(), style)
-                    },
-                );
-            }
-        };
-
-        (text, theme::MUTED)
+        match (column, node.kind()) {
+            (Column::Size | Column::Lines, Kind::Symlink { .. }) => muted(String::new()),
+            (Column::Size, Kind::File) => muted(format_size(node.size())),
+            (Column::Size, _) => muted(scanned(|totals| format_size(totals.bytes))),
+            (Column::Lines, _) => muted(scanned(|totals| format_lines(totals.lines))),
+            (Column::Modified, _) => muted(
+                node.modified()
+                    .map_or_default(|modified| format_age(modified, self.now)),
+            ),
+            (Column::Git, _) => node.git_status().map_or_else(
+                || muted(String::new()),
+                |status| {
+                    let (glyph, style) = theme::git_status_glyph(status);
+                    (glyph.to_owned(), style)
+                },
+            ),
+        }
     }
 }
 
@@ -212,28 +214,31 @@ fn format_age(modified: SystemTime, now: SystemTime) -> String {
     const MINUTE: u64 = 60;
     const HOUR: u64 = 60 * MINUTE;
     const DAY: u64 = 24 * HOUR;
+    const WEEK: u64 = 7 * DAY;
+    const MONTH: u64 = 30 * DAY;
+    const YEAR: u64 = 365 * DAY;
 
     let secs = now.duration_since(modified).unwrap_or_default().as_secs();
     match secs {
         0..MINUTE => "now".to_owned(),
         MINUTE..HOUR => format!("{}m", secs / MINUTE),
         HOUR..DAY => format!("{}h", secs / HOUR),
-        _ if secs < 7 * DAY => format!("{}d", secs / DAY),
-        _ if secs < 30 * DAY => format!("{}w", secs / (7 * DAY)),
-        _ if secs < 365 * DAY => format!("{}mo", secs / (30 * DAY)),
-        _ => format!("{}y", secs / (365 * DAY)),
+        DAY..WEEK => format!("{}d", secs / DAY),
+        WEEK..MONTH => format!("{}w", secs / WEEK),
+        MONTH..YEAR => format!("{}mo", secs / MONTH),
+        YEAR.. => format!("{}y", secs / YEAR),
     }
 }
 
 /// An instruction file `OpenCode` loads: every `AGENTS.md`, and a `CLAUDE.md` whose folder has
-/// no `AGENTS.md`.
+/// no plain-file `AGENTS.md` (a symlinked one leaves the brain on `CLAUDE.md`).
 fn is_instruction_file(tree: &Tree, id: NodeId) -> bool {
     let name = tree.node(id).name();
     name == "AGENTS.md"
         || (name == "CLAUDE.md"
-            && tree
+            && !tree
                 .find(&tree.path(id).with_file_name("AGENTS.md"))
-                .is_none())
+                .is_some_and(|agents| matches!(tree.node(agents).kind(), Kind::File)))
 }
 
 #[cfg(test)]
@@ -346,6 +351,27 @@ mod tests {
         assert!(is("crates/core/CLAUDE.md"));
         assert!(!is("CLAUDE.md"));
         assert!(!is("README.md"));
+    }
+
+    #[test]
+    fn brain_marks_claude_md_when_agents_md_links_to_it() {
+        let root = PathBuf::from("/linked");
+        let fs = MemFs {
+            dirs: HashMap::from([(
+                root.clone(),
+                vec![
+                    test_fs::link("AGENTS.md", "CLAUDE.md", 1),
+                    test_fs::file("CLAUDE.md", 1, 1),
+                ],
+            )]),
+            links: HashMap::from([(root.join("AGENTS.md"), Some(root.join("CLAUDE.md")))]),
+        };
+        let tree = Tree::new(&root, SortOrder::default(), &fs).unwrap();
+
+        assert!(is_instruction_file(
+            &tree,
+            tree.find(Path::new("CLAUDE.md")).unwrap()
+        ));
     }
 
     #[test]

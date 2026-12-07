@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-/// The number of background threads that scan folders.
+/// The number of background threads that scan files and folders.
 pub const SCAN_WORKERS: usize = 2;
 
 /// Folder names never scanned or walked into.
@@ -68,7 +68,7 @@ pub struct Totals {
     pub lines: u64,
 }
 
-/// Where a folder's background scan stands.
+/// Where a file's or folder's background scan stands.
 #[derive(Debug, Clone)]
 pub enum ScanState {
     Unscanned,
@@ -79,7 +79,7 @@ pub enum ScanState {
 }
 
 impl ScanState {
-    /// Stops a running scan and forgets it, so the folder is requested again.
+    /// Stops a running scan and forgets it, so the file or folder is requested again.
     pub(super) fn cancel(&mut self) {
         if let ScanState::Scanning(token) = self {
             token.cancel();
@@ -222,7 +222,7 @@ fn attempt(
     let deadline = clock() + limits.timeout;
     let cancelled = || job.cancel.is_cancelled() || shutdown();
 
-    match scan_folder(&job.path, &|| cancelled() || clock() >= deadline) {
+    match scan_path(&job.path, &|| cancelled() || clock() >= deadline) {
         Scan::Done(totals) => Attempt::Done(totals),
         Scan::Unreadable => Attempt::Unreadable,
         Scan::Stopped if cancelled() => Attempt::Cancelled,
@@ -265,19 +265,23 @@ enum Scan {
     Stopped,
 }
 
-/// Totals for a file or folder at `dir`, honouring `.gitignore` the way git does.
-fn scan_folder(dir: &Path, stop: &dyn Fn() -> bool) -> Scan {
-    // The walk skips entries it cannot open, so an unreadable file must be caught here.
-    let readable = if dir.is_file() {
-        File::open(dir).is_ok()
-    } else {
-        std::fs::read_dir(dir).is_ok()
-    };
-    if !readable {
+/// Totals for the file or folder at `path`, honouring a folder's `.gitignore` the way git
+/// does.
+fn scan_path(path: &Path, stop: &dyn Fn() -> bool) -> Scan {
+    if path.is_file() {
+        let Ok(mut file) = File::open(path) else {
+            return Scan::Unreadable;
+        };
+        let bytes = file.metadata().map_or(0, |m| m.len());
+        let mut buf = vec![0; CHUNK];
+        return count_lines(&mut file, &mut buf, stop)
+            .map_or(Scan::Stopped, |lines| Scan::Done(Totals { bytes, lines }));
+    }
+    if std::fs::read_dir(path).is_err() {
         return Scan::Unreadable;
     }
 
-    let walk = ignore::WalkBuilder::new(dir)
+    let walk = ignore::WalkBuilder::new(path)
         .hidden(false)
         .ignore(false)
         .filter_entry(|e| !(e.file_type().is_some_and(|t| t.is_dir()) && is_heavy(e.file_name())))
@@ -287,7 +291,8 @@ fn scan_folder(dir: &Path, stop: &dyn Fn() -> bool) -> Scan {
     let mut totals = Totals::default();
     for entry in walk {
         // ponytail: a blocking read or directory listing outlasts the timeout; a per-read
-        // timeout or a killable child process is the upgrade path if hung mounts matter.
+        // timeout or a killable child process is the upgrade path if hung mounts matter. It
+        // also delays the companion's exit, since `Scanner::drop` joins its workers.
         if stop() {
             return Scan::Stopped;
         }
