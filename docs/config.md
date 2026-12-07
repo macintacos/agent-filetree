@@ -240,10 +240,11 @@ While the focused session family's agent reads, writes, searches, runs a command
 commits, each row it touches shimmers in that kind's colour, the colour of its feed line's
 glyph. A sheen crosses the row's name for two seconds, then the row dims and goes dark at
 three. A subagent's touches shimmer too. A touched file inside a closed folder is
-revealed, and the newest lit row scrolls into view, unless a key, click or wheel turn came
-in the last five seconds. The companion draws about 30 frames a second while a row is lit,
-and none while nothing is. `[shimmer] enabled = false` stops the shimmer; touched files
-are still revealed and followed.
+revealed, and the newest lit row scrolls into view, moving the cursor only as far as it
+must to stay on screen, unless the preview shows or a key, click or wheel turn came in the
+last five seconds. The companion draws about 30 frames a second while a row is lit or a
+denied edit flashes, and none otherwise. `[shimmer] enabled = false` stops the shimmer;
+touched files are still revealed and followed.
 
 With `[auto_collapse] enabled = true`, or once `zA` turns it on, a folder that activity
 opened closes `delay_seconds` after the last touch below it. A folder you opened, closed

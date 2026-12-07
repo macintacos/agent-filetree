@@ -240,13 +240,10 @@ impl App {
         self.tree.take_scan_requests()
     }
 
-    // ponytail: scans the shown family's touches each turn of the loop; keep a newest-touch
-    // time in the store if a family's touched files ever make that slow.
-    /// Whether a row is lit or a denied edit flashes at `now`, which is what arms the frame tick.
+    /// Whether a row shimmers or a denied edit flashes at `now`, which is what arms the frame
+    /// tick.
     pub fn is_animating(&self, now: SystemTime) -> bool {
-        self.touches()
-            .is_some_and(|touches| touches.values().any(|touch| shimmer::is_lit(touch.at, now)))
-            || !self.flashed(now).is_empty()
+        self.any_lit(now) || !self.flashed(now).is_empty()
     }
 
     fn perform(&mut self, action: &Action, count: Option<NonZeroUsize>, fs: &impl Fs) -> Flow {
@@ -384,7 +381,7 @@ pub enum Notice {
     NothingToGuard,
     /// Guards could not be changed.
     GuardFailed(GuardError),
-    /// Auto-collapse was turned on or off.
+    /// Auto-collapse was turned on (`true`) or off.
     AutoCollapse(bool),
 }
 
@@ -550,15 +547,7 @@ mod tests {
     }
 
     fn sections(text: &str) -> Sections {
-        let mut config = Config::new(text);
-        Sections {
-            keymap: Keymap::load(&mut config, &actions()).unwrap(),
-            feed: Feed::default(),
-            preview: agent_filetree::preview::Preview::default(),
-            editor: agent_filetree::launch::Editor::default(),
-            shimmer: config.section().unwrap(),
-            auto_collapse: config.section().unwrap(),
-        }
+        crate::load_config(text).unwrap()
     }
 
     pub(super) fn app_with_config(text: &str) -> App {

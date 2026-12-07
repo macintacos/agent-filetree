@@ -1,4 +1,4 @@
-//! Every colour, style and glyph a view draws comes from here.
+//! Every colour, style, glyph and animation timing a view draws comes from here.
 
 use std::time::Duration;
 
@@ -392,7 +392,8 @@ pub fn badge_color(badge: Badge) -> Color {
     }
 }
 
-/// How long a touch lights its row.
+/// How long a touch lights its row; it also bounds how long a touch is revealed and
+/// followed and how long the frame tick runs.
 pub const SHIMMER_FADE: Duration = Duration::from_secs(3);
 /// How long the sheen keeps crossing a lit row.
 pub const SHEEN_FOR: Duration = Duration::from_secs(2);
@@ -407,7 +408,11 @@ pub const SHEEN_WIDTH: u16 = 4;
 pub fn shimmer_style(kind: Kind, age: Duration) -> Option<Style> {
     let style = Style::new().fg(activity_color(kind));
     if age < SHEEN_FOR {
-        Some(style.add_modifier(Modifier::BOLD))
+        Some(
+            style
+                .add_modifier(Modifier::BOLD)
+                .remove_modifier(Modifier::DIM),
+        )
     } else if age < SHIMMER_FADE {
         Some(style.add_modifier(Modifier::DIM))
     } else {

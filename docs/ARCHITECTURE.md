@@ -243,13 +243,16 @@ until the store evicts the family.
 `src/app/shimmer.rs` owns the live activity. The event loop calls `App::advance(now)`
 before every frame, which reveals each file the shown family touched within
 `theme::SHIMMER_FADE`, keeping the cursor on its node; scrolls the newest lit row into
-view with `View::show`, unless `App::note_input` saw a key press, click or wheel turn in
-the last 5 s; and closes the folders activity opened once `[auto_collapse] delay_seconds`
-passes after their last touch, a user fold change claiming a folder for the user. The tree
+view with `View::show`, which drags the cursor only as far as it must to stay on screen,
+unless the preview shows or `App::note_input` saw a key press, click or wheel turn in the
+last 5 s; and closes the folders activity opened once `[auto_collapse] delay_seconds`
+passes after their last touch, a user fold change claiming a folder for the user. Only a
+cursor the user placed keeps its folder open; one follow dragged there does not. The tree
 view patches `theme::shimmer_style` and the sheen over a lit row's name from
-`App::touches()`. The frame tick runs only while `App::is_animating(now)` finds a lit
-touch, and one sleep wakes the loop at `App::next_collapse(now)`, so nothing runs while
-nothing is lit or waiting.
+`App::touches()`. The frame tick runs only while `App::is_animating(drawn_at)` finds a lit
+touch or a denied edit's flash in the frame on screen, so the frame that clears them is
+always drawn, and one sleep wakes the loop at `App::next_collapse(now)`, so nothing runs
+while nothing is lit, flashing or waiting.
 
 At startup `main.rs` reads `${XDG_CONFIG_HOME:-~/.config}/agent-filetree/config.toml`.
 Before logging or the terminal starts, it takes each feature's section from

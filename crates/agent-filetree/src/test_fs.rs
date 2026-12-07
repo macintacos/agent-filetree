@@ -79,7 +79,7 @@ pub fn link(name: &str, text: &str, age_secs: u64) -> DirEntry {
 
 /// The fixed instant the fixture's ages count back from.
 pub fn now() -> SystemTime {
-    SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000)
+    SystemTime::UNIX_EPOCH + Duration::from_millis(NOW_MS)
 }
 
 /// [`now`] in epoch milliseconds, as an Activity's `at`.

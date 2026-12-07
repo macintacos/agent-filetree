@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::num::NonZeroU64;
+use std::ops::Bound;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -69,10 +70,11 @@ pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
     if action != &TOGGLE_AUTO_COLLAPSE {
         return None;
     }
-    let on = !app.shimmer.auto_collapse;
-    app.shimmer.auto_collapse = on;
-    app.shimmer.opened.clear();
+    let on = app.shimmer.collapsing.is_none();
+    app.shimmer.collapsing = on.then(HashMap::new);
+
     app.notice = Some(Notice::AutoCollapse(on));
+
     Some(Flow::Redraw)
 }
 
@@ -97,11 +99,11 @@ pub(super) struct ShimmerState {
     revealed: HashMap<PathBuf, u64>,
     /// The last key press, click, drag or wheel turn.
     last_input: Option<SystemTime>,
-    /// Whether folders that activity opened close again; starts from `[auto_collapse] enabled`.
-    auto_collapse: bool,
-    /// Each folder that activity opened while auto-collapse was on, with the `at` of the last
-    /// touch below it.
-    opened: HashMap<PathBuf, u64>,
+    /// `Some` while auto-collapse is on: each folder activity opened, with the `at` of the last
+    /// touch below it. Starts from `[auto_collapse] enabled`.
+    collapsing: Option<HashMap<PathBuf, u64>>,
+    /// Whether `follow` moved the cursor since the last key press or click.
+    cursor_followed: bool,
 }
 
 impl ShimmerState {
@@ -109,8 +111,8 @@ impl ShimmerState {
         Self {
             revealed: HashMap::new(),
             last_input: None,
-            auto_collapse,
-            opened: HashMap::new(),
+            collapsing: auto_collapse.then(HashMap::new),
+            cursor_followed: false,
         }
     }
 }
@@ -118,12 +120,17 @@ impl ShimmerState {
 impl App {
     /// A fold the user changed is theirs: auto-collapse forgets it.
     pub(super) fn claim_fold(&mut self, id: NodeId) {
-        self.shimmer.opened.remove(&self.tree.path(id));
+        let path = self.tree.path(id);
+        if let Some(opened) = &mut self.shimmer.collapsing {
+            opened.remove(&path);
+        }
     }
 
-    /// A fold the user changed is theirs: auto-collapse forgets it.
+    /// Every fold is the user's now: auto-collapse forgets every folder activity opened.
     pub(super) fn claim_all_folds(&mut self) {
-        self.shimmer.opened.clear();
+        if let Some(opened) = &mut self.shimmer.collapsing {
+            opened.clear();
+        }
     }
 
     /// How long until the next folder that activity opened is due to close; `None` while none
@@ -131,8 +138,10 @@ impl App {
     pub fn next_collapse(&self, now: SystemTime) -> Option<Duration> {
         let delay = self.collapse_delay();
         self.shimmer
-            .opened
-            .values()
+            .collapsing
+            .iter()
+            .flatten()
+            .map(|(_, at)| at)
             .map(|&at| delay.saturating_sub(touch_age(at, now)))
             .min()
     }
@@ -141,29 +150,32 @@ impl App {
         Duration::from_secs(self.sections.auto_collapse.delay_seconds.get())
     }
 
+    /// Closes each folder activity opened whose last touch is `delay_seconds` old, and forgets
+    /// it, except one holding the cursor, which it only forgets.
     fn collapse_due(&mut self, now: SystemTime) {
         let delay = self.collapse_delay();
-        let due: Vec<PathBuf> = self
-            .shimmer
-            .opened
-            .iter()
-            .filter(|&(_, &at)| touch_age(at, now) >= delay)
-            .map(|(folder, _)| folder.clone())
+        let Some(opened) = &mut self.shimmer.collapsing else {
+            return;
+        };
+        let due: Vec<PathBuf> = opened
+            .extract_if(|_, &mut at| touch_age(at, now) >= delay)
+            .map(|(folder, _)| folder)
             .collect();
         if due.is_empty() {
             return;
         }
 
         let keep = self.cursor_node();
-        let cursor = keep.map(|id| self.tree.path(id));
+        let cursor = keep
+            .filter(|_| !self.shimmer.cursor_followed)
+            .map(|id| self.tree.path(id));
 
         for folder in due {
-            self.shimmer.opened.remove(&folder);
             if cursor
                 .as_ref()
                 .is_some_and(|cursor| cursor != &folder && cursor.starts_with(&folder))
             {
-                // The cursor went in, so the folder is the user's now.
+                // The user put the cursor in it, so it is theirs now.
                 continue;
             }
             if let Some(id) = self.tree.find(&folder) {
@@ -202,13 +214,15 @@ impl App {
         };
         if is_input {
             self.shimmer.last_input = Some(now);
+            self.shimmer.cursor_followed = false;
         }
     }
 
     /// Brings the live activity up to `now` before a frame: reveals each newly lit file,
-    /// keeping the cursor on its node, then scrolls the newest lit row into view unless a key
-    /// or click came within `HANDS_OFF`, and closes each folder that activity opened
-    /// `delay_seconds` after the last touch below it, unless the cursor is inside it.
+    /// keeping the cursor on its node, then, unless the preview shows or a key or click came
+    /// within `HANDS_OFF`, scrolls the newest lit row into view, which drags the cursor only as
+    /// far as it must to stay on screen; and closes each folder that activity opened
+    /// `delay_seconds` after the last touch below it, unless the user put the cursor inside it.
     pub fn advance(&mut self, now: SystemTime, fs: &impl Fs) {
         let lit = self.lit(now);
 
@@ -228,49 +242,69 @@ impl App {
         let mut lit: Vec<_> = self
             .shown_family()
             .into_iter()
-            .flat_map(|family| &family.shimmer)
+            .flat_map(|family| in_root(&family.shimmer, self.root()))
             .filter(|(_, touch)| is_lit(touch.at, now))
             .map(|(path, touch)| (path.clone(), touch.at))
             .collect();
+
         lit.sort_by_key(|&(_, at)| at);
+
         lit
     }
 
+    // ponytail: scans the shown family's touches under the root each turn of the loop; keep a
+    // newest-touch time in the store if a family's touched files ever make that slow.
+    /// Whether a shown touch under the root lights its row at `now`.
+    pub(super) fn any_lit(&self, now: SystemTime) -> bool {
+        self.touches().is_some_and(|touches| {
+            in_root(touches, self.root()).any(|(_, touch)| is_lit(touch.at, now))
+        })
+    }
+
+    /// Reveals each lit touch not yet revealed at its `at`, keeping the cursor on its node,
+    /// and records the folders the reveal opened while auto-collapse is on.
     fn reveal_lit(&mut self, lit: &[(PathBuf, u64)], fs: &impl Fs) {
         let keep = self.cursor_node();
         let mut revealed = false;
+
         for (path, at) in lit {
             if self.shimmer.revealed.get(path) == Some(at) {
                 continue;
             }
             let closed = self.closed_ancestors(path);
-            if let Err(error) = self.tree.reveal(path, fs) {
-                tracing::warn!(path = %path.display(), %error, "revealing a touched file failed");
+            if !closed.is_empty() {
+                if let Err(error) = self.tree.reveal(path, fs) {
+                    tracing::warn!(path = %path.display(), %error, "revealing a touched file failed");
+                }
+                revealed = true;
             }
-            if self.shimmer.auto_collapse {
-                self.note_opened(path, closed, *at);
-            }
+            self.note_opened(path, closed, *at);
             self.shimmer.revealed.insert(path.clone(), *at);
-            revealed = true;
         }
+
         if revealed {
             self.refresh_rows(keep);
         }
     }
 
     /// Records the `closed` folders the reveal of `path` opened, and stamps every folder
-    /// activity opened above `path` with `at`.
+    /// activity opened above `path` with `at`, while auto-collapse is on.
     fn note_opened(&mut self, path: &Path, closed: Vec<PathBuf>, at: u64) {
+        let Some(opened) = &mut self.shimmer.collapsing else {
+            return;
+        };
+
         for folder in closed {
             if self
                 .tree
                 .find(&folder)
                 .is_some_and(|id| self.tree.node(id).is_expanded())
             {
-                self.shimmer.opened.insert(folder, at);
+                opened.insert(folder, at);
             }
         }
-        for (folder, last) in &mut self.shimmer.opened {
+
+        for (folder, last) in opened {
             if path.starts_with(folder) {
                 *last = (*last).max(at);
             }
@@ -280,18 +314,24 @@ impl App {
     fn hands_on(&self, now: SystemTime) -> bool {
         self.shimmer
             .last_input
-            .is_some_and(|input| now.duration_since(input).unwrap_or_default() < HANDS_OFF)
+            .is_some_and(|input| now.duration_since(input).is_ok_and(|age| age < HANDS_OFF))
     }
 
-    /// Scrolls the newest lit path that has a row into view.
+    /// Scrolls the newest lit path that has a row into view, unless the preview shows the
+    /// cursor's file.
     fn follow(&mut self, lit: &[(PathBuf, u64)]) {
+        if self.is_preview_visible() {
+            return;
+        }
         let row = lit.iter().rev().find_map(|(path, _)| {
             let id = self.tree.find(path)?;
             self.rows.iter().position(|row| row.id == id)
         });
-        if let Some(row) = row {
-            self.view.show(row, self.rows.len());
-        }
+        let Some(row) = row else { return };
+
+        let before = self.view.cursor();
+        self.view.show(row, self.rows.len());
+        self.shimmer.cursor_followed |= self.view.cursor() != before;
     }
 
     /// The shown family's touches by absolute path, while the shimmer is on.
@@ -301,6 +341,16 @@ impl App {
         }
         self.shown_family().map(|family| &family.shimmer)
     }
+}
+
+/// The `touches` under `root`, which sort together.
+fn in_root<'a>(
+    touches: &'a BTreeMap<PathBuf, Touch>,
+    root: &'a Path,
+) -> impl Iterator<Item = (&'a PathBuf, &'a Touch)> {
+    touches
+        .range::<Path, _>((Bound::Included(root), Bound::Unbounded))
+        .take_while(move |(path, _)| path.starts_with(root))
 }
 
 #[cfg(test)]
@@ -443,13 +493,8 @@ mod tests {
 
     #[test]
     fn a_touch_reveals_its_file_and_keeps_the_cursor() {
-        let mut app = app();
-        app.set_viewport(20);
-        touch(&mut app, read_of("docs/config.md", NOW_MS));
+        let app = docs_opened_by_activity("");
 
-        app.advance(test_fs::now(), &test_fs::fixture_fs());
-
-        assert!(docs_expanded(&app));
         assert!(row_of(&app, "docs/config.md").is_some());
         assert_eq!(cursor_path(&app), Path::new(ROOT).join(".git"));
     }
@@ -483,10 +528,7 @@ mod tests {
     #[test]
     fn a_touch_is_revealed_once() {
         let fs = test_fs::fixture_fs();
-        let mut app = app();
-        app.set_viewport(20);
-        touch(&mut app, read_of("docs/config.md", NOW_MS));
-        app.advance(test_fs::now(), &fs);
+        let mut app = docs_opened_by_activity("");
 
         feed(&mut app, "6jzc", &fs);
         app.advance(test_fs::now() + Duration::from_secs(1), &fs);
@@ -544,12 +586,7 @@ mod tests {
 
     #[test]
     fn the_tree_follows_with_the_shimmer_off() {
-        let mut app = app_with_config("[shimmer]\nenabled = false\n");
-        touch(&mut app, read_of("docs/config.md", NOW_MS));
-
-        app.advance(test_fs::now(), &test_fs::fixture_fs());
-
-        assert!(docs_expanded(&app));
+        docs_opened_by_activity("[shimmer]\nenabled = false\n");
     }
 
     const AUTO_COLLAPSE_ON: &str = "[auto_collapse]\nenabled = true\n";
@@ -641,6 +678,74 @@ mod tests {
 
         assert!(docs_expanded(&app));
         assert_eq!(app.next_collapse(now + secs(10)), None);
+    }
+
+    #[test]
+    fn follow_dragging_the_cursor_in_does_not_claim_a_folder() {
+        let fs = test_fs::fixture_fs();
+        let now = test_fs::now();
+        let mut app = app_with_config(AUTO_COLLAPSE_ON);
+        app.set_viewport(3);
+        feed(&mut app, "jzcG", &fs);
+        touch(&mut app, read_of("crates/core/CLAUDE.md", NOW_MS));
+
+        app.advance(now, &fs);
+        assert!(expanded(&app, "crates"));
+        app.advance(now + secs(10), &fs);
+
+        assert!(!expanded(&app, "crates"));
+    }
+
+    #[test]
+    fn the_shown_preview_keeps_its_file_while_activity_lands() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        app.set_viewport(5);
+        app.enter_preview();
+        app.take_preview_request();
+        let before = app.preview_path().map(Path::to_path_buf);
+        touch(&mut app, read_of("modified.rs", NOW_MS));
+
+        app.advance(test_fs::now(), &fs);
+        app.take_preview_request();
+
+        assert_eq!(app.preview_path().map(Path::to_path_buf), before);
+    }
+
+    #[test]
+    fn a_folder_the_user_opened_again_is_theirs() {
+        let fs = test_fs::fixture_fs();
+        for keys in ["6jzo", "zR"] {
+            let mut app = docs_opened_by_activity(AUTO_COLLAPSE_ON);
+
+            feed(&mut app, keys, &fs);
+            app.advance(test_fs::now() + secs(60), &fs);
+
+            assert!(docs_expanded(&app), "after {keys}");
+        }
+    }
+
+    #[test]
+    fn closing_every_fold_claims_them_all() {
+        let mut app = docs_opened_by_activity(AUTO_COLLAPSE_ON);
+
+        feed(&mut app, "zM", &test_fs::fixture_fs());
+
+        assert_eq!(app.next_collapse(test_fs::now()), None);
+    }
+
+    #[test]
+    fn a_touch_outside_the_root_does_not_animate() {
+        let mut app = app();
+        touch(
+            &mut app,
+            Activity {
+                paths: vec![PathBuf::from("/elsewhere/lib.rs")],
+                ..read(NOW_MS)
+            },
+        );
+
+        assert!(!app.is_animating(test_fs::now()));
     }
 
     #[test]

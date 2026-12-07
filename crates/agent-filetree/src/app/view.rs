@@ -147,6 +147,17 @@ mod tests {
     }
 
     #[test]
+    fn showing_a_row_above_scrolls_up_to_it_and_drags_the_cursor() {
+        let mut view = View::new();
+        view.set_height(3, 10);
+        view.move_to(9, 10);
+
+        view.show(2, 10);
+
+        assert_eq!((view.offset(), view.cursor()), (2, 4));
+    }
+
+    #[test]
     fn showing_a_shown_row_changes_nothing() {
         let mut view = View::new();
         view.set_height(3, 10);
