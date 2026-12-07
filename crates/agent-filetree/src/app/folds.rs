@@ -5,38 +5,38 @@ use agent_filetree::tree::{Fs, Kind};
 
 use super::{App, Flow};
 
-pub const FOLD_CLOSE: Action = Action {
+const FOLD_CLOSE: Action = Action {
     name: "fold_close",
     default_keys: &["zc"],
     group: "Folds",
     description: "close the fold",
 };
-pub const FOLD_OPEN: Action = Action {
+const FOLD_OPEN: Action = Action {
     name: "fold_open",
     default_keys: &["zo"],
     group: "Folds",
     description: "open the fold",
 };
-pub const FOLD_TOGGLE: Action = Action {
+const FOLD_TOGGLE: Action = Action {
     name: "fold_toggle",
     default_keys: &["za"],
     group: "Folds",
     description: "toggle the fold",
 };
-pub const EXPAND_ALL: Action = Action {
+const EXPAND_ALL: Action = Action {
     name: "expand_all",
     default_keys: &["zR"],
     group: "Folds",
     description: "expand all",
 };
-pub const COLLAPSE_ALL: Action = Action {
+const COLLAPSE_ALL: Action = Action {
     name: "collapse_all",
     default_keys: &["zM"],
     group: "Folds",
     description: "collapse all",
 };
 /// The key actions this module performs.
-pub const ACTIONS: &[&Action] = &[
+pub(super) const ACTIONS: &[&Action] = &[
     &FOLD_CLOSE,
     &FOLD_OPEN,
     &FOLD_TOGGLE,
@@ -52,8 +52,8 @@ pub(super) fn perform(app: &mut App, action: &Action, fs: &impl Fs) -> Option<Fl
         a if a == &FOLD_TOGGLE => app.toggle_fold(fs),
         a if a == &EXPAND_ALL => {
             if let Err(error) = app.tree.expand_all(fs) {
-                let path = app.tree.root();
-                tracing::warn!(path = %path.display(), %error, "listing a folder failed while expanding all");
+                let root = app.tree.root().display();
+                tracing::warn!(%root, %error, "listing a folder failed while expanding all");
             }
             app.refresh_rows(app.cursor_node());
         }

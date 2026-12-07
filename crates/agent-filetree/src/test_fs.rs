@@ -97,8 +97,12 @@ pub fn fixture_fs() -> MemFs {
     MemFs {
         dirs: HashMap::from([
             (
-                PathBuf::from("/work"),
-                vec![dir("agent-filetree", 2 * HOUR), dir("other", DAY)],
+                root.parent().unwrap().to_path_buf(),
+                vec![
+                    dir("a-sibling", DAY),
+                    dir("agent-filetree", 2 * HOUR),
+                    dir("other", DAY),
+                ],
             ),
             (root.join("docs"), vec![file("config.md", 1_200, 3 * DAY)]),
             (

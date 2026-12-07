@@ -3,6 +3,7 @@
 mod folds;
 mod navigate;
 mod sort;
+mod view;
 
 use std::num::{NonZeroU16, NonZeroUsize};
 use std::path::Path;
@@ -42,13 +43,10 @@ pub struct Sections {
 /// The state views read.
 pub struct App {
     tree: Tree,
-    /// `tree.visible_rows()`; refresh after anything that changes which nodes show, their
-    /// depth, or their git status (`Row::dimmed`).
+    /// `tree.visible_rows()`; refresh with `refresh_rows` after anything that changes which
+    /// nodes show, their order, depth or git status (`Row::dimmed`).
     rows: Vec<Row>,
-    cursor: usize,
-    offset: usize,
-    /// Rows the tree view showed in the last frame, at least 1.
-    viewport: usize,
+    view: view::View,
     pending: Pending,
     help_open: bool,
     glyphs: GlyphSet,
@@ -62,9 +60,7 @@ impl App {
         Self {
             rows: tree.visible_rows(),
             tree,
-            cursor: 0,
-            offset: 0,
-            viewport: 1,
+            view: view::View::new(),
             pending: Pending::default(),
             help_open: false,
             glyphs,
@@ -86,11 +82,16 @@ impl App {
     }
 
     pub fn cursor(&self) -> usize {
-        self.cursor
+        self.view.cursor()
     }
 
     pub fn offset(&self) -> usize {
-        self.offset
+        self.view.offset()
+    }
+
+    /// Records how many rows the tree view shows, scrolling so the cursor stays on screen.
+    pub fn set_viewport(&mut self, rows: usize) {
+        self.view.set_height(rows, self.rows.len());
     }
 
     pub fn glyphs(&self) -> &'static Glyphs {
@@ -133,21 +134,19 @@ impl App {
     }
 
     fn cursor_node(&self) -> Option<NodeId> {
-        self.rows.get(self.cursor).map(|row| row.id)
+        self.rows.get(self.view.cursor()).map(|row| row.id)
     }
 
     /// Refreshes `rows` from the tree, puts the cursor on `keep` or its nearest visible
-    /// ancestor, and scrolls it into view.
+    /// ancestor, and scrolls it into view; otherwise the cursor keeps its index, clamped to
+    /// the rows.
     fn refresh_rows(&mut self, keep: Option<NodeId>) {
         self.rows = self.tree.visible_rows();
 
         let row = std::iter::successors(keep, |&id| self.tree.parent(id))
-            .find_map(|id| self.rows.iter().position(|row| row.id == id));
-        if let Some(row) = row {
-            self.cursor = row;
-        }
-
-        self.keep_cursor_in_view();
+            .find_map(|id| self.rows.iter().position(|row| row.id == id))
+            .unwrap_or(self.view.cursor());
+        self.view.move_to(row, self.rows.len());
     }
 
     /// Expands `id`, logging a listing error.
@@ -472,7 +471,7 @@ mod tests {
             "navigate_up",
             "",
             "-",
-            "Redraw work cursor=0 agent-filetree offset=0 rows=2",
+            "Redraw work cursor=1 agent-filetree offset=0 rows=3",
         ),
         (
             "fold_close",

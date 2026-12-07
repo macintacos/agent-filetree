@@ -16,6 +16,8 @@ How to edit it:
 - Keep the `## Defaults` block equal to the code's defaults: `main.rs`'s
   `the_documented_config_is_the_default` loads it and compares.
 - Give every key a `## Config keys` row and every key action a `## Key actions` row with
-  its default keys. No test checks the tables.
+  its default keys. `main.rs`'s `every_action_is_documented` fails when an action has no
+  `## Key actions` row or no `[keymap]` entry in `## Defaults`; nothing checks the
+  `## Config keys` table.
 
 After the edit, run `mise run lint`.

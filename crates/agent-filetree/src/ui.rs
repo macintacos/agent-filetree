@@ -39,7 +39,8 @@ impl Section for Feed {
 }
 
 /// Draws the header, tree, activity feed and footer, and the help overlay over them when it is
-/// open; `now` dates the tree's ages.
+/// open; `now` dates the tree's ages. Records the tree area's height with `App::set_viewport`,
+/// so scrolling knows the page size.
 pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     let [header, tree, feed, footer] = Layout::vertical([
         Constraint::Length(1),
@@ -70,6 +71,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
         frame.render_widget(
             Help {
                 keymap: app.keymap(),
+                glyphs: app.glyphs(),
             },
             frame.area(),
         );
@@ -110,11 +112,12 @@ mod tests {
     use agent_filetree::keymap::Keymap;
     use agent_filetree::theme::GlyphSet;
     use agent_filetree::tree::{SortOrder, Tree};
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
     use super::{Feed, draw, root_name};
-    use crate::app::{App, Sections, actions};
+    use crate::app::{App, Sections, actions, flow_for_input};
     use crate::test_fs::{self, MemFs};
 
     fn render(app: &mut App) -> Terminal<TestBackend> {
@@ -146,6 +149,18 @@ mod tests {
         let terminal = render(&mut app(test_fs::fixture()));
 
         insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn drawing_sizes_the_scroll_to_the_tree_area() {
+        let mut app = app(test_fs::fixture());
+        let g = Event::Key(KeyEvent::new(KeyCode::Char('G'), KeyModifiers::NONE));
+
+        render(&mut app);
+        flow_for_input(&mut app, &g, &MemFs::default());
+
+        // 12 rows less the header, the default 5-row feed and the footer.
+        assert_eq!(app.offset(), app.rows().len() - 5);
     }
 
     #[test]

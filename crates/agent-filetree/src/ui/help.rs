@@ -1,11 +1,11 @@
 //! The `?` overlay: every key action, its keys and what it does, by group.
 
 use agent_filetree::keymap::{Action, Keymap};
-use agent_filetree::theme;
+use agent_filetree::theme::{self, Glyphs};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Flex, Layout, Rect};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Clear, Padding, Paragraph, Widget};
+use ratatui::widgets::{Block, Clear, Padding, Paragraph, Widget};
 
 /// Fills the keys column of an action with no keys.
 const UNBOUND: &str = "unbound";
@@ -14,6 +14,7 @@ const UNBOUND: &str = "unbound";
 /// its content and clipped to the area.
 pub struct Help<'a> {
     pub keymap: &'a Keymap,
+    pub glyphs: &'a Glyphs,
 }
 
 impl Widget for Help<'_> {
@@ -30,7 +31,7 @@ impl Widget for Help<'_> {
             .areas(area);
 
         let block = Block::bordered()
-            .border_type(BorderType::Rounded)
+            .border_set(self.glyphs.border)
             .border_style(theme::MUTED)
             .padding(Padding::horizontal(1))
             .title(" Help ")
@@ -130,6 +131,13 @@ mod tests {
     }
 
     #[test]
+    fn the_text_glyph_set_draws_the_overlay_in_ascii() {
+        let text = render_open(&mut app_with_config(test_fs::fixture(), ""));
+
+        assert!(text.is_ascii(), "{text}");
+    }
+
+    #[test]
     fn a_remapped_key_shows_in_the_overlay() {
         let text = render_open(&mut app_with_config(
             test_fs::fixture(),
@@ -140,8 +148,9 @@ mod tests {
             .lines()
             .find(|line| line.contains("move down"))
             .unwrap_or_else(|| panic!("no `move down` line in\n{text}"));
-        let inside = line.split('│').nth(1).unwrap_or_default();
-        assert!(inside.contains("<C-n>"), "{line}");
-        assert!(!inside.contains('j'), "{line}");
+        let row = &line[line.find(" move down").unwrap()..];
+        let keys = line[..line.len() - row.len()].rsplit('|').next().unwrap();
+        assert!(keys.contains("<C-n>"), "{line}");
+        assert!(!keys.contains('j'), "{line}");
     }
 }

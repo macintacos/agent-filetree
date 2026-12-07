@@ -145,6 +145,6 @@ yet live in `src/settings.rs` until their features land. The keys are listed in
 `app::actions()` collects each feature module's `ACTIONS` for `Keymap::load`.
 `Keymap::press` matches each key against `App`'s pending keys and count, and fires an
 action once a sequence completes; `App::perform` hands the action to each feature module
-in turn. `src/ui/help.rs` draws the `?` help overlay from the keymap's bindings. After a
-key that redraws, the event loop submits the tree's new scan requests, so folders expanded
-later get their sizes and line counts.
+in turn. `src/ui/help.rs` draws the `?` help overlay from the keymap's bindings. Before
+each redraw, the event loop submits the tree's new scan requests, so folders a key or
+event expands get their sizes and line counts.

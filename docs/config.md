@@ -91,7 +91,7 @@ default keys:
 | `scroll_down` | `<C-e>` | scrolls the view down a row; the cursor moves only to stay on screen |
 | `scroll_up` | `<C-y>` | scrolls the view up a row; the cursor moves only to stay on screen |
 | `close_node` | `h` | collapses the folder under the cursor, or moves to its parent folder |
-| `open` | `l`, `<CR>` | expands the folder under the cursor; on a file it waits for the preview (EXC-2487) |
+| `open` | `l`, `<CR>` | expands the folder under the cursor; does nothing on a file until the preview lands (EXC-2487) |
 | `navigate_up` | `-` | roots the tree one folder up; does nothing at `/` |
 | `fold_close` | `zc` | collapses the folder under the cursor, or its parent folder and moves there |
 | `fold_open` | `zo` | expands the folder under the cursor |
@@ -120,8 +120,8 @@ Keys are written in vim's notation, one string per key sequence:
 - A plain character is that key, and its case matters: `G` is Shift+g. Several keys in one
   string are a sequence pressed in order, such as `gg` or `g<Tab>`. A sequence fires on
   its last key, and a key that continues no sequence starts over, tried on its own. A
-  sequence that starts or equals another action's, or that starts with `1` to `9`, is an
-  error, since it could never fire.
+  sequence that equals or starts another bound sequence is an error, since the longer one
+  could never fire, and so is one that starts with `1` to `9`, which types a count.
 - A named key goes in angle brackets, case ignored: `<Esc>`, `<CR>` (or `<Enter>`,
   `<Return>`), `<Tab>`, `<BS>` (or `<Backspace>`), `<Space>`, `<Del>` (or `<Delete>`),
   `<Insert>`, `<Up>`, `<Down>`, `<Left>`, `<Right>`, `<Home>`, `<End>`, `<PageUp>`,

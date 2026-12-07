@@ -26,7 +26,7 @@ const PARENT_POLL: Duration = Duration::from_millis(500);
 
 /// Draws `app`, then redraws only when input, an event or an animation frame asks for it,
 /// until one of them asks to quit, a producer in `producers` fails, or the terminal hangs up
-/// mid-draw. Rows an input reveals are queued on `scanner`.
+/// mid-draw. Before each draw, the tree's new scan requests are queued on `scanner`.
 pub async fn run(
     terminal: &mut DefaultTerminal,
     app: &mut App,
@@ -40,6 +40,10 @@ pub async fn run(
     let mut needs_redraw = true;
     loop {
         if needs_redraw {
+            // ponytail: walks every visible row per redraw; queue jobs where rows change if slow.
+            for job in app.take_scan_requests() {
+                scanner.submit(job);
+            }
             match terminal.draw(|frame| ui::draw(frame, app, SystemTime::now())) {
                 Ok(_) => {}
                 Err(error) if terminal_gone(&error) => {
@@ -52,15 +56,7 @@ pub async fn run(
         }
         let flow = tokio::select! {
             input = input.next() => match input {
-                Some(input) => {
-                    let flow = flow_for_input(app, &input.context("reading terminal input")?, &RealFs);
-                    if flow == Flow::Redraw {
-                        for job in app.take_scan_requests() {
-                            scanner.submit(job);
-                        }
-                    }
-                    flow
-                }
+                Some(input) => flow_for_input(app, &input.context("reading terminal input")?, &RealFs),
                 None => Flow::Quit,
             },
             Some(event) = events.recv() => {

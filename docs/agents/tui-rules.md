@@ -23,7 +23,8 @@ These rules govern the companion's rendering, keymap, theme and view tests in
   `gg`/`G`, folds with `z`), and every binding is remappable. A feature declares its key
   actions as `keymap::Action` constants in its own module, lists its `ACTIONS` in
   `app::actions()`, and adds its dispatch to `App::perform`. No default may start or equal
-  another action's sequence. It adds its config section in its own module too, as a
+  another action's sequence. `Keymap::load` rejects the conflict, so every test that loads
+  the keymap fails. It adds its config section in its own module too, as a
   `config::Section` that `main.rs` takes.
 
 ## Theme and design

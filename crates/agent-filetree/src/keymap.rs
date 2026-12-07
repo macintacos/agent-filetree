@@ -185,7 +185,8 @@ impl FromStr for KeySequence {
 }
 
 impl KeySequence {
-    /// One key event per key, as a terminal would report the sequence typed.
+    /// One key event per key, in the keymap's normalized form, which `Key::from` reads back
+    /// unchanged.
     pub fn events(&self) -> impl Iterator<Item = KeyEvent> + '_ {
         self.0
             .iter()
@@ -293,7 +294,7 @@ impl Keymap {
         let key = Key::from(event);
 
         if pending.keys.is_empty()
-            && let Some(digit) = count_digit(key, pending.count.is_some())
+            && let Some(digit) = count_digit(key, pending.count)
         {
             let count = pending.count.map_or(0, NonZeroUsize::get);
             pending.count = NonZeroUsize::new(count.saturating_mul(10).saturating_add(digit));
@@ -352,18 +353,20 @@ pub struct Pending {
 /// An action a completed key sequence triggers, with the count typed before it.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Fired {
+    /// The action the sequence completed.
     pub action: &'static Action,
+    /// The count typed before it; `None` when none was.
     pub count: Option<NonZeroUsize>,
 }
 
-/// The digit `key` adds to a count: `1`–`9` start one, and `0` only continues one.
-fn count_digit(key: Key, counting: bool) -> Option<usize> {
+/// The digit `key` adds to `count`: `1`–`9` start one, and `0` only continues one.
+fn count_digit(key: Key, count: Option<NonZeroUsize>) -> Option<usize> {
     let KeyCode::Char(c) = key.code else {
         return None;
     };
     let digit = usize::try_from(c.to_digit(10)?).ok()?;
 
-    (key.modifiers.is_empty() && (digit != 0 || counting)).then_some(digit)
+    (key.modifiers.is_empty() && (digit != 0 || count.is_some())).then_some(digit)
 }
 
 /// Rejects a sequence that another one equals or starts, since the longer could never fire,
@@ -383,7 +386,7 @@ fn check_conflicts(bindings: &[Binding]) -> Result<(), String> {
         if keys
             .0
             .first()
-            .and_then(|&key| count_digit(key, false))
+            .and_then(|&key| count_digit(key, None))
             .is_some()
         {
             return Err(format!(

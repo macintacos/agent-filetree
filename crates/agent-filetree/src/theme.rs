@@ -1,6 +1,7 @@
 //! Every colour, style and glyph a view draws comes from here.
 
 use ratatui::style::{Color, Modifier, Style};
+use ratatui::symbols::border;
 
 use crate::tree::{GitStatus, SymlinkTarget};
 
@@ -67,6 +68,8 @@ pub struct Glyphs {
     pub pending: &'static str,
     /// A truncated name.
     pub ellipsis: &'static str,
+    /// The help overlay's frame.
+    pub border: border::Set<'static>,
     badges: Badges,
     /// File name or extension, then its icon.
     file_types: &'static [(&'static str, &'static str)],
@@ -144,6 +147,7 @@ static NERD: Glyphs = Glyphs {
     guide: "\u{2502}",         // box drawings light vertical
     pending: "\u{2026}",       // horizontal ellipsis
     ellipsis: "\u{2026}",      // horizontal ellipsis
+    border: border::ROUNDED,
     badges: Badges {
         read: "\u{f06e}",      // nf-fa-eye
         edited: "\u{f040}",    // nf-fa-pencil
@@ -190,6 +194,7 @@ static PLAIN: Glyphs = Glyphs {
     guide: "\u{2502}",         // box drawings light vertical
     pending: "\u{2026}",       // horizontal ellipsis
     ellipsis: "\u{2026}",      // horizontal ellipsis
+    border: border::ROUNDED,
     badges: Badges {
         read: "\u{25cb}",      // white circle
         edited: "\u{270e}",    // lower right pencil
@@ -211,6 +216,16 @@ static TEXT: Glyphs = Glyphs {
     guide: "|",
     pending: ".",
     ellipsis: "~",
+    border: border::Set {
+        top_left: "+",
+        top_right: "+",
+        bottom_left: "+",
+        bottom_right: "+",
+        vertical_left: "|",
+        vertical_right: "|",
+        horizontal_top: "-",
+        horizontal_bottom: "-",
+    },
     badges: Badges {
         read: "R",
         edited: "E",
