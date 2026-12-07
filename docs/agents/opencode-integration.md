@@ -67,6 +67,12 @@ These rules govern the OpenCode adapter in the Rust crates, the reporter plugin 
 - **Survive hot reload.** OpenCode reloads a plugin when its source or options change:
   `setup` runs again and closures reset. Keep state that must outlive a reload, such as
   the companion's pane handle, in `ctx.storage.memory`.
+- **Poll the route for Focus.** No event fires when the TUI moves between sessions,
+  subagent sessions and home, so the reporter reads `ctx.ui.router.current()` every 100
+  ms. `session.created` only lets it publish a new session sooner.
+- **Clean up in the function `setup` returns.** OpenCode calls it before a reload's new
+  `setup`, and when the TUI exits on `/exit` or SIGHUP. Close sockets and timers there,
+  never in `process.on("exit")`, whose listeners pile up across reloads.
 
 ## Guards and context
 

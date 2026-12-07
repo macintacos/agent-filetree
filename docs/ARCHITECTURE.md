@@ -46,8 +46,9 @@ writes it and the guards plugin reads it, and both find it the same way:
   default APFS.
 
 `tests/fixtures/contracts/` holds valid and invalid Focus and guard-file examples and
-repo-key vectors. `cargo test -p agent-filetree-core` checks them, and EXC-2463 and
-EXC-2465 make the plugins' `bun test` check the same files.
+repo-key vectors. `cargo test -p agent-filetree-core` checks them, and the reporter's
+`bun test` checks the Focus examples. EXC-2465 will make the guards plugin's `bun test`
+check the guard-file examples and repo-key vectors.
 
 ## OpenCode adapter
 
@@ -64,12 +65,37 @@ commands, and EXC-2461 backfills sessions whose `session.created` was missed.
 
 ## Reporter plugin: `plugins/opencode/reporter`
 
-The reporter runs inside the OpenCode TUI as a plugin. It polls the pane's route,
-publishes Focus as newline-delimited JSON on a unix socket per pane under
-`${XDG_STATE_HOME:-~/.local/state}/agent-filetree/`, and keeps a state file there as a
-cold-start fallback. The same socket carries the companion's requests back to the TUI,
-such as a toast. Its `/filetree` command opens and closes the companion's split. It lands
-in Phase 4 (EXC-2463, EXC-2464).
+The reporter runs inside the OpenCode TUI as a plugin, `tui.ts`, and publishes the Focus
+of its pane. Its pane id is the TUI process's own `REX_BLOCK`; without one, it publishes
+nothing. No event fires when the TUI navigates, so it reads `ctx.ui.router.current()`
+every 100 ms, and reads it at once on `session.created`. When the session, its root or its
+directory changes, it publishes a new Focus, built in `focus.ts`. `sessionId` and
+`rootSessionId` are null on the home screen, and `directory` falls back to the TUI's cwd
+until the session is synced.
+
+`channel.ts` publishes each Focus on two channels in
+`${XDG_STATE_HOME:-~/.local/state}/agent-filetree/`, a directory it keeps at mode 0700. As
+for the companion, `XDG_STATE_HOME` counts only when it is set and absolute.
+
+- `<name>.sock` is a unix socket at mode 0600. It sends each Focus as one line of JSON,
+  and sends the last one to each client as it connects. The reporter removes it when the
+  TUI exits.
+- `<name>.json` is a state file at mode 0600 holding the last Focus, replaced atomically
+  through `<name>.json.tmp`. It outlives the TUI, so a reader ignores it when its `pid` is
+  no longer running. The reporter never sets `ended`: its cleanup also runs on a hot
+  reload, so it can't tell a reload from an exit, and readers rely on `pid` instead.
+
+`<name>` is the pane id with every character outside `A-Za-z0-9_.-` replaced by `_`, so
+the pane `block:<uuid>` becomes `block_<uuid>`. When the socket path would pass 103 bytes,
+macOS's limit, `<name>` is instead the first 16 hex digits of the SHA-256 of the pane id.
+When the `agent-filetree` state directory itself is longer than 81 bytes, even the hashed
+path is too long, and the reporter fails to start. A hot reload closes the socket and
+opens a new one at the same path, so a client reconnects when its connection drops. The
+last Focus survives the reload in `ctx.storage.memory`.
+
+The same socket will carry the companion's requests back to the TUI, such as a toast, and
+a `/filetree` command will open and close the companion's split. Both land in Phase 4
+(EXC-2464).
 
 ## Guards plugin: `plugins/opencode/guards`
 

@@ -120,6 +120,19 @@ OPENCODE_CLI_CONFIG_CONTENT='{"plugins":["/path/to/agent-filetree/plugins/openco
 
 Run only an `opencode` CLI whose version matches your shared service's.
 
+The reporter publishes its pane's Focus only inside Rex, whose `REX_BLOCK` names the pane.
+To watch it, connect to the pane's socket, which prints one line of JSON per change,
+starting with the current one:
+
+```sh
+nc -U "${XDG_STATE_HOME:-$HOME/.local/state}/agent-filetree/block_<uuid>.sock"
+```
+
+`<uuid>` is the pane's block id after `block:`. The state file beside it,
+`block_<uuid>.json`, holds the last Focus. When the socket path would pass 103 bytes, the
+files are named after a hash of the pane id instead, as `docs/ARCHITECTURE.md` § Reporter
+plugin describes.
+
 The guards plugin is a server plugin, so the private server loads it from the `plugins`
 list in its `opencode.jsonc`, as a directory path.
 
