@@ -11,3 +11,4 @@ mod shell;
 mod support;
 mod tree;
 mod version;
+mod watch;
