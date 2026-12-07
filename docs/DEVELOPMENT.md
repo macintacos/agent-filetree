@@ -70,7 +70,7 @@ loads guards and exports the reporter's config to the command it runs.
 | `mise run try` | an OpenCode TUI on your shared service with this repo's reporter loaded; local only |
 | `mise run opencode-sandbox` | a throwaway private `opencode serve` with the guards plugin loaded; local only |
 | `mise run opencode-turn` | one cheap-model `opencode run` turn inside the sandbox, printing its NDJSON; local only |
-| `mise run test-opencode` | the live test: one turn in a fresh sandbox must emit tool events on its SSE stream, three guard turns must be denied or asked, and the companion must stream live events through `--service-file` on a fifth turn, and a context send must reach the session as `session.instructions.updated` on a sixth; local only, not part of `check` or CI |
+| `mise run test-opencode` | the live test: one turn in a fresh sandbox must emit tool events on its SSE stream, three guard turns must be denied or asked, and the companion must stream live events through `--service-file` on a fifth turn, and a context send must reach the session as `session.instructions.updated` on a sixth, and a guard the companion writes must deny an edit the companion then sees on a seventh; local only, not part of `check` or CI |
 
 ## Running against a private OpenCode server
 
@@ -133,8 +133,10 @@ guard directory must be denied, and a shell command naming a guarded path must a
 then runs the companion's live test, which follows the sandbox through `--service-file`
 across a fifth turn, and its context-send test, which puts an instructions entry on a new
 session and drives a sixth turn until the server reports `session.instructions.updated`.
-Last, it checks your shared service file is unchanged. It spends six model turns, so it
-stays out of `check` and CI.
+Its companion-written guard test then guards a file through `guards::open` and
+`guards::toggle` and drives a seventh turn until the companion follows the edit's denial,
+with the plugin's reason. Last, it checks your shared service file is unchanged. It spends
+seven model turns, so it stays out of `check` and CI.
 
 The companion reads the default service file,
 `${XDG_STATE_HOME:-~/.local/state}/opencode/service.json`. Its `--service-file <path>`

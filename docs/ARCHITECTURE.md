@@ -176,7 +176,10 @@ user level, in the global `opencode.jsonc`.
   sub-commands whose words resolve under one, asks before every edit in the worktree while
   the guard file is invalid, and never weakens a deny already set.
 
-Setting guards from the tree lands in Phase 10 (EXC-2491).
+The companion sets guards from the tree: `src/guards.rs` opens a tree root's guard file,
+keyed by the worktree root as the plugin keys it, and toggles entries with `write_atomic`;
+`src/app/guard.rs` queues the toggle and the event loop performs it. A denied Activity
+flashes its row.
 
 ## Companion: `crates/agent-filetree`
 
@@ -261,7 +264,9 @@ path, normal exit and the panic hook in `logging.rs`, turns it off. The loop rou
 `flow_for_input`; `ui::draw` records the areas it hit-tests with `App::set_areas`.
 `src/app/context.rs` queues a `ContextJob` that `event_loop::spawn_context` hands to
 `opencode::send_context`, which debounces it and puts or removes the session's
-`agent-filetree` instructions entry.
+`agent-filetree` instructions entry. `src/app/guard.rs` binds `x`, queues a `GuardToggle`
+and a guards open on each re-root for the loop, and holds the guards and a denied edit's
+flash.
 
 The preview's core is the library's `preview` module (`src/preview.rs` and
 `src/preview/`). It reads at most the first 1 MiB of a file, spots binaries by a NUL in

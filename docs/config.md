@@ -203,6 +203,13 @@ or clear fails, the footer says why: "no session to send context to" on the home
 or "context not updated:" followed by "OpenCode isn't running", "can't reach OpenCode" or
 "OpenCode answered" and the status code.
 
+`x` guards the marked paths, or else the cursor row's, so the guards plugin denies the
+agent's edits there; pressing it again when every one is guarded unguards them. A guarded
+row shows a lock after its name, dimmed on rows under a guarded folder, and the footer
+shows "N guarded". When the agent's edit is denied, its row flashes for two seconds and
+the feed shows the reason. Guards live in the guards plugin's guard file, one per repo
+outside the worktree, so they survive a companion restart.
+
 ## Jumping to a recent folder
 
 `zi` opens a picker of up to 10 recent folders, leaving out the root shown now. In the
