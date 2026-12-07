@@ -239,9 +239,9 @@ impl Family {
         };
 
         for path in &activity.paths {
-            let lit = self.shimmer.entry(path.clone()).or_insert(touch);
-            if touch.at >= lit.at {
-                *lit = touch;
+            let last_touch = self.shimmer.entry(path.clone()).or_insert(touch);
+            if touch.at >= last_touch.at {
+                *last_touch = touch;
             }
         }
     }

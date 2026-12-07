@@ -587,24 +587,24 @@ fn read_in(root: &str, call: &str, path: &str) -> Activity {
 
 #[test]
 fn lost_events_end_their_agents_calls_in_progress() {
-    let c1 = record("a", "c1", Phase::Started);
-    let c2 = Activity {
+    let opencode_call = record("a", "c1", Phase::Started);
+    let claude_call = Activity {
         agent: Agent::ClaudeCode,
         ..record("b", "c2", Phase::Started)
     };
-    let mut store = fold(&[c1.clone(), c2]);
+    let mut store = fold(&[opencode_call.clone(), claude_call]);
 
     store.events_lost(Agent::Opencode);
     assert_eq!(outcomes(&store, "a"), [Outcome::Unknown]);
     assert_eq!(outcomes(&store, "b"), [Outcome::InProgress]);
 
-    store.apply(&c1);
+    store.apply(&opencode_call);
     assert_eq!(outcomes(&store, "a"), [Outcome::Unknown]);
 
     store.apply(&Activity {
         phase: Phase::Succeeded,
         at: 30,
-        ..c1
+        ..opencode_call
     });
     assert_eq!(outcomes(&store, "a"), [Outcome::Succeeded]);
 }
@@ -639,7 +639,7 @@ fn switching_families_ends_calls_in_progress_and_keeps_each_familys_badges() {
 
 #[test]
 fn using_a_family_again_keeps_it_from_eviction() {
-    let fill = || {
+    let full_store = || {
         let mut store = Store::default();
         for i in 1..=FAMILIES {
             store.apply(&read_in(&format!("root-{i}"), "c", "/w/a"));
@@ -647,13 +647,13 @@ fn using_a_family_again_keeps_it_from_eviction() {
         store
     };
 
-    let mut reapplied = fill();
+    let mut reapplied = full_store();
     reapplied.apply(&read_in("root-1", "c2", "/w/b"));
     reapplied.apply(&read_in("root-21", "c", "/w/a"));
     assert!(reapplied.family("root-1").is_some());
     assert!(reapplied.family("root-2").is_none());
 
-    let mut reshown = fill();
+    let mut reshown = full_store();
     reshown.show("root-1");
     reshown.show("root-2");
     reshown.apply(&read_in("root-21", "c", "/w/a"));
