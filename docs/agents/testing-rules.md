@@ -29,8 +29,8 @@ repo root (added by EXC-2455), and the servers tests run against.
 ## OpenCode in tests
 
 - **Replay streams through the fake SSE server.** Adapter tests replay a recorded
-  server-sent events (SSE) stream through the fake server EXC-2458 adds, rather than
-  calling a live OpenCode.
+  server-sent events (SSE) stream from `tests/fixtures/opencode/` through `FakeOpenCode`
+  in `crates/agent-filetree/tests/it/support.rs`, rather than calling a live OpenCode.
 
 ## Live OpenCode tests
 
@@ -45,3 +45,6 @@ repo root (added by EXC-2455), and the servers tests run against.
   under it; a session made elsewhere stays in your OpenCode database.
 - **Keep the password out of output and fixtures.** The service file and the command's env
   hold it, and fixtures are public.
+- **Mark live Rust tests `#[ignore]`.** Give the attribute a reason, read the sandbox from
+  `OPENCODE_SANDBOX_SERVICE_FILE`, and run the test from `.mise/tasks/test-opencode` with
+  `--ignored --exact`, so `cargo test` and CI skip it.

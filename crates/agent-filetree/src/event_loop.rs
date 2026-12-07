@@ -1,8 +1,10 @@
 //! The companion's async loop and the producers that feed it events.
 
 use std::io;
+use std::path::PathBuf;
 use std::time::Duration;
 
+use agent_filetree::opencode::{self, StreamLimits, Update};
 use anyhow::Context;
 use crossterm::event::Event;
 use futures_util::{Stream, StreamExt};
@@ -92,6 +94,38 @@ pub fn spawn_parent_watch(
             if parent_gone(kill(parent, None)) {
                 let _ = events.send(AppEvent::ParentExited).await;
                 return;
+            }
+        }
+    });
+}
+
+/// Follows the `OpenCode` service `service_file` names, sending each connection change as
+/// `Connection`, and logs each event's type at debug; `tests/it/lifecycle.rs` waits for
+/// those log lines.
+pub fn spawn_opencode(
+    producers: &mut JoinSet<()>,
+    service_file: PathBuf,
+    events: mpsc::Sender<AppEvent>,
+) {
+    let (updates_tx, mut updates) = mpsc::channel(64);
+    producers.spawn(opencode::follow(
+        service_file,
+        StreamLimits::DEFAULT,
+        updates_tx,
+    ));
+    producers.spawn(async move {
+        while let Some(update) = updates.recv().await {
+            match update {
+                Update::State(state) => {
+                    if events.send(AppEvent::Connection(state)).await.is_err() {
+                        return;
+                    }
+                }
+                // TODO: map events to Activity (EXC-2459). Keep logging each type at debug:
+                // tests/it/lifecycle.rs waits for event types in the log.
+                Update::Event(event) => {
+                    tracing::debug!(event_type = event["type"].as_str(), "OpenCode event");
+                }
             }
         }
     });

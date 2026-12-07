@@ -1,6 +1,8 @@
+use std::env;
 use std::fs::{self, File};
 use std::io::{PipeReader, PipeWriter, Read, Write};
 use std::os::fd::{AsFd, AsRawFd};
+use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
@@ -12,6 +14,8 @@ use nix::sys::select::{FdSet, select};
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
 use tempfile::TempDir;
+
+use crate::support::{FakeOpenCode, assert_secret_absent};
 
 const LEAVE_ALTERNATE_SCREEN: &str = "\x1b[?1049l";
 /// The header shows the root directory's name once the first frame is drawn.
@@ -128,6 +132,22 @@ impl Companion {
             }
             assert!(Instant::now() < deadline, "still running after {within:?}");
             thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Waits until the log contains `text`, and returns the log.
+    fn wait_for_log(&self, text: &str, within: Duration) -> String {
+        let deadline = Instant::now() + within;
+        loop {
+            let log = self.log();
+            if log.contains(text) {
+                return log;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "no {text:?} in the log after {within:?}: {log}"
+            );
+            thread::sleep(Duration::from_millis(50));
         }
     }
 
@@ -305,4 +325,63 @@ fn writes_its_log_under_xdg_state_home() {
         log.contains("starting") && log.contains("pane=\"test-pane\""),
         "{log}"
     );
+}
+
+#[test]
+fn follows_the_service_file_flag_without_logging_the_password() {
+    const PASSWORD: &str = "sentinel-5d1e8b";
+    let server = FakeOpenCode::start(
+        PASSWORD,
+        b"data: {\"id\":\"evt_1\",\"type\":\"server.connected\",\"data\":{}}\n\n",
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let service_file = dir.path().join("service.json");
+    server.write_service_file(&service_file);
+    let mut companion = Companion::start(
+        &[
+            "--service-file",
+            service_file.to_str().unwrap(),
+            "--log-level",
+            "trace",
+        ],
+        &[],
+    );
+    companion.wait_for_first_frame();
+
+    companion.wait_for_log("server.connected", Duration::from_secs(5));
+    companion.press(b"q");
+    assert!(companion.wait_for_exit(Duration::from_secs(2)).success());
+
+    let log = companion.log();
+    assert!(log.contains("Connected"), "{log}");
+    assert_secret_absent(&log, PASSWORD);
+}
+
+#[test]
+#[ignore = "live: needs the private OpenCode server that mise run test-opencode starts"]
+fn streams_live_events_from_a_private_server() {
+    let service_file =
+        env::var("OPENCODE_SANDBOX_SERVICE_FILE").expect("run it through mise run test-opencode");
+    let project = PathBuf::from(
+        env::var("OPENCODE_SANDBOX_DIR").expect("run it through mise run test-opencode"),
+    );
+    fs::write(project.join("note.txt"), "plum\n").unwrap();
+    let mut companion = Companion::start(
+        &["--service-file", &service_file, "--log-level", "debug"],
+        &[],
+    );
+    companion.wait_for_first_frame();
+    companion.wait_for_log("Connected", Duration::from_secs(10));
+
+    let turn = Command::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../.mise/tasks/opencode-turn"
+    ))
+    .arg("Read note.txt with your read tool and reply with only the word in it.")
+    .stdout(Stdio::null())
+    .status()
+    .unwrap();
+    assert!(turn.success(), "{turn:?}");
+
+    companion.wait_for_log("session.tool.success", Duration::from_secs(30));
 }

@@ -1,4 +1,6 @@
-//! Shared fixture git repo for integration tests.
+//! Shared fixtures for integration tests: a git repo and a fake `OpenCode` service.
+//!
+//! [`FakeOpenCode`] serves a recorded event stream on 127.0.0.1 behind Basic auth.
 //!
 //! [`fixture_repo`] builds, on branch `main`:
 //!
@@ -10,9 +12,16 @@
 //! - untracked: `untracked.txt`; ignored: `ignored.log`.
 
 use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::os::unix::fs::symlink;
 use std::path::Path;
 use std::process::{Command, Output};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+
+use base64::prelude::{BASE64_STANDARD, Engine as _};
 
 const PNG: [u8; 70] = [
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
@@ -155,4 +164,125 @@ fn fixture_repo_ignores_an_inherited_git_dir() {
         snapshot(&["branch", "--list"]),
     );
     assert_eq!(before, after);
+}
+
+/// The Basic auth credential the service expects for `password`.
+fn basic_credential(password: &str) -> String {
+    BASE64_STANDARD.encode(format!("opencode:{password}"))
+}
+
+/// Asserts `text` holds `password` neither in plain text nor as its Basic credential.
+pub fn assert_secret_absent(text: &str, password: &str) {
+    assert!(!text.contains(password), "{text}");
+    assert!(!text.contains(&basic_credential(password)), "{text}");
+}
+
+/// A fake `OpenCode` service on 127.0.0.1. `GET /api/event` with Basic auth for `opencode`
+/// and its password gets `stream` as a server-sent events body, and the connection then
+/// stays open until the fake drops, which closes it as a stopping service does. Any other
+/// request gets the service's 401.
+pub struct FakeOpenCode {
+    addr: SocketAddr,
+    password: String,
+    subscriptions: Arc<AtomicUsize>,
+    stopping: Arc<AtomicBool>,
+    open_connections: Arc<Mutex<Vec<TcpStream>>>,
+    accept_loop: Option<JoinHandle<()>>,
+}
+
+impl FakeOpenCode {
+    pub fn start(password: &str, stream: &'static [u8]) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let auth = format!("Basic {}", basic_credential(password));
+        let subscriptions = Arc::new(AtomicUsize::new(0));
+        let stopping = Arc::new(AtomicBool::new(false));
+        let open_connections = Arc::new(Mutex::new(Vec::new()));
+        let accept_loop = thread::spawn({
+            let subscriptions = Arc::clone(&subscriptions);
+            let stopping = Arc::clone(&stopping);
+            let open_connections = Arc::clone(&open_connections);
+            move || {
+                for conn in listener.incoming() {
+                    if stopping.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    let Ok(conn) = conn else { continue };
+                    if answer(&conn, &auth, stream, &subscriptions) {
+                        open_connections.lock().unwrap().push(conn);
+                    }
+                }
+            }
+        });
+        Self {
+            addr,
+            password: password.to_owned(),
+            subscriptions,
+            stopping,
+            open_connections,
+            accept_loop: Some(accept_loop),
+        }
+    }
+
+    pub fn url(&self) -> String {
+        format!("http://{}", self.addr)
+    }
+
+    /// How many authorized subscriptions this fake has answered.
+    pub fn subscriptions(&self) -> usize {
+        self.subscriptions.load(Ordering::SeqCst)
+    }
+
+    /// Writes a service file naming this fake, replacing `path` in one step.
+    pub fn write_service_file(&self, path: &Path) {
+        let json = format!(
+            r#"{{"id":"fake","version":"2.4.5","url":"{}","pid":1,"password":"{}"}}"#,
+            self.url(),
+            self.password
+        );
+        let staged = path.with_extension("staged");
+        fs::write(&staged, json).unwrap();
+        fs::rename(&staged, path).unwrap();
+    }
+}
+
+impl Drop for FakeOpenCode {
+    fn drop(&mut self) {
+        self.stopping.store(true, Ordering::SeqCst);
+        // Wakes the accept loop so it sees `stopping`.
+        let _ = TcpStream::connect(self.addr);
+        if let Some(accept_loop) = self.accept_loop.take() {
+            let _ = accept_loop.join();
+        }
+        for conn in self.open_connections.lock().unwrap().drain(..) {
+            let _ = conn.shutdown(Shutdown::Both);
+        }
+    }
+}
+
+/// Answers one request; returns whether it was an authorized subscription.
+fn answer(conn: &TcpStream, auth: &str, stream: &[u8], subscriptions: &AtomicUsize) -> bool {
+    let head: Vec<String> = BufReader::new(conn)
+        .lines()
+        .map_while(Result::ok)
+        .take_while(|line| !line.is_empty())
+        .collect();
+    let subscribes = head
+        .first()
+        .is_some_and(|line| line.starts_with("GET /api/event "));
+    let authorized = head.iter().any(|line| {
+        line.split_once(':').is_some_and(|(name, value)| {
+            name.eq_ignore_ascii_case("authorization") && value.trim() == auth
+        })
+    });
+    let mut conn = conn;
+    if subscribes && authorized {
+        subscriptions.fetch_add(1, Ordering::SeqCst);
+        let _ = conn.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncache-control: no-cache\r\nconnection: close\r\n\r\n");
+        let _ = conn.write_all(stream);
+        true
+    } else {
+        let _ = conn.write_all(b"HTTP/1.1 401 Unauthorized\r\ncontent-type: application/json\r\ncontent-length: 64\r\nconnection: close\r\n\r\n{\"_tag\":\"UnauthorizedError\",\"message\":\"Authentication required\"}");
+        false
+    }
 }
