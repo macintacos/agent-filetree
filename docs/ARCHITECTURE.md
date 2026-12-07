@@ -26,8 +26,28 @@ writes.
 
 The agent-agnostic model, built from the normalized events it consumes: Activity and Gap
 from each agent's adapter, and Focus from each agent's reporter. It depends on no async
-runtime, filesystem-watching, network or terminal crate. Phase 2 (EXC-2455, EXC-2456)
-builds it out.
+runtime, filesystem-watching, network or terminal crate. EXC-2456 folds Activity into
+per-session state in Phase 2.
+
+`src/activity.rs` defines Activity, one phase of one tool call, and Gap, the signal that
+events between two times may have been lost. `src/focus.rs` defines Focus, the session a
+pane shows, with `ended` set on its last record. Both serialize as camelCase JSON and
+ignore unknown fields. `src/guard.rs` defines the guard file,
+`{"version": 1, "paths": [...]}`, whose paths are relative to the worktree root,
+`/`-separated, with no empty, `.` or `..` segment and no trailing `/`. The companion
+writes it and the guards plugin reads it, and both find it the same way:
+
+- The worktree root is the realpath of `git rev-parse --show-toplevel`, or of the session
+  directory outside git.
+- The repo key is the lowercase hex SHA-256 of the root path's UTF-8 bytes (`repo_key`).
+- The file is `${XDG_STATE_HOME:-~/.local/state}/agent-filetree/guards/<repo key>.json`.
+- A guard covers a path when the guard's segments are a prefix of the path's segments,
+  compared case-insensitively when the worktree sits on a case-insensitive volume, such as
+  default APFS.
+
+`tests/fixtures/contracts/` holds valid and invalid Focus and guard-file examples and
+repo-key vectors. `cargo test -p agent-filetree-core` checks them, and EXC-2463 and
+EXC-2465 make the plugins' `bun test` check the same files.
 
 ## OpenCode adapter
 

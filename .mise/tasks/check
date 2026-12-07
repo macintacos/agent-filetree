@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-#MISE description="Run every check: install dependencies, then docs-map, lint and test"
+#MISE description="Run every check: install dependencies, then docs-map, scrub, lint and test"
 #MISE depends=["setup"]
 
 set -euo pipefail
 
 mise run docs-map
+mise run scrub
 mise run lint
 mise run test

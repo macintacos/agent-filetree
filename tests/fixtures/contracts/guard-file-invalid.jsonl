@@ -1,0 +1,11 @@
+{"case":"version 2","value":{"version":2,"paths":[]}}
+{"case":"version missing","value":{"paths":[]}}
+{"case":"version is a string","value":{"version":"1","paths":[]}}
+{"case":"paths missing","value":{"version":1}}
+{"case":"paths is not an array","value":{"version":1,"paths":"GUARD.md"}}
+{"case":"absolute path","value":{"version":1,"paths":["/work/repo/GUARD.md"]}}
+{"case":"parent segment","value":{"version":1,"paths":["../outside.txt"]}}
+{"case":"dot segment","value":{"version":1,"paths":["./GUARD.md"]}}
+{"case":"trailing slash","value":{"version":1,"paths":["secret/"]}}
+{"case":"empty segment","value":{"version":1,"paths":["src//a.txt"]}}
+{"case":"empty path","value":{"version":1,"paths":[""]}}

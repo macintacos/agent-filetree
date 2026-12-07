@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+#MISE description="Check every fixture under tests/fixtures/ is free of personal data"
+# scrub — fail when a fixture under tests/fixtures/ holds personal data, because the repo is public.
+#
+# A fixture is every tracked or untracked file under tests/fixtures/, so one written but not
+# yet committed fails too. Each is checked for home paths, email addresses, Authorization
+# headers, password values and git remote URLs, and for every line of .scrub-patterns at the
+# root of the main checkout: a fixed string, trimmed, blank lines skipped. Every check matches
+# case-insensitively. That file is gitignored and read from the main checkout so every linked
+# worktree shares it; without it only the built-in classes run. Runs from the repo root
+# whatever the cwd, so reported paths are root-relative.
+#
+# Requires: git 2.31+
+# Exit codes:
+#   0  no fixture matches; prints nothing
+#   1  one stderr line per match, `scrub: <path>:<line>: <class>`, never the matched text
+#   2  not inside a git repo, no fixtures under tests/fixtures/, or a git command failed;
+#      stderr says which
+
+set -euo pipefail
+
+if ! root=$(git rev-parse --show-toplevel); then
+	printf 'scrub: not inside a git repo\n' >&2
+	exit 2
+fi
+cd -- "$root"
+
+fixtures=$(git ls-files --cached --others --exclude-standard -- tests/fixtures/)
+if [[ -z $fixtures ]]; then
+	printf 'scrub: found no fixtures under tests/fixtures/\n' >&2
+	exit 2
+fi
+
+failed=0
+
+# check <class> <git grep pattern args...> — reports each match in tests/fixtures/ as <class>.
+check() {
+	local class="$1" hits path line _ status=0
+	shift
+	hits="$(git grep -n -a -i --untracked "$@" -- tests/fixtures/)" || status=$?
+	if ((status > 1)); then
+		printf 'scrub: git grep failed (exit %s) on the %s check\n' "$status" "$class" >&2
+		exit 2
+	fi
+	[[ -n $hits ]] || return 0
+	while IFS=: read -r path line _; do
+		printf 'scrub: %s:%s: %s\n' "$path" "$line" "$class" >&2
+	done <<<"$hits"
+	failed=1
+}
+
+check 'home path' -E -e '/(Users|home)/'
+check 'email address' -E -e '[[:alnum:]._%+-]+@[[:alnum:].-]+\.[[:alpha:]]{2,}'
+check 'Authorization header' -E -e 'authorization"?[[:space:]]*[:=]'
+check 'password value' -E -e 'password"?[[:space:]]*[:=]'
+check 'git remote URL' -E -e '(ssh|git)://|[[:alnum:]._-]+@[[:alnum:].-]+:[[:alnum:]~]|https?://[^[:space:]"]+\.git([^[:alnum:]]|$)'
+
+if ! common_dir=$(git rev-parse --path-format=absolute --git-common-dir); then
+	printf 'scrub: git rev-parse --git-common-dir failed\n' >&2
+	exit 2
+fi
+patterns_file=${common_dir%/*}/.scrub-patterns
+patterns=()
+if [[ -f $patterns_file ]]; then
+	while IFS= read -r entry || [[ -n $entry ]]; do
+		entry=${entry#"${entry%%[![:space:]]*}"}
+		entry=${entry%"${entry##*[![:space:]]}"}
+		if [[ -n $entry ]]; then patterns+=(-e "$entry"); fi
+	done <"$patterns_file"
+fi
+if ((${#patterns[@]})); then
+	check 'a .scrub-patterns entry' -F "${patterns[@]}"
+fi
+
+exit "$failed"
