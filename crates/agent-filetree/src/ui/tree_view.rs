@@ -2,6 +2,7 @@
 
 use std::time::SystemTime;
 
+use agent_filetree::search::Matcher;
 use agent_filetree::theme::{self, Glyphs};
 use agent_filetree::tree::{Kind, NodeId, Row, ScanState, Totals, Tree};
 use ratatui::buffer::Buffer;
@@ -23,6 +24,8 @@ pub struct TreeView<'a> {
     pub cursor: usize,
     pub glyphs: &'static Glyphs,
     pub now: SystemTime,
+    /// Highlights the matching parts of names.
+    pub matcher: Option<&'a Matcher>,
 }
 
 impl Widget for TreeView<'_> {
@@ -83,10 +86,13 @@ impl TreeView<'_> {
                 } else {
                     self.glyphs.folder_closed
                 };
-                spans.push(Span::styled(format!("{icon} {name}"), theme::FOLDER));
+                spans.push(Span::styled(format!("{icon} "), theme::FOLDER));
+                spans.extend(name_spans(&name, theme::FOLDER, self.matcher));
             }
             Kind::Symlink { link, target } => {
-                spans.push(Span::raw(format!("{} {name} ", self.glyphs.symlink)));
+                spans.push(Span::raw(format!("{} ", self.glyphs.symlink)));
+                spans.extend(name_spans(&name, Style::new(), self.matcher));
+                spans.push(Span::raw(" "));
                 spans.push(Span::styled(
                     format!("{} {}", self.glyphs.link_arrow, printable(link.as_os_str())),
                     theme::symlink_style(*target),
@@ -94,13 +100,12 @@ impl TreeView<'_> {
             }
             Kind::File if is_instruction_file(self.tree, row.id) => {
                 spans.push(Span::styled(self.glyphs.instruction, theme::INSTRUCTION));
-                spans.push(Span::raw(format!(" {name}")));
+                spans.push(Span::raw(" "));
+                spans.extend(name_spans(&name, Style::new(), self.matcher));
             }
             Kind::File => {
-                spans.push(Span::raw(format!(
-                    "{} {name}",
-                    self.glyphs.file_icon(&name)
-                )));
+                spans.push(Span::raw(format!("{} ", self.glyphs.file_icon(&name))));
+                spans.extend(name_spans(&name, Style::new(), self.matcher));
             }
         }
 
@@ -134,6 +139,22 @@ impl TreeView<'_> {
             ),
         }
     }
+}
+
+/// `name` in `base`, with [`theme::SEARCH_MATCH`] patched over each part `matcher` matches.
+fn name_spans(name: &str, base: Style, matcher: Option<&Matcher>) -> Vec<Span<'static>> {
+    let mut spans = Vec::new();
+    let mut end = 0;
+    for range in matcher.into_iter().flat_map(|matcher| matcher.ranges(name)) {
+        spans.push(Span::styled(name[end..range.start].to_owned(), base));
+        spans.push(Span::styled(
+            name[range.clone()].to_owned(),
+            base.patch(theme::SEARCH_MATCH),
+        ));
+        end = range.end;
+    }
+    spans.push(Span::styled(name[end..].to_owned(), base));
+    spans
 }
 
 /// The narrowest the name may get before a column drops.
@@ -247,6 +268,7 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::time::{Duration, Instant};
 
+    use agent_filetree::search::Syntax;
     use agent_filetree::theme::{self, GlyphSet};
     use agent_filetree::tree::{Kind, SortOrder};
     use ratatui::Terminal;
@@ -256,6 +278,15 @@ mod tests {
     use crate::test_fs::{self, MemFs, SyntheticFs};
 
     fn render(tree: &Tree, glyphs: GlyphSet, width: u16) -> Terminal<TestBackend> {
+        render_matching(tree, glyphs, width, None)
+    }
+
+    fn render_matching(
+        tree: &Tree,
+        glyphs: GlyphSet,
+        width: u16,
+        matcher: Option<&Matcher>,
+    ) -> Terminal<TestBackend> {
         let rows = tree.visible_rows();
         let mut terminal = Terminal::new(TestBackend::new(width, 20)).unwrap();
         terminal
@@ -268,6 +299,7 @@ mod tests {
                         cursor: 2,
                         glyphs: glyphs.glyphs(),
                         now: test_fs::now(),
+                        matcher,
                     },
                     frame.area(),
                 );
@@ -305,6 +337,51 @@ mod tests {
     #[test]
     fn renders_text_glyphs_at_80_columns() {
         insta::assert_snapshot!(render(&test_fs::fixture(), GlyphSet::Text, 80).backend());
+    }
+
+    /// The text of row `y` drawn with [`theme::SEARCH_MATCH`]'s background.
+    fn highlighted(buffer: &Buffer, y: u16) -> String {
+        (0..buffer.area.width)
+            .map(|x| &buffer[(x, y)])
+            .filter(|cell| Some(cell.bg) == theme::SEARCH_MATCH.bg)
+            .map(ratatui::buffer::Cell::symbol)
+            .collect()
+    }
+
+    #[test]
+    fn highlights_smart_case_matches() {
+        let matcher = Matcher::new("readme", Syntax::Literal).unwrap();
+        let terminal = render_matching(&test_fs::fixture(), GlyphSet::Nerd, 40, Some(&matcher));
+        insta::assert_snapshot!(format!("{:?}", terminal.backend().buffer()));
+    }
+
+    #[test]
+    fn highlights_regex_matches() {
+        let matcher = Matcher::new(r"\.rs$", Syntax::Regex).unwrap();
+        let terminal = render_matching(&test_fs::fixture(), GlyphSet::Nerd, 40, Some(&matcher));
+        insta::assert_snapshot!(format!("{:?}", terminal.backend().buffer()));
+    }
+
+    #[test]
+    fn an_uppercase_query_matches_case() {
+        let tree = test_fs::fixture();
+        let rows = ["CLAUDE.md", "crates/core/CLAUDE.md"].map(|path| row_of(&tree, path));
+
+        let upper = Matcher::new("CLAUDE", Syntax::Literal).unwrap();
+        let terminal = render_matching(&tree, GlyphSet::Text, 80, Some(&upper));
+        for y in rows {
+            assert_eq!(
+                highlighted(terminal.backend().buffer(), y),
+                "CLAUDE",
+                "y={y}"
+            );
+        }
+
+        let mixed = Matcher::new("Claude", Syntax::Literal).unwrap();
+        let terminal = render_matching(&tree, GlyphSet::Text, 80, Some(&mixed));
+        for y in rows {
+            assert_eq!(highlighted(terminal.backend().buffer(), y), "", "y={y}");
+        }
     }
 
     #[test]
@@ -469,6 +546,7 @@ mod tests {
         }
         let rows = tree.visible_rows();
         assert_eq!(rows.len(), 20_000);
+        let matcher = Matcher::new("f1", Syntax::Literal).unwrap();
         let mut terminal = Terminal::new(TestBackend::new(80, 40)).unwrap();
         let offsets = (0..rows.len()).step_by(97).chain([rows.len() - 40]);
 
@@ -487,6 +565,7 @@ mod tests {
                                         cursor: offset,
                                         glyphs: GlyphSet::Nerd.glyphs(),
                                         now: test_fs::now(),
+                                        matcher: Some(&matcher),
                                     },
                                     frame.area(),
                                 );

@@ -248,10 +248,14 @@ pub const DIMMED: Style = Style::new().fg(Color::DarkGray).add_modifier(Modifier
 pub const CURSOR_ROW: Style = Style::new().add_modifier(Modifier::REVERSED);
 /// The border of the region the Move keys act on.
 pub const ACTIVE_BORDER: Style = Style::new().fg(ACCENT);
+/// The part of a name that matches the search.
+pub const SEARCH_MATCH: Style = Style::new().fg(Color::Black).bg(Color::Yellow);
 /// A group's heading in the help overlay.
 pub const HELP_HEADING: Style = Style::new().add_modifier(Modifier::BOLD);
 /// An action's keys in the help overlay.
 pub const HELP_KEY: Style = Style::new().fg(ACCENT);
+/// Text that reports a mistake, such as a regex that does not compile.
+pub const ERROR: Style = Style::new().fg(Color::Red);
 
 /// An ANSI palette index as a colour: 0–7 as the named colours, the rest `Color::Indexed`.
 #[must_use]

@@ -25,7 +25,9 @@ These rules govern the companion's rendering, keymap, theme and view tests in
   `app::actions()`, and adds its dispatch to `App::perform`. No default may start or equal
   another action's sequence. `Keymap::load` rejects the conflict, so every test that loads
   the keymap fails. It adds its config section in its own module too, as a
-  `config::Section` that `main.rs` takes.
+  `config::Section` that `main.rs` takes. Text-editing keys inside a prompt are fixed, as
+  vim's cmdline's are; a prompt's toggles are keymap actions matched with
+  `Keymap::binds_key` and must be single keys.
 
 ## Theme and design
 

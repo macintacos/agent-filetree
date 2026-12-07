@@ -6,6 +6,7 @@ use std::time::{Duration, SystemTime};
 
 use agent_filetree::opencode::{self, StreamLimits, Update};
 use agent_filetree::preview::{PreviewDone, Previewer};
+use agent_filetree::search::{Found, Searcher};
 use agent_filetree::tree::{RealFs, ScanDone, Scanner};
 use anyhow::Context;
 use crossterm::event::Event;
@@ -25,18 +26,25 @@ use crate::ui;
 const FRAME: Duration = Duration::from_millis(33);
 const PARENT_POLL: Duration = Duration::from_millis(500);
 
+/// The background workers the loop queues the app's requests on.
+#[derive(Debug)]
+pub struct Workers {
+    pub scanner: Scanner,
+    pub previewer: Previewer,
+    pub searcher: Searcher,
+}
+
 /// Draws `app`, then redraws only when input, an event or an animation frame asks for it,
 /// until one of them asks to quit, a producer in `producers` fails, or the terminal hangs up
-/// mid-draw. Before each draw, the tree's new scan requests are queued on `scanner`, and the
-/// preview's request on `previewer`.
+/// mid-draw. Before each draw, the tree's new scan requests, the preview's request and the
+/// search's new walk are queued on `workers`.
 pub async fn run(
     terminal: &mut DefaultTerminal,
     app: &mut App,
     mut input: impl Stream<Item = io::Result<Event>> + Unpin,
     events: &mut mpsc::Receiver<AppEvent>,
     producers: &mut JoinSet<()>,
-    scanner: &Scanner,
-    previewer: &Previewer,
+    workers: &Workers,
 ) -> anyhow::Result<()> {
     let mut frame_tick = interval(FRAME);
     frame_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
@@ -45,10 +53,13 @@ pub async fn run(
         if needs_redraw {
             // ponytail: walks every visible row per redraw; queue jobs where rows change if slow.
             for job in app.take_scan_requests() {
-                scanner.submit(job);
+                workers.scanner.submit(job);
             }
             if let Some(job) = app.take_preview_request() {
-                previewer.submit(job);
+                workers.previewer.submit(job);
+            }
+            if let Some(job) = app.take_search_job() {
+                workers.searcher.submit(job);
             }
             match terminal.draw(|frame| ui::draw(frame, app, SystemTime::now())) {
                 Ok(_) => {}
@@ -69,9 +80,15 @@ pub async fn run(
                 match &event {
                     AppEvent::Scanned(batch) => tracing::debug!(scans = batch.len(), "scans finished"),
                     AppEvent::Previewed(done) => tracing::debug!(path = %done.path.display(), "preview loaded"),
+                    AppEvent::Found(found) => tracing::debug!(
+                        generation = found.generation,
+                        paths = found.paths.len(),
+                        done = found.done,
+                        "search found"
+                    ),
                     _ => tracing::info!(?event, "app event"),
                 }
-                flow_for_event(app, event)
+                flow_for_event(app, event, &RealFs)
             }
             Some(Err(failed)) = producers.join_next() => {
                 return Err(failed).context("an event producer failed");
@@ -187,6 +204,22 @@ pub fn spawn_preview_results(
     });
 }
 
+/// Forwards each search batch as `Found`, on the blocking pool because `found` blocks; it
+/// ends when either channel closes.
+pub fn spawn_search_results(
+    producers: &mut JoinSet<()>,
+    found: std::sync::mpsc::Receiver<Found>,
+    events: mpsc::Sender<AppEvent>,
+) {
+    producers.spawn_blocking(move || {
+        while let Ok(batch) = found.recv() {
+            if events.blocking_send(AppEvent::Found(batch)).is_err() {
+                return;
+            }
+        }
+    });
+}
+
 /// A hung-up pty fails writes with `EIO`; a redraw that races the hang-up ends the loop
 /// cleanly, as the hang-up itself would.
 fn terminal_gone(error: &io::Error) -> bool {
@@ -206,12 +239,15 @@ mod tests {
     use std::sync::Arc;
 
     use agent_filetree::preview::{Content, PreviewDone};
+    use agent_filetree::search::Found;
     use agent_filetree::tree::ScanDone;
     use nix::errno::Errno;
     use tokio::sync::mpsc;
     use tokio::task::JoinSet;
 
-    use super::{parent_gone, spawn_preview_results, spawn_scan_results, terminal_gone};
+    use super::{
+        parent_gone, spawn_preview_results, spawn_scan_results, spawn_search_results, terminal_gone,
+    };
     use crate::app::AppEvent;
 
     #[tokio::test]
@@ -260,6 +296,26 @@ mod tests {
         for preview in &previews {
             assert_matches!(events.recv().await, Some(AppEvent::Previewed(got)) if got == *preview);
         }
+        assert!(events.recv().await.is_none());
+        assert!(producers.join_next().await.unwrap().is_ok());
+    }
+
+    #[tokio::test]
+    async fn forwards_search_results_then_stops() {
+        let (found_tx, found) = std::sync::mpsc::channel();
+        let batch = Found {
+            generation: 3,
+            paths: vec![PathBuf::from("a")],
+            done: true,
+        };
+        found_tx.send(batch.clone()).unwrap();
+        drop(found_tx);
+        let (events_tx, mut events) = mpsc::channel(4);
+
+        let mut producers = JoinSet::new();
+        spawn_search_results(&mut producers, found, events_tx);
+
+        assert_matches!(events.recv().await, Some(AppEvent::Found(found)) if found == batch);
         assert!(events.recv().await.is_none());
         assert!(producers.join_next().await.unwrap().is_ok());
     }

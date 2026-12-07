@@ -24,19 +24,21 @@ pub enum Syntax {
 pub struct Matcher(Regex);
 
 impl Matcher {
-    /// Smart-case: ignores case unless `query` holds an uppercase letter.
+    /// Compiles `query`, escaped unless `syntax` is [`Syntax::Regex`]. Smart-case:
+    /// ignores case unless `query` holds an uppercase letter, not counting a letter
+    /// right after a backslash in a regex.
     ///
     /// # Errors
     ///
     /// When `syntax` is [`Syntax::Regex`] and `query` does not compile.
     pub fn new(query: &str, syntax: Syntax) -> Result<Matcher, regex::Error> {
-        let pattern = match syntax {
-            Syntax::Literal => regex::escape(query),
-            Syntax::Regex => query.to_owned(),
+        let (pattern, cased) = match syntax {
+            Syntax::Literal => (regex::escape(query), query.to_owned()),
+            Syntax::Regex => (query.to_owned(), without_escaped_chars(query)),
         };
 
         RegexBuilder::new(&pattern)
-            .case_insensitive(!query.chars().any(char::is_uppercase))
+            .case_insensitive(!cased.chars().any(char::is_uppercase))
             .build()
             .map(Matcher)
     }
@@ -53,6 +55,21 @@ impl Matcher {
             .map(|m| m.range())
             .filter(|range| !range.is_empty())
     }
+}
+
+/// `query` without each backslash and the character after it.
+fn without_escaped_chars(query: &str) -> String {
+    let mut chars = query.chars();
+    let mut kept = String::with_capacity(query.len());
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            chars.next();
+        } else {
+            kept.push(c);
+        }
+    }
+
+    kept
 }
 
 /// A request to find the names under `root` that `matcher` matches.
@@ -179,11 +196,15 @@ fn walk(
         if stop() {
             return;
         }
-        let Ok(entry) = entry else { continue };
-        if entry.depth() == 0 || !job.matcher.is_match(&entry.file_name().to_string_lossy()) {
+        if let Ok(entry) = entry
+            && entry.depth() > 0
+            && job.matcher.is_match(&entry.file_name().to_string_lossy())
+        {
+            pending.push(entry.into_path());
+        }
+        if pending.is_empty() {
             continue;
         }
-        pending.push(entry.into_path());
 
         let now = clock();
         if pending.len() >= limits.batch || now - last_flush >= limits.flush {
@@ -220,6 +241,11 @@ mod tests {
         let m = matcher("ReadMe", Syntax::Literal);
         assert!(m.is_match("ReadMe.md"));
         assert!(!m.is_match("README.md"));
+    }
+
+    #[test]
+    fn an_escaped_letter_in_a_regex_does_not_make_it_match_case() {
+        assert!(matcher("\\Sfoo", Syntax::Regex).is_match("aFOO"));
     }
 
     #[test]
@@ -290,6 +316,44 @@ mod tests {
         assert!(last.done);
         assert!(batches.len() > 1, "{sent:?}");
         assert_eq!(sent.iter().map(|f| f.paths.len()).sum::<usize>(), 3);
+    }
+
+    #[test]
+    fn walk_flushes_a_pending_match_while_later_entries_do_not_match() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("needle")).unwrap();
+        for i in 0..50 {
+            fs::write(dir.path().join(format!("needle/hay{i}")), "").unwrap();
+        }
+        let start = Instant::now();
+        let reads = Cell::new(0);
+        let clock = || {
+            reads.set(reads.get() + 1);
+            if reads.get() <= 2 {
+                start
+            } else {
+                start + Duration::from_secs(3600)
+            }
+        };
+        let mut sent = Vec::new();
+
+        walk(
+            &job(dir.path().to_path_buf(), "needle"),
+            SearchLimits::DEFAULT,
+            &|| false,
+            &clock,
+            &mut |found| {
+                sent.push(found);
+                true
+            },
+        );
+
+        let early = sent.iter().find(|found| !found.done);
+        assert_eq!(
+            early.map(|found| found.paths.clone()),
+            Some(vec![dir.path().join("needle")]),
+            "{sent:?}"
+        );
     }
 
     #[test]

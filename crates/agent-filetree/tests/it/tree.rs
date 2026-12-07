@@ -478,6 +478,70 @@ fn row_order_follows_each_folders_sort() {
 }
 
 #[test]
+fn row_order_puts_a_name_its_listed_folder_lacks_after_that_folders_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("zdir")).unwrap();
+    fs::write(root.join("a.txt"), "").unwrap();
+    let tree = Tree::new(root, SortOrder::Name, &RealFs).unwrap();
+    let order = |a: &str, b: &str| tree.row_order(Path::new(a), Path::new(b));
+
+    assert_eq!(order("zdir", "a.txt"), Ordering::Less);
+    assert_eq!(order("a.txt", "b.txt"), Ordering::Less);
+    assert_eq!(order("zdir", "b.txt"), Ordering::Less);
+}
+
+fn docs_tree() -> (tempfile::TempDir, Tree) {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("docs/zz")).unwrap();
+    for file in ["docs/config.md", "docs/zz/config-old.md"] {
+        fs::write(dir.path().join(file), "").unwrap();
+    }
+    let tree = Tree::new(dir.path(), SortOrder::Name, &RealFs).unwrap();
+    (dir, tree)
+}
+
+#[test]
+fn load_ancestors_lists_the_folders_above_a_path_without_expanding_them() {
+    let (_dir, mut tree) = docs_tree();
+    let rows = tree.visible_rows();
+
+    assert!(
+        tree.load_ancestors(Path::new("docs/zz/config-old.md"), &RealFs)
+            .unwrap()
+    );
+
+    assert_eq!(tree.visible_rows(), rows);
+    let order = tree.row_order(
+        Path::new("docs/zz/config-old.md"),
+        Path::new("docs/config.md"),
+    );
+    assert_eq!(order, Ordering::Less);
+    assert!(
+        !tree
+            .load_ancestors(Path::new("docs/zz/config-old.md"), &RealFs)
+            .unwrap()
+    );
+}
+
+#[test]
+fn load_ancestors_stops_at_a_missing_component() {
+    let (_dir, mut tree) = docs_tree();
+
+    assert!(
+        tree.load_ancestors(Path::new("docs/gone/x/y"), &RealFs)
+            .unwrap()
+    );
+
+    assert!(tree.find(Path::new("docs/config.md")).is_some());
+    assert!(
+        !tree
+            .load_ancestors(Path::new("docs/gone/x/y"), &RealFs)
+            .unwrap()
+    );
+}
+
+#[test]
 fn flattening_20000_visible_rows_takes_under_5ms() {
     let mut tree = Tree::new(Path::new("/synthetic"), SortOrder::Name, &SyntheticFs).unwrap();
     for row in tree.visible_rows() {

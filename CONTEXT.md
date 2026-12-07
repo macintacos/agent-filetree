@@ -80,6 +80,9 @@ for its own bytes and lines. _Avoid_: Folder walk, du
 **Reveal**: Expanding every folder above a path so its row shows, as activity and search
 do. _Avoid_: Jump, focus (Focus is already a term)
 
+**Name search**: The `/` prompt's search over every file and folder name under the root,
+folders not yet opened included; `n` and `N` reveal its matches. _Avoid_: Find, filter
+
 ### Guards
 
 **Guard**: A user's mark on a path that stops the agent changing it: the guards plugin

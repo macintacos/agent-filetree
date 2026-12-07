@@ -111,12 +111,12 @@ mod tests {
     use crate::ui::draw;
     use crate::ui::tests::app_with_config;
 
-    /// Draws the whole frame at 48×40 with the overlay open.
+    /// Draws the whole frame at 48×47 with the overlay open.
     fn render_open(app: &mut App) -> String {
         let question = Event::Key(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE));
         flow_for_input(app, &question, &MemFs::default());
 
-        let mut terminal = Terminal::new(TestBackend::new(48, 40)).unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(48, 47)).unwrap();
         terminal
             .draw(|frame| draw(frame, app, test_fs::now()))
             .unwrap();

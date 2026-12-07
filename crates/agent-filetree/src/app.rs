@@ -4,8 +4,11 @@ mod folds;
 mod navigate;
 mod preview;
 pub use preview::Region;
+mod search;
 mod sort;
 mod view;
+
+pub use search::{Query, Search};
 
 use std::num::{NonZeroU16, NonZeroUsize};
 use std::path::Path;
@@ -13,6 +16,7 @@ use std::path::Path;
 use agent_filetree::keymap::{Action, Keymap, Pending};
 use agent_filetree::opencode::ConnectionState;
 use agent_filetree::preview::PreviewDone;
+use agent_filetree::search::Found;
 use agent_filetree::theme::{GlyphSet, Glyphs};
 use agent_filetree::tree::{Fs, NodeId, Row, ScanDone, ScanJob, Tree};
 use crossterm::event::{Event, KeyEventKind};
@@ -54,6 +58,7 @@ pub struct App {
     pending: Pending,
     help_open: bool,
     preview: preview::PreviewState,
+    search: Search,
     glyphs: GlyphSet,
     sections: Sections,
     // TODO: the activity shimmer sets this.
@@ -69,6 +74,7 @@ impl App {
             pending: Pending::default(),
             help_open: false,
             preview: preview::PreviewState::new(),
+            search: Search::default(),
             glyphs,
             sections,
             animating: false,
@@ -137,6 +143,7 @@ impl App {
             .or_else(|| folds::perform(self, action, fs))
             .or_else(|| sort::perform(self, action))
             .or_else(|| preview::perform(self, action))
+            .or_else(|| search::perform(self, action, count, fs))
             .unwrap_or(Flow::Continue)
     }
 
@@ -185,6 +192,8 @@ pub enum AppEvent {
     Connection(ConnectionState),
     /// The preview worker loaded a file.
     Previewed(PreviewDone),
+    /// A name search's walk found more matches.
+    Found(Found),
 }
 
 /// What the loop does after one input, event or frame tick.
@@ -199,13 +208,16 @@ pub enum Flow {
 }
 
 /// Key presses go through the keymap and perform the action they complete, except that any
-/// press while the help overlay is open only closes it; a resize redraws; anything else is
-/// ignored.
+/// press while the help overlay is open only closes it, and presses while the search prompt is
+/// open edit the prompt; a resize redraws; anything else is ignored.
 pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
     match input {
         Event::Key(key) if key.kind == KeyEventKind::Press && app.help_open => {
             app.help_open = false;
             Flow::Redraw
+        }
+        Event::Key(key) if key.kind == KeyEventKind::Press && app.search.is_open() => {
+            search::type_key(app, key, fs)
         }
         Event::Key(key) if key.kind == KeyEventKind::Press => {
             match app.sections.keymap.press(&mut app.pending, key) {
@@ -225,20 +237,23 @@ pub fn actions() -> Vec<&'static Action> {
         folds::ACTIONS,
         sort::ACTIONS,
         preview::ACTIONS,
+        search::ACTIONS,
         ACTIONS,
     ]
     .concat()
 }
 
-/// Scan results land in the tree and redraw; the parent exiting or a signal quits; connection
-/// changes draw nothing yet; a loaded preview shows when it is still the one asked for.
-pub fn flow_for_event(app: &mut App, event: AppEvent) -> Flow {
+/// Scan results land in the tree and redraw; search results land in the search; the parent
+/// exiting or a signal quits; connection changes draw nothing yet; a loaded preview shows when
+/// it is still the one asked for.
+pub fn flow_for_event(app: &mut App, event: AppEvent, fs: &impl Fs) -> Flow {
     match event {
         AppEvent::Scanned(batch) => {
             app.apply_scans(batch);
             Flow::Redraw
         }
         AppEvent::Previewed(done) => app.apply_preview(done),
+        AppEvent::Found(found) => search::found(app, found, fs),
         AppEvent::ParentExited | AppEvent::Terminated => Flow::Quit,
         // TODO: redraw once the header shows the connection state. Until then only the derived
         // Debug reads the state, which dead-code analysis ignores, so the arm names its variants.
@@ -253,12 +268,14 @@ pub fn flow_for_event(app: &mut App, event: AppEvent) -> Flow {
 #[cfg(test)]
 mod tests {
     use std::assert_matches;
+    use std::fmt::Write;
     use std::path::PathBuf;
 
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
 
     use agent_filetree::config::Config;
     use agent_filetree::keymap::KeySequence;
+    use agent_filetree::search::Syntax;
     use agent_filetree::tree::{ScanState, SortOrder, Totals};
 
     use super::*;
@@ -268,11 +285,11 @@ mod tests {
         Event::Key(KeyEvent::new(code, modifiers))
     }
 
-    fn keymap(text: &str) -> Keymap {
+    pub(super) fn keymap(text: &str) -> Keymap {
         Keymap::load(&mut Config::new(text), &actions()).unwrap()
     }
 
-    fn app_with_config(text: &str) -> App {
+    pub(super) fn app_with_config(text: &str) -> App {
         App::new(
             test_fs::fixture(),
             GlyphSet::Nerd,
@@ -299,8 +316,8 @@ mod tests {
     }
 
     /// The state a case checks: the flow, the root's name, the cursor's index and
-    /// root-relative path, the offset, and the visible row count.
-    fn summary(app: &App, flow: &Flow) -> String {
+    /// root-relative path, the offset, the visible row count, and the search.
+    pub(super) fn summary(app: &App, flow: &Flow) -> String {
         let root = app.root().file_name().unwrap().to_string_lossy();
         let path = app.rows().get(app.cursor()).map_or_default(|row| {
             let path = app.tree().path(row.id);
@@ -318,11 +335,35 @@ mod tests {
             ""
         };
         format!(
-            "{flow:?} {root} cursor={} {path} offset={} rows={}{help}{preview}{active}",
+            "{flow:?} {root} cursor={} {path} offset={} rows={}{help}{preview}{active}{}",
             app.cursor(),
             app.offset(),
-            app.rows().len()
+            app.rows().len(),
+            search_summary(app)
         )
+    }
+
+    fn search_summary(app: &App) -> String {
+        let search = app.search();
+        let mut out = if search.is_open() {
+            format!(" /{}", search.text())
+        } else if search.is_active() {
+            format!(" search={}", search.text())
+        } else {
+            String::new()
+        };
+        if search.syntax() == Syntax::Regex {
+            out.push_str(" regex");
+        }
+        if let Some(folder) = search.folder() {
+            let folder = folder.strip_prefix(app.root()).unwrap().display();
+            write!(out, " in={folder}").unwrap();
+        }
+        if search.match_count() > 0 {
+            write!(out, " matches={}", search.match_count()).unwrap();
+        }
+
+        out
     }
 
     /// (action name, keys typed first to set up, keys under test, expected summary)
@@ -637,19 +678,31 @@ mod tests {
             "search",
             "",
             "/",
-            "Continue agent-filetree cursor=0 .git offset=0 rows=17",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 /",
         ),
         (
-            "search",
+            "search_next",
             "",
             "n",
             "Continue agent-filetree cursor=0 .git offset=0 rows=17",
         ),
         (
-            "search",
+            "search_prev",
             "",
             "N",
             "Continue agent-filetree cursor=0 .git offset=0 rows=17",
+        ),
+        (
+            "search_regex",
+            "/",
+            "<C-r>",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 / regex",
+        ),
+        (
+            "search_folder",
+            "j/",
+            "<C-f>",
+            "Redraw agent-filetree cursor=1 crates offset=0 rows=17 / in=crates",
         ),
     ];
 
@@ -823,8 +876,16 @@ mod tests {
     fn parent_exit_and_termination_quit() {
         let mut app = app();
 
-        assert_eq!(flow_for_event(&mut app, AppEvent::ParentExited), Flow::Quit);
-        assert_eq!(flow_for_event(&mut app, AppEvent::Terminated), Flow::Quit);
+        let fs = MemFs::default();
+
+        assert_eq!(
+            flow_for_event(&mut app, AppEvent::ParentExited, &fs),
+            Flow::Quit
+        );
+        assert_eq!(
+            flow_for_event(&mut app, AppEvent::Terminated, &fs),
+            Flow::Quit
+        );
     }
 
     #[test]
@@ -837,7 +898,7 @@ mod tests {
             totals: Some(totals),
         };
 
-        let flow = flow_for_event(&mut app, AppEvent::Scanned(vec![done]));
+        let flow = flow_for_event(&mut app, AppEvent::Scanned(vec![done]), &MemFs::default());
 
         assert_eq!(flow, Flow::Redraw);
         assert_matches!(app.tree().node(crates).scan(), ScanState::Done(t) if *t == totals);
@@ -848,7 +909,11 @@ mod tests {
         let mut app = app();
 
         assert_eq!(
-            flow_for_event(&mut app, AppEvent::Connection(ConnectionState::NoService)),
+            flow_for_event(
+                &mut app,
+                AppEvent::Connection(ConnectionState::NoService),
+                &MemFs::default()
+            ),
             Flow::Continue
         );
     }
