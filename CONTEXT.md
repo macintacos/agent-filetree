@@ -21,6 +21,9 @@ missed events
 the core. Focus comes from the agent's Reporter instead. _Avoid_: Driver, integration,
 connector
 
+**Backfill**: A session family's earlier tool calls, loaded when the companion focuses the
+family and folded before its live Activity. _Avoid_: History, replay
+
 ### Sessions
 
 **Root session**: The top-level session a user started, which every subagent session

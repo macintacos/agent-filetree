@@ -1,9 +1,10 @@
 //! Maps `OpenCode`'s event stream to [`Activity`].
 //!
 //! A call joins its events on `data.id` and starts at `session.tool.called`, once its input is
-//! known. A session first seen mid-stream is its own root. Unknown tool ids map to `other` and
-//! unmapped event types to nothing, each logged once. A `patch` success gives one write per
-//! file, with moves read from the patch text.
+//! known. A session first seen mid-stream is its own root until a [`Backfill`](super::Backfill)
+//! seeds its `session.created`. Unknown tool ids map to `other` and unmapped event types to
+//! nothing, each logged once. A `patch` success gives one write per file, with moves read from
+//! the patch text.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -108,6 +109,7 @@ impl Adapter {
     /// session's directory and root, and the time the next [`Gap`] starts from.
     pub fn event(&mut self, event: &Value) -> Vec<Activity> {
         let created = event["created"].as_u64();
+        // An event without `created` must leave `last_seen` alone: Backfill seeds rely on it.
         if let Some(last_seen) = self.last_seen.as_mut()
             && let Some(created) = created
         {
@@ -121,8 +123,8 @@ impl Adapter {
         let event_type = event["type"].as_str().unwrap_or_default();
         let envelope_dir = event["location"]["directory"].as_str();
 
-        // A session first seen mid-stream, its session.created missed, is its own root until
-        // EXC-2461 backfills it.
+        // A session first seen mid-stream, its session.created missed, is its own root until a
+        // Backfill seeds its session.created.
         if let Some(session_id) = data["sessionID"].as_str()
             && let Some(dir) = envelope_dir
         {

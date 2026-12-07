@@ -11,6 +11,7 @@
 //! - staged rename (`R`): `old-name.txt` → `new-name.txt`;
 //! - untracked: `untracked.txt`; ignored: `ignored.log`.
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
@@ -166,6 +167,14 @@ fn fixture_repo_ignores_an_inherited_git_dir() {
     assert_eq!(before, after);
 }
 
+/// Parses each non-blank line of `jsonl` as JSON.
+pub fn lines(jsonl: &str) -> impl Iterator<Item = serde_json::Value> + '_ {
+    jsonl
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| serde_json::from_str(line).unwrap())
+}
+
 /// The Basic auth credential the service expects for `password`.
 fn basic_credential(password: &str) -> String {
     BASE64_STANDARD.encode(format!("opencode:{password}"))
@@ -179,27 +188,52 @@ pub fn assert_secret_absent(text: &str, password: &str) {
 
 /// A fake `OpenCode` service on 127.0.0.1. `GET /api/event` with Basic auth for `opencode`
 /// and its password gets `stream` as a server-sent events body, and the connection then
-/// stays open until the fake drops, which closes it as a stopping service does. Any other
-/// request gets the service's 401.
+/// stays open until the fake drops, which closes it as a stopping service does. An authorized
+/// GET whose request target is a key of its routes gets that JSON body, and any other
+/// authorized GET a 404. An unauthorized request gets the service's 401.
 pub struct FakeOpenCode {
     addr: SocketAddr,
     password: String,
     subscriptions: Arc<AtomicUsize>,
+    requests: Arc<Mutex<Vec<String>>>,
     stopping: Arc<AtomicBool>,
     open_connections: Arc<Mutex<Vec<TcpStream>>>,
     accept_loop: Option<JoinHandle<()>>,
 }
 
+/// What [`answer`] shares with the fake across connections.
+struct Service {
+    auth: String,
+    stream: &'static [u8],
+    routes: HashMap<String, String>,
+    subscriptions: Arc<AtomicUsize>,
+    requests: Arc<Mutex<Vec<String>>>,
+}
+
 impl FakeOpenCode {
     pub fn start(password: &str, stream: &'static [u8]) -> Self {
+        Self::start_with_routes(password, stream, HashMap::new())
+    }
+
+    pub fn start_with_routes(
+        password: &str,
+        stream: &'static [u8],
+        routes: HashMap<String, String>,
+    ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
-        let auth = format!("Basic {}", basic_credential(password));
         let subscriptions = Arc::new(AtomicUsize::new(0));
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let service = Service {
+            auth: format!("Basic {}", basic_credential(password)),
+            stream,
+            routes,
+            subscriptions: Arc::clone(&subscriptions),
+            requests: Arc::clone(&requests),
+        };
         let stopping = Arc::new(AtomicBool::new(false));
         let open_connections = Arc::new(Mutex::new(Vec::new()));
         let accept_loop = thread::spawn({
-            let subscriptions = Arc::clone(&subscriptions);
             let stopping = Arc::clone(&stopping);
             let open_connections = Arc::clone(&open_connections);
             move || {
@@ -208,7 +242,7 @@ impl FakeOpenCode {
                         return;
                     }
                     let Ok(conn) = conn else { continue };
-                    if answer(&conn, &auth, stream, &subscriptions) {
+                    if answer(&conn, &service) {
                         open_connections.lock().unwrap().push(conn);
                     }
                 }
@@ -218,10 +252,16 @@ impl FakeOpenCode {
             addr,
             password: password.to_owned(),
             subscriptions,
+            requests,
             stopping,
             open_connections,
             accept_loop: Some(accept_loop),
         }
+    }
+
+    /// Every authorized request target this fake has answered, in order.
+    pub fn requests(&self) -> Vec<String> {
+        self.requests.lock().unwrap().clone()
     }
 
     pub fn url(&self) -> String {
@@ -261,26 +301,44 @@ impl Drop for FakeOpenCode {
 }
 
 /// Answers one request; returns whether it was an authorized subscription.
-fn answer(conn: &TcpStream, auth: &str, stream: &[u8], subscriptions: &AtomicUsize) -> bool {
+fn answer(conn: &TcpStream, service: &Service) -> bool {
     let head: Vec<String> = BufReader::new(conn)
         .lines()
         .map_while(Result::ok)
         .take_while(|line| !line.is_empty())
         .collect();
-    let subscribes = head
+    let target = head
         .first()
-        .is_some_and(|line| line.starts_with("GET /api/event "));
+        .and_then(|line| line.strip_prefix("GET "))
+        .and_then(|rest| rest.split_once(' '))
+        .map(|(target, _)| target.to_owned());
     let authorized = head.iter().any(|line| {
         line.split_once(':').is_some_and(|(name, value)| {
-            name.eq_ignore_ascii_case("authorization") && value.trim() == auth
+            name.eq_ignore_ascii_case("authorization") && value.trim() == service.auth
         })
     });
     let mut conn = conn;
-    if subscribes && authorized {
-        subscriptions.fetch_add(1, Ordering::SeqCst);
-        let _ = conn.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncache-control: no-cache\r\nconnection: close\r\n\r\n");
-        let _ = conn.write_all(stream);
-        true
+    if let Some(target) = target.filter(|_| authorized) {
+        service.requests.lock().unwrap().push(target.clone());
+        if target == "/api/event" {
+            service.subscriptions.fetch_add(1, Ordering::SeqCst);
+            let _ = conn.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncache-control: no-cache\r\nconnection: close\r\n\r\n");
+            let _ = conn.write_all(service.stream);
+            return true;
+        }
+        let (status, body) = service.routes.get(&target).map_or(
+            (
+                "404 Not Found",
+                r#"{"_tag":"NotFoundError","message":"Not found"}"#,
+            ),
+            |body| ("200 OK", body.as_str()),
+        );
+        let _ = write!(
+            conn,
+            "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        false
     } else {
         let _ = conn.write_all(b"HTTP/1.1 401 Unauthorized\r\ncontent-type: application/json\r\ncontent-length: 64\r\nconnection: close\r\n\r\n{\"_tag\":\"UnauthorizedError\",\"message\":\"Authentication required\"}");
         false

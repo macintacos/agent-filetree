@@ -1,4 +1,5 @@
 mod adapter;
+mod backfill;
 mod config;
 mod lifecycle;
 mod opencode;

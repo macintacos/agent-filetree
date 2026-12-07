@@ -60,8 +60,16 @@ inside the companion binary as the `opencode` module, `src/opencode.rs` and
 silence as a dead stream, and sends every event and each change of connection state:
 connected, reconnecting or no service. `opencode::Client` sends authenticated requests to
 the service's other routes. `opencode::Adapter` turns the events into Activity and each
-reconnect into a Gap; EXC-2468 feeds them to the store, EXC-2460 classifies shell
-commands, and EXC-2461 backfills sessions whose `session.created` was missed.
+reconnect into a Gap; EXC-2468 feeds them to the store, and EXC-2460 classifies shell
+commands. `opencode::fetch_backfill` loads a session family's newest 2,000 calls through
+`Client` as a `Backfill`, and `opencode::BackfillGate` folds it before the live events
+that arrive meanwhile and drops phases it already holds. EXC-2468 runs it on focus. On
+release the gate seeds the live adapter with each family session's `session.created`, so a
+child first seen mid-stream still resolves to its root. EXC-2456's store folds
+`Released.backfill` without shimmer. The gate de-duplicates only the live events it holds
+or sees after its release, so EXC-2456's store keys each call's phases by
+`(callId, phase)` and lets a repeat replace the earlier one. The feed (EXC-2481) shows
+"older activity not loaded" when `Released.truncated` is set.
 
 ## Reporter plugin: `plugins/opencode/reporter`
 
