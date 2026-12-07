@@ -1,4 +1,4 @@
-//! Background folder scans: two worker threads total each folder's bytes and lines.
+//! Background scans: two worker threads total each file's or folder's bytes and lines.
 
 use std::ffi::OsStr;
 use std::fs::File;
@@ -59,7 +59,7 @@ impl CancelToken {
     }
 }
 
-/// A folder's recursive size and line count.
+/// A file's or folder's recursive size and line count.
 ///
 /// `lines` skips files whose first 8 KiB holds a NUL byte; `bytes` counts every file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -88,7 +88,7 @@ impl ScanState {
     }
 }
 
-/// A request to scan one folder.
+/// A request to scan one file or folder.
 #[derive(Debug, Clone)]
 pub struct ScanJob {
     pub path: PathBuf,
@@ -151,7 +151,7 @@ impl Scanner {
         (scanner, done)
     }
 
-    /// Queues a folder scan; its result arrives on the receiver from [`Scanner::spawn`],
+    /// Queues a file or folder scan; its result arrives on the receiver from [`Scanner::spawn`],
     /// unless the job is cancelled first.
     pub fn submit(&self, job: ScanJob) {
         if let Some(jobs) = &self.jobs {
@@ -260,14 +260,20 @@ fn scan_with_retries(tries: u32, mut attempt: impl FnMut() -> Attempt) -> Outcom
 #[derive(Debug, PartialEq, Eq)]
 enum Scan {
     Done(Totals),
-    /// The folder itself could not be listed.
+    /// The file could not be opened, or the folder could not be listed.
     Unreadable,
     Stopped,
 }
 
-/// Totals for `dir`, honouring `.gitignore` the way git does.
+/// Totals for a file or folder at `dir`, honouring `.gitignore` the way git does.
 fn scan_folder(dir: &Path, stop: &dyn Fn() -> bool) -> Scan {
-    if std::fs::read_dir(dir).is_err() {
+    // The walk skips entries it cannot open, so an unreadable file must be caught here.
+    let readable = if dir.is_file() {
+        File::open(dir).is_ok()
+    } else {
+        std::fs::read_dir(dir).is_ok()
+    };
+    if !readable {
         return Scan::Unreadable;
     }
 

@@ -116,7 +116,7 @@ impl Node {
         self.expanded
     }
 
-    /// The folder's background scan state; files and symlinks stay `Unscanned`.
+    /// The file's or folder's background scan state; symlinks stay `Unscanned`.
     #[must_use]
     pub fn scan(&self) -> &ScanState {
         &self.scan
@@ -277,19 +277,21 @@ impl Tree {
         }
     }
 
-    /// Marks visible, unscanned folders as scanning and returns their jobs. Heavy
-    /// folders such as `.git` go `Blank` instead. Submit every returned job to a
-    /// [`Scanner`]; a folder whose job is dropped stays `Scanning`.
+    /// Marks visible, unscanned files and folders as scanning and returns their jobs.
+    /// Symlinks are skipped, and heavy folders such as `.git` go `Blank` instead. Submit
+    /// every returned job to a [`Scanner`]; a node whose job is dropped stays `Scanning`.
     pub fn take_scan_requests(&mut self) -> Vec<ScanJob> {
         let mut jobs = Vec::new();
 
         for row in self.visible_rows() {
             let node = self.node(row.id);
-            if !node.is_dir() || !matches!(node.scan, ScanState::Unscanned) {
+            if matches!(node.kind, Kind::Symlink { .. })
+                || !matches!(node.scan, ScanState::Unscanned)
+            {
                 continue;
             }
 
-            if scan::is_heavy(&node.name) {
+            if node.is_dir() && scan::is_heavy(&node.name) {
                 self.nodes[row.id.0].scan = ScanState::Blank;
                 continue;
             }

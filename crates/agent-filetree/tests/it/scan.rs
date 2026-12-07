@@ -1,6 +1,7 @@
 use std::assert_matches;
 use std::cell::Cell;
 use std::fs;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 use std::sync::mpsc::{self, TryRecvError};
 use std::sync::{Arc, Barrier};
@@ -67,6 +68,32 @@ fn scan_totals_honour_gitignore_and_skip_heavy_dirs() {
             lines: 3
         })
     );
+}
+
+#[test]
+fn a_file_job_counts_that_files_bytes_and_lines() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("f.txt");
+    fs::write(&file, "one\ntwo\n").unwrap();
+
+    let (scanner, done) = Scanner::spawn(ScanLimits::DEFAULT, Instant::now);
+    scanner.submit(job(&file));
+
+    let totals = done.recv_timeout(WAIT).unwrap().totals;
+    assert_eq!(totals, Some(Totals { bytes: 8, lines: 2 }));
+}
+
+#[test]
+fn an_unreadable_file_comes_back_blank() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("f.txt");
+    fs::write(&file, "one\n").unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+
+    let (scanner, done) = Scanner::spawn(ScanLimits::DEFAULT, Instant::now);
+    scanner.submit(job(&file));
+
+    assert_eq!(done.recv_timeout(WAIT).unwrap().totals, None);
 }
 
 #[test]
@@ -150,15 +177,16 @@ fn two_scans_run_at_once() {
 }
 
 #[test]
-fn visible_folders_are_requested_once() {
+fn visible_files_and_folders_are_requested_once() {
     let dir = tempfile::tempdir().unwrap();
     mkdirs(dir.path(), &["a", "b", "node_modules", ".git"]);
     fs::write(dir.path().join("f.txt"), "").unwrap();
+    symlink("f.txt", dir.path().join("link")).unwrap();
     let mut tree = Tree::new(dir.path(), SortOrder::Name, &RealFs).unwrap();
 
     let jobs = tree.take_scan_requests();
 
-    assert_eq!(job_names(&jobs), ["a", "b"]);
+    assert_eq!(job_names(&jobs), ["a", "b", "f.txt"]);
     assert_matches!(state(&tree, "node_modules"), ScanState::Blank);
     assert_matches!(state(&tree, ".git"), ScanState::Blank);
     assert!(tree.take_scan_requests().is_empty());
