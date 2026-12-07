@@ -12,6 +12,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use agent_filetree::opencode;
 use anyhow::Context;
 use clap::Parser;
 use crossterm::event::EventStream;
@@ -42,6 +43,12 @@ fn run() -> anyhow::Result<()> {
         .context("set XDG_STATE_HOME or HOME so agent-filetree has somewhere to write its log")?;
     let _log_guard = logging::init(&log_dir, cli.log_level)?;
 
+    let service_file = cli
+        .service_file
+        .clone()
+        .or_else(|| opencode::default_service_file(env::var_os("XDG_STATE_HOME"), env::var_os("HOME")))
+        .context("set XDG_STATE_HOME or HOME, or pass --service-file, so agent-filetree can find OpenCode")?;
+
     let _span = tracing::info_span!(
         "companion",
         pid = std::process::id(),
@@ -52,11 +59,11 @@ fn run() -> anyhow::Result<()> {
         version = env!("CARGO_PKG_VERSION"),
         root = %root.display(),
         parent_pid = cli.parent_pid,
-        service_file = cli.service_file.as_deref().map(|p| p.display().to_string()),
+        service_file = %service_file.display(),
         "starting"
     );
 
-    let result = run_tui(&cli, &App::new(root));
+    let result = run_tui(&cli, &App::new(root), service_file);
     match &result {
         Ok(()) => tracing::info!("exiting"),
         Err(e) => tracing::error!(error = format!("{e:#}"), "exiting on error"),
@@ -64,7 +71,7 @@ fn run() -> anyhow::Result<()> {
     result
 }
 
-fn run_tui(cli: &Cli, app: &App) -> anyhow::Result<()> {
+fn run_tui(cli: &Cli, app: &App, service_file: PathBuf) -> anyhow::Result<()> {
     // Current-thread: tasks poll inside the entered companion span, so their lines carry pid and pane.
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -76,6 +83,7 @@ fn run_tui(cli: &Cli, app: &App) -> anyhow::Result<()> {
     let (events_tx, mut events) = mpsc::channel(64);
     let mut producers = JoinSet::new();
     event_loop::spawn_termination_signals(&mut producers, events_tx.clone())?;
+    event_loop::spawn_opencode(&mut producers, service_file, events_tx.clone());
     if let Some(pid) = cli.parent_pid {
         event_loop::spawn_parent_watch(&mut producers, Pid::from_raw(pid), events_tx);
     }

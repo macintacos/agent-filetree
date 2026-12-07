@@ -5,9 +5,10 @@
 # Run bare, it re-runs itself inside `opencode-sandbox` and, after teardown, checks the shared
 # service file is byte-identical. Inside the sandbox it captures the SSE stream, runs one turn
 # through `opencode-turn`, and counts that session's `session.tool.*` events. Spends one model
-# turn; not part of `check` or CI.
+# turn; not part of `check` or CI. The inner run then runs the companion's live Rust test,
+# which spends a second turn.
 #
-# Requires: opencode, curl, jq, shasum, OpenAI credentials in your OpenCode data dir
+# Requires: opencode, curl, jq, shasum, cargo, OpenAI credentials in your OpenCode data dir
 # Exit codes:
 #   0  tool events seen and the shared service file unchanged
 #   1  any check failed
@@ -85,6 +86,13 @@ inner() {
 		exit 1
 	fi
 	echo "ok: $tool_event_count tool events for $session_id on the private server's SSE stream"
+
+	# the companion's own live check, through --service-file; it spends a second turn
+	if ! cargo test --manifest-path "$tasks/../../Cargo.toml" -p agent-filetree --locked --test it -- --ignored --exact lifecycle::streams_live_events_from_a_private_server; then
+		echo "FAIL: the companion streamed no live events through --service-file" >&2
+		exit 1
+	fi
+	echo "ok: the companion streamed live events through --service-file"
 }
 
 if [[ -z ${OPENCODE_SANDBOX_URL-} ]]; then
