@@ -142,10 +142,12 @@ and repo-key vectors both languages test against. Both recorded Activity files a
 spike mappers' output renamed to the contract's field names, so they omit optional fields
 the recordings could support; `opencode/adapter-activity.jsonl` comes from a separate live
 run whose events were not recorded, so it is a sample of the shape, not the expected
-output of `s1-events.jsonl`, and `claude/activity.jsonl` is the hook mapping (lines 1–26)
-followed by the transcript mapping (lines 27–50) of one session, so each call appears in
-both halves. Each line of a `contracts/*-valid.jsonl` or `*-invalid.jsonl` file is
-`{"case": "<what it shows>", "value": <the example>}`, where invalid values are
+output of `s1-events.jsonl`. `opencode/s1-activity.jsonl` is that expected output: the
+Activity the adapter must map `s1-events.jsonl` to, written from the mapping rules
+independently of the adapter's code. `claude/activity.jsonl` is the hook mapping (lines
+1–26) followed by the transcript mapping (lines 27–50) of one session, so each call
+appears in both halves. Each line of a `contracts/*-valid.jsonl` or `*-invalid.jsonl` file
+is `{"case": "<what it shows>", "value": <the example>}`, where invalid values are
 well-formed JSON that breaks the schema, and `repo-keys.jsonl` lines are
 `{"root": …, "key": …}`. Every fixture is JSONL, one record per line, or a raw SSE stream
 like `tool-turn.sse`, so no formatter rewrites it.

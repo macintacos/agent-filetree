@@ -58,8 +58,8 @@ inside the companion binary as the `opencode` module, `src/opencode.rs` and
 `/api/event` with Basic auth, backs off from 0.5 s to 5 s between attempts, treats 30 s of
 silence as a dead stream, and sends every event and each change of connection state:
 connected, reconnecting or no service. `opencode::Client` sends authenticated requests to
-the service's other routes. Activity, root sessions and the Gap land in EXC-2459 to
-EXC-2461.
+the service's other routes. `opencode::Adapter` turns the events into Activity and each
+reconnect into a Gap; EXC-2468 feeds them to the store.
 
 ## Reporter plugin: `plugins/opencode/reporter`
 

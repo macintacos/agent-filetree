@@ -132,8 +132,8 @@ pub fn spawn_opencode(
                         return;
                     }
                 }
-                // TODO: map events to Activity (EXC-2459). Keep logging each type at debug:
-                // tests/it/lifecycle.rs waits for event types in the log.
+                // TODO: feed events through opencode::Adapter into the store (EXC-2468). Keep logging
+                // each type at debug: tests/it/lifecycle.rs waits for event types in the log.
                 Update::Event(event) => {
                     tracing::debug!(event_type = event["type"].as_str(), "OpenCode event");
                 }

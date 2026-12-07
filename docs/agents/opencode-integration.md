@@ -9,8 +9,9 @@ These rules govern the OpenCode adapter in the Rust crates, the reporter plugin 
 
 - **Target OpenCode 2.4.5.** The adapter and plugins are tested against 2.4.5, and the
   plugins pin `@opencode/plugin` to that version.
-- **Degrade unknown events and tools to `other`.** An event type or tool id the adapter
-  doesn't know becomes an `other` activity. It never crashes the companion.
+- **Degrade unknown tools to `other`.** A tool id the adapter doesn't know becomes an
+  `other` activity, and an event type it doesn't map is skipped. The adapter logs each
+  unknown id or type once, and never crashes the companion.
 
 ## Events
 
@@ -29,6 +30,10 @@ These rules govern the OpenCode adapter in the Rust crates, the reporter plugin 
   files; its success `metadata.files[]` lists each one, relative to the session's
   directory. `subagent` returns at once and the child works in the background, so child
   activity can arrive after the calling session has moved on.
+- **Read moves from the patch text.** `patch`'s `metadata.files[].status` is `added`,
+  `deleted` or `modified`, and a moved file is listed once, at its destination, as
+  `modified`. The adapter pairs it with the `*** Update File:` and `*** Move to:` lines of
+  `patchText` to report a move.
 - **Re-root on `session.moved`.** A moved session reports its new directory in this event.
 - **Rediscover on every reconnect.** The service's port and password change when it
   restarts. OpenCode doesn't replay events from the gap on resubscribe, so the adapter
