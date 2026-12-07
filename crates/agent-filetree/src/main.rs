@@ -99,12 +99,14 @@ fn run_tui(cli: &Cli, app: &mut App, service_file: PathBuf) -> anyhow::Result<()
     let mut producers = JoinSet::new();
     event_loop::spawn_termination_signals(&mut producers, events_tx.clone())?;
     event_loop::spawn_opencode(&mut producers, service_file, events_tx.clone());
+
     // Lives until run_tui returns, after the terminal is restored; dropping it ends the forwarder.
     let (scanner, scan_results) = Scanner::spawn(ScanLimits::DEFAULT, Instant::now);
     event_loop::spawn_scan_results(&mut producers, scan_results, events_tx.clone());
     for job in app.take_scan_requests() {
         scanner.submit(job);
     }
+
     if let Some(pid) = cli.parent_pid {
         event_loop::spawn_parent_watch(&mut producers, Pid::from_raw(pid), events_tx);
     }
