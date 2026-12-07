@@ -10,6 +10,14 @@ repo root (added by EXC-2455), and the servers tests run against.
 - **Scrub every fixture.** A recorded fixture holds no home paths, user names, hostnames
   or other personal details. EXC-2455 adds a scrub check to `mise run check`. It reads its
   personal patterns from a gitignored local file, so the patterns never land in the repo.
+- **Build git fixtures with the shared builder.** `fixture_repo()` in
+  `crates/agent-filetree/tests/it/support.rs` makes a scratch git repo with a rename;
+  untracked, ignored and conflicted files; a binary; a PNG; a file over 1 MB; and good and
+  broken symlinks. Reuse it, and extend it when a test needs a state it lacks, rather than
+  building another.
+- **Spawn `git` only through `support::git`.** Git hooks export `GIT_DIR`, and hk's
+  `pre-push` runs the tests inside one; the helper strips every inherited `GIT_*` variable
+  so a test never writes to the real repo.
 
 ## Snapshots
 

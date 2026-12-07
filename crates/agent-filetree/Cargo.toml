@@ -8,4 +8,8 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+ignore  = "0.4.35"
 ratatui = "0.30.2"
+
+[dev-dependencies]
+tempfile = "3.27.0"

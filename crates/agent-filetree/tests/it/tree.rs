@@ -1,0 +1,459 @@
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::ffi::{OsStr, OsString};
+use std::fs::{self, File};
+use std::io;
+use std::os::unix::fs::symlink;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
+
+use agent_filetree::tree::{
+    DirEntry, EXPAND_ALL_MAX_FOLDERS, EntryKind, Fs, GitStatus, Kind, NodeId, RealFs, SortOrder,
+    SymlinkTarget, Tree,
+};
+
+use crate::support::fixture_repo;
+
+#[derive(Default)]
+struct RecordingFs {
+    calls: RefCell<Vec<PathBuf>>,
+}
+
+impl RecordingFs {
+    fn names_dot_git(&self) -> bool {
+        self.calls
+            .borrow()
+            .iter()
+            .any(|p| p.components().any(|c| c.as_os_str() == ".git"))
+    }
+}
+
+impl Fs for RecordingFs {
+    fn read_dir(&self, dir: &Path) -> io::Result<Vec<DirEntry>> {
+        self.calls.borrow_mut().push(dir.to_path_buf());
+        RealFs.read_dir(dir)
+    }
+
+    fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
+        RealFs.canonicalize(path)
+    }
+}
+
+fn names(tree: &Tree) -> Vec<String> {
+    tree.visible_rows()
+        .iter()
+        .map(|r| tree.node(r.id).name().to_string_lossy().into_owned())
+        .collect()
+}
+
+fn id(tree: &Tree, path: &str) -> NodeId {
+    tree.find(Path::new(path)).unwrap()
+}
+
+fn src_tree() -> (tempfile::TempDir, Tree, RecordingFs) {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("src")).unwrap();
+    fs::write(dir.path().join("src/a.rs"), "").unwrap();
+    fs::write(dir.path().join("top.txt"), "").unwrap();
+    let rec = RecordingFs::default();
+    let tree = Tree::new(dir.path(), SortOrder::Name, &rec).unwrap();
+    (dir, tree, rec)
+}
+
+#[test]
+fn expand_loads_children_lazily() {
+    let (_dir, mut tree, rec) = src_tree();
+    assert_eq!(rec.calls.borrow().len(), 1);
+
+    let src = id(&tree, "src");
+    tree.expand(src, &rec).unwrap();
+    assert_eq!(rec.calls.borrow().len(), 2);
+    assert!(rec.calls.borrow()[1].ends_with("src"));
+
+    tree.collapse(src);
+    tree.expand(src, &rec).unwrap();
+    assert_eq!(rec.calls.borrow().len(), 2);
+}
+
+#[test]
+fn collapse_hides_children_and_keeps_them_loaded() {
+    let (_dir, mut tree, rec) = src_tree();
+    let src = id(&tree, "src");
+    tree.expand(src, &rec).unwrap();
+    assert_eq!(names(&tree), ["src", "a.rs", "top.txt"]);
+
+    tree.collapse(src);
+    assert_eq!(names(&tree), ["src", "top.txt"]);
+
+    tree.expand(src, &rec).unwrap();
+    assert_eq!(names(&tree), ["src", "a.rs", "top.txt"]);
+    assert_eq!(rec.calls.borrow().len(), 2);
+}
+
+#[test]
+fn dot_git_starts_collapsed_and_unloaded() {
+    let repo = fixture_repo();
+    let rec = RecordingFs::default();
+    let tree = Tree::new(repo.path(), SortOrder::Name, &rec).unwrap();
+
+    assert!(names(&tree).contains(&".git".to_owned()));
+    assert!(!tree.node(id(&tree, ".git")).is_expanded());
+    assert!(!rec.names_dot_git());
+}
+
+#[test]
+fn sort_by_name_puts_directories_first() {
+    let dir = tempfile::tempdir().unwrap();
+    for f in ["b.txt", "A.txt", "c.txt"] {
+        fs::write(dir.path().join(f), "").unwrap();
+    }
+    for d in ["Zeta", "alpha"] {
+        fs::create_dir(dir.path().join(d)).unwrap();
+    }
+    let tree = Tree::new(dir.path(), SortOrder::Name, &RealFs).unwrap();
+    assert_eq!(names(&tree), ["alpha", "Zeta", "A.txt", "b.txt", "c.txt"]);
+}
+
+#[test]
+fn sort_by_modified_puts_newest_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+    for (name, secs) in [("old.txt", 0), ("new.txt", 200), ("mid.txt", 100)] {
+        let f = File::create(dir.path().join(name)).unwrap();
+        f.set_modified(base + Duration::from_secs(secs)).unwrap();
+    }
+    fs::create_dir(dir.path().join("dir")).unwrap();
+    let tree = Tree::new(dir.path(), SortOrder::Modified, &RealFs).unwrap();
+    assert_eq!(names(&tree), ["dir", "new.txt", "mid.txt", "old.txt"]);
+}
+
+#[test]
+fn sort_by_git_status_ranks_conflicts_first() {
+    let dir = tempfile::tempdir().unwrap();
+    for f in ["plain", "ign", "mod_b", "mod_a", "conf", "untr", "add"] {
+        fs::write(dir.path().join(f), "").unwrap();
+    }
+    let mut tree = Tree::new(dir.path(), SortOrder::GitStatus, &RealFs).unwrap();
+    tree.set_git_statuses(HashMap::from([
+        (PathBuf::from("ign"), GitStatus::Ignored),
+        (PathBuf::from("mod_b"), GitStatus::Modified),
+        (PathBuf::from("mod_a"), GitStatus::Modified),
+        (PathBuf::from("conf"), GitStatus::Conflicted),
+        (PathBuf::from("untr"), GitStatus::Untracked),
+        (PathBuf::from("add"), GitStatus::Added),
+    ]));
+    assert_eq!(
+        names(&tree),
+        ["conf", "mod_a", "mod_b", "add", "untr", "plain", "ign"]
+    );
+}
+
+#[test]
+fn ignored_rows_and_their_descendants_are_dimmed() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("build")).unwrap();
+    fs::write(dir.path().join("build/out.o"), "").unwrap();
+    fs::write(dir.path().join("sibling"), "").unwrap();
+    let mut tree = Tree::new(dir.path(), SortOrder::Name, &RealFs).unwrap();
+    tree.set_git_statuses(HashMap::from([(
+        PathBuf::from("build"),
+        GitStatus::Ignored,
+    )]));
+    tree.expand(id(&tree, "build"), &RealFs).unwrap();
+
+    let dimmed: Vec<(String, bool)> = tree
+        .visible_rows()
+        .iter()
+        .map(|r| {
+            (
+                tree.node(r.id).name().to_string_lossy().into_owned(),
+                r.dimmed,
+            )
+        })
+        .collect();
+    assert_eq!(
+        dimmed,
+        [
+            ("build".to_owned(), true),
+            ("out.o".to_owned(), true),
+            ("sibling".to_owned(), false)
+        ]
+    );
+}
+
+#[test]
+fn reveal_expands_ancestors_and_returns_row_index() {
+    let repo = fixture_repo();
+    let mut tree = Tree::new(repo.path(), SortOrder::Name, &RealFs).unwrap();
+
+    let index = tree
+        .reveal(Path::new("src/main.rs"), &RealFs)
+        .unwrap()
+        .unwrap();
+    let rows = tree.visible_rows();
+    assert_eq!(tree.path(rows[index].id), tree.root().join("src/main.rs"));
+    assert!(tree.node(id(&tree, "src")).is_expanded());
+
+    tree.collapse_all();
+    let index = tree
+        .reveal(&repo.path().join("src/main.rs"), &RealFs)
+        .unwrap()
+        .unwrap();
+    let rows = tree.visible_rows();
+    assert_eq!(tree.node(rows[index].id).name(), OsStr::new("main.rs"));
+}
+
+#[test]
+fn reveal_of_missing_path_is_none() {
+    let repo = fixture_repo();
+    let mut tree = Tree::new(repo.path(), SortOrder::Name, &RealFs).unwrap();
+    for path in [
+        "nope.txt",
+        "src/nope.rs",
+        "README.md/x",
+        "link-good/x",
+        "/elsewhere/a",
+    ] {
+        assert_eq!(
+            tree.reveal(Path::new(path), &RealFs).unwrap(),
+            None,
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn symlinks_are_in_root_out_of_root_or_broken() {
+    let repo = fixture_repo();
+    let outside = tempfile::tempdir().unwrap();
+    symlink(outside.path(), repo.path().join("link-outside")).unwrap();
+    let mut tree = Tree::new(repo.path(), SortOrder::Name, &RealFs).unwrap();
+
+    let target = |tree: &Tree, path: &str| match tree.node(id(tree, path)).kind() {
+        Kind::Symlink { target, .. } => *target,
+        other => panic!("{path} is {other:?}"),
+    };
+    assert_eq!(target(&tree, "link-good"), SymlinkTarget::InRoot);
+    assert_eq!(target(&tree, "link-outside"), SymlinkTarget::OutOfRoot);
+    assert_eq!(target(&tree, "link-broken"), SymlinkTarget::Broken);
+
+    let outside_link = id(&tree, "link-outside");
+    tree.expand(outside_link, &RealFs).unwrap();
+    assert!(!tree.node(outside_link).is_expanded());
+}
+
+#[test]
+fn expand_all_stops_at_three_levels() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("a/b/c/d/e")).unwrap();
+    let mut tree = Tree::new(dir.path(), SortOrder::Name, &RealFs).unwrap();
+    tree.expand_all(&RealFs).unwrap();
+
+    for path in ["a", "a/b", "a/b/c"] {
+        assert!(tree.node(id(&tree, path)).is_expanded(), "{path}");
+    }
+    assert!(!tree.node(id(&tree, "a/b/c/d")).is_expanded());
+    assert_eq!(names(&tree), ["a", "b", "c", "d"]);
+}
+
+#[test]
+fn expand_all_stops_at_150_folders() {
+    let dir = tempfile::tempdir().unwrap();
+    for i in 0..160 {
+        fs::create_dir_all(dir.path().join(format!("f{i:03}/sub"))).unwrap();
+    }
+    let mut tree = Tree::new(dir.path(), SortOrder::Name, &RealFs).unwrap();
+    tree.expand_all(&RealFs).unwrap();
+
+    let expanded = tree
+        .visible_rows()
+        .iter()
+        .filter(|r| tree.node(r.id).is_expanded())
+        .count();
+    assert_eq!(expanded, EXPAND_ALL_MAX_FOLDERS);
+}
+
+#[test]
+fn expand_all_skips_dot_git() {
+    let repo = fixture_repo();
+    let rec = RecordingFs::default();
+    let mut tree = Tree::new(repo.path(), SortOrder::Name, &rec).unwrap();
+    tree.expand_all(&rec).unwrap();
+
+    assert!(!tree.node(id(&tree, ".git")).is_expanded());
+    assert!(tree.node(id(&tree, "src")).is_expanded());
+    assert!(!rec.names_dot_git());
+}
+
+#[test]
+fn collapse_all_collapses_every_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("a/b/c")).unwrap();
+    fs::create_dir_all(dir.path().join("x/y")).unwrap();
+    let mut tree = Tree::new(dir.path(), SortOrder::Name, &RealFs).unwrap();
+    tree.expand_all(&RealFs).unwrap();
+    tree.collapse_all();
+
+    for path in ["a", "a/b", "a/b/c", "x", "x/y"] {
+        assert!(!tree.node(id(&tree, path)).is_expanded(), "{path}");
+    }
+    assert!(tree.visible_rows().iter().all(|r| r.depth == 0));
+    assert_eq!(names(&tree), ["a", "x"]);
+}
+
+/// Fails to list any folder named `failing`.
+struct FailingFs<'a> {
+    failing: &'a str,
+}
+
+impl Fs for FailingFs<'_> {
+    fn read_dir(&self, dir: &Path) -> io::Result<Vec<DirEntry>> {
+        if dir.ends_with(self.failing) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        RealFs.read_dir(dir)
+    }
+
+    fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
+        RealFs.canonicalize(path)
+    }
+}
+
+#[test]
+fn expand_all_carries_on_past_a_folder_that_fails_to_list() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("a/inner")).unwrap();
+    fs::create_dir_all(dir.path().join("b/inner")).unwrap();
+    let failing = FailingFs { failing: "a" };
+    let mut tree = Tree::new(dir.path(), SortOrder::Name, &failing).unwrap();
+
+    let err = tree.expand_all(&failing).unwrap_err();
+
+    assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+    assert!(!tree.node(id(&tree, "a")).is_expanded());
+    assert!(tree.node(id(&tree, "b")).is_expanded());
+    assert!(tree.node(id(&tree, "b/inner")).is_expanded());
+}
+
+#[test]
+fn expand_error_leaves_folder_collapsed_and_retries_on_next_expand() {
+    let (dir, mut tree, rec) = src_tree();
+    let src = id(&tree, "src");
+    fs::remove_file(dir.path().join("src/a.rs")).unwrap();
+    fs::remove_dir(dir.path().join("src")).unwrap();
+
+    assert_eq!(
+        tree.expand(src, &rec).unwrap_err().kind(),
+        io::ErrorKind::NotFound
+    );
+    assert!(!tree.node(src).is_expanded());
+
+    fs::create_dir(dir.path().join("src")).unwrap();
+    fs::write(dir.path().join("src/b.rs"), "").unwrap();
+    tree.expand(src, &rec).unwrap();
+    assert_eq!(names(&tree), ["src", "b.rs", "top.txt"]);
+}
+
+#[test]
+fn set_sort_resorts_loaded_folders() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("sub")).unwrap();
+    let base = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+    for (name, secs) in [("a.txt", 0), ("b.txt", 100)] {
+        let f = File::create(dir.path().join("sub").join(name)).unwrap();
+        f.set_modified(base + Duration::from_secs(secs)).unwrap();
+    }
+    let mut tree = Tree::new(dir.path(), SortOrder::Name, &RealFs).unwrap();
+    tree.expand(id(&tree, "sub"), &RealFs).unwrap();
+    assert_eq!(names(&tree), ["sub", "a.txt", "b.txt"]);
+
+    tree.set_sort(SortOrder::Modified);
+
+    assert_eq!(names(&tree), ["sub", "b.txt", "a.txt"]);
+}
+
+#[test]
+fn reveal_and_find_accept_paths_under_the_canonical_root() {
+    let repo = fixture_repo();
+    let canonical = fs::canonicalize(repo.path()).unwrap();
+    if canonical == repo.path() {
+        return;
+    }
+    let mut tree = Tree::new(repo.path(), SortOrder::Name, &RealFs).unwrap();
+    let main_rs = canonical.join("src/main.rs");
+
+    let index = tree.reveal(&main_rs, &RealFs).unwrap().unwrap();
+
+    let rows = tree.visible_rows();
+    assert_eq!(tree.find(&main_rs), Some(rows[index].id));
+    assert_eq!(tree.node(rows[index].id).name(), OsStr::new("main.rs"));
+}
+
+#[test]
+fn collapse_all_cancels_scans_below_depth_0_only() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("a/b")).unwrap();
+    let mut tree = Tree::new(dir.path(), SortOrder::Name, &RealFs).unwrap();
+    tree.expand(id(&tree, "a"), &RealFs).unwrap();
+    let jobs = tree.take_scan_requests();
+    let cancelled = |name: &str| {
+        jobs.iter()
+            .find(|job| job.path.ends_with(name))
+            .unwrap()
+            .cancel
+            .is_cancelled()
+    };
+
+    tree.collapse_all();
+
+    assert!(cancelled("a/b"));
+    assert!(!cancelled("a"));
+}
+
+struct SyntheticFs;
+
+impl Fs for SyntheticFs {
+    fn read_dir(&self, dir: &Path) -> io::Result<Vec<DirEntry>> {
+        let entry = |name: String, kind| DirEntry {
+            name: OsString::from(name),
+            kind,
+            len: 0,
+            modified: None,
+        };
+        Ok(if dir == Path::new("/synthetic") {
+            (0..100)
+                .map(|i| entry(format!("d{i:03}"), EntryKind::Dir))
+                .collect()
+        } else {
+            (0..199)
+                .map(|i| entry(format!("f{i:03}"), EntryKind::File))
+                .collect()
+        })
+    }
+
+    fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
+        Ok(path.to_path_buf())
+    }
+}
+
+#[test]
+fn flattening_20000_visible_rows_takes_under_5ms() {
+    let mut tree = Tree::new(Path::new("/synthetic"), SortOrder::Name, &SyntheticFs).unwrap();
+    for row in tree.visible_rows() {
+        tree.expand(row.id, &SyntheticFs).unwrap();
+    }
+    let rows = tree.visible_rows();
+    assert_eq!(rows.len(), 20_000);
+
+    let fastest = (0..5)
+        .map(|_| {
+            let start = Instant::now();
+            let rows = tree.visible_rows();
+            let took = start.elapsed();
+            assert_eq!(rows.len(), 20_000);
+            took
+        })
+        .min()
+        .unwrap();
+    assert!(fastest < Duration::from_millis(5), "{fastest:?}");
+}
