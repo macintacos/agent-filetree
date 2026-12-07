@@ -248,6 +248,9 @@ send-to-agent. `src/app/yank.rs` fills `App::take_clipboard`, which the loop wri
 normal exit and the panic hook in `logging.rs`, turns it off. The loop routes
 `Event::Mouse` to `app::flow_for_mouse` with its clock and every other input to
 `flow_for_input`; `ui::draw` records the areas it hit-tests with `App::set_areas`.
+`src/app/context.rs` queues a `ContextJob` that `event_loop::spawn_context` hands to
+`opencode::send_context`, which debounces it and puts or removes the session's
+`agent-filetree` instructions entry.
 
 The preview's core is the library's `preview` module (`src/preview.rs` and
 `src/preview/`). It reads at most the first 1 MiB of a file, spots binaries by a NUL in
