@@ -18,7 +18,7 @@ set -euo pipefail
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 
-check="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/scrub"
+scrub="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/scrub"
 failed=0
 
 commit() {
@@ -88,7 +88,7 @@ run_case() {
 		run_dir="$dir/repo/$(cd "$dir/repo" && write_fixture && mutate "$mutation")"
 	fi
 	status=0
-	(cd "$run_dir" && "$check") 2>"$dir/stderr" >/dev/null || status=$?
+	(cd "$run_dir" && "$scrub") 2>"$dir/stderr" >/dev/null || status=$?
 	case $expected in
 	pass) [[ $status -eq 0 && ! -s $dir/stderr ]] || ok=0 ;;
 	fail) [[ $status -eq 1 ]] || ok=0 ;;

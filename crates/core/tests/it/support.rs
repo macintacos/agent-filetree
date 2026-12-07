@@ -48,8 +48,8 @@ pub fn cases(relative: &str) -> Vec<Case> {
 pub fn assert_round_trips<T: Serialize + DeserializeOwned>(value: &Value, label: &str) {
     let parsed: T = serde_json::from_value(value.clone())
         .unwrap_or_else(|err| panic!("{label}: does not parse: {err}"));
-    let back = serde_json::to_value(&parsed).expect("serializes");
-    assert_eq!(&back, value, "{label}: does not round-trip");
+    let reserialized = serde_json::to_value(&parsed).expect("serializes");
+    assert_eq!(&reserialized, value, "{label}: does not round-trip");
 }
 
 /// Asserts each variant serializes to its spelling and parses back from it.
