@@ -3,11 +3,14 @@
 //! A running service registers itself in a [`ServiceFile`]. A [`Client`] sends
 //! authenticated requests to the service one names. [`follow`] reads the service file on
 //! every attempt, subscribes to its event stream, and sends every event and each
-//! [`ConnectionState`] change as an [`Update`].
+//! [`ConnectionState`] change as an [`Update`]. An [`Adapter`] turns the stream's events into
+//! Activity, and each reconnect into a Gap.
 
+mod adapter;
 mod sse;
 mod stream;
 
+pub use adapter::Adapter;
 pub use stream::{ConnectionState, StreamLimits, Update, follow};
 
 use std::ffi::OsString;

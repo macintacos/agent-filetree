@@ -1,0 +1,220 @@
+use std::path::{Path, PathBuf};
+
+use agent_filetree::opencode::Adapter;
+use agent_filetree_core::{Activity, Kind, Phase, WriteKind};
+use serde_json::Value;
+
+const S1_EVENTS: &str = include_str!("../../../../tests/fixtures/opencode/s1-events.jsonl");
+const S1_ACTIVITY: &str = include_str!("../../../../tests/fixtures/opencode/s1-activity.jsonl");
+const S4_MOVE: &str = include_str!("../../../../tests/fixtures/opencode/control/s4-move.jsonl");
+const S5_EDIT: &str = include_str!("../../../../tests/fixtures/opencode/control/s5-edit.jsonl");
+const S5_WRITE_SHELL: &str =
+    include_str!("../../../../tests/fixtures/opencode/control/s5-write-shell.jsonl");
+
+const PATCH_FILES: &str = r#"{"created":1796585600000,"type":"session.created","location":{"directory":"/work/control/sandbox"},"data":{"sessionID":"ses_patch","location":{"directory":"/work/control/sandbox"}}}
+{"created":1796585600001,"type":"session.tool.input.started","location":{"directory":"/work/control/sandbox"},"data":{"sessionID":"ses_patch","id":"call_patch","name":"patch"}}
+{"created":1796585600002,"type":"session.tool.called","location":{"directory":"/work/control/sandbox"},"data":{"sessionID":"ses_patch","id":"call_patch","input":{"patchText":"*** Begin Patch\n*** Add File: new.txt\n+x\n*** Delete File: old.txt\n*** Update File: src/a.ts\n@@\n-1\n+2\n*** Update File: src/b.ts\n*** Move to: lib/b.ts\n@@\n-1\n+2\n*** End Patch\n"}}}
+{"created":1796585600003,"type":"session.tool.success","location":{"directory":"/work/control/sandbox"},"data":{"sessionID":"ses_patch","id":"call_patch","metadata":{"files":[{"file":"new.txt","status":"added"},{"file":"old.txt","status":"deleted"},{"file":"src/a.ts","status":"modified"},{"file":"lib/b.ts","status":"modified"}]}}}
+"#;
+
+const AFTER_MOVE: &str = r#"{"created":1796585800000,"type":"session.tool.input.started","data":{"sessionID":"ses_db3290abeffeJeez6mkvLQ8U2t","id":"call_after_move","name":"read"}}
+{"created":1796585800001,"type":"session.tool.called","data":{"sessionID":"ses_db3290abeffeJeez6mkvLQ8U2t","id":"call_after_move","input":{"path":"notes.txt"}}}
+"#;
+
+const GRANDCHILD: &str = r#"{"created":1796585900000,"type":"session.created","location":{"directory":"/work/stream/sandbox"},"data":{"sessionID":"ses_grandchild","parentID":"ses_db32970aeffekwGySXZ5XsauGl","location":{"directory":"/work/stream/sandbox"}}}
+{"created":1796585900001,"type":"session.tool.input.started","location":{"directory":"/work/stream/sandbox"},"data":{"sessionID":"ses_grandchild","id":"call_grandchild","name":"todowrite"}}
+{"created":1796585900002,"type":"session.tool.called","location":{"directory":"/work/stream/sandbox"},"data":{"sessionID":"ses_grandchild","id":"call_grandchild","input":{"todos":[]}}}
+"#;
+
+const UNKNOWN: &str = r#"42
+{"created":1796586000000}
+{"type":"future.event","created":1796586000001,"data":{"sessionID":"ses_x"}}
+{"type":"session.tool.success","created":1796586000002,"data":{"sessionID":"ses_x","id":"call_never_started"}}
+{"type":"session.tool.input.started","created":1796586000003,"data":{"sessionID":"ses_nowhere","id":"call_nowhere","name":"read"}}
+{"type":"session.tool.called","created":1796586000004,"data":{"sessionID":"ses_nowhere","id":"call_nowhere","input":{"path":"a.txt"}}}
+{"type":"session.tool.input.started","created":1796586000005,"location":{"directory":"/work/x"},"data":{"sessionID":"ses_x","id":"call_frob","name":"frobnicate"}}
+{"type":"session.tool.called","created":1796586000006,"location":{"directory":"/work/x"},"data":{"sessionID":"ses_x","id":"call_frob","input":{"path":"a.txt"}}}
+{"type":"session.tool.success","created":1796586000007,"location":{"directory":"/work/x"},"data":{"sessionID":"ses_x","id":"call_frob"}}
+"#;
+
+const ROOT: &str = "ses_db3297924ffeWC96RoA7FhAJf5";
+const CHILD: &str = "ses_db32970aeffekwGySXZ5XsauGl";
+
+fn lines(jsonl: &str) -> impl Iterator<Item = Value> + '_ {
+    jsonl
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| serde_json::from_str(line).unwrap())
+}
+
+fn replay(adapter: &mut Adapter, jsonl: &str) -> Vec<Activity> {
+    lines(jsonl)
+        .flat_map(|event| adapter.event(&event))
+        .collect()
+}
+
+fn sandbox(path: &str) -> PathBuf {
+    PathBuf::from("/work/control/sandbox").join(path)
+}
+
+fn ended(activity: &[Activity]) -> Vec<&Activity> {
+    activity
+        .iter()
+        .filter(|a| !matches!(a.phase, Phase::Started | Phase::Succeeded))
+        .collect()
+}
+
+#[test]
+fn replays_the_recording_into_its_expected_activity() {
+    let actual: Vec<Value> = replay(&mut Adapter::default(), S1_EVENTS)
+        .iter()
+        .map(|activity| serde_json::to_value(activity).unwrap())
+        .collect();
+
+    assert_eq!(actual, lines(S1_ACTIVITY).collect::<Vec<_>>());
+}
+
+#[test]
+fn splits_a_patch_into_one_write_per_file() {
+    let activity = replay(&mut Adapter::default(), PATCH_FILES);
+
+    let started: Vec<_> = activity
+        .iter()
+        .filter(|a| a.phase == Phase::Started)
+        .collect();
+    assert_eq!(started.len(), 1);
+    assert_eq!(
+        started[0].paths,
+        ["new.txt", "old.txt", "src/a.ts", "src/b.ts", "lib/b.ts"].map(sandbox)
+    );
+
+    let succeeded: Vec<_> = activity
+        .iter()
+        .filter(|a| a.phase == Phase::Succeeded)
+        .map(|a| (a.paths.clone(), a.write_kind))
+        .collect();
+    assert_eq!(
+        succeeded,
+        [
+            (vec![sandbox("new.txt")], Some(WriteKind::Created)),
+            (vec![sandbox("old.txt")], Some(WriteKind::Deleted)),
+            (vec![sandbox("src/a.ts")], Some(WriteKind::Modified)),
+            (
+                vec![sandbox("src/b.ts"), sandbox("lib/b.ts")],
+                Some(WriteKind::Moved)
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_guard_rejection_is_denied_with_its_message() {
+    let edit = replay(&mut Adapter::default(), S5_EDIT);
+    let edit = ended(&edit);
+    assert_eq!(edit.len(), 1);
+    assert_eq!(edit[0].tool, "patch");
+    assert_eq!(edit[0].call_id, "call_ddf1994f65744775802f40fcabbeb3a7");
+    assert_eq!(edit[0].phase, Phase::Denied);
+    assert_eq!(
+        edit[0].reason.as_deref(),
+        Some(r#"agent-filetree: "GUARD.md" is guarded; do not modify it."#)
+    );
+    assert_eq!(edit[0].error, None);
+
+    let write_shell = replay(&mut Adapter::default(), S5_WRITE_SHELL);
+    let write_shell: Vec<_> = ended(&write_shell)
+        .into_iter()
+        .map(|a| {
+            (
+                a.tool.as_str(),
+                a.phase,
+                a.reason.as_deref(),
+                a.error.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        write_shell,
+        [
+            (
+                "patch",
+                Phase::Denied,
+                Some(r#"agent-filetree: "secret/" is guarded; do not modify it."#),
+                None
+            ),
+            (
+                "shell",
+                Phase::Failed,
+                None,
+                Some("The user declined this tool call")
+            ),
+        ]
+    );
+}
+
+#[test]
+fn relative_paths_follow_a_moved_session() {
+    let mut adapter = Adapter::default();
+
+    let before = replay(&mut adapter, S5_EDIT);
+    replay(&mut adapter, S4_MOVE);
+    let after = replay(&mut adapter, AFTER_MOVE);
+
+    assert_ne!(before.len(), 0);
+    assert!(before.iter().all(|a| a.location == sandbox("")));
+    let last = after.last().unwrap();
+    assert_eq!((last.tool.as_str(), last.phase), ("read", Phase::Started));
+    assert_eq!(
+        last.paths,
+        [PathBuf::from("/work/control/sandbox2/notes.txt")]
+    );
+    assert_eq!(last.location, PathBuf::from("/work/control/sandbox2"));
+}
+
+#[test]
+fn subagent_calls_carry_their_root_session() {
+    let mut adapter = Adapter::default();
+
+    let s1 = replay(&mut adapter, S1_EVENTS);
+    let grandchild = replay(&mut adapter, GRANDCHILD);
+
+    let child: Vec<_> = s1.iter().filter(|a| a.session_id == CHILD).collect();
+    assert_eq!(child.len(), 8);
+    assert!(
+        child
+            .iter()
+            .all(|a| a.root_session_id == ROOT && a.parent_session_id.as_deref() == Some(ROOT))
+    );
+    assert_eq!(grandchild.len(), 1);
+    assert_eq!(grandchild[0].root_session_id, ROOT);
+    assert_eq!(grandchild[0].parent_session_id.as_deref(), Some(CHILD));
+}
+
+#[test]
+fn unknown_events_and_tools_replay_without_error() {
+    let mut adapter = Adapter::default();
+
+    let unknown = replay(&mut adapter, UNKNOWN);
+    replay(&mut adapter, S5_WRITE_SHELL);
+
+    let summary: Vec<_> = unknown
+        .iter()
+        .map(|a| {
+            (
+                a.call_id.as_str(),
+                a.phase,
+                a.tool.as_str(),
+                a.kind,
+                a.paths.len(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("call_frob", Phase::Started, "frobnicate", Kind::Other, 0),
+            ("call_frob", Phase::Succeeded, "frobnicate", Kind::Other, 0),
+        ]
+    );
+    assert!(unknown.iter().all(|a| a.location == Path::new("/work/x")));
+}
