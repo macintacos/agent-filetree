@@ -55,10 +55,12 @@ pub(super) fn perform(app: &mut App, action: &Action, fs: &impl Fs) -> Option<Fl
                 let root = app.tree.root().display();
                 tracing::warn!(%root, %error, "listing a folder failed while expanding all");
             }
+            app.claim_all_folds();
             app.refresh_rows(app.cursor_node());
         }
         a if a == &COLLAPSE_ALL => {
             app.tree.collapse_all();
+            app.claim_all_folds();
             app.refresh_rows(app.cursor_node());
         }
         _ => return None,
@@ -81,6 +83,7 @@ impl App {
         let Some(fold) = fold else { return };
 
         self.tree.collapse(fold);
+        self.claim_fold(fold);
         self.refresh_rows(Some(fold));
     }
 

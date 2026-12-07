@@ -29,7 +29,7 @@ pub use mouse::flow_for_mouse;
 pub use preview::Region;
 pub use prompt::{Prompt, Query};
 pub use search::Search;
-pub use shimmer::{Shimmer, touch_age};
+pub use shimmer::{AutoCollapse, Shimmer, touch_age};
 
 use std::collections::HashMap;
 use std::io;
@@ -76,6 +76,7 @@ pub struct Sections {
     pub preview: agent_filetree::preview::Preview,
     pub editor: agent_filetree::launch::Editor,
     pub shimmer: Shimmer,
+    pub auto_collapse: AutoCollapse,
 }
 
 /// The state views read.
@@ -148,6 +149,7 @@ impl App {
             clipboard: None,
             mouse: mouse::Mouse::default(),
             glyphs,
+            shimmer: shimmer::ShimmerState::new(sections.auto_collapse.enabled),
             sections,
             launch: None,
             store: agent_filetree_core::Store::default(),
@@ -160,7 +162,6 @@ impl App {
             guard_toggle: None,
             attached_by_session: HashMap::new(),
             flash: Vec::new(),
-            shimmer: shimmer::ShimmerState::default(),
         }
     }
 
@@ -260,6 +261,7 @@ impl App {
             .or_else(|| launch::perform(self, action))
             .or_else(|| jump::perform(self, action))
             .or_else(|| folds::perform(self, action, fs))
+            .or_else(|| shimmer::perform(self, action))
             .or_else(|| sort::perform(self, action))
             .or_else(|| preview::perform(self, action))
             .or_else(|| search::perform(self, action, count, fs))
@@ -382,6 +384,8 @@ pub enum Notice {
     NothingToGuard,
     /// Guards could not be changed.
     GuardFailed(GuardError),
+    /// Auto-collapse was turned on or off.
+    AutoCollapse(bool),
 }
 
 /// What the loop hears besides terminal input.
@@ -479,6 +483,7 @@ pub fn actions() -> Vec<&'static Action> {
         jump::ACTIONS,
         launch::ACTIONS,
         folds::ACTIONS,
+        shimmer::ACTIONS,
         sort::ACTIONS,
         preview::ACTIONS,
         search::ACTIONS,
@@ -552,6 +557,7 @@ mod tests {
             preview: agent_filetree::preview::Preview::default(),
             editor: agent_filetree::launch::Editor::default(),
             shimmer: config.section().unwrap(),
+            auto_collapse: config.section().unwrap(),
         }
     }
 
@@ -1091,6 +1097,12 @@ mod tests {
             "Redraw agent-filetree cursor=0 .git offset=0 rows=17",
         ),
         (
+            "toggle_auto_collapse",
+            "",
+            "zA",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 notice=AutoCollapse(true)",
+        ),
+        (
             "yank_relative",
             "",
             "y",
@@ -1193,6 +1205,7 @@ mod tests {
                 preview: agent_filetree::preview::Preview::default(),
                 editor: agent_filetree::launch::Editor::default(),
                 shimmer: Shimmer::default(),
+                auto_collapse: AutoCollapse::default(),
             },
         );
 

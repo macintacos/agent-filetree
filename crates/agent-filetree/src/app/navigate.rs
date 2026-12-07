@@ -135,6 +135,7 @@ impl App {
         let Some(id) = self.cursor_node() else { return };
         if self.tree.node(id).is_expanded() {
             self.tree.collapse(id);
+            self.claim_fold(id);
             self.refresh_rows(Some(id));
         } else {
             self.refresh_rows(self.tree.parent(id));
@@ -150,6 +151,7 @@ impl App {
             return;
         }
         self.expand(id, fs);
+        self.claim_fold(id);
         self.refresh_rows(Some(id));
     }
 

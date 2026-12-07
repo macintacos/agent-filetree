@@ -1,8 +1,6 @@
 //! The config sections of features the companion doesn't have yet. A section moves into its
 //! feature's module when that feature lands.
 
-use std::num::NonZeroU64;
-
 use serde::Deserialize;
 
 use crate::config::Section;
@@ -58,28 +56,6 @@ pub enum Column {
     Git,
 }
 
-/// `[auto_collapse]`: whether folders that activity opened close again, and after how long. Read by
-/// EXC-2479.
-#[derive(Debug, Deserialize, PartialEq, Eq)]
-#[serde(default, deny_unknown_fields)]
-pub struct AutoCollapse {
-    pub enabled: bool,
-    pub delay_seconds: NonZeroU64,
-}
-
-impl Default for AutoCollapse {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            delay_seconds: const { NonZeroU64::new(10).expect("10 is nonzero") },
-        }
-    }
-}
-
-impl Section for AutoCollapse {
-    const NAME: &'static str = "auto_collapse";
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -96,9 +72,6 @@ mod tests {
 glyphs = \"plain\"
 [tree]
 columns = [\"git\", \"size\"]
-[auto_collapse]
-enabled = true
-delay_seconds = 3
 ";
         let mut config = Config::new(text);
 
@@ -114,13 +87,6 @@ delay_seconds = 3
                 columns: vec![Column::Git, Column::Size]
             }
         );
-        assert_eq!(
-            config.section::<AutoCollapse>().unwrap(),
-            AutoCollapse {
-                enabled: true,
-                delay_seconds: NonZeroU64::new(3).unwrap()
-            }
-        );
         config.finish().unwrap();
     }
 
@@ -129,7 +95,6 @@ delay_seconds = 3
         let errors = [
             error::<Theme>("[theme]\nglyphs = \"bogus\"\n"),
             error::<Tree>("[tree]\ncolumns = [\"date\"]\n"),
-            error::<AutoCollapse>("[auto_collapse]\ndelay_seconds = 0\n"),
         ];
 
         for error in errors {

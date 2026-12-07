@@ -461,6 +461,12 @@ fn status_line(counts: Counts, notice: Option<Notice>) -> Option<Line<'static>> 
             };
             spans.push(Span::styled(text, theme::ERROR));
         }
+        Some(Notice::AutoCollapse(true)) => {
+            spans.push(Span::styled(" auto-collapse on", theme::MUTED));
+        }
+        Some(Notice::AutoCollapse(false)) => {
+            spans.push(Span::styled(" auto-collapse off", theme::MUTED));
+        }
         None => {}
     }
 
@@ -560,7 +566,8 @@ mod tests {
     use agent_filetree_core::GuardPath;
 
     use crate::app::{
-        App, AppEvent, Feed, Notice, Sections, Shimmer, actions, flow_for_event, flow_for_input,
+        App, AppEvent, AutoCollapse, Feed, Notice, Sections, Shimmer, actions, flow_for_event,
+        flow_for_input,
     };
     use crate::test_fs::{self, MemFs};
 
@@ -591,6 +598,7 @@ mod tests {
                 preview: Preview::default(),
                 editor: Editor::default(),
                 shimmer: Shimmer::default(),
+                auto_collapse: AutoCollapse::default(),
             },
         )
     }
@@ -867,6 +875,18 @@ mod tests {
         let terminal = render_at(&mut app, 48);
 
         insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn the_footer_says_whether_auto_collapse_is_on() {
+        let text = |on| {
+            status_line(Counts::default(), Some(Notice::AutoCollapse(on)))
+                .unwrap()
+                .to_string()
+        };
+
+        assert_eq!(text(true).trim(), "auto-collapse on");
+        assert_eq!(text(false).trim(), "auto-collapse off");
     }
 
     #[test]

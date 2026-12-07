@@ -137,6 +137,7 @@ pub async fn run(
             }
             needs_redraw = false;
         }
+        let collapse_in = app.next_collapse(SystemTime::now());
         let flow = tokio::select! {
             input = input.next() => match input {
                 Some(input) => {
@@ -192,6 +193,9 @@ pub async fn run(
                 return Err(failed).context("an event producer failed");
             }
             _ = frame_tick.tick(), if app.is_animating(drawn_at) => Flow::Redraw,
+            () = tokio::time::sleep(collapse_in.unwrap_or_default()), if collapse_in.is_some() => {
+                Flow::Redraw
+            }
         };
         if let Some(text) = app.take_clipboard() {
             clipboard::copy(terminal.backend_mut(), &text);

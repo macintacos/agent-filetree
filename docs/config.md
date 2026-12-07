@@ -34,6 +34,7 @@ fold_open = ["zo"]
 fold_toggle = ["za"]
 expand_all = ["zR"]
 collapse_all = ["zM"]
+toggle_auto_collapse = ["zA"]
 sort_by_name = ["on"]
 sort_by_git_status = ["og"]
 sort_by_modified = ["om"]
@@ -131,6 +132,7 @@ default keys:
 | `fold_toggle` | `za` | expands or collapses the folder under the cursor; on a file, as `zc` |
 | `expand_all` | `zR` | expands every folder, within the depth and folder limits |
 | `collapse_all` | `zM` | collapses every folder |
+| `toggle_auto_collapse` | `zA` | turns auto-collapse on or off until the companion quits; the footer says which |
 | `sort_by_name` | `on` | sorts by name |
 | `sort_by_git_status` | `og` | sorts by git status |
 | `sort_by_modified` | `om` | sorts by modified time |

@@ -344,11 +344,11 @@ fn load_config(text: &str) -> Result<Sections, toml::de::Error> {
         preview: config.section()?,
         editor: config.section()?,
         shimmer: config.section()?,
+        auto_collapse: config.section()?,
     };
     // Checked now so a typo fails at startup; read once their features land.
     config.section::<settings::Theme>()?;
     config.section::<settings::Tree>()?;
-    config.section::<settings::AutoCollapse>()?;
     config.finish()?;
 
     Ok(sections)
@@ -413,7 +413,7 @@ mod tests {
             settings::Theme::NAME,
             settings::Tree::NAME,
             app::Shimmer::NAME,
-            settings::AutoCollapse::NAME,
+            app::AutoCollapse::NAME,
             agent_filetree::preview::Preview::NAME,
             agent_filetree::launch::Editor::NAME,
         ];
@@ -424,7 +424,7 @@ mod tests {
         assert_default::<settings::Theme>(defaults);
         assert_default::<settings::Tree>(defaults);
         assert_default::<app::Shimmer>(defaults);
-        assert_default::<settings::AutoCollapse>(defaults);
+        assert_default::<app::AutoCollapse>(defaults);
         assert_default::<agent_filetree::preview::Preview>(defaults);
         assert_default::<agent_filetree::launch::Editor>(defaults);
     }

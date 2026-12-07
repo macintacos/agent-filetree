@@ -2,17 +2,19 @@
 //! view, and folders activity opened close again.
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::num::NonZeroU64;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agent_filetree::config::Section;
+use agent_filetree::keymap::Action;
 use agent_filetree::theme;
-use agent_filetree::tree::Fs;
+use agent_filetree::tree::{Fs, NodeId};
 use agent_filetree_core::Touch;
 use crossterm::event::{Event, KeyEventKind, MouseEventKind};
 use serde::Deserialize;
 
-use super::App;
+use super::{App, Flow, Notice};
 
 /// `[shimmer]`: whether rows the agent touches shimmer.
 #[derive(Debug, Deserialize, PartialEq, Eq)]
@@ -31,6 +33,49 @@ impl Section for Shimmer {
     const NAME: &'static str = "shimmer";
 }
 
+/// `[auto_collapse]`: whether folders that activity opened close again, and after how long.
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct AutoCollapse {
+    pub enabled: bool,
+    pub delay_seconds: NonZeroU64,
+}
+
+impl Default for AutoCollapse {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            delay_seconds: const { NonZeroU64::new(10).expect("10 is nonzero") },
+        }
+    }
+}
+
+impl Section for AutoCollapse {
+    const NAME: &'static str = "auto_collapse";
+}
+
+const TOGGLE_AUTO_COLLAPSE: Action = Action {
+    name: "toggle_auto_collapse",
+    default_keys: &["zA"],
+    group: "Folds",
+    description: "toggle auto-collapse",
+};
+/// The key actions this module performs.
+pub(super) const ACTIONS: &[&Action] = &[&TOGGLE_AUTO_COLLAPSE];
+
+/// Performs `action` when it is this module's: flips auto-collapse, forgetting the folders
+/// activity opened so far, and says which way in the footer.
+pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
+    if action != &TOGGLE_AUTO_COLLAPSE {
+        return None;
+    }
+    let on = !app.shimmer.auto_collapse;
+    app.shimmer.auto_collapse = on;
+    app.shimmer.opened.clear();
+    app.notice = Some(Notice::AutoCollapse(on));
+    Some(Flow::Redraw)
+}
+
 /// How long ago a touch at `at`, in epoch milliseconds, was at `now`; zero for one stamped later.
 pub fn touch_age(at: u64, now: SystemTime) -> Duration {
     now.duration_since(UNIX_EPOCH + Duration::from_millis(at))
@@ -46,15 +91,108 @@ pub(super) fn is_lit(at: u64, now: SystemTime) -> bool {
 const HANDS_OFF: Duration = Duration::from_secs(5);
 
 /// What the live activity remembers between frames.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct ShimmerState {
     /// Each lit path revealed, with the `at` of the touch that revealed it; dropped once unlit.
     revealed: HashMap<PathBuf, u64>,
     /// The last key press, click, drag or wheel turn.
     last_input: Option<SystemTime>,
+    /// Whether folders that activity opened close again; starts from `[auto_collapse] enabled`.
+    auto_collapse: bool,
+    /// Each folder that activity opened while auto-collapse was on, with the `at` of the last
+    /// touch below it.
+    opened: HashMap<PathBuf, u64>,
+}
+
+impl ShimmerState {
+    pub(super) fn new(auto_collapse: bool) -> Self {
+        Self {
+            revealed: HashMap::new(),
+            last_input: None,
+            auto_collapse,
+            opened: HashMap::new(),
+        }
+    }
 }
 
 impl App {
+    /// A fold the user changed is theirs: auto-collapse forgets it.
+    pub(super) fn claim_fold(&mut self, id: NodeId) {
+        self.shimmer.opened.remove(&self.tree.path(id));
+    }
+
+    /// A fold the user changed is theirs: auto-collapse forgets it.
+    pub(super) fn claim_all_folds(&mut self) {
+        self.shimmer.opened.clear();
+    }
+
+    /// How long until the next folder that activity opened is due to close; `None` while none
+    /// waits, so the loop sets no timer.
+    pub fn next_collapse(&self, now: SystemTime) -> Option<Duration> {
+        let delay = self.collapse_delay();
+        self.shimmer
+            .opened
+            .values()
+            .map(|&at| delay.saturating_sub(touch_age(at, now)))
+            .min()
+    }
+
+    fn collapse_delay(&self) -> Duration {
+        Duration::from_secs(self.sections.auto_collapse.delay_seconds.get())
+    }
+
+    fn collapse_due(&mut self, now: SystemTime) {
+        let delay = self.collapse_delay();
+        let due: Vec<PathBuf> = self
+            .shimmer
+            .opened
+            .iter()
+            .filter(|&(_, &at)| touch_age(at, now) >= delay)
+            .map(|(folder, _)| folder.clone())
+            .collect();
+        if due.is_empty() {
+            return;
+        }
+
+        let keep = self.cursor_node();
+        let cursor = keep.map(|id| self.tree.path(id));
+
+        for folder in due {
+            self.shimmer.opened.remove(&folder);
+            if cursor
+                .as_ref()
+                .is_some_and(|cursor| cursor != &folder && cursor.starts_with(&folder))
+            {
+                // The cursor went in, so the folder is the user's now.
+                continue;
+            }
+            if let Some(id) = self.tree.find(&folder) {
+                self.tree.collapse(id);
+            }
+        }
+
+        self.refresh_rows(keep);
+    }
+
+    /// The folders between the root and `path`, as absolute paths, that are collapsed or not
+    /// loaded.
+    fn closed_ancestors(&self, path: &Path) -> Vec<PathBuf> {
+        let Ok(relative) = path.strip_prefix(self.root()) else {
+            return Vec::new();
+        };
+        relative
+            .ancestors()
+            .skip(1)
+            .filter(|folder| !folder.as_os_str().is_empty())
+            .filter(|folder| {
+                self.tree
+                    .find(folder)
+                    .is_none_or(|id| !self.tree.node(id).is_expanded())
+            })
+            .map(|folder| self.root().join(folder))
+            .collect()
+    }
+
     /// Records `input` at `now` when it is a key press or a mouse event other than a move.
     pub fn note_input(&mut self, input: &Event, now: SystemTime) {
         let is_input = match input {
@@ -69,7 +207,8 @@ impl App {
 
     /// Brings the live activity up to `now` before a frame: reveals each newly lit file,
     /// keeping the cursor on its node, then scrolls the newest lit row into view unless a key
-    /// or click came within `HANDS_OFF`.
+    /// or click came within `HANDS_OFF`, and closes each folder that activity opened
+    /// `delay_seconds` after the last touch below it, unless the cursor is inside it.
     pub fn advance(&mut self, now: SystemTime, fs: &impl Fs) {
         let lit = self.lit(now);
 
@@ -79,6 +218,8 @@ impl App {
         if !self.hands_on(now) {
             self.follow(&lit);
         }
+
+        self.collapse_due(now);
     }
 
     /// The shown family's touches lit at `now`, oldest first, whether or not the shimmer
@@ -102,14 +243,37 @@ impl App {
             if self.shimmer.revealed.get(path) == Some(at) {
                 continue;
             }
+            let closed = self.closed_ancestors(path);
             if let Err(error) = self.tree.reveal(path, fs) {
                 tracing::warn!(path = %path.display(), %error, "revealing a touched file failed");
+            }
+            if self.shimmer.auto_collapse {
+                self.note_opened(path, closed, *at);
             }
             self.shimmer.revealed.insert(path.clone(), *at);
             revealed = true;
         }
         if revealed {
             self.refresh_rows(keep);
+        }
+    }
+
+    /// Records the `closed` folders the reveal of `path` opened, and stamps every folder
+    /// activity opened above `path` with `at`.
+    fn note_opened(&mut self, path: &Path, closed: Vec<PathBuf>, at: u64) {
+        for folder in closed {
+            if self
+                .tree
+                .find(&folder)
+                .is_some_and(|id| self.tree.node(id).is_expanded())
+            {
+                self.shimmer.opened.insert(folder, at);
+            }
+        }
+        for (folder, last) in &mut self.shimmer.opened {
+            if path.starts_with(folder) {
+                *last = (*last).max(at);
+            }
         }
     }
 
@@ -141,6 +305,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroU64;
     use std::path::Path;
 
     use agent_filetree::config::Config;
@@ -385,6 +550,162 @@ mod tests {
         app.advance(test_fs::now(), &test_fs::fixture_fs());
 
         assert!(docs_expanded(&app));
+    }
+
+    const AUTO_COLLAPSE_ON: &str = "[auto_collapse]\nenabled = true\n";
+
+    fn secs(seconds: u64) -> Duration {
+        Duration::from_secs(seconds)
+    }
+
+    fn expanded(app: &App, folder: &str) -> bool {
+        let id = app.tree().find(&Path::new(ROOT).join(folder)).unwrap();
+        app.tree().node(id).is_expanded()
+    }
+
+    /// An app with `config` whose activity opened `docs` at `NOW_MS`.
+    fn docs_opened_by_activity(config: &str) -> App {
+        let mut app = app_with_config(config);
+        app.set_viewport(20);
+        touch(&mut app, read_of("docs/config.md", NOW_MS));
+        app.advance(test_fs::now(), &test_fs::fixture_fs());
+        assert!(docs_expanded(&app));
+        app
+    }
+
+    #[test]
+    fn a_folder_activity_opened_closes_after_its_delay() {
+        let fs = test_fs::fixture_fs();
+        let now = test_fs::now();
+        let mut app = docs_opened_by_activity(AUTO_COLLAPSE_ON);
+
+        app.advance(now + Duration::from_millis(9_999), &fs);
+        assert!(docs_expanded(&app));
+
+        app.advance(now + secs(10), &fs);
+        assert!(!docs_expanded(&app));
+    }
+
+    #[test]
+    fn a_later_touch_below_keeps_it_open() {
+        let fs = test_fs::fixture_fs();
+        let now = test_fs::now();
+        let mut app = docs_opened_by_activity(AUTO_COLLAPSE_ON);
+        flow_for_event(
+            &mut app,
+            AppEvent::Followed(Followed::Activity(vec![read_of(
+                "docs/config.md",
+                NOW_MS + 8_000,
+            )])),
+            &fs,
+        );
+
+        app.advance(now + secs(10), &fs);
+        assert!(docs_expanded(&app));
+
+        app.advance(now + secs(18), &fs);
+        assert!(!docs_expanded(&app));
+    }
+
+    #[test]
+    fn a_folder_the_user_opened_is_never_closed() {
+        let mut app = app_with_config(AUTO_COLLAPSE_ON);
+        app.set_viewport(20);
+        touch(&mut app, read_of("crates/Cargo.toml", NOW_MS));
+
+        app.advance(test_fs::now(), &test_fs::fixture_fs());
+        app.advance(test_fs::now() + secs(60), &test_fs::fixture_fs());
+
+        assert!(expanded(&app, "crates"));
+    }
+
+    #[test]
+    fn a_folder_the_user_reopened_is_theirs() {
+        let fs = test_fs::fixture_fs();
+        let mut app = docs_opened_by_activity(AUTO_COLLAPSE_ON);
+
+        feed(&mut app, "6jzczo", &fs);
+        app.advance(test_fs::now() + secs(60), &fs);
+
+        assert!(docs_expanded(&app));
+    }
+
+    #[test]
+    fn the_cursor_inside_keeps_it_open() {
+        let fs = test_fs::fixture_fs();
+        let now = test_fs::now();
+        let mut app = docs_opened_by_activity(AUTO_COLLAPSE_ON);
+
+        feed(&mut app, "7j", &fs);
+        app.advance(now + secs(10), &fs);
+
+        assert!(docs_expanded(&app));
+        assert_eq!(app.next_collapse(now + secs(10)), None);
+    }
+
+    #[test]
+    fn auto_collapse_off_leaves_it_open() {
+        let now = test_fs::now();
+        let mut app = docs_opened_by_activity("");
+
+        app.advance(now + secs(60), &test_fs::fixture_fs());
+
+        assert!(docs_expanded(&app));
+        assert_eq!(app.next_collapse(now), None);
+    }
+
+    #[test]
+    fn next_collapse_counts_down_to_the_delay() {
+        let now = test_fs::now();
+        let app = docs_opened_by_activity(AUTO_COLLAPSE_ON);
+
+        assert_eq!(app.next_collapse(now + secs(4)), Some(secs(6)));
+        assert_eq!(app.next_collapse(now + secs(12)), Some(Duration::ZERO));
+    }
+
+    #[test]
+    fn toggling_on_affects_only_later_activity() {
+        let fs = test_fs::fixture_fs();
+        let now = test_fs::now();
+        let mut app = docs_opened_by_activity("");
+
+        feed(&mut app, "zA", &fs);
+        app.advance(now + secs(60), &fs);
+        assert!(docs_expanded(&app));
+
+        feed(&mut app, "jzc", &fs);
+        assert!(!expanded(&app, "crates"));
+        flow_for_event(
+            &mut app,
+            AppEvent::Followed(Followed::Activity(vec![read_of(
+                "crates/core/lib.rs",
+                NOW_MS + 60_000,
+            )])),
+            &fs,
+        );
+        app.advance(now + secs(60), &fs);
+        assert!(expanded(&app, "crates"));
+
+        app.advance(now + secs(70), &fs);
+        assert!(!expanded(&app, "crates"));
+    }
+
+    #[test]
+    fn reads_the_auto_collapse_section() {
+        assert_eq!(
+            Config::new("[auto_collapse]\nenabled = true\ndelay_seconds = 3\n")
+                .section::<AutoCollapse>()
+                .unwrap(),
+            AutoCollapse {
+                enabled: true,
+                delay_seconds: NonZeroU64::new(3).unwrap()
+            }
+        );
+        let error = Config::new("[auto_collapse]\ndelay_seconds = 0\n")
+            .section::<AutoCollapse>()
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("line 2"), "{error}");
     }
 
     #[test]
