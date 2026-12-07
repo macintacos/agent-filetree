@@ -1,7 +1,17 @@
 use agent_filetree_core::{Activity, Agent, Kind, Phase, WriteKind};
 use serde_json::json;
 
-use crate::support::{assert_round_trips, assert_spellings};
+use crate::support::{assert_round_trips, assert_spellings, fixture_lines};
+
+#[test]
+fn recorded_activity_round_trips() {
+    for file in ["opencode/adapter-activity.jsonl", "claude/activity.jsonl"] {
+        for (index, line) in fixture_lines(file).iter().enumerate() {
+            let value = serde_json::from_str(line).expect("valid JSON");
+            assert_round_trips::<Activity>(&value, &format!("{file}:{}", index + 1));
+        }
+    }
+}
 
 #[test]
 fn every_field_round_trips() {

@@ -134,6 +134,13 @@ any file there, committed or not. Put your own names, handles and hostnames in
 every worktree reads it from there, and the check matches each line as a case-insensitive
 fixed string.
 
+`tests/fixtures/opencode/` holds the OpenCode event-stream (SSE) and control-lane
+recordings, the reference adapter's expected Activity and the reporter's Focus records;
+`tests/fixtures/claude/` holds a Claude Code hook and transcript recording and the
+Activity they map to; `tests/fixtures/contracts/` holds the Focus and guard-file examples
+and repo-key vectors both languages test against. Every fixture is JSONL, one record per
+line, or a raw SSE stream like `tool-turn.sse`, so no formatter rewrites it.
+
 Tests that need a git repo build one with `fixture_repo()` in
 `crates/agent-filetree/tests/it/support.rs`, which ignores your git config and any `GIT_*`
 variables a git hook sets, and uses a neutral identity. It needs `git` 2.28 or later on

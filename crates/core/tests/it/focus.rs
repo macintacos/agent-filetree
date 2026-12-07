@@ -1,7 +1,16 @@
 use agent_filetree_core::{Focus, Multiplexer, Source};
 use serde_json::json;
 
-use crate::support::{assert_round_trips, assert_spellings, cases};
+use crate::support::{assert_round_trips, assert_spellings, cases, fixture_lines};
+
+#[test]
+fn recorded_focus_round_trips() {
+    let file = "opencode/focus-state-files.jsonl";
+    for (index, line) in fixture_lines(file).iter().enumerate() {
+        let value = serde_json::from_str(line).expect("valid JSON");
+        assert_round_trips::<Focus>(&value, &format!("{file}:{}", index + 1));
+    }
+}
 
 #[test]
 fn contract_examples() {
