@@ -164,7 +164,7 @@ fn search(tool: Tool, job: &GrepJob, search_path: &OsStr, stop: &dyn Fn() -> boo
     let stderr = child.stderr.take().expect("stderr is piped");
 
     thread::scope(|scope| {
-        let (records, received) = mpsc::channel();
+        let (records, incoming) = mpsc::channel();
         scope.spawn(move || {
             for record in BufReader::new(stdout).split(b'\n') {
                 let Ok(record) = record else { return };
@@ -173,7 +173,7 @@ fn search(tool: Tool, job: &GrepJob, search_path: &OsStr, stop: &dyn Fn() -> boo
                 }
             }
         });
-        let errors = scope.spawn(move || {
+        let stderr_reader = scope.spawn(move || {
             let mut errors = Vec::new();
             let _ = BufReader::new(stderr).read_to_end(&mut errors);
             errors
@@ -185,7 +185,7 @@ fn search(tool: Tool, job: &GrepJob, search_path: &OsStr, stop: &dyn Fn() -> boo
                 kill(&mut child);
                 return Attempt::Stopped;
             }
-            match received.recv_timeout(POLL) {
+            match incoming.recv_timeout(POLL) {
                 Ok(record) => {
                     let Some(hit) = parse(&job.root, &record) else {
                         continue;
@@ -202,7 +202,7 @@ fn search(tool: Tool, job: &GrepJob, search_path: &OsStr, stop: &dyn Fn() -> boo
         };
 
         let status = child.wait();
-        let errors = errors.join().unwrap_or_default();
+        let errors = stderr_reader.join().unwrap_or_default();
         let hits = Hits { tool, hits, more };
         match status {
             Ok(status) => outcome(status, hits, &errors),

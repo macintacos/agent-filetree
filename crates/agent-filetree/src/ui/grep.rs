@@ -9,7 +9,7 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Widget;
 
-use crate::app::{Grep, List, Query};
+use crate::app::{Grep, HitList, Query};
 use crate::ui::printable;
 use crate::ui::search::flags;
 
@@ -17,13 +17,13 @@ use crate::ui::search::flags;
 /// highlighted; or one muted row while the search runs or found nothing, or its error.
 #[derive(Debug)]
 pub(super) struct GrepList<'a> {
-    pub list: &'a List,
+    pub list: &'a HitList,
     pub root: &'a Path,
     pub glyphs: &'static Glyphs,
 }
 
 /// How many of `area`'s rows show hits: all but the notice row past [`LIMIT`].
-pub(super) fn hit_rows(list: &List, area: Rect) -> usize {
+pub(super) fn hit_rows(list: &HitList, area: Rect) -> usize {
     let notice = matches!(list.outcome(), Some(Ok(Hits { more: true, .. })));
     usize::from(area.height).saturating_sub(usize::from(notice))
 }

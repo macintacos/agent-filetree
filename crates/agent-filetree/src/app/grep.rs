@@ -34,12 +34,12 @@ pub struct Grep {
     /// The search queued for the loop to submit; taken by [`App::take_grep_job`].
     job: Option<GrepJob>,
     /// Some while the list shows and holds the keys.
-    list: Option<List>,
+    list: Option<HitList>,
 }
 
 /// The hits list: the search's outcome, `None` while it runs, and the list's cursor.
 #[derive(Debug)]
-pub struct List {
+pub struct HitList {
     outcome: Option<Result<Hits, GrepError>>,
     view: View,
 }
@@ -49,7 +49,7 @@ impl Grep {
         &self.prompt
     }
 
-    pub fn list(&self) -> Option<&List> {
+    pub fn list(&self) -> Option<&HitList> {
         self.list.as_ref()
     }
 
@@ -70,7 +70,7 @@ impl Grep {
     }
 }
 
-impl List {
+impl HitList {
     pub fn outcome(&self) -> Option<&Result<Hits, GrepError>> {
         self.outcome.as_ref()
     }
@@ -201,7 +201,7 @@ impl App {
             syntax: grep.prompt.syntax(),
             cancel: grep.cancel.clone(),
         });
-        grep.list = Some(List {
+        grep.list = Some(HitList {
             outcome: None,
             view: View::new(),
         });

@@ -13,7 +13,7 @@ mod sort;
 mod view;
 mod yank;
 
-pub use grep::{Grep, List};
+pub use grep::{Grep, HitList};
 pub use marks::{MAX_MARKS, Marks};
 pub use mouse::flow_for_mouse;
 pub use preview::Region;
