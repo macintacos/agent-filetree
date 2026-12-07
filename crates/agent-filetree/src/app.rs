@@ -10,6 +10,7 @@ mod view;
 pub use preview::Region;
 pub use search::{Query, Search};
 
+use std::io;
 use std::num::{NonZeroU16, NonZeroUsize};
 use std::path::Path;
 
@@ -19,6 +20,7 @@ use agent_filetree::preview::PreviewDone;
 use agent_filetree::search::Found;
 use agent_filetree::theme::{GlyphSet, Glyphs};
 use agent_filetree::tree::{Fs, NodeId, Row, ScanDone, ScanJob, Tree};
+use agent_filetree::watch::Changes;
 use crossterm::event::{Event, KeyEventKind};
 
 use crate::ui;
@@ -177,6 +179,38 @@ impl App {
             self.tree.apply_scan(done);
         }
     }
+
+    /// Lists again each changed folder whose listing shows — every shown folder after a
+    /// rescan — and redraws when a listing changed, keeping the cursor on its node or, if
+    /// that went, its nearest visible ancestor.
+    fn apply_changes(&mut self, changes: &Changes, fs: &impl Fs) -> Flow {
+        let folders = if changes.rescan {
+            self.tree.shown_folders()
+        } else {
+            changes.folders.clone()
+        };
+        let keep = self.cursor_node();
+        let mut relisted = false;
+        for folder in &folders {
+            match self.tree.refresh(folder, fs) {
+                Ok(listed) => relisted |= listed,
+                // A folder deleted with its parent's event still to come.
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    tracing::debug!(path = %folder.display(), "a changed folder went");
+                }
+                Err(error) => {
+                    tracing::warn!(path = %folder.display(), %error, "listing a folder failed");
+                }
+            }
+        }
+
+        // TODO(EXC-2476): ask for a git refresh when changes.git is set or a folder was listed again.
+        if !relisted {
+            return Flow::Continue;
+        }
+        self.refresh_rows(keep);
+        Flow::Redraw
+    }
 }
 
 /// What the loop hears besides terminal input.
@@ -194,6 +228,8 @@ pub enum AppEvent {
     Previewed(PreviewDone),
     /// A name search's walk found more matches.
     Found(Found),
+    /// Files or folders changed outside the companion, batched by the watcher.
+    Changed(Changes),
 }
 
 /// What the loop does after one input, event or frame tick.
@@ -244,7 +280,8 @@ pub fn actions() -> Vec<&'static Action> {
 }
 
 /// Scan results land in the tree and redraw; a loaded preview shows when it is still the one
-/// asked for; search results land in the search; the parent exiting or a signal quits;
+/// asked for; search results land in the search; outside changes list the changed folders
+/// again; the parent exiting or a signal quits;
 /// connection changes draw nothing yet.
 pub fn flow_for_event(app: &mut App, event: AppEvent, fs: &impl Fs) -> Flow {
     match event {
@@ -254,6 +291,7 @@ pub fn flow_for_event(app: &mut App, event: AppEvent, fs: &impl Fs) -> Flow {
         }
         AppEvent::Previewed(done) => app.apply_preview(done),
         AppEvent::Found(found) => search::found(app, found, fs),
+        AppEvent::Changed(changes) => app.apply_changes(&changes, fs),
         AppEvent::ParentExited | AppEvent::Terminated => Flow::Quit,
         // TODO: redraw once the header shows the connection state. Until then only the derived
         // Debug reads the state, which dead-code analysis ignores, so the arm names its variants.
@@ -921,5 +959,104 @@ mod tests {
             ),
             Flow::Continue
         );
+    }
+
+    const ROOT: &str = "/work/agent-filetree";
+
+    fn changed(folders: &[&str]) -> AppEvent {
+        AppEvent::Changed(Changes {
+            folders: folders.iter().map(PathBuf::from).collect(),
+            ..Changes::default()
+        })
+    }
+
+    fn shown(app: &App) -> Vec<PathBuf> {
+        app.rows()
+            .iter()
+            .map(|row| app.tree().path(row.id))
+            .collect()
+    }
+
+    fn add(fs: &mut MemFs, dir: &str, entry: agent_filetree::tree::DirEntry) {
+        fs.dirs.get_mut(Path::new(dir)).unwrap().push(entry);
+    }
+
+    fn fixture_app(fs: &MemFs) -> App {
+        app_with_tree(Tree::new(Path::new(ROOT), SortOrder::default(), fs).unwrap())
+    }
+
+    #[test]
+    fn outside_changes_list_a_shown_folder_again() {
+        let mut fs = test_fs::fixture_fs();
+        let mut app = fixture_app(&fs);
+        add(&mut fs, ROOT, test_fs::file("new.txt", 1, 1));
+
+        let flow = flow_for_event(&mut app, changed(&[ROOT]), &fs);
+
+        assert_eq!(flow, Flow::Redraw);
+        assert!(shown(&app).contains(&Path::new(ROOT).join("new.txt")));
+    }
+
+    #[test]
+    fn outside_changes_below_a_collapsed_folder_change_nothing() {
+        let mut fs = test_fs::fixture_fs();
+        let mut app = fixture_app(&fs);
+        let before = shown(&app);
+        let crates = format!("{ROOT}/crates");
+        add(&mut fs, &crates, test_fs::file("new.txt", 1, 1));
+
+        let flow = flow_for_event(&mut app, changed(&[&crates]), &fs);
+
+        assert_eq!(flow, Flow::Continue);
+        assert_eq!(shown(&app), before);
+    }
+
+    #[test]
+    fn an_unchanged_listing_does_not_redraw() {
+        let fs = test_fs::fixture_fs();
+        let mut app = fixture_app(&fs);
+
+        assert_eq!(
+            flow_for_event(&mut app, changed(&[ROOT]), &fs),
+            Flow::Continue
+        );
+    }
+
+    #[test]
+    fn a_rescan_lists_every_shown_folder_again() {
+        let mut fs = test_fs::fixture_fs();
+        let mut app = fixture_app(&fs);
+        let crates = format!("{ROOT}/crates");
+        app.expand(app.tree().find(Path::new("crates")).unwrap(), &fs);
+        add(&mut fs, ROOT, test_fs::file("new-root.txt", 1, 1));
+        add(&mut fs, &crates, test_fs::file("new-crate.txt", 1, 1));
+
+        let rescan = AppEvent::Changed(Changes {
+            rescan: true,
+            ..Changes::default()
+        });
+        flow_for_event(&mut app, rescan, &fs);
+
+        let rows = shown(&app);
+        assert!(rows.contains(&Path::new(ROOT).join("new-root.txt")));
+        assert!(rows.contains(&Path::new(&crates).join("new-crate.txt")));
+    }
+
+    #[test]
+    fn the_cursor_moves_up_when_its_file_goes() {
+        let mut fs = test_fs::fixture_fs();
+        let mut app = fixture_app(&fs);
+        let crates = format!("{ROOT}/crates");
+        let folder = app.tree().find(Path::new("crates")).unwrap();
+        app.expand(folder, &fs);
+        app.refresh_rows(app.tree().find(Path::new("crates/Cargo.toml")));
+        fs.dirs
+            .get_mut(Path::new(&crates))
+            .unwrap()
+            .retain(|entry| entry.name != "Cargo.toml");
+
+        flow_for_event(&mut app, changed(&[&crates]), &fs);
+
+        assert_eq!(app.rows()[app.cursor()].id, folder);
     }
 }

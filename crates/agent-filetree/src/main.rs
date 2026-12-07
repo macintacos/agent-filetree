@@ -21,6 +21,7 @@ use agent_filetree::preview::Previewer;
 use agent_filetree::search::{SearchLimits, Searcher};
 use agent_filetree::theme::GlyphSet;
 use agent_filetree::tree::{RealFs, ScanLimits, Scanner, SortOrder, Tree};
+use agent_filetree::watch::{self, Backend, Watcher};
 use agent_filetree::{opencode, settings};
 use anyhow::Context;
 use clap::Parser;
@@ -119,12 +120,20 @@ fn run_tui(cli: &Cli, app: &mut App, service_file: PathBuf) -> anyhow::Result<()
         events_tx.clone(),
         AppEvent::Found,
     ));
+    let (watcher, changes) =
+        Watcher::spawn(Backend::Native, watch::git_dir(app.root()), Instant::now);
+    producers.spawn_blocking(event_loop::forward(
+        changes,
+        events_tx.clone(),
+        AppEvent::Changed,
+    ));
     // Lives until run_tui returns, after the terminal is restored; dropping it stops each
     // worker, which ends its forwarder.
-    let workers = event_loop::Workers {
+    let mut workers = event_loop::Workers {
         scanner,
         previewer,
         searcher,
+        watcher,
     };
 
     if let Some(pid) = cli.parent_pid {
@@ -147,7 +156,7 @@ fn run_tui(cli: &Cli, app: &mut App, service_file: PathBuf) -> anyhow::Result<()
         EventStream::new(),
         &mut events,
         &mut producers,
-        &workers,
+        &mut workers,
     ));
 
     if let Err(error) = terminal.show_cursor().and(ratatui::try_restore()) {

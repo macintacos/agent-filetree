@@ -345,6 +345,23 @@ fn stays_quiet_while_idle() {
 }
 
 #[test]
+fn an_outside_file_shows_in_the_tree() {
+    let mut companion = Companion::start(&[], &[]);
+    companion.wait_for_first_frame();
+    // The watch starts on the loop's first draw, just after the first frame.
+    thread::sleep(Duration::from_millis(300));
+
+    // Sorts after the root file onto a blank line, so the screen diff writes the whole name.
+    let root = companion.sandbox.path().join(ROOT_NAME);
+    fs::write(root.join("zzz-outside.txt"), "").unwrap();
+
+    companion.wait_for("zzz-outside.txt");
+    companion.press(b"q");
+    let status = companion.wait_for_exit(Duration::from_secs(2));
+    assert!(status.success(), "{status:?}");
+}
+
+#[test]
 fn the_first_frame_lists_the_roots_files() {
     let mut companion = Companion::start(&[], &[]);
     companion.wait_for(ROOT_FILE);

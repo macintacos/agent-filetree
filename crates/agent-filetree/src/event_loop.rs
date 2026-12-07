@@ -8,6 +8,7 @@ use agent_filetree::opencode::{self, StreamLimits, Update};
 use agent_filetree::preview::Previewer;
 use agent_filetree::search::Searcher;
 use agent_filetree::tree::{RealFs, ScanDone, Scanner};
+use agent_filetree::watch::Watcher;
 use anyhow::Context;
 use crossterm::event::Event;
 use futures_util::{Stream, StreamExt};
@@ -32,12 +33,14 @@ pub struct Workers {
     pub scanner: Scanner,
     pub previewer: Previewer,
     pub searcher: Searcher,
+    pub watcher: Watcher,
 }
 
 impl Workers {
     /// Queues what `app` asked for since the last call: the tree's new scans, the preview's
-    /// file and the search's new walk.
-    fn submit(&self, app: &mut App) {
+    /// file and the search's new walk, and points the watcher at the folders whose listings
+    /// show.
+    fn submit(&mut self, app: &mut App) {
         // ponytail: walks every visible row per redraw; queue jobs where rows change if slow.
         for job in app.take_scan_requests() {
             self.scanner.submit(job);
@@ -48,6 +51,8 @@ impl Workers {
         if let Some(job) = app.take_search_job() {
             self.searcher.submit(job);
         }
+        self.watcher
+            .set_folders(app.root(), &app.tree().shown_folders());
     }
 }
 
@@ -60,7 +65,7 @@ pub async fn run(
     mut input: impl Stream<Item = io::Result<Event>> + Unpin,
     events: &mut mpsc::Receiver<AppEvent>,
     producers: &mut JoinSet<()>,
-    workers: &Workers,
+    workers: &mut Workers,
 ) -> anyhow::Result<()> {
     let mut frame_tick = interval(FRAME);
     frame_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
@@ -92,6 +97,12 @@ pub async fn run(
                         paths = found.paths.len(),
                         done = found.done,
                         "search found"
+                    ),
+                    AppEvent::Changed(changes) => tracing::debug!(
+                        folders = changes.folders.len(),
+                        git = changes.git,
+                        rescan = changes.rescan,
+                        "outside changes"
                     ),
                     _ => tracing::info!(?event, "app event"),
                 }
