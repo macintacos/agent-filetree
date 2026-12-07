@@ -14,8 +14,11 @@ When to edit it:
 How to edit it:
 
 - Set the row's Final cell to **done**, **adapted**, **dropped** or **deferred**, as the
-  file's preamble defines them.
+  file's preamble defines them. For a setting, update the bold word that starts its
+  Decision cell to match.
 - Keep the Owner cell's post-MVP issue linked while any part of the row is still deferred.
+- When the row ships in full, replace `post-MVP ([EXC-NNNN](…))` with the shipping issue's
+  linked id, and drop the note after the Final word if the companion cell now says it.
 - Name the row in your PR body, by row id such as `F14`.
 
 Run `mise run lint` after the edit.

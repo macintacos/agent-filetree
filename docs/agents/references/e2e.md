@@ -16,7 +16,8 @@ How to edit it:
 
 - Give each step a `##` heading, then what to do and what to look for.
 - Take keys from `docs/keys.md` and messages from the code, verbatim.
-- Never run it yourself: it runs against the user's shared OpenCode service, which
-  `AGENTS.md` forbids agents from touching.
+- Never run it yourself: it runs against the user's shared OpenCode service, because the
+  reporter starts the companion without `--service-file`, and `AGENTS.md` forbids agents
+  from touching that service.
 
 After the edit, run `mise run lint`.

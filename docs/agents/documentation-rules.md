@@ -114,9 +114,9 @@ change with it. Its pointer file says when and how to edit it.
   says. See [parity](references/parity.md).
 - **`docs/e2e.md`**: the end-to-end hand check, run by the user before merging a stack and
   edited by agents changing a key, message or behaviour a step names. It holds one step
-  per user-visible area, each an action and what to look for. A change to a key or message
-  a step names changes it alongside `docs/keys.md` or `README.md`. See
-  [e2e](references/e2e.md).
+  per user-visible area, each an action and what to look for. A change to a key, feed
+  verb, footer text or toast a step names changes it, alongside `docs/keys.md` or
+  `README.md` for a key. See [e2e](references/e2e.md).
 - **`docs/adr/`**: architecture decision records, read by anyone questioning why the
   project is built this way. It holds one numbered file per settled decision. A new ADR
   can change `docs/ARCHITECTURE.md` and the rule file the decision governs. See

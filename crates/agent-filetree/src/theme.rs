@@ -22,7 +22,7 @@ pub enum GlyphSet {
 impl GlyphSet {
     /// `auto`: Text on a `dumb` or `linux` TERM or a non-UTF-8 locale, otherwise Nerd.
     // ponytail: no probe can tell whether a Nerd Font is installed, so a UTF-8 terminal is
-    // assumed to have one; EXC-2469's `glyphs` setting is the override.
+    // assumed to have one; the `glyphs` setting, once read, will be the override.
     #[must_use]
     pub fn detect(env: impl Fn(&str) -> Option<String>) -> GlyphSet {
         if matches!(env("TERM").as_deref(), Some("dumb" | "linux")) {

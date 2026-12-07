@@ -20,7 +20,8 @@ TypeScript.
   `.scrub-patterns` at the root of the main checkout, which is gitignored.
 - **Keep parity rows current.** List the `docs/parity.md` rows your PR satisfies in its
   body. A PR that ships a deferred row, or changes what a row does, also updates that
-  row's Final and Owner cells.
+  row's Final and Owner cells, and for a setting its Decision cell, so the checklist stays
+  the record of what ships.
 - **Use `/taste` for UI gut calls.** `/taste` is the user's design skill. Until the repo
   has a `design/` directory holding a design direction, run `/taste` on any user-facing
   layout, colour or wording decision rather than guessing.

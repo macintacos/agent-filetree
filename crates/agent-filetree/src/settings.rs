@@ -5,7 +5,8 @@ use serde::Deserialize;
 
 use crate::config::Section;
 
-/// `[theme]`: the glyph set every view draws with. Read by EXC-2473's glyph sets.
+/// `[theme]`: the glyph set views draw with. Accepted and checked, but nothing reads it yet;
+/// glyphs are auto-detected (EXC-2517).
 #[derive(Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Theme {
@@ -27,7 +28,8 @@ pub enum Glyphs {
     Text,
 }
 
-/// `[tree]`: which columns the tree may show, before narrow panes drop some. Read by EXC-2473.
+/// `[tree]`: which columns the tree may show, before narrow panes drop some. Accepted and checked, but
+/// nothing reads it yet (EXC-2517).
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Tree {
