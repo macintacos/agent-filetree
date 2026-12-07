@@ -1,0 +1,193 @@
+# Keys
+
+The companion takes vim-style keys. Press `?` to list its key actions in the help overlay,
+grouped as the sections below are. You can remap every action in the config file: see
+[Key actions](config.md#key-actions) for how, and [key notation](config.md#key-notation)
+for how keys are written.
+
+Each table gives an action's default keys, what it does as the overlay words it, and the
+action's name, which is its key under `[keymap]`.
+
+## Move
+
+| Keys | Does | Action |
+| --- | --- | --- |
+| `j` | move down | `down` |
+| `k` | move up | `up` |
+| `gg` | go to the first row | `top` |
+| `G` | go to the last row | `bottom` |
+| `<C-d>` | half a page down | `half_page_down` |
+| `<C-u>` | half a page up | `half_page_up` |
+| `<C-e>` | scroll down | `scroll_down` |
+| `<C-y>` | scroll up | `scroll_up` |
+
+## Tree
+
+| Keys | Does | Action |
+| --- | --- | --- |
+| `h` | collapse, or go to parent | `close_node` |
+| `l`, `<CR>` | expand, or preview the file | `open` |
+| `-` | root one folder up | `navigate_up` |
+| `zi` | jump to a recent folder | `jump` |
+| `e` | edit in a split below | `edit` |
+| `t` | shell in a split below | `shell` |
+| `gx` | open with the default app | `default_app` |
+| `<Space>` | Quick Look | `quick_look` |
+
+## Folds
+
+| Keys | Does | Action |
+| --- | --- | --- |
+| `zc` | close the fold | `fold_close` |
+| `zo` | open the fold | `fold_open` |
+| `za` | toggle the fold | `fold_toggle` |
+| `zR` | expand all | `expand_all` |
+| `zM` | collapse all | `collapse_all` |
+| `zA` | toggle auto-collapse | `toggle_auto_collapse` |
+
+## Sort
+
+| Keys | Does | Action |
+| --- | --- | --- |
+| `on` | sort by name | `sort_by_name` |
+| `og` | sort by git status | `sort_by_git_status` |
+| `om` | sort by modified | `sort_by_modified` |
+
+## Preview
+
+| Keys | Does | Action |
+| --- | --- | --- |
+| `P` | show or hide the preview | `toggle_preview` |
+| `d` | switch the preview to the git diff and back | `toggle_diff` |
+| `<Tab>`, `<C-w>w` | switch tree and preview | `switch_region` |
+
+## Search
+
+| Keys | Does | Action |
+| --- | --- | --- |
+| `/` | search names | `search` |
+| `n` | next match | `search_next` |
+| `N` | previous match | `search_prev` |
+| `g/` | search contents | `grep` |
+| `<C-r>` | in / and g/: toggle regex | `search_regex` |
+| `<C-f>` | in / and g/: only this folder | `search_folder` |
+
+## Marks
+
+| Keys | Does | Action |
+| --- | --- | --- |
+| `v` | mark or unmark the row | `mark` |
+| `V` | start a marked range | `mark_range` |
+| `J` | extend the range down | `extend_down` |
+| `K` | extend the range up | `extend_up` |
+| `<Esc>` | clear every mark | `clear_marks` |
+| `y` | copy the relative path | `yank_relative` |
+| `Y` | copy the absolute path | `yank_absolute` |
+| `a` | send to the agent as context | `send_context` |
+| `A` | clear the agent's context | `clear_context` |
+| `x` | guard or unguard from edits | `toggle_guard` |
+
+## Feed
+
+| Keys | Does | Action |
+| --- | --- | --- |
+| `F` | show or hide the feed | `toggle_feed` |
+| `<C-w>+` | grow the feed | `feed_taller` |
+| `<C-w>-` | shrink the feed | `feed_shorter` |
+| `<C-w>j` | enter or leave the feed | `enter_feed` |
+
+## General
+
+| Keys | Does | Action |
+| --- | --- | --- |
+| `?` | show the keys | `help` |
+| `q`, `<C-c>` | quit | `quit` |
+
+## Counts
+
+Type digits before an action's keys to give it a count, such as `5j` or `10G`. A count
+starts with `1` to `9`, so `0` alone is a key.
+
+Counts apply to the Move actions, `n` and `N`, `J` and `K`, and `<C-w>+` and `<C-w>-`;
+other actions ignore them. A count moves `j`, `k`, `J` and `K` that many rows, and makes
+`<C-e>` and `<C-y>` scroll that many rows. On `<C-d>` or `<C-u>`, a count scrolls that
+many rows for that press only. `<Esc>` after typed keys or a count cancels them instead of
+clearing the marks.
+
+## The preview
+
+While the preview is the active region, the Move actions move its cursor and scroll it.
+`h` returns to the tree, as `<Tab>` does. Even then, `n`, `N`, and `<CR>` in the `/`
+prompt move the tree cursor, and the preview follows it.
+
+## Search prompts
+
+`/` and `g/` open a prompt in the footer. In it:
+
+- Type to edit the query. `<BS>` deletes a character, and on an empty query closes the
+  prompt.
+- `<C-r>` switches between literal text and a regex.
+- `<C-f>` limits the search to the folder under the tree cursor.
+- `<CR>` keeps a name search and moves to the next match, or runs a content search and
+  opens its hits list.
+- `<Esc>` or `<C-c>` clears the search.
+
+## Content-search hits
+
+In the hits list that `g/` opens:
+
+- The Move keys move between hits.
+- `l` or `<CR>` reveals the hit's file in the tree and opens the preview at its line,
+  leaving the list open.
+- `q`, `h` or `<Esc>` closes the list.
+- The mark and copy keys act on the tree's cursor row.
+- `<Tab>` does nothing.
+- Every other key works as usual.
+
+## Jump picker
+
+In the picker that `zi` opens:
+
+- `<Down>` and `<Up>`, `<C-n>` and `<C-p>`, or a single-key binding of `down` or `up` move
+  the selection.
+- `<CR>` roots the tree at the selected folder.
+- `<Esc>`, `<C-c>` or `q` closes the picker without moving.
+
+Every other key does nothing.
+
+## The feed
+
+The feed is the list of the agent's recent activity below the tree. While it holds the
+keys, after `<C-w>j`:
+
+- The Move keys move its cursor.
+- `l` or `<CR>` reveals the line's file in the tree.
+- `h`, `<Esc>`, `<Tab>`, `<C-w>w`, `<C-w>j`, `q` or `<C-c>` hands the keys back to the
+  tree, rather than quitting.
+
+Every other key works as usual.
+
+## The mouse
+
+- A click on a tree row moves the cursor there.
+- A Ctrl-click marks or unmarks the row.
+- A Shift-click extends the marked range to the row, though your terminal may keep
+  Shift-click for its own selection.
+- A second click on the same row within 500 ms opens it, as `l` does.
+- The wheel scrolls the tree or the preview, whichever is under the pointer, three rows a
+  turn.
+
+The mouse does nothing while the help overlay, a search prompt, the hits list or the jump
+picker is open. To select text in the pane, hold Shift while you drag in most terminals,
+or Option in iTerm2.
+
+## Opening the companion from OpenCode
+
+In OpenCode, the reporter plugin, agent-filetree's plugin for the OpenCode TUI, adds one
+command that opens the companion beside the pane, or closes it:
+
+- Type `/filetree`.
+- Press `ctrl+x`, then `d`, which OpenCode writes as `<leader>d`.
+- Pick "Toggle file tree" in the command palette.
+
+To rebind it, use the command id `agent-filetree.toggle` in OpenCode's keybind config.

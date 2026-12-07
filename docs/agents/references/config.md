@@ -19,5 +19,6 @@ How to edit it:
   its default keys. `main.rs`'s `every_action_is_documented` fails when an action has no
   `## Key actions` row or no `[keymap]` entry in `## Defaults`; nothing checks the
   `## Config keys` table.
+- Change `docs/keys.md` in the same change as a key action.
 
 After the edit, run `mise run lint`.

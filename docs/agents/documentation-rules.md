@@ -15,6 +15,7 @@ docs: Edit every doc the change affects
   the system map and its modules > architecture
   setup, tasks, private servers, fixtures > development
   config file keys and defaults > config
+  every key and what it does > keys
   feature parity rows > parity
   settled decisions > adr
   this router and its landscape > documentation-rules
@@ -35,6 +36,8 @@ architecture: Edit docs/ARCHITECTURE.md
 development: Edit docs/DEVELOPMENT.md
   > done
 config: Edit docs/config.md
+  > done
+keys: Edit docs/keys.md
   > done
 parity: Edit docs/parity.md
   > done
@@ -84,6 +87,12 @@ change with it. Its pointer file says when and how to edit it.
   by agents adding a setting or key action. It holds every section, key and default, and
   the key notation. A feature that adds a config key or a key action changes it. See
   [config](references/config.md).
+- **`docs/keys.md`**: the keymap reference, read by users looking up a key and by agents
+  adding a key action. It holds every key action under the `?` overlay's groups, and the
+  keys of counts, prompts, pickers, the feed, the mouse and OpenCode's toggle. A feature
+  that adds or changes a key action changes it alongside `docs/config.md`, and so does one
+  that changes the keys of a prompt, picker, list or mode, or the mouse. See
+  [keys](references/keys.md).
 - **`docs/parity.md`**: the parity checklist against claude-code-filetree, the Claude Code
   file tree this project ports, read by reviewers and the issue that consolidates parity.
   It holds one row per feature and setting. Issues never edit it, except as its pointer

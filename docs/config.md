@@ -106,7 +106,8 @@ the issue in the Read by column lands.
 
 ## Key actions
 
-A key action is something the companion does when its keys are pressed. Each one has
+A key action is something the companion does when its keys are pressed.
+[docs/keys.md](keys.md) lists the actions under the help overlay's groups. Each one has
 default keys:
 
 | Action | Default keys | Does |

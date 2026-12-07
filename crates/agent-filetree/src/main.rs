@@ -447,6 +447,39 @@ mod tests {
         }
     }
 
+    const KEYS_DOC: &str = include_str!("../../../docs/keys.md");
+
+    /// Asserts `doc` has a table row for every key action: a line whose last cell is the
+    /// action's name in backticks, holding its overlay description and each default key.
+    fn assert_lists_every_action(doc_name: &str, doc: &str) {
+        for action in super::app::actions() {
+            let name = action.name;
+            let cell = format!("`{name}`");
+            let row = doc
+                .lines()
+                .find(|line| {
+                    line.split('|').map(str::trim).rfind(|c| !c.is_empty()) == Some(cell.as_str())
+                })
+                .unwrap_or_else(|| panic!("{doc_name} lacks a row for {name}"));
+            assert!(
+                row.contains(action.description),
+                "{doc_name}'s {name} row lacks {:?}",
+                action.description
+            );
+            for key in action.default_keys {
+                assert!(
+                    row.contains(&format!("`{key}`")),
+                    "{doc_name}'s {name} row lacks `{key}`"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn every_action_is_in_the_keys_docs() {
+        assert_lists_every_action("docs/keys.md", KEYS_DOC);
+    }
+
     fn assert_default<T: Section + PartialEq + std::fmt::Debug>(text: &str) {
         assert_eq!(Config::new(text).section::<T>().unwrap(), T::default());
     }
