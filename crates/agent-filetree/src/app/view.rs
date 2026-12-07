@@ -87,6 +87,12 @@ impl View {
         self.clamp(len);
     }
 
+    /// Scrolls so the cursor sits in the middle row, as far as the rows allow.
+    pub(super) fn center(&mut self, len: usize) {
+        self.offset = self.cursor.saturating_sub(self.height.get() / 2);
+        self.clamp(len);
+    }
+
     /// Clamps the cursor to the rows, then scrolls the least needed to show it.
     fn clamp(&mut self, len: usize) {
         self.cursor = self.cursor.min(len.saturating_sub(1));
@@ -116,6 +122,19 @@ mod tests {
         view.scroll(Direction::Up, 4, 10);
 
         assert_eq!((view.offset(), view.cursor()), (3, 5));
+    }
+
+    #[test]
+    fn centering_puts_the_cursor_mid_view() {
+        let mut view = View::new();
+        view.set_height(10, 100);
+
+        for (cursor, offset) in [(49, 44), (2, 0), (98, 90)] {
+            view.move_to(cursor, 100);
+            view.center(100);
+
+            assert_eq!(view.offset(), offset, "cursor {cursor}");
+        }
     }
 
     #[test]

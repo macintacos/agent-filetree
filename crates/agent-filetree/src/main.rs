@@ -13,10 +13,11 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use agent_filetree::config::{self, Config};
 use agent_filetree::keymap::Keymap;
+use agent_filetree::preview::Previewer;
 use agent_filetree::theme::GlyphSet;
 use agent_filetree::tree::{RealFs, ScanLimits, Scanner, SortOrder, Tree};
 use agent_filetree::{opencode, settings};
@@ -29,6 +30,9 @@ use tokio::task::JoinSet;
 
 use crate::app::{App, Sections};
 use crate::cli::Cli;
+
+/// How long the cursor rests on a file before the preview loads it.
+const PREVIEW_DEBOUNCE: Duration = Duration::from_millis(100);
 
 fn main() -> ExitCode {
     match run() {
@@ -103,6 +107,9 @@ fn run_tui(cli: &Cli, app: &mut App, service_file: PathBuf) -> anyhow::Result<()
     // Lives until run_tui returns, after the terminal is restored; dropping it ends the forwarder.
     let (scanner, scan_results) = Scanner::spawn(ScanLimits::DEFAULT, Instant::now);
     event_loop::spawn_scan_results(&mut producers, scan_results, events_tx.clone());
+    // Lives until run_tui returns, after the terminal is restored; dropping it ends the forwarder.
+    let (previewer, preview_results) = Previewer::spawn(PREVIEW_DEBOUNCE);
+    event_loop::spawn_preview_results(&mut producers, preview_results, events_tx.clone());
 
     if let Some(pid) = cli.parent_pid {
         event_loop::spawn_parent_watch(&mut producers, Pid::from_raw(pid), events_tx);
@@ -125,6 +132,7 @@ fn run_tui(cli: &Cli, app: &mut App, service_file: PathBuf) -> anyhow::Result<()
         &mut events,
         &mut producers,
         &scanner,
+        &previewer,
     ));
 
     if let Err(error) = terminal.show_cursor().and(ratatui::try_restore()) {

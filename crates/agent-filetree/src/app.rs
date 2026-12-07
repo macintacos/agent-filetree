@@ -3,6 +3,7 @@
 mod folds;
 mod navigate;
 mod preview;
+pub use preview::Region;
 mod sort;
 mod view;
 
@@ -11,6 +12,7 @@ use std::path::Path;
 
 use agent_filetree::keymap::{Action, Keymap, Pending};
 use agent_filetree::opencode::ConnectionState;
+use agent_filetree::preview::PreviewDone;
 use agent_filetree::theme::{GlyphSet, Glyphs};
 use agent_filetree::tree::{Fs, NodeId, Row, ScanDone, ScanJob, Tree};
 use crossterm::event::{Event, KeyEventKind};
@@ -52,6 +54,7 @@ pub struct App {
     pending: Pending,
     help_open: bool,
     preview: preview::PreviewState,
+    region: preview::Region,
     glyphs: GlyphSet,
     sections: Sections,
     // TODO: the activity shimmer sets this.
@@ -66,7 +69,8 @@ impl App {
             view: view::View::new(),
             pending: Pending::default(),
             help_open: false,
-            preview: preview::PreviewState::default(),
+            preview: preview::PreviewState::new(),
+            region: preview::Region::Tree,
             glyphs,
             sections,
             animating: false,
@@ -185,6 +189,8 @@ pub enum AppEvent {
     Terminated,
     /// The `OpenCode` connection changed.
     Connection(ConnectionState),
+    /// The preview worker loaded a file.
+    Previewed(PreviewDone),
 }
 
 /// What the loop does after one input, event or frame tick.
@@ -231,13 +237,14 @@ pub fn actions() -> Vec<&'static Action> {
 }
 
 /// Scan results land in the tree and redraw; the parent exiting or a signal quits; connection
-/// changes draw nothing yet.
+/// changes draw nothing yet; a loaded preview shows when it is still the one asked for.
 pub fn flow_for_event(app: &mut App, event: AppEvent) -> Flow {
     match event {
         AppEvent::Scanned(batch) => {
             app.apply_scans(batch);
             Flow::Redraw
         }
+        AppEvent::Previewed(done) => app.apply_preview(done),
         AppEvent::ParentExited | AppEvent::Terminated => Flow::Quit,
         // TODO: redraw once the header shows the connection state. Until then only the derived
         // Debug reads the state, which dead-code analysis ignores, so the arm names its variants.
@@ -283,12 +290,12 @@ mod tests {
         )
     }
 
-    fn app() -> App {
+    pub(super) fn app() -> App {
         app_with_config("")
     }
 
     /// Types `keys`, written in vim notation, and returns the last key's flow.
-    fn feed(app: &mut App, keys: &str, fs: &impl Fs) -> Flow {
+    pub(super) fn feed(app: &mut App, keys: &str, fs: &impl Fs) -> Flow {
         let sequence: KeySequence = keys.parse().unwrap();
         sequence
             .events()
@@ -311,8 +318,13 @@ mod tests {
         } else {
             ""
         };
+        let active = if app.region() == preview::Region::Preview {
+            " active"
+        } else {
+            ""
+        };
         format!(
-            "{flow:?} {root} cursor={} {path} offset={} rows={}{help}{preview}",
+            "{flow:?} {root} cursor={} {path} offset={} rows={}{help}{preview}{active}",
             app.cursor(),
             app.offset(),
             app.rows().len()
@@ -487,7 +499,19 @@ mod tests {
             "open",
             "7j",
             "l",
-            "Redraw agent-filetree cursor=7 a-file-name-longer-than-thirty-cells.txt offset=3 rows=17",
+            "Redraw agent-filetree cursor=7 a-file-name-longer-than-thirty-cells.txt offset=3 rows=17 preview active",
+        ),
+        (
+            "close_node",
+            "7jl",
+            "h",
+            "Redraw agent-filetree cursor=7 a-file-name-longer-than-thirty-cells.txt offset=3 rows=17 preview",
+        ),
+        (
+            "down",
+            "7jl",
+            "j",
+            "Redraw agent-filetree cursor=7 a-file-name-longer-than-thirty-cells.txt offset=3 rows=17 preview active",
         ),
         (
             "navigate_up",
@@ -572,6 +596,24 @@ mod tests {
             "7j",
             "P",
             "Redraw agent-filetree cursor=7 a-file-name-longer-than-thirty-cells.txt offset=3 rows=17 preview",
+        ),
+        (
+            "switch_region",
+            "P",
+            "<Tab>",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 preview active",
+        ),
+        (
+            "switch_region",
+            "P",
+            "<C-w>w",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 preview active",
+        ),
+        (
+            "switch_region",
+            "",
+            "<Tab>",
+            "Continue agent-filetree cursor=0 .git offset=0 rows=17",
         ),
         (
             "help",

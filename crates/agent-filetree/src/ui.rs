@@ -17,7 +17,7 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::widgets::Paragraph;
 use serde::Deserialize;
 
-use crate::app::{self, App};
+use crate::app::{self, App, Region};
 use crate::ui::help::Help;
 use crate::ui::preview_view::PreviewView;
 use crate::ui::tree_view::TreeView;
@@ -58,16 +58,19 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
 
     let tree = if app.is_preview_visible() {
         let [tree, preview] = split(tree, app.preview_position());
+        // Less the top and bottom borders.
+        app.set_preview_viewport(usize::from(preview.height.saturating_sub(2)));
+        let active = app.region() == Region::Preview;
         frame.render_widget(
             PreviewView {
                 name: app
                     .preview_path()
                     .and_then(Path::file_name)
                     .map_or_default(printable),
-                content: None,
-                offset: 0,
-                cursor: None,
-                active: false,
+                content: app.preview_content(),
+                offset: app.preview_offset(),
+                cursor: active.then(|| app.preview_cursor()),
+                active,
                 glyphs: app.glyphs(),
             },
             preview,
