@@ -4,13 +4,17 @@
 //! authenticated requests to the service one names. [`follow`] reads the service file on
 //! every attempt, subscribes to its event stream, and sends every event and each
 //! [`ConnectionState`] change as an [`Update`]. An [`Adapter`] turns the stream's events into
-//! Activity, and each reconnect into a Gap.
+//! Activity, and each reconnect into a Gap. [`fetch_backfill`] loads a session family's earlier
+//! calls as a [`Backfill`], and a [`BackfillGate`] folds it before the live events that arrive
+//! meanwhile.
 
 mod adapter;
+mod backfill;
 mod sse;
 mod stream;
 
 pub use adapter::Adapter;
+pub use backfill::{BACKFILL_CAP, Backfill, BackfillGate, Released, fetch_backfill};
 pub use stream::{ConnectionState, StreamLimits, Update, follow};
 
 use std::ffi::OsString;
@@ -104,6 +108,25 @@ impl Client {
         self.http
             .request(method, format!("{}{path}", self.url))
             .basic_auth(USER, Some(&self.password.0))
+    }
+
+    /// A GET for `path` on the service with `query` percent-encoded onto it, Basic auth set.
+    ///
+    /// # Errors
+    ///
+    /// When the service URL and `path` don't form a valid URL.
+    pub fn get(
+        &self,
+        path: &str,
+        query: &[(&str, &str)],
+    ) -> anyhow::Result<reqwest::RequestBuilder> {
+        let mut url = reqwest::Url::parse(&format!("{}{path}", self.url))?;
+        // On an empty query this would leave a trailing `?`.
+        if !query.is_empty() {
+            url.query_pairs_mut().extend_pairs(query);
+        }
+
+        Ok(self.http.get(url).basic_auth(USER, Some(&self.password.0)))
     }
 }
 
