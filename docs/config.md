@@ -89,14 +89,14 @@ command = "nvim"
 
 ## Config keys
 
-Keys whose feature has not landed yet are accepted and checked, but change nothing until
-the issue in the Read by column lands.
+The companion accepts and checks `theme.glyphs` and `tree.columns`, but nothing reads them
+yet, so they change nothing.
 
 | Key | Default | Values | Read by |
 | --- | --- | --- | --- |
 | `keymap.<action>` | each action's default keys | a list of key sequences | `src/keymap.rs` |
-| `theme.glyphs` | `"auto"` | `auto`, `nerd`, `plain`, `text` | EXC-2473 |
-| `tree.columns` | all four | any of `size`, `lines`, `modified`, `git` | EXC-2473 |
+| `theme.glyphs` | `"auto"` | `auto`, `nerd`, `plain`, `text` | nothing yet |
+| `tree.columns` | all four | any of `size`, `lines`, `modified`, `git` | nothing yet |
 | `feed.height` | `5` | a whole number of the feed's rows, its title rule included, at least 1 | `src/app/feed.rs` |
 | `shimmer.enabled` | `true` | `true`, `false` | `src/app/shimmer.rs` |
 | `auto_collapse.enabled` | `false` | `true`, `false` | `src/app/shimmer.rs` |
@@ -107,7 +107,7 @@ the issue in the Read by column lands.
 ## Key actions
 
 A key action is something the companion does when its keys are pressed.
-[docs/keys.md](keys.md) lists the actions under the help overlay's groups. Each one has
+[docs/keys.md](keys.md) lists the actions under the help overlay's groups. Each action has
 default keys:
 
 | Action | Default keys | Does |

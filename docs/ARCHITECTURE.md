@@ -193,8 +193,7 @@ connection changes included, following `--service-file` or the default service f
 event source adds an `AppEvent` variant, spawns its producer into the loop's `JoinSet`
 holding a `Sender` clone, and maps the variant in `flow_for_event`; a producer that fails
 ends the loop with an error. The log goes to
-`${XDG_STATE_HOME:-~/.local/state}/agent-filetree/logs/`. The rest of Phase 5 lands in
-EXC-2469.
+`${XDG_STATE_HOME:-~/.local/state}/agent-filetree/logs/`.
 
 With `--pane`, `focus::follow_pane` (`src/focus.rs`) reads the pane's Focus from the
 reporter's socket, reconnecting every 300 ms, and between connections falls back to the
@@ -270,17 +269,18 @@ each redraw, the event loop submits the tree's new scan requests, so folders a k
 event expands get their sizes and line counts.
 
 Marks, copying and the mouse: `src/app/marks.rs` holds `Marks`, the marked absolute paths,
-which `App::marks()` exposes to the tree view, the footer and `src/app/context.rs`, and
-later to guards. `src/app/yank.rs` fills `App::take_clipboard`, which the loop writes as
-OSC 52 through `src/clipboard.rs`. `main.rs` turns mouse capture on, and every restore
-path, normal exit and the panic hook in `logging.rs`, turns it off. The loop routes
-`Event::Mouse` to `app::flow_for_mouse` with its clock and every other input to
-`flow_for_input`; `ui::draw` records the areas it hit-tests with `App::set_areas`.
-`src/app/context.rs` queues a `ContextJob` that `event_loop::spawn_context` hands to
-`opencode::send_context`, which debounces it and puts or removes the session's
-`agent-filetree` instructions entry. `src/app/guard.rs` binds `x`, queues a `GuardToggle`
-and a guards open on each re-root for the loop, and holds the guards and a denied edit's
-flash.
+which `App::marks()` exposes to the tree view and the footer. `App::picked_paths()` gives
+the marked paths, or the cursor row's when nothing is marked, to `src/app/context.rs`,
+`src/app/guard.rs` and `src/app/yank.rs`. `src/app/yank.rs` fills `App::take_clipboard`,
+which the loop writes as OSC 52 through `src/clipboard.rs`. `main.rs` turns mouse capture
+on, and every restore path, normal exit and the panic hook in `logging.rs`, turns it off.
+The loop routes `Event::Mouse` to `app::flow_for_mouse` with its clock and every other
+input to `flow_for_input`; `ui::draw` records the areas it hit-tests with
+`App::set_areas`. `src/app/context.rs` queues a `ContextJob` that
+`event_loop::spawn_context` hands to `opencode::send_context`, which debounces it and puts
+or removes the session's `agent-filetree` instructions entry. `src/app/guard.rs` binds
+`x`, queues a `GuardToggle` and a guards open on each re-root for the loop, and holds the
+guards and a denied edit's flash.
 
 The preview's core is the library's `preview` module (`src/preview.rs` and
 `src/preview/`). It reads at most the first 1 MiB of a file, spots binaries by a NUL in
