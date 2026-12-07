@@ -6,6 +6,7 @@ mod marks;
 mod mouse;
 mod navigate;
 mod preview;
+mod prompt;
 mod search;
 mod sort;
 mod view;
@@ -14,6 +15,7 @@ mod yank;
 pub use marks::{MAX_MARKS, Marks};
 pub use mouse::flow_for_mouse;
 pub use preview::Region;
+pub use prompt::Prompt;
 pub use search::{Query, Search};
 
 use std::io;
@@ -302,7 +304,7 @@ fn flow_for_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
         app.help_open = false;
         return Flow::Redraw;
     }
-    if app.search.is_open() {
+    if app.search.prompt().is_open() {
         return search::type_key(app, key, fs);
     }
     match app.sections.keymap.press(&mut app.pending, key) {
@@ -479,17 +481,18 @@ mod tests {
 
     fn search_summary(app: &App) -> String {
         let search = app.search();
-        let mut out = if search.is_open() {
-            format!(" /{}", search.text())
+        let prompt = search.prompt();
+        let mut out = if prompt.is_open() {
+            format!(" /{}", prompt.text())
         } else if search.is_active() {
-            format!(" search={}", search.text())
+            format!(" search={}", prompt.text())
         } else {
             String::new()
         };
-        if search.syntax() == Syntax::Regex {
+        if prompt.syntax() == Syntax::Regex {
             out.push_str(" regex");
         }
-        if let Some(folder) = search.folder() {
+        if let Some(folder) = prompt.folder() {
             let folder = folder.strip_prefix(app.root()).unwrap().display();
             write!(out, " in={folder}").unwrap();
         }

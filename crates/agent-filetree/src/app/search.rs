@@ -6,9 +6,10 @@ use std::path::{Path, PathBuf};
 
 use agent_filetree::keymap::Action;
 use agent_filetree::search::{Found, Matcher, SearchJob, Syntax};
-use agent_filetree::tree::{CancelToken, Fs, Kind};
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use agent_filetree::tree::{CancelToken, Fs};
+use crossterm::event::KeyEvent;
 
+use super::prompt::{self, Edit, Prompt, SEARCH_FOLDER, SEARCH_REGEX};
 use super::{App, Flow};
 
 const SEARCH: Action = Action {
@@ -29,18 +30,6 @@ const SEARCH_PREV: Action = Action {
     group: "Search",
     description: "previous match",
 };
-const SEARCH_REGEX: Action = Action {
-    name: "search_regex",
-    default_keys: &["<C-r>"],
-    group: "Search",
-    description: "in /: toggle regex",
-};
-const SEARCH_FOLDER: Action = Action {
-    name: "search_folder",
-    default_keys: &["<C-f>"],
-    group: "Search",
-    description: "in /: only this folder",
-};
 /// The key actions this module performs.
 pub(super) const ACTIONS: &[&Action] = &[
     &SEARCH,
@@ -53,11 +42,7 @@ pub(super) const ACTIONS: &[&Action] = &[
 /// The prompt's query and the matches its walk has found so far.
 #[derive(Debug, Default)]
 pub struct Search {
-    open: bool,
-    text: String,
-    syntax: Syntax,
-    /// The walk's root when limited to a folder; absolute.
-    folder: Option<PathBuf>,
+    prompt: Prompt,
     query: Query,
     /// Tags the current walk; a Found batch with another generation is stale.
     generation: u64,
@@ -90,23 +75,11 @@ struct Walk {
 impl Search {
     /// Whether the footer shows the search: the prompt is open, or a query is kept.
     pub fn is_active(&self) -> bool {
-        self.open || !self.text.is_empty()
+        self.prompt.is_open() || !self.prompt.text().is_empty()
     }
 
-    pub fn is_open(&self) -> bool {
-        self.open
-    }
-
-    pub fn text(&self) -> &str {
-        &self.text
-    }
-
-    pub fn syntax(&self) -> Syntax {
-        self.syntax
-    }
-
-    pub fn folder(&self) -> Option<&Path> {
-        self.folder.as_deref()
+    pub fn prompt(&self) -> &Prompt {
+        &self.prompt
     }
 
     pub fn query(&self) -> &Query {
@@ -157,7 +130,7 @@ pub(super) fn perform(
     match action {
         a if a == &SEARCH => {
             app.clear_search();
-            app.search.open = true;
+            app.search.prompt.open();
             Some(Flow::Redraw)
         }
         a if a == &SEARCH_NEXT => Some(app.reveal_match(Direction::Next, count, fs)),
@@ -173,36 +146,12 @@ pub(super) fn perform(
 ///
 /// The editing keys are fixed, as in vim's cmdline; only the two toggles go through the keymap.
 pub(super) fn type_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
-    if app.sections.keymap.binds_key(&SEARCH_REGEX, key) {
-        app.search.syntax = match app.search.syntax {
-            Syntax::Literal => Syntax::Regex,
-            Syntax::Regex => Syntax::Literal,
-        };
-        app.restart_search();
-        return Flow::Redraw;
-    }
-    if app.sections.keymap.binds_key(&SEARCH_FOLDER, key) {
-        app.search.folder = match app.search.folder {
-            Some(_) => None,
-            None => app.folder_under_cursor(),
-        };
-        app.restart_search();
-        return Flow::Redraw;
-    }
-
-    let typed = !key
-        .modifiers
-        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
-    match key.code {
-        KeyCode::Esc => app.clear_search(),
-        KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => app.clear_search(),
-        KeyCode::Backspace if app.search.text.is_empty() => app.clear_search(),
-        KeyCode::Backspace => {
-            app.search.text.pop();
-            app.restart_search();
-        }
-        KeyCode::Enter => {
-            app.search.open = false;
+    let folder = app.folder_under_cursor();
+    match prompt::edit(&mut app.search.prompt, key, &app.sections.keymap, folder) {
+        Edit::Changed => app.restart_search(),
+        Edit::Cleared => app.clear_search(),
+        Edit::Submitted => {
+            app.search.prompt.close();
             let walk = &mut app.search.walk;
             if let Query::Valid(_) = app.search.query
                 && walk.matches.is_empty()
@@ -213,11 +162,7 @@ pub(super) fn type_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
                 app.reveal_match(Direction::Next, 1, fs);
             }
         }
-        KeyCode::Char(c) if typed => {
-            app.search.text.push(c);
-            app.restart_search();
-        }
-        _ => return Flow::Continue,
+        Edit::Ignored => return Flow::Continue,
     }
 
     Flow::Redraw
@@ -277,15 +222,15 @@ impl App {
         let search = &mut self.search;
         search.walk.cancel.cancel();
         search.generation += 1;
-        search.query = Query::new(&search.text, search.syntax);
+        search.query = Query::new(search.prompt.text(), search.prompt.syntax());
 
         let cancel = CancelToken::new();
         let job = search.matcher().cloned().map(|matcher| SearchJob {
             generation: search.generation,
             root: search
-                .folder
-                .clone()
-                .unwrap_or_else(|| self.tree.root().to_path_buf()),
+                .prompt
+                .folder()
+                .map_or_else(|| self.tree.root().to_path_buf(), Path::to_path_buf),
             matcher,
             cancel: cancel.clone(),
         });
@@ -365,17 +310,6 @@ impl App {
     fn drop_match(&mut self, path: &Path) {
         self.search.walk.matches.retain(|m| m != path);
     }
-
-    /// The folder under the cursor, or the cursor file's folder; `None` at the root.
-    fn folder_under_cursor(&self) -> Option<PathBuf> {
-        let id = self.cursor_node()?;
-        let folder = if *self.tree.node(id).kind() == Kind::Dir {
-            Some(id)
-        } else {
-            self.tree.parent(id)
-        }?;
-        self.tree.parent(folder).map(|_| self.tree.path(folder))
-    }
 }
 
 #[cfg(test)]
@@ -385,7 +319,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use agent_filetree::tree::{SortOrder, Tree};
-    use crossterm::event::Event;
+    use crossterm::event::{Event, KeyCode, KeyModifiers};
 
     use super::*;
     use crate::app::tests::{app, app_with_config, app_with_tree, feed};
@@ -574,8 +508,8 @@ mod tests {
         feed(&mut app, "<Esc>", &fs);
 
         let search = app.search();
-        assert!(!search.is_open());
-        assert_eq!(search.text(), "");
+        assert!(!search.prompt().is_open());
+        assert_eq!(search.prompt().text(), "");
         assert_eq!(search.match_count(), 0);
         assert!(job.cancel.is_cancelled());
         assert!(!search.is_active());
@@ -587,10 +521,10 @@ mod tests {
         let mut app = app();
 
         feed(&mut app, "/a<BS>", &fs);
-        assert!(app.search().is_open());
+        assert!(app.search().prompt().is_open());
         feed(&mut app, "<BS>", &fs);
 
-        assert!(!app.search().is_open());
+        assert!(!app.search().prompt().is_open());
     }
 
     #[test]
@@ -599,12 +533,12 @@ mod tests {
         let mut app = app();
 
         assert_eq!(feed(&mut app, "/q", &fs), Flow::Redraw);
-        assert_eq!(app.search().text(), "q");
+        assert_eq!(app.search().prompt().text(), "q");
 
         let mut app = self::app();
         feed(&mut app, "/j", &fs);
         assert_eq!(app.cursor(), 0);
-        assert_eq!(app.search().text(), "j");
+        assert_eq!(app.search().prompt().text(), "j");
     }
 
     #[test]
@@ -633,7 +567,7 @@ mod tests {
 
         let mut app = self::app();
         feed(&mut app, "G/<C-f>", &fs);
-        assert_eq!(app.search().folder(), None);
+        assert_eq!(app.search().prompt().folder(), None);
     }
 
     #[test]
@@ -642,11 +576,11 @@ mod tests {
         let mut app = app_with_config("[keymap]\nsearch_regex = [\"<C-t>\"]\n");
 
         feed(&mut app, "/<C-t>", &fs);
-        assert_eq!(app.search().syntax(), Syntax::Regex);
+        assert_eq!(app.search().prompt().syntax(), Syntax::Regex);
         feed(&mut app, "<C-r>", &fs);
 
-        assert_eq!(app.search().syntax(), Syntax::Regex);
-        assert_eq!(app.search().text(), "");
+        assert_eq!(app.search().prompt().syntax(), Syntax::Regex);
+        assert_eq!(app.search().prompt().text(), "");
     }
 
     #[test]

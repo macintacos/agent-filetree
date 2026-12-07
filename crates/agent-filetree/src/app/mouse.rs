@@ -46,7 +46,7 @@ const WHEEL_ROWS: usize = 3;
 /// region under the pointer. Anything else, and everything while help or the search prompt is
 /// open, is ignored. A click or a wheel turn also clears the notice; `now` times double-clicks.
 pub fn flow_for_mouse(app: &mut App, event: MouseEvent, fs: &impl Fs, now: Instant) -> Flow {
-    if app.help_open || app.search.is_open() {
+    if app.help_open || app.search.prompt().is_open() {
         return Flow::Continue;
     }
 

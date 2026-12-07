@@ -9,20 +9,21 @@ use ratatui::layout::{Position, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Widget;
 
-use crate::app::{Query, Search};
+use crate::app::{Prompt, Query, Search};
 use crate::ui::printable;
 
-/// The query on the left; its flags and match count right-aligned and muted.
+/// A prompt's sigil and text on the left; its status right-aligned.
 #[derive(Debug)]
-pub struct SearchLine<'a> {
-    pub search: &'a Search,
-    pub glyphs: &'static Glyphs,
+pub(super) struct PromptLine<'a> {
+    pub sigil: &'static str,
+    pub prompt: &'a Prompt,
+    pub status: Line<'static>,
 }
 
-impl SearchLine<'_> {
+impl PromptLine<'_> {
     /// Where the terminal cursor goes: after the query, while the prompt is open.
     pub fn cursor(&self, area: Rect) -> Option<Position> {
-        if !self.search.is_open() || area.is_empty() {
+        if !self.prompt.is_open() || area.is_empty() {
             return None;
         }
         let width = u16::try_from(Line::from(self.query()).width()).unwrap_or(u16::MAX);
@@ -31,48 +32,56 @@ impl SearchLine<'_> {
     }
 
     fn query(&self) -> String {
-        format!("/{}", printable(OsStr::new(self.search.text())))
-    }
-
-    fn status(&self) -> Line<'static> {
-        let search = self.search;
-        let mut parts = Vec::new();
-        if search.syntax() == Syntax::Regex {
-            parts.push(Span::styled("regex", theme::MUTED));
-        }
-        if let Some(name) = search.folder().and_then(|folder| folder.file_name()) {
-            let folder = format!("in {}/", printable(name));
-            parts.push(Span::styled(folder, theme::MUTED));
-        }
-        let match_status = match search.query() {
-            Query::Empty => None,
-            Query::Invalid => Some(Span::styled("invalid regex", theme::ERROR)),
-            Query::Valid(_) => Some(match search.match_count() {
-                n if !search.is_done() => {
-                    Span::styled(format!("{} {n}", self.glyphs.pending), theme::MUTED)
-                }
-                0 => Span::styled("no matches", theme::MUTED),
-                1 => Span::styled("1 match", theme::MUTED),
-                n => Span::styled(format!("{n} matches"), theme::MUTED),
-            }),
-        };
-        parts.extend(match_status);
-
-        let mut spans = Vec::new();
-        for (i, part) in parts.into_iter().enumerate() {
-            if i > 0 {
-                spans.push(Span::raw("  "));
-            }
-            spans.push(part);
-        }
-        Line::from(spans)
+        format!(
+            "{}{}",
+            self.sigil,
+            printable(OsStr::new(self.prompt.text()))
+        )
     }
 }
 
-impl Widget for SearchLine<'_> {
+/// The prompt's flags: `regex` and `in <folder>/`, muted.
+pub(super) fn flags(prompt: &Prompt) -> Vec<Span<'static>> {
+    let mut parts = Vec::new();
+    if prompt.syntax() == Syntax::Regex {
+        parts.push(Span::styled("regex", theme::MUTED));
+    }
+    if let Some(name) = prompt.folder().and_then(|folder| folder.file_name()) {
+        let folder = format!("in {}/", printable(name));
+        parts.push(Span::styled(folder, theme::MUTED));
+    }
+    parts
+}
+
+/// The name search's flags and match status, two spaces apart.
+pub(super) fn search_status(search: &Search, glyphs: &Glyphs) -> Line<'static> {
+    let mut parts = flags(search.prompt());
+    let match_status = match search.query() {
+        Query::Empty => None,
+        Query::Invalid => Some(Span::styled("invalid regex", theme::ERROR)),
+        Query::Valid(_) => Some(match search.match_count() {
+            n if !search.is_done() => Span::styled(format!("{} {n}", glyphs.pending), theme::MUTED),
+            0 => Span::styled("no matches", theme::MUTED),
+            1 => Span::styled("1 match", theme::MUTED),
+            n => Span::styled(format!("{n} matches"), theme::MUTED),
+        }),
+    };
+    parts.extend(match_status);
+
+    let mut spans = Vec::new();
+    for (i, part) in parts.into_iter().enumerate() {
+        if i > 0 {
+            spans.push(Span::raw("  "));
+        }
+        spans.push(part);
+    }
+    Line::from(spans)
+}
+
+impl Widget for PromptLine<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
         let query = Line::from(self.query());
-        let status = self.status();
+        let status = self.status;
         let query_width = query.width();
         query.render(area, buf);
 

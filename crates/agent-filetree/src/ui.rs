@@ -23,7 +23,7 @@ use serde::Deserialize;
 use crate::app::{self, App, MAX_MARKS, Notice, Region};
 use crate::ui::help::Help;
 use crate::ui::preview_view::PreviewView;
-use crate::ui::search::SearchLine;
+use crate::ui::search::PromptLine;
 use crate::ui::tree_view::TreeView;
 
 /// `[feed]`: the activity feed's rows.
@@ -99,9 +99,10 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
         None => footer,
     };
     if app.search().is_active() {
-        let line = SearchLine {
-            search: app.search(),
-            glyphs: app.glyphs(),
+        let line = PromptLine {
+            sigil: "/",
+            prompt: app.search().prompt(),
+            status: search::search_status(app.search(), app.glyphs()),
         };
         if let Some(cursor) = line.cursor(footer) {
             frame.set_cursor_position(cursor);
