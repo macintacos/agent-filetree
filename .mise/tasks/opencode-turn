@@ -3,7 +3,8 @@
 # opencode-turn — drive one scripted `opencode run` turn against the sandbox's private server.
 #
 # Runs from $OPENCODE_SANDBOX_DIR, so teardown finds and deletes the session. Prints the turn's
-# NDJSON on stdout; every line carries a top-level sessionID.
+# NDJSON on stdout; every line carries a top-level sessionID. OPENCODE_TURN_MODEL picks another
+# model than openai/gpt-6-luna-fast.
 #
 # Requires: opencode, the env exported by `mise run opencode-sandbox -- …`
 # Exit codes:
@@ -19,7 +20,8 @@ fi
 
 [[ ${1-} == -- ]] && shift
 
-model=openai/gpt-6-luna-fast # cheap model; needs OpenAI credentials in your OpenCode data dir
+# cheap model by default; needs OpenAI credentials in your OpenCode data dir
+model="${OPENCODE_TURN_MODEL:-openai/gpt-6-luna-fast}"
 
 cd "$OPENCODE_SANDBOX_DIR"
 # --archived: the data dir is shared, so a session that escapes teardown stays out of your session list

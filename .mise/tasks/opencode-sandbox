@@ -4,7 +4,7 @@
 #
 # With no arguments it prints where the server is and waits for Ctrl-C. With a command it runs
 # that command with OPENCODE_SANDBOX_URL, OPENCODE_SANDBOX_DIR, OPENCODE_SANDBOX_SERVICE_FILE,
-# OPENCODE_PASSWORD and OPENCODE_CLI_CONFIG_CONTENT exported, then exits with its status.
+# OPENCODE_SANDBOX_STATE_HOME, OPENCODE_PASSWORD and OPENCODE_CLI_CONFIG_CONTENT exported, then exits with its status.
 # Either way, teardown deletes the sessions under the sandbox project dir, stops the server and
 # removes the temp root. Never touches the shared OpenCode service. XDG_DATA_HOME stays shared
 # for the credentials, so sessions briefly land in your OpenCode database.
@@ -183,6 +183,7 @@ fi
 trap 'exit 130' INT
 trap 'exit 143' TERM
 export OPENCODE_SANDBOX_URL OPENCODE_SANDBOX_DIR="$project_dir" OPENCODE_SANDBOX_SERVICE_FILE OPENCODE_PASSWORD
+export OPENCODE_SANDBOX_STATE_HOME="$temp_root/state"
 export OPENCODE_CLI_CONFIG_CONTENT
 OPENCODE_CLI_CONFIG_CONTENT="$(jq -cn --arg reporter "$repo/plugins/opencode/reporter" '{plugins: [$reporter]}')"
 "$@"
