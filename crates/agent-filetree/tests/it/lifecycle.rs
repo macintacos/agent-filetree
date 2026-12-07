@@ -415,24 +415,27 @@ fn reveals_a_name_search_match_in_a_never_opened_folder() {
 fn e_opens_the_file_under_the_cursor_in_a_rex_split_below() {
     let bin = tempfile::tempdir().unwrap();
     let calls = bin.path().join("rex-calls");
-    let rex = bin.path().join("rex");
+    let fake_rex = bin.path().join("rex");
     fs::write(
-        &rex,
+        &fake_rex,
         format!(
             "#!/bin/sh\nfor arg in \"$@\"; do echo \"$arg\" >> '{}'; done\n",
             calls.display()
         ),
     )
     .unwrap();
-    fs::set_permissions(&rex, fs::Permissions::from_mode(0o755)).unwrap();
-    let path = env::join_paths(
+    fs::set_permissions(&fake_rex, fs::Permissions::from_mode(0o755)).unwrap();
+    let search_path = env::join_paths(
         std::iter::once(bin.path().to_path_buf())
             .chain(env::split_paths(&env::var_os("PATH").unwrap())),
     )
     .unwrap();
     let mut companion = Companion::start(
         &[],
-        &[("PATH", path.to_str().unwrap()), ("REX_BLOCK", "block:T")],
+        &[
+            ("PATH", search_path.to_str().unwrap()),
+            ("REX_BLOCK", "block:T"),
+        ],
     );
     companion.wait_for_first_frame();
 

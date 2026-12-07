@@ -138,7 +138,7 @@ fn path_arg(path: &Path) -> OsString {
 /// [`Unavailable::NotInRex`] for a Rex split with no block, and [`Unavailable::NeedsMacOs`] for
 /// Quick Look on Linux.
 pub fn argv(launch: &Launch, block: Option<&OsStr>, os: Os) -> Result<Argv, Unavailable> {
-    let split = |tail: Vec<OsString>| {
+    let rex_split = |tail: Vec<OsString>| {
         let block = block.ok_or(Unavailable::NotInRex)?;
         let mut args: Vec<OsString> = vec![
             "split".into(),
@@ -161,9 +161,9 @@ pub fn argv(launch: &Launch, block: Option<&OsStr>, os: Os) -> Result<Argv, Unav
             let mut tail = vec!["--".into(), editor.0.clone().into()];
             tail.extend(line.map(|line| format!("+{line}").into()));
             tail.push(path_arg(path));
-            split(tail)
+            rex_split(tail)
         }
-        Launch::Shell { dir } => split(vec!["--cwd".into(), path_arg(dir)]),
+        Launch::Shell { dir } => rex_split(vec!["--cwd".into(), path_arg(dir)]),
         Launch::DefaultApp { path } => Ok(Argv {
             program: match os {
                 Os::MacOs => "open",
