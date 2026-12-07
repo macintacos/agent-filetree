@@ -1,7 +1,7 @@
 //! The agent-filetree companion's library: the models its terminal UI renders, the agent
 //! adapters that feed them, the theme tokens it draws with, the config and keymap it reads at
 //! startup, the watcher that reports outside changes, the launches that open a node outside
-//! it, and the recent folders the jump picker offers.
+//! it, the recent folders the jump picker offers, and the git status it reads for the tree.
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -13,6 +13,7 @@ use nix::unistd::Pid;
 pub mod commits;
 pub mod config;
 pub mod focus;
+pub mod git_status;
 pub mod grep;
 pub mod keymap;
 pub mod launch;

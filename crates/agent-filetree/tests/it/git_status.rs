@@ -1,0 +1,119 @@
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use agent_filetree::commits::run_git;
+use agent_filetree::git_status::{Head, LineCounts, Repo, read};
+use agent_filetree::tree::GitStatus;
+
+use crate::support::{fixture_repo, git};
+
+#[track_caller]
+fn ok(dir: &Path, args: &[&str]) {
+    assert!(git(dir, args).status.success(), "git {args:?} failed");
+}
+
+fn read_repo(root: &Path) -> Repo {
+    read(root, run_git)
+        .unwrap()
+        .expect("root is in a work tree")
+}
+
+#[test]
+fn reads_every_status_in_the_fixture_repo() {
+    let repo = fixture_repo();
+    let dir = repo.path();
+    fs::write(dir.join("README.md"), "hello\nworld\n").unwrap();
+    fs::write(dir.join("added.txt"), "added\n").unwrap();
+    ok(dir, &["add", "added.txt"]);
+    fs::remove_file(dir.join("large.txt")).unwrap();
+
+    let repo = read_repo(dir);
+
+    for (path, status) in [
+        ("conflict.txt", GitStatus::Conflicted),
+        ("new-name.txt", GitStatus::Renamed),
+        ("untracked.txt", GitStatus::Untracked),
+        ("ignored.log", GitStatus::Ignored),
+        ("README.md", GitStatus::Modified),
+        ("added.txt", GitStatus::Added),
+        ("large.txt", GitStatus::Deleted),
+    ] {
+        assert_eq!(repo.statuses.get(Path::new(path)), Some(&status), "{path}");
+    }
+    assert_eq!(
+        repo.line_counts.get(Path::new("README.md")),
+        Some(&LineCounts {
+            added: 1,
+            deleted: 0
+        })
+    );
+    assert_eq!(repo.branch.head, Head::Branch("main".into()));
+    assert_eq!(repo.branch.ahead_behind, None);
+}
+
+#[test]
+fn maps_paths_from_a_subfolder_root() {
+    let repo = fixture_repo();
+    let dir = repo.path();
+    fs::write(dir.join("src/main.rs"), "fn main() { }\n").unwrap();
+
+    let repo = read_repo(&dir.join("src"));
+
+    assert_eq!(
+        repo.statuses,
+        HashMap::from([(PathBuf::from("main.rs"), GitStatus::Modified)])
+    );
+}
+
+#[test]
+fn reports_ahead_behind_and_a_detached_head() {
+    let origin = fixture_repo();
+    let parent = tempfile::tempdir().unwrap();
+    let clone = parent.path().join("clone");
+    ok(
+        parent.path(),
+        &["clone", "-q", origin.path().to_str().unwrap(), "clone"],
+    );
+    fs::write(clone.join("ahead.txt"), "ahead\n").unwrap();
+    ok(&clone, &["add", "ahead.txt"]);
+    ok(&clone, &["commit", "-q", "-m", "ahead"]);
+
+    assert_eq!(read_repo(&clone).branch.ahead_behind, Some((1, 0)));
+
+    ok(&clone, &["checkout", "-q", "--detach"]);
+    let sha = String::from_utf8(git(&clone, &["rev-parse", "HEAD"]).stdout).unwrap();
+
+    assert_eq!(
+        read_repo(&clone).branch.head,
+        Head::Detached(sha[..7].to_owned())
+    );
+}
+
+#[test]
+fn a_folder_outside_any_repo_reads_as_none() {
+    let dir = tempfile::tempdir().unwrap();
+
+    assert_eq!(read(dir.path(), run_git).unwrap(), None);
+}
+
+#[test]
+fn reading_leaves_the_index_untouched() {
+    let repo = fixture_repo();
+    let dir = repo.path();
+    let index = fs::read(dir.join(".git/index")).unwrap();
+    let readme = fs::read(dir.join("README.md")).unwrap();
+    fs::write(dir.join("README.md"), &readme).unwrap();
+    // A stat change git must notice; written in the index's own second, it might not.
+    fs::File::options()
+        .write(true)
+        .open(dir.join("README.md"))
+        .unwrap()
+        .set_modified(SystemTime::now() - Duration::from_secs(60))
+        .unwrap();
+
+    read_repo(dir);
+
+    assert!(fs::read(dir.join(".git/index")).unwrap() == index);
+}

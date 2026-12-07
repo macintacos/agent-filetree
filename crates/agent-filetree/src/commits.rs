@@ -91,8 +91,16 @@ pub fn git_commit_files(dir: &Path, sha: &str) -> anyhow::Result<Vec<PathBuf>> {
         .collect())
 }
 
-/// Runs git in `dir` with `args` and returns its stdout.
 fn git(dir: &Path, args: &[&str]) -> anyhow::Result<String> {
+    Ok(String::from_utf8(run_git(dir, args)?)?)
+}
+
+/// Runs git in `dir` with every inherited `GIT_*` variable removed and returns its stdout.
+///
+/// # Errors
+///
+/// When git cannot run or exits unsuccessfully.
+pub fn run_git(dir: &Path, args: &[&str]) -> anyhow::Result<Vec<u8>> {
     let mut command = Command::new("git");
     // A hook-exported GIT_DIR would point git at another repository.
     for (key, _) in std::env::vars_os() {
@@ -114,5 +122,5 @@ fn git(dir: &Path, args: &[&str]) -> anyhow::Result<String> {
         String::from_utf8_lossy(&output.stderr).trim()
     );
 
-    Ok(String::from_utf8(output.stdout)?)
+    Ok(output.stdout)
 }

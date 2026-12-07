@@ -1,0 +1,390 @@
+//! Reads git status for the tree: each path's status, line counts and the branch.
+
+use std::collections::HashMap;
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+
+use crate::tree::{GitStatus, status_rank};
+
+/// Runs git in a folder and returns its stdout; `commits::run_git` outside tests.
+pub type GitRunner = fn(&Path, &[&str]) -> anyhow::Result<Vec<u8>>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Repo {
+    pub branch: Branch,
+    /// Root-relative; a folder carries its strongest entry's status.
+    pub statuses: HashMap<PathBuf, GitStatus>,
+    /// Root-relative files changed against HEAD; binary files are left out.
+    pub line_counts: HashMap<PathBuf, LineCounts>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Branch {
+    pub head: Head,
+    /// Commits (ahead, behind) the upstream; `None` without one.
+    pub ahead_behind: Option<(u64, u64)>,
+    /// Every changed, untracked and conflicted entry in the repo; ignored ones don't count.
+    pub dirty: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Head {
+    Branch(String),
+    /// The commit's first seven hex digits.
+    Detached(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LineCounts {
+    pub added: u64,
+    pub deleted: u64,
+}
+
+/// `git status --porcelain=v2 -z --branch` output: the branch and each entry, repo-relative.
+#[must_use]
+pub fn parse_status(porcelain: &[u8]) -> (Branch, Vec<(PathBuf, GitStatus)>) {
+    let (mut oid, mut name, mut ahead_behind) = (String::new(), None, None);
+    let mut entries = Vec::new();
+    let mut dirty = 0;
+
+    let mut records = porcelain.split(|&b| b == 0);
+    while let Some(record) = records.next() {
+        if let Some(header) = record.strip_prefix(b"# ") {
+            let header = String::from_utf8_lossy(header);
+            if let Some(value) = header.strip_prefix("branch.oid ") {
+                oid = value.chars().take(7).collect();
+            } else if let Some(value) = header.strip_prefix("branch.head ") {
+                name = Some(value.to_owned());
+            } else if let Some(value) = header.strip_prefix("branch.ab +")
+                && let Some((ahead, behind)) = value.split_once(" -")
+            {
+                ahead_behind = ahead.parse().ok().zip(behind.parse().ok());
+            }
+            continue;
+        }
+
+        let entry = match record.first() {
+            Some(b'1') => field(record, 9).map(|(xy, path)| (ordinary(xy), path)),
+            Some(b'2') => {
+                records.next();
+                field(record, 10).map(|(_, path)| (GitStatus::Renamed, path))
+            }
+            Some(b'u') => field(record, 11).map(|(_, path)| (GitStatus::Conflicted, path)),
+            Some(b'?') => record.get(2..).map(|path| (GitStatus::Untracked, path)),
+            Some(b'!') => record.get(2..).map(|path| (GitStatus::Ignored, path)),
+            _ => None,
+        };
+        let Some((status, path)) = entry else {
+            continue;
+        };
+        if status != GitStatus::Ignored {
+            dirty += 1;
+        }
+        entries.push((path_from(path), status));
+    }
+
+    let head = match name {
+        Some(name) if name != "(detached)" => Head::Branch(name),
+        _ => Head::Detached(oid),
+    };
+
+    (
+        Branch {
+            head,
+            ahead_behind,
+            dirty,
+        },
+        entries,
+    )
+}
+
+/// `git diff --numstat -z` output, repo-relative; a rename keys by its new path.
+#[must_use]
+pub fn parse_numstat(numstat: &[u8]) -> Vec<(PathBuf, LineCounts)> {
+    let mut counts = Vec::new();
+
+    let mut fields = numstat.split(|&b| b == 0);
+    while let Some(line) = fields.next() {
+        let mut parts = line.splitn(3, |&b| b == b'\t');
+        let (Some(added), Some(deleted), Some(path)) = (parts.next(), parts.next(), parts.next())
+        else {
+            continue;
+        };
+        let path = if path.is_empty() {
+            fields.next();
+            fields.next().unwrap_or_default()
+        } else {
+            path
+        };
+        if let (Some(added), Some(deleted)) = (number(added), number(deleted)) {
+            counts.push((path_from(path), LineCounts { added, deleted }));
+        }
+    }
+
+    counts
+}
+
+/// The entries under `prefix`, made relative to it, with every ancestor folder given its
+/// strongest non-ignored entry's status.
+#[must_use]
+pub fn root_statuses(
+    prefix: &Path,
+    entries: Vec<(PathBuf, GitStatus)>,
+) -> HashMap<PathBuf, GitStatus> {
+    // ponytail: folders only roll up, so the files inside a wholly untracked or ignored
+    // folder carry no letter; pass git's whole-folder entries to the tree to push them down.
+    let mut statuses = HashMap::new();
+    let mut give = |path: &Path, status: GitStatus| {
+        statuses
+            .entry(path.to_path_buf())
+            .and_modify(|held: &mut GitStatus| {
+                if status_rank(Some(status)) < status_rank(Some(*held)) {
+                    *held = status;
+                }
+            })
+            .or_insert(status);
+    };
+
+    for (path, status) in entries {
+        let Ok(path) = path.strip_prefix(prefix) else {
+            continue;
+        };
+        give(path, status);
+        if status != GitStatus::Ignored {
+            for folder in path.ancestors().skip(1) {
+                if !folder.as_os_str().is_empty() {
+                    give(folder, status);
+                }
+            }
+        }
+    }
+
+    statuses
+}
+
+/// The repo holding `root`, seen from it; `Ok(None)` when `root` is in no work tree.
+///
+/// # Errors
+///
+/// When `git status` or `git diff` fails inside a work tree.
+pub fn read(root: &Path, git: GitRunner) -> anyhow::Result<Option<Repo>> {
+    let Ok(prefix) = git(root, &["--no-optional-locks", "rev-parse", "--show-prefix"]) else {
+        return Ok(None);
+    };
+    let prefix = path_from(prefix.strip_suffix(b"\n").unwrap_or(&prefix));
+
+    let porcelain = git(
+        root,
+        &[
+            "--no-optional-locks",
+            "status",
+            "--porcelain=v2",
+            "-z",
+            "--branch",
+            "--untracked-files=normal",
+            "--ignored=traditional",
+            "--renames",
+        ],
+    )?;
+    let (branch, entries) = parse_status(&porcelain);
+
+    let unborn = porcelain
+        .split(|&b| b == 0)
+        .any(|record| record == b"# branch.oid (initial)");
+    let numstat = if unborn {
+        Vec::new()
+    } else {
+        // Plumbing: porcelain diff refreshes the index even under --no-optional-locks.
+        git(
+            root,
+            &[
+                "--no-optional-locks",
+                "diff-index",
+                "--numstat",
+                "-z",
+                "-M",
+                "HEAD",
+                "--",
+            ],
+        )?
+    };
+    let line_counts = parse_numstat(&numstat)
+        .into_iter()
+        .filter_map(|(path, counts)| Some((path.strip_prefix(&prefix).ok()?.to_path_buf(), counts)))
+        .collect();
+
+    Ok(Some(Repo {
+        branch,
+        statuses: root_statuses(&prefix, entries),
+        line_counts,
+    }))
+}
+
+/// Splits a record into `fields` space-separated fields and returns its `XY` and its path,
+/// the last field, which may itself hold spaces.
+fn field(record: &[u8], fields: usize) -> Option<(&[u8], &[u8])> {
+    let mut parts = record.splitn(fields, |&b| b == b' ');
+    let xy = parts.nth(1)?;
+    let path = parts.nth(fields - 3)?;
+
+    Some((xy, path))
+}
+
+fn ordinary(xy: &[u8]) -> GitStatus {
+    match xy {
+        [b'A', _] => GitStatus::Added,
+        [b'D', _] | [_, b'D'] => GitStatus::Deleted,
+        _ => GitStatus::Modified,
+    }
+}
+
+fn number(count: &[u8]) -> Option<u64> {
+    std::str::from_utf8(count).ok()?.parse().ok()
+}
+
+fn path_from(bytes: &[u8]) -> PathBuf {
+    PathBuf::from(OsStr::from_bytes(bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SAMPLE: &[u8] = b"# branch.oid 1234567890abcdef1234567890abcdef12345678\0\
+# branch.head main\0\
+# branch.upstream origin/main\0\
+# branch.ab +2 -1\0\
+1 .M N... 100644 100644 100644 aaaa aaaa src/main.rs\0\
+1 A. N... 000000 100644 100644 0000 bbbb new file.rs\0\
+1 D. N... 100644 000000 000000 cccc 0000 gone.rs\0\
+2 R. N... 100644 100644 100644 dddd dddd R100 new name.txt\0old name.txt\0\
+u UU N... 100644 100644 100644 100644 eeee ffff 0000 conflict.txt\0\
+? line\nbreak.txt\0\
+? build/\0\
+! target/\0";
+
+    const NUMSTAT: &[u8] = b"3\t1\tsrc/main.rs\0\
+-\t-\timage.png\0\
+0\t2\t\0old name.txt\0new name.txt\0";
+
+    fn entries(porcelain: &[u8]) -> HashMap<PathBuf, GitStatus> {
+        parse_status(porcelain).1.into_iter().collect()
+    }
+
+    fn replace(haystack: &[u8], from: &str, to: &str) -> Vec<u8> {
+        String::from_utf8(haystack.to_vec())
+            .unwrap()
+            .replace(from, to)
+            .into_bytes()
+    }
+
+    #[test]
+    fn parses_each_record_kind() {
+        let entries = entries(SAMPLE);
+
+        for (path, status) in [
+            ("src/main.rs", GitStatus::Modified),
+            ("new file.rs", GitStatus::Added),
+            ("gone.rs", GitStatus::Deleted),
+            ("conflict.txt", GitStatus::Conflicted),
+            ("build", GitStatus::Untracked),
+            ("target", GitStatus::Ignored),
+        ] {
+            assert_eq!(entries.get(Path::new(path)), Some(&status), "{path}");
+        }
+    }
+
+    #[test]
+    fn parses_a_rename_and_paths_with_spaces_and_newlines() {
+        let entries = entries(SAMPLE);
+
+        assert_eq!(
+            entries.get(Path::new("new name.txt")),
+            Some(&GitStatus::Renamed)
+        );
+        assert_eq!(entries.get(Path::new("old name.txt")), None);
+        assert_eq!(
+            entries.get(Path::new("line\nbreak.txt")),
+            Some(&GitStatus::Untracked)
+        );
+    }
+
+    #[test]
+    fn parses_the_branch_headers() {
+        assert_eq!(
+            parse_status(SAMPLE).0,
+            Branch {
+                head: Head::Branch("main".into()),
+                ahead_behind: Some((2, 1)),
+                dirty: 7,
+            }
+        );
+
+        let detached = replace(SAMPLE, "# branch.head main", "# branch.head (detached)");
+        assert_eq!(
+            parse_status(&detached).0.head,
+            Head::Detached("1234567".into())
+        );
+
+        let no_upstream = replace(
+            &replace(SAMPLE, "# branch.upstream origin/main\0", ""),
+            "# branch.ab +2 -1\0",
+            "",
+        );
+        assert_eq!(parse_status(&no_upstream).0.ahead_behind, None);
+    }
+
+    #[test]
+    fn parses_numstat_with_binaries_and_renames() {
+        let counts: HashMap<_, _> = parse_numstat(NUMSTAT).into_iter().collect();
+
+        assert_eq!(
+            counts,
+            HashMap::from([
+                (
+                    PathBuf::from("src/main.rs"),
+                    LineCounts {
+                        added: 3,
+                        deleted: 1
+                    }
+                ),
+                (
+                    PathBuf::from("new name.txt"),
+                    LineCounts {
+                        added: 0,
+                        deleted: 2
+                    }
+                ),
+            ])
+        );
+    }
+
+    #[test]
+    fn rolls_entries_up_from_under_the_root() {
+        let entries = || {
+            vec![
+                (PathBuf::from("src/a/b.rs"), GitStatus::Modified),
+                (PathBuf::from("src/a/new.rs"), GitStatus::Untracked),
+                (PathBuf::from("src/c.rs"), GitStatus::Added),
+                (PathBuf::from("src/target"), GitStatus::Ignored),
+                (PathBuf::from("docs/x.md"), GitStatus::Modified),
+            ]
+        };
+
+        assert_eq!(
+            root_statuses(Path::new("src/"), entries()),
+            HashMap::from([
+                (PathBuf::from("a/b.rs"), GitStatus::Modified),
+                (PathBuf::from("a/new.rs"), GitStatus::Untracked),
+                (PathBuf::from("a"), GitStatus::Modified),
+                (PathBuf::from("c.rs"), GitStatus::Added),
+                (PathBuf::from("target"), GitStatus::Ignored),
+            ])
+        );
+        assert_eq!(
+            root_statuses(Path::new(""), entries()).get(Path::new("docs")),
+            Some(&GitStatus::Modified)
+        );
+    }
+}

@@ -29,7 +29,7 @@ pub enum GitStatus {
     Ignored,
 }
 
-fn status_rank(status: Option<GitStatus>) -> u8 {
+pub(crate) fn status_rank(status: Option<GitStatus>) -> u8 {
     match status {
         Some(GitStatus::Conflicted) => 0,
         Some(GitStatus::Modified) => 1,
