@@ -81,3 +81,9 @@ guards.json
 
 **Repo key**: The lowercase hex SHA-256 of a worktree root's path, naming that worktree's
 guard file. _Avoid_: Repo hash, worktree id
+
+### Keys
+
+**Key action**: Something the companion does when its keys are pressed, such as quit. The
+feature module that does it registers it with its default keys, and the config file can
+remap it. _Avoid_: Command, shortcut

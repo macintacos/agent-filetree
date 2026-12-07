@@ -12,7 +12,9 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use agent_filetree::opencode;
+use agent_filetree::config::{self, Config};
+use agent_filetree::keymap::Keymap;
+use agent_filetree::{opencode, settings};
 use anyhow::Context;
 use clap::Parser;
 use crossterm::event::EventStream;
@@ -20,7 +22,7 @@ use nix::unistd::Pid;
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 
-use crate::app::App;
+use crate::app::{App, Sections};
 use crate::cli::Cli;
 
 fn main() -> ExitCode {
@@ -38,6 +40,10 @@ fn run() -> anyhow::Result<()> {
     let cli = Cli::parse();
 
     let root = resolve_root(&cli.root)?;
+
+    let sections = load_config_file(
+        config::path(env::var_os("XDG_CONFIG_HOME"), env::var_os("HOME")).as_deref(),
+    )?;
 
     let log_dir = logging::log_dir(env::var_os("XDG_STATE_HOME"), env::var_os("HOME"))
         .context("set XDG_STATE_HOME or HOME so agent-filetree has somewhere to write its log")?;
@@ -63,7 +69,7 @@ fn run() -> anyhow::Result<()> {
         "starting"
     );
 
-    let result = run_tui(&cli, &App::new(root), service_file);
+    let result = run_tui(&cli, &App::new(root, sections), service_file);
     match &result {
         Ok(()) => tracing::info!("exiting"),
         Err(e) => tracing::error!(error = format!("{e:#}"), "exiting on error"),
@@ -115,6 +121,39 @@ fn run_tui(cli: &Cli, app: &App, service_file: PathBuf) -> anyhow::Result<()> {
     result
 }
 
+/// Loads the config file at `path`, taking every default when there's no path or no file there.
+fn load_config_file(path: Option<&Path>) -> anyhow::Result<Sections> {
+    let Some(path) = path else {
+        return Ok(load_config("")?);
+    };
+
+    let text = match fs::read_to_string(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
+        result => result.with_context(|| format!("reading {}", path.display()))?,
+    };
+
+    load_config(&text).with_context(|| path.display().to_string())
+}
+
+/// Takes every section from `text`, so a bad key anywhere stops startup.
+fn load_config(text: &str) -> Result<Sections, toml::de::Error> {
+    let mut config = Config::new(text);
+    let sections = Sections {
+        keymap: Keymap::load(&mut config, app::ACTIONS)?,
+        feed: config.section()?,
+    };
+    // Checked now so a typo fails at startup; read once their features land.
+    config.section::<settings::Theme>()?;
+    config.section::<settings::Tree>()?;
+    config.section::<settings::Shimmer>()?;
+    config.section::<settings::AutoCollapse>()?;
+    config.section::<settings::Preview>()?;
+    config.section::<settings::Editor>()?;
+    config.finish()?;
+
+    Ok(sections)
+}
+
 fn resolve_root(root: &Path) -> anyhow::Result<PathBuf> {
     let resolved = fs::canonicalize(root).with_context(|| format!("--root {}", root.display()))?;
 
@@ -131,7 +170,51 @@ fn resolve_root(root: &Path) -> anyhow::Result<PathBuf> {
 mod tests {
     use std::path::Path;
 
-    use super::resolve_root;
+    use agent_filetree::config::{Config, Section};
+    use agent_filetree::settings;
+
+    use super::{load_config, resolve_root, ui};
+
+    #[test]
+    fn the_documented_config_is_the_default() {
+        let doc = include_str!("../../../docs/config.md");
+        let (_, rest) = doc
+            .split_once("## Defaults")
+            .and_then(|(_, rest)| rest.split_once("```toml\n"))
+            .expect("a toml block under ## Defaults");
+        let (defaults, _) = rest.split_once("```").expect("a closed toml block");
+
+        let tables: Vec<String> = defaults
+            .parse::<toml::Table>()
+            .unwrap()
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        let mut expected = [
+            "keymap",
+            ui::Feed::NAME,
+            settings::Theme::NAME,
+            settings::Tree::NAME,
+            settings::Shimmer::NAME,
+            settings::AutoCollapse::NAME,
+            settings::Preview::NAME,
+            settings::Editor::NAME,
+        ];
+        expected.sort_unstable();
+        assert_eq!(tables, expected);
+
+        assert_eq!(load_config(defaults).unwrap(), load_config("").unwrap());
+        assert_default::<settings::Theme>(defaults);
+        assert_default::<settings::Tree>(defaults);
+        assert_default::<settings::Shimmer>(defaults);
+        assert_default::<settings::AutoCollapse>(defaults);
+        assert_default::<settings::Preview>(defaults);
+        assert_default::<settings::Editor>(defaults);
+    }
+
+    fn assert_default<T: Section + PartialEq + std::fmt::Debug>(text: &str) {
+        assert_eq!(Config::new(text).section::<T>().unwrap(), T::default());
+    }
 
     #[test]
     fn resolve_root_names_a_missing_root() {

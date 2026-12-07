@@ -1,0 +1,485 @@
+//! Key actions, the keys bound to them, and the vim notation keys are written in.
+
+use std::borrow::Cow;
+use std::fmt;
+use std::str::FromStr;
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use serde::de::{self, DeserializeSeed, MapAccess, Visitor};
+use serde::{Deserialize, Deserializer};
+
+use crate::config::{Config, unknown};
+
+/// One key press: a crossterm key code and its modifiers. A `Char` key never carries `SHIFT`
+/// (the char's case says it), and with `CONTROL` its char is lowercase. crossterm's `BackTab`
+/// is stored as `Tab` with `SHIFT`, the key `<S-Tab>` names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Key {
+    code: KeyCode,
+    modifiers: KeyModifiers,
+}
+
+impl Key {
+    fn new(code: KeyCode, mut modifiers: KeyModifiers) -> Self {
+        let code = match code {
+            KeyCode::BackTab => {
+                modifiers |= KeyModifiers::SHIFT;
+                KeyCode::Tab
+            }
+            KeyCode::Char(c) if modifiers.contains(KeyModifiers::CONTROL) => {
+                KeyCode::Char(c.to_ascii_lowercase())
+            }
+            KeyCode::Char(c) if modifiers.contains(KeyModifiers::SHIFT) => {
+                KeyCode::Char(c.to_ascii_uppercase())
+            }
+            code => code,
+        };
+        if matches!(code, KeyCode::Char(_)) {
+            modifiers.remove(KeyModifiers::SHIFT);
+        }
+        Self { code, modifiers }
+    }
+
+    /// The `<…>` notation's inside: modifier prefixes, then a key name.
+    fn from_bracketed(inside: &str) -> Option<Self> {
+        let mut modifiers = KeyModifiers::NONE;
+        let mut name = inside;
+        while let Some((prefix, rest)) = name.split_once('-')
+            && !rest.is_empty()
+        {
+            modifiers |= match prefix.to_ascii_lowercase().as_str() {
+                "c" => KeyModifiers::CONTROL,
+                "a" | "m" => KeyModifiers::ALT,
+                "s" => KeyModifiers::SHIFT,
+                _ => return None,
+            };
+            name = rest;
+        }
+
+        let mut chars = name.chars();
+        let code = match (chars.next(), chars.next()) {
+            (Some(c), None) => KeyCode::Char(c),
+            _ => named_code(name)?,
+        };
+
+        Some(Self::new(code, modifiers))
+    }
+}
+
+/// Key names inside `<…>`. A code's first name is the one `Display` writes; the rest are aliases.
+const NAMED: &[(&str, KeyCode)] = &[
+    ("Esc", KeyCode::Esc),
+    ("CR", KeyCode::Enter),
+    ("Enter", KeyCode::Enter),
+    ("Return", KeyCode::Enter),
+    ("Tab", KeyCode::Tab),
+    ("BS", KeyCode::Backspace),
+    ("Backspace", KeyCode::Backspace),
+    ("Del", KeyCode::Delete),
+    ("Delete", KeyCode::Delete),
+    ("Space", KeyCode::Char(' ')),
+    ("lt", KeyCode::Char('<')),
+    ("Up", KeyCode::Up),
+    ("Down", KeyCode::Down),
+    ("Left", KeyCode::Left),
+    ("Right", KeyCode::Right),
+    ("Home", KeyCode::Home),
+    ("End", KeyCode::End),
+    ("PageUp", KeyCode::PageUp),
+    ("PageDown", KeyCode::PageDown),
+    ("Insert", KeyCode::Insert),
+];
+
+fn named_code(name: &str) -> Option<KeyCode> {
+    NAMED
+        .iter()
+        .find(|(n, _)| n.eq_ignore_ascii_case(name))
+        .map(|&(_, code)| code)
+        .or_else(|| {
+            let n = name.strip_prefix(['f', 'F'])?.parse().ok()?;
+            (1..=12).contains(&n).then_some(KeyCode::F(n))
+        })
+}
+
+fn key_name(code: KeyCode) -> Option<Cow<'static, str>> {
+    NAMED
+        .iter()
+        .find(|&&(_, c)| c == code)
+        .map(|&(name, _)| name.into())
+        .or_else(|| match code {
+            KeyCode::F(n) => Some(format!("F{n}").into()),
+            KeyCode::Char(c) => Some(c.to_string().into()),
+            _ => None,
+        })
+}
+
+impl From<&KeyEvent> for Key {
+    fn from(event: &KeyEvent) -> Self {
+        Self::new(event.code, event.modifiers)
+    }
+}
+
+impl fmt::Display for Key {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        if let KeyCode::Char(c) = self.code
+            && self.modifiers.is_empty()
+            && !matches!(c, ' ' | '<')
+        {
+            return write!(f, "{c}");
+        }
+        // Only a key event can carry a code with no notation, and those are never displayed.
+        let name = key_name(self.code).unwrap_or(Cow::Borrowed("?"));
+
+        let prefixes = [
+            (KeyModifiers::CONTROL, "C-"),
+            (KeyModifiers::ALT, "A-"),
+            (KeyModifiers::SHIFT, "S-"),
+        ];
+        f.write_str("<")?;
+        for (modifier, prefix) in prefixes {
+            if self.modifiers.contains(modifier) {
+                f.write_str(prefix)?;
+            }
+        }
+        write!(f, "{name}>")
+    }
+}
+
+/// Keys pressed in order, such as `gg`, bound to one action.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct KeySequence(Vec<Key>);
+
+impl FromStr for KeySequence {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        if s.is_empty() {
+            return Err("a key sequence can't be empty".to_owned());
+        }
+
+        let mut keys = Vec::new();
+        let mut rest = s;
+        while let Some(c) = rest.chars().next() {
+            if c.is_control() {
+                return Err(format!(
+                    "write {c:?} as a named key such as `<Tab>` or `<Esc>`"
+                ));
+            }
+            if c != '<' {
+                keys.push(Key::new(KeyCode::Char(c), KeyModifiers::NONE));
+                rest = &rest[c.len_utf8()..];
+                continue;
+            }
+            let Some((inside, after)) = rest[1..].split_once('>') else {
+                return Err(format!("`{rest}` has no closing `>`"));
+            };
+            keys.push(
+                Key::from_bracketed(inside).ok_or_else(|| format!("unknown key `<{inside}>`"))?,
+            );
+            rest = after;
+        }
+
+        Ok(Self(keys))
+    }
+}
+
+impl fmt::Display for KeySequence {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        self.0.iter().try_for_each(|key| write!(f, "{key}"))
+    }
+}
+
+impl<'de> Deserialize<'de> for KeySequence {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer)?
+            .parse()
+            .map_err(de::Error::custom)
+    }
+}
+
+/// Something the companion does on a key press, registered by the feature module that does it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Action {
+    /// Its name in the config file's `[keymap]` table.
+    pub name: &'static str,
+    /// The keys bound to it when the config file doesn't remap it, in vim notation.
+    pub default_keys: &'static [&'static str],
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Binding {
+    action: &'static Action,
+    keys: Vec<KeySequence>,
+}
+
+/// Every registered action and the key sequences bound to it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Keymap {
+    bindings: Vec<Binding>,
+}
+
+impl Keymap {
+    /// Binds `actions` to their default keys, then applies the `[keymap]` table: each entry
+    /// replaces that action's keys.
+    ///
+    /// # Errors
+    ///
+    /// When the file is not TOML, or `[keymap]` names an unknown action or a bad key.
+    ///
+    /// # Panics
+    ///
+    /// When a registered action's default key doesn't parse, or two actions share a name.
+    pub fn load(config: &mut Config, actions: &[&'static Action]) -> Result<Self, toml::de::Error> {
+        let mut bindings: Vec<_> = actions
+            .iter()
+            .map(|&action| {
+                let default_keys = action.default_keys.iter().map(|text| {
+                    text.parse().unwrap_or_else(|e| {
+                        panic!(
+                            "action `{}` should have valid default keys: {e}",
+                            action.name
+                        )
+                    })
+                });
+                Binding {
+                    action,
+                    keys: default_keys.collect(),
+                }
+            })
+            .collect();
+
+        for (i, action) in actions.iter().enumerate() {
+            assert!(
+                actions[..i].iter().all(|other| other.name != action.name),
+                "action `{}` registered twice",
+                action.name
+            );
+        }
+
+        config.section_with("keymap", Overrides(&mut bindings))?;
+
+        Ok(Self { bindings })
+    }
+
+    /// The keys bound to `action`; empty when it is unbound or unregistered.
+    #[must_use]
+    pub fn keys(&self, action: &Action) -> &[KeySequence] {
+        self.bindings
+            .iter()
+            .find(|binding| binding.action == action)
+            .map_or(&[], |binding| &binding.keys)
+    }
+
+    /// The action a single key press triggers: one bound to a one-key sequence equal to it.
+    #[must_use]
+    pub fn action_for(&self, key: &KeyEvent) -> Option<&'static Action> {
+        let pressed = [Key::from(key)];
+        self.bindings
+            .iter()
+            .find(|binding| binding.keys.iter().any(|keys| keys.0 == pressed))
+            .map(|binding| binding.action)
+    }
+}
+
+/// Writes each `[keymap]` entry over its action's default keys.
+struct Overrides<'b>(&'b mut [Binding]);
+
+impl<'de> DeserializeSeed<'de> for Overrides<'_> {
+    type Value = ();
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+        deserializer.deserialize_map(self)
+    }
+}
+
+impl<'de> Visitor<'de> for Overrides<'_> {
+    type Value = ();
+
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("a table of actions and their keys")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+        while let Some(i) = map.next_key_seed(ActionName(&*self.0))? {
+            self.0[i].keys = map.next_value()?;
+        }
+        Ok(())
+    }
+}
+
+/// An action's name, deserialized to its binding's index.
+struct ActionName<'b>(&'b [Binding]);
+
+impl<'de> DeserializeSeed<'de> for ActionName<'_> {
+    type Value = usize;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<usize, D::Error> {
+        let name = String::deserialize(deserializer)?;
+        self.0
+            .iter()
+            .position(|binding| binding.action.name == name)
+            .ok_or_else(|| {
+                let names: Vec<_> = self.0.iter().map(|binding| binding.action.name).collect();
+                unknown("action", &name, &names)
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const QUIT: Action = Action {
+        name: "quit",
+        default_keys: &["q", "<C-c>"],
+    };
+    const TOP: Action = Action {
+        name: "top",
+        default_keys: &["gg"],
+    };
+
+    fn seq(text: &str) -> KeySequence {
+        text.parse().unwrap()
+    }
+
+    fn key(code: KeyCode, modifiers: KeyModifiers) -> Key {
+        Key { code, modifiers }
+    }
+
+    fn keymap(text: &str) -> Result<Keymap, toml::de::Error> {
+        Keymap::load(&mut Config::new(text), &[&QUIT, &TOP])
+    }
+
+    fn shown(keys: &[KeySequence]) -> Vec<String> {
+        keys.iter().map(ToString::to_string).collect()
+    }
+
+    const CANONICAL: &[&str] = &[
+        "q", "G", "gg", "<C-c>", "<A-x>", "<F5>", "<C-A-x>", "<S-Tab>",
+    ];
+
+    #[test]
+    fn parses_key_notation() {
+        use KeyCode::{Char, Enter, Esc, F};
+        let none = KeyModifiers::NONE;
+        let ctrl = KeyModifiers::CONTROL;
+        let alt = KeyModifiers::ALT;
+        let cases = [
+            ("q", vec![key(Char('q'), none)]),
+            ("G", vec![key(Char('G'), none)]),
+            ("gg", vec![key(Char('g'), none), key(Char('g'), none)]),
+            ("<C-c>", vec![key(Char('c'), ctrl)]),
+            ("<C-C>", vec![key(Char('c'), ctrl)]),
+            ("<S-a>", vec![key(Char('A'), none)]),
+            ("<Esc>", vec![key(Esc, none)]),
+            ("<cr>", vec![key(Enter, none)]),
+            ("<CR>", vec![key(Enter, none)]),
+            ("<Space>", vec![key(Char(' '), none)]),
+            (" ", vec![key(Char(' '), none)]),
+            ("<lt>", vec![key(Char('<'), none)]),
+            ("<A-x>", vec![key(Char('x'), alt)]),
+            ("<M-x>", vec![key(Char('x'), alt)]),
+            ("<F5>", vec![key(F(5), none)]),
+            ("<C-A-x>", vec![key(Char('x'), ctrl | alt)]),
+            ("<S-Tab>", vec![key(KeyCode::Tab, KeyModifiers::SHIFT)]),
+        ];
+        for (text, keys) in cases {
+            assert_eq!(text.parse::<KeySequence>(), Ok(KeySequence(keys)), "{text}");
+        }
+    }
+
+    #[test]
+    fn rejects_bad_key_notation() {
+        for text in ["", "<", "<C-", "<Nope>", "<>", "<X-a>", "\t"] {
+            assert!(text.parse::<KeySequence>().is_err(), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn notation_round_trips() {
+        for text in CANONICAL {
+            assert_eq!(seq(text).to_string(), *text);
+        }
+        for &(name, code) in NAMED {
+            let text = format!("<{name}>");
+            let canonical = Key::new(code, KeyModifiers::NONE).to_string();
+            assert_eq!(seq(&text).to_string(), canonical, "{text}");
+            assert_eq!(seq(&canonical).to_string(), canonical, "{text}");
+        }
+        assert_eq!(seq("<cr>").to_string(), "<CR>");
+    }
+
+    #[test]
+    #[should_panic(expected = "registered twice")]
+    fn a_duplicate_action_name_panics() {
+        let again = Action {
+            name: "quit",
+            default_keys: &[],
+        };
+        let again: &'static Action = Box::leak(Box::new(again));
+        let _ = Keymap::load(&mut Config::new(""), &[&QUIT, again]);
+    }
+
+    #[test]
+    fn defaults_apply_without_a_keymap_section() {
+        let keymap = keymap("").unwrap();
+        assert_eq!(shown(keymap.keys(&QUIT)), ["q", "<C-c>"]);
+        assert_eq!(shown(keymap.keys(&TOP)), ["gg"]);
+    }
+
+    #[test]
+    fn an_override_replaces_the_default_keys() {
+        let keymap = keymap("[keymap]\nquit = [\"x\", \"<C-q>\"]\n").unwrap();
+        assert_eq!(shown(keymap.keys(&QUIT)), ["x", "<C-q>"]);
+        assert_eq!(shown(keymap.keys(&TOP)), ["gg"]);
+
+        let unbound = self::keymap("[keymap]\nquit = []\n").unwrap();
+        assert_eq!(unbound.keys(&QUIT), []);
+    }
+
+    #[test]
+    fn an_unknown_action_is_an_error_with_its_line() {
+        let message = keymap("[keymap]\nquit = [\"x\"]\nqiut = [\"y\"]\n")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            message.contains("line 3") && message.contains("qiut"),
+            "{message}"
+        );
+        assert!(
+            message.contains("expected one of `quit`, `top`"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn a_bad_key_is_an_error_with_its_line() {
+        let message = keymap("[keymap]\nquit = [\"<C-\"]\n")
+            .unwrap_err()
+            .to_string();
+        assert!(message.contains("line 2"), "{message}");
+    }
+
+    #[test]
+    fn single_key_presses_find_their_action() {
+        let defaults = keymap("").unwrap();
+        let q = KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE);
+        let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        assert_eq!(defaults.action_for(&q), Some(&QUIT));
+        assert_eq!(defaults.action_for(&ctrl_c), Some(&QUIT));
+
+        let remapped = keymap("[keymap]\nquit = [\"G\"]\n").unwrap();
+        let shift_g = KeyEvent::new(KeyCode::Char('G'), KeyModifiers::SHIFT);
+        assert_eq!(remapped.action_for(&shift_g), Some(&QUIT));
+
+        let shift_tab_keymap = keymap("[keymap]\nquit = [\"<S-Tab>\"]\n").unwrap();
+        let shift_tab = KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT);
+        assert_eq!(shift_tab_keymap.action_for(&shift_tab), Some(&QUIT));
+    }
+
+    #[test]
+    fn a_longer_sequence_does_not_match_its_first_key() {
+        let g = KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE);
+        assert_eq!(keymap("").unwrap().action_for(&g), None);
+    }
+}

@@ -19,9 +19,11 @@ and a row that exists only to work around Claude Code shows as `dropped (obsolet
 two issues share names both. [EXC-2469](https://linear.app/macintacos/issue/EXC-2469)
 decides every setting. F42 belongs to EXC-2450, which records the supported platforms.
 
-Issues don't edit this file as they land. Each one names its rows in its PR body, and
-[EXC-2497](https://linear.app/macintacos/issue/EXC-2497) ticks the Done column and sets
-every row's final status in one pass.
+Issues don't edit this file as they land, except that
+[EXC-2469](https://linear.app/macintacos/issue/EXC-2469) fills the Settings table's
+Decision column, since it decides every setting. Each issue names its rows in its PR body,
+and [EXC-2497](https://linear.app/macintacos/issue/EXC-2497) ticks the Done column and
+sets every row's final status in one pass.
 
 ## Supported platforms
 
@@ -83,38 +85,41 @@ macOS and Linux. Windows is out of scope (F42).
 ## Settings
 
 In the report's design, the reporter passes the plugin's `ctx.options` to the companion at
-spawn, and header-button choices persist in a state file.
+spawn, and header-button choices persist in a state file. The Decision column says whether
+the companion keeps, adapts, drops or defers each setting, and where a kept one lives in
+[config.md](config.md). The status column keeps the report's words; the Decision column
+records what this project chose, and EXC-2497 reconciles the two.
 
-| Done | # | Setting | Values (default first) | Companion: how / status | Owner |
-| --- | --- | --- | --- | --- | --- |
-| [ ] | 1 | activity | reads and writes, writes, reads, none | **same** | EXC-2469 |
-| [ ] | 2 | shimmer | on, off | **same** | EXC-2469 |
-| [ ] | 3 | hidden | show, hide (eye button) | Button → state file / **same** | EXC-2469 |
-| [ ] | 4 | glyphs | auto, nerd, plain, text | **adapted** | EXC-2469 |
-| [ ] | 5 | follow | on, off | **same** | EXC-2469 |
-| [ ] | 6 | jump | tree and Claude, tree | **adapted** | EXC-2469 |
-| [ ] | 7 | copy | relative, absolute | **same** | EXC-2469 |
-| [ ] | 8 | work | on, off | **adapted** | EXC-2469 |
-| [ ] | 9 | start | on, off | Reporter spawns the split on session route / **adapted** | EXC-2469 |
-| [ ] | 10 | focus | on, off | `rex split --focus` / tmux `-d` / **adapted** | EXC-2469 |
-| [ ] | 11 | column | date, age, size, loc, files (button) | **same** | EXC-2469 |
-| [ ] | 12 | dates | year-month-day, day-month, month-day | **same** | EXC-2469 |
-| [ ] | 13 | clock | 24h, 12h | **same** | EXC-2469 |
-| [ ] | 14 | long | 500, a count, off | **same** | EXC-2469 |
-| [ ] | 15 | remote | off, on | **same** | EXC-2469 |
-| [ ] | 16 | hints | on, off | **same** | EXC-2469 |
-| [ ] | 17 | collapse | off, on (button) | **same** | EXC-2469 |
-| [ ] | 18 | headers | on, off | **same** | EXC-2469 |
-| [ ] | 19 | spacing | on, off | **adapted** | EXC-2469 |
-| [ ] | 20 | shortcuts | auto, always, off | **same** | EXC-2469 |
-| [ ] | 21 | open | empty, editor, preview, command with `{path}` `{dir}` | **same** | EXC-2469 |
-| [ ] | 22 | binaries | Open with, default app | **same** | EXC-2469 |
-| [ ] | 23 | edit | empty, command with `{path}` `{line}` | **same** | EXC-2469 |
-| [ ] | 24 | diff | empty, command | **same** | EXC-2469 |
-| [ ] | 25 | groups | folder, kind, off | **same** | EXC-2469 |
-| [ ] | 26 | target | auto, right, below, tab, workspace | **adapted** | EXC-2469 |
-| [ ] | 27 | ignore | names | **same** | EXC-2469 |
-| [ ] | 28 | split | bottom, top | **same** | EXC-2469 |
-| [ ] | 29 | treemap | auto, image, cells, off | **adapted** | EXC-2469 |
-| [ ] | 30 | transparent | off, on | Renderer without background fill / **adapted** | EXC-2469 |
-| [ ] | 31 | palette | `key=#hex` pairs | Terminal palette, overrides on top / **adapted** | EXC-2469 |
+| Done | # | Setting | Values (default first) | Companion: how / status | Decision | Owner |
+| --- | --- | --- | --- | --- | --- | --- |
+| [ ] | 1 | activity | reads and writes, writes, reads, none | **same** | **deferred**: every activity kind shows in the MVP; a per-kind filter waits for post-MVP | EXC-2469 |
+| [ ] | 2 | shimmer | on, off | **same** | **kept**: `[shimmer] enabled`, read by EXC-2479 | EXC-2469 |
+| [ ] | 3 | hidden | show, hide (eye button) | Button → state file / **same** | **deferred**: no MVP issue hides dotfiles; post-MVP | EXC-2469 |
+| [ ] | 4 | glyphs | auto, nerd, plain, text | **adapted** | **kept**: `[theme] glyphs`, read by EXC-2473 | EXC-2469 |
+| [ ] | 5 | follow | on, off | **same** | **dropped**: following is the companion's job, and EXC-2479 pauses it while the user moves the cursor | EXC-2469 |
+| [ ] | 6 | jump | tree and Claude, tree | **adapted** | **deferred**: comes with F11's session move, post-MVP (EXC-2503) | EXC-2469 |
+| [ ] | 7 | copy | relative, absolute | **same** | **dropped**: `y` copies the relative path and `Y` the absolute one (EXC-2475) | EXC-2469 |
+| [ ] | 8 | work | on, off | **adapted** | **deferred**: Follow work is F18, post-MVP (EXC-2503) | EXC-2469 |
+| [ ] | 9 | start | on, off | Reporter spawns the split on session route / **adapted** | **adapted**: the reporter's `autoOpen` plugin option (EXC-2464) | EXC-2469 |
+| [ ] | 10 | focus | on, off | `rex split --focus` / tmux `-d` / **adapted** | **dropped**: EXC-2464 always opens the split unfocused, and F36's keys move focus | EXC-2469 |
+| [ ] | 11 | column | date, age, size, loc, files (button) | **same** | **adapted**: `[tree] columns` picks which of size, lines, modified and git show (EXC-2473); there is no files column | EXC-2469 |
+| [ ] | 12 | dates | year-month-day, day-month, month-day | **same** | **dropped**: the modified column and the feed show ages, not dates (EXC-2473, EXC-2481) | EXC-2469 |
+| [ ] | 13 | clock | 24h, 12h | **same** | **dropped**: with no dates shown there is no clock to format | EXC-2469 |
+| [ ] | 14 | long | 500, a count, off | **same** | **deferred**: no MVP issue flags long files; post-MVP | EXC-2469 |
+| [ ] | 15 | remote | off, on | **same** | **deferred**: EXC-2476's branch row shows ahead/behind; naming the upstream waits for post-MVP | EXC-2469 |
+| [ ] | 16 | hints | on, off | **same** | **deferred**: the footer always shows its key hints; turning them off waits for post-MVP | EXC-2469 |
+| [ ] | 17 | collapse | off, on (button) | **same** | **kept**: `[auto_collapse] enabled` and `delay_seconds`, read by EXC-2479 | EXC-2469 |
+| [ ] | 18 | headers | on, off | **same** | **dropped**: the `o` keys sort the tree (EXC-2474), so the columns carry no sortable headers | EXC-2469 |
+| [ ] | 19 | spacing | on, off | **adapted** | **deferred**: no MVP issue covers search spacing; post-MVP | EXC-2469 |
+| [ ] | 20 | shortcuts | auto, always, off | **same** | **dropped**: `?` always opens the key overlay (EXC-2474), so there is nothing to switch | EXC-2469 |
+| [ ] | 21 | open | empty, editor, preview, command with `{path}` `{dir}` | **same** | **dropped**: Enter opens the preview (EXC-2474) and the editor key runs `[editor] command` (EXC-2493), one key each | EXC-2469 |
+| [ ] | 22 | binaries | Open with, default app | **same** | **dropped**: EXC-2493's default-app key opens any file, binaries included | EXC-2469 |
+| [ ] | 23 | edit | empty, command with `{path}` `{line}` | **same** | **adapted**: `[editor] command`, run by EXC-2493 as `<command> +<line> <file>` instead of a `{path}`/`{line}` template | EXC-2469 |
+| [ ] | 24 | diff | empty, command | **same** | **deferred**: EXC-2488 leaves an external diff tool for post-MVP | EXC-2469 |
+| [ ] | 25 | groups | folder, kind, off | **same** | **deferred**: EXC-2488 groups a folder's diff by file; other groupings wait for post-MVP | EXC-2469 |
+| [ ] | 26 | target | auto, right, below, tab, workspace | **adapted** | **deferred**: EXC-2493 always opens a Rex split below; other targets wait for post-MVP | EXC-2469 |
+| [ ] | 27 | ignore | names | **same** | **deferred**: the tree dims git-ignored files; hiding extra names waits for post-MVP | EXC-2469 |
+| [ ] | 28 | split | bottom, top | **same** | **adapted**: `[preview] position` is `auto`, `below` or `beside` (EXC-2487) | EXC-2469 |
+| [ ] | 29 | treemap | auto, image, cells, off | **adapted** | **deferred**: the treemap is F28, post-MVP (EXC-2502) | EXC-2469 |
+| [ ] | 30 | transparent | off, on | Renderer without background fill / **adapted** | **dropped**: the companion never fills the background (EXC-2473), so the terminal's shows through | EXC-2469 |
+| [ ] | 31 | palette | `key=#hex` pairs | Terminal palette, overrides on top / **adapted** | **deferred**: EXC-2473 uses the terminal palette plus one accent; overrides wait for post-MVP | EXC-2469 |

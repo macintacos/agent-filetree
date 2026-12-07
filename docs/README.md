@@ -6,6 +6,7 @@ Find the row for what you came to do.
 | --- | --- |
 | understand how the pieces fit together | [ARCHITECTURE.md](ARCHITECTURE.md) |
 | set up the repo, run checks, or test against a private OpenCode server | [DEVELOPMENT.md](DEVELOPMENT.md) |
+| change the companion's settings or remap its keys | [config.md](config.md) |
 | see which features the companion keeps from claude-code-filetree, the Claude Code file tree it ports | [parity.md](parity.md) |
 | learn why a design decision was made | [adr/](adr/) |
 | look up a domain term | [CONTEXT.md](../CONTEXT.md) |

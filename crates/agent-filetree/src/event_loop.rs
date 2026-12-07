@@ -44,7 +44,7 @@ pub async fn run(
         }
         let flow = tokio::select! {
             input = input.next() => match input {
-                Some(input) => flow_for_input(&input.context("reading terminal input")?),
+                Some(input) => flow_for_input(&input.context("reading terminal input")?, app.keymap()),
                 None => Flow::Quit,
             },
             Some(event) = events.recv() => {
