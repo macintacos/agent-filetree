@@ -490,7 +490,7 @@ fn shell_effects(event: &CallEvent, data: &Value) -> Vec<Activity> {
         })
         .collect();
 
-    let commits = effects
+    let commit_count = effects
         .iter()
         .filter(|(effect, _)| {
             matches!(
@@ -502,13 +502,13 @@ fn shell_effects(event: &CallEvent, data: &Value) -> Vec<Activity> {
             )
         })
         .count();
-    let shas: Vec<&str> = if commits == 0 {
+    let shas: Vec<&str> = if commit_count == 0 {
         Vec::new()
     } else {
         output_lines(data).filter_map(shell::commit_sha).collect()
     };
     // Pairing in order is only safe when every commit printed exactly one SHA.
-    let mut shas = (shas.len() == commits).then(|| shas.into_iter());
+    let mut shas = (shas.len() == commit_count).then(|| shas.into_iter());
 
     let workdir = event.workdir();
     let produced: Vec<Activity> = effects

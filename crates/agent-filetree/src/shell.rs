@@ -77,14 +77,16 @@ fn proven_by_exit(segments: &[Segment]) -> Vec<bool> {
 
     (0..n)
         .map(|i| {
-            let mut first = i;
-            while first > 0 && join(first - 1) == Some(Join::Pipe) {
-                first -= 1;
+            let mut pipeline_start = i;
+            while pipeline_start > 0 && join(pipeline_start - 1) == Some(Join::Pipe) {
+                pipeline_start -= 1;
             }
-            let after_ok = (i..n).all(|j| !matches!(join(j), Some(Join::List | Join::Or)));
-            let before_ok = first == 0 || join(first - 1) != Some(Join::Or);
+            let nothing_after_masks_exit =
+                (i..n).all(|j| !matches!(join(j), Some(Join::List | Join::Or)));
+            let not_an_or_fallback =
+                pipeline_start == 0 || join(pipeline_start - 1) != Some(Join::Or);
 
-            join(i) != Some(Join::Pipe) && after_ok && before_ok
+            join(i) != Some(Join::Pipe) && nothing_after_masks_exit && not_an_or_fallback
         })
         .collect()
 }
@@ -362,7 +364,7 @@ fn split(command: &str) -> Vec<Segment<'_>> {
             }
             Token::Separator {
                 start: end,
-                end: next,
+                end: next_start,
                 join,
             } => {
                 let pipe = join == Join::Pipe;
@@ -377,7 +379,7 @@ fn split(command: &str) -> Vec<Segment<'_>> {
                 if !segment.text.is_empty() {
                     segments.push(segment);
                 }
-                start = next;
+                start = next_start;
                 piped_in = pipe;
             }
         }
@@ -481,11 +483,11 @@ fn classify(segment: &Segment, dir: Option<&Path>) -> (SubCommand, Option<PathBu
 }
 
 fn cd_target(args: &[Word], dir: Option<&Path>) -> Option<PathBuf> {
-    let first = args
+    let first_operand = args
         .iter()
         .position(|arg| !matches!(arg.text.as_str(), "-L" | "-P"))
         .unwrap_or(args.len());
-    match &args[first..] {
+    match &args[first_operand..] {
         [target] if target.text != "-" => resolve(dir, target),
         _ => None,
     }
@@ -507,7 +509,7 @@ fn resolve(dir: Option<&Path>, word: &Word) -> Option<PathBuf> {
 fn git_subcommand(args: &[Word], dir: Option<&Path>) -> Option<(GitAction, Option<PathBuf>)> {
     let mut dir = dir.map(Path::to_path_buf);
     // An unknown option may name another repository; no later `-C` can bring it back.
-    let mut unknown = false;
+    let mut unknown_option = false;
     let mut args = args.iter();
     let subcommand = loop {
         let arg = args.next()?;
@@ -517,7 +519,7 @@ fn git_subcommand(args: &[Word], dir: Option<&Path>) -> Option<(GitAction, Optio
                 args.next()?;
             }
             "--no-pager" | "-P" => {}
-            option if option.starts_with('-') => unknown = true,
+            option if option.starts_with('-') => unknown_option = true,
             _ => break arg,
         }
     };
@@ -535,7 +537,7 @@ fn git_subcommand(args: &[Word], dir: Option<&Path>) -> Option<(GitAction, Optio
         _ => return None,
     };
 
-    Some((action, dir.filter(|_| !unknown)))
+    Some((action, dir.filter(|_| !unknown_option)))
 }
 
 fn gh_subcommand(args: &[Word]) -> Option<GitAction> {
@@ -640,13 +642,11 @@ fn transfers(
     let into_dir = into_dir(&flags, &operands);
     match paths.as_slice() {
         [src, dst] if flags.contains(&"-T") => vec![(src.clone(), dst.clone())],
-        [sources @ .., dest] if into_dir && !sources.is_empty() && !flags.contains(&"-T") => {
-            sources
-                .iter()
-                .map(|src| Some((src.clone(), dest.join(src.file_name()?))))
-                .collect::<Option<Vec<_>>>()
-                .unwrap_or_default()
-        }
+        [sources @ .., dst] if into_dir && !sources.is_empty() && !flags.contains(&"-T") => sources
+            .iter()
+            .map(|src| Some((src.clone(), dst.join(src.file_name()?))))
+            .collect::<Option<Vec<_>>>()
+            .unwrap_or_default(),
         _ => Vec::new(),
     }
 }
