@@ -1,20 +1,20 @@
 //! Guarding the marked paths, or the cursor row's, from agent edits.
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agent_filetree::guards::{Change, GuardError, GuardToggle, Guards};
 use agent_filetree::keymap::Action;
-use agent_filetree_core::{Activity, Phase};
+use agent_filetree_core::{Activity, GuardPath, Phase};
 
-use super::{App, Flash, Flow, Notice};
+use super::{App, Flow, Notice};
 
 const TOGGLE_GUARD: Action = Action {
     name: "toggle_guard",
     default_keys: &["x"],
     group: "Marks",
-    description: "guard from agent edits",
+    description: "guard or unguard from edits",
 };
 /// How long a denied edit's row flashes.
 pub(super) const FLASH: Duration = Duration::from_secs(2);
@@ -37,10 +37,8 @@ impl App {
         self.guards_request.take()
     }
 
+    /// Folds an open's result into the app; a failure shows no notice, only missing locks.
     pub fn guards_opened(&mut self, opened: Result<Guards, GuardError>) {
-        if let Err(error) = opened {
-            self.notice = Some(Notice::GuardFailed(error));
-        }
         self.guards = opened;
     }
 
@@ -49,48 +47,45 @@ impl App {
         self.guard_toggle.take()
     }
 
-    pub fn guards_toggled(&mut self, toggled: Result<(BTreeSet<String>, Change), GuardError>) {
-        match toggled {
-            Ok((paths, change)) => {
-                if let Ok(guards) = &mut self.guards {
-                    guards.paths = paths;
-                }
-                self.notice = Some(match change {
-                    Change::Guarded(n) => Notice::Guarded(n),
-                    Change::Unguarded(n) => Notice::Unguarded(n),
-                });
+    /// Folds a toggle's result into the guards and the footer's notice.
+    pub fn guards_toggled(&mut self, toggled: Result<(BTreeSet<GuardPath>, Change), GuardError>) {
+        self.notice = Some(toggled.map_or_else(Notice::GuardFailed, |(paths, change)| {
+            if let Ok(guards) = &mut self.guards {
+                guards.paths = paths;
             }
-            Err(error) => self.notice = Some(Notice::GuardFailed(error)),
-        }
+            Notice::GuardsChanged(change)
+        }));
     }
 
-    /// The paths a denied edit flashes, empty once `now` passes the flash's end.
-    pub fn flashed(&self, now: SystemTime) -> &[PathBuf] {
-        match &self.flash {
-            Some(flash) if now < flash.until => &flash.paths,
-            _ => &[],
-        }
-    }
-
-    /// Flashes the rows of the batch's denied edits under the root, until `FLASH` after
-    /// the batch's latest time, so an old Backfilled denial never flashes.
-    pub(super) fn flash_denied(&mut self, batch: &[Activity]) {
-        let paths: Vec<PathBuf> = batch
+    /// The rows denied edits flash at `now`.
+    pub fn flashed(&self, now: SystemTime) -> Vec<&Path> {
+        self.flash
             .iter()
-            .filter(|a| a.phase == Phase::Denied)
-            .flat_map(|a| &a.paths)
-            .filter(|p| p.starts_with(self.root()))
-            .cloned()
-            .collect();
-        if paths.is_empty() {
-            return;
-        }
+            .filter(|(_, until)| now < *until)
+            .map(|(path, _)| path.as_path())
+            .collect()
+    }
 
-        let latest = batch.iter().map(|a| a.at).max().unwrap_or_default();
-        self.flash = Some(Flash {
-            paths,
-            until: UNIX_EPOCH + Duration::from_millis(latest) + FLASH,
+    /// Flashes, for `FLASH` after each denial, the nearest loaded row of every denied path
+    /// under the root, so an old Backfilled denial ends before it is drawn. Flashes that had
+    /// ended by the batch's newest denial are dropped.
+    pub(super) fn flash_denied(&mut self, batch: &[Activity]) {
+        let denied: Vec<&Activity> = batch.iter().filter(|a| a.phase == Phase::Denied).collect();
+        let Some(newest) = denied.iter().map(|a| a.at).max() else {
+            return;
+        };
+
+        let newest = UNIX_EPOCH + Duration::from_millis(newest);
+        self.flash.retain(|(_, until)| *until > newest);
+
+        let tree = &self.tree;
+        let rows = denied.iter().flat_map(|a| {
+            a.paths.iter().filter_map(move |path| {
+                let row = path.ancestors().find(|p| tree.find(p).is_some())?;
+                Some((row.to_path_buf(), ends(a.at)))
+            })
         });
+        self.flash.extend(rows);
     }
 
     /// The root's guards; `None` until opened or when they could not be.
@@ -111,9 +106,9 @@ impl App {
             return;
         }
 
-        let entries: Vec<String> = picked.iter().filter_map(|p| guards.entry(p)).collect();
+        let entries: Vec<GuardPath> = picked.iter().filter_map(|p| guards.entry(p)).collect();
         if entries.is_empty() {
-            self.notice = Some(Notice::GuardFailed(GuardError::Outside));
+            self.notice = Some(Notice::NothingToGuard);
             return;
         }
         self.guard_toggle = Some(GuardToggle {
@@ -123,13 +118,20 @@ impl App {
     }
 }
 
+/// When a flash for a denial at `at` milliseconds ends.
+fn ends(at: u64) -> SystemTime {
+    UNIX_EPOCH + Duration::from_millis(at) + FLASH
+}
+
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use super::*;
     use crate::app::tests::{app, feed};
     use crate::test_fs::{self, ROOT};
+
+    fn guard_path(path: &str) -> GuardPath {
+        GuardPath::try_from(path.to_owned()).unwrap()
+    }
 
     fn opened(paths: &[&str]) -> App {
         let mut app = app();
@@ -137,12 +139,12 @@ mod tests {
             dir: PathBuf::from(ROOT),
             prefix: PathBuf::new(),
             file: PathBuf::from("/state/g.json"),
-            paths: paths.iter().map(|&p| p.to_owned()).collect(),
+            paths: paths.iter().map(|&p| guard_path(p)).collect(),
         }));
         app
     }
 
-    fn queued(app: &mut App) -> Option<Vec<String>> {
+    fn queued(app: &mut App) -> Option<Vec<GuardPath>> {
         app.take_guard_toggle().map(|job| {
             assert_eq!(job.file, Path::new("/state/g.json"));
             job.entries
@@ -156,7 +158,10 @@ mod tests {
 
         feed(&mut app, "5jx", &fs);
 
-        assert_eq!(queued(&mut app), Some(vec!["crates/Cargo.toml".to_owned()]));
+        assert_eq!(
+            queued(&mut app),
+            Some(vec![guard_path("crates/Cargo.toml")])
+        );
         assert_eq!(app.take_guard_toggle(), None);
     }
 
@@ -170,8 +175,8 @@ mod tests {
         assert_eq!(
             queued(&mut app),
             Some(vec![
-                "crates/Cargo.toml".to_owned(),
-                "crates/core/lib.rs".to_owned()
+                guard_path("crates/Cargo.toml"),
+                guard_path("crates/core/lib.rs")
             ])
         );
     }
@@ -197,6 +202,15 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_open_shows_no_notice() {
+        let mut app = app();
+
+        app.guards_opened(Err(GuardError::Invalid));
+
+        assert_eq!(app.notice(), None);
+    }
+
+    #[test]
     fn marks_outside_the_root_are_skipped() {
         let fs = test_fs::fixture_fs();
         let mut app = opened(&[]);
@@ -209,20 +223,23 @@ mod tests {
         feed(&mut app, "x", &fs);
 
         assert_eq!(app.take_guard_toggle(), None);
-        assert_eq!(app.notice(), Some(Notice::GuardFailed(GuardError::Outside)));
+        assert_eq!(app.notice(), Some(Notice::NothingToGuard));
     }
 
     #[test]
     fn a_toggle_updates_the_guards_and_the_notice() {
         let mut app = opened(&[]);
 
-        app.guards_toggled(Ok((BTreeSet::from(["a".to_owned()]), Change::Guarded(1))));
+        app.guards_toggled(Ok((BTreeSet::from([guard_path("a")]), Change::Guarded(1))));
 
         assert_eq!(
             app.guards().unwrap().paths,
-            BTreeSet::from(["a".to_owned()])
+            BTreeSet::from([guard_path("a")])
         );
-        assert_eq!(app.notice(), Some(Notice::Guarded(1)));
+        assert_eq!(
+            app.notice(),
+            Some(Notice::GuardsChanged(Change::Guarded(1)))
+        );
     }
 
     #[test]
@@ -233,7 +250,7 @@ mod tests {
 
         assert_eq!(
             app.guards().unwrap().paths,
-            BTreeSet::from(["a".to_owned()])
+            BTreeSet::from([guard_path("a")])
         );
         assert_eq!(
             app.notice(),

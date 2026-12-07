@@ -37,7 +37,7 @@ use std::time::SystemTime;
 
 use agent_filetree::git_status::GitRead;
 use agent_filetree::grep::Grepped;
-use agent_filetree::guards::{GuardError, GuardToggle, Guards};
+use agent_filetree::guards::{Change, GuardError, GuardToggle, Guards};
 use agent_filetree::keymap::{Action, Keymap, Pending};
 use agent_filetree::launch::Launch;
 use agent_filetree::opencode::{ConnectionState, ContextDone, ContextError, ContextJob, Followed};
@@ -105,7 +105,6 @@ pub struct App {
     /// `Some` only while the root is in a repo.
     repo: Option<RepoView>,
     context_job: Option<ContextJob>,
-    // ponytail: re-read on toggle and re-root only; watch the file if outside edits confuse.
     guards: Result<Guards, GuardError>,
     /// The tree root to open guards for next.
     guards_request: Option<PathBuf>,
@@ -114,16 +113,10 @@ pub struct App {
     // another companion is not listed on focus. List the entries on focus if that confuses.
     /// Session id → how many files this companion attached to it.
     attached_by_session: HashMap<String, usize>,
-    flash: Option<Flash>,
+    /// Rows denied edits flash, each until its own wall-clock end.
+    flash: Vec<(PathBuf, SystemTime)>,
     // TODO: the activity shimmer sets this.
     animating: bool,
-}
-
-/// Rows a denied edit flashes, until a wall-clock time.
-#[derive(Debug)]
-struct Flash {
-    paths: Vec<PathBuf>,
-    until: SystemTime,
 }
 
 /// The focused session and the directory its relative paths resolve against.
@@ -164,7 +157,7 @@ impl App {
             guards: Err(GuardError::Unavailable),
             guard_toggle: None,
             attached_by_session: HashMap::new(),
-            flash: None,
+            flash: Vec::new(),
             animating: false,
         }
     }
@@ -377,11 +370,11 @@ pub enum Notice {
     NoSession,
     /// A context send or clear failed.
     ContextFailed(ContextError),
-    /// A toggle guarded this many paths.
-    Guarded(usize),
-    /// A toggle unguarded this many paths.
-    Unguarded(usize),
-    /// Guards could not be opened or changed.
+    /// A toggle guarded or unguarded paths.
+    GuardsChanged(Change),
+    /// Nothing picked maps to a guard entry.
+    NothingToGuard,
+    /// Guards could not be changed.
     GuardFailed(GuardError),
 }
 

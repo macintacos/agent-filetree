@@ -70,7 +70,7 @@ loads guards and exports the reporter's config to the command it runs.
 | `mise run try` | an OpenCode TUI on your shared service with this repo's reporter loaded; local only |
 | `mise run opencode-sandbox` | a throwaway private `opencode serve` with the guards plugin loaded; local only |
 | `mise run opencode-turn` | one cheap-model `opencode run` turn inside the sandbox, printing its NDJSON; local only |
-| `mise run test-opencode` | the live test: one turn in a fresh sandbox must emit tool events on its SSE stream, three guard turns must be denied or asked, and the companion must stream live events through `--service-file` on a fifth turn, and a context send must reach the session as `session.instructions.updated` on a sixth, and a guard the companion writes must deny an edit the companion then sees on a seventh; local only, not part of `check` or CI |
+| `mise run test-opencode` | the live test: one turn in a fresh sandbox must emit tool events on its SSE stream, three guard turns must be denied or asked; fifth: the companion streams live events through `--service-file`; sixth: a context send reaches the session as `session.instructions.updated`; seventh: a guard the companion writes denies an edit the companion then sees; local only, not part of `check` or CI |
 
 ## Running against a private OpenCode server
 

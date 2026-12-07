@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 use std::fs;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -10,7 +10,7 @@ use agent_filetree::guards::{Change, GuardError, GuardToggle, Guards, guard_file
 use agent_filetree::opencode::{
     self, ConnectionState, Follow, FollowConfig, Followed, StreamLimits, follow_session,
 };
-use agent_filetree_core::{Activity, GuardFile, Phase, repo_key};
+use agent_filetree_core::{Activity, GuardFile, GuardPath, Phase, repo_key};
 use serde_json::json;
 use tokio::sync::mpsc;
 use tokio::time::timeout;
@@ -20,12 +20,16 @@ use crate::support::{git, lines};
 fn job(file: &Path, entries: &[&str]) -> GuardToggle {
     GuardToggle {
         file: file.to_path_buf(),
-        entries: entries.iter().map(|entry| (*entry).to_owned()).collect(),
+        entries: entries.iter().map(|entry| path(entry)).collect(),
     }
 }
 
-fn set(paths: &[&str]) -> BTreeSet<String> {
-    paths.iter().map(|path| (*path).to_owned()).collect()
+fn path(path: &str) -> GuardPath {
+    GuardPath::try_from(path.to_owned()).unwrap()
+}
+
+fn set(paths: &[&str]) -> BTreeSet<GuardPath> {
+    paths.iter().map(|p| path(p)).collect()
 }
 
 fn open_plain(dir: &Path, state: &Path) -> Guards {
@@ -39,7 +43,7 @@ fn writes_every_valid_contract_case() {
     )) {
         let state = tempfile::tempdir().unwrap();
         let file = state.path().join("guards.json");
-        let paths: Vec<String> = serde_json::from_value(case["value"]["paths"].clone()).unwrap();
+        let paths: Vec<GuardPath> = serde_json::from_value(case["value"]["paths"].clone()).unwrap();
         let mut sorted = paths.clone();
         sorted.sort();
 
@@ -128,6 +132,33 @@ fn never_overwrites_an_invalid_file() {
 }
 
 #[test]
+fn reports_not_saved_when_the_guard_folder_is_read_only() {
+    let state = tempfile::tempdir().unwrap();
+    let folder = state.path().join("guards");
+    fs::create_dir(&folder).unwrap();
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
+
+    let result = toggle(&job(&folder.join("key.json"), &["a"]));
+
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(result, Err(GuardError::NotSaved));
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
+}
+
+#[test]
+fn opens_as_unavailable_when_the_guard_file_is_unreadable() {
+    let work = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(work.path()).unwrap();
+    fs::create_dir_all(guard_file(state.path(), root.to_str().unwrap())).unwrap();
+
+    assert_eq!(
+        open(work.path(), state.path(), run_git),
+        Err(GuardError::Unavailable)
+    );
+}
+
+#[test]
 fn opens_the_worktree_root_from_a_subfolder() {
     let repo = tempfile::tempdir().unwrap();
     assert!(git(repo.path(), &["init", "-q", "."]).status.success());
@@ -146,10 +177,7 @@ fn opens_the_worktree_root_from_a_subfolder() {
         ))
     );
     assert_eq!(guards.prefix, PathBuf::from("sub"));
-    assert_eq!(
-        guards.entry(&sub.join("a.txt")),
-        Some("sub/a.txt".to_owned())
-    );
+    assert_eq!(guards.entry(&sub.join("a.txt")), Some(path("sub/a.txt")));
 }
 
 #[test]
@@ -210,7 +238,7 @@ async fn a_companion_guard_denies_the_edit() {
     fs::write(&file, "plum\n").unwrap();
     let guards = open(&dir, &state_home, run_git).unwrap();
     let entry = guards.entry(&file).unwrap();
-    let flip = job(&guards.file, &[&entry]);
+    let flip = job(&guards.file, &[entry.as_str()]);
     let (guarded, _) = toggle(&flip).unwrap();
     assert!(guarded.contains(&entry));
 

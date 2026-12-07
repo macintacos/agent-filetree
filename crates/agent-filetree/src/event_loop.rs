@@ -104,8 +104,8 @@ impl Workers {
 /// Draws `app`, then redraws only when input, an event or an animation frame asks for it,
 /// until one of them asks to quit, a producer in `producers` fails, or the terminal hangs up
 /// mid-draw. Before each draw, the app's new requests are queued on `workers`; a git read
-/// request goes out, and guards are opened and toggled, at the top of every turn. A yank goes to the terminal as OSC 52 as soon as
-/// the input that made it.
+/// request goes out, and guards are opened and toggled, at the top of every turn. A yank
+/// goes to the terminal as OSC 52 as soon as the input that made it.
 pub async fn run(
     terminal: &mut DefaultTerminal,
     app: &mut App,
@@ -117,12 +117,16 @@ pub async fn run(
     let mut frame_tick = interval(FRAME);
     frame_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut needs_redraw = true;
+    // The tick keys off the last drawn frame's time, so a frame that showed a flash always
+    // gets one more tick to clear it.
+    let mut drawn_at = SystemTime::now();
     loop {
         workers.submit_git(app);
         workers.submit_guards(app);
         if needs_redraw {
             workers.submit(app);
-            match terminal.draw(|frame| ui::draw(frame, app, SystemTime::now())) {
+            drawn_at = SystemTime::now();
+            match terminal.draw(|frame| ui::draw(frame, app, drawn_at)) {
                 Ok(_) => {}
                 Err(error) if terminal_gone(&error) => {
                     tracing::info!("terminal gone");
@@ -182,7 +186,7 @@ pub async fn run(
             Some(Err(failed)) = producers.join_next() => {
                 return Err(failed).context("an event producer failed");
             }
-            _ = frame_tick.tick(), if app.is_animating(SystemTime::now()) => Flow::Redraw,
+            _ = frame_tick.tick(), if app.is_animating(drawn_at) => Flow::Redraw,
         };
         if let Some(text) = app.take_clipboard() {
             clipboard::copy(terminal.backend_mut(), &text);

@@ -58,7 +58,7 @@ expression: text
 "|  Y             copy the absolute path        |"
 "|  a             send to the agent as context  |"
 "|  A             clear the agent's context     |"
-"|  x             guard from agent edits        |"
+"|  x             guard or unguard from edits   |"
 "|                                              |"
 "| Feed                                         |"
 "|  F             show or hide the feed         |"

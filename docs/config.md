@@ -206,9 +206,14 @@ or "context not updated:" followed by "OpenCode isn't running", "can't reach Ope
 `x` guards the marked paths, or else the cursor row's, so the guards plugin denies the
 agent's edits there; pressing it again when every one is guarded unguards them. A guarded
 row shows a lock after its name, dimmed on rows under a guarded folder, and the footer
-shows "N guarded". When the agent's edit is denied, its row flashes for two seconds and
-the feed shows the reason. Guards live in the guards plugin's guard file, one per repo
-outside the worktree, so they survive a companion restart.
+shows "N guarded". The footer then says "guarded N paths" or "unguarded N paths". When `x`
+fails, it says why instead: "guards not changed: the guard file is invalid", "guards not
+changed: can't read them here", "guards not saved" or "guards not changed: nothing here to
+guard". A guard file that can't be opened shows no count and no locks until `x` says why.
+When the agent's edit is denied, its row flashes for two seconds, or the nearest folder
+shown when the edit would have created a file, and the feed shows the reason. Guards live
+in the guards plugin's guard file, one per worktree outside the worktree, so they survive
+a companion restart.
 
 ## Jumping to a recent folder
 

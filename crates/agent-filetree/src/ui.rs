@@ -15,7 +15,7 @@ use std::path::Path;
 use std::time::SystemTime;
 
 use agent_filetree::git_status::{Branch, Head};
-use agent_filetree::guards::GuardError;
+use agent_filetree::guards::{Change, GuardError};
 use agent_filetree::keymap::Keymap;
 use agent_filetree::opencode::{ConnectionState, ContextError, TESTED_VERSION};
 use agent_filetree::preview::PreviewPosition;
@@ -435,24 +435,27 @@ fn status_line(counts: Counts, notice: Option<Notice>) -> Option<Line<'static>> 
         Some(Notice::Copied(n)) => {
             spans.push(Span::styled(format!(" copied {n} paths"), theme::MUTED));
         }
-        Some(Notice::Guarded(n)) => {
+        Some(Notice::GuardsChanged(Change::Guarded(n))) => {
             spans.push(Span::styled(
                 format!(" guarded {}", paths(n)),
                 theme::GUARDED,
             ));
         }
-        Some(Notice::Unguarded(n)) => {
+        Some(Notice::GuardsChanged(Change::Unguarded(n))) => {
             spans.push(Span::styled(
                 format!(" unguarded {}", paths(n)),
                 theme::MUTED,
             ));
         }
+        Some(Notice::NothingToGuard) => spans.push(Span::styled(
+            " guards not changed: nothing here to guard",
+            theme::ERROR,
+        )),
         Some(Notice::GuardFailed(error)) => {
             let text = match error {
                 GuardError::Invalid => " guards not changed: the guard file is invalid",
                 GuardError::Unavailable => " guards not changed: can't read them here",
                 GuardError::NotSaved => " guards not saved",
-                GuardError::Outside => " guards not changed: nothing here to guard",
             };
             spans.push(Span::styled(text, theme::ERROR));
         }
@@ -550,8 +553,9 @@ mod tests {
         ConnectionState, Counts, TESTED_VERSION, draw, header_labels, root_name, split,
         status_line, theme,
     };
-    use agent_filetree::guards::{GuardError, Guards};
+    use agent_filetree::guards::{Change, GuardError, Guards};
     use agent_filetree::opencode::{ContextDone, ContextError, Followed, SessionIds, Target};
+    use agent_filetree_core::GuardPath;
 
     use crate::app::{
         App, AppEvent, Feed, Notice, Sections, actions, flow_for_event, flow_for_input,
@@ -809,9 +813,18 @@ mod tests {
                 .to_string()
         };
 
-        assert_eq!(text(Notice::Guarded(1)).trim(), "guarded 1 path");
-        assert_eq!(text(Notice::Guarded(2)).trim(), "guarded 2 paths");
-        assert_eq!(text(Notice::Unguarded(1)).trim(), "unguarded 1 path");
+        assert_eq!(
+            text(Notice::GuardsChanged(Change::Guarded(1))).trim(),
+            "guarded 1 path"
+        );
+        assert_eq!(
+            text(Notice::GuardsChanged(Change::Guarded(2))).trim(),
+            "guarded 2 paths"
+        );
+        assert_eq!(
+            text(Notice::GuardsChanged(Change::Unguarded(1))).trim(),
+            "unguarded 1 path"
+        );
         assert_eq!(
             text(Notice::GuardFailed(GuardError::Invalid)).trim(),
             "guards not changed: the guard file is invalid"
@@ -825,7 +838,7 @@ mod tests {
             "guards not saved"
         );
         assert_eq!(
-            text(Notice::GuardFailed(GuardError::Outside)).trim(),
+            text(Notice::NothingToGuard).trim(),
             "guards not changed: nothing here to guard"
         );
     }
@@ -838,7 +851,9 @@ mod tests {
             dir: PathBuf::from(test_fs::ROOT),
             prefix: PathBuf::new(),
             file: PathBuf::from("/state/g.json"),
-            paths: ["README.md".to_owned(), "crates".to_owned()].into(),
+            paths: ["README.md", "crates"]
+                .map(|p| GuardPath::try_from(p.to_owned()).unwrap())
+                .into(),
         }));
         flow_for_input(
             &mut app,

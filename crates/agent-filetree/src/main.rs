@@ -179,7 +179,8 @@ fn spawn_opencode(
     context
 }
 
-/// What the companion reads and writes under the state base.
+/// Where the companion finds recent folders, and the state directory its guard files live
+/// under.
 #[derive(Debug)]
 struct Stores {
     sources: Sources,

@@ -43,7 +43,7 @@ pub struct TreeView<'a> {
     /// Locks the guarded rows; `None` draws no locks.
     pub guards: Option<&'a Guards>,
     /// Rows a denied edit flashes; a collapsed folder flashes for a path inside it.
-    pub flash: &'a [PathBuf],
+    pub flash: Vec<&'a Path>,
 }
 
 impl Widget for TreeView<'_> {
@@ -93,7 +93,8 @@ impl Widget for TreeView<'_> {
 }
 
 impl TreeView<'_> {
-    /// Guides, icon, name and, for a symlink, its arrow and link text.
+    /// Guides, icon, name, a lock on a guarded path and, for a symlink, its arrow and link
+    /// text.
     fn name_line(&self, row: &Row) -> Line<'static> {
         let node = self.tree.node(row.id);
         let name = printable(node.name());
@@ -101,13 +102,13 @@ impl TreeView<'_> {
             format!("{} ", self.glyphs.guide).repeat(row.depth),
             theme::MUTED,
         )];
-        let (icon_style, name_style) = if row.ghost {
+        let (icon_style, file_name_style) = if row.ghost {
             (theme::DIMMED, theme::GHOST)
         } else {
             (Style::new(), Style::new())
         };
 
-        match node.kind() {
+        let name_style = match node.kind() {
             Kind::Dir => {
                 let icon = if node.is_expanded() {
                     self.glyphs.folder_open
@@ -115,17 +116,11 @@ impl TreeView<'_> {
                     self.glyphs.folder_closed
                 };
                 spans.push(Span::styled(format!("{icon} "), theme::FOLDER));
-                spans.extend(name_spans(&name, theme::FOLDER, self.matcher));
+                theme::FOLDER
             }
-            Kind::Symlink { link, target } => {
+            Kind::Symlink { .. } => {
                 spans.push(Span::raw(format!("{} ", self.glyphs.symlink)));
-                spans.extend(name_spans(&name, Style::new(), self.matcher));
-                spans.extend(self.lock(row.id));
-                spans.push(Span::raw(" "));
-                spans.push(Span::styled(
-                    format!("{} {}", self.glyphs.link_arrow, printable(link.as_os_str())),
-                    theme::symlink_style(*target),
-                ));
+                Style::new()
             }
             Kind::File if is_instruction_file(self.tree, row.id) => {
                 spans.push(Span::styled(
@@ -133,18 +128,24 @@ impl TreeView<'_> {
                     theme::INSTRUCTION.patch(icon_style),
                 ));
                 spans.push(Span::raw(" "));
-                spans.extend(name_spans(&name, name_style, self.matcher));
+                file_name_style
             }
             Kind::File => {
                 spans.push(Span::styled(
                     format!("{} ", self.glyphs.file_icon(&name)),
                     icon_style,
                 ));
-                spans.extend(name_spans(&name, name_style, self.matcher));
+                file_name_style
             }
-        }
-        if !matches!(node.kind(), Kind::Symlink { .. }) {
-            spans.extend(self.lock(row.id));
+        };
+        spans.extend(name_spans(&name, name_style, self.matcher));
+        spans.extend(self.lock(row.id));
+        if let Kind::Symlink { link, target } = node.kind() {
+            spans.push(Span::raw(" "));
+            spans.push(Span::styled(
+                format!("{} {}", self.glyphs.link_arrow, printable(link.as_os_str())),
+                theme::symlink_style(*target),
+            ));
         }
 
         Line::from(spans)
@@ -170,7 +171,7 @@ impl TreeView<'_> {
         let collapsed = matches!(node.kind(), Kind::Dir) && !node.is_expanded();
         self.flash
             .iter()
-            .any(|flashed| *flashed == path || (collapsed && flashed.starts_with(&path)))
+            .any(|flashed| *flashed == path.as_path() || (collapsed && flashed.starts_with(&path)))
     }
 
     fn cell(&self, column: Column, row: &Row) -> Line<'static> {
@@ -467,7 +468,7 @@ mod tests {
                         repo: Some(&repo),
                         badges: None,
                         guards: None,
-                        flash: &[],
+                        flash: Vec::new(),
                     },
                     frame.area(),
                 );
@@ -533,7 +534,7 @@ mod tests {
                         repo: Some(&repo),
                         badges: Some(badges),
                         guards: None,
-                        flash: &[],
+                        flash: Vec::new(),
                     },
                     frame.area(),
                 );
@@ -643,11 +644,11 @@ mod tests {
             prefix: PathBuf::new(),
             file: PathBuf::from("/state/g.json"),
             paths: ["crates/core", "modified.rs"]
-                .map(str::to_owned)
+                .map(|path| agent_filetree_core::GuardPath::try_from(path.to_owned()).unwrap())
                 .into_iter()
                 .collect(),
         };
-        let flash = [Path::new(test_fs::ROOT).join("README.md")];
+        let flash = Path::new(test_fs::ROOT).join("README.md");
         let mut terminal = Terminal::new(TestBackend::new(80, 20)).unwrap();
 
         terminal
@@ -665,7 +666,7 @@ mod tests {
                         repo: None,
                         badges: None,
                         guards: Some(&guards),
-                        flash: &flash,
+                        flash: vec![flash.as_path()],
                     },
                     frame.area(),
                 );
@@ -803,7 +804,7 @@ mod tests {
                         repo: Some(&repo_view(HashMap::new())),
                         badges: None,
                         guards: None,
-                        flash: &[],
+                        flash: Vec::new(),
                     },
                     frame.area(),
                 );
@@ -1070,7 +1071,7 @@ mod tests {
                                         repo: Some(&repo),
                                         badges: None,
                                         guards: None,
-                                        flash: &[],
+                                        flash: Vec::new(),
                                     },
                                     frame.area(),
                                 );

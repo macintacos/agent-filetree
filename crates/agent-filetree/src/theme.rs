@@ -336,7 +336,7 @@ pub const DIFF_DELETED: Style = Style::new().fg(Color::Red);
 pub const DIFF_HUNK: Style = Style::new().fg(Color::Cyan);
 /// A diff's file path, above its hunks.
 pub const DIFF_FILE: Style = Style::new().add_modifier(Modifier::BOLD);
-/// The footer's guard count and guard notices.
+/// A guarded row's lock, the footer's guard count and guard notices.
 pub const GUARDED: Style = Style::new().fg(Color::LightMagenta);
 /// A row whose agent edit a guard just denied.
 pub const GUARD_FLASH: Style = Style::new()

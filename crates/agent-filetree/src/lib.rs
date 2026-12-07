@@ -67,7 +67,12 @@ pub fn write_atomic(file: &Path, contents: &[u8]) -> io::Result<()> {
         fs::create_dir_all(parent)?;
     }
     let temp = file.with_added_extension(format!("{}.tmp", std::process::id()));
-    fs::write(&temp, contents)
+    // sync before the rename, or a crash can leave the renamed file empty
+    fs::File::create(&temp)
+        .and_then(|mut out| {
+            io::Write::write_all(&mut out, contents)?;
+            out.sync_all()
+        })
         .and_then(|()| fs::rename(&temp, file))
         .inspect_err(|_| {
             let _ = fs::remove_file(&temp);

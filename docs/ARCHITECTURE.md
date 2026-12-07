@@ -176,9 +176,9 @@ user level, in the global `opencode.jsonc`.
   sub-commands whose words resolve under one, asks before every edit in the worktree while
   the guard file is invalid, and never weakens a deny already set.
 
-The companion sets guards from the tree: `src/guards.rs` opens a tree root's guard file,
-keyed by the worktree root as the plugin keys it, and toggles entries with `write_atomic`;
-`src/app/guard.rs` queues the toggle and the event loop performs it. A denied Activity
+The companion sets guards from the tree: `crates/agent-filetree/src/guards.rs` opens a
+tree root's guard file, keyed by the worktree root as the plugin keys it, and toggles
+entries with `write_atomic`; § Companion covers how the toggle runs. A denied Activity
 flashes its row.
 
 ## Companion: `crates/agent-filetree`
