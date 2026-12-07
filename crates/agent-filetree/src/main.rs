@@ -103,9 +103,6 @@ fn run_tui(cli: &Cli, app: &mut App, service_file: PathBuf) -> anyhow::Result<()
     // Lives until run_tui returns, after the terminal is restored; dropping it ends the forwarder.
     let (scanner, scan_results) = Scanner::spawn(ScanLimits::DEFAULT, Instant::now);
     event_loop::spawn_scan_results(&mut producers, scan_results, events_tx.clone());
-    for job in app.take_scan_requests() {
-        scanner.submit(job);
-    }
 
     if let Some(pid) = cli.parent_pid {
         event_loop::spawn_parent_watch(&mut producers, Pid::from_raw(pid), events_tx);
@@ -127,6 +124,7 @@ fn run_tui(cli: &Cli, app: &mut App, service_file: PathBuf) -> anyhow::Result<()
         EventStream::new(),
         &mut events,
         &mut producers,
+        &scanner,
     ));
 
     if let Err(error) = terminal.show_cursor().and(ratatui::try_restore()) {
@@ -156,7 +154,7 @@ fn load_config_file(path: Option<&Path>) -> anyhow::Result<Sections> {
 fn load_config(text: &str) -> Result<Sections, toml::de::Error> {
     let mut config = Config::new(text);
     let sections = Sections {
-        keymap: Keymap::load(&mut config, app::ACTIONS)?,
+        keymap: Keymap::load(&mut config, &app::actions())?,
         feed: config.section()?,
     };
     // Checked now so a typo fails at startup; read once their features land.
@@ -192,14 +190,22 @@ mod tests {
 
     use super::{load_config, resolve_root, ui};
 
-    #[test]
-    fn the_documented_config_is_the_default() {
-        let doc = include_str!("../../../docs/config.md");
-        let (_, rest) = doc
+    const CONFIG_DOC: &str = include_str!("../../../docs/config.md");
+
+    /// The toml block under `## Defaults` in docs/config.md.
+    fn documented_defaults() -> &'static str {
+        let (_, rest) = CONFIG_DOC
             .split_once("## Defaults")
             .and_then(|(_, rest)| rest.split_once("```toml\n"))
             .expect("a toml block under ## Defaults");
         let (defaults, _) = rest.split_once("```").expect("a closed toml block");
+
+        defaults
+    }
+
+    #[test]
+    fn the_documented_config_is_the_default() {
+        let defaults = documented_defaults();
 
         let tables: Vec<String> = defaults
             .parse::<toml::Table>()
@@ -227,6 +233,24 @@ mod tests {
         assert_default::<settings::AutoCollapse>(defaults);
         assert_default::<settings::Preview>(defaults);
         assert_default::<settings::Editor>(defaults);
+    }
+
+    #[test]
+    fn every_action_is_documented() {
+        let defaults = documented_defaults().parse::<toml::Table>().unwrap();
+        let keymap = defaults["keymap"].as_table().expect("a [keymap] table");
+        let (_, actions_section) = CONFIG_DOC
+            .split_once("## Key actions")
+            .expect("a ## Key actions section");
+
+        for action in super::app::actions() {
+            let name = action.name;
+            assert!(keymap.contains_key(name), "[keymap] lacks {name}");
+            assert!(
+                actions_section.contains(&format!("\n| `{name}` | ")),
+                "## Key actions lacks a row for {name}"
+            );
+        }
     }
 
     fn assert_default<T: Section + PartialEq + std::fmt::Debug>(text: &str) {

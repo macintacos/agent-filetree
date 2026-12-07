@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 use agent_filetree::opencode::{self, StreamLimits, Update};
-use agent_filetree::tree::ScanDone;
+use agent_filetree::tree::{RealFs, ScanDone, Scanner};
 use anyhow::Context;
 use crossterm::event::Event;
 use futures_util::{Stream, StreamExt};
@@ -26,19 +26,24 @@ const PARENT_POLL: Duration = Duration::from_millis(500);
 
 /// Draws `app`, then redraws only when input, an event or an animation frame asks for it,
 /// until one of them asks to quit, a producer in `producers` fails, or the terminal hangs up
-/// mid-draw.
+/// mid-draw. Before each draw, the tree's new scan requests are queued on `scanner`.
 pub async fn run(
     terminal: &mut DefaultTerminal,
     app: &mut App,
     mut input: impl Stream<Item = io::Result<Event>> + Unpin,
     events: &mut mpsc::Receiver<AppEvent>,
     producers: &mut JoinSet<()>,
+    scanner: &Scanner,
 ) -> anyhow::Result<()> {
     let mut frame_tick = interval(FRAME);
     frame_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut needs_redraw = true;
     loop {
         if needs_redraw {
+            // ponytail: walks every visible row per redraw; queue jobs where rows change if slow.
+            for job in app.take_scan_requests() {
+                scanner.submit(job);
+            }
             match terminal.draw(|frame| ui::draw(frame, app, SystemTime::now())) {
                 Ok(_) => {}
                 Err(error) if terminal_gone(&error) => {
@@ -51,7 +56,7 @@ pub async fn run(
         }
         let flow = tokio::select! {
             input = input.next() => match input {
-                Some(input) => flow_for_input(&input.context("reading terminal input")?, app.keymap()),
+                Some(input) => flow_for_input(app, &input.context("reading terminal input")?, &RealFs),
                 None => Flow::Quit,
             },
             Some(event) = events.recv() => {

@@ -1,12 +1,17 @@
 //! The companion's state and how inputs and events change the loop's course.
 
-use std::num::NonZeroU16;
+mod folds;
+mod navigate;
+mod sort;
+mod view;
+
+use std::num::{NonZeroU16, NonZeroUsize};
 use std::path::Path;
 
-use agent_filetree::keymap::{Action, Keymap};
+use agent_filetree::keymap::{Action, Keymap, Pending};
 use agent_filetree::opencode::ConnectionState;
 use agent_filetree::theme::{GlyphSet, Glyphs};
-use agent_filetree::tree::{Row, ScanDone, ScanJob, Tree};
+use agent_filetree::tree::{Fs, NodeId, Row, ScanDone, ScanJob, Tree};
 use crossterm::event::{Event, KeyEventKind};
 
 use crate::ui;
@@ -15,9 +20,18 @@ use crate::ui;
 pub const QUIT: Action = Action {
     name: "quit",
     default_keys: &["q", "<C-c>"],
+    group: "General",
+    description: "quit",
+};
+/// Opens the help overlay.
+pub const HELP: Action = Action {
+    name: "help",
+    default_keys: &["?"],
+    group: "General",
+    description: "show the keys",
 };
 /// The key actions this module performs.
-pub const ACTIONS: &[&Action] = &[&QUIT];
+pub const ACTIONS: &[&Action] = &[&HELP, &QUIT];
 
 /// The config sections the companion reads.
 #[derive(Debug, PartialEq, Eq)]
@@ -29,11 +43,12 @@ pub struct Sections {
 /// The state views read.
 pub struct App {
     tree: Tree,
-    /// `tree.visible_rows()`; refresh after anything that changes which nodes show, their
-    /// depth, or their git status (`Row::dimmed`).
+    /// `tree.visible_rows()`; refresh with `refresh_rows` after anything that changes which
+    /// nodes show, their order, depth or git status (`Row::dimmed`).
     rows: Vec<Row>,
-    cursor: usize,
-    offset: usize,
+    view: view::View,
+    pending: Pending,
+    help_open: bool,
     glyphs: GlyphSet,
     sections: Sections,
     // TODO: the activity shimmer sets this.
@@ -45,8 +60,9 @@ impl App {
         Self {
             rows: tree.visible_rows(),
             tree,
-            cursor: 0,
-            offset: 0,
+            view: view::View::new(),
+            pending: Pending::default(),
+            help_open: false,
             glyphs,
             sections,
             animating: false,
@@ -66,15 +82,24 @@ impl App {
     }
 
     pub fn cursor(&self) -> usize {
-        self.cursor
+        self.view.cursor()
     }
 
     pub fn offset(&self) -> usize {
-        self.offset
+        self.view.offset()
+    }
+
+    /// Records how many rows the tree view shows, scrolling so the cursor stays on screen.
+    pub fn set_viewport(&mut self, rows: usize) {
+        self.view.set_height(rows, self.rows.len());
     }
 
     pub fn glyphs(&self) -> &'static Glyphs {
         self.glyphs.glyphs()
+    }
+
+    pub fn is_help_open(&self) -> bool {
+        self.help_open
     }
 
     pub fn keymap(&self) -> &Keymap {
@@ -92,6 +117,44 @@ impl App {
     /// Whether anything on screen animates, which is what arms the frame tick.
     pub fn is_animating(&self) -> bool {
         self.animating
+    }
+
+    fn perform(&mut self, action: &Action, count: Option<NonZeroUsize>, fs: &impl Fs) -> Flow {
+        if action == &QUIT {
+            return Flow::Quit;
+        }
+        if action == &HELP {
+            self.help_open = true;
+            return Flow::Redraw;
+        }
+        navigate::perform(self, action, count, fs)
+            .or_else(|| folds::perform(self, action, fs))
+            .or_else(|| sort::perform(self, action))
+            .unwrap_or(Flow::Continue)
+    }
+
+    fn cursor_node(&self) -> Option<NodeId> {
+        self.rows.get(self.view.cursor()).map(|row| row.id)
+    }
+
+    /// Refreshes `rows` from the tree, puts the cursor on `keep` or its nearest visible
+    /// ancestor, and scrolls it into view; otherwise the cursor keeps its index, clamped to
+    /// the rows.
+    fn refresh_rows(&mut self, keep: Option<NodeId>) {
+        self.rows = self.tree.visible_rows();
+
+        let row = std::iter::successors(keep, |&id| self.tree.parent(id))
+            .find_map(|id| self.rows.iter().position(|row| row.id == id))
+            .unwrap_or(self.view.cursor());
+        self.view.move_to(row, self.rows.len());
+    }
+
+    /// Expands `id`, logging a listing error.
+    fn expand(&mut self, id: NodeId, fs: &impl Fs) {
+        if let Err(error) = self.tree.expand(id, fs) {
+            let path = self.tree.path(id);
+            tracing::warn!(path = %path.display(), %error, "listing a folder failed");
+        }
     }
 
     /// Records finished scans; a scan changes no row, so `rows` stays valid.
@@ -126,17 +189,29 @@ pub enum Flow {
     Quit,
 }
 
-/// The quit action's keys quit (key presses only); a resize redraws; anything else is ignored.
-pub fn flow_for_input(input: &Event, keymap: &Keymap) -> Flow {
+/// Key presses go through the keymap and perform the action they complete, except that any
+/// press while the help overlay is open only closes it; a resize redraws; anything else is
+/// ignored.
+pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
     match input {
-        Event::Key(key)
-            if key.kind == KeyEventKind::Press && keymap.action_for(key) == Some(&QUIT) =>
-        {
-            Flow::Quit
+        Event::Key(key) if key.kind == KeyEventKind::Press && app.help_open => {
+            app.help_open = false;
+            Flow::Redraw
+        }
+        Event::Key(key) if key.kind == KeyEventKind::Press => {
+            match app.sections.keymap.press(&mut app.pending, key) {
+                Some(fired) => app.perform(fired.action, fired.count, fs),
+                None => Flow::Continue,
+            }
         }
         Event::Resize(..) => Flow::Redraw,
         _ => Flow::Continue,
     }
+}
+
+/// Every module's key actions, as the keymap registers them.
+pub fn actions() -> Vec<&'static Action> {
+    [navigate::ACTIONS, folds::ACTIONS, sort::ACTIONS, ACTIONS].concat()
 }
 
 /// Scan results land in the tree and redraw; the parent exiting or a signal quits; connection
@@ -161,58 +236,464 @@ pub fn flow_for_event(app: &mut App, event: AppEvent) -> Flow {
 #[cfg(test)]
 mod tests {
     use std::assert_matches;
+    use std::path::PathBuf;
 
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
 
     use agent_filetree::config::Config;
-    use agent_filetree::tree::{ScanState, Totals};
+    use agent_filetree::keymap::KeySequence;
+    use agent_filetree::tree::{ScanState, SortOrder, Totals};
 
     use super::*;
-    use crate::test_fs;
+    use crate::test_fs::{self, MemFs};
 
     fn press(code: KeyCode, modifiers: KeyModifiers) -> Event {
         Event::Key(KeyEvent::new(code, modifiers))
     }
 
     fn keymap(text: &str) -> Keymap {
-        Keymap::load(&mut Config::new(text), ACTIONS).unwrap()
+        Keymap::load(&mut Config::new(text), &actions()).unwrap()
     }
 
-    fn app() -> App {
+    fn app_with_config(text: &str) -> App {
         App::new(
             test_fs::fixture(),
             GlyphSet::Nerd,
             Sections {
-                keymap: keymap(""),
+                keymap: keymap(text),
                 feed: ui::Feed::default(),
             },
         )
     }
 
+    fn app() -> App {
+        app_with_config("")
+    }
+
+    /// Types `keys`, written in vim notation, and returns the last key's flow.
+    fn feed(app: &mut App, keys: &str, fs: &impl Fs) -> Flow {
+        let sequence: KeySequence = keys.parse().unwrap();
+        sequence
+            .events()
+            .map(|key| flow_for_input(app, &Event::Key(key), fs))
+            .last()
+            .unwrap()
+    }
+
+    /// The state a case checks: the flow, the root's name, the cursor's index and
+    /// root-relative path, the offset, and the visible row count.
+    fn summary(app: &App, flow: &Flow) -> String {
+        let root = app.root().file_name().unwrap().to_string_lossy();
+        let path = app.rows().get(app.cursor()).map_or_default(|row| {
+            let path = app.tree().path(row.id);
+            path.strip_prefix(app.root()).unwrap().display().to_string()
+        });
+        let help = if app.is_help_open() { " help" } else { "" };
+        format!(
+            "{flow:?} {root} cursor={} {path} offset={} rows={}{help}",
+            app.cursor(),
+            app.offset(),
+            app.rows().len()
+        )
+    }
+
+    /// (action name, keys typed first to set up, keys under test, expected summary)
+    const CASES: &[(&str, &str, &str, &str)] = &[
+        (
+            "quit",
+            "",
+            "q",
+            "Quit agent-filetree cursor=0 .git offset=0 rows=17",
+        ),
+        (
+            "quit",
+            "",
+            "<C-c>",
+            "Quit agent-filetree cursor=0 .git offset=0 rows=17",
+        ),
+        (
+            "down",
+            "",
+            "j",
+            "Redraw agent-filetree cursor=1 crates offset=0 rows=17",
+        ),
+        (
+            "down",
+            "",
+            "5j",
+            "Redraw agent-filetree cursor=5 crates/Cargo.toml offset=1 rows=17",
+        ),
+        (
+            "down",
+            "G",
+            "j",
+            "Redraw agent-filetree cursor=16 README.md offset=12 rows=17",
+        ),
+        (
+            "up",
+            "G",
+            "k",
+            "Redraw agent-filetree cursor=15 modified.rs offset=12 rows=17",
+        ),
+        (
+            "up",
+            "G",
+            "3k",
+            "Redraw agent-filetree cursor=13 link-in-root offset=12 rows=17",
+        ),
+        (
+            "up",
+            "",
+            "k",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17",
+        ),
+        (
+            "top",
+            "G",
+            "gg",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17",
+        ),
+        (
+            "top",
+            "G",
+            "4gg",
+            "Redraw agent-filetree cursor=3 crates/core/CLAUDE.md offset=3 rows=17",
+        ),
+        (
+            "bottom",
+            "",
+            "G",
+            "Redraw agent-filetree cursor=16 README.md offset=12 rows=17",
+        ),
+        (
+            "bottom",
+            "",
+            "7G",
+            "Redraw agent-filetree cursor=6 docs offset=2 rows=17",
+        ),
+        (
+            "half_page_down",
+            "",
+            "<C-d>",
+            "Redraw agent-filetree cursor=2 crates/core offset=2 rows=17",
+        ),
+        (
+            "half_page_down",
+            "",
+            "3<C-d>",
+            "Redraw agent-filetree cursor=3 crates/core/CLAUDE.md offset=3 rows=17",
+        ),
+        (
+            "half_page_down",
+            "15j",
+            "<C-d>",
+            "Redraw agent-filetree cursor=16 README.md offset=12 rows=17",
+        ),
+        (
+            "half_page_up",
+            "G",
+            "<C-u>",
+            "Redraw agent-filetree cursor=14 link-out offset=10 rows=17",
+        ),
+        (
+            "half_page_up",
+            "G",
+            "3<C-u>",
+            "Redraw agent-filetree cursor=13 link-in-root offset=9 rows=17",
+        ),
+        (
+            "scroll_down",
+            "",
+            "<C-e>",
+            "Redraw agent-filetree cursor=1 crates offset=1 rows=17",
+        ),
+        (
+            "scroll_down",
+            "",
+            "4<C-e>",
+            "Redraw agent-filetree cursor=4 crates/core/lib.rs offset=4 rows=17",
+        ),
+        (
+            "scroll_down",
+            "",
+            "20<C-e>",
+            "Redraw agent-filetree cursor=12 link-broken offset=12 rows=17",
+        ),
+        (
+            "scroll_up",
+            "G",
+            "<C-y>",
+            "Redraw agent-filetree cursor=15 modified.rs offset=11 rows=17",
+        ),
+        (
+            "scroll_up",
+            "G",
+            "2<C-y>",
+            "Redraw agent-filetree cursor=14 link-out offset=10 rows=17",
+        ),
+        (
+            "close_node",
+            "j",
+            "h",
+            "Redraw agent-filetree cursor=1 crates offset=0 rows=13",
+        ),
+        (
+            "close_node",
+            "4j",
+            "h",
+            "Redraw agent-filetree cursor=2 crates/core offset=0 rows=17",
+        ),
+        (
+            "close_node",
+            "7j",
+            "h",
+            "Redraw agent-filetree cursor=7 a-file-name-longer-than-thirty-cells.txt offset=3 rows=17",
+        ),
+        (
+            "open",
+            "6j",
+            "l",
+            "Redraw agent-filetree cursor=6 docs offset=2 rows=18",
+        ),
+        (
+            "open",
+            "6j",
+            "<CR>",
+            "Redraw agent-filetree cursor=6 docs offset=2 rows=18",
+        ),
+        (
+            "open",
+            "7j",
+            "l",
+            "Redraw agent-filetree cursor=7 a-file-name-longer-than-thirty-cells.txt offset=3 rows=17",
+        ),
+        (
+            "navigate_up",
+            "",
+            "-",
+            "Redraw work cursor=1 agent-filetree offset=0 rows=3",
+        ),
+        (
+            "fold_close",
+            "4j",
+            "zc",
+            "Redraw agent-filetree cursor=2 crates/core offset=0 rows=15",
+        ),
+        (
+            "fold_open",
+            "6j",
+            "zo",
+            "Redraw agent-filetree cursor=6 docs offset=2 rows=18",
+        ),
+        (
+            "fold_toggle",
+            "6j",
+            "za",
+            "Redraw agent-filetree cursor=6 docs offset=2 rows=18",
+        ),
+        (
+            "fold_toggle",
+            "6jza",
+            "za",
+            "Redraw agent-filetree cursor=6 docs offset=2 rows=17",
+        ),
+        (
+            "fold_toggle",
+            "4j",
+            "za",
+            "Redraw agent-filetree cursor=2 crates/core offset=0 rows=15",
+        ),
+        (
+            "expand_all",
+            "7j",
+            "zR",
+            "Redraw agent-filetree cursor=8 a-file-name-longer-than-thirty-cells.txt offset=4 rows=18",
+        ),
+        (
+            "collapse_all",
+            "4j",
+            "zM",
+            "Redraw agent-filetree cursor=1 crates offset=0 rows=13",
+        ),
+        (
+            "sort_by_git_status",
+            "15j",
+            "og",
+            "Redraw agent-filetree cursor=7 modified.rs offset=7 rows=17",
+        ),
+        (
+            "sort_by_modified",
+            "15j",
+            "om",
+            "Redraw agent-filetree cursor=8 modified.rs offset=8 rows=17",
+        ),
+        (
+            "sort_by_name",
+            "15jom",
+            "on",
+            "Redraw agent-filetree cursor=15 modified.rs offset=11 rows=17",
+        ),
+        (
+            "help",
+            "",
+            "?",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 help",
+        ),
+        (
+            "help",
+            "?",
+            "q",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17",
+        ),
+        (
+            "help",
+            "?",
+            "<Esc>",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17",
+        ),
+        (
+            "help",
+            "?",
+            "j",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17",
+        ),
+        (
+            "search",
+            "",
+            "/",
+            "Continue agent-filetree cursor=0 .git offset=0 rows=17",
+        ),
+        (
+            "search",
+            "",
+            "n",
+            "Continue agent-filetree cursor=0 .git offset=0 rows=17",
+        ),
+        (
+            "search",
+            "",
+            "N",
+            "Continue agent-filetree cursor=0 .git offset=0 rows=17",
+        ),
+    ];
+
+    #[test]
+    fn every_binding_changes_the_state_it_documents() {
+        let fs = test_fs::fixture_fs();
+        for &case @ (_, setup, keys, expected) in CASES {
+            let mut app = app();
+            app.set_viewport(5);
+            if !setup.is_empty() {
+                feed(&mut app, setup, &fs);
+            }
+
+            let flow = feed(&mut app, keys, &fs);
+
+            assert_eq!(summary(&app, &flow), expected, "{case:?}");
+        }
+    }
+
+    #[test]
+    fn every_action_has_a_case() {
+        for action in actions() {
+            for &key in action.default_keys {
+                assert!(
+                    CASES
+                        .iter()
+                        .any(|&(name, _, keys, _)| name == action.name && keys == key),
+                    "no case for `{}` on `{key}`",
+                    action.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn navigate_up_stops_at_the_filesystem_root() {
+        let fs = MemFs {
+            dirs: [(PathBuf::from("/"), vec![test_fs::file("a", 1, 1)])].into(),
+            ..MemFs::default()
+        };
+        let tree = Tree::new(Path::new("/"), SortOrder::default(), &fs).unwrap();
+        let mut app = App::new(
+            tree,
+            GlyphSet::Nerd,
+            Sections {
+                keymap: keymap(""),
+                feed: ui::Feed::default(),
+            },
+        );
+
+        feed(&mut app, "-", &fs);
+
+        assert_eq!(app.root(), Path::new("/"));
+        assert_eq!((app.cursor(), app.rows().len()), (0, 1));
+    }
+
+    #[test]
+    fn expanding_and_re_rooting_queue_new_scans() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+
+        feed(&mut app, "6jzo", &fs);
+        assert!(!app.take_scan_requests().is_empty());
+
+        feed(&mut app, "-", &fs);
+        assert!(!app.take_scan_requests().is_empty());
+    }
+
+    #[test]
+    fn a_remapped_key_moves_and_the_old_one_does_not() {
+        let mut app = app_with_config("[keymap]\ndown = [\"<C-n>\"]\n");
+        app.set_viewport(5);
+
+        feed(&mut app, "j", &MemFs::default());
+        assert_eq!(app.cursor(), 0);
+
+        feed(&mut app, "<C-n>", &MemFs::default());
+        assert_eq!(app.cursor(), 1);
+    }
+
     #[test]
     fn q_and_ctrl_c_quit() {
-        let keymap = keymap("");
+        let mut app = app();
 
         assert_eq!(
-            flow_for_input(&press(KeyCode::Char('q'), KeyModifiers::NONE), &keymap),
+            flow_for_input(
+                &mut app,
+                &press(KeyCode::Char('q'), KeyModifiers::NONE),
+                &MemFs::default()
+            ),
             Flow::Quit
         );
         assert_eq!(
-            flow_for_input(&press(KeyCode::Char('c'), KeyModifiers::CONTROL), &keymap),
+            flow_for_input(
+                &mut app,
+                &press(KeyCode::Char('c'), KeyModifiers::CONTROL),
+                &MemFs::default()
+            ),
             Flow::Quit
         );
     }
 
     #[test]
     fn a_remapped_quit_key_quits_and_the_old_one_does_not() {
-        let keymap = keymap("[keymap]\nquit = [\"x\"]\n");
+        let mut app = app_with_config("[keymap]\nquit = [\"x\"]\n");
 
         assert_eq!(
-            flow_for_input(&press(KeyCode::Char('x'), KeyModifiers::NONE), &keymap),
+            flow_for_input(
+                &mut app,
+                &press(KeyCode::Char('x'), KeyModifiers::NONE),
+                &MemFs::default()
+            ),
             Flow::Quit
         );
         assert_eq!(
-            flow_for_input(&press(KeyCode::Char('q'), KeyModifiers::NONE), &keymap),
+            flow_for_input(
+                &mut app,
+                &press(KeyCode::Char('q'), KeyModifiers::NONE),
+                &MemFs::default()
+            ),
             Flow::Continue
         );
     }
@@ -220,9 +701,20 @@ mod tests {
     #[test]
     fn resize_redraws() {
         assert_eq!(
-            flow_for_input(&Event::Resize(80, 24), &keymap("")),
+            flow_for_input(&mut app(), &Event::Resize(80, 24), &MemFs::default()),
             Flow::Redraw
         );
+    }
+
+    #[test]
+    fn a_resize_keeps_the_help_overlay_open() {
+        let mut app = app();
+        feed(&mut app, "?", &MemFs::default());
+
+        let flow = flow_for_input(&mut app, &Event::Resize(80, 24), &MemFs::default());
+
+        assert_eq!(flow, Flow::Redraw);
+        assert!(app.is_help_open());
     }
 
     #[test]
@@ -234,13 +726,20 @@ mod tests {
             KeyEventState::NONE,
         ));
 
-        let keymap = keymap("");
+        let mut app = app();
 
         assert_eq!(
-            flow_for_input(&press(KeyCode::Char('c'), KeyModifiers::NONE), &keymap),
+            flow_for_input(
+                &mut app,
+                &press(KeyCode::Char('c'), KeyModifiers::NONE),
+                &MemFs::default()
+            ),
             Flow::Continue
         );
-        assert_eq!(flow_for_input(&release, &keymap), Flow::Continue);
+        assert_eq!(
+            flow_for_input(&mut app, &release, &MemFs::default()),
+            Flow::Continue
+        );
     }
 
     #[test]

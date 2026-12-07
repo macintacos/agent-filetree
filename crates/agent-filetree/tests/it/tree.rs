@@ -76,6 +76,27 @@ fn expand_loads_children_lazily() {
 }
 
 #[test]
+fn parent_names_the_containing_folder() {
+    let (_dir, mut tree, rec) = src_tree();
+    let src = id(&tree, "src");
+    tree.expand(src, &rec).unwrap();
+
+    assert_eq!(tree.parent(id(&tree, "src/a.rs")), Some(src));
+    let root = tree.parent(src).unwrap();
+    assert_ne!(root, src);
+    assert_eq!(tree.parent(root), None);
+}
+
+#[test]
+fn sort_reports_the_current_order() {
+    let (_dir, mut tree, _rec) = src_tree();
+
+    tree.set_sort(SortOrder::Modified);
+
+    assert_eq!(tree.sort(), SortOrder::Modified);
+}
+
+#[test]
 fn collapse_hides_children_and_keeps_them_loaded() {
     let (_dir, mut tree, rec) = src_tree();
     let src = id(&tree, "src");

@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 use std::fmt;
+use std::num::NonZeroUsize;
 use std::str::FromStr;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -183,6 +184,16 @@ impl FromStr for KeySequence {
     }
 }
 
+impl KeySequence {
+    /// One key event per key, in the keymap's normalized form, which `Key::from` reads back
+    /// unchanged.
+    pub fn events(&self) -> impl Iterator<Item = KeyEvent> + '_ {
+        self.0
+            .iter()
+            .map(|key| KeyEvent::new(key.code, key.modifiers))
+    }
+}
+
 impl fmt::Display for KeySequence {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         self.0.iter().try_for_each(|key| write!(f, "{key}"))
@@ -204,6 +215,10 @@ pub struct Action {
     pub name: &'static str,
     /// The keys bound to it when the config file doesn't remap it, in vim notation.
     pub default_keys: &'static [&'static str],
+    /// The help overlay's heading this action lists under, such as "Move".
+    pub group: &'static str,
+    /// What it does, as the help overlay shows it, such as "move down".
+    pub description: &'static str,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -224,7 +239,8 @@ impl Keymap {
     ///
     /// # Errors
     ///
-    /// When the file is not TOML, or `[keymap]` names an unknown action or a bad key.
+    /// When the file is not TOML, or `[keymap]` names an unknown action or a bad key; when one bound
+    /// sequence equals or starts another, or starts with a count digit `1`–`9`.
     ///
     /// # Panics
     ///
@@ -258,7 +274,63 @@ impl Keymap {
 
         config.section_with("keymap", Overrides(&mut bindings))?;
 
+        check_conflicts(&bindings).map_err(de::Error::custom)?;
+
         Ok(Self { bindings })
+    }
+
+    /// Every registered action in registration order, with the keys bound to it.
+    pub fn bindings(&self) -> impl Iterator<Item = (&'static Action, &[KeySequence])> {
+        self.bindings
+            .iter()
+            .map(|binding| (binding.action, binding.keys.as_slice()))
+    }
+
+    /// Feeds one key press into `pending`, returning the action whose sequence it completes.
+    ///
+    /// Digits typed while no key is pending build a count (`0` only continues one). A key that
+    /// continues no bound sequence drops the pending keys and count, then is tried on its own.
+    pub fn press(&self, pending: &mut Pending, event: &KeyEvent) -> Option<Fired> {
+        let key = Key::from(event);
+
+        if pending.keys.is_empty()
+            && let Some(digit) = count_digit(key, pending.count)
+        {
+            let count = pending.count.map_or(0, NonZeroUsize::get);
+            pending.count = NonZeroUsize::new(count.saturating_mul(10).saturating_add(digit));
+            return None;
+        }
+
+        pending.keys.push(key);
+        if let Some(binding) = self
+            .bindings
+            .iter()
+            .find(|binding| binding.keys.iter().any(|keys| keys.0 == pending.keys))
+        {
+            let count = pending.count;
+            *pending = Pending::default();
+            return Some(Fired {
+                action: binding.action,
+                count,
+            });
+        }
+
+        let continues = self
+            .bindings
+            .iter()
+            .flat_map(|binding| &binding.keys)
+            .any(|keys| keys.0.starts_with(&pending.keys));
+        if continues {
+            return None;
+        }
+
+        let retry = pending.keys.len() > 1;
+        *pending = Pending::default();
+        if retry {
+            self.press(pending, event)
+        } else {
+            None
+        }
     }
 
     /// The keys bound to `action`; empty when it is unbound or unregistered.
@@ -269,16 +341,79 @@ impl Keymap {
             .find(|binding| binding.action == action)
             .map_or(&[], |binding| &binding.keys)
     }
+}
 
-    /// The action a single key press triggers: one bound to a one-key sequence equal to it.
-    #[must_use]
-    pub fn action_for(&self, key: &KeyEvent) -> Option<&'static Action> {
-        let pressed = [Key::from(key)];
-        self.bindings
-            .iter()
-            .find(|binding| binding.keys.iter().any(|keys| keys.0 == pressed))
-            .map(|binding| binding.action)
+/// Keys typed so far toward a sequence, and the count typed before them.
+#[derive(Debug, Default)]
+pub struct Pending {
+    count: Option<NonZeroUsize>,
+    keys: Vec<Key>,
+}
+
+/// An action a completed key sequence triggers, with the count typed before it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Fired {
+    /// The action the sequence completed.
+    pub action: &'static Action,
+    /// The count typed before it; `None` when none was.
+    pub count: Option<NonZeroUsize>,
+}
+
+/// The digit `key` adds to `count`: `1`–`9` start one, and `0` only continues one.
+fn count_digit(key: Key, count: Option<NonZeroUsize>) -> Option<usize> {
+    let KeyCode::Char(c) = key.code else {
+        return None;
+    };
+    let digit = usize::try_from(c.to_digit(10)?).ok()?;
+
+    (key.modifiers.is_empty() && (digit != 0 || count.is_some())).then_some(digit)
+}
+
+/// Rejects a sequence that another one equals or starts, since the longer could never fire,
+/// and one starting with `1`–`9`, which types a count instead.
+fn check_conflicts(bindings: &[Binding]) -> Result<(), String> {
+    let bound: Vec<_> = bindings
+        .iter()
+        .flat_map(|binding| {
+            binding
+                .keys
+                .iter()
+                .map(move |keys| (binding.action.name, keys))
+        })
+        .collect();
+
+    for (i, &(name, keys)) in bound.iter().enumerate() {
+        if keys
+            .0
+            .first()
+            .and_then(|&key| count_digit(key, None))
+            .is_some()
+        {
+            return Err(format!(
+                "`{name}` key `{keys}` starts with a digit, which types a count"
+            ));
+        }
+        for &(other_name, other_keys) in &bound[i + 1..] {
+            if keys == other_keys {
+                return Err(format!(
+                    "`{name}` and `{other_name}` are both bound to `{keys}`"
+                ));
+            }
+            let (short, long) = if keys.0.len() < other_keys.0.len() {
+                ((name, keys), (other_name, other_keys))
+            } else {
+                ((other_name, other_keys), (name, keys))
+            };
+            if long.1.0.starts_with(&short.1.0) {
+                return Err(format!(
+                    "`{}` key `{}` starts `{}` key `{}`, so `{}` could never fire",
+                    short.0, short.1, long.0, long.1, long.1
+                ));
+            }
+        }
     }
+
+    Ok(())
 }
 
 /// Writes each `[keymap]` entry over its action's default keys.
@@ -332,11 +467,170 @@ mod tests {
     const QUIT: Action = Action {
         name: "quit",
         default_keys: &["q", "<C-c>"],
+        group: "General",
+        description: "quit",
     };
     const TOP: Action = Action {
         name: "top",
         default_keys: &["gg"],
+        group: "Move",
+        description: "go to the first row",
     };
+
+    fn press_all(keymap: &Keymap, pending: &mut Pending, text: &str) -> Option<Fired> {
+        let mut last = None;
+        for event in seq(text).events() {
+            last = keymap.press(pending, &event);
+        }
+        last
+    }
+
+    #[test]
+    fn press_matches_the_events_a_terminal_sends() {
+        let cases = [
+            ("", KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
+            (
+                "[keymap]\nquit = [\"G\"]\n",
+                KeyEvent::new(KeyCode::Char('G'), KeyModifiers::SHIFT),
+            ),
+            (
+                "[keymap]\nquit = [\"<S-Tab>\"]\n",
+                KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT),
+            ),
+        ];
+        for case @ (config, event) in cases {
+            let keymap = keymap(config).unwrap();
+
+            let fired = keymap.press(&mut Pending::default(), &event);
+
+            assert_eq!(fired, Some(self::fired(&QUIT, None)), "{case:?}");
+        }
+    }
+
+    fn fired(action: &'static Action, count: Option<usize>) -> Fired {
+        Fired {
+            action,
+            count: count.and_then(NonZeroUsize::new),
+        }
+    }
+
+    #[test]
+    fn sequences_fire_on_their_last_key() {
+        let keymap = keymap("").unwrap();
+
+        let mut pending = Pending::default();
+        assert_eq!(press_all(&keymap, &mut pending, "g"), None);
+        assert_eq!(pending.keys, [seq("g").0[0]]);
+
+        let cases = [
+            ("gg", Some(fired(&TOP, None))),
+            ("gx", None),
+            ("g<C-c>", Some(fired(&QUIT, None))),
+        ];
+        for (text, expected) in cases {
+            let mut pending = Pending::default();
+            assert_eq!(press_all(&keymap, &mut pending, text), expected, "{text}");
+            assert!(pending.keys.is_empty(), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_count_prefixes_the_action() {
+        let keymap = keymap("").unwrap();
+        let cases = [
+            ("5gg", fired(&TOP, Some(5))),
+            ("12gg", fired(&TOP, Some(12))),
+            ("0gg", fired(&TOP, None)),
+            ("5<Esc>gg", fired(&TOP, None)),
+        ];
+        for (text, expected) in cases {
+            let mut pending = Pending::default();
+            assert_eq!(
+                press_all(&keymap, &mut pending, text),
+                Some(expected),
+                "{text}"
+            );
+        }
+
+        let mut pending = Pending::default();
+        assert_eq!(press_all(&keymap, &mut pending, "0"), None);
+        assert_eq!(pending.count, None);
+    }
+
+    #[test]
+    fn a_huge_count_saturates() {
+        let keymap = keymap("").unwrap();
+        let mut pending = Pending::default();
+        let text = format!("{}gg", "9".repeat(40));
+        assert_eq!(
+            press_all(&keymap, &mut pending, &text),
+            Some(fired(&TOP, Some(usize::MAX)))
+        );
+    }
+
+    #[test]
+    fn a_sequence_that_starts_another_is_an_error() {
+        let message = keymap("[keymap]\nquit = [\"g\"]\n")
+            .unwrap_err()
+            .to_string();
+        for part in ["`quit`", "`top`", "`g`", "`gg`"] {
+            assert!(message.contains(part), "{part}: {message}");
+        }
+    }
+
+    #[test]
+    fn the_same_keys_on_two_actions_is_an_error() {
+        let message = keymap("[keymap]\nquit = [\"gg\"]\n")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            message.contains("`quit`") && message.contains("`top`"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn a_sequence_starting_with_a_digit_is_an_error() {
+        let message = keymap("[keymap]\nquit = [\"5x\"]\n")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            message.contains("`quit`") && message.contains("count"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn bindings_list_every_action_in_registration_order() {
+        let listed = |keymap: &Keymap| -> Vec<(&str, Vec<String>)> {
+            keymap
+                .bindings()
+                .map(|(action, keys)| (action.name, shown(keys)))
+                .collect()
+        };
+
+        let defaults = keymap("").unwrap();
+        assert_eq!(
+            listed(&defaults),
+            [
+                ("quit", vec!["q".to_owned(), "<C-c>".to_owned()]),
+                ("top", vec!["gg".to_owned()]),
+            ]
+        );
+
+        let remapped = keymap("[keymap]\nquit = []\ntop = [\"t\"]\n").unwrap();
+        assert_eq!(
+            listed(&remapped),
+            [("quit", vec![]), ("top", vec!["t".to_owned()])]
+        );
+    }
+
+    #[test]
+    fn a_sequence_types_its_own_key_events() {
+        let sequence = seq("<C-d>G");
+        let keys: Vec<Key> = sequence.events().map(|event| Key::from(&event)).collect();
+        assert_eq!(keys, sequence.0);
+    }
 
     fn seq(text: &str) -> KeySequence {
         text.parse().unwrap()
@@ -415,6 +709,8 @@ mod tests {
         let again = Action {
             name: "quit",
             default_keys: &[],
+            group: "General",
+            description: "quit",
         };
         let again: &'static Action = Box::leak(Box::new(again));
         let _ = Keymap::load(&mut Config::new(""), &[&QUIT, again]);
@@ -458,28 +754,5 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(message.contains("line 2"), "{message}");
-    }
-
-    #[test]
-    fn single_key_presses_find_their_action() {
-        let defaults = keymap("").unwrap();
-        let q = KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE);
-        let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
-        assert_eq!(defaults.action_for(&q), Some(&QUIT));
-        assert_eq!(defaults.action_for(&ctrl_c), Some(&QUIT));
-
-        let remapped = keymap("[keymap]\nquit = [\"G\"]\n").unwrap();
-        let shift_g = KeyEvent::new(KeyCode::Char('G'), KeyModifiers::SHIFT);
-        assert_eq!(remapped.action_for(&shift_g), Some(&QUIT));
-
-        let shift_tab_keymap = keymap("[keymap]\nquit = [\"<S-Tab>\"]\n").unwrap();
-        let shift_tab = KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT);
-        assert_eq!(shift_tab_keymap.action_for(&shift_tab), Some(&QUIT));
-    }
-
-    #[test]
-    fn a_longer_sequence_does_not_match_its_first_key() {
-        let g = KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE);
-        assert_eq!(keymap("").unwrap().action_for(&g), None);
     }
 }

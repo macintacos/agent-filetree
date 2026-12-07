@@ -13,4 +13,4 @@ expression: terminal.backend()
 "                                        "
 "                                        "
 "                                        "
-"q quit                                  "
+"? help  q quit                          "

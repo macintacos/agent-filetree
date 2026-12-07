@@ -141,3 +141,10 @@ feature's `keymap::Action` constants. `Config::finish` rejects any table no feat
 and any bad key or value exits 1, naming the file and line. Sections of features not built
 yet live in `src/settings.rs` until their features land. The keys are listed in
 [config.md](config.md).
+
+`app::actions()` collects each feature module's `ACTIONS` for `Keymap::load`.
+`Keymap::press` matches each key against `App`'s pending keys and count, and fires an
+action once a sequence completes; `App::perform` hands the action to each feature module
+in turn. `src/ui/help.rs` draws the `?` help overlay from the keymap's bindings. Before
+each redraw, the event loop submits the tree's new scan requests, so folders a key or
+event expands get their sizes and line counts.

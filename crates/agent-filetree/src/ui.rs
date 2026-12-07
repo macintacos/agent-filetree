@@ -1,5 +1,6 @@
 //! Rendering the companion's regions.
 
+mod help;
 mod tree_view;
 
 use std::ffi::OsStr;
@@ -15,6 +16,7 @@ use ratatui::widgets::Paragraph;
 use serde::Deserialize;
 
 use crate::app::{self, App};
+use crate::ui::help::Help;
 use crate::ui::tree_view::TreeView;
 
 /// `[feed]`: the activity feed's rows.
@@ -36,8 +38,10 @@ impl Section for Feed {
     const NAME: &'static str = "feed";
 }
 
-/// Draws the header, tree, activity feed and footer; `now` dates the tree's ages.
-pub fn draw(frame: &mut Frame, app: &App, now: SystemTime) {
+/// Draws the header, tree, activity feed and footer, and the help overlay over them when it is
+/// open; `now` dates the tree's ages. Records the tree area's height with `App::set_viewport`,
+/// so scrolling knows the page size.
+pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     let [header, tree, feed, footer] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Fill(1),
@@ -48,6 +52,7 @@ pub fn draw(frame: &mut Frame, app: &App, now: SystemTime) {
 
     // tests/it/lifecycle.rs waits for this name as its first-frame signal.
     frame.render_widget(Paragraph::new(root_name(app.root())), header);
+    app.set_viewport(usize::from(tree.height));
     frame.render_widget(
         TreeView {
             tree: app.tree(),
@@ -60,15 +65,29 @@ pub fn draw(frame: &mut Frame, app: &App, now: SystemTime) {
         tree,
     );
     frame.render_widget(Paragraph::new("No activity yet"), feed);
-    frame.render_widget(Paragraph::new(quit_hint(app.keymap())), footer);
+    frame.render_widget(Paragraph::new(key_hint(app.keymap())), footer);
+
+    if app.is_help_open() {
+        frame.render_widget(
+            Help {
+                keymap: app.keymap(),
+                glyphs: app.glyphs(),
+            },
+            frame.area(),
+        );
+    }
 }
 
-/// The quit action's first key and name, or nothing when it has no key.
-fn quit_hint(keymap: &Keymap) -> String {
-    keymap
-        .keys(&app::QUIT)
-        .first()
-        .map_or_default(|key| format!("{key} {}", app::QUIT.name))
+/// The help and quit actions' first keys and names, leaving out one with no key.
+fn key_hint(keymap: &Keymap) -> String {
+    [&app::HELP, &app::QUIT]
+        .into_iter()
+        .filter_map(|action| {
+            let key = keymap.keys(action).first()?;
+            Some(format!("{key} {}", action.name))
+        })
+        .collect::<Vec<_>>()
+        .join("  ")
 }
 
 /// The root's final component (the whole path for `/`), printable.
@@ -93,14 +112,15 @@ mod tests {
     use agent_filetree::keymap::Keymap;
     use agent_filetree::theme::GlyphSet;
     use agent_filetree::tree::{SortOrder, Tree};
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
     use super::{Feed, draw, root_name};
-    use crate::app::{ACTIONS, App, Sections};
+    use crate::app::{App, Sections, actions, flow_for_input};
     use crate::test_fs::{self, MemFs};
 
-    fn render(app: &App) -> Terminal<TestBackend> {
+    fn render(app: &mut App) -> Terminal<TestBackend> {
         let mut terminal = Terminal::new(TestBackend::new(40, 12)).unwrap();
         terminal
             .draw(|frame| draw(frame, app, test_fs::now()))
@@ -108,8 +128,8 @@ mod tests {
         terminal
     }
 
-    fn app_with_config(tree: Tree, text: &str) -> App {
-        let keymap = Keymap::load(&mut Config::new(text), ACTIONS).unwrap();
+    pub(super) fn app_with_config(tree: Tree, text: &str) -> App {
+        let keymap = Keymap::load(&mut Config::new(text), &actions()).unwrap();
         App::new(
             tree,
             GlyphSet::Text,
@@ -126,14 +146,26 @@ mod tests {
 
     #[test]
     fn draws_the_four_regions() {
-        let terminal = render(&app(test_fs::fixture()));
+        let terminal = render(&mut app(test_fs::fixture()));
 
         insta::assert_snapshot!(terminal.backend());
     }
 
     #[test]
+    fn drawing_sizes_the_scroll_to_the_tree_area() {
+        let mut app = app(test_fs::fixture());
+        let go_to_bottom = Event::Key(KeyEvent::new(KeyCode::Char('G'), KeyModifiers::NONE));
+
+        render(&mut app);
+        flow_for_input(&mut app, &go_to_bottom, &MemFs::default());
+
+        // 12 rows less the header, the default 5-row feed and the footer.
+        assert_eq!(app.offset(), app.rows().len() - 5);
+    }
+
+    #[test]
     fn footer_shows_the_remapped_quit_key() {
-        let terminal = render(&app_with_config(
+        let terminal = render(&mut app_with_config(
             test_fs::fixture(),
             "[keymap]\nquit = [\"x\"]\n",
         ));
@@ -144,11 +176,24 @@ mod tests {
     }
 
     #[test]
+    fn footer_leaves_out_an_unbound_help_key() {
+        let terminal = render(&mut app_with_config(
+            test_fs::fixture(),
+            "[keymap]\nhelp = []\n",
+        ));
+
+        let footer = terminal.backend().to_string();
+        let footer = footer.lines().last().unwrap();
+        assert!(footer.contains("q quit"), "{footer}");
+        assert!(!footer.contains("help"), "{footer}");
+    }
+
+    #[test]
     fn header_drops_control_characters_from_the_root_name() {
         let root = PathBuf::from("/work/evil\u{1b}[2Jname");
         let tree = Tree::new(&root, SortOrder::default(), &MemFs::default()).unwrap();
 
-        let terminal = render(&app(tree));
+        let terminal = render(&mut app(tree));
 
         let text = terminal.backend().to_string();
         assert!(!text.contains('\u{1b}'), "{text}");

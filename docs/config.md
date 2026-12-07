@@ -13,6 +13,26 @@ nothing. Copy the keys you want to change.
 
 ```toml
 [keymap]
+down = ["j"]
+up = ["k"]
+top = ["gg"]
+bottom = ["G"]
+half_page_down = ["<C-d>"]
+half_page_up = ["<C-u>"]
+scroll_down = ["<C-e>"]
+scroll_up = ["<C-y>"]
+close_node = ["h"]
+open = ["l", "<CR>"]
+navigate_up = ["-"]
+fold_close = ["zc"]
+fold_open = ["zo"]
+fold_toggle = ["za"]
+expand_all = ["zR"]
+collapse_all = ["zM"]
+sort_by_name = ["on"]
+sort_by_git_status = ["og"]
+sort_by_modified = ["om"]
+help = ["?"]
 quit = ["q", "<C-c>"]
 
 [theme]
@@ -62,7 +82,33 @@ default keys:
 
 | Action | Default keys | Does |
 | --- | --- | --- |
+| `down` | `j` | moves the cursor down |
+| `up` | `k` | moves the cursor up |
+| `top` | `gg` | moves the cursor to the first row, or to row _count_ |
+| `bottom` | `G` | moves the cursor to the last row, or to row _count_ |
+| `half_page_down` | `<C-d>` | scrolls the view and the cursor down half the view |
+| `half_page_up` | `<C-u>` | scrolls the view and the cursor up half the view |
+| `scroll_down` | `<C-e>` | scrolls the view down a row; the cursor moves only to stay on screen |
+| `scroll_up` | `<C-y>` | scrolls the view up a row; the cursor moves only to stay on screen |
+| `close_node` | `h` | collapses the folder under the cursor, or moves to its parent folder |
+| `open` | `l`, `<CR>` | expands the folder under the cursor; does nothing on a file until the preview lands (EXC-2487) |
+| `navigate_up` | `-` | roots the tree one folder up; does nothing at `/` |
+| `fold_close` | `zc` | collapses the folder under the cursor, or its parent folder and moves there |
+| `fold_open` | `zo` | expands the folder under the cursor |
+| `fold_toggle` | `za` | expands or collapses the folder under the cursor; on a file, as `zc` |
+| `expand_all` | `zR` | expands every folder, within the depth and folder limits |
+| `collapse_all` | `zM` | collapses every folder |
+| `sort_by_name` | `on` | sorts by name |
+| `sort_by_git_status` | `og` | sorts by git status, falling back to name order until EXC-2476 supplies statuses |
+| `sort_by_modified` | `om` | sorts by modified time |
+| `help` | `?` | opens the help overlay, which lists every key action by group; any key closes it and does nothing else |
 | `quit` | `q`, `<C-c>` | leaves the companion |
+
+Digits typed before an action's keys are a count, such as `5j` or `10G`. A count starts
+with `1` to `9`, so `0` alone is a key. Counts apply to the Move actions only; the others
+ignore them. A count moves `j` and `k` that many rows, and `<C-e>` and `<C-y>` scroll that
+many rows. A count on `<C-d>` or `<C-u>` scrolls that many rows for that press only, and
+later presses scroll half the view again, unlike vim's `'scroll'` option.
 
 An entry under `[keymap]` replaces that action's default keys rather than adding to them,
 so `quit = ["x"]` makes `x` the only quit key, and `quit = []` unbinds it.
@@ -72,9 +118,10 @@ so `quit = ["x"]` makes `x` the only quit key, and `quit = []` unbinds it.
 Keys are written in vim's notation, one string per key sequence:
 
 - A plain character is that key, and its case matters: `G` is Shift+g. Several keys in one
-  string are a sequence pressed in order, such as `gg` or `g<Tab>`. A sequence of more
-  than one key is accepted but doesn't fire until EXC-2474's sequence matching lands, so
-  bind single keys until then.
+  string are a sequence pressed in order, such as `gg` or `g<Tab>`. A sequence fires on
+  its last key, and a key that continues no sequence starts over, tried on its own. A
+  sequence that equals or starts another bound sequence is an error, since the longer one
+  could never fire, and so is one that starts with `1` to `9`, which types a count.
 - A named key goes in angle brackets, case ignored: `<Esc>`, `<CR>` (or `<Enter>`,
   `<Return>`), `<Tab>`, `<BS>` (or `<Backspace>`), `<Space>`, `<Del>` (or `<Delete>`),
   `<Insert>`, `<Up>`, `<Down>`, `<Left>`, `<Right>`, `<Home>`, `<End>`, `<PageUp>`,
