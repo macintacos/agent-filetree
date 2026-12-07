@@ -75,7 +75,8 @@ viewer, peek
 (Focus is already a term), active pane, current window
 
 **Branch row**: The row showing the root's branch or detached HEAD, its commits ahead of
-and behind its upstream, and the dirty count. _Avoid_: Status line, which is F13's
+and behind its upstream, and the count of changed entries. _Avoid_: Status line (the
+Git/GitHub status line, a different row)
 
 ### Tree
 

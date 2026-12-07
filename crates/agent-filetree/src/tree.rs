@@ -514,6 +514,12 @@ impl Tree {
         self.resort();
     }
 
+    /// The git status snapshot, keyed by root-relative path.
+    #[must_use]
+    pub fn git_statuses(&self) -> &HashMap<PathBuf, GitStatus> {
+        &self.statuses
+    }
+
     /// Replaces the git status snapshot, keyed by root-relative path.
     pub fn set_git_statuses(&mut self, statuses: HashMap<PathBuf, GitStatus>) {
         self.statuses = statuses;

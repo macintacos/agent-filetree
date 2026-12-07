@@ -1,7 +1,5 @@
 //! The file tree: one row per visible node, with icons, guides and right-aligned columns.
 
-use std::collections::HashMap;
-use std::path::PathBuf;
 use std::time::SystemTime;
 
 use agent_filetree::git_status::LineCounts;
@@ -14,7 +12,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Widget;
 
-use crate::app::Marks;
+use crate::app::{Marks, RepoView};
 use crate::ui::printable;
 
 /// Draws `rows[offset..]` that fit the area, highlighting `cursor`.
@@ -32,14 +30,13 @@ pub struct TreeView<'a> {
     pub matcher: Option<&'a Matcher>,
     /// Shades the marked rows.
     pub marks: &'a Marks,
-    /// Root-relative line counts of changed files; `None` outside a repo, which hides the
-    /// Git and Diff columns.
-    pub line_counts: Option<&'a HashMap<PathBuf, LineCounts>>,
+    /// The last read of the root; `None` outside a repo, which hides the Git and Diff columns.
+    pub repo: Option<&'a RepoView>,
 }
 
 impl Widget for TreeView<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
-        let columns = columns_for_width(area.width, &offered(self.line_counts));
+        let columns = columns_for_width(area.width, &offered(self.repo));
         let columns_width: u16 = columns.iter().map(|column| column.width() + 1).sum();
         let name_width = area.width.saturating_sub(columns_width);
 
@@ -149,8 +146,8 @@ impl TreeView<'_> {
                 },
             ),
             (Column::Diff(_), Kind::File) => self
-                .line_counts
-                .and_then(|counts| counts.get(&self.tree.relative_path(id)))
+                .repo
+                .and_then(|repo| repo.line_counts.get(&self.tree.relative_path(id)))
                 .map_or_default(|&counts| diff_line(counts)),
             (Column::Diff(_), _) => Line::default(),
         }
@@ -200,25 +197,18 @@ impl Column {
 
 /// The columns the tree can fill, most important first: Git only in a repo, and Diff only
 /// when some file has line counts.
-fn offered(line_counts: Option<&HashMap<PathBuf, LineCounts>>) -> Vec<Column> {
-    let git = line_counts.map(|counts| {
-        let widest = counts
-            .values()
-            .map(|&counts| diff_line(counts).width())
-            .max();
-        let diff = widest.map(|width| Column::Diff(u16::try_from(width).unwrap_or(u16::MAX)));
-        [Some(Column::Git), diff]
-    });
-
-    git.into_iter()
-        .flatten()
-        .flatten()
-        .chain([Column::Modified, Column::Lines, Column::Size])
-        .collect()
+fn offered(repo: Option<&RepoView>) -> Vec<Column> {
+    let mut columns = Vec::new();
+    if let Some(repo) = repo {
+        columns.push(Column::Git);
+        columns.extend(repo.diff_width.map(Column::Diff));
+    }
+    columns.extend([Column::Modified, Column::Lines, Column::Size]);
+    columns
 }
 
 /// `+added -deleted`, each side left out when zero.
-fn diff_line(counts: LineCounts) -> Line<'static> {
+pub fn diff_line(counts: LineCounts) -> Line<'static> {
     let added = (counts.added > 0).then(|| {
         Span::styled(
             format!("+{}", format_lines(counts.added)),
@@ -326,7 +316,7 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::time::{Duration, Instant};
 
-    use agent_filetree::git_status::LineCounts;
+    use agent_filetree::git_status::{Branch, Head, LineCounts};
     use agent_filetree::search::Syntax;
     use agent_filetree::theme::{self, GlyphSet};
     use agent_filetree::tree::GitStatus;
@@ -353,6 +343,15 @@ mod tests {
         render_counted(tree, glyphs, width, matcher, &HashMap::new())
     }
 
+    fn repo_view(line_counts: HashMap<PathBuf, LineCounts>) -> RepoView {
+        let branch = Branch {
+            head: Head::Branch("main".into()),
+            ahead_behind: None,
+            dirty: 0,
+        };
+        RepoView::new(branch, line_counts)
+    }
+
     fn render_counted(
         tree: &Tree,
         glyphs: GlyphSet,
@@ -361,6 +360,7 @@ mod tests {
         line_counts: &HashMap<PathBuf, LineCounts>,
     ) -> Terminal<TestBackend> {
         let rows = tree.visible_rows();
+        let repo = repo_view(line_counts.clone());
         let mut terminal = Terminal::new(TestBackend::new(width, 20)).unwrap();
         terminal
             .draw(|frame| {
@@ -374,7 +374,7 @@ mod tests {
                         now: test_fs::now(),
                         matcher,
                         marks: &Marks::default(),
-                        line_counts: Some(line_counts),
+                        repo: Some(&repo),
                     },
                     frame.area(),
                 );
@@ -519,7 +519,7 @@ mod tests {
                         now: test_fs::now(),
                         matcher: None,
                         marks: app.marks(),
-                        line_counts: Some(&HashMap::new()),
+                        repo: Some(&repo_view(HashMap::new())),
                     },
                     frame.area(),
                 );
@@ -662,9 +662,12 @@ mod tests {
         let (_, counts) = git_fixture();
 
         assert_eq!(offered(None), [Modified, Lines, Size]);
-        assert_eq!(offered(Some(&HashMap::new())), [Git, Modified, Lines, Size]);
         assert_eq!(
-            offered(Some(&counts)),
+            offered(Some(&repo_view(HashMap::new()))),
+            [Git, Modified, Lines, Size]
+        );
+        assert_eq!(
+            offered(Some(&repo_view(counts))),
             [Git, Diff(6), Modified, Lines, Size]
         );
     }
@@ -746,6 +749,7 @@ mod tests {
         let rows = tree.visible_rows();
         assert_eq!(rows.len(), 20_000);
         let matcher = Matcher::new("f1", Syntax::Literal).unwrap();
+        let repo = repo_view(HashMap::new());
         let mut terminal = Terminal::new(TestBackend::new(80, 40)).unwrap();
         let offsets = (0..rows.len()).step_by(97).chain([rows.len() - 40]);
 
@@ -766,7 +770,7 @@ mod tests {
                                         now: test_fs::now(),
                                         matcher: Some(&matcher),
                                         marks: &Marks::default(),
-                                        line_counts: Some(&HashMap::new()),
+                                        repo: Some(&repo),
                                     },
                                     frame.area(),
                                 );

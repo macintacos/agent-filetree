@@ -99,6 +99,39 @@ fn a_folder_outside_any_repo_reads_as_none() {
 }
 
 #[test]
+fn a_repo_with_no_commits_reads_its_branch_and_entries() {
+    let dir = tempfile::tempdir().unwrap();
+    ok(dir.path(), &["init", "-q", "-b", "main"]);
+    fs::write(dir.path().join("a.txt"), "a\n").unwrap();
+
+    let repo = read_repo(dir.path());
+
+    assert_eq!(repo.branch.head, Head::Branch("main".into()));
+    assert_eq!(
+        repo.statuses.get(Path::new("a.txt")),
+        Some(&GitStatus::Untracked)
+    );
+    assert!(repo.line_counts.is_empty());
+}
+
+#[test]
+fn a_folder_holding_only_ignored_files_marks_each_file() {
+    let repo = fixture_repo();
+    let dir = repo.path();
+    fs::write(dir.join(".gitignore"), "*.log\n").unwrap();
+    fs::create_dir(dir.join("logs")).unwrap();
+    fs::write(dir.join("logs/a.log"), "a\n").unwrap();
+
+    let repo = read_repo(dir);
+
+    assert_eq!(
+        repo.statuses.get(Path::new("logs/a.log")),
+        Some(&GitStatus::Ignored)
+    );
+    assert_eq!(repo.statuses.get(Path::new("logs")), None);
+}
+
+#[test]
 fn reading_leaves_the_index_untouched() {
     let repo = fixture_repo();
     let dir = repo.path();

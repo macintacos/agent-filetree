@@ -286,8 +286,9 @@ pub const ERROR: Style = Style::new().fg(Color::Red);
 /// Text that flags something that may not work, such as an untested `OpenCode` version.
 pub const WARNING: Style = Style::new().fg(Color::Yellow);
 
-/// Lines a changed file adds, and the deleted count beside them.
+/// The Diff column's added count.
 pub const DIFF_ADDED: Style = Style::new().fg(Color::Green);
+/// The Diff column's deleted count.
 pub const DIFF_DELETED: Style = Style::new().fg(Color::Red);
 /// The branch row's branch glyph and name.
 pub const BRANCH: Style = Style::new().fg(Color::Magenta);

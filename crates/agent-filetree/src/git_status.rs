@@ -10,11 +10,13 @@ use std::time::Duration;
 
 use crate::tree::{GitStatus, status_rank};
 
-/// Runs git in a folder and returns its stdout; `commits::run_git` outside tests.
+/// Runs git in a folder and returns its stdout, as [`crate::commits::run_git`] does.
 pub type GitRunner = fn(&Path, &[&str]) -> anyhow::Result<Vec<u8>>;
 
+/// One read of the repo holding the root: its branch, and each path's status and line counts, root-relative.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Repo {
+    /// HEAD, its upstream distance and the count of changed entries.
     pub branch: Branch,
     /// Root-relative; a folder carries its strongest entry's status.
     pub statuses: HashMap<PathBuf, GitStatus>,
@@ -22,6 +24,7 @@ pub struct Repo {
     pub line_counts: HashMap<PathBuf, LineCounts>,
 }
 
+/// What the branch row shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Branch {
     pub head: Head,
@@ -31,13 +34,16 @@ pub struct Branch {
     pub dirty: usize,
 }
 
+/// What HEAD points at.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Head {
+    /// A branch's short name, such as main.
     Branch(String),
     /// The commit's first seven hex digits.
     Detached(String),
 }
 
+/// Lines a file adds and deletes against HEAD.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LineCounts {
     pub added: u64,
@@ -70,6 +76,7 @@ pub fn parse_status(porcelain: &[u8]) -> (Branch, Vec<(PathBuf, GitStatus)>) {
         let entry = match record.first() {
             Some(b'1') => field(record, 9).map(|(xy, path)| (ordinary(xy), path)),
             Some(b'2') => {
+                // A rename's original path follows as its own field.
                 records.next();
                 field(record, 10).map(|(_, path)| (GitStatus::Renamed, path))
             }
@@ -102,7 +109,8 @@ pub fn parse_status(porcelain: &[u8]) -> (Branch, Vec<(PathBuf, GitStatus)>) {
     )
 }
 
-/// `git diff --numstat -z` output, repo-relative; a rename keys by its new path.
+/// `git diff --numstat -z` output, repo-relative; a rename keys by its new path, and
+/// binary or zero/zero lines (a pure rename or mode change) are left out.
 #[must_use]
 pub fn parse_numstat(numstat: &[u8]) -> Vec<(PathBuf, LineCounts)> {
     let mut counts = Vec::new();
@@ -115,12 +123,15 @@ pub fn parse_numstat(numstat: &[u8]) -> Vec<(PathBuf, LineCounts)> {
             continue;
         };
         let path = if path.is_empty() {
+            // A rename: old path, then new.
             fields.next();
             fields.next().unwrap_or_default()
         } else {
             path
         };
-        if let (Some(added), Some(deleted)) = (number(added), number(deleted)) {
+        if let (Some(added), Some(deleted)) = (number(added), number(deleted))
+            && (added, deleted) != (0, 0)
+        {
             counts.push((path_from(path), LineCounts { added, deleted }));
         }
     }
@@ -137,6 +148,7 @@ pub fn root_statuses(
 ) -> HashMap<PathBuf, GitStatus> {
     // ponytail: folders only roll up, so the files inside a wholly untracked or ignored
     // folder carry no letter; pass git's whole-folder entries to the tree to push them down.
+    // A folder whose contents are all ignored, but which no pattern names, isn't marked whole.
     let mut statuses = HashMap::new();
     let mut give = |path: &Path, status: GitStatus| {
         statuses
@@ -170,8 +182,9 @@ pub fn root_statuses(
 ///
 /// # Errors
 ///
-/// When `git status` or `git diff` fails inside a work tree.
+/// When `git status` or `git diff-index` fails inside a work tree.
 pub fn read(root: &Path, git: GitRunner) -> anyhow::Result<Option<Repo>> {
+    // --no-optional-locks: a rewritten index reaches the watcher as a git change and asks for another read.
     let Ok(prefix) = git(root, &["--no-optional-locks", "rev-parse", "--show-prefix"]) else {
         return Ok(None);
     };
@@ -185,8 +198,9 @@ pub fn read(root: &Path, git: GitRunner) -> anyhow::Result<Option<Repo>> {
             "--porcelain=v2",
             "-z",
             "--branch",
+            // Explicit, to override the user's status.* config.
             "--untracked-files=normal",
-            "--ignored=traditional",
+            "--ignored=matching",
             "--renames",
         ],
     )?;
@@ -246,8 +260,8 @@ impl GitReader {
         let (jobs, queue) = mpsc::channel::<PathBuf>();
         let (results, reads) = mpsc::channel();
 
-        // ponytail: reads the whole repo per burst and per poll; reach for git's fsmonitor
-        // or untracked cache if a large repo lags.
+        // ponytail: reads the whole repo per burst and per poll; `--ignored` bypasses the
+        // untracked cache, so read ignored entries less often if a large repo lags.
         let worker = thread::spawn(move || {
             let mut current: Option<PathBuf> = None;
             let mut last: Option<Option<Repo>> = None;
@@ -339,6 +353,8 @@ fn path_from(bytes: &[u8]) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
 
     const SAMPLE: &[u8] = b"# branch.oid 1234567890abcdef1234567890abcdef12345678\0\
@@ -448,6 +464,49 @@ u UU N... 100644 100644 100644 100644 eeee ffff 0000 conflict.txt\0\
                 ),
             ])
         );
+    }
+
+    fn path_bytes() -> impl Strategy<Value = Vec<u8>> {
+        proptest::collection::vec(any::<u8>().prop_filter("no NUL", |&b| b != 0), 1..40)
+    }
+
+    proptest! {
+        #[test]
+        fn any_bytes_parse_without_panicking(bytes in any::<Vec<u8>>()) {
+            let _ = parse_status(&bytes);
+            let _ = parse_numstat(&bytes);
+        }
+
+        #[test]
+        fn any_path_survives_an_ordinary_record(path in path_bytes()) {
+            let record = [b"1 .M N... 100644 100644 100644 aaaa aaaa ".as_slice(), &path].concat();
+            prop_assert_eq!(parse_status(&record).1, vec![(path_from(&path), GitStatus::Modified)]);
+        }
+
+        #[test]
+        fn any_path_survives_a_rename_record(path in path_bytes()) {
+            let record = [
+                b"2 R. N... 100644 100644 100644 dddd dddd R100 ".as_slice(),
+                &path,
+                b"\0old",
+            ]
+            .concat();
+            prop_assert_eq!(parse_status(&record).1, vec![(path_from(&path), GitStatus::Renamed)]);
+        }
+
+        #[test]
+        fn any_path_survives_a_numstat_rename(path in path_bytes()) {
+            let line = [b"1\t2\t\0old\0".as_slice(), &path, b"\0"].concat();
+            prop_assert_eq!(
+                parse_numstat(&line),
+                vec![(path_from(&path), LineCounts { added: 1, deleted: 2 })]
+            );
+        }
+    }
+
+    #[test]
+    fn numstat_leaves_out_a_change_with_no_lines() {
+        assert_eq!(parse_numstat(b"0\t0\tscript.sh\0"), vec![]);
     }
 
     #[test]

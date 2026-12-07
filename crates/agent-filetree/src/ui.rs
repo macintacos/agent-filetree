@@ -7,6 +7,8 @@ mod preview_view;
 mod search;
 mod tree_view;
 
+pub use tree_view::diff_line;
+
 use std::ffi::OsStr;
 use std::num::NonZeroU16;
 use std::path::Path;
@@ -63,7 +65,7 @@ impl Section for Feed {
 pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     let [header, branch, tree, feed, footer] = Layout::vertical([
         Constraint::Length(1),
-        Constraint::Length(u16::from(app.branch().is_some())),
+        Constraint::Length(u16::from(app.repo().is_some())),
         Constraint::Fill(1),
         Constraint::Length(app.feed_height().get()),
         Constraint::Length(1),
@@ -71,8 +73,8 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     .areas(frame.area());
 
     draw_header(frame, app, header);
-    if let Some(head) = app.branch() {
-        frame.render_widget(branch_line(app.glyphs(), head), branch);
+    if let Some(repo) = app.repo() {
+        frame.render_widget(branch_line(app.glyphs(), &repo.branch), branch);
     }
 
     let tree = if app.grep().is_list_open() {
@@ -103,7 +105,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
             now,
             matcher: app.search().matcher(),
             marks: app.marks(),
-            line_counts: app.line_counts(),
+            repo: app.repo(),
         },
         tree,
     );

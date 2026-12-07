@@ -16,6 +16,7 @@ mod sort;
 mod view;
 mod yank;
 
+pub use git::RepoView;
 pub use grep::{Grep, HitList};
 pub use jump::Jump;
 pub use marks::{MAX_MARKS, Marks};
@@ -24,12 +25,11 @@ pub use preview::Region;
 pub use prompt::{Prompt, Query};
 pub use search::Search;
 
-use std::collections::HashMap;
 use std::io;
 use std::num::{NonZeroU16, NonZeroUsize};
 use std::path::{Path, PathBuf};
 
-use agent_filetree::git_status::{Branch, GitRead, LineCounts};
+use agent_filetree::git_status::GitRead;
 use agent_filetree::grep::Grepped;
 use agent_filetree::keymap::{Action, Keymap, Pending};
 use agent_filetree::launch::Launch;
@@ -96,8 +96,7 @@ pub struct App {
     session: Option<String>,
     git_requested: bool,
     /// `Some` only while the root is in a repo.
-    branch: Option<Branch>,
-    line_counts: HashMap<PathBuf, LineCounts>,
+    repo: Option<RepoView>,
     // TODO: the activity shimmer sets this.
     animating: bool,
 }
@@ -126,8 +125,7 @@ impl App {
             connection: None,
             session: None,
             git_requested: true,
-            branch: None,
-            line_counts: HashMap::new(),
+            repo: None,
             animating: false,
         }
     }
@@ -145,14 +143,9 @@ impl App {
         self.git_requested = true;
     }
 
-    /// The root's branch; `None` outside a repo or before the first read.
-    pub fn branch(&self) -> Option<&Branch> {
-        self.branch.as_ref()
-    }
-
-    /// Root-relative line counts of changed files; `None` outside a repo.
-    pub fn line_counts(&self) -> Option<&HashMap<PathBuf, LineCounts>> {
-        self.branch.is_some().then_some(&self.line_counts)
+    /// The root's branch and line counts; `None` outside a repo or before the first read.
+    pub fn repo(&self) -> Option<&RepoView> {
+        self.repo.as_ref()
     }
 
     pub fn tree(&self) -> &Tree {
@@ -275,7 +268,8 @@ impl App {
 
     /// Lists again each changed folder whose listing shows — every shown folder after a
     /// rescan — and redraws when a listing changed, keeping the cursor on its node or, if
-    /// that went, its nearest visible ancestor.
+    /// that went, its nearest visible ancestor; any change, a rescan or a git signal asks for a
+    /// git read.
     fn apply_changes(&mut self, changes: Changes, fs: &impl Fs) -> Flow {
         let folders = if changes.rescan {
             self.tree.shown_folders()

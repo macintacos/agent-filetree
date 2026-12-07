@@ -1,26 +1,58 @@
 //! Git status reads landing in the tree.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 
-use agent_filetree::git_status::GitRead;
+use agent_filetree::git_status::{Branch, GitRead, LineCounts};
 
 use super::{App, Flow};
+use crate::ui::diff_line;
+
+/// What the last read of the shown root found, less the statuses the tree holds.
+#[derive(Debug, PartialEq, Eq)]
+pub struct RepoView {
+    pub branch: Branch,
+    /// Root-relative line counts of changed files.
+    pub line_counts: HashMap<PathBuf, LineCounts>,
+    /// The widest `+added -deleted` text; `None` when no file has counts.
+    pub diff_width: Option<u16>,
+}
+
+impl RepoView {
+    pub fn new(branch: Branch, line_counts: HashMap<PathBuf, LineCounts>) -> Self {
+        let diff_width = line_counts
+            .values()
+            .map(|&counts| u16::try_from(diff_line(counts).width()).unwrap_or(u16::MAX))
+            .max();
+        Self {
+            branch,
+            line_counts,
+            diff_width,
+        }
+    }
+}
 
 /// Stamps a read of the shown root onto the tree, keeps its branch and line counts, and
-/// redraws; a read of another root, from
-/// before a re-root, is dropped.
+/// redraws; a read matching what is already shown, or of another root from before a
+/// re-root, is ignored.
 pub(super) fn refreshed(app: &mut App, read: GitRead) -> Flow {
     if read.root != app.root() {
         return Flow::Continue;
     }
 
-    let keep = app.cursor_node();
-    let (branch, statuses, line_counts) = match read.repo {
-        Some(repo) => (Some(repo.branch), repo.statuses, repo.line_counts),
-        None => (None, HashMap::new(), HashMap::new()),
+    let (statuses, repo) = match read.repo {
+        Some(repo) => (
+            repo.statuses,
+            Some(RepoView::new(repo.branch, repo.line_counts)),
+        ),
+        None => (HashMap::new(), None),
     };
-    app.branch = branch;
-    app.line_counts = line_counts;
+    if repo == app.repo && &statuses == app.tree.git_statuses() {
+        return Flow::Continue;
+    }
+
+    let keep = app.cursor_node();
+    app.repo = repo;
     app.tree.set_git_statuses(statuses);
     app.refresh_rows(keep);
 
@@ -93,6 +125,19 @@ mod tests {
     }
 
     #[test]
+    fn a_read_matching_what_is_shown_is_ignored() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        let statuses = [("README.md", GitStatus::Modified)];
+        flow_for_event(&mut app, read(ROOT, Some(&statuses)), &fs);
+
+        let flow = flow_for_event(&mut app, read(ROOT, Some(&statuses)), &fs);
+
+        assert_eq!(flow, Flow::Continue);
+        assert_eq!(status(&app, "README.md"), Some(GitStatus::Modified));
+    }
+
+    #[test]
     fn a_read_for_another_root_is_dropped() {
         let fs = test_fs::fixture_fs();
         let mut app = app();
@@ -123,14 +168,15 @@ mod tests {
             deleted: 1,
         };
         repo.line_counts.insert(PathBuf::from("README.md"), counts);
-        assert!(app.branch().is_none() && app.line_counts().is_none());
+        assert!(app.repo().is_none());
 
         flow_for_event(&mut app, event, &fs);
 
-        assert_eq!(app.branch().unwrap().head, Head::Branch("main".into()));
-        assert_eq!(app.line_counts().unwrap()[Path::new("README.md")], counts);
+        let repo = app.repo().unwrap();
+        assert_eq!(repo.branch.head, Head::Branch("main".into()));
+        assert_eq!(repo.line_counts[Path::new("README.md")], counts);
         app.re_root(&Path::new(ROOT).join("crates"), None, &fs);
-        assert!(app.branch().is_none() && app.line_counts().is_none());
+        assert!(app.repo().is_none());
     }
 
     #[test]
@@ -146,6 +192,26 @@ mod tests {
         flow_for_event(&mut app, read(ROOT, None), &fs);
 
         assert_eq!(status(&app, "README.md"), None);
-        assert!(app.branch().is_none() && app.line_counts().is_none());
+        assert!(app.repo().is_none());
+    }
+
+    #[test]
+    fn the_diff_width_is_the_widest_files_counts() {
+        let branch = Branch {
+            head: Head::Branch("main".into()),
+            ahead_behind: None,
+            dirty: 2,
+        };
+        let counts = |added, deleted| LineCounts { added, deleted };
+        let line_counts = HashMap::from([
+            (PathBuf::from("a"), counts(12, 3)),
+            (PathBuf::from("b"), counts(1, 0)),
+        ]);
+
+        assert_eq!(
+            RepoView::new(branch.clone(), line_counts).diff_width,
+            Some(6)
+        );
+        assert_eq!(RepoView::new(branch, HashMap::new()).diff_width, None);
     }
 }

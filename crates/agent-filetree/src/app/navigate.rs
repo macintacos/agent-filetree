@@ -179,8 +179,7 @@ impl App {
         };
         let keep = keep.and_then(|path| tree.find(path));
         self.tree = tree;
-        self.branch = None;
-        self.line_counts.clear();
+        self.repo = None;
         self.request_git();
 
         self.refresh_rows(keep);

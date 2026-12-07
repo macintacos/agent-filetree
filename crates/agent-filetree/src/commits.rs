@@ -1,5 +1,6 @@
 //! Resolves a commit's files: the I/O edge that turns a commit's printed SHA into the paths it
-//! changed, so the tree can badge them.
+//! changed, so the tree can badge them, and runs git for the crate with inherited `GIT_*`
+//! variables removed.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
