@@ -172,6 +172,8 @@ describe("on disk", () => {
       last = focus;
       const first = await open();
       const firstClient = await connected(paths().socket);
+      // Unread data holds back "close" after a clean EOF, which Linux sends where macOS resets.
+      expect(await nextLine(firstClient)).toBe(JSON.stringify(focus));
       const closed = new Promise((resolve) => firstClient.once("close", resolve));
       first.close();
       await closed;
