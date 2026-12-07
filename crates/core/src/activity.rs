@@ -84,6 +84,7 @@ pub enum WriteKind {
     Created,
     Modified,
     Deleted,
+    /// `paths` holds the source, then the destination.
     Moved,
 }
 

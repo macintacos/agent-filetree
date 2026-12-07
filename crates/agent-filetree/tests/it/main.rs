@@ -1,3 +1,4 @@
+mod adapter;
 mod config;
 mod lifecycle;
 mod opencode;
