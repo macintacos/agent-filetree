@@ -1,3 +1,5 @@
+//! The companion's command-line flags.
+
 use std::path::PathBuf;
 
 use clap::Parser;
@@ -11,6 +13,7 @@ pub struct Cli {
     #[arg(long, value_name = "ID")]
     pub pane: Option<String>,
     /// Exit when this process exits.
+    // kill(0) or a negative pid would probe a process group, not one process.
     #[arg(long, value_name = "PID", value_parser = clap::value_parser!(i32).range(1..))]
     pub parent_pid: Option<i32>,
     /// The directory the tree shows.

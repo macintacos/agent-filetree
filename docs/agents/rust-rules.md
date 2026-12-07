@@ -35,4 +35,5 @@ and draws each frame.
   call `Fs::read_dir` synchronously so `reveal` can return a row; recursive walks go
   through `Scanner`.
 - **Always restore the terminal.** Every exit path, including errors and panics, calls
-  `ratatui::restore()` so the user's shell gets its normal mode back.
+  `ratatui::try_restore()` so the user's shell gets its normal mode back. Never
+  `restore()`, which panics once the pane is gone.

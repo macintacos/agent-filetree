@@ -1,14 +1,17 @@
 use std::fs::{self, File};
-use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
+use std::io::{PipeReader, PipeWriter, Read, Write};
+use std::os::fd::{AsFd, AsRawFd};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::{Arc, Mutex};
-use std::thread;
+use std::sync::mpsc;
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use nix::fcntl::{FcntlArg, FdFlag, fcntl};
 use nix::pty::{Winsize, openpty};
+use nix::sys::select::{FdSet, select};
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
+use tempfile::TempDir;
 
 const LEAVE_ALTERNATE_SCREEN: &str = "\x1b[?1049l";
 /// The header shows the root directory's name once the first frame is drawn.
@@ -17,16 +20,23 @@ const ROOT_NAME: &str = "tree-root";
 /// The companion running under a pseudo-terminal, with everything it writes collected.
 struct Companion {
     child: Child,
-    terminal: File,
-    output: Arc<Mutex<Vec<u8>>>,
-    sandbox: PathBuf,
+    terminal: Option<File>,
+    reader: Option<Reader>,
+    chunks: mpsc::Receiver<Vec<u8>>,
+    output: Vec<u8>,
+    sandbox: TempDir,
+}
+
+/// The thread copying the pty's output into `chunks`; dropping `stop` ends it.
+struct Reader {
+    stop: PipeWriter,
+    thread: JoinHandle<()>,
 }
 
 impl Companion {
-    fn start(test: &str, args: &[&str], env: &[(&str, &str)]) -> Self {
-        let sandbox = Path::new(env!("CARGO_TARGET_TMPDIR")).join(test);
-        let _ = fs::remove_dir_all(&sandbox);
-        fs::create_dir_all(sandbox.join(ROOT_NAME)).unwrap();
+    fn start(args: &[&str], env: &[(&str, &str)]) -> Self {
+        let sandbox = tempfile::tempdir().unwrap();
+        fs::create_dir(sandbox.path().join(ROOT_NAME)).unwrap();
         let size = Winsize {
             ws_row: 24,
             ws_col: 80,
@@ -34,12 +44,18 @@ impl Companion {
             ws_ypixel: 0,
         };
         let pty = openpty(Some(&size), None).unwrap();
+        // openpty leaves the master inheritable; a companion holding it could never see a hangup.
+        fcntl(
+            pty.master.as_raw_fd(),
+            FcntlArg::F_SETFD(FdFlag::FD_CLOEXEC),
+        )
+        .unwrap();
         let mut command = Command::new(env!("CARGO_BIN_EXE_agent-filetree"));
         command
             .arg("--root")
-            .arg(sandbox.join(ROOT_NAME))
+            .arg(sandbox.path().join(ROOT_NAME))
             .args(args)
-            .env("XDG_STATE_HOME", sandbox.join("state"))
+            .env("XDG_STATE_HOME", sandbox.path().join("state"))
             .envs(env.iter().copied())
             .stdin(Stdio::from(pty.slave.try_clone().unwrap()))
             .stdout(Stdio::from(pty.slave.try_clone().unwrap()))
@@ -48,41 +64,39 @@ impl Companion {
         // Closes this process's copies of the pty's child end, so the reader sees EOF when the companion exits.
         drop(command);
         let terminal = File::from(pty.master);
-        let output = Arc::new(Mutex::new(Vec::new()));
-        let (mut reader, sink) = (terminal.try_clone().unwrap(), Arc::clone(&output));
-        thread::spawn(move || {
-            let mut buf = [0u8; 4096];
-            while let Ok(n @ 1..) = reader.read(&mut buf) {
-                sink.lock().unwrap().extend_from_slice(&buf[..n]);
-            }
-        });
+        let (stop_rx, stop) = std::io::pipe().unwrap();
+        let (sink, chunks) = mpsc::channel();
+        let master = terminal.try_clone().unwrap();
+        let thread = thread::spawn(move || copy_output(&master, &stop_rx, &sink));
         Self {
             child,
-            terminal,
-            output,
+            terminal: Some(terminal),
+            reader: Some(Reader { stop, thread }),
+            chunks,
+            output: Vec::new(),
             sandbox,
         }
     }
 
-    fn text(&self) -> String {
-        String::from_utf8_lossy(&self.output.lock().unwrap()).into_owned()
+    fn text(&mut self) -> String {
+        self.output.extend(self.chunks.try_iter().flatten());
+        String::from_utf8_lossy(&self.output).into_owned()
     }
 
     /// Waits for one word, never a phrase: ratatui's diff writes cursor moves between words.
-    fn wait_for_first_frame(&self) {
+    fn wait_for_first_frame(&mut self) {
         let deadline = Instant::now() + Duration::from_secs(5);
         while !self.text().contains(ROOT_NAME) {
-            assert!(
-                Instant::now() < deadline,
-                "no frame drawn: {:?}",
-                self.text()
-            );
-            thread::sleep(Duration::from_millis(20));
+            let left = deadline.saturating_duration_since(Instant::now());
+            let Ok(chunk) = self.chunks.recv_timeout(left) else {
+                panic!("no frame drawn: {:?}", self.text());
+            };
+            self.output.extend(chunk);
         }
     }
 
     fn press(&mut self, bytes: &[u8]) {
-        self.terminal.write_all(bytes).unwrap();
+        self.terminal.as_ref().unwrap().write_all(bytes).unwrap();
     }
 
     fn signal(&self, signal: Signal) {
@@ -93,51 +107,138 @@ impl Companion {
         .unwrap();
     }
 
+    /// Closes every handle on the pty's terminal end, as closing the split does.
+    fn hang_up(&mut self) {
+        if let Some(Reader { stop, thread }) = self.reader.take() {
+            drop(stop);
+            thread.join().unwrap();
+        }
+        self.terminal = None;
+    }
+
     fn wait_for_exit(&mut self, within: Duration) -> ExitStatus {
         let deadline = Instant::now() + within;
         loop {
             if let Some(status) = self.child.try_wait().unwrap() {
-                thread::sleep(Duration::from_millis(100)); // lets the reader drain
+                if let Some(Reader { stop, thread }) = self.reader.take() {
+                    thread.join().unwrap();
+                    drop(stop);
+                }
                 return status;
             }
             assert!(Instant::now() < deadline, "still running after {within:?}");
             thread::sleep(Duration::from_millis(20));
         }
     }
+
+    fn log(&self) -> String {
+        let logs: Vec<_> = fs::read_dir(self.sandbox.path().join("state/agent-filetree/logs"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert_eq!(logs.len(), 1, "{logs:?}");
+        let name = logs[0].file_name().unwrap().to_string_lossy().into_owned();
+        assert!(
+            name.starts_with("agent-filetree.")
+                && logs[0].extension().is_some_and(|ext| ext == "log"),
+            "{name}"
+        );
+        fs::read_to_string(&logs[0]).unwrap()
+    }
+}
+
+impl Drop for Companion {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        self.hang_up();
+    }
+}
+
+/// Copies `master`'s output to `sink` until it reaches EOF or `stop` closes.
+fn copy_output(mut master: &File, stop: &PipeReader, sink: &mpsc::Sender<Vec<u8>>) {
+    let mut buf = [0u8; 4096];
+    loop {
+        // select, not poll: macOS poll does not support tty devices.
+        let mut ready = FdSet::new();
+        ready.insert(master.as_fd());
+        ready.insert(stop.as_fd());
+        select(None, &mut ready, None, None, None).unwrap();
+        if ready.contains(stop.as_fd()) {
+            return;
+        }
+        match master.read(&mut buf) {
+            Ok(n @ 1..) => {
+                let _ = sink.send(buf[..n].to_vec());
+            }
+            _ => return,
+        }
+    }
+}
+
+/// A process killed when the test ends, pass or fail.
+struct KillOnDrop(Child);
+
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
 }
 
 fn assert_quits_and_restores(mut companion: Companion, quit: impl FnOnce(&mut Companion)) {
     companion.wait_for_first_frame();
     quit(&mut companion);
-    assert!(companion.wait_for_exit(Duration::from_secs(2)).success());
+    let status = companion.wait_for_exit(Duration::from_secs(2));
+    assert!(status.success(), "{status:?}");
     assert!(companion.text().contains(LEAVE_ALTERNATE_SCREEN));
+}
+
+fn assert_exits_cleanly_after_hangup(mut companion: Companion, quit: impl FnOnce(&mut Companion)) {
+    companion.wait_for_first_frame();
+    companion.hang_up();
+    quit(&mut companion);
+    let status = companion.wait_for_exit(Duration::from_secs(2));
+    assert!(status.success(), "{status:?}");
+    let log = companion.log();
+    assert!(!log.contains("panicked"), "{log}");
 }
 
 #[test]
 fn quits_on_q_and_restores_the_terminal() {
-    assert_quits_and_restores(Companion::start("quits_on_q", &[], &[]), |c| {
+    assert_quits_and_restores(Companion::start(&[], &[]), |c| {
         c.press(b"q");
     });
 }
 
 #[test]
 fn quits_on_ctrl_c_and_restores_the_terminal() {
-    assert_quits_and_restores(Companion::start("quits_on_ctrl_c", &[], &[]), |c| {
+    assert_quits_and_restores(Companion::start(&[], &[]), |c| {
         c.press(b"\x03");
     });
 }
 
 #[test]
 fn quits_on_sigterm_and_restores_the_terminal() {
-    assert_quits_and_restores(Companion::start("quits_on_sigterm", &[], &[]), |c| {
+    assert_quits_and_restores(Companion::start(&[], &[]), |c| {
         c.signal(Signal::SIGTERM);
     });
 }
 
 #[test]
-fn quits_on_sighup_and_restores_the_terminal() {
-    assert_quits_and_restores(Companion::start("quits_on_sighup", &[], &[]), |c| {
+fn exits_cleanly_on_sighup_after_the_terminal_hangs_up() {
+    assert_exits_cleanly_after_hangup(Companion::start(&[], &[]), |c| {
         c.signal(Signal::SIGHUP);
+    });
+}
+
+#[test]
+fn exits_cleanly_when_its_parent_dies_after_the_terminal_hangs_up() {
+    let mut parent = KillOnDrop(Command::new("sleep").arg("30").spawn().unwrap());
+    let pid = parent.0.id().to_string();
+    assert_exits_cleanly_after_hangup(Companion::start(&["--parent-pid", &pid], &[]), |_| {
+        parent.0.kill().unwrap();
+        parent.0.wait().unwrap();
     });
 }
 
@@ -147,11 +248,7 @@ fn quits_on_sighup_and_restores_the_terminal() {
     ignore = "the panic trigger exists only in debug builds"
 )]
 fn restores_the_terminal_after_a_forced_panic() {
-    let mut companion = Companion::start(
-        "restores_after_panic",
-        &[],
-        &[("AGENT_FILETREE_TEST_PANIC", "1")],
-    );
+    let mut companion = Companion::start(&[], &[("AGENT_FILETREE_TEST_PANIC", "1")]);
 
     assert!(!companion.wait_for_exit(Duration::from_secs(5)).success());
 
@@ -163,57 +260,47 @@ fn restores_the_terminal_after_a_forced_panic() {
         .find("AGENT_FILETREE_TEST_PANIC is set")
         .expect("panic message missing");
     assert!(restored < panicked, "{text:?}");
+    let log = companion.log();
+    assert!(log.contains("AGENT_FILETREE_TEST_PANIC is set"), "{log}");
 }
 
 #[test]
 fn exits_within_a_second_of_its_parent_dying() {
-    let mut parent = Command::new("sleep").arg("30").spawn().unwrap();
-    let pid = parent.id().to_string();
-    let mut companion = Companion::start("parent_dies", &["--parent-pid", &pid], &[]);
+    let mut parent = KillOnDrop(Command::new("sleep").arg("30").spawn().unwrap());
+    let pid = parent.0.id().to_string();
+    let mut companion = Companion::start(&["--parent-pid", &pid], &[]);
     companion.wait_for_first_frame();
 
-    parent.kill().unwrap();
-    parent.wait().unwrap();
+    parent.0.kill().unwrap();
+    parent.0.wait().unwrap();
 
-    assert!(
-        companion
-            .wait_for_exit(Duration::from_millis(1500))
-            .success()
-    );
+    let status = companion.wait_for_exit(Duration::from_millis(1500));
+    assert!(status.success(), "{status:?}");
 }
 
 #[test]
 fn stays_quiet_while_idle() {
-    let mut companion = Companion::start("stays_quiet", &[], &[]);
+    let mut companion = Companion::start(&[], &[]);
     companion.wait_for_first_frame();
     thread::sleep(Duration::from_millis(500));
 
-    let settled = companion.output.lock().unwrap().len();
+    let settled = companion.text().len();
     thread::sleep(Duration::from_secs(2));
 
-    assert_eq!(companion.output.lock().unwrap().len(), settled);
+    assert_eq!(companion.text().len(), settled);
     companion.press(b"q");
-    companion.wait_for_exit(Duration::from_secs(2));
+    let status = companion.wait_for_exit(Duration::from_secs(2));
+    assert!(status.success(), "{status:?}");
 }
 
 #[test]
 fn writes_its_log_under_xdg_state_home() {
-    let mut companion = Companion::start("writes_log", &["--pane", "test-pane"], &[]);
+    let mut companion = Companion::start(&["--pane", "test-pane"], &[]);
     companion.wait_for_first_frame();
     companion.press(b"q");
     assert!(companion.wait_for_exit(Duration::from_secs(2)).success());
 
-    let logs: Vec<_> = fs::read_dir(companion.sandbox.join("state/agent-filetree/logs"))
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .collect();
-    assert_eq!(logs.len(), 1, "{logs:?}");
-    let name = logs[0].file_name().unwrap().to_string_lossy().into_owned();
-    assert!(
-        name.starts_with("agent-filetree.") && logs[0].extension().is_some_and(|ext| ext == "log"),
-        "{name}"
-    );
-    let log = fs::read_to_string(&logs[0]).unwrap();
+    let log = companion.log();
     assert!(
         log.contains("starting") && log.contains("pane=\"test-pane\""),
         "{log}"

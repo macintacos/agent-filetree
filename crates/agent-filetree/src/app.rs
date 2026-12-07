@@ -1,9 +1,13 @@
+//! The companion's state and how inputs and events change the loop's course.
+
 use std::path::{Path, PathBuf};
 
 use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 
+/// The state views read.
 pub struct App {
     root: PathBuf,
+    // TODO: the activity shimmer sets this.
     animating: bool,
 }
 
@@ -37,8 +41,11 @@ pub enum AppEvent {
 /// What the loop does after one input, event or frame tick.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Flow {
+    /// Nothing visible changed.
     Continue,
+    /// Something visible changed; draw before waiting again.
     Redraw,
+    /// Leave the loop.
     Quit,
 }
 
@@ -58,6 +65,7 @@ pub fn flow_for_input(input: &Event) -> Flow {
     }
 }
 
+/// Every event so far quits.
 pub fn flow_for_event(event: &AppEvent) -> Flow {
     match event {
         AppEvent::ParentExited | AppEvent::Terminated => Flow::Quit,

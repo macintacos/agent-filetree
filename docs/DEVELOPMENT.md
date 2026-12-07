@@ -97,7 +97,7 @@ The companion writes
 `${XDG_STATE_HOME:-~/.local/state}/agent-filetree/logs/agent-filetree.<date>.log`, one
 file a day, keeping seven. Each line names the companion's pid and pane. `--log-level`
 sets the level: off, error, warn, info (the default), debug or trace. Panics are logged
-there too.
+there too, and so are errors that end the companion.
 
 ## Loading the plugins
 
