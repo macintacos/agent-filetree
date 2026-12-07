@@ -9,6 +9,7 @@ mod fs;
 mod scan;
 mod sort;
 
+use std::cmp::Ordering;
 use std::collections::{HashMap, VecDeque};
 use std::ffi::{OsStr, OsString};
 use std::io;
@@ -16,10 +17,10 @@ use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 
 pub use fs::{DirEntry, EntryKind, Fs, RealFs};
-pub(crate) use scan::looks_binary;
 pub use scan::{
     CancelToken, SCAN_WORKERS, ScanDone, ScanJob, ScanLimits, ScanState, Scanner, Totals,
 };
+pub(crate) use scan::{looks_binary, walker};
 pub use sort::{GitStatus, SortOrder};
 
 /// [`Tree::expand_all`] expands folders at row depths `0..=EXPAND_ALL_MAX_DEPTH`. Depth 0
@@ -368,6 +369,38 @@ impl Tree {
         Ok(self.visible_rows().iter().position(|row| row.id == id))
     }
 
+    /// Lists every folder above `path` not listed yet, expanding none, and returns whether
+    /// it listed one. Stops at a component that is missing or not a folder.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error from listing a folder; folders listed before it stay listed.
+    pub fn load_ancestors(&mut self, path: &Path, fs: &impl Fs) -> io::Result<bool> {
+        let Some(names) = self.relative_components(path) else {
+            return Ok(false);
+        };
+
+        let mut listed = false;
+        let mut id = ROOT;
+        for name in names.iter().take(names.len().saturating_sub(1)) {
+            if self.node(id).children.is_none() {
+                self.load(id, fs)?;
+                listed = true;
+            }
+            match self.child(id, name) {
+                Some(child) if self.node(child).is_dir() => id = child,
+                _ => return Ok(listed),
+            }
+        }
+
+        if self.node(id).children.is_none() {
+            self.load(id, fs)?;
+            listed = true;
+        }
+
+        Ok(listed)
+    }
+
     /// The rows a renderer shows, in order: a pre-order walk of the expanded folders.
     #[must_use]
     pub fn visible_rows(&self) -> Vec<Row> {
@@ -395,6 +428,42 @@ impl Tree {
         }
 
         rows
+    }
+
+    /// Orders two paths as their rows would show once revealed, exactly once every folder
+    /// above both is listed. Below a folder not listed yet, names decide; a path its
+    /// listed folder lacks sorts after that folder's rows. Paths take the forms
+    /// [`Tree::find`] takes; a path outside the root sorts after every path under it.
+    #[must_use]
+    pub fn row_order(&self, a: &Path, b: &Path) -> Ordering {
+        match (self.relative_components(a), self.relative_components(b)) {
+            (Some(a), Some(b)) => self.order_components(&a, &b),
+            (a, b) => a.is_none().cmp(&b.is_none()),
+        }
+    }
+
+    /// An ancestor comes first; at the first differing name, listed names in their
+    /// folder's order, then unlisted names by name.
+    fn order_components(&self, a: &[&OsStr], b: &[&OsStr]) -> Ordering {
+        let mut dir = Some(ROOT);
+        for (x, y) in a.iter().zip(b) {
+            if x != y {
+                let position = |name: &OsStr| {
+                    self.children(dir?)
+                        .iter()
+                        .position(|&id| self.node(id).name == name)
+                };
+                return match (position(x), position(y)) {
+                    (Some(i), Some(j)) => i.cmp(&j),
+                    (Some(_), None) => Ordering::Less,
+                    (None, Some(_)) => Ordering::Greater,
+                    (None, None) => sort::compare_names(x, y),
+                };
+            }
+            dir = dir.and_then(|dir| self.child(dir, x));
+        }
+
+        a.len().cmp(&b.len())
     }
 
     /// Re-sorts every loaded folder.

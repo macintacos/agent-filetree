@@ -2,6 +2,7 @@
 
 mod help;
 mod preview_view;
+mod search;
 mod tree_view;
 
 use std::ffi::OsStr;
@@ -20,6 +21,7 @@ use serde::Deserialize;
 use crate::app::{self, App, Region};
 use crate::ui::help::Help;
 use crate::ui::preview_view::PreviewView;
+use crate::ui::search::SearchLine;
 use crate::ui::tree_view::TreeView;
 
 /// `[feed]`: the activity feed's rows.
@@ -41,7 +43,8 @@ impl Section for Feed {
     const NAME: &'static str = "feed";
 }
 
-/// Draws the header, tree, activity feed and footer, and the help overlay over them when it is
+/// Draws the header, tree, activity feed and footer (the search line while a search is active,
+/// with the terminal cursor in its open prompt), and the help overlay over them when it is
 /// open; `now` dates the tree's ages. Records the tree area's height with `App::set_viewport`,
 /// so scrolling knows the page size. Draws the preview beside or below the tree when it shows,
 /// recording its height with `App::set_preview_viewport`.
@@ -74,11 +77,23 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
             cursor: app.cursor(),
             glyphs: app.glyphs(),
             now,
+            matcher: app.search().matcher(),
         },
         tree,
     );
     frame.render_widget(Paragraph::new("No activity yet"), feed);
-    frame.render_widget(Paragraph::new(key_hint(app.keymap())), footer);
+    if app.search().is_active() {
+        let line = SearchLine {
+            search: app.search(),
+            glyphs: app.glyphs(),
+        };
+        if let Some(cursor) = line.cursor(footer) {
+            frame.set_cursor_position(cursor);
+        }
+        frame.render_widget(line, footer);
+    } else {
+        frame.render_widget(Paragraph::new(key_hint(app.keymap())), footer);
+    }
 
     if app.is_help_open() {
         frame.render_widget(
@@ -173,7 +188,7 @@ mod tests {
     use crate::app::{App, Sections, actions, flow_for_input};
     use crate::test_fs::{self, MemFs};
 
-    fn render(app: &mut App) -> Terminal<TestBackend> {
+    pub(super) fn render(app: &mut App) -> Terminal<TestBackend> {
         let mut terminal = Terminal::new(TestBackend::new(40, 12)).unwrap();
         terminal
             .draw(|frame| draw(frame, app, test_fs::now()))

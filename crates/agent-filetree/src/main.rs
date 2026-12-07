@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use agent_filetree::config::{self, Config};
 use agent_filetree::keymap::Keymap;
 use agent_filetree::preview::Previewer;
+use agent_filetree::search::{SearchLimits, Searcher};
 use agent_filetree::theme::GlyphSet;
 use agent_filetree::tree::{RealFs, ScanLimits, Scanner, SortOrder, Tree};
 use agent_filetree::{opencode, settings};
@@ -104,12 +105,19 @@ fn run_tui(cli: &Cli, app: &mut App, service_file: PathBuf) -> anyhow::Result<()
     event_loop::spawn_termination_signals(&mut producers, events_tx.clone())?;
     event_loop::spawn_opencode(&mut producers, service_file, events_tx.clone());
 
-    // Both live until run_tui returns, after the terminal is restored; dropping each ends its
-    // forwarder.
     let (scanner, scan_results) = Scanner::spawn(ScanLimits::DEFAULT, Instant::now);
     event_loop::spawn_scan_results(&mut producers, scan_results, events_tx.clone());
     let (previewer, preview_results) = Previewer::spawn(PREVIEW_DEBOUNCE);
     event_loop::spawn_preview_results(&mut producers, preview_results, events_tx.clone());
+    let (searcher, search_results) = Searcher::spawn(SearchLimits::DEFAULT, Instant::now);
+    event_loop::spawn_search_results(&mut producers, search_results, events_tx.clone());
+    // Lives until run_tui returns, after the terminal is restored; dropping it stops each
+    // worker, which ends its forwarder.
+    let workers = event_loop::Workers {
+        scanner,
+        previewer,
+        searcher,
+    };
 
     if let Some(pid) = cli.parent_pid {
         event_loop::spawn_parent_watch(&mut producers, Pid::from_raw(pid), events_tx);
@@ -131,8 +139,7 @@ fn run_tui(cli: &Cli, app: &mut App, service_file: PathBuf) -> anyhow::Result<()
         EventStream::new(),
         &mut events,
         &mut producers,
-        &scanner,
-        &previewer,
+        &workers,
     ));
 
     if let Err(error) = terminal.show_cursor().and(ratatui::try_restore()) {

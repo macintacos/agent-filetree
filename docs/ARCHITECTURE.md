@@ -167,3 +167,14 @@ nothing to load. The loop submits the request before drawing, and results come b
 `AppEvent::Previewed`. `src/ui/preview_view.rs` draws it beside or below the tree.
 `src/app/preview.rs` holds the active region and `App::show_in_preview(path, line)`, which
 content search calls after moving the tree cursor onto the hit.
+
+Name search: `app/search.rs` owns the `/` prompt and its matches. Each query change
+cancels the last walk and queues a `SearchJob` tagged with a new generation; `Searcher`
+(`src/search.rs`) walks that one folder on its own thread with the scanner's
+`tree::walker`, streaming `Found` batches back through `event_loop::spawn_search_results`,
+and batches from an older generation are dropped. `n` and `N` list a pick's folders with
+`Tree::load_ancestors` so `Tree::row_order` orders it exactly, reveal it with
+`Tree::reveal`, and drop a match the tree cannot reveal, so the count shows what `n` can
+reach. Before each draw, the loop's `event_loop::Workers::submit` queues the walk along
+with the scans and the preview's request, and `main.rs` keeps the workers until the
+terminal is restored.

@@ -361,6 +361,19 @@ fn a_folders_scan_fills_in_its_line_count() {
 }
 
 #[test]
+fn reveals_a_name_search_match_in_a_never_opened_folder() {
+    let mut companion = Companion::start(&[], &[]);
+    companion.wait_for_first_frame();
+
+    companion.press(b"/line\r");
+
+    // The match highlight splits "line" from "s.txt", so only the revealed row writes "s.txt".
+    companion.wait_for("s.txt");
+    companion.press(b"q");
+    assert!(companion.wait_for_exit(Duration::from_secs(2)).success());
+}
+
+#[test]
 fn writes_its_log_under_xdg_state_home() {
     let mut companion = Companion::start(&["--pane", "test-pane"], &[]);
     companion.wait_for_first_frame();

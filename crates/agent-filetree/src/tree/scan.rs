@@ -281,11 +281,7 @@ fn scan_path(path: &Path, stop: &dyn Fn() -> bool) -> Scan {
         return Scan::Unreadable;
     }
 
-    let walk = ignore::WalkBuilder::new(path)
-        .hidden(false)
-        .ignore(false)
-        .filter_entry(|e| !(e.file_type().is_some_and(|t| t.is_dir()) && is_heavy(e.file_name())))
-        .build();
+    let walk = walker(path);
 
     let mut buf = vec![0; CHUNK];
     let mut totals = Totals::default();
@@ -313,6 +309,16 @@ fn scan_path(path: &Path, stop: &dyn Fn() -> bool) -> Scan {
     }
 
     Scan::Done(totals)
+}
+
+/// Walks `path` as scans do: honours `.gitignore`, keeps hidden files, never enters `.git`,
+/// `node_modules` or `target`.
+pub(crate) fn walker(path: &Path) -> ignore::Walk {
+    ignore::WalkBuilder::new(path)
+        .hidden(false)
+        .ignore(false)
+        .filter_entry(|e| !(e.file_type().is_some_and(|t| t.is_dir()) && is_heavy(e.file_name())))
+        .build()
 }
 
 /// The `\n` count, 0 for binary content or a failed read, `None` when stopped.

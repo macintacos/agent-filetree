@@ -341,6 +341,14 @@ impl Keymap {
             .find(|binding| binding.action == action)
             .map_or(&[], |binding| &binding.keys)
     }
+
+    /// Whether `event` alone is one of the key sequences bound to `action`.
+    #[must_use]
+    pub fn binds_key(&self, action: &Action, event: &KeyEvent) -> bool {
+        self.keys(action)
+            .iter()
+            .any(|keys| keys.0 == [Key::from(event)])
+    }
 }
 
 /// Keys typed so far toward a sequence, and the count typed before them.
@@ -623,6 +631,22 @@ mod tests {
             listed(&remapped),
             [("quit", vec![]), ("top", vec!["t".to_owned()])]
         );
+    }
+
+    #[test]
+    fn binds_key_matches_single_key_sequences_only() {
+        const REGEX: Action = Action {
+            name: "regex",
+            default_keys: &["<C-r>", "gr"],
+            group: "Search",
+            description: "toggle regex",
+        };
+        let keymap = Keymap::load(&mut Config::new(""), &[&QUIT, &REGEX]).unwrap();
+        let event = |text: &str| seq(text).events().next().unwrap();
+
+        assert!(keymap.binds_key(&REGEX, &event("<C-r>")));
+        assert!(!keymap.binds_key(&REGEX, &event("g")));
+        assert!(!keymap.binds_key(&TOP, &event("g")));
     }
 
     #[test]
