@@ -34,15 +34,7 @@ pub fn default_service_file(
     xdg_state_home: Option<OsString>,
     home: Option<OsString>,
 ) -> Option<PathBuf> {
-    let state_dir = xdg_state_home
-        .map(PathBuf::from)
-        .filter(|dir| dir.is_absolute())
-        .or_else(|| {
-            home.map(PathBuf::from)
-                .filter(|dir| dir.is_absolute())
-                .map(|home| home.join(".local/state"))
-        })?;
-    Some(state_dir.join("opencode/service.json"))
+    Some(crate::state_home(xdg_state_home, home)?.join("opencode/service.json"))
 }
 
 /// What a running `OpenCode` service writes about itself. Its other fields are ignored, and

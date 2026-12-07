@@ -13,16 +13,7 @@ use tracing_appender::rolling::{RollingFileAppender, Rotation};
 /// `$HOME/.local/state/agent-filetree/logs` when `XDG_STATE_HOME` is unset, empty or relative.
 /// `None` when neither gives a directory.
 pub fn log_dir(xdg_state_home: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
-    let state_dir = xdg_state_home
-        .map(PathBuf::from)
-        .filter(|dir| dir.is_absolute())
-        .or_else(|| {
-            home.map(PathBuf::from)
-                .filter(|dir| dir.is_absolute())
-                .map(|home| home.join(".local/state"))
-        })?;
-
-    Some(state_dir.join("agent-filetree/logs"))
+    Some(agent_filetree::state_home(xdg_state_home, home)?.join("agent-filetree/logs"))
 }
 
 /// Sends tracing output at `level` to a daily `agent-filetree.<date>.log` in `dir`, keeping
