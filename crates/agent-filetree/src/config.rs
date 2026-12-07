@@ -226,24 +226,30 @@ mod tests {
 
     #[test]
     fn a_section_rejects_an_unknown_key_with_its_line() {
-        let text = error_text(demo("[demo]\nlevel = 1\nspeed = 2\n"));
-        assert!(text.contains("line 3") && text.contains("speed"), "{text}");
+        let message = error_text(demo("[demo]\nlevel = 1\nspeed = 2\n"));
+        assert!(
+            message.contains("line 3") && message.contains("speed"),
+            "{message}"
+        );
     }
 
     #[test]
     fn a_bad_value_names_its_line() {
-        let text = error_text(demo("\n[demo]\nlevel = \"high\"\n"));
-        assert!(text.contains("line 3") && text.contains("level"), "{text}");
+        let message = error_text(demo("\n[demo]\nlevel = \"high\"\n"));
+        assert!(
+            message.contains("line 3") && message.contains("level"),
+            "{message}"
+        );
     }
 
     #[test]
     fn finish_rejects_a_section_nobody_took_with_its_line() {
         let mut config = Config::new("[demo]\nlevel = 1\n\n[shimer]\nenabled = false\n");
         config.section::<Demo>().unwrap();
-        let text = error_text(config.finish());
+        let message = error_text(config.finish());
         assert!(
-            text.contains("line 4") && text.contains("shimer") && text.contains("demo"),
-            "{text}"
+            message.contains("line 4") && message.contains("shimer") && message.contains("demo"),
+            "{message}"
         );
     }
 

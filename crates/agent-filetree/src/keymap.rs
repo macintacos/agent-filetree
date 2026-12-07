@@ -233,7 +233,7 @@ impl Keymap {
         let mut bindings: Vec<_> = actions
             .iter()
             .map(|&action| {
-                let keys = action.default_keys.iter().map(|text| {
+                let default_keys = action.default_keys.iter().map(|text| {
                     text.parse().unwrap_or_else(|e| {
                         panic!(
                             "action `{}` should have valid default keys: {e}",
@@ -243,7 +243,7 @@ impl Keymap {
                 });
                 Binding {
                     action,
-                    keys: keys.collect(),
+                    keys: default_keys.collect(),
                 }
             })
             .collect();
@@ -439,19 +439,25 @@ mod tests {
 
     #[test]
     fn an_unknown_action_is_an_error_with_its_line() {
-        let text = keymap("[keymap]\nquit = [\"x\"]\nqiut = [\"y\"]\n")
+        let message = keymap("[keymap]\nquit = [\"x\"]\nqiut = [\"y\"]\n")
             .unwrap_err()
             .to_string();
-        assert!(text.contains("line 3") && text.contains("qiut"), "{text}");
-        assert!(text.contains("expected one of `quit`, `top`"), "{text}");
+        assert!(
+            message.contains("line 3") && message.contains("qiut"),
+            "{message}"
+        );
+        assert!(
+            message.contains("expected one of `quit`, `top`"),
+            "{message}"
+        );
     }
 
     #[test]
     fn a_bad_key_is_an_error_with_its_line() {
-        let text = keymap("[keymap]\nquit = [\"<C-\"]\n")
+        let message = keymap("[keymap]\nquit = [\"<C-\"]\n")
             .unwrap_err()
             .to_string();
-        assert!(text.contains("line 2"), "{text}");
+        assert!(message.contains("line 2"), "{message}");
     }
 
     #[test]
@@ -466,9 +472,9 @@ mod tests {
         let shift_g = KeyEvent::new(KeyCode::Char('G'), KeyModifiers::SHIFT);
         assert_eq!(remapped.action_for(&shift_g), Some(&QUIT));
 
-        let back_tab = keymap("[keymap]\nquit = [\"<S-Tab>\"]\n").unwrap();
+        let shift_tab_keymap = keymap("[keymap]\nquit = [\"<S-Tab>\"]\n").unwrap();
         let shift_tab = KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT);
-        assert_eq!(back_tab.action_for(&shift_tab), Some(&QUIT));
+        assert_eq!(shift_tab_keymap.action_for(&shift_tab), Some(&QUIT));
     }
 
     #[test]

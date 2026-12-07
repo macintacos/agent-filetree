@@ -86,8 +86,8 @@ mod tests {
         terminal
     }
 
-    fn app_with_config(root: &str, config: &str) -> App {
-        let keymap = Keymap::load(&mut Config::new(config), ACTIONS).unwrap();
+    fn app_with_config(root: &str, text: &str) -> App {
+        let keymap = Keymap::load(&mut Config::new(text), ACTIONS).unwrap();
         App::new(
             PathBuf::from(root),
             Sections {
