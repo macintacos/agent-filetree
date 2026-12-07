@@ -5,20 +5,26 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 
-use crate::{Activity, GitAction, Kind, Phase, WriteKind};
+use crate::{Activity, Agent, Gap, GitAction, Kind, Phase, WriteKind};
 
 /// The most lines a family's feed keeps; the oldest falls off first.
 pub const FEED_LINES: usize = 500;
+
+/// The most session families the store keeps; it evicts the least recently used.
+pub const FAMILIES: usize = 20;
 
 /// Every session family's state, keyed by root session id.
 #[derive(Debug, Default)]
 pub struct Store {
     families: HashMap<String, Family>,
+    shown: Option<String>,
+    uses: u64,
 }
 
 /// What one session family did.
-// ponytail: badges and shimmer grow with the files touched; drop shimmer touches past the fade window if that ever matters.
-#[derive(Debug, Default)]
+// ponytail: badges and shimmer grow with the files touched; drop shimmer touches past the
+// fade window if that ever matters.
+#[derive(Debug)]
 pub struct Family {
     /// Each file's one badge.
     pub badges: BTreeMap<PathBuf, FileBadge>,
@@ -26,6 +32,8 @@ pub struct Family {
     pub shimmer: BTreeMap<PathBuf, Touch>,
     /// The newest calls, oldest first, at most [`FEED_LINES`].
     pub feed: VecDeque<FeedLine>,
+    agent: Agent,
+    used: u64,
 }
 
 /// What the family last did to a file.
@@ -85,10 +93,20 @@ pub enum Outcome {
 impl Store {
     /// Folds one Activity into its root session's family.
     pub fn apply(&mut self, activity: &Activity) {
-        let family = self
-            .families
-            .entry(activity.root_session_id.clone())
-            .or_default();
+        let root = &activity.root_session_id;
+        if !self.families.contains_key(root) && self.families.len() == FAMILIES {
+            self.evict();
+        }
+
+        self.uses += 1;
+        let family = self.families.entry(root.clone()).or_insert_with(|| Family {
+            badges: BTreeMap::new(),
+            shimmer: BTreeMap::new(),
+            feed: VecDeque::new(),
+            agent: activity.agent,
+            used: 0,
+        });
+        family.used = self.uses;
         family.record(activity);
         family.light(activity);
         if activity.phase == Phase::Succeeded {
@@ -101,12 +119,67 @@ impl Store {
     pub fn family(&self, root_session_id: &str) -> Option<&Family> {
         self.families.get(root_session_id)
     }
+
+    /// Ends the calls in progress in every family of the Gap's agent, whose outcome the Gap
+    /// may have lost.
+    pub fn gap(&mut self, gap: &Gap) {
+        for family in self.families.values_mut() {
+            if family.agent == gap.agent {
+                family.end_calls();
+            }
+        }
+    }
+
+    /// Shows the family of `root_session_id`, ending the calls in progress in the family it
+    /// leaves.
+    pub fn show(&mut self, root_session_id: &str) {
+        if self.shown.as_deref() != Some(root_session_id) {
+            if let Some(left) = self.shown.as_ref().and_then(|s| self.families.get_mut(s)) {
+                left.end_calls();
+            }
+            self.shown = Some(root_session_id.to_owned());
+        }
+
+        self.uses += 1;
+        if let Some(family) = self.families.get_mut(root_session_id) {
+            family.used = self.uses;
+        }
+    }
+
+    /// The shown family, once it has activity.
+    #[must_use]
+    pub fn shown(&self) -> Option<&Family> {
+        self.families.get(self.shown.as_deref()?)
+    }
+
+    /// Drops the least recently used family other than the shown one.
+    fn evict(&mut self) {
+        let oldest = self
+            .families
+            .iter()
+            .filter(|(root, _)| Some(root.as_str()) != self.shown.as_deref())
+            .min_by_key(|(_, family)| family.used)
+            .map(|(root, _)| root.clone());
+        if let Some(root) = oldest {
+            self.families.remove(&root);
+        }
+    }
 }
 
 impl Family {
+    /// Sets every call still in progress to `Unknown`.
+    fn end_calls(&mut self) {
+        for line in &mut self.feed {
+            if line.outcome == Outcome::InProgress {
+                line.outcome = Outcome::Unknown;
+            }
+        }
+    }
+
     /// Joins the record onto its call's newest feed line, or adds a line for it.
     fn record(&mut self, activity: &Activity) {
-        // ponytail: scans up to FEED_LINES lines per record; index lines by call id if profiling shows it.
+        // ponytail: scans up to FEED_LINES lines per record; index lines by call id if
+        // profiling shows it.
         let joined = self
             .feed
             .iter()

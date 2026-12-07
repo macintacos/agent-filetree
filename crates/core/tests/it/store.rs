@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use agent_filetree_core::{
-    Activity, Agent, Badge, FEED_LINES, FileBadge, GitAction, Kind, Outcome, Phase, Store, Touch,
-    WriteKind,
+    Activity, Agent, Badge, FAMILIES, FEED_LINES, FileBadge, Gap, GitAction, Kind, Outcome, Phase,
+    Store, Touch, WriteKind,
 };
 
 use crate::support::fixture_lines;
@@ -551,4 +551,106 @@ fn folding_history_again_changes_nothing() {
     assert_eq!(fam.badges, badges);
     assert_eq!(fam.shimmer, shimmer);
     assert_eq!(fam.feed, feed);
+}
+
+fn outcomes(store: &Store, root: &str) -> Vec<Outcome> {
+    store
+        .family(root)
+        .expect("family")
+        .feed
+        .iter()
+        .map(|line| line.outcome.clone())
+        .collect()
+}
+
+fn badged(store: &Store, root: &str) -> Vec<PathBuf> {
+    store
+        .family(root)
+        .expect("family")
+        .badges
+        .keys()
+        .cloned()
+        .collect()
+}
+
+fn read_in(root: &str, call: &str, path: &str) -> Activity {
+    Activity {
+        paths: paths(&[path]),
+        ..record(root, call, Phase::Succeeded)
+    }
+}
+
+#[test]
+fn a_gap_ends_its_agents_calls_in_progress() {
+    let c1 = record("a", "c1", Phase::Started);
+    let c2 = Activity {
+        agent: Agent::ClaudeCode,
+        ..record("b", "c2", Phase::Started)
+    };
+    let mut store = fold(&[c1.clone(), c2]);
+
+    store.gap(&Gap {
+        agent: Agent::Opencode,
+        from: 10,
+        to: 20,
+    });
+    assert_eq!(outcomes(&store, "a"), [Outcome::Unknown]);
+    assert_eq!(outcomes(&store, "b"), [Outcome::InProgress]);
+
+    store.apply(&c1);
+    assert_eq!(outcomes(&store, "a"), [Outcome::Unknown]);
+
+    store.apply(&Activity {
+        phase: Phase::Succeeded,
+        at: 30,
+        ..c1
+    });
+    assert_eq!(outcomes(&store, "a"), [Outcome::Succeeded]);
+}
+
+#[test]
+fn switching_families_ends_calls_in_progress_and_switching_back_restores_them() {
+    let mut store = Store::default();
+    store.show("a");
+    store.apply(&read_in("a", "c1", "/w/a"));
+    store.apply(&record("a", "c2", Phase::Started));
+
+    store.show("b");
+    assert_eq!(
+        outcomes(&store, "a"),
+        [Outcome::Succeeded, Outcome::Unknown]
+    );
+    store.apply(&read_in("b", "c3", "/w/b"));
+
+    store.show("a");
+    let shown: Vec<_> = store.shown().expect("shown").badges.keys().collect();
+    assert_eq!(shown, [&PathBuf::from("/w/a")]);
+    assert_eq!(badged(&store, "b"), [PathBuf::from("/w/b")]);
+
+    store.show("a");
+    assert_eq!(
+        outcomes(&store, "a"),
+        [Outcome::Succeeded, Outcome::Unknown]
+    );
+    assert_eq!(badged(&store, "a"), [PathBuf::from("/w/a")]);
+}
+
+#[test]
+fn the_store_keeps_the_most_recently_used_families() {
+    let mut store = Store::default();
+    store.show("root-0");
+    store.apply(&read_in("root-0", "c", "/w/a"));
+    for i in 1..=100 {
+        store.apply(&read_in(&format!("root-{i}"), "c", "/w/a"));
+    }
+
+    assert!(store.family("root-0").is_some());
+    for i in 1..=100 {
+        let held = store.family(&format!("root-{i}")).is_some();
+        assert_eq!(held, i >= 82, "root-{i}");
+    }
+    let count = (0..=100)
+        .filter(|i| store.family(&format!("root-{i}")).is_some())
+        .count();
+    assert_eq!(count, FAMILIES);
 }
