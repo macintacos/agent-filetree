@@ -3,6 +3,7 @@
 mod folds;
 mod launch;
 mod marks;
+mod mouse;
 mod navigate;
 mod preview;
 mod search;
@@ -11,12 +12,14 @@ mod view;
 mod yank;
 
 pub use marks::{MAX_MARKS, Marks};
+pub use mouse::flow_for_mouse;
 pub use preview::Region;
 pub use search::{Query, Search};
 
 use std::io;
 use std::num::{NonZeroU16, NonZeroUsize};
 use std::path::Path;
+use std::time::Instant;
 
 use agent_filetree::keymap::{Action, Keymap, Pending};
 use agent_filetree::launch::Launch;
@@ -70,6 +73,10 @@ pub struct App {
     marks: Marks,
     notice: Option<Notice>,
     clipboard: Option<Vec<u8>>,
+    areas: mouse::Areas,
+    /// The last plain click's node and time, which a second click on it within
+    /// `mouse::DOUBLE_CLICK` makes a double-click.
+    last_click: Option<(NodeId, Instant)>,
     glyphs: GlyphSet,
     sections: Sections,
     launch: Option<Launch>,
@@ -90,6 +97,8 @@ impl App {
             marks: Marks::default(),
             notice: None,
             clipboard: None,
+            areas: mouse::Areas::default(),
+            last_click: None,
             glyphs,
             sections,
             launch: None,
@@ -277,8 +286,9 @@ pub enum Flow {
 
 /// Key presses go through the keymap and perform the action they complete, except that any
 /// press while the help overlay is open only closes it, and presses while the search prompt is
-/// open edit the prompt; a resize redraws; anything else is ignored. A key press also clears
-/// the notice, redrawing when that is all it changes.
+/// open edit the prompt; a resize redraws; anything else is ignored, mouse events included,
+/// which go to `flow_for_mouse`. A key press also clears the notice, redrawing when that is
+/// all it changes.
 pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
     let cleared = matches!(input, Event::Key(key) if key.kind == KeyEventKind::Press)
         && app.notice.take().is_some();

@@ -19,6 +19,7 @@ use tempfile::TempDir;
 use crate::support::{FakeOpenCode, assert_secret_absent};
 
 const LEAVE_ALTERNATE_SCREEN: &str = "\x1b[?1049l";
+const DISABLE_MOUSE: &str = "\x1b[?1000l";
 /// The header shows the root directory's name once the first frame is drawn.
 const ROOT_NAME: &str = "tree-root";
 /// A file in the root, which the tree lists.
@@ -240,6 +241,7 @@ fn assert_quits_and_restores(mut companion: Companion, quit: impl FnOnce(&mut Co
     let status = companion.wait_for_exit(Duration::from_secs(2));
     assert!(status.success(), "{status:?}");
     assert!(companion.text().contains(LEAVE_ALTERNATE_SCREEN));
+    assert!(companion.text().contains(DISABLE_MOUSE));
 }
 
 fn assert_exits_cleanly_after_hangup(mut companion: Companion, quit: impl FnOnce(&mut Companion)) {
@@ -320,10 +322,14 @@ fn restores_the_terminal_after_a_forced_panic() {
     let restored = text
         .find(LEAVE_ALTERNATE_SCREEN)
         .expect("terminal not restored");
+    let mouse_released = text
+        .find(DISABLE_MOUSE)
+        .expect("mouse capture not released");
     let panicked = text
         .find("AGENT_FILETREE_TEST_PANIC is set")
         .expect("panic message missing");
     assert!(restored < panicked, "{text:?}");
+    assert!(mouse_released < panicked, "{text:?}");
     let log = companion.log();
     assert!(log.contains("AGENT_FILETREE_TEST_PANIC is set"), "{log}");
 }

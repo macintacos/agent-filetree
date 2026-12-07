@@ -2,7 +2,7 @@
 
 use std::io;
 use std::path::PathBuf;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use agent_filetree::launch::Launcher;
 use agent_filetree::opencode::{self, StreamLimits, Update};
@@ -22,7 +22,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 use tokio::time::{MissedTickBehavior, interval};
 
-use crate::app::{App, AppEvent, Flow, flow_for_event, flow_for_input};
+use crate::app::{App, AppEvent, Flow, flow_for_event, flow_for_input, flow_for_mouse};
 use crate::{clipboard, ui};
 
 const FRAME: Duration = Duration::from_millis(33);
@@ -91,7 +91,10 @@ pub async fn run(
         }
         let flow = tokio::select! {
             input = input.next() => match input {
-                Some(input) => flow_for_input(app, &input.context("reading terminal input")?, &RealFs),
+                Some(input) => match input.context("reading terminal input")? {
+                    Event::Mouse(mouse) => flow_for_mouse(app, mouse, &RealFs, Instant::now()),
+                    input => flow_for_input(app, &input, &RealFs),
+                },
                 None => Flow::Quit,
             },
             Some(event) = events.recv() => {

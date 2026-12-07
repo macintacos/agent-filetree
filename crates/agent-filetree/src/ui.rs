@@ -49,7 +49,8 @@ impl Section for Feed {
 /// with the terminal cursor in its open prompt), and the help overlay over them when it is
 /// open; `now` dates the tree's ages. Records the tree area's height with `App::set_viewport`,
 /// so scrolling knows the page size. Draws the preview beside or below the tree when it shows,
-/// recording its height with `App::set_preview_viewport`.
+/// recording its height with `App::set_preview_viewport`. Records both areas with
+/// `App::set_areas`, so clicks and the wheel know what they hit.
 pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     let [header, tree, feed, footer] = Layout::vertical([
         Constraint::Length(1),
@@ -62,15 +63,16 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     // tests/it/lifecycle.rs waits for this name as its first-frame signal.
     frame.render_widget(Paragraph::new(root_name(app.root())), header);
 
-    let tree = if app.is_preview_visible() {
+    let (tree, preview) = if app.is_preview_visible() {
         let [tree, preview] = split(tree, app.preview_position());
         draw_preview(frame, app, preview);
-        tree
+        (tree, Some(preview))
     } else {
-        tree
+        (tree, None)
     };
 
     app.set_viewport(usize::from(tree.height));
+    app.set_areas(tree, preview);
     frame.render_widget(
         TreeView {
             tree: app.tree(),

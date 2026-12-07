@@ -155,6 +155,11 @@ impl Marks {
         result
     }
 
+    /// Forgets the range, keeping the marks.
+    pub(super) fn drop_range(&mut self) {
+        self.range = None;
+    }
+
     fn clear(&mut self) {
         *self = Self::default();
     }
@@ -165,7 +170,7 @@ impl App {
         &self.marks
     }
 
-    fn toggle_mark_at(&mut self, row: usize) {
+    pub(super) fn toggle_mark_at(&mut self, row: usize) {
         let Some(path) = self.row_path(row) else {
             return;
         };
@@ -183,7 +188,7 @@ impl App {
 
     /// Marks the rows from the range's anchor to `row`, first starting a range at the cursor
     /// when there is none or its anchor is not on a visible row.
-    fn extend_marks_to(&mut self, row: usize) {
+    pub(super) fn extend_marks_to(&mut self, row: usize) {
         let anchor_row = self.marks.anchor().and_then(|anchor| {
             self.rows
                 .iter()

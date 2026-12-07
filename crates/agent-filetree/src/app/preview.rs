@@ -257,7 +257,12 @@ impl App {
 
     /// The active region's view and its row count, which the Move keys act on.
     pub(super) fn active_view(&mut self) -> (&mut View, usize) {
-        match self.active_region() {
+        self.region_view(self.active_region())
+    }
+
+    /// `region`'s view and its row count.
+    pub(super) fn region_view(&mut self, region: Region) -> (&mut View, usize) {
+        match region {
             Region::Tree => (&mut self.view, self.rows.len()),
             Region::Preview => {
                 let len = self.preview_line_count();

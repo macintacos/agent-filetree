@@ -27,7 +27,8 @@ use agent_filetree::watch::{self, Backend, Watcher};
 use agent_filetree::{opencode, settings};
 use anyhow::Context;
 use clap::Parser;
-use crossterm::event::EventStream;
+use crossterm::event::{DisableMouseCapture, EnableMouseCapture, EventStream};
+use crossterm::execute;
 use nix::unistd::Pid;
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
@@ -145,6 +146,10 @@ fn run_tui(cli: &Cli, app: &mut App, service_file: PathBuf) -> anyhow::Result<()
 
     let mut terminal = ratatui::try_init().context("setting up the terminal")?;
     logging::log_panics();
+    // ponytail: crossterm turns on any-motion tracking, so every move wakes the loop; enable only ?1000h/?1006h by hand if that costs.
+    if let Err(error) = execute!(terminal.backend_mut(), EnableMouseCapture) {
+        tracing::warn!(%error, "mouse capture not enabled");
+    }
 
     // Lets tests/it/lifecycle.rs force a panic while the terminal is raw.
     #[cfg(debug_assertions)]
@@ -162,7 +167,10 @@ fn run_tui(cli: &Cli, app: &mut App, service_file: PathBuf) -> anyhow::Result<()
         &mut workers,
     ));
 
-    if let Err(error) = terminal.show_cursor().and(ratatui::try_restore()) {
+    if let Err(error) = execute!(terminal.backend_mut(), DisableMouseCapture)
+        .and(terminal.show_cursor())
+        .and(ratatui::try_restore())
+    {
         tracing::debug!(%error, "terminal not restored");
     }
     // Terminal's Drop re-shows a cursor it still thinks hidden and eprintln!s on failure, which panics on a dead tty.
