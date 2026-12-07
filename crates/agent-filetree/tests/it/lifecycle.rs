@@ -517,6 +517,87 @@ fn e_opens_the_file_under_the_cursor_in_a_rex_split_below() {
     );
 }
 
+/// A `PATH` with `name`, a shell script running `body`, first.
+fn path_with_fake(bin: &std::path::Path, name: &str, body: &str) -> String {
+    let fake = bin.join(name);
+    fs::write(&fake, format!("#!/bin/sh\n{body}\n")).unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+    let search_path = env::join_paths(
+        std::iter::once(bin.to_path_buf()).chain(env::split_paths(&env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    search_path.into_string().unwrap()
+}
+
+/// A folder named `jump-target` holding `jumped-to.txt`, inside a temp folder.
+fn jump_target() -> (TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("jump-target");
+    fs::create_dir(&target).unwrap();
+    fs::write(target.join("jumped-to.txt"), "").unwrap();
+    (dir, target)
+}
+
+#[test]
+fn zi_jumps_to_a_folder_zoxide_ranks() {
+    let (_dir, target) = jump_target();
+    let bin = tempfile::tempdir().unwrap();
+    let search_path = path_with_fake(
+        bin.path(),
+        "zoxide",
+        &format!("echo '  12.5 {}'", target.display()),
+    );
+    let mut companion = Companion::start(&[], &[("PATH", &search_path)]);
+    companion.wait_for_first_frame();
+
+    companion.press(b"zi");
+    companion.wait_for("jump-target");
+    companion.press(b"\r");
+
+    assert!(
+        companion.shows_within("jumped-to.txt", Duration::from_secs(5)),
+        "never jumped: {}",
+        companion.log()
+    );
+}
+
+#[test]
+fn zi_falls_back_to_the_roots_history_without_zoxide() {
+    let (_dir, target) = jump_target();
+    let bin = tempfile::tempdir().unwrap();
+    let search_path = path_with_fake(bin.path(), "zoxide", "exit 1");
+    let state = tempfile::tempdir().unwrap();
+    fs::create_dir(state.path().join("agent-filetree")).unwrap();
+    fs::write(
+        state.path().join("agent-filetree/roots"),
+        format!("{}\n", target.display()),
+    )
+    .unwrap();
+    let mut companion = Companion::start(
+        &[],
+        &[
+            ("PATH", &search_path),
+            ("XDG_STATE_HOME", state.path().to_str().unwrap()),
+        ],
+    );
+    companion.wait_for_first_frame();
+
+    companion.press(b"zi");
+    companion.wait_for("jump-target");
+    companion.press(b"\r");
+
+    // The log lands under the overridden state folder, not where `Companion::log` looks.
+    let logs = state.path().join("agent-filetree/logs");
+    assert!(
+        companion.shows_within("jumped-to.txt", Duration::from_secs(5)),
+        "never jumped: {:?}",
+        fs::read_dir(&logs)
+            .unwrap()
+            .map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap())
+            .collect::<Vec<_>>()
+    );
+}
+
 #[test]
 fn writes_its_log_under_xdg_state_home() {
     let mut companion = Companion::start(&["--pane", "test-pane"], &[]);

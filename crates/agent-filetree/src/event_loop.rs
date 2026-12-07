@@ -8,6 +8,7 @@ use agent_filetree::grep::Grepper;
 use agent_filetree::launch::Launcher;
 use agent_filetree::opencode::{self, StreamLimits, Update};
 use agent_filetree::preview::Previewer;
+use agent_filetree::recent::Recent;
 use agent_filetree::search::Searcher;
 use agent_filetree::tree::{RealFs, ScanDone, Scanner};
 use agent_filetree::watch::Watcher;
@@ -36,13 +37,14 @@ pub struct Workers {
     pub previewer: Previewer,
     pub searcher: Searcher,
     pub grepper: Grepper,
+    pub recent: Recent,
     pub watcher: Watcher,
     pub launcher: Launcher,
 }
 
 impl Workers {
     /// Queues what `app` asked for since the last call: the tree's new scans, the preview's
-    /// file, the search's new walk and the launch a key asked for, and points the watcher at the
+    /// file, the search's new walk, the recent-folder work and the launch a key asked for, and points the watcher at the
     /// folders whose listings show.
     fn submit(&mut self, app: &mut App) {
         // ponytail: walks every visible row per redraw; queue jobs where rows change if slow.
@@ -57,6 +59,9 @@ impl Workers {
         }
         if let Some(job) = app.take_grep_job() {
             self.grepper.submit(job);
+        }
+        for job in app.take_recent_jobs() {
+            self.recent.submit(job);
         }
         self.watcher
             .set_folders(app.root(), app.tree().shown_folders());

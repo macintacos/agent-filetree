@@ -2,6 +2,7 @@
 
 mod grep;
 mod help;
+mod jump;
 mod preview_view;
 mod search;
 mod tree_view;
@@ -50,9 +51,9 @@ impl Section for Feed {
 
 /// Draws the header, tree, activity feed and footer (the `g/` or `/` line while a search is
 /// active, with the terminal cursor in its open prompt), the hits list below the tree while it
-/// shows, and the help overlay over them when it is open; `now` dates the tree's ages. Records
-/// the tree area's height with `App::set_viewport`, so scrolling knows the page size. Draws the
-/// preview beside or below the tree when it shows, recording its height with
+/// shows, and the jump picker then the help overlay over them when open; `now` dates the tree's
+/// ages. Records the tree area's height with `App::set_viewport`, so scrolling knows the page
+/// size. Draws the preview beside or below the tree when it shows, recording its height with
 /// `App::set_preview_viewport`, and draws a loaded picture into the preview's body. Records the
 /// tree area, less the list, and the preview's area with `App::set_areas`, so clicks and the
 /// wheel know what they hit.
@@ -136,6 +137,15 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
         frame.render_widget(Paragraph::new(key_hint(app.keymap())), footer);
     }
 
+    if let Some(jump) = app.jump() {
+        frame.render_widget(
+            jump::JumpPicker {
+                jump,
+                glyphs: app.glyphs(),
+            },
+            frame.area(),
+        );
+    }
     if app.is_help_open() {
         frame.render_widget(
             Help {
@@ -264,7 +274,7 @@ fn root_name(root: &Path) -> String {
 
 /// `text` with control characters dropped, so a hostile name cannot write escape sequences to
 /// the terminal.
-fn printable(text: &OsStr) -> String {
+pub(super) fn printable(text: &OsStr) -> String {
     text.to_string_lossy()
         .chars()
         .filter(|c| !c.is_control())

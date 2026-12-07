@@ -17,6 +17,7 @@ expression: text
 "|  h             collapse, or go to parent     |"
 "|  l <CR>        expand, or preview the file   |"
 "|  -             root one folder up            |"
+"|  zi            jump to a recent folder       |"
 "|  e             edit in a split below         |"
 "|  t             shell in a split below        |"
 "|  gx            open with the default app     |"

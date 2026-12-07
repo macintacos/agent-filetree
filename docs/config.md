@@ -24,6 +24,7 @@ scroll_up = ["<C-y>"]
 close_node = ["h"]
 open = ["l", "<CR>"]
 navigate_up = ["-"]
+jump = ["zi"]
 edit = ["e"]
 shell = ["t"]
 default_app = ["gx"]
@@ -112,6 +113,7 @@ default keys:
 | `close_node` | `h` | collapses the folder under the cursor, or moves to its parent folder; in the preview, returns to the tree |
 | `open` | `l`, `<CR>` | expands the folder under the cursor; on a file or a symlink, shows the preview and moves the keys into it |
 | `navigate_up` | `-` | roots the tree one folder up; does nothing at `/` |
+| `jump` | `zi` | opens a picker of up to 10 recent folders and roots the tree at the one picked |
 | `edit` | `e` | opens the node under the cursor in `editor.command`, in a Rex split below the companion, at the preview cursor's line while the preview holds the keys on that file, or at the line of the content-search hit `open` just showed; outside Rex it does nothing and logs why |
 | `shell` | `t` | opens a shell in a Rex split below the companion, in the folder under the cursor; on a file or a link, in the folder holding it; outside Rex it does nothing and logs why |
 | `default_app` | `gx` | opens the node under the cursor with the system's default app: `open` on macOS, `xdg-open` on Linux |
