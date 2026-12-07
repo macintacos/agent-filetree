@@ -148,7 +148,7 @@ fn preview(
     }
 
     let stop = || job.cancel.is_cancelled() || shutdown.is_cancelled();
-    let content = Arc::new(load_stated(&job.path, meta, highlighter, &stop)?);
+    let content = Arc::new(load_with_metadata(&job.path, meta, highlighter, &stop)?);
 
     if let Some(stamp) = stamp
         && matches!(*content, Content::Text { .. } | Content::Binary { .. })
@@ -162,11 +162,11 @@ fn preview(
 /// returns true.
 #[must_use]
 pub fn load(path: &Path, highlighter: &Highlighter, stop: &dyn Fn() -> bool) -> Option<Content> {
-    load_stated(path, fs::metadata(path), highlighter, stop)
+    load_with_metadata(path, fs::metadata(path), highlighter, stop)
 }
 
 /// [`load`], given what `fs::metadata` (which follows symlinks) said of `path`.
-fn load_stated(
+fn load_with_metadata(
     path: &Path,
     meta: io::Result<Metadata>,
     highlighter: &Highlighter,

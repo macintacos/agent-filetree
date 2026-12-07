@@ -192,11 +192,11 @@ impl App {
             }
             Some(Target::Loading {
                 path: shown,
-                line: pending,
+                line: pending_line,
                 ..
             }) if *shown == path => {
                 if line.is_some() {
-                    *pending = line;
+                    *pending_line = line;
                 }
                 return;
             }
@@ -378,15 +378,15 @@ mod tests {
         let mut app = app();
         feed(&mut app, "P7j", &fs);
         app.take_preview_request();
-        let a = cursor_path(&app);
+        let stale_path = cursor_path(&app);
         feed(&mut app, "j", &fs);
         app.take_preview_request();
-        let b = cursor_path(&app);
+        let current_path = cursor_path(&app);
 
-        assert_eq!(app.apply_preview(done(a, 3)), Flow::Continue);
+        assert_eq!(app.apply_preview(done(stale_path, 3)), Flow::Continue);
         assert!(app.preview_content().is_none());
 
-        assert_eq!(app.apply_preview(done(b, 3)), Flow::Redraw);
+        assert_eq!(app.apply_preview(done(current_path, 3)), Flow::Redraw);
         assert_eq!(app.preview_content().map(Content::line_count), Some(3));
     }
 

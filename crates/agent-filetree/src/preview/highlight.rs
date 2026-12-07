@@ -88,17 +88,17 @@ impl Highlighter {
             let content = content.strip_suffix('\r').unwrap_or(content);
             let (head, tail) = content.split_at(content.floor_char_boundary(MAX_LINE_BYTES));
             // The capped head still ends with the line's own ending, so syntect closes the line.
-            let fed = if tail.is_empty() {
+            let capped_line = if tail.is_empty() {
                 Cow::Borrowed(line)
             } else {
                 Cow::Owned(format!("{head}{}", &line[content.len()..]))
             };
 
             let segments = highlighter
-                .highlight_line(&fed, &self.syntaxes)
+                .highlight_line(&capped_line, &self.syntaxes)
                 .unwrap_or_else(|error| {
                     tracing::debug!(syntax = syntax.name, %error, "highlighting failed");
-                    vec![(syntect::highlighting::Style::default(), &fed)]
+                    vec![(syntect::highlighting::Style::default(), &capped_line)]
                 });
             let styled = segments
                 .into_iter()
@@ -156,9 +156,9 @@ fn inert_line<'a>(
     for (style, text) in segments {
         let text = &text[..text.len().min(remaining)];
         remaining -= text.len();
-        inert(text, style, &mut column, &mut spans);
+        push_inert(text, style, &mut column, &mut spans);
     }
-    inert(tail, Style::new(), &mut column, &mut spans);
+    push_inert(tail, Style::new(), &mut column, &mut spans);
 
     Line::from(spans)
 }
@@ -167,7 +167,7 @@ fn inert_line<'a>(
 /// [`theme::MUTED`], tabs as spaces to the next stop. `column` carries across segments.
 // ponytail: a char counts as one column, so wide characters shift later tab stops; measure with
 // unicode-width if that ever shows.
-fn inert(text: &str, style: Style, column: &mut usize, spans: &mut Vec<Span<'static>>) {
+fn push_inert(text: &str, style: Style, column: &mut usize, spans: &mut Vec<Span<'static>>) {
     let mut run = String::new();
 
     for c in text.chars() {
@@ -177,7 +177,7 @@ fn inert(text: &str, style: Style, column: &mut usize, spans: &mut Vec<Span<'sta
             *column += width;
             continue;
         }
-        let Some(shown) = caret(c) else {
+        let Some(shown) = caret_notation(c) else {
             run.push(c);
             *column += 1;
             continue;
@@ -195,7 +195,7 @@ fn inert(text: &str, style: Style, column: &mut usize, spans: &mut Vec<Span<'sta
 }
 
 /// How neovim shows a control character: C0 and DEL in caret notation, C1 as `<xx>`.
-fn caret(c: char) -> Option<String> {
+fn caret_notation(c: char) -> Option<String> {
     match u32::from(c) {
         code @ 0..0x20 => Some(format!("^{}", char::from_u32(code + 0x40)?)),
         0x7f => Some("^?".to_owned()),
