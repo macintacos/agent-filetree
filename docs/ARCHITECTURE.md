@@ -217,3 +217,14 @@ from an older generation are dropped. `n` and `N` list a pick's folders with
 reach. Before each draw, the loop's `event_loop::Workers::submit` queues the walk along
 with the scans and the preview's request, and `main.rs` keeps the workers until the
 terminal is restored.
+
+Outside changes: the library's `watch` module watches the folders whose listings show,
+plus the git dir's `HEAD` and `index`. On FSEvents it watches the root once, recursively,
+and filters events to those folders; on inotify and polling it watches each folder on its
+own and releases it when the folder collapses. `Watcher::spawn` falls back to polling when
+the native backend cannot start or inotify runs out of watches. One thread batches events
+for 200 ms from the first and sends `Changes` back through `event_loop::forward` as
+`AppEvent::Changed`; `App::apply_changes` lists each shown folder again with
+`Tree::refresh`, which keeps the nodes of entries still there. Before each draw
+`Workers::submit` hands the watcher `Tree::shown_folders`, and expanding a collapsed
+folder lists it again. Nothing consumes the git signal until EXC-2476.
