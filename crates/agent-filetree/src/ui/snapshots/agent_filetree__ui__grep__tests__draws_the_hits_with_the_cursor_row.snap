@@ -1,0 +1,16 @@
+---
+source: crates/agent-filetree/src/ui/grep.rs
+expression: terminal.backend()
+---
+"agent-filetree                          "
+"+ .git                              5m  "
+"- crates                  .     .   2h  "
+"| - core                41K  1.2k   2h  "
+"crates/core/lib.rs:12: fn main() {      "
+"docs/config.md:3: the main loop         "
+"No activity yet                         "
+"                                        "
+"                                        "
+"                                        "
+"                                        "
+"g/main                        2 hits  rg"

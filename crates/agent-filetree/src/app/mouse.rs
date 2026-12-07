@@ -43,10 +43,11 @@ const WHEEL_ROWS: usize = 3;
 
 /// A left click on a tree row moves the cursor there (Ctrl toggles its mark, Shift extends the
 /// range to it, and a second click within `DOUBLE_CLICK` opens it); the wheel scrolls the
-/// region under the pointer. Anything else, and everything while help or the search prompt is
-/// open, is ignored. A click or a wheel turn also clears the notice; `now` times double-clicks.
+/// region under the pointer. Anything else, and everything while help, the search prompt, or
+/// the `g/` prompt or its hits list is open, is ignored. A click or a wheel turn also clears
+/// the notice; `now` times double-clicks.
 pub fn flow_for_mouse(app: &mut App, event: MouseEvent, fs: &impl Fs, now: Instant) -> Flow {
-    if app.help_open || app.search.is_open() {
+    if app.help_open || app.search.prompt().is_open() || app.grep.is_active() {
         return Flow::Continue;
     }
 
@@ -419,6 +420,29 @@ mod tests {
             assert_eq!(flow, Flow::Continue);
             assert_eq!(app.cursor(), 0);
             assert!(app.marks().is_empty());
+        }
+    }
+
+    #[test]
+    fn the_mouse_does_nothing_while_the_grep_prompt_or_list_shows() {
+        let fs = test_fs::fixture_fs();
+        let t0 = Instant::now();
+        let events = [
+            click(3, KeyModifiers::NONE),
+            mouse(MouseEventKind::ScrollDown, 2, 2, KeyModifiers::NONE),
+        ];
+
+        for keys in ["g/a", "g/a<CR>"] {
+            for event in events {
+                let mut app = mouse_app();
+                feed(&mut app, keys, &fs);
+
+                let flow = flow_for_mouse(&mut app, event, &fs, t0);
+
+                assert_eq!(flow, Flow::Continue, "{keys}");
+                assert_eq!((app.cursor(), app.offset()), (0, 0), "{keys}");
+                assert_eq!(app.active_region(), Region::Tree, "{keys}");
+            }
         }
     }
 }

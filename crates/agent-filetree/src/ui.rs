@@ -1,5 +1,6 @@
 //! Rendering the companion's regions.
 
+mod grep;
 mod help;
 mod preview_view;
 mod search;
@@ -21,9 +22,10 @@ use ratatui::widgets::Paragraph;
 use serde::Deserialize;
 
 use crate::app::{self, App, MAX_MARKS, Notice, Region};
+use crate::ui::grep::GrepList;
 use crate::ui::help::Help;
 use crate::ui::preview_view::PreviewView;
-use crate::ui::search::SearchLine;
+use crate::ui::search::PromptLine;
 use crate::ui::tree_view::TreeView;
 
 /// `[feed]`: the activity feed's rows.
@@ -45,12 +47,13 @@ impl Section for Feed {
     const NAME: &'static str = "feed";
 }
 
-/// Draws the header, tree, activity feed and footer (the search line while a search is active,
-/// with the terminal cursor in its open prompt), and the help overlay over them when it is
-/// open; `now` dates the tree's ages. Records the tree area's height with `App::set_viewport`,
-/// so scrolling knows the page size. Draws the preview beside or below the tree when it shows,
-/// recording its height with `App::set_preview_viewport`. Records both areas with
-/// `App::set_areas`, so clicks and the wheel know what they hit.
+/// Draws the header, tree, activity feed and footer (the `g/` or `/` line while a search is
+/// active, with the terminal cursor in its open prompt), the hits list below the tree while it
+/// shows, and the help overlay over them when it is open; `now` dates the tree's ages. Records
+/// the tree area's height with `App::set_viewport`, so scrolling knows the page size. Draws the
+/// preview beside or below the tree when it shows, recording its height with
+/// `App::set_preview_viewport`. Records the tree area, less the list, and the preview's area
+/// with `App::set_areas`, so clicks and the wheel know what they hit.
 pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     let [header, tree, feed, footer] = Layout::vertical([
         Constraint::Length(1),
@@ -63,6 +66,14 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     // tests/it/lifecycle.rs waits for this name as its first-frame signal.
     frame.render_widget(Paragraph::new(root_name(app.root())), header);
 
+    let tree = if app.grep().is_list_open() {
+        let [tree, list] =
+            Layout::vertical([Constraint::Fill(1), Constraint::Percentage(40)]).areas(tree);
+        draw_grep_list(frame, app, list);
+        tree
+    } else {
+        tree
+    };
     let (tree, preview) = if app.is_preview_visible() {
         let [tree, preview] = split(tree, app.preview_position());
         draw_preview(frame, app, preview);
@@ -98,10 +109,22 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
         }
         None => footer,
     };
-    if app.search().is_active() {
-        let line = SearchLine {
-            search: app.search(),
-            glyphs: app.glyphs(),
+    let search_open = app.search().prompt().is_open();
+    if app.grep().is_active() && !search_open {
+        let line = PromptLine {
+            sigil: "g/",
+            prompt: app.grep().prompt(),
+            status: grep::grep_status(app.grep(), app.glyphs()),
+        };
+        if let Some(cursor) = line.cursor(footer) {
+            frame.set_cursor_position(cursor);
+        }
+        frame.render_widget(line, footer);
+    } else if search_open || app.search().is_active() {
+        let line = PromptLine {
+            sigil: "/",
+            prompt: app.search().prompt(),
+            status: search::search_status(app.search(), app.glyphs()),
         };
         if let Some(cursor) = line.cursor(footer) {
             frame.set_cursor_position(cursor);
@@ -120,6 +143,26 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
             frame.area(),
         );
     }
+}
+
+/// Draws the content search's hits list in `area`, recording how many hits it shows with
+/// `App::set_grep_viewport`.
+fn draw_grep_list(frame: &mut Frame, app: &mut App, area: Rect) {
+    let Some(list) = app.grep().list() else {
+        return;
+    };
+    let rows = grep::hit_rows(list, area);
+    app.set_grep_viewport(rows);
+
+    let Some(list) = app.grep().list() else {
+        return;
+    };
+    let widget = GrepList {
+        list,
+        root: app.root(),
+        glyphs: app.glyphs(),
+    };
+    frame.render_widget(widget, area);
 }
 
 /// Draws the preview in `area`, recording its body's height with `App::set_preview_viewport`.
@@ -213,7 +256,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use agent_filetree::config::Config;
-    use agent_filetree::keymap::Keymap;
+    use agent_filetree::keymap::{KeySequence, Keymap};
     use agent_filetree::launch::Editor;
     use agent_filetree::preview::{Preview, PreviewPosition};
     use agent_filetree::theme::GlyphSet;
@@ -251,6 +294,20 @@ mod tests {
                 editor: Editor::default(),
             },
         )
+    }
+
+    pub(super) fn press(app: &mut App, keys: &str) {
+        let sequence: KeySequence = keys.parse().unwrap();
+        for key in sequence.events() {
+            flow_for_input(app, &Event::Key(key), &test_fs::fixture_fs());
+        }
+    }
+
+    /// The fixture app after `keys`.
+    pub(super) fn typed(keys: &str) -> App {
+        let mut app = app(test_fs::fixture());
+        press(&mut app, keys);
+        app
     }
 
     fn app(tree: Tree) -> App {

@@ -20,7 +20,7 @@ pub use fs::{DirEntry, EntryKind, Fs, RealFs};
 pub use scan::{
     CancelToken, SCAN_WORKERS, ScanDone, ScanJob, ScanLimits, ScanState, Scanner, Totals,
 };
-pub(crate) use scan::{looks_binary, walker};
+pub(crate) use scan::{HEAVY_DIRS, looks_binary, walker};
 pub use sort::{GitStatus, SortOrder};
 
 /// [`Tree::expand_all`] expands folders at row depths `0..=EXPAND_ALL_MAX_DEPTH`. Depth 0

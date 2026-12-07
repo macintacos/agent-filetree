@@ -32,13 +32,13 @@ impl Matcher {
     ///
     /// When `syntax` is [`Syntax::Regex`] and `query` does not compile.
     pub fn new(query: &str, syntax: Syntax) -> Result<Matcher, regex::Error> {
-        let (pattern, cased) = match syntax {
-            Syntax::Literal => (regex::escape(query), query.to_owned()),
-            Syntax::Regex => (query.to_owned(), without_escaped_chars(query)),
+        let pattern = match syntax {
+            Syntax::Literal => regex::escape(query),
+            Syntax::Regex => query.to_owned(),
         };
 
         RegexBuilder::new(&pattern)
-            .case_insensitive(!cased.chars().any(char::is_uppercase))
+            .case_insensitive(ignores_case(query, syntax))
             .build()
             .map(Matcher)
     }
@@ -55,6 +55,18 @@ impl Matcher {
             .map(|m| m.range())
             .filter(|range| !range.is_empty())
     }
+}
+
+/// Smart-case: true unless `query` holds an uppercase letter, not counting a letter right
+/// after a backslash in a regex.
+#[must_use]
+pub fn ignores_case(query: &str, syntax: Syntax) -> bool {
+    let cased = match syntax {
+        Syntax::Literal => query.to_owned(),
+        Syntax::Regex => without_escaped_chars(query),
+    };
+
+    !cased.chars().any(char::is_uppercase)
 }
 
 /// `query` without each backslash and the character after it.

@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 pub const SCAN_WORKERS: usize = 2;
 
 /// Folder names never scanned or walked into.
-const HEAVY_DIRS: [&str; 3] = [".git", "node_modules", "target"];
+pub(crate) const HEAVY_DIRS: [&str; 3] = [".git", "node_modules", "target"];
 
 const CHUNK: usize = 64 * 1024;
 const BINARY_SNIFF: usize = 8 * 1024;

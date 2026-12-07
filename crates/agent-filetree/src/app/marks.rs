@@ -32,7 +32,7 @@ const EXTEND_UP: Action = Action {
     group: "Marks",
     description: "extend the range up",
 };
-const CLEAR_MARKS: Action = Action {
+pub(super) const CLEAR_MARKS: Action = Action {
     name: "clear_marks",
     default_keys: &["<Esc>"],
     group: "Marks",

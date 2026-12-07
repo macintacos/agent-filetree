@@ -1,25 +1,30 @@
 //! The companion's state and how inputs and events change the loop's course.
 
 mod folds;
+mod grep;
 mod launch;
 mod marks;
 mod mouse;
 mod navigate;
 mod preview;
+mod prompt;
 mod search;
 mod sort;
 mod view;
 mod yank;
 
+pub use grep::{Grep, HitList};
 pub use marks::{MAX_MARKS, Marks};
 pub use mouse::flow_for_mouse;
 pub use preview::Region;
-pub use search::{Query, Search};
+pub use prompt::{Prompt, Query};
+pub use search::Search;
 
 use std::io;
 use std::num::{NonZeroU16, NonZeroUsize};
 use std::path::{Path, PathBuf};
 
+use agent_filetree::grep::Grepped;
 use agent_filetree::keymap::{Action, Keymap, Pending};
 use agent_filetree::launch::Launch;
 use agent_filetree::opencode::ConnectionState;
@@ -69,6 +74,7 @@ pub struct App {
     help_open: bool,
     preview: preview::PreviewState,
     search: Search,
+    grep: Grep,
     marks: Marks,
     notice: Option<Notice>,
     clipboard: Option<Vec<u8>>,
@@ -90,6 +96,7 @@ impl App {
             help_open: false,
             preview: preview::PreviewState::new(),
             search: Search::default(),
+            grep: Grep::default(),
             marks: Marks::default(),
             notice: None,
             clipboard: None,
@@ -170,6 +177,8 @@ impl App {
             .or_else(|| sort::perform(self, action))
             .or_else(|| preview::perform(self, action))
             .or_else(|| search::perform(self, action, count, fs))
+            .or_else(|| grep::perform(self, action))
+            .or_else(|| prompt::perform(action))
             .or_else(|| marks::perform(self, action, count))
             .or_else(|| yank::perform(self, action))
             .unwrap_or(Flow::Continue)
@@ -268,6 +277,8 @@ pub enum AppEvent {
     Previewed(PreviewDone),
     /// A name search's walk found more matches.
     Found(Found),
+    /// A content search finished.
+    Grepped(Grepped),
     /// Files or folders changed outside the companion, batched by the watcher.
     Changed(Changes),
 }
@@ -283,10 +294,8 @@ pub enum Flow {
     Quit,
 }
 
-/// Key presses go through the keymap and perform the action they complete, except that any
-/// press while the help overlay is open only closes it, and presses while the search prompt is
-/// open edit the prompt; a resize redraws; anything else, mouse events included (the loop
-/// sends those to `flow_for_mouse`), is ignored.
+/// A key press clears the notice and goes to `flow_for_key`; a resize redraws; anything else,
+/// mouse events included (the loop sends those to `flow_for_mouse`), is ignored.
 pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
     match input {
         Event::Key(key) if key.kind == KeyEventKind::Press => {
@@ -297,13 +306,21 @@ pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
     }
 }
 
+/// A press while help is open only closes it; while a prompt is open it edits that prompt;
+/// while the hits list shows, the list takes it; otherwise it goes through the keymap.
 fn flow_for_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     if app.help_open {
         app.help_open = false;
         return Flow::Redraw;
     }
-    if app.search.is_open() {
+    if app.search.prompt().is_open() {
         return search::type_key(app, key, fs);
+    }
+    if app.grep.prompt().is_open() {
+        return grep::type_key(app, key);
+    }
+    if app.grep.is_list_open() {
+        return grep::list_key(app, key, fs);
     }
     match app.sections.keymap.press(&mut app.pending, key) {
         Some(fired) => app.perform(fired.action, fired.count, fs),
@@ -329,6 +346,8 @@ pub fn actions() -> Vec<&'static Action> {
         sort::ACTIONS,
         preview::ACTIONS,
         search::ACTIONS,
+        grep::ACTIONS,
+        prompt::ACTIONS,
         marks::ACTIONS,
         yank::ACTIONS,
         ACTIONS,
@@ -348,6 +367,7 @@ pub fn flow_for_event(app: &mut App, event: AppEvent, fs: &impl Fs) -> Flow {
         }
         AppEvent::Previewed(done) => app.apply_preview(done),
         AppEvent::Found(found) => search::found(app, found, fs),
+        AppEvent::Grepped(grepped) => grep::grepped(app, grepped),
         AppEvent::Changed(changes) => app.apply_changes(changes, fs),
         AppEvent::ParentExited | AppEvent::Terminated => Flow::Quit,
         // TODO: redraw once the header shows the connection state. Until then only the derived
@@ -479,22 +499,31 @@ mod tests {
 
     fn search_summary(app: &App) -> String {
         let search = app.search();
-        let mut out = if search.is_open() {
-            format!(" /{}", search.text())
+        let prompt = search.prompt();
+        let mut out = if prompt.is_open() {
+            format!(" /{}", prompt.text())
         } else if search.is_active() {
-            format!(" search={}", search.text())
+            format!(" search={}", prompt.text())
         } else {
             String::new()
         };
-        if search.syntax() == Syntax::Regex {
+        if prompt.syntax() == Syntax::Regex {
             out.push_str(" regex");
         }
-        if let Some(folder) = search.folder() {
+        if let Some(folder) = prompt.folder() {
             let folder = folder.strip_prefix(app.root()).unwrap().display();
             write!(out, " in={folder}").unwrap();
         }
         if search.match_count() > 0 {
             write!(out, " matches={}", search.match_count()).unwrap();
+        }
+
+        let grep = app.grep();
+        if grep.prompt().is_open() {
+            write!(out, " g/{}", grep.prompt().text()).unwrap();
+        }
+        if let Some(list) = grep.list() {
+            write!(out, " list={}", list.hits().len()).unwrap();
         }
 
         out
@@ -861,6 +890,12 @@ mod tests {
             "5j",
             "<Space>",
             "Redraw agent-filetree cursor=5 crates/Cargo.toml offset=1 rows=17 launch=quick-look crates/Cargo.toml",
+        ),
+        (
+            "grep",
+            "",
+            "g/",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 g/",
         ),
         (
             "mark",

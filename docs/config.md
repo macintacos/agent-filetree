@@ -43,6 +43,7 @@ search_next = ["n"]
 search_prev = ["N"]
 search_regex = ["<C-r>"]
 search_folder = ["<C-f>"]
+grep = ["g/"]
 mark = ["v"]
 mark_range = ["V"]
 extend_down = ["J"]
@@ -111,7 +112,7 @@ default keys:
 | `close_node` | `h` | collapses the folder under the cursor, or moves to its parent folder; in the preview, returns to the tree |
 | `open` | `l`, `<CR>` | expands the folder under the cursor; on a file or a symlink, shows the preview and moves the keys into it |
 | `navigate_up` | `-` | roots the tree one folder up; does nothing at `/` |
-| `edit` | `e` | opens the node under the cursor in `editor.command`, in a Rex split below the companion, at the preview cursor's line while the preview holds the keys on that file; outside Rex it does nothing and logs why |
+| `edit` | `e` | opens the node under the cursor in `editor.command`, in a Rex split below the companion, at the preview cursor's line while the preview holds the keys on that file, or at the line of the content-search hit `open` just showed; outside Rex it does nothing and logs why |
 | `shell` | `t` | opens a shell in a Rex split below the companion, in the folder under the cursor; on a file or a link, in the folder holding it; outside Rex it does nothing and logs why |
 | `default_app` | `gx` | opens the node under the cursor with the system's default app: `open` on macOS, `xdg-open` on Linux |
 | `quick_look` | `<Space>` | shows the node under the cursor in Quick Look; macOS only |
@@ -124,17 +125,18 @@ default keys:
 | `sort_by_git_status` | `og` | sorts by git status, falling back to name order until EXC-2476 supplies statuses |
 | `sort_by_modified` | `om` | sorts by modified time |
 | `toggle_preview` | `P` | shows the preview of the node under the cursor beside or below the tree, or hides it |
-| `switch_region` | `<Tab>`, `<C-w>w` | moves the keys between the tree and the shown preview; does nothing while it is hidden |
+| `switch_region` | `<Tab>`, `<C-w>w` | moves the keys between the tree and the shown preview; does nothing while it is hidden or the content-search hits list is open |
 | `search` | `/` | opens the name search prompt in the footer |
 | `search_next` | `n` | reveals the next match below the tree cursor, wrapping around |
 | `search_prev` | `N` | reveals the previous match above the tree cursor, wrapping around |
-| `search_regex` | `<C-r>` | in the prompt, switches between literal text and a regex |
-| `search_folder` | `<C-f>` | in the prompt, limits the search to the folder under the tree cursor, or lifts the limit |
+| `search_regex` | `<C-r>` | in either prompt, switches between literal text and a regex |
+| `search_folder` | `<C-f>` | in either prompt, limits the search to the folder under the tree cursor, or lifts the limit |
+| `grep` | `g/` | opens the content search prompt; see [Content search](#content-search) |
 | `mark` | `v` | marks or unmarks the cursor row, and makes it the range's anchor |
 | `mark_range` | `V` | starts a marked range at the cursor row, keeping the marks already made |
 | `extend_down` | `J` | moves down and marks every row from the range's anchor to the cursor |
 | `extend_up` | `K` | moves up and marks every row from the range's anchor to the cursor |
-| `clear_marks` | `<Esc>` | clears every mark; after typed keys or a count it only cancels them |
+| `clear_marks` | `<Esc>` | clears every mark; after typed keys or a count it only cancels them, and while the content-search hits list is open it closes the list instead |
 | `yank_relative` | `y` | copies the marked paths, one per line, or else the cursor row's, relative to the root, through OSC 52 |
 | `yank_absolute` | `Y` | copies the marked paths, one per line, or else the cursor row's, as absolute paths, through OSC 52 |
 | `help` | `?` | opens the help overlay, which lists every key action by group; any key closes it and does nothing else |
@@ -172,9 +174,9 @@ With the mouse, a click on a tree row moves the cursor there, a Ctrl-click marks
 unmarks the row, and a Shift-click extends the range to it, though the terminal may keep
 Shift-click for its own selection. A second click on the same row within 500 ms opens it,
 as `l` does. The wheel scrolls the tree or the preview, whichever is under the pointer,
-three rows a turn. The mouse does nothing while the help overlay or the search prompt is
-open. To select text in the pane anyway, hold Shift while dragging in most terminals, or
-Option in iTerm2.
+three rows a turn. The mouse does nothing while the help overlay, a search prompt or the
+content-search hits list is open. To select text in the pane anyway, hold Shift while
+dragging in most terminals, or Option in iTerm2.
 
 ## Name search
 
@@ -195,6 +197,32 @@ cursor even while the preview is the active region, and the preview follows it. 
 the tree cannot show, such as a file created after its folder was opened, is skipped and
 drops out of the count. The search honours `.gitignore` and never enters `.git`,
 `node_modules` or `target`.
+
+## Content search
+
+`g/` opens the same footer prompt as `/`, with the same editing keys, `<C-r>` and `<C-f>`
+toggles, and smart case. Typing only checks the query, so an invalid regex shows at once;
+`<CR>` runs the search and opens a list of hits across the bottom of the screen, each
+shown as `file:line: snippet`.
+
+The search runs the first tool installed, in this order:
+
+- `rg`, which honours `.gitignore` and searches hidden files. A regex uses Rust's syntax.
+- `git grep`, inside a git repository, which searches tracked and untracked files but not
+  ignored ones. A regex is an extended regex.
+- `grep`, which searches every file. A regex is an extended regex.
+
+The prompt checks a regex as Rust syntax; under `git grep` and `grep`, escapes such as
+`\d` are not supported.
+
+Each skips binary files and never enters `.git`, `node_modules` or `target`. The query is
+always passed as a pattern, never run by a shell or read as a flag. The list keeps the
+first 200 hits and says so when there were more.
+
+In the list, the Move keys move between hits. `l` or `<CR>` reveals the hit's file in the
+tree and opens the preview at its line, leaving the list open; `q`, `h` or `<Esc>` closes
+the list, so a second `<Esc>` clears the marks. The mark and copy keys act on the tree's
+cursor row, `<Tab>` does nothing, and every other key works as usual.
 
 ## Key notation
 

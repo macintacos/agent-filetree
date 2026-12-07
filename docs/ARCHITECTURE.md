@@ -226,6 +226,13 @@ reach. Before each draw, the loop's `event_loop::Workers::submit` queues the wal
 with the scans and the preview's request, and `main.rs` keeps the workers until the
 terminal is restored.
 
+Content search: `app/grep.rs` owns the `g/` prompt, which shares `app/prompt.rs` with name
+search, and the list of hits. `<CR>` queues a `GrepJob` tagged with a new generation;
+`Grepper` (`src/grep.rs`) runs one tool per job on its own thread, `rg`, else `git grep`,
+else `grep`, found on the `PATH` it was given, and kills it on cancel or past 200 hits.
+`Grepped` comes back through `event_loop::forward`. Opening a hit reveals its file with
+`Tree::reveal` and calls `App::show_in_preview` at its line.
+
 Outside changes: the library's `watch` module (`src/watch.rs`) watches the folders whose
 listings show, plus the git dir's `HEAD` and `index`. On FSEvents it watches the root
 once, recursively; on inotify and polling it watches each folder on its own and releases
