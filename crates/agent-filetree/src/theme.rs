@@ -305,7 +305,7 @@ pub const MUTED: Style = Style::new().fg(Color::DarkGray);
 pub const DIMMED: Style = Style::new().fg(Color::DarkGray).add_modifier(Modifier::DIM);
 /// The touched glyph on a collapsed folder.
 pub const TOUCHED: Style = Style::new().fg(Color::Gray);
-/// Patched over a ghost row's name.
+/// A ghost row's name.
 pub const GHOST: Style = DIMMED.add_modifier(Modifier::CROSSED_OUT);
 /// Patched over a marked row, and the footer's mark count.
 pub const MARKED: Style = Style::new().fg(Color::Black).bg(ACCENT);

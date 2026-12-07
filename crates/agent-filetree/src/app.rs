@@ -75,8 +75,9 @@ pub struct Sections {
 /// The state views read.
 pub struct App {
     tree: Tree,
-    /// `tree.rows_with_ghosts(…)` over the shown family's deleted files; refresh with `refresh_rows` after anything that changes which
-    /// nodes show, their order, depth or git status (`Row::dimmed`).
+    /// `tree.rows_with_ghosts(…)` over the shown family's deleted files; refresh with
+    /// `refresh_rows` after anything that changes which nodes show, their order, depth or
+    /// git status (`Row::dimmed`), or which family shows and what it deleted.
     rows: Vec<Row>,
     view: view::View,
     pending: Pending,
@@ -260,7 +261,7 @@ impl App {
         self.rows.get(row).map(|r| self.tree.path(r.id))
     }
 
-    /// Refreshes `rows` from the tree, puts the cursor on `keep` or its nearest visible
+    /// Refreshes `rows` from the tree and the shown family's deleted files, puts the cursor on `keep` or its nearest visible
     /// ancestor, and scrolls it into view; otherwise the cursor keeps its index, clamped to
     /// the rows.
     fn refresh_rows(&mut self, keep: Option<NodeId>) {
@@ -268,7 +269,13 @@ impl App {
             family
                 .badges
                 .iter()
-                .filter(|(_, file)| file.badge == agent_filetree_core::Badge::Deleted)
+                .filter(|(_, file)| {
+                    use agent_filetree_core::Badge;
+                    matches!(
+                        file.badge,
+                        Badge::Deleted | Badge::Committed | Badge::Pushed
+                    )
+                })
                 .map(|(path, _)| path.as_path())
         });
         self.rows = self.tree.rows_with_ghosts(deleted);

@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use agent_filetree::tree::{
-    DirEntry, EXPAND_ALL_MAX_FOLDERS, EntryKind, Fs, GitStatus, Kind, NodeId, RealFs, ScanDone,
-    SortOrder, SymlinkTarget, Totals, Tree,
+    DirEntry, EXPAND_ALL_MAX_FOLDERS, EntryKind, Fs, GitStatus, Kind, NodeId, RealFs, Row,
+    ScanDone, SortOrder, SymlinkTarget, Totals, Tree,
 };
 
 use crate::support::fixture_repo;
@@ -715,7 +715,7 @@ fn ghost_tree() -> (tempfile::TempDir, Tree) {
     (dir, tree)
 }
 
-fn row_names(tree: &Tree, rows: &[agent_filetree::tree::Row]) -> Vec<(String, usize, bool)> {
+fn row_names(tree: &Tree, rows: &[Row]) -> Vec<(String, usize, bool)> {
     rows.iter()
         .map(|r| {
             let name = tree.node(r.id).name().to_string_lossy().into_owned();
@@ -773,8 +773,7 @@ fn a_file_back_on_disk_is_not_a_ghost() {
 fn a_ghost_keeps_its_node_across_refreshes() {
     let (dir, mut tree) = ghost_tree();
     let deleted = dir.path().join("folder/b");
-    let ghost_id =
-        |rows: Vec<agent_filetree::tree::Row>| rows.into_iter().find(|r| r.ghost).unwrap().id;
+    let ghost_id = |rows: Vec<Row>| rows.into_iter().find(|r| r.ghost).unwrap().id;
 
     let first = ghost_id(tree.rows_with_ghosts([deleted.as_path()]));
     let second = ghost_id(tree.rows_with_ghosts([deleted.as_path()]));
@@ -793,4 +792,67 @@ fn a_path_outside_the_root_is_no_ghost() {
     let rows = tree.rows_with_ghosts([deleted.as_path()]);
 
     assert!(rows.iter().all(|r| !r.ghost));
+}
+
+#[test]
+fn an_expanded_folder_under_a_collapsed_one_shows_no_ghost() {
+    let (dir, mut tree) = ghost_tree();
+    fs::create_dir(dir.path().join("folder/sub")).unwrap();
+    tree.relist(Path::new("folder"), &RealFs).unwrap();
+    tree.expand(id(&tree, "folder/sub"), &RealFs).unwrap();
+    tree.collapse(id(&tree, "folder"));
+
+    let deleted = dir.path().join("folder/sub/x");
+    let rows = tree.rows_with_ghosts([deleted.as_path()]);
+
+    assert!(rows.iter().all(|r| !r.ghost));
+}
+
+#[test]
+fn ghosts_in_nested_folders_each_trail_their_own_folders_rows() {
+    let (dir, mut tree) = ghost_tree();
+    fs::create_dir(dir.path().join("folder/sub")).unwrap();
+    fs::write(dir.path().join("folder/sub/y"), "").unwrap();
+    fs::remove_file(dir.path().join("folder/a")).unwrap();
+    fs::remove_file(dir.path().join("folder/c")).unwrap();
+    tree.relist(Path::new("folder"), &RealFs).unwrap();
+    tree.expand(id(&tree, "folder/sub"), &RealFs).unwrap();
+
+    let deleted = [dir.path().join("folder/b"), dir.path().join("folder/sub/x")];
+    let rows = tree.rows_with_ghosts(deleted.iter().map(PathBuf::as_path));
+
+    let s = |n: &str, d, g| (n.to_owned(), d, g);
+    assert_eq!(
+        row_names(&tree, &rows),
+        [
+            s("folder", 0, false),
+            s("sub", 1, false),
+            s("y", 2, false),
+            s("x", 2, true),
+            s("b", 1, true),
+            s("sibling", 0, false),
+        ]
+    );
+}
+
+#[test]
+fn a_ghost_follows_its_folder_when_the_folder_is_listed_anew() {
+    let (dir, mut tree) = ghost_tree();
+    let deleted = dir.path().join("folder/b");
+    let ghost = tree
+        .rows_with_ghosts([deleted.as_path()])
+        .into_iter()
+        .find(|r| r.ghost)
+        .unwrap()
+        .id;
+    fs::rename(dir.path().join("folder"), dir.path().join("moved")).unwrap();
+    tree.relist(dir.path(), &RealFs).unwrap();
+    fs::rename(dir.path().join("moved"), dir.path().join("folder")).unwrap();
+    tree.relist(dir.path(), &RealFs).unwrap();
+    let folder = id(&tree, "folder");
+    tree.expand(folder, &RealFs).unwrap();
+
+    tree.rows_with_ghosts([deleted.as_path()]);
+
+    assert_eq!(tree.parent(ghost), Some(folder));
 }

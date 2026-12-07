@@ -449,103 +449,87 @@ impl Tree {
         folders
     }
 
-    /// The rows a renderer shows, in order: a pre-order walk of the expanded folders.
+    /// The listed rows, in order: a pre-order walk of the expanded folders.
     #[must_use]
     pub fn visible_rows(&self) -> Vec<Row> {
-        let mut rows = Vec::new();
-        let mut stack: Vec<(NodeId, usize, bool)> = self
-            .children(ROOT)
-            .iter()
-            .rev()
-            .map(|&id| (id, 0, false))
-            .collect();
+        self.rows(&HashMap::new())
+    }
 
-        while let Some((id, depth, parent_dimmed)) = stack.pop() {
+    /// [`Tree::visible_rows`] plus a ghost row for each of the paths given that sits under
+    /// the root in a listed folder that no longer lists it, after that folder's listed
+    /// rows, by name. A path seen for the first time gets a file node outside its folder's
+    /// children, kept for the tree's life, so a ghost's id is stable across calls.
+    pub fn rows_with_ghosts<'a>(
+        &mut self,
+        deleted: impl IntoIterator<Item = &'a Path>,
+    ) -> Vec<Row> {
+        let mut ghosts: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+        for path in deleted {
+            if let Some((folder, id)) = self.ghost_node(path) {
+                ghosts.entry(folder).or_default().push(id);
+            }
+        }
+        for ids in ghosts.values_mut() {
+            ids.sort_by(|&a, &b| sort::compare_names(&self.node(a).name, &self.node(b).name));
+            // The root and canonical-root forms of one path resolve to the same ghost.
+            ids.dedup();
+        }
+
+        self.rows(&ghosts)
+    }
+
+    /// A pre-order walk of the expanded folders, each folder's `ghosts` after its listed
+    /// rows.
+    fn rows(&self, ghosts: &HashMap<NodeId, Vec<NodeId>>) -> Vec<Row> {
+        // Reversed onto the stack, so the listed rows and their subtrees pop before ghosts.
+        let listing = |dir, depth, dimmed| {
+            let listed = self
+                .children(dir)
+                .iter()
+                .map(move |&id| (id, depth, dimmed, false));
+            let gone = ghosts
+                .get(&dir)
+                .into_iter()
+                .flatten()
+                .map(move |&id| (id, depth, dimmed, true));
+            listed.chain(gone).rev()
+        };
+        let mut rows = Vec::new();
+        let mut stack: Vec<_> = listing(ROOT, 0, false).collect();
+
+        while let Some((id, depth, parent_dimmed, ghost)) = stack.pop() {
             let node = self.node(id);
             let dimmed = parent_dimmed || node.git_status == Some(GitStatus::Ignored);
             rows.push(Row {
                 id,
                 depth,
                 dimmed,
-                ghost: false,
+                ghost,
             });
-
             if node.expanded {
-                stack.extend(
-                    self.children(id)
-                        .iter()
-                        .rev()
-                        .map(|&child| (child, depth + 1, dimmed)),
-                );
+                stack.extend(listing(id, depth + 1, dimmed));
             }
         }
 
         rows
     }
 
-    /// [`Tree::visible_rows`] plus a ghost row for each `deleted` path under the root whose
-    /// folder shows but no longer lists it, after the folder's listed rows, by name.
-    pub fn rows_with_ghosts<'a>(
-        &mut self,
-        deleted: impl IntoIterator<Item = &'a Path>,
-    ) -> Vec<Row> {
-        let mut rows = self.visible_rows();
-
-        let mut by_folder: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
-        for path in deleted {
-            if let Some((folder, id)) = self.ghost(&rows, path) {
-                by_folder.entry(folder).or_default().push(id);
-            }
-        }
-
-        // ponytail: one scan of the rows per folder with ghosts; index rows by id if
-        // ghost-heavy trees slow refreshes.
-        for (folder, mut ghosts) in by_folder {
-            ghosts.sort_by(|&a, &b| sort::compare_names(&self.node(a).name, &self.node(b).name));
-            ghosts.dedup();
-            let (at, depth, dimmed) = match rows.iter().position(|row| row.id == folder) {
-                Some(i) => {
-                    let end = rows[i + 1..]
-                        .iter()
-                        .position(|row| row.depth <= rows[i].depth)
-                        .map_or(rows.len(), |n| i + 1 + n);
-                    (end, rows[i].depth + 1, rows[i].dimmed)
-                }
-                None => (rows.len(), 0, false),
-            };
-            let ghost_rows = ghosts.into_iter().map(|id| Row {
-                id,
-                depth,
-                dimmed,
-                ghost: true,
-            });
-            rows.splice(at..at, ghost_rows);
-        }
-
-        rows
-    }
-
-    /// The folder and ghost node for a deleted `path`, or `None` when it gets no row.
-    fn ghost(&mut self, rows: &[Row], path: &Path) -> Option<(NodeId, NodeId)> {
+    /// The folder and ghost node for a deleted `path` in a listed folder that lacks it,
+    /// making the node the first time the path is seen, or `None` when it gets no ghost.
+    fn ghost_node(&mut self, path: &Path) -> Option<(NodeId, NodeId)> {
         let components = self.relative_components(path)?;
         let (name, folders) = components.split_last()?;
 
-        let mut folder = ROOT;
-        for component in folders {
-            folder = self.child(folder, component)?;
-        }
-        let shows = folder == ROOT
-            || (self.node(folder).expanded && rows.iter().any(|row| row.id == folder));
-        if !self.node(folder).is_dir()
-            || self.node(folder).children.is_none()
-            || !shows
-            || self.child(folder, name).is_some()
-        {
+        let folder = folders
+            .iter()
+            .try_fold(ROOT, |dir, component| self.child(dir, component))?;
+        if self.node(folder).children.is_none() || self.child(folder, name).is_some() {
             return None;
         }
 
         let relative: PathBuf = components.iter().collect();
         if let Some(&id) = self.ghosts.get(&relative) {
+            self.nodes[id.0].parent = Some(folder);
             return Some((folder, id));
         }
 

@@ -36,7 +36,7 @@ use crate::ui::tree_view::TreeView;
 /// Draws every region of the companion; `now` dates the tree's and the feed's ages.
 ///
 /// - The header, the branch row while the root is in a repo, the tree (with its git columns
-///   only in a repo), the activity feed (the shown family's calls, while the feed shows) and
+///   only in a repo and its badge column while a family shows), the activity feed (the shown family's calls, while the feed shows) and
 ///   the footer: the `g/` or `/` line while a search is active, with the terminal cursor in
 ///   its open prompt, else the agent's last git command, else the key hint.
 /// - The hits list below the tree while it shows, and the preview beside or below the tree
@@ -159,6 +159,7 @@ fn line_context(app: &App, now: SystemTime) -> LineContext<'_> {
     }
 }
 
+/// Draws the tree in `area`, with the shown family's badges.
 fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
     frame.render_widget(
         TreeView {
@@ -503,7 +504,11 @@ mod tests {
     }
 
     fn render_at(app: &mut App, width: u16) -> Terminal<TestBackend> {
-        let mut terminal = Terminal::new(TestBackend::new(width, 12)).unwrap();
+        render_sized(app, width, 12)
+    }
+
+    fn render_sized(app: &mut App, width: u16, height: u16) -> Terminal<TestBackend> {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal
             .draw(|frame| draw(frame, app, test_fs::now()))
             .unwrap();
@@ -852,19 +857,13 @@ mod tests {
     /// The trimmed tree row of `README.md`: the first line naming it, above the feed and
     /// skipping the symlink that points at it.
     fn readme_row(app: &mut App) -> String {
-        let mut terminal = Terminal::new(TestBackend::new(64, 30)).unwrap();
-        terminal
-            .draw(|frame| draw(frame, app, test_fs::now()))
-            .unwrap();
-        let buffer = terminal.backend().buffer();
-        (0..buffer.area.height)
-            .map(|y| {
-                (0..buffer.area.width)
-                    .map(|x| buffer[(x, y)].symbol())
-                    .collect::<String>()
-            })
+        render_sized(app, 64, 30)
+            .backend()
+            .to_string()
+            .lines()
             .find(|line| line.contains("README.md") && !line.contains("->"))
             .unwrap()
+            .trim_matches('"')
             .trim_end()
             .to_owned()
     }

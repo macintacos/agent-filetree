@@ -229,11 +229,13 @@ at the same cost as a small one.
 
 `ui::draw` hands the tree view the shown family's badges (`App::shown_family`), and the
 view adds a rightmost Badge column. A collapsed folder with a badge below it shows the
-touched glyph. `App::refresh_rows` takes `Tree::rows_with_ghosts`, which adds a ghost row
-for each path the shown family deleted that its shown folder no longer lists: after the
-folder's listed rows, by name, its name dimmed and struck through, as a file node outside
-its folder's children. Focus switches and folded Activity refresh the rows, so badges and
-ghosts swap with the shown family and come back with it until the store evicts the family.
+touched glyph. `App::refresh_rows` builds its rows with `Tree::rows_with_ghosts`, which
+adds a ghost row, a file node outside its folder's children, for each file the shown
+family deleted that its shown folder no longer lists; the ghost keeps the file's badge
+through the agent's commit and push. Ghost rows trail their folder's listed rows, by name;
+the tree view dims and strikes through their names. Focus switches and folded Activity
+refresh the rows, so badges and ghosts swap with the shown family and come back with it
+until the store evicts the family.
 
 At startup `main.rs` reads `${XDG_CONFIG_HOME:-~/.config}/agent-filetree/config.toml`.
 Before logging or the terminal starts, it takes each feature's section from

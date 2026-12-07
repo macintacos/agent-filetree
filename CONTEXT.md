@@ -58,11 +58,11 @@ reconnecting, or no service. _Avoid_: Status, online
 ### Display
 
 **Badge**: The persistent per-file mark that records what the session family did to that
-file, such as read, edited, created, deleted, committed or pushed. _Avoid_: Tag, status
-icon
+file, such as read, edited, created, deleted, committed or pushed. A collapsed folder with
+a badge below it shows the touched glyph instead. _Avoid_: Tag, status icon
 
-**Ghost row**: A dimmed row that keeps a file the session family deleted in the tree, with
-the deleted badge. _Avoid_: Tombstone, phantom row
+**Ghost row**: A dimmed, struck-through row that stands in for a file the session family
+deleted, with its badge, until the file is back on disk. _Avoid_: Tombstone, phantom row
 
 **Shimmer**: The transient animation on a row while activity on it is live, coloured by
 whether the agent read, wrote or committed it. _Avoid_: Highlight, flash, glow

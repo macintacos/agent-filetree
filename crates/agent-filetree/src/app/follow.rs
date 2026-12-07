@@ -35,16 +35,15 @@ pub(super) fn followed(app: &mut App, followed: Followed, fs: &impl Fs) -> Flow 
                 .filter(|dir| dir.starts_with(app.root()))
                 .map(Path::to_path_buf)
                 .collect();
-            app.apply_changes(
-                Changes {
-                    folders,
-                    ..Default::default()
-                },
-                fs,
-            );
+            let changes = Changes {
+                folders,
+                ..Default::default()
+            };
 
             // A folded call can add a badge or a ghost row without changing a listing.
-            app.refresh_rows(app.cursor_node());
+            if app.apply_changes(changes, fs) == Flow::Continue {
+                app.refresh_rows(app.cursor_node());
+            }
             Flow::Redraw
         }
         Followed::EventsLost(gap) => {
@@ -101,6 +100,7 @@ fn show(app: &mut App, target: Target, fs: &impl Fs) {
         app.clear_root_views();
     }
     app.store.show(&session.root);
+    // Ghost rows belong to the shown family.
     app.refresh_rows(app.cursor_node());
 }
 
@@ -285,6 +285,24 @@ mod tests {
         delete_gone(&mut app);
 
         assert!(has_ghost(&app, &Path::new(ROOT).join("gone.rs")));
+    }
+
+    #[test]
+    fn a_ghost_row_stays_once_its_deletion_is_committed() {
+        let mut app = app();
+        let gone = Path::new(ROOT).join("gone.rs");
+        delete_gone(&mut app);
+
+        follow(
+            &mut app,
+            Followed::Activity(vec![Activity {
+                git_action: Some(agent_filetree_core::GitAction::Commit),
+                paths: vec![gone.clone()],
+                ..test_fs::activity("call_3", Kind::Git, Phase::Succeeded)
+            }]),
+        );
+
+        assert!(has_ghost(&app, &gone));
     }
 
     #[test]

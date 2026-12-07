@@ -71,9 +71,6 @@ impl Widget for TreeView<'_> {
                 x += column.width() + 1;
             }
 
-            if row.ghost {
-                buf.set_style(Rect::new(area.x, y, name_width, 1), theme::GHOST);
-            }
             if row.dimmed {
                 buf.set_style(row_area, theme::DIMMED);
             }
@@ -96,6 +93,11 @@ impl TreeView<'_> {
             format!("{} ", self.glyphs.guide).repeat(row.depth),
             theme::MUTED,
         )];
+        let (icon_style, base) = if row.ghost {
+            (theme::DIMMED, theme::GHOST)
+        } else {
+            (Style::new(), Style::new())
+        };
 
         match node.kind() {
             Kind::Dir => {
@@ -117,13 +119,19 @@ impl TreeView<'_> {
                 ));
             }
             Kind::File if is_instruction_file(self.tree, row.id) => {
-                spans.push(Span::styled(self.glyphs.instruction, theme::INSTRUCTION));
+                spans.push(Span::styled(
+                    self.glyphs.instruction,
+                    theme::INSTRUCTION.patch(icon_style),
+                ));
                 spans.push(Span::raw(" "));
-                spans.extend(name_spans(&name, Style::new(), self.matcher));
+                spans.extend(name_spans(&name, base, self.matcher));
             }
             Kind::File => {
-                spans.push(Span::raw(format!("{} ", self.glyphs.file_icon(&name))));
-                spans.extend(name_spans(&name, Style::new(), self.matcher));
+                spans.push(Span::styled(
+                    format!("{} ", self.glyphs.file_icon(&name)),
+                    icon_style,
+                ));
+                spans.extend(name_spans(&name, base, self.matcher));
             }
         }
 
@@ -141,7 +149,7 @@ impl TreeView<'_> {
         let muted = |text: String| Line::styled(text, theme::MUTED);
 
         match (column, node.kind()) {
-            (Column::Badge, kind) => self.badge_cell(id, kind, node.is_expanded()),
+            (Column::Badge, _) => self.badge_cell(id),
             (Column::Size | Column::Lines, Kind::Symlink { .. }) => muted(String::new()),
             (Column::Size, _) if row.ghost => muted(String::new()),
             (Column::Size, Kind::File) => muted(format_size(node.size())),
@@ -167,7 +175,7 @@ impl TreeView<'_> {
     }
 
     /// The row's own badge, else the touched glyph on a collapsed folder with a badge below.
-    fn badge_cell(&self, id: NodeId, kind: &Kind, expanded: bool) -> Line<'static> {
+    fn badge_cell(&self, id: NodeId) -> Line<'static> {
         let Some(badges) = self.badges else {
             return Line::default();
         };
@@ -179,7 +187,8 @@ impl TreeView<'_> {
                 theme::badge_color(file.badge),
             );
         }
-        if matches!(kind, Kind::Dir) && !expanded && touched_below(badges, &path) {
+        let node = self.tree.node(id);
+        if matches!(node.kind(), Kind::Dir) && !node.is_expanded() && touched_below(badges, &path) {
             return Line::styled(self.glyphs.touched, theme::TOUCHED);
         }
         Line::default()
@@ -455,25 +464,29 @@ mod tests {
     /// The fixture with [`fixture_badges`], and its rows with their ghosts.
     fn badged_fixture() -> (Tree, Vec<Row>, BTreeMap<PathBuf, FileBadge>) {
         let mut tree = test_fs::fixture();
-        let badges = fixture_badges();
-        let deleted = badges
-            .iter()
-            .filter(|(_, file)| file.badge == Badge::Deleted)
-            .map(|(path, _)| path.as_path());
-        let rows = tree.rows_with_ghosts(deleted);
-        (tree, rows, badges)
+        let rows = tree.rows_with_ghosts([Path::new(test_fs::ROOT).join("gone.rs").as_path()]);
+        (tree, rows, fixture_badges())
     }
 
     fn render_badges(glyphs: GlyphSet) -> Terminal<TestBackend> {
         let (tree, rows, badges) = badged_fixture();
+        draw_badged(&tree, &rows, &badges, glyphs)
+    }
+
+    fn draw_badged(
+        tree: &Tree,
+        rows: &[Row],
+        badges: &BTreeMap<PathBuf, FileBadge>,
+        glyphs: GlyphSet,
+    ) -> Terminal<TestBackend> {
         let repo = repo_view(HashMap::new());
         let mut terminal = Terminal::new(TestBackend::new(80, 20)).unwrap();
         terminal
             .draw(|frame| {
                 frame.render_widget(
                     TreeView {
-                        tree: &tree,
-                        rows: &rows,
+                        tree,
+                        rows,
                         offset: 0,
                         cursor: 2,
                         glyphs: glyphs.glyphs(),
@@ -481,7 +494,7 @@ mod tests {
                         matcher: None,
                         marks: &Marks::default(),
                         repo: Some(&repo),
-                        badges: Some(&badges),
+                        badges: Some(badges),
                     },
                     frame.area(),
                 );
@@ -490,17 +503,22 @@ mod tests {
         terminal
     }
 
-    /// The y of the row named `name` and its rightmost cell, in [`render_badges`]' text glyphs.
-    fn last_cell<'b>(buffer: &'b Buffer, name: &str) -> (u16, &'b ratatui::buffer::Cell) {
-        let y = (0..buffer.area.height)
-            .find(|&y| {
-                let text: String = (0..buffer.area.width)
-                    .map(|x| buffer[(x, y)].symbol())
-                    .collect();
-                text[2..].starts_with(&format!("{name} "))
-            })
-            .unwrap_or_else(|| panic!("no row {name}"));
-        (y, &buffer[(buffer.area.width - 1, y)])
+    /// The y of the row for `path`, relative to the fixture root; ghost rows included.
+    fn row_y(tree: &Tree, rows: &[Row], path: &str) -> u16 {
+        let path = Path::new(test_fs::ROOT).join(path);
+        let index = rows
+            .iter()
+            .position(|r| tree.path(r.id) == path)
+            .unwrap_or_else(|| panic!("no row {}", path.display()));
+        u16::try_from(index).unwrap()
+    }
+
+    /// The badged fixture's rightmost cell on the row for `path`.
+    fn last_cell(path: &str) -> ratatui::buffer::Cell {
+        let (tree, rows, _) = badged_fixture();
+        let terminal = render_badges(GlyphSet::Text);
+        let buffer = terminal.backend().buffer();
+        buffer[(buffer.area.width - 1, row_y(&tree, &rows, path))].clone()
     }
 
     #[test]
@@ -520,38 +538,46 @@ mod tests {
 
     #[test]
     fn a_badge_takes_its_colour() {
-        let terminal = render_badges(GlyphSet::Text);
-
-        let (_, cell) = last_cell(terminal.backend().buffer(), "README.md");
+        let cell = last_cell("README.md");
 
         assert_eq!(cell.symbol(), GlyphSet::Text.glyphs().badge(Badge::Read));
         assert_eq!(cell.fg, theme::badge_color(Badge::Read));
     }
 
     #[test]
-    fn a_ghost_row_dims_its_name_and_keeps_its_badge_colour() {
-        let terminal = render_badges(GlyphSet::Text);
-        let buffer = terminal.backend().buffer();
+    fn a_ghost_row_keeps_its_badge_colour() {
+        let cell = last_cell("gone.rs");
 
-        let (y, cell) = last_cell(buffer, "gone.rs");
-
-        for x in 2..9 {
-            assert!(
-                buffer[(x, y)].modifier.contains(Modifier::CROSSED_OUT),
-                "x={x}"
-            );
-        }
         assert_eq!(cell.symbol(), GlyphSet::Text.glyphs().badge(Badge::Deleted));
         assert_eq!(cell.fg, theme::badge_color(Badge::Deleted));
     }
 
     #[test]
-    fn only_a_collapsed_folder_shows_the_touched_glyph() {
-        let terminal = render_badges(GlyphSet::Text);
+    fn a_ghost_row_strikes_through_its_name_alone() {
+        let mut tree = test_fs::fixture();
+        let name = "gone.rs";
+        let rows = tree.rows_with_ghosts([Path::new(test_fs::ROOT)
+            .join("crates/core")
+            .join(name)
+            .as_path()]);
+        let terminal = draw_badged(&tree, &rows, &fixture_badges(), GlyphSet::Text);
         let buffer = terminal.backend().buffer();
+        let y = row_y(&tree, &rows, &format!("crates/core/{name}"));
+        let struck = |x: u16| buffer[(x, y)].modifier.contains(Modifier::CROSSED_OUT);
 
-        let (_, docs) = last_cell(buffer, "docs");
-        let (_, crates) = last_cell(buffer, "crates");
+        // Depth 2: two guides, the icon and a space, then the name.
+        let name_start = 6;
+        let name_end = name_start + u16::try_from(name.len()).unwrap();
+
+        assert!((name_start..name_end).all(struck));
+        assert!(!struck(0), "guide");
+        assert!(!struck(name_end), "cell after the name");
+    }
+
+    #[test]
+    fn only_a_collapsed_folder_shows_the_touched_glyph() {
+        let docs = last_cell("docs");
+        let crates = last_cell("crates");
 
         assert_eq!(docs.symbol(), GlyphSet::Text.glyphs().touched);
         assert_eq!(docs.fg, theme::TOUCHED.fg.unwrap());
@@ -836,6 +862,9 @@ mod tests {
         let outside = [Modified, Lines, Size];
         assert_eq!(columns_for_width(37, &outside), [Size, Lines, Modified]);
         assert_eq!(columns_for_width(36, &outside), [Lines, Modified]);
+
+        let with_badge = offered(None, Some(&BTreeMap::new()));
+        assert_eq!(columns_for_width(22, &with_badge), [Column::Badge]);
     }
 
     #[test]
@@ -851,6 +880,10 @@ mod tests {
         assert_eq!(
             offered(Some(&repo_view(counts)), None),
             [Git, Diff(6), Modified, Lines, Size]
+        );
+        assert_eq!(
+            offered(None, Some(&BTreeMap::new())),
+            [Column::Badge, Modified, Lines, Size]
         );
     }
 
