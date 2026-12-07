@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-#MISE description="Live test: six cheap-model turns on a private OpenCode server emit tool events, hit the guards plugin, stream through the companion and pick up sent context (local only)"
-# test-opencode — prove a scripted turn produces tool events on a private server's SSE stream, and that the companion streams them through --service-file, that the guards plugin denies guarded edits and asks before guarded shell commands, and that a context send reaches the session.
+#MISE description="Live test: seven cheap-model turns on a private OpenCode server emit tool events, hit the guards plugin, stream through the companion, pick up sent context and deny an edit the companion guarded (local only)"
+# test-opencode — prove a scripted turn produces tool events on a private server's SSE stream, and that the companion streams them through --service-file, that the guards plugin denies guarded edits and asks before guarded shell commands, that a context send reaches the session, and that a guard the companion writes denies an edit the companion then sees.
 #
 # Run bare, it re-runs itself inside `opencode-sandbox` and, after teardown, checks the shared
 # service file is byte-identical. Inside the sandbox it captures the SSE stream, runs one turn
@@ -8,14 +8,16 @@
 # then runs three guard turns, checking the guards plugin denies guarded edits and edits in its
 # guard directory and asks before a shell command naming a guarded path, and finally the
 # companion's live Rust tests: streaming through --service-file, then a context send that the
-# session's next turn reports as session.instructions.updated. Spends six model turns, one per
-# check; not part of `check` or CI.
+# session's next turn reports as session.instructions.updated, then a guard the companion
+# writes, whose denied edit the companion follows as a denied Activity. Spends seven model
+# turns, one per check; not part of `check` or CI.
 #
 # Requires: opencode, curl, jq, shasum, cargo, OpenAI credentials in your OpenCode data dir, or credentials
 #           for $OPENCODE_TURN_MODEL
 # Exit codes:
 #   0  tool events seen, the guards plugin denied and asked as expected, the companion streamed
-#      them, a context send was picked up, and the shared service file unchanged
+#      them, a context send was picked up, a companion-written guard denied an edit, and the
+#      shared service file unchanged
 #   1  any check failed
 
 set -euo pipefail
@@ -155,6 +157,11 @@ inner() {
 	cargo test --manifest-path "$tasks/../../Cargo.toml" -p agent-filetree --locked --test it -- --ignored --exact context::a_send_reaches_the_session_stream ||
 		die "a context send produced no session.instructions.updated"
 	echo "ok: a context send produced session.instructions.updated"
+
+	# spends the seventh turn
+	cargo test --manifest-path "$tasks/../../Cargo.toml" -p agent-filetree --locked --test it -- --ignored --exact guards::a_companion_guard_denies_the_edit ||
+		die "a guard the companion wrote did not deny the agent's edit"
+	echo "ok: a guard the companion wrote denied the agent's edit"
 }
 
 if [[ -z ${OPENCODE_SANDBOX_URL-} ]]; then

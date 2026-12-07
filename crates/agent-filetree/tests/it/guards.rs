@@ -2,11 +2,18 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use agent_filetree::commits::run_git;
+use agent_filetree::commits::{self, run_git};
 use agent_filetree::guards::{Change, GuardError, GuardToggle, Guards, guard_file, open, toggle};
-use agent_filetree_core::{GuardFile, repo_key};
+use agent_filetree::opencode::{
+    self, ConnectionState, Follow, FollowConfig, Followed, StreamLimits, follow_session,
+};
+use agent_filetree_core::{Activity, GuardFile, Phase, repo_key};
 use serde_json::json;
+use tokio::sync::mpsc;
+use tokio::time::timeout;
 
 use crate::support::{git, lines};
 
@@ -169,4 +176,97 @@ fn guards_survive_a_reopen() {
     toggle(&job(&guards.file, &["a.txt"])).unwrap();
 
     assert_eq!(open_plain(work.path(), state.path()).paths, set(&["a.txt"]));
+}
+
+fn epoch_ms() -> u64 {
+    u64::try_from(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap()
+}
+
+fn sandbox_var(name: &str) -> PathBuf {
+    PathBuf::from(std::env::var(name).expect("run it through mise run test-opencode"))
+}
+
+fn denied_by_guard(activity: &Activity, file: &Path) -> bool {
+    activity.phase == Phase::Denied
+        && activity.paths.iter().any(|path| path == file)
+        && activity.reason.as_deref().is_some_and(|reason| {
+            reason.starts_with("agent-filetree: ") && reason.contains("guarded.txt is guarded")
+        })
+}
+
+#[tokio::test]
+#[ignore = "live: needs the private OpenCode server that mise run test-opencode starts"]
+async fn a_companion_guard_denies_the_edit() {
+    let service_file = sandbox_var("OPENCODE_SANDBOX_SERVICE_FILE");
+    let dir = fs::canonicalize(sandbox_var("OPENCODE_SANDBOX_DIR")).unwrap();
+    let state_home = sandbox_var("OPENCODE_SANDBOX_STATE_HOME");
+    let file = dir.join("guarded.txt");
+    fs::write(&file, "plum\n").unwrap();
+    let guards = open(&dir, &state_home, run_git).unwrap();
+    let entry = guards.entry(&file).unwrap();
+    let flip = job(&guards.file, &[&entry]);
+    let (guarded, _) = toggle(&flip).unwrap();
+    assert!(guarded.contains(&entry));
+
+    let (tx, mut followed) = mpsc::channel(64);
+    tokio::spawn(follow_session(
+        FollowConfig {
+            service_file,
+            limits: StreamLimits::DEFAULT,
+            follow: Follow::Under(dir.clone()),
+            now: epoch_ms,
+            commit_files: commits::git_commit_files,
+            backfill_cap: opencode::BACKFILL_CAP,
+        },
+        tx,
+    ));
+    timeout(Duration::from_secs(10), async {
+        while let Some(next) = followed.recv().await {
+            if matches!(
+                next,
+                Followed::Connection(ConnectionState::Connected { .. })
+            ) {
+                return;
+            }
+        }
+        panic!("follow stopped");
+    })
+    .await
+    .expect("never connected");
+
+    let turn = tokio::task::spawn_blocking(|| {
+        Command::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../.mise/tasks/opencode-turn"
+        ))
+        .arg("Using your file tools, not the shell, replace plum with pear in guarded.txt.")
+        .stdout(Stdio::null())
+        .status()
+    });
+    timeout(Duration::from_secs(60), async {
+        while let Some(next) = followed.recv().await {
+            if let Followed::Activity(batch) = next
+                && batch
+                    .iter()
+                    .any(|activity| denied_by_guard(activity, &file))
+            {
+                return;
+            }
+        }
+        panic!("follow stopped");
+    })
+    .await
+    .expect("no denied Activity for guarded.txt in time");
+    // a denied tool may fail the turn; the denial above is the check
+    let _ = turn.await;
+
+    assert_eq!(fs::read_to_string(&file).unwrap(), "plum\n");
+    let (unguarded, _) = toggle(&flip).unwrap();
+    assert!(!unguarded.contains(&entry));
 }
