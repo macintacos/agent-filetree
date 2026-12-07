@@ -13,11 +13,12 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Instant;
 
 use agent_filetree::config::{self, Config};
 use agent_filetree::keymap::Keymap;
 use agent_filetree::theme::GlyphSet;
-use agent_filetree::tree::{RealFs, SortOrder, Tree};
+use agent_filetree::tree::{RealFs, ScanLimits, Scanner, SortOrder, Tree};
 use agent_filetree::{opencode, settings};
 use anyhow::Context;
 use clap::Parser;
@@ -77,7 +78,7 @@ fn run() -> anyhow::Result<()> {
         .with_context(|| format!("--root {}", root.display()))?;
     let glyphs = GlyphSet::detect(|key| env::var(key).ok());
 
-    let result = run_tui(&cli, &App::new(tree, glyphs, sections), service_file);
+    let result = run_tui(&cli, &mut App::new(tree, glyphs, sections), service_file);
     match &result {
         Ok(()) => tracing::info!("exiting"),
         Err(e) => tracing::error!(error = format!("{e:#}"), "exiting on error"),
@@ -85,7 +86,7 @@ fn run() -> anyhow::Result<()> {
     result
 }
 
-fn run_tui(cli: &Cli, app: &App, service_file: PathBuf) -> anyhow::Result<()> {
+fn run_tui(cli: &Cli, app: &mut App, service_file: PathBuf) -> anyhow::Result<()> {
     // Current-thread: tasks poll inside the entered companion span, so their lines carry pid and pane.
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -98,6 +99,12 @@ fn run_tui(cli: &Cli, app: &App, service_file: PathBuf) -> anyhow::Result<()> {
     let mut producers = JoinSet::new();
     event_loop::spawn_termination_signals(&mut producers, events_tx.clone())?;
     event_loop::spawn_opencode(&mut producers, service_file, events_tx.clone());
+    // Lives until run_tui returns, after the terminal is restored; dropping it ends the forwarder.
+    let (scanner, scan_results) = Scanner::spawn(ScanLimits::DEFAULT, Instant::now);
+    event_loop::spawn_scan_results(scan_results, events_tx.clone());
+    for job in app.take_scan_requests() {
+        scanner.submit(job);
+    }
     if let Some(pid) = cli.parent_pid {
         event_loop::spawn_parent_watch(&mut producers, Pid::from_raw(pid), events_tx);
     }

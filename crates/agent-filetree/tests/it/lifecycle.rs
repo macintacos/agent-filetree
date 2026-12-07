@@ -44,6 +44,12 @@ impl Companion {
         let sandbox = tempfile::tempdir().unwrap();
         fs::create_dir(sandbox.path().join(ROOT_NAME)).unwrap();
         fs::write(sandbox.path().join(ROOT_NAME).join(ROOT_FILE), "").unwrap();
+        fs::create_dir(sandbox.path().join(ROOT_NAME).join("folder")).unwrap();
+        fs::write(
+            sandbox.path().join(ROOT_NAME).join("folder/lines.txt"),
+            "line\n".repeat(3_000),
+        )
+        .unwrap();
         let size = Winsize {
             ws_row: 24,
             ws_col: 80,
@@ -341,6 +347,14 @@ fn stays_quiet_while_idle() {
 fn the_first_frame_lists_the_roots_files() {
     let mut companion = Companion::start(&[], &[]);
     companion.wait_for(ROOT_FILE);
+    companion.press(b"q");
+    assert!(companion.wait_for_exit(Duration::from_secs(2)).success());
+}
+
+#[test]
+fn a_folders_scan_fills_in_its_line_count() {
+    let mut companion = Companion::start(&[], &[]);
+    companion.wait_for("3.0k");
     companion.press(b"q");
     assert!(companion.wait_for_exit(Duration::from_secs(2)).success());
 }
