@@ -83,20 +83,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
 
     app.set_viewport(usize::from(tree.height));
     app.set_areas(tree, preview);
-    frame.render_widget(
-        TreeView {
-            tree: app.tree(),
-            rows: app.rows(),
-            offset: app.offset(),
-            cursor: app.cursor(),
-            glyphs: app.glyphs(),
-            now,
-            matcher: app.search().matcher(),
-            marks: app.marks(),
-            repo: app.repo(),
-        },
-        tree,
-    );
+    draw_tree(frame, app, tree, now);
     draw_feed(frame, app, feed, now);
 
     let footer = match status_line(app.marks().len(), app.attached_files(), app.notice()) {
@@ -170,6 +157,24 @@ fn line_context(app: &App, now: SystemTime) -> LineContext<'_> {
         glyphs: app.glyphs(),
         now,
     }
+}
+
+fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
+    frame.render_widget(
+        TreeView {
+            tree: app.tree(),
+            rows: app.rows(),
+            offset: app.offset(),
+            cursor: app.cursor(),
+            glyphs: app.glyphs(),
+            now,
+            matcher: app.search().matcher(),
+            marks: app.marks(),
+            repo: app.repo(),
+            badges: app.shown_family().map(|family| &family.badges),
+        },
+        area,
+    );
 }
 
 /// Draws the shown family's feed in `area`, or its empty state before any activity, recording
