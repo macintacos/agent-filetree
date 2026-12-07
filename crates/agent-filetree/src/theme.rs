@@ -1,6 +1,6 @@
 //! Every colour, style and glyph a view draws comes from here.
 
-use agent_filetree_core::Kind;
+use agent_filetree_core::{Badge, Kind};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::symbols::border;
 
@@ -81,6 +81,8 @@ pub struct Glyphs {
     pub ahead: &'static str,
     /// Commits behind the upstream.
     pub behind: &'static str,
+    /// A collapsed folder with a badge somewhere below it.
+    pub touched: &'static str,
     badges: Badges,
     kinds: Kinds,
     /// File name or extension, then its icon.
@@ -151,17 +153,6 @@ impl Glyphs {
     }
 }
 
-/// What the agent did to a file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Badge {
-    Read,
-    Edited,
-    Created,
-    Deleted,
-    Committed,
-    Pushed,
-}
-
 static NERD: Glyphs = Glyphs {
     folder_closed: "\u{e5ff}", // nf-custom-folder
     folder_open: "\u{e5fe}",   // nf-custom-folder_open
@@ -178,6 +169,7 @@ static NERD: Glyphs = Glyphs {
     detached: "\u{f417}", // nf-oct-git_commit
     ahead: "\u{21e1}",    // upwards dashed arrow
     behind: "\u{21e3}",   // downwards dashed arrow
+    touched: "\u{f444}",  // nf-oct-dot_fill
     badges: Badges {
         read: "\u{f06e}",      // nf-fa-eye
         edited: "\u{f040}",    // nf-fa-pencil
@@ -234,10 +226,11 @@ static PLAIN: Glyphs = Glyphs {
     ellipsis: "\u{2026}",      // horizontal ellipsis
     separator: "\u{b7}",       // middle dot
     border: border::ROUNDED,
-    branch: "\u{2387}", // alternative key symbol
-    detached: "@",      // commercial at
-    ahead: "\u{2191}",  // upwards arrow
-    behind: "\u{2193}", // downwards arrow
+    branch: "\u{2387}",  // alternative key symbol
+    detached: "@",       // commercial at
+    ahead: "\u{2191}",   // upwards arrow
+    behind: "\u{2193}",  // downwards arrow
+    touched: "\u{2022}", // bullet
     badges: Badges {
         read: "\u{25cb}",      // white circle
         edited: "\u{270e}",    // lower right pencil
@@ -282,6 +275,7 @@ static TEXT: Glyphs = Glyphs {
     detached: "HEAD",
     ahead: "^",
     behind: "v",
+    touched: "*",
     badges: Badges {
         read: "R",
         edited: "E",
@@ -309,6 +303,10 @@ pub const INSTRUCTION: Style = Style::new().fg(ACCENT);
 pub const MUTED: Style = Style::new().fg(Color::DarkGray);
 /// Patched over a git-ignored row.
 pub const DIMMED: Style = Style::new().fg(Color::DarkGray).add_modifier(Modifier::DIM);
+/// The touched glyph on a collapsed folder.
+pub const TOUCHED: Style = Style::new().fg(Color::Gray);
+/// Patched over a ghost row's name.
+pub const GHOST: Style = DIMMED.add_modifier(Modifier::CROSSED_OUT);
 /// Patched over a marked row, and the footer's mark count.
 pub const MARKED: Style = Style::new().fg(Color::Black).bg(ACCENT);
 pub const CURSOR_ROW: Style = Style::new().add_modifier(Modifier::REVERSED);
@@ -364,6 +362,19 @@ pub fn activity_color(kind: Kind) -> Color {
         Kind::Shell => Color::Green,
         Kind::Git => Color::LightRed,
         Kind::Other => Color::DarkGray,
+    }
+}
+
+/// The colour a badge draws in.
+#[must_use]
+pub fn badge_color(badge: Badge) -> Color {
+    match badge {
+        Badge::Read => Color::Blue,
+        Badge::Edited => Color::Yellow,
+        Badge::Created => Color::Green,
+        Badge::Deleted => Color::Red,
+        Badge::Committed => Color::Magenta,
+        Badge::Pushed => Color::Cyan,
     }
 }
 
@@ -437,6 +448,23 @@ mod tests {
         assert_distinct(&colors, "activity_color");
     }
 
+    #[test]
+    fn every_badge_has_a_distinct_color() {
+        let colors: Vec<Color> = BADGES.iter().map(|&badge| badge_color(badge)).collect();
+        assert_distinct(&colors, "badge_color");
+    }
+
+    #[test]
+    fn the_touched_glyph_differs_from_every_badge() {
+        for set in SETS {
+            let glyphs = set.glyphs();
+            assert!(!glyphs.touched.is_empty(), "{set:?}");
+            for badge in BADGES {
+                assert_ne!(glyphs.touched, glyphs.badge(badge), "{set:?} {badge:?}");
+            }
+        }
+    }
+
     fn detect(vars: &[(&str, &str)]) -> GlyphSet {
         GlyphSet::detect(|key| {
             vars.iter()
@@ -498,6 +526,7 @@ mod tests {
             glyphs.detached,
             glyphs.ahead,
             glyphs.behind,
+            glyphs.touched,
         ];
         all.extend(BADGES.iter().map(|&badge| glyphs.badge(badge)));
         all.extend(KINDS.iter().map(|&kind| glyphs.kind(kind)));
