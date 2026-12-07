@@ -2,38 +2,42 @@ import { describe, expect, test } from "bun:test";
 import {
   type CompanionSplit,
   type CompanionState,
+  commandMissing,
   NEEDS_REX,
   type Options,
   openOnStart,
   parseOptions,
-  SPLIT_FAILED,
-  splitArgs,
+  type RexResult,
+  splitFailed,
   type Toast,
   toggle,
 } from "./companion.ts";
+import type { Origin } from "./focus.ts";
 
-type Reply = { ok: boolean; stdout: string };
+const origin: Origin = { pane: "block:pane", pid: 4242, cwd: "/work/cwd" };
 
-const splitReply = (id: string): Reply => ({
+const splitReply = (id: string): RexResult => ({
   ok: true,
   stdout: JSON.stringify({ block_ids: [id] }),
 });
 
 function fakeSplit(
   state: CompanionState,
-  replies: Reply[],
-  overrides: { pane?: string | undefined; options?: Options } = {},
+  replies: RexResult[],
+  overrides: Partial<Pick<CompanionSplit, "origin" | "options" | "which">> = {},
 ) {
   const calls: string[][] = [];
   const toasts: Toast[] = [];
   const split: CompanionSplit = {
-    pane: "pane" in overrides ? overrides.pane : "block:pane",
-    pid: 4242,
-    cwd: "/work/cwd",
-    options: overrides.options ?? parseOptions({}),
+    origin,
+    options: parseOptions({}),
+    which: (command) => `/resolved/${command}`,
+    ...overrides,
     rex: async (args) => {
       calls.push([...args]);
-      return replies.shift() ?? { ok: false, stdout: "" };
+      const reply = replies.shift();
+      if (!reply) throw new Error(`unexpected rex call: ${args.join(" ")}`);
+      return reply;
     },
     toast: (toast) => toasts.push(toast),
     state,
@@ -42,7 +46,7 @@ function fakeSplit(
   return { split, calls, toasts };
 }
 
-const autoOpen = { ...parseOptions({}), autoOpen: true };
+const autoOpen: Options = parseOptions({ autoOpen: true });
 
 describe("toggle", () => {
   test("opens a split right of the pane, unfocused, and stores its block", async () => {
@@ -63,7 +67,7 @@ describe("toggle", () => {
         "/work/cwd",
         "--json",
         "--",
-        "agent-filetree",
+        "/resolved/agent-filetree",
         "--pane",
         "block:pane",
         "--parent-pid",
@@ -71,6 +75,35 @@ describe("toggle", () => {
       ],
     ]);
     expect(state.block).toBe("block:companion");
+  });
+
+  test("splits with the configured ratio and command", async () => {
+    const { split, calls } = fakeSplit({}, [splitReply("b")], {
+      options: parseOptions({ ratio: 45, command: "/opt/bin/agent-filetree" }),
+      which: (command) => command,
+    });
+    await toggle(split);
+    expect(calls).toEqual([
+      [
+        "split",
+        "-b",
+        "block:pane",
+        "--split",
+        "right",
+        "--ratio",
+        "45",
+        "--focus=false",
+        "--cwd",
+        "/work/cwd",
+        "--json",
+        "--",
+        "/opt/bin/agent-filetree",
+        "--pane",
+        "block:pane",
+        "--parent-pid",
+        "4242",
+      ],
+    ]);
   });
 
   test("closes the stored block and forgets it", async () => {
@@ -84,7 +117,7 @@ describe("toggle", () => {
   test("opens a fresh split when the stored block was closed by hand", async () => {
     const state: CompanionState = { block: "block:companion" };
     const { split, calls } = fakeSplit(state, [
-      { ok: false, stdout: "" },
+      { ok: false, detail: "no such block" },
       splitReply("block:fresh"),
     ]);
     await toggle(split);
@@ -93,21 +126,34 @@ describe("toggle", () => {
     expect(state.block).toBe("block:fresh");
   });
 
-  test("toasts an error and stores nothing when rex split fails", async () => {
-    for (const reply of [
-      { ok: false, stdout: "" },
-      { ok: true, stdout: "{}" },
-    ]) {
+  test("toasts why rex split failed and stores nothing", async () => {
+    const noBlockId = splitFailed("rex split printed no block id");
+    for (const [reply, message] of [
+      [{ ok: false, detail: "spawn rex ENOENT" }, splitFailed("spawn rex ENOENT")],
+      [{ ok: true, stdout: "{}" }, noBlockId],
+      [{ ok: true, stdout: "" }, noBlockId],
+      [{ ok: true, stdout: '{"block_ids":[]}' }, noBlockId],
+    ] as const) {
       const state: CompanionState = {};
-      const { split, toasts } = fakeSplit(state, [reply]);
+      const { split, calls, toasts } = fakeSplit(state, [reply]);
       await toggle(split);
-      expect(toasts).toEqual([{ message: SPLIT_FAILED, variant: "error" }]);
+      expect(calls).toHaveLength(1);
+      expect(toasts).toEqual([{ message, variant: "error" }]);
       expect(state.block).toBeUndefined();
     }
   });
 
+  test("toasts the missing command and runs no rex", async () => {
+    const state: CompanionState = {};
+    const { split, calls, toasts } = fakeSplit(state, [], { which: () => null });
+    await toggle(split);
+    expect(calls).toEqual([]);
+    expect(toasts).toEqual([{ message: commandMissing("agent-filetree"), variant: "error" }]);
+    expect(state.block).toBeUndefined();
+  });
+
   test("toasts that it needs Rex and runs nothing outside Rex", async () => {
-    const { split, calls, toasts } = fakeSplit({}, [], { pane: undefined });
+    const { split, calls, toasts } = fakeSplit({}, [], { origin: undefined });
     await toggle(split);
     expect(calls).toEqual([]);
     expect(toasts).toEqual([{ message: NEEDS_REX, variant: "warning" }]);
@@ -121,9 +167,10 @@ describe("openOnStart", () => {
       options: autoOpen,
     });
     await openOnStart(split);
+    expect(state.block).toBe("block:companion");
+    state.block = undefined;
     await openOnStart(split);
     expect(calls).toHaveLength(1);
-    expect(state.block).toBe("block:companion");
   });
 
   test("does nothing with autoOpen off", async () => {
@@ -133,7 +180,7 @@ describe("openOnStart", () => {
   });
 
   test("stays silent outside Rex", async () => {
-    const { split, calls, toasts } = fakeSplit({}, [], { pane: undefined, options: autoOpen });
+    const { split, calls, toasts } = fakeSplit({}, [], { origin: undefined, options: autoOpen });
     await openOnStart(split);
     expect([calls, toasts]).toEqual([[], []]);
   });
@@ -153,7 +200,6 @@ describe("parseOptions", () => {
   test("keeps valid options", () => {
     const options = { autoOpen: true, ratio: 45, command: "/opt/bin/agent-filetree" };
     expect(parseOptions(options)).toEqual(options);
-    expect(splitArgs("block:p", 1, "/c", options)).toContain("45");
   });
 
   test("falls back to the default for each invalid option", () => {

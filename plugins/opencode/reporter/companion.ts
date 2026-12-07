@@ -1,37 +1,55 @@
-export interface Options {
+import type { Origin } from "./focus.ts";
+
+/** The reporter's plugin options, validated from ctx.options by parseOptions. */
+export type Options = {
   readonly autoOpen: boolean;
+  /** The companion's share of the pane's width, in percent. */
   readonly ratio: number;
   readonly command: string;
-}
+};
 
 /** Held in ctx.storage.memory under "agent-filetree-companion". */
-export interface CompanionState {
+export type CompanionState = {
+  /** The companion's Rex block id while its split is open. */
   block?: string;
+  /** Set once autoOpen has fired, so a hot reload's setup doesn't open it again. */
   autoOpened?: boolean;
-}
+};
 
-export type Rex = (
-  args: readonly string[],
-) => Promise<{ readonly ok: boolean; readonly stdout: string }>;
+/** One rex run: its stdout on success, or why it failed. */
+export type RexResult =
+  | { readonly ok: true; readonly stdout: string }
+  | { readonly ok: false; readonly detail: string };
 
-export interface Toast {
+/** Runs rex with args; resolves ok: false on any failure and never rejects. */
+export type Rex = (args: readonly string[]) => Promise<RexResult>;
+
+/** The part of OpenCode's ToastOptions the toggle sets; ctx.ui.toast.show accepts it. */
+export type Toast = {
   readonly message: string;
   readonly variant: "warning" | "error";
-}
+};
 
-export interface CompanionSplit {
-  readonly pane: string | undefined;
-  readonly pid: number;
-  readonly cwd: string;
+/** What toggling the companion needs from the TUI. */
+export type CompanionSplit = {
+  /** The TUI process; undefined outside Rex, where there is no pane. */
+  readonly origin: Origin | undefined;
   readonly options: Options;
   readonly rex: Rex;
+  /** Resolves a command on the TUI's PATH to an executable path, or null. */
+  readonly which: (command: string) => string | null;
   readonly toast: (toast: Toast) => void;
+  /** The live ctx.storage.memory store: it reflects setState at once, and the host is reused across toggles. */
   readonly state: Readonly<CompanionState>;
   readonly setState: (mutation: (draft: CompanionState) => void) => void;
-}
+};
 
 export const NEEDS_REX = "The file tree needs Rex for now: run OpenCode in a Rex pane.";
-export const SPLIT_FAILED = "Couldn't open the file tree: rex split failed.";
+
+export const splitFailed = (detail: string) => `Couldn't open the file tree: ${detail}`;
+
+export const commandMissing = (command: string) =>
+  `Couldn't open the file tree: ${command} isn't on PATH.`;
 
 const DEFAULTS: Options = { autoOpen: false, ratio: 30, command: "agent-filetree" };
 
@@ -48,37 +66,38 @@ export function parseOptions(raw: Readonly<Record<string, unknown>>): Options {
   };
 }
 
-export function splitArgs(pane: string, pid: number, cwd: string, options: Options): string[] {
+function splitArgs(origin: Origin, ratio: number, command: string): string[] {
   return [
     "split",
     "-b",
-    pane,
+    origin.pane,
     "--split",
     "right",
     "--ratio",
-    String(options.ratio),
+    String(ratio),
     "--focus=false",
     "--cwd",
-    cwd,
+    origin.cwd,
     "--json",
     "--",
-    options.command,
+    command,
     "--pane",
-    pane,
+    origin.pane,
     "--parent-pid",
-    String(pid),
+    String(origin.pid),
   ];
 }
 
-/** Closes the companion's split when one is open, and opens one otherwise. */
+/** Closes the companion's split when one is open, and opens one otherwise. Outside Rex it only shows a warning toast. */
 export async function toggle(split: CompanionSplit): Promise<void> {
-  // ponytail: two toggles in flight can open two splits, and any close failure reads as "already gone",
-  // so a transient one orphans a live split; serialize toggles and probe `rex block inspect` if either bites.
-  if (!split.pane) {
+  if (!split.origin) {
     split.toast({ message: NEEDS_REX, variant: "warning" });
     return;
   }
 
+  // ponytail: two toggles in flight can open two splits; any close failure reads as "already gone", so a transient
+  // one orphans a live split, as does a split that times out after creating its block; serialize toggles and probe
+  // `rex block inspect` if either bites.
   const block = split.state.block;
   if (block) {
     split.setState((draft) => {
@@ -87,25 +106,36 @@ export async function toggle(split: CompanionSplit): Promise<void> {
     if ((await split.rex(["block", "close", block])).ok) return;
   }
 
-  await open(split, split.pane);
+  await open(split, split.origin);
 }
 
 /** Opens the companion once per TUI when autoOpen is on, silently outside Rex. */
 export async function openOnStart(split: CompanionSplit): Promise<void> {
-  if (!split.options.autoOpen || !split.pane || split.state.autoOpened) return;
+  if (!split.options.autoOpen || !split.origin || split.state.autoOpened) return;
 
   split.setState((draft) => {
     draft.autoOpened = true;
   });
 
-  if (!split.state.block) await open(split, split.pane);
+  if (!split.state.block) await open(split, split.origin);
 }
 
-async function open(split: CompanionSplit, pane: string): Promise<void> {
-  const result = await split.rex(splitArgs(pane, split.pid, split.cwd, split.options));
-  const block = result.ok ? firstBlockId(result.stdout) : undefined;
+async function open(split: CompanionSplit, origin: Origin): Promise<void> {
+  const command = split.which(split.options.command);
+  if (!command) {
+    split.toast({ message: commandMissing(split.options.command), variant: "error" });
+    return;
+  }
+
+  const result = await split.rex(splitArgs(origin, split.options.ratio, command));
+  if (!result.ok) {
+    split.toast({ message: splitFailed(result.detail), variant: "error" });
+    return;
+  }
+
+  const block = firstBlockId(result.stdout);
   if (!block) {
-    split.toast({ message: SPLIT_FAILED, variant: "error" });
+    split.toast({ message: splitFailed("rex split printed no block id"), variant: "error" });
     return;
   }
 

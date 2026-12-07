@@ -14,25 +14,30 @@ import { type Focus, sameView, viewOf } from "./focus.ts";
 
 const POLL_MS = 100;
 
+// Async: rex split can take seconds, and a sync spawn would freeze the TUI.
 const runRex: Rex = (args) =>
   new Promise((resolve) => {
-    execFile("rex", [...args], (error, stdout) => resolve({ ok: !error, stdout }));
+    execFile("rex", args, (error, stdout, stderr) => {
+      if (!error) return resolve({ ok: true, stdout });
+      const firstLine = stderr.split("\n").find((line) => line.trim());
+      resolve({ ok: false, detail: firstLine?.trim() ?? error.message });
+    });
   });
 
 export default {
   id: "agent-filetree-reporter",
   async setup(ctx) {
     const pane = process.env.REX_BLOCK;
+    const origin = pane ? { pane, pid: process.pid, cwd: process.cwd() } : undefined;
     const [companion, setCompanion] = ctx.storage.memory<CompanionState>(
       "agent-filetree-companion",
       { initial: {} },
     );
     const split = {
-      pane,
-      pid: process.pid,
-      cwd: process.cwd(),
+      origin,
       options: parseOptions(ctx.options),
       rex: runRex,
+      which: (command) => Bun.which(command),
       toast: (toast) => ctx.ui.toast.show(toast),
       state: companion,
       setState: setCompanion,
@@ -53,13 +58,13 @@ export default {
     }));
     void openOnStart(split);
 
-    if (!pane) return;
+    // Only Focus needs Rex; the command above registers everywhere so it can toast outside Rex.
+    if (!origin) return;
 
-    const origin = { pane, pid: process.pid, cwd: process.cwd() };
     const [memory, setMemory] = ctx.storage.memory<{ last?: Focus }>("agent-filetree-reporter", {
       initial: {},
     });
-    const paths = channelPaths(stateDir(process.env.XDG_STATE_HOME, homedir()), pane);
+    const paths = channelPaths(stateDir(process.env.XDG_STATE_HOME, homedir()), origin.pane);
     const channel = await openChannel(paths, () => memory.last);
 
     const publishIfChanged = () => {

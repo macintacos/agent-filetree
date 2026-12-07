@@ -16,8 +16,11 @@ config.
 The reporter takes three plugin options. An invalid value falls back to its default.
 
 - `autoOpen` (default `false`): open the companion once when a TUI starts.
-- `ratio` (default `30`): the companion's percent of the split, an integer from 1 to 99.
-- `command` (default `agent-filetree`): the companion program, found on `PATH`.
+- `ratio` (default `30`): the companion's share of the pane's width, in percent, an
+  integer from 1 to 99.
+- `command` (default `agent-filetree`): the companion program, an absolute path or a name
+  found on the TUI's `PATH`. When it is not found, the toggle shows a toast instead of
+  opening a split.
 
 ## Development
 

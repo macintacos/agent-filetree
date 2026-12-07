@@ -125,18 +125,16 @@ OPENCODE_CLI_CONFIG_CONTENT='{"plugins":["/path/to/agent-filetree/plugins/openco
 
 Run only an `opencode` CLI whose version matches your shared service's.
 
-A `plugins` entry that takes options is an object. To point the reporter's `command`
-option at a local build:
+A `plugins` entry that takes options is an object. To open a local build of the companion
+whenever the TUI starts:
 
 ```bash
 OPENCODE_CLI_CONFIG_CONTENT='{"plugins":[{"package":"/path/to/agent-filetree/plugins/opencode/reporter","options":{"autoOpen":true,"command":"/path/to/agent-filetree/target/debug/agent-filetree"}}]}' opencode --standalone
 ```
 
-Like Focus publishing below, `/filetree` works only inside Rex.
-
-The reporter publishes its pane's Focus only inside Rex, whose `REX_BLOCK` names the pane.
-To watch it, connect to the pane's socket, which prints one line of JSON per change,
-starting with the current one:
+The reporter's `/filetree` and its Focus publishing work only inside Rex, whose
+`REX_BLOCK` names the pane. To watch the Focus, connect to the pane's socket, which prints
+one line of JSON per change, starting with the current one:
 
 ```sh
 nc -U "${XDG_STATE_HOME:-$HOME/.local/state}/agent-filetree/block_<uuid>.sock"
