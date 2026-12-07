@@ -70,6 +70,17 @@ impl View {
         self.clamp(len);
     }
 
+    /// Scrolls the least needed to show `row`, dragging the cursor only as far as it must to
+    /// stay on screen.
+    pub(super) fn show(&mut self, row: usize, len: usize) {
+        let last_shown = self.offset + self.height.get() - 1;
+        if row < self.offset {
+            self.scroll(Direction::Up, self.offset - row, len);
+        } else if row > last_shown {
+            self.scroll(Direction::Down, row - last_shown, len);
+        }
+    }
+
     /// Moves both the cursor and the scroll position `rows` rows.
     pub(super) fn page(&mut self, direction: Direction, rows: usize, len: usize) {
         match direction {
@@ -123,6 +134,38 @@ mod tests {
         view.scroll(Direction::Up, 4, 10);
 
         assert_eq!((view.offset(), view.cursor()), (3, 5));
+    }
+
+    #[test]
+    fn showing_a_row_below_scrolls_the_least_and_drags_the_cursor() {
+        let mut view = View::new();
+        view.set_height(3, 10);
+
+        view.show(5, 10);
+
+        assert_eq!((view.offset(), view.cursor()), (3, 3));
+    }
+
+    #[test]
+    fn showing_a_row_above_scrolls_up_to_it_and_drags_the_cursor() {
+        let mut view = View::new();
+        view.set_height(3, 10);
+        view.move_to(9, 10);
+
+        view.show(2, 10);
+
+        assert_eq!((view.offset(), view.cursor()), (2, 4));
+    }
+
+    #[test]
+    fn showing_a_shown_row_changes_nothing() {
+        let mut view = View::new();
+        view.set_height(3, 10);
+        view.move_to(4, 10);
+
+        view.show(3, 10);
+
+        assert_eq!((view.offset(), view.cursor()), (2, 4));
     }
 
     #[test]

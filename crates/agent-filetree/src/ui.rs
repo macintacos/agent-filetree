@@ -161,8 +161,8 @@ fn line_context(app: &App, now: SystemTime) -> LineContext<'_> {
     }
 }
 
-/// Draws the tree in `area`, with the shown family's badges, the root's guard locks and any
-/// denied edit's flash.
+/// Draws the tree in `area`, with the shown family's badges and shimmer, the root's guard locks and
+/// any denied edit's flash.
 fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
     frame.render_widget(
         TreeView {
@@ -178,6 +178,7 @@ fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
             badges: app.shown_family().map(|family| &family.badges),
             guards: app.guards(),
             flash: app.flashed(now),
+            shimmer: app.touches(),
         },
         area,
     );
@@ -460,6 +461,12 @@ fn status_line(counts: Counts, notice: Option<Notice>) -> Option<Line<'static>> 
             };
             spans.push(Span::styled(text, theme::ERROR));
         }
+        Some(Notice::AutoCollapse(true)) => {
+            spans.push(Span::styled(" auto-collapse on", theme::MUTED));
+        }
+        Some(Notice::AutoCollapse(false)) => {
+            spans.push(Span::styled(" auto-collapse off", theme::MUTED));
+        }
         None => {}
     }
 
@@ -559,7 +566,8 @@ mod tests {
     use agent_filetree_core::GuardPath;
 
     use crate::app::{
-        App, AppEvent, Feed, Notice, Sections, actions, flow_for_event, flow_for_input,
+        App, AppEvent, AutoCollapse, Feed, Notice, Sections, Shimmer, actions, flow_for_event,
+        flow_for_input,
     };
     use crate::test_fs::{self, MemFs};
 
@@ -589,6 +597,8 @@ mod tests {
                 feed: Feed::default(),
                 preview: Preview::default(),
                 editor: Editor::default(),
+                shimmer: Shimmer::default(),
+                auto_collapse: AutoCollapse::default(),
             },
         )
     }
@@ -868,6 +878,18 @@ mod tests {
     }
 
     #[test]
+    fn the_footer_says_whether_auto_collapse_is_on() {
+        let text = |on| {
+            status_line(Counts::default(), Some(Notice::AutoCollapse(on)))
+                .unwrap()
+                .to_string()
+        };
+
+        assert_eq!(text(true).trim(), "auto-collapse on");
+        assert_eq!(text(false).trim(), "auto-collapse off");
+    }
+
+    #[test]
     fn the_footer_counts_the_files_attached_as_context() {
         let text = |n| {
             status_line(
@@ -1083,6 +1105,42 @@ mod tests {
 
         assert_eq!(app.shown_family().unwrap().feed.len(), 1);
         insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn a_touch_reveals_its_file_and_lights_it() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app(test_fs::fixture());
+        let touch = Followed::Activity(vec![Activity {
+            paths: vec![Path::new(test_fs::ROOT).join("docs/config.md")],
+            at: test_fs::NOW_MS - 500,
+            ..test_fs::activity("call_1", Kind::Read, Phase::Started)
+        }]);
+        for followed in [session(Some("ses_a")), touch] {
+            flow_for_event(&mut app, AppEvent::Followed(followed), &fs);
+        }
+        render_at(&mut app, 64);
+
+        app.advance(test_fs::now(), &fs);
+        let terminal = render_at(&mut app, 64);
+
+        insta::assert_snapshot!(terminal.backend());
+        let buffer = terminal.backend().buffer();
+        let width = usize::from(buffer.area.width);
+        let row = buffer
+            .content
+            .chunks(width)
+            .find(|line| {
+                line.iter()
+                    .map(ratatui::buffer::Cell::symbol)
+                    .collect::<String>()
+                    .contains("config.md")
+            })
+            .unwrap();
+        assert!(
+            row.iter()
+                .any(|cell| cell.fg == theme::activity_color(Kind::Read))
+        );
     }
 
     fn git(phase: Phase, reason: Option<&str>) -> Followed {

@@ -101,11 +101,13 @@ impl Workers {
     }
 }
 
-/// Draws `app`, then redraws only when input, an event or an animation frame asks for it,
-/// until one of them asks to quit, a producer in `producers` fails, or the terminal hangs up
-/// mid-draw. Before each draw, the app's new requests are queued on `workers`; a git read
-/// request goes out, and guards are opened and toggled, at the top of every turn. A yank
-/// goes to the terminal as OSC 52 as soon as the input that made it.
+/// Draws `app`, then redraws only when input, an event, an animation frame or a due
+/// auto-collapse asks for it, until one of them asks to quit, a producer in `producers`
+/// fails, or the terminal hangs up mid-draw. Before each draw, `App::advance` brings reveal,
+/// follow and auto-collapse up to the frame's time, then the app's new requests, a reveal's
+/// included, are queued on `workers`; a git read request goes out, and guards are opened
+/// and toggled, at the top of every turn. A yank goes to the terminal as OSC 52 as soon as
+/// the input that made it.
 pub async fn run(
     terminal: &mut DefaultTerminal,
     app: &mut App,
@@ -117,15 +119,16 @@ pub async fn run(
     let mut frame_tick = interval(FRAME);
     frame_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut needs_redraw = true;
-    // The tick keys off the last drawn frame's time, so a frame that showed a flash always
-    // gets one more tick to clear it.
+    // The tick keys off the last drawn frame's time, not the clock's, so a frame that showed a
+    // flash or a lit row always gets one more tick to clear it.
     let mut drawn_at = SystemTime::now();
     loop {
         workers.submit_git(app);
         workers.submit_guards(app);
         if needs_redraw {
-            workers.submit(app);
             drawn_at = SystemTime::now();
+            app.advance(drawn_at, &RealFs);
+            workers.submit(app);
             match terminal.draw(|frame| ui::draw(frame, app, drawn_at)) {
                 Ok(_) => {}
                 Err(error) if terminal_gone(&error) => {
@@ -136,12 +139,17 @@ pub async fn run(
             }
             needs_redraw = false;
         }
+        let collapse_in = app.next_collapse(SystemTime::now());
         let flow = tokio::select! {
             input = input.next() => match input {
-                Some(input) => match input.context("reading terminal input")? {
-                    Event::Mouse(mouse) => flow_for_mouse(app, mouse, &RealFs, Instant::now()),
-                    input => flow_for_input(app, &input, &RealFs),
-                },
+                Some(input) => {
+                    let input = input.context("reading terminal input")?;
+                    app.note_input(&input, SystemTime::now());
+                    match input {
+                        Event::Mouse(mouse) => flow_for_mouse(app, mouse, &RealFs, Instant::now()),
+                        input => flow_for_input(app, &input, &RealFs),
+                    }
+                }
                 None => Flow::Quit,
             },
             Some(event) = events.recv() => {
@@ -187,6 +195,9 @@ pub async fn run(
                 return Err(failed).context("an event producer failed");
             }
             _ = frame_tick.tick(), if app.is_animating(drawn_at) => Flow::Redraw,
+            () = tokio::time::sleep(collapse_in.unwrap_or_default()), if collapse_in.is_some() => {
+                Flow::Redraw
+            }
         };
         if let Some(text) = app.take_clipboard() {
             clipboard::copy(terminal.backend_mut(), &text);

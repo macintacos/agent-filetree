@@ -1,0 +1,16 @@
+---
+source: crates/agent-filetree/src/ui.rs
+expression: terminal.backend()
+---
+"agent-filetree                                                  "
+"| | * CLAUDE.md                                600B   100   1w  "
+"| | . lib.rs                                    41K     .   2h  "
+"| . Cargo.toml                                 900B   100   5d  "
+"- docs                                         2.8M  2.5M   3d  "
+"| . config.md                                  1.1K         3d  "
+"-- Activity ----------------------------------------------------"
+"  . < read      docs/config.md                                  "
+"                                                                "
+"                                                                "
+"                                                                "
+"? help  q quit                                                  "

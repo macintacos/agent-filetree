@@ -29,6 +29,7 @@ expression: text
 "|  za            toggle the fold               |"
 "|  zR            expand all                    |"
 "|  zM            collapse all                  |"
+"|  zA            toggle auto-collapse          |"
 "|                                              |"
 "| Sort                                         |"
 "|  on            sort by name                  |"

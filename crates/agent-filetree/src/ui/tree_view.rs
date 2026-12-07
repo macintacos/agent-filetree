@@ -3,21 +3,21 @@
 use std::collections::BTreeMap;
 use std::ops::Bound;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use agent_filetree::git_status::LineCounts;
 use agent_filetree::guards::{Coverage, Guards};
 use agent_filetree::search::Matcher;
 use agent_filetree::theme::{self, Glyphs};
 use agent_filetree::tree::{Kind, NodeId, Row, ScanState, Totals, Tree};
-use agent_filetree_core::FileBadge;
+use agent_filetree_core::{FileBadge, Touch};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Widget;
 
-use crate::app::{Marks, RepoView};
+use crate::app::{Marks, RepoView, touch_age};
 use crate::ui::printable;
 
 /// Draws `rows[offset..]` that fit the area, highlighting `cursor`.
@@ -44,6 +44,9 @@ pub struct TreeView<'a> {
     pub guards: Option<&'a Guards>,
     /// Rows a denied edit flashes; a collapsed folder flashes for a path inside it.
     pub flash: Vec<&'a Path>,
+    /// The shown family's touches by absolute path; `None` while the shimmer is off or no
+    /// family shows.
+    pub shimmer: Option<&'a BTreeMap<PathBuf, Touch>>,
 }
 
 impl Widget for TreeView<'_> {
@@ -79,7 +82,11 @@ impl Widget for TreeView<'_> {
             if row.dimmed {
                 buf.set_style(row_area, theme::DIMMED);
             }
-            if !self.marks.is_empty() && self.marks.contains(&self.tree.path(row.id)) {
+            let path = self.tree.path(row.id);
+            if let Some(touch) = self.shimmer.and_then(|touches| touches.get(&path)) {
+                shimmer(buf, Rect::new(area.x, y, name_width, 1), touch, self.now);
+            }
+            if self.marks.contains(&path) {
                 buf.set_style(row_area, theme::MARKED);
             }
             if self.is_flashed(row.id) {
@@ -90,6 +97,38 @@ impl Widget for TreeView<'_> {
             }
         }
     }
+}
+
+/// Lights a touched row's name area in its kind's colour, the sheen crossing it.
+fn shimmer(buf: &mut Buffer, area: Rect, touch: &Touch, now: SystemTime) {
+    let age = touch_age(touch.at, now);
+    let Some(style) = theme::shimmer_style(touch.kind, age) else {
+        return;
+    };
+
+    buf.set_style(area, style);
+
+    if let Some(sheen) = sheen(area, age) {
+        buf.set_style(sheen, theme::sheen_style(touch.kind));
+    }
+}
+
+/// The cells the sheen covers `age` into a lit row: a band `SHEEN_WIDTH` wide that enters
+/// at the left and leaves at the right once per `SHEEN_SWEEP`, for `SHEEN_FOR`.
+fn sheen(area: Rect, age: Duration) -> Option<Rect> {
+    if age >= theme::SHEEN_FOR {
+        return None;
+    }
+
+    let sweep = theme::SHEEN_SWEEP.as_millis();
+    let travel = u128::from(area.width.saturating_add(theme::SHEEN_WIDTH));
+    let leading_edge =
+        u16::try_from(travel * (age.as_millis() % sweep) / sweep).unwrap_or(u16::MAX);
+
+    let start = leading_edge.saturating_sub(theme::SHEEN_WIDTH);
+    let end = leading_edge.min(area.width);
+
+    (start < end).then(|| Rect::new(area.x + start, area.y, end - start, 1))
 }
 
 impl TreeView<'_> {
@@ -403,6 +442,7 @@ fn is_instruction_file(tree: &Tree, id: NodeId) -> bool {
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
+    use std::fmt::Write;
     use std::path::{Path, PathBuf};
     use std::time::{Duration, Instant};
 
@@ -412,6 +452,7 @@ mod tests {
     use agent_filetree::tree::GitStatus;
     use agent_filetree::tree::{Kind, SortOrder};
     use agent_filetree_core::Badge;
+    use agent_filetree_core::Kind as ActivityKind;
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
@@ -420,6 +461,25 @@ mod tests {
     use super::*;
     use crate::app::{Marks, flow_for_input};
     use crate::test_fs::{self, MemFs, SyntheticFs};
+
+    /// A view of `rows` at the top, text glyphs, with no columns, search, guards or shimmer.
+    fn bare<'a>(tree: &'a Tree, rows: &'a [Row], marks: &'a Marks) -> TreeView<'a> {
+        TreeView {
+            tree,
+            rows,
+            offset: 0,
+            cursor: 0,
+            glyphs: GlyphSet::Text.glyphs(),
+            now: test_fs::now(),
+            matcher: None,
+            marks,
+            repo: None,
+            badges: None,
+            guards: None,
+            flash: Vec::new(),
+            shimmer: None,
+        }
+    }
 
     fn render(tree: &Tree, glyphs: GlyphSet, width: u16) -> Terminal<TestBackend> {
         render_matching(tree, glyphs, width, None)
@@ -452,27 +512,25 @@ mod tests {
     ) -> Terminal<TestBackend> {
         let rows = tree.visible_rows();
         let repo = repo_view(line_counts.clone());
-        let mut terminal = Terminal::new(TestBackend::new(width, 20)).unwrap();
+        let marks = Marks::default();
+        draw(
+            width,
+            20,
+            TreeView {
+                cursor: 2,
+                glyphs: glyphs.glyphs(),
+                matcher,
+                repo: Some(&repo),
+                ..bare(tree, &rows, &marks)
+            },
+        )
+    }
+
+    fn draw(width: u16, height: u16, view: TreeView<'_>) -> Terminal<TestBackend> {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        let mut view = Some(view);
         terminal
-            .draw(|frame| {
-                frame.render_widget(
-                    TreeView {
-                        tree,
-                        rows: &rows,
-                        offset: 0,
-                        cursor: 2,
-                        glyphs: glyphs.glyphs(),
-                        now: test_fs::now(),
-                        matcher,
-                        marks: &Marks::default(),
-                        repo: Some(&repo),
-                        badges: None,
-                        guards: None,
-                        flash: Vec::new(),
-                    },
-                    frame.area(),
-                );
-            })
+            .draw(|frame| frame.render_widget(view.take().unwrap(), frame.area()))
             .unwrap();
         terminal
     }
@@ -518,29 +576,18 @@ mod tests {
         glyphs: GlyphSet,
     ) -> Terminal<TestBackend> {
         let repo = repo_view(HashMap::new());
-        let mut terminal = Terminal::new(TestBackend::new(80, 20)).unwrap();
-        terminal
-            .draw(|frame| {
-                frame.render_widget(
-                    TreeView {
-                        tree,
-                        rows,
-                        offset: 0,
-                        cursor: 2,
-                        glyphs: glyphs.glyphs(),
-                        now: test_fs::now(),
-                        matcher: None,
-                        marks: &Marks::default(),
-                        repo: Some(&repo),
-                        badges: Some(badges),
-                        guards: None,
-                        flash: Vec::new(),
-                    },
-                    frame.area(),
-                );
-            })
-            .unwrap();
-        terminal
+        let marks = Marks::default();
+        draw(
+            80,
+            20,
+            TreeView {
+                cursor: 2,
+                glyphs: glyphs.glyphs(),
+                repo: Some(&repo),
+                badges: Some(badges),
+                ..bare(tree, rows, &marks)
+            },
+        )
     }
 
     /// The y of the row for `path`, relative to the fixture root; ghost rows included.
@@ -651,29 +698,18 @@ mod tests {
                 .collect(),
         };
         let flash = Path::new(test_fs::ROOT).join("README.md");
-        let mut terminal = Terminal::new(TestBackend::new(80, 20)).unwrap();
+        let marks = Marks::default();
 
-        terminal
-            .draw(|frame| {
-                frame.render_widget(
-                    TreeView {
-                        tree: &tree,
-                        rows: &rows,
-                        offset: 0,
-                        cursor: 0,
-                        glyphs: GlyphSet::Nerd.glyphs(),
-                        now: test_fs::now(),
-                        matcher: None,
-                        marks: &Marks::default(),
-                        repo: None,
-                        badges: None,
-                        guards: Some(&guards),
-                        flash: vec![flash.as_path()],
-                    },
-                    frame.area(),
-                );
-            })
-            .unwrap();
+        let terminal = draw(
+            80,
+            20,
+            TreeView {
+                glyphs: GlyphSet::Nerd.glyphs(),
+                guards: Some(&guards),
+                flash: vec![flash.as_path()],
+                ..bare(&tree, &rows, &marks)
+            },
+        );
 
         insta::assert_snapshot!(format!("{:?}", terminal.backend().buffer()));
     }
@@ -790,28 +826,17 @@ mod tests {
             let key = Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
             flow_for_input(&mut app, &key, &MemFs::default());
         }
-        let mut terminal = Terminal::new(TestBackend::new(80, 20)).unwrap();
-        terminal
-            .draw(|frame| {
-                frame.render_widget(
-                    TreeView {
-                        tree: app.tree(),
-                        rows: app.rows(),
-                        offset: 0,
-                        cursor: app.cursor(),
-                        glyphs: GlyphSet::Nerd.glyphs(),
-                        now: test_fs::now(),
-                        matcher: None,
-                        marks: app.marks(),
-                        repo: Some(&repo_view(HashMap::new())),
-                        badges: None,
-                        guards: None,
-                        flash: Vec::new(),
-                    },
-                    frame.area(),
-                );
-            })
-            .unwrap();
+        let repo = repo_view(HashMap::new());
+        let terminal = draw(
+            80,
+            20,
+            TreeView {
+                cursor: app.cursor(),
+                glyphs: GlyphSet::Nerd.glyphs(),
+                repo: Some(&repo),
+                ..bare(app.tree(), app.rows(), app.marks())
+            },
+        );
         let buffer = terminal.backend().buffer();
         let cursor = u16::try_from(app.cursor()).unwrap();
         assert_eq!(cursor, 3);
@@ -1050,6 +1075,7 @@ mod tests {
         assert_eq!(rows.len(), 20_000);
         let matcher = Matcher::new("f1", Syntax::Literal).unwrap();
         let repo = repo_view(HashMap::new());
+        let marks = Marks::default();
         let mut terminal = Terminal::new(TestBackend::new(80, 40)).unwrap();
         let offsets = (0..rows.len()).step_by(97).chain([rows.len() - 40]);
 
@@ -1062,18 +1088,12 @@ mod tests {
                             .draw(|frame| {
                                 frame.render_widget(
                                     TreeView {
-                                        tree: &tree,
-                                        rows: &rows,
                                         offset,
                                         cursor: offset,
                                         glyphs: GlyphSet::Nerd.glyphs(),
-                                        now: test_fs::now(),
                                         matcher: Some(&matcher),
-                                        marks: &Marks::default(),
                                         repo: Some(&repo),
-                                        badges: None,
-                                        guards: None,
-                                        flash: Vec::new(),
+                                        ..bare(&tree, &rows, &marks)
                                     },
                                     frame.area(),
                                 );
@@ -1091,5 +1111,180 @@ mod tests {
             slowest < Duration::from_millis(16),
             "slowest frame {slowest:?}"
         );
+    }
+
+    /// The six activity kinds, one fixture row each.
+    const LIT: [(&str, ActivityKind); 6] = [
+        ("README.md", ActivityKind::Read),
+        ("modified.rs", ActivityKind::Write),
+        ("AGENTS.md", ActivityKind::Search),
+        ("CLAUDE.md", ActivityKind::Shell),
+        ("crates/Cargo.toml", ActivityKind::Git),
+        ("image.png", ActivityKind::Other),
+    ];
+
+    fn touches(lit: &[(&str, ActivityKind)]) -> BTreeMap<PathBuf, Touch> {
+        lit.iter()
+            .map(|&(path, kind)| {
+                (
+                    Path::new(test_fs::ROOT).join(path),
+                    Touch {
+                        kind,
+                        at: test_fs::NOW_MS,
+                    },
+                )
+            })
+            .collect()
+    }
+
+    /// The fixture's rows that `touches` lights, in tree order.
+    fn lit_rows(tree: &Tree, touches: &BTreeMap<PathBuf, Touch>) -> Vec<Row> {
+        tree.visible_rows()
+            .into_iter()
+            .filter(|row| touches.contains_key(&tree.path(row.id)))
+            .collect()
+    }
+
+    /// Draws only the lit rows, 40 columns wide, with no cursor among them.
+    fn render_shimmer(
+        touches: &BTreeMap<PathBuf, Touch>,
+        now: SystemTime,
+    ) -> Terminal<TestBackend> {
+        let tree = test_fs::fixture();
+        let rows = lit_rows(&tree, touches);
+        let marks = Marks::default();
+        let height = u16::try_from(rows.len()).unwrap();
+
+        draw(
+            40,
+            height,
+            TreeView {
+                cursor: usize::MAX,
+                now,
+                shimmer: Some(touches),
+                ..bare(&tree, &rows, &marks)
+            },
+        )
+    }
+
+    fn first_cell(
+        terminal: &Terminal<TestBackend>,
+        touches: &BTreeMap<PathBuf, Touch>,
+        path: &str,
+    ) -> ratatui::buffer::Cell {
+        let tree = test_fs::fixture();
+        let rows = lit_rows(&tree, touches);
+        terminal.backend().buffer()[(0, row_y(&tree, &rows, path))].clone()
+    }
+
+    #[test]
+    fn shimmers_each_kind_in_its_colour() {
+        let terminal = render_shimmer(&touches(&LIT), test_fs::now() + Duration::from_millis(500));
+        insta::assert_snapshot!(format!("{:?}", terminal.backend().buffer()));
+    }
+
+    #[test]
+    fn a_lit_row_takes_its_kinds_colour() {
+        let lit = touches(&LIT);
+        let terminal = render_shimmer(&lit, test_fs::now() + Duration::from_millis(500));
+        for (path, kind) in LIT {
+            let cell = first_cell(&terminal, &lit, path);
+            assert_eq!(cell.fg, theme::activity_color(kind), "{path}");
+            assert!(cell.modifier.contains(Modifier::BOLD), "{path}");
+        }
+    }
+
+    #[test]
+    fn the_shimmer_fades_over_three_seconds() {
+        let readme = touches(&[("README.md", ActivityKind::Read)]);
+        let ages = [("250ms", 250), ("2.5s", 2500), ("3s", 3000)];
+        let terminals: Vec<_> = ages
+            .iter()
+            .map(|&(_, ms)| render_shimmer(&readme, test_fs::now() + Duration::from_millis(ms)))
+            .collect();
+        let mut joined = String::new();
+        for ((age, _), terminal) in ages.iter().zip(&terminals) {
+            writeln!(joined, "--- {age} ---\n{:?}", terminal.backend().buffer()).unwrap();
+        }
+        insta::assert_snapshot!(joined);
+
+        assert!(
+            first_cell(&terminals[0], &readme, "README.md")
+                .modifier
+                .contains(Modifier::BOLD)
+        );
+        assert!(
+            first_cell(&terminals[1], &readme, "README.md")
+                .modifier
+                .contains(Modifier::DIM)
+        );
+        assert_ne!(
+            first_cell(&terminals[2], &readme, "README.md").fg,
+            theme::activity_color(ActivityKind::Read)
+        );
+    }
+
+    #[test]
+    fn a_lit_ignored_row_is_bold_not_dim() {
+        let ignored = touches(&[("ignored.log", ActivityKind::Read)]);
+        let terminal = render_shimmer(&ignored, test_fs::now() + Duration::from_millis(250));
+
+        let modifier = first_cell(&terminal, &ignored, "ignored.log").modifier;
+        assert!(modifier.contains(Modifier::BOLD), "{modifier:?}");
+        assert!(!modifier.contains(Modifier::DIM), "{modifier:?}");
+    }
+
+    #[test]
+    fn a_denied_flash_covers_the_shimmer() {
+        let tree = test_fs::fixture();
+        let rows = tree.visible_rows();
+        let marks = Marks::default();
+        let readme = Path::new(test_fs::ROOT).join("README.md");
+        let lit = touches(&[("README.md", ActivityKind::Write)]);
+
+        let terminal = draw(
+            40,
+            20,
+            TreeView {
+                flash: vec![readme.as_path()],
+                shimmer: Some(&lit),
+                now: test_fs::now() + Duration::from_millis(500),
+                cursor: usize::MAX,
+                ..bare(&tree, &rows, &marks)
+            },
+        );
+
+        let cell = &terminal.backend().buffer()[(0, row_y(&tree, &rows, "README.md"))];
+        assert_eq!(cell.style().patch(theme::GUARD_FLASH), cell.style());
+        assert_eq!(cell.fg, theme::GUARD_FLASH.fg.unwrap());
+    }
+
+    #[test]
+    fn the_sheen_crosses_the_row() {
+        let area = Rect::new(0, 0, 20, 1);
+        let sheen_at = |ms| sheen(area, Duration::from_millis(ms));
+        assert_eq!(sheen_at(0), None);
+        assert_eq!(sheen_at(500), Some(Rect::new(8, 0, 4, 1)));
+        assert_eq!(sheen_at(999), Some(Rect::new(19, 0, 1, 1)));
+        assert_eq!(sheen_at(1500), Some(Rect::new(8, 0, 4, 1)));
+        assert_eq!(sheen_at(2000), None);
+    }
+
+    #[test]
+    fn no_shimmer_without_touches() {
+        let tree = test_fs::fixture();
+        let rows = tree.visible_rows();
+        let marks = Marks::default();
+        let empty = BTreeMap::new();
+        let render = |shimmer| {
+            let view = TreeView {
+                shimmer,
+                now: test_fs::now() + Duration::from_millis(500),
+                ..bare(&tree, &rows, &marks)
+            };
+            draw(40, 20, view).backend().buffer().clone()
+        };
+
+        assert_eq!(render(Some(&empty)), render(None));
     }
 }

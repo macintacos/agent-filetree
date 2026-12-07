@@ -15,6 +15,7 @@ mod navigate;
 mod preview;
 mod prompt;
 mod search;
+mod shimmer;
 mod sort;
 mod view;
 mod yank;
@@ -28,6 +29,7 @@ pub use mouse::flow_for_mouse;
 pub use preview::Region;
 pub use prompt::{Prompt, Query};
 pub use search::Search;
+pub use shimmer::{AutoCollapse, Shimmer, touch_age};
 
 use std::collections::HashMap;
 use std::io;
@@ -73,6 +75,8 @@ pub struct Sections {
     pub feed: Feed,
     pub preview: agent_filetree::preview::Preview,
     pub editor: agent_filetree::launch::Editor,
+    pub shimmer: Shimmer,
+    pub auto_collapse: AutoCollapse,
 }
 
 /// The state views read.
@@ -115,8 +119,7 @@ pub struct App {
     attached_by_session: HashMap<String, usize>,
     /// Rows denied edits flash, each until its own wall-clock end.
     flash: Vec<(PathBuf, SystemTime)>,
-    // TODO: the activity shimmer sets this.
-    animating: bool,
+    shimmer: shimmer::ShimmerState,
 }
 
 /// The focused session and the directory its relative paths resolve against.
@@ -146,6 +149,7 @@ impl App {
             clipboard: None,
             mouse: mouse::Mouse::default(),
             glyphs,
+            shimmer: shimmer::ShimmerState::new(sections.auto_collapse.enabled),
             sections,
             launch: None,
             store: agent_filetree_core::Store::default(),
@@ -158,7 +162,6 @@ impl App {
             guard_toggle: None,
             attached_by_session: HashMap::new(),
             flash: Vec::new(),
-            animating: false,
         }
     }
 
@@ -237,9 +240,10 @@ impl App {
         self.tree.take_scan_requests()
     }
 
-    /// Whether anything on screen animates, which is what arms the frame tick.
+    /// Whether a row shimmers or a denied edit flashes at `now`, which is what arms the frame
+    /// tick.
     pub fn is_animating(&self, now: SystemTime) -> bool {
-        self.animating || !self.flashed(now).is_empty()
+        self.any_lit(now) || !self.flashed(now).is_empty()
     }
 
     fn perform(&mut self, action: &Action, count: Option<NonZeroUsize>, fs: &impl Fs) -> Flow {
@@ -254,6 +258,7 @@ impl App {
             .or_else(|| launch::perform(self, action))
             .or_else(|| jump::perform(self, action))
             .or_else(|| folds::perform(self, action, fs))
+            .or_else(|| shimmer::perform(self, action))
             .or_else(|| sort::perform(self, action))
             .or_else(|| preview::perform(self, action))
             .or_else(|| search::perform(self, action, count, fs))
@@ -376,6 +381,8 @@ pub enum Notice {
     NothingToGuard,
     /// Guards could not be changed.
     GuardFailed(GuardError),
+    /// Auto-collapse was turned on (`true`) or off.
+    AutoCollapse(bool),
 }
 
 /// What the loop hears besides terminal input.
@@ -473,6 +480,7 @@ pub fn actions() -> Vec<&'static Action> {
         jump::ACTIONS,
         launch::ACTIONS,
         folds::ACTIONS,
+        shimmer::ACTIONS,
         sort::ACTIONS,
         preview::ACTIONS,
         search::ACTIONS,
@@ -539,12 +547,7 @@ mod tests {
     }
 
     fn sections(text: &str) -> Sections {
-        Sections {
-            keymap: keymap(text),
-            feed: Feed::default(),
-            preview: agent_filetree::preview::Preview::default(),
-            editor: agent_filetree::launch::Editor::default(),
-        }
+        crate::load_config(text).unwrap()
     }
 
     pub(super) fn app_with_config(text: &str) -> App {
@@ -1083,6 +1086,12 @@ mod tests {
             "Redraw agent-filetree cursor=0 .git offset=0 rows=17",
         ),
         (
+            "toggle_auto_collapse",
+            "",
+            "zA",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 notice=AutoCollapse(true)",
+        ),
+        (
             "yank_relative",
             "",
             "y",
@@ -1184,6 +1193,8 @@ mod tests {
                 feed: Feed::default(),
                 preview: agent_filetree::preview::Preview::default(),
                 editor: agent_filetree::launch::Editor::default(),
+                shimmer: Shimmer::default(),
+                auto_collapse: AutoCollapse::default(),
             },
         );
 

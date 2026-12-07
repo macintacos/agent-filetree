@@ -34,6 +34,7 @@ fold_open = ["zo"]
 fold_toggle = ["za"]
 expand_all = ["zR"]
 collapse_all = ["zM"]
+toggle_auto_collapse = ["zA"]
 sort_by_name = ["on"]
 sort_by_git_status = ["og"]
 sort_by_modified = ["om"]
@@ -97,9 +98,9 @@ the issue in the Read by column lands.
 | `theme.glyphs` | `"auto"` | `auto`, `nerd`, `plain`, `text` | EXC-2473 |
 | `tree.columns` | all four | any of `size`, `lines`, `modified`, `git` | EXC-2473 |
 | `feed.height` | `5` | a whole number of the feed's rows, its title rule included, at least 1 | `src/app/feed.rs` |
-| `shimmer.enabled` | `true` | `true`, `false` | EXC-2479 |
-| `auto_collapse.enabled` | `false` | `true`, `false` | EXC-2479 |
-| `auto_collapse.delay_seconds` | `10` | whole seconds, at least 1 | EXC-2479 |
+| `shimmer.enabled` | `true` | `true`, `false` | `src/app/shimmer.rs` |
+| `auto_collapse.enabled` | `false` | `true`, `false` | `src/app/shimmer.rs` |
+| `auto_collapse.delay_seconds` | `10` | whole seconds, at least 1 | `src/app/shimmer.rs` |
 | `preview.position` | `"auto"` | `auto` (beside the tree at 100 columns or wider, below otherwise), `below`, `beside` | `src/preview.rs` |
 | `editor.command` | `"nvim"` | a program's name or path, never blank, passed as one argument and never split, as `<command> [+<line>] <file>` in a Rex split; Rex starts it with your login shell's environment, so it must be on that `PATH`; put arguments in a wrapper script | `src/launch.rs` |
 
@@ -131,6 +132,7 @@ default keys:
 | `fold_toggle` | `za` | expands or collapses the folder under the cursor; on a file, as `zc` |
 | `expand_all` | `zR` | expands every folder, within the depth and folder limits |
 | `collapse_all` | `zM` | collapses every folder |
+| `toggle_auto_collapse` | `zA` | turns auto-collapse on or off until the companion quits; the footer says which; see [Shimmer and auto-collapse](#shimmer-and-auto-collapse) |
 | `sort_by_name` | `on` | sorts by name |
 | `sort_by_git_status` | `og` | sorts by git status |
 | `sort_by_modified` | `om` | sorts by modified time |
@@ -231,6 +233,24 @@ to it.
 
 A jump moves only the tree, never the agent. Switching OpenCode sessions resets the root
 to that session's folder.
+
+## Shimmer and auto-collapse
+
+While the focused session family's agent reads, writes, searches, runs a command or
+commits, each row it touches shimmers in that kind's colour, the colour of its feed line's
+glyph. A sheen crosses the row's name for two seconds, then the row dims and goes dark at
+three. A subagent's touches shimmer too. A touched file inside a closed folder is
+revealed, and the newest lit row scrolls into view, moving the cursor only as far as it
+must to stay on screen, unless the preview shows or a key, click or wheel turn came in the
+last five seconds. The companion draws about 30 frames a second while a row is lit or a
+denied edit flashes, and none otherwise. `[shimmer] enabled = false` stops the shimmer;
+touched files are still revealed and followed.
+
+With `[auto_collapse] enabled = true`, or once `zA` turns it on, a folder that activity
+opened closes `delay_seconds` after the last touch below it. A folder you opened, closed
+or toggled with a fold key or a click is never closed for you, and neither is one holding
+the cursor when its time comes. `zA` turns auto-collapse on or off until the companion
+quits, and forgets the folders that activity opened so far.
 
 ## Name search
 
