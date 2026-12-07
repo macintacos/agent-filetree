@@ -233,11 +233,11 @@ pub(super) async fn latest_root_under(
         cursor = page.cursor.next;
 
         let last_page = page.data.len() < ROOTS_PER_PAGE || cursor.is_none();
-        let found = page
+        let latest = page
             .data
             .into_iter()
             .find(|info| Path::new(&info.location.directory).starts_with(root));
-        if let Some(info) = found {
+        if let Some(info) = latest {
             return Ok(Some((info.id, info.location.directory.into())));
         }
         if last_page {
