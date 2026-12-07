@@ -2,7 +2,9 @@
 # Quoting, directory tracking, writes and git actions are pinned by crates/agent-filetree/tests/it/shell.rs and adapter.rs, not mirrored here.
 def resolve($dir): if startswith("/") then . else $dir + "/" + . end;
 def sub_commands:
-  if test("['\"\\\\`]|\\$\\(") then error("oracle cannot split a quoted command: \(.)")
+  if test("[^-A-Za-z0-9_./=:@%+, \t\n&|;]") or test("(^|[^&])&([^&]|$)")
+     or test("(^|[;&|\n])\\s*(if|then|elif|else|fi|for|while|until|do|done|case|esac|select|function)\\b")
+  then error("oracle cannot split a quoted command: \(.)")
   else [ splits("&&|\\|\\||;|\\||\n") | sub("^\\s+"; "") | sub("\\s+$"; "") | select(. != "") ] end;
 def runs_git: split(" ") | map(select(. != "" and (test("^[A-Za-z_][A-Za-z0-9_]*=") | not))) | .[0] | . == "git" or . == "gh";
 def header:
@@ -34,7 +36,7 @@ def activity($session; $call; $phase; $at; $paths):
   { agent: "opencode", sessionId: $call.sid, rootSessionId: $session.root }
   + (if $session.parent then { parentSessionId: $session.parent } else {} end)
   + { callId: $call.id, tool: $call.tool, kind: kind($call.tool; $call.input), paths: $paths, phase: $phase, at: $at,
-      location: (if $call.tool == "shell" then $call.input.workdir // $session.dir else $session.dir end) }
+      location: (if $call.tool == "shell" then (($call.input.workdir | select(type == "string" and startswith("/"))) // $session.dir) else $session.dir end) }
   + (if $call.tool == "shell" and ($call.input.command | type) == "string" then { commands: ($call.input.command | sub_commands) } else {} end);
 
 reduce inputs as $event ({ sessions: {}, calls: {}, out: [] };

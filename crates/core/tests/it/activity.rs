@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use agent_filetree_core::{Activity, Agent, Kind, Phase, WriteKind};
+use agent_filetree_core::{Activity, Agent, GitAction, Kind, Phase, WriteKind};
 use serde_json::json;
 
 use crate::support::{assert_round_trips, assert_spellings, fixture_lines};
@@ -118,6 +118,14 @@ fn enums_use_fixture_spellings() {
         (WriteKind::Modified, "modified"),
         (WriteKind::Deleted, "deleted"),
         (WriteKind::Moved, "moved"),
+    ]);
+    assert_spellings(&[
+        (GitAction::Commit, "commit"),
+        (GitAction::Push, "push"),
+        (GitAction::Switch, "switch"),
+        (GitAction::Checkout, "checkout"),
+        (GitAction::PrCreate, "pr create"),
+        (GitAction::PrMerge, "pr merge"),
     ]);
     assert_spellings(&[
         (Phase::Started, "started"),

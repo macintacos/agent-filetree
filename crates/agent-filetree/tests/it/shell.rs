@@ -1,13 +1,14 @@
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
-use agent_filetree::shell::{Effect, SubCommand, commit_shas, parse};
-use agent_filetree_core::WriteKind;
+use agent_filetree::shell::{Effect, SubCommand, commit_sha, parse};
+use agent_filetree_core::{GitAction, WriteKind};
+use proptest::prelude::*;
 
 fn run(command: &str) -> Vec<SubCommand> {
     parse(command, Path::new("/w"))
 }
 
-fn git(action: &'static str, dir: Option<&str>) -> Effect {
+fn git(action: GitAction, dir: Option<&str>) -> Effect {
     Effect::Git {
         action,
         dir: dir.map(PathBuf::from),
@@ -25,6 +26,7 @@ fn sub(text: &str, runs_git: bool, effects: Vec<Effect>) -> SubCommand {
     SubCommand {
         text: text.to_owned(),
         runs_git,
+        proven_by_exit: true,
         effects,
     }
 }
@@ -44,13 +46,14 @@ fn texts(subs: &[SubCommand]) -> Vec<&str> {
 type Row = (&'static str, Vec<SubCommand>);
 
 fn split_rows() -> Vec<Row> {
+    use GitAction::Commit;
     vec![
         (
             r#"git commit -m "fix: a && b""#,
             vec![sub(
                 r#"git commit -m "fix: a && b""#,
                 true,
-                vec![git("commit", Some("/w"))],
+                vec![git(Commit, Some("/w"))],
             )],
         ),
         (
@@ -60,39 +63,32 @@ fn split_rows() -> Vec<Row> {
                 sub(
                     r#"git commit -m "...""#,
                     true,
-                    vec![git("commit", Some("/w/x"))],
+                    vec![git(Commit, Some("/w/x"))],
                 ),
             ],
         ),
         (
-            "git add -A; git commit -m wip",
-            vec![
-                sub("git add -A", true, vec![]),
-                sub("git commit -m wip", true, vec![git("commit", Some("/w"))]),
-            ],
-        ),
-        (
-            "a && b || c; d | e",
-            vec![plain("a"), plain("b"), plain("c"), plain("d"), plain("e")],
-        ),
-        (
             "cd x\ngit commit -m y",
             vec![
-                plain("cd x"),
-                sub("git commit -m y", true, vec![git("commit", Some("/w/x"))]),
+                SubCommand {
+                    proven_by_exit: false,
+                    ..plain("cd x")
+                },
+                sub("git commit -m y", true, vec![git(Commit, Some("/w/x"))]),
             ],
         ),
     ]
 }
 
 fn git_rows() -> Vec<Row> {
+    use GitAction::{Checkout, Commit, PrCreate, PrMerge, Push, Switch};
     vec![
         (
             "git -C ../other commit -m x",
             vec![sub(
                 "git -C ../other commit -m x",
                 true,
-                vec![git("commit", Some("/other"))],
+                vec![git(Commit, Some("/other"))],
             )],
         ),
         (
@@ -100,7 +96,7 @@ fn git_rows() -> Vec<Row> {
             vec![sub(
                 "git --git-dir=.git commit -m x",
                 true,
-                vec![git("commit", None)],
+                vec![git(Commit, None)],
             )],
         ),
         (
@@ -108,12 +104,44 @@ fn git_rows() -> Vec<Row> {
             vec![sub(
                 "GIT_DIR=/x git commit -m y",
                 true,
-                vec![git("commit", None)],
+                vec![git(Commit, None)],
+            )],
+        ),
+        (
+            "GIT_DIR=/x git -C /abs commit",
+            vec![sub(
+                "GIT_DIR=/x git -C /abs commit",
+                true,
+                vec![git(Commit, None)],
+            )],
+        ),
+        (
+            "git --git-dir=x -C /abs commit",
+            vec![sub(
+                "git --git-dir=x -C /abs commit",
+                true,
+                vec![git(Commit, None)],
+            )],
+        ),
+        (
+            "git -c k=v commit",
+            vec![sub(
+                "git -c k=v commit",
+                true,
+                vec![git(Commit, Some("/w"))],
+            )],
+        ),
+        (
+            "git --no-pager commit",
+            vec![sub(
+                "git --no-pager commit",
+                true,
+                vec![git(Commit, Some("/w"))],
             )],
         ),
         (
             "git push",
-            vec![sub("git push", true, vec![git("push", Some("/w"))])],
+            vec![sub("git push", true, vec![git(Push, Some("/w"))])],
         ),
         (
             "git push --dry-run",
@@ -121,18 +149,14 @@ fn git_rows() -> Vec<Row> {
         ),
         (
             "git switch main",
-            vec![sub(
-                "git switch main",
-                true,
-                vec![git("switch", Some("/w"))],
-            )],
+            vec![sub("git switch main", true, vec![git(Switch, Some("/w"))])],
         ),
         (
             "git checkout -b f",
             vec![sub(
                 "git checkout -b f",
                 true,
-                vec![git("checkout", Some("/w"))],
+                vec![git(Checkout, Some("/w"))],
             )],
         ),
         ("git status", vec![sub("git status", true, vec![])]),
@@ -141,7 +165,7 @@ fn git_rows() -> Vec<Row> {
             vec![sub(
                 "gh pr create --fill",
                 true,
-                vec![git("pr create", Some("/w"))],
+                vec![git(PrCreate, Some("/w"))],
             )],
         ),
         (
@@ -149,7 +173,7 @@ fn git_rows() -> Vec<Row> {
             vec![sub(
                 "gh pr merge 12 --squash",
                 true,
-                vec![git("pr merge", Some("/w"))],
+                vec![git(PrMerge, Some("/w"))],
             )],
         ),
         ("gh pr view", vec![sub("gh pr view", true, vec![])]),
@@ -179,11 +203,38 @@ fn write_rows() -> Vec<Row> {
             )],
         ),
         (
+            r"rm a\ b",
+            vec![sub(
+                r"rm a\ b",
+                false,
+                vec![write(Some(Deleted), &["/w/a b"])],
+            )],
+        ),
+        (
+            r#"rm "\$x""#,
+            vec![sub(
+                r#"rm "\$x""#,
+                false,
+                vec![write(Some(Deleted), &["/w/$x"])],
+            )],
+        ),
+        (
             "mkdir -p src/new",
             vec![sub(
                 "mkdir -p src/new",
                 false,
                 vec![write(Some(Created), &["/w/src/new"])],
+            )],
+        ),
+        (
+            "mkdir --verbose a b",
+            vec![sub(
+                "mkdir --verbose a b",
+                false,
+                vec![
+                    write(Some(Created), &["/w/a"]),
+                    write(Some(Created), &["/w/b"]),
+                ],
             )],
         ),
         (
@@ -194,14 +245,7 @@ fn write_rows() -> Vec<Row> {
                 vec![write(None, &["/w/notes.md"])],
             )],
         ),
-        (
-            "mv a.txt docs/",
-            vec![sub(
-                "mv a.txt docs/",
-                false,
-                vec![write(Some(Moved), &["/w/a.txt", "/w/docs/a.txt"])],
-            )],
-        ),
+        ("mv a.txt docs/", vec![plain("mv a.txt docs/")]),
         (
             "mv -T a b",
             vec![sub(
@@ -221,12 +265,6 @@ fn write_rows() -> Vec<Row> {
                 ],
             )],
         ),
-    ]
-}
-
-fn redirect_rows() -> Vec<Row> {
-    use WriteKind::Deleted;
-    vec![
         (
             "cp a.txt b/",
             vec![sub(
@@ -235,46 +273,70 @@ fn redirect_rows() -> Vec<Row> {
                 vec![write(None, &["/w/b/a.txt"])],
             )],
         ),
+        ("cp -r src dst/", vec![plain("cp -r src dst/")]),
+        ("cp -a x y z", vec![plain("cp -a x y z")]),
+    ]
+}
+
+fn redirect_rows() -> Vec<Row> {
+    let out = |text| sub(text, false, vec![write(None, &["/w/out.txt"])]);
+    vec![
+        ("echo hi > out.txt", vec![out("echo hi > out.txt")]),
+        ("echo hi>out.txt", vec![out("echo hi>out.txt")]),
         (
-            "echo hi > out.txt",
-            vec![sub(
-                "echo hi > out.txt",
-                false,
-                vec![write(None, &["/w/out.txt"])],
-            )],
+            "echo hi >> out.txt 2>/dev/null",
+            vec![out("echo hi >> out.txt 2>/dev/null")],
         ),
         (
-            "echo hi>out.txt",
-            vec![sub(
-                "echo hi>out.txt",
-                false,
-                vec![write(None, &["/w/out.txt"])],
-            )],
+            "sort < in.txt > out.txt",
+            vec![out("sort < in.txt > out.txt")],
         ),
-        (
-            "echo hi >> log.txt 2>/dev/null",
-            vec![sub(
-                "echo hi >> log.txt 2>/dev/null",
-                false,
-                vec![write(None, &["/w/log.txt"])],
-            )],
-        ),
+        ("cat <&3 > out.txt", vec![out("cat <&3 > out.txt")]),
+        ("cat <<< hi > out.txt", vec![out("cat <<< hi > out.txt")]),
+        ("echo hi >| out.txt", vec![out("echo hi >| out.txt")]),
+        ("make &> out.txt", vec![out("make &> out.txt")]),
+        ("make &>> out.txt", vec![out("make &>> out.txt")]),
+        ("make 2>> out.txt", vec![out("make 2>> out.txt")]),
         (
             "make 2>&1 | tee x",
-            vec![plain("make 2>&1"), plain("tee x")],
-        ),
-        (
-            "cd /abs && rm a",
             vec![
-                plain("cd /abs"),
-                sub("rm a", false, vec![write(Some(Deleted), &["/abs/a"])]),
+                SubCommand {
+                    proven_by_exit: false,
+                    ..plain("make 2>&1")
+                },
+                plain("tee x"),
+            ],
+        ),
+    ]
+}
+
+fn directory_rows() -> Vec<Row> {
+    use WriteKind::Deleted;
+    let rm = |dir: &str| sub("rm a", false, vec![write(Some(Deleted), &[dir])]);
+    vec![
+        ("cd /abs && rm a", vec![plain("cd /abs"), rm("/abs/a")]),
+        ("cd sub/.. && rm a", vec![plain("cd sub/.."), rm("/w/a")]),
+        ("cd -P x && rm a", vec![plain("cd -P x"), rm("/w/x/a")]),
+        (
+            "cd $X && git -C /abs commit",
+            vec![
+                plain("cd $X"),
+                sub(
+                    "git -C /abs commit",
+                    true,
+                    vec![git(GitAction::Commit, Some("/abs"))],
+                ),
             ],
         ),
         (
-            "cd sub/.. && rm a",
+            "[ -d build ] && rm -rf build",
             vec![
-                plain("cd sub/.."),
-                sub("rm a", false, vec![write(Some(Deleted), &["/w/a"])]),
+                plain("[ -d build ]"),
+                sub(
+                    "rm -rf build",
+                    false,
+                    vec![write(Some(Deleted), &["/w/build"])],
+                ),
             ],
         ),
     ]
@@ -282,9 +344,45 @@ fn redirect_rows() -> Vec<Row> {
 
 #[test]
 fn splits_and_classifies_each_form() {
-    let rows = [split_rows(), git_rows(), write_rows(), redirect_rows()];
+    let rows = [
+        split_rows(),
+        git_rows(),
+        write_rows(),
+        redirect_rows(),
+        directory_rows(),
+    ];
     for (command, expected) in rows.into_iter().flatten() {
         assert_eq!(run(command), expected, "{command}");
+    }
+}
+
+#[test]
+fn proves_by_exit_only_what_the_exit_status_covers() {
+    let rows: [(&str, &[&str]); 12] = [
+        ("a && b && c", &["a", "b", "c"]),
+        ("a; b", &["b"]),
+        ("a | b", &["b"]),
+        ("a | b && c", &["b", "c"]),
+        ("a && b | c", &["a", "c"]),
+        ("a || b", &[]),
+        ("x || a && b", &["b"]),
+        ("a && b || c", &[]),
+        (r#"a && b "$(c)""#, &[]),
+        (
+            "git add -A && git commit -m x && git push",
+            &["git add -A", "git commit -m x", "git push"],
+        ),
+        ("git push 2>&1 | tail -3", &["tail -3"]),
+        ("mv a docs/; ls", &["ls"]),
+    ];
+    for (command, expected) in rows {
+        let subs = run(command);
+        let proven: Vec<&str> = subs
+            .iter()
+            .filter(|s| s.proven_by_exit)
+            .map(|s| s.text.as_str())
+            .collect();
+        assert_eq!(proven, expected, "{command}");
     }
 }
 
@@ -293,7 +391,7 @@ type StopRow = (&'static str, Option<Vec<&'static str>>, Vec<Effect>);
 
 #[test]
 fn stops_at_what_it_cannot_follow() {
-    let commit_none = || vec![git("commit", None)];
+    let commit_none = || vec![git(GitAction::Commit, None)];
     let heredoc = "git commit -m \"$(cat <<'EOF'\nmsg; rm -rf x\nEOF\n)\" && git push";
     let rows: Vec<StopRow> = vec![
         ("rm $FILE", None, vec![]),
@@ -313,7 +411,17 @@ fn stops_at_what_it_cannot_follow() {
         (
             heredoc,
             Some(vec![heredoc]),
-            vec![git("commit", Some("/w"))],
+            vec![git(GitAction::Commit, Some("/w"))],
+        ),
+        (
+            "cd ${REPO} && git commit -m x",
+            Some(vec!["cd ${REPO}", "git commit -m x"]),
+            commit_none(),
+        ),
+        (
+            "cd ${X:-y} && git commit -m x",
+            Some(vec!["cd ${X:-y} && git commit -m x"]),
+            vec![],
         ),
         (r#"for f in *.txt; do rm "$f"; done"#, None, vec![]),
         ("(cd x && rm a)", None, vec![]),
@@ -324,7 +432,18 @@ fn stops_at_what_it_cannot_follow() {
         ("sleep 1 & rm a", None, vec![]),
         ("cat <<EOF > f", None, vec![]),
         ("cd x | cat; git commit -m y", None, commit_none()),
+        ("cat | cd x; git commit -m y", None, commit_none()),
         ("pushd x; git commit -m y", None, commit_none()),
+        ("cd -; git commit -m y", None, commit_none()),
+        ("cd; git commit -m y", None, commit_none()),
+        ("cd a b; git commit -m y", None, commit_none()),
+        ("source env; git commit -m y", None, commit_none()),
+        (". env; git commit -m y", None, commit_none()),
+        ("exec x; git commit -m y", None, commit_none()),
+        ("eval x; git commit -m y", None, commit_none()),
+        ("builtin cd x; git commit -m y", None, commit_none()),
+        ("command cd x; git commit -m y", None, commit_none()),
+        ("mv d n/", None, vec![]),
     ];
     for (command, expected_texts, expected) in rows {
         let subs = run(command);
@@ -336,17 +455,59 @@ fn stops_at_what_it_cannot_follow() {
 }
 
 #[test]
-fn reads_commit_shas_in_order() {
-    let rows: [(&str, Vec<&str>); 4] = [
+fn reads_commit_shas() {
+    let rows = [
+        ("[main abc1234] one", Some("abc1234")),
         (
-            "[main abc1234] one\n 1 file changed\n[main (root-commit) 0123456789abcdef] two\n[detached HEAD 1a2b3c4] three",
-            vec!["abc1234", "0123456789abcdef", "1a2b3c4"],
+            "[main (root-commit) 0123456789abcdef] two",
+            Some("0123456789abcdef"),
         ),
-        ("[main xyz] no", vec![]),
-        ("abc1234 msg", vec![]),
-        ("(no output, exit code 0)", vec![]),
+        ("[detached HEAD 1a2b3c4] three", Some("1a2b3c4")),
+        (" 1 file changed", None),
+        ("[main xyz] no", None),
+        ("abc1234 msg", None),
+        ("(no output, exit code 0)", None),
     ];
-    for (output, expected) in rows {
-        assert_eq!(commit_shas(output), expected, "{output}");
+    for (line, expected) in rows {
+        assert_eq!(commit_sha(line), expected, "{line}");
+    }
+}
+
+fn check_invariants(command: &str) {
+    let mut rest = command;
+    for sub in parse(command, Path::new("/w")) {
+        let at = rest
+            .find(&sub.text)
+            .expect("text should follow the previous one");
+        rest = &rest[at + sub.text.len()..];
+        for effect in sub.effects {
+            let paths = match effect {
+                Effect::Write { paths, .. } => paths,
+                Effect::Git { dir, .. } => dir.into_iter().collect(),
+            };
+            for path in paths {
+                let shown = path.display();
+                assert!(path.is_absolute(), "{command}: {shown}");
+                assert!(
+                    path.components()
+                        .all(|c| !matches!(c, Component::CurDir | Component::ParentDir)),
+                    "{command}: {shown}"
+                );
+            }
+        }
+    }
+}
+
+proptest! {
+    #[test]
+    fn any_string_keeps_the_invariants(command in any::<String>()) {
+        check_invariants(&command);
+    }
+
+    #[test]
+    fn shell_like_strings_keep_the_invariants(
+        command in r#"[a-z ./;&|<>$'"\\(){}#*~\n-]{0,40}"#
+    ) {
+        check_invariants(&command);
     }
 }

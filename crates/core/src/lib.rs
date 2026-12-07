@@ -8,6 +8,6 @@ mod activity;
 mod focus;
 mod guard;
 
-pub use activity::{Activity, Agent, Gap, Kind, Phase, WriteKind};
+pub use activity::{Activity, Agent, Gap, GitAction, Kind, Phase, WriteKind};
 pub use focus::{Focus, Multiplexer, Source};
 pub use guard::{GuardFile, GuardPath, repo_key};

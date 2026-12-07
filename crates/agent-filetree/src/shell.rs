@@ -4,7 +4,7 @@
 use std::path::{Component, Path, PathBuf};
 use std::{iter::Peekable, mem, str::CharIndices};
 
-use agent_filetree_core::WriteKind;
+use agent_filetree_core::{GitAction, WriteKind};
 
 /// One sub-command of a command line.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,6 +13,8 @@ pub struct SubCommand {
     pub text: String,
     /// Whether its program is `git` or `gh`.
     pub runs_git: bool,
+    /// Whether the line exiting 0 proves this sub-command ran and succeeded.
+    pub proven_by_exit: bool,
     /// What it is known to do, in order; empty when nothing can be determined.
     pub effects: Vec<Effect>,
 }
@@ -20,10 +22,10 @@ pub struct SubCommand {
 /// One thing a sub-command is known to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
-    /// A git or `gh` action as `Activity::git_action` spells it, with the directory it ran in
-    /// when that is known.
+    /// A git or `gh` action, as [`Activity::git_action`](agent_filetree_core::Activity::git_action)
+    /// carries it, with the directory it ran in when that is known.
     Git {
-        action: &'static str,
+        action: GitAction,
         dir: Option<PathBuf>,
     },
     /// One write: one path, or a `Moved` source then destination.
@@ -34,31 +36,55 @@ pub enum Effect {
 }
 
 /// Splits `command`, run in `workdir`, into sub-commands and what each is known to do.
+/// `workdir` must be absolute.
 #[must_use]
 pub fn parse(command: &str, workdir: &Path) -> Vec<SubCommand> {
+    let segments = split(command);
+    let proven = proven_by_exit(&segments);
     let mut dir = Some(normalize(workdir));
     let mut subs = Vec::new();
-    for segment in split(command) {
-        let (sub, next) = classify(&segment, dir.as_deref());
-        subs.push(sub);
+    for (segment, proven_by_exit) in segments.iter().zip(proven) {
+        let (sub, next) = classify(segment, dir.as_deref());
+        subs.push(SubCommand {
+            proven_by_exit,
+            ..sub
+        });
         dir = next;
     }
 
     subs
 }
 
-/// The SHAs `git commit` printed in `output`, in order.
+/// The SHA `git commit` printed on `line`, if it is the commit's summary line.
 #[must_use]
-pub fn commit_shas(output: &str) -> Vec<&str> {
-    output
-        .lines()
-        .filter_map(|line| {
-            let inside = line.trim_start().strip_prefix('[')?.split_once("] ")?.0;
-            let sha = inside.rsplit(' ').next()?;
-            let hex = sha
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-            (hex && (7..=64).contains(&sha.len())).then_some(sha)
+pub fn commit_sha(line: &str) -> Option<&str> {
+    let inside = line.trim_start().strip_prefix('[')?.split_once("] ")?.0;
+    let sha = inside.rsplit(' ').next()?;
+    let hex = sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+
+    (hex && (7..=64).contains(&sha.len())).then_some(sha)
+}
+
+/// For each segment, whether a zero exit of the whole line proves it succeeded. Without
+/// `pipefail` a pipeline's status is its last command's, `|` binds tighter than `&&`/`||`,
+/// and those bind tighter than `;`/newline.
+fn proven_by_exit(segments: &[Segment]) -> Vec<bool> {
+    let n = segments.len();
+    if segments.last().is_none_or(|last| last.stopped) {
+        return vec![false; n];
+    }
+    let join = |i: usize| (i + 1 < n).then_some(segments[i].join);
+
+    (0..n)
+        .map(|i| {
+            let mut first = i;
+            while first > 0 && join(first - 1) == Some(Join::Pipe) {
+                first -= 1;
+            }
+            let after_ok = (i..n).all(|j| !matches!(join(j), Some(Join::List | Join::Or)));
+            let before_ok = first == 0 || join(first - 1) != Some(Join::Or);
+
+            join(i) != Some(Join::Pipe) && after_ok && before_ok
         })
         .collect()
 }
@@ -97,18 +123,32 @@ enum Token {
     Separator {
         start: usize,
         end: usize,
-        pipe: bool,
+        join: Join,
     },
 }
 
+/// The separator that ends a segment.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum Join {
+    And,
+    Or,
+    /// `;` or a newline.
+    #[default]
+    List,
+    Pipe,
+}
+
+#[derive(Debug)]
 struct Lexed {
     tokens: Vec<Token>,
     stopped: bool,
 }
 
 /// Lexing hit something it cannot follow; see [`Lexer::run`].
+#[derive(Debug)]
 struct Stopped;
 
+#[derive(Debug)]
 struct Lexer<'a> {
     chars: Peekable<CharIndices<'a>>,
     tokens: Vec<Token>,
@@ -142,10 +182,10 @@ impl Lexer<'_> {
         while let Some((at, c)) = self.chars.next() {
             match c {
                 ' ' | '\t' => self.end_word(),
-                '\n' | ';' => self.separate(at, at + 1, false),
-                '|' if self.eat('|') => self.separate(at, at + 2, false),
-                '|' => self.separate(at, at + 1, true),
-                '&' if self.eat('&') => self.separate(at, at + 2, false),
+                '\n' | ';' => self.separate(at, at + 1, Join::List),
+                '|' if self.eat('|') => self.separate(at, at + 2, Join::Or),
+                '|' => self.separate(at, at + 1, Join::Pipe),
+                '&' if self.eat('&') => self.separate(at, at + 2, Join::And),
                 '&' if self.eat('>') => {
                     self.eat('>');
                     self.redirect(true);
@@ -224,6 +264,19 @@ impl Lexer<'_> {
             return Err(Stopped);
         }
         self.unresolvable('$');
+        if self.eat('{') {
+            let name_start = self
+                .chars
+                .next_if(|&(_, c)| c.is_ascii_alphabetic() || c == '_');
+            while self
+                .chars
+                .next_if(|&(_, c)| c.is_ascii_alphanumeric() || c == '_')
+                .is_some()
+            {}
+            if name_start.is_none() || !self.eat('}') {
+                return Err(Stopped);
+            }
+        }
 
         Ok(())
     }
@@ -254,9 +307,9 @@ impl Lexer<'_> {
         self.resolvable = true;
     }
 
-    fn separate(&mut self, start: usize, end: usize, pipe: bool) {
+    fn separate(&mut self, start: usize, end: usize, join: Join) {
         self.end_word();
-        self.tokens.push(Token::Separator { start, end, pipe });
+        self.tokens.push(Token::Separator { start, end, join });
     }
 
     /// Emits a redirect, first dropping a descriptor number written right before it (`2>`).
@@ -279,6 +332,8 @@ struct Segment<'a> {
     write_targets: Vec<Word>,
     /// Joined to a neighbour by `|`.
     piped: bool,
+    /// The separator after it; meaningless on the last segment.
+    join: Join,
     /// Parsing stopped inside it; its words are those read before the stop.
     stopped: bool,
 }
@@ -308,17 +363,20 @@ fn split(command: &str) -> Vec<Segment<'_>> {
             Token::Separator {
                 start: end,
                 end: next,
-                pipe,
+                join,
             } => {
+                let pipe = join == Join::Pipe;
                 current.text = command[start..end].trim();
                 current.piped = piped_in || pipe;
+                current.join = join;
+                // A control keyword: the rest of the line joins this sub-command, unread.
                 if reserved(&current) {
                     break;
                 }
-                if !current.text.is_empty() {
-                    segments.push(mem::take(&mut current));
+                let segment = mem::take(&mut current);
+                if !segment.text.is_empty() {
+                    segments.push(segment);
                 }
-                current = Segment::default();
                 start = next;
                 piped_in = pipe;
             }
@@ -326,6 +384,7 @@ fn split(command: &str) -> Vec<Segment<'_>> {
     }
 
     current.text = command[start..].trim();
+    current.piped |= piped_in;
     current.stopped = stopped || reserved(&current);
     if !current.text.is_empty() {
         segments.push(current);
@@ -367,6 +426,7 @@ fn classify(segment: &Segment, dir: Option<&Path>) -> (SubCommand, Option<PathBu
     let mut sub = SubCommand {
         text: segment.text.to_owned(),
         runs_git: false,
+        proven_by_exit: false,
         effects: Vec::new(),
     };
 
@@ -376,13 +436,19 @@ fn classify(segment: &Segment, dir: Option<&Path>) -> (SubCommand, Option<PathBu
     let Some((program, args)) = program(&segment.words) else {
         return (sub, dir.map(Path::to_path_buf));
     };
-    if !program.resolvable {
+    // A lone `[` or `[[` is the test command, not a glob.
+    if !program.resolvable && !matches!(program.text.as_str(), "[" | "[[") {
         return (sub, None);
     }
 
     sub.runs_git = matches!(program.text.as_str(), "git" | "gh");
+    let git = match program.text.as_str() {
+        "git" => git_subcommand(args, dir).map(|(action, dir)| (action, dir.filter(|_| !git_env))),
+        "gh" => gh_subcommand(args).map(|action| (action, dir.map(Path::to_path_buf))),
+        _ => None,
+    };
     sub.effects
-        .extend(git_action(&program.text, args, dir, git_env));
+        .extend(git.map(|(action, dir)| Effect::Git { action, dir }));
     if !segment.stopped {
         sub.effects.extend(writes(&program.text, args, dir));
         sub.effects.extend(
@@ -401,6 +467,13 @@ fn classify(segment: &Segment, dir: Option<&Path>) -> (SubCommand, Option<PathBu
     let next = match program.text.as_str() {
         "cd" if !segment.piped => cd_target(args, dir),
         "cd" | "pushd" | "popd" | "source" | "." | "eval" | "exec" => None,
+        "builtin" | "command"
+            if args
+                .first()
+                .is_some_and(|arg| matches!(arg.text.as_str(), "cd" | "pushd" | "popd")) =>
+        {
+            None
+        }
         _ => dir.map(Path::to_path_buf),
     };
 
@@ -431,18 +504,10 @@ fn resolve(dir: Option<&Path>, word: &Word) -> Option<PathBuf> {
     }
 }
 
-fn git_action(program: &str, args: &[Word], dir: Option<&Path>, git_env: bool) -> Option<Effect> {
-    let (action, dir) = match program {
-        "git" => git_subcommand(args, if git_env { None } else { dir })?,
-        "gh" => (gh_subcommand(args)?, dir.map(Path::to_path_buf)),
-        _ => return None,
-    };
-
-    Some(Effect::Git { action, dir })
-}
-
-fn git_subcommand(args: &[Word], dir: Option<&Path>) -> Option<(&'static str, Option<PathBuf>)> {
+fn git_subcommand(args: &[Word], dir: Option<&Path>) -> Option<(GitAction, Option<PathBuf>)> {
     let mut dir = dir.map(Path::to_path_buf);
+    // An unknown option may name another repository; no later `-C` can bring it back.
+    let mut unknown = false;
     let mut args = args.iter();
     let subcommand = loop {
         let arg = args.next()?;
@@ -452,31 +517,31 @@ fn git_subcommand(args: &[Word], dir: Option<&Path>) -> Option<(&'static str, Op
                 args.next()?;
             }
             "--no-pager" | "-P" => {}
-            option if option.starts_with('-') => dir = None,
+            option if option.starts_with('-') => unknown = true,
             _ => break arg,
         }
     };
 
-    let dry = || {
+    let pushes_nothing = || {
         args.as_slice()
             .iter()
             .any(|arg| matches!(arg.text.as_str(), "-n" | "--dry-run" | "-d" | "--delete"))
     };
     let action = match subcommand.text.as_str() {
-        "commit" => "commit",
-        "push" if !dry() => "push",
-        "switch" => "switch",
-        "checkout" => "checkout",
+        "commit" => GitAction::Commit,
+        "push" if !pushes_nothing() => GitAction::Push,
+        "switch" => GitAction::Switch,
+        "checkout" => GitAction::Checkout,
         _ => return None,
     };
 
-    Some((action, dir))
+    Some((action, dir.filter(|_| !unknown)))
 }
 
-fn gh_subcommand(args: &[Word]) -> Option<&'static str> {
+fn gh_subcommand(args: &[Word]) -> Option<GitAction> {
     match (args.first()?.text.as_str(), args.get(1)?.text.as_str()) {
-        ("pr", "create") => Some("pr create"),
-        ("pr", "merge") => Some("pr merge"),
+        ("pr", "create") => Some(GitAction::PrCreate),
+        ("pr", "merge") => Some(GitAction::PrMerge),
         _ => None,
     }
 }
@@ -502,20 +567,29 @@ fn writes(program: &str, args: &[Word], dir: Option<&Path>) -> Vec<Effect> {
             Some(WriteKind::Created),
         ),
         "touch" => each(|_| false, None),
-        "mv" => transfers(args, dir, "finuv")
+        // A trailing `/` proves nothing for `mv`: a directory source renames onto a missing
+        // destination.
+        "mv" => transfers(args, dir, "finuv", |_, operands| operands.len() >= 3)
             .into_iter()
             .map(|(src, dst)| Effect::Write {
                 paths: vec![src, dst],
                 kind: Some(WriteKind::Moved),
             })
             .collect(),
-        "cp" => transfers(args, dir, "finuvrRpaLP")
-            .into_iter()
-            .map(|(_, dst)| Effect::Write {
-                paths: vec![dst],
-                kind: None,
-            })
-            .collect(),
+        // A recursive copy onto a missing destination creates it, and BSD `cp` copies a `src/`
+        // source's contents; only a plain file copy proves the destination is a directory.
+        "cp" => transfers(args, dir, "finuvrRpaLP", |flags, operands| {
+            let recursive = flags.iter().any(|flag| flag.contains(['r', 'R', 'a']));
+            !recursive
+                && (operands.len() >= 3
+                    || operands.last().is_some_and(|last| last.text.ends_with('/')))
+        })
+        .into_iter()
+        .map(|(_, dst)| Effect::Write {
+            paths: vec![dst],
+            kind: None,
+        })
+        .collect(),
         _ => Vec::new(),
     }
 }
@@ -538,8 +612,14 @@ fn options(args: &[Word], accept: impl Fn(&str) -> bool) -> Option<(Vec<&str>, V
 }
 
 /// The `(source, destination)` of each file an `mv` or `cp` with option letters `cluster`
-/// lands, when every destination is certain.
-fn transfers(args: &[Word], dir: Option<&Path>, cluster: &str) -> Vec<(PathBuf, PathBuf)> {
+/// lands, when every destination is certain. `into_dir` says whether the flags and operands
+/// prove the last operand is an existing directory.
+fn transfers(
+    args: &[Word],
+    dir: Option<&Path>,
+    cluster: &str,
+    into_dir: fn(&[&str], &[&Word]) -> bool,
+) -> Vec<(PathBuf, PathBuf)> {
     let accept = |flag: &str| {
         flag == "-T"
             || flag
@@ -557,8 +637,7 @@ fn transfers(args: &[Word], dir: Option<&Path>, cluster: &str) -> Vec<(PathBuf, 
         return Vec::new();
     };
 
-    let into_dir =
-        operands.len() >= 3 || operands.last().is_some_and(|last| last.text.ends_with('/'));
+    let into_dir = into_dir(&flags, &operands);
     match paths.as_slice() {
         [src, dst] if flags.contains(&"-T") => vec![(src.clone(), dst.clone())],
         [sources @ .., dest] if into_dir && !sources.is_empty() && !flags.contains(&"-T") => {

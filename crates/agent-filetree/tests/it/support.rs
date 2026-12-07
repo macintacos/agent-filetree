@@ -175,6 +175,39 @@ pub fn lines(jsonl: &str) -> impl Iterator<Item = serde_json::Value> + '_ {
         .map(|line| serde_json::from_str(line).unwrap())
 }
 
+/// Replays one `shell` call in a session at `/work/control/sandbox` that succeeds with `output`
+/// and `exit`; an absolute `workdir` overrides the session directory.
+pub fn shell_call(
+    command: &str,
+    workdir: &str,
+    output: &str,
+    exit: Option<i64>,
+) -> Vec<agent_filetree_core::Activity> {
+    let location = serde_json::json!({ "directory": "/work/control/sandbox" });
+    let mut metadata = serde_json::json!({ "status": "completed", "truncated": false });
+    if let Some(exit) = exit {
+        metadata["exit"] = serde_json::json!(exit);
+    }
+    let events = [
+        serde_json::json!({"created": 1, "type": "session.created", "location": location,
+               "data": {"sessionID": "ses_shell", "location": location}}),
+        serde_json::json!({"created": 2, "type": "session.tool.input.started", "location": location,
+               "data": {"sessionID": "ses_shell", "id": "call_shell", "name": "shell"}}),
+        serde_json::json!({"created": 3, "type": "session.tool.called", "location": location,
+               "data": {"sessionID": "ses_shell", "id": "call_shell",
+                        "input": {"command": command, "workdir": workdir}}}),
+        serde_json::json!({"created": 4, "type": "session.tool.success", "location": location,
+               "data": {"sessionID": "ses_shell", "id": "call_shell",
+                        "content": [{"type": "text", "text": output}], "metadata": metadata}}),
+    ];
+
+    let mut adapter = agent_filetree::opencode::Adapter::default();
+    events
+        .iter()
+        .flat_map(|event| adapter.event(event))
+        .collect()
+}
+
 /// The Basic auth credential the service expects for `password`.
 fn basic_credential(password: &str) -> String {
     BASE64_STANDARD.encode(format!("opencode:{password}"))

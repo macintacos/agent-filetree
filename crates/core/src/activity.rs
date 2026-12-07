@@ -41,18 +41,17 @@ pub struct Activity {
     /// How a write changed its paths, when the agent reports it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub write_kind: Option<WriteKind>,
-    /// The git or `gh` subcommand as the tool spells it: `commit`, `push`, `switch`, `checkout`,
-    /// `pr create`, `pr merge`.
+    /// The git or `gh` subcommand a shell call ran.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub git_action: Option<String>,
+    pub git_action: Option<GitAction>,
     /// The SHA a `commit` git action printed; `None` when the SHA or the directory it ran in is
     /// unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commit: Option<String>,
     /// Absolute paths the call touches.
     pub paths: Vec<PathBuf>,
-    /// The directory the call's relative paths resolve against; for a shell call, the directory
-    /// it ran in.
+    /// The directory the call's relative paths resolve against. For a shell call's git action,
+    /// the directory git ran in; for every other shell Activity, the directory the call ran in.
     pub location: PathBuf,
     /// The sub-commands a shell call runs, split on `&&`, `||`, `;`, `|` and newlines, each as
     /// the agent wrote it.
@@ -73,7 +72,8 @@ pub struct Activity {
 
 impl Activity {
     /// The directory to rescan after this call: a shell call that ran may have written anywhere
-    /// under its location, so the tree rescans it.
+    /// under its location, so the tree rescans it. Every Activity of one shell call carries its
+    /// `commands`, so they share the rescan: consumers rescan each directory once per `call_id`.
     #[must_use]
     pub fn rescan_dir(&self) -> Option<&Path> {
         let ran = matches!(self.phase, Phase::Succeeded | Phase::Failed);
@@ -103,6 +103,20 @@ pub enum WriteKind {
     Deleted,
     /// `paths` holds the source, then the destination.
     Moved,
+}
+
+/// A git or `gh` subcommand, spelled on the wire as the tool spells it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GitAction {
+    Commit,
+    Push,
+    Switch,
+    Checkout,
+    #[serde(rename = "pr create")]
+    PrCreate,
+    #[serde(rename = "pr merge")]
+    PrMerge,
 }
 
 /// Where a tool call stands.

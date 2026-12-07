@@ -35,7 +35,8 @@ These rules govern the OpenCode adapter in the Rust crates, the reporter plugin 
   status in `metadata.exit`.
 - **Never guess from a shell command.** Report a path or directory only when the command
   names it literally. Stop reading at command substitution, heredocs, subshells, groups
-  and control keywords. Trust a commit only through the SHA it printed.
+  and control keywords. Trust a commit only through the SHA it printed. A wrong badge
+  misleads the user; a missing one only waits for the rescan.
 - **Read moves from the patch text.** `patch`'s `metadata.files[].status` is `added`,
   `deleted` or `modified`, and a moved file is listed once, at its destination, as
   `modified`. The adapter pairs it with the `*** Update File:` and `*** Move to:` lines of
