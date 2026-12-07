@@ -13,12 +13,14 @@ use std::time::SystemTime;
 use agent_filetree::config::Section;
 use agent_filetree::keymap::Keymap;
 use agent_filetree::preview::PreviewPosition;
+use agent_filetree::theme;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use serde::Deserialize;
 
-use crate::app::{self, App, Region};
+use crate::app::{self, App, MAX_MARKS, Notice, Region};
 use crate::ui::help::Help;
 use crate::ui::preview_view::PreviewView;
 use crate::ui::search::SearchLine;
@@ -78,10 +80,22 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
             glyphs: app.glyphs(),
             now,
             matcher: app.search().matcher(),
+            marks: app.marks(),
         },
         tree,
     );
     frame.render_widget(Paragraph::new("No activity yet"), feed);
+
+    let footer = match status_line(app.marks().len(), app.notice()) {
+        Some(status) => {
+            let width = u16::try_from(status.width()).unwrap_or(u16::MAX);
+            let [left, right] =
+                Layout::horizontal([Constraint::Fill(1), Constraint::Length(width)]).areas(footer);
+            frame.render_widget(status.right_aligned(), right);
+            left
+        }
+        None => footer,
+    };
     if app.search().is_active() {
         let line = SearchLine {
             search: app.search(),
@@ -142,6 +156,23 @@ fn split(area: Rect, position: PreviewPosition) -> [Rect; 2] {
     } else {
         Layout::vertical([Constraint::Percentage(50), Constraint::Fill(1)]).areas(area)
     }
+}
+
+/// The footer's right-hand status: the mark count, shaded like marked rows, then the notice;
+/// `None` when there is neither.
+fn status_line(marked: usize, notice: Option<Notice>) -> Option<Line<'static>> {
+    let mut spans = Vec::new();
+    if marked > 0 {
+        spans.push(Span::styled(format!(" {marked} marked "), theme::MARKED));
+    }
+    if let Some(Notice::MarkLimit) = notice {
+        spans.push(Span::styled(
+            format!(" at most {MAX_MARKS} marks"),
+            theme::ERROR,
+        ));
+    }
+
+    (!spans.is_empty()).then(|| Line::from(spans))
 }
 
 /// The help and quit actions' first keys and names, leaving out one with no key.
@@ -267,6 +298,36 @@ mod tests {
     #[test]
     fn draws_the_four_regions() {
         let terminal = render(&mut app(test_fs::fixture()));
+
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn draws_the_mark_count_and_a_notice_in_the_footer() {
+        let fs = MemFs {
+            dirs: [(
+                PathBuf::from("/w"),
+                (0..101)
+                    .map(|i| test_fs::file(&format!("f{i:03}"), 1, 1))
+                    .collect(),
+            )]
+            .into(),
+            ..MemFs::default()
+        };
+        let tree = Tree::new(Path::new("/w"), SortOrder::default(), &fs).unwrap();
+        let mut app = app(tree);
+        for code in "V100J".chars().map(KeyCode::Char) {
+            flow_for_input(
+                &mut app,
+                &Event::Key(KeyEvent::new(code, KeyModifiers::NONE)),
+                &fs,
+            );
+        }
+
+        let mut terminal = Terminal::new(TestBackend::new(48, 12)).unwrap();
+        terminal
+            .draw(|frame| draw(frame, &mut app, test_fs::now()))
+            .unwrap();
 
         insta::assert_snapshot!(terminal.backend());
     }

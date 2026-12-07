@@ -290,7 +290,13 @@ impl Keymap {
     ///
     /// Digits typed while no key is pending build a count (`0` only continues one). A key that
     /// continues no bound sequence drops the pending keys and count, then is tried on its own.
+    /// `<Esc>` after pending keys or a count only cancels them, as in vim.
     pub fn press(&self, pending: &mut Pending, event: &KeyEvent) -> Option<Fired> {
+        if event.code == KeyCode::Esc && (!pending.keys.is_empty() || pending.count.is_some()) {
+            *pending = Pending::default();
+            return None;
+        }
+
         let key = Key::from(event);
 
         if pending.keys.is_empty()
@@ -563,6 +569,27 @@ mod tests {
         let mut pending = Pending::default();
         assert_eq!(press_all(&keymap, &mut pending, "0"), None);
         assert_eq!(pending.count, None);
+    }
+
+    #[test]
+    fn an_esc_after_pending_keys_or_a_count_only_cancels_them() {
+        const CLEAR: Action = Action {
+            name: "clear",
+            default_keys: &["<Esc>"],
+            group: "Move",
+            description: "clear",
+        };
+        let keymap = Keymap::load(&mut Config::new(""), &[&TOP, &CLEAR]).unwrap();
+
+        for text in ["g<Esc>", "5<Esc>"] {
+            let mut pending = Pending::default();
+            assert_eq!(press_all(&keymap, &mut pending, text), None, "{text}");
+            assert!(pending.keys.is_empty() && pending.count.is_none(), "{text}");
+        }
+        assert_eq!(
+            press_all(&keymap, &mut Pending::default(), "<Esc>"),
+            Some(fired(&CLEAR, None))
+        );
     }
 
     #[test]

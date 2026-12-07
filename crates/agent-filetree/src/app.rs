@@ -2,12 +2,14 @@
 
 mod folds;
 mod launch;
+mod marks;
 mod navigate;
 mod preview;
 mod search;
 mod sort;
 mod view;
 
+pub use marks::{MAX_MARKS, Marks};
 pub use preview::Region;
 pub use search::{Query, Search};
 
@@ -64,6 +66,8 @@ pub struct App {
     help_open: bool,
     preview: preview::PreviewState,
     search: Search,
+    marks: Marks,
+    notice: Option<Notice>,
     glyphs: GlyphSet,
     sections: Sections,
     launch: Option<Launch>,
@@ -81,6 +85,8 @@ impl App {
             help_open: false,
             preview: preview::PreviewState::new(),
             search: Search::default(),
+            marks: Marks::default(),
+            notice: None,
             glyphs,
             sections,
             launch: None,
@@ -129,6 +135,11 @@ impl App {
         self.sections.feed.height
     }
 
+    /// The notice the footer shows until the next key.
+    pub fn notice(&self) -> Option<Notice> {
+        self.notice
+    }
+
     pub fn take_scan_requests(&mut self) -> Vec<ScanJob> {
         self.tree.take_scan_requests()
     }
@@ -152,6 +163,7 @@ impl App {
             .or_else(|| sort::perform(self, action))
             .or_else(|| preview::perform(self, action))
             .or_else(|| search::perform(self, action, count, fs))
+            .or_else(|| marks::perform(self, action, count))
             .unwrap_or(Flow::Continue)
     }
 
@@ -220,6 +232,13 @@ impl App {
     }
 }
 
+/// A transient message the footer shows until the next key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Notice {
+    /// A mark was refused because `MAX_MARKS` paths are marked.
+    MarkLimit,
+}
+
 /// What the loop hears besides terminal input.
 #[derive(Debug)]
 pub enum AppEvent {
@@ -252,9 +271,13 @@ pub enum Flow {
 
 /// Key presses go through the keymap and perform the action they complete, except that any
 /// press while the help overlay is open only closes it, and presses while the search prompt is
-/// open edit the prompt; a resize redraws; anything else is ignored.
+/// open edit the prompt; a resize redraws; anything else is ignored. A key press also clears
+/// the notice, redrawing when that is all it changes.
 pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
-    match input {
+    let cleared = matches!(input, Event::Key(key) if key.kind == KeyEventKind::Press)
+        && app.notice.take().is_some();
+
+    let flow = match input {
         Event::Key(key) if key.kind == KeyEventKind::Press && app.help_open => {
             app.help_open = false;
             Flow::Redraw
@@ -270,6 +293,12 @@ pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
         }
         Event::Resize(..) => Flow::Redraw,
         _ => Flow::Continue,
+    };
+
+    if cleared && flow == Flow::Continue {
+        Flow::Redraw
+    } else {
+        flow
     }
 }
 
@@ -282,6 +311,7 @@ pub fn actions() -> Vec<&'static Action> {
         sort::ACTIONS,
         preview::ACTIONS,
         search::ACTIONS,
+        marks::ACTIONS,
         ACTIONS,
     ]
     .concat()
@@ -388,12 +418,20 @@ mod tests {
         };
         let search = search_summary(app);
         let launch = launch_summary(app);
-        format!(
+        let mut out = format!(
             "{flow:?} {root} cursor={} {path} offset={} rows={}{help}{preview}{active}{search}{launch}",
             app.cursor(),
             app.offset(),
             app.rows().len(),
-        )
+        );
+        if !app.marks().is_empty() {
+            write!(out, " marked={}", app.marks().len()).unwrap();
+        }
+        if let Some(notice) = app.notice() {
+            write!(out, " notice={notice:?}").unwrap();
+        }
+
+        out
     }
 
     fn launch_summary(app: &App) -> String {
@@ -796,6 +834,36 @@ mod tests {
             "5j",
             "<Space>",
             "Redraw agent-filetree cursor=5 crates/Cargo.toml offset=1 rows=17 launch=quick-look crates/Cargo.toml",
+        ),
+        (
+            "mark",
+            "",
+            "v",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 marked=1",
+        ),
+        (
+            "mark_range",
+            "j",
+            "V",
+            "Redraw agent-filetree cursor=1 crates offset=0 rows=17 marked=1",
+        ),
+        (
+            "extend_down",
+            "",
+            "J",
+            "Redraw agent-filetree cursor=1 crates offset=0 rows=17 marked=2",
+        ),
+        (
+            "extend_up",
+            "G",
+            "K",
+            "Redraw agent-filetree cursor=15 modified.rs offset=12 rows=17 marked=2",
+        ),
+        (
+            "clear_marks",
+            "v",
+            "<Esc>",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17",
         ),
     ];
 
