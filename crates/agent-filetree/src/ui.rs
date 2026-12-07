@@ -203,6 +203,7 @@ fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
     // Kitty sends a picture once, into its first cell; an overlay drawn over that cell would
     // swallow it, so the picture waits until no overlay is open.
     if !app.is_help_open()
+        && app.jump().is_none()
         && let Some(image) = app.preview_image()
     {
         // ponytail: resize and encode run here, on the loop, over at most 1024×1024 pixels;
@@ -453,6 +454,23 @@ mod tests {
         flow_for_event(app, AppEvent::Previewed(done), &fs);
     }
 
+    /// Whether a Kitty picture that landed under the overlay `open` opens is sent once `close`
+    /// closes it.
+    fn sends_kitty_picture_after_overlay(open: &str, close: &str) -> bool {
+        let mut app = app(test_fs::fixture());
+        let mut picker = Picker::halfblocks();
+        picker.set_protocol_type(ProtocolType::Kitty);
+        app.set_image_picker(picker);
+        land_two_tone_picture(&mut app, open);
+        render_at(&mut app, 120);
+
+        press(&mut app, close);
+        let terminal = render_at(&mut app, 120);
+
+        let cells = terminal.backend().buffer().content();
+        cells.iter().any(|cell| cell.symbol().contains("\u{1b}_G"))
+    }
+
     #[test]
     fn draws_a_picture_in_halfblocks() {
         let mut app = app(test_fs::fixture());
@@ -487,18 +505,12 @@ mod tests {
 
     #[test]
     fn sends_a_kitty_picture_that_landed_under_help_once_help_closes() {
-        let mut app = app(test_fs::fixture());
-        let mut picker = Picker::halfblocks();
-        picker.set_protocol_type(ProtocolType::Kitty);
-        app.set_image_picker(picker);
-        land_two_tone_picture(&mut app, "?");
-        render_at(&mut app, 120);
+        assert!(sends_kitty_picture_after_overlay("?", "?"));
+    }
 
-        press(&mut app, "?");
-        let terminal = render_at(&mut app, 120);
-
-        let cells = terminal.backend().buffer().content();
-        assert!(cells.iter().any(|cell| cell.symbol().contains("\u{1b}_G")));
+    #[test]
+    fn sends_a_kitty_picture_that_landed_under_the_jump_picker_once_it_closes() {
+        assert!(sends_kitty_picture_after_overlay("zi", "<Esc>"));
     }
 
     #[test]
