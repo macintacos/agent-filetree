@@ -111,12 +111,14 @@ mod tests {
     use crate::ui::draw;
     use crate::ui::tests::app_with_config;
 
-    /// Draws the whole frame, tall enough for every group, with the overlay open.
+    /// Draws the whole frame with the overlay open, exactly as tall as the overlay so no
+    /// group clips.
     fn render_open(app: &mut App) -> String {
         let question = Event::Key(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE));
         flow_for_input(app, &question, &MemFs::default());
 
-        let mut terminal = Terminal::new(TestBackend::new(48, 56)).unwrap();
+        let height = super::saturate(super::lines(app.keymap()).len() + 2);
+        let mut terminal = Terminal::new(TestBackend::new(48, height)).unwrap();
         terminal
             .draw(|frame| draw(frame, app, test_fs::now()))
             .unwrap();

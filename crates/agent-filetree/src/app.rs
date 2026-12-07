@@ -424,7 +424,8 @@ mod tests {
 
     /// The state a case checks: the flow, the root's name, the cursor's index and
     /// root-relative path, the offset, the visible row count, whether help and the preview
-    /// show and which region is active, the search, and the launch a key asked for.
+    /// show and which region is active, the search, the launch a key asked for, and the
+    /// mark count and notice when there are any.
     pub(super) fn summary(app: &App, flow: &Flow) -> String {
         let root = app.root().file_name().unwrap().to_string_lossy();
         let path = app.rows().get(app.cursor()).map_or_default(|row| {
