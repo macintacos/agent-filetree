@@ -20,8 +20,8 @@ These rules govern the OpenCode adapter in the Rust crates, the reporter plugin 
   ends the call. All four share `data.id`.
 - **Resolve the root session from `session.created`.** A child session's `session.created`
   carries `parentID` and arrives before the child's first tool event, so the adapter ties
-  the child to its root live. Fall back to `session.get` when the event was missed
-  (EXC-2461; until then the adapter treats such a session as its own root).
+  the child to its root live. When the event was missed, the Backfill seeds each family
+  session's `session.created` into the live adapter on release.
 - **Filter by session family yourself.** The server-sent events (SSE) stream isn't scoped
   by directory, so the companion keeps only events whose session belongs to the followed
   root's family.
@@ -44,6 +44,40 @@ These rules govern the OpenCode adapter in the Rust crates, the reporter plugin 
 - **Treat 30 s of silence as a dead stream.** The service sends a `: heartbeat` comment
   every 15 s, so count every byte, comments included, as activity, and reconnect after 30
   s without any.
+
+## Backfill
+
+`opencode::fetch_backfill` loads a session family's earlier calls; `BackfillGate` folds
+them before live events.
+
+- **Use the session routes.** All take Basic auth; times are epoch-ms numbers. The message
+  routes are experimental in 2.4.5.
+  - `GET /api/session/{sessionID}` returns `{ "data": Info }`, with `id`, optional
+    `parentID` and `location.directory`.
+  - `GET /api/session?parentID={id}` returns direct children only, so walk the tree
+    breadth-first. Follow `cursor.next` by sending `cursor=<next>` alone: a session cursor
+    carries its filters.
+  - `GET /api/session/{sessionID}/message?type=assistant&order=desc&limit=200` returns at
+    most 200 messages, newest first. Follow with `type=assistant&limit=200&cursor=<next>`:
+    keep `type`, drop `order`.
+- **Read the call id from the part's `id`.** A tool part in a message's `content[]` is
+  `{ "type": "tool", "id", "name", "state", "time" }`. There is no `callID` field; the
+  part's `id` is the call id live events carry as `data.id`.
+- **Map parts to live envelopes.** Each part becomes the envelopes the live stream would
+  send, fed through the same `Adapter`: `input.started` at `time.created`, `called` at
+  `time.ran ?? time.created`, and an end at `time.completed ?? time.ran ?? time.created`.
+  `state.status` `completed` ends in `session.tool.success`, `error` in
+  `session.tool.failed`, and `running` has no end, so its live end still maps. `streaming`
+  yields no Activity; its `input.started` only seeds the live adapter.
+- **Cap at 2,000 calls per family.** Each session pages until it yields 2,000 tool parts
+  or reads `cap.div_ceil(200) + 1` pages, and every request times out after 10 s. The
+  newest 2,000 parts are kept, and `Released.truncated` is set when parts were dropped or
+  pages remained.
+- **De-duplicate by `(callId, phase)`.** The gate drops live phases the Backfill holds,
+  but only for live events held during the load or seen after release. The store keys each
+  call's phases by `(callId, phase)` so a repeat replaces the earlier one.
+- **Resolve moved sessions against today's directory.** A moved session's earlier calls
+  resolve against its current `location.directory`.
 
 ## Paths
 
