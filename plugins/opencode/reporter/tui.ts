@@ -1,14 +1,58 @@
+import { execFile } from "node:child_process";
 import { homedir } from "node:os";
 import type { Plugin } from "@opencode/plugin/tui";
 import { channelPaths, openChannel, stateDir } from "./channel.ts";
+import {
+  type CompanionSplit,
+  type CompanionState,
+  openOnStart,
+  parseOptions,
+  type Rex,
+  toggle,
+} from "./companion.ts";
 import { type Focus, sameView, viewOf } from "./focus.ts";
 
 const POLL_MS = 100;
+
+const runRex: Rex = (args) =>
+  new Promise((resolve) => {
+    execFile("rex", [...args], (error, stdout) => resolve({ ok: !error, stdout }));
+  });
 
 export default {
   id: "agent-filetree-reporter",
   async setup(ctx) {
     const pane = process.env.REX_BLOCK;
+    const [companion, setCompanion] = ctx.storage.memory<CompanionState>(
+      "agent-filetree-companion",
+      { initial: {} },
+    );
+    const split = {
+      pane,
+      pid: process.pid,
+      cwd: process.cwd(),
+      options: parseOptions(ctx.options),
+      rex: runRex,
+      toast: (toast) => ctx.ui.toast.show(toast),
+      state: companion,
+      setState: setCompanion,
+    } satisfies CompanionSplit;
+    ctx.keymap.layer(() => ({
+      mode: "global",
+      commands: [
+        {
+          id: "agent-filetree.toggle",
+          title: "Toggle file tree",
+          description: "Open or close the file tree beside this pane",
+          palette: true,
+          slash: { name: "filetree" },
+          bind: "<leader>d",
+          run: () => toggle(split),
+        },
+      ],
+    }));
+    void openOnStart(split);
+
     if (!pane) return;
 
     const origin = { pane, pid: process.pid, cwd: process.cwd() };
