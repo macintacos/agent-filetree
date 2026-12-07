@@ -289,6 +289,7 @@ impl<'a> CallEvent<'a> {
             kind: kind(self.call.tool, &self.call.input),
             write_kind: None,
             git_action: None,
+            commit: None,
             paths,
             location: self.dir.to_path_buf(),
             commands: command.map(str::to_owned).into_iter().collect(),

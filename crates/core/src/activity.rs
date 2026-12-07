@@ -1,7 +1,7 @@
 //! Activity, one phase of one tool call, and Gap, the signal that events between two times may
-//! have been lost.
+//! have been lost or a commit's files could not be read.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -41,15 +41,21 @@ pub struct Activity {
     /// How a write changed its paths, when the agent reports it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub write_kind: Option<WriteKind>,
-    /// The git subcommand as git spells it, such as `commit` or `push`.
+    /// The git or `gh` subcommand as the tool spells it: `commit`, `push`, `switch`, `checkout`,
+    /// `pr create`, `pr merge`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git_action: Option<String>,
+    /// The SHA a `commit` git action printed; `None` when the SHA or the directory it ran in is
+    /// unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
     /// Absolute paths the call touches.
     pub paths: Vec<PathBuf>,
-    /// The directory the call's relative paths resolve against.
+    /// The directory the call's relative paths resolve against; for a shell call, the directory
+    /// it ran in.
     pub location: PathBuf,
-    /// The command lines a shell call runs, each as the agent sent it, so a `&&` chain is one
-    /// entry.
+    /// The sub-commands a shell call runs, split on `&&`, `||`, `;`, `|` and newlines, each as
+    /// the agent wrote it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub commands: Vec<String>,
     pub phase: Phase,
@@ -63,6 +69,17 @@ pub struct Activity {
     pub truncated: Option<bool>,
     /// When the phase happened, in epoch milliseconds.
     pub at: u64,
+}
+
+impl Activity {
+    /// The directory to rescan after this call: a shell call that ran may have written anywhere
+    /// under its location, so the tree rescans it.
+    #[must_use]
+    pub fn rescan_dir(&self) -> Option<&Path> {
+        let ran = matches!(self.phase, Phase::Succeeded | Phase::Failed);
+
+        (ran && !self.commands.is_empty()).then_some(self.location.as_path())
+    }
 }
 
 /// What a tool call does to the tree.
@@ -98,7 +115,8 @@ pub enum Phase {
     Denied,
 }
 
-/// Events between `from` and `to` (epoch ms) may have been lost, so the tree must rescan git.
+/// Events between `from` and `to` (epoch ms) may have been lost, or a commit's files could not be
+/// read, so the tree must rescan git.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Gap {
     pub agent: Agent,
