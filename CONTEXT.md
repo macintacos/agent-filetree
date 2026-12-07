@@ -95,6 +95,10 @@ changes. _Avoid_: Open folder, visible folder, watched folder
 cleared; yank copies the marked paths, and guards and send-to-agent act on them. _Avoid_:
 Selection, bookmark
 
+**Recent folder**: A folder the `zi` picker offers to root the tree at, ranked by zoxide
+when it is installed, otherwise by the companion's own record of the roots it showed.
+_Avoid_: Bookmark, history
+
 ### Guards
 
 **Guard**: A user's flag on a path that stops the agent changing it: the guards plugin
