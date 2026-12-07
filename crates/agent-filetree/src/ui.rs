@@ -849,6 +849,64 @@ mod tests {
         }])
     }
 
+    /// The trimmed tree row of `README.md`: the first line naming it, above the feed and
+    /// skipping the symlink that points at it.
+    fn readme_row(app: &mut App) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(64, 30)).unwrap();
+        terminal
+            .draw(|frame| draw(frame, app, test_fs::now()))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        (0..buffer.area.height)
+            .map(|y| {
+                (0..buffer.area.width)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .find(|line| line.contains("README.md") && !line.contains("->"))
+            .unwrap()
+            .trim_end()
+            .to_owned()
+    }
+
+    #[test]
+    fn badges_switch_with_focus_and_come_back() {
+        let mut app = app(test_fs::fixture());
+        let follow = |app: &mut App, followed| {
+            flow_for_event(app, AppEvent::Followed(followed), &test_fs::fixture_fs());
+        };
+        let readme = Path::new(test_fs::ROOT).join("README.md");
+
+        follow(&mut app, session(Some("ses_a")));
+        follow(
+            &mut app,
+            Followed::Activity(vec![Activity {
+                paths: vec![readme.clone()],
+                write_kind: Some(agent_filetree_core::WriteKind::Modified),
+                at: AT,
+                ..test_fs::activity("call_1", Kind::Write, Phase::Succeeded)
+            }]),
+        );
+        let row = readme_row(&mut app);
+        assert!(row.ends_with('E'), "{row:?}");
+
+        follow(&mut app, session(Some("ses_b")));
+        follow(
+            &mut app,
+            Followed::Activity(vec![Activity {
+                session_id: "ses_b".into(),
+                root_session_id: "ses_b".into(),
+                paths: vec![readme],
+                at: AT,
+                ..test_fs::activity("call_2", Kind::Read, Phase::Succeeded)
+            }]),
+        );
+        assert!(readme_row(&mut app).ends_with('R'));
+
+        follow(&mut app, session(Some("ses_a")));
+        assert!(readme_row(&mut app).ends_with('E'));
+    }
+
     #[test]
     fn a_started_call_and_its_success_draw_one_line() {
         let mut app = app(test_fs::fixture());

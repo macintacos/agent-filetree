@@ -41,7 +41,11 @@ pub(super) fn followed(app: &mut App, followed: Followed, fs: &impl Fs) -> Flow 
                     ..Default::default()
                 },
                 fs,
-            )
+            );
+
+            // A folded call can add a badge or a ghost row without changing a listing.
+            app.refresh_rows(app.cursor_node());
+            Flow::Redraw
         }
         Followed::EventsLost(gap) => {
             app.store.events_lost(gap.agent);
@@ -97,6 +101,7 @@ fn show(app: &mut App, target: Target, fs: &impl Fs) {
         app.clear_root_views();
     }
     app.store.show(&session.root);
+    app.refresh_rows(app.cursor_node());
 }
 
 #[cfg(test)]
@@ -241,6 +246,58 @@ mod tests {
 
             assert_eq!(app.take_git_request().is_some(), asks, "{kind:?} {phase:?}");
         }
+    }
+
+    #[test]
+    fn activity_redraws() {
+        let mut app = app();
+
+        let flow = follow(
+            &mut app,
+            Followed::Activity(vec![activity(Kind::Read, Phase::Succeeded)]),
+        );
+
+        assert_eq!(flow, Flow::Redraw);
+    }
+
+    fn has_ghost(app: &App, path: &Path) -> bool {
+        app.rows()
+            .iter()
+            .any(|row| row.ghost && app.tree().path(row.id) == path)
+    }
+
+    fn delete_gone(app: &mut App) {
+        follow(app, target(PathBuf::from(ROOT), Some("ses_a")));
+        follow(
+            app,
+            Followed::Activity(vec![Activity {
+                write_kind: Some(agent_filetree_core::WriteKind::Deleted),
+                paths: vec![Path::new(ROOT).join("gone.rs")],
+                ..test_fs::activity("call_2", Kind::Write, Phase::Succeeded)
+            }]),
+        );
+    }
+
+    #[test]
+    fn a_deleted_file_stays_as_a_ghost_row() {
+        let mut app = app();
+
+        delete_gone(&mut app);
+
+        assert!(has_ghost(&app, &Path::new(ROOT).join("gone.rs")));
+    }
+
+    #[test]
+    fn ghost_rows_follow_focus_and_come_back() {
+        let mut app = app();
+        let gone = Path::new(ROOT).join("gone.rs");
+        delete_gone(&mut app);
+
+        follow(&mut app, target(PathBuf::from(ROOT), Some("ses_b")));
+        assert!(!app.rows().iter().any(|row| row.ghost));
+
+        follow(&mut app, target(PathBuf::from(ROOT), Some("ses_a")));
+        assert!(has_ghost(&app, &gone));
     }
 
     #[test]
