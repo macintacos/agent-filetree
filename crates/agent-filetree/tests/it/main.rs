@@ -1,4 +1,5 @@
 mod lifecycle;
+mod opencode;
 mod scan;
 mod support;
 mod tree;

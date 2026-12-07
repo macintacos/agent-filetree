@@ -1,7 +1,14 @@
 //! The `OpenCode` adapter: finds the running `OpenCode` service and talks to it.
 //!
 //! A running service registers itself in a [`ServiceFile`]. A [`Client`] sends
-//! authenticated requests to the service one names.
+//! authenticated requests to the service one names. [`follow`] reads the service file on
+//! every attempt, subscribes to its event stream, and sends every event and each
+//! [`ConnectionState`] change as an [`Update`].
+
+mod sse;
+mod stream;
+
+pub use stream::{ConnectionState, StreamLimits, Update, follow};
 
 use std::ffi::OsString;
 use std::fmt;
