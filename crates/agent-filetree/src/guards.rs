@@ -176,10 +176,10 @@ pub fn open(dir: &Path, state_home: &Path, git: GitRunner) -> Result<Guards, Gua
 pub fn toggle(job: &GuardToggle) -> Result<(BTreeSet<GuardPath>, Change), GuardError> {
     let (paths, change) = toggled(read(&job.file)?, &job.entries);
 
-    let guard_file = GuardFile {
+    let updated = GuardFile {
         paths: paths.iter().cloned().collect(),
     };
-    let contents = serde_json::to_vec(&guard_file).expect("a guard file should serialize");
+    let contents = serde_json::to_vec(&updated).expect("a guard file should serialize");
     crate::write_atomic(&job.file, &contents).map_err(|error| {
         tracing::warn!(%error, file = %job.file.display(), "writing the guard file");
         GuardError::NotSaved

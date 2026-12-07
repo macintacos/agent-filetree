@@ -71,25 +71,25 @@ impl App {
     /// that had ended by the batch's newest denial are dropped.
     pub(super) fn flash_denied(&mut self, batch: &[Activity]) {
         let denied: Vec<&Activity> = batch.iter().filter(|a| a.phase == Phase::Denied).collect();
-        let Some(newest) = denied.iter().map(|a| a.at).max() else {
+        let Some(newest_ms) = denied.iter().map(|a| a.at).max() else {
             return;
         };
 
-        let newest = UNIX_EPOCH + Duration::from_millis(newest);
-        self.flash.retain(|(_, until)| *until > newest);
+        let newest_denial = UNIX_EPOCH + Duration::from_millis(newest_ms);
+        self.flash.retain(|(_, until)| *until > newest_denial);
 
         let tree = &self.tree;
         let shown = &self.rows;
         let is_row = |p: &Path| {
             tree.find(p).is_some() || shown.iter().any(|r| r.ghost && tree.path(r.id) == p)
         };
-        let rows = denied.iter().flat_map(|a| {
+        let denied_rows = denied.iter().flat_map(|a| {
             a.paths.iter().filter_map(move |path| {
                 let row = path.ancestors().find(|p| is_row(p))?;
                 Some((row.to_path_buf(), ends(a.at)))
             })
         });
-        self.flash.extend(rows);
+        self.flash.extend(denied_rows);
     }
 
     /// The root's guards; `None` until opened or when they could not be.
