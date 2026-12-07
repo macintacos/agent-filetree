@@ -156,13 +156,13 @@ fn load_config(text: &str) -> Result<Sections, toml::de::Error> {
     let sections = Sections {
         keymap: Keymap::load(&mut config, &app::actions())?,
         feed: config.section()?,
+        preview: config.section()?,
     };
     // Checked now so a typo fails at startup; read once their features land.
     config.section::<settings::Theme>()?;
     config.section::<settings::Tree>()?;
     config.section::<settings::Shimmer>()?;
     config.section::<settings::AutoCollapse>()?;
-    config.section::<agent_filetree::preview::Preview>()?;
     config.section::<settings::Editor>()?;
     config.finish()?;
 

@@ -1,0 +1,16 @@
+---
+source: crates/agent-filetree/src/ui/preview_view.rs
+expression: terminal.backend()
+---
+"+ evil.rs -------------------------------------+"
+"|  1 let s = "^[[2J^[]0;title^Gok    x"; // <9b|"
+"|                                              |"
+"|                                              |"
+"|                                              |"
+"|                                              |"
+"|                                              |"
+"|                                              |"
+"|                                              |"
+"|                                              |"
+"|                                              |"
+"+----------------------------------------------+"

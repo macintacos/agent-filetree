@@ -2,6 +2,7 @@
 
 mod folds;
 mod navigate;
+mod preview;
 mod sort;
 mod view;
 
@@ -38,6 +39,7 @@ pub const ACTIONS: &[&Action] = &[&HELP, &QUIT];
 pub struct Sections {
     pub keymap: Keymap,
     pub feed: ui::Feed,
+    pub preview: agent_filetree::preview::Preview,
 }
 
 /// The state views read.
@@ -49,6 +51,7 @@ pub struct App {
     view: view::View,
     pending: Pending,
     help_open: bool,
+    preview: preview::PreviewState,
     glyphs: GlyphSet,
     sections: Sections,
     // TODO: the activity shimmer sets this.
@@ -63,6 +66,7 @@ impl App {
             view: view::View::new(),
             pending: Pending::default(),
             help_open: false,
+            preview: preview::PreviewState::default(),
             glyphs,
             sections,
             animating: false,
@@ -127,10 +131,15 @@ impl App {
             self.help_open = true;
             return Flow::Redraw;
         }
-        navigate::perform(self, action, count, fs)
+        let flow = preview::perform(self, action)
+            .or_else(|| navigate::perform(self, action, count, fs))
             .or_else(|| folds::perform(self, action, fs))
             .or_else(|| sort::perform(self, action))
-            .unwrap_or(Flow::Continue)
+            .unwrap_or(Flow::Continue);
+
+        self.follow_cursor();
+
+        flow
     }
 
     fn cursor_node(&self) -> Option<NodeId> {
@@ -211,7 +220,14 @@ pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
 
 /// Every module's key actions, as the keymap registers them.
 pub fn actions() -> Vec<&'static Action> {
-    [navigate::ACTIONS, folds::ACTIONS, sort::ACTIONS, ACTIONS].concat()
+    [
+        navigate::ACTIONS,
+        folds::ACTIONS,
+        sort::ACTIONS,
+        preview::ACTIONS,
+        ACTIONS,
+    ]
+    .concat()
 }
 
 /// Scan results land in the tree and redraw; the parent exiting or a signal quits; connection
@@ -262,6 +278,7 @@ mod tests {
             Sections {
                 keymap: keymap(text),
                 feed: ui::Feed::default(),
+                preview: agent_filetree::preview::Preview::default(),
             },
         )
     }
@@ -289,8 +306,13 @@ mod tests {
             path.strip_prefix(app.root()).unwrap().display().to_string()
         });
         let help = if app.is_help_open() { " help" } else { "" };
+        let preview = if app.is_preview_visible() {
+            " preview"
+        } else {
+            ""
+        };
         format!(
-            "{flow:?} {root} cursor={} {path} offset={} rows={}{help}",
+            "{flow:?} {root} cursor={} {path} offset={} rows={}{help}{preview}",
             app.cursor(),
             app.offset(),
             app.rows().len()
@@ -534,6 +556,24 @@ mod tests {
             "Redraw agent-filetree cursor=15 modified.rs offset=11 rows=17",
         ),
         (
+            "toggle_preview",
+            "",
+            "P",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 preview",
+        ),
+        (
+            "toggle_preview",
+            "P",
+            "P",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17",
+        ),
+        (
+            "toggle_preview",
+            "7j",
+            "P",
+            "Redraw agent-filetree cursor=7 a-file-name-longer-than-thirty-cells.txt offset=3 rows=17 preview",
+        ),
+        (
             "help",
             "",
             "?",
@@ -621,6 +661,7 @@ mod tests {
             Sections {
                 keymap: keymap(""),
                 feed: ui::Feed::default(),
+                preview: agent_filetree::preview::Preview::default(),
             },
         );
 

@@ -1,0 +1,10 @@
+---
+source: crates/agent-filetree/src/ui/preview_view.rs
+expression: terminal.backend()
+---
+"+ big.log -------------------------------------+"
+"|  1 a                                         |"
+"|  2 b                                         |"
+"|                                              |"
+"|                                              |"
+"+------------------------- first 1 MiB of 1.0M +"

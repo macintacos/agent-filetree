@@ -32,6 +32,7 @@ collapse_all = ["zM"]
 sort_by_name = ["on"]
 sort_by_git_status = ["og"]
 sort_by_modified = ["om"]
+toggle_preview = ["P"]
 help = ["?"]
 quit = ["q", "<C-c>"]
 
@@ -101,6 +102,7 @@ default keys:
 | `sort_by_name` | `on` | sorts by name |
 | `sort_by_git_status` | `og` | sorts by git status, falling back to name order until EXC-2476 supplies statuses |
 | `sort_by_modified` | `om` | sorts by modified time |
+| `toggle_preview` | `P` | shows the preview of the node under the cursor beside or below the tree, or hides it |
 | `help` | `?` | opens the help overlay, which lists every key action by group; any key closes it and does nothing else |
 | `quit` | `q`, `<C-c>` | leaves the companion |
 

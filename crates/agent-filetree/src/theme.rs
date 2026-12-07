@@ -246,6 +246,8 @@ pub const MUTED: Style = Style::new().fg(Color::DarkGray);
 /// Patched over a git-ignored row.
 pub const DIMMED: Style = Style::new().fg(Color::DarkGray).add_modifier(Modifier::DIM);
 pub const CURSOR_ROW: Style = Style::new().add_modifier(Modifier::REVERSED);
+/// The border of the region the Move keys act on.
+pub const ACTIVE_BORDER: Style = Style::new().fg(ACCENT);
 /// A group's heading in the help overlay.
 pub const HELP_HEADING: Style = Style::new().add_modifier(Modifier::BOLD);
 /// An action's keys in the help overlay.
