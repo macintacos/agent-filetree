@@ -3,17 +3,19 @@
 *Audience: coding agents and contributors.*
 
 `docs/parity.md` is the parity checklist: what the companion keeps of
-claude-code-filetree's behaviour, one row per feature and setting, with each row's owning
-issue.
+claude-code-filetree's behaviour, one row per feature and setting, with each row's final
+status and owning issue.
 
-When to edit it: never, from a feature issue, except EXC-2469's Settings Decision column.
-Issues don't edit this file as they land.
+When to edit it:
 
-What to do instead:
+- Your PR ships a deferred row, or part of one.
+- Your PR changes what a shipped row does.
 
-- Name the rows your PR satisfies in its PR body, by row id such as `F14`.
-- EXC-2497 consolidates parity once: it ticks the Done column and sets every row's final
-  status in one pass.
+How to edit it:
 
-Only EXC-2497, EXC-2469 (the Settings table's Decision column), or an issue that changes
-the checklist's scope itself, edits the file. Run `mise run lint` after such an edit.
+- Set the row's Final cell to **done**, **adapted**, **dropped** or **deferred**, as the
+  file's preamble defines them.
+- Keep the Owner cell's post-MVP issue linked while any part of the row is still deferred.
+- Name the row in your PR body, by row id such as `F14`.
+
+Run `mise run lint` after the edit.

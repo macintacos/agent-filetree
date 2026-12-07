@@ -105,9 +105,10 @@ change with it. Its pointer file says when and how to edit it.
   that changes the keys of a prompt, picker, list or mode, or the mouse. See
   [keys](references/keys.md).
 - **`docs/parity.md`**: the parity checklist against claude-code-filetree, the Claude Code
-  file tree this project ports, read by reviewers and the issue that consolidates parity.
-  It holds one row per feature and setting. Issues never edit it, except as its pointer
-  file says. See [parity](references/parity.md).
+  file tree this project ports, read by reviewers and by anyone shipping or changing a
+  row. It holds one row per feature and setting, with its final status and owner. A PR
+  that ships a deferred row, or changes what a row does, edits it as its pointer file
+  says. See [parity](references/parity.md).
 - **`docs/adr/`**: architecture decision records, read by anyone questioning why the
   project is built this way. It holds one numbered file per settled decision. A new ADR
   can change `docs/ARCHITECTURE.md` and the rule file the decision governs. See
