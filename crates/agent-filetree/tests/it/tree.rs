@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io;
@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use agent_filetree::tree::{
-    DirEntry, EXPAND_ALL_MAX_FOLDERS, EntryKind, Fs, GitStatus, Kind, NodeId, RealFs, SortOrder,
-    SymlinkTarget, Tree,
+    DirEntry, EXPAND_ALL_MAX_FOLDERS, EntryKind, Fs, GitStatus, Kind, NodeId, RealFs, ScanDone,
+    SortOrder, SymlinkTarget, Totals, Tree,
 };
 
 use crate::support::fixture_repo;
@@ -70,10 +70,6 @@ fn expand_loads_children_lazily() {
     tree.expand(src, &rec).unwrap();
     assert_eq!(rec.calls.borrow().len(), 2);
     assert!(rec.calls.borrow()[1].ends_with("src"));
-
-    tree.collapse(src);
-    tree.expand(src, &rec).unwrap();
-    assert_eq!(rec.calls.borrow().len(), 2);
 }
 
 #[test]
@@ -98,7 +94,7 @@ fn sort_reports_the_current_order() {
 }
 
 #[test]
-fn collapse_hides_children_and_keeps_them_loaded() {
+fn collapse_hides_children_and_reexpanding_lists_them_again() {
     let (_dir, mut tree, rec) = src_tree();
     let src = id(&tree, "src");
     tree.expand(src, &rec).unwrap();
@@ -109,7 +105,136 @@ fn collapse_hides_children_and_keeps_them_loaded() {
 
     tree.expand(src, &rec).unwrap();
     assert_eq!(names(&tree), ["src", "a.rs", "top.txt"]);
-    assert_eq!(rec.calls.borrow().len(), 2);
+    assert_eq!(rec.calls.borrow().len(), 3);
+}
+
+#[test]
+fn refresh_lists_a_new_file_and_drops_a_deleted_one() {
+    let (dir, mut tree, rec) = src_tree();
+    tree.expand(id(&tree, "src"), &rec).unwrap();
+    fs::write(dir.path().join("src/b.rs"), "").unwrap();
+    fs::remove_file(dir.path().join("src/a.rs")).unwrap();
+
+    assert!(tree.refresh(Path::new("src"), &rec).unwrap());
+    assert_eq!(names(&tree), ["src", "b.rs", "top.txt"]);
+
+    fs::write(dir.path().join("new.txt"), "").unwrap();
+    assert!(tree.refresh(dir.path(), &rec).unwrap());
+    assert!(names(&tree).contains(&"new.txt".to_owned()));
+}
+
+#[test]
+fn refresh_keeps_a_folders_node_and_its_expansion() {
+    let (dir, mut tree, rec) = src_tree();
+    fs::create_dir(dir.path().join("src/inner")).unwrap();
+    tree.expand(id(&tree, "src"), &rec).unwrap();
+    let inner = id(&tree, "src/inner");
+    tree.expand(inner, &rec).unwrap();
+    fs::write(dir.path().join("src/z.rs"), "").unwrap();
+
+    tree.refresh(Path::new("src"), &rec).unwrap();
+
+    assert_eq!(id(&tree, "src/inner"), inner);
+    assert!(tree.node(inner).is_expanded());
+}
+
+#[test]
+fn refresh_says_whether_the_listing_changed() {
+    let (dir, mut tree, rec) = src_tree();
+    tree.expand(id(&tree, "src"), &rec).unwrap();
+
+    assert!(!tree.refresh(Path::new("src"), &rec).unwrap());
+
+    fs::write(dir.path().join("src/b.rs"), "").unwrap();
+    assert!(tree.refresh(Path::new("src"), &rec).unwrap());
+}
+
+#[test]
+fn refresh_skips_a_collapsed_folder_and_one_below_it() {
+    let (dir, mut tree, rec) = src_tree();
+    fs::create_dir(dir.path().join("src/inner")).unwrap();
+    let src = id(&tree, "src");
+    tree.expand(src, &rec).unwrap();
+    tree.expand(id(&tree, "src/inner"), &rec).unwrap();
+    tree.collapse(src);
+    let listings = rec.calls.borrow().len();
+
+    assert!(!tree.refresh(Path::new("src"), &rec).unwrap());
+    assert!(!tree.refresh(Path::new("src/inner"), &rec).unwrap());
+    assert_eq!(rec.calls.borrow().len(), listings);
+}
+
+#[test]
+fn refresh_rescans_only_what_changed() {
+    let (dir, mut tree, rec) = src_tree();
+    tree.expand(id(&tree, "src"), &rec).unwrap();
+    for job in tree.take_scan_requests() {
+        tree.apply_scan(ScanDone {
+            path: job.path,
+            totals: Some(Totals { bytes: 0, lines: 0 }),
+        });
+    }
+    fs::write(dir.path().join("src/a.rs"), "changed").unwrap();
+
+    tree.refresh(Path::new("src"), &rec).unwrap();
+
+    let mut paths: Vec<PathBuf> = tree
+        .take_scan_requests()
+        .into_iter()
+        .map(|job| job.path)
+        .collect();
+    paths.sort();
+    assert_eq!(paths, [dir.path().join("src"), dir.path().join("src/a.rs")]);
+}
+
+#[test]
+fn refresh_replaces_a_file_that_became_a_folder() {
+    let (dir, mut tree, rec) = src_tree();
+    let file = id(&tree, "top.txt");
+    fs::remove_file(dir.path().join("top.txt")).unwrap();
+    fs::create_dir(dir.path().join("top.txt")).unwrap();
+
+    tree.refresh(dir.path(), &rec).unwrap();
+
+    let folder = id(&tree, "top.txt");
+    assert_ne!(folder, file);
+    assert_eq!(tree.node(folder).kind(), &Kind::Dir);
+}
+
+#[test]
+fn reexpanding_lists_a_folder_and_its_expanded_folders_again() {
+    let (dir, mut tree, rec) = src_tree();
+    fs::create_dir(dir.path().join("src/inner")).unwrap();
+    let src = id(&tree, "src");
+    tree.expand(src, &rec).unwrap();
+    tree.expand(id(&tree, "src/inner"), &rec).unwrap();
+    tree.collapse(src);
+    fs::write(dir.path().join("src/b.rs"), "").unwrap();
+    fs::write(dir.path().join("src/inner/c.rs"), "").unwrap();
+
+    tree.expand(src, &rec).unwrap();
+
+    let shown = names(&tree);
+    assert!(shown.contains(&"b.rs".to_owned()));
+    assert!(shown.contains(&"c.rs".to_owned()));
+}
+
+#[test]
+fn shown_folders_are_the_root_and_expanded_folders_below_expanded_ones() {
+    let (dir, mut tree, rec) = src_tree();
+    fs::create_dir(dir.path().join("src/inner")).unwrap();
+    let src = id(&tree, "src");
+    tree.expand(src, &rec).unwrap();
+    tree.expand(id(&tree, "src/inner"), &rec).unwrap();
+    let root = tree.root().to_path_buf();
+
+    assert_eq!(
+        tree.shown_folders(),
+        BTreeSet::from([root.clone(), root.join("src"), root.join("src/inner")])
+    );
+
+    tree.collapse(src);
+    assert_eq!(tree.shown_folders(), BTreeSet::from([root]));
 }
 
 #[test]

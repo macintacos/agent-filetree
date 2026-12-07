@@ -1,6 +1,6 @@
 //! The file tree model: lazily loaded folders, sorting, and the flattened visible rows.
 //!
-//! Expanding and revealing list one folder at a time through an [`Fs`] on the caller's
+//! Expanding, revealing and refreshing list one folder at a time through an [`Fs`] on the caller's
 //! thread, so [`Tree::reveal`] can return a row. Recursive walks run on a [`Scanner`]:
 //! submit each job from [`Tree::take_scan_requests`] and feed each [`ScanDone`] to
 //! [`Tree::apply_scan`].
@@ -10,7 +10,7 @@ mod scan;
 mod sort;
 
 use std::cmp::Ordering;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -31,8 +31,8 @@ pub const EXPAND_ALL_MAX_FOLDERS: usize = 150;
 
 const ROOT: NodeId = NodeId(0);
 
-/// A node's handle, valid only for the [`Tree`] that returned it. Nodes are never
-/// removed, so it stays valid for that tree's life.
+/// A node's handle, valid only for the [`Tree`] that returned it. A node whose entry went
+/// stays in the arena, so its id still resolves for that tree's life.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct NodeId(usize);
 
@@ -209,22 +209,26 @@ impl Tree {
             .filter(|&id| id != ROOT)
     }
 
-    /// Shows a folder's children, listing the folder on its first expand. Files and
-    /// symlinks are left as they are.
+    /// Shows a collapsed folder's children, listing the folder, and on a re-expand every
+    /// expanded folder below it that the expansion shows. Files, symlinks and expanded
+    /// folders are left as they are.
     ///
     /// # Errors
     ///
-    /// Returns the listing error; the folder then stays collapsed and unloaded.
+    /// Returns the folder's listing error; it then stays collapsed with its last listing.
     pub fn expand(&mut self, id: NodeId, fs: &impl Fs) -> io::Result<()> {
-        if !self.node(id).is_dir() {
+        let node = self.node(id);
+        if !node.is_dir() || node.expanded {
             return Ok(());
         }
 
-        if self.node(id).children.is_none() {
-            self.load(id, fs)?;
-        }
-
+        let relisting = node.children.is_some();
+        self.load(id, fs)?;
         self.nodes[id.0].expanded = true;
+
+        if relisting {
+            self.relist_expanded_below(id, fs);
+        }
 
         Ok(())
     }
@@ -234,11 +238,7 @@ impl Tree {
     pub fn collapse(&mut self, id: NodeId) {
         self.nodes[id.0].expanded = false;
 
-        let mut stack = self.children(id).to_vec();
-        while let Some(child) = stack.pop() {
-            self.nodes[child.0].scan.cancel();
-            stack.extend_from_slice(self.children(child));
-        }
+        self.cancel_scans(self.children(id).to_vec());
     }
 
     /// Expands folders breadth-first down to [`EXPAND_ALL_MAX_DEPTH`], skipping `.git`,
@@ -339,8 +339,8 @@ impl Tree {
     ///
     /// Returns `Ok(None)` when the path is outside the root, a component is missing, or
     /// a component before the last is a file or symlink. Ancestors expanded before a
-    /// missing component stay expanded. Loaded folders are not listed again, so a path
-    /// created after its folder loaded reads as missing.
+    /// missing component stay expanded. A folder already expanded is not listed again
+    /// here, so a path created since its last listing reads as missing.
     ///
     /// # Errors
     ///
@@ -399,6 +399,49 @@ impl Tree {
         }
 
         Ok(listed)
+    }
+
+    /// Lists the folder again when its listing shows — the root, or an expanded folder
+    /// below expanded ones — keeping the nodes of entries still there. Returns whether
+    /// the listing changed; `Ok(false)` without listing when the folder is outside the
+    /// root, missing, or under a collapsed folder. `folder` takes the forms
+    /// [`Tree::find`] takes, or the root itself.
+    ///
+    /// # Errors
+    ///
+    /// Returns the listing error; the folder keeps its last listing.
+    pub fn refresh(&mut self, folder: &Path, fs: &impl Fs) -> io::Result<bool> {
+        let Some(names) = self.relative_components(folder) else {
+            return Ok(false);
+        };
+
+        let mut id = ROOT;
+        for name in names {
+            match self.child(id, name) {
+                Some(child) if self.node(child).expanded => id = child,
+                _ => return Ok(false),
+            }
+        }
+
+        self.load(id, fs)
+    }
+
+    /// The root's path and the path of every expanded folder reachable from the root
+    /// through expanded folders.
+    #[must_use]
+    pub fn shown_folders(&self) -> BTreeSet<PathBuf> {
+        let mut folders = BTreeSet::new();
+        let mut stack = vec![ROOT];
+        while let Some(id) = stack.pop() {
+            folders.insert(self.path(id));
+            stack.extend(
+                self.children(id)
+                    .iter()
+                    .filter(|&&child| self.node(child).expanded),
+            );
+        }
+
+        folders
     }
 
     /// The rows a renderer shows, in order: a pre-order walk of the expanded folders.
@@ -491,10 +534,21 @@ impl Tree {
         }
     }
 
-    fn load(&mut self, dir: NodeId, fs: &impl Fs) -> io::Result<()> {
+    /// Lists `dir` and merges the listing into its children by name, returning whether
+    /// it changed; a first listing always changes. Kept nodes whose entry changed, the
+    /// subtrees of entries that went, and a re-listed `dir` that changed lose their scans.
+    fn load(&mut self, dir: NodeId, fs: &impl Fs) -> io::Result<bool> {
         let dir_relative = self.relative_path(dir);
         let dir_path = self.root.join(&dir_relative);
         let entries = fs.read_dir(&dir_path)?;
+
+        let relisting = self.node(dir).children.is_some();
+        let mut previous: HashMap<OsString, NodeId> = self
+            .children(dir)
+            .iter()
+            .map(|&id| (self.node(id).name.clone(), id))
+            .collect();
+        let mut changed = !relisting;
 
         let mut children = Vec::with_capacity(entries.len());
         for entry in entries {
@@ -506,6 +560,26 @@ impl Tree {
                     Kind::Symlink { link, target }
                 }
             };
+
+            if let Some(&id) = previous.get(&entry.name)
+                && self.node(id).is_dir() == matches!(kind, Kind::Dir)
+            {
+                previous.remove(&entry.name);
+                let node = &mut self.nodes[id.0];
+                if node.kind != kind || node.len != entry.len || node.modified != entry.modified {
+                    node.kind = kind;
+                    node.len = entry.len;
+                    node.modified = entry.modified;
+                    node.scan.cancel();
+                    node.scan = ScanState::Unscanned;
+                    changed = true;
+                }
+                children.push(id);
+                continue;
+            }
+
+            changed = true;
+            // ponytail: gone nodes stay in the arena until the tree is replaced; compact if long-lived trees grow.
             children.push(NodeId(self.nodes.len()));
             self.nodes.push(Node {
                 parent: Some(dir),
@@ -520,10 +594,48 @@ impl Tree {
             });
         }
 
+        let gone: Vec<NodeId> = previous.into_values().collect();
+        changed |= !gone.is_empty();
+        self.cancel_scans(gone);
+
+        if relisting && changed {
+            // ponytail: folders above a re-listed one keep their last totals; reset their scans if that shows.
+            let scan = &mut self.nodes[dir.0].scan;
+            scan.cancel();
+            *scan = ScanState::Unscanned;
+        }
+
         self.nodes[dir.0].children = Some(children);
         self.sort_children(dir);
 
-        Ok(())
+        Ok(changed)
+    }
+
+    /// Lists again every expanded folder below `id` that its expansion shows. A folder
+    /// that fails to list keeps its last listing and is not descended into.
+    fn relist_expanded_below(&mut self, id: NodeId, fs: &impl Fs) {
+        let mut stack = self.expanded_children(id);
+        while let Some(folder) = stack.pop() {
+            if self.load(folder, fs).is_ok() {
+                stack.extend(self.expanded_children(folder));
+            }
+        }
+    }
+
+    fn expanded_children(&self, id: NodeId) -> Vec<NodeId> {
+        self.children(id)
+            .iter()
+            .copied()
+            .filter(|&child| self.node(child).expanded)
+            .collect()
+    }
+
+    /// Cancels the scans of `ids` and of every loaded node below them.
+    fn cancel_scans(&mut self, mut stack: Vec<NodeId>) {
+        while let Some(id) = stack.pop() {
+            self.nodes[id.0].scan.cancel();
+            stack.extend_from_slice(self.children(id));
+        }
     }
 
     fn symlink_target(&self, link: &Path, fs: &impl Fs) -> SymlinkTarget {
