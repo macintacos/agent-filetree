@@ -15,6 +15,8 @@ use crate::ui;
 pub const QUIT: Action = Action {
     name: "quit",
     default_keys: &["q", "<C-c>"],
+    group: "General",
+    description: "quit",
 };
 /// The key actions this module performs.
 pub const ACTIONS: &[&Action] = &[&QUIT];
