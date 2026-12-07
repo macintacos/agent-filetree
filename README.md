@@ -13,6 +13,12 @@ own pane-focus keys. It needs Rex for now; elsewhere the command shows a toast s
 To change the keybind, set the command id `agent-filetree.toggle` in OpenCode's keybind
 config.
 
+The companion follows the session its pane shows: switching sessions re-roots the tree at
+that session's folder. Run by hand, without `--pane`, it follows the most recently active
+root session under `--root`. Its header shows the session's short id (or "no session"),
+the connection to OpenCode, and OpenCode's version, flagged `untested` when it isn't
+2.4.5.
+
 The reporter takes three plugin options. An invalid value falls back to its default.
 
 - `autoOpen` (default `false`): open the companion once when a TUI starts.

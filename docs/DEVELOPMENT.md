@@ -143,7 +143,9 @@ nc -U "${XDG_STATE_HOME:-$HOME/.local/state}/agent-filetree/block_<uuid>.sock"
 `<uuid>` is the pane's block id after `block:`. The state file beside it,
 `block_<uuid>.json`, holds the last Focus. When the socket path would pass 103 bytes, the
 files are named after a hash of the pane id instead, as `docs/ARCHITECTURE.md` § Reporter
-plugin describes.
+plugin describes. The companion reads both through `focus::follow_pane`, and
+`tests/fixtures/contracts/pane-channels.jsonl` pins the naming rule for the Rust and
+TypeScript sides.
 
 The guards plugin is a server plugin. To install it at user level, add its directory to
 the `plugins` list in `${XDG_CONFIG_HOME:-~/.config}/opencode/opencode.jsonc`. The private

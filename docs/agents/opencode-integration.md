@@ -8,7 +8,9 @@ These rules govern the OpenCode adapter in the Rust crates, the reporter plugin 
 ## Version
 
 - **Target OpenCode 2.4.5.** The adapter and plugins are tested against 2.4.5, and the
-  plugins pin `@opencode/plugin` to that version.
+  plugins pin `@opencode/plugin` to that version. `opencode::TESTED_VERSION` holds it, and
+  the header warns when the service file names another. No route reports the version; only
+  the service file does.
 - **Degrade unknown tools to `other`.** A tool id the adapter doesn't know becomes an
   `other` activity, and an event type it doesn't map is skipped. The adapter logs each
   unknown id or type once, and never crashes the companion.
@@ -63,6 +65,9 @@ them before live events.
   - `GET /api/session?parentID={id}` returns direct children only, so walk the tree
     breadth-first. Follow `cursor.next` by sending `cursor=<next>` alone: a session cursor
     carries its filters.
+  - `GET /api/session?parentID=null` lists root sessions only, newest `time.updated`
+    first; a manual run takes the first whose directory is under `--root`. `directory=`
+    matches exactly, not by prefix, so filter by prefix on the client.
   - `GET /api/session/{sessionID}/message?type=assistant&order=desc&limit=200` returns at
     most 200 messages, newest first. Follow with `type=assistant&limit=200&cursor=<next>`:
     keep `type`, drop `order`.
