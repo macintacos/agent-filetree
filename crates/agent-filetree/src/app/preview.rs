@@ -257,6 +257,9 @@ impl App {
 
     /// The active region's view and its row count, which the Move keys act on.
     pub(super) fn active_view(&mut self) -> (&mut View, usize) {
+        if self.grep.is_list_open() {
+            return self.grep.list_view().expect("the list is open");
+        }
         self.region_view(self.active_region())
     }
 

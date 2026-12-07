@@ -13,13 +13,13 @@ pub(super) const SEARCH_REGEX: Action = Action {
     name: "search_regex",
     default_keys: &["<C-r>"],
     group: "Search",
-    description: "in /: toggle regex",
+    description: "in / and g/: toggle regex",
 };
 pub(super) const SEARCH_FOLDER: Action = Action {
     name: "search_folder",
     default_keys: &["<C-f>"],
     group: "Search",
-    description: "in /: only this folder",
+    description: "in / and g/: only this folder",
 };
 
 /// A vim-cmdline-style prompt: its text, how the text is read, and the folder it limits a

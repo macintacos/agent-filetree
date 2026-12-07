@@ -4,6 +4,7 @@ use std::io;
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
+use agent_filetree::grep::Grepper;
 use agent_filetree::launch::Launcher;
 use agent_filetree::opencode::{self, StreamLimits, Update};
 use agent_filetree::preview::Previewer;
@@ -34,6 +35,7 @@ pub struct Workers {
     pub scanner: Scanner,
     pub previewer: Previewer,
     pub searcher: Searcher,
+    pub grepper: Grepper,
     pub watcher: Watcher,
     pub launcher: Launcher,
 }
@@ -52,6 +54,9 @@ impl Workers {
         }
         if let Some(job) = app.take_search_job() {
             self.searcher.submit(job);
+        }
+        if let Some(job) = app.take_grep_job() {
+            self.grepper.submit(job);
         }
         self.watcher
             .set_folders(app.root(), app.tree().shown_folders());
@@ -106,6 +111,11 @@ pub async fn run(
                         paths = found.paths.len(),
                         done = found.done,
                         "search found"
+                    ),
+                    AppEvent::Grepped(grepped) => tracing::debug!(
+                        generation = grepped.generation,
+                        ok = grepped.outcome.is_ok(),
+                        "content search finished"
                     ),
                     // ponytail: with the root at or above the log dir, each debug line about a
                     // batch is itself an outside change; ignore the log dir in `note` as the

@@ -43,6 +43,7 @@ search_next = ["n"]
 search_prev = ["N"]
 search_regex = ["<C-r>"]
 search_folder = ["<C-f>"]
+grep = ["g/"]
 mark = ["v"]
 mark_range = ["V"]
 extend_down = ["J"]
@@ -128,8 +129,9 @@ default keys:
 | `search` | `/` | opens the name search prompt in the footer |
 | `search_next` | `n` | reveals the next match below the tree cursor, wrapping around |
 | `search_prev` | `N` | reveals the previous match above the tree cursor, wrapping around |
-| `search_regex` | `<C-r>` | in the prompt, switches between literal text and a regex |
-| `search_folder` | `<C-f>` | in the prompt, limits the search to the folder under the tree cursor, or lifts the limit |
+| `search_regex` | `<C-r>` | in either prompt, switches between literal text and a regex |
+| `search_folder` | `<C-f>` | in either prompt, limits the search to the folder under the tree cursor, or lifts the limit |
+| `grep` | `g/` | opens the content search prompt; `<CR>` searches file contents with `rg`, `git grep` or `grep` and lists the first 200 hits, where the Move keys pick a hit, `open` reveals it in the tree and the preview at its line, and `quit` or `close_node` closes the list |
 | `mark` | `v` | marks or unmarks the cursor row, and makes it the range's anchor |
 | `mark_range` | `V` | starts a marked range at the cursor row, keeping the marks already made |
 | `extend_down` | `J` | moves down and marks every row from the range's anchor to the cursor |

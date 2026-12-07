@@ -1,6 +1,7 @@
 //! The companion's state and how inputs and events change the loop's course.
 
 mod folds;
+mod grep;
 mod launch;
 mod marks;
 mod mouse;
@@ -12,6 +13,7 @@ mod sort;
 mod view;
 mod yank;
 
+pub use grep::{Grep, List};
 pub use marks::{MAX_MARKS, Marks};
 pub use mouse::flow_for_mouse;
 pub use preview::Region;
@@ -22,6 +24,7 @@ use std::io;
 use std::num::{NonZeroU16, NonZeroUsize};
 use std::path::{Path, PathBuf};
 
+use agent_filetree::grep::Grepped;
 use agent_filetree::keymap::{Action, Keymap, Pending};
 use agent_filetree::launch::Launch;
 use agent_filetree::opencode::ConnectionState;
@@ -71,6 +74,7 @@ pub struct App {
     help_open: bool,
     preview: preview::PreviewState,
     search: Search,
+    grep: Grep,
     marks: Marks,
     notice: Option<Notice>,
     clipboard: Option<Vec<u8>>,
@@ -92,6 +96,7 @@ impl App {
             help_open: false,
             preview: preview::PreviewState::new(),
             search: Search::default(),
+            grep: Grep::default(),
             marks: Marks::default(),
             notice: None,
             clipboard: None,
@@ -172,6 +177,7 @@ impl App {
             .or_else(|| sort::perform(self, action))
             .or_else(|| preview::perform(self, action))
             .or_else(|| search::perform(self, action, count, fs))
+            .or_else(|| grep::perform(self, action))
             .or_else(|| marks::perform(self, action, count))
             .or_else(|| yank::perform(self, action))
             .unwrap_or(Flow::Continue)
@@ -270,6 +276,8 @@ pub enum AppEvent {
     Previewed(PreviewDone),
     /// A name search's walk found more matches.
     Found(Found),
+    /// A content search finished.
+    Grepped(Grepped),
     /// Files or folders changed outside the companion, batched by the watcher.
     Changed(Changes),
 }
@@ -287,7 +295,8 @@ pub enum Flow {
 
 /// Key presses go through the keymap and perform the action they complete, except that any
 /// press while the help overlay is open only closes it, and presses while the search prompt is
-/// open edit the prompt; a resize redraws; anything else, mouse events included (the loop
+/// open edit the prompt, as do presses while the `g/` prompt is open; while its hits list
+/// shows, the list takes them; a resize redraws; anything else, mouse events included (the loop
 /// sends those to `flow_for_mouse`), is ignored.
 pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
     match input {
@@ -306,6 +315,12 @@ fn flow_for_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     }
     if app.search.prompt().is_open() {
         return search::type_key(app, key, fs);
+    }
+    if app.grep.prompt().is_open() {
+        return grep::type_key(app, key);
+    }
+    if app.grep.is_list_open() {
+        return grep::list_key(app, key, fs);
     }
     match app.sections.keymap.press(&mut app.pending, key) {
         Some(fired) => app.perform(fired.action, fired.count, fs),
@@ -331,6 +346,7 @@ pub fn actions() -> Vec<&'static Action> {
         sort::ACTIONS,
         preview::ACTIONS,
         search::ACTIONS,
+        grep::ACTIONS,
         marks::ACTIONS,
         yank::ACTIONS,
         ACTIONS,
@@ -350,6 +366,7 @@ pub fn flow_for_event(app: &mut App, event: AppEvent, fs: &impl Fs) -> Flow {
         }
         AppEvent::Previewed(done) => app.apply_preview(done),
         AppEvent::Found(found) => search::found(app, found, fs),
+        AppEvent::Grepped(grepped) => grep::grepped(app, grepped),
         AppEvent::Changed(changes) => app.apply_changes(changes, fs),
         AppEvent::ParentExited | AppEvent::Terminated => Flow::Quit,
         // TODO: redraw once the header shows the connection state. Until then only the derived
@@ -498,6 +515,14 @@ mod tests {
         }
         if search.match_count() > 0 {
             write!(out, " matches={}", search.match_count()).unwrap();
+        }
+
+        let grep = app.grep();
+        if grep.prompt().is_open() {
+            write!(out, " g/{}", grep.prompt().text()).unwrap();
+        }
+        if let Some(list) = grep.list() {
+            write!(out, " list={}", list.hits().len()).unwrap();
         }
 
         out
@@ -864,6 +889,12 @@ mod tests {
             "5j",
             "<Space>",
             "Redraw agent-filetree cursor=5 crates/Cargo.toml offset=1 rows=17 launch=quick-look crates/Cargo.toml",
+        ),
+        (
+            "grep",
+            "",
+            "g/",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 g/",
         ),
         (
             "mark",

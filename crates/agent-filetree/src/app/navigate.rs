@@ -57,13 +57,13 @@ const SCROLL_UP: Action = Action {
     group: "Move",
     description: "scroll up",
 };
-const CLOSE_NODE: Action = Action {
+pub(super) const CLOSE_NODE: Action = Action {
     name: "close_node",
     default_keys: &["h"],
     group: "Tree",
     description: "collapse, or go to parent",
 };
-const OPEN: Action = Action {
+pub(super) const OPEN: Action = Action {
     name: "open",
     default_keys: &["l", "<CR>"],
     group: "Tree",

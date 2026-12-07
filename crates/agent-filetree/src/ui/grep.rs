@@ -1,0 +1,246 @@
+//! The content search's hits list and its footer status.
+
+use std::path::Path;
+
+use agent_filetree::grep::{LIMIT, Tool};
+use agent_filetree::theme::{self, Glyphs};
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::text::{Line, Span};
+use ratatui::widgets::Widget;
+
+use crate::app::{Grep, List, Query};
+use crate::ui::printable;
+use crate::ui::search::flags;
+
+/// The hits as `path:line: snippet` rows, paths relative to `root`, with the cursor row
+/// highlighted; or one muted row while the search runs or found nothing, or its error.
+#[derive(Debug)]
+pub(super) struct GrepList<'a> {
+    pub list: &'a List,
+    pub root: &'a Path,
+    pub glyphs: &'static Glyphs,
+}
+
+/// How many of `area`'s rows show hits: all but the notice row past [`LIMIT`].
+pub(super) fn hit_rows(list: &List, area: Rect) -> usize {
+    let notice = list
+        .outcome()
+        .is_some_and(|o| o.as_ref().is_ok_and(|h| h.more));
+    usize::from(area.height).saturating_sub(usize::from(notice))
+}
+
+impl Widget for GrepList<'_> {
+    fn render(self, area: Rect, buf: &mut Buffer) {
+        let hits = match self.list.outcome() {
+            None => {
+                let text = format!("{} searching", self.glyphs.pending);
+                return Line::styled(text, theme::MUTED).render(area, buf);
+            }
+            Some(Err(error)) => return Line::styled(error.clone(), theme::ERROR).render(area, buf),
+            Some(Ok(hits)) if hits.hits.is_empty() => {
+                return Line::styled("no matches", theme::MUTED).render(area, buf);
+            }
+            Some(Ok(hits)) => hits,
+        };
+
+        let shown = hit_rows(self.list, area);
+        let rows = hits
+            .hits
+            .iter()
+            .enumerate()
+            .skip(self.list.offset())
+            .take(shown);
+        for (y, (index, hit)) in (area.y..).zip(rows) {
+            let path = hit.path.strip_prefix(self.root).unwrap_or(&hit.path);
+            let row = Rect::new(area.x, y, area.width, 1);
+            Line::from(vec![
+                Span::raw(printable(path.as_os_str())),
+                Span::styled(format!(":{}:", hit.line), theme::MUTED),
+                Span::raw(format!(" {}", hit.snippet)),
+            ])
+            .render(row, buf);
+            if index == self.list.cursor() {
+                buf.set_style(row, theme::CURSOR_ROW);
+            }
+        }
+
+        if hits.more && area.height > 0 {
+            let notice = format!("only the first {LIMIT} hits are shown");
+            let row = Rect::new(area.x, area.bottom() - 1, area.width, 1);
+            Line::styled(notice, theme::MUTED).render(row, buf);
+        }
+    }
+}
+
+/// The `g/` line's status: the prompt's flags, then an invalid regex while typing, or the
+/// list's hit count and the tool that found them, two spaces apart.
+pub(super) fn grep_status(grep: &Grep, glyphs: &Glyphs) -> Line<'static> {
+    let mut parts = flags(grep.prompt());
+    if grep.prompt().is_open() {
+        if let Query::Invalid = grep.query() {
+            parts.push(Span::styled("invalid regex", theme::ERROR));
+        }
+    } else if let Some(list) = grep.list() {
+        match list.outcome() {
+            None => parts.push(Span::styled(glyphs.pending, theme::MUTED)),
+            Some(Err(_)) => {}
+            Some(Ok(hits)) => {
+                let count = match (hits.hits.len(), hits.more) {
+                    (n, true) => format!("{n}+ hits"),
+                    (1, false) => "1 hit".to_owned(),
+                    (n, false) => format!("{n} hits"),
+                };
+                parts.push(Span::styled(count, theme::MUTED));
+                parts.push(Span::styled(tool_name(hits.tool), theme::MUTED));
+            }
+        }
+    }
+
+    let mut spans = Vec::new();
+    for (i, part) in parts.into_iter().enumerate() {
+        if i > 0 {
+            spans.push(Span::raw("  "));
+        }
+        spans.push(part);
+    }
+    Line::from(spans)
+}
+
+fn tool_name(tool: Tool) -> &'static str {
+    match tool {
+        Tool::Rg => "rg",
+        Tool::GitGrep => "git grep",
+        Tool::Grep => "grep",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::num::NonZeroUsize;
+
+    use agent_filetree::grep::{Grepped, Hit, Hits};
+    use agent_filetree::keymap::KeySequence;
+    use crossterm::event::Event;
+
+    use super::*;
+    use crate::app::{App, AppEvent, flow_for_event, flow_for_input};
+    use crate::test_fs;
+    use crate::ui::tests::{app_with_config, render};
+
+    fn typed(keys: &str) -> App {
+        let mut app = app_with_config(test_fs::fixture(), "");
+        press(&mut app, keys);
+        app
+    }
+
+    fn press(app: &mut App, keys: &str) {
+        let sequence: KeySequence = keys.parse().unwrap();
+        for key in sequence.events() {
+            flow_for_input(app, &Event::Key(key), &test_fs::fixture_fs());
+        }
+    }
+
+    fn hit(app: &App, relative: &str, line: usize, snippet: &str) -> Hit {
+        Hit {
+            path: app.root().join(relative),
+            line: NonZeroUsize::new(line).unwrap(),
+            snippet: snippet.to_owned(),
+        }
+    }
+
+    fn grepped(app: &mut App, outcome: Result<Hits, String>) {
+        let job = app.take_grep_job().unwrap();
+        let grepped = Grepped {
+            generation: job.generation,
+            outcome,
+        };
+        flow_for_event(app, AppEvent::Grepped(grepped), &test_fs::fixture_fs());
+    }
+
+    fn hits(hits: Vec<Hit>, more: bool) -> Hits {
+        Hits {
+            tool: Tool::Rg,
+            hits,
+            more,
+        }
+    }
+
+    #[test]
+    fn draws_the_prompt() {
+        let terminal = render(&mut typed("g/<C-r>fn ma"));
+
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn draws_a_search_in_progress() {
+        let terminal = render(&mut typed("g/main<CR>"));
+
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn draws_the_hits_with_the_cursor_row() {
+        let mut app = typed("g/main<CR>");
+        let found = vec![
+            hit(&app, "crates/core/lib.rs", 12, "fn main() {"),
+            hit(&app, "docs/config.md", 3, "the main loop"),
+        ];
+        grepped(&mut app, Ok(hits(found, false)));
+        press(&mut app, "j");
+
+        let terminal = render(&mut app);
+
+        insta::assert_snapshot!(terminal.backend());
+        let reversed = |y| terminal.backend().buffer()[(0, y)].modifier;
+        assert_eq!(reversed(5), theme::CURSOR_ROW.add_modifier);
+        assert!(reversed(4).is_empty());
+    }
+
+    #[test]
+    fn draws_the_notice_past_200() {
+        let mut app = typed("g/e<CR>");
+        let found = (1..=LIMIT)
+            .map(|n| hit(&app, "README.md", n, "e"))
+            .collect();
+        grepped(&mut app, Ok(hits(found, true)));
+
+        let terminal = render(&mut app);
+
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn draws_no_matches() {
+        let mut app = typed("g/zzz<CR>");
+        grepped(&mut app, Ok(hits(Vec::new(), false)));
+
+        let terminal = render(&mut app);
+
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn draws_a_tool_error() {
+        let mut app = typed("g/x<CR>");
+        grepped(&mut app, Err("rg: regex parse error".to_owned()));
+
+        let terminal = render(&mut app);
+
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn renders_a_hostile_path_inert() {
+        let mut app = typed("g/x<CR>");
+        let found = vec![hit(&app, "evil\x1b]0;x\x07.rs", 1, "x")];
+        grepped(&mut app, Ok(hits(found, false)));
+
+        let terminal = render(&mut app);
+
+        let text = terminal.backend().to_string();
+        assert!(!text.contains('\x1b') && !text.contains('\x07'), "{text}");
+        insta::assert_snapshot!(terminal.backend());
+    }
+}

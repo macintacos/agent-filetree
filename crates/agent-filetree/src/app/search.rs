@@ -105,7 +105,7 @@ impl Search {
 }
 
 impl Query {
-    fn new(text: &str, syntax: Syntax) -> Query {
+    pub(super) fn new(text: &str, syntax: Syntax) -> Query {
         if text.is_empty() {
             return Query::Empty;
         }

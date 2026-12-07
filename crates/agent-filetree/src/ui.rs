@@ -1,5 +1,6 @@
 //! Rendering the companion's regions.
 
+mod grep;
 mod help;
 mod preview_view;
 mod search;
@@ -21,6 +22,7 @@ use ratatui::widgets::Paragraph;
 use serde::Deserialize;
 
 use crate::app::{self, App, MAX_MARKS, Notice, Region};
+use crate::ui::grep::GrepList;
 use crate::ui::help::Help;
 use crate::ui::preview_view::PreviewView;
 use crate::ui::search::PromptLine;
@@ -63,6 +65,14 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     // tests/it/lifecycle.rs waits for this name as its first-frame signal.
     frame.render_widget(Paragraph::new(root_name(app.root())), header);
 
+    let tree = if app.grep().is_list_open() {
+        let [tree, list] =
+            Layout::vertical([Constraint::Fill(1), Constraint::Percentage(40)]).areas(tree);
+        draw_grep_list(frame, app, list);
+        tree
+    } else {
+        tree
+    };
     let (tree, preview) = if app.is_preview_visible() {
         let [tree, preview] = split(tree, app.preview_position());
         draw_preview(frame, app, preview);
@@ -98,7 +108,17 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
         }
         None => footer,
     };
-    if app.search().is_active() {
+    if app.grep().is_active() {
+        let line = PromptLine {
+            sigil: "g/",
+            prompt: app.grep().prompt(),
+            status: grep::grep_status(app.grep(), app.glyphs()),
+        };
+        if let Some(cursor) = line.cursor(footer) {
+            frame.set_cursor_position(cursor);
+        }
+        frame.render_widget(line, footer);
+    } else if app.search().is_active() {
         let line = PromptLine {
             sigil: "/",
             prompt: app.search().prompt(),
@@ -120,6 +140,25 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
             },
             frame.area(),
         );
+    }
+}
+
+/// Draws the content search's hits list in `area`, recording how many hits it shows with
+/// `App::set_grep_viewport`.
+fn draw_grep_list(frame: &mut Frame, app: &mut App, area: Rect) {
+    let Some(list) = app.grep().list() else {
+        return;
+    };
+    let rows = grep::hit_rows(list, area);
+    app.set_grep_viewport(rows);
+
+    if let Some(list) = app.grep().list() {
+        let widget = GrepList {
+            list,
+            root: app.root(),
+            glyphs: app.glyphs(),
+        };
+        frame.render_widget(widget, area);
     }
 }
 

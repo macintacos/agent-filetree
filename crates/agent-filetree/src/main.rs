@@ -17,6 +17,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use agent_filetree::config::{self, Config};
+use agent_filetree::grep::Grepper;
 use agent_filetree::keymap::Keymap;
 use agent_filetree::launch::Launcher;
 use agent_filetree::preview::Previewer;
@@ -123,6 +124,12 @@ fn run_tui(cli: &Cli, app: &mut App, service_file: PathBuf) -> anyhow::Result<()
         events_tx.clone(),
         AppEvent::Found,
     ));
+    let (grepper, grep_results) = Grepper::spawn(env::var_os("PATH").unwrap_or_default());
+    producers.spawn_blocking(event_loop::forward(
+        grep_results,
+        events_tx.clone(),
+        AppEvent::Grepped,
+    ));
     let (watcher, changes) =
         Watcher::spawn(Backend::Native, watch::git_dir(app.root()), Instant::now);
     producers.spawn_blocking(event_loop::forward(
@@ -136,6 +143,7 @@ fn run_tui(cli: &Cli, app: &mut App, service_file: PathBuf) -> anyhow::Result<()
         scanner,
         previewer,
         searcher,
+        grepper,
         watcher,
         launcher: Launcher::new(env::var_os("REX_BLOCK")),
     };
