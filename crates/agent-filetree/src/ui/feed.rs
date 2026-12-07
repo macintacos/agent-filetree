@@ -74,11 +74,11 @@ impl Widget for FeedView<'_> {
         let Some(lines) = lines.filter(|lines| !lines.is_empty()) else {
             return Line::styled("No activity yet", theme::MUTED).render(body, buf);
         };
-        let first = match self.cursor {
+        let first_shown = match self.cursor {
             Some(cursor) => cursor.offset,
             None => lines.len().saturating_sub(usize::from(body.height)),
         };
-        let rows = lines.iter().enumerate().skip(first);
+        let rows = lines.iter().enumerate().skip(first_shown);
         for (y, (index, line)) in (body.y..body.bottom()).zip(rows) {
             let row = Rect {
                 y,
@@ -106,15 +106,16 @@ fn title_rule(
     let title = " Activity ";
     let note = note.unwrap_or_default();
     let mut summary = summary_spans(subagents);
-    let fixed = 2 + title.len() + note.len() + 2;
-    while !summary.is_empty() && fixed + summary.iter().map(Span::width).sum::<usize>() + 1 > width
+    let fixed_width = 2 + title.len() + note.len() + 2;
+    while !summary.is_empty()
+        && fixed_width + summary.iter().map(Span::width).sum::<usize>() + 1 > width
     {
         summary.pop();
     }
     if !summary.is_empty() {
         summary.push(Span::raw(" "));
     }
-    let used = fixed + summary.iter().map(Span::width).sum::<usize>();
+    let used = fixed_width + summary.iter().map(Span::width).sum::<usize>();
     let fill = rule.repeat(width.saturating_sub(used));
 
     let mut spans = vec![
@@ -207,23 +208,23 @@ fn target(line: &FeedLine, root: &Path) -> String {
 /// The commands' first lines joined with `&&`, only the `git` and `gh` ones for a git call
 /// that ran any.
 fn command_summary(line: &FeedLine) -> Option<String> {
-    let firsts: Vec<&str> = line
+    let first_lines: Vec<&str> = line
         .commands
         .iter()
         .map(|command| command.lines().next().unwrap_or_default())
         .collect();
-    let git: Vec<&str> = firsts
+    let git_lines: Vec<&str> = first_lines
         .iter()
         .copied()
         .filter(|command| matches!(command.split_whitespace().next(), Some("git" | "gh")))
         .collect();
-    let chosen = if is_git(line) && !git.is_empty() {
-        git
+    let summarized = if is_git(line) && !git_lines.is_empty() {
+        git_lines
     } else {
-        firsts
+        first_lines
     };
 
-    (!chosen.is_empty()).then(|| printable(OsStr::new(&chosen.join(" && "))))
+    (!summarized.is_empty()).then(|| printable(OsStr::new(&summarized.join(" && "))))
 }
 
 /// The verb's style: muted until the call ends well or badly, warning when denied, error when
@@ -279,26 +280,26 @@ fn feed_line(line: &FeedLine, context: LineContext, width: usize) -> Line<'stati
         Span::styled(format!("{:<VERB_WIDTH$}", verb(line)), style),
     ];
 
-    let more = (!names_command(line) && line.paths.len() > 1)
+    let more_paths = (!names_command(line) && line.paths.len() > 1)
         .then(|| format!(" +{}", line.paths.len() - 1));
     let reason = reason(&line.outcome).map(|reason| format!(": {reason}"));
     let tag = subagent_label(line);
     let target = target(line, root);
     let prefix: usize = spans.iter().map(Span::width).sum();
-    let suffix =
-        more.as_deref().map_or(0, str::len) + reason.as_deref().map_or(0, |r| Span::raw(r).width());
+    let suffix = more_paths.as_deref().map_or(0, str::len)
+        + reason.as_deref().map_or(0, |r| Span::raw(r).width());
     let tag_room = tag.as_deref().map_or(0, |tag| Span::raw(tag).width() + 2);
     let tag = tag.filter(|_| width >= prefix + suffix + tag_room + MIN_TARGET);
     // The target keeps its floor; a reason too long for the rest is cut on the right.
-    let floor = MIN_TARGET.min(Span::raw(target.as_str()).width());
+    let target_floor = MIN_TARGET.min(Span::raw(target.as_str()).width());
     let target_width = width
         .saturating_sub(prefix + suffix)
         .saturating_sub(if tag.is_some() { tag_room } else { 0 })
-        .max(floor);
+        .max(target_floor);
 
     spans.push(Span::raw(fit(&target, target_width, glyphs.ellipsis)));
-    if let Some(more) = more {
-        spans.push(Span::styled(more, theme::MUTED));
+    if let Some(more_paths) = more_paths {
+        spans.push(Span::styled(more_paths, theme::MUTED));
     }
     if let Some(reason) = reason {
         spans.push(Span::styled(reason, style));
@@ -332,7 +333,7 @@ const ACTIVE_FOR: Duration = Duration::from_secs(60);
 // store, and like every age it refreshes only when something redraws, since no timer ticks
 // while idle; use a lifecycle event once the adapter reports one.
 fn subagents(feed: &VecDeque<FeedLine>, now: SystemTime) -> Vec<SubagentCalls> {
-    let mut found: Vec<(&str, SubagentCalls)> = Vec::new();
+    let mut by_subagent: Vec<(&str, SubagentCalls)> = Vec::new();
     for line in feed {
         let (Some(id), Some(label)) = (line.subagent.as_deref(), subagent_label(line)) else {
             continue;
@@ -341,12 +342,12 @@ fn subagents(feed: &VecDeque<FeedLine>, now: SystemTime) -> Vec<SubagentCalls> {
             || now
                 .duration_since(UNIX_EPOCH + Duration::from_millis(line.at))
                 .is_ok_and(|age| age < ACTIVE_FOR);
-        match found.iter_mut().find(|(seen, _)| *seen == id) {
+        match by_subagent.iter_mut().find(|(seen, _)| *seen == id) {
             Some((_, entry)) => {
                 entry.calls += 1;
                 entry.active |= active;
             }
-            None => found.push((
+            None => by_subagent.push((
                 id,
                 SubagentCalls {
                     label,
@@ -357,7 +358,7 @@ fn subagents(feed: &VecDeque<FeedLine>, now: SystemTime) -> Vec<SubagentCalls> {
         }
     }
 
-    found.into_iter().map(|(_, entry)| entry).collect()
+    by_subagent.into_iter().map(|(_, entry)| entry).collect()
 }
 
 /// The newest git or gh call drawn as a feed line `width` columns wide; `None` before the

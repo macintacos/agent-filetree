@@ -92,10 +92,10 @@ impl FeedState {
         }
     }
 
-    /// Moves the feed's edge up `count` rows, never past leaving a tree of `tree` rows one.
-    fn grow(&mut self, count: u16, tree: u16) {
-        let most = self.height.saturating_add(tree.saturating_sub(1));
-        self.height = self.height.saturating_add(count).min(most);
+    /// Moves the feed's edge up `count` rows, never past leaving a tree of `tree_rows` rows one.
+    fn grow(&mut self, count: u16, tree_rows: u16) {
+        let tallest = self.height.saturating_add(tree_rows.saturating_sub(1));
+        self.height = self.height.saturating_add(count).min(tallest);
     }
 
     /// Moves the feed's edge down `count` rows, never below one row.
@@ -110,12 +110,12 @@ impl FeedState {
 pub(super) fn perform(app: &mut App, action: &Action, count: Option<NonZeroUsize>) -> Option<Flow> {
     let count = count.map_or(1, NonZeroUsize::get);
     let count = u16::try_from(count).unwrap_or(u16::MAX);
-    let tree = u16::try_from(app.view.height().get()).unwrap_or(u16::MAX);
+    let tree_rows = u16::try_from(app.view.height().get()).unwrap_or(u16::MAX);
     let shown = app.is_feed_shown();
     match action {
         a if a == &TOGGLE_FEED => app.toggle_feed(),
         a if a == &ENTER_FEED => app.enter_feed(),
-        a if a == &FEED_TALLER && shown => app.feed.grow(count, tree),
+        a if a == &FEED_TALLER && shown => app.feed.grow(count, tree_rows),
         a if a == &FEED_SHORTER && shown => app.feed.shrink(count),
         a if a == &FEED_TALLER || a == &FEED_SHORTER => return Some(Flow::Continue),
         _ => return None,
@@ -164,16 +164,16 @@ impl App {
         self.feed.height
     }
 
-    /// The rows the feed takes in a pane `pane` rows tall: none while hidden, else its height,
-    /// cut so the header, the footer and one tree row still fit.
-    pub fn feed_rows(&self, pane: u16) -> u16 {
+    /// The rows the feed takes in a pane `pane_rows` rows tall: none while hidden, else its
+    /// height, cut so the header, the footer and one tree row still fit.
+    pub fn feed_rows(&self, pane_rows: u16) -> u16 {
         if !self.is_feed_shown() {
             return 0;
         }
 
         self.feed_height()
             .get()
-            .min(pane.saturating_sub(OTHER_ROWS))
+            .min(pane_rows.saturating_sub(OTHER_ROWS))
     }
 
     fn toggle_feed(&mut self) {

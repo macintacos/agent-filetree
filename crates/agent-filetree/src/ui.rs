@@ -153,11 +153,11 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
 /// The footer's left side with no prompt open: the agent's last git command, else the key
 /// hint.
 fn idle_footer(app: &App, now: SystemTime, width: u16) -> Line<'static> {
-    let git = app.shown_family().and_then(|family| {
+    let last_git_command = app.shown_family().and_then(|family| {
         feed::git_status(&family.feed, line_context(app, now), usize::from(width))
     });
 
-    git.unwrap_or_else(|| key_hint(app.keymap()).into())
+    last_git_command.unwrap_or_else(|| key_hint(app.keymap()).into())
 }
 
 fn line_context(app: &App, now: SystemTime) -> LineContext<'_> {
