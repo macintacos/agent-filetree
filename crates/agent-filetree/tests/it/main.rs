@@ -6,6 +6,7 @@ mod opencode;
 mod preview;
 mod scan;
 mod search;
+mod shell;
 mod support;
 mod tree;
 mod version;
