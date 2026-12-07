@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use agent_filetree::opencode::Adapter;
-use agent_filetree_core::{Activity, Kind, Phase, WriteKind};
-use serde_json::Value;
+use agent_filetree_core::{Activity, Agent, Gap, Kind, Phase, WriteKind};
+use serde_json::{Value, json};
 
 const S1_EVENTS: &str = include_str!("../../../../tests/fixtures/opencode/s1-events.jsonl");
 const S1_ACTIVITY: &str = include_str!("../../../../tests/fixtures/opencode/s1-activity.jsonl");
@@ -217,4 +217,28 @@ fn unknown_events_and_tools_replay_without_error() {
         ]
     );
     assert!(unknown.iter().all(|a| a.location == Path::new("/work/x")));
+}
+
+#[test]
+fn a_reconnect_signals_a_gap_since_the_last_event() {
+    let mut adapter = Adapter::default();
+
+    assert_eq!(adapter.connected(1_000), None);
+    let _ = adapter.event(&json!({"type": "session.archived", "created": 1_500, "data": {}}));
+    assert_eq!(
+        adapter.connected(2_000),
+        Some(Gap {
+            agent: Agent::Opencode,
+            from: 1_500,
+            to: 2_000
+        })
+    );
+    assert_eq!(
+        adapter.connected(3_000),
+        Some(Gap {
+            agent: Agent::Opencode,
+            from: 2_000,
+            to: 3_000
+        })
+    );
 }

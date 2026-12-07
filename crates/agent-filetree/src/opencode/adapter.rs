@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use agent_filetree_core::{Activity, Agent, Kind, Phase, WriteKind};
+use agent_filetree_core::{Activity, Agent, Gap, Kind, Phase, WriteKind};
 use serde_json::Value;
 
 const KNOWN_TOOLS: [&str; 9] = [
@@ -24,6 +24,8 @@ pub struct Adapter {
     calls: HashMap<String, Call>,
     /// Event types and tool ids already logged as unknown.
     reported: HashSet<String>,
+    /// When the last event was created, or the stream last connected (epoch ms).
+    last_seen: Option<u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -50,8 +52,25 @@ struct Ended<'a> {
 }
 
 impl Adapter {
+    /// Notes that the stream connected at `now` (epoch ms). The first connection gives `None`;
+    /// each later one follows an outage and gives the Gap since the last event seen.
+    pub fn connected(&mut self, now: u64) -> Option<Gap> {
+        let gap = self.last_seen.map(|from| Gap {
+            agent: Agent::Opencode,
+            from,
+            to: now,
+        });
+        self.last_seen = Some(now);
+
+        gap
+    }
+
     /// The Activity `event` starts or ends; most events map to none.
     pub fn event(&mut self, event: &Value) -> Vec<Activity> {
+        if let Some(created) = event["created"].as_u64() {
+            self.last_seen = Some(created);
+        }
+
         let Some(data) = event.get("data").filter(|data| data.is_object()) else {
             return Vec::new();
         };

@@ -1,8 +1,11 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use agent_filetree::opencode::{self, Client, ConnectionState, ServiceFile, StreamLimits, Update};
+use agent_filetree::opencode::{
+    self, Adapter, Client, ConnectionState, ServiceFile, StreamLimits, Update,
+};
+use agent_filetree_core::Phase;
 use reqwest::Method;
 use serde_json::Value;
 use tokio::sync::mpsc;
@@ -76,6 +79,39 @@ async fn replays_every_recorded_event_in_order() {
 
     assert_eq!(expected.len(), 27);
     assert_eq!(ids, expected);
+}
+
+#[tokio::test]
+async fn maps_the_followed_stream_into_activity() {
+    let server = FakeOpenCode::start("adapter-password", RECORDED);
+    let dir = tempfile::tempdir().unwrap();
+    let service_file = dir.path().join("service.json");
+    server.write_service_file(&service_file);
+    let (mut updates, _following) = start_following(&service_file, StreamLimits::DEFAULT);
+    let mut adapter = Adapter::default();
+
+    assert_eq!(next(&mut updates).await, connected());
+    assert_eq!(adapter.connected(0), None);
+    let mut activity = Vec::new();
+    for _ in 0..recorded_ids().len() {
+        match next(&mut updates).await {
+            Update::Event(event) => activity.extend(adapter.event(&event)),
+            Update::State(state) => panic!("expected an event, got {state:?}"),
+        }
+    }
+
+    let summary: Vec<_> = activity
+        .iter()
+        .map(|a| (a.phase, a.paths.clone(), a.at))
+        .collect();
+    let note = vec![PathBuf::from("/tmp/sandbox/project/note.txt")];
+    assert_eq!(
+        summary,
+        [
+            (Phase::Started, note.clone(), 1_796_602_470_402),
+            (Phase::Succeeded, note, 1_796_602_470_405),
+        ]
+    );
 }
 
 #[tokio::test]
