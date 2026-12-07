@@ -88,3 +88,9 @@ guard file. _Avoid_: Repo hash, worktree id
 **Key action**: Something the companion does when its keys are pressed, such as quit. The
 feature module that does it registers it with its default keys, and the config file can
 remap it. _Avoid_: Command, shortcut
+
+**Count**: Digits typed before a key action's keys, which repeat it or target a row, as in
+`5j` or `10G`. _Avoid_: Repeat, prefix
+
+**Help overlay**: The list of every key action, grouped, that `?` opens over the tree.
+_Avoid_: Cheat sheet, help screen

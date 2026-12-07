@@ -230,6 +230,30 @@ mod tests {
         assert_default::<settings::Editor>(defaults);
     }
 
+    #[test]
+    fn every_action_is_documented() {
+        let doc = include_str!("../../../docs/config.md");
+        let (_, rest) = doc
+            .split_once("## Defaults")
+            .and_then(|(_, rest)| rest.split_once("```toml\n"))
+            .expect("a toml block under ## Defaults");
+        let (defaults, _) = rest.split_once("```").expect("a closed toml block");
+        let defaults = defaults.parse::<toml::Table>().unwrap();
+        let keymap = defaults["keymap"].as_table().expect("a [keymap] table");
+        let (_, actions_section) = doc
+            .split_once("## Key actions")
+            .expect("a ## Key actions section");
+
+        for action in super::app::actions() {
+            let name = action.name;
+            assert!(keymap.contains_key(name), "[keymap] lacks {name}");
+            assert!(
+                actions_section.contains(&format!("\n| `{name}` | ")),
+                "## Key actions lacks a row for {name}"
+            );
+        }
+    }
+
     fn assert_default<T: Section + PartialEq + std::fmt::Debug>(text: &str) {
         assert_eq!(Config::new(text).section::<T>().unwrap(), T::default());
     }
