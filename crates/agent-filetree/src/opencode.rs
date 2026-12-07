@@ -52,7 +52,7 @@ pub struct ServiceFile {
     /// The service's `OpenCode` version, such as `2.4.5`.
     pub version: String,
     /// The service's base URL, such as `http://127.0.0.1:4096`. `OpenCode` writes it without a trailing
-    /// slash, which `Client::request` relies on.
+    /// slash, which `Client::request` and `Client::get` rely on.
     pub url: String,
     password: Password,
 }
@@ -105,9 +105,7 @@ impl Client {
 
     /// A request for `path` on the service, such as `/api/session`, with Basic auth set.
     pub fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
-        self.http
-            .request(method, format!("{}{path}", self.url))
-            .basic_auth(USER, Some(&self.password.0))
+        self.authorized(self.http.request(method, format!("{}{path}", self.url)))
     }
 
     /// A GET for `path` on the service with `query` percent-encoded onto it, Basic auth set.
@@ -126,7 +124,11 @@ impl Client {
             url.query_pairs_mut().extend_pairs(query);
         }
 
-        Ok(self.http.get(url).basic_auth(USER, Some(&self.password.0)))
+        Ok(self.authorized(self.http.get(url)))
+    }
+
+    fn authorized(&self, builder: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        builder.basic_auth(USER, Some(&self.password.0))
     }
 }
 

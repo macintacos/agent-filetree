@@ -68,16 +68,24 @@ them before live events.
   `time.ran ?? time.created`, and an end at `time.completed ?? time.ran ?? time.created`.
   `state.status` `completed` ends in `session.tool.success`, `error` in
   `session.tool.failed`, and `running` has no end, so its live end still maps. `streaming`
-  yields no Activity; its `input.started` only seeds the live adapter.
-- **Cap at 2,000 calls per family.** Each session pages until it yields 2,000 tool parts
-  or reads `cap.div_ceil(200) + 1` pages, and every request times out after 10 s. The
-  newest 2,000 parts are kept, and `Released.truncated` is set when parts were dropped or
-  pages remained.
-- **De-duplicate by `(callId, phase)`.** The gate drops live phases the Backfill holds,
+  yields no Activity; its `input.started` only seeds the live adapter. A part in a status
+  the companion doesn't know is treated like `streaming`, so its live `called` still
+  starts it.
+- **Decode each route into its shape.** The routes are experimental, so a drifted shape
+  must not pass for an empty family: a response that doesn't decode fails the whole fetch.
+  A tool part that doesn't decode is skipped, and the fetch logs one warning counting
+  them.
+- **Cap at `BACKFILL_CAP`, 2,000 calls per family.** Memory and request count stay bounded
+  however busy the family is. Each session pages until it yields 2,000 tool parts or reads
+  11 pages, and each request has one 10 s deadline, from connect to the end of its body.
+  After each session the newest 2,000 parts are kept, and `Released.truncated` is set when
+  parts were dropped or pages remained.
+- **De-duplicate by `(callId, phase)`.** The gate forgets Activity mapped before `hold`,
+  since remembering it would grow without bound. It drops live phases the Backfill holds,
   but only for live events held during the load or seen after release. The store keys each
   call's phases by `(callId, phase)` so a repeat replaces the earlier one.
-- **Resolve moved sessions against today's directory.** A moved session's earlier calls
-  resolve against its current `location.directory`.
+- **Resolve a moved session against its current directory.** A moved session's earlier
+  calls resolve against its current `location.directory`.
 
 ## Paths
 

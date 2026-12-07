@@ -1,13 +1,15 @@
 //! Loading a session family's earlier tool calls, and folding them before live events.
 
 use std::cmp::Reverse;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::time::Duration;
 
 use agent_filetree_core::{Activity, Phase};
-use serde_json::{Value, json};
+use anyhow::Context as _;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Map, Value, json};
 use tokio::task::spawn_blocking;
-use tokio::time::timeout;
 
 use super::{Adapter, Client};
 
@@ -17,6 +19,8 @@ pub const BACKFILL_CAP: usize = 2_000;
 /// The most messages the service returns per page.
 const PAGE_SIZE: usize = 200;
 
+/// Bounds each request from connect to the end of its body, so a hung service can't hold the
+/// gate's live events forever.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// A session family's earlier tool calls, mapped to Activity.
@@ -31,45 +35,158 @@ pub struct Backfill {
     truncated: bool,
 }
 
-/// Fetches the family rooted at `root`, keeping its `cap` newest calls.
+/// A body whose payload sits under `data`.
+#[derive(Deserialize)]
+struct Body<T> {
+    data: T,
+}
+
+/// One page of a listing.
+#[derive(Deserialize)]
+struct Page<T> {
+    data: Vec<T>,
+    #[serde(default)]
+    cursor: Cursor,
+}
+
+#[derive(Default, Deserialize)]
+struct Cursor {
+    next: Option<String>,
+}
+
+/// A session's Info.
+#[derive(Deserialize)]
+struct Info {
+    id: String,
+    #[serde(rename = "parentID")]
+    parent: Option<String>,
+    location: Location,
+}
+
+#[derive(Deserialize)]
+struct Location {
+    directory: String,
+}
+
+#[derive(Deserialize)]
+struct Message {
+    content: Vec<Value>,
+}
+
+/// A message's `tool` part.
+#[derive(Deserialize)]
+struct ToolPart {
+    id: String,
+    name: String,
+    state: State,
+    time: Times,
+}
+
+#[derive(Deserialize)]
+struct Times {
+    created: u64,
+    ran: Option<u64>,
+    completed: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "status", rename_all = "lowercase")]
+enum State {
+    Streaming,
+    Running {
+        input: Value,
+    },
+    Completed {
+        input: Value,
+        content: Value,
+        #[serde(default)]
+        metadata: Value,
+    },
+    Error {
+        input: Value,
+        error: Value,
+    },
+    #[serde(other)]
+    Unknown,
+}
+
+/// A tool part and the index of the session it came from.
+struct Part {
+    session: usize,
+    part: ToolPart,
+}
+
+/// The family's newest tool parts as they are collected, session by session.
+#[derive(Default)]
+struct Collected {
+    parts: Vec<Part>,
+    /// Tool parts that didn't decode.
+    skipped: usize,
+    /// Whether older parts were dropped or left unread.
+    truncated: bool,
+}
+
+impl Collected {
+    fn keep_newest(&mut self, cap: usize) {
+        if self.parts.len() > cap {
+            self.parts
+                .select_nth_unstable_by_key(cap, |p| Reverse(p.part.time.created));
+            self.parts.truncate(cap);
+            self.truncated = true;
+        }
+    }
+}
+
+/// Fetches the family rooted at `root`, keeping its `cap` newest calls. Makes one request per
+/// session-list page and up to `cap.div_ceil(200) + 1` message pages per session, one at a time.
 ///
 /// # Errors
 ///
-/// When any request fails, times out, gets a non-2xx status, or returns a body that isn't JSON.
+/// When any request fails, times out, gets a non-2xx status, or returns a body that doesn't
+/// decode as the route's shape.
 pub async fn fetch_backfill(client: &Client, root: &str, cap: usize) -> anyhow::Result<Backfill> {
-    let root = get_json(client, &format!("/api/session/{root}"), &[]).await?["data"].take();
-    let sessions = family(client, root).await?;
+    let Body { data: info } = get(client, &format!("/api/session/{root}"), &[]).await?;
+    let sessions = family(client, info).await?;
 
-    // ponytail: kept parts hold their tool output until mapped (worst case cap × output size);
-    // strip outputs the adapter doesn't read if memory ever matters.
-    let mut parts = Vec::new();
-    let mut more = false;
-    for session in &sessions {
-        let id = session["id"].as_str().unwrap_or_default();
-        more |= session_parts(client, id, cap, &mut parts).await?;
+    // ponytail: trimmed after each session, so at most about 2 × cap parts plus one page are
+    // held, each with its tool output; strip outputs the adapter doesn't read if memory matters.
+    let mut collected = Collected::default();
+    for (index, session) in sessions.iter().enumerate() {
+        session_parts(client, (index, &session.id), cap, &mut collected).await?;
+        collected.keep_newest(cap);
+    }
+    if collected.skipped > 0 {
+        tracing::warn!(
+            root,
+            skipped = collected.skipped,
+            "skipped unreadable OpenCode tool parts"
+        );
     }
 
-    Ok(spawn_blocking(move || build(&sessions, parts, more, cap)).await?)
+    let truncated = collected.truncated;
+    let mut backfill = spawn_blocking(move || build(&sessions, collected.parts)).await?;
+    backfill.truncated = truncated;
+
+    Ok(backfill)
 }
 
 /// `root`'s Info followed by every descendant's, breadth-first, so parents precede children.
-async fn family(client: &Client, root: Value) -> anyhow::Result<Vec<Value>> {
+async fn family(client: &Client, root: Info) -> anyhow::Result<Vec<Info>> {
     let mut sessions = vec![root];
     let mut next = 0;
     while let Some(session) = sessions.get(next) {
-        let id = session["id"].as_str().unwrap_or_default().to_owned();
+        let id = session.id.clone();
         next += 1;
 
         let mut cursor: Option<String> = None;
         loop {
-            let mut page = match &cursor {
-                None => get_json(client, "/api/session", &[("parentID", &id)]).await?,
-                Some(cursor) => get_json(client, "/api/session", &[("cursor", cursor)]).await?,
+            let page: Page<Info> = match &cursor {
+                None => get(client, "/api/session", &[("parentID", &id)]).await?,
+                Some(cursor) => get(client, "/api/session", &[("cursor", cursor)]).await?,
             };
-            cursor = next_cursor(&page);
-            let children = take_array(&mut page["data"]);
-            let done = children.is_empty() || cursor.is_none();
-            sessions.extend(children);
+            cursor = page.cursor.next;
+            let done = page.data.is_empty() || cursor.is_none();
+            sessions.extend(page.data);
             if done {
                 break;
             }
@@ -79,41 +196,49 @@ async fn family(client: &Client, root: Value) -> anyhow::Result<Vec<Value>> {
     Ok(sessions)
 }
 
-/// Pushes `session`'s newest tool parts onto `parts`, stopping once it has `cap` of them or
-/// has read `cap / PAGE_SIZE + 1` pages. Returns whether pages remained.
+/// Adds the newest tool parts of session `id`, at `index` in the family, to `collected`,
+/// stopping once it has `cap` of them or has read `cap.div_ceil(PAGE_SIZE) + 1` pages.
 async fn session_parts(
     client: &Client,
-    session: &str,
+    (index, id): (usize, &str),
     cap: usize,
-    parts: &mut Vec<(String, Value)>,
-) -> anyhow::Result<bool> {
-    let path = format!("/api/session/{session}/message");
+    collected: &mut Collected,
+) -> anyhow::Result<()> {
+    let path = format!("/api/session/{id}/message");
     let limit = PAGE_SIZE.to_string();
     let mut cursor: Option<String> = None;
     let mut found = 0;
 
     for _ in 0..=cap.div_ceil(PAGE_SIZE) {
-        let mut page = match &cursor {
+        let page: Page<Message> = match &cursor {
             None => {
                 let query = [("type", "assistant"), ("order", "desc"), ("limit", &limit)];
-                get_json(client, &path, &query).await?
+                get(client, &path, &query).await?
             }
             Some(cursor) => {
                 let query = [("type", "assistant"), ("limit", &limit), ("cursor", cursor)];
-                get_json(client, &path, &query).await?
+                get(client, &path, &query).await?
             }
         };
-        cursor = next_cursor(&page);
+        cursor = page.cursor.next;
 
-        let messages = take_array(&mut page["data"]);
-        let empty = messages.is_empty();
-        let tools = messages
+        let empty = page.data.is_empty();
+        let tools = page
+            .data
             .into_iter()
-            .flat_map(|mut message| take_array(&mut message["content"]))
-            .filter(|part| part["type"] == "tool");
-        for part in tools {
-            found += 1;
-            parts.push((session.to_owned(), part));
+            .flat_map(|message| message.content)
+            .filter(|content| content["type"] == "tool");
+        for content in tools {
+            match serde_json::from_value(content) {
+                Ok(part) => {
+                    found += 1;
+                    collected.parts.push(Part {
+                        session: index,
+                        part,
+                    });
+                }
+                Err(_) => collected.skipped += 1,
+            }
         }
 
         if found >= cap || empty || cursor.is_none() {
@@ -121,54 +246,34 @@ async fn session_parts(
         }
     }
 
-    Ok(cursor.is_some())
+    collected.truncated |= cursor.is_some();
+    Ok(())
 }
 
-async fn get_json(client: &Client, path: &str, query: &[(&str, &str)]) -> anyhow::Result<Value> {
-    let response = timeout(REQUEST_TIMEOUT, client.get(path, query)?.send()).await??;
-    let body = timeout(REQUEST_TIMEOUT, response.error_for_status()?.bytes()).await??;
+async fn get<T: DeserializeOwned + Send + 'static>(
+    client: &Client,
+    path: &str,
+    query: &[(&str, &str)],
+) -> anyhow::Result<T> {
+    let fetch = async {
+        let request = client.get(path, query)?.timeout(REQUEST_TIMEOUT);
+        let body = request.send().await?.error_for_status()?.bytes().await?;
 
-    Ok(spawn_blocking(move || serde_json::from_slice(&body)).await??)
+        anyhow::Ok(spawn_blocking(move || serde_json::from_slice(&body)).await??)
+    };
+    fetch.await.with_context(|| format!("GET {path}"))
 }
 
-fn next_cursor(page: &Value) -> Option<String> {
-    page["cursor"]["next"].as_str().map(str::to_owned)
-}
-
-fn take_array(value: &mut Value) -> Vec<Value> {
-    match value.take() {
-        Value::Array(items) => items,
-        _ => Vec::new(),
-    }
-}
-
-/// Keeps the `cap` newest `parts` and maps them through a fresh [`Adapter`] as the live stream
-/// would have sent them.
-fn build(sessions: &[Value], mut parts: Vec<(String, Value)>, more: bool, cap: usize) -> Backfill {
-    parts.sort_by_key(|(_, part)| Reverse(part["time"]["created"].as_u64()));
-    let truncated = more || parts.len() > cap;
-    parts.truncate(cap);
-
-    let dirs: HashMap<&str, &str> = sessions
-        .iter()
-        .filter_map(|s| Some((s["id"].as_str()?, s["location"]["directory"].as_str()?)))
-        .collect();
+/// Maps `parts` through a fresh [`Adapter`] as the live stream would have sent them.
+fn build(sessions: &[Info], parts: Vec<Part>) -> Backfill {
     let session_envelopes: Vec<Value> = sessions.iter().map(session_created).collect();
 
     let mut seed = session_envelopes.clone();
     let mut tool_envelopes = Vec::new();
-    for (session, part) in &parts {
-        let dir = dirs.get(session.as_str()).copied().unwrap_or_default();
-        let envelopes = part_envelopes(session, dir, part);
-        match part["state"]["status"].as_str() {
-            Some("running") => seed.extend(envelopes.iter().map(without_created)),
-            Some("streaming") => {
-                seed.extend(envelopes.iter().map(without_created));
-                continue;
-            }
-            _ => {}
-        }
-        tool_envelopes.extend(envelopes);
+    for Part { session, part } in parts {
+        let envelopes = part_envelopes(&sessions[session], part);
+        seed.extend(envelopes.seed);
+        tool_envelopes.extend(envelopes.mapped);
     }
     tool_envelopes.sort_by_key(|envelope| envelope["created"].as_u64());
 
@@ -184,68 +289,90 @@ fn build(sessions: &[Value], mut parts: Vec<(String, Value)>, more: bool, cap: u
     Backfill {
         seed,
         activity,
-        truncated,
+        truncated: false,
     }
 }
 
-fn session_created(info: &Value) -> Value {
-    let location = json!({ "directory": info["location"]["directory"] });
-    let mut data = json!({ "sessionID": info["id"], "location": location });
-    if let Some(parent) = info.get("parentID") {
-        data["parentID"] = parent.clone();
+fn session_created(info: &Info) -> Value {
+    let location = json!({ "directory": info.location.directory });
+    let mut data = json!({ "sessionID": info.id, "location": location });
+    if let Some(parent) = &info.parent {
+        data["parentID"] = json!(parent);
     }
 
     json!({ "type": "session.created", "location": location, "data": data })
 }
 
-/// The events the live stream sends for `part`, as far as its state has got.
-fn part_envelopes(session: &str, dir: &str, part: &Value) -> Vec<Value> {
-    let envelope = |kind: &str, created: &Value, mut data: Value| {
-        data["sessionID"] = json!(session);
-        data["id"] = part["id"].clone();
-        json!({ "type": kind, "created": created, "location": { "directory": dir }, "data": data })
-    };
-    let time = &part["time"];
-    let state = &part["state"];
-    let ran = if time["ran"].is_null() {
-        &time["created"]
-    } else {
-        &time["ran"]
-    };
-    let ended = if time["completed"].is_null() {
-        ran
-    } else {
-        &time["completed"]
-    };
+/// A part's events: those mapped to the Backfill's Activity, and those seeded into the live
+/// Adapter.
+struct PartEnvelopes {
+    mapped: Vec<Value>,
+    seed: Vec<Value>,
+}
 
-    let mut envelopes = vec![envelope(
+/// The events the live stream sends for `part`, as far as its state has got. A settled call is
+/// mapped; a running one is mapped and seeded, so its live end still maps; one whose input is
+/// still streaming, or whose status is unknown, is only seeded, so its live `called` starts it.
+fn part_envelopes(session: &Info, part: ToolPart) -> PartEnvelopes {
+    let ToolPart {
+        id,
+        name,
+        state,
+        time,
+    } = part;
+    let ran = time.ran.unwrap_or(time.created);
+    let ended = time.completed.unwrap_or(ran);
+
+    // Payloads are moved in, not `json!`-copied: they hold whole tool outputs.
+    let envelope = |kind: &str, created: u64, fields: Vec<(&str, Value)>| {
+        let mut data: Map<String, Value> = fields
+            .into_iter()
+            .map(|(key, value)| (key.to_owned(), value))
+            .collect();
+        data.insert("sessionID".to_owned(), json!(session.id));
+        data.insert("id".to_owned(), json!(id));
+        let location = json!({ "directory": session.location.directory });
+        json!({ "type": kind, "created": created, "location": location, "data": data })
+    };
+    let started = envelope(
         "session.tool.input.started",
-        &time["created"],
-        json!({ "name": part["name"] }),
-    )];
-    if state["status"] == "streaming" {
-        return envelopes;
-    }
-    envelopes.push(envelope(
-        "session.tool.called",
-        ran,
-        json!({ "input": state["input"] }),
-    ));
-    match state["status"].as_str() {
-        Some("completed") => envelopes.push(envelope(
-            "session.tool.success",
-            ended,
-            json!({ "content": state["content"], "metadata": state["metadata"] }),
-        )),
-        Some("error") => envelopes.push(envelope(
-            "session.tool.failed",
-            ended,
-            json!({ "error": state["error"] }),
-        )),
-        _ => {}
-    }
+        time.created,
+        vec![("name", name.into())],
+    );
+    let called = |input| envelope("session.tool.called", ran, vec![("input", input)]);
 
-    envelopes
+    match state {
+        State::Completed {
+            input,
+            content,
+            metadata,
+        } => {
+            let success = vec![("content", content), ("metadata", metadata)];
+            let success = envelope("session.tool.success", ended, success);
+            PartEnvelopes {
+                mapped: vec![started, called(input), success],
+                seed: Vec::new(),
+            }
+        }
+        State::Error { input, error } => {
+            let failed = envelope("session.tool.failed", ended, vec![("error", error)]);
+            PartEnvelopes {
+                mapped: vec![started, called(input), failed],
+                seed: Vec::new(),
+            }
+        }
+        State::Running { input } => {
+            let mapped = vec![started, called(input)];
+            PartEnvelopes {
+                seed: mapped.iter().map(without_created).collect(),
+                mapped,
+            }
+        }
+        State::Streaming | State::Unknown => PartEnvelopes {
+            mapped: Vec::new(),
+            seed: vec![without_created(&started)],
+        },
+    }
 }
 
 fn without_created(envelope: &Value) -> Value {
@@ -258,16 +385,23 @@ fn without_created(envelope: &Value) -> Value {
 
 /// Folds a family's Backfill before the live events that arrive while it loads, and drops
 /// live phases the Backfill already holds.
+///
+/// `live` and `release` must be given the same [`Adapter`], the one that maps the live stream.
+/// The gate does not remember live Activity mapped before `hold`, because that set would grow
+/// without bound, so the store must tolerate a repeated `(callId, phase)`.
 #[derive(Debug, Default)]
 pub struct BackfillGate {
+    /// `Some` while a Backfill loads: the live events to map on release.
     held: Option<Vec<Value>>,
+    /// The `(callId, phase)` pairs the last released Backfill holds; replaced on each release,
+    /// so it never outgrows the cap.
     seen: HashSet<(String, Phase)>,
 }
 
 /// What [`BackfillGate::release`] hands the store.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Released {
-    /// History: fold without shimmer; `at` is the recorded time.
+    /// Earlier calls: fold without shimmer; `at` is the recorded time.
     pub backfill: Vec<Activity>,
     /// Live events that arrived while the Backfill loaded, minus phases it already held.
     pub live: Vec<Activity>,
@@ -276,9 +410,11 @@ pub struct Released {
 }
 
 impl BackfillGate {
-    /// Holds live events back until `release`. Call on focus, before starting the fetch.
+    /// Holds live events back until `release`. Call on focus, before starting the fetch. When
+    /// the followed family changes while a fetch is loading, drop that superseded fetch's result
+    /// rather than releasing it.
     pub fn hold(&mut self) {
-        self.held.get_or_insert_with(Vec::new);
+        self.held.get_or_insert_default();
     }
 
     /// Maps one live event, or holds it while a Backfill loads (then returns `[]`).
@@ -291,6 +427,9 @@ impl BackfillGate {
     }
 
     /// Releases `backfill` (`Backfill::default()` when the fetch failed), then the held events.
+    /// It first seeds `adapter` with the family's sessions and in-flight calls, so a child first
+    /// seen live joins its root and a running call's live end still maps. Pass only the Backfill
+    /// of the family currently followed, never a superseded fetch's.
     pub fn release(&mut self, adapter: &mut Adapter, backfill: Backfill) -> Released {
         self.seen = backfill
             .activity

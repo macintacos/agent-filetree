@@ -167,6 +167,14 @@ fn fixture_repo_ignores_an_inherited_git_dir() {
     assert_eq!(before, after);
 }
 
+/// Parses each non-blank line of `jsonl` as JSON.
+pub fn lines(jsonl: &str) -> impl Iterator<Item = serde_json::Value> + '_ {
+    jsonl
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| serde_json::from_str(line).unwrap())
+}
+
 /// The Basic auth credential the service expects for `password`.
 fn basic_credential(password: &str) -> String {
     BASE64_STANDARD.encode(format!("opencode:{password}"))

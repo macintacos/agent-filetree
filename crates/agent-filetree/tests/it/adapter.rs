@@ -4,6 +4,8 @@ use agent_filetree::opencode::Adapter;
 use agent_filetree_core::{Activity, Agent, Gap, Kind, Phase, WriteKind};
 use serde_json::{Value, json};
 
+use crate::support::lines;
+
 const S1_EVENTS: &str = include_str!("../../../../tests/fixtures/opencode/s1-events.jsonl");
 const S1_ACTIVITY: &str = include_str!("../../../../tests/fixtures/opencode/s1-activity.jsonl");
 const S4_MOVE: &str = include_str!("../../../../tests/fixtures/opencode/control/s4-move.jsonl");
@@ -52,13 +54,6 @@ const UNKNOWN: &str = r#"42
 const ROOT: &str = "ses_db3297924ffeWC96RoA7FhAJf5";
 const CHILD: &str = "ses_db32970aeffekwGySXZ5XsauGl";
 const SANDBOX: &str = "/work/control/sandbox";
-
-fn lines(jsonl: &str) -> impl Iterator<Item = Value> + '_ {
-    jsonl
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .map(|line| serde_json::from_str(line).unwrap())
-}
 
 fn replay(adapter: &mut Adapter, jsonl: &str) -> Vec<Activity> {
     lines(jsonl)

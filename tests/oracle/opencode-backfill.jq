@@ -1,4 +1,4 @@
-# Backfill-route oracle: the session routes OpenCode would answer for s1, holding only the fields the companion reads; regenerate with: jq -n -c -f tests/oracle/opencode-backfill.jq tests/fixtures/opencode/s1-events.jsonl > tests/fixtures/opencode/s1-backfill.jsonl
+# Backfill-route oracle: the session routes OpenCode would answer for s1, holding only the fields the companion reads and only calls that reached `called` (streaming parts are covered by inline tests); regenerate with: jq -n -c -f tests/oracle/opencode-backfill.jq tests/fixtures/opencode/s1-events.jsonl > tests/fixtures/opencode/s1-backfill.jsonl
 def info: { id: .data.sessionID } + (if .data.parentID then { parentID: .data.parentID } else {} end) + { location: { directory: .data.location.directory } };
 def part($events):
   . as $started
