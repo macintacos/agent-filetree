@@ -1,5 +1,6 @@
 //! Rendering the companion's regions.
 
+mod help;
 mod tree_view;
 
 use std::ffi::OsStr;
@@ -15,6 +16,7 @@ use ratatui::widgets::Paragraph;
 use serde::Deserialize;
 
 use crate::app::{self, App};
+use crate::ui::help::Help;
 use crate::ui::tree_view::TreeView;
 
 /// `[feed]`: the activity feed's rows.
@@ -36,7 +38,8 @@ impl Section for Feed {
     const NAME: &'static str = "feed";
 }
 
-/// Draws the header, tree, activity feed and footer; `now` dates the tree's ages.
+/// Draws the header, tree, activity feed and footer, and the help overlay over them when it is
+/// open; `now` dates the tree's ages.
 pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     let [header, tree, feed, footer] = Layout::vertical([
         Constraint::Length(1),
@@ -61,15 +64,28 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
         tree,
     );
     frame.render_widget(Paragraph::new("No activity yet"), feed);
-    frame.render_widget(Paragraph::new(quit_hint(app.keymap())), footer);
+    frame.render_widget(Paragraph::new(key_hint(app.keymap())), footer);
+
+    if app.is_help_open() {
+        frame.render_widget(
+            Help {
+                keymap: app.keymap(),
+            },
+            frame.area(),
+        );
+    }
 }
 
-/// The quit action's first key and name, or nothing when it has no key.
-fn quit_hint(keymap: &Keymap) -> String {
-    keymap
-        .keys(&app::QUIT)
-        .first()
-        .map_or_default(|key| format!("{key} {}", app::QUIT.name))
+/// The help and quit actions' first keys and names, leaving out one with no key.
+fn key_hint(keymap: &Keymap) -> String {
+    [&app::HELP, &app::QUIT]
+        .into_iter()
+        .filter_map(|action| {
+            let key = keymap.keys(action).first()?;
+            Some(format!("{key} {}", action.name))
+        })
+        .collect::<Vec<_>>()
+        .join("  ")
 }
 
 /// The root's final component (the whole path for `/`), printable.
@@ -109,7 +125,7 @@ mod tests {
         terminal
     }
 
-    fn app_with_config(tree: Tree, text: &str) -> App {
+    pub(super) fn app_with_config(tree: Tree, text: &str) -> App {
         let keymap = Keymap::load(&mut Config::new(text), &actions()).unwrap();
         App::new(
             tree,
@@ -142,6 +158,19 @@ mod tests {
         let text = terminal.backend().to_string();
         assert!(text.contains("x quit"), "{text}");
         assert!(!text.contains("q quit"), "{text}");
+    }
+
+    #[test]
+    fn footer_leaves_out_an_unbound_help_key() {
+        let terminal = render(&mut app_with_config(
+            test_fs::fixture(),
+            "[keymap]\nhelp = []\n",
+        ));
+
+        let footer = terminal.backend().to_string();
+        let footer = footer.lines().last().unwrap();
+        assert!(footer.contains("q quit"), "{footer}");
+        assert!(!footer.contains("help"), "{footer}");
     }
 
     #[test]

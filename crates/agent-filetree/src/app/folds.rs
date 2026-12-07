@@ -52,7 +52,8 @@ pub(super) fn perform(app: &mut App, action: &Action, fs: &impl Fs) -> Option<Fl
         a if a == &FOLD_TOGGLE => app.toggle_fold(fs),
         a if a == &EXPAND_ALL => {
             if let Err(error) = app.tree.expand_all(fs) {
-                tracing::warn!(%error, "listing a folder failed while expanding all");
+                let path = app.tree.root();
+                tracing::warn!(path = %path.display(), %error, "listing a folder failed while expanding all");
             }
             app.refresh_rows(app.cursor_node());
         }

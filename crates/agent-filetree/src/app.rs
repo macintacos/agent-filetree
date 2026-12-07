@@ -22,8 +22,15 @@ pub const QUIT: Action = Action {
     group: "General",
     description: "quit",
 };
+/// Opens the help overlay.
+pub const HELP: Action = Action {
+    name: "help",
+    default_keys: &["?"],
+    group: "General",
+    description: "show the keys",
+};
 /// The key actions this module performs.
-pub const ACTIONS: &[&Action] = &[&QUIT];
+pub const ACTIONS: &[&Action] = &[&HELP, &QUIT];
 
 /// The config sections the companion reads.
 #[derive(Debug, PartialEq, Eq)]
@@ -43,6 +50,7 @@ pub struct App {
     /// Rows the tree view showed in the last frame, at least 1.
     viewport: usize,
     pending: Pending,
+    help_open: bool,
     glyphs: GlyphSet,
     sections: Sections,
     // TODO: the activity shimmer sets this.
@@ -58,6 +66,7 @@ impl App {
             offset: 0,
             viewport: 1,
             pending: Pending::default(),
+            help_open: false,
             glyphs,
             sections,
             animating: false,
@@ -88,6 +97,10 @@ impl App {
         self.glyphs.glyphs()
     }
 
+    pub fn is_help_open(&self) -> bool {
+        self.help_open
+    }
+
     pub fn keymap(&self) -> &Keymap {
         &self.sections.keymap
     }
@@ -108,6 +121,10 @@ impl App {
     fn perform(&mut self, action: &Action, count: Option<NonZeroUsize>, fs: &impl Fs) -> Flow {
         if action == &QUIT {
             return Flow::Quit;
+        }
+        if action == &HELP {
+            self.help_open = true;
+            return Flow::Redraw;
         }
         navigate::perform(self, action, count, fs)
             .or_else(|| folds::perform(self, action, fs))
@@ -173,10 +190,15 @@ pub enum Flow {
     Quit,
 }
 
-/// Key presses go through the keymap and perform the action they complete; a resize redraws;
-/// anything else is ignored.
+/// Key presses go through the keymap and perform the action they complete, except that any
+/// press while the help overlay is open only closes it; a resize redraws; anything else is
+/// ignored.
 pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
     match input {
+        Event::Key(key) if key.kind == KeyEventKind::Press && app.help_open => {
+            app.help_open = false;
+            Flow::Redraw
+        }
         Event::Key(key) if key.kind == KeyEventKind::Press => {
             match app.sections.keymap.press(&mut app.pending, key) {
                 Some(fired) => app.perform(fired.action, fired.count, fs),
@@ -267,8 +289,9 @@ mod tests {
             let path = app.tree().path(row.id);
             path.strip_prefix(app.root()).unwrap().display().to_string()
         });
+        let help = if app.is_help_open() { " help" } else { "" };
         format!(
-            "{flow:?} {root} cursor={} {path} offset={} rows={}",
+            "{flow:?} {root} cursor={} {path} offset={} rows={}{help}",
             app.cursor(),
             app.offset(),
             app.rows().len()
@@ -512,6 +535,30 @@ mod tests {
             "Redraw agent-filetree cursor=15 modified.rs offset=11 rows=17",
         ),
         (
+            "help",
+            "",
+            "?",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 help",
+        ),
+        (
+            "help",
+            "?",
+            "q",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17",
+        ),
+        (
+            "help",
+            "?",
+            "<Esc>",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17",
+        ),
+        (
+            "help",
+            "?",
+            "j",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17",
+        ),
+        (
             "search",
             "",
             "/",
@@ -658,6 +705,17 @@ mod tests {
             flow_for_input(&mut app(), &Event::Resize(80, 24), &MemFs::default()),
             Flow::Redraw
         );
+    }
+
+    #[test]
+    fn a_resize_keeps_the_help_overlay_open() {
+        let mut app = app();
+        feed(&mut app, "?", &MemFs::default());
+
+        let flow = flow_for_input(&mut app, &Event::Resize(80, 24), &MemFs::default());
+
+        assert_eq!(flow, Flow::Redraw);
+        assert!(app.is_help_open());
     }
 
     #[test]

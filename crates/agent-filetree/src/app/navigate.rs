@@ -59,7 +59,7 @@ pub const CLOSE_NODE: Action = Action {
     name: "close_node",
     default_keys: &["h"],
     group: "Tree",
-    description: "collapse, or go to the parent",
+    description: "collapse, or go to parent",
 };
 pub const OPEN: Action = Action {
     name: "open",

@@ -231,6 +231,10 @@ pub const MUTED: Style = Style::new().fg(Color::DarkGray);
 /// Patched over a git-ignored row.
 pub const DIMMED: Style = Style::new().fg(Color::DarkGray).add_modifier(Modifier::DIM);
 pub const CURSOR_ROW: Style = Style::new().add_modifier(Modifier::REVERSED);
+/// A group's heading in the help overlay.
+pub const HELP_HEADING: Style = Style::new().add_modifier(Modifier::BOLD);
+/// An action's keys in the help overlay.
+pub const HELP_KEY: Style = Style::new().fg(ACCENT);
 
 #[must_use]
 pub fn activity_color(kind: ActivityKind) -> Color {
