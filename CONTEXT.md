@@ -83,6 +83,14 @@ do. _Avoid_: Jump, focus (Focus is already a term)
 **Name search**: The `/` prompt's search over every file and folder name under the root,
 folders not yet opened included; `n` and `N` reveal its matches. _Avoid_: Find, filter
 
+**Outside change**: A change to a file or folder under the root that the companion learns
+of from the filesystem rather than from an agent's activity, such as an edit in another
+shell, a build's output or a git checkout. _Avoid_: External change, file event
+
+**Shown folder**: The root, or an expanded folder whose ancestors are all expanded: a
+folder whose listing shows as rows, and the only folders the companion watches for outside
+changes. _Avoid_: Open folder, visible folder, watched folder
+
 ### Guards
 
 **Guard**: A user's mark on a path that stops the agent changing it: the guards plugin

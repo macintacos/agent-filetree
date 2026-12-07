@@ -21,6 +21,7 @@ use agent_filetree::preview::Previewer;
 use agent_filetree::search::{SearchLimits, Searcher};
 use agent_filetree::theme::GlyphSet;
 use agent_filetree::tree::{RealFs, ScanLimits, Scanner, SortOrder, Tree};
+use agent_filetree::watch::{self, Backend, Watcher};
 use agent_filetree::{opencode, settings};
 use anyhow::Context;
 use clap::Parser;
@@ -29,7 +30,7 @@ use nix::unistd::Pid;
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 
-use crate::app::{App, Sections};
+use crate::app::{App, AppEvent, Sections};
 use crate::cli::Cli;
 
 /// How long the cursor rests on a file before the preview loads it.
@@ -108,15 +109,31 @@ fn run_tui(cli: &Cli, app: &mut App, service_file: PathBuf) -> anyhow::Result<()
     let (scanner, scan_results) = Scanner::spawn(ScanLimits::DEFAULT, Instant::now);
     event_loop::spawn_scan_results(&mut producers, scan_results, events_tx.clone());
     let (previewer, preview_results) = Previewer::spawn(PREVIEW_DEBOUNCE);
-    event_loop::spawn_preview_results(&mut producers, preview_results, events_tx.clone());
+    producers.spawn_blocking(event_loop::forward(
+        preview_results,
+        events_tx.clone(),
+        AppEvent::Previewed,
+    ));
     let (searcher, search_results) = Searcher::spawn(SearchLimits::DEFAULT, Instant::now);
-    event_loop::spawn_search_results(&mut producers, search_results, events_tx.clone());
+    producers.spawn_blocking(event_loop::forward(
+        search_results,
+        events_tx.clone(),
+        AppEvent::Found,
+    ));
+    let (watcher, changes) =
+        Watcher::spawn(Backend::Native, watch::git_dir(app.root()), Instant::now);
+    producers.spawn_blocking(event_loop::forward(
+        changes,
+        events_tx.clone(),
+        AppEvent::Changed,
+    ));
     // Lives until run_tui returns, after the terminal is restored; dropping it stops each
     // worker, which ends its forwarder.
-    let workers = event_loop::Workers {
+    let mut workers = event_loop::Workers {
         scanner,
         previewer,
         searcher,
+        watcher,
     };
 
     if let Some(pid) = cli.parent_pid {
@@ -139,7 +156,7 @@ fn run_tui(cli: &Cli, app: &mut App, service_file: PathBuf) -> anyhow::Result<()
         EventStream::new(),
         &mut events,
         &mut producers,
-        &workers,
+        &mut workers,
     ));
 
     if let Err(error) = terminal.show_cursor().and(ratatui::try_restore()) {

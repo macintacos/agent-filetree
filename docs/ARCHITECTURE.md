@@ -210,10 +210,25 @@ content search calls after moving the tree cursor onto the hit.
 Name search: `app/search.rs` owns the `/` prompt and its matches. Each query change
 cancels the last walk and queues a `SearchJob` tagged with a new generation; `Searcher`
 (`src/search.rs`) walks that one folder on its own thread with the scanner's
-`tree::walker`, streaming `Found` batches back through `event_loop::spawn_search_results`,
-and batches from an older generation are dropped. `n` and `N` list a pick's folders with
+`tree::walker`, streaming `Found` batches back through `event_loop::forward`, and batches
+from an older generation are dropped. `n` and `N` list a pick's folders with
 `Tree::load_ancestors` so `Tree::row_order` orders it exactly, reveal it with
 `Tree::reveal`, and drop a match the tree cannot reveal, so the count shows what `n` can
 reach. Before each draw, the loop's `event_loop::Workers::submit` queues the walk along
 with the scans and the preview's request, and `main.rs` keeps the workers until the
 terminal is restored.
+
+Outside changes: the library's `watch` module (`src/watch.rs`) watches the folders whose
+listings show, plus the git dir's `HEAD` and `index`. On FSEvents it watches the root
+once, recursively; on inotify and polling it watches each folder on its own and releases
+it when the folder collapses. On inotify `Watcher::rewatch`, which `event_loop::run` calls
+before applying a batch, watches a folder again when the batch names its parent, because a
+folder deleted and made again at the same path is a new inode. A `Watcher` polls instead
+when the native backend cannot start or inotify runs out of watches. One thread batches
+events for 200 ms from the first and sends `Changes`, naming the folder of each changed
+path, back through `event_loop::forward` as `AppEvent::Changed`. `App::apply_changes`
+lists each named folder again with `Tree::relist`, which skips a folder whose listing
+doesn't show and keeps the nodes of entries still there; after lost events it lists every
+shown folder. Before each draw `Workers::submit` hands the watcher `Tree::shown_folders`,
+and expanding a collapsed folder lists it again. Nothing consumes the git signal until
+EXC-2476.

@@ -31,9 +31,10 @@ and draws each frame.
 - **Do no blocking work on the UI loop.** Reading files, scanning folders, running git and
   waiting on the network happen off the loop, which receives their results as messages. A
   blocking call freezes the tree while the agent works.
-- **Listing one folder may run on the loop.** `Tree::expand`, `reveal` and `expand_all`
-  call `Fs::read_dir` synchronously so `reveal` can return a row; recursive walks go
-  through `Scanner`.
+- **Listing shown folders may run on the loop.** `Tree::expand`, `reveal`, `expand_all`
+  and `relist` call `Fs::read_dir` synchronously so `reveal` can return a row and the
+  watcher's batches list each changed folder that shows; recursive walks go through
+  `Scanner`.
 - **Always restore the terminal.** Every exit path, including errors and panics, calls
   `ratatui::try_restore()` so the user's shell gets its normal mode back. Never
   `restore()`, which panics once the pane is gone.
