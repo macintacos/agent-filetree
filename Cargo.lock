@@ -21,7 +21,7 @@ dependencies = [
  "ignore",
  "image",
  "insta",
- "nix 0.29.0",
+ "nix 0.32.0",
  "notify",
  "proptest",
  "ratatui",
