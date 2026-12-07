@@ -251,6 +251,22 @@ pub const HELP_HEADING: Style = Style::new().add_modifier(Modifier::BOLD);
 /// An action's keys in the help overlay.
 pub const HELP_KEY: Style = Style::new().fg(ACCENT);
 
+/// An ANSI palette index as a colour: 0–7 as the named colours, the rest `Color::Indexed`.
+#[must_use]
+pub fn palette(index: u8) -> Color {
+    match index {
+        0 => Color::Black,
+        1 => Color::Red,
+        2 => Color::Green,
+        3 => Color::Yellow,
+        4 => Color::Blue,
+        5 => Color::Magenta,
+        6 => Color::Cyan,
+        7 => Color::Gray,
+        _ => Color::Indexed(index),
+    }
+}
+
 #[must_use]
 pub fn activity_color(kind: ActivityKind) -> Color {
     match kind {
@@ -364,6 +380,13 @@ mod tests {
         for glyph in all {
             assert!(glyph.is_ascii(), "{glyph:?}");
         }
+    }
+
+    #[test]
+    fn palette_names_the_basic_colours_and_indexes_the_rest() {
+        assert_eq!(palette(1), Color::Red);
+        assert_eq!(palette(7), Color::Gray);
+        assert_eq!(palette(9), Color::Indexed(9));
     }
 
     #[test]

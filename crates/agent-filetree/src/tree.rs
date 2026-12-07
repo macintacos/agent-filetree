@@ -16,6 +16,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 
 pub use fs::{DirEntry, EntryKind, Fs, RealFs};
+pub(crate) use scan::looks_binary;
 pub use scan::{
     CancelToken, SCAN_WORKERS, ScanDone, ScanJob, ScanLimits, ScanState, Scanner, Totals,
 };

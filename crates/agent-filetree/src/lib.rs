@@ -5,6 +5,7 @@
 pub mod config;
 pub mod keymap;
 pub mod opencode;
+pub mod preview;
 pub mod settings;
 pub mod theme;
 pub mod tree;

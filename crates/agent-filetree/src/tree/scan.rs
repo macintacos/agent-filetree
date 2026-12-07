@@ -331,12 +331,17 @@ fn count_lines(file: &mut impl Read, buf: &mut [u8], stop: &dyn Fn() -> bool) ->
             return Some(lines);
         }
         let chunk = &buf[..n];
-        if first_chunk && chunk[..n.min(BINARY_SNIFF)].contains(&0) {
+        if first_chunk && looks_binary(chunk) {
             return Some(0);
         }
         first_chunk = false;
         lines += count_newlines(chunk);
     }
+}
+
+/// Whether a file starting with `start` is binary: a NUL within its first 8 KiB.
+pub(crate) fn looks_binary(start: &[u8]) -> bool {
+    start[..start.len().min(BINARY_SNIFF)].contains(&0)
 }
 
 fn count_newlines(chunk: &[u8]) -> u64 {

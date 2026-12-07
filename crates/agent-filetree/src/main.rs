@@ -162,7 +162,7 @@ fn load_config(text: &str) -> Result<Sections, toml::de::Error> {
     config.section::<settings::Tree>()?;
     config.section::<settings::Shimmer>()?;
     config.section::<settings::AutoCollapse>()?;
-    config.section::<settings::Preview>()?;
+    config.section::<agent_filetree::preview::Preview>()?;
     config.section::<settings::Editor>()?;
     config.finish()?;
 
@@ -220,7 +220,7 @@ mod tests {
             settings::Tree::NAME,
             settings::Shimmer::NAME,
             settings::AutoCollapse::NAME,
-            settings::Preview::NAME,
+            agent_filetree::preview::Preview::NAME,
             settings::Editor::NAME,
         ];
         expected.sort_unstable();
@@ -231,7 +231,7 @@ mod tests {
         assert_default::<settings::Tree>(defaults);
         assert_default::<settings::Shimmer>(defaults);
         assert_default::<settings::AutoCollapse>(defaults);
-        assert_default::<settings::Preview>(defaults);
+        assert_default::<agent_filetree::preview::Preview>(defaults);
         assert_default::<settings::Editor>(defaults);
     }
 

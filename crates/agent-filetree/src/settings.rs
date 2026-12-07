@@ -97,27 +97,6 @@ impl Section for AutoCollapse {
     const NAME: &'static str = "auto_collapse";
 }
 
-/// `[preview]`: where the preview pane opens. Read by EXC-2487.
-#[derive(Debug, Default, Deserialize, PartialEq, Eq)]
-#[serde(default, deny_unknown_fields)]
-pub struct Preview {
-    pub position: PreviewPosition,
-}
-
-impl Section for Preview {
-    const NAME: &'static str = "preview";
-}
-
-/// Where the preview opens; `Auto` picks by pane width.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum PreviewPosition {
-    #[default]
-    Auto,
-    Below,
-    Beside,
-}
-
 /// `[editor]`: the program the editor key runs. Read by EXC-2493.
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
@@ -158,8 +137,6 @@ enabled = false
 [auto_collapse]
 enabled = true
 delay_seconds = 3
-[preview]
-position = \"beside\"
 [editor]
 command = \"hx\"
 ";
@@ -189,12 +166,6 @@ command = \"hx\"
             }
         );
         assert_eq!(
-            config.section::<Preview>().unwrap(),
-            Preview {
-                position: PreviewPosition::Beside
-            }
-        );
-        assert_eq!(
             config.section::<Editor>().unwrap(),
             Editor {
                 command: "hx".to_owned()
@@ -209,7 +180,6 @@ command = \"hx\"
             error::<Theme>("[theme]\nglyphs = \"bogus\"\n"),
             error::<Tree>("[tree]\ncolumns = [\"date\"]\n"),
             error::<AutoCollapse>("[auto_collapse]\ndelay_seconds = 0\n"),
-            error::<Preview>("[preview]\nposition = \"left\"\n"),
             error::<Shimmer>("[shimmer]\nenabled = \"yes\"\n"),
             error::<Editor>("[editor]\ncommand = 3\n"),
         ];
