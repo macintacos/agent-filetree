@@ -182,7 +182,7 @@ event source adds an `AppEvent` variant, spawns its producer into the loop's `Jo
 holding a `Sender` clone, and maps the variant in `flow_for_event`; a producer that fails
 ends the loop with an error. The log goes to
 `${XDG_STATE_HOME:-~/.local/state}/agent-filetree/logs/`. The rest of Phase 5 lands in
-EXC-2469 and EXC-2470.
+EXC-2469.
 
 With `--pane`, `focus::follow_pane` (`src/focus.rs`) reads the pane's Focus from the
 reporter's socket, reconnecting every 300 ms, and between connections falls back to the

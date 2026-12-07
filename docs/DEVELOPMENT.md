@@ -1,8 +1,8 @@
 # Development
 
-This guide covers setting up the repo, running its checks, and trying the companion
-against a private OpenCode server. The repo uses mise for tools and tasks, and hk for
-linters, formatters and git hooks.
+This guide covers setting up the repo, running its checks, trying the companion on your
+own OpenCode sessions, and running it against a private OpenCode server. The repo uses
+mise for tools and tasks, and hk for linters, formatters and git hooks.
 
 ## Setup
 
@@ -17,6 +17,34 @@ mise run setup
 crates with `cargo fetch --locked`, and runs `bun install --frozen-lockfile` in each
 plugin under `plugins/opencode/`.
 
+## Try it
+
+To run the companion beside your own OpenCode sessions, run these from the repo root in a
+Rex pane:
+
+```bash
+mise run install
+mise run try
+```
+
+`mise run install` builds the companion with
+`cargo install --locked --path crates/agent-filetree`, which puts `agent-filetree` in
+cargo's bin dir, `~/.cargo/bin` by default, so that dir must be on your `PATH`. It then
+prints the reporter's and the guards plugin's directories and which config each belongs
+in.
+
+`mise run try` starts an OpenCode TUI on your shared service with this repo's reporter
+loaded through `OPENCODE_CLI_CONFIG_CONTENT`. It writes no config, and the shared service
+never reads the CLI config, so the service is neither reconfigured nor restarted. In the
+TUI, `/filetree` or `<leader>d` opens the companion in a split beside it. `try` refuses to
+run when `agent-filetree` is not on `PATH`, or when your `opencode` CLI's version differs
+from the shared service's. Arguments after `--` go to `opencode`, so
+`mise run try -- --server <url>` targets a private server instead.
+
+The guards plugin is a server plugin, so `try` can't load it into your shared service. To
+try guards, use the private server in § Running against a private OpenCode server, which
+loads guards and exports the reporter's config to the command it runs.
+
 ## Tasks
 
 | Task | What it runs |
@@ -24,21 +52,24 @@ plugin under `plugins/opencode/`.
 | `mise run check` | `setup`, then `docs-map`, `scrub`, `lint` and `test`; run it before you open a PR |
 | `mise run lint` | every linter, through `hk check --all` |
 | `mise run format` | every formatter, through `hk fix --all --no-stage` |
-| `mise run test` | the Rust and Bun test suites, then `docs-map-test` and `scrub-test` |
+| `mise run test` | the Rust and Bun test suites, then `docs-map-test`, `scrub-test` and `try-test` |
 | `mise run docs-map` | checks every doc is on the doc landscape and every crate and plugin is named in `docs/ARCHITECTURE.md` |
 | `mise run docs-map-test` | the docs-map check's own tests |
 | `mise run scrub` | checks every file under `tests/fixtures/` for home paths, email addresses, credentials, git remote URLs and the patterns in `.scrub-patterns` |
 | `mise run scrub-test` | the scrub check's own tests |
+| `mise run try-test` | the try task's own tests, against a stub `opencode` |
+| `mise run install` | `cargo install --locked` of the companion, then the plugin directories and where each goes |
+| `mise run try` | an OpenCode TUI on your shared service with this repo's reporter loaded; local only |
 | `mise run opencode-sandbox` | a throwaway private `opencode serve` with the guards plugin loaded; local only |
 | `mise run opencode-turn` | one cheap-model `opencode run` turn inside the sandbox, printing its NDJSON; local only |
 | `mise run test-opencode` | the live test: one turn in a fresh sandbox must emit tool events on its SSE stream, three guard turns must be denied or asked, and the companion must stream live events through `--service-file` on a fifth turn; local only, not part of `check` or CI |
 
 ## Running against a private OpenCode server
 
-Never run the companion or a test against your shared OpenCode service. Use a private
-`opencode serve` instead, started by `mise run opencode-sandbox`. It needs an `opencode`
-CLI whose version matches your shared service's, and exits 1 before starting anything if
-they differ.
+Never run a test or a spike against your shared OpenCode service; `mise run try` is the
+one task that attaches to it, and only to read. Use a private `opencode serve` instead,
+started by `mise run opencode-sandbox`. It needs an `opencode` CLI whose version matches
+your shared service's, and exits 1 before starting anything if they differ.
 
 The sandbox starts the server in a temp root with its own XDG config and state dirs, loads
 the guards plugin into its config and denies skills, generates the server's password, and
@@ -117,8 +148,9 @@ there too, and so are errors that end the companion.
 OpenCode loads the reporter, a TUI plugin, from the `plugins` list in your global
 `cli.json` or in `OPENCODE_CLI_CONFIG_CONTENT`. To try this repo's reporter without
 editing your global `cli.json`, set that variable to a config that lists its directory.
-`mise run opencode-sandbox` sets it for the command it runs. To set it by hand, set it for
-one command only and start a standalone TUI, so it never attaches to your shared service:
+`mise run try` sets it for the TUI it starts, and `mise run opencode-sandbox` for the
+command it runs. To set it by hand, set it for one command only and start a standalone
+TUI, so it never attaches to your shared service:
 
 ```bash
 OPENCODE_CLI_CONFIG_CONTENT='{"plugins":["/path/to/agent-filetree/plugins/opencode/reporter"]}' opencode --standalone
