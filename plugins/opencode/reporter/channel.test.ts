@@ -24,7 +24,7 @@ const focus: Focus = {
   at: 1796585746746,
   multiplexer: "rex",
 };
-const home: Focus = { ...focus, sessionId: null, rootSessionId: null, at: focus.at + 1 };
+const homeFocus: Focus = { ...focus, sessionId: null, rootSessionId: null, at: focus.at + 1 };
 const line = (f: Focus) => `${JSON.stringify(f)}\n`;
 const mode = (path: string) => statSync(path).mode & 0o777;
 
@@ -74,8 +74,8 @@ describe("on disk", () => {
   test("writeStateFile replaces the file atomically with one 0600 line", () => {
     const path = join(root, "pane.json");
     writeStateFile(path, focus);
-    writeStateFile(path, home);
-    expect(readFileSync(path, "utf8")).toBe(line(home));
+    writeStateFile(path, homeFocus);
+    expect(readFileSync(path, "utf8")).toBe(line(homeFocus));
     expect(mode(path)).toBe(0o600);
     expect(existsSync(`${path}.tmp`)).toBe(false);
   });
@@ -109,9 +109,9 @@ describe("on disk", () => {
     test("publishes each focus to the state file and every client", async () => {
       const channel = await open();
       const client = await connected(paths().socket);
-      channel.publish(home);
-      expect(await nextLine(client)).toBe(JSON.stringify(home));
-      expect(readFileSync(paths().stateFile, "utf8")).toBe(line(home));
+      channel.publish(homeFocus);
+      expect(await nextLine(client)).toBe(JSON.stringify(homeFocus));
+      expect(readFileSync(paths().stateFile, "utf8")).toBe(line(homeFocus));
       expect(mode(paths().stateFile)).toBe(0o600);
       client.destroy();
       channel.close();
@@ -121,8 +121,8 @@ describe("on disk", () => {
       const unwritable = { ...paths(), stateFile: join(root, "missing", "pane.json") };
       const channel = await openChannel(unwritable, () => last);
       const client = await connected(paths().socket);
-      channel.publish(home);
-      expect(await nextLine(client)).toBe(JSON.stringify(home));
+      channel.publish(homeFocus);
+      expect(await nextLine(client)).toBe(JSON.stringify(homeFocus));
       client.destroy();
       channel.close();
     });
@@ -149,8 +149,8 @@ describe("on disk", () => {
     test("a reopened channel sends a new client the last focus", async () => {
       last = focus;
       const first = await open();
-      const old = await connected(paths().socket);
-      const closed = new Promise((resolve) => old.once("close", resolve));
+      const firstClient = await connected(paths().socket);
+      const closed = new Promise((resolve) => firstClient.once("close", resolve));
       first.close();
       await closed;
 

@@ -28,9 +28,9 @@ export function stateDir(xdgStateHome: string | undefined, home: string): string
 
 /** Names both files after the pane id made file-safe, or after a hash of it when the socket path would be too long. Throws when even the hashed path is too long. */
 export function channelPaths(dir: string, pane: string): ChannelPaths {
-  const safe = pane.replace(/[^A-Za-z0-9_.-]/g, "_");
-  const fits = Buffer.byteLength(join(dir, `${safe}.sock`)) <= MAX_SOCKET_PATH_BYTES;
-  const name = fits ? safe : createHash("sha256").update(pane).digest("hex").slice(0, 16);
+  const fileSafePane = pane.replace(/[^A-Za-z0-9_.-]/g, "_");
+  const fits = Buffer.byteLength(join(dir, `${fileSafePane}.sock`)) <= MAX_SOCKET_PATH_BYTES;
+  const name = fits ? fileSafePane : createHash("sha256").update(pane).digest("hex").slice(0, 16);
 
   const socket = join(dir, `${name}.sock`);
   if (Buffer.byteLength(socket) > MAX_SOCKET_PATH_BYTES) {
