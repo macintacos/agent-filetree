@@ -73,11 +73,11 @@ impl View {
     /// Scrolls the least needed to show `row`, dragging the cursor only as far as it must to
     /// stay on screen.
     pub(super) fn show(&mut self, row: usize, len: usize) {
-        let last = self.offset + self.height.get() - 1;
+        let last_shown = self.offset + self.height.get() - 1;
         if row < self.offset {
             self.scroll(Direction::Up, self.offset - row, len);
-        } else if row > last {
-            self.scroll(Direction::Down, row - last, len);
+        } else if row > last_shown {
+            self.scroll(Direction::Down, row - last_shown, len);
         }
     }
 

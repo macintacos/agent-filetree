@@ -122,10 +122,11 @@ fn sheen(area: Rect, age: Duration) -> Option<Rect> {
 
     let sweep = theme::SHEEN_SWEEP.as_millis();
     let travel = u128::from(area.width.saturating_add(theme::SHEEN_WIDTH));
-    let end = u16::try_from(travel * (age.as_millis() % sweep) / sweep).unwrap_or(u16::MAX);
+    let leading_edge =
+        u16::try_from(travel * (age.as_millis() % sweep) / sweep).unwrap_or(u16::MAX);
 
-    let start = end.saturating_sub(theme::SHEEN_WIDTH);
-    let end = end.min(area.width);
+    let start = leading_edge.saturating_sub(theme::SHEEN_WIDTH);
+    let end = leading_edge.min(area.width);
 
     (start < end).then(|| Rect::new(area.x + start, area.y, end - start, 1))
 }
@@ -1261,12 +1262,12 @@ mod tests {
     #[test]
     fn the_sheen_crosses_the_row() {
         let area = Rect::new(0, 0, 20, 1);
-        let at = |ms| sheen(area, Duration::from_millis(ms));
-        assert_eq!(at(0), None);
-        assert_eq!(at(500), Some(Rect::new(8, 0, 4, 1)));
-        assert_eq!(at(999), Some(Rect::new(19, 0, 1, 1)));
-        assert_eq!(at(1500), Some(Rect::new(8, 0, 4, 1)));
-        assert_eq!(at(2000), None);
+        let sheen_at = |ms| sheen(area, Duration::from_millis(ms));
+        assert_eq!(sheen_at(0), None);
+        assert_eq!(sheen_at(500), Some(Rect::new(8, 0, 4, 1)));
+        assert_eq!(sheen_at(999), Some(Rect::new(19, 0, 1, 1)));
+        assert_eq!(sheen_at(1500), Some(Rect::new(8, 0, 4, 1)));
+        assert_eq!(sheen_at(2000), None);
     }
 
     #[test]

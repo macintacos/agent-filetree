@@ -166,12 +166,12 @@ impl App {
         }
 
         let keep = self.cursor_node();
-        let cursor = keep
+        let user_cursor = keep
             .filter(|_| !self.shimmer.cursor_followed)
             .map(|id| self.tree.path(id));
 
         for folder in due {
-            if cursor
+            if user_cursor
                 .as_ref()
                 .is_some_and(|cursor| cursor != &folder && cursor.starts_with(&folder))
             {
@@ -265,7 +265,7 @@ impl App {
     /// and records the folders the reveal opened while auto-collapse is on.
     fn reveal_lit(&mut self, lit: &[(PathBuf, u64)], fs: &impl Fs) {
         let keep = self.cursor_node();
-        let mut revealed = false;
+        let mut tree_changed = false;
 
         for (path, at) in lit {
             if self.shimmer.revealed.get(path) == Some(at) {
@@ -276,13 +276,13 @@ impl App {
                 if let Err(error) = self.tree.reveal(path, fs) {
                     tracing::warn!(path = %path.display(), %error, "revealing a touched file failed");
                 }
-                revealed = true;
+                tree_changed = true;
             }
             self.note_opened(path, closed, *at);
             self.shimmer.revealed.insert(path.clone(), *at);
         }
 
-        if revealed {
+        if tree_changed {
             self.refresh_rows(keep);
         }
     }
@@ -304,9 +304,9 @@ impl App {
             }
         }
 
-        for (folder, last) in opened {
+        for (folder, last_touch) in opened {
             if path.starts_with(folder) {
-                *last = (*last).max(at);
+                *last_touch = (*last_touch).max(at);
             }
         }
     }
@@ -323,15 +323,17 @@ impl App {
         if self.is_preview_visible() {
             return;
         }
-        let row = lit.iter().rev().find_map(|(path, _)| {
+        let newest_lit_row = lit.iter().rev().find_map(|(path, _)| {
             let id = self.tree.find(path)?;
             self.rows.iter().position(|row| row.id == id)
         });
-        let Some(row) = row else { return };
+        let Some(newest_lit_row) = newest_lit_row else {
+            return;
+        };
 
-        let before = self.view.cursor();
-        self.view.show(row, self.rows.len());
-        self.shimmer.cursor_followed |= self.view.cursor() != before;
+        let cursor_before = self.view.cursor();
+        self.view.show(newest_lit_row, self.rows.len());
+        self.shimmer.cursor_followed |= self.view.cursor() != cursor_before;
     }
 
     /// The shown family's touches by absolute path, while the shimmer is on.
