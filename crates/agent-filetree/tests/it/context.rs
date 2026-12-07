@@ -1,7 +1,13 @@
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use agent_filetree::opencode::{ContextDone, ContextError, ContextJob, send_context};
+use agent_filetree::opencode::{
+    self, Client, ConnectionState, ContextDone, ContextError, ContextJob, ServiceFile,
+    StreamLimits, Update, context_entry, send_context,
+};
+use reqwest::Method;
+use serde_json::Value;
 use tokio::sync::mpsc;
 use tokio::time::timeout;
 
@@ -155,4 +161,101 @@ async fn keeps_the_password_out_of_failures() {
         assert_eq!(done, ContextDone::Failed(expected));
         assert_secret_absent(&format!("{done:?}"), PASSWORD);
     }
+}
+
+async fn create_session(service_file: &Path, directory: &Path) -> String {
+    let client =
+        Client::new(&ServiceFile::parse(&std::fs::read(service_file).unwrap()).unwrap()).unwrap();
+    let body = serde_json::json!({ "location": { "directory": directory } });
+    let created = client
+        .request(Method::POST, "/api/session")
+        .header("content-type", "application/json")
+        .body(body.to_string())
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    let created: Value = serde_json::from_slice(&created).unwrap();
+
+    created["data"]["id"].as_str().unwrap().to_owned()
+}
+
+fn instructions_updated(update: &Update, session: &str) -> bool {
+    matches!(update, Update::Event(event)
+        if event["type"] == "session.instructions.updated"
+            && event["data"]["sessionID"] == session
+            && event["data"]["delta"].get("api/agent-filetree").is_some())
+}
+
+#[tokio::test]
+#[ignore = "live: needs the private OpenCode server that mise run test-opencode starts"]
+async fn a_send_reaches_the_session_stream() {
+    let service_file = PathBuf::from(
+        std::env::var("OPENCODE_SANDBOX_SERVICE_FILE")
+            .expect("run it through mise run test-opencode"),
+    );
+    let dir = PathBuf::from(
+        std::env::var("OPENCODE_SANDBOX_DIR").expect("run it through mise run test-opencode"),
+    );
+    let (updates_tx, mut updates) = mpsc::channel(64);
+    tokio::spawn(opencode::follow(
+        service_file.clone(),
+        StreamLimits::DEFAULT,
+        updates_tx,
+    ));
+    while !matches!(
+        timeout(WAIT, updates.recv())
+            .await
+            .expect("never connected"),
+        Some(Update::State(ConnectionState::Connected { .. }))
+    ) {}
+
+    let session = create_session(&service_file, &dir).await;
+    std::fs::write(dir.join("note.txt"), "plum\n").unwrap();
+    let (jobs, mut done) = start_sending(&service_file);
+    jobs.send(ContextJob::Put {
+        session: session.clone(),
+        text: context_entry(&[dir.join("note.txt")], &dir),
+        files: 1,
+    })
+    .unwrap();
+    assert_eq!(
+        next(&mut done).await,
+        ContextDone::Attached {
+            session: session.clone(),
+            files: 1
+        }
+    );
+
+    let turn_session = session.clone();
+    let turn = tokio::task::spawn_blocking(move || {
+        Command::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../.mise/tasks/opencode-turn"
+        ))
+        .args(["--session", &turn_session, "Reply with only the word ok."])
+        .stdout(Stdio::null())
+        .status()
+    });
+    timeout(Duration::from_secs(30), async {
+        while let Some(update) = updates.recv().await {
+            if instructions_updated(&update, &session) {
+                return;
+            }
+        }
+        panic!("follow stopped");
+    })
+    .await
+    .expect("no session.instructions.updated for the session in time");
+    assert!(turn.await.unwrap().unwrap().success(), "the turn failed");
+
+    jobs.send(ContextJob::Remove {
+        session: session.clone(),
+    })
+    .unwrap();
+    assert_eq!(next(&mut done).await, ContextDone::Cleared { session });
 }
