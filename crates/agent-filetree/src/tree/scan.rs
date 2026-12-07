@@ -131,7 +131,7 @@ impl Scanner {
                 let shutdown = shutdown.clone();
                 let clock = clock.clone();
                 thread::spawn(move || {
-                    work(
+                    run_worker(
                         &queue,
                         &results,
                         limits,
@@ -172,7 +172,7 @@ impl Drop for Scanner {
     }
 }
 
-fn work(
+fn run_worker(
     queue: &Mutex<Receiver<ScanJob>>,
     results: &Sender<ScanDone>,
     limits: ScanLimits,
@@ -307,7 +307,7 @@ fn scan_folder(dir: &Path, stop: &dyn Fn() -> bool) -> Scan {
 /// The `\n` count, 0 for binary content or a failed read, `None` when stopped.
 fn count_lines(file: &mut impl Read, buf: &mut [u8], stop: &dyn Fn() -> bool) -> Option<u64> {
     let mut lines = 0;
-    let mut first = true;
+    let mut first_chunk = true;
 
     loop {
         if stop() {
@@ -320,10 +320,10 @@ fn count_lines(file: &mut impl Read, buf: &mut [u8], stop: &dyn Fn() -> bool) ->
             return Some(lines);
         }
         let chunk = &buf[..n];
-        if first && chunk[..n.min(BINARY_SNIFF)].contains(&0) {
+        if first_chunk && chunk[..n.min(BINARY_SNIFF)].contains(&0) {
             return Some(0);
         }
-        first = false;
+        first_chunk = false;
         lines += count_newlines(chunk);
     }
 }
@@ -407,7 +407,7 @@ mod tests {
         jobs.send(live).unwrap();
         drop(jobs);
 
-        work(
+        run_worker(
             &Mutex::new(queue),
             &results,
             ScanLimits::DEFAULT,

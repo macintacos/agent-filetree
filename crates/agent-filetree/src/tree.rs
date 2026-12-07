@@ -183,7 +183,7 @@ impl Tree {
     /// The node's absolute path: `root()` joined with its root-relative path.
     #[must_use]
     pub fn path(&self, id: NodeId) -> PathBuf {
-        self.root.join(self.relative(id))
+        self.root.join(self.relative_path(id))
     }
 
     /// Finds a loaded node by its root-relative path, or an absolute path under the root
@@ -238,7 +238,7 @@ impl Tree {
     pub fn expand_all(&mut self, fs: &impl Fs) -> io::Result<()> {
         let mut queue: VecDeque<(NodeId, usize)> =
             self.children(ROOT).iter().map(|&id| (id, 0)).collect();
-        let mut expanded = 0;
+        let mut expanded_count = 0;
         let mut first_err = None;
 
         while let Some((id, depth)) = queue.pop_front() {
@@ -248,14 +248,14 @@ impl Tree {
             }
 
             if !node.expanded {
-                if expanded == EXPAND_ALL_MAX_FOLDERS {
+                if expanded_count == EXPAND_ALL_MAX_FOLDERS {
                     break;
                 }
                 if let Err(err) = self.expand(id, fs) {
                     first_err.get_or_insert(err);
                     continue;
                 }
-                expanded += 1;
+                expanded_count += 1;
             }
 
             if depth < EXPAND_ALL_MAX_DEPTH {
@@ -393,7 +393,7 @@ impl Tree {
     pub fn set_git_statuses(&mut self, statuses: HashMap<PathBuf, GitStatus>) {
         self.statuses = statuses;
         for id in 1..self.nodes.len() {
-            let status = self.statuses.get(&self.relative(NodeId(id))).copied();
+            let status = self.statuses.get(&self.relative_path(NodeId(id))).copied();
             self.nodes[id].git_status = status;
         }
 
@@ -409,7 +409,7 @@ impl Tree {
     }
 
     fn load(&mut self, dir: NodeId, fs: &impl Fs) -> io::Result<()> {
-        let dir_relative = self.relative(dir);
+        let dir_relative = self.relative_path(dir);
         let dir_path = self.root.join(&dir_relative);
         let entries = fs.read_dir(&dir_path)?;
 
@@ -419,7 +419,7 @@ impl Tree {
                 EntryKind::File => Kind::File,
                 EntryKind::Dir => Kind::Dir,
                 EntryKind::Symlink { link } => {
-                    let target = self.classify(&dir_path.join(&entry.name), fs);
+                    let target = self.symlink_target(&dir_path.join(&entry.name), fs);
                     Kind::Symlink { link, target }
                 }
             };
@@ -443,7 +443,7 @@ impl Tree {
         Ok(())
     }
 
-    fn classify(&self, link: &Path, fs: &impl Fs) -> SymlinkTarget {
+    fn symlink_target(&self, link: &Path, fs: &impl Fs) -> SymlinkTarget {
         match fs.canonicalize(link) {
             Err(_) => SymlinkTarget::Broken,
             Ok(target) if target.starts_with(&self.canonical_root) => SymlinkTarget::InRoot,
@@ -471,7 +471,7 @@ impl Tree {
             .find(|&id| self.node(id).name == name)
     }
 
-    fn relative(&self, id: NodeId) -> PathBuf {
+    fn relative_path(&self, id: NodeId) -> PathBuf {
         let mut names = Vec::new();
         let mut current = id;
         while let Some(parent) = self.node(current).parent {
