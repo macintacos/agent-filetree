@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use agent_filetree::keymap::Action;
-use agent_filetree::preview::{Content, PreviewDone, PreviewJob, PreviewPosition};
+use agent_filetree::preview::{Content, PreviewDone, PreviewJob, PreviewKind, PreviewPosition};
 use agent_filetree::tree::{CancelToken, Kind, SymlinkTarget};
 use ratatui_image::picker::Picker;
 use ratatui_image::protocol::StatefulProtocol;
@@ -271,6 +271,7 @@ impl App {
         let cancel = CancelToken::new();
         self.preview.request = Some(PreviewJob {
             path: path.clone(),
+            kind: PreviewKind::File,
             cancel: cancel.clone(),
         });
         self.preview.target = Some(Target::Loading { path, line, cancel });
@@ -409,6 +410,7 @@ pub(super) mod tests {
     fn done(path: PathBuf, count: usize) -> PreviewDone {
         PreviewDone {
             path,
+            kind: PreviewKind::File,
             content: lines(count),
         }
     }
@@ -493,6 +495,7 @@ pub(super) mod tests {
         });
         app.apply_preview(PreviewDone {
             path: cursor_path(&app),
+            kind: PreviewKind::File,
             content: Arc::new(picture),
         });
         assert!(app.preview_image().is_some());
