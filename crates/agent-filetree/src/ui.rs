@@ -47,14 +47,18 @@ use crate::ui::tree_view::TreeView;
 /// and `App::set_preview_viewport`, and the tree area, less the list, and the preview's area
 /// with `App::set_areas`, so clicks and the wheel know what they hit.
 pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
-    let [header, branch, tree, feed, footer] = Layout::vertical([
+    let [header, branch, body, footer] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(u16::from(app.repo().is_some())),
         Constraint::Fill(1),
-        Constraint::Length(app.feed_rows(frame.area().height)),
         Constraint::Length(1),
     ])
     .areas(frame.area());
+    let [tree, feed] = Layout::vertical([
+        Constraint::Fill(1),
+        Constraint::Length(app.feed_rows(body.height)),
+    ])
+    .areas(body);
 
     draw_header(frame, app, header);
     if let Some(repo) = app.repo() {
@@ -987,6 +991,19 @@ mod tests {
         };
         flow_for_event(&mut app, AppEvent::GitRead(read), &test_fs::fixture_fs());
         app
+    }
+
+    #[test]
+    fn in_a_repo_a_feed_taller_than_the_pane_leaves_the_branch_and_a_tree_row() {
+        let mut app = in_repo(Head::Branch("main".into()), None, 0);
+        app.set_viewport(28);
+        press(&mut app, "20<C-w>+");
+
+        let text = render(&mut app).backend().to_string();
+
+        let rows: Vec<&str> = text.lines().collect();
+        assert!(rows[1].contains("main"), "{text}");
+        assert!(rows[2].contains(".git"), "{text}");
     }
 
     #[test]
