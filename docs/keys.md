@@ -110,9 +110,9 @@ starts with `1` to `9`, so `0` alone is a key.
 
 Counts apply to the Move actions, `n` and `N`, `J` and `K`, and `<C-w>+` and `<C-w>-`;
 other actions ignore them. A count moves `j`, `k`, `J` and `K` that many rows, and makes
-`<C-e>` and `<C-y>` scroll that many rows. On `<C-d>` or `<C-u>`, a count scrolls that
-many rows for that press only. `<Esc>` after typed keys or a count cancels them instead of
-clearing the marks.
+`<C-e>` and `<C-y>` scroll that many rows. A count sends `gg` and `G` to that row, so
+`10G` goes to row 10. On `<C-d>` or `<C-u>`, a count scrolls that many rows for that press
+only. `<Esc>` after typed keys or a count cancels them instead of clearing the marks.
 
 ## The preview
 
@@ -139,9 +139,9 @@ In the hits list that `g/` opens:
 - The Move keys move between hits.
 - `l` or `<CR>` reveals the hit's file in the tree and opens the preview at its line,
   leaving the list open.
-- `q`, `h` or `<Esc>` closes the list.
+- `q`, `<C-c>`, `h` or `<Esc>` closes the list.
 - The mark and copy keys act on the tree's cursor row.
-- `<Tab>` does nothing.
+- `<Tab>` and `<C-w>w` do nothing.
 - Every other key works as usual.
 
 ## Jump picker

@@ -2,8 +2,8 @@
 
 agent-filetree is a live file tree that sits in a Rex split beside OpenCode and follows
 what your coding agent reads, edits and runs. It is for people who run OpenCode inside
-Rex, the terminal it splits panes in. It works with OpenCode today; Claude Code support
-isn't built yet.
+Rex, the terminal multiplexer whose split it opens in. It works with OpenCode today;
+Claude Code support isn't built yet.
 
 ## What it does
 
@@ -25,7 +25,8 @@ You need:
 - Rex: the toggle opens the companion in a Rex split.
 - OpenCode 2.4.5. Other versions run, but the companion's header flags them `untested`.
 - [rustup](https://rustup.rs): `rust-toolchain.toml` pins the Rust version.
-- Optionally, [mise](https://mise.jdx.dev), for `mise run install` and `mise run try`.
+- Optionally, [mise](https://mise.jdx.dev), for `mise run install` and `mise run try`, and
+  [jq](https://jqlang.org), which `mise run try` needs.
 
 Then:
 
@@ -37,9 +38,11 @@ Then:
    cd agent-filetree
    ```
 
-2. Install the companion with mise, which also prints both plugin directories:
+2. Install the companion with mise, which also prints both plugin directories. Trust the
+   clone's mise config first, because mise won't run a cloned repo's tasks until you do:
 
    ```bash
+   mise trust
    mise run install
    ```
 
@@ -58,7 +61,7 @@ Then:
    agent-filetree --version
    ```
 
-   It prints `agent-filetree 0.1.0`.
+   It prints its version, such as `agent-filetree 0.1.0`.
 
 ## Register the plugins
 
@@ -117,7 +120,8 @@ The guards plugin is optional: it denies the agent's edits to the paths you guar
 ```
 
 Use the global file, not a project's, because OpenCode gives each directory its own plugin
-instance. Restart your OpenCode service to load it.
+instance, and a project's plugins see only sessions there. Restart your OpenCode service
+to load it.
 
 ## Try it without registering
 
@@ -128,8 +132,9 @@ mise run try
 ```
 
 It opens an OpenCode TUI on your usual OpenCode service, with the reporter loaded through
-`OPENCODE_CLI_CONFIG_CONTENT`. It writes no config. It refuses when `agent-filetree` isn't
-on `PATH`, or when your `opencode` CLI's version differs from your service's.
+`OPENCODE_CLI_CONFIG_CONTENT`. It writes no config. The TUI starts in the clone, because
+mise runs tasks there. It refuses when `agent-filetree` isn't on `PATH`, when `jq` isn't,
+or when your `opencode` CLI's version differs from your service's.
 
 Without mise, run the same thing by hand, with your clone's path:
 
@@ -252,8 +257,9 @@ does, and the action's name, which you use to remap it.
 | `?` | show the keys | `help` |
 | `q`, `<C-c>` | quit | `quit` |
 
-`?` shows these keys in the companion. [docs/keys.md](docs/keys.md) adds counts, the keys
-of the search prompts, the jump picker and the feed, the mouse, and how to remap a key.
+`?` shows these keys in the companion. [docs/keys.md](docs/keys.md) adds the keys outside
+these tables: counts, prompts, the jump picker, the hits list, the feed and the mouse.
+[Key actions](docs/config.md#key-actions) shows how to remap them.
 
 ## Configuration
 
@@ -295,14 +301,15 @@ position = "below"
   directory to the `PATH` OpenCode starts with, or set the reporter's `command` option to
   the binary's absolute path.
 - **The header says `no OpenCode service`.** The companion finds OpenCode through
-  `${XDG_STATE_HOME:-~/.local/state}/opencode/service.json`, and that file doesn't exist.
-  Start OpenCode. The companion keeps retrying.
+  `${XDG_STATE_HOME:-~/.local/state}/opencode/service.json`, and that file is missing or
+  unreadable. Start OpenCode. The companion keeps retrying.
 - **The header says `reconnecting`.** The service file names a server that no longer
   answers. Restart your OpenCode service. The companion rereads the file on every attempt.
-- **The tree stopped following after OpenCode was killed.** A killed TUI leaves a stale
-  socket, `${XDG_STATE_HOME:-~/.local/state}/agent-filetree/block_<uuid>.sock`, behind.
-  Start OpenCode again in that pane: the reporter replaces the socket, and the companion
-  reconnects. `nc -U` on the socket prints what the pane publishes.
+- **The companion closed when OpenCode was killed.** The companion quits with the TUI that
+  opened it. Start OpenCode again and run `/filetree`. The killed TUI leaves a stale
+  socket, `${XDG_STATE_HOME:-~/.local/state}/agent-filetree/block_<uuid>.sock`, behind,
+  and the next start replaces it. `nc -U` on a socket prints what its pane publishes; a
+  refused connection marks it stale.
 
 The companion's logs are in `${XDG_STATE_HOME:-~/.local/state}/agent-filetree/logs/`.
 

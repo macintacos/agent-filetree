@@ -385,6 +385,8 @@ mod tests {
     use super::{app, load_config, resolve_root};
 
     const CONFIG_DOC: &str = include_str!("../../../docs/config.md");
+    const KEYS_DOC: &str = include_str!("../../../docs/keys.md");
+    const README: &str = include_str!("../../../README.md");
 
     /// The toml block under `## Defaults` in docs/config.md.
     fn documented_defaults() -> &'static str {
@@ -437,7 +439,7 @@ mod tests {
             .split_once("## Key actions")
             .expect("a ## Key actions section");
 
-        for action in super::app::actions() {
+        for action in app::actions() {
             let name = action.name;
             assert!(keymap.contains_key(name), "[keymap] lacks {name}");
             assert!(
@@ -447,39 +449,48 @@ mod tests {
         }
     }
 
-    const KEYS_DOC: &str = include_str!("../../../docs/keys.md");
-    const README: &str = include_str!("../../../README.md");
+    /// The table rows of `doc` that start with a backticked cell: its key-action rows.
+    fn action_rows(doc: &str) -> Vec<&str> {
+        doc.lines().filter(|line| line.starts_with("| `")).collect()
+    }
 
-    /// Asserts `doc` has a table row for every key action: a line whose last cell is the
-    /// action's name in backticks, holding its overlay description and each default key.
+    /// Asserts `doc` holds exactly one `| Keys | Does | Action |` row per key action, as the
+    /// code defines it, and no other action rows.
+    #[track_caller]
     fn assert_lists_every_action(doc_name: &str, doc: &str) {
-        for action in super::app::actions() {
-            let name = action.name;
-            let cell = format!("`{name}`");
-            let row = doc
-                .lines()
-                .find(|line| {
-                    line.split('|').map(str::trim).rfind(|c| !c.is_empty()) == Some(cell.as_str())
-                })
-                .unwrap_or_else(|| panic!("{doc_name} lacks a row for {name}"));
-            assert!(
-                row.contains(action.description),
-                "{doc_name}'s {name} row lacks {:?}",
-                action.description
+        let actions = app::actions();
+        for action in &actions {
+            let keys: Vec<String> = action
+                .default_keys
+                .iter()
+                .map(|key| format!("`{key}`"))
+                .collect();
+            let row = format!(
+                "| {} | {} | `{}` |",
+                keys.join(", "),
+                action.description,
+                action.name
             );
-            for key in action.default_keys {
-                assert!(
-                    row.contains(&format!("`{key}`")),
-                    "{doc_name}'s {name} row lacks `{key}`"
-                );
-            }
+
+            let found = doc.lines().filter(|line| *line == row).count();
+            assert_eq!(found, 1, "{doc_name} needs exactly one row\n{row}");
         }
+
+        assert_eq!(
+            action_rows(doc).len(),
+            actions.len(),
+            "{doc_name}'s action row count"
+        );
     }
 
     #[test]
     fn every_action_is_in_the_keys_docs() {
         assert_lists_every_action("docs/keys.md", KEYS_DOC);
-        assert_lists_every_action("README.md", README);
+    }
+
+    #[test]
+    fn the_readme_lists_the_keys_doc_rows_in_order() {
+        assert_eq!(action_rows(README), action_rows(KEYS_DOC));
     }
 
     fn assert_default<T: Section + PartialEq + std::fmt::Debug>(text: &str) {

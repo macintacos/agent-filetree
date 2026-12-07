@@ -17,11 +17,15 @@ How to edit it:
 - Give every key action a `| Keys | Does | Action |` row under its group's heading, in the
   overlay's order: its default keys in backticks, its `description` from the code
   verbatim, and its name in backticks as the last cell. `main.rs`'s
-  `every_action_is_in_the_keys_docs` fails when an action has no row, or its row lacks the
-  description or a default key; it doesn't check the order or the headings.
-- Never end a row outside the action tables with an action's name in backticks: the test
-  takes the first row whose last cell is that name as the action's row.
+  `every_action_is_in_the_keys_docs` fails when an action has no row, more than one row,
+  or a row whose keys or description differ from the code, or when the doc has more or
+  fewer action rows than there are actions; it doesn't check the order or the headings.
+- Start no other table row with a backticked cell: the test counts those rows as key
+  actions.
 - Change `docs/config.md` § Key actions and `README.md` § Keys in the same change.
+- Change the same keys in `docs/config.md`'s prose in the same change: § Key actions'
+  closing paragraphs (counts), § Marks, copying and the mouse, § Jumping to a recent
+  folder, § Name search and § Content search.
 - Link the key notation in `docs/config.md`; don't repeat it.
 
 After the edit, run `mise run lint`.

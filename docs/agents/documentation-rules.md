@@ -74,8 +74,9 @@ change with it. Its pointer file says when and how to edit it.
 - **`README.md`**: the front page and user guide, for anyone landing on the repo or
   installing the companion. It holds what agent-filetree is, install and plugin
   registration, the try-it route, every key, every config key, and troubleshooting. A new
-  install step, key action, config key or user-visible error changes it alongside
-  `docs/keys.md` or `docs/config.md`. See [readme](references/readme.md).
+  install step, key action or config key changes it alongside `docs/keys.md` or
+  `docs/config.md`, and so does a change to a message its Troubleshooting quotes. See
+  [readme](references/readme.md).
 - **`CONTRIBUTING.md`**: the contributor front door, for anyone about to change the repo.
   It holds the setup commands, the everyday tasks and links into `docs/`. A changed setup
   command or everyday task changes it alongside `docs/DEVELOPMENT.md`, and so does moving
@@ -90,8 +91,9 @@ change with it. Its pointer file says when and how to edit it.
   reshapes a component. See [architecture](references/architecture.md).
 - **`docs/DEVELOPMENT.md`**: setup, mise tasks, private OpenCode servers and fixtures, for
   contributors. It holds the commands and environment a contributor runs. A new or renamed
-  mise task changes it and the `## Verifying changes` list in `AGENTS.md`. See
-  [development](references/development.md).
+  mise task changes it, the `## Verifying changes` list in `AGENTS.md`, `CONTRIBUTING.md`
+  § Everyday tasks when the task is one, and `README.md` when it is `install` or `try`.
+  See [development](references/development.md).
 - **`docs/config.md`**: the config file reference, read by users tuning the companion and
   by agents adding a setting or key action. It holds every section, key and default, and
   the key notation. A feature that adds a config key or a key action changes it. See

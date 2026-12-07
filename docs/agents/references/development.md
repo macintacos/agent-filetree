@@ -15,6 +15,8 @@ How to edit it:
 
 - Give commands a contributor copies in code blocks, with placeholder paths, never a real
   home directory.
-- Keep `AGENTS.md`'s `## Verifying changes` list in step with the tasks named here.
+- Keep `AGENTS.md`'s `## Verifying changes` list in step with the tasks named here, and
+  `CONTRIBUTING.md` § Everyday tasks and `README.md` (`install`, `try`) with the ones they
+  name.
 
 After the edit, run `mise run lint`.

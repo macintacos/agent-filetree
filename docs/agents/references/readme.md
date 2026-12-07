@@ -22,8 +22,10 @@ How to edit it:
 - Keep contributor setup in `CONTRIBUTING.md` and `docs/DEVELOPMENT.md`, and design in
   `docs/ARCHITECTURE.md`.
 - Keep `## Keys` the same rows as `docs/keys.md`, in the `?` overlay's groups and order.
-  `main.rs`'s `every_action_is_in_the_keys_docs` fails when an action has no row, or its
-  row lacks its description or a default key.
+  `main.rs`'s `the_readme_lists_the_keys_doc_rows_in_order` fails when the README's action
+  rows differ from `docs/keys.md`'s, order included.
+- Start no other table row with a backticked cell: the test counts those rows as key
+  actions.
 - Link every config key to `docs/config.md`.
 
 After the edit, run `mise run lint`.

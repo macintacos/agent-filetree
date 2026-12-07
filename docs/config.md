@@ -106,9 +106,8 @@ yet, so they change nothing.
 
 ## Key actions
 
-A key action is something the companion does when its keys are pressed.
-[docs/keys.md](keys.md) lists the actions under the help overlay's groups. Each action has
-default keys:
+A key action is something the companion does when its keys are pressed. Each action has
+default keys; [keys.md](keys.md) lists them under the help overlay's groups:
 
 | Action | Default keys | Does |
 | --- | --- | --- |
@@ -295,9 +294,10 @@ always passed as a pattern, never run by a shell or read as a flag. The list kee
 first 200 hits and says so when there were more.
 
 In the list, the Move keys move between hits. `l` or `<CR>` reveals the hit's file in the
-tree and opens the preview at its line, leaving the list open; `q`, `h` or `<Esc>` closes
-the list, so a second `<Esc>` clears the marks. The mark and copy keys act on the tree's
-cursor row, `<Tab>` does nothing, and every other key works as usual.
+tree and opens the preview at its line, leaving the list open; `q`, `<C-c>`, `h` or
+`<Esc>` closes the list, so a second `<Esc>` clears the marks. The mark and copy keys act
+on the tree's cursor row, `<Tab>` and `<C-w>w` do nothing, and every other key works as
+usual.
 
 ## Key notation
 
