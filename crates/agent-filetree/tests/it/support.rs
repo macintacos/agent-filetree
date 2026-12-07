@@ -475,8 +475,7 @@ fn read_request(conn: &TcpStream) -> (Vec<String>, String) {
 
 /// Answers one request; returns whether it was an authorized subscription.
 fn answer(conn: &TcpStream, service: &Service) -> bool {
-    // The body is read before answering, even a 401: closing on unread bytes can reset
-    // the connection, which the client would see as a connection error.
+    // Read the body even before a 401: closing on unread bytes can reset the connection.
     let (head, body) = read_request(conn);
     let request_line = head
         .first()
