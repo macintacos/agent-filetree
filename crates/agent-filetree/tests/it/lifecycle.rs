@@ -60,6 +60,7 @@ impl Companion {
             .arg(sandbox.path().join(ROOT_NAME))
             .args(args)
             .env("XDG_STATE_HOME", sandbox.path().join("state"))
+            .env("XDG_CONFIG_HOME", sandbox.path().join("config"))
             .envs(env.iter().copied())
             .stdin(Stdio::from(pty.slave.try_clone().unwrap()))
             .stdout(Stdio::from(pty.slave.try_clone().unwrap()))
@@ -229,6 +230,22 @@ fn quits_on_q_and_restores_the_terminal() {
     assert_quits_and_restores(Companion::start(&[], &[]), |c| {
         c.press(b"q");
     });
+}
+
+#[test]
+fn quits_on_a_remapped_quit_key() {
+    let config_home = tempfile::tempdir().unwrap();
+    let config_dir = config_home.path().join("agent-filetree");
+    fs::create_dir(&config_dir).unwrap();
+    fs::write(config_dir.join("config.toml"), "[keymap]\nquit = [\"x\"]\n").unwrap();
+    let config_home = config_home.path().to_str().unwrap();
+
+    assert_quits_and_restores(
+        Companion::start(&[], &[("XDG_CONFIG_HOME", config_home)]),
+        |c| {
+            c.press(b"x");
+        },
+    );
 }
 
 #[test]

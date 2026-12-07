@@ -2,26 +2,47 @@
 
 use std::path::{Path, PathBuf};
 
+use agent_filetree::keymap::{Action, Keymap};
 use agent_filetree::opencode::ConnectionState;
-use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
+use crossterm::event::{Event, KeyEventKind};
+
+/// Leaves the companion.
+pub const QUIT: Action = Action {
+    name: "quit",
+    default_keys: &["q", "<C-c>"],
+};
+/// The key actions this module performs.
+pub const ACTIONS: &[&Action] = &[&QUIT];
 
 /// The state views read.
 pub struct App {
     root: PathBuf,
+    keymap: Keymap,
+    feed_height: u16,
     // TODO: the activity shimmer sets this.
     animating: bool,
 }
 
 impl App {
-    pub fn new(root: PathBuf) -> Self {
+    pub fn new(root: PathBuf, keymap: Keymap, feed_height: u16) -> Self {
         Self {
             root,
+            keymap,
+            feed_height,
             animating: false,
         }
     }
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    pub fn keymap(&self) -> &Keymap {
+        &self.keymap
+    }
+
+    pub fn feed_height(&self) -> u16 {
+        self.feed_height
     }
 
     /// Whether anything on screen animates, which is what arms the frame tick.
@@ -52,14 +73,11 @@ pub enum Flow {
     Quit,
 }
 
-/// `q` and Ctrl-C quit (key presses only); a resize redraws; anything else is ignored.
-pub fn flow_for_input(input: &Event) -> Flow {
+/// The quit action's keys quit (key presses only); a resize redraws; anything else is ignored.
+pub fn flow_for_input(input: &Event, keymap: &Keymap) -> Flow {
     match input {
         Event::Key(key)
-            if key.kind == KeyEventKind::Press
-                && (key.code == KeyCode::Char('q')
-                    || (key.code == KeyCode::Char('c')
-                        && key.modifiers.contains(KeyModifiers::CONTROL))) =>
+            if key.kind == KeyEventKind::Press && keymap.action_for(key) == Some(&QUIT) =>
         {
             Flow::Quit
         }
@@ -86,27 +104,52 @@ pub fn flow_for_event(event: &AppEvent) -> Flow {
 mod tests {
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
 
+    use agent_filetree::config::Config;
+
     use super::*;
 
     fn press(code: KeyCode, modifiers: KeyModifiers) -> Event {
         Event::Key(KeyEvent::new(code, modifiers))
     }
 
+    fn keymap(text: &str) -> Keymap {
+        Keymap::load(&mut Config::new(text), ACTIONS).unwrap()
+    }
+
     #[test]
     fn q_and_ctrl_c_quit() {
+        let keymap = keymap("");
+
         assert_eq!(
-            flow_for_input(&press(KeyCode::Char('q'), KeyModifiers::NONE)),
+            flow_for_input(&press(KeyCode::Char('q'), KeyModifiers::NONE), &keymap),
             Flow::Quit
         );
         assert_eq!(
-            flow_for_input(&press(KeyCode::Char('c'), KeyModifiers::CONTROL)),
+            flow_for_input(&press(KeyCode::Char('c'), KeyModifiers::CONTROL), &keymap),
             Flow::Quit
         );
     }
 
     #[test]
+    fn a_remapped_quit_key_quits_and_the_old_one_does_not() {
+        let keymap = keymap("[keymap]\nquit = [\"x\"]\n");
+
+        assert_eq!(
+            flow_for_input(&press(KeyCode::Char('x'), KeyModifiers::NONE), &keymap),
+            Flow::Quit
+        );
+        assert_eq!(
+            flow_for_input(&press(KeyCode::Char('q'), KeyModifiers::NONE), &keymap),
+            Flow::Continue
+        );
+    }
+
+    #[test]
     fn resize_redraws() {
-        assert_eq!(flow_for_input(&Event::Resize(80, 24)), Flow::Redraw);
+        assert_eq!(
+            flow_for_input(&Event::Resize(80, 24), &keymap("")),
+            Flow::Redraw
+        );
     }
 
     #[test]
@@ -118,11 +161,13 @@ mod tests {
             KeyEventState::NONE,
         ));
 
+        let keymap = keymap("");
+
         assert_eq!(
-            flow_for_input(&press(KeyCode::Char('c'), KeyModifiers::NONE)),
+            flow_for_input(&press(KeyCode::Char('c'), KeyModifiers::NONE), &keymap),
             Flow::Continue
         );
-        assert_eq!(flow_for_input(&release), Flow::Continue);
+        assert_eq!(flow_for_input(&release, &keymap), Flow::Continue);
     }
 
     #[test]

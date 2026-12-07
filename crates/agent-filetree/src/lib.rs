@@ -4,4 +4,5 @@
 pub mod config;
 pub mod keymap;
 pub mod opencode;
+pub mod settings;
 pub mod tree;

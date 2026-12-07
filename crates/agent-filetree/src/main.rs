@@ -12,7 +12,9 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use agent_filetree::opencode;
+use agent_filetree::config::{self, Config};
+use agent_filetree::keymap::Keymap;
+use agent_filetree::{opencode, settings};
 use anyhow::Context;
 use clap::Parser;
 use crossterm::event::EventStream;
@@ -39,6 +41,15 @@ fn run() -> anyhow::Result<()> {
 
     let root = resolve_root(&cli.root)?;
 
+    let config_path = config::path(env::var_os("XDG_CONFIG_HOME"), env::var_os("HOME"));
+    let config_text = read_config(config_path.as_deref())?;
+    // With no path the text is empty, which can't fail, so the empty context never shows.
+    let (keymap, feed) = load_config(&config_text).with_context(|| {
+        config_path
+            .as_deref()
+            .map_or_else(String::new, |path| path.display().to_string())
+    })?;
+
     let log_dir = logging::log_dir(env::var_os("XDG_STATE_HOME"), env::var_os("HOME"))
         .context("set XDG_STATE_HOME or HOME so agent-filetree has somewhere to write its log")?;
     let _log_guard = logging::init(&log_dir, cli.log_level)?;
@@ -63,7 +74,11 @@ fn run() -> anyhow::Result<()> {
         "starting"
     );
 
-    let result = run_tui(&cli, &App::new(root), service_file);
+    let result = run_tui(
+        &cli,
+        &App::new(root, keymap, feed.height.get()),
+        service_file,
+    );
     match &result {
         Ok(()) => tracing::info!("exiting"),
         Err(e) => tracing::error!(error = format!("{e:#}"), "exiting on error"),
@@ -113,6 +128,34 @@ fn run_tui(cli: &Cli, app: &App, service_file: PathBuf) -> anyhow::Result<()> {
     std::mem::forget(terminal);
 
     result
+}
+
+/// The config file's text: empty when there's no path or no file there.
+fn read_config(path: Option<&Path>) -> anyhow::Result<String> {
+    let Some(path) = path else {
+        return Ok(String::new());
+    };
+
+    match fs::read_to_string(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+        result => result.with_context(|| format!("reading {}", path.display())),
+    }
+}
+
+/// Takes every section from `text`, so a bad key anywhere stops startup.
+fn load_config(text: &str) -> Result<(Keymap, ui::Feed), toml::de::Error> {
+    let mut config = Config::new(text);
+    let keymap = Keymap::load(&mut config, app::ACTIONS)?;
+    let feed = config.section::<ui::Feed>()?;
+    config.section::<settings::Theme>()?;
+    config.section::<settings::TreeColumns>()?;
+    config.section::<settings::Shimmer>()?;
+    config.section::<settings::AutoCollapse>()?;
+    config.section::<settings::Preview>()?;
+    config.section::<settings::Editor>()?;
+    config.finish()?;
+
+    Ok((keymap, feed))
 }
 
 fn resolve_root(root: &Path) -> anyhow::Result<PathBuf> {

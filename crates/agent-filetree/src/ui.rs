@@ -1,21 +1,41 @@
 //! Rendering the companion's regions.
 
+use std::num::NonZeroU16;
 use std::path::Path;
 
+use agent_filetree::config::Section;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout};
 use ratatui::widgets::Paragraph;
+use serde::Deserialize;
 
-use crate::app::App;
+use crate::app::{self, App};
 
-const FEED_ROWS: u16 = 5;
+/// `[feed]`: the activity feed's rows.
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Feed {
+    pub height: NonZeroU16,
+}
+
+impl Default for Feed {
+    fn default() -> Self {
+        Self {
+            height: NonZeroU16::new(5).expect("5 is nonzero"),
+        }
+    }
+}
+
+impl Section for Feed {
+    const NAME: &'static str = "feed";
+}
 
 /// Draws the header, tree, activity feed and footer.
 pub fn draw(frame: &mut Frame, app: &App) {
     let [header, tree, feed, footer] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Fill(1),
-        Constraint::Length(FEED_ROWS),
+        Constraint::Length(app.feed_height()),
         Constraint::Length(1),
     ])
     .areas(frame.area());
@@ -24,8 +44,12 @@ pub fn draw(frame: &mut Frame, app: &App) {
     frame.render_widget(Paragraph::new(root_name(app.root())), header);
     frame.render_widget(Paragraph::new("No files yet"), tree);
     frame.render_widget(Paragraph::new("No activity yet"), feed);
-    // Must match app::flow_for_input until EXC-2469's keymap generates it.
-    frame.render_widget(Paragraph::new("q quit"), footer);
+    let quit_hint = app
+        .keymap()
+        .keys(&app::QUIT)
+        .first()
+        .map_or_default(|key| format!("{key} {}", app::QUIT.name));
+    frame.render_widget(Paragraph::new(quit_hint), footer);
 }
 
 /// The root's final component (the whole path for `/`), with control characters dropped so a
@@ -46,8 +70,11 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
+    use agent_filetree::config::Config;
+    use agent_filetree::keymap::Keymap;
+
     use super::{draw, root_name};
-    use crate::app::App;
+    use crate::app::{ACTIONS, App};
 
     fn render(app: &App) -> Terminal<TestBackend> {
         let mut terminal = Terminal::new(TestBackend::new(40, 12)).unwrap();
@@ -55,16 +82,37 @@ mod tests {
         terminal
     }
 
+    fn app_with_config(root: &str, config: &str) -> App {
+        let keymap = Keymap::load(&mut Config::new(config), ACTIONS).unwrap();
+        App::new(PathBuf::from(root), keymap, 5)
+    }
+
+    fn app(root: &str) -> App {
+        app_with_config(root, "")
+    }
+
     #[test]
     fn draws_the_four_regions() {
-        let terminal = render(&App::new(PathBuf::from("/work/agent-filetree")));
+        let terminal = render(&app("/work/agent-filetree"));
 
         insta::assert_snapshot!(terminal.backend());
     }
 
     #[test]
+    fn footer_shows_the_remapped_quit_key() {
+        let terminal = render(&app_with_config(
+            "/work/agent-filetree",
+            "[keymap]\nquit = [\"x\"]\n",
+        ));
+
+        let text = terminal.backend().to_string();
+        assert!(text.contains("x quit"), "{text}");
+        assert!(!text.contains("q quit"), "{text}");
+    }
+
+    #[test]
     fn header_drops_control_characters_from_the_root_name() {
-        let terminal = render(&App::new(PathBuf::from("/work/evil\u{1b}[2Jname")));
+        let terminal = render(&app("/work/evil\u{1b}[2Jname"));
 
         let text = terminal.backend().to_string();
         assert!(!text.contains('\u{1b}'), "{text}");
