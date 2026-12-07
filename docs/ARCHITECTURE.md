@@ -156,3 +156,14 @@ action once a sequence completes; `App::perform` hands the action to each featur
 in turn. `src/ui/help.rs` draws the `?` help overlay from the keymap's bindings. Before
 each redraw, the event loop submits the tree's new scan requests, so folders a key or
 event expands get their sizes and line counts.
+
+The preview's core is the library's `preview` module (`src/preview.rs` and
+`src/preview/`). It reads at most the first 1 MiB of a file, spots binaries by a NUL in
+the first 8 KiB, highlights with syntect and two-face's `ansi` theme, and renders control
+characters inert in caret notation. One `Previewer` thread debounces requests, previewing
+only the latest, and caches results by path, length and modified time. While the preview
+shows, the app requests the file under the tree cursor; a folder or a broken symlink names
+nothing to load. The loop submits the request before drawing, and results come back as
+`AppEvent::Previewed`. `src/ui/preview_view.rs` draws it beside or below the tree.
+`src/app/preview.rs` holds the active region and `App::show_in_preview(path, line)`, which
+content search calls after moving the tree cursor onto the hit.

@@ -32,6 +32,8 @@ collapse_all = ["zM"]
 sort_by_name = ["on"]
 sort_by_git_status = ["og"]
 sort_by_modified = ["om"]
+toggle_preview = ["P"]
+switch_region = ["<Tab>", "<C-w>w"]
 help = ["?"]
 quit = ["q", "<C-c>"]
 
@@ -72,7 +74,7 @@ the issue in the Read by column lands.
 | `shimmer.enabled` | `true` | `true`, `false` | EXC-2479 |
 | `auto_collapse.enabled` | `false` | `true`, `false` | EXC-2479 |
 | `auto_collapse.delay_seconds` | `10` | whole seconds, at least 1 | EXC-2479 |
-| `preview.position` | `"auto"` | `auto` (picks by pane width), `below`, `beside` | EXC-2487 |
+| `preview.position` | `"auto"` | `auto` (beside the tree at 100 columns or wider, below otherwise), `below`, `beside` | `src/preview.rs` |
 | `editor.command` | `"nvim"` | a program run as `<command> +<line> <file>` | EXC-2493 |
 
 ## Key actions
@@ -90,8 +92,8 @@ default keys:
 | `half_page_up` | `<C-u>` | scrolls the view and the cursor up half the view |
 | `scroll_down` | `<C-e>` | scrolls the view down a row; the cursor moves only to stay on screen |
 | `scroll_up` | `<C-y>` | scrolls the view up a row; the cursor moves only to stay on screen |
-| `close_node` | `h` | collapses the folder under the cursor, or moves to its parent folder |
-| `open` | `l`, `<CR>` | expands the folder under the cursor; does nothing on a file until the preview lands (EXC-2487) |
+| `close_node` | `h` | collapses the folder under the cursor, or moves to its parent folder; in the preview, returns to the tree |
+| `open` | `l`, `<CR>` | expands the folder under the cursor; on a file or a symlink, shows the preview and moves the keys into it |
 | `navigate_up` | `-` | roots the tree one folder up; does nothing at `/` |
 | `fold_close` | `zc` | collapses the folder under the cursor, or its parent folder and moves there |
 | `fold_open` | `zo` | expands the folder under the cursor |
@@ -101,8 +103,12 @@ default keys:
 | `sort_by_name` | `on` | sorts by name |
 | `sort_by_git_status` | `og` | sorts by git status, falling back to name order until EXC-2476 supplies statuses |
 | `sort_by_modified` | `om` | sorts by modified time |
+| `toggle_preview` | `P` | shows the preview of the node under the cursor beside or below the tree, or hides it |
+| `switch_region` | `<Tab>`, `<C-w>w` | moves the keys between the tree and the shown preview; does nothing while it is hidden |
 | `help` | `?` | opens the help overlay, which lists every key action by group; any key closes it and does nothing else |
 | `quit` | `q`, `<C-c>` | leaves the companion |
+
+While the preview is the active region, the Move actions move its cursor and scroll it.
 
 Digits typed before an action's keys are a count, such as `5j` or `10G`. A count starts
 with `1` to `9`, so `0` alone is a key. Counts apply to the Move actions only; the others

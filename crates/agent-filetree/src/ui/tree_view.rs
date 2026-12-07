@@ -175,7 +175,7 @@ fn columns_for_width(width: u16) -> Vec<Column> {
 }
 
 /// Bytes in binary units: `1023B`, `9.9K`, `12K`.
-fn format_size(bytes: u64) -> String {
+pub(super) fn format_size(bytes: u64) -> String {
     if bytes < 1024 {
         return format!("{bytes}B");
     }

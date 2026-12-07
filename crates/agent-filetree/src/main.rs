@@ -13,10 +13,11 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use agent_filetree::config::{self, Config};
 use agent_filetree::keymap::Keymap;
+use agent_filetree::preview::Previewer;
 use agent_filetree::theme::GlyphSet;
 use agent_filetree::tree::{RealFs, ScanLimits, Scanner, SortOrder, Tree};
 use agent_filetree::{opencode, settings};
@@ -29,6 +30,9 @@ use tokio::task::JoinSet;
 
 use crate::app::{App, Sections};
 use crate::cli::Cli;
+
+/// How long the cursor rests on a file before the preview loads it.
+const PREVIEW_DEBOUNCE: Duration = Duration::from_millis(100);
 
 fn main() -> ExitCode {
     match run() {
@@ -100,9 +104,12 @@ fn run_tui(cli: &Cli, app: &mut App, service_file: PathBuf) -> anyhow::Result<()
     event_loop::spawn_termination_signals(&mut producers, events_tx.clone())?;
     event_loop::spawn_opencode(&mut producers, service_file, events_tx.clone());
 
-    // Lives until run_tui returns, after the terminal is restored; dropping it ends the forwarder.
+    // Both live until run_tui returns, after the terminal is restored; dropping each ends its
+    // forwarder.
     let (scanner, scan_results) = Scanner::spawn(ScanLimits::DEFAULT, Instant::now);
     event_loop::spawn_scan_results(&mut producers, scan_results, events_tx.clone());
+    let (previewer, preview_results) = Previewer::spawn(PREVIEW_DEBOUNCE);
+    event_loop::spawn_preview_results(&mut producers, preview_results, events_tx.clone());
 
     if let Some(pid) = cli.parent_pid {
         event_loop::spawn_parent_watch(&mut producers, Pid::from_raw(pid), events_tx);
@@ -125,6 +132,7 @@ fn run_tui(cli: &Cli, app: &mut App, service_file: PathBuf) -> anyhow::Result<()
         &mut events,
         &mut producers,
         &scanner,
+        &previewer,
     ));
 
     if let Err(error) = terminal.show_cursor().and(ratatui::try_restore()) {
@@ -156,13 +164,13 @@ fn load_config(text: &str) -> Result<Sections, toml::de::Error> {
     let sections = Sections {
         keymap: Keymap::load(&mut config, &app::actions())?,
         feed: config.section()?,
+        preview: config.section()?,
     };
     // Checked now so a typo fails at startup; read once their features land.
     config.section::<settings::Theme>()?;
     config.section::<settings::Tree>()?;
     config.section::<settings::Shimmer>()?;
     config.section::<settings::AutoCollapse>()?;
-    config.section::<settings::Preview>()?;
     config.section::<settings::Editor>()?;
     config.finish()?;
 
@@ -220,7 +228,7 @@ mod tests {
             settings::Tree::NAME,
             settings::Shimmer::NAME,
             settings::AutoCollapse::NAME,
-            settings::Preview::NAME,
+            agent_filetree::preview::Preview::NAME,
             settings::Editor::NAME,
         ];
         expected.sort_unstable();
@@ -231,7 +239,7 @@ mod tests {
         assert_default::<settings::Tree>(defaults);
         assert_default::<settings::Shimmer>(defaults);
         assert_default::<settings::AutoCollapse>(defaults);
-        assert_default::<settings::Preview>(defaults);
+        assert_default::<agent_filetree::preview::Preview>(defaults);
         assert_default::<settings::Editor>(defaults);
     }
 

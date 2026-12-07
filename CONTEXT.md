@@ -63,6 +63,13 @@ whether the agent read, wrote or committed it. _Avoid_: Highlight, flash, glow
 **Feed**: The list of recent activity events, one line each, at the bottom of the
 companion. _Avoid_: Log, history, timeline
 
+**Preview**: The region beside or below the tree that shows the file under the tree
+cursor, highlighted, with line numbers. _Avoid_: Preview pane (Pane is already a term),
+viewer, peek
+
+**Active region**: The tree or the preview, whichever the Move keys act on. _Avoid_: Focus
+(Focus is already a term), active pane, current window
+
 ### Tree
 
 **Folder scan**: The background count of a folder's total bytes and lines. It skips

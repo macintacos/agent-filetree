@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 use agent_filetree::opencode::{self, StreamLimits, Update};
+use agent_filetree::preview::{PreviewDone, Previewer};
 use agent_filetree::tree::{RealFs, ScanDone, Scanner};
 use anyhow::Context;
 use crossterm::event::Event;
@@ -26,7 +27,8 @@ const PARENT_POLL: Duration = Duration::from_millis(500);
 
 /// Draws `app`, then redraws only when input, an event or an animation frame asks for it,
 /// until one of them asks to quit, a producer in `producers` fails, or the terminal hangs up
-/// mid-draw. Before each draw, the tree's new scan requests are queued on `scanner`.
+/// mid-draw. Before each draw, the tree's new scan requests are queued on `scanner`, and the
+/// preview's request on `previewer`.
 pub async fn run(
     terminal: &mut DefaultTerminal,
     app: &mut App,
@@ -34,6 +36,7 @@ pub async fn run(
     events: &mut mpsc::Receiver<AppEvent>,
     producers: &mut JoinSet<()>,
     scanner: &Scanner,
+    previewer: &Previewer,
 ) -> anyhow::Result<()> {
     let mut frame_tick = interval(FRAME);
     frame_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
@@ -43,6 +46,9 @@ pub async fn run(
             // ponytail: walks every visible row per redraw; queue jobs where rows change if slow.
             for job in app.take_scan_requests() {
                 scanner.submit(job);
+            }
+            if let Some(job) = app.take_preview_request() {
+                previewer.submit(job);
             }
             match terminal.draw(|frame| ui::draw(frame, app, SystemTime::now())) {
                 Ok(_) => {}
@@ -60,10 +66,10 @@ pub async fn run(
                 None => Flow::Quit,
             },
             Some(event) = events.recv() => {
-                if let AppEvent::Scanned(batch) = &event {
-                    tracing::debug!(scans = batch.len(), "scans finished");
-                } else {
-                    tracing::info!(?event, "app event");
+                match &event {
+                    AppEvent::Scanned(batch) => tracing::debug!(scans = batch.len(), "scans finished"),
+                    AppEvent::Previewed(done) => tracing::debug!(path = %done.path.display(), "preview loaded"),
+                    _ => tracing::info!(?event, "app event"),
                 }
                 flow_for_event(app, event)
             }
@@ -165,6 +171,22 @@ pub fn spawn_scan_results(
     });
 }
 
+/// Forwards each loaded preview as `Previewed`, on the blocking pool because `done` blocks;
+/// it ends when either channel closes.
+pub fn spawn_preview_results(
+    producers: &mut JoinSet<()>,
+    done: std::sync::mpsc::Receiver<PreviewDone>,
+    events: mpsc::Sender<AppEvent>,
+) {
+    producers.spawn_blocking(move || {
+        while let Ok(preview) = done.recv() {
+            if events.blocking_send(AppEvent::Previewed(preview)).is_err() {
+                return;
+            }
+        }
+    });
+}
+
 /// A hung-up pty fails writes with `EIO`; a redraw that races the hang-up ends the loop
 /// cleanly, as the hang-up itself would.
 fn terminal_gone(error: &io::Error) -> bool {
@@ -181,13 +203,15 @@ mod tests {
     use std::assert_matches;
     use std::io;
     use std::path::PathBuf;
+    use std::sync::Arc;
 
+    use agent_filetree::preview::{Content, PreviewDone};
     use agent_filetree::tree::ScanDone;
     use nix::errno::Errno;
     use tokio::sync::mpsc;
     use tokio::task::JoinSet;
 
-    use super::{parent_gone, spawn_scan_results, terminal_gone};
+    use super::{parent_gone, spawn_preview_results, spawn_scan_results, terminal_gone};
     use crate::app::AppEvent;
 
     #[tokio::test]
@@ -210,6 +234,32 @@ mod tests {
         spawn_scan_results(&mut producers, done, events_tx);
 
         assert_matches!(events.recv().await, Some(AppEvent::Scanned(batch)) if batch == scans);
+        assert!(events.recv().await.is_none());
+        assert!(producers.join_next().await.unwrap().is_ok());
+    }
+
+    #[tokio::test]
+    async fn forwards_each_preview_then_stops() {
+        let (done_tx, done) = std::sync::mpsc::channel();
+        let previews: Vec<PreviewDone> = ["a", "b"]
+            .into_iter()
+            .map(|name| PreviewDone {
+                path: PathBuf::from(name),
+                content: Arc::new(Content::Binary { len: 1 }),
+            })
+            .collect();
+        for preview in &previews {
+            done_tx.send(preview.clone()).unwrap();
+        }
+        drop(done_tx);
+        let (events_tx, mut events) = mpsc::channel(4);
+
+        let mut producers = JoinSet::new();
+        spawn_preview_results(&mut producers, done, events_tx);
+
+        for preview in &previews {
+            assert_matches!(events.recv().await, Some(AppEvent::Previewed(got)) if got == *preview);
+        }
         assert!(events.recv().await.is_none());
         assert!(producers.join_next().await.unwrap().is_ok());
     }

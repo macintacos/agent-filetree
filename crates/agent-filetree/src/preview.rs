@@ -1,0 +1,185 @@
+//! The preview: the start of the file under the tree cursor, read and highlighted off the UI
+//! thread, and the `[preview]` config section.
+
+mod highlight;
+mod worker;
+
+use std::io::{self, Read};
+
+use ratatui::text::Line;
+use serde::Deserialize;
+
+pub use highlight::Highlighter;
+pub use worker::{PreviewDone, PreviewJob, Previewer, load};
+
+use crate::config::Section;
+use crate::tree::looks_binary;
+
+/// The most of a file the preview reads: 1 MiB.
+pub const MAX_BYTES: usize = 1024 * 1024;
+
+/// `[preview]`: where the preview opens.
+#[derive(Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Preview {
+    pub position: PreviewPosition,
+}
+
+impl Section for Preview {
+    const NAME: &'static str = "preview";
+}
+
+/// Where the preview opens; `Auto` picks by pane width.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum PreviewPosition {
+    #[default]
+    Auto,
+    Below,
+    Beside,
+}
+
+/// What the preview shows for one file.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Content {
+    /// The file's lines, highlighted and inert; `truncated` holds the file's length when only
+    /// the first [`MAX_BYTES`] show.
+    Text {
+        lines: Vec<Line<'static>>,
+        truncated: Option<u64>,
+    },
+    /// The first 8 KiB hold a NUL byte; `len` is the file's length.
+    Binary { len: u64 },
+    /// Not a regular file, such as a FIFO, socket or device, so never opened.
+    Special,
+    /// Reading failed, such as with [`io::ErrorKind::PermissionDenied`].
+    Unreadable(io::ErrorKind),
+}
+
+impl Content {
+    /// The number of text lines; 0 for anything but text.
+    #[must_use]
+    pub fn line_count(&self) -> usize {
+        match self {
+            Content::Text { lines, .. } => lines.len(),
+            Content::Binary { .. } | Content::Special | Content::Unreadable(_) => 0,
+        }
+    }
+}
+
+/// The start of a file, as [`read_start`] read it.
+#[derive(Debug, PartialEq, Eq)]
+enum Start {
+    /// At most [`MAX_BYTES`], cut after the last line break when `truncated`.
+    Text { text: String, truncated: bool },
+    /// A NUL in the first 8 KiB.
+    Binary,
+}
+
+/// Reads at most [`MAX_BYTES`] of `file`, cutting a longer file after the last line break
+/// within the first [`MAX_BYTES`] (at [`MAX_BYTES`] when there is none) and replacing invalid
+/// UTF-8.
+fn read_start(file: &mut impl Read) -> io::Result<Start> {
+    let mut bytes = Vec::new();
+    let limit = u64::try_from(MAX_BYTES).expect("MAX_BYTES fits in u64") + 1;
+    file.take(limit).read_to_end(&mut bytes)?;
+
+    if looks_binary(&bytes) {
+        return Ok(Start::Binary);
+    }
+
+    let truncated = bytes.len() > MAX_BYTES;
+    if truncated {
+        bytes.truncate(MAX_BYTES);
+        if let Some(last_break) = bytes.iter().rposition(|&b| b == b'\n') {
+            bytes.truncate(last_break + 1);
+        }
+    }
+
+    Ok(Start::Text {
+        text: String::from_utf8_lossy(&bytes).into_owned(),
+        truncated,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::assert_matches;
+
+    use super::*;
+    use crate::config::Config;
+
+    fn read(bytes: &[u8]) -> Start {
+        read_start(&mut &bytes[..]).unwrap()
+    }
+
+    fn text(text: &str, truncated: bool) -> Start {
+        Start::Text {
+            text: text.to_owned(),
+            truncated,
+        }
+    }
+
+    #[test]
+    fn read_start_keeps_a_short_file_whole() {
+        assert_eq!(read(b"a\nb\n"), text("a\nb\n", false));
+    }
+
+    #[test]
+    fn read_start_keeps_a_file_of_exactly_max_bytes_whole() {
+        let file = "x".repeat(MAX_BYTES);
+        assert_eq!(read(file.as_bytes()), text(&file, false));
+    }
+
+    #[test]
+    fn read_start_cuts_a_long_file_after_its_last_line_break() {
+        let file = format!("{}\n{}", "x".repeat(MAX_BYTES - 10), "y".repeat(100));
+        assert_eq!(read(file.as_bytes()), text(&file[..MAX_BYTES - 9], true));
+    }
+
+    #[test]
+    fn read_start_cuts_a_long_line_at_max_bytes() {
+        let file = "x".repeat(MAX_BYTES + 5);
+        assert_eq!(read(file.as_bytes()), text(&file[..MAX_BYTES], true));
+    }
+
+    #[test]
+    fn read_start_reads_an_empty_file_as_empty_text() {
+        assert_eq!(read(b""), text("", false));
+    }
+
+    #[test]
+    fn read_start_spots_a_nul_in_the_first_8_kib() {
+        assert_eq!(read(b"a\0b"), Start::Binary);
+
+        let mut late = vec![b'a'; 9001];
+        late[9000] = 0;
+        assert_matches!(read(&late), Start::Text { .. });
+    }
+
+    #[test]
+    fn read_start_replaces_invalid_utf8() {
+        assert_eq!(read(b"a\xffb"), text("a\u{fffd}b", false));
+    }
+
+    #[test]
+    fn reads_the_position() {
+        let mut config = Config::new("[preview]\nposition = \"beside\"\n");
+        assert_eq!(
+            config.section::<Preview>().unwrap(),
+            Preview {
+                position: PreviewPosition::Beside
+            }
+        );
+        config.finish().unwrap();
+    }
+
+    #[test]
+    fn rejects_an_unknown_position() {
+        let error = Config::new("[preview]\nposition = \"left\"\n")
+            .section::<Preview>()
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("line 2"), "{error}");
+    }
+}

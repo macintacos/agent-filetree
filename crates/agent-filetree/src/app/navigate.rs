@@ -4,7 +4,7 @@
 use std::num::NonZeroUsize;
 
 use agent_filetree::keymap::Action;
-use agent_filetree::tree::{Fs, Tree};
+use agent_filetree::tree::{Fs, Kind, Tree};
 
 use super::view::Direction;
 use super::{App, Flow};
@@ -67,7 +67,7 @@ const OPEN: Action = Action {
     name: "open",
     default_keys: &["l", "<CR>"],
     group: "Tree",
-    description: "expand the folder",
+    description: "expand, or preview the file",
 };
 const NAVIGATE_UP: Action = Action {
     name: "navigate_up",
@@ -100,10 +100,9 @@ pub(super) fn perform(
 ) -> Option<Flow> {
     let typed_count = count.map(NonZeroUsize::get);
     let step = typed_count.unwrap_or(1);
-    let half_page = typed_count.unwrap_or((app.view.height().get() / 2).max(1));
-    let len = app.rows.len();
-    let cursor = app.view.cursor();
-    let view = &mut app.view;
+    let (view, len) = app.active_view();
+    let half_page = typed_count.unwrap_or((view.height().get() / 2).max(1));
+    let cursor = view.cursor();
     match action {
         a if a == &DOWN => view.move_to(cursor.saturating_add(step), len),
         a if a == &UP => view.move_to(cursor.saturating_sub(step), len),
@@ -126,8 +125,12 @@ pub(super) fn perform(
 }
 
 impl App {
-    /// Collapses the expanded folder under the cursor, or else moves to its parent folder.
+    /// In the preview, returns the keys to the tree; in the tree, collapses the expanded
+    /// folder under the cursor, or else moves to its parent folder.
     fn close_node(&mut self) {
+        if self.leave_preview() {
+            return;
+        }
         let Some(id) = self.cursor_node() else { return };
         if self.tree.node(id).is_expanded() {
             self.tree.collapse(id);
@@ -137,9 +140,14 @@ impl App {
         }
     }
 
-    /// Expands the folder under the cursor; files and symlinks stay as they are.
+    /// Expands the folder under the cursor; on a file or a symlink, shows the preview and
+    /// moves the keys into it.
     pub(super) fn open(&mut self, fs: &impl Fs) {
         let Some(id) = self.cursor_node() else { return };
+        if self.tree.node(id).kind() != &Kind::Dir {
+            self.enter_preview();
+            return;
+        }
         self.expand(id, fs);
         self.refresh_rows(Some(id));
     }
