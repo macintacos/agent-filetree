@@ -237,15 +237,7 @@ fn record(file: &Path, dir: &Path) -> io::Result<()> {
     let mut contents = entries.join(&b'\n');
     contents.push(b'\n');
 
-    if let Some(parent) = file.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let temp = file.with_added_extension(format!("{}.tmp", std::process::id()));
-    fs::write(&temp, contents)
-        .and_then(|()| fs::rename(&temp, file))
-        .inspect_err(|_| {
-            let _ = fs::remove_file(&temp);
-        })
+    crate::write_atomic(file, &contents)
 }
 
 #[cfg(test)]

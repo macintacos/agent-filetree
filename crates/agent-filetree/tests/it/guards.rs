@@ -1,0 +1,172 @@
+use std::collections::BTreeSet;
+use std::fs;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+
+use agent_filetree::commits::run_git;
+use agent_filetree::guards::{Change, GuardError, GuardToggle, Guards, guard_file, open, toggle};
+use agent_filetree_core::{GuardFile, repo_key};
+use serde_json::json;
+
+use crate::support::{git, lines};
+
+fn job(file: &Path, entries: &[&str]) -> GuardToggle {
+    GuardToggle {
+        file: file.to_path_buf(),
+        entries: entries.iter().map(|entry| (*entry).to_owned()).collect(),
+    }
+}
+
+fn set(paths: &[&str]) -> BTreeSet<String> {
+    paths.iter().map(|path| (*path).to_owned()).collect()
+}
+
+fn open_plain(dir: &Path, state: &Path) -> Guards {
+    open(dir, state, run_git).unwrap()
+}
+
+#[test]
+fn writes_every_valid_contract_case() {
+    for case in lines(include_str!(
+        "../../../../tests/fixtures/contracts/guard-file-valid.jsonl"
+    )) {
+        let state = tempfile::tempdir().unwrap();
+        let file = state.path().join("guards.json");
+        let paths: Vec<String> = serde_json::from_value(case["value"]["paths"].clone()).unwrap();
+        let mut sorted = paths.clone();
+        sorted.sort();
+
+        toggle(&GuardToggle {
+            file: file.clone(),
+            entries: paths,
+        })
+        .unwrap();
+
+        let bytes = fs::read(&file).unwrap();
+        let written: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            written,
+            json!({"version": 1, "paths": sorted}),
+            "{}",
+            case["case"]
+        );
+        serde_json::from_slice::<GuardFile>(&bytes).unwrap();
+    }
+}
+
+#[test]
+fn names_the_file_by_the_repo_key_vectors() {
+    for vector in lines(include_str!(
+        "../../../../tests/fixtures/contracts/repo-keys.jsonl"
+    )) {
+        let root = vector["root"].as_str().unwrap();
+        let key = vector["key"].as_str().unwrap();
+
+        assert_eq!(
+            guard_file(Path::new("/state"), root),
+            PathBuf::from(format!("/state/agent-filetree/guards/{key}.json"))
+        );
+    }
+}
+
+#[test]
+fn toggling_adds_and_removes_atomically() {
+    let work = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let guards = open_plain(work.path(), state.path());
+
+    let added = toggle(&job(&guards.file, &["a.txt"])).unwrap();
+    let inode = fs::metadata(&guards.file).unwrap().ino();
+    let removed = toggle(&job(&guards.file, &["a.txt"])).unwrap();
+
+    assert_eq!(added, (set(&["a.txt"]), Change::Guarded(1)));
+    assert_eq!(removed, (set(&[]), Change::Unguarded(1)));
+    assert_ne!(fs::metadata(&guards.file).unwrap().ino(), inode);
+    let names: Vec<_> = fs::read_dir(guards.file.parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(names, [guards.file.file_name().unwrap()]);
+}
+
+#[test]
+fn keeps_entries_another_writer_added() {
+    let state = tempfile::tempdir().unwrap();
+    let file = state.path().join("agent-filetree/guards/key.json");
+    let mine = job(&file, &["mine"]);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, r#"{"version":1,"paths":["other"]}"#).unwrap();
+
+    let (paths, _) = toggle(&mine).unwrap();
+
+    assert_eq!(paths, set(&["mine", "other"]));
+}
+
+#[test]
+fn never_overwrites_an_invalid_file() {
+    let work = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(work.path()).unwrap();
+    let file = guard_file(state.path(), root.to_str().unwrap());
+    let invalid = br#"{"version":2,"paths":[]}"#;
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, invalid).unwrap();
+
+    assert_eq!(
+        open(work.path(), state.path(), run_git),
+        Err(GuardError::Invalid)
+    );
+    assert_eq!(toggle(&job(&file, &["a"])), Err(GuardError::Invalid));
+    assert_eq!(fs::read(&file).unwrap(), invalid);
+}
+
+#[test]
+fn opens_the_worktree_root_from_a_subfolder() {
+    let repo = tempfile::tempdir().unwrap();
+    assert!(git(repo.path(), &["init", "-q", "."]).status.success());
+    let sub = repo.path().join("sub");
+    fs::create_dir(&sub).unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(repo.path()).unwrap();
+
+    let guards = open_plain(&sub, state.path());
+
+    assert_eq!(
+        guards.file,
+        state.path().join(format!(
+            "agent-filetree/guards/{}.json",
+            repo_key(root.to_str().unwrap())
+        ))
+    );
+    assert_eq!(guards.prefix, PathBuf::from("sub"));
+    assert_eq!(
+        guards.entry(&sub.join("a.txt")),
+        Some("sub/a.txt".to_owned())
+    );
+}
+
+#[test]
+fn opens_outside_git_at_the_dirs_realpath() {
+    let work = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(work.path()).unwrap();
+
+    let guards = open_plain(work.path(), state.path());
+
+    assert_eq!(guards.prefix, PathBuf::new());
+    assert_eq!(
+        guards.file,
+        guard_file(state.path(), root.to_str().unwrap())
+    );
+}
+
+#[test]
+fn guards_survive_a_reopen() {
+    let work = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let guards = open_plain(work.path(), state.path());
+
+    toggle(&job(&guards.file, &["a.txt"])).unwrap();
+
+    assert_eq!(open_plain(work.path(), state.path()).paths, set(&["a.txt"]));
+}
