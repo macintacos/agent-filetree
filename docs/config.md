@@ -89,14 +89,14 @@ command = "nvim"
 
 ## Config keys
 
-Keys whose feature has not landed yet are accepted and checked, but change nothing until
-the issue in the Read by column lands.
+The companion accepts and checks `theme.glyphs` and `tree.columns`, but nothing reads them
+yet, so they change nothing.
 
 | Key | Default | Values | Read by |
 | --- | --- | --- | --- |
 | `keymap.<action>` | each action's default keys | a list of key sequences | `src/keymap.rs` |
-| `theme.glyphs` | `"auto"` | `auto`, `nerd`, `plain`, `text` | EXC-2473 |
-| `tree.columns` | all four | any of `size`, `lines`, `modified`, `git` | EXC-2473 |
+| `theme.glyphs` | `"auto"` | `auto`, `nerd`, `plain`, `text` | nothing yet |
+| `tree.columns` | all four | any of `size`, `lines`, `modified`, `git` | nothing yet |
 | `feed.height` | `5` | a whole number of the feed's rows, its title rule included, at least 1 | `src/app/feed.rs` |
 | `shimmer.enabled` | `true` | `true`, `false` | `src/app/shimmer.rs` |
 | `auto_collapse.enabled` | `false` | `true`, `false` | `src/app/shimmer.rs` |
@@ -106,8 +106,8 @@ the issue in the Read by column lands.
 
 ## Key actions
 
-A key action is something the companion does when its keys are pressed. Each one has
-default keys:
+A key action is something the companion does when its keys are pressed. Each action has
+default keys; [keys.md](keys.md) lists them under the help overlay's groups:
 
 | Action | Default keys | Does |
 | --- | --- | --- |
@@ -294,9 +294,10 @@ always passed as a pattern, never run by a shell or read as a flag. The list kee
 first 200 hits and says so when there were more.
 
 In the list, the Move keys move between hits. `l` or `<CR>` reveals the hit's file in the
-tree and opens the preview at its line, leaving the list open; `q`, `h` or `<Esc>` closes
-the list, so a second `<Esc>` clears the marks. The mark and copy keys act on the tree's
-cursor row, `<Tab>` does nothing, and every other key works as usual.
+tree and opens the preview at its line, leaving the list open; `q`, `<C-c>`, `h` or
+`<Esc>` closes the list, so a second `<Esc>` clears the marks. The mark and copy keys act
+on the tree's cursor row, `<Tab>` and `<C-w>w` do nothing, and every other key works as
+usual.
 
 ## Key notation
 

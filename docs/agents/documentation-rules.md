@@ -10,11 +10,13 @@ Walk this router as a checklist: edit every doc whose exit matches your change.
 docs: Edit every doc the change affects
   agent entry file: rules every change needs > agents-md
   domain terms > context
-  what the project is, for newcomers > readme
+  what the project is, install, keys, config, troubleshooting > readme
+  the contributor front door > contributing
   the docs index > docs-readme
   the system map and its modules > architecture
   setup, tasks, private servers, fixtures > development
   config file keys and defaults > config
+  every key and what it does > keys
   feature parity rows > parity
   settled decisions > adr
   this router and its landscape > documentation-rules
@@ -28,6 +30,8 @@ context: Edit CONTEXT.md
   > done
 readme: Edit README.md
   > done
+contributing: Edit CONTRIBUTING.md
+  > done
 docs-readme: Edit docs/README.md
   > done
 architecture: Edit docs/ARCHITECTURE.md
@@ -35,6 +39,8 @@ architecture: Edit docs/ARCHITECTURE.md
 development: Edit docs/DEVELOPMENT.md
   > done
 config: Edit docs/config.md
+  > done
+keys: Edit docs/keys.md
   > done
 parity: Edit docs/parity.md
   > done
@@ -65,9 +71,16 @@ change with it. Its pointer file says when and how to edit it.
 - **`CONTEXT.md`**: the domain glossary, read by agents and contributors. It holds the
   project's own terms, one or two sentences each, and the words to avoid. Code, docs and
   ADRs that use a new term change with it. See [context](references/context.md).
-- **`README.md`**: what agent-filetree is, for anyone landing on the repo. It holds the
-  project summary and pointers onward. A new install or usage step changes it alongside
-  `docs/DEVELOPMENT.md`. See [readme](references/readme.md).
+- **`README.md`**: the front page and user guide, for anyone landing on the repo or
+  installing the companion. It holds what agent-filetree is, install and plugin
+  registration, the try-it route, every key, every config key, and troubleshooting. A new
+  install step, key action or config key changes it alongside `docs/keys.md` or
+  `docs/config.md`, and so does a change to a message its Troubleshooting quotes. See
+  [readme](references/readme.md).
+- **`CONTRIBUTING.md`**: the contributor front door, for anyone about to change the repo.
+  It holds the setup commands, the everyday tasks and links into `docs/`. A changed setup
+  command or everyday task changes it alongside `docs/DEVELOPMENT.md`, and so does moving
+  a doc it links to. See [contributing](references/contributing.md).
 - **`docs/README.md`**: the index of `docs/`, read by contributors and agents looking for
   the right doc. It holds one row per reader task, each linking the doc that serves it.
   Adding a doc under `docs/` that serves a new task changes it. See
@@ -78,12 +91,19 @@ change with it. Its pointer file says when and how to edit it.
   reshapes a component. See [architecture](references/architecture.md).
 - **`docs/DEVELOPMENT.md`**: setup, mise tasks, private OpenCode servers and fixtures, for
   contributors. It holds the commands and environment a contributor runs. A new or renamed
-  mise task changes it and the `## Verifying changes` list in `AGENTS.md`. See
-  [development](references/development.md).
+  mise task changes it, the `## Verifying changes` list in `AGENTS.md`, `CONTRIBUTING.md`
+  § Everyday tasks when the task is one, and `README.md` when it is `install` or `try`.
+  See [development](references/development.md).
 - **`docs/config.md`**: the config file reference, read by users tuning the companion and
   by agents adding a setting or key action. It holds every section, key and default, and
   the key notation. A feature that adds a config key or a key action changes it. See
   [config](references/config.md).
+- **`docs/keys.md`**: the keymap reference, read by users looking up a key and by agents
+  adding a key action. It holds every key action under the `?` overlay's groups, and the
+  keys of counts, prompts, pickers, the feed, the mouse and OpenCode's toggle. A feature
+  that adds or changes a key action changes it alongside `docs/config.md`, and so does one
+  that changes the keys of a prompt, picker, list or mode, or the mouse. See
+  [keys](references/keys.md).
 - **`docs/parity.md`**: the parity checklist against claude-code-filetree, the Claude Code
   file tree this project ports, read by reviewers and the issue that consolidates parity.
   It holds one row per feature and setting. Issues never edit it, except as its pointer
