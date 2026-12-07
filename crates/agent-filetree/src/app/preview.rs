@@ -293,9 +293,8 @@ impl App {
     /// The view the Move keys act on: the feed's while it holds the keys, else the hits list's
     /// while it shows, else the active region's; with its row count.
     pub(super) fn active_view(&mut self) -> (&mut View, usize) {
-        if self.feed.focused {
-            let len = self.feed_len();
-            return (&mut self.feed.view, len);
+        if self.is_feed_active() {
+            return self.feed_view();
         }
         if self.grep.is_list_open() {
             return self.grep.list_view().expect("the list is open");

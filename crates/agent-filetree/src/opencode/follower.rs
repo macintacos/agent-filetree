@@ -25,7 +25,7 @@ pub enum Follow {
     Under(PathBuf),
 }
 
-/// What [`follow_session`] follows, and the clock and git lookup it uses.
+/// What [`follow_session`] follows, and the clock, git lookup and Backfill cap it uses.
 #[derive(Debug)]
 pub struct FollowConfig {
     pub service_file: PathBuf,

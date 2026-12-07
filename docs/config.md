@@ -55,7 +55,7 @@ yank_absolute = ["Y"]
 toggle_feed = ["F"]
 feed_taller = ["<C-w>+"]
 feed_shorter = ["<C-w>-"]
-focus_feed = ["<C-w>j"]
+enter_feed = ["<C-w>j"]
 help = ["?"]
 quit = ["q", "<C-c>"]
 
@@ -92,7 +92,7 @@ the issue in the Read by column lands.
 | `keymap.<action>` | each action's default keys | a list of key sequences | `src/keymap.rs` |
 | `theme.glyphs` | `"auto"` | `auto`, `nerd`, `plain`, `text` | EXC-2473 |
 | `tree.columns` | all four | any of `size`, `lines`, `modified`, `git` | EXC-2473 |
-| `feed.height` | `5` | a whole number of the feed's rows, its title rule included, at least 1 | `src/ui.rs` |
+| `feed.height` | `5` | a whole number of the feed's rows, its title rule included, at least 1 | `src/app/feed.rs` |
 | `shimmer.enabled` | `true` | `true`, `false` | EXC-2479 |
 | `auto_collapse.enabled` | `false` | `true`, `false` | EXC-2479 |
 | `auto_collapse.delay_seconds` | `10` | whole seconds, at least 1 | EXC-2479 |
@@ -146,9 +146,9 @@ default keys:
 | `yank_relative` | `y` | copies the marked paths, one per line, or else the cursor row's, relative to the root, through OSC 52 |
 | `yank_absolute` | `Y` | copies the marked paths, one per line, or else the cursor row's, as absolute paths, through OSC 52 |
 | `toggle_feed` | `F` | shows or hides the activity feed |
-| `feed_taller` | `<C-w>+` | grows the feed by the count (default 1), always leaving the tree one row |
-| `feed_shorter` | `<C-w>-` | shrinks the feed by the count (default 1), never below one row |
-| `focus_feed` | `<C-w>j` | moves the keys to the feed, or back to the tree, showing a hidden feed first; while the feed holds the keys, `l`/`<CR>` reveal the line's file and `h`, `<Esc>`, `<Tab>` and `q` hand the keys back |
+| `feed_taller` | `<C-w>+` | grows a shown feed by the count (default 1), always leaving the tree one row |
+| `feed_shorter` | `<C-w>-` | shrinks a shown feed by the count (default 1), never below one row |
+| `enter_feed` | `<C-w>j` | moves the keys to the feed, or back to the tree, showing a hidden feed first; while the feed holds the keys, `open` reveals the line's file, and `close_node`, `clear_marks`, `switch_region` and `quit` hand the keys back |
 | `help` | `?` | opens the help overlay, which lists every key action by group; any key closes it and does nothing else |
 | `quit` | `q`, `<C-c>` | leaves the companion |
 

@@ -85,8 +85,10 @@ fn show(app: &mut App, target: Target, fs: &impl Fs) {
         return;
     };
     app.session = Some(session.id);
-    // Another family can share the directory, so every session resets the feed's cursor.
-    app.feed.reset();
+    // Feed lines are indexed per family, so a new family hands the keys back.
+    if app.store.shown_root() != Some(session.root.as_str()) {
+        app.leave_feed();
+    }
 
     if target.directory != app.root() && app.re_root(&target.directory, None, fs) {
         app.clear_root_views();
@@ -128,13 +130,7 @@ mod tests {
             git_action: None,
             commit: None,
             paths: vec![Path::new(ROOT).join("README.md")],
-            location: PathBuf::from(ROOT),
-            commands: Vec::new(),
-            phase,
-            reason: None,
-            error: None,
-            truncated: None,
-            at: 1,
+            ..test_fs::activity("call_1", Kind::Read, phase)
         }
     }
 

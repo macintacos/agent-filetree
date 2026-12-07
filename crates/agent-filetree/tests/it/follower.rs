@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -621,10 +622,10 @@ async fn a_truncated_backfill_says_so() {
     reporter.publish(&focus_line(Some(A), Some(A), DIR_A));
     next_target(&mut run.out).await;
 
-    assert!(matches!(
+    assert_matches!(
         next_but_connection(&mut run.out).await,
         Followed::Activity(_)
-    ));
+    );
     assert_eq!(
         next_but_connection(&mut run.out).await,
         Followed::Truncated(A.to_owned())
@@ -651,10 +652,10 @@ async fn a_truncated_backfill_names_the_root_of_a_child_seen_first() {
 
     next_target(&mut run.out).await;
     next_target(&mut run.out).await;
-    assert!(matches!(
+    assert_matches!(
         next_but_connection(&mut run.out).await,
         Followed::Activity(_)
-    ));
+    );
     assert_eq!(
         next_but_connection(&mut run.out).await,
         Followed::Truncated("ses_r2".to_owned())

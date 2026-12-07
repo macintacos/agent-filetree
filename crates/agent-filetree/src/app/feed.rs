@@ -1,16 +1,41 @@
-//! Showing, hiding, resizing and focusing the activity feed, and revealing a line's file.
+//! Showing, hiding and resizing the activity feed, handing it the keys, and revealing a line's
+//! file.
 
 use std::num::{NonZeroU16, NonZeroUsize};
 
+use agent_filetree::config::Section;
 use agent_filetree::keymap::Action;
 use agent_filetree::tree::Fs;
 use crossterm::event::KeyEvent;
+use serde::Deserialize;
 
 use super::marks::CLEAR_MARKS;
 use super::navigate::{CLOSE_NODE, OPEN};
 use super::preview::SWITCH_REGION;
 use super::view::View;
 use super::{App, Flow, QUIT};
+
+/// `[feed]`: the activity feed's rows.
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Feed {
+    pub height: NonZeroU16,
+}
+
+impl Default for Feed {
+    fn default() -> Self {
+        Self {
+            height: const { NonZeroU16::new(5).expect("5 is nonzero") },
+        }
+    }
+}
+
+impl Section for Feed {
+    const NAME: &'static str = "feed";
+}
+
+/// The rows the layout keeps beside the feed: the header, the footer and one tree row.
+const OTHER_ROWS: u16 = 3;
 
 const TOGGLE_FEED: Action = Action {
     name: "toggle_feed",
@@ -30,71 +55,69 @@ const FEED_SHORTER: Action = Action {
     group: "Feed",
     description: "shrink the feed",
 };
-const FOCUS_FEED: Action = Action {
-    name: "focus_feed",
+const ENTER_FEED: Action = Action {
+    name: "enter_feed",
     default_keys: &["<C-w>j"],
     group: "Feed",
-    description: "focus or leave the feed",
+    description: "enter or leave the feed",
 };
 /// The key actions this module performs.
-pub(super) const ACTIONS: &[&Action] = &[&TOGGLE_FEED, &FEED_TALLER, &FEED_SHORTER, &FOCUS_FEED];
+pub(super) const ACTIONS: &[&Action] = &[&TOGGLE_FEED, &FEED_TALLER, &FEED_SHORTER, &ENTER_FEED];
 
-/// Whether the feed shows, its rows, title rule included, and whether it holds the keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Hidden,
+    Shown,
+    /// Shown and holding the keys.
+    Active,
+}
+
+/// Whether the feed shows and holds the keys, its rows, title rule included, and its cursor.
 #[derive(Debug)]
 pub(super) struct FeedState {
-    pub shown: bool,
-    pub height: NonZeroU16,
-    pub focused: bool,
+    mode: Mode,
+    height: NonZeroU16,
     /// Indexes the shown family's feed, oldest first.
     // ponytail: an index drifts one line per front pop once the feed holds 500 lines; key it
     // by call_id if that bites.
-    pub view: View,
+    view: View,
 }
 
 impl FeedState {
     pub(super) fn new(height: NonZeroU16) -> Self {
         Self {
-            shown: true,
+            mode: Mode::Shown,
             height,
-            focused: false,
             view: View::new(),
         }
     }
 
-    /// Hands the keys back and forgets the cursor, for a feed that now shows other lines.
-    pub(super) fn reset(&mut self) {
-        self.focused = false;
-        self.view = View::new();
+    /// Moves the feed's edge up `count` rows, never past leaving a tree of `tree` rows one.
+    fn grow(&mut self, count: u16, tree: u16) {
+        let most = self.height.saturating_add(tree.saturating_sub(1));
+        self.height = self.height.saturating_add(count).min(most);
+    }
+
+    /// Moves the feed's edge down `count` rows, never below one row.
+    fn shrink(&mut self, count: u16) {
+        self.height =
+            NonZeroU16::new(self.height.get().saturating_sub(count)).unwrap_or(NonZeroU16::MIN);
     }
 }
 
-/// Performs `action` when it is one of this module's: a resize moves the feed's edge by
-/// `count` rows, never below one row nor past leaving the tree one.
+/// Performs `action` when it is one of this module's. A resize moves a shown feed's edge by
+/// `count` rows; a hidden feed keeps its height.
 pub(super) fn perform(app: &mut App, action: &Action, count: Option<NonZeroUsize>) -> Option<Flow> {
     let count = count.map_or(1, NonZeroUsize::get);
     let count = u16::try_from(count).unwrap_or(u16::MAX);
-    let height = app.feed.height.get();
+    let tree = u16::try_from(app.view.height().get()).unwrap_or(u16::MAX);
+    let shown = app.is_feed_shown();
     match action {
-        a if a == &TOGGLE_FEED => {
-            app.feed.shown = !app.feed.shown;
-            app.feed.focused = false;
-        }
-        a if a == &FOCUS_FEED => {
-            app.feed.shown = true;
-            app.feed.focused = true;
-            let len = app.feed_len();
-            app.feed.view.move_to(len.saturating_sub(1), len);
-        }
-        a if a == &FEED_TALLER => {
-            let tree = u16::try_from(app.view.height().get()).unwrap_or(u16::MAX);
-            let most = height.saturating_add(tree - 1);
-            app.feed.height = NonZeroU16::new(height.saturating_add(count).min(most))
-                .expect("the feed grows from at least one row");
-        }
-        a if a == &FEED_SHORTER => {
-            app.feed.height =
-                NonZeroU16::new(height.saturating_sub(count)).unwrap_or(NonZeroU16::MIN);
-        }
+        a if a == &TOGGLE_FEED => app.toggle_feed(),
+        a if a == &ENTER_FEED => app.enter_feed(),
+        a if a == &FEED_TALLER && shown => app.feed.grow(count, tree),
+        a if a == &FEED_SHORTER && shown => app.feed.shrink(count),
+        a if a == &FEED_TALLER || a == &FEED_SHORTER => return Some(Flow::Continue),
         _ => return None,
     }
 
@@ -102,7 +125,7 @@ pub(super) fn perform(app: &mut App, action: &Action, count: Option<NonZeroUsize
 }
 
 /// Presses `key` through the keymap while the feed holds the keys: `open` reveals the line's
-/// file, `quit`, `close_node`, `clear_marks`, `switch_region` and `focus_feed` hand the keys
+/// file, `quit`, `close_node`, `clear_marks`, `switch_region` and `enter_feed` hand the keys
 /// back to the tree, and every other action performs as usual, the Move actions on the feed.
 pub(super) fn list_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     let Some(fired) = app.sections.keymap.press(&mut app.pending, key) else {
@@ -115,11 +138,11 @@ pub(super) fn list_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
             &CLOSE_NODE,
             &CLEAR_MARKS,
             &SWITCH_REGION,
-            &FOCUS_FEED,
+            &ENTER_FEED,
         ]
         .contains(&a) =>
         {
-            app.feed.focused = false;
+            app.leave_feed();
             Flow::Redraw
         }
         action => app.perform(action, fired.count, fs),
@@ -127,8 +150,59 @@ pub(super) fn list_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
 }
 
 impl App {
-    pub fn is_feed_focused(&self) -> bool {
-        self.feed.focused
+    pub fn is_feed_shown(&self) -> bool {
+        self.feed.mode != Mode::Hidden
+    }
+
+    /// Whether the feed holds the keys.
+    pub fn is_feed_active(&self) -> bool {
+        self.feed.mode == Mode::Active
+    }
+
+    /// The feed's rows, title rule included, as resized at runtime.
+    pub fn feed_height(&self) -> NonZeroU16 {
+        self.feed.height
+    }
+
+    /// The rows the feed takes in a pane `pane` rows tall: none while hidden, else its height,
+    /// cut so the header, the footer and one tree row still fit.
+    pub fn feed_rows(&self, pane: u16) -> u16 {
+        if !self.is_feed_shown() {
+            return 0;
+        }
+
+        self.feed_height()
+            .get()
+            .min(pane.saturating_sub(OTHER_ROWS))
+    }
+
+    fn toggle_feed(&mut self) {
+        self.feed.mode = match self.feed.mode {
+            Mode::Hidden => Mode::Shown,
+            Mode::Shown | Mode::Active => Mode::Hidden,
+        };
+    }
+
+    /// Shows the feed and hands it the keys, its cursor on the newest line.
+    pub(super) fn enter_feed(&mut self) {
+        self.feed.mode = Mode::Active;
+        let len = self.feed_len();
+        self.feed.view.move_to(len.saturating_sub(1), len);
+    }
+
+    /// Hands the keys back to the tree; returns whether the feed held them.
+    pub(super) fn leave_feed(&mut self) -> bool {
+        if self.feed.mode != Mode::Active {
+            return false;
+        }
+        self.feed.mode = Mode::Shown;
+        true
+    }
+
+    /// The feed's view and line count, for the Move keys.
+    pub(super) fn feed_view(&mut self) -> (&mut View, usize) {
+        let len = self.feed_len();
+        (&mut self.feed.view, len)
     }
 
     /// The feed cursor's index into the shown family's feed, oldest first.
@@ -180,38 +254,25 @@ impl App {
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use agent_filetree::opencode::{Followed, SessionIds, Target};
-    use agent_filetree_core::{Activity, Agent, Kind, Phase};
+    use std::time::Instant;
 
-    use crate::app::tests::{app, feed};
-    use crate::app::{App, AppEvent, flow_for_event};
+    use agent_filetree::opencode::{Followed, SessionIds, Target};
+    use agent_filetree_core::{Activity, Kind, Phase};
+    use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+    use ratatui::layout::Rect;
+    use ratatui::{Terminal, backend::TestBackend};
+
+    use crate::app::tests::{app, feed as press};
+    use crate::app::{App, AppEvent, flow_for_event, flow_for_mouse};
     use crate::test_fs::{self, ROOT};
 
     fn call(id: &str, paths: &[&str]) -> Activity {
         Activity {
-            agent: Agent::Opencode,
-            session_id: "ses_a".into(),
-            root_session_id: "ses_a".into(),
-            parent_session_id: None,
-            agent_id: None,
-            agent_type: None,
-            call_id: id.into(),
-            tool: "read".into(),
-            kind: Kind::Read,
-            write_kind: None,
-            git_action: None,
-            commit: None,
             paths: paths
                 .iter()
                 .map(|path| Path::new(ROOT).join(path))
                 .collect(),
-            location: PathBuf::from(ROOT),
-            commands: Vec::new(),
-            phase: Phase::Succeeded,
-            reason: None,
-            error: None,
-            truncated: None,
-            at: 1,
+            ..test_fs::activity(id, Kind::Read, Phase::Succeeded)
         }
     }
 
@@ -248,7 +309,7 @@ mod tests {
         let fs = test_fs::fixture_fs();
         let mut app = app_with(vec![call("1", &["crates/core/lib.rs"])]);
 
-        feed(&mut app, "<C-w>j<CR>", &fs);
+        press(&mut app, "<C-w>j<CR>", &fs);
 
         assert_eq!(cursor_path(&app), Path::new("crates/core/lib.rs"));
         let core = app
@@ -256,7 +317,7 @@ mod tests {
             .find(&Path::new(ROOT).join("crates/core"))
             .unwrap();
         assert!(app.tree().node(core).is_expanded());
-        assert!(app.is_feed_focused());
+        assert!(app.is_feed_active());
     }
 
     #[test]
@@ -264,26 +325,47 @@ mod tests {
         let fs = test_fs::fixture_fs();
         let mut app = app_with(vec![call("1", &[])]);
 
-        feed(&mut app, "<C-w>j<CR>", &fs);
+        press(&mut app, "<C-w>j<CR>", &fs);
 
         assert_eq!(app.cursor(), 0);
         assert_eq!(app.rows().len(), app.tree().visible_rows().len());
-        assert!(app.is_feed_focused());
+        assert!(app.is_feed_active());
     }
 
     #[test]
-    fn escape_tab_and_h_hand_the_keys_back_to_the_tree() {
+    fn the_close_switch_quit_and_enter_keys_hand_the_keys_back_to_the_tree() {
         let fs = test_fs::fixture_fs();
         for key in ["<Esc>", "<Tab>", "h", "q", "<C-w>j"] {
             let mut app = app_with(vec![call("1", &["README.md"])]);
-            feed(&mut app, "<C-w>j", &fs);
+            press(&mut app, "<C-w>j", &fs);
 
-            feed(&mut app, key, &fs);
+            press(&mut app, key, &fs);
 
-            assert!(!app.is_feed_focused(), "{key}");
-            feed(&mut app, "j", &fs);
+            assert!(!app.is_feed_active(), "{key}");
+            press(&mut app, "j", &fs);
             assert_eq!(app.cursor(), 1, "{key}");
         }
+    }
+
+    #[test]
+    fn clicking_the_tree_hands_it_the_keys() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app_with(vec![call("1", &["README.md"])]);
+        app.set_viewport(5);
+        app.set_areas(Rect::new(0, 1, 40, 5), None);
+        press(&mut app, "<C-w>j", &fs);
+        let click = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 2,
+            row: 3,
+            modifiers: KeyModifiers::NONE,
+        };
+
+        flow_for_mouse(&mut app, click, &fs, Instant::now());
+
+        assert!(!app.is_feed_active());
+        press(&mut app, "j", &fs);
+        assert_eq!(app.cursor(), 3);
     }
 
     #[test]
@@ -293,11 +375,11 @@ mod tests {
         let mut app = app_with(calls.collect());
         app.set_feed_viewport(2);
 
-        feed(&mut app, "<C-w>j", &fs);
+        press(&mut app, "<C-w>j", &fs);
         assert_eq!(app.feed_cursor(), 3);
-        feed(&mut app, "2k", &fs);
+        press(&mut app, "2k", &fs);
         assert_eq!(app.feed_cursor(), 1);
-        feed(&mut app, "gg", &fs);
+        press(&mut app, "gg", &fs);
         assert_eq!(app.feed_cursor(), 0);
 
         assert_eq!(app.cursor(), 0);
@@ -307,39 +389,71 @@ mod tests {
     fn a_content_search_takes_the_keys_from_the_feed() {
         let fs = test_fs::fixture_fs();
         let mut app = app_with(vec![call("1", &["README.md"]), call("2", &["README.md"])]);
-        feed(&mut app, "<C-w>jk", &fs);
+        press(&mut app, "<C-w>jk", &fs);
 
-        feed(&mut app, "g/fn main<CR>", &fs);
+        press(&mut app, "g/fn main<CR>", &fs);
 
-        assert!(!app.is_feed_focused());
+        assert!(!app.is_feed_active());
         assert!(app.grep().is_list_open());
-        assert_eq!(app.feed_cursor(), 0);
     }
 
     #[test]
     fn hiding_the_feed_hands_the_keys_back() {
         let fs = test_fs::fixture_fs();
         let mut app = app_with(vec![call("1", &["README.md"])]);
-        feed(&mut app, "<C-w>j", &fs);
+        press(&mut app, "<C-w>j", &fs);
 
-        feed(&mut app, "F", &fs);
+        press(&mut app, "F", &fs);
 
-        assert!(!app.is_feed_focused());
-        feed(&mut app, "<C-w>j", &fs);
-        assert!(app.is_feed_shown() && app.is_feed_focused());
+        assert!(!app.is_feed_active());
+        press(&mut app, "<C-w>j", &fs);
+        assert!(app.is_feed_shown() && app.is_feed_active());
     }
 
     #[test]
-    fn a_new_family_resets_the_feed_cursor() {
+    fn a_new_family_hands_the_keys_back_to_the_tree() {
         let fs = test_fs::fixture_fs();
         let calls = (1..=3).map(|n| call(&n.to_string(), &["README.md"]));
         let mut app = app_with(calls.collect());
-        feed(&mut app, "<C-w>jk", &fs);
+        press(&mut app, "<C-w>jk", &fs);
 
         show(&mut app, "ses_b");
 
-        assert!(!app.is_feed_focused());
-        assert_eq!(app.feed_cursor(), 0);
+        assert!(!app.is_feed_active());
+        press(&mut app, "j", &fs);
+        assert_eq!(app.cursor(), 1);
+    }
+
+    #[test]
+    fn a_target_in_the_same_family_keeps_the_keys_with_the_feed() {
+        let fs = test_fs::fixture_fs();
+        let calls = (1..=3).map(|n| call(&n.to_string(), &["README.md"]));
+        let mut app = app_with(calls.collect());
+        press(&mut app, "<C-w>jk", &fs);
+
+        let child = Target {
+            directory: PathBuf::from(ROOT),
+            session: Some(SessionIds {
+                id: "ses_child".into(),
+                root: "ses_a".into(),
+            }),
+        };
+        follow(&mut app, Followed::Target(child));
+
+        assert!(app.is_feed_active());
+        assert_eq!(app.feed_cursor(), 1);
+    }
+
+    #[test]
+    fn re_entering_the_feed_lands_on_the_newest_line() {
+        let fs = test_fs::fixture_fs();
+        let calls = (1..=3).map(|n| call(&n.to_string(), &["README.md"]));
+        let mut app = app_with(calls.collect());
+        press(&mut app, "<C-w>jk<Esc>", &fs);
+
+        press(&mut app, "<C-w>j", &fs);
+
+        assert_eq!(app.feed_cursor(), 2);
     }
 
     #[test]
@@ -347,10 +461,10 @@ mod tests {
         let mut app = app();
         let fs = test_fs::fixture_fs();
 
-        feed(&mut app, "F", &fs);
+        press(&mut app, "F", &fs);
         assert!(!app.is_feed_shown());
 
-        feed(&mut app, "F", &fs);
+        press(&mut app, "F", &fs);
         assert!(app.is_feed_shown());
     }
 
@@ -360,14 +474,43 @@ mod tests {
         let fs = test_fs::fixture_fs();
         app.set_viewport(5);
 
-        feed(&mut app, "9<C-w>-", &fs);
+        press(&mut app, "9<C-w>-", &fs);
         assert_eq!(app.feed_height().get(), 1);
-        feed(&mut app, "<C-w>-", &fs);
+        press(&mut app, "<C-w>-", &fs);
         assert_eq!(app.feed_height().get(), 1);
 
-        feed(&mut app, "2<C-w>+", &fs);
+        press(&mut app, "2<C-w>+", &fs);
         assert_eq!(app.feed_height().get(), 3);
-        feed(&mut app, "20<C-w>+", &fs);
+        press(&mut app, "20<C-w>+", &fs);
         assert_eq!(app.feed_height().get(), 7);
+    }
+
+    #[test]
+    fn a_hidden_feed_keeps_its_height() {
+        let mut app = app();
+        let fs = test_fs::fixture_fs();
+        app.set_viewport(28);
+
+        press(&mut app, "F30<C-w>+3<C-w>-", &fs);
+
+        assert_eq!(app.feed_height().get(), 5);
+    }
+
+    #[test]
+    fn a_feed_taller_than_the_pane_leaves_the_tree_a_row() {
+        let mut app = app();
+        let fs = test_fs::fixture_fs();
+        app.set_viewport(28);
+        press(&mut app, "20<C-w>+", &fs);
+        let mut terminal = Terminal::new(TestBackend::new(40, 12)).unwrap();
+
+        terminal
+            .draw(|frame| crate::ui::draw(frame, &mut app, test_fs::now()))
+            .unwrap();
+
+        assert_eq!(app.feed_height().get(), 25);
+        let text = terminal.backend().to_string();
+        let first_tree_row = text.lines().nth(1).unwrap();
+        assert!(first_tree_row.contains(".git"), "{text}");
     }
 }

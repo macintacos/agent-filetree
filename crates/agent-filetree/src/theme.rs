@@ -108,6 +108,7 @@ struct Kinds {
 }
 
 impl Glyphs {
+    /// The glyph a feed line draws for its call's kind.
     #[must_use]
     pub fn kind(&self, kind: Kind) -> &'static str {
         match kind {
@@ -349,7 +350,7 @@ pub fn palette(index: u8) -> Color {
     }
 }
 
-/// What the agent is doing to a row right now, which colours its shimmer and feed line.
+/// The colour of an activity kind: a row's shimmer and a feed line's kind glyph.
 #[must_use]
 pub fn activity_color(kind: Kind) -> Color {
     match kind {

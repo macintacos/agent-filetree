@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use agent_filetree::tree::{DirEntry, EntryKind, Fs, GitStatus, ScanDone, SortOrder, Totals, Tree};
+use agent_filetree_core::{Activity, Agent, Kind, Phase};
 
 /// Folders mapped to their listings, and symlinks to their resolved target (`None` when broken).
 /// Unlisted folders list empty; any other path canonicalizes to itself.
@@ -86,6 +87,32 @@ fn ago(secs: u64) -> SystemTime {
 }
 
 pub const ROOT: &str = "/work/agent-filetree";
+
+/// An `Agent::Opencode` call by the root session `ses_a` at `ROOT`, its other fields empty.
+pub fn activity(call_id: &str, kind: Kind, phase: Phase) -> Activity {
+    Activity {
+        agent: Agent::Opencode,
+        session_id: "ses_a".into(),
+        root_session_id: "ses_a".into(),
+        parent_session_id: None,
+        agent_id: None,
+        agent_type: None,
+        call_id: call_id.into(),
+        tool: "tool".into(),
+        kind,
+        write_kind: None,
+        git_action: None,
+        commit: None,
+        paths: Vec::new(),
+        location: PathBuf::from(ROOT),
+        commands: Vec::new(),
+        phase,
+        reason: None,
+        error: None,
+        truncated: None,
+        at: 0,
+    }
+}
 const MINUTE: u64 = 60;
 const HOUR: u64 = 60 * MINUTE;
 const DAY: u64 = 24 * HOUR;

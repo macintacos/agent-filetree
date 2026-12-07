@@ -344,7 +344,7 @@ mod tests {
     use agent_filetree::config::{Config, Section};
     use agent_filetree::settings;
 
-    use super::{load_config, resolve_root, ui};
+    use super::{app, load_config, resolve_root};
 
     const CONFIG_DOC: &str = include_str!("../../../docs/config.md");
 
@@ -371,7 +371,7 @@ mod tests {
             .collect();
         let mut expected = [
             "keymap",
-            ui::Feed::NAME,
+            app::Feed::NAME,
             settings::Theme::NAME,
             settings::Tree::NAME,
             settings::Shimmer::NAME,

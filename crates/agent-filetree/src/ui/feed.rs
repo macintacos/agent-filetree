@@ -6,7 +6,7 @@ use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agent_filetree::theme::{self, Glyphs};
-use agent_filetree_core::{FeedLine, GitAction, Kind, Outcome, WriteKind};
+use agent_filetree_core::{Family, FeedLine, GitAction, Kind, Outcome, WriteKind};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
@@ -20,23 +20,28 @@ use super::tree_view::format_age;
 /// The widest verb, `committed`, and the space after it.
 const VERB_WIDTH: usize = 10;
 
-/// The title rule, then the newest `lines` that fit, or a muted empty state.
-#[derive(Debug)]
-pub(super) struct FeedView<'a> {
-    pub lines: &'a VecDeque<FeedLine>,
+/// What every feed line is drawn against: the root its paths are shown relative to, the
+/// glyphs, and the instant its age counts back from.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct LineContext<'a> {
     pub root: &'a Path,
     pub glyphs: &'static Glyphs,
     pub now: SystemTime,
-    /// The family's Backfill left older calls out.
-    pub truncated: bool,
-    /// Some while the feed holds the keys; it then scrolls by its own offset rather than
-    /// tailing.
-    pub focus: Option<Focus>,
 }
 
-/// The focused feed's first shown line and cursor, as indices into `lines`.
+/// The title rule, then the lines that fit: the newest, or from the cursor's offset while the
+/// feed holds the keys; a muted empty state before the family has any.
+#[derive(Debug)]
+pub(super) struct FeedView<'a> {
+    pub family: Option<&'a Family>,
+    pub context: LineContext<'a>,
+    /// Some while the feed holds the keys.
+    pub cursor: Option<FeedCursor>,
+}
+
+/// The active feed's first shown line and cursor, as indices into the family's feed.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct Focus {
+pub(super) struct FeedCursor {
     pub offset: usize,
     pub cursor: usize,
 }
@@ -47,13 +52,18 @@ impl Widget for FeedView<'_> {
             return;
         }
         let width = usize::from(area.width);
-        let rule_style = if self.focus.is_some() {
+        let rule_style = if self.cursor.is_some() {
             theme::ACTIVE_BORDER
         } else {
             theme::MUTED
         };
-        let subagents = subagents(self.lines, self.now);
-        title_rule(self.glyphs, self.truncated, &subagents, rule_style, width)
+        let lines = self.family.map(|family| &family.feed);
+        let note = self
+            .family
+            .is_some_and(|family| family.truncated)
+            .then_some(" older activity not loaded ");
+        let subagents = lines.map_or_else(Vec::new, |lines| subagents(lines, self.context.now));
+        title_rule(self.context.glyphs, note, &subagents, rule_style, width)
             .render(Rect { height: 1, ..area }, buf);
 
         let body = Rect {
@@ -61,44 +71,40 @@ impl Widget for FeedView<'_> {
             height: area.height - 1,
             ..area
         };
-        if self.lines.is_empty() {
+        let Some(lines) = lines.filter(|lines| !lines.is_empty()) else {
             return Line::styled("No activity yet", theme::MUTED).render(body, buf);
-        }
-        let first = match self.focus {
-            Some(focus) => focus.offset,
-            None => self.lines.len().saturating_sub(usize::from(body.height)),
         };
-        let rows = self.lines.iter().enumerate().skip(first);
+        let first = match self.cursor {
+            Some(cursor) => cursor.offset,
+            None => lines.len().saturating_sub(usize::from(body.height)),
+        };
+        let rows = lines.iter().enumerate().skip(first);
         for (y, (index, line)) in (body.y..body.bottom()).zip(rows) {
             let row = Rect {
                 y,
                 height: 1,
                 ..body
             };
-            feed_line(line, self.root, self.glyphs, self.now, width).render(row, buf);
-            if self.focus.is_some_and(|focus| focus.cursor == index) {
+            feed_line(line, self.context, width).render(row, buf);
+            if self.cursor.is_some_and(|cursor| cursor.cursor == index) {
                 buf.set_style(row, theme::CURSOR_ROW);
             }
         }
     }
 }
 
-/// `── Activity ───` drawn in `rule_style`, with a note on its right when older activity was
-/// left out, then the subagents' calls, dropped from the right when they do not fit.
+/// `── Activity ───` drawn in `rule_style`, with `note` on its right, then the subagents'
+/// calls, dropped from the right when they do not fit.
 fn title_rule(
     glyphs: &Glyphs,
-    truncated: bool,
+    note: Option<&'static str>,
     subagents: &[SubagentCalls],
     rule_style: Style,
     width: usize,
 ) -> Line<'static> {
     let rule = glyphs.border.horizontal_top;
     let title = " Activity ";
-    let note = if truncated {
-        " older activity not loaded "
-    } else {
-        ""
-    };
+    let note = note.unwrap_or_default();
     let mut summary = summary_spans(subagents);
     let fixed = 2 + title.len() + note.len() + 2;
     while !summary.is_empty() && fixed + summary.iter().map(Span::width).sum::<usize>() + 1 > width
@@ -143,7 +149,7 @@ fn summary_spans(subagents: &[SubagentCalls]) -> Vec<Span<'static>> {
 
 /// What the call did, in the past tense: its outcome when it did not succeed, then its git
 /// action, then its write, then its kind.
-pub(super) fn verb(line: &FeedLine) -> &'static str {
+fn verb(line: &FeedLine) -> &'static str {
     match &line.outcome {
         Outcome::Denied { .. } => return "denied",
         Outcome::Failed { .. } => return "failed",
@@ -167,14 +173,23 @@ pub(super) fn verb(line: &FeedLine) -> &'static str {
     }
 }
 
+/// Whether the call ran git: its kind says so, or a shell call that took a git action.
+fn is_git(line: &FeedLine) -> bool {
+    line.kind == Kind::Git || !line.git_actions.is_empty()
+}
+
 /// Whether the line names its command rather than its path.
 fn names_command(line: &FeedLine) -> bool {
-    matches!(line.kind, Kind::Shell | Kind::Git | Kind::Other) || !line.git_actions.is_empty()
+    is_git(line)
+        || match line.kind {
+            Kind::Shell | Kind::Git | Kind::Other => true,
+            Kind::Read | Kind::Write | Kind::Search => false,
+        }
 }
 
 /// The command a shell or git call ran, else the root-relative path it touched, else its tool;
 /// a read, write or search the other way round.
-pub(super) fn target(line: &FeedLine, root: &Path) -> String {
+fn target(line: &FeedLine, root: &Path) -> String {
     let path = line
         .paths
         .first()
@@ -197,13 +212,12 @@ fn command_summary(line: &FeedLine) -> Option<String> {
         .iter()
         .map(|command| command.lines().next().unwrap_or_default())
         .collect();
-    let gitty = line.kind == Kind::Git || !line.git_actions.is_empty();
     let git: Vec<&str> = firsts
         .iter()
         .copied()
         .filter(|command| matches!(command.split_whitespace().next(), Some("git" | "gh")))
         .collect();
-    let chosen = if gitty && !git.is_empty() {
+    let chosen = if is_git(line) && !git.is_empty() {
         git
     } else {
         firsts
@@ -235,24 +249,20 @@ fn reason(outcome: &Outcome) -> Option<String> {
     )))
 }
 
-/// The subagent that made the call: its type, else `subagent`.
-fn subagent_tag(line: &FeedLine) -> Option<String> {
-    match (&line.agent_type, &line.subagent) {
-        (Some(agent_type), _) => Some(printable(OsStr::new(agent_type))),
-        (None, Some(_)) => Some("subagent".to_owned()),
-        (None, None) => None,
-    }
+/// The label of a subagent's line: its type, else `subagent`; `None` on the root agent's own.
+fn subagent_label(line: &FeedLine) -> Option<String> {
+    line.subagent.as_ref()?;
+
+    Some(line.agent_type.as_deref().map_or_else(
+        || "subagent".to_owned(),
+        |agent_type| printable(OsStr::new(agent_type)),
+    ))
 }
 
 /// One feed line `width` columns wide: age, kind glyph, verb, target and reason, then the
 /// subagent tag right-aligned, dropped first when the line is narrow.
-pub(super) fn feed_line(
-    line: &FeedLine,
-    root: &Path,
-    glyphs: &Glyphs,
-    now: SystemTime,
-    width: usize,
-) -> Line<'static> {
+fn feed_line(line: &FeedLine, context: LineContext, width: usize) -> Line<'static> {
+    let LineContext { root, glyphs, now } = context;
     let age = if line.outcome == Outcome::InProgress {
         glyphs.pending.to_owned()
     } else {
@@ -272,21 +282,21 @@ pub(super) fn feed_line(
     let more = (!names_command(line) && line.paths.len() > 1)
         .then(|| format!(" +{}", line.paths.len() - 1));
     let reason = reason(&line.outcome).map(|reason| format!(": {reason}"));
-    let tag = subagent_tag(line);
+    let tag = subagent_label(line);
+    let target = target(line, root);
     let prefix: usize = spans.iter().map(Span::width).sum();
     let suffix =
         more.as_deref().map_or(0, str::len) + reason.as_deref().map_or(0, |r| Span::raw(r).width());
     let tag_room = tag.as_deref().map_or(0, |tag| Span::raw(tag).width() + 2);
     let tag = tag.filter(|_| width >= prefix + suffix + tag_room + MIN_TARGET);
+    // The target keeps its floor; a reason too long for the rest is cut on the right.
+    let floor = MIN_TARGET.min(Span::raw(target.as_str()).width());
     let target_width = width
         .saturating_sub(prefix + suffix)
-        .saturating_sub(if tag.is_some() { tag_room } else { 0 });
+        .saturating_sub(if tag.is_some() { tag_room } else { 0 })
+        .max(floor);
 
-    spans.push(Span::raw(fit(
-        &target(line, root),
-        target_width,
-        glyphs.ellipsis,
-    )));
+    spans.push(Span::raw(fit(&target, target_width, glyphs.ellipsis)));
     if let Some(more) = more {
         spans.push(Span::styled(more, theme::MUTED));
     }
@@ -305,10 +315,10 @@ pub(super) fn feed_line(
 
 /// One subagent's calls in the feed: its label, how many, and whether it looks active.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct SubagentCalls {
-    pub label: String,
-    pub calls: usize,
-    pub active: bool,
+struct SubagentCalls {
+    label: String,
+    calls: usize,
+    active: bool,
 }
 
 /// How long after its newest call a subagent still counts as active.
@@ -319,11 +329,12 @@ const ACTIVE_FOR: Duration = Duration::from_secs(60);
 // ponytail: counts only calls still in the feed (500); per-family counters in core::Family
 // if exact totals matter.
 // ponytail: "active" is a 60 s heuristic, as no child-session lifecycle event reaches the
-// store; use one once the adapter reports it.
-pub(super) fn subagents(feed: &VecDeque<FeedLine>, now: SystemTime) -> Vec<SubagentCalls> {
+// store, and like every age it refreshes only when something redraws, since no timer ticks
+// while idle; use a lifecycle event once the adapter reports one.
+fn subagents(feed: &VecDeque<FeedLine>, now: SystemTime) -> Vec<SubagentCalls> {
     let mut found: Vec<(&str, SubagentCalls)> = Vec::new();
     for line in feed {
-        let Some(id) = line.subagent.as_deref() else {
+        let (Some(id), Some(label)) = (line.subagent.as_deref(), subagent_label(line)) else {
             continue;
         };
         let active = line.outcome == Outcome::InProgress
@@ -338,7 +349,7 @@ pub(super) fn subagents(feed: &VecDeque<FeedLine>, now: SystemTime) -> Vec<Subag
             None => found.push((
                 id,
                 SubagentCalls {
-                    label: printable(OsStr::new(line.agent_type.as_deref().unwrap_or(id))),
+                    label,
                     calls: 1,
                     active,
                 },
@@ -349,21 +360,16 @@ pub(super) fn subagents(feed: &VecDeque<FeedLine>, now: SystemTime) -> Vec<Subag
     found.into_iter().map(|(_, entry)| entry).collect()
 }
 
-/// The newest git or gh call drawn as a feed line `width` columns wide, before the agent's
-/// first one `None`.
+/// The newest git or gh call drawn as a feed line `width` columns wide; `None` before the
+/// agent's first one.
 pub(super) fn git_status(
     feed: &VecDeque<FeedLine>,
-    root: &Path,
-    glyphs: &Glyphs,
-    now: SystemTime,
+    context: LineContext,
     width: usize,
 ) -> Option<Line<'static>> {
-    let line = feed
-        .iter()
-        .rev()
-        .find(|line| line.kind == Kind::Git || !line.git_actions.is_empty())?;
+    let line = feed.iter().rev().find(|line| is_git(line))?;
 
-    Some(feed_line(line, root, glyphs, now, width))
+    Some(feed_line(line, context, width))
 }
 
 /// The fewest target columns a line keeps before it drops its subagent tag.
@@ -374,38 +380,26 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use agent_filetree::theme::{self, GlyphSet};
-    use agent_filetree_core::{Activity, Agent, GitAction, Kind, Phase, Store, WriteKind};
+    use agent_filetree_core::{Activity, GitAction, Kind, Phase, Store, WriteKind};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::style::Modifier;
 
-    use super::{FeedView, Focus, SubagentCalls, git_status, subagents, target, verb};
+    use super::{
+        FeedCursor, FeedView, LineContext, SubagentCalls, git_status, subagents, target, verb,
+    };
     use crate::test_fs::{self, ROOT};
 
     const AT: u64 = 1_699_999_000_000;
 
+    /// A guard's denial, as long as the guards plugin's real ones.
+    const GUARD_REASON: &str =
+        "agent-filetree: /work/src/secret/key.pem is guarded; ask the user before changing it";
+
     fn call(id: &str, kind: Kind, phase: Phase) -> Activity {
         Activity {
-            agent: Agent::Opencode,
-            session_id: "ses_a".into(),
-            root_session_id: "ses_a".into(),
-            parent_session_id: None,
-            agent_id: None,
-            agent_type: None,
-            call_id: id.into(),
-            tool: "tool".into(),
-            kind,
-            write_kind: None,
-            git_action: None,
-            commit: None,
-            paths: Vec::new(),
-            location: PathBuf::from(ROOT),
-            commands: Vec::new(),
-            phase,
-            reason: None,
-            error: None,
-            truncated: None,
             at: AT,
+            ..test_fs::activity(id, kind, phase)
         }
     }
 
@@ -421,32 +415,38 @@ mod tests {
         store
     }
 
-    fn render(
-        calls: &[Activity],
-        truncated: bool,
+    fn context() -> LineContext<'static> {
+        LineContext {
+            root: Path::new(ROOT),
+            glyphs: GlyphSet::Text.glyphs(),
+            now: test_fs::now(),
+        }
+    }
+
+    fn draw(
+        store: &Store,
+        cursor: Option<FeedCursor>,
         width: u16,
         height: u16,
     ) -> Terminal<TestBackend> {
-        let store = folded(calls);
-        let empty = std::collections::VecDeque::new();
-        let lines = store.family("ses_a").map_or(&empty, |family| &family.feed);
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal
             .draw(|frame| {
                 frame.render_widget(
                     FeedView {
-                        lines,
-                        root: Path::new(ROOT),
-                        glyphs: GlyphSet::Text.glyphs(),
-                        now: test_fs::now(),
-                        truncated,
-                        focus: None,
+                        family: store.family("ses_a"),
+                        context: context(),
+                        cursor,
                     },
                     frame.area(),
                 );
             })
             .unwrap();
         terminal
+    }
+
+    fn render(calls: &[Activity], width: u16, height: u16) -> Terminal<TestBackend> {
+        draw(&folded(calls), None, width, height)
     }
 
     fn every_verb() -> Vec<Activity> {
@@ -514,7 +514,7 @@ mod tests {
 
     #[test]
     fn draws_every_verb() {
-        let terminal = render(&every_verb(), false, 64, 11);
+        let terminal = render(&every_verb(), 64, 11);
 
         insta::assert_snapshot!(terminal.backend());
     }
@@ -535,9 +535,22 @@ mod tests {
 
     #[test]
     fn draws_a_denied_line_with_its_reason() {
-        let terminal = render(&[denied()], false, 64, 2);
+        let terminal = render(&[denied()], 64, 2);
 
         insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn a_long_reason_leaves_the_target_room_and_keeps_its_start() {
+        let mut denied = call("1", Kind::Write, Phase::Denied);
+        denied.paths = at("src/secret/key.pem");
+        denied.reason = Some(GUARD_REASON.into());
+
+        let terminal = render(&[denied], 48, 2);
+
+        let text = terminal.backend().to_string();
+        let line = text.lines().nth(1).unwrap();
+        assert!(line.contains("key.pem: agent-filetree"), "{line}");
     }
 
     #[test]
@@ -547,13 +560,13 @@ mod tests {
         read.agent_type = Some("explore".into());
         read.paths = at("src/lib.rs");
 
-        let terminal = render(&[read], false, 64, 2);
+        let terminal = render(&[read], 64, 2);
 
         insta::assert_snapshot!(terminal.backend());
     }
 
     #[test]
-    fn draws_the_focused_feed_with_its_cursor() {
+    fn draws_the_active_feed_with_its_cursor() {
         let calls: Vec<Activity> = (0..5u64)
             .map(|n| {
                 let mut read = call(&n.to_string(), Kind::Read, Phase::Succeeded);
@@ -562,27 +575,12 @@ mod tests {
                 read
             })
             .collect();
-        let store = folded(&calls);
-        let mut terminal = Terminal::new(TestBackend::new(64, 4)).unwrap();
+        let cursor = FeedCursor {
+            offset: 1,
+            cursor: 2,
+        };
 
-        terminal
-            .draw(|frame| {
-                frame.render_widget(
-                    FeedView {
-                        lines: &store.family("ses_a").unwrap().feed,
-                        root: Path::new(ROOT),
-                        glyphs: GlyphSet::Text.glyphs(),
-                        now: test_fs::now(),
-                        truncated: false,
-                        focus: Some(Focus {
-                            offset: 1,
-                            cursor: 2,
-                        }),
-                    },
-                    frame.area(),
-                );
-            })
-            .unwrap();
+        let terminal = draw(&folded(&calls), Some(cursor), 64, 4);
 
         let buffer = terminal.backend().buffer();
         assert_eq!(buffer[(0, 0)].fg, theme::ACTIVE_BORDER.fg.unwrap());
@@ -596,7 +594,7 @@ mod tests {
 
     #[test]
     fn draws_the_empty_state() {
-        let terminal = render(&[], false, 64, 3);
+        let terminal = render(&[], 64, 3);
 
         insta::assert_snapshot!(terminal.backend());
     }
@@ -605,8 +603,10 @@ mod tests {
     fn draws_older_activity_not_loaded() {
         let mut read = call("1", Kind::Read, Phase::Started);
         read.paths = at("README.md");
+        let mut store = folded(&[read]);
+        store.mark_truncated("ses_a");
 
-        let terminal = render(&[read], true, 64, 2);
+        let terminal = draw(&store, None, 64, 2);
 
         insta::assert_snapshot!(terminal.backend());
     }
@@ -650,7 +650,7 @@ mod tests {
                     active: true,
                 },
                 SubagentCalls {
-                    label: "ses_general".into(),
+                    label: "subagent".into(),
                     calls: 2,
                     active: false,
                 },
@@ -677,7 +677,7 @@ mod tests {
         let mut calls = reads_by("ses_explore", Some("explore"), 14, ago(5));
         calls.extend(reads_by("ses_general", Some("general"), 3, ago(300)));
 
-        let terminal = render(&calls, false, 64, 3);
+        let terminal = render(&calls, 64, 3);
 
         insta::assert_snapshot!(terminal.backend());
     }
@@ -691,14 +691,7 @@ mod tests {
     fn git_status_text(calls: &[Activity]) -> Option<String> {
         let store = folded(calls);
         let feed = &store.family("ses_a").unwrap().feed;
-        git_status(
-            feed,
-            Path::new(ROOT),
-            GlyphSet::Text.glyphs(),
-            test_fs::now(),
-            64,
-        )
-        .map(|line| line.to_string())
+        git_status(feed, context(), 64).map(|line| line.to_string())
     }
 
     #[test]
@@ -745,7 +738,7 @@ mod tests {
         let mut read = call("2", Kind::Read, Phase::Succeeded);
         read.paths = at("evil\x1b]0;pwned\x07\x1b[2J.rs");
 
-        let terminal = render(&[ran, read], false, 64, 3);
+        let terminal = render(&[ran, read], 64, 3);
 
         let text = terminal.backend().to_string();
         assert!(!text.contains('\x1b') && !text.contains('\x07'), "{text}");

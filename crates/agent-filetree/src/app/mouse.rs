@@ -86,6 +86,7 @@ impl App {
 
     fn click(&mut self, row: usize, modifiers: KeyModifiers, now: Instant, fs: &impl Fs) -> Flow {
         self.leave_preview();
+        self.leave_feed();
         if modifiers.contains(KeyModifiers::CONTROL) {
             self.toggle_mark_at(row);
         } else if modifiers.contains(KeyModifiers::SHIFT) {

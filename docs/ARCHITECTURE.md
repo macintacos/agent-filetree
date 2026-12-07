@@ -71,14 +71,6 @@ kind any phase reported, and its `git_actions` every git action the phases named
 order first seen, so `git commit && git push` keeps both. `Family::truncated` records that
 the family's history was loaded without its older calls.
 
-The companion draws the feed with `src/ui/feed.rs`: a title rule, then one line per call,
-newest at the bottom, each with its age, kind glyph, verb, target, the reason a call was
-denied or failed, and its subagent tag. Every drawn string is stripped of control
-characters. The rule counts the subagents in the feed and their calls; one is active while
-it has a call in progress or one under 60 s old. The footer's git status line draws the
-newest git call the same way. `src/app/feed.rs` holds the feed's runtime state and keys:
-show, hide, resize and focus, and while focused, reveal a line's file.
-
 ## OpenCode adapter
 
 Discovers the OpenCode service, subscribes to its SSE stream, joins tool events into
@@ -230,9 +222,9 @@ The scans cover visible files as well as folders, so a file's row shows its own 
 lines.
 
 The theme tokens live in the library's `src/theme.rs`: the palette, the glyph sets, a
-colour per activity kind and the badge glyphs. Every view draws its colours and glyphs
-from them. The tree view, `src/ui/tree_view.rs`, draws only the rows on screen, so a large
-tree scrolls at the same cost as a small one.
+colour and a glyph per activity kind, and the badge glyphs. Every view draws its colours
+and glyphs from them. The tree view, `src/ui/tree_view.rs`, draws only the rows on screen,
+so a large tree scrolls at the same cost as a small one.
 
 At startup `main.rs` reads `${XDG_CONFIG_HOME:-~/.config}/agent-filetree/config.toml`.
 Before logging or the terminal starts, it takes each feature's section from
@@ -349,3 +341,14 @@ up to 10 folders back as `AppEvent::Ranked`. `main.rs` records the startup root,
 pick queues `RecentJob::Record`, which rewrites the file through a rename. Every root
 change goes through `App::re_root` in `app/navigate.rs`, which `-` and the picker share
 and `app/follow.rs` calls on a session switch.
+
+Activity feed: `ui/feed.rs` draws a title rule, then one line per call, newest at the
+bottom, each with its age, kind glyph, verb, target, the reason a call was denied or
+failed, and its subagent tag. Every drawn string is stripped of control characters. The
+rule counts the subagents in the feed and their calls; one is active while it has a call
+in progress or one under 60 s old. The footer's git status line draws the newest git call
+the same way. `app/feed.rs` holds the feed's runtime state, its keys and its `[feed]`
+config section: the feed can be shown, hidden, resized, and given the keys with
+`enter_feed` (`<C-w>j`). While it holds the keys it is the active region, and a key
+reveals the selected line's file; the feed hands the keys back when the shown family
+changes.

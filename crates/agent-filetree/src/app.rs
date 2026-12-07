@@ -17,6 +17,7 @@ mod sort;
 mod view;
 mod yank;
 
+pub use feed::Feed;
 pub use git::RepoView;
 pub use grep::{Grep, HitList};
 pub use jump::Jump;
@@ -27,7 +28,7 @@ pub use prompt::{Prompt, Query};
 pub use search::Search;
 
 use std::io;
-use std::num::{NonZeroU16, NonZeroUsize};
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
 use agent_filetree::git_status::GitRead;
@@ -42,8 +43,6 @@ use agent_filetree::theme::{GlyphSet, Glyphs};
 use agent_filetree::tree::{Fs, NodeId, Row, ScanDone, ScanJob, Tree};
 use agent_filetree::watch::Changes;
 use crossterm::event::{Event, KeyEvent, KeyEventKind};
-
-use crate::ui;
 
 /// Leaves the companion.
 pub const QUIT: Action = Action {
@@ -66,7 +65,7 @@ pub const ACTIONS: &[&Action] = &[&HELP, &QUIT];
 #[derive(Debug, PartialEq, Eq)]
 pub struct Sections {
     pub keymap: Keymap,
-    pub feed: ui::Feed,
+    pub feed: Feed,
     pub preview: agent_filetree::preview::Preview,
     pub editor: agent_filetree::launch::Editor,
 }
@@ -182,15 +181,6 @@ impl App {
 
     pub fn keymap(&self) -> &Keymap {
         &self.sections.keymap
-    }
-
-    /// The feed's rows, title rule included, as resized at runtime.
-    pub fn feed_height(&self) -> NonZeroU16 {
-        self.feed.height
-    }
-
-    pub fn is_feed_shown(&self) -> bool {
-        self.feed.shown
     }
 
     /// The followed session's family, once it has activity.
@@ -389,7 +379,7 @@ fn flow_for_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     if app.jump.is_some() {
         return jump::type_key(app, key, fs);
     }
-    if app.feed.focused {
+    if app.is_feed_active() {
         return feed::list_key(app, key, fs);
     }
     if app.grep.is_list_open() {
@@ -480,7 +470,7 @@ mod tests {
     fn sections(text: &str) -> Sections {
         Sections {
             keymap: keymap(text),
-            feed: ui::Feed::default(),
+            feed: Feed::default(),
             preview: agent_filetree::preview::Preview::default(),
             editor: agent_filetree::launch::Editor::default(),
         }
@@ -556,8 +546,8 @@ mod tests {
         } else if app.feed_height() != app.sections.feed.height {
             write!(out, " feed={}", app.feed_height()).unwrap();
         }
-        if app.is_feed_focused() {
-            out.push_str(" feed-focused");
+        if app.is_feed_active() {
+            out.push_str(" feed-active");
         }
 
         out
@@ -1046,10 +1036,10 @@ mod tests {
             "Redraw agent-filetree cursor=0 .git offset=0 rows=17 feed=4",
         ),
         (
-            "focus_feed",
+            "enter_feed",
             "",
             "<C-w>j",
-            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 feed-focused",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 feed-active",
         ),
     ];
 
@@ -1096,7 +1086,7 @@ mod tests {
             GlyphSet::Nerd,
             Sections {
                 keymap: keymap(""),
-                feed: ui::Feed::default(),
+                feed: Feed::default(),
                 preview: agent_filetree::preview::Preview::default(),
                 editor: agent_filetree::launch::Editor::default(),
             },

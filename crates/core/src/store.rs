@@ -184,6 +184,12 @@ impl Store {
         }
     }
 
+    /// The root session id of the family shown, whether or not it has activity yet.
+    #[must_use]
+    pub fn shown_root(&self) -> Option<&str> {
+        self.shown.as_deref()
+    }
+
     /// The shown family, once it has activity.
     #[must_use]
     pub fn shown(&self) -> Option<&Family> {
