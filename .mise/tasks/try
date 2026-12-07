@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-#MISE description="Open an OpenCode TUI on your shared service with this repo's reporter loaded"
+#MISE description="Open an OpenCode TUI on your shared service with this repo's reporter loaded (local only)"
 # try — start an OpenCode TUI with the reporter plugin loaded through OPENCODE_CLI_CONFIG_CONTENT.
 #
-# With no arguments the TUI attaches to the shared service, which never reads the CLI config, so
-# the service is neither reconfigured nor restarted. Arguments pass through to opencode, so
-# `mise run try -- --server <url>` targets a private server instead. Writes no file.
+# Unless the arguments pick another server (`--server <url>`, `--standalone`), the TUI attaches to
+# the shared service, which never reads the CLI config, so the service is neither reconfigured nor
+# restarted. Arguments pass through to opencode. Writes no file. Against opencode-sandbox, run it
+# from $OPENCODE_SANDBOX_DIR, or its sessions escape the sandbox's teardown.
 #
 # Requires: opencode (same version as the shared service), jq, agent-filetree on PATH (mise run install)
 # Exit codes:
@@ -23,6 +24,8 @@ die() {
 }
 
 command -v opencode >/dev/null || die "opencode is not on PATH"
+command -v jq >/dev/null || die "jq is not on PATH"
+# the reporter's default command option
 command -v agent-filetree >/dev/null || die "agent-filetree is not on PATH; run mise run install"
 
 # keep in step with check_version in opencode-sandbox

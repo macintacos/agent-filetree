@@ -39,7 +39,15 @@ never reads the CLI config, so the service is neither reconfigured nor restarted
 TUI, `/filetree` or `<leader>d` opens the companion in a split beside it. `try` refuses to
 run when `agent-filetree` is not on `PATH`, or when your `opencode` CLI's version differs
 from the shared service's. Arguments after `--` go to `opencode`, so
-`mise run try -- --server <url>` targets a private server instead.
+`mise run try -- --server <url>` targets a private server instead. Against the sandbox,
+run `try` from the sandbox's project dir, or its sessions escape teardown:
+
+```bash
+mise run opencode-sandbox -- sh -c 'cd "$OPENCODE_SANDBOX_DIR" && exec "$0" --server "$OPENCODE_SANDBOX_URL"' "$PWD/.mise/tasks/try"
+```
+
+`mise run try` opens the TUI in the repo root, because mise runs tasks there. To try the
+companion on another project, run `<repo>/.mise/tasks/try` from that project's directory.
 
 The guards plugin is a server plugin, so `try` can't load it into your shared service. To
 try guards, use the private server in § Running against a private OpenCode server, which
@@ -67,9 +75,10 @@ loads guards and exports the reporter's config to the command it runs.
 ## Running against a private OpenCode server
 
 Never run a test or a spike against your shared OpenCode service; `mise run try` is the
-one task that attaches to it, and only to read. Use a private `opencode serve` instead,
-started by `mise run opencode-sandbox`. It needs an `opencode` CLI whose version matches
-your shared service's, and exits 1 before starting anything if they differ.
+one task that attaches to it, and it never reconfigures or restarts it. Use a private
+`opencode serve` instead, started by `mise run opencode-sandbox`. It needs an `opencode`
+CLI whose version matches your shared service's, and exits 1 before starting anything if
+they differ.
 
 The sandbox starts the server in a temp root with its own XDG config and state dirs, loads
 the guards plugin into its config and denies skills, generates the server's password, and
@@ -150,7 +159,7 @@ OpenCode loads the reporter, a TUI plugin, from the `plugins` list in your globa
 editing your global `cli.json`, set that variable to a config that lists its directory.
 `mise run try` sets it for the TUI it starts, and `mise run opencode-sandbox` for the
 command it runs. To set it by hand, set it for one command only and start a standalone
-TUI, so it never attaches to your shared service:
+TUI, since nothing checks your CLI's version against the shared service's:
 
 ```bash
 OPENCODE_CLI_CONFIG_CONTENT='{"plugins":["/path/to/agent-filetree/plugins/opencode/reporter"]}' opencode --standalone

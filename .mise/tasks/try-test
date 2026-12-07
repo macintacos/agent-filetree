@@ -2,9 +2,10 @@
 #MISE description="Test the try task against a stub opencode"
 # try-test — run .mise/tasks/try against a stub opencode in a cleared environment.
 #
-# Each case builds a fresh temp directory with a bin/ of stubs, runs try there, and asserts its
-# exit status, what the stub was given, and that stderr names the failed precondition. Prints one
-# ok/FAIL line per case.
+# Each case builds a fresh temp directory holding a bin/ of stubs and empty HOME and XDG dirs, runs
+# try with only those in its environment, and asserts its exit status, what the stub was given,
+# that stderr names the failed precondition, and that no OpenCode config dir was written. Prints
+# one ok/FAIL line per case.
 #
 # Requires: jq
 # Exit codes:
@@ -13,28 +14,34 @@
 
 set -euo pipefail
 
-tasks="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-reporter="$(cd "$tasks/../.." && pwd)/plugins/opencode/reporter"
-failed=0
-
-# real_jq — the first jq on PATH that is not a mise shim, which would run mise under the test's
-# empty HOME and fail on the untrusted user config.
+# real_jq — the first jq on PATH that is not a mise shim: a shim runs mise, which fails under the
+# test's empty HOME.
 real_jq() {
-	local candidate
-	for candidate in $(type -ap jq); do
-		[[ "$(basename "$(realpath "$candidate")")" == mise ]] && continue
+	local candidate resolved
+	while IFS= read -r candidate; do
+		resolved="$(realpath -- "$candidate")" || continue
+		[[ ${resolved##*/} == mise ]] && continue
 		printf '%s\n' "$candidate"
-		return
-	done
+		return 0
+	done < <(type -ap jq)
 	echo "try-test: no jq on PATH" >&2
 	return 1
 }
 
+tasks="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+reporter="$(cd "$tasks/../.." && pwd)/plugins/opencode/reporter"
+jq_bin="$(real_jq)"
+bash_bin="$(command -v bash)"
+failed=0
+
+root="$(mktemp -d)"
+trap 'rm -rf -- "${root:?}"' EXIT
+
 make_bin() {
-	local bin="$1/bin" jq_bin
+	local bin="$1/bin"
 	mkdir -p "$bin"
-	ln -s "$(command -v bash)" "$bin/bash"
-	jq_bin="$(real_jq)"
+	# without it, `#!/usr/bin/env bash` finds macOS's bash 3.2 first
+	ln -s "$bash_bin" "$bin/bash"
 	ln -s "$jq_bin" "$bin/jq"
 	cat >"$bin/opencode" <<'EOF'
 #!/bin/sh
@@ -57,56 +64,63 @@ service_version() {
 # setup <case> <dir>
 setup() {
 	case $1 in
+	loads_reporter | bare) ;;
 	same_version) service_version "$2" 1.2.3 ;;
 	version_mismatch) service_version "$2" 0.0.0 ;;
 	no_companion) rm "$2/bin/agent-filetree" ;;
-	esac
-}
-
-# check <case> <dir> <status> — succeeds when the case's expectations hold.
-check() {
-	local dir="$2" status="$3"
-	case $1 in
-	loads_reporter)
-		[[ $status -eq 0 ]] &&
-			jq -e --arg r "$reporter" '.plugins == [$r]' "$dir/record.config" >/dev/null &&
-			[[ "$(cat "$dir/record.argv")" == $'--server\nhttp://127.0.0.1:1' ]] &&
-			[[ ! -e $dir/config/opencode && ! -e $dir/home/.config/opencode ]]
-		;;
-	same_version) [[ $status -eq 0 && -e $dir/record.config ]] ;;
-	version_mismatch)
-		[[ $status -eq 1 && ! -e $dir/record.config ]] &&
-			grep -qF "differs from the shared service's v0.0.0" "$dir/stderr"
-		;;
-	no_companion)
-		[[ $status -eq 1 && ! -e $dir/record.config ]] &&
-			grep -qF 'mise run install' "$dir/stderr"
+	no_opencode) rm "$2/bin/opencode" ;;
+	*)
+		echo "try-test: unknown case $1" >&2
+		exit 1
 		;;
 	esac
 }
 
+# run_case <case> <expected exit> [needle...] — the bare case runs try with no arguments, every
+# other with `-- --server http://127.0.0.1:1`.
 run_case() {
-	local name="$1" dir status
-	dir="$(mktemp -d)"
+	local name="$1" expected="$2" dir status needle ok=1 args=(-- --server http://127.0.0.1:1) argv
+	shift 2
+	dir="$root/$name"
+	argv=$'--server\nhttp://127.0.0.1:1'
+	if [[ $name == bare ]]; then
+		args=()
+		argv=''
+	fi
 	make_bin "$dir"
 	setup "$name" "$dir"
+
 	status=0
+	# env -i: the caller's PATH may hold a real agent-filetree, and its XDG_STATE_HOME names the
+	# shared service file.
 	env -i HOME="$dir/home" XDG_CONFIG_HOME="$dir/config" XDG_STATE_HOME="$dir/state" \
 		PATH="$dir/bin:/usr/bin:/bin" TRY_TEST_RECORD="$dir/record" \
-		"$tasks/try" -- --server http://127.0.0.1:1 2>"$dir/stderr" >/dev/null || status=$?
-	if check "$name" "$dir" "$status"; then
+		"$tasks/try" ${args[@]+"${args[@]}"} 2>"$dir/stderr" >/dev/null || status=$?
+
+	[[ $status -eq $expected ]] || ok=0
+	[[ ! -e $dir/home && ! -e $dir/config ]] || ok=0
+	if [[ $expected -eq 0 ]]; then
+		jq -e --arg r "$reporter" '.plugins == [$r]' "$dir/record.config" >/dev/null || ok=0
+		[[ $(<"$dir/record.argv") == "$argv" ]] || ok=0
+	else
+		[[ ! -e $dir/record.config ]] || ok=0
+	fi
+	for needle in "$@"; do grep -qF -- "$needle" "$dir/stderr" || ok=0; done
+
+	if ((ok)); then
 		echo "ok   $name"
 	else
 		echo "FAIL $name (exit $status)"
 		sed 's/^/     /' "$dir/stderr"
 		failed=1
 	fi
-	rm -rf "${dir:?}"
 }
 
-run_case loads_reporter
-run_case same_version
-run_case version_mismatch
-run_case no_companion
+run_case loads_reporter 0
+run_case bare 0
+run_case same_version 0
+run_case version_mismatch 1 "differs from the shared service's v0.0.0"
+run_case no_companion 1 'mise run install'
+run_case no_opencode 1 'opencode is not on PATH'
 
 exit "$failed"

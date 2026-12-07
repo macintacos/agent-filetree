@@ -73,7 +73,10 @@ and model credentials:
 
 `mise run install` installs the companion with cargo, and `mise run try` opens an OpenCode
 TUI on the user's shared service with the reporter loaded. Both are for the user. Never
-run `try` without `--server` pointing at a private server.
+run `install` without `CARGO_INSTALL_ROOT` pointing at a scratch dir, because it replaces
+the user's installed companion. Never run `try` except against the sandbox, from
+`$OPENCODE_SANDBOX_DIR`, as `docs/DEVELOPMENT.md` § Try it shows:
+`mise run opencode-sandbox -- sh -c 'cd "$OPENCODE_SANDBOX_DIR" && exec "$0" --server "$OPENCODE_SANDBOX_URL"' "$PWD/.mise/tasks/try"`.
 
 ## Routing
 
