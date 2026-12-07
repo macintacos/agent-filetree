@@ -240,7 +240,8 @@ impl Keymap {
     /// # Errors
     ///
     /// When the file is not TOML, or `[keymap]` names an unknown action or a bad key; when one bound
-    /// sequence equals or starts another, or starts with a count digit `1`–`9`.
+    /// sequence equals or starts another, starts with a count digit `1`–`9`, or has `<Esc>` after
+    /// its first key.
     ///
     /// # Panics
     ///
@@ -384,7 +385,8 @@ fn count_digit(key: Key, count: Option<NonZeroUsize>) -> Option<usize> {
 }
 
 /// Rejects a sequence that another one equals or starts, since the longer could never fire,
-/// and one starting with `1`–`9`, which types a count instead.
+/// one starting with `1`–`9`, which types a count instead, and one with `<Esc>` after its first
+/// key, which cancels instead.
 fn check_conflicts(bindings: &[Binding]) -> Result<(), String> {
     let bound: Vec<_> = bindings
         .iter()
@@ -405,6 +407,11 @@ fn check_conflicts(bindings: &[Binding]) -> Result<(), String> {
         {
             return Err(format!(
                 "`{name}` key `{keys}` starts with a digit, which types a count"
+            ));
+        }
+        if keys.0.iter().skip(1).any(|key| key.code == KeyCode::Esc) {
+            return Err(format!(
+                "`{name}` key `{keys}` has `<Esc>` after its first key, which cancels the sequence"
             ));
         }
         for &(other_name, other_keys) in &bound[i + 1..] {
@@ -620,6 +627,17 @@ mod tests {
             .to_string();
         assert!(
             message.contains("`quit`") && message.contains("`top`"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn esc_after_the_first_key_of_a_sequence_is_an_error() {
+        let message = keymap("[keymap]\nquit = [\"g<Esc>\"]\n")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            message.contains("`quit`") && message.contains("<Esc>"),
             "{message}"
         );
     }

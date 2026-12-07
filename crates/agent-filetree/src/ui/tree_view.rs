@@ -27,6 +27,7 @@ pub struct TreeView<'a> {
     pub now: SystemTime,
     /// Highlights the matching parts of names.
     pub matcher: Option<&'a Matcher>,
+    /// Shades the marked rows.
     pub marks: &'a Marks,
 }
 
@@ -448,7 +449,7 @@ mod tests {
                         tree: app.tree(),
                         rows: app.rows(),
                         offset: 0,
-                        cursor: 2,
+                        cursor: app.cursor(),
                         glyphs: GlyphSet::Nerd.glyphs(),
                         now: test_fs::now(),
                         matcher: None,
@@ -459,11 +460,13 @@ mod tests {
             })
             .unwrap();
         let buffer = terminal.backend().buffer();
+        let cursor = u16::try_from(app.cursor()).unwrap();
+        assert_eq!(cursor, 3);
 
         for x in 0..80 {
-            assert_eq!(buffer[(x, 3)].bg, theme::MARKED.bg.unwrap(), "x={x}");
+            assert_eq!(buffer[(x, 2)].bg, theme::MARKED.bg.unwrap(), "x={x}");
             assert!(
-                buffer[(x, 2)].modifier.contains(Modifier::REVERSED),
+                buffer[(x, cursor)].modifier.contains(Modifier::REVERSED),
                 "x={x}"
             );
         }

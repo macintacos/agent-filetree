@@ -91,13 +91,13 @@ shell, a build's output or a git checkout. _Avoid_: External change, file event
 folder whose listing shows as rows, and the only folders the companion watches for outside
 changes. _Avoid_: Open folder, visible folder, watched folder
 
-**Mark**: A path the user picked in the tree with v, V or the mouse, kept until cleared,
-at most 100; yank copies the marked paths, and guards and send-to-agent act on them.
-_Avoid_: Selection, bookmark
+**Mark**: A path the user picked in the tree with the mark keys or the mouse, kept until
+cleared; yank copies the marked paths, and guards and send-to-agent act on them. _Avoid_:
+Selection, bookmark
 
 ### Guards
 
-**Guard**: A user's mark on a path that stops the agent changing it: the guards plugin
+**Guard**: A user's flag on a path that stops the agent changing it: the guards plugin
 denies edits to it and asks before shell commands that name it. _Avoid_: Lock, protection,
 block
 

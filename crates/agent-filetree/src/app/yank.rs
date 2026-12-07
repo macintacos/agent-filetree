@@ -82,7 +82,7 @@ mod tests {
 
     use super::*;
     use crate::app::tests::{app, app_with_tree, feed};
-    use crate::test_fs::{self, MemFs};
+    use crate::test_fs;
 
     #[test]
     fn y_copies_the_cursor_rows_relative_path() {
@@ -125,10 +125,7 @@ mod tests {
 
     #[test]
     fn yank_on_an_empty_tree_copies_nothing() {
-        let fs = MemFs {
-            dirs: [(PathBuf::from("/w"), Vec::new())].into(),
-            ..MemFs::default()
-        };
+        let fs = test_fs::flat_fs(0);
         let tree = Tree::new(Path::new("/w"), SortOrder::default(), &fs).unwrap();
         let mut app = app_with_tree(tree);
 

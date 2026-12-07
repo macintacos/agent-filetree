@@ -196,13 +196,13 @@ in turn. `src/ui/help.rs` draws the `?` help overlay from the keymap's bindings.
 each redraw, the event loop submits the tree's new scan requests, so folders a key or
 event expands get their sizes and line counts.
 
-Marks, copying and the mouse: `app/marks.rs` holds `Marks`, the marked absolute paths,
-which `App::marks()` exposes to the yank and to the later guards and send-to-agent.
-`app/yank.rs` fills `App::take_clipboard`, which the loop writes as OSC 52 through
-`src/clipboard.rs`. `main.rs` turns mouse capture on, and every restore path, normal exit
-and the panic hook in `logging.rs`, turns it off. The loop routes `Event::Mouse` to
-`app::flow_for_mouse` with its clock and every other input to `flow_for_input`; `ui::draw`
-records the areas it hit-tests with `App::set_areas`.
+Marks, copying and the mouse: `src/app/marks.rs` holds `Marks`, the marked absolute paths,
+which `App::marks()` exposes to the tree view and footer, and later to guards and
+send-to-agent. `src/app/yank.rs` fills `App::take_clipboard`, which the loop writes as OSC
+52 through `src/clipboard.rs`. `main.rs` turns mouse capture on, and every restore path,
+normal exit and the panic hook in `logging.rs`, turns it off. The loop routes
+`Event::Mouse` to `app::flow_for_mouse` with its clock and every other input to
+`flow_for_input`; `ui::draw` records the areas it hit-tests with `App::set_areas`.
 
 The preview's core is the library's `preview` module (`src/preview.rs` and
 `src/preview/`). It reads at most the first 1 MiB of a file, spots binaries by a NUL in

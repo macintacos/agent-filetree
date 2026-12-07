@@ -18,8 +18,7 @@ pub use search::{Query, Search};
 
 use std::io;
 use std::num::{NonZeroU16, NonZeroUsize};
-use std::path::Path;
-use std::time::Instant;
+use std::path::{Path, PathBuf};
 
 use agent_filetree::keymap::{Action, Keymap, Pending};
 use agent_filetree::launch::Launch;
@@ -29,7 +28,7 @@ use agent_filetree::search::Found;
 use agent_filetree::theme::{GlyphSet, Glyphs};
 use agent_filetree::tree::{Fs, NodeId, Row, ScanDone, ScanJob, Tree};
 use agent_filetree::watch::Changes;
-use crossterm::event::{Event, KeyEventKind};
+use crossterm::event::{Event, KeyEvent, KeyEventKind};
 
 use crate::ui;
 
@@ -73,10 +72,7 @@ pub struct App {
     marks: Marks,
     notice: Option<Notice>,
     clipboard: Option<Vec<u8>>,
-    areas: mouse::Areas,
-    /// The last plain click's node and time, which a second click on it within
-    /// `mouse::DOUBLE_CLICK` makes a double-click.
-    last_click: Option<(NodeId, Instant)>,
+    mouse: mouse::Mouse,
     glyphs: GlyphSet,
     sections: Sections,
     launch: Option<Launch>,
@@ -97,8 +93,7 @@ impl App {
             marks: Marks::default(),
             notice: None,
             clipboard: None,
-            areas: mouse::Areas::default(),
-            last_click: None,
+            mouse: mouse::Mouse::default(),
             glyphs,
             sections,
             launch: None,
@@ -147,7 +142,7 @@ impl App {
         self.sections.feed.height
     }
 
-    /// The notice the footer shows until the next key.
+    /// The notice the footer shows until the next key, click or wheel turn.
     pub fn notice(&self) -> Option<Notice> {
         self.notice
     }
@@ -182,6 +177,10 @@ impl App {
 
     fn cursor_node(&self) -> Option<NodeId> {
         self.rows.get(self.view.cursor()).map(|row| row.id)
+    }
+
+    fn row_path(&self, row: usize) -> Option<PathBuf> {
+        self.rows.get(row).map(|r| self.tree.path(r.id))
     }
 
     /// Refreshes `rows` from the tree, puts the cursor on `keep` or its nearest visible
@@ -245,7 +244,7 @@ impl App {
     }
 }
 
-/// A transient message the footer shows until the next key.
+/// A transient message the footer shows until the next key, click or wheel turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Notice {
     /// A mark was refused because `MAX_MARKS` paths are marked.
@@ -286,35 +285,38 @@ pub enum Flow {
 
 /// Key presses go through the keymap and perform the action they complete, except that any
 /// press while the help overlay is open only closes it, and presses while the search prompt is
-/// open edit the prompt; a resize redraws; anything else is ignored, mouse events included,
-/// which go to `flow_for_mouse`. A key press also clears the notice, redrawing when that is
-/// all it changes.
+/// open edit the prompt; a resize redraws; anything else, mouse events included (the loop
+/// sends those to `flow_for_mouse`), is ignored.
 pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
-    let cleared = matches!(input, Event::Key(key) if key.kind == KeyEventKind::Press)
-        && app.notice.take().is_some();
-
-    let flow = match input {
-        Event::Key(key) if key.kind == KeyEventKind::Press && app.help_open => {
-            app.help_open = false;
-            Flow::Redraw
-        }
-        Event::Key(key) if key.kind == KeyEventKind::Press && app.search.is_open() => {
-            search::type_key(app, key, fs)
-        }
+    match input {
         Event::Key(key) if key.kind == KeyEventKind::Press => {
-            match app.sections.keymap.press(&mut app.pending, key) {
-                Some(fired) => app.perform(fired.action, fired.count, fs),
-                None => Flow::Continue,
-            }
+            clearing_notice(app, |app| flow_for_key(app, key, fs))
         }
         Event::Resize(..) => Flow::Redraw,
         _ => Flow::Continue,
-    };
+    }
+}
 
-    if cleared && flow == Flow::Continue {
-        Flow::Redraw
-    } else {
-        flow
+fn flow_for_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
+    if app.help_open {
+        app.help_open = false;
+        return Flow::Redraw;
+    }
+    if app.search.is_open() {
+        return search::type_key(app, key, fs);
+    }
+    match app.sections.keymap.press(&mut app.pending, key) {
+        Some(fired) => app.perform(fired.action, fired.count, fs),
+        None => Flow::Continue,
+    }
+}
+
+/// Runs `act` with the notice cleared first, redrawing when clearing it is all `act` changed.
+fn clearing_notice(app: &mut App, act: impl FnOnce(&mut App) -> Flow) -> Flow {
+    let cleared = app.notice.take().is_some();
+    match act(app) {
+        Flow::Continue if cleared => Flow::Redraw,
+        flow => flow,
     }
 }
 
@@ -411,6 +413,13 @@ mod tests {
             .map(|key| flow_for_input(app, &Event::Key(key), fs))
             .last()
             .unwrap()
+    }
+
+    /// The marked rows' indices.
+    pub(super) fn marked(app: &App) -> Vec<usize> {
+        (0..app.rows().len())
+            .filter(|&row| app.marks().contains(&app.tree().path(app.rows()[row].id)))
+            .collect()
     }
 
     /// The state a case checks: the flow, the root's name, the cursor's index and

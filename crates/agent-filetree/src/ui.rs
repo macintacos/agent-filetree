@@ -228,7 +228,11 @@ mod tests {
     use crate::test_fs::{self, MemFs};
 
     pub(super) fn render(app: &mut App) -> Terminal<TestBackend> {
-        let mut terminal = Terminal::new(TestBackend::new(40, 12)).unwrap();
+        render_at(app, 40)
+    }
+
+    fn render_at(app: &mut App, width: u16) -> Terminal<TestBackend> {
+        let mut terminal = Terminal::new(TestBackend::new(width, 12)).unwrap();
         terminal
             .draw(|frame| draw(frame, app, test_fs::now()))
             .unwrap();
@@ -294,10 +298,7 @@ mod tests {
         flow_for_input(&mut app, &toggle, &MemFs::default());
         app.take_preview_request();
 
-        let mut terminal = Terminal::new(TestBackend::new(120, 12)).unwrap();
-        terminal
-            .draw(|frame| draw(frame, &mut app, test_fs::now()))
-            .unwrap();
+        let terminal = render_at(&mut app, 120);
 
         insta::assert_snapshot!(terminal.backend());
     }
@@ -311,16 +312,7 @@ mod tests {
 
     #[test]
     fn draws_the_mark_count_and_a_notice_in_the_footer() {
-        let fs = MemFs {
-            dirs: [(
-                PathBuf::from("/w"),
-                (0..101)
-                    .map(|i| test_fs::file(&format!("f{i:03}"), 1, 1))
-                    .collect(),
-            )]
-            .into(),
-            ..MemFs::default()
-        };
+        let fs = test_fs::flat_fs(101);
         let tree = Tree::new(Path::new("/w"), SortOrder::default(), &fs).unwrap();
         let mut app = app(tree);
         for code in "V100J".chars().map(KeyCode::Char) {
@@ -331,10 +323,7 @@ mod tests {
             );
         }
 
-        let mut terminal = Terminal::new(TestBackend::new(48, 12)).unwrap();
-        terminal
-            .draw(|frame| draw(frame, &mut app, test_fs::now()))
-            .unwrap();
+        let terminal = render_at(&mut app, 48);
 
         insta::assert_snapshot!(terminal.backend());
     }

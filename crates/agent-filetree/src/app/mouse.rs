@@ -1,5 +1,6 @@
 //! Clicks and the wheel: what a mouse event does to the tree and the preview.
 
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use agent_filetree::tree::Fs;
@@ -8,13 +9,31 @@ use ratatui::layout::{Position, Rect};
 
 use super::preview::Region;
 use super::view::Direction;
-use super::{App, Flow};
+use super::{App, Flow, clearing_notice};
 
-/// The tree and preview areas the last frame drew, which clicks and the wheel hit-test.
+/// What clicks and the wheel need from earlier frames and clicks.
 #[derive(Debug, Default)]
-pub(super) struct Areas {
+pub(super) struct Mouse {
+    /// The tree area the last frame drew, which clicks and the wheel hit-test.
     tree: Rect,
+    /// The preview area the last frame drew, when it showed.
     preview: Option<Rect>,
+    /// The last plain click's row path and time; a second click on it within
+    /// `DOUBLE_CLICK` opens it.
+    last_click: Option<(PathBuf, Instant)>,
+}
+
+impl Mouse {
+    /// The region drawn at `at`, if any.
+    fn region_at(&self, at: Position) -> Option<Region> {
+        if self.preview.is_some_and(|area| area.contains(at)) {
+            Some(Region::Preview)
+        } else if self.tree.contains(at) {
+            Some(Region::Tree)
+        } else {
+            None
+        }
+    }
 }
 
 /// The longest gap between two clicks on one row that opens it.
@@ -31,46 +50,27 @@ pub fn flow_for_mouse(app: &mut App, event: MouseEvent, fs: &impl Fs, now: Insta
         return Flow::Continue;
     }
 
-    let (column, row) = (event.column, event.row);
-    let flow = match event.kind {
-        MouseEventKind::Down(MouseButton::Left) => {
-            match row_at(app.areas.tree, app.offset(), app.rows.len(), column, row) {
+    let at = Position::new(event.column, event.row);
+    match event.kind {
+        MouseEventKind::Down(MouseButton::Left) => clearing_notice(app, |app| {
+            match row_at(app.mouse.tree, app.offset(), app.rows.len(), at) {
                 Some(index) => app.click(index, event.modifiers, now, fs),
                 None => Flow::Continue,
             }
-        }
-        MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {
-            let direction = if event.kind == MouseEventKind::ScrollDown {
-                Direction::Down
-            } else {
-                Direction::Up
-            };
-            let at = Position::new(column, row);
-            if app.areas.preview.is_some_and(|area| area.contains(at)) {
-                app.wheel(Region::Preview, direction)
-            } else if app.areas.tree.contains(at) {
-                app.wheel(Region::Tree, direction)
-            } else {
-                Flow::Continue
-            }
-        }
-        _ => return Flow::Continue,
-    };
-
-    if app.notice.take().is_some() {
-        Flow::Redraw
-    } else {
-        flow
+        }),
+        MouseEventKind::ScrollDown => clearing_notice(app, |app| app.wheel(at, Direction::Down)),
+        MouseEventKind::ScrollUp => clearing_notice(app, |app| app.wheel(at, Direction::Up)),
+        _ => Flow::Continue,
     }
 }
 
-/// The index of the row drawn at (`column`, `row`) in a tree drawn in `area` from row
-/// `offset`, among `len` rows.
-fn row_at(area: Rect, offset: usize, len: usize, column: u16, row: u16) -> Option<usize> {
-    if !area.contains(Position::new(column, row)) {
+/// The index of the row drawn at `at` in a tree drawn in `area` from row `offset`, among
+/// `len` rows.
+fn row_at(area: Rect, offset: usize, len: usize, at: Position) -> Option<usize> {
+    if !area.contains(at) {
         return None;
     }
-    let index = offset + usize::from(row - area.y);
+    let index = offset + usize::from(at.y - area.y);
 
     (index < len).then_some(index)
 }
@@ -78,37 +78,43 @@ fn row_at(area: Rect, offset: usize, len: usize, column: u16, row: u16) -> Optio
 impl App {
     /// Records the areas the tree and the preview were drawn in, for hit-testing.
     pub fn set_areas(&mut self, tree: Rect, preview: Option<Rect>) {
-        self.areas = Areas { tree, preview };
+        self.mouse.tree = tree;
+        self.mouse.preview = preview;
     }
 
     fn click(&mut self, row: usize, modifiers: KeyModifiers, now: Instant, fs: &impl Fs) -> Flow {
+        self.leave_preview();
         if modifiers.contains(KeyModifiers::CONTROL) {
             self.toggle_mark_at(row);
-            return Flow::Redraw;
-        }
-        if modifiers.contains(KeyModifiers::SHIFT) {
+        } else if modifiers.contains(KeyModifiers::SHIFT) {
             self.extend_marks_to(row);
-            return Flow::Redraw;
-        }
-
-        let id = self.rows[row].id;
-        let double = self
-            .last_click
-            .is_some_and(|(last, at)| last == id && now.duration_since(at) <= DOUBLE_CLICK);
-        self.marks.drop_range();
-        self.view.move_to(row, self.rows.len());
-        self.leave_preview();
-        if double {
-            self.open(fs);
-            self.last_click = None;
         } else {
-            self.last_click = Some((id, now));
+            self.plain_click(row, now, fs);
         }
 
         Flow::Redraw
     }
 
-    fn wheel(&mut self, region: Region, direction: Direction) -> Flow {
+    /// Moves the cursor to `row`, opening it when this is a double-click.
+    fn plain_click(&mut self, row: usize, now: Instant, fs: &impl Fs) {
+        let path = self.row_path(row);
+        let double = self.mouse.last_click.as_ref().is_some_and(|(last, at)| {
+            Some(last) == path.as_ref() && now.duration_since(*at) <= DOUBLE_CLICK
+        });
+        self.marks.drop_range();
+        self.view.move_to(row, self.rows.len());
+        if double {
+            self.open(fs);
+            self.mouse.last_click = None;
+        } else {
+            self.mouse.last_click = path.map(|path| (path, now));
+        }
+    }
+
+    fn wheel(&mut self, at: Position, direction: Direction) -> Flow {
+        let Some(region) = self.mouse.region_at(at) else {
+            return Flow::Continue;
+        };
         let (view, len) = self.region_view(region);
         view.scroll(direction, WHEEL_ROWS, len);
         Flow::Redraw
@@ -117,7 +123,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::sync::Arc;
 
     use agent_filetree::preview::{Content, PreviewDone};
@@ -125,7 +131,10 @@ mod tests {
     use ratatui::text::Line;
 
     use super::*;
-    use crate::app::tests::{app, feed, summary};
+    use agent_filetree::tree::{SortOrder, Tree};
+
+    use crate::app::Notice;
+    use crate::app::tests::{app, app_with_tree, feed, marked, summary};
     use crate::test_fs;
 
     const TREE: Rect = Rect::new(0, 1, 40, 5);
@@ -151,10 +160,12 @@ mod tests {
         app
     }
 
-    fn marked(app: &App) -> Vec<usize> {
-        (0..app.rows().len())
-            .filter(|&row| app.marks().contains(&app.tree().path(app.rows()[row].id)))
-            .collect()
+    /// An app over `fs`'s `/w`, five tree rows tall, drawn at `TREE` with no preview.
+    fn flat_mouse_app(fs: &test_fs::MemFs) -> App {
+        let mut app = app_with_tree(Tree::new(Path::new("/w"), SortOrder::default(), fs).unwrap());
+        app.set_viewport(5);
+        app.set_areas(TREE, None);
+        app
     }
 
     fn cursor_path(app: &App) -> PathBuf {
@@ -276,6 +287,72 @@ mod tests {
                 .kind(),
             &Kind::Dir
         );
+    }
+
+    #[test]
+    fn a_click_on_another_row_after_navigating_up_does_not_open_it() {
+        let fs = test_fs::fixture_fs();
+        let mut app = mouse_app();
+        let t0 = Instant::now();
+        let soon = t0 + Duration::from_millis(100);
+
+        flow_for_mouse(&mut app, click(1, KeyModifiers::NONE), &fs, t0);
+        feed(&mut app, "-", &fs);
+        let rows = app.rows().len();
+        flow_for_mouse(&mut app, click(1, KeyModifiers::NONE), &fs, soon);
+
+        assert_eq!(app.rows().len(), rows);
+        assert!(!app.is_preview_visible());
+    }
+
+    #[test]
+    fn ctrl_click_past_the_cap_shows_the_notice() {
+        let fs = test_fs::flat_fs(101);
+        let mut app = flat_mouse_app(&fs);
+        feed(&mut app, "V99Jj", &fs);
+        assert_eq!(app.marks().len(), 100);
+
+        // The viewport has followed the cursor to the unmarked row 100, drawn last.
+        flow_for_mouse(
+            &mut app,
+            click(5, KeyModifiers::CONTROL),
+            &fs,
+            Instant::now(),
+        );
+
+        assert_eq!(app.marks().len(), 100);
+        assert_eq!(app.notice(), Some(Notice::MarkLimit));
+    }
+
+    #[test]
+    fn a_click_clears_the_notice() {
+        let fs = test_fs::flat_fs(101);
+        let mut app = flat_mouse_app(&fs);
+        feed(&mut app, "V100J", &fs);
+        assert_eq!(app.notice(), Some(Notice::MarkLimit));
+
+        flow_for_mouse(&mut app, click(2, KeyModifiers::NONE), &fs, Instant::now());
+
+        assert_eq!(app.notice(), None);
+    }
+
+    #[test]
+    fn ctrl_click_returns_the_keys_to_the_tree() {
+        let fs = test_fs::fixture_fs();
+        let mut app = mouse_app();
+        feed(&mut app, "7jP", &fs);
+        app.take_preview_request();
+        feed(&mut app, "<Tab>", &fs);
+        assert_eq!(app.active_region(), Region::Preview);
+
+        flow_for_mouse(
+            &mut app,
+            click(2, KeyModifiers::CONTROL),
+            &fs,
+            Instant::now(),
+        );
+
+        assert_eq!(app.active_region(), Region::Tree);
     }
 
     #[test]

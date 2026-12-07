@@ -169,10 +169,12 @@ absolute paths; with nothing marked, both copy the cursor row's path. The copy g
 through OSC 52, so it needs a terminal that allows OSC 52 clipboard writes.
 
 With the mouse, a click on a tree row moves the cursor there, a Ctrl-click marks or
-unmarks the row, and a Shift-click extends the range to it. A second click on the same row
-within 500 ms opens it, as `l` does. The wheel scrolls the tree or the preview, whichever
-is under the pointer, three rows a turn. The mouse does nothing while the help overlay or
-the search prompt is open.
+unmarks the row, and a Shift-click extends the range to it, though the terminal may keep
+Shift-click for its own selection. A second click on the same row within 500 ms opens it,
+as `l` does. The wheel scrolls the tree or the preview, whichever is under the pointer,
+three rows a turn. The mouse does nothing while the help overlay or the search prompt is
+open. To select text in the pane anyway, hold Shift while dragging in most terminals, or
+Option in iTerm2.
 
 ## Name search
 
@@ -200,9 +202,11 @@ Keys are written in vim's notation, one string per key sequence:
 
 - A plain character is that key, and its case matters: `G` is Shift+g. Several keys in one
   string are a sequence pressed in order, such as `gg` or `g<Tab>`. A sequence fires on
-  its last key, and a key that continues no sequence starts over, tried on its own. A
-  sequence that equals or starts another bound sequence is an error, since the longer one
-  could never fire, and so is one that starts with `1` to `9`, which types a count.
+  its last key, and a key that continues no sequence starts over, tried on its own;
+  `<Esc>` instead only cancels the typed keys or count. A sequence that equals or starts
+  another bound sequence is an error, since the longer one could never fire, and so is one
+  that starts with `1` to `9`, which types a count, or has `<Esc>` after its first key,
+  which cancels it.
 - A named key goes in angle brackets, case ignored: `<Esc>`, `<CR>` (or `<Enter>`,
   `<Return>`), `<Tab>`, `<BS>` (or `<Backspace>`), `<Space>`, `<Del>` (or `<Delete>`),
   `<Insert>`, `<Up>`, `<Down>`, `<Left>`, `<Right>`, `<Home>`, `<End>`, `<PageUp>`,

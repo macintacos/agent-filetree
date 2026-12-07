@@ -45,32 +45,25 @@ pub(super) const ACTIONS: &[&Action] =
 /// The most paths that can be marked at once.
 pub const MAX_MARKS: usize = 100;
 
-/// Performs `action` when it is one of this module's; `J` and `K` move `count` rows.
+/// Performs `action` when it is one of this module's; extending moves `count` rows.
 pub(super) fn perform(app: &mut App, action: &Action, count: Option<NonZeroUsize>) -> Option<Flow> {
-    if !ACTIONS.contains(&action) {
-        return None;
-    }
-    if app.rows.is_empty() {
-        return Some(Flow::Redraw);
-    }
-
     let cursor = app.cursor();
     let step = count.map_or(1, NonZeroUsize::get);
-    let last = app.rows.len() - 1;
     match action {
         a if a == &MARK => app.toggle_mark_at(cursor),
         a if a == &MARK_RANGE => app.start_range_at(cursor),
-        a if a == &EXTEND_DOWN => app.extend_marks_to(cursor.saturating_add(step).min(last)),
+        a if a == &EXTEND_DOWN => app.extend_marks_to(cursor.saturating_add(step)),
         a if a == &EXTEND_UP => app.extend_marks_to(cursor.saturating_sub(step)),
-        _ => app.clear_marks(),
+        a if a == &CLEAR_MARKS => app.clear_marks(),
+        _ => return None,
     }
 
     Some(Flow::Redraw)
 }
 
 /// The marked paths, at most `MAX_MARKS`, and the range `J`, `K` and Shift-click extend.
-// ponytail: marks of deleted paths stay until cleared; prune them in EXC-2477's
-// `App::apply_changes`.
+// ponytail: marks of deleted paths stay until cleared; pruning them in App::apply_changes
+// needs an Fs stat, since Tree::find sees only loaded nodes.
 #[derive(Debug, Default)]
 pub struct Marks {
     paths: BTreeSet<PathBuf>,
@@ -138,9 +131,10 @@ impl Marks {
     /// Sets the marks to the range's base plus `span`, given outward from the anchor, so the
     /// cap refuses the rows farthest from it.
     fn set_span(&mut self, span: impl IntoIterator<Item = PathBuf>) -> Result<(), Capped> {
-        let Some(range) = &self.range else {
-            return Ok(());
-        };
+        let range = self
+            .range
+            .as_ref()
+            .expect("a range is started before it is extended");
 
         self.paths.clone_from(&range.base);
         let mut result = Ok(());
@@ -186,36 +180,44 @@ impl App {
         self.after_marking(row, result);
     }
 
-    /// Marks the rows from the range's anchor to `row`, first starting a range at the cursor
-    /// when there is none or its anchor is not on a visible row.
+    /// Marks the rows from the range's anchor to `row`, clamped to the last row, first
+    /// starting a range at the cursor when there is none or its anchor is not on a visible row.
     pub(super) fn extend_marks_to(&mut self, row: usize) {
-        let anchor_row = self.marks.anchor().and_then(|anchor| {
-            self.rows
-                .iter()
-                .position(|r| self.tree.path(r.id) == anchor)
-        });
-        let anchor_row = anchor_row.unwrap_or_else(|| {
+        let Some(last) = self.rows.len().checked_sub(1) else {
+            return;
+        };
+        let row = row.min(last);
+
+        let anchor_row = self
+            .marks
+            .anchor()
+            .and_then(|anchor| self.tree.find(anchor))
+            .and_then(|id| self.rows.iter().position(|r| r.id == id));
+        let anchor_row = if let Some(anchor_row) = anchor_row {
+            anchor_row
+        } else {
             let cursor = self.cursor();
             self.start_range_at(cursor);
             cursor
-        });
-
-        let rows: Vec<usize> = if row >= anchor_row {
-            (anchor_row..=row).collect()
-        } else {
-            (row..=anchor_row).rev().collect()
         };
-        let span: Vec<PathBuf> = rows.into_iter().filter_map(|r| self.row_path(r)).collect();
+
+        // Outward from the anchor, so the cap's refusal stops the path building.
+        let (rows, tree) = (&self.rows, &self.tree);
+        let span = (0..=anchor_row.abs_diff(row))
+            .map(|i| {
+                if row >= anchor_row {
+                    anchor_row + i
+                } else {
+                    anchor_row - i
+                }
+            })
+            .map(|r| tree.path(rows[r].id));
         let result = self.marks.set_span(span);
         self.after_marking(row, result);
     }
 
     fn clear_marks(&mut self) {
         self.marks.clear();
-    }
-
-    pub(super) fn row_path(&self, row: usize) -> Option<PathBuf> {
-        self.rows.get(row).map(|r| self.tree.path(r.id))
     }
 
     /// Moves the cursor to `row` and shows the notice when the cap refused a mark.
@@ -229,19 +231,18 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
 
     use agent_filetree::tree::{SortOrder, Tree};
+    use agent_filetree::watch::Changes;
 
     use super::*;
-    use crate::app::tests::{app, app_with_tree, feed, summary};
+    use crate::app::tests::{app, app_with_tree, feed, marked};
+    use crate::app::{AppEvent, flow_for_event};
     use crate::test_fs::{self, MemFs};
 
-    /// The marked rows' indices.
-    fn marked(app: &App) -> Vec<usize> {
-        (0..app.rows().len())
-            .filter(|&row| app.marks().contains(&app.tree().path(app.rows()[row].id)))
-            .collect()
+    fn flat_app(fs: &MemFs) -> App {
+        app_with_tree(Tree::new(Path::new("/w"), SortOrder::default(), fs).unwrap())
     }
 
     #[test]
@@ -331,42 +332,39 @@ mod tests {
 
     #[test]
     fn marks_stop_at_one_hundred_with_a_notice() {
-        let fs = MemFs {
-            dirs: [(
-                PathBuf::from("/w"),
-                (0..120)
-                    .map(|i| test_fs::file(&format!("f{i:03}"), 1, 1))
-                    .collect(),
-            )]
-            .into(),
-            ..MemFs::default()
-        };
-        let tree = Tree::new(Path::new("/w"), SortOrder::default(), &fs).unwrap();
-        let mut app = app_with_tree(tree);
+        let fs = test_fs::flat_fs(120);
+        let mut app = flat_app(&fs);
         app.set_viewport(5);
 
-        let flow = feed(&mut app, "V119J", &fs);
-        assert!(
-            summary(&app, &flow).ends_with(" marked=100 notice=MarkLimit"),
-            "{}",
-            summary(&app, &flow)
-        );
+        feed(&mut app, "V119J", &fs);
+        assert_eq!(app.marks().len(), 100);
+        assert_eq!(app.notice(), Some(Notice::MarkLimit));
 
-        let flow = feed(&mut app, "v", &fs);
-        assert!(
-            summary(&app, &flow).ends_with(" marked=100 notice=MarkLimit"),
-            "{}",
-            summary(&app, &flow)
-        );
+        feed(&mut app, "v", &fs);
+        assert_eq!(app.marks().len(), 100);
+        assert_eq!(app.notice(), Some(Notice::MarkLimit));
 
-        let flow = feed(&mut app, "gg", &fs);
-        let flow2 = feed(&mut app, "v", &fs);
-        assert_eq!(flow, Flow::Redraw);
-        assert!(
-            summary(&app, &flow2).ends_with(" marked=99"),
-            "{}",
-            summary(&app, &flow2)
-        );
+        feed(&mut app, "ggv", &fs);
+        assert_eq!(app.marks().len(), 99);
+        assert_eq!(app.notice(), None);
+    }
+
+    #[test]
+    fn esc_clears_the_marks_once_every_row_has_gone() {
+        let mut fs = test_fs::flat_fs(2);
+        let mut app = flat_app(&fs);
+        feed(&mut app, "v", &fs);
+        fs = test_fs::flat_fs(0);
+        let changed = AppEvent::Changed(Changes {
+            rescan: true,
+            ..Changes::default()
+        });
+        flow_for_event(&mut app, changed, &fs);
+        assert_eq!(app.rows().len(), 0);
+
+        feed(&mut app, "<Esc>", &fs);
+
+        assert!(app.marks().is_empty());
     }
 
     #[test]
@@ -384,18 +382,8 @@ mod tests {
 
     #[test]
     fn the_notice_clears_on_the_next_key() {
-        let fs = MemFs {
-            dirs: [(
-                PathBuf::from("/w"),
-                (0..101)
-                    .map(|i| test_fs::file(&format!("f{i:03}"), 1, 1))
-                    .collect(),
-            )]
-            .into(),
-            ..MemFs::default()
-        };
-        let tree = Tree::new(Path::new("/w"), SortOrder::default(), &fs).unwrap();
-        let mut app = app_with_tree(tree);
+        let fs = test_fs::flat_fs(101);
+        let mut app = flat_app(&fs);
         feed(&mut app, "V100J", &fs);
         assert_eq!(app.notice(), Some(Notice::MarkLimit));
 
