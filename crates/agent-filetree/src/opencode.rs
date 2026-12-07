@@ -8,15 +8,20 @@
 //! calls as a [`Backfill`], and a [`BackfillGate`] folds it before the live events that arrive
 //! meanwhile. [`follow_session`] runs them for the followed session family and sends each change
 //! as [`Followed`]; [`TESTED_VERSION`] is the version the header doesn't warn about.
+//! [`send_context`] puts or removes a session's instructions entry listing the user's picked files.
 
 mod adapter;
 mod backfill;
+mod context;
 mod follower;
 mod sse;
 mod stream;
 
 pub use adapter::Adapter;
 pub use backfill::{BACKFILL_CAP, Backfill, BackfillGate, Released, fetch_backfill};
+pub use context::{
+    CONTEXT_KEY, ContextDone, ContextError, ContextJob, context_entry, send_context,
+};
 pub use follower::{Follow, FollowConfig, Followed, SessionIds, Target, follow_session};
 pub use stream::{ConnectionState, StreamLimits, Update, follow};
 

@@ -2,6 +2,7 @@ mod adapter;
 mod backfill;
 mod commits;
 mod config;
+mod context;
 mod focus;
 mod follower;
 mod git_status;
