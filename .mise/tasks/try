@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+#MISE description="Open an OpenCode TUI on your shared service with this repo's reporter loaded"
+# try — start an OpenCode TUI with the reporter plugin loaded through OPENCODE_CLI_CONFIG_CONTENT.
+#
+# With no arguments the TUI attaches to the shared service, which never reads the CLI config, so
+# the service is neither reconfigured nor restarted. Arguments pass through to opencode, so
+# `mise run try -- --server <url>` targets a private server instead. Writes no file.
+#
+# Requires: opencode (same version as the shared service), jq, agent-filetree on PATH (mise run install)
+# Exit codes:
+#   1  a precondition failed
+#   *  opencode's own status
+
+set -euo pipefail
+
+[[ ${1-} == -- ]] && shift
+
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+
+die() {
+	printf 'try: %s\n' "$*" >&2
+	exit 1
+}
+
+command -v opencode >/dev/null || die "opencode is not on PATH"
+command -v agent-filetree >/dev/null || die "agent-filetree is not on PATH; run mise run install"
+
+# keep in step with check_version in opencode-sandbox
+cli_version="$(opencode --version)"
+cli_version=${cli_version#opencode v}
+service_file="${XDG_STATE_HOME:-$HOME/.local/state}/opencode/service.json"
+if [[ -e $service_file ]]; then
+	service_version="$(jq -r .version "$service_file")"
+	[[ $cli_version == "$service_version" ]] || die "opencode CLI v$cli_version differs from the shared service's v$service_version; refusing to run"
+fi
+
+OPENCODE_CLI_CONFIG_CONTENT="$(jq -cn --arg reporter "$repo/plugins/opencode/reporter" '{plugins: [$reporter]}')"
+export OPENCODE_CLI_CONFIG_CONTENT
+exec opencode "$@"

@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+#MISE description="Test the try task against a stub opencode"
+# try-test — run .mise/tasks/try against a stub opencode in a cleared environment.
+#
+# Each case builds a fresh temp directory with a bin/ of stubs, runs try there, and asserts its
+# exit status, what the stub was given, and that stderr names the failed precondition. Prints one
+# ok/FAIL line per case.
+#
+# Requires: jq
+# Exit codes:
+#   0  every case passed
+#   1  at least one case failed
+
+set -euo pipefail
+
+tasks="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+reporter="$(cd "$tasks/../.." && pwd)/plugins/opencode/reporter"
+failed=0
+
+# real_jq — the first jq on PATH that is not a mise shim, which would run mise under the test's
+# empty HOME and fail on the untrusted user config.
+real_jq() {
+	local candidate
+	for candidate in $(type -ap jq); do
+		[[ "$(basename "$(realpath "$candidate")")" == mise ]] && continue
+		printf '%s\n' "$candidate"
+		return
+	done
+	echo "try-test: no jq on PATH" >&2
+	return 1
+}
+
+make_bin() {
+	local bin="$1/bin" jq_bin
+	mkdir -p "$bin"
+	ln -s "$(command -v bash)" "$bin/bash"
+	jq_bin="$(real_jq)"
+	ln -s "$jq_bin" "$bin/jq"
+	cat >"$bin/opencode" <<'EOF'
+#!/bin/sh
+if [ "$1" = --version ]; then
+	echo "opencode v1.2.3"
+	exit 0
+fi
+printf '%s\n' "$OPENCODE_CLI_CONFIG_CONTENT" >"$TRY_TEST_RECORD.config"
+printf '%s\n' "$@" >"$TRY_TEST_RECORD.argv"
+EOF
+	echo '#!/bin/sh' >"$bin/agent-filetree"
+	chmod +x "$bin/opencode" "$bin/agent-filetree"
+}
+
+service_version() {
+	mkdir -p "$1/state/opencode"
+	printf '{"version":"%s"}\n' "$2" >"$1/state/opencode/service.json"
+}
+
+# setup <case> <dir>
+setup() {
+	case $1 in
+	same_version) service_version "$2" 1.2.3 ;;
+	version_mismatch) service_version "$2" 0.0.0 ;;
+	no_companion) rm "$2/bin/agent-filetree" ;;
+	esac
+}
+
+# check <case> <dir> <status> — succeeds when the case's expectations hold.
+check() {
+	local dir="$2" status="$3"
+	case $1 in
+	loads_reporter)
+		[[ $status -eq 0 ]] &&
+			jq -e --arg r "$reporter" '.plugins == [$r]' "$dir/record.config" >/dev/null &&
+			[[ "$(cat "$dir/record.argv")" == $'--server\nhttp://127.0.0.1:1' ]] &&
+			[[ ! -e $dir/config/opencode && ! -e $dir/home/.config/opencode ]]
+		;;
+	same_version) [[ $status -eq 0 && -e $dir/record.config ]] ;;
+	version_mismatch)
+		[[ $status -eq 1 && ! -e $dir/record.config ]] &&
+			grep -qF "differs from the shared service's v0.0.0" "$dir/stderr"
+		;;
+	no_companion)
+		[[ $status -eq 1 && ! -e $dir/record.config ]] &&
+			grep -qF 'mise run install' "$dir/stderr"
+		;;
+	esac
+}
+
+run_case() {
+	local name="$1" dir status
+	dir="$(mktemp -d)"
+	make_bin "$dir"
+	setup "$name" "$dir"
+	status=0
+	env -i HOME="$dir/home" XDG_CONFIG_HOME="$dir/config" XDG_STATE_HOME="$dir/state" \
+		PATH="$dir/bin:/usr/bin:/bin" TRY_TEST_RECORD="$dir/record" \
+		"$tasks/try" -- --server http://127.0.0.1:1 2>"$dir/stderr" >/dev/null || status=$?
+	if check "$name" "$dir" "$status"; then
+		echo "ok   $name"
+	else
+		echo "FAIL $name (exit $status)"
+		sed 's/^/     /' "$dir/stderr"
+		failed=1
+	fi
+	rm -rf "${dir:?}"
+}
+
+run_case loads_reporter
+run_case same_version
+run_case version_mismatch
+run_case no_companion
+
+exit "$failed"
