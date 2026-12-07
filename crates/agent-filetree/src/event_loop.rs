@@ -2,7 +2,7 @@
 
 use std::io;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use agent_filetree::opencode::{self, StreamLimits, Update};
 use anyhow::Context;
@@ -38,7 +38,7 @@ pub async fn run(
     loop {
         if needs_redraw {
             terminal
-                .draw(|frame| ui::draw(frame, app))
+                .draw(|frame| ui::draw(frame, app, SystemTime::now()))
                 .context("drawing the frame")?;
             needs_redraw = false;
         }

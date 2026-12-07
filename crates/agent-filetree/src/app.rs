@@ -1,10 +1,12 @@
 //! The companion's state and how inputs and events change the loop's course.
 
 use std::num::NonZeroU16;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use agent_filetree::keymap::{Action, Keymap};
 use agent_filetree::opencode::ConnectionState;
+use agent_filetree::theme::{GlyphSet, Glyphs};
+use agent_filetree::tree::{Row, Tree};
 use crossterm::event::{Event, KeyEventKind};
 
 use crate::ui;
@@ -26,23 +28,52 @@ pub struct Sections {
 
 /// The state views read.
 pub struct App {
-    root: PathBuf,
+    tree: Tree,
+    /// `tree.visible_rows()`, recomputed only when the tree's shape changes.
+    rows: Vec<Row>,
+    cursor: usize,
+    offset: usize,
+    glyphs: GlyphSet,
     sections: Sections,
     // TODO: the activity shimmer sets this.
     animating: bool,
 }
 
 impl App {
-    pub fn new(root: PathBuf, sections: Sections) -> Self {
+    pub fn new(tree: Tree, glyphs: GlyphSet, sections: Sections) -> Self {
         Self {
-            root,
+            rows: tree.visible_rows(),
+            tree,
+            cursor: 0,
+            offset: 0,
+            glyphs,
             sections,
             animating: false,
         }
     }
 
     pub fn root(&self) -> &Path {
-        &self.root
+        self.tree.root()
+    }
+
+    pub fn tree(&self) -> &Tree {
+        &self.tree
+    }
+
+    pub fn rows(&self) -> &[Row] {
+        &self.rows
+    }
+
+    pub fn cursor(&self) -> usize {
+        self.cursor
+    }
+
+    pub fn offset(&self) -> usize {
+        self.offset
+    }
+
+    pub fn glyphs(&self) -> &'static Glyphs {
+        self.glyphs.glyphs()
     }
 
     pub fn keymap(&self) -> &Keymap {

@@ -4,6 +4,8 @@ mod app;
 mod cli;
 mod event_loop;
 mod logging;
+#[cfg(test)]
+mod test_fs;
 mod ui;
 
 use std::env;
@@ -14,6 +16,8 @@ use std::process::ExitCode;
 
 use agent_filetree::config::{self, Config};
 use agent_filetree::keymap::Keymap;
+use agent_filetree::theme::GlyphSet;
+use agent_filetree::tree::{RealFs, SortOrder, Tree};
 use agent_filetree::{opencode, settings};
 use anyhow::Context;
 use clap::Parser;
@@ -69,7 +73,11 @@ fn run() -> anyhow::Result<()> {
         "starting"
     );
 
-    let result = run_tui(&cli, &App::new(root, sections), service_file);
+    let tree = Tree::new(&root, SortOrder::default(), &RealFs)
+        .with_context(|| format!("--root {}", root.display()))?;
+    let glyphs = GlyphSet::detect(|key| env::var(key).ok());
+
+    let result = run_tui(&cli, &App::new(tree, glyphs, sections), service_file);
     match &result {
         Ok(()) => tracing::info!("exiting"),
         Err(e) => tracing::error!(error = format!("{e:#}"), "exiting on error"),
