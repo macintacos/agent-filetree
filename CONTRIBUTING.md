@@ -1,0 +1,41 @@
+# Contributing
+
+*Audience: people changing agent-filetree's code or docs.*
+
+This page gets you set up and points you onward. If you want to use the companion, start
+at [`README.md`](README.md). [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) is the full
+development guide, and coding agents start at [`AGENTS.md`](AGENTS.md).
+
+## Setup
+
+You need [mise](https://mise.jdx.dev) and [rustup](https://rustup.rs).
+`rust-toolchain.toml` pins Rust, and `mise.toml` pins everything else. Install the tools,
+the git hooks, and the Cargo and Bun dependencies:
+
+```bash
+mise run setup
+```
+
+## Everyday tasks
+
+- `mise run check` runs everything CI runs. Run it before you push.
+- `mise run format` applies every formatter.
+- `mise run lint` runs every linter.
+- `mise run test` runs the Rust and Bun test suites and the repo checks' own tests.
+
+Never run tests, experiments or manual checks against your shared OpenCode service, the
+long-running server your own sessions connect to. `mise run opencode-sandbox` starts a
+private one; see
+[Running against a private OpenCode server](docs/DEVELOPMENT.md#running-against-a-private-opencode-server).
+
+The full task catalog, private OpenCode servers and fixtures are in
+[`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
+
+## Going deeper
+
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): how the companion's parts fit together.
+- [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md): tasks, private servers, logs and fixtures.
+- [`docs/README.md`](docs/README.md): the index of every doc, by reader task.
+- [`CONTEXT.md`](CONTEXT.md): the terms the code and issues share.
+- [`AGENTS.md`](AGENTS.md): the rules coding agents follow, and which rule file a change
+  needs.

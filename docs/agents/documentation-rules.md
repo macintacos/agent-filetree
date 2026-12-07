@@ -11,6 +11,7 @@ docs: Edit every doc the change affects
   agent entry file: rules every change needs > agents-md
   domain terms > context
   what the project is, for newcomers > readme
+  the contributor front door > contributing
   the docs index > docs-readme
   the system map and its modules > architecture
   setup, tasks, private servers, fixtures > development
@@ -28,6 +29,8 @@ agents-md: Edit AGENTS.md
 context: Edit CONTEXT.md
   > done
 readme: Edit README.md
+  > done
+contributing: Edit CONTRIBUTING.md
   > done
 docs-readme: Edit docs/README.md
   > done
@@ -71,6 +74,10 @@ change with it. Its pointer file says when and how to edit it.
 - **`README.md`**: what agent-filetree is, for anyone landing on the repo. It holds the
   project summary and pointers onward. A new install or usage step changes it alongside
   `docs/DEVELOPMENT.md`. See [readme](references/readme.md).
+- **`CONTRIBUTING.md`**: the contributor front door, for anyone about to change the repo.
+  It holds the setup commands, the everyday tasks and links into `docs/`. A changed setup
+  command or everyday task changes it alongside `docs/DEVELOPMENT.md`, and so does moving
+  a doc it links to. See [contributing](references/contributing.md).
 - **`docs/README.md`**: the index of `docs/`, read by contributors and agents looking for
   the right doc. It holds one row per reader task, each linking the doc that serves it.
   Adding a doc under `docs/` that serves a new task changes it. See
