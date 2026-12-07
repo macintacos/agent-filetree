@@ -44,8 +44,8 @@ pub fn default_service_file(
 pub struct ServiceFile {
     /// The service's `OpenCode` version, such as `2.4.5`.
     pub version: String,
-    /// The service's base URL, such as `http://127.0.0.1:4096`. `OpenCode` writes it without a trailing slash,
-    /// which `Client::request` relies on.
+    /// The service's base URL, such as `http://127.0.0.1:4096`. `OpenCode` writes it without a trailing
+    /// slash, which `Client::request` relies on.
     pub url: String,
     password: Password,
 }
