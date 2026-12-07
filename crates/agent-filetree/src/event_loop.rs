@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 use agent_filetree::opencode::{self, StreamLimits, Update};
-use agent_filetree::preview::{PreviewDone, Previewer};
-use agent_filetree::search::{Found, Searcher};
+use agent_filetree::preview::Previewer;
+use agent_filetree::search::Searcher;
 use agent_filetree::tree::{RealFs, ScanDone, Scanner};
 use anyhow::Context;
 use crossterm::event::Event;
@@ -195,36 +195,20 @@ pub fn spawn_scan_results(
     });
 }
 
-/// Forwards each loaded preview as `Previewed`, on the blocking pool because `done` blocks;
-/// it ends when either channel closes.
-pub fn spawn_preview_results(
-    producers: &mut JoinSet<()>,
-    done: std::sync::mpsc::Receiver<PreviewDone>,
+/// The loop that sends each message from `results` on as `wrap(message)` until either
+/// channel closes. Run it with `JoinSet::spawn_blocking`, because `results` blocks.
+pub fn forward<T: Send + 'static>(
+    results: std::sync::mpsc::Receiver<T>,
     events: mpsc::Sender<AppEvent>,
-) {
-    producers.spawn_blocking(move || {
-        while let Ok(preview) = done.recv() {
-            if events.blocking_send(AppEvent::Previewed(preview)).is_err() {
+    wrap: fn(T) -> AppEvent,
+) -> impl FnOnce() + Send + 'static {
+    move || {
+        while let Ok(message) = results.recv() {
+            if events.blocking_send(wrap(message)).is_err() {
                 return;
             }
         }
-    });
-}
-
-/// Forwards each search batch as `Found`, on the blocking pool because `found` blocks; it
-/// ends when either channel closes.
-pub fn spawn_search_results(
-    producers: &mut JoinSet<()>,
-    found: std::sync::mpsc::Receiver<Found>,
-    events: mpsc::Sender<AppEvent>,
-) {
-    producers.spawn_blocking(move || {
-        while let Ok(batch) = found.recv() {
-            if events.blocking_send(AppEvent::Found(batch)).is_err() {
-                return;
-            }
-        }
-    });
+    }
 }
 
 /// A hung-up pty fails writes with `EIO`; a redraw that races the hang-up ends the loop
@@ -252,9 +236,7 @@ mod tests {
     use tokio::sync::mpsc;
     use tokio::task::JoinSet;
 
-    use super::{
-        parent_gone, spawn_preview_results, spawn_scan_results, spawn_search_results, terminal_gone,
-    };
+    use super::{forward, parent_gone, spawn_scan_results, terminal_gone};
     use crate::app::AppEvent;
 
     #[tokio::test]
@@ -298,7 +280,7 @@ mod tests {
         let (events_tx, mut events) = mpsc::channel(4);
 
         let mut producers = JoinSet::new();
-        spawn_preview_results(&mut producers, done, events_tx);
+        producers.spawn_blocking(forward(done, events_tx, AppEvent::Previewed));
 
         for preview in &previews {
             assert_matches!(events.recv().await, Some(AppEvent::Previewed(got)) if got == *preview);
@@ -320,7 +302,7 @@ mod tests {
         let (events_tx, mut events) = mpsc::channel(4);
 
         let mut producers = JoinSet::new();
-        spawn_search_results(&mut producers, found, events_tx);
+        producers.spawn_blocking(forward(found, events_tx, AppEvent::Found));
 
         assert_matches!(events.recv().await, Some(AppEvent::Found(found)) if found == batch);
         assert!(events.recv().await.is_none());
