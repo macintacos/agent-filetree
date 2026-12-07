@@ -680,3 +680,99 @@ fn the_store_keeps_the_most_recently_used_families() {
         .count();
     assert_eq!(count, FAMILIES);
 }
+
+fn commit_and_push_call(at: u64) -> [Activity; 3] {
+    let base = Activity {
+        kind: Kind::Git,
+        commands: vec!["git commit -m x && git push".into()],
+        at,
+        ..record("r", "cp", Phase::Succeeded)
+    };
+    [
+        base.clone(),
+        Activity {
+            git_action: Some(GitAction::Commit),
+            paths: paths(&["/w/a"]),
+            ..base.clone()
+        },
+        Activity {
+            git_action: Some(GitAction::Push),
+            ..base
+        },
+    ]
+}
+
+#[test]
+fn a_shell_call_that_commits_and_pushes_keeps_both_git_actions() {
+    let store = fold(&commit_and_push_call(10));
+
+    let feed = &family(&store).feed;
+    assert_eq!(feed.len(), 1);
+    assert_eq!(feed[0].git_actions, [GitAction::Commit, GitAction::Push]);
+}
+
+#[test]
+fn a_write_line_keeps_its_first_write_kind() {
+    let started = Activity {
+        kind: Kind::Write,
+        ..record("r", "w", Phase::Started)
+    };
+    let store = fold(&[
+        started.clone(),
+        Activity {
+            write_kind: Some(WriteKind::Created),
+            phase: Phase::Succeeded,
+            ..started.clone()
+        },
+        Activity {
+            write_kind: Some(WriteKind::Modified),
+            phase: Phase::Succeeded,
+            ..started
+        },
+    ]);
+
+    assert_eq!(family(&store).feed[0].write_kind, Some(WriteKind::Created));
+}
+
+#[test]
+fn a_subagent_line_names_its_subagent() {
+    let store = fold(&[
+        Activity {
+            agent_id: Some("agent_1".into()),
+            agent_type: Some("explore".into()),
+            ..record("r", "by-agent", Phase::Started)
+        },
+        Activity {
+            session_id: "child".into(),
+            ..record("r", "by-child", Phase::Started)
+        },
+        record("r", "by-root", Phase::Started),
+    ]);
+
+    let feed = &family(&store).feed;
+    assert_eq!(feed[0].subagent.as_deref(), Some("agent_1"));
+    assert_eq!(feed[0].agent_type.as_deref(), Some("explore"));
+    assert_eq!(feed[1].subagent.as_deref(), Some("child"));
+    assert_eq!(feed[2].subagent, None);
+}
+
+#[test]
+fn refolding_a_call_changes_none_of_its_feed_fields() {
+    let call = commit_and_push_call(10);
+    let once = fold(&call);
+    let twice = fold(&[call.clone(), call].concat());
+
+    assert_eq!(family(&twice).feed, family(&once).feed);
+}
+
+#[test]
+fn a_truncated_family_says_so() {
+    let mut store = Store::default();
+    store.mark_truncated("r");
+    assert!(store.family("r").is_none());
+
+    store.apply(&read("/w/a", 1));
+    assert!(!family(&store).truncated);
+    store.mark_truncated("r");
+    assert!(family(&store).truncated);
+}
