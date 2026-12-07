@@ -1,0 +1,64 @@
+# agent-filetree
+
+agent-filetree is a terminal file tree that follows a coding agent's session live and
+shows what the agent reads, edits and runs. These are the terms its code and docs use.
+
+## Language
+
+### Events
+
+**Activity**: A normalized event saying an agent touched files or ran a command, such as a
+read, write, search or commit, with its paths and phase. _Avoid_: Tool event, action
+
+**Focus**: A normalized event saying which session an agent's UI pane shows, with that
+session's root. _Avoid_: Selection, current session
+
+**Gap**: An adapter signal that events between two times were lost, such as during a
+reconnect, so the tree must rescan instead of trusting its activity. _Avoid_: Disconnect,
+missed events
+
+**Adapter**: The per-agent code that turns one agent's events into Activity and Gap for
+the core. Focus comes from the agent's Reporter instead. _Avoid_: Driver, integration,
+connector
+
+### Sessions
+
+**Root session**: The top-level session a user started, which every subagent session
+descends from. _Avoid_: Parent session, main session
+
+**Session family**: A root session together with every subagent session descended from it.
+_Avoid_: Session tree, thread
+
+### Processes
+
+**Companion**: The agent-filetree process that draws the tree in its own terminal split
+beside the agent's UI. _Avoid_: Panel, sidebar, app
+
+**Reporter**: The OpenCode TUI plugin that publishes its pane's Focus to the companion and
+relays the companion's requests back to the TUI. _Avoid_: TUI plugin, bridge
+
+**Pane**: One terminal split running an agent's UI, identified by the id its terminal
+multiplexer (such as Rex or tmux) gives it. Each companion follows exactly one pane.
+_Avoid_: Window, block, tab
+
+### Display
+
+**Badge**: The persistent per-file mark that records what the session family did to that
+file, such as read, edited, created, deleted, committed or pushed. _Avoid_: Tag, status
+icon
+
+**Shimmer**: The transient animation on a row while activity on it is live, coloured by
+whether the agent read, wrote or committed it. _Avoid_: Highlight, flash, glow
+
+**Feed**: The list of recent activity events, one line each, at the bottom of the
+companion. _Avoid_: Log, history, timeline
+
+### Guards
+
+**Guard**: A user's mark on a path that stops the agent changing it: the guards plugin
+denies edits to it and asks before shell commands that name it. _Avoid_: Lock, protection,
+block
+
+**Guard file**: The file outside the repo, keyed per worktree, that holds a worktree's
+guards and that both the companion and the guards plugin read. _Avoid_: Guard list,
+guards.json

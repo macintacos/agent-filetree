@@ -1,0 +1,117 @@
+# Documentation rules
+
+Walk this router as a checklist: edit every doc whose exit matches your change.
+
+## Routing
+
+```router
+@changing-documentation: Changing documentation
+  > docs
+docs: Edit every doc the change affects
+  agent entry file: rules every change needs > agents-md
+  domain terms > context
+  what the project is, for newcomers > readme
+  the docs index > docs-readme
+  the system map and its modules > architecture
+  setup, tasks, private servers, fixtures > development
+  feature parity rows > parity
+  settled decisions > adr
+  this router and its landscape > documentation-rules
+  Rust rules > rust-rules
+  TUI rules > tui-rules
+  OpenCode integration rules > opencode-integration
+  testing rules > testing-rules
+agents-md: Edit AGENTS.md
+  > done
+context: Edit CONTEXT.md
+  > done
+readme: Edit README.md
+  > done
+docs-readme: Edit docs/README.md
+  > done
+architecture: Edit docs/ARCHITECTURE.md
+  > done
+development: Edit docs/DEVELOPMENT.md
+  > done
+parity: Edit docs/parity.md
+  > done
+adr: Edit docs/adr/
+  > done
+documentation-rules: Edit docs/agents/documentation-rules.md
+  > done
+rust-rules: Edit docs/agents/rust-rules.md
+  > done
+tui-rules: Edit docs/agents/tui-rules.md
+  > done
+opencode-integration: Edit docs/agents/opencode-integration.md
+  > done
+testing-rules: Edit docs/agents/testing-rules.md
+  > done
+done!: Docs current
+```
+
+## The doc landscape
+
+Each bullet says what the doc covers, who reads it, what belongs in it, and which docs
+change with it. Its pointer file says when and how to edit it.
+
+- **`AGENTS.md`**: the entry file coding agents load first. It holds the rules every
+  change needs, the verify commands, and the routing to rule files. A rule that applies to
+  one area belongs in that area's rule file instead. Adding a rule file adds its exit to
+  `AGENTS.md`'s `## Routing` too. See [agents-md](references/agents-md.md).
+- **`CONTEXT.md`**: the domain glossary, read by agents and contributors. It holds the
+  project's own terms, one or two sentences each, and the words to avoid. Code, docs and
+  ADRs that use a new term change with it. See [context](references/context.md).
+- **`README.md`**: what agent-filetree is, for anyone landing on the repo. It holds the
+  project summary and pointers onward. A new install or usage step changes it alongside
+  `docs/DEVELOPMENT.md`. See [readme](references/readme.md).
+- **`docs/README.md`**: the index of `docs/`, read by contributors and agents looking for
+  the right doc. It holds one row per reader task, each linking the doc that serves it.
+  Adding a doc under `docs/` that serves a new task changes it. See
+  [docs-readme](references/docs-readme.md).
+- **`docs/ARCHITECTURE.md`**: the system map, read by contributors and agents before they
+  change a component. It holds one section per component, naming its module or the phase
+  it lands in. A new crate or plugin changes it, and so does `docs/adr/` when a decision
+  reshapes a component. See [architecture](references/architecture.md).
+- **`docs/DEVELOPMENT.md`**: setup, mise tasks, private OpenCode servers and fixtures, for
+  contributors. It holds the commands and environment a contributor runs. A new or renamed
+  mise task changes it and the `## Verifying changes` list in `AGENTS.md`. See
+  [development](references/development.md).
+- **`docs/parity.md`**: the parity checklist against claude-code-filetree, the Claude Code
+  file tree this project ports, read by reviewers and the issue that consolidates parity.
+  It holds one row per feature and setting. Issues never edit it. See
+  [parity](references/parity.md).
+- **`docs/adr/`**: architecture decision records, read by anyone questioning why the
+  project is built this way. It holds one numbered file per settled decision. A new ADR
+  can change `docs/ARCHITECTURE.md` and the rule file the decision governs. See
+  [adr](references/adr.md).
+- **`docs/agents/documentation-rules.md`**: this router and landscape, read by agents
+  changing any doc. It holds one exit and one bullet per doc. Adding, removing or renaming
+  a doc changes it. See [documentation-rules](references/documentation-rules.md).
+- **`docs/agents/rust-rules.md`**: rules for the Rust crates, read by agents changing
+  `crates/`. It holds module seams, clocks and I/O, and the UI loop. A change to a seam
+  also changes `docs/ARCHITECTURE.md`. See [agent-rules](references/agent-rules.md).
+- **`docs/agents/tui-rules.md`**: rules for the terminal UI, read by agents changing
+  rendering, keys, theme or views. It holds the rendering, keymap, theme and snapshot
+  rules. A new snapshot rule also changes `docs/agents/testing-rules.md`. See
+  [agent-rules](references/agent-rules.md).
+- **`docs/agents/opencode-integration.md`**: rules for the OpenCode adapter and plugins,
+  read by agents changing either. It holds the event model, path resolution, plugin
+  loading, guards, context and private servers. See
+  [agent-rules](references/agent-rules.md).
+- **`docs/agents/testing-rules.md`**: rules for tests and fixtures, read by agents writing
+  either. It holds the scrub, snapshot and test-server rules. A new mise task for tests
+  also changes `docs/DEVELOPMENT.md`. See [agent-rules](references/agent-rules.md).
+
+## The maintenance rule
+
+Put a new doc where its readers look. A contributor guide goes in `docs/`, a decision
+record in `docs/adr/`, and an agent rule file in `docs/agents/`. A new area's rules start
+in `AGENTS.md` and move to a rule file once they need one.
+
+Adding, removing or renaming a doc updates, in the same change, its exit and bullet here,
+its pointer file under `references/` (the shared `references/agent-rules.md` for a rule
+file), and for a rule file its `AGENTS.md` exit. A doc under `docs/` that serves a new
+reader task also gets a row in `docs/README.md`. `mise run docs-map` fails until the
+bullet and pointer exist. It doesn't read either `router` fence, so add the exit here and
+the `AGENTS.md` `Load` step by hand.

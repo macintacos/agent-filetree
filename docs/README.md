@@ -1,0 +1,13 @@
+# Docs
+
+Find the row for what you came to do.
+
+| I want to… | Read |
+| --- | --- |
+| understand how the pieces fit together | [ARCHITECTURE.md](ARCHITECTURE.md) |
+| set up the repo, run checks, or test against a private OpenCode server | [DEVELOPMENT.md](DEVELOPMENT.md) |
+| see which features the companion keeps from claude-code-filetree, the Claude Code file tree it ports | [parity.md](parity.md) |
+| learn why a design decision was made | [adr/](adr/) |
+| look up a domain term | [CONTEXT.md](../CONTEXT.md) |
+| find the rules for the area I'm changing | [AGENTS.md](../AGENTS.md) and [agents/](agents/) |
+| find which doc to update for my change | [agents/documentation-rules.md](agents/documentation-rules.md) |

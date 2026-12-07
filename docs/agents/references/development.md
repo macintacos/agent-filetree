@@ -1,0 +1,20 @@
+# Editing `docs/DEVELOPMENT.md`
+
+*Audience: coding agents and contributors.*
+
+`docs/DEVELOPMENT.md` is the contributor guide: setup, the mise tasks, running against a
+private OpenCode server, loading the plugins, and fixtures.
+
+When to edit it:
+
+- A mise task is added, removed, renamed or changes what it runs.
+- A flag, environment variable or harness a contributor uses changes.
+- A piece the guide names as forthcoming lands: describe it as it now works.
+
+How to edit it:
+
+- Give commands a contributor copies in code blocks, with placeholder paths, never a real
+  home directory.
+- Keep `AGENTS.md`'s `## Verifying changes` list in step with the tasks named here.
+
+After the edit, run `mise run lint`.

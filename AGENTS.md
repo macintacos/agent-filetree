@@ -1,0 +1,93 @@
+# agent-filetree
+
+agent-filetree is a terminal file-tree companion that sits in a split beside OpenCode and
+shows what the agent is reading, editing and running. It is a Rust binary built on an
+agent-agnostic core, fed by an OpenCode adapter and two OpenCode plugins written in
+TypeScript.
+
+## Rules for every change
+
+- **Never touch the user's shared OpenCode service.** The shared OpenCode service is the
+  long-running server the user's own sessions connect to, found through its default
+  service file. Run every test, spike and manual check against a private `opencode serve`
+  instance instead, started without `--service`. Never run an `opencode` CLI whose version
+  differs from the shared service's, even with `--server` pointed at a private instance:
+  in a spike, the shared service was replaced while a newer `opencode run --server`
+  targeted a private server (cause unconfirmed).
+- **Keep fixtures scrubbed.** A recorded fixture must hold no home paths, user names,
+  hostnames or other personal details, because the repo is public. EXC-2455 adds a scrub
+  check to `mise run check` that fails when one slips through.
+- **Name parity rows in the PR body.** List the `docs/parity.md` rows your PR satisfies in
+  its body. Leave `docs/parity.md` itself unedited, because EXC-2497 ticks every row in a
+  single pass.
+- **Use `/taste` for UI gut calls.** `/taste` is the user's design skill. Until the repo
+  has a `design/` directory holding a design direction, run `/taste` on any user-facing
+  layout, colour or wording decision rather than guessing.
+
+## Hot files
+
+The MVP epic, EXC-2448, lands as stacked PRs, each based on the one below it, so files
+many features touch are where rebases conflict.
+
+- **Register keys and config in the feature's own module.** Each feature adds its own key
+  bindings and its own config section where the feature lives, rather than editing a
+  central table.
+- **Append to `docs/ARCHITECTURE.md`; don't rewrite it.** Keep each edit small: add or
+  extend your component's section, and leave the other sections as they are.
+
+## Acceptance checks
+
+Split each acceptance check between automated tests and human checks. Cover everything a
+test can reach with a test. List what only a person can confirm, such as how the tree
+looks or how a key feels, in the PR body under "What to test".
+
+## Verifying changes
+
+Run `mise run check` before you hand a change back. It runs `setup`, then `docs-map`,
+`lint` and `test`. The tasks also run alone:
+
+- `mise run setup`: installs the pinned tools and the Rust and Bun dependencies.
+- `mise run lint`: runs every linter through hk, the repo's git-hook and lint runner.
+- `mise run format`: applies every formatter, including rumdl's Markdown reflow.
+- `mise run test`: runs the Rust and Bun test suites, then `docs-map-test`.
+- `mise run docs-map`: checks every doc is on the doc landscape and every crate and plugin
+  is named in `docs/ARCHITECTURE.md`.
+- `mise run docs-map-test`: runs the docs-map check's own tests.
+
+## Routing
+
+Walk the `router` fence from `@changing` as a checklist, not a single path: load every
+file whose exit matches your change before you edit that area.
+
+```router
+@changing: Changing the repo
+  > touch
+touch: Load every file whose area the change touches
+  Rust: crates, module seams, clocks and I/O > rust
+  TUI: rendering, keymap, theme, snapshots > tui
+  OpenCode: events, plugins, private servers > opencode
+  tests: fixtures, snapshots, fake servers > testing
+  any doc: which one to update, and how > documentation
+rust: Load docs/agents/rust-rules.md
+  > edit
+tui: Load docs/agents/tui-rules.md
+  > edit
+opencode: Load docs/agents/opencode-integration.md
+  > edit
+testing: Load docs/agents/testing-rules.md
+  > edit
+documentation: Load docs/agents/documentation-rules.md
+  > edit
+edit!: Edit the repo
+```
+
+## Keeping docs current
+
+When your change makes a doc wrong or incomplete, update that doc in the same change.
+`docs/agents/documentation-rules.md` says which doc covers what and how to edit each one.
+A new rule goes in this file until its area needs a rule file of its own. Add that file's
+exit to `## Routing` in the same change. `mise run docs-map` fails when a doc is missing
+from the map.
+
+When your change lands a piece a doc names as forthcoming, run
+`git grep -n <your issue id>` and rewrite each mention to describe what now exists.

@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+#MISE description="Check every doc, pointer file, crate and plugin is on the docs map"
+# docs-map — fail when the doc landscape in docs/agents/documentation-rules.md drifts from the repo.
+#
+# A doc is every tracked or untracked *.md outside docs/agents/references/, so a doc that is
+# written but not yet committed fails too. Each doc needs a landscape bullet keyed by its path
+# in a code span, or by a directory key ending in / above it, and a directory key may not sit
+# above a file key. Each bullet's pointer link must resolve, and every pointer file must be
+# linked. Every crate (crates/*/Cargo.toml) and plugin (plugins/opencode/*/package.json) must
+# be named in docs/ARCHITECTURE.md. A missing rules file, an empty landscape or no docs at all
+# fails outright. The router fences are not checked.
+#
+# Requires: git, awk
+# Exit codes:
+#   0  the map is complete; prints nothing
+#   1  one or more gaps, one stderr line each
+
+set -euo pipefail
+
+rules=docs/agents/documentation-rules.md
+refs=docs/agents/references
+failed=0
+
+fail() {
+	printf 'docs-map: %s\n' "$1" >&2
+	failed=1
+}
+
+# Prints one `key|pointer` line per landscape bullet; continuation lines join their bullet.
+landscape_bullets() {
+	awk '
+		/^## / { inmap = ($0 == "## The doc landscape"); next }
+		!inmap { next }
+		/^- / { emit(); bullet = $0; next }
+		/^[[:space:]]+[^[:space:]]/ && bullet != "" { bullet = bullet " " $0; next }
+		{ emit() }
+		END { emit() }
+		function emit(  key, ptr) {
+			if (bullet == "") return
+			key = ""; ptr = ""
+			if (match(bullet, /`[^`]+`/)) key = substr(bullet, RSTART + 1, RLENGTH - 2)
+			if (match(bullet, /\(references\/[^)]+[.]md\)/)) ptr = substr(bullet, RSTART + 1, RLENGTH - 2)
+			print key "|" ptr
+			bullet = ""
+		}
+	' "$rules"
+}
+
+covered() {
+	local doc="$1" key
+	for key in ${keys[@]+"${keys[@]}"}; do
+		if [[ $doc == "$key" || ($key == */ && $doc == "$key"*) ]]; then
+			return 0
+		fi
+	done
+	return 1
+}
+
+linked() {
+	local pointer_file="$1" link
+	for link in ${pointer_links[@]+"${pointer_links[@]}"}; do
+		if [[ $pointer_file == "docs/agents/$link" ]]; then
+			return 0
+		fi
+	done
+	return 1
+}
+
+root=$(git rev-parse --show-toplevel)
+cd -- "$root"
+
+keys=()
+pointer_links=()
+if [[ ! -f $rules ]]; then
+	fail "$rules does not exist"
+	exit 1
+fi
+
+bullets=$(landscape_bullets)
+if [[ -z $bullets ]]; then
+	fail "$rules has no bullets under ## The doc landscape"
+	exit 1
+fi
+while IFS= read -r bullet; do
+	key=${bullet%%|*}
+	pointer_link=${bullet#*|}
+	if [[ -z $key ]]; then
+		fail "a landscape bullet has no backticked path key${pointer_link:+ (it links $pointer_link)}"
+		continue
+	fi
+	keys+=("$key")
+	pointer_links+=("$pointer_link")
+done <<<"$bullets"
+
+docs=$(git -c core.quotePath=false ls-files --cached --others --exclude-standard -- '*.md' ":!$refs/")
+[[ -n $docs ]] || fail "git ls-files found no docs"
+while IFS= read -r doc; do
+	# A doc deleted but not yet staged is still listed by git ls-files.
+	[[ -f $doc ]] || continue
+	covered "$doc" || fail "$doc is missing from the landscape in $rules"
+done <<<"$docs"
+
+for i in ${keys[@]+"${!keys[@]}"}; do
+	key=${keys[$i]}
+	pointer_link=${pointer_links[$i]}
+	if [[ -z $pointer_link || ! -f docs/agents/$pointer_link ]]; then
+		fail "$key has no pointer file (docs/agents/${pointer_link:-references/<name>.md})"
+	fi
+	if [[ ! -e $key ]]; then
+		fail "the landscape names $key, which does not exist"
+	fi
+	if [[ $key == */ ]]; then
+		for other_key in "${keys[@]}"; do
+			if [[ $other_key != */ && $other_key == "$key"* ]]; then
+				fail "$other_key sits under directory key $key, which claims every doc under it"
+			fi
+		done
+	fi
+done
+
+for pointer in "$refs"/*.md; do
+	[[ -f $pointer ]] || continue
+	linked "$pointer" || fail "$pointer has no doc in the landscape"
+done
+
+for manifest in crates/*/Cargo.toml plugins/opencode/*/package.json; do
+	[[ -f $manifest ]] || continue
+	module=${manifest%/*}
+	if [[ ! -f docs/ARCHITECTURE.md ]] || ! grep -qF -- "$module" docs/ARCHITECTURE.md; then
+		fail "$module is not named in docs/ARCHITECTURE.md"
+	fi
+done
+
+exit "$failed"
