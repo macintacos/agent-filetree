@@ -271,6 +271,13 @@ without decoding it; otherwise the `Previewer` thread decodes it and scales it d
 into ratatui-image's `StatefulProtocol`, and `ui::draw_preview` draws it into the
 preview's body, resizing and encoding it when the area changes.
 
+Diffs: `d` switches the preview to the git diff against HEAD of the node under the tree
+cursor, and back. `src/git_diff.rs` reads it with plumbing only, `diff-index` and
+`ls-files --others`, through `commits::run_git`; it never runs porcelain `git diff`, which
+rewrites the index and would set the watcher off. The `Previewer` thread runs diff jobs
+beside file jobs but never caches them, since a diff changes when the index or HEAD moves.
+`src/preview/diff.rs` styles the result, and a git read of the root reloads a shown diff.
+
 Name search: `app/search.rs` owns the `/` prompt and its matches. Each query change
 cancels the last walk and queues a `SearchJob` tagged with a new generation; `Searcher`
 (`src/search.rs`) walks that one folder on its own thread with the scanner's
