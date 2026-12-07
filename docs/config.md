@@ -183,15 +183,15 @@ hold Shift while dragging in most terminals, or Option in iTerm2.
 ## Jumping to a recent folder
 
 `zi` opens a picker of up to 10 recent folders, leaving out the root shown now. In the
-picker, your `down` and `up` keys, `<Down>` and `<Up>`, or `<C-n>` and `<C-p>` move the
-selection; `<CR>` roots the tree at the selected folder; `<Esc>`, `<C-c>` or `q` closes
-the picker without moving. Every other key does nothing.
+picker, a single-key `down` or `up` binding, `<Down>` and `<Up>`, or `<C-n>` and `<C-p>`
+move the selection; `<CR>` roots the tree at the selected folder; `<Esc>`, `<C-c>` or `q`
+closes the picker without moving. Every other key does nothing.
 
 When zoxide is installed, it ranks the folders. Otherwise, or when zoxide lists none, the
-companion ranks its own record of roots, most recent first, kept in
-`$XDG_STATE_HOME/agent-filetree/roots` (or `~/.local/state/agent-filetree/roots`). That
-record holds the startup root and each folder picked in the picker; `-` does not add to
-it.
+companion ranks its root history, most recent first, kept in
+`$XDG_STATE_HOME/agent-filetree/roots` (or `~/.local/state/agent-filetree/roots`). The
+root history holds the startup root and each folder picked in the picker; `-` does not add
+to it.
 
 A jump moves only the tree, never the agent. Once the companion follows OpenCode sessions
 (EXC-2468), switching sessions resets the root to that session's folder.

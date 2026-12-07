@@ -65,13 +65,16 @@ fn run() -> anyhow::Result<()> {
         config::path(env::var_os("XDG_CONFIG_HOME"), env::var_os("HOME")).as_deref(),
     )?;
 
-    let log_dir = logging::log_dir(env::var_os("XDG_STATE_HOME"), env::var_os("HOME"))
+    let state_home = agent_filetree::state_home(env::var_os("XDG_STATE_HOME"), env::var_os("HOME"))
         .context("set XDG_STATE_HOME or HOME so agent-filetree has somewhere to write its log")?;
-    let _log_guard = logging::init(&log_dir, cli.log_level)?;
-    let history = recent::history_file(env::var_os("XDG_STATE_HOME"), env::var_os("HOME"))
-        .context(
-            "set XDG_STATE_HOME or HOME so agent-filetree has somewhere to keep recent folders",
-        )?;
+    let _log_guard = logging::init(&logging::log_dir(&state_home), cli.log_level)?;
+    let sources = Sources {
+        zoxide: "zoxide".into(),
+        history: recent::history_file(&state_home),
+        home: env::var_os("HOME")
+            .map(PathBuf::from)
+            .filter(|home| home.is_absolute()),
+    };
 
     let service_file = cli
         .service_file
@@ -101,7 +104,7 @@ fn run() -> anyhow::Result<()> {
         &cli,
         &mut App::new(tree, glyphs, sections),
         service_file,
-        history,
+        sources,
     );
     match &result {
         Ok(()) => tracing::info!("exiting"),
@@ -114,7 +117,7 @@ fn run_tui(
     cli: &Cli,
     app: &mut App,
     service_file: PathBuf,
-    history: PathBuf,
+    sources: Sources,
 ) -> anyhow::Result<()> {
     // Current-thread: tasks poll inside the entered companion span, so their lines carry pid and pane.
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -149,11 +152,7 @@ fn run_tui(
         events_tx.clone(),
         AppEvent::Grepped,
     ));
-    let (recent, ranked) = Recent::spawn(Sources {
-        zoxide: "zoxide".into(),
-        history,
-        home: env::var_os("HOME").map(PathBuf::from),
-    });
+    let (recent, ranked) = Recent::spawn(sources);
     producers.spawn_blocking(event_loop::forward(
         ranked,
         events_tx.clone(),

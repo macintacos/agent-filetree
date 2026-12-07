@@ -11,7 +11,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 
 /// How many folders the picker offers.
-pub const SHOWN: usize = 10;
+const SHOWN: usize = 10;
 
 /// How many folders the history file keeps.
 const KEPT: usize = 100;
@@ -32,8 +32,15 @@ pub struct RecentFolder {
     pub label: String,
 }
 
-/// Where the worker looks: the zoxide program (`"zoxide"`, found on `PATH`), the history
-/// file, and the home folder labels shorten to `~`.
+/// The folders ranked for a [`RecentJob::Rank`], with that job's `root` as it gave it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ranking {
+    pub root: PathBuf,
+    pub folders: Vec<RecentFolder>,
+}
+
+/// Where the worker looks: the zoxide program to run, a name looked up on `PATH` or a path;
+/// the history file; and the home folder labels shorten to `~`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sources {
     pub zoxide: OsString,
@@ -43,8 +50,8 @@ pub struct Sources {
 
 /// The history of roots: `<state>/agent-filetree/roots`, under [`crate::state_home`].
 #[must_use]
-pub fn history_file(xdg_state_home: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
-    Some(crate::state_home(xdg_state_home, home)?.join("agent-filetree/roots"))
+pub fn history_file(state_home: &Path) -> PathBuf {
+    state_home.join("agent-filetree/roots")
 }
 
 /// One background thread that runs [`RecentJob`]s in order. Dropping it joins the thread.
@@ -57,7 +64,7 @@ pub struct Recent {
 impl Recent {
     /// Starts the thread; each [`RecentJob::Rank`]'s folders arrive on the returned receiver.
     #[must_use]
-    pub fn spawn(sources: Sources) -> (Recent, Receiver<Vec<RecentFolder>>) {
+    pub fn spawn(sources: Sources) -> (Recent, Receiver<Ranking>) {
         let (jobs, queue) = mpsc::channel::<RecentJob>();
         let (results, ranked) = mpsc::channel();
 
@@ -65,7 +72,8 @@ impl Recent {
             for job in queue {
                 match job {
                     RecentJob::Rank { root } => {
-                        if results.send(rank(&sources, &root)).is_err() {
+                        let folders = rank(&sources, &root);
+                        if results.send(Ranking { root, folders }).is_err() {
                             return;
                         }
                     }
@@ -111,12 +119,27 @@ impl Drop for Recent {
 
 /// The folders to offer while `root` is shown: zoxide's, else the history file's.
 fn rank(sources: &Sources, root: &Path) -> Vec<RecentFolder> {
-    let is_dir = |path: &Path| path.is_dir();
+    // zoxide keeps the logical path, so a symlink to the canonical root must not count as another folder.
+    let canonical_root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let offered = |path: &Path| {
+        path.is_dir() && fs::canonicalize(path).is_ok_and(|path| path != canonical_root)
+    };
 
-    let mut paths = top(zoxide(&sources.zoxide, root), root, is_dir);
+    let mut paths = top(zoxide(&sources.zoxide, root), root, offered);
     if paths.is_empty() {
-        let history = fs::read(&sources.history).unwrap_or_default();
-        paths = top(read_history(&history), root, is_dir);
+        let history = match fs::read(&sources.history) {
+            Ok(history) => history,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    file = %sources.history.display(),
+                    "reading the recent folders"
+                );
+                Vec::new()
+            }
+        };
+        paths = top(paths_by_line(&history), root, offered);
     }
 
     paths
@@ -131,14 +154,14 @@ fn rank(sources: &Sources, root: &Path) -> Vec<RecentFolder> {
 /// zoxide's ranked folders, leaving out `root`; empty when zoxide is missing or fails.
 fn zoxide(program: &OsStr, root: &Path) -> Vec<PathBuf> {
     let output = Command::new(program)
-        .args(["query", "--list", "--score", "--exclude"])
+        .args(["query", "--list", "--exclude"])
         .arg(root)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output();
 
     match output {
-        Ok(output) if output.status.success() => parse_zoxide(&output.stdout),
+        Ok(output) if output.status.success() => paths_by_line(&output.stdout),
         Ok(output) => {
             tracing::warn!(status = %output.status, "zoxide query failed");
             Vec::new()
@@ -154,42 +177,36 @@ fn zoxide(program: &OsStr, root: &Path) -> Vec<PathBuf> {
     }
 }
 
-/// The paths in `zoxide query --list --score` output, in its order, without the scores.
-fn parse_zoxide(output: &[u8]) -> Vec<PathBuf> {
-    output
-        .split(|&byte| byte == b'\n')
-        .filter_map(|line| {
-            let line = line.trim_ascii_start();
-            let space = line.iter().position(|&byte| byte == b' ')?;
-            Some(PathBuf::from(OsStr::from_bytes(&line[space + 1..])))
-        })
-        .collect()
-}
-
-/// The paths in a history file, most recent first.
-fn read_history(contents: &[u8]) -> Vec<PathBuf> {
+/// The non-empty lines of line-per-path text, as zoxide lists and the history file keeps.
+fn lines(contents: &[u8]) -> impl Iterator<Item = &[u8]> {
     contents
         .split(|&byte| byte == b'\n')
         .filter(|line| !line.is_empty())
+}
+
+/// The paths in line-per-path text, in its order.
+fn paths_by_line(contents: &[u8]) -> Vec<PathBuf> {
+    lines(contents)
         .map(|line| PathBuf::from(OsStr::from_bytes(line)))
         .collect()
 }
 
-/// The first [`SHOWN`] of `paths` that `is_dir` accepts, leaving out `root`.
+/// The first [`SHOWN`] of `paths` that `offered` accepts, leaving out `root`.
 fn top(
     paths: impl IntoIterator<Item = PathBuf>,
     root: &Path,
-    is_dir: impl Fn(&Path) -> bool,
+    offered: impl Fn(&Path) -> bool,
 ) -> Vec<PathBuf> {
     paths
         .into_iter()
-        .filter(|path| path != root && is_dir(path))
+        .filter(|path| path != root && offered(path))
         .take(SHOWN)
         .collect()
 }
 
 /// `path` with a leading `home` shown as `~`.
 fn label(path: &Path, home: Option<&Path>) -> String {
+    let home = home.filter(|home| home.is_absolute());
     match home.and_then(|home| path.strip_prefix(home).ok()) {
         Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
         Some(rest) => format!("~/{}", rest.display()),
@@ -202,7 +219,9 @@ fn label(path: &Path, home: Option<&Path>) -> String {
 // ponytail: two companions racing a write lose one entry (last rename wins); lock the file
 // if entries go missing.
 fn record(file: &Path, dir: &Path) -> io::Result<()> {
+    let dir = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
     let dir = dir.as_os_str().as_bytes();
+    // A newline would split the path across two lines of the line-per-path file.
     if dir.contains(&b'\n') {
         return Ok(());
     }
@@ -212,21 +231,20 @@ fn record(file: &Path, dir: &Path) -> io::Result<()> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
         Err(error) => return Err(error),
     };
-    let mut lines = vec![dir];
-    lines.extend(
-        old.split(|&byte| byte == b'\n')
-            .filter(|line| !line.is_empty() && *line != dir)
-            .take(KEPT - 1),
-    );
-    let mut contents = lines.join(&b'\n');
+    let mut kept = vec![dir];
+    kept.extend(lines(&old).filter(|line| *line != dir).take(KEPT - 1));
+    let mut contents = kept.join(&b'\n');
     contents.push(b'\n');
 
     if let Some(parent) = file.parent() {
         fs::create_dir_all(parent)?;
     }
-    let temp = file.with_file_name(format!("roots.{}.tmp", std::process::id()));
-    fs::write(&temp, contents)?;
-    fs::rename(&temp, file)
+    let temp = file.with_added_extension(format!("{}.tmp", std::process::id()));
+    fs::write(&temp, contents)
+        .and_then(|()| fs::rename(&temp, file))
+        .inspect_err(|_| {
+            let _ = fs::remove_file(&temp);
+        })
 }
 
 #[cfg(test)]
@@ -267,16 +285,6 @@ mod tests {
     }
 
     #[test]
-    fn parse_zoxide_keeps_its_order_and_drops_the_score() {
-        let output = b"  12.5 /b\n   3.0 /a dir\n100.0 /c\n";
-
-        assert_eq!(
-            parse_zoxide(output),
-            [PathBuf::from("/b"), "/a dir".into(), "/c".into()]
-        );
-    }
-
-    #[test]
     fn top_stops_at_shown() {
         let paths = (0..12).map(|n| PathBuf::from(format!("/f{n}")));
 
@@ -302,7 +310,7 @@ mod tests {
         let [a, b] = folders(temp.path(), &["a", "b"]).try_into().unwrap();
         let zoxide = script(
             temp.path(),
-            &format!("printf '  9.0 %s\\n' '{}' '{}'", b.display(), a.display()),
+            &format!("printf '%s\\n' '{}' '{}'", b.display(), a.display()),
         );
 
         let ranked = rank(&sources(zoxide, temp.path().join("roots")), temp.path());
@@ -324,7 +332,7 @@ mod tests {
 
         assert_eq!(
             fs::read_to_string(args).unwrap(),
-            format!("query\n--list\n--score\n--exclude\n{}\n", root.display())
+            format!("query\n--list\n--exclude\n{}\n", root.display())
         );
     }
 
@@ -348,6 +356,24 @@ mod tests {
     }
 
     #[test]
+    fn rank_leaves_out_a_symlink_to_the_root() {
+        let temp = tempfile::tempdir().unwrap();
+        let [root, other] = folders(temp.path(), &["root", "other"]).try_into().unwrap();
+        let link = temp.path().join("link");
+        std::os::unix::fs::symlink(&root, &link).unwrap();
+        let history = temp.path().join("roots");
+        fs::write(
+            &history,
+            format!("{}\n{}\n", link.display(), other.display()),
+        )
+        .unwrap();
+
+        let ranked = rank(&sources(temp.path().join("missing").into(), history), &root);
+
+        assert_eq!(paths(ranked), [other]);
+    }
+
+    #[test]
     fn worker_sends_each_ranking() {
         let temp = tempfile::tempdir().unwrap();
         let [a] = folders(temp.path(), &["a"]).try_into().unwrap();
@@ -359,7 +385,9 @@ mod tests {
             root: temp.path().into(),
         });
 
-        assert_eq!(paths(ranked.recv().unwrap()), [a]);
+        let ranking = ranked.recv().unwrap();
+        assert_eq!(ranking.root, temp.path());
+        assert_eq!(paths(ranking.folders), [fs::canonicalize(a).unwrap()]);
     }
 
     #[test]
@@ -383,7 +411,7 @@ mod tests {
             record(&file, Path::new(&format!("/f{n}"))).unwrap();
         }
 
-        let history = read_history(&fs::read(&file).unwrap());
+        let history = paths_by_line(&fs::read(&file).unwrap());
         assert_eq!(history.len(), KEPT);
         assert_eq!(history[0], PathBuf::from(format!("/f{KEPT}")));
         assert_eq!(history[KEPT - 1], PathBuf::from("/f1"));
@@ -397,6 +425,22 @@ mod tests {
         record(&file, Path::new("/a")).unwrap();
 
         assert_eq!(fs::read_to_string(&file).unwrap(), "/a\n");
+    }
+
+    #[test]
+    fn record_writes_a_symlinked_folder_by_its_canonical_path() {
+        let temp = tempfile::tempdir().unwrap();
+        let [real] = folders(temp.path(), &["real"]).try_into().unwrap();
+        let link = temp.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let file = temp.path().join("roots");
+
+        record(&file, &link).unwrap();
+
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            format!("{}\n", fs::canonicalize(&real).unwrap().display())
+        );
     }
 
     #[test]
@@ -421,31 +465,15 @@ mod tests {
     }
 
     #[test]
-    fn history_file_uses_an_absolute_xdg_state_home() {
-        assert_eq!(
-            history_file(Some("/state".into()), Some("/home/me".into())),
-            Some(PathBuf::from("/state/agent-filetree/roots"))
-        );
+    fn label_ignores_an_empty_home() {
+        assert_eq!(label(Path::new("/h/me"), Some(Path::new(""))), "/h/me");
     }
 
     #[test]
-    fn history_file_falls_back_to_home_when_xdg_state_home_is_unset_empty_or_relative() {
-        let expected = Some(PathBuf::from("/home/me/.local/state/agent-filetree/roots"));
-
-        assert_eq!(history_file(None, Some("/home/me".into())), expected);
+    fn history_file_lives_under_the_state_home() {
         assert_eq!(
-            history_file(Some("".into()), Some("/home/me".into())),
-            expected
+            history_file(Path::new("/state")),
+            PathBuf::from("/state/agent-filetree/roots")
         );
-        assert_eq!(
-            history_file(Some("state".into()), Some("/home/me".into())),
-            expected
-        );
-    }
-
-    #[test]
-    fn history_file_is_none_without_either() {
-        assert_eq!(history_file(None, None), None);
-        assert_eq!(history_file(Some("relative".into()), Some("".into())), None);
     }
 }

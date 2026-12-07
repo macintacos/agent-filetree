@@ -1,7 +1,9 @@
 //! The `zi` picker: a list of recent folders whose pick re-roots the tree.
 
+use std::path::PathBuf;
+
 use agent_filetree::keymap::Action;
-use agent_filetree::recent::{RecentFolder, RecentJob};
+use agent_filetree::recent::{Ranking, RecentFolder, RecentJob};
 use agent_filetree::tree::Fs;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -62,18 +64,26 @@ pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
 }
 
 /// Moves the selection, picks, or closes the picker; every other key does nothing.
+///
+/// `down` and `up` follow the keymap's single-key bindings; `<Down>`/`<Up>`,
+/// `<C-n>`/`<C-p>`, `<CR>`, `<Esc>`, `<C-c>` and `q` are fixed.
 pub(super) fn type_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     let keymap = &app.sections.keymap;
     let down = keymap.binds_key(&DOWN, key)
-        || key.code == KeyCode::Down
-        || (ctrl && key.code == KeyCode::Char('n'));
+        || matches!(
+            (key.code, ctrl),
+            (KeyCode::Down, _) | (KeyCode::Char('n'), true)
+        );
     let up = keymap.binds_key(&UP, key)
-        || key.code == KeyCode::Up
-        || (ctrl && key.code == KeyCode::Char('p'));
-    let close = key.code == KeyCode::Esc
-        || key.code == KeyCode::Char('q') && !ctrl
-        || ctrl && key.code == KeyCode::Char('c');
+        || matches!(
+            (key.code, ctrl),
+            (KeyCode::Up, _) | (KeyCode::Char('p'), true)
+        );
+    let close = matches!(
+        (key.code, ctrl),
+        (KeyCode::Esc, _) | (KeyCode::Char('q'), false) | (KeyCode::Char('c'), true)
+    );
 
     let Some(jump) = &mut app.jump else {
         return Flow::Continue;
@@ -99,24 +109,30 @@ pub(super) fn type_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     Flow::Redraw
 }
 
-/// Re-roots at `dir`; on success drops the old root's search, returns the keys to the tree
+/// Re-roots at `dir`; on success drops the old root's searches, returns the keys to the tree
 /// and records `dir` in the history.
-fn pick(app: &mut App, dir: std::path::PathBuf, fs: &impl Fs) {
+fn pick(app: &mut App, dir: PathBuf, fs: &impl Fs) {
     if !app.re_root(&dir, None, fs) {
         return;
     }
 
     app.clear_search();
+    app.clear_grep();
     app.leave_preview();
     app.recent_jobs.push(RecentJob::Record(dir));
 }
 
-/// Fills the open picker with `folders`; a ranking that lands after it closed is dropped.
-pub(super) fn ranked(app: &mut App, folders: Vec<RecentFolder>) -> Flow {
+/// Fills the picker still ranking for the shown root; any other ranking is stale and dropped.
+pub(super) fn ranked(app: &mut App, ranking: Ranking) -> Flow {
+    let root_matches = ranking.root == app.root();
     let Some(jump) = &mut app.jump else {
         return Flow::Continue;
     };
-    jump.folders = Some(folders);
+    if !root_matches || jump.folders.is_some() {
+        return Flow::Continue;
+    }
+
+    jump.folders = Some(ranking.folders);
     jump.cursor = 0;
 
     Flow::Redraw
@@ -124,11 +140,14 @@ pub(super) fn ranked(app: &mut App, folders: Vec<RecentFolder>) -> Flow {
 
 #[cfg(test)]
 mod tests {
-    use std::path::{Path, PathBuf};
+    use std::num::NonZeroUsize;
+    use std::path::Path;
+
+    use agent_filetree::grep::{Grepped, Hit, Hits, Tool};
 
     use super::*;
     use crate::app::tests::{app, app_with_config, feed};
-    use crate::app::{AppEvent, flow_for_event};
+    use crate::app::{AppEvent, Region, flow_for_event};
     use crate::test_fs::{self, ROOT};
 
     fn folder(path: &str) -> RecentFolder {
@@ -138,9 +157,17 @@ mod tests {
         }
     }
 
+    fn rank_for(app: &mut App, root: &Path, paths: &[&str]) {
+        let ranking = Ranking {
+            root: root.to_path_buf(),
+            folders: paths.iter().copied().map(folder).collect(),
+        };
+        flow_for_event(app, AppEvent::Ranked(ranking), &test_fs::fixture_fs());
+    }
+
     fn rank(app: &mut App, paths: &[&str]) {
-        let folders = paths.iter().copied().map(folder).collect();
-        flow_for_event(app, AppEvent::Ranked(folders), &test_fs::fixture_fs());
+        let root = app.root().to_path_buf();
+        rank_for(app, &root, paths);
     }
 
     const CRATES: &str = "/work/agent-filetree/crates";
@@ -185,6 +212,31 @@ mod tests {
         rank(&mut app, &[CRATES]);
 
         assert!(app.jump().is_none());
+    }
+
+    #[test]
+    fn a_ranking_for_another_root_is_dropped() {
+        let mut app = app();
+        feed(&mut app, "zi", &test_fs::fixture_fs());
+
+        rank_for(&mut app, Path::new(CRATES), &[OTHER]);
+
+        assert!(app.jump().unwrap().folders().is_none());
+    }
+
+    #[test]
+    fn a_second_ranking_keeps_the_filled_picker_and_its_selection() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        feed(&mut app, "zi", &fs);
+        rank(&mut app, &[CRATES, OTHER]);
+        feed(&mut app, "j", &fs);
+
+        rank(&mut app, &[OTHER]);
+
+        let jump = app.jump().unwrap();
+        assert_eq!(jump.folders().unwrap(), [folder(CRATES), folder(OTHER)]);
+        assert_eq!(jump.cursor(), 1);
     }
 
     #[test]
@@ -237,7 +289,7 @@ mod tests {
         let mut app = app();
         feed(&mut app, "/a<CR>P<Tab>", &fs);
         assert!(app.search().is_active());
-        assert_eq!(app.active_region(), super::super::Region::Preview);
+        assert_eq!(app.active_region(), Region::Preview);
         feed(&mut app, "zi", &fs);
         app.take_recent_jobs();
         rank(&mut app, &[OTHER, CRATES]);
@@ -249,11 +301,46 @@ mod tests {
         assert_eq!(app.root(), Path::new(CRATES));
         assert_eq!(app.cursor(), 0);
         assert!(!app.search().is_active());
-        assert_eq!(app.active_region(), super::super::Region::Tree);
+        assert_eq!(app.active_region(), Region::Tree);
         assert_eq!(
             app.take_recent_jobs(),
             [RecentJob::Record(PathBuf::from(CRATES))]
         );
+    }
+
+    #[test]
+    fn the_picker_opened_over_a_hits_list_takes_the_keys_and_its_pick_ends_the_search() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        feed(&mut app, "g/a<CR>", &fs);
+        let job = app.take_grep_job().unwrap();
+        let hit = |relative: &str| Hit {
+            path: Path::new(ROOT).join(relative),
+            line: NonZeroUsize::MIN,
+            snippet: "a".to_owned(),
+        };
+        let grepped = Grepped {
+            generation: job.generation,
+            outcome: Ok(Hits {
+                tool: Tool::Rg,
+                hits: vec![hit("README.md"), hit("Cargo.toml")],
+                more: false,
+            }),
+        };
+        flow_for_event(&mut app, AppEvent::Grepped(grepped), &fs);
+        feed(&mut app, "zi", &fs);
+        rank(&mut app, &[OTHER, CRATES]);
+
+        feed(&mut app, "j", &fs);
+
+        assert_eq!(app.jump().unwrap().cursor(), 1);
+        assert_eq!(app.grep().list().unwrap().cursor(), 0);
+
+        feed(&mut app, "<CR>", &fs);
+
+        assert_eq!(app.root(), Path::new(CRATES));
+        assert!(!app.grep().is_active());
+        assert!(job.cancel.is_cancelled());
     }
 
     #[test]
@@ -290,6 +377,7 @@ mod tests {
         feed(&mut app, "zi", &fs);
         rank(&mut app, &[CRATES]);
         feed(&mut app, "<CR>", &fs);
+        assert_eq!(app.root(), Path::new(CRATES));
 
         assert!(app.re_root(Path::new(ROOT), None, &fs));
 

@@ -31,7 +31,7 @@ use agent_filetree::keymap::{Action, Keymap, Pending};
 use agent_filetree::launch::Launch;
 use agent_filetree::opencode::ConnectionState;
 use agent_filetree::preview::PreviewDone;
-use agent_filetree::recent::{RecentFolder, RecentJob};
+use agent_filetree::recent::{Ranking, RecentJob};
 use agent_filetree::search::Found;
 use agent_filetree::theme::{GlyphSet, Glyphs};
 use agent_filetree::tree::{Fs, NodeId, Row, ScanDone, ScanJob, Tree};
@@ -290,7 +290,7 @@ pub enum AppEvent {
     /// Files or folders changed outside the companion, batched by the watcher.
     Changed(Changes),
     /// The recent-folder worker ranked the folders to offer.
-    Ranked(Vec<RecentFolder>),
+    Ranked(Ranking),
 }
 
 /// What the loop does after one input, event or frame tick.
@@ -317,7 +317,8 @@ pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
 }
 
 /// A press while help is open only closes it; while a prompt is open it edits that prompt;
-/// while the hits list shows, the list takes it; otherwise it goes through the keymap.
+/// while the jump picker is open, the picker takes it; while the hits list shows, the list
+/// takes it; otherwise it goes through the keymap.
 fn flow_for_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     if app.help_open {
         app.help_open = false;
@@ -384,7 +385,7 @@ pub fn flow_for_event(app: &mut App, event: AppEvent, fs: &impl Fs) -> Flow {
         AppEvent::Found(found) => search::found(app, found, fs),
         AppEvent::Grepped(grepped) => grep::grepped(app, grepped),
         AppEvent::Changed(changes) => app.apply_changes(changes, fs),
-        AppEvent::Ranked(folders) => jump::ranked(app, folders),
+        AppEvent::Ranked(ranking) => jump::ranked(app, ranking),
         AppEvent::ParentExited | AppEvent::Terminated => Flow::Quit,
         // TODO: redraw once the header shows the connection state. Until then only the derived
         // Debug reads the state, which dead-code analysis ignores, so the arm names its variants.

@@ -465,28 +465,15 @@ fn reveals_a_name_search_match_in_a_never_opened_folder() {
 fn e_opens_the_file_under_the_cursor_in_a_rex_split_below() {
     let bin = tempfile::tempdir().unwrap();
     let calls = bin.path().join("rex-calls");
-    let fake_rex = bin.path().join("rex");
-    fs::write(
-        &fake_rex,
-        format!(
-            "#!/bin/sh\nfor arg in \"$@\"; do echo \"$arg\" >> '{}'; done\n",
+    let search_path = path_with_fake(
+        bin.path(),
+        "rex",
+        &format!(
+            "for arg in \"$@\"; do echo \"$arg\" >> '{}'; done",
             calls.display()
         ),
-    )
-    .unwrap();
-    fs::set_permissions(&fake_rex, fs::Permissions::from_mode(0o755)).unwrap();
-    let search_path = env::join_paths(
-        std::iter::once(bin.path().to_path_buf())
-            .chain(env::split_paths(&env::var_os("PATH").unwrap())),
-    )
-    .unwrap();
-    let mut companion = Companion::start(
-        &[],
-        &[
-            ("PATH", search_path.to_str().unwrap()),
-            ("REX_BLOCK", "block:T"),
-        ],
     );
+    let mut companion = Companion::start(&[], &[("PATH", &search_path), ("REX_BLOCK", "block:T")]);
     companion.wait_for_first_frame();
 
     // Folders sort first, so the root file is the row below the cursor.
@@ -545,7 +532,7 @@ fn zi_jumps_to_a_folder_zoxide_ranks() {
     let search_path = path_with_fake(
         bin.path(),
         "zoxide",
-        &format!("echo '  12.5 {}'", target.display()),
+        &format!("echo '{}'", target.display()),
     );
     let mut companion = Companion::start(&[], &[("PATH", &search_path)]);
     companion.wait_for_first_frame();
@@ -592,7 +579,8 @@ fn zi_falls_back_to_the_roots_history_without_zoxide() {
         companion.shows_within("jumped-to.txt", Duration::from_secs(5)),
         "never jumped: {:?}",
         fs::read_dir(&logs)
-            .unwrap()
+            .into_iter()
+            .flatten()
             .map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap())
             .collect::<Vec<_>>()
     );

@@ -182,9 +182,11 @@ impl App {
         self.tree = tree;
 
         self.refresh_rows(keep);
+        // refresh_rows keeps the old index without a keep; a new root starts at the top.
         if keep.is_none() {
             self.view.move_to(0, self.rows.len());
         }
+
         true
     }
 }

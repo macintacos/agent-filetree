@@ -96,8 +96,10 @@ cleared; yank copies the marked paths, and guards and send-to-agent act on them.
 Selection, bookmark
 
 **Recent folder**: A folder the `zi` picker offers to root the tree at, ranked by zoxide
-when it is installed, otherwise by the companion's own record of the roots it showed.
-_Avoid_: Bookmark, history
+when it is installed, otherwise by the root history. _Avoid_: Bookmark
+
+**Root history**: The companion's own file of the roots it showed, most recent first,
+which ranks recent folders when zoxide lists none. _Avoid_: Record, recents
 
 ### Guards
 

@@ -267,8 +267,8 @@ pipe. Every failure goes to the log.
 
 Recent folders: `zi` opens the picker in `app/jump.rs`, drawn by `ui/jump.rs`, and queues
 a `recent::RecentJob::Rank` for the library's `recent` worker (`src/recent.rs`). The
-worker runs `zoxide query --list --score --exclude <root>` and, when zoxide lists none,
-ranks the history file `roots` under the state folder (`recent::history_file`), then sends
+worker runs `zoxide query --list --exclude <root>` and, when zoxide lists none, ranks the
+root history, the file `roots` under the state folder (`recent::history_file`), then sends
 up to 10 folders back as `AppEvent::Ranked`. `main.rs` records the startup root, and a
 pick queues `RecentJob::Record`, which rewrites the file through a rename. Every root
 change goes through `App::re_root` in `app/navigate.rs`, which `-` and the picker share

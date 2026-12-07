@@ -15,11 +15,11 @@ use std::time::SystemTime;
 use agent_filetree::config::Section;
 use agent_filetree::keymap::Keymap;
 use agent_filetree::preview::PreviewPosition;
-use agent_filetree::theme;
+use agent_filetree::theme::{self, Glyphs};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
+use ratatui::widgets::{Block, Padding, Paragraph};
 use ratatui_image::{FilterType, Resize, StatefulImage};
 use serde::Deserialize;
 
@@ -279,6 +279,28 @@ pub(super) fn printable(text: &OsStr) -> String {
         .chars()
         .filter(|c| !c.is_control())
         .collect()
+}
+
+pub(super) fn saturate(n: usize) -> u16 {
+    u16::try_from(n).unwrap_or(u16::MAX)
+}
+
+/// A `width` x `height` box centred in `area` and clipped to it.
+fn overlay_area(area: Rect, width: usize, height: usize) -> Rect {
+    area.centered(
+        Constraint::Length(saturate(width)),
+        Constraint::Length(saturate(height)),
+    )
+}
+
+/// The overlays' bordered frame: `title` on top, `hint` right-aligned at the bottom.
+fn overlay_block<'a>(glyphs: &Glyphs, title: &'a str, hint: &'a str) -> Block<'a> {
+    Block::bordered()
+        .border_set(glyphs.border)
+        .border_style(theme::MUTED)
+        .padding(Padding::horizontal(1))
+        .title(title)
+        .title_bottom(Line::from(hint).right_aligned())
 }
 
 #[cfg(test)]
