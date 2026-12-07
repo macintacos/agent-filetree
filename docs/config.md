@@ -24,6 +24,7 @@ scroll_up = ["<C-y>"]
 close_node = ["h"]
 open = ["l", "<CR>"]
 navigate_up = ["-"]
+jump = ["zi"]
 edit = ["e"]
 shell = ["t"]
 default_app = ["gx"]
@@ -112,6 +113,7 @@ default keys:
 | `close_node` | `h` | collapses the folder under the cursor, or moves to its parent folder; in the preview, returns to the tree |
 | `open` | `l`, `<CR>` | expands the folder under the cursor; on a file or a symlink, shows the preview and moves the keys into it |
 | `navigate_up` | `-` | roots the tree one folder up; does nothing at `/` |
+| `jump` | `zi` | opens a picker of up to 10 recent folders and roots the tree at the one picked |
 | `edit` | `e` | opens the node under the cursor in `editor.command`, in a Rex split below the companion, at the preview cursor's line while the preview holds the keys on that file, or at the line of the content-search hit `open` just showed; outside Rex it does nothing and logs why |
 | `shell` | `t` | opens a shell in a Rex split below the companion, in the folder under the cursor; on a file or a link, in the folder holding it; outside Rex it does nothing and logs why |
 | `default_app` | `gx` | opens the node under the cursor with the system's default app: `open` on macOS, `xdg-open` on Linux |
@@ -174,9 +176,26 @@ With the mouse, a click on a tree row moves the cursor there, a Ctrl-click marks
 unmarks the row, and a Shift-click extends the range to it, though the terminal may keep
 Shift-click for its own selection. A second click on the same row within 500 ms opens it,
 as `l` does. The wheel scrolls the tree or the preview, whichever is under the pointer,
-three rows a turn. The mouse does nothing while the help overlay, a search prompt or the
-content-search hits list is open. To select text in the pane anyway, hold Shift while
-dragging in most terminals, or Option in iTerm2.
+three rows a turn. The mouse does nothing while the help overlay, a search prompt, the
+content-search hits list or the jump picker is open. To select text in the pane anyway,
+hold Shift while dragging in most terminals, or Option in iTerm2.
+
+## Jumping to a recent folder
+
+`zi` opens a picker of up to 10 recent folders, leaving out the root shown now. In the
+picker, a single-key `down` or `up` binding, `<Down>` and `<Up>`, or `<C-n>` and `<C-p>`
+move the selection; `<CR>` roots the tree at the selected folder; `<Esc>`, `<C-c>` or `q`
+closes the picker without moving. Every other key does nothing. A jump clears a name
+search and closes the content-search list, whose matches belong to the old root.
+
+When zoxide is installed, it ranks the folders. Otherwise, or when zoxide lists none, the
+companion ranks its root history, most recent first, kept in
+`$XDG_STATE_HOME/agent-filetree/roots` (or `~/.local/state/agent-filetree/roots`). The
+root history holds the startup root and each folder picked in the picker; `-` does not add
+to it.
+
+A jump moves only the tree, never the agent. Once the companion follows OpenCode sessions
+(EXC-2468), switching sessions resets the root to that session's folder.
 
 ## Name search
 

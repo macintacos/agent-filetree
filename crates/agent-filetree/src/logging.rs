@@ -1,6 +1,5 @@
 //! The companion's log file and panic logging.
 
-use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -9,20 +8,9 @@ use tracing::level_filters::LevelFilter;
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_appender::rolling::{RollingFileAppender, Rotation};
 
-/// Where the log files go: `$XDG_STATE_HOME/agent-filetree/logs`, or
-/// `$HOME/.local/state/agent-filetree/logs` when `XDG_STATE_HOME` is unset, empty or relative.
-/// `None` when neither gives a directory.
-pub fn log_dir(xdg_state_home: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
-    let state_dir = xdg_state_home
-        .map(PathBuf::from)
-        .filter(|dir| dir.is_absolute())
-        .or_else(|| {
-            home.map(PathBuf::from)
-                .filter(|dir| dir.is_absolute())
-                .map(|home| home.join(".local/state"))
-        })?;
-
-    Some(state_dir.join("agent-filetree/logs"))
+/// Where the log files go: `<state>/agent-filetree/logs`, under [`agent_filetree::state_home`].
+pub fn log_dir(state_home: &Path) -> PathBuf {
+    state_home.join("agent-filetree/logs")
 }
 
 /// Sends tracing output at `level` to a daily `agent-filetree.<date>.log` in `dir`, keeping
@@ -70,33 +58,15 @@ pub fn log_panics() {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     use super::log_dir;
 
     #[test]
-    fn log_dir_uses_an_absolute_xdg_state_home() {
+    fn log_dir_lives_under_the_state_home() {
         assert_eq!(
-            log_dir(Some("/state".into()), Some("/home/me".into())),
-            Some(PathBuf::from("/state/agent-filetree/logs"))
+            log_dir(Path::new("/state")),
+            PathBuf::from("/state/agent-filetree/logs")
         );
-    }
-
-    #[test]
-    fn log_dir_falls_back_to_home_when_xdg_state_home_is_unset_empty_or_relative() {
-        let expected = Some(PathBuf::from("/home/me/.local/state/agent-filetree/logs"));
-
-        assert_eq!(log_dir(None, Some("/home/me".into())), expected);
-        assert_eq!(log_dir(Some("".into()), Some("/home/me".into())), expected);
-        assert_eq!(
-            log_dir(Some("state".into()), Some("/home/me".into())),
-            expected
-        );
-    }
-
-    #[test]
-    fn log_dir_is_none_without_either() {
-        assert_eq!(log_dir(None, None), None);
-        assert_eq!(log_dir(Some("relative".into()), Some("".into())), None);
     }
 }

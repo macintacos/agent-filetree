@@ -3,9 +3,11 @@
 use agent_filetree::keymap::{Action, Keymap};
 use agent_filetree::theme::{self, Glyphs};
 use ratatui::buffer::Buffer;
-use ratatui::layout::{Constraint, Flex, Layout, Rect};
+use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Clear, Padding, Paragraph, Widget};
+use ratatui::widgets::{Clear, Paragraph, Widget};
+
+use super::{overlay_area, overlay_block};
 
 /// Fills the keys column of an action with no keys.
 const UNBOUND: &str = "unbound";
@@ -21,28 +23,12 @@ impl Widget for Help<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
         let lines = lines(self.keymap);
         let width = lines.iter().map(Line::width).max().unwrap_or_default() + 4;
-        let height = lines.len() + 2;
+        let area = overlay_area(area, width, lines.len() + 2);
 
-        let [area] = Layout::horizontal([Constraint::Length(saturate(width))])
-            .flex(Flex::Center)
-            .areas(area);
-        let [area] = Layout::vertical([Constraint::Length(saturate(height))])
-            .flex(Flex::Center)
-            .areas(area);
-
-        let block = Block::bordered()
-            .border_set(self.glyphs.border)
-            .border_style(theme::MUTED)
-            .padding(Padding::horizontal(1))
-            .title(" Help ")
-            .title_bottom(Line::from(" any key closes ").right_aligned());
+        let block = overlay_block(self.glyphs, " Help ", " any key closes ");
         Clear.render(area, buf);
         Paragraph::new(lines).block(block).render(area, buf);
     }
-}
-
-fn saturate(n: usize) -> u16 {
-    u16::try_from(n).unwrap_or(u16::MAX)
 }
 
 /// Each group's heading then its actions, groups in first-registration order, a blank line
@@ -117,7 +103,7 @@ mod tests {
         let question = Event::Key(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE));
         flow_for_input(app, &question, &MemFs::default());
 
-        let height = super::saturate(super::lines(app.keymap()).len() + 2);
+        let height = crate::ui::saturate(super::lines(app.keymap()).len() + 2);
         let mut terminal = Terminal::new(TestBackend::new(48, height)).unwrap();
         terminal
             .draw(|frame| draw(frame, app, test_fs::now()))

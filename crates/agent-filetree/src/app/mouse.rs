@@ -43,11 +43,12 @@ const WHEEL_ROWS: usize = 3;
 
 /// A left click on a tree row moves the cursor there (Ctrl toggles its mark, Shift extends the
 /// range to it, and a second click within `DOUBLE_CLICK` opens it); the wheel scrolls the
-/// region under the pointer. Anything else, and everything while help, the search prompt, or
-/// the `g/` prompt or its hits list is open, is ignored. A click or a wheel turn also clears
-/// the notice; `now` times double-clicks.
+/// region under the pointer. Anything else, and everything while help, the search prompt, the
+/// `g/` prompt or its hits list, or the jump picker is open, is ignored. A click or a wheel turn
+/// also clears the notice; `now` times double-clicks.
 pub fn flow_for_mouse(app: &mut App, event: MouseEvent, fs: &impl Fs, now: Instant) -> Flow {
-    if app.help_open || app.search.prompt().is_open() || app.grep.is_active() {
+    if app.help_open || app.search.prompt().is_open() || app.grep.is_active() || app.jump.is_some()
+    {
         return Flow::Continue;
     }
 
@@ -409,11 +410,11 @@ mod tests {
     }
 
     #[test]
-    fn the_mouse_does_nothing_while_help_or_the_prompt_is_open() {
+    fn the_mouse_does_nothing_while_help_the_prompt_or_the_jump_picker_is_open() {
         let fs = test_fs::fixture_fs();
         let t0 = Instant::now();
 
-        for keys in ["?", "/"] {
+        for keys in ["?", "/", "zi"] {
             let mut app = mouse_app();
             feed(&mut app, keys, &fs);
             let flow = flow_for_mouse(&mut app, click(3, KeyModifiers::CONTROL), &fs, t0);

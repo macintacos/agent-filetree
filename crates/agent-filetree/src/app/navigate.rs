@@ -2,6 +2,7 @@
 //! re-root folders.
 
 use std::num::NonZeroUsize;
+use std::path::Path;
 
 use agent_filetree::keymap::Action;
 use agent_filetree::tree::{Fs, Kind, Tree};
@@ -9,13 +10,13 @@ use agent_filetree::tree::{Fs, Kind, Tree};
 use super::view::Direction;
 use super::{App, Flow};
 
-const DOWN: Action = Action {
+pub(super) const DOWN: Action = Action {
     name: "down",
     default_keys: &["j"],
     group: "Move",
     description: "move down",
 };
-const UP: Action = Action {
+pub(super) const UP: Action = Action {
     name: "up",
     default_keys: &["k"],
     group: "Move",
@@ -152,26 +153,41 @@ impl App {
         self.refresh_rows(Some(id));
     }
 
-    /// Re-roots the tree one folder up with the cursor on the old root; the old tree's
-    /// expansion and git statuses are not carried over.
-    // ponytail: graft the old subtree if users miss its expansion; EXC-2476's git-status
-    // source must re-supply statuses after a re-root.
+    /// Re-roots the tree one folder up with the cursor on the old root.
     fn navigate_up(&mut self, fs: &impl Fs) {
         let old_root = self.tree.root().to_path_buf();
         let Some(parent) = old_root.parent() else {
             return;
         };
 
-        let tree = match Tree::new(parent, self.tree.sort(), fs) {
+        self.re_root(parent, Some(&old_root), fs);
+    }
+
+    /// Re-roots the tree at `dir`, with the cursor on `keep` when the new tree holds it, else on
+    /// the first row; the old tree's expansion and git statuses are not carried over. Logs and
+    /// returns false, leaving the tree as it is, when `dir` cannot be listed.
+    // TODO(EXC-2468): the focus client re-roots here on a session switch, dropping both
+    // searches as jump::pick does.
+    // ponytail: graft the old subtree if users miss its expansion; EXC-2476's git-status
+    // source must re-supply statuses after a re-root, and the watcher's git folder stays the
+    // startup repository's.
+    pub(super) fn re_root(&mut self, dir: &Path, keep: Option<&Path>, fs: &impl Fs) -> bool {
+        let tree = match Tree::new(dir, self.tree.sort(), fs) {
             Ok(tree) => tree,
             Err(error) => {
-                tracing::warn!(path = %parent.display(), %error, "listing a folder failed");
-                return;
+                tracing::warn!(path = %dir.display(), %error, "listing a folder failed");
+                return false;
             }
         };
-        let keep = tree.find(&old_root);
+        let keep = keep.and_then(|path| tree.find(path));
         self.tree = tree;
 
         self.refresh_rows(keep);
+        // refresh_rows keeps the old index without a keep; a new root starts at the top.
+        if keep.is_none() {
+            self.view.move_to(0, self.rows.len());
+        }
+
+        true
     }
 }

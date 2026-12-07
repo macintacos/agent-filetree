@@ -2,6 +2,7 @@
 
 mod folds;
 mod grep;
+mod jump;
 mod launch;
 mod marks;
 mod mouse;
@@ -14,6 +15,7 @@ mod view;
 mod yank;
 
 pub use grep::{Grep, HitList};
+pub use jump::Jump;
 pub use marks::{MAX_MARKS, Marks};
 pub use mouse::flow_for_mouse;
 pub use preview::Region;
@@ -29,6 +31,7 @@ use agent_filetree::keymap::{Action, Keymap, Pending};
 use agent_filetree::launch::Launch;
 use agent_filetree::opencode::ConnectionState;
 use agent_filetree::preview::PreviewDone;
+use agent_filetree::recent::{Ranking, RecentJob};
 use agent_filetree::search::Found;
 use agent_filetree::theme::{GlyphSet, Glyphs};
 use agent_filetree::tree::{Fs, NodeId, Row, ScanDone, ScanJob, Tree};
@@ -75,6 +78,8 @@ pub struct App {
     preview: preview::PreviewState,
     search: Search,
     grep: Grep,
+    jump: Option<jump::Jump>,
+    recent_jobs: Vec<RecentJob>,
     marks: Marks,
     notice: Option<Notice>,
     clipboard: Option<Vec<u8>>,
@@ -97,6 +102,8 @@ impl App {
             preview: preview::PreviewState::new(),
             search: Search::default(),
             grep: Grep::default(),
+            jump: None,
+            recent_jobs: Vec::new(),
             marks: Marks::default(),
             notice: None,
             clipboard: None,
@@ -173,6 +180,7 @@ impl App {
         }
         navigate::perform(self, action, count, fs)
             .or_else(|| launch::perform(self, action))
+            .or_else(|| jump::perform(self, action))
             .or_else(|| folds::perform(self, action, fs))
             .or_else(|| sort::perform(self, action))
             .or_else(|| preview::perform(self, action))
@@ -281,6 +289,8 @@ pub enum AppEvent {
     Grepped(Grepped),
     /// Files or folders changed outside the companion, batched by the watcher.
     Changed(Changes),
+    /// The recent-folder worker ranked the folders to offer.
+    Ranked(Ranking),
 }
 
 /// What the loop does after one input, event or frame tick.
@@ -307,7 +317,8 @@ pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
 }
 
 /// A press while help is open only closes it; while a prompt is open it edits that prompt;
-/// while the hits list shows, the list takes it; otherwise it goes through the keymap.
+/// while the jump picker is open, the picker takes it; while the hits list shows, the list
+/// takes it; otherwise it goes through the keymap.
 fn flow_for_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     if app.help_open {
         app.help_open = false;
@@ -318,6 +329,9 @@ fn flow_for_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     }
     if app.grep.prompt().is_open() {
         return grep::type_key(app, key);
+    }
+    if app.jump.is_some() {
+        return jump::type_key(app, key, fs);
     }
     if app.grep.is_list_open() {
         return grep::list_key(app, key, fs);
@@ -341,6 +355,7 @@ fn clearing_notice(app: &mut App, act: impl FnOnce(&mut App) -> Flow) -> Flow {
 pub fn actions() -> Vec<&'static Action> {
     [
         navigate::ACTIONS,
+        jump::ACTIONS,
         launch::ACTIONS,
         folds::ACTIONS,
         sort::ACTIONS,
@@ -356,9 +371,10 @@ pub fn actions() -> Vec<&'static Action> {
 }
 
 /// Scan results land in the tree and redraw; a loaded preview shows when it is still the one
-/// asked for; search results land in the search; outside changes list again each changed
-/// folder that shows, redrawing only when a listing changed; the parent exiting or a signal
-/// quits; connection changes draw nothing yet.
+/// asked for; search results land in the search; a content search's outcome fills the hits
+/// list; ranked recent folders fill the open jump picker; outside changes list again each
+/// changed folder that shows, redrawing only when a listing changed; the parent exiting or a
+/// signal quits; connection changes draw nothing yet.
 pub fn flow_for_event(app: &mut App, event: AppEvent, fs: &impl Fs) -> Flow {
     match event {
         AppEvent::Scanned(batch) => {
@@ -369,6 +385,7 @@ pub fn flow_for_event(app: &mut App, event: AppEvent, fs: &impl Fs) -> Flow {
         AppEvent::Found(found) => search::found(app, found, fs),
         AppEvent::Grepped(grepped) => grep::grepped(app, grepped),
         AppEvent::Changed(changes) => app.apply_changes(changes, fs),
+        AppEvent::Ranked(ranking) => jump::ranked(app, ranking),
         AppEvent::ParentExited | AppEvent::Terminated => Flow::Quit,
         // TODO: redraw once the header shows the connection state. Until then only the derived
         // Debug reads the state, which dead-code analysis ignores, so the arm names its variants.
@@ -453,6 +470,7 @@ mod tests {
             path.strip_prefix(app.root()).unwrap().display().to_string()
         });
         let help = if app.is_help_open() { " help" } else { "" };
+        let jump = if app.jump().is_some() { " jump" } else { "" };
         let preview = if app.is_preview_visible() {
             " preview"
         } else {
@@ -466,7 +484,7 @@ mod tests {
         let search = search_summary(app);
         let launch = launch_summary(app);
         let mut out = format!(
-            "{flow:?} {root} cursor={} {path} offset={} rows={}{help}{preview}{active}{search}{launch}",
+            "{flow:?} {root} cursor={} {path} offset={} rows={}{help}{jump}{preview}{active}{search}{launch}",
             app.cursor(),
             app.offset(),
             app.rows().len(),
@@ -716,6 +734,12 @@ mod tests {
             "",
             "-",
             "Redraw work cursor=1 agent-filetree offset=0 rows=3",
+        ),
+        (
+            "jump",
+            "",
+            "zi",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 jump",
         ),
         (
             "fold_close",

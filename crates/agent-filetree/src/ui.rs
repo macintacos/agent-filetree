@@ -2,6 +2,7 @@
 
 mod grep;
 mod help;
+mod jump;
 mod preview_view;
 mod search;
 mod tree_view;
@@ -14,11 +15,11 @@ use std::time::SystemTime;
 use agent_filetree::config::Section;
 use agent_filetree::keymap::Keymap;
 use agent_filetree::preview::PreviewPosition;
-use agent_filetree::theme;
+use agent_filetree::theme::{self, Glyphs};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
+use ratatui::widgets::{Block, Padding, Paragraph};
 use ratatui_image::{FilterType, Resize, StatefulImage};
 use serde::Deserialize;
 
@@ -50,9 +51,9 @@ impl Section for Feed {
 
 /// Draws the header, tree, activity feed and footer (the `g/` or `/` line while a search is
 /// active, with the terminal cursor in its open prompt), the hits list below the tree while it
-/// shows, and the help overlay over them when it is open; `now` dates the tree's ages. Records
-/// the tree area's height with `App::set_viewport`, so scrolling knows the page size. Draws the
-/// preview beside or below the tree when it shows, recording its height with
+/// shows, and the jump picker then the help overlay over them when open; `now` dates the tree's
+/// ages. Records the tree area's height with `App::set_viewport`, so scrolling knows the page
+/// size. Draws the preview beside or below the tree when it shows, recording its height with
 /// `App::set_preview_viewport`, and draws a loaded picture into the preview's body. Records the
 /// tree area, less the list, and the preview's area with `App::set_areas`, so clicks and the
 /// wheel know what they hit.
@@ -136,6 +137,15 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
         frame.render_widget(Paragraph::new(key_hint(app.keymap())), footer);
     }
 
+    if let Some(jump) = app.jump() {
+        frame.render_widget(
+            jump::JumpPicker {
+                jump,
+                glyphs: app.glyphs(),
+            },
+            frame.area(),
+        );
+    }
     if app.is_help_open() {
         frame.render_widget(
             Help {
@@ -193,6 +203,7 @@ fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
     // Kitty sends a picture once, into its first cell; an overlay drawn over that cell would
     // swallow it, so the picture waits until no overlay is open.
     if !app.is_help_open()
+        && app.jump().is_none()
         && let Some(image) = app.preview_image()
     {
         // ponytail: resize and encode run here, on the loop, over at most 1024×1024 pixels;
@@ -269,6 +280,28 @@ fn printable(text: &OsStr) -> String {
         .chars()
         .filter(|c| !c.is_control())
         .collect()
+}
+
+fn saturate(n: usize) -> u16 {
+    u16::try_from(n).unwrap_or(u16::MAX)
+}
+
+/// A `width` x `height` box centred in `area` and clipped to it.
+fn overlay_area(area: Rect, width: usize, height: usize) -> Rect {
+    area.centered(
+        Constraint::Length(saturate(width)),
+        Constraint::Length(saturate(height)),
+    )
+}
+
+/// The overlays' bordered frame: `title` on top, `hint` right-aligned at the bottom.
+fn overlay_block<'a>(glyphs: &Glyphs, title: &'a str, hint: &'a str) -> Block<'a> {
+    Block::bordered()
+        .border_set(glyphs.border)
+        .border_style(theme::MUTED)
+        .padding(Padding::horizontal(1))
+        .title(title)
+        .title_bottom(Line::from(hint).right_aligned())
 }
 
 #[cfg(test)]
@@ -421,6 +454,23 @@ mod tests {
         flow_for_event(app, AppEvent::Previewed(done), &fs);
     }
 
+    /// Whether a Kitty picture that landed under the overlay `open` opens is sent once `close`
+    /// closes it.
+    fn sends_kitty_picture_after_overlay(open: &str, close: &str) -> bool {
+        let mut app = app(test_fs::fixture());
+        let mut picker = Picker::halfblocks();
+        picker.set_protocol_type(ProtocolType::Kitty);
+        app.set_image_picker(picker);
+        land_two_tone_picture(&mut app, open);
+        render_at(&mut app, 120);
+
+        press(&mut app, close);
+        let terminal = render_at(&mut app, 120);
+
+        let cells = terminal.backend().buffer().content();
+        cells.iter().any(|cell| cell.symbol().contains("\u{1b}_G"))
+    }
+
     #[test]
     fn draws_a_picture_in_halfblocks() {
         let mut app = app(test_fs::fixture());
@@ -455,18 +505,12 @@ mod tests {
 
     #[test]
     fn sends_a_kitty_picture_that_landed_under_help_once_help_closes() {
-        let mut app = app(test_fs::fixture());
-        let mut picker = Picker::halfblocks();
-        picker.set_protocol_type(ProtocolType::Kitty);
-        app.set_image_picker(picker);
-        land_two_tone_picture(&mut app, "?");
-        render_at(&mut app, 120);
+        assert!(sends_kitty_picture_after_overlay("?", "?"));
+    }
 
-        press(&mut app, "?");
-        let terminal = render_at(&mut app, 120);
-
-        let cells = terminal.backend().buffer().content();
-        assert!(cells.iter().any(|cell| cell.symbol().contains("\u{1b}_G")));
+    #[test]
+    fn sends_a_kitty_picture_that_landed_under_the_jump_picker_once_it_closes() {
+        assert!(sends_kitty_picture_after_overlay("zi", "<Esc>"));
     }
 
     #[test]

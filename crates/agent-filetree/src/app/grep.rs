@@ -176,7 +176,7 @@ impl App {
     }
 
     /// Closes the prompt and the list and drops the query and any search.
-    fn clear_grep(&mut self) {
+    pub(super) fn clear_grep(&mut self) {
         self.grep.cancel.cancel();
         self.grep = Grep {
             generation: self.grep.generation + 1,

@@ -1,0 +1,16 @@
+---
+source: crates/agent-filetree/src/ui/jump.rs
+expression: "render(Some(&labels), 1, 48)"
+---
+"agent-filetree                                  "
+"+ .git                                      5m  "
+"- crates                          .     .   2h  "
+"| - core                        41K  1.2k   2h  "
+"| | * CLAU+ Recent folders ----------+100   1w  "
+"| | . lib.|  + ~/code/agent-filetree |  .   2h  "
+"No activit|  + ~/code/rex            |          "
+"          |  + /tmp/scratch          |          "
+"          +-- <CR> jump  <Esc> close +          "
+"                                                "
+"                                                "
+"? help  q quit                                  "

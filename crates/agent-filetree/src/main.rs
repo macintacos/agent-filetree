@@ -21,6 +21,7 @@ use agent_filetree::grep::Grepper;
 use agent_filetree::keymap::Keymap;
 use agent_filetree::launch::Launcher;
 use agent_filetree::preview::Previewer;
+use agent_filetree::recent::{self, Recent, RecentJob, Sources};
 use agent_filetree::search::{SearchLimits, Searcher};
 use agent_filetree::theme::GlyphSet;
 use agent_filetree::tree::{RealFs, ScanLimits, Scanner, SortOrder, Tree};
@@ -64,9 +65,16 @@ fn run() -> anyhow::Result<()> {
         config::path(env::var_os("XDG_CONFIG_HOME"), env::var_os("HOME")).as_deref(),
     )?;
 
-    let log_dir = logging::log_dir(env::var_os("XDG_STATE_HOME"), env::var_os("HOME"))
+    let state_home = agent_filetree::state_home(env::var_os("XDG_STATE_HOME"), env::var_os("HOME"))
         .context("set XDG_STATE_HOME or HOME so agent-filetree has somewhere to write its log")?;
-    let _log_guard = logging::init(&log_dir, cli.log_level)?;
+    let _log_guard = logging::init(&logging::log_dir(&state_home), cli.log_level)?;
+    let sources = Sources {
+        zoxide: "zoxide".into(),
+        history: recent::history_file(&state_home),
+        home: env::var_os("HOME")
+            .map(PathBuf::from)
+            .filter(|home| home.is_absolute()),
+    };
 
     let service_file = cli
         .service_file
@@ -92,7 +100,12 @@ fn run() -> anyhow::Result<()> {
         .with_context(|| format!("--root {}", root.display()))?;
     let glyphs = GlyphSet::detect(|key| env::var(key).ok());
 
-    let result = run_tui(&cli, &mut App::new(tree, glyphs, sections), service_file);
+    let result = run_tui(
+        &cli,
+        &mut App::new(tree, glyphs, sections),
+        service_file,
+        sources,
+    );
     match &result {
         Ok(()) => tracing::info!("exiting"),
         Err(e) => tracing::error!(error = format!("{e:#}"), "exiting on error"),
@@ -100,7 +113,12 @@ fn run() -> anyhow::Result<()> {
     result
 }
 
-fn run_tui(cli: &Cli, app: &mut App, service_file: PathBuf) -> anyhow::Result<()> {
+fn run_tui(
+    cli: &Cli,
+    app: &mut App,
+    service_file: PathBuf,
+    sources: Sources,
+) -> anyhow::Result<()> {
     // Current-thread: tasks poll inside the entered companion span, so their lines carry pid and pane.
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -134,6 +152,13 @@ fn run_tui(cli: &Cli, app: &mut App, service_file: PathBuf) -> anyhow::Result<()
         events_tx.clone(),
         AppEvent::Grepped,
     ));
+    let (recent, ranked) = Recent::spawn(sources);
+    producers.spawn_blocking(event_loop::forward(
+        ranked,
+        events_tx.clone(),
+        AppEvent::Ranked,
+    ));
+    recent.submit(RecentJob::Record(app.root().to_path_buf()));
     let (watcher, changes) =
         Watcher::spawn(Backend::Native, watch::git_dir(app.root()), Instant::now);
     producers.spawn_blocking(event_loop::forward(
@@ -148,6 +173,7 @@ fn run_tui(cli: &Cli, app: &mut App, service_file: PathBuf) -> anyhow::Result<()
         previewer,
         searcher,
         grepper,
+        recent,
         watcher,
         launcher: Launcher::new(env::var_os("REX_BLOCK")),
     };

@@ -214,7 +214,7 @@ impl App {
     }
 
     /// Closes the prompt and drops the query, its options and its matches.
-    fn clear_search(&mut self) {
+    pub(super) fn clear_search(&mut self) {
         self.search.walk.cancel.cancel();
         self.search = Search {
             generation: self.search.generation + 1,
