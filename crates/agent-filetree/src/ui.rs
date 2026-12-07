@@ -1,5 +1,6 @@
 //! Rendering the companion's regions.
 
+mod feed;
 mod grep;
 mod help;
 mod jump;
@@ -9,6 +10,7 @@ mod tree_view;
 
 pub use tree_view::diff_line;
 
+use std::collections::VecDeque;
 use std::ffi::OsStr;
 use std::num::NonZeroU16;
 use std::path::Path;
@@ -28,6 +30,7 @@ use ratatui_image::{FilterType, Resize, StatefulImage};
 use serde::Deserialize;
 
 use crate::app::{self, App, MAX_MARKS, Notice, Region};
+use crate::ui::feed::FeedView;
 use crate::ui::grep::GrepList;
 use crate::ui::help::Help;
 use crate::ui::preview_view::PreviewView;
@@ -54,7 +57,8 @@ impl Section for Feed {
 }
 
 /// Draws the header, the branch row while the root is in a repo, the tree (with its git
-/// columns only in a repo), activity feed and footer (the `g/` or `/` line while a search is
+/// columns only in a repo), activity feed (the shown family's calls, while the feed shows) and
+/// footer (the `g/` or `/` line while a search is
 /// active, with the terminal cursor in its open prompt), the hits list below the tree while it
 /// shows, and the jump picker then the help overlay over them when open; `now` dates the tree's
 /// ages. Records the tree area's height with `App::set_viewport`, so scrolling knows the page
@@ -67,7 +71,11 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
         Constraint::Length(1),
         Constraint::Length(u16::from(app.repo().is_some())),
         Constraint::Fill(1),
-        Constraint::Length(app.feed_height().get()),
+        Constraint::Length(if app.is_feed_shown() {
+            app.feed_height().get()
+        } else {
+            0
+        }),
         Constraint::Length(1),
     ])
     .areas(frame.area());
@@ -109,7 +117,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
         },
         tree,
     );
-    frame.render_widget(Paragraph::new("No activity yet"), feed);
+    draw_feed(frame, app, feed, now);
 
     let footer = match status_line(app.marks().len(), app.notice()) {
         Some(status) => {
@@ -164,6 +172,22 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
             frame.area(),
         );
     }
+}
+
+/// Draws the shown family's feed in `area`, or its empty state before any activity.
+fn draw_feed(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
+    let none = VecDeque::new();
+    let family = app.shown_family();
+    frame.render_widget(
+        FeedView {
+            lines: family.map_or(&none, |family| &family.feed),
+            root: app.root(),
+            glyphs: app.glyphs(),
+            now,
+            truncated: family.is_some_and(|family| family.truncated),
+        },
+        area,
+    );
 }
 
 /// Draws the content search's hits list in `area`, recording how many hits it shows with
@@ -380,7 +404,7 @@ fn root_name(root: &Path) -> String {
 
 /// `text` with control characters dropped, so a hostile name cannot write escape sequences to
 /// the terminal.
-fn printable(text: &OsStr) -> String {
+pub(super) fn printable(text: &OsStr) -> String {
     text.to_string_lossy()
         .chars()
         .filter(|c| !c.is_control())
@@ -720,6 +744,53 @@ mod tests {
             );
         }
         render_at(&mut app, 64)
+    }
+
+    fn read(phase: agent_filetree_core::Phase) -> Followed {
+        Followed::Activity(vec![agent_filetree_core::Activity {
+            agent: agent_filetree_core::Agent::Opencode,
+            session_id: "ses_a".into(),
+            root_session_id: "ses_a".into(),
+            parent_session_id: None,
+            agent_id: None,
+            agent_type: None,
+            call_id: "call_1".into(),
+            tool: "read".into(),
+            kind: agent_filetree_core::Kind::Read,
+            write_kind: None,
+            git_action: None,
+            commit: None,
+            paths: vec![Path::new(test_fs::ROOT).join("README.md")],
+            location: PathBuf::from(test_fs::ROOT),
+            commands: Vec::new(),
+            phase,
+            reason: None,
+            error: None,
+            truncated: None,
+            at: 1_699_999_880_000,
+        }])
+    }
+
+    #[test]
+    fn a_started_call_and_its_success_draw_one_line() {
+        let mut app = app(test_fs::fixture());
+        let events = [
+            session(Some("ses_a")),
+            read(agent_filetree_core::Phase::Started),
+            read(agent_filetree_core::Phase::Succeeded),
+        ];
+        for followed in events {
+            flow_for_event(
+                &mut app,
+                AppEvent::Followed(followed),
+                &test_fs::fixture_fs(),
+            );
+        }
+
+        let terminal = render_at(&mut app, 64);
+
+        assert_eq!(app.shown_family().unwrap().feed.len(), 1);
+        insta::assert_snapshot!(terminal.backend());
     }
 
     fn connected(version: &str) -> Followed {

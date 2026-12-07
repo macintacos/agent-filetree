@@ -1,5 +1,6 @@
 //! The companion's state and how inputs and events change the loop's course.
 
+mod feed;
 mod folds;
 mod follow;
 mod git;
@@ -80,6 +81,7 @@ pub struct App {
     pending: Pending,
     help_open: bool,
     preview: preview::PreviewState,
+    feed: feed::FeedState,
     search: Search,
     grep: Grep,
     jump: Option<jump::Jump>,
@@ -110,6 +112,7 @@ impl App {
             pending: Pending::default(),
             help_open: false,
             preview: preview::PreviewState::new(),
+            feed: feed::FeedState::new(sections.feed.height),
             search: Search::default(),
             grep: Grep::default(),
             jump: None,
@@ -181,8 +184,18 @@ impl App {
         &self.sections.keymap
     }
 
+    /// The feed's rows, title rule included, as resized at runtime.
     pub fn feed_height(&self) -> NonZeroU16 {
-        self.sections.feed.height
+        self.feed.height
+    }
+
+    pub fn is_feed_shown(&self) -> bool {
+        self.feed.shown
+    }
+
+    /// The followed session's family, once it has activity.
+    pub fn shown_family(&self) -> Option<&agent_filetree_core::Family> {
+        self.store.shown()
     }
 
     /// The notice the footer shows until the next key, click or wheel turn.
@@ -228,6 +241,7 @@ impl App {
             .or_else(|| prompt::perform(action))
             .or_else(|| marks::perform(self, action, count))
             .or_else(|| yank::perform(self, action))
+            .or_else(|| feed::perform(self, action, count))
             .unwrap_or(Flow::Continue)
     }
 
@@ -407,6 +421,7 @@ pub fn actions() -> Vec<&'static Action> {
         prompt::ACTIONS,
         marks::ACTIONS,
         yank::ACTIONS,
+        feed::ACTIONS,
         ACTIONS,
     ]
     .concat()
@@ -532,6 +547,11 @@ mod tests {
         }
         if let Some(notice) = app.notice() {
             write!(out, " notice={notice:?}").unwrap();
+        }
+        if !app.is_feed_shown() {
+            out.push_str(" feed=hidden");
+        } else if app.feed_height() != app.sections.feed.height {
+            write!(out, " feed={}", app.feed_height()).unwrap();
         }
 
         out
@@ -1000,6 +1020,24 @@ mod tests {
             "",
             "Y",
             "Redraw agent-filetree cursor=0 .git offset=0 rows=17 notice=Copied(1)",
+        ),
+        (
+            "toggle_feed",
+            "",
+            "F",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 feed=hidden",
+        ),
+        (
+            "feed_taller",
+            "",
+            "<C-w>+",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 feed=6",
+        ),
+        (
+            "feed_shorter",
+            "",
+            "<C-w>-",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 feed=4",
         ),
     ];
 

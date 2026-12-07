@@ -89,7 +89,7 @@ fn row_line(glyphs: &Glyphs, label: &str, width: usize) -> Line<'static> {
 }
 
 /// `label`, or its longest tail behind `ellipsis` that fits `room` columns when it is wider.
-fn fit(label: &str, room: usize, ellipsis: &str) -> String {
+pub(super) fn fit(label: &str, room: usize, ellipsis: &str) -> String {
     if Span::raw(label).width() <= room {
         return label.to_owned();
     }

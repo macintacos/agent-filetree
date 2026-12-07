@@ -1,0 +1,7 @@
+---
+source: crates/agent-filetree/src/ui/feed.rs
+expression: terminal.backend()
+---
+"-- Activity ----------------------------------------------------"
+"No activity yet                                                 "
+"                                                                "

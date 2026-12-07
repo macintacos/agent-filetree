@@ -279,7 +279,7 @@ fn scaled(value: u128, divisor: u128, unit: &str) -> String {
 }
 
 /// Time since `modified`: `now`, then minutes, hours, days, weeks, months and years.
-fn format_age(modified: SystemTime, now: SystemTime) -> String {
+pub(super) fn format_age(modified: SystemTime, now: SystemTime) -> String {
     const MINUTE: u64 = 60;
     const HOUR: u64 = 60 * MINUTE;
     const DAY: u64 = 24 * HOUR;

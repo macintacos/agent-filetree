@@ -1,0 +1,6 @@
+---
+source: crates/agent-filetree/src/ui/feed.rs
+expression: terminal.backend()
+---
+"-- Activity ----------------------- older activity not loaded --"
+"  . < read      README.md                                       "
