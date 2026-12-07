@@ -1,12 +1,11 @@
 //! The companion's async loop and the producers that feed it events.
 
 use std::io;
-use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
 use agent_filetree::grep::Grepper;
 use agent_filetree::launch::Launcher;
-use agent_filetree::opencode::{self, StreamLimits, Update};
+use agent_filetree::opencode::{self, FollowConfig, Followed};
 use agent_filetree::preview::Previewer;
 use agent_filetree::recent::Recent;
 use agent_filetree::search::Searcher;
@@ -134,6 +133,9 @@ pub async fn run(
                         );
                         workers.watcher.rewatch(&changes.folders);
                     }
+                    AppEvent::Followed(Followed::Activity(batch)) => {
+                        tracing::debug!(activity = batch.len(), "followed activity");
+                    }
                     _ => tracing::info!(?event, "app event"),
                 }
                 flow_for_event(app, event, &RealFs)
@@ -189,34 +191,18 @@ pub fn spawn_parent_watch(
     });
 }
 
-/// Follows the `OpenCode` service `service_file` names, sending each connection change as
-/// `Connection`, and logs each event's type at debug; `tests/it/lifecycle.rs` waits for
-/// those log lines.
-pub fn spawn_opencode(
+/// Follows the session `config` describes, sending what it hears as `Followed`.
+pub fn spawn_session(
     producers: &mut JoinSet<()>,
-    service_file: PathBuf,
+    config: FollowConfig,
     events: mpsc::Sender<AppEvent>,
 ) {
-    let (updates_tx, mut updates) = mpsc::channel(64);
-    producers.spawn(opencode::follow(
-        service_file,
-        StreamLimits::DEFAULT,
-        updates_tx,
-    ));
+    let (followed_tx, mut followed) = mpsc::channel(64);
+    producers.spawn(opencode::follow_session(config, followed_tx));
     producers.spawn(async move {
-        while let Some(update) = updates.recv().await {
-            match update {
-                Update::State(state) => {
-                    if events.send(AppEvent::Connection(state)).await.is_err() {
-                        return;
-                    }
-                }
-                // TODO: feed events through opencode::Adapter and commits::resolve into the store (EXC-2468).
-                // Keep logging each type at debug: tests/it/lifecycle.rs waits for event
-                // types in the log.
-                Update::Event(event) => {
-                    tracing::debug!(event_type = event["type"].as_str(), "OpenCode event");
-                }
+        while let Some(news) = followed.recv().await {
+            if events.send(AppEvent::Followed(news)).await.is_err() {
+                return;
             }
         }
     });

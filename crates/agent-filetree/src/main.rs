@@ -14,19 +14,21 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use agent_filetree::config::{self, Config};
+use agent_filetree::focus::{self, PaneChannel};
 use agent_filetree::grep::Grepper;
 use agent_filetree::keymap::Keymap;
 use agent_filetree::launch::Launcher;
+use agent_filetree::opencode::{Follow, FollowConfig, StreamLimits};
 use agent_filetree::preview::Previewer;
 use agent_filetree::recent::{self, Recent, RecentJob, Sources};
 use agent_filetree::search::{SearchLimits, Searcher};
 use agent_filetree::theme::GlyphSet;
 use agent_filetree::tree::{RealFs, ScanLimits, Scanner, SortOrder, Tree};
 use agent_filetree::watch::{self, Backend, Watcher};
-use agent_filetree::{opencode, settings};
+use agent_filetree::{commits, opencode, settings};
 use anyhow::Context;
 use clap::Parser;
 use crossterm::event::{DisableMouseCapture, EnableMouseCapture, EventStream};
@@ -100,10 +102,24 @@ fn run() -> anyhow::Result<()> {
         .with_context(|| format!("--root {}", root.display()))?;
     let glyphs = GlyphSet::detect(|key| env::var(key).ok());
 
+    let pane = cli
+        .pane
+        .as_ref()
+        .map(|pane| {
+            let paths =
+                agent_filetree_core::channel_paths(&state_home.join("agent-filetree"), pane)
+                    .context("the state directory is too long for the reporter's socket")?;
+            anyhow::Ok(PaneChannel {
+                pane: pane.clone(),
+                paths,
+            })
+        })
+        .transpose()?;
+
     let result = run_tui(
         &cli,
         &mut App::new(tree, glyphs, sections),
-        service_file,
+        Session { service_file, pane },
         sources,
     );
     match &result {
@@ -113,12 +129,14 @@ fn run() -> anyhow::Result<()> {
     result
 }
 
-fn run_tui(
-    cli: &Cli,
-    app: &mut App,
+/// Where the companion learns which session to follow.
+struct Session {
     service_file: PathBuf,
-    sources: Sources,
-) -> anyhow::Result<()> {
+    /// `--pane`'s reporter channel; `None` follows the latest root session under `--root`.
+    pane: Option<PaneChannel>,
+}
+
+fn run_tui(cli: &Cli, app: &mut App, session: Session, sources: Sources) -> anyhow::Result<()> {
     // Current-thread: tasks poll inside the entered companion span, so their lines carry pid and pane.
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -130,7 +148,22 @@ fn run_tui(
     let (events_tx, mut events) = mpsc::channel(64);
     let mut producers = JoinSet::new();
     event_loop::spawn_termination_signals(&mut producers, events_tx.clone())?;
-    event_loop::spawn_opencode(&mut producers, service_file, events_tx.clone());
+    let follow = match session.pane {
+        Some(channel) => {
+            let (focus_tx, focus_rx) = mpsc::channel(16);
+            producers.spawn(focus::follow_pane(channel, focus::RECONNECT, focus_tx));
+            Follow::Pane(focus_rx)
+        }
+        None => Follow::Under(app.root().to_path_buf()),
+    };
+    let config = FollowConfig {
+        service_file: session.service_file,
+        limits: StreamLimits::DEFAULT,
+        follow,
+        now: epoch_ms,
+        commit_files: commits::git_commit_files,
+    };
+    event_loop::spawn_session(&mut producers, config, events_tx.clone());
 
     let (scanner, scan_results) = Scanner::spawn(ScanLimits::DEFAULT, Instant::now);
     event_loop::spawn_scan_results(&mut producers, scan_results, events_tx.clone());
@@ -267,6 +300,15 @@ fn load_config(text: &str) -> Result<Sections, toml::de::Error> {
     config.finish()?;
 
     Ok(sections)
+}
+
+/// Milliseconds since the Unix epoch; 0 for a clock set before it.
+fn epoch_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |since| {
+            u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+        })
 }
 
 fn resolve_root(root: &Path) -> anyhow::Result<PathBuf> {

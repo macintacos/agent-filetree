@@ -16,7 +16,9 @@ use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
 use tempfile::TempDir;
 
-use crate::support::{FakeOpenCode, assert_secret_absent};
+use agent_filetree_core::channel_paths;
+
+use crate::support::{FakeOpenCode, FakeReporter, assert_secret_absent};
 
 const LEAVE_ALTERNATE_SCREEN: &str = "\x1b[?1049l";
 const DISABLE_MOUSE: &str = "\x1b[?1000l";
@@ -657,4 +659,35 @@ fn streams_live_events_from_a_private_server() {
     assert!(turn.success(), "{turn:?}");
 
     companion.wait_for_log("session.tool.success", Duration::from_secs(30));
+}
+
+#[test]
+fn follows_the_panes_focus() {
+    let mut companion = Companion::start(&["--pane", "test-pane"], &[]);
+    let sandbox = companion.sandbox.path().to_path_buf();
+    let followed = sandbox.join("followed-root");
+    fs::create_dir(&followed).unwrap();
+    let paths = channel_paths(&sandbox.join("state/agent-filetree"), "test-pane").unwrap();
+    let reporter = FakeReporter::bind(&paths.socket);
+    // The reporter replays only its last line on connect, so this one reaches the
+    // companion before the Focus does.
+    reporter.publish("not json");
+    companion.wait_for_first_frame();
+    companion.wait_for_log("malformed", Duration::from_secs(5));
+
+    reporter.publish(
+        &serde_json::json!({
+            "agent": "opencode",
+            "pane": "test-pane",
+            "sessionId": "ses_followed",
+            "rootSessionId": "ses_followed",
+            "directory": followed,
+            "pid": std::process::id(),
+            "at": 1,
+            "multiplexer": "rex",
+        })
+        .to_string(),
+    );
+
+    companion.wait_for("followed-root");
 }
