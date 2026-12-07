@@ -86,6 +86,13 @@ describe("userVisibleSurface", () => {
       expect(first, glob).toBeDefined();
     }
   });
+
+  test("documentation-rules.md § The docs gate lists every glob and user doc", async () => {
+    const rules = await Bun.file(join(ROOT, "docs/agents/documentation-rules.md")).text();
+    const section = rules.split("## The docs gate")[1]?.split("\n## ")[0] ?? "";
+    for (const path of [...USER_VISIBLE.flatMap((entry) => entry.globs), ...USER_DOCS])
+      expect(section).toContain(`\`${path}\``);
+  });
 });
 
 describe("the entry point", () => {

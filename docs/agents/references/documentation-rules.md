@@ -10,6 +10,9 @@ When to edit it:
 
 - A doc is added, removed or renamed.
 - A doc's scope, readers or companion docs change, so its bullet no longer describes it.
+- The `USER_VISIBLE` table or `USER_DOCS` list in `scripts/docs-gate.ts` changes. Its
+  `## The docs gate` section lists every path the script names, and the script's test
+  fails until it does.
 
 How to edit it:
 
