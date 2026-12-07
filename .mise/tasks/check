@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+#MISE description="Run every check: install dependencies, then lint, then test"
+#MISE depends=["setup"]
+
+set -euo pipefail
+
+mise run lint
+mise run test

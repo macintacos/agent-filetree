@@ -1,7 +1,7 @@
 [package]
-name = "agent-filetree"
-version.workspace = true
-edition.workspace = true
+name                   = "agent-filetree"
+version.workspace      = true
+edition.workspace      = true
 rust-version.workspace = true
 
 [lints]

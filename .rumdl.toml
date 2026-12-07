@@ -1,0 +1,31 @@
+# rumdl both lints (`rumdl check`) and formats (`rumdl fmt`) Markdown. https://rumdl.dev
+[global]
+# MD033: inline HTML, MD034: bare URLs.
+disable = ["MD033", "MD034"]
+
+respect-gitignore = true
+
+exclude = [
+  ".git",
+  ".github",
+  "node_modules",
+  "vendor",
+  "dist",
+  "build",
+  "CHANGELOG.md",
+  "LICENSE.md",
+]
+
+[MD024]
+# rumdl's default; kept explicit.
+siblings-only = true
+
+[MD013]
+# Reflow holds prose to the line length, but code blocks and tables can't be wrapped
+# to fit — exempt them so they don't fail an otherwise-clean file.
+line-length = 90
+reflow      = true
+reflow-mode = "normalize"
+code-spans  = false
+code-blocks = false
+tables      = false

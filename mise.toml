@@ -1,0 +1,33 @@
+[settings]
+lockfile = true
+
+# HK_MISE routes hk's git-hook subprocesses through `mise x`, so each hook step
+# uses the versions pinned below — even for committers who never activated mise.
+[env]
+HK_MISE = 1
+
+[tools]
+# hk evaluates hk.pkl itself; pkl is only for the Pkl(Format) / Pkl(Lint) steps.
+hk  = "latest"
+pkl = "latest"
+
+# The cross-language baseline.
+"aqua:google/yamlfmt" = "latest" # YAML format
+taplo                 = "latest" # TOML format + lint (config in taplo.toml)
+shellcheck            = "latest" # Shell lint
+shfmt                 = "latest" # Shell format
+rumdl                 = "latest" # Markdown lint + format (config in .rumdl.toml)
+
+# GitHub Actions workflow lint + security audit.
+actionlint = "latest"
+zizmor     = "latest"
+
+# No rust entry: rust-toolchain.toml is the single pin, and mise's RUSTUP_TOOLCHAIN would override it.
+
+# TypeScript. node runs tsc, whose bin is `#!/usr/bin/env node`.
+bun   = "latest"
+node  = "latest"
+biome = "latest"
+
+[hooks]
+postinstall = "hk install --mise"
