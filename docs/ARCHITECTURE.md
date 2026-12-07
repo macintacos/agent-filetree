@@ -42,13 +42,13 @@ writes it and the guards plugin reads it, and both find it the same way:
 - The repo key is the lowercase hex SHA-256 of the root path's UTF-8 bytes (`repo_key`).
 - The file is `${XDG_STATE_HOME:-~/.local/state}/agent-filetree/guards/<repo key>.json`.
 - A guard covers a path when the guard's segments are a prefix of the path's segments,
-  compared case-insensitively when the worktree sits on a case-insensitive volume, such as
-  default APFS.
+  compared after NFC normalization, and case-insensitively when the worktree sits on a
+  case-insensitive volume, such as default APFS.
 
 `tests/fixtures/contracts/` holds valid and invalid Focus and guard-file examples and
-repo-key vectors. `cargo test -p agent-filetree-core` checks them, and the reporter's
-`bun test` checks the Focus examples. EXC-2465 will make the guards plugin's `bun test`
-check the guard-file examples and repo-key vectors.
+repo-key vectors. `cargo test -p agent-filetree-core` checks them, the reporter's
+`bun test` checks the Focus examples, and the guards plugin's `bun test` checks the
+guard-file examples and repo-key vectors.
 
 ## OpenCode adapter
 
@@ -108,8 +108,19 @@ a `/filetree` command will open and close the companion's split. Both land in Ph
 ## Guards plugin: `plugins/opencode/guards`
 
 An OpenCode server plugin. On every permission check it reads the worktree's guard file,
-denies edits to guarded paths and asks before shell commands that name one. It lands in
-Phase 4 (EXC-2465). Setting guards from the tree lands in Phase 10 (EXC-2491).
+denies edits to guarded paths and asks before shell commands that name one. It installs at
+user level, in the global `opencode.jsonc`.
+
+- `index.ts` computes the worktree root once per plugin instance and registers
+  `permission.hook("evaluate")`.
+- `guard-file.ts` stats the guard file on every check and re-reads it when its mtime
+  changes. An invalid file makes every edit in the worktree ask.
+- `paths.ts` resolves each path through its deepest existing ancestor's realpath, and
+  detects a case-insensitive volume by statting the case-swapped root.
+- `decide.ts` denies `edit`s under a guard or the guard directory, and asks before `shell`
+  sub-commands whose words resolve under one.
+
+Setting guards from the tree lands in Phase 10 (EXC-2491).
 
 ## Companion: `crates/agent-filetree`
 

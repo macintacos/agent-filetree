@@ -104,8 +104,10 @@ them before live events.
   `plugins/opencode/reporter` (`tui.ts`) do.
 - **Install the reporter through the global `cli.json`.** A TUI plugin loads from the
   `plugins` list in the user's global `cli.json` or in `OPENCODE_CLI_CONFIG_CONTENT`. A
-  project-level `cli.json` is ignored. Server plugins, such as guards, load from
-  `opencode.jsonc`.
+  project-level `cli.json` is ignored. Server plugins, such as guards, load from the
+  `plugins` list in `opencode.jsonc`. Install guards in the global one,
+  `${XDG_CONFIG_HOME:-~/.config}/opencode/opencode.jsonc`, because OpenCode gives each
+  directory its own plugin instance and a project's plugins see only sessions there.
 - **Survive hot reload.** OpenCode reloads a plugin when its source or options change:
   `setup` runs again and closures reset. Keep state that must outlive a reload, such as
   the companion's pane handle, in `ctx.storage.memory`.
@@ -118,10 +120,13 @@ them before live events.
 
 ## Guards and context
 
-- **Guard through the permission hook.** The guards plugin sets `deny` for `edit` and
-  `write` actions on a guarded path, and `ask` for `shell` sub-commands that name one,
-  from `permission.hook("evaluate")`. Don't throw from `execute.before`: it can't ask, and
-  its error isn't a permission error.
+- **Guard through the permission hook.** The guards plugin sets `deny` for the `edit`
+  action on a guarded path, which the `edit`, `write` and `patch` tools all report, and
+  `ask` for `shell` sub-commands that name one, from `permission.hook("evaluate")`. Don't
+  throw from `execute.before`: it can't ask, and its error isn't a permission error.
+- **Realpath both sides.** Resources keep the model's spelling (`/var/…` where
+  `ctx.location.directory` is `/private/var/…`) and are relative to the session's
+  directory. One plugin instance serves one directory.
 - **Send selections as an instructions entry.** The companion adds selected files to the
   agent's context with `experimental.session.instructions.entry.put` and clears them with
   `remove`. Each change adds a message to history, so debounce it.
