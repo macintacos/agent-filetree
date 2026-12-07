@@ -152,6 +152,28 @@ vim's `'scroll'` option.
 An entry under `[keymap]` replaces that action's default keys rather than adding to them,
 so `quit = ["x"]` makes `x` the only quit key, and `quit = []` unbinds it.
 
+## Marks, copying and the mouse
+
+A mark is a path, not a row, so it stays through folds, sorts and `-`, even while its row
+is hidden. At most 100 paths can be marked at once; a mark past that is refused, and the
+footer shows "at most 100 marks" beside the "N marked" count.
+
+`v` marks or unmarks the cursor row and makes it the range's anchor, as does a Ctrl-click.
+`V` starts a new range at the cursor row, keeping the marks already made. `J` and `K` move
+the cursor down or up, a count's worth of rows, and mark every row from the anchor to the
+cursor; moving back toward the anchor shrinks the range again. `<Esc>` clears every mark,
+but after typed keys or a count it only cancels them.
+
+`y` copies the marked paths relative to the root, one per line, and `Y` copies them as
+absolute paths; with nothing marked, both copy the cursor row's path. The copy goes
+through OSC 52, so it needs a terminal that allows OSC 52 clipboard writes.
+
+With the mouse, a click on a tree row moves the cursor there, a Ctrl-click marks or
+unmarks the row, and a Shift-click extends the range to it. A second click on the same row
+within 500 ms opens it, as `l` does. The wheel scrolls the tree or the preview, whichever
+is under the pointer, three rows a turn. The mouse does nothing while the help overlay or
+the search prompt is open.
+
 ## Name search
 
 `/` opens a search prompt in the footer. Typing searches every file and folder name under
