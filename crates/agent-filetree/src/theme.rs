@@ -1,0 +1,327 @@
+//! Every colour, style and glyph a view draws comes from here.
+
+use ratatui::style::{Color, Modifier, Style};
+
+use crate::tree::{GitStatus, SymlinkTarget};
+
+/// Which glyphs the terminal can show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GlyphSet {
+    Nerd,
+    Plain,
+    Text,
+}
+
+impl GlyphSet {
+    /// `auto`: Text on a `dumb` or `linux` TERM or a non-UTF-8 locale, otherwise Nerd.
+    // ponytail: no probe can tell whether a Nerd Font is installed, so a UTF-8 terminal is
+    // assumed to have one; EXC-2469's `glyphs` setting is the override.
+    #[must_use]
+    pub fn detect(env: impl Fn(&str) -> Option<String>) -> GlyphSet {
+        if matches!(env("TERM").as_deref(), Some("dumb" | "linux")) {
+            return GlyphSet::Text;
+        }
+        let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
+            .into_iter()
+            .find_map(|key| env(key).filter(|value| !value.is_empty()));
+        match locale {
+            Some(locale) if !names_utf8(&locale) => GlyphSet::Text,
+            _ => GlyphSet::Nerd,
+        }
+    }
+
+    #[must_use]
+    pub fn glyphs(self) -> &'static Glyphs {
+        match self {
+            GlyphSet::Nerd => &NERD,
+            GlyphSet::Plain => &PLAIN,
+            GlyphSet::Text => &TEXT,
+        }
+    }
+}
+
+fn names_utf8(locale: &str) -> bool {
+    let locale = locale.to_ascii_lowercase();
+    locale.contains("utf-8") || locale.contains("utf8")
+}
+
+/// One glyph set's tokens.
+pub struct Glyphs {
+    pub folder_closed: &'static str,
+    pub folder_open: &'static str,
+    /// The generic file icon, and the fallback for unknown file types.
+    pub file: &'static str,
+    pub symlink: &'static str,
+    /// Sits between a symlink's name and its link text.
+    pub link_arrow: &'static str,
+    /// Marks an instruction file the agent loads.
+    pub instruction: &'static str,
+    /// One indent level.
+    pub guide: &'static str,
+    /// A scan still running.
+    pub pending: &'static str,
+    /// A truncated name.
+    pub ellipsis: &'static str,
+    badges: [&'static str; 6],
+    /// File name or extension, then its icon.
+    file_types: &'static [(&'static str, &'static str)],
+}
+
+impl Glyphs {
+    #[must_use]
+    pub fn badge(&self, badge: Badge) -> &'static str {
+        self.badges[badge as usize]
+    }
+
+    /// The icon for a file name: exact name first, then extension, then `file`.
+    #[must_use]
+    pub fn file_icon(&self, name: &str) -> &'static str {
+        let extension = name.rsplit_once('.').map(|(_, extension)| extension);
+        self.lookup(name)
+            .or_else(|| extension.and_then(|extension| self.lookup(extension)))
+            .unwrap_or(self.file)
+    }
+
+    fn lookup(&self, key: &str) -> Option<&'static str> {
+        self.file_types
+            .iter()
+            .find(|(candidate, _)| *candidate == key)
+            .map(|(_, icon)| *icon)
+    }
+}
+
+/// What the agent did to a file. The discriminant indexes `Glyphs::badges`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Badge {
+    Read,
+    Edited,
+    Created,
+    Deleted,
+    Committed,
+    Pushed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActivityKind {
+    Read,
+    Write,
+    Search,
+    Shell,
+    Git,
+}
+
+static NERD: Glyphs = Glyphs {
+    folder_closed: "\u{e5ff}", // nf-custom-folder
+    folder_open: "\u{e5fe}",   // nf-custom-folder_open
+    file: "\u{f016}",          // nf-fa-file_o
+    symlink: "\u{eaee}",       // nf-cod-file_symlink_file
+    link_arrow: "\u{2192}",    // rightwards arrow
+    instruction: "\u{f09d1}",  // nf-md-brain
+    guide: "\u{2502}",         // box drawings light vertical
+    pending: "\u{2026}",       // horizontal ellipsis
+    ellipsis: "\u{2026}",      // horizontal ellipsis
+    badges: [
+        "\u{f06e}", // nf-fa-eye
+        "\u{f040}", // nf-fa-pencil
+        "\u{f067}", // nf-fa-plus
+        "\u{f1f8}", // nf-fa-trash
+        "\u{f417}", // nf-oct-git_commit
+        "\u{f062}", // nf-fa-arrow_up
+    ],
+    file_types: &[
+        ("Cargo.toml", "\u{e7a8}"), // nf-dev-rust
+        ("Cargo.lock", "\u{e7a8}"), // nf-dev-rust
+        (".gitignore", "\u{e702}"), // nf-dev-git
+        ("Dockerfile", "\u{f308}"), // nf-linux-docker
+        ("Makefile", "\u{e779}"),   // nf-dev-gnu
+        ("LICENSE", "\u{e60a}"),    // nf-seti-license
+        ("rs", "\u{e7a8}"),         // nf-dev-rust
+        ("toml", "\u{e6b2}"),       // nf-custom-toml
+        ("md", "\u{e73e}"),         // nf-dev-markdown
+        ("json", "\u{e60b}"),       // nf-seti-json
+        ("js", "\u{e74e}"),         // nf-dev-javascript
+        ("ts", "\u{e628}"),         // nf-seti-typescript
+        ("tsx", "\u{e7ba}"),        // nf-dev-react
+        ("py", "\u{e73c}"),         // nf-dev-python
+        ("go", "\u{e627}"),         // nf-seti-go
+        ("sh", "\u{f489}"),         // nf-oct-terminal
+        ("yml", "\u{e6a8}"),        // nf-seti-yml
+        ("yaml", "\u{e6a8}"),       // nf-seti-yml
+        ("lock", "\u{f023}"),       // nf-fa-lock
+        ("png", "\u{f1c5}"),        // nf-fa-file_image_o
+        ("jpg", "\u{f1c5}"),        // nf-fa-file_image_o
+        ("gif", "\u{f1c5}"),        // nf-fa-file_image_o
+        ("svg", "\u{f0721}"),       // nf-md-svg
+        ("txt", "\u{f15c}"),        // nf-fa-file_text
+    ],
+};
+
+static PLAIN: Glyphs = Glyphs {
+    folder_closed: "\u{25b8}", // black right-pointing small triangle
+    folder_open: "\u{25be}",   // black down-pointing small triangle
+    file: "\u{b7}",            // middle dot
+    symlink: "\u{21aa}",       // rightwards arrow with hook
+    link_arrow: "\u{2192}",    // rightwards arrow
+    instruction: "\u{2726}",   // black four pointed star
+    guide: "\u{2502}",         // box drawings light vertical
+    pending: "\u{2026}",       // horizontal ellipsis
+    ellipsis: "\u{2026}",      // horizontal ellipsis
+    badges: [
+        "\u{25cb}", // white circle
+        "\u{270e}", // lower right pencil
+        "+", "\u{2715}", // multiplication x
+        "\u{25cf}", // black circle
+        "\u{2191}", // upwards arrow
+    ],
+    file_types: &[],
+};
+
+static TEXT: Glyphs = Glyphs {
+    folder_closed: "+",
+    folder_open: "-",
+    file: ".",
+    symlink: "@",
+    link_arrow: "->",
+    instruction: "*",
+    guide: "|",
+    pending: ".",
+    ellipsis: "~",
+    badges: ["R", "E", "N", "D", "C", "P"],
+    file_types: &[],
+};
+
+pub const ACCENT: Color = Color::Cyan;
+pub const FOLDER: Style = Style::new().fg(Color::Blue);
+pub const INSTRUCTION: Style = Style::new().fg(ACCENT);
+/// Guides, column text and pending scans.
+pub const MUTED: Style = Style::new().fg(Color::DarkGray);
+/// Patched over a git-ignored row.
+pub const DIMMED: Style = Style::new().fg(Color::DarkGray).add_modifier(Modifier::DIM);
+pub const CURSOR_ROW: Style = Style::new().add_modifier(Modifier::REVERSED);
+
+#[must_use]
+pub fn activity_color(kind: ActivityKind) -> Color {
+    match kind {
+        ActivityKind::Read => Color::Blue,
+        ActivityKind::Write => Color::Yellow,
+        ActivityKind::Search => Color::Magenta,
+        ActivityKind::Shell => Color::Green,
+        ActivityKind::Git => Color::LightRed,
+    }
+}
+
+/// A symlink's arrow and link text: muted in the root, yellow outside it, red when broken.
+#[must_use]
+pub fn symlink_style(target: SymlinkTarget) -> Style {
+    match target {
+        SymlinkTarget::InRoot => MUTED,
+        SymlinkTarget::OutOfRoot => Style::new().fg(Color::Yellow),
+        SymlinkTarget::Broken => Style::new().fg(Color::Red),
+    }
+}
+
+/// The porcelain letter for a git status, and its style.
+#[must_use]
+pub fn git_status_glyph(status: GitStatus) -> (&'static str, Style) {
+    let (glyph, color) = match status {
+        GitStatus::Conflicted => ("U", Color::Red),
+        GitStatus::Modified => ("M", Color::Yellow),
+        GitStatus::Added => ("A", Color::Green),
+        GitStatus::Renamed => ("R", Color::Blue),
+        GitStatus::Deleted => ("D", Color::Red),
+        GitStatus::Untracked => ("?", Color::Green),
+        GitStatus::Ignored => ("!", Color::DarkGray),
+    };
+    (glyph, Style::new().fg(color))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SETS: [GlyphSet; 3] = [GlyphSet::Nerd, GlyphSet::Plain, GlyphSet::Text];
+    const BADGES: [Badge; 6] = [
+        Badge::Read,
+        Badge::Edited,
+        Badge::Created,
+        Badge::Deleted,
+        Badge::Committed,
+        Badge::Pushed,
+    ];
+
+    fn detect(vars: &[(&str, &str)]) -> GlyphSet {
+        GlyphSet::detect(|key| {
+            vars.iter()
+                .find(|(name, _)| *name == key)
+                .map(|(_, value)| (*value).to_owned())
+        })
+    }
+
+    #[test]
+    fn detects_text_on_dumb_terminals_and_non_utf8_locales() {
+        assert_eq!(detect(&[("TERM", "dumb")]), GlyphSet::Text);
+        assert_eq!(detect(&[("TERM", "linux")]), GlyphSet::Text);
+        assert_eq!(detect(&[("LANG", "C")]), GlyphSet::Text);
+        assert_eq!(
+            detect(&[("LC_ALL", "POSIX"), ("LANG", "en_US.UTF-8")]),
+            GlyphSet::Text
+        );
+    }
+
+    #[test]
+    fn detects_nerd_on_utf8_terminals() {
+        assert_eq!(detect(&[]), GlyphSet::Nerd);
+        assert_eq!(
+            detect(&[("TERM", "xterm-256color"), ("LANG", "en_US.UTF-8")]),
+            GlyphSet::Nerd
+        );
+        assert_eq!(
+            detect(&[("LC_ALL", ""), ("LANG", "en_US.utf8")]),
+            GlyphSet::Nerd
+        );
+    }
+
+    #[test]
+    fn every_glyph_set_defines_six_distinct_badges() {
+        for set in SETS {
+            let glyphs = set.glyphs();
+            let badges: Vec<&str> = BADGES.iter().map(|&badge| glyphs.badge(badge)).collect();
+            assert!(badges.iter().all(|badge| !badge.is_empty()), "{set:?}");
+            for (i, badge) in badges.iter().enumerate() {
+                assert!(!badges[i + 1..].contains(badge), "{set:?} repeats {badge}");
+            }
+        }
+    }
+
+    #[test]
+    fn text_glyphs_are_ascii() {
+        let glyphs = GlyphSet::Text.glyphs();
+        let mut all = vec![
+            glyphs.folder_closed,
+            glyphs.folder_open,
+            glyphs.file,
+            glyphs.symlink,
+            glyphs.link_arrow,
+            glyphs.instruction,
+            glyphs.guide,
+            glyphs.pending,
+            glyphs.ellipsis,
+        ];
+        all.extend(BADGES.iter().map(|&badge| glyphs.badge(badge)));
+        all.extend(glyphs.file_types.iter().map(|(_, icon)| *icon));
+        for glyph in all {
+            assert!(glyph.is_ascii(), "{glyph:?}");
+        }
+    }
+
+    #[test]
+    fn unknown_file_types_fall_back_to_the_file_icon() {
+        for set in SETS {
+            let glyphs = set.glyphs();
+            assert_eq!(glyphs.file_icon("x.unknownext"), glyphs.file);
+            assert_eq!(glyphs.file_icon("noext"), glyphs.file);
+        }
+        let nerd = GlyphSet::Nerd.glyphs();
+        assert_ne!(nerd.file_icon("main.rs"), nerd.file);
+    }
+}
