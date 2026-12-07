@@ -166,7 +166,11 @@ impl Companion {
                 }
                 return status;
             }
-            assert!(Instant::now() < deadline, "still running after {within:?}");
+            assert!(
+                Instant::now() < deadline,
+                "still running after {within:?}: {}",
+                self.log()
+            );
             thread::sleep(Duration::from_millis(20));
         }
     }
@@ -256,8 +260,8 @@ fn assert_exits_cleanly_after_hangup(mut companion: Companion, quit: impl FnOnce
     companion.hang_up();
     quit(&mut companion);
     let status = companion.wait_for_exit(Duration::from_secs(2));
-    assert!(status.success(), "{status:?}");
     let log = companion.log();
+    assert!(status.success(), "{status:?}: {log}");
     assert!(!log.contains("panicked"), "{log}");
 }
 

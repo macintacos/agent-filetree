@@ -1,6 +1,7 @@
 //! The companion's async loop and the producers that feed it events.
 
 use std::io;
+use std::os::fd::AsFd;
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -131,8 +132,8 @@ pub async fn run(
             workers.submit(app);
             match terminal.draw(|frame| ui::draw(frame, app, drawn_at)) {
                 Ok(_) => {}
-                Err(error) if terminal_gone(&error) => {
-                    tracing::info!("terminal gone");
+                Err(error) if hung_up(io::stdout()) => {
+                    tracing::info!(%error, "terminal gone");
                     return Ok(());
                 }
                 Err(error) => return Err(error).context("drawing the frame"),
@@ -208,6 +209,18 @@ pub async fn run(
             Flow::Continue => {}
         }
     }
+}
+
+/// Reads terminal input on a thread of its own, never joined: once the terminal hangs up,
+/// crossterm's read spins without returning, which on the loop's thread would starve the
+/// SIGHUP and parent-exit events that end it.
+// ponytail: that thread spins a core from a hang-up until the process exits; read the tty
+// without crossterm if a companion outlives its terminal for long.
+pub fn spawn_input() -> impl Stream<Item = io::Result<Event>> + Unpin {
+    let (sender, mut input) = mpsc::channel(16);
+    std::thread::spawn(move || while sender.blocking_send(crossterm::event::read()).is_ok() {});
+
+    futures_util::stream::poll_fn(move |cx| input.poll_recv(cx))
 }
 
 /// Registers SIGTERM and SIGHUP handlers now, then sends `Terminated` when either arrives.
@@ -322,27 +335,27 @@ pub fn forward<T: Send + 'static>(
     }
 }
 
-/// A hung-up pty fails writes with `EIO`; a redraw that races the hang-up ends the loop
-/// cleanly, as the hang-up itself would.
-fn terminal_gone(error: &io::Error) -> bool {
-    error.raw_os_error().map(Errno::from_raw) == Some(Errno::EIO)
+/// Whether `terminal` has hung up: an empty write fails with `EIO` once it has, and writes
+/// nothing while it is live. A failed draw's own error can't tell, as a draw racing the
+/// hang-up may fail with `EAGAIN` or `ENOENT`.
+fn hung_up(terminal: impl AsFd) -> bool {
+    nix::unistd::write(terminal, &[]) == Err(Errno::EIO)
 }
 
 #[cfg(test)]
 mod tests {
     use std::assert_matches;
-    use std::io;
     use std::path::PathBuf;
     use std::sync::Arc;
 
     use agent_filetree::preview::{Content, PreviewDone, PreviewKind};
     use agent_filetree::search::Found;
     use agent_filetree::tree::ScanDone;
-    use nix::errno::Errno;
+    use nix::pty::openpty;
     use tokio::sync::mpsc;
     use tokio::task::JoinSet;
 
-    use super::{forward, spawn_scan_results, terminal_gone};
+    use super::{forward, hung_up, spawn_scan_results};
     use crate::app::AppEvent;
 
     #[tokio::test]
@@ -417,9 +430,12 @@ mod tests {
     }
 
     #[test]
-    fn only_eio_means_the_terminal_is_gone() {
-        assert!(terminal_gone(&io::Error::from(Errno::EIO)));
-        assert!(!terminal_gone(&io::Error::from(Errno::EINTR)));
-        assert!(!terminal_gone(&io::Error::other("boom")));
+    fn a_pty_hangs_up_once_its_terminal_end_closes() {
+        let pty = openpty(None, None).unwrap();
+        assert!(!hung_up(&pty.slave));
+
+        drop(pty.master);
+
+        assert!(hung_up(&pty.slave));
     }
 }

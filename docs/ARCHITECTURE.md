@@ -187,13 +187,14 @@ The binary the user runs in a split beside the OpenCode pane. It connects to the
 reporter's pane socket and to the OpenCode service, feeds the core, and renders the tree
 with ratatui. `src/main.rs` wires a single tokio `select!` loop in `src/event_loop.rs`
 over terminal input, an `AppEvent` channel and a frame tick that runs only while something
-animates. SIGTERM, SIGHUP and the `--parent-pid` watch quit through that channel.
-`opencode::follow_session` reports what it hears through it as `AppEvent::Followed`,
-connection changes included, following `--service-file` or the default service file. A new
-event source adds an `AppEvent` variant, spawns its producer into the loop's `JoinSet`
-holding a `Sender` clone, and maps the variant in `flow_for_event`; a producer that fails
-ends the loop with an error. The log goes to
-`${XDG_STATE_HOME:-~/.local/state}/agent-filetree/logs/`.
+animates. SIGTERM, SIGHUP and the `--parent-pid` watch quit through that channel. Terminal
+input comes from a thread of its own (`event_loop::spawn_input`), because crossterm's read
+spins once the terminal hangs up and would starve that channel. `opencode::follow_session`
+reports what it hears through it as `AppEvent::Followed`, connection changes included,
+following `--service-file` or the default service file. A new event source adds an
+`AppEvent` variant, spawns its producer into the loop's `JoinSet` holding a `Sender`
+clone, and maps the variant in `flow_for_event`; a producer that fails ends the loop with
+an error. The log goes to `${XDG_STATE_HOME:-~/.local/state}/agent-filetree/logs/`.
 
 With `--pane`, `focus::follow_pane` (`src/focus.rs`) reads the pane's Focus from the
 reporter's socket, reconnecting every 300 ms, and between connections falls back to the

@@ -12,8 +12,8 @@ agent-filetree-core = { path = "../core" }
 anyhow              = "1.0.105"
 base64              = "0.22.1"
 clap                = { version = "4.6.10", features = ["derive"] }
-# Only to turn on event-stream; keep on the crossterm version ratatui's backend uses.
-crossterm = { version = "0.29.0", features = ["event-stream"] }
+# Keep on the crossterm version ratatui's backend uses.
+crossterm = "0.29.0"
 futures-util = "0.3.34"
 ignore = "0.4.35"
 image = { version = "0.25.10", default-features = false, features = [
