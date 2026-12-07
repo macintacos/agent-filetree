@@ -234,8 +234,10 @@ and expanding a collapsed folder lists it again. Nothing consumes the git signal
 EXC-2476.
 
 Launching: `app/launch.rs` binds `e`, `t`, `gx` and Space, which store a `Launch` for the
-node under the cursor. Before the next draw, `Workers::submit` takes it and resolves it
-with the library's `launch::argv` (`src/launch.rs`): a Rex split below the companion's own
-block, read once from `REX_BLOCK` in `main.rs`; `open` or `xdg-open`; or `qlmanage -p`.
-`launch::spawn` starts the argv with no terminal and reaps it on a thread, and every
-failure goes to the log.
+node under the cursor. Before the next draw, `Workers::submit` hands it to the library's
+`launch::Launcher` (`src/launch.rs`), built in `main.rs` from `REX_BLOCK`, which resolves
+it with `launch::argv`: a Rex split below the companion's own block; `open` or `xdg-open`;
+or `qlmanage -p`. `launch::spawn` starts the argv in its own process group with no
+terminal and reaps it on a detached thread. It keeps stderr only for `rex`, whose message
+names a bad block or flag, and discards it for the openers, whose apps would inherit the
+pipe. Every failure goes to the log.

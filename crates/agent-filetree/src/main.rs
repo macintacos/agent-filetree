@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 use agent_filetree::config::{self, Config};
 use agent_filetree::keymap::Keymap;
+use agent_filetree::launch::Launcher;
 use agent_filetree::preview::Previewer;
 use agent_filetree::search::{SearchLimits, Searcher};
 use agent_filetree::theme::GlyphSet;
@@ -134,7 +135,7 @@ fn run_tui(cli: &Cli, app: &mut App, service_file: PathBuf) -> anyhow::Result<()
         previewer,
         searcher,
         watcher,
-        rex_block: env::var_os("REX_BLOCK"),
+        launcher: Launcher::new(env::var_os("REX_BLOCK")),
     };
 
     if let Some(pid) = cli.parent_pid {

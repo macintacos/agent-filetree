@@ -26,7 +26,7 @@ open = ["l", "<CR>"]
 navigate_up = ["-"]
 edit = ["e"]
 shell = ["t"]
-open_default_app = ["gx"]
+default_app = ["gx"]
 quick_look = ["<Space>"]
 fold_close = ["zc"]
 fold_open = ["zo"]
@@ -84,7 +84,7 @@ the issue in the Read by column lands.
 | `auto_collapse.enabled` | `false` | `true`, `false` | EXC-2479 |
 | `auto_collapse.delay_seconds` | `10` | whole seconds, at least 1 | EXC-2479 |
 | `preview.position` | `"auto"` | `auto` (beside the tree at 100 columns or wider, below otherwise), `below`, `beside` | `src/preview.rs` |
-| `editor.command` | `"nvim"` | a program's name or path, never blank, run without a shell as `<command> +<line> <file>`; put arguments in a wrapper script | `src/launch.rs` |
+| `editor.command` | `"nvim"` | a program's name or path, never blank, passed as one argument and never split, as `<command> [+<line>] <file>` in a Rex split; Rex starts it with your login shell's environment, so it must be on that `PATH`; put arguments in a wrapper script | `src/launch.rs` |
 
 ## Key actions
 
@@ -104,9 +104,9 @@ default keys:
 | `close_node` | `h` | collapses the folder under the cursor, or moves to its parent folder; in the preview, returns to the tree |
 | `open` | `l`, `<CR>` | expands the folder under the cursor; on a file or a symlink, shows the preview and moves the keys into it |
 | `navigate_up` | `-` | roots the tree one folder up; does nothing at `/` |
-| `edit` | `e` | opens the node under the cursor in `editor.command`, in a Rex split below the companion, at the preview cursor's line when the preview shows that file |
-| `shell` | `t` | opens a shell in a Rex split below the companion, in the folder under the cursor or the file's folder |
-| `open_default_app` | `gx` | opens the node under the cursor with the system's default app: `open` on macOS, `xdg-open` on Linux |
+| `edit` | `e` | opens the node under the cursor in `editor.command`, in a Rex split below the companion, at the preview cursor's line while the preview holds the keys on that file; outside Rex it does nothing and logs why |
+| `shell` | `t` | opens a shell in a Rex split below the companion, in the folder under the cursor; on a file or a link, in the folder holding it; outside Rex it does nothing and logs why |
+| `default_app` | `gx` | opens the node under the cursor with the system's default app: `open` on macOS, `xdg-open` on Linux |
 | `quick_look` | `<Space>` | shows the node under the cursor in Quick Look; macOS only |
 | `fold_close` | `zc` | collapses the folder under the cursor, or its parent folder and moves there |
 | `fold_open` | `zo` | expands the folder under the cursor |

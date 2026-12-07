@@ -1,11 +1,10 @@
 //! The companion's async loop and the producers that feed it events.
 
-use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
-use agent_filetree::launch::{self, Launch, Os};
+use agent_filetree::launch::Launcher;
 use agent_filetree::opencode::{self, StreamLimits, Update};
 use agent_filetree::preview::Previewer;
 use agent_filetree::search::Searcher;
@@ -36,8 +35,7 @@ pub struct Workers {
     pub previewer: Previewer,
     pub searcher: Searcher,
     pub watcher: Watcher,
-    /// The companion's own Rex block, which launches split below.
-    pub rex_block: Option<OsString>,
+    pub launcher: Launcher,
 }
 
 impl Workers {
@@ -58,20 +56,8 @@ impl Workers {
         self.watcher
             .set_folders(app.root(), app.tree().shown_folders());
         if let Some(launch) = app.take_launch() {
-            start(&launch, self.rex_block.as_deref());
+            self.launcher.submit(&launch);
         }
-    }
-}
-
-/// Starts `launch`, logging why when it can't.
-fn start(launch: &Launch, block: Option<&OsStr>) {
-    match launch::argv(launch, block, Os::HOST) {
-        Ok(argv) => {
-            if let Err(error) = launch::spawn(argv) {
-                tracing::warn!(%error, ?launch, "launch failed to start");
-            }
-        }
-        Err(why) => tracing::warn!(?why, ?launch, "can't launch here"),
     }
 }
 

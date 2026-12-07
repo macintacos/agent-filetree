@@ -133,11 +133,6 @@ impl App {
         self.tree.take_scan_requests()
     }
 
-    /// Hands over the launch a key asked for, once; the loop calls it before each draw.
-    pub fn take_launch(&mut self) -> Option<Launch> {
-        self.launch.take()
-    }
-
     /// Whether anything on screen animates, which is what arms the frame tick.
     pub fn is_animating(&self) -> bool {
         self.animating
@@ -373,7 +368,7 @@ mod tests {
 
     /// The state a case checks: the flow, the root's name, the cursor's index and
     /// root-relative path, the offset, the visible row count, whether help and the preview
-    /// show and which region is active, and the search.
+    /// show and which region is active, the search, and the launch a key asked for.
     pub(super) fn summary(app: &App, flow: &Flow) -> String {
         let root = app.root().file_name().unwrap().to_string_lossy();
         let path = app.rows().get(app.cursor()).map_or_default(|row| {
@@ -392,7 +387,17 @@ mod tests {
             ""
         };
         let search = search_summary(app);
-        let launch = app.launch.as_ref().map_or_default(|launch| {
+        let launch = launch_summary(app);
+        format!(
+            "{flow:?} {root} cursor={} {path} offset={} rows={}{help}{preview}{active}{search}{launch}",
+            app.cursor(),
+            app.offset(),
+            app.rows().len(),
+        )
+    }
+
+    fn launch_summary(app: &App) -> String {
+        app.launch.as_ref().map_or_default(|launch| {
             let relative =
                 |path: &Path| path.strip_prefix(app.root()).unwrap().display().to_string();
             match launch {
@@ -404,13 +409,7 @@ mod tests {
                 Launch::DefaultApp { path } => format!(" launch=default-app {}", relative(path)),
                 Launch::QuickLook { path } => format!(" launch=quick-look {}", relative(path)),
             }
-        });
-        format!(
-            "{flow:?} {root} cursor={} {path} offset={} rows={}{help}{preview}{active}{search}{launch}",
-            app.cursor(),
-            app.offset(),
-            app.rows().len(),
-        )
+        })
     }
 
     fn search_summary(app: &App) -> String {
@@ -787,7 +786,7 @@ mod tests {
             "Redraw agent-filetree cursor=5 crates/Cargo.toml offset=1 rows=17 launch=shell crates",
         ),
         (
-            "open_default_app",
+            "default_app",
             "5j",
             "gx",
             "Redraw agent-filetree cursor=5 crates/Cargo.toml offset=1 rows=17 launch=default-app crates/Cargo.toml",
