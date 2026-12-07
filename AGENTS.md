@@ -18,9 +18,10 @@ TypeScript.
   hostnames or other personal details, because the repo is public. `mise run scrub`, part
   of `mise run check`, fails when one slips through; put your own names and hostnames in
   `.scrub-patterns` at the root of the main checkout, which is gitignored.
-- **Name parity rows in the PR body.** List the `docs/parity.md` rows your PR satisfies in
-  its body. Leave `docs/parity.md` itself unedited, because EXC-2497 ticks every row in a
-  single pass.
+- **Keep parity rows current.** List the `docs/parity.md` rows your PR satisfies in its
+  body. A PR that ships a deferred row, or changes what a row does, also updates that
+  row's Final and Owner cells, and for a setting its Decision cell, so the checklist stays
+  the record of what ships.
 - **Use `/taste` for UI gut calls.** `/taste` is the user's design skill. Until the repo
   has a `design/` directory holding a design direction, run `/taste` on any user-facing
   layout, colour or wording decision rather than guessing.

@@ -9,6 +9,7 @@ Find the row for what you came to do.
 | change the companion's settings or remap its keys | [config.md](config.md) |
 | look up every key and what it does | [keys.md](keys.md) |
 | see which features the companion keeps from claude-code-filetree, the Claude Code file tree it ports | [parity.md](parity.md) |
+| check the whole companion by hand against a real OpenCode session | [e2e.md](e2e.md) |
 | learn why a design decision was made | [adr/](adr/) |
 | look up a domain term | [CONTEXT.md](../CONTEXT.md) |
 | find the rules for the area I'm changing | [AGENTS.md](../AGENTS.md) and [agents/](agents/) |

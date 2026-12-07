@@ -18,6 +18,7 @@ docs: Edit every doc the change affects
   config file keys and defaults > config
   every key and what it does > keys
   feature parity rows > parity
+  end-to-end hand check > e2e
   settled decisions > adr
   this router, its landscape and the docs gate's paths > documentation-rules
   Rust rules > rust-rules
@@ -43,6 +44,8 @@ config: Edit docs/config.md
 keys: Edit docs/keys.md
   > done
 parity: Edit docs/parity.md
+  > done
+e2e: Edit docs/e2e.md
   > done
 adr: Edit docs/adr/
   > done
@@ -105,9 +108,15 @@ change with it. Its pointer file says when and how to edit it.
   that changes the keys of a prompt, picker, list or mode, or the mouse. See
   [keys](references/keys.md).
 - **`docs/parity.md`**: the parity checklist against claude-code-filetree, the Claude Code
-  file tree this project ports, read by reviewers and the issue that consolidates parity.
-  It holds one row per feature and setting. Issues never edit it, except as its pointer
-  file says. See [parity](references/parity.md).
+  file tree this project ports, read by reviewers and by anyone shipping or changing a
+  row. It holds one row per feature and setting, with its final status and owner. A PR
+  that ships a deferred row, or changes what a row does, edits it as its pointer file
+  says. See [parity](references/parity.md).
+- **`docs/e2e.md`**: the end-to-end hand check, run by the user before merging a stack and
+  edited by agents changing a key, message or behaviour a step names. It holds one step
+  per user-visible area, each an action and what to look for. A change to a key, feed
+  verb, footer text or toast a step names changes it, alongside `docs/keys.md` or
+  `README.md` for a key. See [e2e](references/e2e.md).
 - **`docs/adr/`**: architecture decision records, read by anyone questioning why the
   project is built this way. It holds one numbered file per settled decision. A new ADR
   can change `docs/ARCHITECTURE.md` and the rule file the decision governs. See

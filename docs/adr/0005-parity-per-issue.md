@@ -1,3 +1,7 @@
+---
+Status: superseded by ADR-0006
+---
+
 # Parity per issue
 
 Each issue names the `docs/parity.md` rows it satisfies in its PR body and leaves the file
