@@ -66,7 +66,7 @@ export function parseOptions(raw: Readonly<Record<string, unknown>>): Options {
   };
 }
 
-function splitArgs(origin: Origin, ratio: number, command: string): string[] {
+function splitArgs(origin: Origin, ratio: number, executable: string): string[] {
   return [
     "split",
     "-b",
@@ -80,7 +80,7 @@ function splitArgs(origin: Origin, ratio: number, command: string): string[] {
     origin.cwd,
     "--json",
     "--",
-    command,
+    executable,
     "--pane",
     origin.pane,
     "--parent-pid",
@@ -121,13 +121,13 @@ export async function openOnStart(split: CompanionSplit): Promise<void> {
 }
 
 async function open(split: CompanionSplit, origin: Origin): Promise<void> {
-  const command = split.which(split.options.command);
-  if (!command) {
+  const executable = split.which(split.options.command);
+  if (!executable) {
     split.toast({ message: commandMissing(split.options.command), variant: "error" });
     return;
   }
 
-  const result = await split.rex(splitArgs(origin, split.options.ratio, command));
+  const result = await split.rex(splitArgs(origin, split.options.ratio, executable));
   if (!result.ok) {
     split.toast({ message: splitFailed(result.detail), variant: "error" });
     return;

@@ -29,7 +29,7 @@ export default {
   async setup(ctx) {
     const pane = process.env.REX_BLOCK;
     const origin = pane ? { pane, pid: process.pid, cwd: process.cwd() } : undefined;
-    const [companion, setCompanion] = ctx.storage.memory<CompanionState>(
+    const [companionState, setCompanionState] = ctx.storage.memory<CompanionState>(
       "agent-filetree-companion",
       { initial: {} },
     );
@@ -39,8 +39,8 @@ export default {
       rex: runRex,
       which: (command) => Bun.which(command),
       toast: (toast) => ctx.ui.toast.show(toast),
-      state: companion,
-      setState: setCompanion,
+      state: companionState,
+      setState: setCompanionState,
     } satisfies CompanionSplit;
     ctx.keymap.layer(() => ({
       mode: "global",
