@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use agent_filetree::git_status::LineCounts;
+use agent_filetree::guards::{Coverage, Guards};
 use agent_filetree::search::Matcher;
 use agent_filetree::theme::{self, Glyphs};
 use agent_filetree::tree::{Kind, NodeId, Row, ScanState, Totals, Tree};
@@ -39,6 +40,10 @@ pub struct TreeView<'a> {
     /// The shown family's badges by absolute path; `None` while no family shows, which hides
     /// the Badge column.
     pub badges: Option<&'a BTreeMap<PathBuf, FileBadge>>,
+    /// Locks the guarded rows; `None` draws no locks.
+    pub guards: Option<&'a Guards>,
+    /// Rows a denied edit flashes; a collapsed folder flashes for a path inside it.
+    pub flash: &'a [PathBuf],
 }
 
 impl Widget for TreeView<'_> {
@@ -77,6 +82,9 @@ impl Widget for TreeView<'_> {
             if !self.marks.is_empty() && self.marks.contains(&self.tree.path(row.id)) {
                 buf.set_style(row_area, theme::MARKED);
             }
+            if self.is_flashed(row.id) {
+                buf.set_style(row_area, theme::GUARD_FLASH);
+            }
             if index == self.cursor {
                 buf.set_style(row_area, theme::CURSOR_ROW);
             }
@@ -112,6 +120,7 @@ impl TreeView<'_> {
             Kind::Symlink { link, target } => {
                 spans.push(Span::raw(format!("{} ", self.glyphs.symlink)));
                 spans.extend(name_spans(&name, Style::new(), self.matcher));
+                spans.extend(self.lock(row.id));
                 spans.push(Span::raw(" "));
                 spans.push(Span::styled(
                     format!("{} {}", self.glyphs.link_arrow, printable(link.as_os_str())),
@@ -134,8 +143,34 @@ impl TreeView<'_> {
                 spans.extend(name_spans(&name, name_style, self.matcher));
             }
         }
+        if !matches!(node.kind(), Kind::Symlink { .. }) {
+            spans.extend(self.lock(row.id));
+        }
 
         Line::from(spans)
+    }
+
+    /// A space and the lock, bright for a row's own guard and muted under a guarded folder.
+    fn lock(&self, id: NodeId) -> Option<Span<'static>> {
+        let style = match self.guards?.coverage(&self.tree.path(id)) {
+            Coverage::Unguarded => return None,
+            Coverage::Own => theme::GUARDED,
+            Coverage::Inherited => theme::MUTED,
+        };
+        Some(Span::styled(format!(" {}", self.glyphs.lock), style))
+    }
+
+    fn is_flashed(&self, id: NodeId) -> bool {
+        if self.flash.is_empty() {
+            return false;
+        }
+
+        let path = self.tree.path(id);
+        let node = self.tree.node(id);
+        let collapsed = matches!(node.kind(), Kind::Dir) && !node.is_expanded();
+        self.flash
+            .iter()
+            .any(|flashed| *flashed == path || (collapsed && flashed.starts_with(&path)))
     }
 
     fn cell(&self, column: Column, row: &Row) -> Line<'static> {
@@ -431,6 +466,8 @@ mod tests {
                         marks: &Marks::default(),
                         repo: Some(&repo),
                         badges: None,
+                        guards: None,
+                        flash: &[],
                     },
                     frame.area(),
                 );
@@ -495,6 +532,8 @@ mod tests {
                         marks: &Marks::default(),
                         repo: Some(&repo),
                         badges: Some(badges),
+                        guards: None,
+                        flash: &[],
                     },
                     frame.area(),
                 );
@@ -593,6 +632,47 @@ mod tests {
     #[test]
     fn renders_nerd_glyphs_at_80_columns() {
         insta::assert_snapshot!(render(&test_fs::fixture(), GlyphSet::Nerd, 80).backend());
+    }
+
+    #[test]
+    fn renders_guarded_rows_and_a_denied_flash() {
+        let tree = test_fs::fixture();
+        let rows = tree.visible_rows();
+        let guards = Guards {
+            dir: PathBuf::from(test_fs::ROOT),
+            prefix: PathBuf::new(),
+            file: PathBuf::from("/state/g.json"),
+            paths: ["crates/core", "modified.rs"]
+                .map(str::to_owned)
+                .into_iter()
+                .collect(),
+        };
+        let flash = [Path::new(test_fs::ROOT).join("README.md")];
+        let mut terminal = Terminal::new(TestBackend::new(80, 20)).unwrap();
+
+        terminal
+            .draw(|frame| {
+                frame.render_widget(
+                    TreeView {
+                        tree: &tree,
+                        rows: &rows,
+                        offset: 0,
+                        cursor: 0,
+                        glyphs: GlyphSet::Nerd.glyphs(),
+                        now: test_fs::now(),
+                        matcher: None,
+                        marks: &Marks::default(),
+                        repo: None,
+                        badges: None,
+                        guards: Some(&guards),
+                        flash: &flash,
+                    },
+                    frame.area(),
+                );
+            })
+            .unwrap();
+
+        insta::assert_snapshot!(format!("{:?}", terminal.backend().buffer()));
     }
 
     #[test]
@@ -722,6 +802,8 @@ mod tests {
                         marks: app.marks(),
                         repo: Some(&repo_view(HashMap::new())),
                         badges: None,
+                        guards: None,
+                        flash: &[],
                     },
                     frame.area(),
                 );
@@ -987,6 +1069,8 @@ mod tests {
                                         marks: &Marks::default(),
                                         repo: Some(&repo),
                                         badges: None,
+                                        guards: None,
+                                        flash: &[],
                                     },
                                     frame.area(),
                                 );

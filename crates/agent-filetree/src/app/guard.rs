@@ -2,11 +2,13 @@
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agent_filetree::guards::{Change, GuardError, GuardToggle, Guards};
 use agent_filetree::keymap::Action;
+use agent_filetree_core::{Activity, Phase};
 
-use super::{App, Flow, Notice};
+use super::{App, Flash, Flow, Notice};
 
 const TOGGLE_GUARD: Action = Action {
     name: "toggle_guard",
@@ -14,6 +16,8 @@ const TOGGLE_GUARD: Action = Action {
     group: "Marks",
     description: "guard from agent edits",
 };
+/// How long a denied edit's row flashes.
+pub(super) const FLASH: Duration = Duration::from_secs(2);
 /// The key actions this module performs.
 pub(super) const ACTIONS: &[&Action] = &[&TOGGLE_GUARD];
 
@@ -58,6 +62,35 @@ impl App {
             }
             Err(error) => self.notice = Some(Notice::GuardFailed(error)),
         }
+    }
+
+    /// The paths a denied edit flashes, empty once `now` passes the flash's end.
+    pub fn flashed(&self, now: SystemTime) -> &[PathBuf] {
+        match &self.flash {
+            Some(flash) if now < flash.until => &flash.paths,
+            _ => &[],
+        }
+    }
+
+    /// Flashes the rows of the batch's denied edits under the root, until `FLASH` after
+    /// the batch's latest time, so an old Backfilled denial never flashes.
+    pub(super) fn flash_denied(&mut self, batch: &[Activity]) {
+        let paths: Vec<PathBuf> = batch
+            .iter()
+            .filter(|a| a.phase == Phase::Denied)
+            .flat_map(|a| &a.paths)
+            .filter(|p| p.starts_with(self.root()))
+            .cloned()
+            .collect();
+        if paths.is_empty() {
+            return;
+        }
+
+        let latest = batch.iter().map(|a| a.at).max().unwrap_or_default();
+        self.flash = Some(Flash {
+            paths,
+            until: UNIX_EPOCH + Duration::from_millis(latest) + FLASH,
+        });
     }
 
     /// The root's guards; `None` until opened or when they could not be.

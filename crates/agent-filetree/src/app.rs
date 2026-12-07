@@ -33,6 +33,7 @@ use std::collections::HashMap;
 use std::io;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use agent_filetree::git_status::GitRead;
 use agent_filetree::grep::Grepped;
@@ -113,8 +114,16 @@ pub struct App {
     // another companion is not listed on focus. List the entries on focus if that confuses.
     /// Session id → how many files this companion attached to it.
     attached_by_session: HashMap<String, usize>,
+    flash: Option<Flash>,
     // TODO: the activity shimmer sets this.
     animating: bool,
+}
+
+/// Rows a denied edit flashes, until a wall-clock time.
+#[derive(Debug)]
+struct Flash {
+    paths: Vec<PathBuf>,
+    until: SystemTime,
 }
 
 /// The focused session and the directory its relative paths resolve against.
@@ -155,6 +164,7 @@ impl App {
             guards: Err(GuardError::Unavailable),
             guard_toggle: None,
             attached_by_session: HashMap::new(),
+            flash: None,
             animating: false,
         }
     }
@@ -235,8 +245,8 @@ impl App {
     }
 
     /// Whether anything on screen animates, which is what arms the frame tick.
-    pub fn is_animating(&self) -> bool {
-        self.animating
+    pub fn is_animating(&self, now: SystemTime) -> bool {
+        self.animating || !self.flashed(now).is_empty()
     }
 
     fn perform(&mut self, action: &Action, count: Option<NonZeroUsize>, fs: &impl Fs) -> Flow {

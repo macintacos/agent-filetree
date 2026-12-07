@@ -175,6 +175,8 @@ fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
             marks: app.marks(),
             repo: app.repo(),
             badges: app.shown_family().map(|family| &family.badges),
+            guards: app.guards(),
+            flash: app.flashed(now),
         },
         area,
     );

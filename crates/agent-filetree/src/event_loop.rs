@@ -182,7 +182,7 @@ pub async fn run(
             Some(Err(failed)) = producers.join_next() => {
                 return Err(failed).context("an event producer failed");
             }
-            _ = frame_tick.tick(), if app.is_animating() => Flow::Redraw,
+            _ = frame_tick.tick(), if app.is_animating(SystemTime::now()) => Flow::Redraw,
         };
         if let Some(text) = app.take_clipboard() {
             clipboard::copy(terminal.backend_mut(), &text);
