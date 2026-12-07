@@ -47,7 +47,8 @@ writes it and the guards plugin reads it, and both find it the same way:
 
 `tests/fixtures/contracts/` holds valid and invalid Focus and guard-file examples and
 repo-key vectors. `cargo test -p agent-filetree-core` checks them, and the reporter's
-`bun test` checks the Focus examples. EXC-2465 does the same for the guards plugin.
+`bun test` checks the Focus examples. EXC-2465 will make the guards plugin's `bun test`
+check the guard-file examples and repo-key vectors.
 
 ## OpenCode adapter
 
@@ -81,15 +82,16 @@ for the companion, `XDG_STATE_HOME` counts only when it is set and absolute.
   TUI exits.
 - `<name>.json` is a state file at mode 0600 holding the last Focus, replaced atomically
   through `<name>.json.tmp`. It outlives the TUI, so a reader ignores it when its `pid` is
-  no longer running.
+  no longer running. The reporter never sets `ended`: its cleanup also runs on a hot
+  reload, so it can't tell a reload from an exit, and readers rely on `pid` instead.
 
 `<name>` is the pane id with every character outside `A-Za-z0-9_.-` replaced by `_`, so
 the pane `block:<uuid>` becomes `block_<uuid>`. When the socket path would pass 103 bytes,
 macOS's limit, `<name>` is instead the first 16 hex digits of the SHA-256 of the pane id.
-A state directory longer than 81 bytes is too long even then, and the reporter fails to
-start. A hot reload closes the socket and opens a new one at the same path, so a client
-reconnects when its connection drops. The last Focus survives the reload in
-`ctx.storage.memory`.
+When the `agent-filetree` state directory itself is longer than 81 bytes, even the hashed
+path is too long, and the reporter fails to start. A hot reload closes the socket and
+opens a new one at the same path, so a client reconnects when its connection drops. The
+last Focus survives the reload in `ctx.storage.memory`.
 
 The same socket will carry the companion's requests back to the TUI, such as a toast, and
 a `/filetree` command will open and close the companion's split. Both land in Phase 4

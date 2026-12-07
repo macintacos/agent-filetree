@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { connect, type Socket } from "node:net";
 import { join } from "node:path";
 import { channelPaths, openChannel, stateDir, writeStateFile } from "./channel.ts";
@@ -48,11 +56,17 @@ describe("channelPaths", () => {
     expect(paths.stateFile).toBe(`${dir}/9fa228561b3588d0.json`);
     expect(Buffer.byteLength(paths.socket)).toBeLessThanOrEqual(103);
   });
+
+  test("throws when even the hashed socket path would pass 103 bytes", () => {
+    const dir = `/${"d".repeat(73)}/agent-filetree`;
+    expect(() => channelPaths(dir, pane)).toThrow(dir);
+  });
 });
 
 describe("on disk", () => {
   let root: string;
   beforeEach(() => {
+    // macOS's os.tmpdir() is long enough to push the socket paths onto the hashed name.
     root = mkdtempSync("/tmp/reporter-");
   });
   afterEach(() => rmSync(root, { recursive: true, force: true }));
@@ -120,6 +134,32 @@ describe("on disk", () => {
       channel.close();
       await closed;
       expect(existsSync(paths().socket)).toBe(false);
+    });
+
+    test("listens over a socket file a killed TUI left behind", async () => {
+      mkdirSync(paths().dir);
+      writeFileSync(paths().socket, "");
+      const channel = await open();
+      const client = await connected(paths().socket);
+      expect(mode(paths().socket)).toBe(0o600);
+      client.destroy();
+      channel.close();
+    });
+
+    test("a reopened channel sends a new client the last focus", async () => {
+      last = focus;
+      const first = await open();
+      const old = await connected(paths().socket);
+      const closed = new Promise((resolve) => old.once("close", resolve));
+      first.close();
+      await closed;
+
+      const second = await open();
+      const client = await connected(paths().socket);
+      expect(await nextLine(client)).toBe(JSON.stringify(focus));
+      expect(mode(paths().socket)).toBe(0o600);
+      client.destroy();
+      second.close();
     });
   });
 });

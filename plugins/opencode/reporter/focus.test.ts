@@ -76,9 +76,10 @@ function fixture(path: string): unknown[] {
 const oneOf = (allowed: readonly string[], value: unknown) =>
   typeof value === "string" && allowed.includes(value);
 const stringOrNull = (value: unknown) => value === null || typeof value === "string";
-const count = (value: unknown) => Number.isInteger(value) && (value as number) >= 0;
+const count = (value: unknown) =>
+  typeof value === "number" && Number.isInteger(value) && value >= 0;
 
-/** The Focus contract the Rust core enforces, restated for the contract fixtures. */
+/** The Focus contract the Rust core enforces, restated for the contract fixtures. Keep in step with `crates/core/src/focus.rs`. */
 function isFocus(value: unknown): boolean {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   const focus = value as Record<string, unknown>;
