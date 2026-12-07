@@ -103,14 +103,25 @@ impl Companion {
 
     /// Waits for one word, never a phrase: ratatui's diff writes cursor moves between words.
     fn wait_for(&mut self, word: &str) {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        assert!(
+            self.shows_within(word, Duration::from_secs(5)),
+            "{word:?} never drawn: {:?}",
+            self.text()
+        );
+    }
+
+    /// Whether one word is drawn within `within`.
+    fn shows_within(&mut self, word: &str, within: Duration) -> bool {
+        let deadline = Instant::now() + within;
         while !self.text().contains(word) {
             let remaining = deadline.saturating_duration_since(Instant::now());
             let Ok(chunk) = self.chunks.recv_timeout(remaining) else {
-                panic!("{word:?} never drawn: {:?}", self.text());
+                return false;
             };
             self.output.extend(chunk);
         }
+
+        true
     }
 
     fn press(&mut self, bytes: &[u8]) {
@@ -348,14 +359,21 @@ fn stays_quiet_while_idle() {
 fn an_outside_file_shows_in_the_tree() {
     let mut companion = Companion::start(&[], &[]);
     companion.wait_for_first_frame();
-    // The watch starts on the loop's first draw, just after the first frame.
-    thread::sleep(Duration::from_millis(300));
 
     // Sorts after the root file onto a blank line, so the screen diff writes the whole name.
+    // Writes a fresh file until one shows, since the native stream starts a little late.
     let root = companion.sandbox.path().join(ROOT_NAME);
-    fs::write(root.join("zzz-outside.txt"), "").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut n = 0;
+    loop {
+        fs::write(root.join(format!("zzz-outside-{n}.txt")), "").unwrap();
+        if companion.shows_within("zzz-outside", Duration::from_millis(300)) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "no outside file drawn");
+        n += 1;
+    }
 
-    companion.wait_for("zzz-outside.txt");
     companion.press(b"q");
     let status = companion.wait_for_exit(Duration::from_secs(2));
     assert!(status.success(), "{status:?}");

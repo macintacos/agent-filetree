@@ -52,7 +52,7 @@ impl Workers {
             self.searcher.submit(job);
         }
         self.watcher
-            .set_folders(app.root(), &app.tree().shown_folders());
+            .set_folders(app.root(), app.tree().shown_folders());
     }
 }
 
@@ -98,12 +98,18 @@ pub async fn run(
                         done = found.done,
                         "search found"
                     ),
-                    AppEvent::Changed(changes) => tracing::debug!(
-                        folders = changes.folders.len(),
-                        git = changes.git,
-                        rescan = changes.rescan,
-                        "outside changes"
-                    ),
+                    // ponytail: with the root at or above the log dir, each debug line about a
+                    // batch is itself an outside change; ignore the log dir in `note` as the
+                    // git dir is if that loop matters.
+                    AppEvent::Changed(changes) => {
+                        tracing::debug!(
+                            folders = changes.folders.len(),
+                            git = changes.git,
+                            rescan = changes.rescan,
+                            "outside changes"
+                        );
+                        workers.watcher.rewatch(&changes.folders);
+                    }
                     _ => tracing::info!(?event, "app event"),
                 }
                 flow_for_event(app, event, &RealFs)

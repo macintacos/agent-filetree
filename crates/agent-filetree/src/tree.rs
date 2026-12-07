@@ -1,9 +1,9 @@
 //! The file tree model: lazily loaded folders, sorting, and the flattened visible rows.
 //!
-//! Expanding, revealing and refreshing list one folder at a time through an [`Fs`] on the caller's
-//! thread, so [`Tree::reveal`] can return a row. Recursive walks run on a [`Scanner`]:
-//! submit each job from [`Tree::take_scan_requests`] and feed each [`ScanDone`] to
-//! [`Tree::apply_scan`].
+//! Expanding, revealing and listing again read one folder at a time through an [`Fs`] on
+//! the caller's thread, so [`Tree::reveal`] can return a row. Recursive walks run on a
+//! [`Scanner`]: submit each job from [`Tree::take_scan_requests`] and feed each
+//! [`ScanDone`] to [`Tree::apply_scan`].
 
 mod fs;
 mod scan;
@@ -223,6 +223,8 @@ impl Tree {
         }
 
         let relisting = node.children.is_some();
+        // ponytail: re-lists even a folder load_ancestors just listed; skip a fresh listing
+        // if reveal gets slow.
         self.load(id, fs)?;
         self.nodes[id.0].expanded = true;
 
@@ -410,7 +412,7 @@ impl Tree {
     /// # Errors
     ///
     /// Returns the listing error; the folder keeps its last listing.
-    pub fn refresh(&mut self, folder: &Path, fs: &impl Fs) -> io::Result<bool> {
+    pub fn relist(&mut self, folder: &Path, fs: &impl Fs) -> io::Result<bool> {
         let Some(names) = self.relative_components(folder) else {
             return Ok(false);
         };
@@ -434,11 +436,7 @@ impl Tree {
         let mut stack = vec![ROOT];
         while let Some(id) = stack.pop() {
             folders.insert(self.path(id));
-            stack.extend(
-                self.children(id)
-                    .iter()
-                    .filter(|&&child| self.node(child).expanded),
-            );
+            stack.extend(self.expanded_children(id));
         }
 
         folders
@@ -579,7 +577,6 @@ impl Tree {
             }
 
             changed = true;
-            // ponytail: gone nodes stay in the arena until the tree is replaced; compact if long-lived trees grow.
             children.push(NodeId(self.nodes.len()));
             self.nodes.push(Node {
                 parent: Some(dir),
@@ -594,12 +591,15 @@ impl Tree {
             });
         }
 
+        // ponytail: gone nodes stay in the arena until the tree is replaced; compact if
+        // long-lived trees grow.
         let gone: Vec<NodeId> = previous.into_values().collect();
         changed |= !gone.is_empty();
         self.cancel_scans(gone);
 
         if relisting && changed {
-            // ponytail: folders above a re-listed one keep their last totals; reset their scans if that shows.
+            // ponytail: folders above a re-listed one keep their last totals; reset their
+            // scans if that shows.
             let scan = &mut self.nodes[dir.0].scan;
             scan.cancel();
             *scan = ScanState::Unscanned;
@@ -612,12 +612,16 @@ impl Tree {
     }
 
     /// Lists again every expanded folder below `id` that its expansion shows. A folder
-    /// that fails to list keeps its last listing and is not descended into.
+    /// that fails to list keeps its last listing, is logged, and is not descended into.
     fn relist_expanded_below(&mut self, id: NodeId, fs: &impl Fs) {
         let mut stack = self.expanded_children(id);
         while let Some(folder) = stack.pop() {
-            if self.load(folder, fs).is_ok() {
-                stack.extend(self.expanded_children(folder));
+            match self.load(folder, fs) {
+                Ok(_) => stack.extend(self.expanded_children(folder)),
+                Err(error) => {
+                    let path = self.path(folder);
+                    tracing::warn!(path = %path.display(), %error, "listing a folder failed");
+                }
             }
         }
     }

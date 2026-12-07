@@ -39,8 +39,13 @@ impl Changes {
 pub enum Backend {
     /// `FSEvents` on macOS, inotify on Linux; polls when it cannot start.
     Native,
+    /// Polls each watched folder every [`POLL_INTERVAL`].
     Polling,
 }
+
+/// inotify has run out of watches.
+#[derive(Debug)]
+struct Exhausted;
 
 #[derive(Debug)]
 enum Source {
@@ -59,6 +64,7 @@ impl Source {
                 }
             }
         }
+
         Source::polling(raw)
     }
 
@@ -66,6 +72,7 @@ impl Source {
         let config = notify::Config::default()
             .with_event_kinds(notify::EventKindMask::CORE)
             .with_poll_interval(POLL_INTERVAL);
+
         Source::Polling(
             notify::PollWatcher::new(raw, config)
                 .expect("a poll watcher fails only when its thread cannot spawn"),
@@ -99,12 +106,12 @@ pub struct Watcher {
     git_dir: Option<PathBuf>,
     root: Option<PathBuf>,
     folders: BTreeSet<PathBuf>,
-    warned: bool,
 }
 
 impl Watcher {
     /// Starts `backend`, watching `git_dir` if given, and a thread that batches its events
-    /// into `Changes` on the returned receiver. Dropping the `Watcher` stops and joins it.
+    /// into [`Changes`] on the returned receiver. Dropping the `Watcher` stops and joins it.
+    #[must_use]
     pub fn spawn(
         backend: Backend,
         git_dir: Option<PathBuf>,
@@ -130,76 +137,125 @@ impl Watcher {
             git_dir,
             root: None,
             folders: BTreeSet::new(),
-            warned: false,
         };
-        if let Some(git_dir) = watcher.git_dir.clone() {
-            watcher.watch(&git_dir, RecursiveMode::NonRecursive);
+        if let Some(git_dir) = watcher.git_dir.clone()
+            && watcher
+                .watch(&git_dir, RecursiveMode::NonRecursive)
+                .is_err()
+        {
+            watcher.fall_back_to_polling();
         }
+
         (watcher, results)
     }
 
-    /// Watches `root` and `folders` — the root once, recursively, on `FSEvents`; each folder on
-    /// its own elsewhere, releasing the folders no longer given.
-    pub fn set_folders(&mut self, root: &Path, folders: &BTreeSet<PathBuf>) {
-        let folders: BTreeSet<PathBuf> = folders
-            .iter()
-            .filter(|folder| {
-                !self
-                    .git_dir
-                    .as_ref()
-                    .is_some_and(|git| folder.starts_with(git))
-            })
-            .cloned()
-            .collect();
+    /// Watches the folders whose listings show: `root` once, recursively, on `FSEvents`;
+    /// `root` and each of `folders` on its own elsewhere, releasing those no longer given.
+    /// Folders at or under the git dir are never watched. Does nothing when `root` and
+    /// `folders` are unchanged, so it is cheap to call before every draw.
+    pub fn set_folders(&mut self, root: &Path, mut folders: BTreeSet<PathBuf>) {
+        folders.insert(root.to_path_buf());
+        folders.retain(|folder| {
+            !self
+                .git_dir
+                .as_ref()
+                .is_some_and(|git| folder.starts_with(git))
+        });
         if self.root.as_deref() == Some(root) && self.folders == folders {
             return;
         }
+
         // Stored first, so a fallback to polling mid-way registers exactly the new set.
         let old_root = self.root.replace(root.to_path_buf());
-        let old_folders = std::mem::replace(&mut self.folders, folders.clone());
+        let old_folders = std::mem::replace(&mut self.folders, folders);
         let Some(running) = self.running.as_mut() else {
             return;
         };
 
         if running.source.recursive() {
-            if old_root.as_deref() != Some(root) {
-                if let Some(old) = old_root {
-                    let _ = running.source.watcher().unwatch(&old);
-                }
-                self.watch(root, RecursiveMode::Recursive);
+            if old_root.as_deref() == Some(root) {
+                return;
             }
-        } else {
-            for gone in old_folders.difference(&folders) {
-                let _ = running.source.watcher().unwatch(gone);
+            if let Some(old) = old_root {
+                // Fails only for a path whose watch failed, which has nothing to release.
+                let _ = running.source.watcher().unwatch(&old);
             }
-            for added in folders.difference(&old_folders) {
-                self.watch(added, RecursiveMode::NonRecursive);
+            if let Err(error) = running
+                .source
+                .watcher()
+                .watch(root, RecursiveMode::Recursive)
+            {
+                tracing::warn!(%error, root = %root.display(), "cannot watch the root");
+            }
+            return;
+        }
+
+        for gone in old_folders.difference(&self.folders) {
+            // Fails only for a path whose watch failed, which has nothing to release.
+            let _ = running.source.watcher().unwatch(gone);
+        }
+        let added: Vec<PathBuf> = self.folders.difference(&old_folders).cloned().collect();
+        for added in &added {
+            if self.watch(added, RecursiveMode::NonRecursive).is_err() {
+                self.fall_back_to_polling();
+                return;
             }
         }
     }
 
-    fn watch(&mut self, path: &Path, mode: RecursiveMode) {
-        let Some(running) = self.running.as_mut() else {
+    /// Watches again each stored folder whose parent `changed` names, on inotify only:
+    /// inotify drops a folder's watch when it is deleted, so one made again goes unwatched.
+    pub fn rewatch(&mut self, changed: &BTreeSet<PathBuf>) {
+        let inotify = self.running.as_ref().is_some_and(|running| {
+            matches!(running.source, Source::Native(_)) && !running.source.recursive()
+        });
+        if !inotify {
             return;
+        }
+
+        let again: Vec<PathBuf> = self
+            .folders
+            .iter()
+            .filter(|folder| {
+                folder
+                    .parent()
+                    .is_some_and(|parent| changed.contains(parent))
+            })
+            .cloned()
+            .collect();
+        for folder in &again {
+            if self.watch(folder, RecursiveMode::NonRecursive).is_err() {
+                self.fall_back_to_polling();
+                return;
+            }
+        }
+    }
+
+    /// Registers `path`; `Err(Exhausted)` when inotify has run out of watches. Any other
+    /// failure is logged and leaves that one path unwatched.
+    fn watch(&mut self, path: &Path, mode: RecursiveMode) -> Result<(), Exhausted> {
+        let Some(running) = self.running.as_mut() else {
+            return Ok(());
         };
         match running.source.watcher().watch(path, mode) {
-            Ok(()) => {}
-            Err(error) if matches!(error.kind, notify::ErrorKind::MaxFilesWatch) => {
-                self.fall_back_to_polling();
+            Ok(()) => Ok(()),
+            Err(error) if matches!(error.kind, notify::ErrorKind::MaxFilesWatch) => Err(Exhausted),
+            Err(error) => {
+                tracing::debug!(%error, path = %path.display(), "cannot watch");
+                Ok(())
             }
-            Err(error) => tracing::debug!(%error, path = %path.display(), "cannot watch"),
         }
     }
 
+    /// Swaps the source for polling, registering the git dir and every stored folder.
     fn fall_back_to_polling(&mut self) {
-        if !self.warned {
-            tracing::warn!("file watch limit reached; polling instead");
-            self.warned = true;
-        }
+        tracing::warn!("file watch limit reached; polling instead");
+
         let Some(running) = self.running.as_mut() else {
             return;
         };
         running.source = Source::polling(running.raw.clone());
+
         let paths = self.git_dir.iter().chain(&self.folders);
         for path in paths {
             if let Err(error) = running
@@ -234,13 +290,16 @@ fn note(changes: &mut Changes, event: RawEvent, git_dir: Option<&Path>) {
             return;
         }
     };
+
     if event.need_rescan() {
         changes.rescan = true;
         changes.git = true;
     }
+
     if matches!(event.kind, EventKind::Access(_)) {
         return;
     }
+
     for path in event.paths {
         match git_dir {
             Some(git_dir) if path.starts_with(git_dir) => {
@@ -251,8 +310,9 @@ fn note(changes: &mut Changes, event: RawEvent, git_dir: Option<&Path>) {
                 changes.git |= git_file;
             }
             _ => {
-                if let Some(folder) = path.parent() {
-                    changes.folders.insert(folder.to_path_buf());
+                let mut folder = path;
+                if folder.pop() {
+                    changes.folders.insert(folder);
                 }
             }
         }
@@ -291,14 +351,17 @@ pub fn git_dir(root: &Path) -> Option<PathBuf> {
         .ancestors()
         .map(|folder| (folder, folder.join(".git")))
         .find(|(_, dot_git)| dot_git.exists())?;
+
     if dot_git.is_dir() {
         return fs::canonicalize(dot_git).ok();
     }
+
     let text = fs::read_to_string(&dot_git).ok()?;
     let target = text
         .lines()
         .find_map(|line| line.strip_prefix("gitdir:"))?
         .trim();
+
     fs::canonicalize(folder.join(target)).ok()
 }
 

@@ -183,16 +183,16 @@ impl App {
     /// Lists again each changed folder whose listing shows — every shown folder after a
     /// rescan — and redraws when a listing changed, keeping the cursor on its node or, if
     /// that went, its nearest visible ancestor.
-    fn apply_changes(&mut self, changes: &Changes, fs: &impl Fs) -> Flow {
+    fn apply_changes(&mut self, changes: Changes, fs: &impl Fs) -> Flow {
         let folders = if changes.rescan {
             self.tree.shown_folders()
         } else {
-            changes.folders.clone()
+            changes.folders
         };
         let keep = self.cursor_node();
         let mut relisted = false;
         for folder in &folders {
-            match self.tree.refresh(folder, fs) {
+            match self.tree.relist(folder, fs) {
                 Ok(listed) => relisted |= listed,
                 // A folder deleted with its parent's event still to come.
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -204,7 +204,8 @@ impl App {
             }
         }
 
-        // TODO(EXC-2476): ask for a git refresh when changes.git is set or a folder was listed again.
+        // TODO(EXC-2476): ask for a git refresh when changes.git is set or a folder was
+        // listed again.
         if !relisted {
             return Flow::Continue;
         }
@@ -280,9 +281,9 @@ pub fn actions() -> Vec<&'static Action> {
 }
 
 /// Scan results land in the tree and redraw; a loaded preview shows when it is still the one
-/// asked for; search results land in the search; outside changes list the changed folders
-/// again; the parent exiting or a signal quits;
-/// connection changes draw nothing yet.
+/// asked for; search results land in the search; outside changes list again each changed
+/// folder that shows, redrawing only when a listing changed; the parent exiting or a signal
+/// quits; connection changes draw nothing yet.
 pub fn flow_for_event(app: &mut App, event: AppEvent, fs: &impl Fs) -> Flow {
     match event {
         AppEvent::Scanned(batch) => {
@@ -291,7 +292,7 @@ pub fn flow_for_event(app: &mut App, event: AppEvent, fs: &impl Fs) -> Flow {
         }
         AppEvent::Previewed(done) => app.apply_preview(done),
         AppEvent::Found(found) => search::found(app, found, fs),
-        AppEvent::Changed(changes) => app.apply_changes(&changes, fs),
+        AppEvent::Changed(changes) => app.apply_changes(changes, fs),
         AppEvent::ParentExited | AppEvent::Terminated => Flow::Quit,
         // TODO: redraw once the header shows the connection state. Until then only the derived
         // Debug reads the state, which dead-code analysis ignores, so the arm names its variants.
@@ -317,7 +318,7 @@ mod tests {
     use agent_filetree::tree::{ScanState, SortOrder, Totals};
 
     use super::*;
-    use crate::test_fs::{self, MemFs};
+    use crate::test_fs::{self, MemFs, ROOT};
 
     fn press(code: KeyCode, modifiers: KeyModifiers) -> Event {
         Event::Key(KeyEvent::new(code, modifiers))
@@ -961,7 +962,25 @@ mod tests {
         );
     }
 
-    const ROOT: &str = "/work/agent-filetree";
+    /// Fails to list `failing` with `error`; lists everything else from `fs`.
+    struct FailingFs<'a> {
+        fs: &'a MemFs,
+        failing: &'a Path,
+        error: io::ErrorKind,
+    }
+
+    impl Fs for FailingFs<'_> {
+        fn read_dir(&self, dir: &Path) -> io::Result<Vec<agent_filetree::tree::DirEntry>> {
+            if dir == self.failing {
+                return Err(self.error.into());
+            }
+            self.fs.read_dir(dir)
+        }
+
+        fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
+            self.fs.canonicalize(path)
+        }
+    }
 
     fn changed(folders: &[&str]) -> AppEvent {
         AppEvent::Changed(Changes {
@@ -983,6 +1002,13 @@ mod tests {
 
     fn fixture_app(fs: &MemFs) -> App {
         app_with_tree(Tree::new(Path::new(ROOT), SortOrder::default(), fs).unwrap())
+    }
+
+    /// The fixture app with `crates` expanded, and `crates`' absolute path.
+    fn crates_app(fs: &MemFs) -> (App, String) {
+        let mut app = fixture_app(fs);
+        app.expand(app.tree().find(Path::new("crates")).unwrap(), fs);
+        (app, format!("{ROOT}/crates"))
     }
 
     #[test]
@@ -1012,6 +1038,34 @@ mod tests {
     }
 
     #[test]
+    fn a_changed_folder_that_fails_to_list_keeps_its_rows() {
+        for error in [io::ErrorKind::NotFound, io::ErrorKind::PermissionDenied] {
+            let mut fs = test_fs::fixture_fs();
+            let (mut app, crates) = crates_app(&fs);
+            let before = shown(&app);
+            add(&mut fs, ROOT, test_fs::file("new.txt", 1, 1));
+            let failing = FailingFs {
+                fs: &fs,
+                failing: Path::new(&crates),
+                error,
+            };
+
+            let alone = flow_for_event(&mut app, changed(&[&crates]), &failing);
+            assert_eq!(alone, Flow::Continue, "{error}");
+            assert_eq!(shown(&app), before, "{error}");
+
+            let batch = flow_for_event(&mut app, changed(&[&crates, ROOT]), &failing);
+            assert_eq!(batch, Flow::Redraw, "{error}");
+            let rows = shown(&app);
+            assert!(rows.contains(&Path::new(ROOT).join("new.txt")), "{error}");
+            assert!(
+                rows.contains(&Path::new(&crates).join("Cargo.toml")),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
     fn an_unchanged_listing_does_not_redraw() {
         let fs = test_fs::fixture_fs();
         let mut app = fixture_app(&fs);
@@ -1025,9 +1079,7 @@ mod tests {
     #[test]
     fn a_rescan_lists_every_shown_folder_again() {
         let mut fs = test_fs::fixture_fs();
-        let mut app = fixture_app(&fs);
-        let crates = format!("{ROOT}/crates");
-        app.expand(app.tree().find(Path::new("crates")).unwrap(), &fs);
+        let (mut app, crates) = crates_app(&fs);
         add(&mut fs, ROOT, test_fs::file("new-root.txt", 1, 1));
         add(&mut fs, &crates, test_fs::file("new-crate.txt", 1, 1));
 

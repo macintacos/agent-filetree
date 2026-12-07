@@ -85,7 +85,7 @@ fn ago(secs: u64) -> SystemTime {
     now() - Duration::from_secs(secs)
 }
 
-const ROOT: &str = "/work/agent-filetree";
+pub const ROOT: &str = "/work/agent-filetree";
 const MINUTE: u64 = 60;
 const HOUR: u64 = 60 * MINUTE;
 const DAY: u64 = 24 * HOUR;
