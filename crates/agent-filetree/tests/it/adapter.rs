@@ -299,3 +299,188 @@ fn a_reconnect_signals_a_gap_since_the_last_event() {
         })
     );
 }
+
+/// What one succeeded Activity says: kind, git action, commit, paths, write kind, location.
+type Outcome<'a> = (
+    Kind,
+    Option<&'a str>,
+    Option<&'a str>,
+    Vec<PathBuf>,
+    Option<WriteKind>,
+    PathBuf,
+);
+
+/// Replays one `shell` call in a session at [`SANDBOX`] that succeeds with `output` and `exit`.
+fn shell_call(command: &str, workdir: &str, output: &str, exit: Option<i64>) -> Vec<Activity> {
+    let location = json!({ "directory": SANDBOX });
+    let mut metadata = json!({ "status": "completed", "truncated": false });
+    if let Some(exit) = exit {
+        metadata["exit"] = json!(exit);
+    }
+    let events = [
+        json!({"created": 1, "type": "session.created", "location": location,
+               "data": {"sessionID": "ses_shell", "location": location}}),
+        json!({"created": 2, "type": "session.tool.input.started", "location": location,
+               "data": {"sessionID": "ses_shell", "id": "call_shell", "name": "shell"}}),
+        json!({"created": 3, "type": "session.tool.called", "location": location,
+               "data": {"sessionID": "ses_shell", "id": "call_shell",
+                        "input": {"command": command, "workdir": workdir}}}),
+        json!({"created": 4, "type": "session.tool.success", "location": location,
+               "data": {"sessionID": "ses_shell", "id": "call_shell",
+                        "content": [{"type": "text", "text": output}], "metadata": metadata}}),
+    ];
+
+    let mut adapter = Adapter::default();
+    events
+        .iter()
+        .flat_map(|event| adapter.event(event))
+        .collect()
+}
+
+fn succeeded_outcomes(activity: &[Activity]) -> Vec<Outcome<'_>> {
+    activity
+        .iter()
+        .filter(|a| a.phase == Phase::Succeeded)
+        .map(|a| {
+            (
+                a.kind,
+                a.git_action.as_deref(),
+                a.commit.as_deref(),
+                a.paths.clone(),
+                a.write_kind,
+                a.location.clone(),
+            )
+        })
+        .collect()
+}
+
+fn git_outcome<'a>(action: Option<&'a str>, commit: Option<&'a str>, dir: &str) -> Outcome<'a> {
+    (Kind::Git, action, commit, Vec::new(), None, sandbox(dir))
+}
+
+fn write_outcome(paths: &[&str], kind: Option<WriteKind>) -> Outcome<'static> {
+    (
+        Kind::Write,
+        None,
+        None,
+        paths.iter().map(|p| sandbox(p)).collect(),
+        kind,
+        sandbox(""),
+    )
+}
+
+fn plain_shell() -> Outcome<'static> {
+    (Kind::Shell, None, None, Vec::new(), None, sandbox(""))
+}
+
+#[test]
+fn classifies_shell_sub_commands() {
+    let table: [(&str, &str, Option<i64>, Vec<Outcome>); 8] = [
+        (
+            r#"cd sub && git commit -m "a && b""#,
+            "[main abc1234] a && b\n 1 file changed",
+            Some(0),
+            vec![git_outcome(Some("commit"), Some("abc1234"), "sub")],
+        ),
+        (
+            "git add -A; git commit -qm wip",
+            "(no output, exit code 0)",
+            Some(0),
+            vec![git_outcome(Some("commit"), None, "")],
+        ),
+        (
+            "git push",
+            "",
+            Some(0),
+            vec![git_outcome(Some("push"), None, "")],
+        ),
+        (
+            "gh pr create --fill",
+            "",
+            Some(0),
+            vec![git_outcome(Some("pr create"), None, "")],
+        ),
+        (
+            "rm old.txt && mv a.txt docs/ && echo x > out.txt",
+            "",
+            Some(0),
+            vec![
+                write_outcome(&["old.txt"], Some(WriteKind::Deleted)),
+                write_outcome(&["a.txt", "docs/a.txt"], Some(WriteKind::Moved)),
+                write_outcome(&["out.txt"], None),
+            ],
+        ),
+        ("rm $X", "", Some(0), vec![plain_shell()]),
+        (
+            "git commit -m a && git commit -m b",
+            "[main abc1234] a\n[main def5678] b",
+            Some(0),
+            vec![
+                git_outcome(Some("commit"), Some("abc1234"), ""),
+                git_outcome(Some("commit"), Some("def5678"), ""),
+            ],
+        ),
+        (
+            "git commit -m a && git commit -m b",
+            "[main abc1234] a",
+            Some(0),
+            vec![
+                git_outcome(Some("commit"), None, ""),
+                git_outcome(Some("commit"), None, ""),
+            ],
+        ),
+    ];
+
+    for (command, output, exit, expected) in table {
+        let activity = shell_call(command, SANDBOX, output, exit);
+        assert_eq!(succeeded_outcomes(&activity), expected, "{command}");
+    }
+}
+
+#[test]
+fn a_failed_exit_keeps_only_proven_commits() {
+    let table: [(&str, &str, Option<i64>, Vec<Outcome>); 5] = [
+        (
+            "cd $D && git commit -m x && false",
+            "[main abc1234] x",
+            Some(1),
+            vec![git_outcome(Some("commit"), None, "")],
+        ),
+        (
+            "git commit -m x && git push",
+            "[main abc1234] x",
+            Some(1),
+            vec![git_outcome(Some("commit"), Some("abc1234"), "")],
+        ),
+        ("git push", "", Some(1), vec![git_outcome(None, None, "")]),
+        ("git push", "", None, vec![git_outcome(None, None, "")]),
+        ("rm a", "", Some(1), vec![plain_shell()]),
+    ];
+
+    for (command, output, exit, expected) in table {
+        let activity = shell_call(command, SANDBOX, output, exit);
+        assert_eq!(
+            succeeded_outcomes(&activity),
+            expected,
+            "{command} {exit:?}"
+        );
+    }
+}
+
+#[test]
+fn shell_activity_resolves_against_workdir() {
+    let activity = shell_call("pwd", "/work/control/sandbox/sub", "", Some(0));
+
+    let seen: Vec<_> = activity
+        .iter()
+        .map(|a| (a.phase, a.location.clone(), a.commands.clone()))
+        .collect();
+    assert_eq!(
+        seen,
+        [Phase::Started, Phase::Succeeded].map(|phase| (
+            phase,
+            sandbox("sub"),
+            vec!["pwd".to_owned()]
+        ))
+    );
+}

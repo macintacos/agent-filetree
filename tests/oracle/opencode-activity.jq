@@ -1,5 +1,10 @@
 # Mapping-rule oracle for OpenCode events → Activity; regenerate the golden with: jq -n -c -f tests/oracle/opencode-activity.jq tests/fixtures/opencode/s1-events.jsonl > tests/fixtures/opencode/s1-activity.jsonl
+# Quoting, directory tracking, writes and git actions are pinned by crates/agent-filetree/tests/it/shell.rs and adapter.rs, not mirrored here.
 def resolve($dir): if startswith("/") then . else $dir + "/" + . end;
+def sub_commands:
+  if test("['\"\\\\`]|\\$\\(") then error("oracle cannot split a quoted command: \(.)")
+  else [ splits("&&|\\|\\||;|\\||\n") | sub("^\\s+"; "") | sub("\\s+$"; "") | select(. != "") ] end;
+def runs_git: split(" ") | map(select(. != "" and (test("^[A-Za-z_][A-Za-z0-9_]*=") | not))) | .[0] | . == "git" or . == "gh";
 def header:
   ltrimstr(" ") | sub("\\s+$"; "")
   | capture("^\\*\\*\\* (?<op>Add File|Delete File|Update File|Move to): (?<path>.*)$")
@@ -14,7 +19,7 @@ def kind($tool; $input):
   if $tool == "read" then "read"
   elif $tool == "write" or $tool == "edit" or $tool == "patch" then "write"
   elif $tool == "grep" or $tool == "glob" then "search"
-  elif $tool == "shell" then (if (($input.command // "") | split(" ") | map(select(. != "")) | .[0]) == "git" then "git" else "shell" end)
+  elif $tool == "shell" then (if any(($input.command // "") | sub_commands[]; runs_git) then "git" else "shell" end)
   else "other" end;
 def input_paths($tool; $input; $dir):
   if $tool == "read" or $tool == "write" or $tool == "edit" then [ $input.path | select(type == "string") | resolve($dir) ]
@@ -28,8 +33,9 @@ def found_paths($tool):
 def activity($session; $call; $phase; $at; $paths):
   { agent: "opencode", sessionId: $call.sid, rootSessionId: $session.root }
   + (if $session.parent then { parentSessionId: $session.parent } else {} end)
-  + { callId: $call.id, tool: $call.tool, kind: kind($call.tool; $call.input), paths: $paths, phase: $phase, at: $at, location: $session.dir }
-  + (if $call.tool == "shell" and ($call.input.command | type) == "string" then { commands: [ $call.input.command ] } else {} end);
+  + { callId: $call.id, tool: $call.tool, kind: kind($call.tool; $call.input), paths: $paths, phase: $phase, at: $at,
+      location: (if $call.tool == "shell" then $call.input.workdir // $session.dir else $session.dir end) }
+  + (if $call.tool == "shell" and ($call.input.command | type) == "string" then { commands: ($call.input.command | sub_commands) } else {} end);
 
 reduce inputs as $event ({ sessions: {}, calls: {}, out: [] };
   if ($event | type) != "object" then . else
