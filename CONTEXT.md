@@ -41,6 +41,13 @@ relays the companion's requests back to the TUI. _Avoid_: TUI plugin, bridge
 multiplexer (such as Rex or tmux) gives it. Each companion follows exactly one pane.
 _Avoid_: Window, block, tab
 
+**Service file**: The JSON file a running OpenCode service writes about itself, with its
+URL, version and password, which the companion reads to find it. _Avoid_: Registration
+file, config file
+
+**Connection state**: Whether the companion hears the OpenCode service: connected,
+reconnecting, or no service. _Avoid_: Status, online
+
 ### Display
 
 **Badge**: The persistent per-file mark that records what the session family did to that

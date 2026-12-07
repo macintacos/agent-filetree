@@ -33,6 +33,11 @@ These rules govern the OpenCode adapter in the Rust crates, the reporter plugin 
 - **Rediscover on every reconnect.** The service's port and password change when it
   restarts. OpenCode doesn't replay events from the gap on resubscribe, so the adapter
   signals a Gap and the tree rescans.
+- **Authenticate as `opencode`.** The event stream and every other route take Basic auth
+  with the user `opencode` and the service file's password; any other user gets 401.
+- **Treat 30 s of silence as a dead stream.** The service sends a `: heartbeat` comment
+  every 15 s, so count every byte, comments included, as activity, and reconnect after 30
+  s without any.
 
 ## Paths
 

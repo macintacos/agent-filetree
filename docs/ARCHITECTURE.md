@@ -33,8 +33,13 @@ builds it out.
 
 Discovers the OpenCode service, subscribes to its SSE stream, joins tool events into
 Activity, resolves each session to its root, and signals a Gap after a reconnect. It runs
-inside the companion binary; Phase 3 (EXC-2458 to EXC-2461) builds it and names its module
-here.
+inside the companion binary as the `opencode` module, `src/opencode.rs` and
+`src/opencode/`. `opencode::follow` reads the service file on every attempt, subscribes to
+`/api/event` with Basic auth, backs off from 0.5 s to 5 s between attempts, treats 30 s of
+silence as a dead stream, and sends every event and each change of connection state:
+connected, reconnecting or no service. `opencode::Client` sends authenticated requests to
+the service's other routes. Activity, root sessions and the Gap land in EXC-2459 to
+EXC-2461.
 
 ## Reporter plugin: `plugins/opencode/reporter`
 
@@ -57,12 +62,13 @@ The binary the user runs in a split beside the OpenCode pane. It connects to the
 reporter's pane socket and to the OpenCode service, feeds the core, and renders the tree
 with ratatui. `src/main.rs` wires a single tokio `select!` loop in `src/event_loop.rs`
 over terminal input, an `AppEvent` channel and a frame tick that runs only while something
-animates. SIGTERM, SIGHUP and the `--parent-pid` watch quit through that channel. A new
-event source adds an `AppEvent` variant, spawns its producer into the loop's `JoinSet`
-holding a `Sender` clone, and maps the variant in `flow_for_event`; a producer that fails
-ends the loop with an error. The log goes to
-`${XDG_STATE_HOME:-~/.local/state}/agent-filetree/logs/`. The rest of Phase 5 lands in
-EXC-2468 to EXC-2470.
+animates. SIGTERM, SIGHUP and the `--parent-pid` watch quit through that channel. The
+OpenCode stream reports its connection changes through it as `AppEvent::Connection`,
+following `--service-file` or the default service file. A new event source adds an
+`AppEvent` variant, spawns its producer into the loop's `JoinSet` holding a `Sender`
+clone, and maps the variant in `flow_for_event`; a producer that fails ends the loop with
+an error. The log goes to `${XDG_STATE_HOME:-~/.local/state}/agent-filetree/logs/`. The
+rest of Phase 5 lands in EXC-2468 to EXC-2470.
 
 The `tree` module (`src/tree.rs` and `src/tree/`) holds the file tree model: it loads a
 folder's children as the folder expands, sorts them, expands and collapses all within

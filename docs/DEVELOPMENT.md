@@ -82,14 +82,19 @@ mise run opencode-sandbox -- sh -c 'cd "$OPENCODE_SANDBOX_DIR" && exec opencode 
 `opencode-turn` uses `openai/gpt-6-luna-fast`, so it needs OpenAI credentials in your
 OpenCode data dir.
 
-`mise run test-opencode` runs one turn in a fresh sandbox, checks the SSE stream for that
-session's tool events, and checks your shared service file is unchanged. It spends one
-model turn, so it stays out of `check` and CI.
+`mise run test-opencode` runs one turn in a fresh sandbox and checks the SSE stream for
+that session's tool events. It then runs the companion's live test, which follows the
+sandbox through `--service-file` across a second turn, and checks your shared service file
+is unchanged. It spends two model turns, so it stays out of `check` and CI.
 
-The companion will read the default service file,
+The companion reads the default service file,
 `${XDG_STATE_HOME:-~/.local/state}/opencode/service.json`. Its `--service-file <path>`
-flag points it at `$OPENCODE_SANDBOX_SERVICE_FILE` instead, once EXC-2458 has the
-companion read it.
+flag points it at another one, such as the sandbox's. The log records each connection
+change at `info` and each event's type at `debug`:
+
+```sh
+mise run opencode-sandbox -- sh -c 'cargo run -q -p agent-filetree -- --service-file "$OPENCODE_SANDBOX_SERVICE_FILE" --log-level debug'
+```
 
 ## Logs
 
