@@ -64,7 +64,8 @@ pub fn resolve(
 ///
 /// When git cannot run, fails, or prints a name that is not UTF-8.
 pub fn git_commit_files(dir: &Path, sha: &str) -> anyhow::Result<Vec<PathBuf>> {
-    // --show-toplevel would canonicalize (/private/var/…); --show-cdup keeps the agent's spelling of dir.
+    // --show-toplevel would canonicalize (/private/var/…); --show-cdup
+    // keeps the agent's spelling of dir.
     let cdup = git(dir, &["rev-parse", "--show-cdup"])?;
     let root = normalize(&dir.join(cdup.trim_end_matches('\n')));
 
