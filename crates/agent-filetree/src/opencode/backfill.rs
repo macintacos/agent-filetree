@@ -173,10 +173,10 @@ pub async fn fetch_backfill(client: &Client, root: &str, cap: usize) -> anyhow::
 /// `root`'s Info followed by every descendant's, breadth-first, so parents precede children.
 async fn family(client: &Client, root: Info) -> anyhow::Result<Vec<Info>> {
     let mut sessions = vec![root];
-    let mut next = 0;
-    while let Some(session) = sessions.get(next) {
+    let mut next_to_list = 0;
+    while let Some(session) = sessions.get(next_to_list) {
         let id = session.id.clone();
-        next += 1;
+        next_to_list += 1;
 
         let mut cursor: Option<String> = None;
         loop {
@@ -185,9 +185,9 @@ async fn family(client: &Client, root: Info) -> anyhow::Result<Vec<Info>> {
                 Some(cursor) => get(client, "/api/session", &[("cursor", cursor)]).await?,
             };
             cursor = page.cursor.next;
-            let done = page.data.is_empty() || cursor.is_none();
+            let last_page = page.data.is_empty() || cursor.is_none();
             sessions.extend(page.data);
-            if done {
+            if last_page {
                 break;
             }
         }
@@ -207,7 +207,7 @@ async fn session_parts(
     let path = format!("/api/session/{id}/message");
     let limit = PAGE_SIZE.to_string();
     let mut cursor: Option<String> = None;
-    let mut found = 0;
+    let mut parts_found = 0;
 
     for _ in 0..=cap.div_ceil(PAGE_SIZE) {
         let page: Page<Message> = match &cursor {
@@ -223,15 +223,15 @@ async fn session_parts(
         cursor = page.cursor.next;
 
         let empty = page.data.is_empty();
-        let tools = page
+        let tool_contents = page
             .data
             .into_iter()
             .flat_map(|message| message.content)
             .filter(|content| content["type"] == "tool");
-        for content in tools {
+        for content in tool_contents {
             match serde_json::from_value(content) {
                 Ok(part) => {
-                    found += 1;
+                    parts_found += 1;
                     collected.parts.push(Part {
                         session: index,
                         part,
@@ -241,7 +241,7 @@ async fn session_parts(
             }
         }
 
-        if found >= cap || empty || cursor.is_none() {
+        if parts_found >= cap || empty || cursor.is_none() {
             break;
         }
     }
