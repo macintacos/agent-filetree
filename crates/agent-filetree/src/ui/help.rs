@@ -116,7 +116,7 @@ mod tests {
         let question = Event::Key(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE));
         flow_for_input(app, &question, &MemFs::default());
 
-        let mut terminal = Terminal::new(TestBackend::new(48, 54)).unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(48, 56)).unwrap();
         terminal
             .draw(|frame| draw(frame, app, test_fs::now()))
             .unwrap();

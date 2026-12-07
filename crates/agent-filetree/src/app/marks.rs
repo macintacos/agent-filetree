@@ -101,6 +101,11 @@ impl Marks {
         self.paths.contains(path)
     }
 
+    /// The marked paths, in path order.
+    pub fn iter(&self) -> impl Iterator<Item = &Path> {
+        self.paths.iter().map(PathBuf::as_path)
+    }
+
     /// Marks or unmarks `path` and makes it the anchor of a range over the marks after it.
     fn toggle(&mut self, path: PathBuf) -> Result<(), Capped> {
         if !self.paths.remove(&path) {
@@ -204,7 +209,7 @@ impl App {
         self.marks.clear();
     }
 
-    fn row_path(&self, row: usize) -> Option<PathBuf> {
+    pub(super) fn row_path(&self, row: usize) -> Option<PathBuf> {
         self.rows.get(row).map(|r| self.tree.path(r.id))
     }
 

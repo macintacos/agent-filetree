@@ -165,11 +165,16 @@ fn status_line(marked: usize, notice: Option<Notice>) -> Option<Line<'static>> {
     if marked > 0 {
         spans.push(Span::styled(format!(" {marked} marked "), theme::MARKED));
     }
-    if let Some(Notice::MarkLimit) = notice {
-        spans.push(Span::styled(
+    match notice {
+        Some(Notice::MarkLimit) => spans.push(Span::styled(
             format!(" at most {MAX_MARKS} marks"),
             theme::ERROR,
-        ));
+        )),
+        Some(Notice::Copied(1)) => spans.push(Span::styled(" copied 1 path", theme::MUTED)),
+        Some(Notice::Copied(n)) => {
+            spans.push(Span::styled(format!(" copied {n} paths"), theme::MUTED));
+        }
+        None => {}
     }
 
     (!spans.is_empty()).then(|| Line::from(spans))
@@ -216,8 +221,8 @@ mod tests {
     use ratatui::backend::TestBackend;
     use ratatui::layout::Rect;
 
-    use super::{Feed, draw, root_name, split};
-    use crate::app::{App, Sections, actions, flow_for_input};
+    use super::{Feed, draw, root_name, split, status_line};
+    use crate::app::{App, Notice, Sections, actions, flow_for_input};
     use crate::test_fs::{self, MemFs};
 
     pub(super) fn render(app: &mut App) -> Terminal<TestBackend> {
@@ -330,6 +335,14 @@ mod tests {
             .unwrap();
 
         insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn the_footer_counts_the_paths_a_yank_copied() {
+        let text = |n| status_line(0, Some(Notice::Copied(n))).unwrap().to_string();
+
+        assert_eq!(text(1).trim(), "copied 1 path");
+        assert_eq!(text(3).trim(), "copied 3 paths");
     }
 
     #[test]

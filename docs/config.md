@@ -48,6 +48,8 @@ mark_range = ["V"]
 extend_down = ["J"]
 extend_up = ["K"]
 clear_marks = ["<Esc>"]
+yank_relative = ["y"]
+yank_absolute = ["Y"]
 help = ["?"]
 quit = ["q", "<C-c>"]
 
@@ -133,6 +135,8 @@ default keys:
 | `extend_down` | `J` | moves down and marks every row from the range's anchor to the cursor |
 | `extend_up` | `K` | moves up and marks every row from the range's anchor to the cursor |
 | `clear_marks` | `<Esc>` | clears every mark; after typed keys or a count it only cancels them |
+| `yank_relative` | `y` | copies the marked paths, one per line, or else the cursor row's, relative to the root, through OSC 52 |
+| `yank_absolute` | `Y` | copies the marked paths, one per line, or else the cursor row's, as absolute paths, through OSC 52 |
 | `help` | `?` | opens the help overlay, which lists every key action by group; any key closes it and does nothing else |
 | `quit` | `q`, `<C-c>` | leaves the companion |
 

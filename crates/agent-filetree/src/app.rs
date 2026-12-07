@@ -8,6 +8,7 @@ mod preview;
 mod search;
 mod sort;
 mod view;
+mod yank;
 
 pub use marks::{MAX_MARKS, Marks};
 pub use preview::Region;
@@ -68,6 +69,7 @@ pub struct App {
     search: Search,
     marks: Marks,
     notice: Option<Notice>,
+    clipboard: Option<Vec<u8>>,
     glyphs: GlyphSet,
     sections: Sections,
     launch: Option<Launch>,
@@ -87,6 +89,7 @@ impl App {
             search: Search::default(),
             marks: Marks::default(),
             notice: None,
+            clipboard: None,
             glyphs,
             sections,
             launch: None,
@@ -164,6 +167,7 @@ impl App {
             .or_else(|| preview::perform(self, action))
             .or_else(|| search::perform(self, action, count, fs))
             .or_else(|| marks::perform(self, action, count))
+            .or_else(|| yank::perform(self, action))
             .unwrap_or(Flow::Continue)
     }
 
@@ -237,6 +241,8 @@ impl App {
 pub enum Notice {
     /// A mark was refused because `MAX_MARKS` paths are marked.
     MarkLimit,
+    /// A yank copied this many paths.
+    Copied(usize),
 }
 
 /// What the loop hears besides terminal input.
@@ -312,6 +318,7 @@ pub fn actions() -> Vec<&'static Action> {
         preview::ACTIONS,
         search::ACTIONS,
         marks::ACTIONS,
+        yank::ACTIONS,
         ACTIONS,
     ]
     .concat()
@@ -864,6 +871,18 @@ mod tests {
             "v",
             "<Esc>",
             "Redraw agent-filetree cursor=0 .git offset=0 rows=17",
+        ),
+        (
+            "yank_relative",
+            "",
+            "y",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 notice=Copied(1)",
+        ),
+        (
+            "yank_absolute",
+            "",
+            "Y",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 notice=Copied(1)",
         ),
     ];
 

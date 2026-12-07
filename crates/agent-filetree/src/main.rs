@@ -2,6 +2,7 @@
 
 mod app;
 mod cli;
+mod clipboard;
 mod event_loop;
 mod logging;
 #[cfg(test)]
