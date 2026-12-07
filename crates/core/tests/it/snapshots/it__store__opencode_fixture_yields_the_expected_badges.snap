@@ -1,0 +1,33 @@
+---
+source: crates/core/tests/it/store.rs
+expression: "badges_by_family(&store, &roots)"
+---
+{
+    "ses_db328def5ffeL45Ik1B4W7VPIu": {
+        "/work/stream/sandbox/sub/c.txt": FileBadge {
+            badge: Edited,
+            at: 1796585503857,
+        },
+    },
+    "ses_db3297924ffeWC96RoA7FhAJf5": {
+        "/work/stream/sandbox/b.txt": FileBadge {
+            badge: Edited,
+            at: 1796585470189,
+        },
+        "/work/stream/sandbox/sub/c.txt": FileBadge {
+            badge: Read,
+            at: 1796585461647,
+        },
+    },
+    "ses_db329bd8fffe8knbXSeMYkX3rj": {},
+    "ses_db32a3164ffeA9RDEeZtyen9pr": {
+        "/work/stream/sandbox/a.txt": FileBadge {
+            badge: Read,
+            at: 1796585415119,
+        },
+        "/work/stream/sandbox/sub/c.txt": FileBadge {
+            badge: Edited,
+            at: 1796585424613,
+        },
+    },
+}

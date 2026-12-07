@@ -401,7 +401,8 @@ pub struct BackfillGate {
 /// What [`BackfillGate::release`] hands the store.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Released {
-    /// Earlier calls: fold without shimmer; `at` is the recorded time.
+    /// Earlier calls, oldest first, each `at` as recorded: fold them before any of the
+    /// family's live Activity, since the store folds each family oldest first.
     pub backfill: Vec<Activity>,
     /// Live events that arrived while the Backfill loaded, minus phases it already held.
     pub live: Vec<Activity>,

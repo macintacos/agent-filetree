@@ -88,8 +88,9 @@ them before live events.
   parts were dropped or pages remained.
 - **De-duplicate by `(callId, phase)`.** The gate forgets Activity mapped before `hold`,
   since remembering it would grow without bound. It drops live phases the Backfill holds,
-  but only for live events held during the load or seen after release. The store keys each
-  call's phases by `(callId, phase)` so a repeat replaces the earlier one.
+  but only for live events held during the load or seen after release. The store tolerates
+  a repeated `(callId, phase)`: the phase joins its call's feed line, and folding it again
+  changes nothing.
 - **Resolve a moved session against its current directory.** A moved session's earlier
   calls resolve against its current `location.directory`.
 
