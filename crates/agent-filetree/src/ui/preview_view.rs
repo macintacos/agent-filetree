@@ -27,7 +27,7 @@ pub struct PreviewView<'a> {
     pub glyphs: &'static Glyphs,
 }
 
-/// Where [`PreviewView`] draws its lines within `area`.
+/// Where [`PreviewView`] draws its lines, and `ui::draw_preview` a picture, within `area`.
 #[must_use]
 pub fn body(area: Rect) -> Rect {
     Block::bordered().inner(area)
@@ -65,6 +65,7 @@ impl Widget for PreviewView<'_> {
         block.render(area, buf);
 
         let notice = match self.content {
+            // ui::draw_preview draws the picture into the body.
             None | Some(Content::Picture(_)) => return,
             Some(Content::Text { lines, .. }) => return self.render_lines(lines, inner, buf),
             Some(Content::Binary { len }) => format!("binary file ({})", format_size(*len)),

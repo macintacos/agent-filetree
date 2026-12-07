@@ -1,5 +1,5 @@
-//! The preview worker: one thread that debounces jobs, reads and highlights the last, and
-//! caches recent results.
+//! The preview worker: one thread that debounces jobs, reads and highlights the last (or
+//! decodes it when it is a picture), and caches recent results.
 
 use std::collections::VecDeque;
 use std::fs::{self, File, Metadata};
@@ -164,8 +164,9 @@ fn preview(
     Some(content)
 }
 
-/// Reads and highlights the file at `path`, opening only a regular file; `None` once `stop`
-/// returns true.
+/// Reads and highlights the file at `path`, or decodes it when it is a PNG or JPEG, opening
+/// only a regular file; `None` once `stop` returns true while highlighting (a picture's
+/// decode does not stop).
 #[must_use]
 pub fn load(path: &Path, highlighter: &Highlighter, stop: &dyn Fn() -> bool) -> Option<Content> {
     load_with_metadata(path, fs::metadata(path), highlighter, stop)
@@ -200,10 +201,7 @@ fn load_with_metadata(
         Err(error) => return Some(Content::Unreadable(error.kind())),
     };
     if let Some(format) = format {
-        return Some(
-            picture::load_picture(file, format, len)
-                .unwrap_or_else(|error| Content::Unreadable(error.kind())),
-        );
+        return Some(picture::load_picture(file, format, len));
     }
 
     match read_start(&mut file) {
@@ -235,8 +233,8 @@ struct Entry {
 
 /// The most recent previews, newest first, keyed by path and [`Stamp`].
 // ponytail: bounded by entry count, not bytes: an entry holds up to 1 MiB of text or a
-// picture of at most 1024×1024 pixels (4 MiB as RGBA), so 16 stay under about 64 MiB; bound
-// by bytes if that ever shows in memory.
+// picture of at most 1024×1024 pixels (up to 8 MiB for a 16-bit PNG); bound by bytes if
+// that ever shows in memory.
 #[derive(Debug, Default)]
 struct Cache(VecDeque<Entry>);
 

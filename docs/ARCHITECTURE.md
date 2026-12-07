@@ -207,20 +207,21 @@ normal exit and the panic hook in `logging.rs`, turns it off. The loop routes
 The preview's core is the library's `preview` module (`src/preview.rs` and
 `src/preview/`). It reads at most the first 1 MiB of a file, spots binaries by a NUL in
 the first 8 KiB, highlights with syntect and two-face's `ansi` theme, and renders control
-characters inert in caret notation. PNG and JPEG files, spotted by their magic bytes,
-become pictures instead: `src/preview/picture.rs` refuses one over 50 MiB, or over 50 MP
-by its header, without decoding it, and otherwise decodes it on the `Previewer` thread and
-scales it down to fit 1024×1024. `main.rs` asks the terminal which image protocol it
-speaks once it is raw (kitty in Rex), falling back to half-blocks. `src/app/preview.rs`
-turns a loaded picture into ratatui-image's `StatefulProtocol`, and `ui::draw_preview`
-draws it into the preview's body, resizing and encoding it when the area changes. One
-`Previewer` thread debounces requests, previewing only the latest, and caches results by
-path, length and modified time. While the preview shows, the app requests the file under
-the tree cursor; a folder or a broken symlink names nothing to load. The loop submits the
-request before drawing, and results come back as `AppEvent::Previewed`.
-`src/ui/preview_view.rs` draws it beside or below the tree. `src/app/preview.rs` holds the
-active region and `App::show_in_preview(path, line)`, which content search calls after
-moving the tree cursor onto the hit.
+characters inert in caret notation. One `Previewer` thread debounces requests, previewing
+only the latest, and caches results by path, length and modified time. While the preview
+shows, the app requests the file under the tree cursor; a folder or a broken symlink names
+nothing to load. The loop submits the request before drawing, and results come back as
+`AppEvent::Previewed`. `src/ui/preview_view.rs` draws it beside or below the tree.
+`src/app/preview.rs` holds the active region and `App::show_in_preview(path, line)`, which
+content search calls after moving the tree cursor onto the hit.
+
+Pictures: PNG and JPEG files, spotted by their magic bytes, become pictures instead of
+text. `src/preview/picture.rs` refuses one over 50 MiB, or over 50 MP by its header,
+without decoding it; otherwise the `Previewer` thread decodes it and scales it down to fit
+1024×1024. `main.rs` asks the terminal which image protocol it speaks once it is raw
+(kitty in Rex), falling back to half-blocks. `src/app/preview.rs` turns a loaded picture
+into ratatui-image's `StatefulProtocol`, and `ui::draw_preview` draws it into the
+preview's body, resizing and encoding it when the area changes.
 
 Name search: `app/search.rs` owns the `/` prompt and its matches. Each query change
 cancels the last walk and queues a `SearchJob` tagged with a new generation; `Searcher`

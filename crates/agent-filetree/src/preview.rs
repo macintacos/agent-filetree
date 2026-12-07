@@ -1,5 +1,5 @@
-//! The preview: the start of the file under the tree cursor, read and highlighted off the UI
-//! thread, and the `[preview]` config section.
+//! The preview: the start of the file under the tree cursor, read and highlighted (or
+//! decoded, when it is a picture) off the UI thread, and the `[preview]` config section.
 
 mod highlight;
 mod picture;

@@ -208,13 +208,10 @@ fn the_worker_refuses_an_oversized_picture_and_previews_the_next() {
 
     previewer.submit(job(&huge_png(repo.path())));
     assert_eq!(
-        *done.recv_timeout(Duration::from_secs(2)).unwrap().content,
+        *next(&done).content,
         Content::TooLarge(Oversize::Bytes(MAX_PICTURE_BYTES + 1))
     );
 
     previewer.submit(job(&repo.path().join("README.md")));
-    assert_matches!(
-        *done.recv_timeout(Duration::from_secs(2)).unwrap().content,
-        Content::Text { .. }
-    );
+    assert_matches!(*next(&done).content, Content::Text { .. });
 }

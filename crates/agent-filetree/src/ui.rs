@@ -170,7 +170,8 @@ fn draw_grep_list(frame: &mut Frame, app: &mut App, area: Rect) {
 /// How a picture fits the preview: shrunk to fit, never enlarged, smoothed.
 const PICTURE_RESIZE: Resize = Resize::Fit(Some(FilterType::Triangle));
 
-/// Draws the preview in `area`, recording its body's height with `App::set_preview_viewport`.
+/// Draws the preview in `area` and a loaded picture into its body, recording the body's height
+/// with `App::set_preview_viewport`.
 fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
     app.set_preview_viewport(usize::from(preview_view::body(area).height));
 
@@ -189,7 +190,11 @@ fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
         area,
     );
 
-    if let Some(image) = app.preview_image() {
+    // Kitty sends a picture once, into its first cell; an overlay drawn over that cell would
+    // swallow it, so the picture waits until no overlay is open.
+    if !app.is_help_open()
+        && let Some(image) = app.preview_image()
+    {
         // ponytail: resize and encode run here, on the loop, over at most 1024×1024 pixels;
         // move them to ratatui-image's ThreadProtocol if a draw ever hitches.
         frame.render_stateful_widget(
@@ -384,15 +389,19 @@ mod tests {
 
     /// Shows a 40×40 picture, red over blue, in the preview of `app` and draws it.
     fn render_two_tone_picture(app: &mut App) -> Terminal<TestBackend> {
+        land_two_tone_picture(app, "");
+
+        render_at(app, 120)
+    }
+
+    /// Previews a 40×40 red-over-blue picture, pressing `keys` while it decodes.
+    fn land_two_tone_picture(app: &mut App, keys: &str) {
         let fs = test_fs::fixture_fs();
-        for code in "P7j".chars().map(KeyCode::Char) {
-            flow_for_input(
-                app,
-                &Event::Key(KeyEvent::new(code, KeyModifiers::NONE)),
-                &fs,
-            );
-        }
+        press(app, "P7j");
         let job = app.take_preview_request().expect("a request");
+        if !keys.is_empty() {
+            press(app, keys);
+        }
         let image = RgbImage::from_fn(40, 40, |_, y| {
             if y < 20 {
                 Rgb([255, 0, 0])
@@ -410,8 +419,6 @@ mod tests {
             content: Arc::new(Content::Picture(picture)),
         };
         flow_for_event(app, AppEvent::Previewed(done), &fs);
-
-        render_at(app, 120)
     }
 
     #[test]
@@ -444,6 +451,22 @@ mod tests {
                 .iter()
                 .any(|cell| cell.symbol().contains('\u{10EEEE}'))
         );
+    }
+
+    #[test]
+    fn sends_a_kitty_picture_that_landed_under_help_once_help_closes() {
+        let mut app = app(test_fs::fixture());
+        let mut picker = Picker::halfblocks();
+        picker.set_protocol_type(ProtocolType::Kitty);
+        app.set_image_picker(picker);
+        land_two_tone_picture(&mut app, "?");
+        render_at(&mut app, 120);
+
+        press(&mut app, "?");
+        let terminal = render_at(&mut app, 120);
+
+        let cells = terminal.backend().buffer().content();
+        assert!(cells.iter().any(|cell| cell.symbol().contains("\u{1b}_G")));
     }
 
     #[test]

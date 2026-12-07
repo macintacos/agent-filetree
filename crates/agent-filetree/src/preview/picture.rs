@@ -1,9 +1,10 @@
 //! Pictures in the preview: PNG and JPEG files, decoded within limits and scaled down to fit.
 
 use std::fmt;
-use std::io::{self, BufRead, Seek};
+use std::io::{BufRead, Seek};
 
-use image::{DynamicImage, ImageFormat, ImageReader};
+use image::metadata::Orientation;
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader};
 
 use super::Content;
 
@@ -14,11 +15,14 @@ pub const MAX_PICTURE_PIXELS: u64 = 50_000_000;
 /// The longest side a decoded picture keeps; a larger one is scaled down to fit.
 const MAX_SHOWN_SIDE: u32 = 1024;
 
-/// A decoded PNG or JPEG, scaled down to fit [`MAX_SHOWN_SIDE`] square, and its full size.
+/// A decoded PNG or JPEG, turned upright, scaled down to fit 1024×1024, and its full size.
 #[derive(Clone, PartialEq)]
 pub struct Picture {
+    /// The pixels shown, scaled down to fit 1024×1024.
     pub image: DynamicImage,
+    /// The picture's own width, after orientation and before scaling.
     pub width: u32,
+    /// The picture's own height, after orientation and before scaling.
     pub height: u32,
 }
 
@@ -51,38 +55,37 @@ pub(super) fn sniff(start: &[u8]) -> Option<ImageFormat> {
 
 /// The picture `reader` holds: refused when `len` or its header's size is over the limits,
 /// else decoded and scaled down to fit; `Binary` when it will not decode.
-pub(super) fn load_picture<R: BufRead + Seek>(
-    mut reader: R,
-    format: ImageFormat,
-    len: u64,
-) -> io::Result<Content> {
+pub(super) fn load_picture<R: BufRead + Seek>(reader: R, format: ImageFormat, len: u64) -> Content {
     if len > MAX_PICTURE_BYTES {
-        return Ok(Content::TooLarge(Oversize::Bytes(len)));
+        return Content::TooLarge(Oversize::Bytes(len));
     }
-    let Ok((width, height)) = ImageReader::with_format(&mut reader, format).into_dimensions()
-    else {
-        return Ok(Content::Binary { len });
+    let Ok(mut decoder) = ImageReader::with_format(reader, format).into_decoder() else {
+        return Content::Binary { len };
     };
+    let (width, height) = decoder.dimensions();
     if u64::from(width) * u64::from(height) > MAX_PICTURE_PIXELS {
-        return Ok(Content::TooLarge(Oversize::Pixels { width, height }));
+        return Content::TooLarge(Oversize::Pixels { width, height });
     }
 
-    reader.rewind()?;
+    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     // ponytail: a decode cannot stop part-way, so a cancelled 50 MP JPEG holds the worker
     // about a second; decode on a thread of its own if previews ever lag the cursor.
-    let Ok(image) = ImageReader::with_format(reader, format).decode() else {
-        return Ok(Content::Binary { len });
+    let Ok(mut image) = DynamicImage::from_decoder(decoder) else {
+        return Content::Binary { len };
     };
+    image.apply_orientation(orientation);
+    let (width, height) = (image.width(), image.height());
+
     let image = if width > MAX_SHOWN_SIDE || height > MAX_SHOWN_SIDE {
         image.thumbnail(MAX_SHOWN_SIDE, MAX_SHOWN_SIDE)
     } else {
         image
     };
-    Ok(Content::Picture(Picture {
+    Content::Picture(Picture {
         image,
         width,
         height,
-    }))
+    })
 }
 
 #[cfg(test)]
@@ -111,7 +114,7 @@ mod tests {
     }
 
     fn load(bytes: &[u8], format: ImageFormat, len: u64) -> Content {
-        load_picture(Cursor::new(bytes), format, len).unwrap()
+        load_picture(Cursor::new(bytes), format, len)
     }
 
     fn load_whole(bytes: &[u8], format: ImageFormat) -> Content {
@@ -143,6 +146,33 @@ mod tests {
             assert_eq!((picture.width, picture.height), (16, 16));
             assert_eq!(picture.image.dimensions(), (16, 16));
         }
+    }
+
+    #[test]
+    fn turns_a_jpeg_upright_by_its_exif_orientation() {
+        let tiff: &[u8] = &[
+            b'M', b'M', 0, 42, 0, 0, 0, 8, // big-endian header, IFD0 at 8
+            0, 1, // one entry
+            0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, // Orientation = 6
+            0, 0, 0, 0, // no next IFD
+        ];
+        let length = u16::try_from(2 + 6 + tiff.len()).unwrap().to_be_bytes();
+        let jpeg = encode(&two_tone(32, 16), ImageFormat::Jpeg);
+        let bytes = [
+            &jpeg[..2],
+            &[0xff, 0xe1],
+            &length,
+            b"Exif\0\0",
+            tiff,
+            &jpeg[2..],
+        ]
+        .concat();
+
+        let Content::Picture(picture) = load_whole(&bytes, ImageFormat::Jpeg) else {
+            panic!("not a picture");
+        };
+        assert_eq!((picture.width, picture.height), (16, 32));
+        assert_eq!(picture.image.dimensions(), (16, 32));
     }
 
     #[test]

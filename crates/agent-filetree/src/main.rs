@@ -158,9 +158,9 @@ fn run_tui(cli: &Cli, app: &mut App, service_file: PathBuf) -> anyhow::Result<()
 
     let mut terminal = ratatui::try_init().context("setting up the terminal")?;
     logging::log_panics();
-    // After try_init: a terminal that never answers is left without ICANON and ECHO, which
-    // raw mode already turned off and the exit restore turns back on. Before the EventStream,
-    // which would eat the replies.
+    // After try_init: on a timeout ratatui-image's query leaves ICANON and ECHO off, which raw
+    // mode already has off and the exit restore turns back on. Before the EventStream, which
+    // would eat the replies.
     app.set_image_picker(query_image_picker());
     // ponytail: crossterm turns on any-motion tracking, so every move wakes the loop; enable only ?1000h/?1006h by hand if that costs.
     if let Err(error) = execute!(terminal.backend_mut(), EnableMouseCapture) {

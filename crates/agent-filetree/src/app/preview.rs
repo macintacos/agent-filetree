@@ -62,6 +62,8 @@ enum Target {
         path: PathBuf,
         line: Option<NonZeroUsize>,
         content: Arc<Content>,
+        /// The terminal image of a `Content::Picture`, which drawing resizes and encodes.
+        image: Option<Box<ImageState>>,
     },
 }
 
@@ -73,7 +75,8 @@ impl Target {
     }
 }
 
-/// A loaded picture's terminal image, resized and encoded as it draws.
+/// A loaded picture's terminal image, resized and encoded as it draws. `StatefulProtocol` has
+/// no `Debug`, which `PreviewState` derives.
 struct ImageState(StatefulProtocol);
 
 impl fmt::Debug for ImageState {
@@ -91,8 +94,6 @@ pub(super) struct PreviewState {
     view: View,
     /// Draws pictures in the terminal's image protocol; half-blocks until main.rs asks.
     picker: Picker,
-    /// `Some` while a loaded picture shows.
-    image: Option<ImageState>,
 }
 
 impl PreviewState {
@@ -103,7 +104,6 @@ impl PreviewState {
             request: None,
             view: View::new(),
             picker: Picker::halfblocks(),
-            image: None,
         }
     }
 
@@ -113,7 +113,6 @@ impl PreviewState {
             cancel.cancel();
         }
         self.request = None;
-        self.image = None;
         self.view.move_to(0, 0);
     }
 
@@ -181,7 +180,12 @@ impl App {
 
     /// The loaded picture's terminal image, which drawing resizes and encodes.
     pub fn preview_image(&mut self) -> Option<&mut StatefulProtocol> {
-        self.preview.image.as_mut().map(|image| &mut image.0)
+        match &mut self.preview.target {
+            Some(Target::Loaded {
+                image: Some(image), ..
+            }) => Some(&mut image.0),
+            _ => None,
+        }
     }
 
     pub fn preview_cursor(&self) -> usize {
@@ -242,6 +246,7 @@ impl App {
                 path: shown,
                 line: shown_line,
                 content,
+                ..
             }) if *shown == path => {
                 if let Some(line) = line {
                     center_on(&mut self.preview.view, line, content.line_count());
@@ -351,18 +356,19 @@ impl App {
             Some(line) => center_on(&mut self.preview.view, line, len),
             None => self.preview.view.move_to(0, len),
         }
-        self.preview.image = match &*done.content {
-            Content::Picture(picture) => Some(ImageState(
+        let image = match &*done.content {
+            Content::Picture(picture) => Some(Box::new(ImageState(
                 self.preview
                     .picker
                     .new_resize_protocol(picture.image.clone()),
-            )),
+            ))),
             _ => None,
         };
         self.preview.target = Some(Target::Loaded {
             path: done.path,
             line,
             content: done.content,
+            image,
         });
 
         Flow::Redraw
