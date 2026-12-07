@@ -38,6 +38,7 @@ sort_by_name = ["on"]
 sort_by_git_status = ["og"]
 sort_by_modified = ["om"]
 toggle_preview = ["P"]
+toggle_diff = ["d"]
 switch_region = ["<Tab>", "<C-w>w"]
 search = ["/"]
 search_next = ["n"]
@@ -133,6 +134,7 @@ default keys:
 | `sort_by_git_status` | `og` | sorts by git status |
 | `sort_by_modified` | `om` | sorts by modified time |
 | `toggle_preview` | `P` | shows the preview of the node under the cursor beside or below the tree, or hides it |
+| `toggle_diff` | `d` | switches the preview between the node under the cursor and its git diff against HEAD, staged and unstaged changes together, and back; on a folder, the diffs of every changed file under it; shows the preview when it is hidden |
 | `switch_region` | `<Tab>`, `<C-w>w` | moves the keys between the tree and the shown preview; does nothing while it is hidden or the content-search hits list is open |
 | `search` | `/` | opens the name search prompt in the footer |
 | `search_next` | `n` | reveals the next match below the tree cursor, wrapping around |

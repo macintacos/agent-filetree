@@ -228,6 +228,7 @@ fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
             offset: app.preview_offset(),
             cursor: active.then(|| app.preview_cursor()),
             glyphs: app.glyphs(),
+            kind: app.preview_kind(),
         },
         area,
     );
@@ -477,7 +478,7 @@ mod tests {
 
     use std::sync::Arc;
 
-    use agent_filetree::preview::{Content, Picture, PreviewDone};
+    use agent_filetree::preview::{Content, Picture, PreviewDone, PreviewKind};
     use image::{DynamicImage, Rgb, RgbImage};
     use ratatui::style::Color;
     use ratatui_image::picker::{Picker, ProtocolType};
@@ -611,6 +612,7 @@ mod tests {
         };
         let done = PreviewDone {
             path: job.path,
+            kind: PreviewKind::File,
             content: Arc::new(Content::Picture(picture)),
         };
         flow_for_event(app, AppEvent::Previewed(done), &fs);

@@ -192,7 +192,7 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, sources: Sources) -> anyh
 
     let (scanner, scan_results) = Scanner::spawn(ScanLimits::DEFAULT, Instant::now);
     event_loop::spawn_scan_results(&mut producers, scan_results, events_tx.clone());
-    let (previewer, preview_results) = Previewer::spawn(PREVIEW_DEBOUNCE);
+    let (previewer, preview_results) = Previewer::spawn(PREVIEW_DEBOUNCE, commits::run_git);
     producers.spawn_blocking(event_loop::forward(
         preview_results,
         events_tx.clone(),

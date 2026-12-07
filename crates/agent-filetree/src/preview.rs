@@ -1,6 +1,8 @@
 //! The preview: the start of the file under the tree cursor, read and highlighted (or
-//! decoded, when it is a picture) off the UI thread, and the `[preview]` config section.
+//! decoded, when it is a picture), or the path's git diff, off the UI thread, and the
+//! `[preview]` config section.
 
+mod diff;
 mod highlight;
 mod picture;
 mod worker;
@@ -41,7 +43,7 @@ pub enum PreviewPosition {
     Beside,
 }
 
-/// What the preview shows for one file.
+/// What the preview shows for one file, or for one path's git diff.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Content {
     /// The file's lines, highlighted and inert; `truncated` holds the file's length when only
@@ -60,15 +62,41 @@ pub enum Content {
     Picture(Picture),
     /// A PNG or JPEG over the decoder's limits, never decoded.
     TooLarge(Oversize),
+    /// A path's git diff against HEAD: each changed file's header, then its hunks, styled
+    /// and inert; empty when nothing changed. `truncated` when only the first [`MAX_BYTES`]
+    /// show.
+    Diff {
+        lines: Vec<Line<'static>>,
+        truncated: bool,
+    },
+    /// A diff asked of a path in no git work tree.
+    NotARepo,
+    /// A diff asked in a repo with no commit yet.
+    NoCommits,
+    /// Git failed to read the diff, such as inside `.git`, which is no work tree.
+    DiffFailed,
+}
+
+/// What the preview shows of the node under the cursor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PreviewKind {
+    /// The file's start.
+    #[default]
+    File,
+    /// The git diff against HEAD.
+    Diff,
 }
 
 impl Content {
-    /// The number of text lines; 0 for anything but text.
+    /// The number of text or diff lines; 0 for anything else.
     #[must_use]
     pub fn line_count(&self) -> usize {
         match self {
-            Content::Text { lines, .. } => lines.len(),
+            Content::Text { lines, .. } | Content::Diff { lines, .. } => lines.len(),
             Content::Binary { .. }
+            | Content::NotARepo
+            | Content::NoCommits
+            | Content::DiffFailed
             | Content::Special
             | Content::Unreadable(_)
             | Content::Picture(_)
@@ -79,7 +107,7 @@ impl Content {
 
 /// The start of a file, as [`read_start`] read it.
 #[derive(Debug, PartialEq, Eq)]
-enum Start {
+pub(crate) enum Start {
     /// At most [`MAX_BYTES`], cut after the last line break when `truncated`.
     Text { text: String, truncated: bool },
     /// A NUL in the first 8 KiB.
@@ -89,7 +117,7 @@ enum Start {
 /// Reads at most [`MAX_BYTES`] of `file`, cutting a longer file after the last line break
 /// within the first [`MAX_BYTES`] (at [`MAX_BYTES`] when there is none) and replacing invalid
 /// UTF-8.
-fn read_start(file: &mut impl Read) -> io::Result<Start> {
+pub(crate) fn read_start(file: &mut impl Read) -> io::Result<Start> {
     let mut bytes = Vec::new();
     let limit = u64::try_from(MAX_BYTES).expect("MAX_BYTES fits in u64") + 1;
     file.take(limit).read_to_end(&mut bytes)?;

@@ -1,0 +1,43 @@
+---
+source: crates/agent-filetree/src/ui/preview_view.rs
+expression: terminal.backend().buffer()
+---
+Buffer {
+    area: Rect { x: 0, y: 0, width: 48, height: 9 },
+    content: [
+        "+ main.rs ------------------------------- diff +",
+        "|M src/main.rs                                 |",
+        "|@@ -1,3 +1,3 @@                               |",
+        "| fn main() {                                  |",
+        "|-    println!("hi");                          |",
+        "|+    println!("hello");                       |",
+        "| }                                            |",
+        "|                                              |",
+        "+----------------------------------------------+",
+    ],
+    styles: [
+        x: 0, y: 0, fg: DarkGray, bg: Reset, underline: Reset, modifier: NONE,
+        x: 41, y: 0, fg: Cyan, bg: Reset, underline: Reset, modifier: NONE,
+        x: 47, y: 0, fg: DarkGray, bg: Reset, underline: Reset, modifier: NONE,
+        x: 1, y: 1, fg: Yellow, bg: Reset, underline: Reset, modifier: NONE,
+        x: 2, y: 1, fg: Reset, bg: Reset, underline: Reset, modifier: NONE,
+        x: 3, y: 1, fg: Reset, bg: Reset, underline: Reset, modifier: BOLD,
+        x: 14, y: 1, fg: Reset, bg: Reset, underline: Reset, modifier: NONE,
+        x: 47, y: 1, fg: DarkGray, bg: Reset, underline: Reset, modifier: NONE,
+        x: 1, y: 2, fg: Cyan, bg: Reset, underline: Reset, modifier: NONE,
+        x: 16, y: 2, fg: Reset, bg: Reset, underline: Reset, modifier: NONE,
+        x: 47, y: 2, fg: DarkGray, bg: Reset, underline: Reset, modifier: NONE,
+        x: 1, y: 3, fg: Reset, bg: Reset, underline: Reset, modifier: NONE,
+        x: 47, y: 3, fg: DarkGray, bg: Reset, underline: Reset, modifier: NONE,
+        x: 1, y: 4, fg: Red, bg: Reset, underline: Reset, modifier: NONE,
+        x: 21, y: 4, fg: Reset, bg: Reset, underline: Reset, modifier: NONE,
+        x: 47, y: 4, fg: DarkGray, bg: Reset, underline: Reset, modifier: NONE,
+        x: 1, y: 5, fg: Green, bg: Reset, underline: Reset, modifier: NONE,
+        x: 24, y: 5, fg: Reset, bg: Reset, underline: Reset, modifier: NONE,
+        x: 47, y: 5, fg: DarkGray, bg: Reset, underline: Reset, modifier: NONE,
+        x: 1, y: 6, fg: Reset, bg: Reset, underline: Reset, modifier: NONE,
+        x: 47, y: 6, fg: DarkGray, bg: Reset, underline: Reset, modifier: NONE,
+        x: 1, y: 7, fg: Reset, bg: Reset, underline: Reset, modifier: NONE,
+        x: 47, y: 7, fg: DarkGray, bg: Reset, underline: Reset, modifier: NONE,
+    ]
+}

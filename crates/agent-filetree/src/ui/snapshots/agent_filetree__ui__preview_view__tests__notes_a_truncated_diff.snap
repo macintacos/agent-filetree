@@ -1,0 +1,10 @@
+---
+source: crates/agent-filetree/src/ui/preview_view.rs
+expression: terminal.backend()
+---
+"+ big.log ------------------------------- diff +"
+"|M big.log                                     |"
+"|@@ -1 +1 @@                                   |"
+"|+a                                            |"
+"|                                              |"
+"+--------------------- first 1 MiB of the diff +"

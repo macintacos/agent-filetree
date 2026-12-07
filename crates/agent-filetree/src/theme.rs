@@ -325,10 +325,14 @@ pub const ERROR: Style = Style::new().fg(Color::Red);
 /// Text that flags something that may not work, such as an untested `OpenCode` version.
 pub const WARNING: Style = Style::new().fg(Color::Yellow);
 
-/// The Diff column's added count.
+/// The Diff column's added count and a diff's added lines.
 pub const DIFF_ADDED: Style = Style::new().fg(Color::Green);
-/// The Diff column's deleted count.
+/// The Diff column's deleted count and a diff's deleted lines.
 pub const DIFF_DELETED: Style = Style::new().fg(Color::Red);
+/// A diff's `@@` hunk header.
+pub const DIFF_HUNK: Style = Style::new().fg(Color::Cyan);
+/// A diff's file path, above its hunks.
+pub const DIFF_FILE: Style = Style::new().add_modifier(Modifier::BOLD);
 /// The branch row's branch glyph and name.
 pub const BRANCH: Style = Style::new().fg(Color::Magenta);
 /// The branch row's count of changed entries, coloured like a modified file.

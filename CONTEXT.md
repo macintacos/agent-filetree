@@ -74,6 +74,10 @@ result. _Avoid_: Git bar, status bar
 cursor, highlighted, with line numbers. _Avoid_: Preview pane (Pane is already a term),
 viewer, peek
 
+**Diff view**: The preview showing the git diff against HEAD of the node under the tree
+cursor — a file's, or every changed file's under a folder — in place of its contents; `d`
+switches to it and back. _Avoid_: Diff mode, diff pane (Pane is already a term), git view
+
 **Active region**: The tree, the preview or the entered feed, whichever the Move keys act
 on. _Avoid_: Focus (Focus is already a term), active pane, current window
 

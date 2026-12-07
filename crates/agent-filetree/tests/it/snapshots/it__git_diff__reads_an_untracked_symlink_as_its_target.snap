@@ -1,0 +1,26 @@
+---
+source: crates/agent-filetree/tests/it/git_diff.rs
+expression: "diff(&dir.join(\"untracked-link\"))"
+---
+Files {
+    files: [
+        FileDiff {
+            path: "untracked-link",
+            change: Untracked,
+            body: Lines(
+                [
+                    Hunk(
+                        "@@ -0,0 +1 @@",
+                    ),
+                    Added(
+                        "README.md",
+                    ),
+                    Note(
+                        "\\ No newline at end of file",
+                    ),
+                ],
+            ),
+        },
+    ],
+    truncated: false,
+}

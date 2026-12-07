@@ -303,7 +303,7 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::Arc;
 
-    use agent_filetree::preview::{Content, PreviewDone};
+    use agent_filetree::preview::{Content, PreviewDone, PreviewKind};
     use agent_filetree::search::Found;
     use agent_filetree::tree::ScanDone;
     use nix::errno::Errno;
@@ -344,6 +344,7 @@ mod tests {
             .into_iter()
             .map(|name| PreviewDone {
                 path: PathBuf::from(name),
+                kind: PreviewKind::File,
                 content: Arc::new(Content::Binary { len: 1 }),
             })
             .collect();

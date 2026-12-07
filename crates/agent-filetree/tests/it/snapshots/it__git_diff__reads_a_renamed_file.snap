@@ -1,0 +1,18 @@
+---
+source: crates/agent-filetree/tests/it/git_diff.rs
+expression: "diff(&repo.path().join(\"new-name.txt\"))"
+---
+Files {
+    files: [
+        FileDiff {
+            path: "new-name.txt",
+            change: Renamed {
+                from: "old-name.txt",
+            },
+            body: Lines(
+                [],
+            ),
+        },
+    ],
+    truncated: false,
+}

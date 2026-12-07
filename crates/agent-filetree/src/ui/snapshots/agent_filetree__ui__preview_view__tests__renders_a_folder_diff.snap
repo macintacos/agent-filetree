@@ -1,0 +1,26 @@
+---
+source: crates/agent-filetree/src/ui/preview_view.rs
+expression: terminal.backend()
+---
+"+ docs ---------------------------------- diff +"
+"|M docs/logo.png                               |"
+"|binary file                                   |"
+"|                                              |"
+"|R docs/new-name.md                            |"
+"|renamed from docs/old-name.md                 |"
+"|                                              |"
+"|? docs/notes.md                               |"
+"|@@ -0,0 +1 @@                                 |"
+"|+draft                                        |"
+"|                                              |"
+"|D docs/old.md                                 |"
+"|@@ -1 +0,0 @@                                 |"
+"|-gone                                         |"
+"|                                              |"
+"|M docs/readme.md                              |"
+"|@@ -1 +1 @@                                   |"
+"|-old                                          |"
+"|+new                                          |"
+"|\ No newline at end of file                   |"
+"|                                              |"
+"+----------------------------------------------+"

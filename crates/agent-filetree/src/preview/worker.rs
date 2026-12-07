@@ -1,5 +1,6 @@
 //! The preview worker: one thread that debounces jobs, reads and highlights the last (or
-//! decodes it when it is a picture), and caches recent results.
+//! decodes it when it is a picture, or reads its git diff, never cached), and caches recent
+//! file results.
 
 use std::collections::VecDeque;
 use std::fs::{self, File, Metadata};
@@ -10,16 +11,19 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime};
 
-use super::{Content, Highlighter, Start, picture, read_start};
+use super::{Content, Highlighter, PreviewKind, Start, picture, read_start};
+use crate::git_diff;
+use crate::git_status::GitRunner;
 use crate::tree::CancelToken;
 
 /// How many recent previews the worker keeps.
 const CACHE_SIZE: usize = 16;
 
-/// A request to preview one file.
+/// A request to preview one path.
 #[derive(Debug, Clone)]
 pub struct PreviewJob {
     pub path: PathBuf,
+    pub kind: PreviewKind,
     pub cancel: CancelToken,
 }
 
@@ -27,6 +31,7 @@ pub struct PreviewJob {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PreviewDone {
     pub path: PathBuf,
+    pub kind: PreviewKind,
     pub content: Arc<Content>,
 }
 
@@ -40,18 +45,19 @@ pub struct Previewer {
 
 impl Previewer {
     /// Starts the worker, which loads the [`Highlighter`] first, takes jobs until `debounce`
-    /// passes with no newer one, and sends each result on the returned receiver.
+    /// passes with no newer one, and sends each result on the returned receiver. Diff jobs
+    /// read git through `git`.
     ///
     /// Dropping the `Previewer` stops and joins it.
     #[must_use]
-    pub fn spawn(debounce: Duration) -> (Previewer, Receiver<PreviewDone>) {
+    pub fn spawn(debounce: Duration, git: GitRunner) -> (Previewer, Receiver<PreviewDone>) {
         let (jobs, queue) = mpsc::channel();
         let (results, done) = mpsc::channel();
         let shutdown = CancelToken::new();
 
         let worker = {
             let shutdown = shutdown.clone();
-            thread::spawn(move || run_worker(&queue, &results, debounce, &shutdown))
+            thread::spawn(move || run_worker(&queue, &results, debounce, git, &shutdown))
         };
 
         let previewer = Previewer {
@@ -88,6 +94,7 @@ fn run_worker(
     queue: &Receiver<PreviewJob>,
     results: &Sender<PreviewDone>,
     debounce: Duration,
+    git: GitRunner,
     shutdown: &CancelToken,
 ) {
     let highlighter = Highlighter::load();
@@ -98,13 +105,18 @@ fn run_worker(
             continue;
         }
 
-        let Some(content) = preview(&job, &highlighter, &mut cache, shutdown) else {
+        let content = match job.kind {
+            PreviewKind::File => preview(&job, &highlighter, &mut cache, shutdown),
+            PreviewKind::Diff => diff(&job, git, shutdown),
+        };
+        let Some(content) = content else {
             continue;
         };
 
         if results
             .send(PreviewDone {
                 path: job.path,
+                kind: job.kind,
                 content,
             })
             .is_err()
@@ -162,6 +174,21 @@ fn preview(
         cache.insert(job.path.clone(), stamp, Arc::clone(&content));
     }
     Some(content)
+}
+
+/// The diff of the job's path against HEAD, never cached: it changes when the index or HEAD
+/// moves without the file changing. `None` when cancelled.
+fn diff(job: &PreviewJob, git: GitRunner, shutdown: &CancelToken) -> Option<Arc<Content>> {
+    let stop = || job.cancel.is_cancelled() || shutdown.is_cancelled();
+    let content = match git_diff::read(&job.path, git, &stop) {
+        Ok(diff) => Content::from(diff?),
+        Err(error) => {
+            tracing::warn!(error = %format_args!("{error:#}"), path = %job.path.display(), "reading the diff");
+            Content::DiffFailed
+        }
+    };
+
+    Some(Arc::new(content))
 }
 
 /// Reads and highlights the file at `path`, or decodes it when it is a PNG or JPEG, opening
@@ -333,6 +360,7 @@ mod tests {
         let mut cache = Cache::default();
         let job = PreviewJob {
             path: file.clone(),
+            kind: PreviewKind::File,
             cancel: CancelToken::new(),
         };
         let mut preview = || preview(&job, &highlighter, &mut cache, &CancelToken::new()).unwrap();

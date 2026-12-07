@@ -163,6 +163,13 @@ fn inert_line<'a>(
     Line::from(spans)
 }
 
+/// `text` as one line's spans, made inert as [`push_inert`] does from column 0.
+pub(super) fn inert(text: &str, style: Style) -> Vec<Span<'static>> {
+    let mut spans = Vec::new();
+    push_inert(text, style, &mut 0, &mut spans);
+    spans
+}
+
 /// Pushes `text` as spans: printable runs in `style`, control characters as `^X` or `<xx>` in
 /// [`theme::MUTED`], tabs as spaces to the next stop. `column` carries across segments.
 // ponytail: a char counts as one column, so wide characters shift later tab stops; measure with

@@ -1,11 +1,12 @@
-//! The preview: the file under the tree cursor, with line numbers, in a bordered region.
+//! The preview: the file or diff under the tree cursor, in a bordered region.
 
 use agent_filetree::preview::{
-    Content, MAX_BYTES, MAX_PICTURE_BYTES, MAX_PICTURE_PIXELS, Oversize,
+    Content, MAX_BYTES, MAX_PICTURE_BYTES, MAX_PICTURE_PIXELS, Oversize, PreviewKind,
 };
 use agent_filetree::theme::{self, Glyphs};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
+use ratatui::style::Style;
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Widget};
 
@@ -18,13 +19,15 @@ const MIN_NUMBER_WIDTH: usize = 3;
 #[derive(Debug)]
 pub struct PreviewView<'a> {
     pub name: String,
-    /// `None` for a folder or a file still loading.
+    /// `None` for a folder, or a file or diff still loading.
     pub content: Option<&'a Content>,
     /// The first line on screen.
     pub offset: usize,
     /// The highlighted line; `Some` while the preview takes the Move keys.
     pub cursor: Option<usize>,
     pub glyphs: &'static Glyphs,
+    /// Marks the title ` diff ` in the diff view, even while it loads.
+    pub kind: PreviewKind,
 }
 
 /// Where [`PreviewView`] draws its lines, and `ui::draw_preview` a picture, within `area`.
@@ -44,7 +47,17 @@ impl Widget for PreviewView<'_> {
             .border_set(self.glyphs.border)
             .border_style(border)
             .title(format!(" {} ", self.name));
+        if self.kind == PreviewKind::Diff {
+            block =
+                block.title(Line::styled(" diff ", Style::new().fg(theme::ACCENT)).right_aligned());
+        }
         let footer = match self.content {
+            Some(Content::Diff {
+                truncated: true, ..
+            }) => Some(format!(
+                " first {} MiB of the diff ",
+                MAX_BYTES / (1024 * 1024)
+            )),
             Some(Content::Text {
                 truncated: Some(len),
                 ..
@@ -67,7 +80,17 @@ impl Widget for PreviewView<'_> {
         let notice = match self.content {
             // ui::draw_preview draws the picture into the body.
             None | Some(Content::Picture(_)) => return,
-            Some(Content::Text { lines, .. }) => return self.render_lines(lines, inner, buf),
+            Some(Content::Text { lines, .. }) => {
+                let number_width = lines.len().to_string().len().max(MIN_NUMBER_WIDTH);
+                return self.render_lines(lines, Some(number_width), inner, buf);
+            }
+            Some(Content::Diff { lines, .. }) if lines.is_empty() => "no changes".to_owned(),
+            Some(Content::Diff { lines, .. }) => {
+                return self.render_lines(lines, None, inner, buf);
+            }
+            Some(Content::NotARepo) => "not in a git repository".to_owned(),
+            Some(Content::NoCommits) => "no commits yet".to_owned(),
+            Some(Content::DiffFailed) => "can't read the diff".to_owned(),
             Some(Content::Binary { len }) => format!("binary file ({})", format_size(*len)),
             Some(Content::Special) => "not a regular file".to_owned(),
             Some(Content::Unreadable(kind)) => format!("can't read: {kind}"),
@@ -91,10 +114,16 @@ impl Widget for PreviewView<'_> {
 }
 
 impl PreviewView<'_> {
-    /// Draws `lines[offset..]` that fit `area`, each behind its right-aligned line number.
-    fn render_lines(&self, lines: &[Line<'static>], area: Rect, buf: &mut Buffer) {
-        let number_width = lines.len().to_string().len().max(MIN_NUMBER_WIDTH);
-        let gutter = u16::try_from(number_width + 1).unwrap_or(u16::MAX);
+    /// Draws `lines[offset..]` that fit `area`, each behind its line number right-aligned in
+    /// `numbers` columns when it is `Some`.
+    fn render_lines(
+        &self,
+        lines: &[Line<'static>],
+        numbers: Option<usize>,
+        area: Rect,
+        buf: &mut Buffer,
+    ) {
+        let gutter = numbers.map_or(0, |width| u16::try_from(width + 1).unwrap_or(u16::MAX));
         let text_width = area.width.saturating_sub(gutter);
 
         let on_screen = lines
@@ -103,8 +132,10 @@ impl PreviewView<'_> {
             .skip(self.offset)
             .take(usize::from(area.height));
         for (y, (index, line)) in (area.y..).zip(on_screen) {
-            let number = format!("{:>number_width$} ", index + 1);
-            buf.set_stringn(area.x, y, number, usize::from(area.width), theme::MUTED);
+            if let Some(width) = numbers {
+                let number = format!("{:>width$} ", index + 1);
+                buf.set_stringn(area.x, y, number, usize::from(area.width), theme::MUTED);
+            }
             buf.set_line(area.x + gutter, y, line, text_width);
 
             if self.cursor == Some(index) {
@@ -117,9 +148,11 @@ impl PreviewView<'_> {
 #[cfg(test)]
 mod tests {
     use std::io;
+    use std::path::PathBuf;
     use std::sync::LazyLock;
 
-    use agent_filetree::preview::{Content, Highlighter, Oversize, Picture};
+    use agent_filetree::git_diff::{Body, Change, DiffLine, FileDiff, RepoDiff};
+    use agent_filetree::preview::{Content, Highlighter, Oversize, Picture, PreviewKind};
     use agent_filetree::theme::{self, GlyphSet};
     use image::DynamicImage;
     use ratatui::Terminal;
@@ -147,7 +180,137 @@ mod tests {
             offset: 0,
             cursor: None,
             glyphs: GlyphSet::Text.glyphs(),
+            kind: PreviewKind::File,
         }
+    }
+
+    fn render_diff(name: &str, diff: RepoDiff, height: u16) -> Terminal<TestBackend> {
+        let content = Content::from(diff);
+        let view = PreviewView {
+            kind: PreviewKind::Diff,
+            ..view(name, Some(&content))
+        };
+        render(view, 48, height)
+    }
+
+    fn file(path: &str, change: Change, body: Body) -> FileDiff {
+        FileDiff {
+            path: PathBuf::from(path),
+            change,
+            body,
+        }
+    }
+
+    #[test]
+    fn renders_a_file_diff() {
+        let diff = RepoDiff::Files {
+            files: vec![file(
+                "src/main.rs",
+                Change::Modified,
+                Body::Lines(vec![
+                    DiffLine::Hunk("@@ -1,3 +1,3 @@".into()),
+                    DiffLine::Context("fn main() {".into()),
+                    DiffLine::Deleted("    println!(\"hi\");".into()),
+                    DiffLine::Added("    println!(\"hello\");".into()),
+                    DiffLine::Context("}".into()),
+                ]),
+            )],
+            truncated: false,
+        };
+
+        let terminal = render_diff("main.rs", diff, 9);
+
+        insta::assert_debug_snapshot!(terminal.backend().buffer());
+    }
+
+    #[test]
+    fn renders_a_folder_diff() {
+        let hunk = |added: &str| {
+            Body::Lines(vec![
+                DiffLine::Hunk("@@ -0,0 +1 @@".into()),
+                DiffLine::Added(added.into()),
+            ])
+        };
+        let diff = RepoDiff::Files {
+            files: vec![
+                file("docs/logo.png", Change::Modified, Body::Binary),
+                file(
+                    "docs/new-name.md",
+                    Change::Renamed {
+                        from: PathBuf::from("docs/old-name.md"),
+                    },
+                    Body::Lines(vec![]),
+                ),
+                file("docs/notes.md", Change::Untracked, hunk("draft")),
+                file(
+                    "docs/old.md",
+                    Change::Deleted,
+                    Body::Lines(vec![
+                        DiffLine::Hunk("@@ -1 +0,0 @@".into()),
+                        DiffLine::Deleted("gone".into()),
+                    ]),
+                ),
+                file(
+                    "docs/readme.md",
+                    Change::Modified,
+                    Body::Lines(vec![
+                        DiffLine::Hunk("@@ -1 +1 @@".into()),
+                        DiffLine::Deleted("old".into()),
+                        DiffLine::Added("new".into()),
+                        DiffLine::Note("\\ No newline at end of file".into()),
+                    ]),
+                ),
+            ],
+            truncated: false,
+        };
+
+        let terminal = render_diff("docs", diff, 22);
+
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn shows_no_changes() {
+        let diff = RepoDiff::Files {
+            files: vec![],
+            truncated: false,
+        };
+
+        let terminal = render_diff("README.md", diff, 6);
+
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn notes_a_truncated_diff() {
+        let diff = RepoDiff::Files {
+            files: vec![file(
+                "big.log",
+                Change::Modified,
+                Body::Lines(vec![
+                    DiffLine::Hunk("@@ -1 +1 @@".into()),
+                    DiffLine::Added("a".into()),
+                ]),
+            )],
+            truncated: true,
+        };
+
+        let terminal = render_diff("big.log", diff, 6);
+
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn notes_a_failed_diff() {
+        let content = Content::DiffFailed;
+        let view = PreviewView {
+            kind: PreviewKind::Diff,
+            ..view(".git", Some(&content))
+        };
+
+        let terminal = render(view, 48, 6);
+
+        insta::assert_snapshot!(terminal.backend());
     }
 
     fn render(view: PreviewView, width: u16, height: u16) -> Terminal<TestBackend> {

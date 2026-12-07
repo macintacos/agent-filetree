@@ -1,0 +1,40 @@
+---
+source: crates/agent-filetree/tests/it/git_diff.rs
+expression: "diff(&dir.join(\"src\"))"
+---
+Files {
+    files: [
+        FileDiff {
+            path: "src/main.rs",
+            change: Modified,
+            body: Lines(
+                [
+                    Hunk(
+                        "@@ -1 +1,2 @@",
+                    ),
+                    Context(
+                        "fn main() {}",
+                    ),
+                    Added(
+                        "// edited",
+                    ),
+                ],
+            ),
+        },
+        FileDiff {
+            path: "src/new.rs",
+            change: Untracked,
+            body: Lines(
+                [
+                    Hunk(
+                        "@@ -0,0 +1 @@",
+                    ),
+                    Added(
+                        "pub fn new() {}",
+                    ),
+                ],
+            ),
+        },
+    ],
+    truncated: false,
+}
