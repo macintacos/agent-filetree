@@ -17,6 +17,18 @@ const PATCH_FILES: &str = r#"{"created":1796585600000,"type":"session.created","
 {"created":1796585600003,"type":"session.tool.success","location":{"directory":"/work/control/sandbox"},"data":{"sessionID":"ses_patch","id":"call_patch","metadata":{"files":[{"file":"new.txt","status":"added"},{"file":"old.txt","status":"deleted"},{"file":"src/a.ts","status":"modified"},{"file":"lib/b.ts","status":"modified"}]}}}
 "#;
 
+const PADDED_MOVE: &str = r#"{"created":1796585600000,"type":"session.created","location":{"directory":"/work/control/sandbox"},"data":{"sessionID":"ses_patch","location":{"directory":"/work/control/sandbox"}}}
+{"created":1796585600001,"type":"session.tool.input.started","location":{"directory":"/work/control/sandbox"},"data":{"sessionID":"ses_patch","id":"call_patch","name":"patch"}}
+{"created":1796585600002,"type":"session.tool.called","location":{"directory":"/work/control/sandbox"},"data":{"sessionID":"ses_patch","id":"call_patch","input":{"patchText":"*** Begin Patch\n*** Update File:  src/b.ts \n*** Move to: lib/b.ts \n@@\n-1\n+2\n*** End Patch\n"}}}
+{"created":1796585600003,"type":"session.tool.success","location":{"directory":"/work/control/sandbox"},"data":{"sessionID":"ses_patch","id":"call_patch","metadata":{"files":[{"file":"lib/b.ts","status":"modified"}]}}}
+"#;
+
+const PATCH_WITHOUT_FILE_NAMES: &str = r#"{"created":1796585600000,"type":"session.created","location":{"directory":"/work/control/sandbox"},"data":{"sessionID":"ses_patch","location":{"directory":"/work/control/sandbox"}}}
+{"created":1796585600001,"type":"session.tool.input.started","location":{"directory":"/work/control/sandbox"},"data":{"sessionID":"ses_patch","id":"call_patch","name":"patch"}}
+{"created":1796585600002,"type":"session.tool.called","location":{"directory":"/work/control/sandbox"},"data":{"sessionID":"ses_patch","id":"call_patch","input":{"patchText":"*** Begin Patch\n*** Add File: new.txt\n+x\n*** End Patch\n"}}}
+{"created":1796585600003,"type":"session.tool.success","location":{"directory":"/work/control/sandbox"},"data":{"sessionID":"ses_patch","id":"call_patch","metadata":{"files":[{"status":"added"}]}}}
+"#;
+
 const AFTER_MOVE: &str = r#"{"created":1796585800000,"type":"session.tool.input.started","data":{"sessionID":"ses_db3290abeffeJeez6mkvLQ8U2t","id":"call_after_move","name":"read"}}
 {"created":1796585800001,"type":"session.tool.called","data":{"sessionID":"ses_db3290abeffeJeez6mkvLQ8U2t","id":"call_after_move","input":{"path":"notes.txt"}}}
 "#;
@@ -39,6 +51,7 @@ const UNKNOWN: &str = r#"42
 
 const ROOT: &str = "ses_db3297924ffeWC96RoA7FhAJf5";
 const CHILD: &str = "ses_db32970aeffekwGySXZ5XsauGl";
+const SANDBOX: &str = "/work/control/sandbox";
 
 fn lines(jsonl: &str) -> impl Iterator<Item = Value> + '_ {
     jsonl
@@ -54,13 +67,21 @@ fn replay(adapter: &mut Adapter, jsonl: &str) -> Vec<Activity> {
 }
 
 fn sandbox(path: &str) -> PathBuf {
-    PathBuf::from("/work/control/sandbox").join(path)
+    Path::new(SANDBOX).join(path)
 }
 
-fn ended(activity: &[Activity]) -> Vec<&Activity> {
+fn rejected(activity: &[Activity]) -> Vec<&Activity> {
     activity
         .iter()
-        .filter(|a| !matches!(a.phase, Phase::Started | Phase::Succeeded))
+        .filter(|a| matches!(a.phase, Phase::Failed | Phase::Denied))
+        .collect()
+}
+
+fn phase_paths(activity: &[Activity], phase: Phase) -> Vec<(Vec<PathBuf>, Option<WriteKind>)> {
+    activity
+        .iter()
+        .filter(|a| a.phase == phase)
+        .map(|a| (a.paths.clone(), a.write_kind))
         .collect()
 }
 
@@ -108,9 +129,36 @@ fn splits_a_patch_into_one_write_per_file() {
 }
 
 #[test]
+fn patch_headers_are_read_with_surrounding_whitespace_trimmed() {
+    let activity = replay(&mut Adapter::default(), PADDED_MOVE);
+
+    assert_eq!(
+        phase_paths(&activity, Phase::Started),
+        [(vec![sandbox("src/b.ts"), sandbox("lib/b.ts")], None)]
+    );
+    assert_eq!(
+        phase_paths(&activity, Phase::Succeeded),
+        [(
+            vec![sandbox("src/b.ts"), sandbox("lib/b.ts")],
+            Some(WriteKind::Moved)
+        )]
+    );
+}
+
+#[test]
+fn a_patch_whose_files_name_no_path_still_succeeds_with_its_started_paths() {
+    let activity = replay(&mut Adapter::default(), PATCH_WITHOUT_FILE_NAMES);
+
+    assert_eq!(
+        phase_paths(&activity, Phase::Succeeded),
+        [(vec![sandbox("new.txt")], None)]
+    );
+}
+
+#[test]
 fn a_guard_rejection_is_denied_with_its_message() {
     let edit = replay(&mut Adapter::default(), S5_EDIT);
-    let edit = ended(&edit);
+    let edit = rejected(&edit);
     assert_eq!(edit.len(), 1);
     assert_eq!(edit[0].tool, "patch");
     assert_eq!(edit[0].call_id, "call_ddf1994f65744775802f40fcabbeb3a7");
@@ -122,7 +170,7 @@ fn a_guard_rejection_is_denied_with_its_message() {
     assert_eq!(edit[0].error, None);
 
     let write_shell = replay(&mut Adapter::default(), S5_WRITE_SHELL);
-    let write_shell: Vec<_> = ended(&write_shell)
+    let write_shell: Vec<_> = rejected(&write_shell)
         .into_iter()
         .map(|a| {
             (
@@ -161,7 +209,13 @@ fn relative_paths_follow_a_moved_session() {
     let after = replay(&mut adapter, AFTER_MOVE);
 
     assert_ne!(before.len(), 0);
-    assert!(before.iter().all(|a| a.location == sandbox("")));
+    assert_eq!(
+        before
+            .iter()
+            .map(|a| a.location.as_path())
+            .collect::<Vec<_>>(),
+        vec![Path::new(SANDBOX); before.len()]
+    );
     let last = after.last().unwrap();
     assert_eq!((last.tool.as_str(), last.phase), ("read", Phase::Started));
     assert_eq!(
@@ -179,11 +233,12 @@ fn subagent_calls_carry_their_root_session() {
     let grandchild = replay(&mut adapter, GRANDCHILD);
 
     let child: Vec<_> = s1.iter().filter(|a| a.session_id == CHILD).collect();
-    assert_eq!(child.len(), 8);
-    assert!(
+    assert_eq!(
         child
             .iter()
-            .all(|a| a.root_session_id == ROOT && a.parent_session_id.as_deref() == Some(ROOT))
+            .map(|a| (a.root_session_id.as_str(), a.parent_session_id.as_deref()))
+            .collect::<Vec<_>>(),
+        vec![(ROOT, Some(ROOT)); 8]
     );
     assert_eq!(grandchild.len(), 1);
     assert_eq!(grandchild[0].root_session_id, ROOT);
@@ -216,13 +271,20 @@ fn unknown_events_and_tools_replay_without_error() {
             ("call_frob", Phase::Succeeded, "frobnicate", Kind::Other, 0),
         ]
     );
-    assert!(unknown.iter().all(|a| a.location == Path::new("/work/x")));
+    assert_eq!(
+        unknown
+            .iter()
+            .map(|a| a.location.as_path())
+            .collect::<Vec<_>>(),
+        [Path::new("/work/x"); 2]
+    );
 }
 
 #[test]
 fn a_reconnect_signals_a_gap_since_the_last_event() {
     let mut adapter = Adapter::default();
 
+    let _ = adapter.event(&json!({"type": "session.archived", "created": 500, "data": {}}));
     assert_eq!(adapter.connected(1_000), None);
     let _ = adapter.event(&json!({"type": "session.archived", "created": 1_500, "data": {}}));
     assert_eq!(

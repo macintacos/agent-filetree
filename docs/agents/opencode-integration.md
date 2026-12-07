@@ -20,7 +20,8 @@ These rules govern the OpenCode adapter in the Rust crates, the reporter plugin 
   ends the call. All four share `data.id`.
 - **Resolve the root session from `session.created`.** A child session's `session.created`
   carries `parentID` and arrives before the child's first tool event, so the adapter ties
-  the child to its root live. Fall back to `session.get` when the event was missed.
+  the child to its root live. Fall back to `session.get` when the event was missed
+  (EXC-2461; until then the adapter treats such a session as its own root).
 - **Filter by session family yourself.** The server-sent events (SSE) stream isn't scoped
   by directory, so the companion keeps only events whose session belongs to the followed
   root's family.

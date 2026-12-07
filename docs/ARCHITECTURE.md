@@ -59,7 +59,8 @@ inside the companion binary as the `opencode` module, `src/opencode.rs` and
 silence as a dead stream, and sends every event and each change of connection state:
 connected, reconnecting or no service. `opencode::Client` sends authenticated requests to
 the service's other routes. `opencode::Adapter` turns the events into Activity and each
-reconnect into a Gap; EXC-2468 feeds them to the store.
+reconnect into a Gap; EXC-2468 feeds them to the store, EXC-2460 classifies shell
+commands, and EXC-2461 backfills sessions whose `session.created` was missed.
 
 ## Reporter plugin: `plugins/opencode/reporter`
 

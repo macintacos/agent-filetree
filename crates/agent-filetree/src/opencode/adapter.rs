@@ -1,49 +1,88 @@
+//! Maps `OpenCode`'s event stream to [`Activity`].
+//!
+//! A call joins its events on `data.id` and starts at `session.tool.called`, once its input is
+//! known. A session first seen mid-stream is its own root. Unknown tool ids map to `other` and
+//! unmapped event types to nothing, each logged once. A `patch` success gives one write per
+//! file, with moves read from the patch text.
+
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use agent_filetree_core::{Activity, Agent, Gap, Kind, Phase, WriteKind};
 use serde_json::Value;
 
-const KNOWN_TOOLS: [&str; 9] = [
-    "read",
-    "write",
-    "edit",
-    "patch",
-    "shell",
-    "grep",
-    "glob",
-    "subagent",
-    "todowrite",
-];
-
-/// Joins `OpenCode`'s tool events into Activity and ties each session to its root.
+/// Joins `OpenCode`'s tool events into [`Activity`] and ties each session to its root.
+///
+/// Feed it every [`Update::Event`](super::Update::Event) in order, and call
+/// [`Adapter::connected`] on each [`ConnectionState::Connected`](super::ConnectionState::Connected).
+/// It does no I/O.
 #[derive(Debug, Default)]
 pub struct Adapter {
+    /// Every session seen, keyed by session id.
     sessions: HashMap<String, Session>,
     /// Calls between `session.tool.input.started` and their end, keyed by `data.id`.
     calls: HashMap<String, Call>,
-    /// Event types and tool ids already logged as unknown.
+    /// Event types and tool ids already logged as unmapped.
     reported: HashSet<String>,
-    /// When the last event was created, or the stream last connected (epoch ms).
+    /// When the last event was created or the stream last connected, whichever came last
+    /// (epoch ms); `None` until the stream first connects.
     last_seen: Option<u64>,
 }
 
 #[derive(Debug, Clone)]
 struct Session {
+    /// `None` until an event names the directory; the session's calls map to nothing until then.
     dir: Option<PathBuf>,
+    /// The id of the session at the top of this one's subagent tree.
     root: String,
+    /// The id of the session that spawned this one.
     parent: Option<String>,
+}
+
+/// A tool id the adapter maps; any other id is `Other` and becomes an `other` activity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tool {
+    Read,
+    Write,
+    Edit,
+    Patch,
+    Shell,
+    Grep,
+    Glob,
+    Subagent,
+    Todowrite,
+    Other,
+}
+
+impl Tool {
+    fn parse(name: &str) -> Self {
+        match name {
+            "read" => Self::Read,
+            "write" => Self::Write,
+            "edit" => Self::Edit,
+            "patch" => Self::Patch,
+            "shell" => Self::Shell,
+            "grep" => Self::Grep,
+            "glob" => Self::Glob,
+            "subagent" => Self::Subagent,
+            "todowrite" => Self::Todowrite,
+            _ => Self::Other,
+        }
+    }
 }
 
 #[derive(Debug)]
 struct Call {
     session: String,
-    tool: String,
+    /// The tool id as sent, for [`Activity::tool`].
+    name: String,
+    tool: Tool,
     input: Value,
 }
 
 /// One tool event, with the call and session it belongs to.
-struct Ended<'a> {
+#[derive(Debug)]
+struct CallEvent<'a> {
     id: &'a str,
     call: &'a Call,
     session: &'a Session,
@@ -53,7 +92,7 @@ struct Ended<'a> {
 
 impl Adapter {
     /// Notes that the stream connected at `now` (epoch ms). The first connection gives `None`;
-    /// each later one follows an outage and gives the Gap since the last event seen.
+    /// each later one follows an outage and gives the [`Gap`] since the last event seen.
     pub fn connected(&mut self, now: u64) -> Option<Gap> {
         let gap = self.last_seen.map(|from| Gap {
             agent: Agent::Opencode,
@@ -65,19 +104,25 @@ impl Adapter {
         gap
     }
 
-    /// The Activity `event` starts or ends; most events map to none.
+    /// The [`Activity`] `event` starts or ends; most events map to none. Also tracks each
+    /// session's directory and root, and the time the next [`Gap`] starts from.
     pub fn event(&mut self, event: &Value) -> Vec<Activity> {
-        if let Some(created) = event["created"].as_u64() {
-            self.last_seen = Some(created);
+        let created = event["created"].as_u64();
+        if let Some(seen) = self.last_seen.as_mut()
+            && let Some(created) = created
+        {
+            *seen = created;
         }
+        let at = created.unwrap_or(0);
 
         let Some(data) = event.get("data").filter(|data| data.is_object()) else {
             return Vec::new();
         };
-        let kind = event["type"].as_str().unwrap_or_default();
-        let at = event["created"].as_u64().unwrap_or(0);
+        let event_type = event["type"].as_str().unwrap_or_default();
         let envelope_dir = event["location"]["directory"].as_str();
 
+        // A session first seen mid-stream, its session.created missed, is its own root until
+        // EXC-2461 backfills it.
         if let Some(sid) = data["sessionID"].as_str()
             && let Some(dir) = envelope_dir
         {
@@ -86,7 +131,7 @@ impl Adapter {
                 .or_insert_with(|| own_root(sid, Some(dir.into())));
         }
 
-        match kind {
+        match event_type {
             "session.created" => {
                 self.session_created(data, envelope_dir);
                 Vec::new()
@@ -100,9 +145,12 @@ impl Adapter {
                 Vec::new()
             }
             "session.tool.called" => self.tool_called(data, at).into_iter().collect(),
-            "session.tool.success" | "session.tool.failed" => self.tool_ended(kind, data, at),
+            "session.tool.success" => self.tool_ended(data, at, succeeded),
+            "session.tool.failed" => self.tool_ended(data, at, failed),
             _ => {
-                self.report(kind, "unmapped OpenCode event type");
+                if self.report(event_type) {
+                    tracing::info!(event_type, "unmapped OpenCode event type");
+                }
                 Vec::new()
             }
         }
@@ -146,22 +194,24 @@ impl Adapter {
     }
 
     fn input_started(&mut self, data: &Value) {
-        let (Some(id), Some(session), Some(tool)) = (
+        let (Some(id), Some(session), Some(name)) = (
             data["id"].as_str(),
             data["sessionID"].as_str(),
             data["name"].as_str(),
         ) else {
             return;
         };
-        if !KNOWN_TOOLS.contains(&tool) {
-            self.report(tool, "unknown OpenCode tool");
+        let tool = Tool::parse(name);
+        if tool == Tool::Other && self.report(name) {
+            tracing::info!(tool = name, "unmapped OpenCode tool");
         }
 
         self.calls.insert(
             id.to_owned(),
             Call {
                 session: session.to_owned(),
-                tool: tool.to_owned(),
+                name: name.to_owned(),
+                tool,
                 input: Value::Null,
             },
         );
@@ -171,68 +221,59 @@ impl Adapter {
         let id = data["id"].as_str()?;
         let call = self.calls.get_mut(id)?;
         call.input = data["input"].clone();
+        let call = &*call;
 
-        let call = &self.calls[id];
-        let session = self.sessions.get(&call.session)?;
-        let dir = session.dir.as_deref()?;
-        let ended = Ended {
-            id,
-            call,
-            session,
-            dir,
-            at,
-        };
-
-        Some(ended.activity(Phase::Started, input_paths(call, dir)))
+        let event = CallEvent::new(id, call, &self.sessions, at)?;
+        Some(event.activity(Phase::Started, input_paths(call, event.dir)))
     }
 
-    fn tool_ended(&mut self, kind: &str, data: &Value, at: u64) -> Vec<Activity> {
+    /// Forgets the call `data` ends and maps the end with `map`.
+    fn tool_ended(
+        &mut self,
+        data: &Value,
+        at: u64,
+        map: fn(&CallEvent, &Value) -> Vec<Activity>,
+    ) -> Vec<Activity> {
         let Some(id) = data["id"].as_str() else {
             return Vec::new();
         };
         let Some(call) = self.calls.remove(id) else {
             return Vec::new();
         };
-        let Some(session) = self.sessions.get(&call.session) else {
-            return Vec::new();
-        };
-        let Some(dir) = session.dir.as_deref() else {
-            return Vec::new();
-        };
-        let ended = Ended {
-            id,
-            call: &call,
-            session,
-            dir,
-            at,
-        };
 
-        if kind == "session.tool.failed" {
-            return vec![ended.failed(&data["error"])];
-        }
-        if call.tool == "patch"
-            && let Some(files) = data["metadata"]["files"].as_array()
-            && !files.is_empty()
-        {
-            return patch_writes(&ended, files);
-        }
-        let paths = found_paths(&call.tool, data).unwrap_or_else(|| input_paths(&call, dir));
-
-        vec![ended.activity(Phase::Succeeded, paths)]
+        CallEvent::new(id, &call, &self.sessions, at)
+            .map_or_else(Vec::new, |event| map(&event, data))
     }
 
-    fn report(&mut self, name: &str, message: &'static str) {
-        if self.reported.insert(name.to_owned()) {
-            tracing::info!(name, message);
-        }
+    /// Whether `name` is reported for the first time.
+    fn report(&mut self, name: &str) -> bool {
+        self.reported.insert(name.to_owned())
     }
 }
 
-impl Ended<'_> {
+impl<'a> CallEvent<'a> {
+    fn new(
+        id: &'a str,
+        call: &'a Call,
+        sessions: &'a HashMap<String, Session>,
+        at: u64,
+    ) -> Option<Self> {
+        let session = sessions.get(&call.session)?;
+        let dir = session.dir.as_deref()?;
+
+        Some(Self {
+            id,
+            call,
+            session,
+            dir,
+            at,
+        })
+    }
+
     fn activity(&self, phase: Phase, paths: Vec<PathBuf>) -> Activity {
-        let command = (self.call.tool == "shell")
-            .then(|| self.call.input["command"].as_str())
-            .flatten();
+        let command = self.call.input["command"]
+            .as_str()
+            .filter(|_| self.call.tool == Tool::Shell);
 
         Activity {
             agent: Agent::Opencode,
@@ -242,8 +283,8 @@ impl Ended<'_> {
             agent_id: None,
             agent_type: None,
             call_id: self.id.to_owned(),
-            tool: self.call.tool.clone(),
-            kind: kind(&self.call.tool, &self.call.input),
+            tool: self.call.name.clone(),
+            kind: kind(self.call.tool, &self.call.input),
             write_kind: None,
             git_action: None,
             paths,
@@ -256,20 +297,43 @@ impl Ended<'_> {
             at: self.at,
         }
     }
+}
 
-    fn failed(&self, error: &Value) -> Activity {
-        let message = error["message"].as_str().map(str::to_owned);
-        let mut activity = self.activity(Phase::Failed, input_paths(self.call, self.dir));
-
-        if error["type"] == "permission.rejected" {
-            activity.phase = Phase::Denied;
-            activity.reason = message;
-        } else {
-            activity.error = message;
+// Free functions rather than methods, so each coerces to `tool_ended`'s higher-ranked fn pointer.
+fn succeeded(event: &CallEvent, data: &Value) -> Vec<Activity> {
+    if event.call.tool == Tool::Patch {
+        let files = data["metadata"]["files"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice);
+        let writes = patch_writes(event, files);
+        if !writes.is_empty() {
+            return writes;
         }
-
-        activity
     }
+    let paths =
+        found_paths(event.call.tool, data).unwrap_or_else(|| input_paths(event.call, event.dir));
+
+    vec![event.activity(Phase::Succeeded, paths)]
+}
+
+fn failed(event: &CallEvent, data: &Value) -> Vec<Activity> {
+    let error = &data["error"];
+    let message = error["message"].as_str().map(str::to_owned);
+    let paths = input_paths(event.call, event.dir);
+
+    let activity = if error["type"] == "permission.rejected" {
+        Activity {
+            reason: message,
+            ..event.activity(Phase::Denied, paths)
+        }
+    } else {
+        Activity {
+            error: message,
+            ..event.activity(Phase::Failed, paths)
+        }
+    };
+
+    vec![activity]
 }
 
 fn own_root(sid: &str, dir: Option<PathBuf>) -> Session {
@@ -280,12 +344,12 @@ fn own_root(sid: &str, dir: Option<PathBuf>) -> Session {
     }
 }
 
-fn kind(tool: &str, input: &Value) -> Kind {
+fn kind(tool: Tool, input: &Value) -> Kind {
     match tool {
-        "read" => Kind::Read,
-        "write" | "edit" | "patch" => Kind::Write,
-        "grep" | "glob" => Kind::Search,
-        "shell" => {
+        Tool::Read => Kind::Read,
+        Tool::Write | Tool::Edit | Tool::Patch => Kind::Write,
+        Tool::Grep | Tool::Glob => Kind::Search,
+        Tool::Shell => {
             let first = input["command"]
                 .as_str()
                 .and_then(|command| command.split_whitespace().next());
@@ -295,27 +359,25 @@ fn kind(tool: &str, input: &Value) -> Kind {
                 Kind::Shell
             }
         }
-        _ => Kind::Other,
+        Tool::Subagent | Tool::Todowrite | Tool::Other => Kind::Other,
     }
 }
 
 fn input_paths(call: &Call, dir: &Path) -> Vec<PathBuf> {
-    match call.tool.as_str() {
-        "read" | "write" | "edit" => call.input["path"]
+    match call.tool {
+        Tool::Read | Tool::Write | Tool::Edit => call.input["path"]
             .as_str()
             .map(|path| dir.join(path))
             .into_iter()
             .collect(),
-        "patch" => patch_text(&call.input)
+        Tool::Patch => patch_text(&call.input)
             .lines()
-            .filter_map(|line| {
-                let line = line.strip_prefix(' ').unwrap_or(line);
-                let line = line.strip_suffix(' ').unwrap_or(line);
-                patch_header(line)
-            })
-            .map(|path| dir.join(path))
+            .filter_map(patch_header)
+            .map(|(_, path)| dir.join(path))
             .collect(),
-        _ => Vec::new(),
+        Tool::Shell | Tool::Grep | Tool::Glob | Tool::Subagent | Tool::Todowrite | Tool::Other => {
+            Vec::new()
+        }
     }
 }
 
@@ -323,38 +385,63 @@ fn patch_text(input: &Value) -> &str {
     input["patchText"].as_str().unwrap_or_default()
 }
 
-/// The path a patch's file header names: `*** Add File:`, `Delete File:`, `Update File:` or
-/// `Move to:`.
-fn patch_header(line: &str) -> Option<&str> {
-    ["Add File: ", "Delete File: ", "Update File: ", "Move to: "]
-        .iter()
-        .find_map(|header| line.strip_prefix("*** ")?.strip_prefix(header))
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Header {
+    Add,
+    Delete,
+    Update,
+    MoveTo,
+}
+
+/// A patch line's file header and the path it names, trimmed as `OpenCode` trims them.
+fn patch_header(line: &str) -> Option<(Header, &str)> {
+    // Only one leading space is stripped: trimming more would match hunk context lines.
+    let rest = line
+        .strip_prefix(' ')
+        .unwrap_or(line)
+        .trim_end()
+        .strip_prefix("*** ")?;
+
+    [
+        ("Add File: ", Header::Add),
+        ("Delete File: ", Header::Delete),
+        ("Update File: ", Header::Update),
+        ("Move to: ", Header::MoveTo),
+    ]
+    .into_iter()
+    .find_map(|(prefix, header)| Some((header, rest.strip_prefix(prefix)?.trim())))
 }
 
 /// One succeeded write per file `OpenCode` reports. A move is reported once, at its destination,
 /// as `modified`, so the patch text's `Update File:` / `Move to:` pair recovers its source.
-fn patch_writes(ended: &Ended, files: &[Value]) -> Vec<Activity> {
-    let lines: Vec<&str> = patch_text(&ended.call.input).lines().collect();
-    let moves: Vec<(PathBuf, PathBuf)> = lines
-        .windows(2)
-        .filter_map(|pair| {
-            let from = pair[0].strip_prefix("*** Update File: ")?;
-            let to = pair[1].strip_prefix("*** Move to: ")?;
-            Some((ended.dir.join(from), ended.dir.join(to)))
+fn patch_writes(event: &CallEvent, files: &[Value]) -> Vec<Activity> {
+    let headers: Vec<_> = patch_text(&event.call.input)
+        .lines()
+        .map(patch_header)
+        .collect();
+    let moves: Vec<(PathBuf, PathBuf)> = headers
+        .array_windows()
+        .filter_map(|pair| match pair {
+            [Some((Header::Update, from)), Some((Header::MoveTo, to))] => {
+                Some((event.dir.join(from), event.dir.join(to)))
+            }
+            _ => None,
         })
         .collect();
 
     files
         .iter()
         .filter_map(|entry| {
-            let file = ended.dir.join(entry["file"].as_str()?);
+            let file = event.dir.join(entry["file"].as_str()?);
             let (paths, write_kind) = match moves.iter().find(|(_, to)| *to == file) {
                 Some((from, to)) => (vec![from.clone(), to.clone()], Some(WriteKind::Moved)),
                 None => (vec![file], write_kind(&entry["status"])),
             };
-            let mut activity = ended.activity(Phase::Succeeded, paths);
-            activity.write_kind = write_kind;
-            Some(activity)
+
+            Some(Activity {
+                write_kind,
+                ..event.activity(Phase::Succeeded, paths)
+            })
         })
         .collect()
 }
@@ -369,28 +456,33 @@ fn write_kind(status: &Value) -> Option<WriteKind> {
 }
 
 /// The files a `grep` or `glob` success lists; `None` for every other tool.
-fn found_paths(tool: &str, data: &Value) -> Option<Vec<PathBuf>> {
-    let text: Vec<&str> = data["content"]
+fn found_paths(tool: Tool, data: &Value) -> Option<Vec<PathBuf>> {
+    let lines = data["content"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|part| part["text"].as_str())
-        .collect();
-    let text = text.join("\n");
-    let lines = text.split('\n');
+        .flat_map(|text| text.split('\n'));
 
     let paths = match tool {
-        "grep" => lines
+        Tool::Grep => lines
             .filter(|line| line.starts_with(|c: char| !c.is_whitespace()))
             .filter_map(|line| line.strip_suffix(':'))
             .filter(|path| path.starts_with('/'))
             .map(PathBuf::from)
             .collect(),
-        "glob" => lines
+        Tool::Glob => lines
             .filter(|line| line.starts_with('/'))
             .map(PathBuf::from)
             .collect(),
-        _ => return None,
+        Tool::Read
+        | Tool::Write
+        | Tool::Edit
+        | Tool::Patch
+        | Tool::Shell
+        | Tool::Subagent
+        | Tool::Todowrite
+        | Tool::Other => return None,
     };
 
     Some(paths)
