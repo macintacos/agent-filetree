@@ -10,7 +10,7 @@ Walk this router as a checklist: edit every doc whose exit matches your change.
 docs: Edit every doc the change affects
   agent entry file: rules every change needs > agents-md
   domain terms > context
-  what the project is, for newcomers > readme
+  what the project is, install, keys, config, troubleshooting > readme
   the contributor front door > contributing
   the docs index > docs-readme
   the system map and its modules > architecture
@@ -71,9 +71,11 @@ change with it. Its pointer file says when and how to edit it.
 - **`CONTEXT.md`**: the domain glossary, read by agents and contributors. It holds the
   project's own terms, one or two sentences each, and the words to avoid. Code, docs and
   ADRs that use a new term change with it. See [context](references/context.md).
-- **`README.md`**: what agent-filetree is, for anyone landing on the repo. It holds the
-  project summary and pointers onward. A new install or usage step changes it alongside
-  `docs/DEVELOPMENT.md`. See [readme](references/readme.md).
+- **`README.md`**: the front page and user guide, for anyone landing on the repo or
+  installing the companion. It holds what agent-filetree is, install and plugin
+  registration, the try-it route, every key, every config key, and troubleshooting. A new
+  install step, key action, config key or user-visible error changes it alongside
+  `docs/keys.md` or `docs/config.md`. See [readme](references/readme.md).
 - **`CONTRIBUTING.md`**: the contributor front door, for anyone about to change the repo.
   It holds the setup commands, the everyday tasks and links into `docs/`. A changed setup
   command or everyday task changes it alongside `docs/DEVELOPMENT.md`, and so does moving

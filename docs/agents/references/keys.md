@@ -21,7 +21,7 @@ How to edit it:
   description or a default key; it doesn't check the order or the headings.
 - Never end a row outside the action tables with an action's name in backticks: the test
   takes the first row whose last cell is that name as the action's row.
-- Change `docs/config.md` § Key actions in the same change.
+- Change `docs/config.md` § Key actions and `README.md` § Keys in the same change.
 - Link the key notation in `docs/config.md`; don't repeat it.
 
 After the edit, run `mise run lint`.

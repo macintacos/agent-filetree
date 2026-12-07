@@ -1,39 +1,315 @@
 # agent-filetree
 
-A live file tree that follows your AI coding agent's reads, edits and commits, in a split
-pane beside OpenCode (Claude Code next)
+agent-filetree is a live file tree that sits in a Rex split beside OpenCode and follows
+what your coding agent reads, edits and runs. It is for people who run OpenCode inside
+Rex, the terminal it splits panes in. It works with OpenCode today; Claude Code support
+isn't built yet.
 
-## Usage
+## What it does
 
-With the reporter plugin loaded (`mise run install`, then `mise run try`; see
-`docs/DEVELOPMENT.md` § Try it or § Loading the plugins), `/filetree`, the `<leader>d`
-keybind (`ctrl+x`, then `d`) or the palette entry "Toggle file tree" opens the companion
-in a split to the right of the OpenCode pane, and closes it on the next use. The split
-opens without taking focus: move between the panes with Rex's own pane-focus keys. It
-needs Rex for now; elsewhere the command shows a toast saying so. To change the keybind,
-set the command id `agent-filetree.toggle` in OpenCode's keybind config.
+- Follows the focused OpenCode session, and re-roots the tree when you switch sessions.
+- Shimmers the rows the agent is touching, and badges every file it touched.
+- Shows an activity feed of the agent's recent work, and a git status line.
+- Shows each file's git status, and a row for the current branch.
+- Searches file names and file contents.
+- Keeps a jump list of recent folders.
+- Previews the file under the cursor, its git diff, and inline images.
+- Marks files, copies their paths, sends them to the agent as context, and guards them
+  from agent edits.
+- Opens a file in your editor, or a shell, in a Rex split.
 
-The companion follows the session its pane shows: switching sessions re-roots the tree at
-that session's folder. Run by hand, without `--pane`, it follows the most recently active
-root session under `--root`. Its header shows the session's short id (or "no session"),
-the connection to OpenCode, and OpenCode's version, flagged `untested` when it isn't
-2.4.5.
+## Install
 
-The reporter takes three plugin options. An invalid value falls back to its default.
+You need:
+
+- Rex: the toggle opens the companion in a Rex split.
+- OpenCode 2.4.5. Other versions run, but the companion's header flags them `untested`.
+- [rustup](https://rustup.rs): `rust-toolchain.toml` pins the Rust version.
+- Optionally, [mise](https://mise.jdx.dev), for `mise run install` and `mise run try`.
+
+Then:
+
+1. Clone the repo, and keep the clone where it is, because OpenCode loads the plugins from
+   it:
+
+   ```bash
+   git clone https://github.com/macintacos/agent-filetree.git
+   cd agent-filetree
+   ```
+
+2. Install the companion with mise, which also prints both plugin directories:
+
+   ```bash
+   mise run install
+   ```
+
+   Or, without mise:
+
+   ```bash
+   cargo install --locked --path crates/agent-filetree
+   ```
+
+3. Put cargo's bin directory, `~/.cargo/bin` or `$CARGO_INSTALL_ROOT/bin`, on your `PATH`,
+   including the `PATH` OpenCode starts with.
+
+4. Check the install:
+
+   ```bash
+   agent-filetree --version
+   ```
+
+   It prints `agent-filetree 0.1.0`.
+
+## Register the plugins
+
+agent-filetree has two OpenCode plugins in the clone. The reporter is a TUI plugin, which
+the OpenCode terminal UI (TUI) loads from `cli.json`. The guards plugin is a server
+plugin, which your OpenCode service, the long-running OpenCode server your TUIs attach to,
+loads from `opencode.jsonc`. `opencode plugin add` installs only npm and Git packages, so
+add each plugin's directory to its file by hand.
+
+### The reporter
+
+The reporter is required: it gives you `/filetree`. Add the clone's absolute
+`plugins/opencode/reporter` directory to `plugins` in your global `cli.json`,
+`${XDG_CONFIG_HOME:-~/.config}/opencode/cli.json`:
+
+```json
+{
+  "plugins": ["/path/to/agent-filetree/plugins/opencode/reporter"]
+}
+```
+
+OpenCode ignores a project's `cli.json`, so use the global one. Start a new OpenCode TUI
+to load the plugin.
+
+To set options, write the entry as an object:
+
+```json
+{
+  "plugins": [
+    {
+      "package": "/path/to/agent-filetree/plugins/opencode/reporter",
+      "options": { "autoOpen": true }
+    }
+  ]
+}
+```
+
+The reporter takes three options. An invalid value falls back to its default.
 
 - `autoOpen` (default `false`): open the companion once when a TUI starts.
 - `ratio` (default `30`): the companion's share of the pane's width, in percent, an
   integer from 1 to 99.
 - `command` (default `agent-filetree`): the companion program, an absolute path or a name
-  found on the TUI's `PATH`. When it is not found, the toggle shows a toast instead of
-  opening a split.
+  on the TUI's `PATH`.
 
-## Development
+### The guards plugin
 
-Needs [mise](https://mise.jdx.dev) and [rustup](https://rustup.rs): `rust-toolchain.toml`
-pins Rust, `mise.toml` pins everything else.
+The guards plugin is optional: it denies the agent's edits to the paths you guard with
+`x`. Add the clone's absolute `plugins/opencode/guards` directory to `plugins` in
+`${XDG_CONFIG_HOME:-~/.config}/opencode/opencode.jsonc`:
+
+```json
+{
+  "plugins": ["/path/to/agent-filetree/plugins/opencode/guards"]
+}
+```
+
+Use the global file, not a project's, because OpenCode gives each directory its own plugin
+instance. Restart your OpenCode service to load it.
+
+## Try it without registering
+
+In a Rex pane, from the clone, run:
 
 ```bash
-mise run setup # tools, git hooks, Cargo and Bun dependencies
-mise run check # everything CI runs
+mise run try
 ```
+
+It opens an OpenCode TUI on your usual OpenCode service, with the reporter loaded through
+`OPENCODE_CLI_CONFIG_CONTENT`. It writes no config. It refuses when `agent-filetree` isn't
+on `PATH`, or when your `opencode` CLI's version differs from your service's.
+
+Without mise, run the same thing by hand, with your clone's path:
+
+```bash
+OPENCODE_CLI_CONFIG_CONTENT='{"plugins":["/path/to/agent-filetree/plugins/opencode/reporter"]}' opencode
+```
+
+Run it with the same `opencode` your service runs. Then type `/filetree`. You can't try
+guards this way, because a server plugin loads only into the service.
+
+## Usage
+
+`/filetree`, `<leader>d` (`ctrl+x`, then `d`) or "Toggle file tree" in OpenCode's command
+palette opens the companion in a split to the right of the OpenCode pane, and closes it on
+the next use. The split opens without focus, so move between the panes with Rex's
+pane-focus keys. To remap the toggle, set the command id `agent-filetree.toggle` in
+OpenCode's keybind config.
+
+The companion follows the session its pane shows, and re-roots at that session's folder.
+Its header shows the session's short id (or "no session"), the connection to OpenCode, and
+OpenCode's version, flagged `untested` when it isn't 2.4.5.
+
+## Keys
+
+The companion takes vim-style keys. Each table gives an action's default keys, what it
+does, and the action's name, which you use to remap it.
+
+### Move
+
+| Keys | Does | Action |
+| --- | --- | --- |
+| `j` | move down | `down` |
+| `k` | move up | `up` |
+| `gg` | go to the first row | `top` |
+| `G` | go to the last row | `bottom` |
+| `<C-d>` | half a page down | `half_page_down` |
+| `<C-u>` | half a page up | `half_page_up` |
+| `<C-e>` | scroll down | `scroll_down` |
+| `<C-y>` | scroll up | `scroll_up` |
+
+### Tree
+
+| Keys | Does | Action |
+| --- | --- | --- |
+| `h` | collapse, or go to parent | `close_node` |
+| `l`, `<CR>` | expand, or preview the file | `open` |
+| `-` | root one folder up | `navigate_up` |
+| `zi` | jump to a recent folder | `jump` |
+| `e` | edit in a split below | `edit` |
+| `t` | shell in a split below | `shell` |
+| `gx` | open with the default app | `default_app` |
+| `<Space>` | Quick Look | `quick_look` |
+
+### Folds
+
+| Keys | Does | Action |
+| --- | --- | --- |
+| `zc` | close the fold | `fold_close` |
+| `zo` | open the fold | `fold_open` |
+| `za` | toggle the fold | `fold_toggle` |
+| `zR` | expand all | `expand_all` |
+| `zM` | collapse all | `collapse_all` |
+| `zA` | toggle auto-collapse | `toggle_auto_collapse` |
+
+### Sort
+
+| Keys | Does | Action |
+| --- | --- | --- |
+| `on` | sort by name | `sort_by_name` |
+| `og` | sort by git status | `sort_by_git_status` |
+| `om` | sort by modified | `sort_by_modified` |
+
+### Preview
+
+| Keys | Does | Action |
+| --- | --- | --- |
+| `P` | show or hide the preview | `toggle_preview` |
+| `d` | switch the preview to the git diff and back | `toggle_diff` |
+| `<Tab>`, `<C-w>w` | switch tree and preview | `switch_region` |
+
+### Search
+
+| Keys | Does | Action |
+| --- | --- | --- |
+| `/` | search names | `search` |
+| `n` | next match | `search_next` |
+| `N` | previous match | `search_prev` |
+| `g/` | search contents | `grep` |
+| `<C-r>` | in / and g/: toggle regex | `search_regex` |
+| `<C-f>` | in / and g/: only this folder | `search_folder` |
+
+### Marks
+
+| Keys | Does | Action |
+| --- | --- | --- |
+| `v` | mark or unmark the row | `mark` |
+| `V` | start a marked range | `mark_range` |
+| `J` | extend the range down | `extend_down` |
+| `K` | extend the range up | `extend_up` |
+| `<Esc>` | clear every mark | `clear_marks` |
+| `y` | copy the relative path | `yank_relative` |
+| `Y` | copy the absolute path | `yank_absolute` |
+| `a` | send to the agent as context | `send_context` |
+| `A` | clear the agent's context | `clear_context` |
+| `x` | guard or unguard from edits | `toggle_guard` |
+
+### Feed
+
+| Keys | Does | Action |
+| --- | --- | --- |
+| `F` | show or hide the feed | `toggle_feed` |
+| `<C-w>+` | grow the feed | `feed_taller` |
+| `<C-w>-` | shrink the feed | `feed_shorter` |
+| `<C-w>j` | enter or leave the feed | `enter_feed` |
+
+### General
+
+| Keys | Does | Action |
+| --- | --- | --- |
+| `?` | show the keys | `help` |
+| `q`, `<C-c>` | quit | `quit` |
+
+`?` shows these keys in the companion. [docs/keys.md](docs/keys.md) adds counts, the keys
+of the search prompts, the jump picker and the feed, the mouse, and how to remap a key.
+
+## Configuration
+
+The companion reads `${XDG_CONFIG_HOME:-~/.config}/agent-filetree/config.toml`. Every key
+is optional. A bad key or value stops the companion before it draws, and the error names
+the file, line and key. For example:
+
+```toml
+[keymap]
+down = ["j", "<Down>"]
+
+[preview]
+position = "below"
+```
+
+- [`keymap.<action>`](docs/config.md#config-keys) (default: each action's default keys): a
+  list of key sequences for one action.
+- [`theme.glyphs`](docs/config.md#config-keys) (default `"auto"`) and
+  [`tree.columns`](docs/config.md#config-keys) (default `size`, `lines`, `modified` and
+  `git`): accepted and checked, but they change nothing yet.
+- [`feed.height`](docs/config.md#config-keys) (default `5`): the feed's height in rows.
+- [`shimmer.enabled`](docs/config.md#config-keys) (default `true`): shimmer the rows the
+  agent is touching.
+- [`auto_collapse.enabled`](docs/config.md#config-keys) (default `false`): close the
+  folders the agent's activity opened, once it stops touching them.
+- [`auto_collapse.delay_seconds`](docs/config.md#config-keys) (default `10`): the seconds
+  after the agent's last touch before auto-collapse closes a folder.
+- [`preview.position`](docs/config.md#config-keys) (default `"auto"`): put the preview
+  beside the tree or below it.
+- [`editor.command`](docs/config.md#config-keys) (default `"nvim"`): the editor `e` opens.
+
+[docs/config.md](docs/config.md) is the full reference.
+
+## Troubleshooting
+
+- **"The file tree needs Rex for now: run OpenCode in a Rex pane."** OpenCode isn't
+  running in a Rex pane. Start it in one. The companion's `e` and `t` also need Rex.
+- **"Couldn't open the file tree: agent-filetree isn't on PATH."** Add cargo's bin
+  directory to the `PATH` OpenCode starts with, or set the reporter's `command` option to
+  the binary's absolute path.
+- **The header says `no OpenCode service`.** The companion finds OpenCode through
+  `${XDG_STATE_HOME:-~/.local/state}/opencode/service.json`, and that file doesn't exist.
+  Start OpenCode. The companion keeps retrying.
+- **The header says `reconnecting`.** The service file names a server that no longer
+  answers. Restart your OpenCode service. The companion rereads the file on every attempt.
+- **The tree stopped following after OpenCode was killed.** A killed TUI leaves a stale
+  socket, `${XDG_STATE_HOME:-~/.local/state}/agent-filetree/block_<uuid>.sock`, behind.
+  Start OpenCode again in that pane: the reporter replaces the socket, and the companion
+  reconnects. `nc -U` on the socket prints what the pane publishes.
+
+The companion's logs are in `${XDG_STATE_HOME:-~/.local/state}/agent-filetree/logs/`.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+MIT. See [LICENSE](LICENSE).

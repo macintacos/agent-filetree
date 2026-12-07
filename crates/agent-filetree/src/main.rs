@@ -448,6 +448,7 @@ mod tests {
     }
 
     const KEYS_DOC: &str = include_str!("../../../docs/keys.md");
+    const README: &str = include_str!("../../../README.md");
 
     /// Asserts `doc` has a table row for every key action: a line whose last cell is the
     /// action's name in backticks, holding its overlay description and each default key.
@@ -478,6 +479,7 @@ mod tests {
     #[test]
     fn every_action_is_in_the_keys_docs() {
         assert_lists_every_action("docs/keys.md", KEYS_DOC);
+        assert_lists_every_action("README.md", README);
     }
 
     fn assert_default<T: Section + PartialEq + std::fmt::Debug>(text: &str) {
