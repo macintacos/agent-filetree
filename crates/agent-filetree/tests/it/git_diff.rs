@@ -118,9 +118,13 @@ fn reading_a_diff_leaves_the_index_untouched() {
         .set_modified(SystemTime::now() - Duration::from_secs(60))
         .unwrap();
 
-    diff(dir);
+    let shown = diff(dir);
 
     assert!(fs::read(dir.join(".git/index")).unwrap() == index);
+    let RepoDiff::Files { files, .. } = shown else {
+        panic!("not files");
+    };
+    assert!(files.iter().all(|file| file.path != Path::new("README.md")));
 }
 
 #[test]
@@ -131,4 +135,87 @@ fn a_stopped_read_returns_none() {
         git_diff::read(repo.path(), commits::run_git, &|| true).unwrap(),
         None
     );
+}
+
+#[test]
+fn a_folder_matches_whole_path_components() {
+    let repo = fixture_repo();
+    let dir = repo.path();
+    fs::create_dir(dir.join("src2")).unwrap();
+    fs::write(dir.join("src2/x"), "x\n").unwrap();
+    ok(dir, &["add", "src2/x"]);
+
+    assert_eq!(
+        diff(&dir.join("src")),
+        RepoDiff::Files {
+            files: vec![],
+            truncated: false
+        }
+    );
+}
+
+#[test]
+fn a_folder_shows_a_rename_out_of_it() {
+    let repo = fixture_repo();
+    let dir = repo.path();
+    ok(dir, &["mv", "src/main.rs", "moved.rs"]);
+
+    let RepoDiff::Files { files, .. } = diff(&dir.join("src")) else {
+        panic!("not files");
+    };
+    assert_eq!(
+        files.iter().map(|file| &file.path).collect::<Vec<_>>(),
+        [Path::new("moved.rs")]
+    );
+}
+
+#[test]
+fn a_large_untracked_file_is_marked_truncated() {
+    let repo = fixture_repo();
+    let dir = repo.path();
+    fs::copy(dir.join("large.txt"), dir.join("large-copy.txt")).unwrap();
+
+    let RepoDiff::Files { truncated, .. } = diff(&dir.join("large-copy.txt")) else {
+        panic!("not files");
+    };
+    assert!(truncated);
+}
+
+#[test]
+fn reads_an_untracked_symlink_as_its_target() {
+    let repo = fixture_repo();
+    let dir = repo.path();
+    std::os::unix::fs::symlink("README.md", dir.join("untracked-link")).unwrap();
+
+    insta::assert_debug_snapshot!(diff(&dir.join("untracked-link")));
+}
+
+#[test]
+fn a_symlinked_folder_is_diffed_as_the_link() {
+    let repo = fixture_repo();
+    let dir = repo.path();
+    std::os::unix::fs::symlink("src", dir.join("src-link")).unwrap();
+    fs::write(dir.join("src/main.rs"), "edited\n").unwrap();
+
+    let RepoDiff::Files { files, .. } = diff(&dir.join("src-link")) else {
+        panic!("not files");
+    };
+    assert_eq!(
+        files.iter().map(|file| &file.path).collect::<Vec<_>>(),
+        [Path::new("src-link")]
+    );
+}
+
+#[test]
+fn an_untracked_nested_repo_is_left_out() {
+    let repo = fixture_repo();
+    let dir = repo.path();
+    fs::create_dir(dir.join("nested")).unwrap();
+    ok(&dir.join("nested"), &["init", "-q", "."]);
+    fs::write(dir.join("nested/x"), "x\n").unwrap();
+
+    let RepoDiff::Files { files, .. } = diff(dir) else {
+        panic!("not files");
+    };
+    assert!(files.iter().all(|file| file.path != Path::new("nested/")));
 }

@@ -1,5 +1,5 @@
-//! Showing and hiding the preview, keeping it on the file under the tree cursor, and moving
-//! the keys between the tree and the preview.
+//! Showing and hiding the preview, keeping it on the node under the tree cursor, switching
+//! it to that node's git diff, and moving the keys between the tree and the preview.
 
 use std::fmt;
 use std::num::NonZeroUsize;
@@ -31,7 +31,7 @@ const TOGGLE_DIFF: Action = Action {
     name: "toggle_diff",
     default_keys: &["d"],
     group: "Preview",
-    description: "switch the preview between the file and its git diff",
+    description: "switch the preview to the git diff and back",
 };
 /// The key actions this module performs.
 pub(super) const ACTIONS: &[&Action] = &[&TOGGLE_PREVIEW, &TOGGLE_DIFF, &SWITCH_REGION];
@@ -98,6 +98,9 @@ pub(super) struct PreviewState {
     target: Option<Target>,
     /// The next job for the loop to submit.
     request: Option<PreviewJob>,
+    /// The latest diff refresh asked for the loaded target, set until `clear()` cancels it;
+    /// while set, each refresh result for that target is shown, so the newest one wins.
+    refreshing: Option<CancelToken>,
     view: View,
     /// Draws pictures in the terminal's image protocol; half-blocks until main.rs asks.
     picker: Picker,
@@ -110,6 +113,7 @@ impl PreviewState {
             kind: PreviewKind::File,
             target: None,
             request: None,
+            refreshing: None,
             view: View::new(),
             picker: Picker::halfblocks(),
         }
@@ -118,6 +122,9 @@ impl PreviewState {
     /// Forgets the file shown and stops any job in flight; the view keeps its height.
     fn clear(&mut self) {
         if let Some(Target::Loading { cancel, .. }) = self.target.take() {
+            cancel.cancel();
+        }
+        if let Some(cancel) = self.refreshing.take() {
             cancel.cancel();
         }
         self.request = None;
@@ -300,13 +307,7 @@ impl App {
         }
 
         self.preview.clear();
-        let cancel = CancelToken::new();
-        self.preview.request = Some(PreviewJob {
-            path: path.clone(),
-            kind: PreviewKind::File,
-            cancel: cancel.clone(),
-        });
-        self.preview.target = Some(Target::Loading { path, line, cancel });
+        self.request(path, PreviewKind::File, line);
     }
 
     /// Shows the preview and moves the keys into it.
@@ -347,8 +348,9 @@ impl App {
     }
 
     /// Points a visible preview at the tree cursor's node: a file or a resolving symlink is
-    /// requested, a folder or a broken link is named with nothing to load. Leaves the
-    /// preview as it is when it already names that node.
+    /// requested, a folder or a broken link is named with nothing to load; in the diff view,
+    /// any node's diff is requested. Leaves the preview as it is when it already names that
+    /// node.
     fn follow_cursor(&mut self) {
         if self.preview.mode == Mode::Hidden {
             return;
@@ -361,7 +363,7 @@ impl App {
 
         if self.preview.kind == PreviewKind::Diff {
             self.preview.clear();
-            self.request_diff(path);
+            self.request(path, PreviewKind::Diff, None);
             return;
         }
 
@@ -382,51 +384,53 @@ impl App {
         }
     }
 
-    /// Queues a diff job for `path` and waits on it.
-    fn request_diff(&mut self, path: PathBuf) {
+    /// Queues a `kind` job for `path` and waits on it, to put the cursor on `line`.
+    fn request(&mut self, path: PathBuf, kind: PreviewKind, line: Option<NonZeroUsize>) {
+        let cancel = CancelToken::new();
+        self.preview.request = Some(PreviewJob {
+            path: path.clone(),
+            kind,
+            cancel: cancel.clone(),
+        });
+        self.preview.target = Some(Target::Loading { path, line, cancel });
+    }
+
+    /// Asks again for the diff on screen, which stays shown until the new one lands; says
+    /// whether it queued a job.
+    pub(super) fn refresh_diff(&mut self) -> bool {
+        if self.preview.kind != PreviewKind::Diff {
+            return false;
+        }
+        let Some(Target::Loaded { path, .. }) = &self.preview.target else {
+            return false;
+        };
+
         let cancel = CancelToken::new();
         self.preview.request = Some(PreviewJob {
             path: path.clone(),
             kind: PreviewKind::Diff,
             cancel: cancel.clone(),
         });
-        self.preview.target = Some(Target::Loading {
-            path,
-            line: None,
-            cancel,
-        });
-    }
-
-    /// Asks again for the diff on screen, which stays shown until the new one lands; says
-    /// whether it queued a job.
-    // ponytail: the refresh's token is never cancelled; keep it in PreviewState and cancel it
-    // in `clear()` if stale refreshes ever show.
-    pub(super) fn refresh_diff(&mut self) -> Flow {
-        if self.preview.kind != PreviewKind::Diff {
-            return Flow::Continue;
+        if let Some(older) = self.preview.refreshing.replace(cancel) {
+            older.cancel();
         }
-        let Some(Target::Loaded { path, .. }) = &self.preview.target else {
-            return Flow::Continue;
-        };
 
-        self.preview.request = Some(PreviewJob {
-            path: path.clone(),
-            kind: PreviewKind::Diff,
-            cancel: CancelToken::new(),
-        });
-
-        Flow::Redraw
+        true
     }
 
-    /// Shows a loaded file or diff when it is still the one the preview waits on, or
-    /// refreshes the one it shows; a stale result is dropped.
+    /// Shows a loaded file or diff when it is still the one the preview waits on, or the
+    /// refresh of the diff it shows; a stale result is dropped.
     pub(super) fn apply_preview(&mut self, done: PreviewDone) -> Flow {
         if done.kind != self.preview.kind {
             return Flow::Continue;
         }
         let (path, line, refresh) = match &self.preview.target {
             Some(Target::Loading { path, line, .. }) => (path, *line, false),
-            Some(Target::Loaded { path, line, .. }) => (path, *line, true),
+            Some(Target::Loaded { path, line, .. })
+                if self.preview.refreshing.is_some() && done.kind == PreviewKind::Diff =>
+            {
+                (path, *line, true)
+            }
             _ => return Flow::Continue,
         };
         if *path != done.path {
@@ -434,13 +438,14 @@ impl App {
         }
 
         let len = done.content.line_count();
-        match line {
-            _ if refresh => {
-                let cursor = self.preview.view.cursor();
-                self.preview.view.move_to(cursor, len);
+        if refresh {
+            let cursor = self.preview.view.cursor();
+            self.preview.view.move_to(cursor, len);
+        } else {
+            match line {
+                Some(line) => center_on(&mut self.preview.view, line, len),
+                None => self.preview.view.move_to(0, len),
             }
-            Some(line) => center_on(&mut self.preview.view, line, len),
-            None => self.preview.view.move_to(0, len),
         }
         let image = match &*done.content {
             Content::Picture(picture) => Some(Box::new(ImageState(
@@ -798,6 +803,72 @@ pub(super) mod tests {
         assert_eq!(flow_for_event(&mut app, read, &fs), Flow::Redraw);
 
         assert_eq!(diff_request(&mut app), path);
+        assert_eq!(app.preview_content().map(Content::line_count), Some(3));
+    }
+
+    /// Loads 100 diff lines for the cursor file into a 10-row preview, puts its cursor on
+    /// line 6, then queues a refresh; returns the path and the refresh's job.
+    fn refreshing_diff(app: &mut App, fs: &test_fs::MemFs) -> (PathBuf, PreviewJob) {
+        feed(app, "7jd", fs);
+        let path = diff_request(app);
+        app.set_preview_viewport(10);
+        app.apply_preview(diff_done(path.clone(), 100));
+        feed(app, "l5j", fs);
+        assert!(app.refresh_diff());
+        let job = app.take_preview_request().expect("a refresh");
+        (path, job)
+    }
+
+    #[test]
+    fn a_landed_refresh_keeps_the_preview_cursor() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        let (path, _) = refreshing_diff(&mut app, &fs);
+
+        assert_eq!(app.apply_preview(diff_done(path, 50)), Flow::Redraw);
+
+        assert_eq!(app.preview_cursor(), 5);
+        assert_eq!(app.preview_content().map(Content::line_count), Some(50));
+    }
+
+    #[test]
+    fn the_newest_of_two_refreshes_shows() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        let (path, first) = refreshing_diff(&mut app, &fs);
+
+        assert!(app.refresh_diff());
+        app.take_preview_request().expect("a second refresh");
+        assert!(first.cancel.is_cancelled());
+
+        app.apply_preview(diff_done(path.clone(), 50));
+        app.apply_preview(diff_done(path, 70));
+        assert_eq!(app.preview_content().map(Content::line_count), Some(70));
+    }
+
+    #[test]
+    fn moving_on_cancels_a_refresh_and_drops_its_result() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        let (path, job) = refreshing_diff(&mut app, &fs);
+
+        feed(&mut app, "<Tab>j", &fs);
+        app.take_preview_request();
+
+        assert!(job.cancel.is_cancelled());
+        assert_eq!(app.apply_preview(diff_done(path, 50)), Flow::Continue);
+    }
+
+    #[test]
+    fn a_repeat_result_for_the_loaded_file_is_ignored() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        feed(&mut app, "P7j", &fs);
+        let path = cursor_path(&app);
+        app.take_preview_request();
+        app.apply_preview(done(path.clone(), 3));
+
+        assert_eq!(app.apply_preview(done(path, 9)), Flow::Continue);
         assert_eq!(app.preview_content().map(Content::line_count), Some(3));
     }
 

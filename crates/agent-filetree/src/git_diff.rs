@@ -1,10 +1,11 @@
 //! Reads a file's or folder's git diff against HEAD, with plumbing only so the index stays
 //! untouched.
 
-use std::fs::File;
+use std::fs::{self, File};
+use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::git_status::{GitRunner, path_from};
+use crate::git_status::{GitRunner, path_from, show_prefix};
 use crate::preview::{MAX_BYTES, Start, read_start};
 
 /// What `d` shows for one path.
@@ -22,27 +23,42 @@ pub enum RepoDiff {
     },
 }
 
+/// One changed file at or under the diffed path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileDiff {
-    /// Repo-relative.
+    /// Repo-relative; a rename's new path.
     pub path: PathBuf,
     pub change: Change,
     pub body: Body,
 }
 
+/// How the file differs from HEAD.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Change {
     Modified,
+    /// New in the index.
     Added,
     Deleted,
-    Renamed { from: PathBuf },
+    /// `from` is repo-relative.
+    Renamed {
+        from: PathBuf,
+    },
+    /// Not in the index; the body is the whole file as added.
     Untracked,
 }
 
+/// The file's hunks, or why there are none; `Lines` is empty for a rename with no content
+/// change.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Body {
     Lines(Vec<DiffLine>),
     Binary,
+    /// An untracked file that could not be read.
+    Unreadable(io::ErrorKind),
+    /// An untracked path that is neither a regular file nor a symlink.
+    NotAFile,
+    /// A path `GitRunner`'s `&str` arguments cannot carry.
+    NotUtf8,
 }
 
 /// One patch line, without its `+`/`-`/space marker.
@@ -53,12 +69,15 @@ pub enum DiffLine {
     Added(String),
     Deleted(String),
     Context(String),
-    /// `\ No newline at end of file`, `old mode …`/`new mode …`, or a read failure.
+    /// `\ No newline at end of file`, `old mode …` or `new mode …`.
     Note(String),
 }
 
-/// The diff of `path` against HEAD, staged and unstaged changes together, with untracked
-/// files as wholly added; `Ok(None)` once `stop` returns true.
+/// The diff of `path`, a file or a folder, against HEAD, staged and unstaged changes
+/// together, with untracked files as wholly added; `Ok(None)` once `stop` returns true.
+///
+/// Costs two git calls to list the changes, then one per changed tracked file, in path
+/// order until [`MAX_BYTES`] of lines are read.
 ///
 /// # Errors
 ///
@@ -68,18 +87,16 @@ pub fn read(
     git: GitRunner,
     stop: &dyn Fn() -> bool,
 ) -> anyhow::Result<Option<RepoDiff>> {
-    let (dir, name) = if path.is_dir() {
+    let is_dir = fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir());
+    let (dir, name) = if is_dir {
         (path, None)
     } else {
         (path.parent().unwrap_or(path), path.file_name())
     };
 
-    // --no-optional-locks: a rewritten index reaches the watcher as a git change and asks for
-    // another read.
-    let Ok(prefix) = git(dir, &["--no-optional-locks", "rev-parse", "--show-prefix"]) else {
+    let Some(prefix) = show_prefix(dir, git) else {
         return Ok(Some(RepoDiff::NotARepo));
     };
-    let prefix = path_from(prefix.strip_suffix(b"\n").unwrap_or(&prefix));
     let target = name.map_or_else(|| prefix.clone(), |name| prefix.join(name));
 
     // ponytail: an unborn branch shows a notice; diff against the empty tree if wanted.
@@ -98,6 +115,50 @@ pub fn read(
         return Ok(Some(RepoDiff::NoCommits));
     }
 
+    let mut entries = tracked(dir, git, &target)?;
+    entries.extend(untracked(dir, git, &prefix, name)?);
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let mut files = Vec::new();
+    let mut budget = MAX_BYTES;
+    let mut truncated = false;
+    for (path, change) in entries {
+        if budget == 0 {
+            truncated = true;
+            break;
+        }
+        if stop() {
+            return Ok(None);
+        }
+
+        let (mut body, cut) = if change == Change::Untracked {
+            let rel = path.strip_prefix(&prefix).unwrap_or(&path);
+            untracked_body(&dir.join(rel))
+        } else {
+            let from = match &change {
+                Change::Renamed { from } => Some(from.as_path()),
+                _ => None,
+            };
+            (tracked_body(dir, git, &path, from)?, false)
+        };
+        if change == Change::Modified && body == Body::Lines(Vec::new()) {
+            // Only the stat changed.
+            continue;
+        }
+
+        let left = fit_to_budget(&mut body, budget);
+        truncated |= cut || left.is_none();
+        files.push(FileDiff { path, change, body });
+        let Some(left) = left else { break };
+        budget = left;
+    }
+
+    Ok(Some(RepoDiff::Files { files, truncated }))
+}
+
+/// The changed tracked files at or under `target`, or renamed from under it.
+fn tracked(dir: &Path, git: GitRunner, target: &Path) -> anyhow::Result<Vec<(PathBuf, Change)>> {
+    // Repo-wide, then filtered: a pathspec would hide a rename's other side from -M.
     // Plumbing: porcelain diff refreshes the index even under --no-optional-locks.
     let name_status = git(
         dir,
@@ -111,56 +172,45 @@ pub fn read(
             "--",
         ],
     )?;
-    let mut files = Vec::new();
-    // ponytail: one diff-index call per changed file; batch them if a folder with hundreds of
-    // changes lags.
-    for (change, path) in parse_name_status(&name_status) {
-        let from = match &change {
-            Change::Renamed { from } => Some(from.as_path()),
-            _ => None,
-        };
-        if !path.starts_with(&target) && !from.is_some_and(|from| from.starts_with(&target)) {
-            continue;
-        }
-        if stop() {
-            return Ok(None);
-        }
-        let body = tracked_body(dir, git, &path, from)?;
-        if change == Change::Modified && body == Body::Lines(Vec::new()) {
-            // Only the stat changed.
-            continue;
-        }
-        files.push(FileDiff { path, change, body });
-    }
 
-    let pathspec = name.map(|name| format!(":(literal){}", name.to_string_lossy()));
-    let mut args = vec![
-        "--no-optional-locks",
-        "ls-files",
-        "--others",
-        "--exclude-standard",
-        "-z",
-    ];
-    if let Some(pathspec) = &pathspec {
-        args.extend(["--", pathspec]);
-    }
-    let untracked = git(dir, &args)?;
-    for rel in untracked.split(|&b| b == 0).filter(|rel| !rel.is_empty()) {
-        if stop() {
-            return Ok(None);
-        }
-        let rel = path_from(rel);
-        files.push(FileDiff {
-            path: prefix.join(&rel),
-            change: Change::Untracked,
-            body: untracked_body(&dir.join(&rel)),
-        });
-    }
+    Ok(parse_name_status(&name_status)
+        .into_iter()
+        .filter(|(change, path)| {
+            path.starts_with(target)
+                || matches!(change, Change::Renamed { from } if from.starts_with(target))
+        })
+        .map(|(change, path)| (path, change))
+        .collect())
+}
 
-    files.sort_by(|a, b| a.path.cmp(&b.path));
-    let (files, truncated) = within_max_bytes(files);
+/// The untracked files at or under `dir`, or `name` alone inside it, repo-relative.
+fn untracked(
+    dir: &Path,
+    git: GitRunner,
+    prefix: &Path,
+    name: Option<&std::ffi::OsStr>,
+) -> anyhow::Result<Vec<(PathBuf, Change)>> {
+    // ls-files lists only under its working folder, relative to it, so a folder needs no
+    // pathspec and a file's is filtered here, which also takes names that are not UTF-8.
+    let output = git(
+        dir,
+        &[
+            "--no-optional-locks",
+            "ls-files",
+            "--others",
+            "--exclude-standard",
+            "-z",
+        ],
+    )?;
 
-    Ok(Some(RepoDiff::Files { files, truncated }))
+    Ok(output
+        .split(|&b| b == 0)
+        // A trailing `/` marks a nested repo.
+        .filter(|rel| !rel.is_empty() && !rel.ends_with(b"/"))
+        .map(path_from)
+        .filter(|rel| name.is_none_or(|name| rel.as_os_str() == name))
+        .map(|rel| (prefix.join(rel), Change::Untracked))
+        .collect())
 }
 
 /// `git diff-index -z --name-status -M` output, repo-relative; statuses other than
@@ -173,12 +223,13 @@ pub fn parse_name_status(output: &[u8]) -> Vec<(Change, PathBuf)> {
     while let Some(status) = fields.next() {
         let change = match status.first() {
             None => continue,
-            Some(b'R' | b'C') => {
-                let from = path_from(fields.next().unwrap_or_default());
-                let to = path_from(fields.next().unwrap_or_default());
-                if status[0] == b'R' {
-                    entries.push((Change::Renamed { from }, to));
-                }
+            Some(b'R') => Change::Renamed {
+                from: path_from(fields.next().unwrap_or_default()),
+            },
+            // Copies are skipped.
+            Some(b'C') => {
+                fields.next();
+                fields.next();
                 continue;
             }
             Some(b'M' | b'T') => Change::Modified,
@@ -195,16 +246,20 @@ pub fn parse_name_status(output: &[u8]) -> Vec<(Change, PathBuf)> {
     entries
 }
 
-/// One file's `git diff-index -p` output: file meta before the first hunk is dropped, except
-/// mode lines (kept as notes) and git's binary notice.
+/// One file's `git diff-index -p` output: file meta before each section's first hunk is
+/// dropped, except mode lines (kept as notes) and git's binary notice.
 #[must_use]
 pub fn parse_patch(patch: &[u8]) -> Body {
     let mut lines = Vec::new();
     let mut in_hunks = false;
 
-    let patch = patch.strip_suffix(b"\n").unwrap_or(patch);
-    for line in patch.split(|&b| b == b'\n').filter(|_| !patch.is_empty()) {
-        let line = String::from_utf8_lossy(line);
+    let patch = String::from_utf8_lossy(patch);
+    for line in patch.split_terminator('\n') {
+        // A type change is two sections, a deletion then an addition.
+        if line.starts_with("diff --git ") {
+            in_hunks = false;
+            continue;
+        }
         if line.starts_with("@@") {
             in_hunks = true;
         }
@@ -213,17 +268,20 @@ pub fn parse_patch(patch: &[u8]) -> Body {
                 return Body::Binary;
             }
             if line.starts_with("old mode ") || line.starts_with("new mode ") {
-                lines.push(DiffLine::Note(line.into_owned()));
+                lines.push(DiffLine::Note(line.to_owned()));
             }
             continue;
         }
-        let rest = line.get(1..).unwrap_or_default().to_owned();
-        lines.push(match line.as_bytes().first() {
-            Some(b'@') => DiffLine::Hunk(line.into_owned()),
-            Some(b'+') => DiffLine::Added(rest),
-            Some(b'-') => DiffLine::Deleted(rest),
-            Some(b'\\') => DiffLine::Note(line.into_owned()),
-            _ => DiffLine::Context(rest),
+        lines.push(if line.starts_with('@') {
+            DiffLine::Hunk(line.to_owned())
+        } else if line.starts_with('\\') {
+            DiffLine::Note(line.to_owned())
+        } else if let Some(rest) = line.strip_prefix('+') {
+            DiffLine::Added(rest.to_owned())
+        } else if let Some(rest) = line.strip_prefix('-') {
+            DiffLine::Deleted(rest.to_owned())
+        } else {
+            DiffLine::Context(line.get(1..).unwrap_or_default().to_owned())
         });
     }
 
@@ -238,16 +296,16 @@ fn tracked_body(
     from: Option<&Path>,
 ) -> anyhow::Result<Body> {
     // ponytail: GitRunner takes &str arguments; widen it to OsStr if non-UTF-8 paths matter.
-    let pathspec = |path: &Path| path.to_str().map(|path| format!(":(top,literal){path}"));
-    let (Some(to), Some(from)) = (
-        pathspec(path),
-        from.map_or(Some(None), |from| pathspec(from).map(Some)),
-    ) else {
-        return Ok(Body::Lines(vec![DiffLine::Note(
-            "can't diff a path that is not UTF-8".into(),
-        )]));
+    let Some(pathspecs) = std::iter::once(path)
+        .chain(from)
+        .map(|path| path.to_str().map(|path| format!(":(top,literal){path}")))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return Ok(Body::NotUtf8);
     };
 
+    // ponytail: run_git buffers the whole patch before the budget cuts it; stream it if one
+    // huge file's diff matters.
     let mut args = vec![
         "--no-optional-locks",
         "diff-index",
@@ -255,18 +313,38 @@ fn tracked_body(
         "-M",
         "HEAD",
         "--",
-        &to,
     ];
-    args.extend(from.as_deref());
+    args.extend(pathspecs.iter().map(String::as_str));
     Ok(parse_patch(&git(dir, &args)?))
 }
 
-/// An untracked file as a patch that adds every line.
-fn untracked_body(file: &Path) -> Body {
-    let text = match File::open(file).and_then(|mut file| read_start(&mut file)) {
-        Ok(Start::Binary) => return Body::Binary,
-        Ok(Start::Text { text, .. }) => text,
-        Err(error) => return Body::Lines(vec![DiffLine::Note(error.kind().to_string())]),
+/// An untracked path as a patch that adds every line, and whether the file was cut.
+fn untracked_body(file: &Path) -> (Body, bool) {
+    let meta = match fs::symlink_metadata(file) {
+        Ok(meta) => meta,
+        Err(error) => return (Body::Unreadable(error.kind()), false),
+    };
+    if meta.is_symlink() {
+        return match fs::read_link(file) {
+            Ok(target) => (
+                Body::Lines(vec![
+                    DiffLine::Hunk("@@ -0,0 +1 @@".into()),
+                    DiffLine::Added(target.to_string_lossy().into_owned()),
+                    DiffLine::Note("\\ No newline at end of file".into()),
+                ]),
+                false,
+            ),
+            Err(error) => (Body::Unreadable(error.kind()), false),
+        };
+    }
+    if !meta.is_file() {
+        return (Body::NotAFile, false);
+    }
+
+    let (text, truncated) = match File::open(file).and_then(|mut file| read_start(&mut file)) {
+        Ok(Start::Binary) => return (Body::Binary, false),
+        Ok(Start::Text { text, truncated }) => (text, truncated),
+        Err(error) => return (Body::Unreadable(error.kind()), false),
     };
 
     let added: Vec<_> = text
@@ -274,45 +352,33 @@ fn untracked_body(file: &Path) -> Body {
         .map(|line| DiffLine::Added(line.to_owned()))
         .collect();
     if added.is_empty() {
-        return Body::Lines(added);
+        return (Body::Lines(added), truncated);
     }
     let hunk = match added.len() {
         1 => "@@ -0,0 +1 @@".to_owned(),
         n => format!("@@ -0,0 +1,{n} @@"),
     };
 
-    Body::Lines(std::iter::once(DiffLine::Hunk(hunk)).chain(added).collect())
+    let lines = std::iter::once(DiffLine::Hunk(hunk)).chain(added).collect();
+    (Body::Lines(lines), truncated)
 }
 
-/// The files whose lines fit in [`MAX_BYTES`], the one that crosses it cut at a line, and
-/// whether anything was left out.
-fn within_max_bytes(files: Vec<FileDiff>) -> (Vec<FileDiff>, bool) {
-    let mut budget = MAX_BYTES;
-    let mut kept = Vec::with_capacity(files.len());
+/// The budget `body`'s lines leave, or `None` when they did not fit and were cut at the
+/// last line that did.
+fn fit_to_budget(body: &mut Body, mut budget: usize) -> Option<usize> {
+    let Body::Lines(lines) = body else {
+        return Some(budget);
+    };
 
-    for mut file in files {
-        if let Body::Lines(lines) = &mut file.body {
-            let fits = lines
-                .iter()
-                .take_while(|line| {
-                    let len = line_len(line);
-                    let fits = len <= budget;
-                    if fits {
-                        budget -= len;
-                    }
-                    fits
-                })
-                .count();
-            if fits < lines.len() {
-                lines.truncate(fits);
-                kept.push(file);
-                return (kept, true);
-            }
-        }
-        kept.push(file);
+    for (index, line) in lines.iter().enumerate() {
+        let Some(left) = budget.checked_sub(line_len(line)) else {
+            lines.truncate(index);
+            return None;
+        };
+        budget = left;
     }
 
-    (kept, false)
+    Some(budget)
 }
 
 fn line_len(line: &DiffLine) -> usize {
@@ -382,6 +448,59 @@ index 1..2\n\
         let patch = b"diff --git a/b.bin b/b.bin\nindex 1..2 100644\nBinary files a/b.bin and b/b.bin differ\n";
 
         assert_eq!(parse_patch(patch), Body::Binary);
+    }
+
+    #[test]
+    fn parses_a_type_change_as_one_section_after_another() {
+        let patch = b"diff --git a/typed.txt b/typed.txt\n\
+deleted file mode 100644\n\
+index 1..0\n\
+--- a/typed.txt\n\
++++ /dev/null\n\
+@@ -1,2 +0,0 @@\n\
+-one\n\
+-two\n\
+diff --git a/typed.txt b/typed.txt\n\
+new file mode 120000\n\
+index 0000000..aa1fcfd\n\
+--- /dev/null\n\
++++ b/typed.txt\n\
+@@ -0,0 +1 @@\n\
++other.txt\n\
+\\ No newline at end of file\n";
+
+        assert_eq!(
+            parse_patch(patch),
+            Body::Lines(vec![
+                DiffLine::Hunk("@@ -1,2 +0,0 @@".into()),
+                DiffLine::Deleted("one".into()),
+                DiffLine::Deleted("two".into()),
+                DiffLine::Hunk("@@ -0,0 +1 @@".into()),
+                DiffLine::Added("other.txt".into()),
+                DiffLine::Note("\\ No newline at end of file".into()),
+            ])
+        );
+    }
+
+    #[test]
+    fn a_body_that_fits_spends_its_bytes() {
+        let mut body = Body::Lines(vec![
+            DiffLine::Hunk("@@".into()),
+            DiffLine::Added("ab".into()),
+        ]);
+
+        assert_eq!(fit_to_budget(&mut body, 7), Some(1));
+    }
+
+    #[test]
+    fn a_body_over_budget_is_cut_at_a_line() {
+        let mut body = Body::Lines(vec![
+            DiffLine::Hunk("@@".into()),
+            DiffLine::Added("ab".into()),
+        ]);
+
+        assert_eq!(fit_to_budget(&mut body, 5), None);
+        assert_eq!(body, Body::Lines(vec![DiffLine::Hunk("@@".into())]));
     }
 
     #[test]

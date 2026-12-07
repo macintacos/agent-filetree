@@ -256,12 +256,13 @@ The preview's core is the library's `preview` module (`src/preview.rs` and
 `src/preview/`). It reads at most the first 1 MiB of a file, spots binaries by a NUL in
 the first 8 KiB, highlights with syntect and two-face's `ansi` theme, and renders control
 characters inert in caret notation. One `Previewer` thread debounces requests, previewing
-only the latest, and caches results by path, length and modified time. While the preview
-shows, the app requests the file under the tree cursor; a folder or a broken symlink names
-nothing to load. The loop submits the request before drawing, and results come back as
-`AppEvent::Previewed`. `src/ui/preview_view.rs` draws it beside or below the tree.
-`src/app/preview.rs` holds the active region and `App::show_in_preview(path, line)`, which
-content search calls after moving the tree cursor onto the hit.
+only the latest, and caches file results by path, length and modified time. While the
+preview shows, the app requests the file under the tree cursor; a folder or a broken
+symlink names nothing to load unless the preview shows diffs (see Diffs below). The loop
+submits the request before drawing, and results come back as `AppEvent::Previewed`.
+`src/ui/preview_view.rs` draws it beside or below the tree. `src/app/preview.rs` holds the
+active region and `App::show_in_preview(path, line)`, which content search calls after
+moving the tree cursor onto the hit.
 
 Pictures: PNG and JPEG files, spotted by their magic bytes, become pictures instead of
 text. `src/preview/picture.rs` refuses one over 50 MiB, or over 50 MP by its header,

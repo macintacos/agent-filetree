@@ -56,12 +56,20 @@ fn push_file(file: &FileDiff, lines: &mut Vec<Line<'static>>) {
 
     match &file.body {
         Body::Binary => lines.push(Line::styled("binary file", theme::MUTED)),
-        Body::Lines(body) => lines.extend(body.iter().map(diff_line)),
+        Body::Unreadable(kind) => {
+            lines.push(Line::styled(format!("can't read: {kind}"), theme::MUTED));
+        }
+        Body::NotAFile => lines.push(Line::styled("not a regular file", theme::MUTED)),
+        Body::NotUtf8 => lines.push(Line::styled(
+            "can't diff a path that is not UTF-8",
+            theme::MUTED,
+        )),
+        Body::Lines(body) => lines.extend(body.iter().map(patch_line)),
     }
 }
 
 /// One patch line with its marker back on, in its kind's style.
-fn diff_line(line: &DiffLine) -> Line<'static> {
+fn patch_line(line: &DiffLine) -> Line<'static> {
     let (marker, text, style) = match line {
         DiffLine::Hunk(text) => ("", text, theme::DIFF_HUNK),
         DiffLine::Added(text) => ("+", text, theme::DIFF_ADDED),

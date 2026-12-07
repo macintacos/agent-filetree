@@ -348,7 +348,7 @@ pub enum AppEvent {
     Followed(Followed),
     /// The git worker read the root's repo.
     GitRead(GitRead),
-    /// The preview worker loaded a file.
+    /// The preview worker loaded a file or a diff.
     Previewed(PreviewDone),
     /// A name search's walk found more matches.
     Found(Found),
@@ -534,8 +534,8 @@ mod tests {
 
     /// The state a case checks: the flow, the root's name, the cursor's index and
     /// root-relative path, the offset, the visible row count, whether help and the preview
-    /// show, whether the diff view shows, and which region is active, the search, the launch a key asked for, and the
-    /// mark count and notice when there are any.
+    /// show, whether the diff view shows, and which region is active, the search, the launch
+    /// a key asked for, and the mark count and notice when there are any.
     pub(super) fn summary(app: &App, flow: &Flow) -> String {
         let root = app.root().file_name().unwrap().to_string_lossy();
         let path = app.rows().get(app.cursor()).map_or_default(|row| {

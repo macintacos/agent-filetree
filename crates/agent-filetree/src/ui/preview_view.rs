@@ -1,4 +1,4 @@
-//! The preview: the file under the tree cursor, with line numbers, in a bordered region.
+//! The preview: the file or diff under the tree cursor, in a bordered region.
 
 use agent_filetree::preview::{
     Content, MAX_BYTES, MAX_PICTURE_BYTES, MAX_PICTURE_PIXELS, Oversize, PreviewKind,
@@ -19,13 +19,14 @@ const MIN_NUMBER_WIDTH: usize = 3;
 #[derive(Debug)]
 pub struct PreviewView<'a> {
     pub name: String,
-    /// `None` for a folder or a file still loading.
+    /// `None` for a folder, or a file or diff still loading.
     pub content: Option<&'a Content>,
     /// The first line on screen.
     pub offset: usize,
     /// The highlighted line; `Some` while the preview takes the Move keys.
     pub cursor: Option<usize>,
     pub glyphs: &'static Glyphs,
+    /// Marks the title ` diff ` in the diff view, even while it loads.
     pub kind: PreviewKind,
 }
 
@@ -81,12 +82,15 @@ impl Widget for PreviewView<'_> {
             None | Some(Content::Picture(_)) => return,
             Some(Content::Text { lines, .. }) => {
                 let number_width = lines.len().to_string().len().max(MIN_NUMBER_WIDTH);
-                return self.render_lines(lines, number_width, inner, buf);
+                return self.render_lines(lines, Some(number_width), inner, buf);
             }
             Some(Content::Diff { lines, .. }) if lines.is_empty() => "no changes".to_owned(),
-            Some(Content::Diff { lines, .. }) => return self.render_lines(lines, 0, inner, buf),
+            Some(Content::Diff { lines, .. }) => {
+                return self.render_lines(lines, None, inner, buf);
+            }
             Some(Content::NotARepo) => "not in a git repository".to_owned(),
             Some(Content::NoCommits) => "no commits yet".to_owned(),
+            Some(Content::DiffFailed) => "can't read the diff".to_owned(),
             Some(Content::Binary { len }) => format!("binary file ({})", format_size(*len)),
             Some(Content::Special) => "not a regular file".to_owned(),
             Some(Content::Unreadable(kind)) => format!("can't read: {kind}"),
@@ -111,19 +115,15 @@ impl Widget for PreviewView<'_> {
 
 impl PreviewView<'_> {
     /// Draws `lines[offset..]` that fit `area`, each behind its line number right-aligned in
-    /// `number_width` columns; no gutter at all when `number_width` is 0.
+    /// `numbers` columns when it is `Some`.
     fn render_lines(
         &self,
         lines: &[Line<'static>],
-        number_width: usize,
+        numbers: Option<usize>,
         area: Rect,
         buf: &mut Buffer,
     ) {
-        let gutter = if number_width == 0 {
-            0
-        } else {
-            u16::try_from(number_width + 1).unwrap_or(u16::MAX)
-        };
+        let gutter = numbers.map_or(0, |width| u16::try_from(width + 1).unwrap_or(u16::MAX));
         let text_width = area.width.saturating_sub(gutter);
 
         let on_screen = lines
@@ -132,8 +132,8 @@ impl PreviewView<'_> {
             .skip(self.offset)
             .take(usize::from(area.height));
         for (y, (index, line)) in (area.y..).zip(on_screen) {
-            if number_width > 0 {
-                let number = format!("{:>number_width$} ", index + 1);
+            if let Some(width) = numbers {
+                let number = format!("{:>width$} ", index + 1);
                 buf.set_stringn(area.x, y, number, usize::from(area.width), theme::MUTED);
             }
             buf.set_line(area.x + gutter, y, line, text_width);
@@ -277,6 +277,38 @@ mod tests {
         };
 
         let terminal = render_diff("README.md", diff, 6);
+
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn notes_a_truncated_diff() {
+        let diff = RepoDiff::Files {
+            files: vec![file(
+                "big.log",
+                Change::Modified,
+                Body::Lines(vec![
+                    DiffLine::Hunk("@@ -1 +1 @@".into()),
+                    DiffLine::Added("a".into()),
+                ]),
+            )],
+            truncated: true,
+        };
+
+        let terminal = render_diff("big.log", diff, 6);
+
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn notes_a_failed_diff() {
+        let content = Content::DiffFailed;
+        let view = PreviewView {
+            kind: PreviewKind::Diff,
+            ..view(".git", Some(&content))
+        };
+
+        let terminal = render(view, 48, 6);
 
         insta::assert_snapshot!(terminal.backend());
     }

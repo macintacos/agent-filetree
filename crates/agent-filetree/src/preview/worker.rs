@@ -1,5 +1,6 @@
 //! The preview worker: one thread that debounces jobs, reads and highlights the last (or
-//! decodes it when it is a picture), and caches recent results.
+//! decodes it when it is a picture, or reads its git diff, never cached), and caches recent
+//! file results.
 
 use std::collections::VecDeque;
 use std::fs::{self, File, Metadata};
@@ -182,8 +183,8 @@ fn diff(job: &PreviewJob, git: GitRunner, shutdown: &CancelToken) -> Option<Arc<
     let content = match git_diff::read(&job.path, git, &stop) {
         Ok(diff) => Content::from(diff?),
         Err(error) => {
-            tracing::warn!(path = %job.path.display(), "reading the diff failed: {error:#}");
-            Content::Unreadable(io::ErrorKind::Other)
+            tracing::warn!(error = %format_args!("{error:#}"), path = %job.path.display(), "reading the diff");
+            Content::DiffFailed
         }
     };
 

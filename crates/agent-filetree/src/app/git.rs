@@ -1,4 +1,4 @@
-//! Git status reads landing in the tree.
+//! Git status reads landing in the tree and refreshing a shown diff.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -32,9 +32,9 @@ impl RepoView {
     }
 }
 
-/// Stamps a read of the shown root onto the tree, keeps its branch and line counts, and
-/// redraws; a read matching what is already shown, or of another root from before a
-/// re-root, is ignored.
+/// Stamps a read of the shown root onto the tree, keeps its branch and line counts, asks
+/// again for a shown diff, and redraws; a read of another root from before a re-root is
+/// ignored, and one matching what is already shown only refreshes the diff.
 pub(super) fn refreshed(app: &mut App, read: GitRead) -> Flow {
     if read.root != app.root() {
         return Flow::Continue;
@@ -47,9 +47,9 @@ pub(super) fn refreshed(app: &mut App, read: GitRead) -> Flow {
         ),
         None => (HashMap::new(), None),
     };
-    let refresh = app.refresh_diff();
+    let queued = app.refresh_diff();
     if repo == app.repo && &statuses == app.tree.git_statuses() {
-        return refresh;
+        return if queued { Flow::Redraw } else { Flow::Continue };
     }
 
     let keep = app.cursor_node();

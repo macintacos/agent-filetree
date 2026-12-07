@@ -179,18 +179,23 @@ pub fn root_statuses(
     statuses
 }
 
+/// `dir`'s path from its work tree's root; `None` when `dir` is in no work tree.
+pub(crate) fn show_prefix(dir: &Path, git: GitRunner) -> Option<PathBuf> {
+    // --no-optional-locks: a rewritten index reaches the watcher as a git change and asks for
+    // another read.
+    let prefix = git(dir, &["--no-optional-locks", "rev-parse", "--show-prefix"]).ok()?;
+    Some(path_from(prefix.strip_suffix(b"\n").unwrap_or(&prefix)))
+}
+
 /// The repo holding `root`, seen from it; `Ok(None)` when `root` is in no work tree.
 ///
 /// # Errors
 ///
 /// When `git status` or `git diff-index` fails inside a work tree.
 pub fn read(root: &Path, git: GitRunner) -> anyhow::Result<Option<Repo>> {
-    // --no-optional-locks: a rewritten index reaches the watcher as a git change and asks for
-    // another read.
-    let Ok(prefix) = git(root, &["--no-optional-locks", "rev-parse", "--show-prefix"]) else {
+    let Some(prefix) = show_prefix(root, git) else {
         return Ok(None);
     };
-    let prefix = path_from(prefix.strip_suffix(b"\n").unwrap_or(&prefix));
 
     let porcelain = git(
         root,

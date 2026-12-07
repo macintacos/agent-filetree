@@ -1,5 +1,6 @@
 //! The preview: the start of the file under the tree cursor, read and highlighted (or
-//! decoded, when it is a picture) off the UI thread, and the `[preview]` config section.
+//! decoded, when it is a picture), or the path's git diff, off the UI thread, and the
+//! `[preview]` config section.
 
 mod diff;
 mod highlight;
@@ -42,7 +43,7 @@ pub enum PreviewPosition {
     Beside,
 }
 
-/// What the preview shows for one file.
+/// What the preview shows for one file, or for one path's git diff.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Content {
     /// The file's lines, highlighted and inert; `truncated` holds the file's length when only
@@ -72,6 +73,8 @@ pub enum Content {
     NotARepo,
     /// A diff asked in a repo with no commit yet.
     NoCommits,
+    /// Git failed to read the diff, such as inside `.git`, which is no work tree.
+    DiffFailed,
 }
 
 /// What the preview shows of the node under the cursor.
@@ -93,6 +96,7 @@ impl Content {
             Content::Binary { .. }
             | Content::NotARepo
             | Content::NoCommits
+            | Content::DiffFailed
             | Content::Special
             | Content::Unreadable(_)
             | Content::Picture(_)
