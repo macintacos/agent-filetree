@@ -59,9 +59,9 @@ impl Widget for JumpPicker<'_> {
             return;
         }
         let cursor = self.jump.cursor();
-        let skip = cursor.saturating_sub(usize::from(inner.height.saturating_sub(1)));
+        let first_shown = cursor.saturating_sub(usize::from(inner.height.saturating_sub(1)));
         for (y, (row, label)) in
-            (inner.top()..inner.bottom()).zip(labels.iter().enumerate().skip(skip))
+            (inner.top()..inner.bottom()).zip(labels.iter().enumerate().skip(first_shown))
         {
             let line = row_line(self.glyphs, label, usize::from(inner.width));
             buf.set_line(inner.x, y, &line, inner.width);
@@ -78,8 +78,8 @@ fn row_line(glyphs: &Glyphs, label: &str, width: usize) -> Line<'static> {
     let prefix = format!(" {} ", glyphs.folder_closed);
     let room = width.saturating_sub(Span::raw(&prefix).width());
     let label = fit(label, room, glyphs.ellipsis);
-    let split = label.rfind('/').map_or(0, |i| i + 1);
-    let (parent, name) = label.split_at(split);
+    let name_start = label.rfind('/').map_or(0, |i| i + 1);
+    let (parent, name) = label.split_at(name_start);
 
     Line::from(vec![
         Span::styled(prefix, theme::FOLDER),
@@ -175,16 +175,16 @@ mod tests {
         let terminal = draw_frame(Some(&LABELS), 1, 48, 12);
         let buffer = terminal.backend().buffer();
         let modifiers = theme::CURSOR_ROW.add_modifier;
-        let lit = |y: u16| -> Vec<u16> {
+        let highlighted_columns = |y: u16| -> Vec<u16> {
             (0..48)
                 .filter(|&x| buffer[(x, y)].modifier.contains(modifiers))
                 .collect()
         };
 
         // The 28 by 5 box over the tree pane: inner columns 12..36, rows 5..8.
-        assert_eq!(lit(6), (12..36).collect::<Vec<_>>());
-        assert_eq!(lit(5), Vec::<u16>::new());
-        assert_eq!(lit(7), Vec::<u16>::new());
+        assert_eq!(highlighted_columns(6), (12..36).collect::<Vec<_>>());
+        assert_eq!(highlighted_columns(5), Vec::<u16>::new());
+        assert_eq!(highlighted_columns(7), Vec::<u16>::new());
     }
 
     #[test]

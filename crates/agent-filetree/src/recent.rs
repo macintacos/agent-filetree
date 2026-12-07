@@ -227,14 +227,14 @@ fn record(file: &Path, dir: &Path) -> io::Result<()> {
         return Ok(());
     }
 
-    let old = match fs::read(file) {
-        Ok(old) => old,
+    let history = match fs::read(file) {
+        Ok(history) => history,
         Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
         Err(error) => return Err(error),
     };
-    let mut kept = vec![dir];
-    kept.extend(lines(&old).filter(|line| *line != dir).take(KEPT - 1));
-    let mut contents = kept.join(&b'\n');
+    let mut entries = vec![dir];
+    entries.extend(lines(&history).filter(|line| *line != dir).take(KEPT - 1));
+    let mut contents = entries.join(&b'\n');
     contents.push(b'\n');
 
     if let Some(parent) = file.parent() {

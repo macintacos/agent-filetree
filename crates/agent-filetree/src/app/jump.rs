@@ -88,9 +88,9 @@ pub(super) fn type_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     let Some(jump) = &mut app.jump else {
         return Flow::Continue;
     };
-    let len = jump.folders.as_ref().map_or(0, Vec::len);
+    let folder_count = jump.folders.as_ref().map_or(0, Vec::len);
     if down {
-        jump.cursor = (jump.cursor + 1).min(len.saturating_sub(1));
+        jump.cursor = (jump.cursor + 1).min(folder_count.saturating_sub(1));
     } else if up {
         jump.cursor = jump.cursor.saturating_sub(1);
     } else if close {
