@@ -7,9 +7,9 @@ def header:
 def patch_paths($dir):
   [ (.patchText // "") | split("\n")[] | header | .path | resolve($dir) ];
 def moves($dir):
-  [ (.patchText // "") | split("\n") | map([header][0]) | . as $h | range(0; length - 1)
-    | select($h[.].op == "Update File" and $h[. + 1].op == "Move to")
-    | { from: ($h[.].path | resolve($dir)), to: ($h[. + 1].path | resolve($dir)) } ];
+  [ (.patchText // "") | split("\n") | map([header][0]) | . as $headers | range(0; length - 1)
+    | select($headers[.].op == "Update File" and $headers[. + 1].op == "Move to")
+    | { from: ($headers[.].path | resolve($dir)), to: ($headers[. + 1].path | resolve($dir)) } ];
 def kind($tool; $input):
   if $tool == "read" then "read"
   elif $tool == "write" or $tool == "edit" or $tool == "patch" then "write"
@@ -25,48 +25,48 @@ def found_paths($tool):
   if $tool == "grep" then [ text[] | select(test("^\\S") and endswith(":")) | rtrimstr(":") | select(startswith("/")) ]
   elif $tool == "glob" then [ text[] | select(startswith("/")) ]
   else null end;
-def activity($s; $c; $phase; $at; $paths):
-  { agent: "opencode", sessionId: $c.sid, rootSessionId: $s.root }
-  + (if $s.parent then { parentSessionId: $s.parent } else {} end)
-  + { callId: $c.id, tool: $c.tool, kind: kind($c.tool; $c.input), paths: $paths, phase: $phase, at: $at, location: $s.dir }
-  + (if $c.tool == "shell" and ($c.input.command | type) == "string" then { commands: [ $c.input.command ] } else {} end);
+def activity($session; $call; $phase; $at; $paths):
+  { agent: "opencode", sessionId: $call.sid, rootSessionId: $session.root }
+  + (if $session.parent then { parentSessionId: $session.parent } else {} end)
+  + { callId: $call.id, tool: $call.tool, kind: kind($call.tool; $call.input), paths: $paths, phase: $phase, at: $at, location: $session.dir }
+  + (if $call.tool == "shell" and ($call.input.command | type) == "string" then { commands: [ $call.input.command ] } else {} end);
 
-reduce inputs as $e ({ sessions: {}, calls: {}, out: [] };
-  if ($e | type) != "object" then . else
-  (if ($e.data | type) == "object" then $e.data else {} end) as $d
-  | ($d.sessionID) as $sid
-  | (if $sid and (.sessions[$sid] | not) and $e.location.directory
-     then .sessions[$sid] = { root: $sid, parent: null, dir: $e.location.directory } else . end)
-  | if $e.type == "session.created" then
-      ((if $d.parentID then .sessions[$d.parentID].root else null end) // $d.parentID // $sid) as $root
-      | .sessions[$sid] = { root: $root, parent: $d.parentID, dir: ($d.location.directory // $e.location.directory) }
-    elif $e.type == "session.moved" then
-      .sessions[$sid] = ((.sessions[$sid] // { root: $sid, parent: null }) + { dir: $d.location.directory })
-    elif $e.type == "session.tool.input.started" then
-      .calls[$d.id] = { id: $d.id, sid: $sid, tool: $d.name, input: null }
-    elif $e.type == "session.tool.called" and .calls[$d.id] then
-      .calls[$d.id].input = $d.input
-      | .calls[$d.id] as $c | .sessions[$c.sid] as $s
-      | if $s.dir == null then . else .out += [ activity($s; $c; "started"; $e.created; input_paths($c.tool; $c.input; $s.dir)) ] end
-    elif $e.type == "session.tool.success" and .calls[$d.id] then
-      .calls[$d.id] as $c | .sessions[$c.sid] as $s
-      | .calls |= del(.[$d.id])
-      | if $s.dir == null then . elif $c.tool == "patch" and (($d.metadata.files // []) | length) > 0 then
-          ($c.input | moves($s.dir)) as $mv
-          | .out += [ $d.metadata.files[] | (.file | resolve($s.dir)) as $f
-              | ([ $mv[] | select(.to == $f) ] | first) as $m
-              | activity($s; $c; "succeeded"; $e.created; if $m then [ $m.from, $m.to ] else [ $f ] end)
-                + { writeKind: (if $m then "moved" else { added: "created", deleted: "deleted", modified: "modified" }[.status // ""] end) }
+reduce inputs as $event ({ sessions: {}, calls: {}, out: [] };
+  if ($event | type) != "object" then . else
+  (if ($event.data | type) == "object" then $event.data else {} end) as $data
+  | ($data.sessionID) as $sid
+  | (if $sid and (.sessions[$sid] | not) and $event.location.directory
+     then .sessions[$sid] = { root: $sid, parent: null, dir: $event.location.directory } else . end)
+  | if $event.type == "session.created" then
+      ((if $data.parentID then .sessions[$data.parentID].root else null end) // $data.parentID // $sid) as $root
+      | .sessions[$sid] = { root: $root, parent: $data.parentID, dir: ($data.location.directory // $event.location.directory) }
+    elif $event.type == "session.moved" then
+      .sessions[$sid] = ((.sessions[$sid] // { root: $sid, parent: null }) + { dir: $data.location.directory })
+    elif $event.type == "session.tool.input.started" then
+      .calls[$data.id] = { id: $data.id, sid: $sid, tool: $data.name, input: null }
+    elif $event.type == "session.tool.called" and .calls[$data.id] then
+      .calls[$data.id].input = $data.input
+      | .calls[$data.id] as $call | .sessions[$call.sid] as $session
+      | if $session.dir == null then . else .out += [ activity($session; $call; "started"; $event.created; input_paths($call.tool; $call.input; $session.dir)) ] end
+    elif $event.type == "session.tool.success" and .calls[$data.id] then
+      .calls[$data.id] as $call | .sessions[$call.sid] as $session
+      | .calls |= del(.[$data.id])
+      | if $session.dir == null then . elif $call.tool == "patch" and (($data.metadata.files // []) | length) > 0 then
+          ($call.input | moves($session.dir)) as $moves
+          | .out += [ $data.metadata.files[] | (.file | resolve($session.dir)) as $file
+              | ([ $moves[] | select(.to == $file) ] | first) as $move
+              | activity($session; $call; "succeeded"; $event.created; if $move then [ $move.from, $move.to ] else [ $file ] end)
+                + { writeKind: (if $move then "moved" else { added: "created", deleted: "deleted", modified: "modified" }[.status // ""] end) }
               | if .writeKind == null then del(.writeKind) else . end ]
         else
-          .out += [ activity($s; $c; "succeeded"; $e.created; ($d | found_paths($c.tool)) // input_paths($c.tool; $c.input; $s.dir)) ]
+          .out += [ activity($session; $call; "succeeded"; $event.created; ($data | found_paths($call.tool)) // input_paths($call.tool; $call.input; $session.dir)) ]
         end
-    elif $e.type == "session.tool.failed" and .calls[$d.id] then
-      .calls[$d.id] as $c | .sessions[$c.sid] as $s
-      | .calls |= del(.[$d.id])
-      | if $s.dir == null then . elif $d.error.type == "permission.rejected"
-        then .out += [ activity($s; $c; "denied"; $e.created; input_paths($c.tool; $c.input; $s.dir)) + { reason: $d.error.message } ]
-        else .out += [ activity($s; $c; "failed"; $e.created; input_paths($c.tool; $c.input; $s.dir)) + { error: $d.error.message } ]
+    elif $event.type == "session.tool.failed" and .calls[$data.id] then
+      .calls[$data.id] as $call | .sessions[$call.sid] as $session
+      | .calls |= del(.[$data.id])
+      | if $session.dir == null then . elif $data.error.type == "permission.rejected"
+        then .out += [ activity($session; $call; "denied"; $event.created; input_paths($call.tool; $call.input; $session.dir)) + { reason: $data.error.message } ]
+        else .out += [ activity($session; $call; "failed"; $event.created; input_paths($call.tool; $call.input; $session.dir)) + { error: $data.error.message } ]
         end
     else . end end)
 | .out[]

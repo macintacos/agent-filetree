@@ -23,7 +23,7 @@ pub struct Adapter {
     /// Calls between `session.tool.input.started` and their end, keyed by `data.id`.
     calls: HashMap<String, Call>,
     /// Event types and tool ids already logged as unmapped.
-    reported: HashSet<String>,
+    logged_unmapped: HashSet<String>,
     /// When the last event was created or the stream last connected, whichever came last
     /// (epoch ms); `None` until the stream first connects.
     last_seen: Option<u64>,
@@ -108,10 +108,10 @@ impl Adapter {
     /// session's directory and root, and the time the next [`Gap`] starts from.
     pub fn event(&mut self, event: &Value) -> Vec<Activity> {
         let created = event["created"].as_u64();
-        if let Some(seen) = self.last_seen.as_mut()
+        if let Some(last_seen) = self.last_seen.as_mut()
             && let Some(created) = created
         {
-            *seen = created;
+            *last_seen = created;
         }
         let at = created.unwrap_or(0);
 
@@ -123,12 +123,12 @@ impl Adapter {
 
         // A session first seen mid-stream, its session.created missed, is its own root until
         // EXC-2461 backfills it.
-        if let Some(sid) = data["sessionID"].as_str()
+        if let Some(session_id) = data["sessionID"].as_str()
             && let Some(dir) = envelope_dir
         {
             self.sessions
-                .entry(sid.to_owned())
-                .or_insert_with(|| own_root(sid, Some(dir.into())));
+                .entry(session_id.to_owned())
+                .or_insert_with(|| own_root(session_id, Some(dir.into())));
         }
 
         match event_type {
@@ -148,7 +148,7 @@ impl Adapter {
             "session.tool.success" => self.tool_ended(data, at, succeeded),
             "session.tool.failed" => self.tool_ended(data, at, failed),
             _ => {
-                if self.report(event_type) {
+                if self.first_report(event_type) {
                     tracing::info!(event_type, "unmapped OpenCode event type");
                 }
                 Vec::new()
@@ -157,12 +157,12 @@ impl Adapter {
     }
 
     fn session_created(&mut self, data: &Value, envelope_dir: Option<&str>) {
-        let Some(sid) = data["sessionID"].as_str() else {
+        let Some(session_id) = data["sessionID"].as_str() else {
             return;
         };
         let parent = data["parentID"].as_str().map(str::to_owned);
         let root = parent.as_ref().map_or_else(
-            || sid.to_owned(),
+            || session_id.to_owned(),
             |parent| {
                 self.sessions
                     .get(parent)
@@ -172,7 +172,7 @@ impl Adapter {
         let dir = data["location"]["directory"].as_str().or(envelope_dir);
 
         self.sessions.insert(
-            sid.to_owned(),
+            session_id.to_owned(),
             Session {
                 dir: dir.map(PathBuf::from),
                 root,
@@ -182,14 +182,14 @@ impl Adapter {
     }
 
     fn session_moved(&mut self, data: &Value) {
-        let Some(sid) = data["sessionID"].as_str() else {
+        let Some(session_id) = data["sessionID"].as_str() else {
             return;
         };
         let dir = data["location"]["directory"].as_str().map(PathBuf::from);
 
         self.sessions
-            .entry(sid.to_owned())
-            .or_insert_with(|| own_root(sid, None))
+            .entry(session_id.to_owned())
+            .or_insert_with(|| own_root(session_id, None))
             .dir = dir;
     }
 
@@ -202,7 +202,7 @@ impl Adapter {
             return;
         };
         let tool = Tool::parse(name);
-        if tool == Tool::Other && self.report(name) {
+        if tool == Tool::Other && self.first_report(name) {
             tracing::info!(tool = name, "unmapped OpenCode tool");
         }
 
@@ -227,12 +227,12 @@ impl Adapter {
         Some(event.activity(Phase::Started, input_paths(call, event.dir)))
     }
 
-    /// Forgets the call `data` ends and maps the end with `map`.
+    /// Forgets the call `data` ends and maps the end with `map_end`.
     fn tool_ended(
         &mut self,
         data: &Value,
         at: u64,
-        map: fn(&CallEvent, &Value) -> Vec<Activity>,
+        map_end: fn(&CallEvent, &Value) -> Vec<Activity>,
     ) -> Vec<Activity> {
         let Some(id) = data["id"].as_str() else {
             return Vec::new();
@@ -242,12 +242,12 @@ impl Adapter {
         };
 
         CallEvent::new(id, &call, &self.sessions, at)
-            .map_or_else(Vec::new, |event| map(&event, data))
+            .map_or_else(Vec::new, |event| map_end(&event, data))
     }
 
     /// Whether `name` is reported for the first time.
-    fn report(&mut self, name: &str) -> bool {
-        self.reported.insert(name.to_owned())
+    fn first_report(&mut self, name: &str) -> bool {
+        self.logged_unmapped.insert(name.to_owned())
     }
 }
 
@@ -336,10 +336,10 @@ fn failed(event: &CallEvent, data: &Value) -> Vec<Activity> {
     vec![activity]
 }
 
-fn own_root(sid: &str, dir: Option<PathBuf>) -> Session {
+fn own_root(session_id: &str, dir: Option<PathBuf>) -> Session {
     Session {
         dir,
-        root: sid.to_owned(),
+        root: session_id.to_owned(),
         parent: None,
     }
 }
@@ -350,10 +350,10 @@ fn kind(tool: Tool, input: &Value) -> Kind {
         Tool::Write | Tool::Edit | Tool::Patch => Kind::Write,
         Tool::Grep | Tool::Glob => Kind::Search,
         Tool::Shell => {
-            let first = input["command"]
+            let program = input["command"]
                 .as_str()
                 .and_then(|command| command.split_whitespace().next());
-            if first == Some("git") {
+            if program == Some("git") {
                 Kind::Git
             } else {
                 Kind::Shell
