@@ -50,14 +50,15 @@ Run `mise run check` before you hand a change back. It runs `setup`, then `docs-
 - `mise run setup`: installs the pinned tools and the Rust and Bun dependencies.
 - `mise run lint`: runs every linter through hk, the repo's git-hook and lint runner.
 - `mise run format`: applies every formatter, including rumdl's Markdown reflow.
-- `mise run test`: runs the Rust and Bun test suites, then `docs-map-test` and
-  `scrub-test`.
+- `mise run test`: runs the Rust and Bun test suites, then `docs-map-test`, `scrub-test`
+  and `try-test`.
 - `mise run docs-map`: checks every doc is on the doc landscape and every crate and plugin
   is named in `docs/ARCHITECTURE.md`.
 - `mise run docs-map-test`: runs the docs-map check's own tests.
 - `mise run scrub`: checks every fixture under `tests/fixtures/` for personal data,
   including the patterns in `.scrub-patterns`.
 - `mise run scrub-test`: runs the scrub check's own tests.
+- `mise run try-test`: runs the try task's own tests against a stub `opencode`.
 
 The OpenCode tasks are local only and outside `check` and CI, because they need OpenCode
 and model credentials:
@@ -69,6 +70,13 @@ and model credentials:
   stream, runs three guard turns (a guarded edit and an edit in the guard directory are
   denied; a shell command naming a guarded path asks), then runs the companion's live test
   through `--service-file` on a fifth turn.
+
+`mise run install` installs the companion with cargo, and `mise run try` opens an OpenCode
+TUI on the user's shared service with the reporter loaded. Both are for the user. Never
+run `install` without `CARGO_INSTALL_ROOT` pointing at a scratch dir, because it replaces
+the user's installed companion. Never run `try` except against the sandbox, from
+`$OPENCODE_SANDBOX_DIR`, as `docs/DEVELOPMENT.md` § Try it shows:
+`mise run opencode-sandbox -- sh -c 'cd "$OPENCODE_SANDBOX_DIR" && exec "$0" --server "$OPENCODE_SANDBOX_URL"' "$PWD/.mise/tasks/try"`.
 
 ## Routing
 

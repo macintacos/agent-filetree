@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+#MISE description="Install the companion with cargo and print the plugin directories"
+# install — cargo-install the companion, then print each plugin's directory and its config.
+#
+# Replaces any agent-filetree in cargo's bin dir (~/.cargo/bin, or $CARGO_INSTALL_ROOT/bin).
+#
+# Requires: cargo (rustup)
+
+set -euo pipefail
+
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+
+cargo install --locked --path "$repo/crates/agent-filetree"
+
+cat <<EOF
+
+Plugin directories:
+
+$repo/plugins/opencode/reporter
+  TUI plugin: add it to "plugins" in your global cli.json or OPENCODE_CLI_CONFIG_CONTENT
+
+$repo/plugins/opencode/guards
+  server plugin: add it to "plugins" in your global opencode.jsonc
+EOF
