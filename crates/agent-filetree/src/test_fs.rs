@@ -82,6 +82,9 @@ pub fn now() -> SystemTime {
     SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000)
 }
 
+/// [`now`] in epoch milliseconds, as an Activity's `at`.
+pub const NOW_MS: u64 = 1_700_000_000_000;
+
 fn ago(secs: u64) -> SystemTime {
     now() - Duration::from_secs(secs)
 }

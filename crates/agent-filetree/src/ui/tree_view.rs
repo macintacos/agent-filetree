@@ -3,21 +3,21 @@
 use std::collections::BTreeMap;
 use std::ops::Bound;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use agent_filetree::git_status::LineCounts;
 use agent_filetree::guards::{Coverage, Guards};
 use agent_filetree::search::Matcher;
 use agent_filetree::theme::{self, Glyphs};
 use agent_filetree::tree::{Kind, NodeId, Row, ScanState, Totals, Tree};
-use agent_filetree_core::FileBadge;
+use agent_filetree_core::{FileBadge, Touch};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Widget;
 
-use crate::app::{Marks, RepoView};
+use crate::app::{Marks, RepoView, touch_age};
 use crate::ui::printable;
 
 /// Draws `rows[offset..]` that fit the area, highlighting `cursor`.
@@ -44,6 +44,8 @@ pub struct TreeView<'a> {
     pub guards: Option<&'a Guards>,
     /// Rows a denied edit flashes; a collapsed folder flashes for a path inside it.
     pub flash: Vec<&'a Path>,
+    /// The shown family's touches by absolute path; `None` while the shimmer is off.
+    pub shimmer: Option<&'a BTreeMap<PathBuf, Touch>>,
 }
 
 impl Widget for TreeView<'_> {
@@ -79,6 +81,13 @@ impl Widget for TreeView<'_> {
             if row.dimmed {
                 buf.set_style(row_area, theme::DIMMED);
             }
+            if let Some(touch) = self
+                .shimmer
+                .filter(|touches| !touches.is_empty())
+                .and_then(|touches| touches.get(&self.tree.path(row.id)))
+            {
+                shimmer(buf, Rect::new(area.x, y, name_width, 1), touch, self.now);
+            }
             if !self.marks.is_empty() && self.marks.contains(&self.tree.path(row.id)) {
                 buf.set_style(row_area, theme::MARKED);
             }
@@ -90,6 +99,32 @@ impl Widget for TreeView<'_> {
             }
         }
     }
+}
+
+/// Lights a touched row's name area in its kind's colour, the sheen crossing it.
+fn shimmer(buf: &mut Buffer, area: Rect, touch: &Touch, now: SystemTime) {
+    let age = touch_age(touch.at, now);
+    let Some(style) = theme::shimmer_style(touch.kind, age) else {
+        return;
+    };
+    buf.set_style(area, style);
+    if let Some(sheen) = sheen(area, age) {
+        buf.set_style(sheen, theme::sheen_style(touch.kind));
+    }
+}
+
+/// The cells the sheen covers `age` into a lit row: a band `SHEEN_WIDTH` wide that enters
+/// at the left and leaves at the right once per `SHEEN_SWEEP`, for `SHEEN_FOR`.
+fn sheen(area: Rect, age: Duration) -> Option<Rect> {
+    if age >= theme::SHEEN_FOR {
+        return None;
+    }
+    let sweep = theme::SHEEN_SWEEP.as_millis();
+    let travel = u128::from(area.width.saturating_add(theme::SHEEN_WIDTH));
+    let end = u16::try_from(travel * (age.as_millis() % sweep) / sweep).unwrap_or(u16::MAX);
+    let start = end.saturating_sub(theme::SHEEN_WIDTH);
+    let end = end.min(area.width);
+    (start < end).then(|| Rect::new(area.x + start, area.y, end - start, 1))
 }
 
 impl TreeView<'_> {
@@ -403,6 +438,7 @@ fn is_instruction_file(tree: &Tree, id: NodeId) -> bool {
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
+    use std::fmt::Write;
     use std::path::{Path, PathBuf};
     use std::time::{Duration, Instant};
 
@@ -412,6 +448,7 @@ mod tests {
     use agent_filetree::tree::GitStatus;
     use agent_filetree::tree::{Kind, SortOrder};
     use agent_filetree_core::Badge;
+    use agent_filetree_core::Kind as Activity;
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
@@ -469,6 +506,7 @@ mod tests {
                         badges: None,
                         guards: None,
                         flash: Vec::new(),
+                        shimmer: None,
                     },
                     frame.area(),
                 );
@@ -535,6 +573,7 @@ mod tests {
                         badges: Some(badges),
                         guards: None,
                         flash: Vec::new(),
+                        shimmer: None,
                     },
                     frame.area(),
                 );
@@ -669,6 +708,7 @@ mod tests {
                         badges: None,
                         guards: Some(&guards),
                         flash: vec![flash.as_path()],
+                        shimmer: None,
                     },
                     frame.area(),
                 );
@@ -807,6 +847,7 @@ mod tests {
                         badges: None,
                         guards: None,
                         flash: Vec::new(),
+                        shimmer: None,
                     },
                     frame.area(),
                 );
@@ -1074,6 +1115,7 @@ mod tests {
                                         badges: None,
                                         guards: None,
                                         flash: Vec::new(),
+                                        shimmer: None,
                                     },
                                     frame.area(),
                                 );
@@ -1090,6 +1132,140 @@ mod tests {
         assert!(
             slowest < Duration::from_millis(16),
             "slowest frame {slowest:?}"
+        );
+    }
+
+    /// The six activity kinds, one fixture row each.
+    const LIT: [(&str, Activity); 6] = [
+        ("README.md", Activity::Read),
+        ("modified.rs", Activity::Write),
+        ("AGENTS.md", Activity::Search),
+        ("CLAUDE.md", Activity::Shell),
+        ("crates/Cargo.toml", Activity::Git),
+        ("image.png", Activity::Other),
+    ];
+
+    fn touches(lit: &[(&str, Activity)]) -> BTreeMap<PathBuf, Touch> {
+        lit.iter()
+            .map(|&(path, kind)| {
+                (
+                    Path::new(test_fs::ROOT).join(path),
+                    Touch {
+                        kind,
+                        at: test_fs::NOW_MS,
+                    },
+                )
+            })
+            .collect()
+    }
+
+    fn render_shimmer(
+        shimmer: Option<&BTreeMap<PathBuf, Touch>>,
+        now: SystemTime,
+    ) -> Terminal<TestBackend> {
+        let tree = test_fs::fixture();
+        let rows = tree.visible_rows();
+        let mut terminal = Terminal::new(TestBackend::new(80, 20)).unwrap();
+        terminal
+            .draw(|frame| {
+                frame.render_widget(
+                    TreeView {
+                        tree: &tree,
+                        rows: &rows,
+                        offset: 0,
+                        cursor: 0,
+                        glyphs: GlyphSet::Text.glyphs(),
+                        now,
+                        matcher: None,
+                        marks: &Marks::default(),
+                        repo: None,
+                        badges: None,
+                        guards: None,
+                        flash: Vec::new(),
+                        shimmer,
+                    },
+                    frame.area(),
+                );
+            })
+            .unwrap();
+        terminal
+    }
+
+    fn render_lit(touches: &BTreeMap<PathBuf, Touch>, now: SystemTime) -> Terminal<TestBackend> {
+        render_shimmer(Some(touches), now)
+    }
+
+    fn first_cell(terminal: &Terminal<TestBackend>, path: &str) -> ratatui::buffer::Cell {
+        let tree = test_fs::fixture();
+        let rows = tree.visible_rows();
+        terminal.backend().buffer()[(0, row_y(&tree, &rows, path))].clone()
+    }
+
+    #[test]
+    fn shimmers_each_kind_in_its_colour() {
+        let terminal = render_lit(&touches(&LIT), test_fs::now() + Duration::from_millis(500));
+        insta::assert_snapshot!(format!("{:?}", terminal.backend().buffer()));
+    }
+
+    #[test]
+    fn a_lit_row_takes_its_kinds_colour() {
+        let terminal = render_lit(&touches(&LIT), test_fs::now() + Duration::from_millis(500));
+        for (path, kind) in LIT {
+            let cell = first_cell(&terminal, path);
+            assert_eq!(cell.fg, theme::activity_color(kind), "{path}");
+            assert!(cell.modifier.contains(Modifier::BOLD), "{path}");
+        }
+    }
+
+    #[test]
+    fn the_shimmer_fades_over_three_seconds() {
+        let readme = touches(&[("README.md", Activity::Read)]);
+        let ages = [("250ms", 250), ("2.5s", 2500), ("3s", 3000)];
+        let terminals: Vec<_> = ages
+            .iter()
+            .map(|&(_, ms)| render_lit(&readme, test_fs::now() + Duration::from_millis(ms)))
+            .collect();
+        let mut joined = String::new();
+        for ((age, _), terminal) in ages.iter().zip(&terminals) {
+            writeln!(joined, "--- {age} ---\n{:?}", terminal.backend().buffer()).unwrap();
+        }
+        insta::assert_snapshot!(joined);
+
+        assert!(
+            first_cell(&terminals[0], "README.md")
+                .modifier
+                .contains(Modifier::BOLD)
+        );
+        assert!(
+            first_cell(&terminals[1], "README.md")
+                .modifier
+                .contains(Modifier::DIM)
+        );
+        assert_ne!(
+            first_cell(&terminals[2], "README.md").fg,
+            theme::activity_color(Activity::Read)
+        );
+    }
+
+    #[test]
+    fn the_sheen_crosses_the_row() {
+        let area = Rect::new(0, 0, 20, 1);
+        let at = |ms| sheen(area, Duration::from_millis(ms));
+        assert_eq!(at(0), None);
+        assert_eq!(at(500), Some(Rect::new(8, 0, 4, 1)));
+        assert_eq!(at(999), Some(Rect::new(19, 0, 1, 1)));
+        assert_eq!(at(1500), Some(Rect::new(8, 0, 4, 1)));
+        assert_eq!(at(2000), None);
+    }
+
+    #[test]
+    fn no_shimmer_without_touches() {
+        let now = test_fs::now() + Duration::from_millis(500);
+        assert_eq!(
+            render_shimmer(Some(&BTreeMap::new()), now)
+                .backend()
+                .buffer(),
+            render_shimmer(None, now).backend().buffer()
         );
     }
 }

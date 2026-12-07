@@ -15,6 +15,7 @@ mod navigate;
 mod preview;
 mod prompt;
 mod search;
+mod shimmer;
 mod sort;
 mod view;
 mod yank;
@@ -28,6 +29,7 @@ pub use mouse::flow_for_mouse;
 pub use preview::Region;
 pub use prompt::{Prompt, Query};
 pub use search::Search;
+pub use shimmer::{Shimmer, touch_age};
 
 use std::collections::HashMap;
 use std::io;
@@ -73,6 +75,7 @@ pub struct Sections {
     pub feed: Feed,
     pub preview: agent_filetree::preview::Preview,
     pub editor: agent_filetree::launch::Editor,
+    pub shimmer: Shimmer,
 }
 
 /// The state views read.
@@ -115,8 +118,6 @@ pub struct App {
     attached_by_session: HashMap<String, usize>,
     /// Rows denied edits flash, each until its own wall-clock end.
     flash: Vec<(PathBuf, SystemTime)>,
-    // TODO: the activity shimmer sets this.
-    animating: bool,
 }
 
 /// The focused session and the directory its relative paths resolve against.
@@ -158,7 +159,6 @@ impl App {
             guard_toggle: None,
             attached_by_session: HashMap::new(),
             flash: Vec::new(),
-            animating: false,
         }
     }
 
@@ -237,9 +237,13 @@ impl App {
         self.tree.take_scan_requests()
     }
 
-    /// Whether anything on screen animates, which is what arms the frame tick.
+    // ponytail: scans the shown family's touches each turn of the loop; keep a newest-touch
+    // time in the store if a family's touched files ever make that slow.
+    /// Whether a row is lit or a denied edit flashes at `now`, which is what arms the frame tick.
     pub fn is_animating(&self, now: SystemTime) -> bool {
-        self.animating || !self.flashed(now).is_empty()
+        self.touches()
+            .is_some_and(|touches| touches.values().any(|touch| shimmer::is_lit(touch.at, now)))
+            || !self.flashed(now).is_empty()
     }
 
     fn perform(&mut self, action: &Action, count: Option<NonZeroUsize>, fs: &impl Fs) -> Flow {
@@ -539,11 +543,13 @@ mod tests {
     }
 
     fn sections(text: &str) -> Sections {
+        let mut config = Config::new(text);
         Sections {
-            keymap: keymap(text),
+            keymap: Keymap::load(&mut config, &actions()).unwrap(),
             feed: Feed::default(),
             preview: agent_filetree::preview::Preview::default(),
             editor: agent_filetree::launch::Editor::default(),
+            shimmer: config.section().unwrap(),
         }
     }
 
@@ -1184,6 +1190,7 @@ mod tests {
                 feed: Feed::default(),
                 preview: agent_filetree::preview::Preview::default(),
                 editor: agent_filetree::launch::Editor::default(),
+                shimmer: Shimmer::default(),
             },
         );
 

@@ -178,6 +178,7 @@ fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
             badges: app.shown_family().map(|family| &family.badges),
             guards: app.guards(),
             flash: app.flashed(now),
+            shimmer: app.touches(),
         },
         area,
     );
@@ -559,7 +560,7 @@ mod tests {
     use agent_filetree_core::GuardPath;
 
     use crate::app::{
-        App, AppEvent, Feed, Notice, Sections, actions, flow_for_event, flow_for_input,
+        App, AppEvent, Feed, Notice, Sections, Shimmer, actions, flow_for_event, flow_for_input,
     };
     use crate::test_fs::{self, MemFs};
 
@@ -589,6 +590,7 @@ mod tests {
                 feed: Feed::default(),
                 preview: Preview::default(),
                 editor: Editor::default(),
+                shimmer: Shimmer::default(),
             },
         )
     }

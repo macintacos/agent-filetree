@@ -58,23 +58,6 @@ pub enum Column {
     Git,
 }
 
-/// `[shimmer]`: whether rows the agent touches shimmer. Read by EXC-2479.
-#[derive(Debug, Deserialize, PartialEq, Eq)]
-#[serde(default, deny_unknown_fields)]
-pub struct Shimmer {
-    pub enabled: bool,
-}
-
-impl Default for Shimmer {
-    fn default() -> Self {
-        Self { enabled: true }
-    }
-}
-
-impl Section for Shimmer {
-    const NAME: &'static str = "shimmer";
-}
-
 /// `[auto_collapse]`: whether folders that activity opened close again, and after how long. Read by
 /// EXC-2479.
 #[derive(Debug, Deserialize, PartialEq, Eq)]
@@ -113,8 +96,6 @@ mod tests {
 glyphs = \"plain\"
 [tree]
 columns = [\"git\", \"size\"]
-[shimmer]
-enabled = false
 [auto_collapse]
 enabled = true
 delay_seconds = 3
@@ -134,10 +115,6 @@ delay_seconds = 3
             }
         );
         assert_eq!(
-            config.section::<Shimmer>().unwrap(),
-            Shimmer { enabled: false }
-        );
-        assert_eq!(
             config.section::<AutoCollapse>().unwrap(),
             AutoCollapse {
                 enabled: true,
@@ -153,7 +130,6 @@ delay_seconds = 3
             error::<Theme>("[theme]\nglyphs = \"bogus\"\n"),
             error::<Tree>("[tree]\ncolumns = [\"date\"]\n"),
             error::<AutoCollapse>("[auto_collapse]\ndelay_seconds = 0\n"),
-            error::<Shimmer>("[shimmer]\nenabled = \"yes\"\n"),
         ];
 
         for error in errors {
