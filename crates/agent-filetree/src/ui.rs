@@ -36,9 +36,10 @@ use crate::ui::tree_view::TreeView;
 /// Draws every region of the companion; `now` dates the tree's and the feed's ages.
 ///
 /// - The header, the branch row while the root is in a repo, the tree (with its git columns
-///   only in a repo and its badge column while a family shows), the activity feed (the shown family's calls, while the feed shows) and
-///   the footer: the `g/` or `/` line while a search is active, with the terminal cursor in
-///   its open prompt, else the agent's last git command, else the key hint.
+///   only in a repo and its badge column while a family shows), the activity feed (the shown
+///   family's calls, while the feed shows) and the footer: the `g/` or `/` line while a search
+///   is active, with the terminal cursor in its open prompt, else the agent's last git
+///   command, else the key hint.
 /// - The hits list below the tree while it shows, and the preview beside or below the tree
 ///   while it shows, a loaded picture drawn into its body.
 /// - The jump picker, then the help overlay, over them when open.

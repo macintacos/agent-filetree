@@ -261,9 +261,9 @@ impl App {
         self.rows.get(row).map(|r| self.tree.path(r.id))
     }
 
-    /// Refreshes `rows` from the tree and the shown family's deleted files, puts the cursor on `keep` or its nearest visible
-    /// ancestor, and scrolls it into view; otherwise the cursor keeps its index, clamped to
-    /// the rows.
+    /// Refreshes `rows` from the tree and the shown family's deleted files, puts the cursor on
+    /// `keep` or its nearest visible ancestor, and scrolls it into view; otherwise the cursor
+    /// keeps its index, clamped to the rows.
     fn refresh_rows(&mut self, keep: Option<NodeId>) {
         let deleted = self.store.shown().into_iter().flat_map(|family| {
             family
