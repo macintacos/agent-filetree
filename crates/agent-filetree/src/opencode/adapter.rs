@@ -4,13 +4,15 @@
 //! known. A session first seen mid-stream is its own root until a [`Backfill`](super::Backfill)
 //! seeds its `session.created`. Unknown tool ids map to `other` and unmapped event types to
 //! nothing, each logged once. A `patch` success gives one write per file, with moves read from
-//! the patch text.
+//! the patch text. A `shell` success gives one per write or git action it can determine.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use agent_filetree_core::{Activity, Agent, Gap, Kind, Phase, WriteKind};
+use agent_filetree_core::{Activity, Agent, Gap, GitAction, Kind, Phase, WriteKind};
 use serde_json::Value;
+
+use crate::shell::{self, Effect, SubCommand};
 
 /// Joins `OpenCode`'s tool events into [`Activity`] and ties each session to its root.
 ///
@@ -273,10 +275,11 @@ impl<'a> CallEvent<'a> {
     }
 
     fn activity(&self, phase: Phase, paths: Vec<PathBuf>) -> Activity {
-        let command = self.call.input["command"]
-            .as_str()
-            .filter(|_| self.call.tool == Tool::Shell);
+        self.activity_of(phase, paths, &self.sub_commands())
+    }
 
+    /// An Activity whose `kind` and `commands` come from the already-parsed `subs`.
+    fn activity_of(&self, phase: Phase, paths: Vec<PathBuf>, subs: &[SubCommand]) -> Activity {
         Activity {
             agent: Agent::Opencode,
             session_id: self.call.session.clone(),
@@ -286,12 +289,13 @@ impl<'a> CallEvent<'a> {
             agent_type: None,
             call_id: self.id.to_owned(),
             tool: self.call.name.clone(),
-            kind: kind(self.call.tool, &self.call.input),
+            kind: kind(self.call.tool, subs),
             write_kind: None,
             git_action: None,
+            commit: None,
             paths,
-            location: self.dir.to_path_buf(),
-            commands: command.map(str::to_owned).into_iter().collect(),
+            location: self.workdir().to_path_buf(),
+            commands: subs.iter().map(|sub| sub.text.clone()).collect(),
             phase,
             reason: None,
             error: None,
@@ -299,18 +303,39 @@ impl<'a> CallEvent<'a> {
             at: self.at,
         }
     }
+
+    /// Where the call ran: a `shell` call's absolute `workdir`, else the session directory.
+    fn workdir(&self) -> &Path {
+        self.call.input["workdir"]
+            .as_str()
+            .map(Path::new)
+            .filter(|dir| self.call.tool == Tool::Shell && dir.is_absolute())
+            .unwrap_or(self.dir)
+    }
+
+    /// A `shell` call's sub-commands; empty for every other tool.
+    fn sub_commands(&self) -> Vec<SubCommand> {
+        self.call.input["command"]
+            .as_str()
+            .filter(|_| self.call.tool == Tool::Shell)
+            .map_or_default(|command| shell::parse(command, self.workdir()))
+    }
 }
 
 // Free functions rather than methods, so each coerces to `tool_ended`'s higher-ranked fn pointer.
 fn succeeded(event: &CallEvent, data: &Value) -> Vec<Activity> {
-    if event.call.tool == Tool::Patch {
-        let files = data["metadata"]["files"]
-            .as_array()
-            .map_or(&[][..], Vec::as_slice);
-        let writes = patch_writes(event, files);
-        if !writes.is_empty() {
-            return writes;
+    match event.call.tool {
+        Tool::Shell => return shell_effects(event, data),
+        Tool::Patch => {
+            let files = data["metadata"]["files"]
+                .as_array()
+                .map_or(&[][..], Vec::as_slice);
+            let writes = patch_writes(event, files);
+            if !writes.is_empty() {
+                return writes;
+            }
         }
+        _ => {}
     }
     let paths =
         found_paths(event.call.tool, data).unwrap_or_else(|| input_paths(event.call, event.dir));
@@ -346,21 +371,13 @@ fn own_root(session_id: &str, dir: Option<PathBuf>) -> Session {
     }
 }
 
-fn kind(tool: Tool, input: &Value) -> Kind {
+fn kind(tool: Tool, subs: &[SubCommand]) -> Kind {
     match tool {
         Tool::Read => Kind::Read,
         Tool::Write | Tool::Edit | Tool::Patch => Kind::Write,
         Tool::Grep | Tool::Glob => Kind::Search,
-        Tool::Shell => {
-            let program = input["command"]
-                .as_str()
-                .and_then(|command| command.split_whitespace().next());
-            if program == Some("git") {
-                Kind::Git
-            } else {
-                Kind::Shell
-            }
-        }
+        Tool::Shell if subs.iter().any(|sub| sub.runs_git) => Kind::Git,
+        Tool::Shell => Kind::Shell,
         Tool::Subagent | Tool::Todowrite | Tool::Other => Kind::Other,
     }
 }
@@ -457,14 +474,94 @@ fn write_kind(status: &Value) -> Option<WriteKind> {
     }
 }
 
-/// The files a `grep` or `glob` success lists; `None` for every other tool.
-fn found_paths(tool: Tool, data: &Value) -> Option<Vec<PathBuf>> {
-    let lines = data["content"]
+/// A succeeded `shell` call's Activities: one per write or git action it is known to have done,
+/// after the plain Activity at its workdir whenever none of those sits there, so the workdir is
+/// always rescanned. A commit counts when it printed its SHA; anything else only when the call
+/// exited `0` and that exit proves its sub-command ran.
+fn shell_effects(event: &CallEvent, data: &Value) -> Vec<Activity> {
+    let exited_cleanly = data["metadata"]["exit"].as_i64() == Some(0);
+    let subs = event.sub_commands();
+    let base = event.activity_of(Phase::Succeeded, Vec::new(), &subs);
+    let effects: Vec<(Effect, bool)> = subs
+        .into_iter()
+        .flat_map(|sub| {
+            let proven = exited_cleanly && sub.proven_by_exit;
+            sub.effects.into_iter().map(move |effect| (effect, proven))
+        })
+        .collect();
+
+    let commit_count = effects
+        .iter()
+        .filter(|(effect, _)| {
+            matches!(
+                effect,
+                Effect::Git {
+                    action: GitAction::Commit,
+                    ..
+                }
+            )
+        })
+        .count();
+    let shas: Vec<&str> = if commit_count == 0 {
+        Vec::new()
+    } else {
+        output_lines(data).filter_map(shell::commit_sha).collect()
+    };
+    // Pairing in order is only safe when every commit printed exactly one SHA.
+    let mut shas = (shas.len() == commit_count).then(|| shas.into_iter());
+
+    let workdir = event.workdir();
+    let produced: Vec<Activity> = effects
+        .into_iter()
+        .filter_map(|(effect, proven)| match effect {
+            Effect::Git {
+                action: GitAction::Commit,
+                dir,
+            } => {
+                let sha = shas.as_mut().and_then(Iterator::next);
+                (sha.is_some() || proven).then(|| Activity {
+                    kind: Kind::Git,
+                    git_action: Some(GitAction::Commit),
+                    commit: sha.filter(|_| dir.is_some()).map(str::to_owned),
+                    location: dir.unwrap_or_else(|| workdir.to_path_buf()),
+                    ..base.clone()
+                })
+            }
+            Effect::Git { action, dir } => proven.then(|| Activity {
+                kind: Kind::Git,
+                git_action: Some(action),
+                location: dir.unwrap_or_else(|| workdir.to_path_buf()),
+                ..base.clone()
+            }),
+            Effect::Write { paths, kind } => proven.then(|| Activity {
+                kind: Kind::Write,
+                write_kind: kind,
+                paths,
+                ..base.clone()
+            }),
+        })
+        .collect();
+
+    if produced.iter().any(|activity| activity.location == workdir) {
+        produced
+    } else {
+        std::iter::once(base).chain(produced).collect()
+    }
+}
+
+/// A success's output text, line by line.
+fn output_lines(data: &Value) -> impl Iterator<Item = &str> {
+    data["content"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|part| part["text"].as_str())
-        .flat_map(|text| text.split('\n'));
+        .flat_map(|text| text.split('\n'))
+}
+
+/// The files a `grep` or `glob` success lists; `None` for every other tool.
+fn found_paths(tool: Tool, data: &Value) -> Option<Vec<PathBuf>> {
+    let lines = output_lines(data);
 
     let paths = match tool {
         Tool::Grep => lines

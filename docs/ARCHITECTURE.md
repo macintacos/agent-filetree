@@ -30,11 +30,11 @@ runtime, filesystem-watching, network or terminal crate. EXC-2456 folds Activity
 per-session state in Phase 2.
 
 `src/activity.rs` defines Activity, one phase of one tool call, and Gap, the signal that
-events between two times may have been lost. `src/focus.rs` defines Focus, the session a
-pane shows, with `ended` set on its last record. Both serialize as camelCase JSON and
-ignore unknown fields. `src/guard.rs` defines the guard file,
-`{"version": 1, "paths": [...]}`, whose paths are relative to the worktree root,
-`/`-separated, with no empty, `.` or `..` segment and no trailing `/`. The companion
+events between two times may have been lost or a commit's files could not be read.
+`src/focus.rs` defines Focus, the session a pane shows, with `ended` set on its last
+record. Both serialize as camelCase JSON and ignore unknown fields. `src/guard.rs` defines
+the guard file, `{"version": 1, "paths": [...]}`, whose paths are relative to the worktree
+root, `/`-separated, with no empty, `.` or `..` segment and no trailing `/`. The companion
 writes it and the guards plugin reads it, and both find it the same way:
 
 - The worktree root is the realpath of `git rev-parse --show-toplevel`, or of the session
@@ -62,7 +62,7 @@ inside the companion binary as the `opencode` module, `src/opencode.rs` and
 silence as a dead stream, and sends every event and each change of connection state:
 connected, reconnecting or no service. `opencode::Client` sends authenticated requests to
 the service's other routes. `opencode::Adapter` turns the events into Activity and each
-reconnect into a Gap; EXC-2468 feeds them to the store, and EXC-2460 classifies shell
+reconnect into a Gap; EXC-2468 feeds them to the store, and the adapter parses shell
 commands. `opencode::fetch_backfill` loads a session family's newest 2,000 calls through
 `Client` as a `Backfill`, and `opencode::BackfillGate` folds it before the live events
 that arrive meanwhile and drops phases it already holds. EXC-2468 runs it on focus. On
@@ -72,6 +72,18 @@ child first seen mid-stream still resolves to its root. EXC-2456's store folds
 or sees after its release, so EXC-2456's store keys each call's phases by
 `(callId, phase)` and lets a repeat replace the earlier one. The feed (EXC-2481) shows
 "older activity not loaded" when `Released.truncated` is set.
+
+The adapter splits each `shell` call with `shell::parse`. On success it gives one Activity
+per write or git action the exit status proves: a zero exit proves only the sub-commands
+that must have run (`a || b` proves neither, `a | b` only `b`, and after `;` only the last
+list). A commit that printed its SHA counts whatever the exit status. A git action sits at
+the directory git ran in; writes and the call itself sit at the call's `workdir`, and the
+call's plain Activity is added whenever nothing else sits there, so every shell call that
+ran rescans its directory. Activities of one call share their `rescan_dir`, so EXC-2468
+rescans each directory once per `call_id`. `commits::resolve` fills each commit's files
+through `git diff-tree` and returns one Gap spanning the commits it could not read.
+EXC-2468 runs `commits::resolve` off the loop on each mapped batch, in order, before the
+store.
 
 ## Reporter plugin: `plugins/opencode/reporter`
 

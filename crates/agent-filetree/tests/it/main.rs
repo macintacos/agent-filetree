@@ -1,11 +1,13 @@
 mod adapter;
 mod backfill;
+mod commits;
 mod config;
 mod lifecycle;
 mod opencode;
 mod preview;
 mod scan;
 mod search;
+mod shell;
 mod support;
 mod tree;
 mod version;

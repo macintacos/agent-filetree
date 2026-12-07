@@ -1,4 +1,6 @@
-use agent_filetree_core::{Activity, Agent, Kind, Phase, WriteKind};
+use std::path::Path;
+
+use agent_filetree_core::{Activity, Agent, GitAction, Kind, Phase, WriteKind};
 use serde_json::json;
 
 use crate::support::{assert_round_trips, assert_spellings, fixture_lines};
@@ -27,6 +29,7 @@ fn every_field_round_trips() {
         "kind": "git",
         "writeKind": "moved",
         "gitAction": "commit",
+        "commit": "abc1234",
         "paths": ["/work/repo/a.txt", "/work/repo/b.txt"],
         "location": "/work/repo",
         "commands": ["git commit -m wip"],
@@ -38,6 +41,40 @@ fn every_field_round_trips() {
     });
 
     assert_round_trips::<Activity>(&value, "every field");
+}
+
+#[test]
+fn a_shell_call_rescans_its_location_once_it_ran() {
+    let ran = Some(Path::new("/work/repo/sub"));
+    let cases = [
+        (vec!["touch a"], Phase::Succeeded, ran),
+        (vec!["touch a"], Phase::Failed, ran),
+        (vec!["touch a"], Phase::Started, None),
+        (vec!["touch a"], Phase::Denied, None),
+        (vec![], Phase::Succeeded, None),
+        (vec![], Phase::Failed, None),
+        (vec![], Phase::Started, None),
+        (vec![], Phase::Denied, None),
+    ];
+
+    for (commands, phase, expected) in cases {
+        let activity: Activity = serde_json::from_value(json!({
+            "agent": "opencode",
+            "sessionId": "s1",
+            "rootSessionId": "s1",
+            "callId": "c1",
+            "tool": "bash",
+            "kind": "shell",
+            "paths": [],
+            "location": "/work/repo/sub",
+            "commands": commands,
+            "phase": phase,
+            "at": 1,
+        }))
+        .expect("parses");
+
+        assert_eq!(activity.rescan_dir(), expected, "{commands:?} {phase:?}");
+    }
 }
 
 #[test]
@@ -81,6 +118,14 @@ fn enums_use_fixture_spellings() {
         (WriteKind::Modified, "modified"),
         (WriteKind::Deleted, "deleted"),
         (WriteKind::Moved, "moved"),
+    ]);
+    assert_spellings(&[
+        (GitAction::Commit, "commit"),
+        (GitAction::Push, "push"),
+        (GitAction::Switch, "switch"),
+        (GitAction::Checkout, "checkout"),
+        (GitAction::PrCreate, "pr create"),
+        (GitAction::PrMerge, "pr merge"),
     ]);
     assert_spellings(&[
         (Phase::Started, "started"),

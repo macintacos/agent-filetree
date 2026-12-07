@@ -1,10 +1,10 @@
 use std::path::{Path, PathBuf};
 
 use agent_filetree::opencode::Adapter;
-use agent_filetree_core::{Activity, Agent, Gap, Kind, Phase, WriteKind};
+use agent_filetree_core::{Activity, Agent, Gap, GitAction, Kind, Phase, WriteKind};
 use serde_json::{Value, json};
 
-use crate::support::lines;
+use crate::support::{lines, shell_call};
 
 const S1_EVENTS: &str = include_str!("../../../../tests/fixtures/opencode/s1-events.jsonl");
 const S1_ACTIVITY: &str = include_str!("../../../../tests/fixtures/opencode/s1-activity.jsonl");
@@ -297,5 +297,194 @@ fn a_reconnect_signals_a_gap_since_the_last_event() {
             from: 2_000,
             to: 3_000
         })
+    );
+}
+
+/// What one succeeded Activity says: kind, git action, commit, paths, write kind, location.
+type Outcome<'a> = (
+    Kind,
+    Option<GitAction>,
+    Option<&'a str>,
+    Vec<PathBuf>,
+    Option<WriteKind>,
+    PathBuf,
+);
+
+fn succeeded_outcomes(activity: &[Activity]) -> Vec<Outcome<'_>> {
+    activity
+        .iter()
+        .filter(|a| a.phase == Phase::Succeeded)
+        .map(|a| {
+            (
+                a.kind,
+                a.git_action,
+                a.commit.as_deref(),
+                a.paths.clone(),
+                a.write_kind,
+                a.location.clone(),
+            )
+        })
+        .collect()
+}
+
+fn git_outcome<'a>(action: Option<GitAction>, commit: Option<&'a str>, dir: &str) -> Outcome<'a> {
+    (Kind::Git, action, commit, Vec::new(), None, sandbox(dir))
+}
+
+fn write_outcome(paths: &[&str], kind: Option<WriteKind>) -> Outcome<'static> {
+    (
+        Kind::Write,
+        None,
+        None,
+        paths.iter().map(|p| sandbox(p)).collect(),
+        kind,
+        sandbox(""),
+    )
+}
+
+fn plain_shell() -> Outcome<'static> {
+    (Kind::Shell, None, None, Vec::new(), None, sandbox(""))
+}
+
+#[test]
+fn classifies_shell_sub_commands() {
+    let table: [(&str, &str, Option<i64>, Vec<Outcome>); 9] = [
+        (
+            r#"cd sub && git commit -m "a && b""#,
+            "[main abc1234] a && b\n 1 file changed",
+            Some(0),
+            vec![
+                git_outcome(None, None, ""),
+                git_outcome(Some(GitAction::Commit), Some("abc1234"), "sub"),
+            ],
+        ),
+        (
+            "cargo fmt && git -C docs commit -am x",
+            "[main abc1234] x",
+            Some(0),
+            vec![
+                git_outcome(None, None, ""),
+                git_outcome(Some(GitAction::Commit), Some("abc1234"), "docs"),
+            ],
+        ),
+        (
+            "git add -A; git commit -qm wip",
+            "(no output, exit code 0)",
+            Some(0),
+            vec![git_outcome(Some(GitAction::Commit), None, "")],
+        ),
+        (
+            "git push",
+            "",
+            Some(0),
+            vec![git_outcome(Some(GitAction::Push), None, "")],
+        ),
+        (
+            "gh pr create --fill",
+            "",
+            Some(0),
+            vec![git_outcome(Some(GitAction::PrCreate), None, "")],
+        ),
+        (
+            "rm old.txt && mv -T a.txt docs/a.txt && echo x > out.txt",
+            "",
+            Some(0),
+            vec![
+                write_outcome(&["old.txt"], Some(WriteKind::Deleted)),
+                write_outcome(&["a.txt", "docs/a.txt"], Some(WriteKind::Moved)),
+                write_outcome(&["out.txt"], None),
+            ],
+        ),
+        ("rm $X", "", Some(0), vec![plain_shell()]),
+        (
+            "git commit -m a && git commit -m b",
+            "[main abc1234] a\n[main def5678] b",
+            Some(0),
+            vec![
+                git_outcome(Some(GitAction::Commit), Some("abc1234"), ""),
+                git_outcome(Some(GitAction::Commit), Some("def5678"), ""),
+            ],
+        ),
+        (
+            "git commit -m a && git commit -m b",
+            "[main abc1234] a",
+            Some(0),
+            vec![
+                git_outcome(Some(GitAction::Commit), None, ""),
+                git_outcome(Some(GitAction::Commit), None, ""),
+            ],
+        ),
+    ];
+
+    for (command, output, exit, expected) in table {
+        let activity = shell_call(command, SANDBOX, output, exit);
+        assert_eq!(succeeded_outcomes(&activity), expected, "{command}");
+    }
+}
+
+#[test]
+fn a_zero_exit_proves_only_the_trailing_and_chain() {
+    let table: [(&str, Vec<Outcome>); 5] = [
+        ("git push || echo x", vec![git_outcome(None, None, "")]),
+        ("git push 2>&1 | tail -3", vec![git_outcome(None, None, "")]),
+        ("git commit -m x || true", vec![git_outcome(None, None, "")]),
+        ("rm a; ls", vec![plain_shell()]),
+        (
+            "rm a; rm b",
+            vec![write_outcome(&["b"], Some(WriteKind::Deleted))],
+        ),
+    ];
+
+    for (command, expected) in table {
+        let activity = shell_call(command, SANDBOX, "", Some(0));
+        assert_eq!(succeeded_outcomes(&activity), expected, "{command}");
+    }
+}
+
+#[test]
+fn a_failed_exit_keeps_only_proven_commits() {
+    let table: [(&str, &str, Option<i64>, Vec<Outcome>); 5] = [
+        (
+            "cd $D && git commit -m x && false",
+            "[main abc1234] x",
+            Some(1),
+            vec![git_outcome(Some(GitAction::Commit), None, "")],
+        ),
+        (
+            "git commit -m x && git push",
+            "[main abc1234] x",
+            Some(1),
+            vec![git_outcome(Some(GitAction::Commit), Some("abc1234"), "")],
+        ),
+        ("git push", "", Some(1), vec![git_outcome(None, None, "")]),
+        ("git push", "", None, vec![git_outcome(None, None, "")]),
+        ("rm a", "", Some(1), vec![plain_shell()]),
+    ];
+
+    for (command, output, exit, expected) in table {
+        let activity = shell_call(command, SANDBOX, output, exit);
+        assert_eq!(
+            succeeded_outcomes(&activity),
+            expected,
+            "{command} {exit:?}"
+        );
+    }
+}
+
+#[test]
+fn shell_activity_resolves_against_workdir() {
+    let activity = shell_call("pwd", "/work/control/sandbox/sub", "", Some(0));
+
+    let seen: Vec<_> = activity
+        .iter()
+        .map(|a| (a.phase, a.location.clone(), a.commands.clone()))
+        .collect();
+    assert_eq!(
+        seen,
+        [Phase::Started, Phase::Succeeded].map(|phase| (
+            phase,
+            sandbox("sub"),
+            vec!["pwd".to_owned()]
+        ))
     );
 }

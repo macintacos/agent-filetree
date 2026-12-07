@@ -167,7 +167,7 @@ pub fn spawn_opencode(
                         return;
                     }
                 }
-                // TODO: feed events through opencode::Adapter into the store (EXC-2468).
+                // TODO: feed events through opencode::Adapter and commits::resolve into the store (EXC-2468).
                 // Keep logging each type at debug: tests/it/lifecycle.rs waits for event
                 // types in the log.
                 Update::Event(event) => {
