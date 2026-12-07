@@ -61,7 +61,29 @@ describe("channelPaths", () => {
     const dir = `/${"d".repeat(73)}/agent-filetree`;
     expect(() => channelPaths(dir, pane)).toThrow(dir);
   });
+
+  test("matches the shared pane-channel vectors", () => {
+    const url = new URL("../../../tests/fixtures/contracts/pane-channels.jsonl", import.meta.url);
+    const vectors = readFileSync(url, "utf8")
+      .trim()
+      .split("\n")
+      .map((record) => JSON.parse(record) as ChannelVector);
+    for (const { dir, pane, socket, stateFile } of vectors) {
+      if (socket === null || stateFile === null) {
+        expect(() => channelPaths(dir, pane)).toThrow(dir);
+      } else {
+        expect(channelPaths(dir, pane)).toEqual({ dir, socket, stateFile });
+      }
+    }
+  });
 });
+
+type ChannelVector = {
+  dir: string;
+  pane: string;
+  socket: string | null;
+  stateFile: string | null;
+};
 
 describe("on disk", () => {
   let root: string;
