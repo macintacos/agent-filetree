@@ -340,16 +340,6 @@ impl Keymap {
             .find(|binding| binding.action == action)
             .map_or(&[], |binding| &binding.keys)
     }
-
-    /// The action a single key press triggers: one bound to a one-key sequence equal to it.
-    #[must_use]
-    pub fn action_for(&self, key: &KeyEvent) -> Option<&'static Action> {
-        let pressed = [Key::from(key)];
-        self.bindings
-            .iter()
-            .find(|binding| binding.keys.iter().any(|keys| keys.0 == pressed))
-            .map(|binding| binding.action)
-    }
 }
 
 /// Keys typed so far toward a sequence, and the count typed before them.
@@ -739,28 +729,5 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(message.contains("line 2"), "{message}");
-    }
-
-    #[test]
-    fn single_key_presses_find_their_action() {
-        let defaults = keymap("").unwrap();
-        let q = KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE);
-        let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
-        assert_eq!(defaults.action_for(&q), Some(&QUIT));
-        assert_eq!(defaults.action_for(&ctrl_c), Some(&QUIT));
-
-        let remapped = keymap("[keymap]\nquit = [\"G\"]\n").unwrap();
-        let shift_g = KeyEvent::new(KeyCode::Char('G'), KeyModifiers::SHIFT);
-        assert_eq!(remapped.action_for(&shift_g), Some(&QUIT));
-
-        let shift_tab_keymap = keymap("[keymap]\nquit = [\"<S-Tab>\"]\n").unwrap();
-        let shift_tab = KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT);
-        assert_eq!(shift_tab_keymap.action_for(&shift_tab), Some(&QUIT));
-    }
-
-    #[test]
-    fn a_longer_sequence_does_not_match_its_first_key() {
-        let g = KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE);
-        assert_eq!(keymap("").unwrap().action_for(&g), None);
     }
 }

@@ -37,7 +37,7 @@ impl Section for Feed {
 }
 
 /// Draws the header, tree, activity feed and footer; `now` dates the tree's ages.
-pub fn draw(frame: &mut Frame, app: &App, now: SystemTime) {
+pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     let [header, tree, feed, footer] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Fill(1),
@@ -48,6 +48,7 @@ pub fn draw(frame: &mut Frame, app: &App, now: SystemTime) {
 
     // tests/it/lifecycle.rs waits for this name as its first-frame signal.
     frame.render_widget(Paragraph::new(root_name(app.root())), header);
+    app.set_viewport(usize::from(tree.height));
     frame.render_widget(
         TreeView {
             tree: app.tree(),
@@ -97,10 +98,10 @@ mod tests {
     use ratatui::backend::TestBackend;
 
     use super::{Feed, draw, root_name};
-    use crate::app::{ACTIONS, App, Sections};
+    use crate::app::{App, Sections, actions};
     use crate::test_fs::{self, MemFs};
 
-    fn render(app: &App) -> Terminal<TestBackend> {
+    fn render(app: &mut App) -> Terminal<TestBackend> {
         let mut terminal = Terminal::new(TestBackend::new(40, 12)).unwrap();
         terminal
             .draw(|frame| draw(frame, app, test_fs::now()))
@@ -109,7 +110,7 @@ mod tests {
     }
 
     fn app_with_config(tree: Tree, text: &str) -> App {
-        let keymap = Keymap::load(&mut Config::new(text), ACTIONS).unwrap();
+        let keymap = Keymap::load(&mut Config::new(text), &actions()).unwrap();
         App::new(
             tree,
             GlyphSet::Text,
@@ -126,14 +127,14 @@ mod tests {
 
     #[test]
     fn draws_the_four_regions() {
-        let terminal = render(&app(test_fs::fixture()));
+        let terminal = render(&mut app(test_fs::fixture()));
 
         insta::assert_snapshot!(terminal.backend());
     }
 
     #[test]
     fn footer_shows_the_remapped_quit_key() {
-        let terminal = render(&app_with_config(
+        let terminal = render(&mut app_with_config(
             test_fs::fixture(),
             "[keymap]\nquit = [\"x\"]\n",
         ));
@@ -148,7 +149,7 @@ mod tests {
         let root = PathBuf::from("/work/evil\u{1b}[2Jname");
         let tree = Tree::new(&root, SortOrder::default(), &MemFs::default()).unwrap();
 
-        let terminal = render(&app(tree));
+        let terminal = render(&mut app(tree));
 
         let text = terminal.backend().to_string();
         assert!(!text.contains('\u{1b}'), "{text}");

@@ -156,7 +156,7 @@ fn load_config_file(path: Option<&Path>) -> anyhow::Result<Sections> {
 fn load_config(text: &str) -> Result<Sections, toml::de::Error> {
     let mut config = Config::new(text);
     let sections = Sections {
-        keymap: Keymap::load(&mut config, app::ACTIONS)?,
+        keymap: Keymap::load(&mut config, &app::actions())?,
         feed: config.section()?,
     };
     // Checked now so a typo fails at startup; read once their features land.
