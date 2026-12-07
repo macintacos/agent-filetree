@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use agent_filetree_core::{
-    Activity, Agent, Badge, FAMILIES, FEED_LINES, FileBadge, Gap, GitAction, Kind, Outcome, Phase,
+    Activity, Agent, Badge, FAMILIES, FEED_LINES, FileBadge, GitAction, Kind, Outcome, Phase,
     Store, Touch, WriteKind,
 };
 
@@ -263,7 +263,7 @@ fn denied_calls_reach_the_feed_with_their_reason() {
 }
 
 #[test]
-fn badges_keep_what_the_family_did_last() {
+fn badges_follow_their_precedence_rules() {
     let (a, b) = ("/w/a", "/w/b");
     let moved = vec![written(WriteKind::Moved, &[a, b], 1)];
     let cases: Vec<(Vec<Activity>, &str, FileBadge)> = vec![
@@ -298,6 +298,11 @@ fn badges_keep_what_the_family_did_last() {
             vec![write(a, 1), commit(&[a], 2)],
             a,
             badge(Badge::Committed, 2),
+        ),
+        (
+            vec![write(a, 5), commit(&[a], 5)],
+            a,
+            badge(Badge::Committed, 5),
         ),
         (
             vec![write(a, 1), commit(&[a], 2), write(a, 3)],
@@ -581,7 +586,7 @@ fn read_in(root: &str, call: &str, path: &str) -> Activity {
 }
 
 #[test]
-fn a_gap_ends_its_agents_calls_in_progress() {
+fn lost_events_end_their_agents_calls_in_progress() {
     let c1 = record("a", "c1", Phase::Started);
     let c2 = Activity {
         agent: Agent::ClaudeCode,
@@ -589,11 +594,7 @@ fn a_gap_ends_its_agents_calls_in_progress() {
     };
     let mut store = fold(&[c1.clone(), c2]);
 
-    store.gap(&Gap {
-        agent: Agent::Opencode,
-        from: 10,
-        to: 20,
-    });
+    store.events_lost(Agent::Opencode);
     assert_eq!(outcomes(&store, "a"), [Outcome::Unknown]);
     assert_eq!(outcomes(&store, "b"), [Outcome::InProgress]);
 
@@ -609,7 +610,7 @@ fn a_gap_ends_its_agents_calls_in_progress() {
 }
 
 #[test]
-fn switching_families_ends_calls_in_progress_and_switching_back_restores_them() {
+fn switching_families_ends_calls_in_progress_and_keeps_each_familys_badges() {
     let mut store = Store::default();
     store.show("a");
     store.apply(&read_in("a", "c1", "/w/a"));
@@ -627,12 +628,37 @@ fn switching_families_ends_calls_in_progress_and_switching_back_restores_them() 
     assert_eq!(shown, [&PathBuf::from("/w/a")]);
     assert_eq!(badged(&store, "b"), [PathBuf::from("/w/b")]);
 
+    store.apply(&record("a", "c4", Phase::Started));
     store.show("a");
     assert_eq!(
         outcomes(&store, "a"),
-        [Outcome::Succeeded, Outcome::Unknown]
+        [Outcome::Succeeded, Outcome::Unknown, Outcome::InProgress]
     );
     assert_eq!(badged(&store, "a"), [PathBuf::from("/w/a")]);
+}
+
+#[test]
+fn using_a_family_again_keeps_it_from_eviction() {
+    let fill = || {
+        let mut store = Store::default();
+        for i in 1..=FAMILIES {
+            store.apply(&read_in(&format!("root-{i}"), "c", "/w/a"));
+        }
+        store
+    };
+
+    let mut reapplied = fill();
+    reapplied.apply(&read_in("root-1", "c2", "/w/b"));
+    reapplied.apply(&read_in("root-21", "c", "/w/a"));
+    assert!(reapplied.family("root-1").is_some());
+    assert!(reapplied.family("root-2").is_none());
+
+    let mut reshown = fill();
+    reshown.show("root-1");
+    reshown.show("root-2");
+    reshown.apply(&read_in("root-21", "c", "/w/a"));
+    assert!(reshown.family("root-1").is_some());
+    assert!(reshown.family("root-3").is_none());
 }
 
 #[test]

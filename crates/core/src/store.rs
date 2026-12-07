@@ -1,11 +1,12 @@
 //! The store, which folds each session family's Activity into what the companion draws: a
 //! badge per file, the feed of recent calls, and each row's last touch for its shimmer. It
-//! does no I/O and reads no clock; every time comes from the events.
+//! does no I/O and reads no clock; every time comes from the events. Each family's records
+//! must be folded oldest first.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 
-use crate::{Activity, Agent, Gap, GitAction, Kind, Phase, WriteKind};
+use crate::{Activity, Agent, GitAction, Kind, Phase, WriteKind};
 
 /// The most lines a family's feed keeps; the oldest falls off first.
 pub const FEED_LINES: usize = 500;
@@ -17,7 +18,9 @@ pub const FAMILIES: usize = 20;
 #[derive(Debug, Default)]
 pub struct Store {
     families: HashMap<String, Family>,
+    /// The root of the family the companion shows, which eviction never drops.
     shown: Option<String>,
+    /// A use counter, not a clock; each apply and show stamps the family's `used` with it.
     uses: u64,
 }
 
@@ -32,12 +35,16 @@ pub struct Family {
     pub shimmer: BTreeMap<PathBuf, Touch>,
     /// The newest calls, oldest first, at most [`FEED_LINES`].
     pub feed: VecDeque<FeedLine>,
+    /// The agent of the family's first record; lost events end calls only in its agent's
+    /// families.
     agent: Agent,
+    /// `Store::uses` at the family's last apply or show; eviction drops the smallest.
     used: u64,
 }
 
-/// What the family last did to a file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The one mark a file keeps for what the family did to it. A read never replaces another
+/// badge, and an edit keeps a created file `Created`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Badge {
     Read,
     Edited,
@@ -47,15 +54,15 @@ pub enum Badge {
     Pushed,
 }
 
-/// A file's badge and when it was last set, in epoch milliseconds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A file's badge, and when a succeeded call last touched the file, in epoch milliseconds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct FileBadge {
     pub badge: Badge,
     pub at: u64,
 }
 
 /// A row's last touch: what kind of call touched it, and when, in epoch milliseconds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Touch {
     pub kind: Kind,
     pub at: u64,
@@ -65,10 +72,15 @@ pub struct Touch {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FeedLine {
     pub call_id: String,
+    /// From the call's first record.
     pub session_id: String,
+    /// From the call's first record.
     pub tool: String,
+    /// From the call's first record.
     pub kind: Kind,
+    /// Every path the call's phases named, in the order first seen.
     pub paths: Vec<PathBuf>,
+    /// Every command the call's phases named, in the order first seen.
     pub commands: Vec<String>,
     pub outcome: Outcome,
     /// The latest phase's time, in epoch milliseconds.
@@ -76,7 +88,7 @@ pub struct FeedLine {
 }
 
 /// Where a feed line's call stands.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Outcome {
     InProgress,
     Succeeded,
@@ -91,7 +103,12 @@ pub enum Outcome {
 }
 
 impl Store {
-    /// Folds one Activity into its root session's family.
+    /// Folds one Activity into its root session's family. A new root first evicts the least
+    /// recently used family other than the shown one once [`FAMILIES`] are held.
+    ///
+    /// Fold each family's records oldest first: a badge ignores a record older than itself,
+    /// and a new feed line always goes to the back. Folding a record again changes nothing,
+    /// so history the store already holds can be replayed.
     pub fn apply(&mut self, activity: &Activity) {
         let root = &activity.root_session_id;
         if !self.families.contains_key(root) && self.families.len() == FAMILIES {
@@ -107,11 +124,10 @@ impl Store {
             used: 0,
         });
         family.used = self.uses;
+
         family.record(activity);
         family.light(activity);
-        if activity.phase == Phase::Succeeded {
-            family.mark(activity);
-        }
+        family.mark(activity);
     }
 
     /// The family rooted at `root_session_id`, once it has activity.
@@ -120,11 +136,12 @@ impl Store {
         self.families.get(root_session_id)
     }
 
-    /// Ends the calls in progress in every family of the Gap's agent, whose outcome the Gap
-    /// may have lost.
-    pub fn gap(&mut self, gap: &Gap) {
+    /// Ends the calls in progress in every family of `agent`, whose events may have been lost.
+    /// Call it for a Gap from a dropped event stream; a Gap for a commit whose files could not
+    /// be read lost no events, so it never comes here.
+    pub fn events_lost(&mut self, agent: Agent) {
         for family in self.families.values_mut() {
-            if family.agent == gap.agent {
+            if family.agent == agent {
                 family.end_calls();
             }
         }
@@ -215,10 +232,12 @@ impl Family {
         if !matches!(activity.phase, Phase::Started | Phase::Succeeded) {
             return;
         }
+
         let touch = Touch {
             kind: activity.kind,
             at: activity.at,
         };
+
         for path in &activity.paths {
             let lit = self.shimmer.entry(path.clone()).or_insert(touch);
             if touch.at >= lit.at {
@@ -227,8 +246,13 @@ impl Family {
         }
     }
 
-    /// Applies a succeeded record to its paths' badges; one older than a badge leaves it.
+    /// Applies a succeeded record to the badges it changes: its own paths, or every committed
+    /// file for a push. A record older than a badge leaves it.
     fn mark(&mut self, activity: &Activity) {
+        if activity.phase != Phase::Succeeded {
+            return;
+        }
+
         let at = activity.at;
         match (activity.write_kind, activity.git_action, activity.kind) {
             (Some(WriteKind::Moved), ..) => {
@@ -257,7 +281,17 @@ impl Family {
                 }
             }
             (None, None, Kind::Read) => self.set_all(activity, |old| old.unwrap_or(Badge::Read)),
-            _ => {}
+            (
+                None,
+                Some(
+                    GitAction::Switch
+                    | GitAction::Checkout
+                    | GitAction::PrCreate
+                    | GitAction::PrMerge,
+                ),
+                _,
+            )
+            | (None, None, Kind::Search | Kind::Shell | Kind::Git | Kind::Other) => {}
         }
     }
 
@@ -273,6 +307,7 @@ impl Family {
         if old.is_some_and(|old| old.at > at) {
             return;
         }
+
         let badge = badge(old.map(|old| old.badge));
         self.badges
             .insert(path.to_path_buf(), FileBadge { badge, at });
