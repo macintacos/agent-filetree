@@ -2,6 +2,7 @@
 //! adapters that feed them, the theme tokens it draws with, and the config and keymap it reads
 //! at startup.
 
+pub mod commits;
 pub mod config;
 pub mod keymap;
 pub mod opencode;
