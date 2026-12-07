@@ -5,6 +5,7 @@ mod config;
 mod context;
 mod focus;
 mod follower;
+mod git_diff;
 mod git_status;
 mod grep;
 mod lifecycle;

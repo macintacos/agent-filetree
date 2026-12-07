@@ -1,0 +1,23 @@
+---
+source: crates/agent-filetree/tests/it/git_diff.rs
+expression: "diff(&repo.path().join(\"untracked.txt\"))"
+---
+Files {
+    files: [
+        FileDiff {
+            path: "untracked.txt",
+            change: Untracked,
+            body: Lines(
+                [
+                    Hunk(
+                        "@@ -0,0 +1 @@",
+                    ),
+                    Added(
+                        "u",
+                    ),
+                ],
+            ),
+        },
+    ],
+    truncated: false,
+}

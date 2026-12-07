@@ -79,7 +79,7 @@ impl Content {
 
 /// The start of a file, as [`read_start`] read it.
 #[derive(Debug, PartialEq, Eq)]
-enum Start {
+pub(crate) enum Start {
     /// At most [`MAX_BYTES`], cut after the last line break when `truncated`.
     Text { text: String, truncated: bool },
     /// A NUL in the first 8 KiB.
@@ -89,7 +89,7 @@ enum Start {
 /// Reads at most [`MAX_BYTES`] of `file`, cutting a longer file after the last line break
 /// within the first [`MAX_BYTES`] (at [`MAX_BYTES`] when there is none) and replacing invalid
 /// UTF-8.
-fn read_start(file: &mut impl Read) -> io::Result<Start> {
+pub(crate) fn read_start(file: &mut impl Read) -> io::Result<Start> {
     let mut bytes = Vec::new();
     let limit = u64::try_from(MAX_BYTES).expect("MAX_BYTES fits in u64") + 1;
     file.take(limit).read_to_end(&mut bytes)?;

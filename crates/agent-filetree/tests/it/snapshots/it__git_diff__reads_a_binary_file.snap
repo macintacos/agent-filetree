@@ -1,0 +1,14 @@
+---
+source: crates/agent-filetree/tests/it/git_diff.rs
+expression: "diff(&dir.join(\"binary.bin\"))"
+---
+Files {
+    files: [
+        FileDiff {
+            path: "binary.bin",
+            change: Modified,
+            body: Binary,
+        },
+    ],
+    truncated: false,
+}

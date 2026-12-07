@@ -1,0 +1,23 @@
+---
+source: crates/agent-filetree/tests/it/git_diff.rs
+expression: "diff(&dir.join(\"README.md\"))"
+---
+Files {
+    files: [
+        FileDiff {
+            path: "README.md",
+            change: Deleted,
+            body: Lines(
+                [
+                    Hunk(
+                        "@@ -1 +0,0 @@",
+                    ),
+                    Deleted(
+                        "hello",
+                    ),
+                ],
+            ),
+        },
+    ],
+    truncated: false,
+}
