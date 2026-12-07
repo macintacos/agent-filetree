@@ -637,8 +637,10 @@ mod tests {
 
     #[test]
     fn renders_guarded_rows_and_a_denied_flash() {
-        let tree = test_fs::fixture();
-        let rows = tree.visible_rows();
+        let mut tree = test_fs::fixture();
+        let rows = tree.rows_with_ghosts([Path::new(test_fs::ROOT)
+            .join("crates/core/gone.rs")
+            .as_path()]);
         let guards = Guards {
             dir: PathBuf::from(test_fs::ROOT),
             prefix: PathBuf::new(),

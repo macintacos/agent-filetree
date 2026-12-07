@@ -360,6 +360,21 @@ mod tests {
     }
 
     #[test]
+    fn a_denied_edit_on_a_ghost_flashes_the_ghost_row() {
+        let mut app = app();
+        let gone = Path::new(ROOT).join("gone.rs");
+        let at = 1_700_000_000_000;
+        delete_gone(&mut app);
+
+        follow(&mut app, denied(gone.clone(), at));
+
+        assert_eq!(
+            app.flashed(UNIX_EPOCH + Duration::from_millis(at)),
+            [gone.as_path()]
+        );
+    }
+
+    #[test]
     fn activity_redraws() {
         let mut app = app();
 

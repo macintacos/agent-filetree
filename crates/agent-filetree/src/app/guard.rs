@@ -66,9 +66,9 @@ impl App {
             .collect()
     }
 
-    /// Flashes, for `FLASH` after each denial, the nearest loaded row of every denied path
-    /// under the root, so an old Backfilled denial ends before it is drawn. Flashes that had
-    /// ended by the batch's newest denial are dropped.
+    /// Flashes, for `FLASH` after each denial, the nearest loaded or shown ghost row of every
+    /// denied path under the root, so an old Backfilled denial ends before it is drawn. Flashes
+    /// that had ended by the batch's newest denial are dropped.
     pub(super) fn flash_denied(&mut self, batch: &[Activity]) {
         let denied: Vec<&Activity> = batch.iter().filter(|a| a.phase == Phase::Denied).collect();
         let Some(newest) = denied.iter().map(|a| a.at).max() else {
@@ -79,9 +79,13 @@ impl App {
         self.flash.retain(|(_, until)| *until > newest);
 
         let tree = &self.tree;
+        let shown = &self.rows;
+        let is_row = |p: &Path| {
+            tree.find(p).is_some() || shown.iter().any(|r| r.ghost && tree.path(r.id) == p)
+        };
         let rows = denied.iter().flat_map(|a| {
             a.paths.iter().filter_map(move |path| {
-                let row = path.ancestors().find(|p| tree.find(p).is_some())?;
+                let row = path.ancestors().find(|p| is_row(p))?;
                 Some((row.to_path_buf(), ends(a.at)))
             })
         });
