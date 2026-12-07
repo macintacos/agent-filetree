@@ -14,8 +14,8 @@ read, write, search or commit, with its paths and phase. _Avoid_: Tool event, ac
 session's root. _Avoid_: Selection, current session
 
 **Gap**: An adapter signal that events between two times were lost, such as during a
-reconnect, so the tree must rescan instead of trusting its activity. _Avoid_: Disconnect,
-missed events
+reconnect, so the tree must rescan instead of trusting its activity. A commit whose files
+could not be read also signals one. _Avoid_: Disconnect, missed events
 
 **Adapter**: The per-agent code that turns one agent's events into Activity and Gap for
 the core. Focus comes from the agent's Reporter instead. _Avoid_: Driver, integration,

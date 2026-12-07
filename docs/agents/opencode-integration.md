@@ -30,7 +30,12 @@ These rules govern the OpenCode adapter in the Rust crates, the reporter plugin 
   `read` and `write` take `path`. `patch` takes one `patchText` that can touch several
   files; its success `metadata.files[]` lists each one, relative to the session's
   directory. `subagent` returns at once and the child works in the background, so child
-  activity can arrive after the calling session has moved on.
+  activity can arrive after the calling session has moved on. `shell` takes `command` and
+  an absolute `workdir`; its success carries the output in `content[].text` and the exit
+  status in `metadata.exit`.
+- **Never guess from a shell command.** Report a path or directory only when the command
+  names it literally. Stop reading at command substitution, heredocs, subshells, groups
+  and control keywords. Trust a commit only through the SHA it printed.
 - **Read moves from the patch text.** `patch`'s `metadata.files[].status` is `added`,
   `deleted` or `modified`, and a moved file is listed once, at its destination, as
   `modified`. The adapter pairs it with the `*** Update File:` and `*** Move to:` lines of
