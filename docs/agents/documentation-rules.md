@@ -86,8 +86,8 @@ change with it. Its pointer file says when and how to edit it.
   [config](references/config.md).
 - **`docs/parity.md`**: the parity checklist against claude-code-filetree, the Claude Code
   file tree this project ports, read by reviewers and the issue that consolidates parity.
-  It holds one row per feature and setting. Issues never edit it. See
-  [parity](references/parity.md).
+  It holds one row per feature and setting. Issues never edit it, except as its pointer
+  file says. See [parity](references/parity.md).
 - **`docs/adr/`**: architecture decision records, read by anyone questioning why the
   project is built this way. It holds one numbered file per settled decision. A new ADR
   can change `docs/ARCHITECTURE.md` and the rule file the decision governs. See

@@ -14,5 +14,5 @@ What to do instead:
 - EXC-2497 consolidates parity once: it ticks the Done column and sets every row's final
   status in one pass.
 
-Only EXC-2497, or an issue that changes the checklist's scope itself, edits the file. Run
-`mise run lint` after such an edit.
+Only EXC-2497, EXC-2469 (the Settings table's Decision column), or an issue that changes
+the checklist's scope itself, edits the file. Run `mise run lint` after such an edit.
