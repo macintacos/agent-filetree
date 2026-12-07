@@ -24,6 +24,10 @@ scroll_up = ["<C-y>"]
 close_node = ["h"]
 open = ["l", "<CR>"]
 navigate_up = ["-"]
+edit = ["e"]
+shell = ["t"]
+open_default_app = ["gx"]
+quick_look = ["<Space>"]
 fold_close = ["zc"]
 fold_open = ["zo"]
 fold_toggle = ["za"]
@@ -100,6 +104,10 @@ default keys:
 | `close_node` | `h` | collapses the folder under the cursor, or moves to its parent folder; in the preview, returns to the tree |
 | `open` | `l`, `<CR>` | expands the folder under the cursor; on a file or a symlink, shows the preview and moves the keys into it |
 | `navigate_up` | `-` | roots the tree one folder up; does nothing at `/` |
+| `edit` | `e` | opens the node under the cursor in `editor.command`, in a Rex split below the companion, at the preview cursor's line when the preview shows that file |
+| `shell` | `t` | opens a shell in a Rex split below the companion, in the folder under the cursor or the file's folder |
+| `open_default_app` | `gx` | opens the node under the cursor with the system's default app: `open` on macOS, `xdg-open` on Linux |
+| `quick_look` | `<Space>` | shows the node under the cursor in Quick Look; macOS only |
 | `fold_close` | `zc` | collapses the folder under the cursor, or its parent folder and moves there |
 | `fold_open` | `zo` | expands the folder under the cursor |
 | `fold_toggle` | `za` | expands or collapses the folder under the cursor; on a file, as `zc` |

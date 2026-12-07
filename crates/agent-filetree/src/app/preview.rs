@@ -155,6 +155,23 @@ impl App {
         self.preview.view.cursor()
     }
 
+    /// The line the preview's cursor is on in `path`, or the line it will open at while `path`
+    /// loads; `None` while the preview is hidden or shows another file.
+    pub(super) fn preview_line(&self, path: &Path) -> Option<NonZeroUsize> {
+        if !self.is_preview_visible() {
+            return None;
+        }
+        match &self.preview.target {
+            Some(Target::Loaded { path: shown, .. }) if shown == path => {
+                NonZeroUsize::new(self.preview_cursor() + 1)
+            }
+            Some(Target::Loading {
+                path: shown, line, ..
+            }) if shown == path => *line,
+            _ => None,
+        }
+    }
+
     pub fn preview_offset(&self) -> usize {
         self.preview.view.offset()
     }
@@ -303,6 +320,7 @@ fn center_on(view: &mut View, line: NonZeroUsize, len: usize) {
 
 #[cfg(test)]
 mod tests {
+    use agent_filetree::launch::Launch;
     use ratatui::text::Line;
 
     use super::*;
@@ -425,6 +443,59 @@ mod tests {
         app.show_in_preview(path, NonZeroUsize::new(80));
         assert!(app.take_preview_request().is_none());
         assert_eq!((app.preview_cursor(), app.preview_offset()), (79, 74));
+    }
+
+    fn launched_edit(app: &mut App) -> (PathBuf, Option<NonZeroUsize>) {
+        match app.take_launch() {
+            Some(Launch::Edit { path, line, .. }) => (path, line),
+            other => panic!("expected an edit, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn edit_opens_at_the_line_the_preview_waits_for() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        feed(&mut app, "7j", &fs);
+        let path = cursor_path(&app);
+
+        app.show_in_preview(path.clone(), NonZeroUsize::new(7));
+        feed(&mut app, "e", &fs);
+
+        assert_eq!(launched_edit(&mut app), (path, NonZeroUsize::new(7)));
+    }
+
+    #[test]
+    fn edit_opens_at_the_preview_cursor() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        feed(&mut app, "7j", &fs);
+        let path = cursor_path(&app);
+        app.show_in_preview(path.clone(), None);
+        app.set_preview_viewport(10);
+        app.apply_preview(done(path.clone(), 100));
+
+        feed(&mut app, "l", &fs);
+        feed(&mut app, "jj", &fs);
+        feed(&mut app, "e", &fs);
+
+        assert_eq!(launched_edit(&mut app), (path, NonZeroUsize::new(3)));
+    }
+
+    #[test]
+    fn edit_drops_the_line_of_another_file() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        feed(&mut app, "7j", &fs);
+        let path = cursor_path(&app);
+        app.show_in_preview(path.clone(), None);
+        app.set_preview_viewport(10);
+        app.apply_preview(done(path, 100));
+
+        feed(&mut app, "j", &fs);
+        feed(&mut app, "e", &fs);
+
+        assert_eq!(launched_edit(&mut app), (cursor_path(&app), None));
     }
 
     #[test]

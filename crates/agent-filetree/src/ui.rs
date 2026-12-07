@@ -205,6 +205,7 @@ mod tests {
                 keymap,
                 feed: Feed::default(),
                 preview: Preview::default(),
+                editor: agent_filetree::launch::Editor::default(),
             },
         )
     }

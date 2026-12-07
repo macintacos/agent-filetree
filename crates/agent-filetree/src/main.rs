@@ -134,6 +134,7 @@ fn run_tui(cli: &Cli, app: &mut App, service_file: PathBuf) -> anyhow::Result<()
         previewer,
         searcher,
         watcher,
+        rex_block: env::var_os("REX_BLOCK"),
     };
 
     if let Some(pid) = cli.parent_pid {
@@ -189,13 +190,13 @@ fn load_config(text: &str) -> Result<Sections, toml::de::Error> {
         keymap: Keymap::load(&mut config, &app::actions())?,
         feed: config.section()?,
         preview: config.section()?,
+        editor: config.section()?,
     };
     // Checked now so a typo fails at startup; read once their features land.
     config.section::<settings::Theme>()?;
     config.section::<settings::Tree>()?;
     config.section::<settings::Shimmer>()?;
     config.section::<settings::AutoCollapse>()?;
-    config.section::<agent_filetree::launch::Editor>()?;
     config.finish()?;
 
     Ok(sections)
