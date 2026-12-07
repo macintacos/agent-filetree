@@ -1,0 +1,188 @@
+#!/usr/bin/env bash
+#MISE description="Start a throwaway private OpenCode server with the guards plugin loaded (local only)"
+# opencode-sandbox — run a private `opencode serve` in temp XDG config and state dirs.
+#
+# With no arguments it prints where the server is and waits for Ctrl-C. With a command it runs
+# that command with OPENCODE_SANDBOX_URL, OPENCODE_SANDBOX_DIR, OPENCODE_SANDBOX_SERVICE_FILE,
+# OPENCODE_PASSWORD and OPENCODE_CLI_CONFIG_CONTENT exported, then exits with its status.
+# Either way, teardown deletes the sessions under the sandbox project dir, stops the server and
+# removes the temp root. Never touches the shared OpenCode service. XDG_DATA_HOME stays shared
+# for the credentials, so sessions briefly land in your OpenCode database.
+#
+# Requires: opencode (same version as the shared service), curl, jq, openssl, uuidgen
+# Exit codes:
+#   0  stopped cleanly (no-command mode)
+#   1  precondition failed, server never got ready, or teardown left sessions behind
+#   *  the command's own status (command mode)
+
+set -euo pipefail
+
+[[ ${1-} == -- ]] && shift
+
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+temp_root=""
+project_dir=""
+server_pid=""
+OPENCODE_SANDBOX_URL=""
+
+log() { printf 'opencode-sandbox: %s\n' "$*" >&2; }
+die() {
+	log "$@"
+	exit 1
+}
+
+api() { # api METHOD PATH [curl args…]
+	local method=$1 path=$2
+	shift 2
+	# credentials on stdin, never argv: ps shows argv to every user
+	printf 'user = "opencode:%s"\n' "$OPENCODE_PASSWORD" |
+		curl -sS -f --max-time 10 -K - -X "$method" "$@" "$OPENCODE_SANDBOX_URL$path"
+}
+
+# Always filter by directory: the data dir is shared, so an unfiltered list holds the user's
+# own sessions, and teardown deletes every id listed here. Fails if any listed session lies
+# outside the project dir.
+list_session_ids() {
+	api GET /api/session -G --data-urlencode "directory=${project_dir:?}" |
+		jq -r --arg d "$project_dir" 'if all(.data[]; .location.directory == $d) then .data[].id else error("session outside \($d)") end'
+}
+
+check_version() {
+	local cli_version shared_file shared_version
+	command -v opencode >/dev/null || die "opencode is not on PATH"
+	cli_version="$(opencode --version)"
+	cli_version=${cli_version#opencode v}
+	shared_file="${XDG_STATE_HOME:-$HOME/.local/state}/opencode/service.json"
+	if [[ -e $shared_file ]]; then
+		shared_version="$(jq -r .version "$shared_file")"
+		[[ $cli_version == "$shared_version" ]] || die "opencode CLI v$cli_version differs from the shared service's v$shared_version; refusing to run"
+	fi
+	printf '%s\n' "$cli_version"
+}
+
+delete_sessions() { # prints the number deleted; fails if any remain after 5 rounds
+	local deleted=0 ids id
+	# the list is paged, so re-list until it comes back empty
+	for _ in 1 2 3 4 5; do
+		ids="$(list_session_ids)" || return 1
+		if [[ -z $ids ]]; then
+			printf '%s\n' "$deleted"
+			return 0
+		fi
+		for id in $ids; do
+			api DELETE "/api/session/$id" -o /dev/null && deleted=$((deleted + 1))
+		done
+	done
+	printf '%s\n' "$deleted"
+	return 1
+}
+
+cleanup() {
+	local status=$? deleted="?" sessions_cleared=0
+	trap - EXIT INT TERM
+	if [[ -n $server_pid ]] && kill -0 "$server_pid" 2>/dev/null && [[ -n $OPENCODE_SANDBOX_URL ]]; then
+		deleted="$(delete_sessions)" && sessions_cleared=1
+	fi
+	if [[ -n $server_pid ]]; then
+		kill "$server_pid" 2>/dev/null || true
+		wait "$server_pid" 2>/dev/null || true
+	fi
+	if [[ -n $temp_root ]]; then
+		rm -rf "${temp_root:?}"
+	fi
+	if [[ -n $server_pid ]]; then
+		log "deleted ${deleted} session(s), stopped server $server_pid"
+		if ((sessions_cleared == 0)); then
+			log "sessions under $project_dir may remain"
+			status=1
+		fi
+	fi
+	exit "$status"
+}
+
+wait_for() { # wait_for SECONDS COMMAND…
+	local tries=$(($1 * 5))
+	shift
+	until "$@"; do
+		tries=$((tries - 1))
+		((tries > 0)) || return 1
+		sleep 0.2
+	done
+}
+
+fail_start() { # fail_start MESSAGE: print the log tail and exit 1
+	log "$1; last log lines:"
+	tail -n 20 "$temp_root/server.log" >&2
+	exit 1
+}
+
+log_ready() {
+	kill -0 "$server_pid" 2>/dev/null || fail_start "server exited before it was ready"
+	grep -q 'server listening on' "$temp_root/server.log"
+}
+
+guards_active() {
+	# keep in sync with id in plugins/opencode/guards/index.ts
+	api GET /api/plugin -G --data-urlencode "directory=$project_dir" 2>/dev/null |
+		jq -e 'any(.data[]; .id == "agent-filetree-guards" and .state.status == "active")' >/dev/null
+}
+
+start_server() {
+	OPENCODE_PASSWORD="$(openssl rand -hex 32)"
+
+	# own process group, so Ctrl-C can't stop the server before teardown deletes its sessions
+	set -m
+	# XDG_DATA_HOME stays shared for credentials; the unset vars would leak the user's config in
+	(cd "$project_dir" && exec env -u OPENCODE_PASSWORD -u OPENCODE_CONFIG -u OPENCODE_CONFIG_CONTENT -u OPENCODE_CONFIG_DIR \
+		OPENCODE_SERVER_PASSWORD="$OPENCODE_PASSWORD" XDG_CONFIG_HOME="$temp_root/config" XDG_STATE_HOME="$temp_root/state" \
+		opencode serve --port 0) >"$temp_root/server.log" 2>&1 &
+	server_pid=$!
+	set +m
+
+	wait_for 30 log_ready || fail_start "server did not start within 30 s"
+	OPENCODE_SANDBOX_URL="$(sed -n -E 's/.*server listening on (http:[^[:space:]]+).*/\1/p' "$temp_root/server.log" | head -n 1)"
+
+	wait_for 30 guards_active || die "guards plugin did not report active within 30 s"
+}
+
+write_service_file() { # write_service_file VERSION
+	local id
+	id="$(uuidgen | tr '[:upper:]' '[:lower:]')"
+	mkdir -p "$temp_root/state/opencode"
+	OPENCODE_SANDBOX_SERVICE_FILE="$temp_root/state/opencode/service.json"
+	# env, not --arg: keeps the password out of argv
+	OPENCODE_PASSWORD=$OPENCODE_PASSWORD jq -n --arg id "$id" --arg version "$1" --arg url "$OPENCODE_SANDBOX_URL" \
+		--argjson pid "$server_pid" \
+		'{id: $id, version: $version, url: $url, pid: $pid, password: env.OPENCODE_PASSWORD}' >"$OPENCODE_SANDBOX_SERVICE_FILE"
+}
+
+version="$(check_version)"
+umask 077
+
+temp_root="$(mktemp -d)"
+trap 'cleanup' EXIT
+mkdir -p "$temp_root/config/opencode" "$temp_root/project"
+project_dir="$(cd "$temp_root/project" && pwd -P)"
+# skill: deny makes the model call tools rather than load a skill; test-opencode relies on it.
+jq -n --arg guards "$repo/plugins/opencode/guards" '{plugins: [$guards], permission: {skill: "deny"}}' \
+	>"$temp_root/config/opencode/opencode.jsonc"
+
+start_server
+write_service_file "$version"
+
+log "ready at $OPENCODE_SANDBOX_URL"
+printf '  service file  %s\n  project dir   %s\n' "$OPENCODE_SANDBOX_SERVICE_FILE" "$project_dir" >&2
+
+if (($# == 0)); then
+	log "Ctrl-C stops it."
+	trap 'exit 0' INT TERM
+	wait "$server_pid" || true
+	die "server exited unexpectedly"
+fi
+
+trap 'exit 130' INT
+trap 'exit 143' TERM
+export OPENCODE_SANDBOX_URL OPENCODE_SANDBOX_DIR="$project_dir" OPENCODE_SANDBOX_SERVICE_FILE OPENCODE_PASSWORD
+export OPENCODE_CLI_CONFIG_CONTENT
+OPENCODE_CLI_CONFIG_CONTENT="$(jq -cn --arg reporter "$repo/plugins/opencode/reporter" '{plugins: [$reporter]}')"
+"$@"

@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+#MISE description="Live test: one cheap-model turn on a private OpenCode server emits tool events (local only)"
+# test-opencode — prove one scripted turn produces tool events on a private server's SSE stream.
+#
+# Run bare, it re-runs itself inside `opencode-sandbox` and, after teardown, checks the shared
+# service file is byte-identical. Inside the sandbox it captures the SSE stream, runs one turn
+# through `opencode-turn`, and counts that session's `session.tool.*` events. Spends one model
+# turn; not part of `check` or CI.
+#
+# Requires: opencode, curl, jq, shasum, OpenAI credentials in your OpenCode data dir
+# Exit codes:
+#   0  tool events seen and the shared service file unchanged
+#   1  any check failed
+
+set -euo pipefail
+
+tasks="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+shared_hash() {
+	local file="${XDG_STATE_HOME:-$HOME/.local/state}/opencode/service.json"
+	if [[ -e $file ]]; then
+		shasum -a 256 "$file"
+	fi
+}
+
+outer() {
+	local before after
+	before="$(shared_hash)"
+	"$tasks/opencode-sandbox" "$tasks/test-opencode"
+	after="$(shared_hash)"
+	if [[ $before != "$after" ]]; then
+		echo "FAIL: shared service file changed" >&2
+		exit 1
+	fi
+	echo "ok: shared service file unchanged"
+}
+
+wait_for() { # wait_for SECONDS COMMAND…
+	local tries=$(($1 * 5))
+	shift
+	until "$@"; do
+		tries=$((tries - 1))
+		((tries > 0)) || return 1
+		sleep 0.2
+	done
+}
+
+has_event() { # has_event FILE JQ_FILTER
+	grep '^data: ' "$1" | sed 's/^data: //' | jq -e -s "$2" >/dev/null
+}
+
+inner() {
+	local session_id tool_event_count
+	work="$(mktemp -d)"
+	stream_pid=""
+	trap 'if [[ -n $stream_pid ]]; then kill "$stream_pid" 2>/dev/null || true; fi; rm -rf "${work:?}"' EXIT
+
+	echo "plum" >"$OPENCODE_SANDBOX_DIR/note.txt"
+
+	# keep in sync with opencode-sandbox's api(): user opencode, credentials on stdin
+	printf 'user = "opencode:%s"\n' "$OPENCODE_PASSWORD" |
+		curl -sS -N -K - "$OPENCODE_SANDBOX_URL/api/event" >"$work/events" &
+	stream_pid=$!
+	if ! wait_for 10 has_event "$work/events" 'any(.type == "server.connected")'; then
+		echo "FAIL: no server.connected event on the SSE stream" >&2
+		exit 1
+	fi
+
+	if ! "$tasks/opencode-turn" "Read note.txt with your read tool and reply with only the word in it." >"$work/turn.ndjson"; then
+		echo "FAIL: the turn failed:" >&2
+		grep -F '"type":"error"' "$work/turn.ndjson" >&2 || tail -n 5 "$work/turn.ndjson" >&2
+		exit 1
+	fi
+	session_id="$(head -n 1 "$work/turn.ndjson" | jq -r .sessionID)"
+
+	# events can arrive after `opencode run` exits; a timeout is fine, since the count below is the check
+	wait_for 10 has_event "$work/events" "any(.type == \"session.tool.success\" and .data.sessionID == \"$session_id\")" || true
+	kill "$stream_pid" 2>/dev/null || true
+	stream_pid=""
+
+	tool_event_count="$(grep '^data: ' "$work/events" | sed 's/^data: //' |
+		jq -s --arg sid "$session_id" '[.[] | select((.type | startswith("session.tool.")) and .data.sessionID == $sid)] | length')"
+	if ((tool_event_count == 0)); then
+		echo "FAIL: no tool events for $session_id on the SSE stream" >&2
+		exit 1
+	fi
+	echo "ok: $tool_event_count tool events for $session_id on the private server's SSE stream"
+}
+
+if [[ -z ${OPENCODE_SANDBOX_URL-} ]]; then
+	outer
+else
+	inner
+fi

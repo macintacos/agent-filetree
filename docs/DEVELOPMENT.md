@@ -27,24 +27,76 @@ plugin under `plugins/opencode/`.
 | `mise run test` | the Rust and Bun test suites, then `docs-map-test` |
 | `mise run docs-map` | checks every doc is on the doc landscape and every crate and plugin is named in `docs/ARCHITECTURE.md` |
 | `mise run docs-map-test` | the docs-map check's own tests |
+| `mise run opencode-sandbox` | a throwaway private `opencode serve` with the guards plugin loaded; local only |
+| `mise run opencode-turn` | one cheap-model `opencode run` turn inside the sandbox, printing its NDJSON; local only |
+| `mise run test-opencode` | the live test: one turn in a fresh sandbox must emit tool events on its SSE stream; local only, not part of `check` or CI |
 
 ## Running against a private OpenCode server
 
 Never run the companion or a test against your shared OpenCode service. Use a private
-`opencode serve` instead. EXC-2453 adds a harness that starts one, writes a service file
-for it, and keeps its password out of the output.
+`opencode serve` instead, started by `mise run opencode-sandbox`. It needs an `opencode`
+CLI whose version matches your shared service's, and exits 1 before starting anything if
+they differ.
+
+The sandbox starts the server in a temp root with its own XDG config and state dirs, loads
+the guards plugin into its config and denies skills, generates the server's password, and
+writes a service file for it at `<temp root>/state/opencode/service.json`. Its output goes
+to stderr and names the URL, never the password:
+
+```text
+opencode-sandbox: ready at http://127.0.0.1:<port>
+  service file  <temp root>/state/opencode/service.json
+  project dir   <temp root>/project
+```
+
+It runs in one of two modes:
+
+- **No command.** `mise run opencode-sandbox` waits until Ctrl-C or SIGTERM, then tears
+  down and exits 0. It exits 1 if the server exits on its own. Use it to attach a client
+  from another terminal: the client reads the password from the service file and must run
+  from the project dir, or its sessions escape teardown.
+- **With a command.** `mise run opencode-sandbox -- <command> [args…]` runs the command
+  with the sandbox env exported, tears down when it exits, and exits with its status.
+
+The command sees these variables:
+
+- `OPENCODE_SANDBOX_URL`: the server's URL, `http://127.0.0.1:<port>`.
+- `OPENCODE_SANDBOX_DIR`: the sandbox project dir. Run clients from here.
+- `OPENCODE_SANDBOX_SERVICE_FILE`: the path to the service file.
+- `OPENCODE_PASSWORD`: the server password, which `opencode --server` reads.
+- `OPENCODE_CLI_CONFIG_CONTENT`: a config that loads this repo's reporter plugin.
+
+The sandbox shares your OpenCode data dir, because that dir holds your provider
+credentials. So its sessions briefly land in your OpenCode database. Teardown deletes the
+sessions under the sandbox project dir, stops the server, removes the temp root, and
+prints `opencode-sandbox: deleted <n> session(s), stopped server <pid>`. If any may
+remain, it adds `opencode-sandbox: sessions under <project dir> may remain` and exits 1.
+
+Run one scripted turn, or attach a TUI:
+
+```bash
+mise run opencode-sandbox -- mise run opencode-turn -- "<prompt>"
+mise run opencode-sandbox -- sh -c 'cd "$OPENCODE_SANDBOX_DIR" && exec opencode --server "$OPENCODE_SANDBOX_URL"'
+```
+
+`opencode-turn` uses `openai/gpt-6-luna-fast`, so it needs OpenAI credentials in your
+OpenCode data dir.
+
+`mise run test-opencode` runs one turn in a fresh sandbox, checks the SSE stream for that
+session's tool events, and checks your shared service file is unchanged. It spends one
+model turn, so it stays out of `check` and CI.
 
 The companion will read the default service file,
 `${XDG_STATE_HOME:-~/.local/state}/opencode/service.json`. EXC-2458 and EXC-2467 add a
-`--service-file <path>` flag that points it at the harness's file instead.
+`--service-file <path>` flag that points it at `$OPENCODE_SANDBOX_SERVICE_FILE` instead.
 
 ## Loading the plugins
 
 OpenCode loads the reporter, a TUI plugin, from the `plugins` list in your global
 `cli.json` or in `OPENCODE_CLI_CONFIG_CONTENT`. To try this repo's reporter without
 editing your global `cli.json`, set that variable to a config that lists its directory.
-The EXC-2453 harness sets it for you. To set it by hand, set it for one command only and
-start a standalone TUI, so it never attaches to your shared service:
+`mise run opencode-sandbox` sets it for the command it runs. To set it by hand, set it for
+one command only and start a standalone TUI, so it never attaches to your shared service:
 
 ```bash
 OPENCODE_CLI_CONFIG_CONTENT='{"plugins":["/path/to/agent-filetree/plugins/opencode/reporter"]}' opencode --standalone

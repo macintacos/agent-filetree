@@ -69,11 +69,13 @@ These rules govern the OpenCode adapter in the Rust crates, the reporter plugin 
 
 ## Servers
 
-- **Test against a private `opencode serve`.** Use the harness from EXC-2453, which starts
-  a private server and writes a service file for it. Never pass `--service` to
+- **Test against a private `opencode serve`.** Use `mise run opencode-sandbox`, which
+  starts a private server and writes a service file for it. Never pass `--service` to
   `opencode serve`: in a spike, a `--service` server with an isolated state directory
   wrote no registration file, never listened, and exited. Never point a test at the shared
   service, and never run an `opencode` CLI whose version differs from the shared
   service's.
-- **Never print the password.** A private server prints its password on start, and the
-  service file holds it. Keep both out of logs, test output and fixtures.
+- **Never print the password.** `opencode-sandbox` generates the password and hands it to
+  the server through `OPENCODE_SERVER_PASSWORD`, so the server never prints it, but the
+  service file and the command's `OPENCODE_PASSWORD` hold it. Keep it out of logs, test
+  output and fixtures.
