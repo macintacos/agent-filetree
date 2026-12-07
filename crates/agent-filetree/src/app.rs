@@ -1,6 +1,7 @@
 //! The companion's state and how inputs and events change the loop's course.
 
 mod folds;
+mod launch;
 mod navigate;
 mod preview;
 mod search;
@@ -15,6 +16,7 @@ use std::num::{NonZeroU16, NonZeroUsize};
 use std::path::Path;
 
 use agent_filetree::keymap::{Action, Keymap, Pending};
+use agent_filetree::launch::Launch;
 use agent_filetree::opencode::ConnectionState;
 use agent_filetree::preview::PreviewDone;
 use agent_filetree::search::Found;
@@ -48,6 +50,7 @@ pub struct Sections {
     pub keymap: Keymap,
     pub feed: ui::Feed,
     pub preview: agent_filetree::preview::Preview,
+    pub editor: agent_filetree::launch::Editor,
 }
 
 /// The state views read.
@@ -63,6 +66,7 @@ pub struct App {
     search: Search,
     glyphs: GlyphSet,
     sections: Sections,
+    launch: Option<Launch>,
     // TODO: the activity shimmer sets this.
     animating: bool,
 }
@@ -79,6 +83,7 @@ impl App {
             search: Search::default(),
             glyphs,
             sections,
+            launch: None,
             animating: false,
         }
     }
@@ -142,6 +147,7 @@ impl App {
             return Flow::Redraw;
         }
         navigate::perform(self, action, count, fs)
+            .or_else(|| launch::perform(self, action))
             .or_else(|| folds::perform(self, action, fs))
             .or_else(|| sort::perform(self, action))
             .or_else(|| preview::perform(self, action))
@@ -271,6 +277,7 @@ pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
 pub fn actions() -> Vec<&'static Action> {
     [
         navigate::ACTIONS,
+        launch::ACTIONS,
         folds::ACTIONS,
         sort::ACTIONS,
         preview::ACTIONS,
@@ -333,6 +340,7 @@ mod tests {
             keymap: keymap(text),
             feed: ui::Feed::default(),
             preview: agent_filetree::preview::Preview::default(),
+            editor: agent_filetree::launch::Editor::default(),
         }
     }
 
@@ -360,7 +368,7 @@ mod tests {
 
     /// The state a case checks: the flow, the root's name, the cursor's index and
     /// root-relative path, the offset, the visible row count, whether help and the preview
-    /// show and which region is active, and the search.
+    /// show and which region is active, the search, and the launch a key asked for.
     pub(super) fn summary(app: &App, flow: &Flow) -> String {
         let root = app.root().file_name().unwrap().to_string_lossy();
         let path = app.rows().get(app.cursor()).map_or_default(|row| {
@@ -379,12 +387,29 @@ mod tests {
             ""
         };
         let search = search_summary(app);
+        let launch = launch_summary(app);
         format!(
-            "{flow:?} {root} cursor={} {path} offset={} rows={}{help}{preview}{active}{search}",
+            "{flow:?} {root} cursor={} {path} offset={} rows={}{help}{preview}{active}{search}{launch}",
             app.cursor(),
             app.offset(),
             app.rows().len(),
         )
+    }
+
+    fn launch_summary(app: &App) -> String {
+        app.launch.as_ref().map_or_default(|launch| {
+            let relative =
+                |path: &Path| path.strip_prefix(app.root()).unwrap().display().to_string();
+            match launch {
+                Launch::Edit { path, line, .. } => {
+                    let line = line.map_or_default(|line| format!(":{line}"));
+                    format!(" launch=edit {}{line}", relative(path))
+                }
+                Launch::Shell { dir } => format!(" launch=shell {}", relative(dir)),
+                Launch::DefaultApp { path } => format!(" launch=default-app {}", relative(path)),
+                Launch::QuickLook { path } => format!(" launch=quick-look {}", relative(path)),
+            }
+        })
     }
 
     fn search_summary(app: &App) -> String {
@@ -748,6 +773,30 @@ mod tests {
             "<C-f>",
             "Redraw agent-filetree cursor=1 crates offset=0 rows=17 / in=crates",
         ),
+        (
+            "edit",
+            "5j",
+            "e",
+            "Redraw agent-filetree cursor=5 crates/Cargo.toml offset=1 rows=17 launch=edit crates/Cargo.toml",
+        ),
+        (
+            "shell",
+            "5j",
+            "t",
+            "Redraw agent-filetree cursor=5 crates/Cargo.toml offset=1 rows=17 launch=shell crates",
+        ),
+        (
+            "default_app",
+            "5j",
+            "gx",
+            "Redraw agent-filetree cursor=5 crates/Cargo.toml offset=1 rows=17 launch=default-app crates/Cargo.toml",
+        ),
+        (
+            "quick_look",
+            "5j",
+            "<Space>",
+            "Redraw agent-filetree cursor=5 crates/Cargo.toml offset=1 rows=17 launch=quick-look crates/Cargo.toml",
+        ),
     ];
 
     #[test]
@@ -795,6 +844,7 @@ mod tests {
                 keymap: keymap(""),
                 feed: ui::Feed::default(),
                 preview: agent_filetree::preview::Preview::default(),
+                editor: agent_filetree::launch::Editor::default(),
             },
         );
 

@@ -176,6 +176,7 @@ mod tests {
 
     use agent_filetree::config::Config;
     use agent_filetree::keymap::Keymap;
+    use agent_filetree::launch::Editor;
     use agent_filetree::preview::{Preview, PreviewPosition};
     use agent_filetree::theme::GlyphSet;
     use agent_filetree::tree::{SortOrder, Tree};
@@ -205,6 +206,7 @@ mod tests {
                 keymap,
                 feed: Feed::default(),
                 preview: Preview::default(),
+                editor: Editor::default(),
             },
         )
     }

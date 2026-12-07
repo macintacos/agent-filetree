@@ -2,6 +2,7 @@ use std::env;
 use std::fs::{self, File};
 use std::io::{PipeReader, PipeWriter, Read, Write};
 use std::os::fd::{AsFd, AsRawFd};
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc;
@@ -70,6 +71,8 @@ impl Companion {
             .args(args)
             .env("XDG_STATE_HOME", sandbox.path().join("state"))
             .env("XDG_CONFIG_HOME", sandbox.path().join("config"))
+            // Inside Rex, an inherited block would let `e` split the developer's own session.
+            .env_remove("REX_BLOCK")
             .envs(env.iter().copied())
             .stdin(Stdio::from(pty.slave.try_clone().unwrap()))
             .stdout(Stdio::from(pty.slave.try_clone().unwrap()))
@@ -406,6 +409,62 @@ fn reveals_a_name_search_match_in_a_never_opened_folder() {
     companion.wait_for("s.txt");
     companion.press(b"q");
     assert!(companion.wait_for_exit(Duration::from_secs(2)).success());
+}
+
+#[test]
+fn e_opens_the_file_under_the_cursor_in_a_rex_split_below() {
+    let bin = tempfile::tempdir().unwrap();
+    let calls = bin.path().join("rex-calls");
+    let fake_rex = bin.path().join("rex");
+    fs::write(
+        &fake_rex,
+        format!(
+            "#!/bin/sh\nfor arg in \"$@\"; do echo \"$arg\" >> '{}'; done\n",
+            calls.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&fake_rex, fs::Permissions::from_mode(0o755)).unwrap();
+    let search_path = env::join_paths(
+        std::iter::once(bin.path().to_path_buf())
+            .chain(env::split_paths(&env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let mut companion = Companion::start(
+        &[],
+        &[
+            ("PATH", search_path.to_str().unwrap()),
+            ("REX_BLOCK", "block:T"),
+        ],
+    );
+    companion.wait_for_first_frame();
+
+    // Folders sort first, so the root file is the row below the cursor.
+    companion.wait_for(ROOT_FILE);
+    companion.press(b"je");
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !fs::read_to_string(&calls)
+        .is_ok_and(|text| text.ends_with('\n') && text.contains(ROOT_FILE))
+    {
+        assert!(
+            Instant::now() < deadline,
+            "rex never ran: {}",
+            companion.log()
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+    let file = fs::canonicalize(companion.sandbox.path().join(ROOT_NAME).join(ROOT_FILE)).unwrap();
+    let file = file.to_str().unwrap();
+    assert_eq!(
+        fs::read_to_string(&calls)
+            .unwrap()
+            .lines()
+            .collect::<Vec<_>>(),
+        [
+            "split", "-b", "block:T", "--split", "below", "--", "nvim", file
+        ]
+    );
 }
 
 #[test]

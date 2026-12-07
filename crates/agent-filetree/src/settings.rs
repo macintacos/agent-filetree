@@ -97,25 +97,6 @@ impl Section for AutoCollapse {
     const NAME: &'static str = "auto_collapse";
 }
 
-/// `[editor]`: the program the editor key runs. Read by EXC-2493.
-#[derive(Debug, Deserialize, PartialEq, Eq)]
-#[serde(default, deny_unknown_fields)]
-pub struct Editor {
-    pub command: String,
-}
-
-impl Default for Editor {
-    fn default() -> Self {
-        Self {
-            command: "nvim".to_owned(),
-        }
-    }
-}
-
-impl Section for Editor {
-    const NAME: &'static str = "editor";
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -137,8 +118,6 @@ enabled = false
 [auto_collapse]
 enabled = true
 delay_seconds = 3
-[editor]
-command = \"hx\"
 ";
         let mut config = Config::new(text);
 
@@ -165,12 +144,6 @@ command = \"hx\"
                 delay_seconds: NonZeroU64::new(3).unwrap()
             }
         );
-        assert_eq!(
-            config.section::<Editor>().unwrap(),
-            Editor {
-                command: "hx".to_owned()
-            }
-        );
         config.finish().unwrap();
     }
 
@@ -181,7 +154,6 @@ command = \"hx\"
             error::<Tree>("[tree]\ncolumns = [\"date\"]\n"),
             error::<AutoCollapse>("[auto_collapse]\ndelay_seconds = 0\n"),
             error::<Shimmer>("[shimmer]\nenabled = \"yes\"\n"),
-            error::<Editor>("[editor]\ncommand = 3\n"),
         ];
 
         for error in errors {

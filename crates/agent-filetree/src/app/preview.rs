@@ -53,8 +53,11 @@ enum Target {
         line: Option<NonZeroUsize>,
         cancel: CancelToken,
     },
+    /// Loaded; `line` is the 1-based line a caller asked for, `None` when the preview only
+    /// followed the tree cursor.
     Loaded {
         path: PathBuf,
+        line: Option<NonZeroUsize>,
         content: Arc<Content>,
     },
 }
@@ -155,6 +158,30 @@ impl App {
         self.preview.view.cursor()
     }
 
+    /// The line of `path` the user placed: the preview cursor's while the preview holds the
+    /// keys on it, otherwise the line a caller asked `show_in_preview` for; `None` while the
+    /// preview is hidden, shows another file, or only followed the tree cursor.
+    pub(super) fn preview_line(&self, path: &Path) -> Option<NonZeroUsize> {
+        match (self.preview.mode, &self.preview.target) {
+            (Mode::Hidden, _) => None,
+            (Mode::Active, Some(Target::Loaded { path: shown, .. })) if shown == path => {
+                NonZeroUsize::new(self.preview_cursor() + 1)
+            }
+            (
+                _,
+                Some(
+                    Target::Loaded {
+                        path: shown, line, ..
+                    }
+                    | Target::Loading {
+                        path: shown, line, ..
+                    },
+                ),
+            ) if shown == path => *line,
+            _ => None,
+        }
+    }
+
     pub fn preview_offset(&self) -> usize {
         self.preview.view.offset()
     }
@@ -183,10 +210,12 @@ impl App {
         match &mut self.preview.target {
             Some(Target::Loaded {
                 path: shown,
+                line: shown_line,
                 content,
             }) if *shown == path => {
                 if let Some(line) = line {
                     center_on(&mut self.preview.view, line, content.line_count());
+                    *shown_line = Some(line);
                 }
                 return;
             }
@@ -277,13 +306,15 @@ impl App {
             return Flow::Continue;
         }
 
+        let line = *line;
         let len = done.content.line_count();
-        match *line {
+        match line {
             Some(line) => center_on(&mut self.preview.view, line, len),
             None => self.preview.view.move_to(0, len),
         }
         self.preview.target = Some(Target::Loaded {
             path: done.path,
+            line,
             content: done.content,
         });
 
@@ -303,6 +334,7 @@ fn center_on(view: &mut View, line: NonZeroUsize, len: usize) {
 
 #[cfg(test)]
 mod tests {
+    use agent_filetree::launch::Launch;
     use ratatui::text::Line;
 
     use super::*;
@@ -425,6 +457,75 @@ mod tests {
         app.show_in_preview(path, NonZeroUsize::new(80));
         assert!(app.take_preview_request().is_none());
         assert_eq!((app.preview_cursor(), app.preview_offset()), (79, 74));
+    }
+
+    fn launched_edit(app: &mut App) -> (PathBuf, Option<NonZeroUsize>) {
+        match app.take_launch() {
+            Some(Launch::Edit { path, line, .. }) => (path, line),
+            other => panic!("expected an edit, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn edit_opens_at_the_line_the_preview_waits_for() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        feed(&mut app, "7j", &fs);
+        let path = cursor_path(&app);
+
+        app.show_in_preview(path.clone(), NonZeroUsize::new(7));
+        feed(&mut app, "e", &fs);
+
+        assert_eq!(launched_edit(&mut app), (path, NonZeroUsize::new(7)));
+    }
+
+    /// Puts the tree cursor on a file and loads 100 lines of it into a 10-row preview that
+    /// asked for `line`; returns the file's path.
+    fn loaded_preview(app: &mut App, fs: &test_fs::MemFs, line: Option<NonZeroUsize>) -> PathBuf {
+        feed(app, "7j", fs);
+        let path = cursor_path(app);
+        app.show_in_preview(path.clone(), line);
+        app.set_preview_viewport(10);
+        app.apply_preview(done(path.clone(), 100));
+        path
+    }
+
+    #[test]
+    fn edit_opens_at_the_preview_cursor() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        let path = loaded_preview(&mut app, &fs, None);
+
+        feed(&mut app, "l", &fs);
+        feed(&mut app, "jj", &fs);
+        feed(&mut app, "e", &fs);
+
+        assert_eq!(launched_edit(&mut app), (path, NonZeroUsize::new(3)));
+    }
+
+    #[test]
+    fn edit_keeps_the_asked_for_line_once_it_loads() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        let path = loaded_preview(&mut app, &fs, NonZeroUsize::new(40));
+
+        feed(&mut app, "e", &fs);
+
+        assert_eq!(launched_edit(&mut app), (path, NonZeroUsize::new(40)));
+    }
+
+    #[test]
+    fn edit_sends_no_line_for_a_followed_file() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        feed(&mut app, "P7j", &fs);
+        let path = cursor_path(&app);
+        app.take_preview_request().expect("a request");
+        app.apply_preview(done(path.clone(), 100));
+
+        feed(&mut app, "e", &fs);
+
+        assert_eq!(launched_edit(&mut app), (path, None));
     }
 
     #[test]

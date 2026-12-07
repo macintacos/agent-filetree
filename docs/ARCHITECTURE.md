@@ -232,3 +232,12 @@ doesn't show and keeps the nodes of entries still there; after lost events it li
 shown folder. Before each draw `Workers::submit` hands the watcher `Tree::shown_folders`,
 and expanding a collapsed folder lists it again. Nothing consumes the git signal until
 EXC-2476.
+
+Launching: `app/launch.rs` binds `e`, `t`, `gx` and Space, which store a `Launch` for the
+node under the cursor. Before the next draw, `Workers::submit` hands it to the library's
+`launch::Launcher` (`src/launch.rs`), built in `main.rs` from `REX_BLOCK`, which resolves
+it with `launch::argv`: a Rex split below the companion's own block; `open` or `xdg-open`;
+or `qlmanage -p`. `launch::spawn` starts the argv in its own process group with no
+terminal and reaps it on a detached thread. It keeps stderr only for `rex`, whose message
+names a bad block or flag, and discards it for the openers, whose apps would inherit the
+pipe. Every failure goes to the log.

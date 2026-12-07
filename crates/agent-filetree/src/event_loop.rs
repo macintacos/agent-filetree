@@ -4,6 +4,7 @@ use std::io;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
+use agent_filetree::launch::Launcher;
 use agent_filetree::opencode::{self, StreamLimits, Update};
 use agent_filetree::preview::Previewer;
 use agent_filetree::search::Searcher;
@@ -34,12 +35,13 @@ pub struct Workers {
     pub previewer: Previewer,
     pub searcher: Searcher,
     pub watcher: Watcher,
+    pub launcher: Launcher,
 }
 
 impl Workers {
     /// Queues what `app` asked for since the last call: the tree's new scans, the preview's
-    /// file and the search's new walk, and points the watcher at the folders whose listings
-    /// show.
+    /// file, the search's new walk and the launch a key asked for, and points the watcher at the
+    /// folders whose listings show.
     fn submit(&mut self, app: &mut App) {
         // ponytail: walks every visible row per redraw; queue jobs where rows change if slow.
         for job in app.take_scan_requests() {
@@ -53,6 +55,9 @@ impl Workers {
         }
         self.watcher
             .set_folders(app.root(), app.tree().shown_folders());
+        if let Some(launch) = app.take_launch() {
+            self.launcher.submit(&launch);
+        }
     }
 }
 

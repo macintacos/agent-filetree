@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 use agent_filetree::config::{self, Config};
 use agent_filetree::keymap::Keymap;
+use agent_filetree::launch::Launcher;
 use agent_filetree::preview::Previewer;
 use agent_filetree::search::{SearchLimits, Searcher};
 use agent_filetree::theme::GlyphSet;
@@ -134,6 +135,7 @@ fn run_tui(cli: &Cli, app: &mut App, service_file: PathBuf) -> anyhow::Result<()
         previewer,
         searcher,
         watcher,
+        launcher: Launcher::new(env::var_os("REX_BLOCK")),
     };
 
     if let Some(pid) = cli.parent_pid {
@@ -189,13 +191,13 @@ fn load_config(text: &str) -> Result<Sections, toml::de::Error> {
         keymap: Keymap::load(&mut config, &app::actions())?,
         feed: config.section()?,
         preview: config.section()?,
+        editor: config.section()?,
     };
     // Checked now so a typo fails at startup; read once their features land.
     config.section::<settings::Theme>()?;
     config.section::<settings::Tree>()?;
     config.section::<settings::Shimmer>()?;
     config.section::<settings::AutoCollapse>()?;
-    config.section::<settings::Editor>()?;
     config.finish()?;
 
     Ok(sections)
@@ -253,7 +255,7 @@ mod tests {
             settings::Shimmer::NAME,
             settings::AutoCollapse::NAME,
             agent_filetree::preview::Preview::NAME,
-            settings::Editor::NAME,
+            agent_filetree::launch::Editor::NAME,
         ];
         expected.sort_unstable();
         assert_eq!(tables, expected);
@@ -264,7 +266,7 @@ mod tests {
         assert_default::<settings::Shimmer>(defaults);
         assert_default::<settings::AutoCollapse>(defaults);
         assert_default::<agent_filetree::preview::Preview>(defaults);
-        assert_default::<settings::Editor>(defaults);
+        assert_default::<agent_filetree::launch::Editor>(defaults);
     }
 
     #[test]
