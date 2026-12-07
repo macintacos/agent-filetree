@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use agent_filetree::opencode::{ConnectionState, Followed, Target};
+use agent_filetree::opencode::{Followed, Target};
 use agent_filetree::tree::Fs;
 use agent_filetree::watch::Changes;
 use agent_filetree_core::Activity;
@@ -56,17 +56,17 @@ pub(super) fn followed(app: &mut App, followed: Followed, fs: &impl Fs) -> Flow 
             },
             fs,
         ),
-        // Nothing draws the connection yet; naming the variants keeps them read.
-        Followed::Connection(
-            ConnectionState::Connected { .. }
-            | ConnectionState::Reconnecting
-            | ConnectionState::NoService,
-        ) => Flow::Continue,
+        Followed::Connection(state) => {
+            app.connection = Some(state);
+            Flow::Redraw
+        }
     }
 }
 
 /// Re-roots on a session's directory and shows its family; the home screen keeps the tree.
 fn show(app: &mut App, target: Target, fs: &impl Fs) {
+    app.session = target.session_id;
+
     let Some(root) = target.root_session_id else {
         return;
     };

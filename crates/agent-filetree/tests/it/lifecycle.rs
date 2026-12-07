@@ -3,7 +3,7 @@ use std::fs::{self, File};
 use std::io::{PipeReader, PipeWriter, Read, Write};
 use std::os::fd::{AsFd, AsRawFd};
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
@@ -45,6 +45,11 @@ struct Reader {
 
 impl Companion {
     fn start(args: &[&str], env: &[(&str, &str)]) -> Self {
+        Self::start_at(None, args, env)
+    }
+
+    /// Starts at `root`, or at the sandbox's own fixture root when `None`.
+    fn start_at(root: Option<&Path>, args: &[&str], env: &[(&str, &str)]) -> Self {
         let sandbox = tempfile::tempdir().unwrap();
         fs::create_dir(sandbox.path().join(ROOT_NAME)).unwrap();
         fs::write(sandbox.path().join(ROOT_NAME).join(ROOT_FILE), "").unwrap();
@@ -70,7 +75,7 @@ impl Companion {
         let mut command = Command::new(env!("CARGO_BIN_EXE_agent-filetree"));
         command
             .arg("--root")
-            .arg(sandbox.path().join(ROOT_NAME))
+            .arg(root.map_or_else(|| sandbox.path().join(ROOT_NAME), Path::to_path_buf))
             .args(args)
             .env("XDG_STATE_HOME", sandbox.path().join("state"))
             .env("XDG_CONFIG_HOME", sandbox.path().join("config"))
@@ -641,12 +646,14 @@ fn streams_live_events_from_a_private_server() {
         env::var("OPENCODE_SANDBOX_DIR").expect("run it through mise run test-opencode"),
     );
     fs::write(project.join("note.txt"), "plum\n").unwrap();
-    let mut companion = Companion::start(
+    let mut companion = Companion::start_at(
+        Some(&project),
         &["--service-file", &service_file, "--log-level", "debug"],
         &[],
     );
-    companion.wait_for_first_frame();
-    companion.wait_for_log("Connected", Duration::from_secs(10));
+    companion.wait_for(&project.file_name().unwrap().to_string_lossy());
+    // Subscribed before the turn creates its session, so the live switch sees it.
+    companion.wait_for("connected");
 
     let turn = Command::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -659,6 +666,7 @@ fn streams_live_events_from_a_private_server() {
     assert!(turn.success(), "{turn:?}");
 
     companion.wait_for_log("session.tool.success", Duration::from_secs(30));
+    companion.wait_for_log("folded activity", Duration::from_secs(10));
 }
 
 #[test]
@@ -679,8 +687,8 @@ fn follows_the_panes_focus() {
         &serde_json::json!({
             "agent": "opencode",
             "pane": "test-pane",
-            "sessionId": "ses_followed",
-            "rootSessionId": "ses_followed",
+            "sessionId": "ses_0123abcd5678",
+            "rootSessionId": "ses_0123abcd5678",
             "directory": followed,
             "pid": std::process::id(),
             "at": 1,
@@ -690,4 +698,5 @@ fn follows_the_panes_focus() {
     );
 
     companion.wait_for("followed-root");
+    companion.wait_for("abcd5678");
 }

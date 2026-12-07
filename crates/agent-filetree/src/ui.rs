@@ -14,6 +14,7 @@ use std::time::SystemTime;
 
 use agent_filetree::config::Section;
 use agent_filetree::keymap::Keymap;
+use agent_filetree::opencode::{ConnectionState, TESTED_VERSION};
 use agent_filetree::preview::PreviewPosition;
 use agent_filetree::theme::{self, Glyphs};
 use ratatui::Frame;
@@ -66,8 +67,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     ])
     .areas(frame.area());
 
-    // tests/it/lifecycle.rs waits for this name as its first-frame signal.
-    frame.render_widget(Paragraph::new(root_name(app.root())), header);
+    draw_header(frame, app, header);
 
     let tree = if app.grep().is_list_open() {
         let [tree, list] =
@@ -234,6 +234,62 @@ fn split(area: Rect, position: PreviewPosition) -> [Rect; 2] {
     }
 }
 
+/// The root's name, then the session and connection right-aligned; those give way first when
+/// the line is too narrow for both.
+fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
+    // tests/it/lifecycle.rs waits for this name as its first-frame signal.
+    let name = root_name(app.root());
+    let labels = header_labels(app.session(), app.connection());
+
+    let width = u16::try_from(labels.width()).unwrap_or(u16::MAX);
+    let fits = usize::from(area.width) > name.chars().count() + labels.width();
+    if fits && width > 0 {
+        let [left, right] =
+            Layout::horizontal([Constraint::Fill(1), Constraint::Length(width)]).areas(area);
+        frame.render_widget(labels.right_aligned(), right);
+        frame.render_widget(Paragraph::new(name), left);
+    } else {
+        frame.render_widget(Paragraph::new(name), area);
+    }
+}
+
+/// The session's short id (or `no session`) and the connection state, muted; an untested
+/// `OpenCode` version draws in the warning colour with `untested` after it.
+fn header_labels(session: Option<&str>, connection: Option<&ConnectionState>) -> Line<'static> {
+    let Some(connection) = connection else {
+        return Line::default();
+    };
+
+    let session = session.map_or_else(|| "no session".to_owned(), short_id);
+    let mut spans = vec![Span::styled(session, theme::MUTED), Span::raw("  ")];
+    match connection {
+        ConnectionState::Connected { version } => {
+            let version = printable(OsStr::new(version));
+            spans.push(Span::styled("connected · OpenCode ", theme::MUTED));
+            if version == TESTED_VERSION {
+                spans.push(Span::styled(version, theme::MUTED));
+            } else {
+                spans.push(Span::styled(format!("{version} untested"), theme::WARNING));
+            }
+        }
+        ConnectionState::Reconnecting => {
+            spans.push(Span::styled("reconnecting", theme::MUTED));
+        }
+        ConnectionState::NoService => {
+            spans.push(Span::styled("no OpenCode service", theme::MUTED));
+        }
+    }
+
+    Line::from(spans)
+}
+
+/// A session id's last 8 characters, printable.
+fn short_id(id: &str) -> String {
+    let id = printable(OsStr::new(id));
+    let skip = id.chars().count().saturating_sub(8);
+    id.chars().skip(skip).collect()
+}
+
 /// The footer's right-hand status: the mark count, shaded like marked rows, then the notice;
 /// `None` when there is neither.
 fn status_line(marked: usize, notice: Option<Notice>) -> Option<Line<'static>> {
@@ -326,7 +382,11 @@ mod tests {
     use ratatui::style::Color;
     use ratatui_image::picker::{Picker, ProtocolType};
 
-    use super::{Feed, draw, root_name, split, status_line};
+    use super::{
+        ConnectionState, Feed, TESTED_VERSION, draw, root_name, split, status_line, theme,
+    };
+    use agent_filetree::opencode::{Followed, Target};
+
     use crate::app::{App, AppEvent, Notice, Sections, actions, flow_for_event, flow_for_input};
     use crate::test_fs::{self, MemFs};
 
@@ -593,6 +653,93 @@ mod tests {
         let text = terminal.backend().to_string();
         assert!(!text.contains('\u{1b}'), "{text}");
         assert!(text.contains("evil[2Jname"), "{text}");
+    }
+
+    /// The fixture app after `events`, drawn 64 columns wide.
+    fn render_followed(events: Vec<Followed>) -> Terminal<TestBackend> {
+        let mut app = app(test_fs::fixture());
+        for followed in events {
+            flow_for_event(
+                &mut app,
+                AppEvent::Followed(followed),
+                &test_fs::fixture_fs(),
+            );
+        }
+        render_at(&mut app, 64)
+    }
+
+    fn connected(version: &str) -> Followed {
+        Followed::Connection(ConnectionState::Connected {
+            version: version.into(),
+        })
+    }
+
+    fn session(id: Option<&str>) -> Followed {
+        Followed::Target(Target {
+            directory: PathBuf::from(test_fs::ROOT),
+            session_id: id.map(Into::into),
+            root_session_id: id.map(Into::into),
+        })
+    }
+
+    #[test]
+    fn header_shows_connected_and_the_session() {
+        let terminal = render_followed(vec![
+            connected(TESTED_VERSION),
+            session(Some("ses_0123456789abcdef")),
+        ]);
+
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn header_warns_about_an_untested_version() {
+        let terminal = render_followed(vec![connected("2.5.0"), session(Some("ses_abc"))]);
+
+        let warned = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .any(|cell| cell.symbol() == "5" && cell.style().fg == theme::WARNING.fg);
+        assert!(warned);
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn header_shows_reconnecting() {
+        let terminal = render_followed(vec![
+            Followed::Connection(ConnectionState::Reconnecting),
+            session(Some("ses_0123456789abcdef")),
+        ]);
+
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn header_shows_no_service_and_no_session() {
+        let terminal = render_followed(vec![
+            Followed::Connection(ConnectionState::NoService),
+            session(None),
+        ]);
+
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn a_narrow_header_keeps_only_the_root_name() {
+        let mut app = app(test_fs::fixture());
+        flow_for_event(
+            &mut app,
+            AppEvent::Followed(connected(TESTED_VERSION)),
+            &test_fs::fixture_fs(),
+        );
+
+        let terminal = render_at(&mut app, 40);
+
+        let text = terminal.backend().to_string();
+        let header = text.lines().next().unwrap();
+        assert_eq!(header.trim_matches('"').trim_end(), "agent-filetree");
     }
 
     #[test]

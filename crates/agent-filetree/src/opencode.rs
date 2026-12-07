@@ -19,6 +19,9 @@ pub use backfill::{BACKFILL_CAP, Backfill, BackfillGate, Released, fetch_backfil
 pub use follower::{Follow, FollowConfig, Followed, Target, follow_session};
 pub use stream::{ConnectionState, StreamLimits, Update, follow};
 
+/// The `OpenCode` version the adapter is tested against.
+pub const TESTED_VERSION: &str = "2.4.5";
+
 use std::ffi::OsString;
 use std::fmt;
 use std::path::PathBuf;

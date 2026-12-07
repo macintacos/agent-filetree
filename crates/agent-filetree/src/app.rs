@@ -30,7 +30,7 @@ use std::path::{Path, PathBuf};
 use agent_filetree::grep::Grepped;
 use agent_filetree::keymap::{Action, Keymap, Pending};
 use agent_filetree::launch::Launch;
-use agent_filetree::opencode::Followed;
+use agent_filetree::opencode::{ConnectionState, Followed};
 use agent_filetree::preview::PreviewDone;
 use agent_filetree::recent::{Ranking, RecentJob};
 use agent_filetree::search::Found;
@@ -89,6 +89,8 @@ pub struct App {
     sections: Sections,
     launch: Option<Launch>,
     store: agent_filetree_core::Store,
+    connection: Option<ConnectionState>,
+    session: Option<String>,
     // TODO: the activity shimmer sets this.
     animating: bool,
 }
@@ -114,6 +116,8 @@ impl App {
             sections,
             launch: None,
             store: agent_filetree_core::Store::default(),
+            connection: None,
+            session: None,
             animating: false,
         }
     }
@@ -162,6 +166,16 @@ impl App {
     /// The notice the footer shows until the next key, click or wheel turn.
     pub fn notice(&self) -> Option<Notice> {
         self.notice
+    }
+
+    /// The `OpenCode` connection's state; `None` before the first one arrives.
+    pub fn connection(&self) -> Option<&ConnectionState> {
+        self.connection.as_ref()
+    }
+
+    /// The followed session's id; `None` on the agent's home screen.
+    pub fn session(&self) -> Option<&str> {
+        self.session.as_deref()
     }
 
     pub fn take_scan_requests(&mut self) -> Vec<ScanJob> {
@@ -1162,7 +1176,7 @@ mod tests {
     }
 
     #[test]
-    fn connection_changes_draw_nothing_yet() {
+    fn a_connection_change_redraws() {
         let mut app = app();
 
         assert_eq!(
@@ -1173,7 +1187,7 @@ mod tests {
                 )),
                 &MemFs::default()
             ),
-            Flow::Continue
+            Flow::Redraw
         );
     }
 
