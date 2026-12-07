@@ -32,6 +32,7 @@ pub fn path(xdg_config_home: Option<OsString>, home: Option<OsString>) -> Option
 }
 
 /// A config file's text, read one section at a time; `finish` rejects the tables nobody took.
+#[derive(Debug)]
 pub struct Config<'a> {
     text: &'a str,
     taken: Vec<&'static str>,
@@ -62,11 +63,12 @@ impl<'a> Config<'a> {
     /// # Errors
     ///
     /// When the file is not TOML or `seed` rejects the table.
-    pub fn section_with<S: DeserializeSeed<'a>>(
+    pub(crate) fn section_with<S: DeserializeSeed<'a>>(
         &mut self,
         name: &'static str,
         seed: S,
     ) -> Result<Option<S::Value>, toml::de::Error> {
+        debug_assert!(!self.taken.contains(&name), "section `{name}` taken twice");
         self.taken.push(name);
         // ponytail: each section reparses the whole file; fine for a small file read once at startup.
         toml::Deserializer::parse(self.text)?.deserialize_map(OneTable { name, seed })
@@ -98,11 +100,12 @@ impl<'de, S: DeserializeSeed<'de>> Visitor<'de> for OneTable<S> {
         let mut seed = Some(self.seed);
         let mut value = None;
         while let Some(key) = map.next_key::<String>()? {
-            match seed.take_if(|_| key == self.name) {
-                Some(seed) => value = Some(map.next_value_seed(seed)?),
-                None => {
-                    map.next_value::<IgnoredAny>()?;
-                }
+            if key == self.name
+                && let Some(seed) = seed.take()
+            {
+                value = Some(map.next_value_seed(seed)?);
+            } else {
+                map.next_value::<IgnoredAny>()?;
             }
         }
         Ok(value)
@@ -136,13 +139,26 @@ impl<'de> DeserializeSeed<'de> for TakenKey<'_> {
         if self.0.contains(&key.as_str()) {
             return Ok(());
         }
-        let mut names = self.0.to_vec();
-        names.sort_unstable();
-        Err(de::Error::custom(format!(
-            "unknown section `{key}`, expected one of: {}",
-            names.join(", ")
-        )))
+        Err(unknown("section", &key, self.0))
     }
+}
+
+/// An unknown-name error worded like serde's: ``unknown <kind> `x`, expected one of `a`, `b` ``.
+pub(crate) fn unknown<E: de::Error>(kind: &str, name: &str, known: &[&str]) -> E {
+    let mut known = known.to_vec();
+    known.sort_unstable();
+    let expected = match known.as_slice() {
+        [] => "there are none".to_owned(),
+        [one] => format!("expected `{one}`"),
+        many => format!(
+            "expected one of {}",
+            many.iter()
+                .map(|name| format!("`{name}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    };
+    E::custom(format!("unknown {kind} `{name}`, {expected}"))
 }
 
 #[cfg(test)]
@@ -236,5 +252,13 @@ mod tests {
         let mut config = Config::new("[demo]\nlevel = 1\n");
         config.section::<Demo>().unwrap();
         assert!(config.finish().is_ok());
+    }
+
+    #[test]
+    #[should_panic(expected = "taken twice")]
+    fn a_section_taken_twice_panics() {
+        let mut config = Config::new("");
+        config.section::<Demo>().unwrap();
+        let _ = config.section::<Demo>();
     }
 }

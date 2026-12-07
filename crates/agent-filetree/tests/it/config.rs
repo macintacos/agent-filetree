@@ -8,14 +8,20 @@ fn run_with_config(text: &str) -> Output {
     fs::create_dir_all(&config_dir).unwrap();
     fs::write(config_dir.join("config.toml"), text).unwrap();
 
-    Command::new(env!("CARGO_BIN_EXE_agent-filetree"))
+    let output = Command::new(env!("CARGO_BIN_EXE_agent-filetree"))
         .arg("--root")
         .arg(sandbox.path())
         .env("XDG_CONFIG_HOME", sandbox.path().join("config"))
         .env("XDG_STATE_HOME", sandbox.path().join("state"))
         .stdin(Stdio::null())
         .output()
-        .unwrap()
+        .unwrap();
+
+    assert!(
+        !sandbox.path().join("state").exists(),
+        "logging started before the config was read"
+    );
+    output
 }
 
 #[test]

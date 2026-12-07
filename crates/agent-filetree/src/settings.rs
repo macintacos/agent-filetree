@@ -18,6 +18,7 @@ impl Section for Theme {
     const NAME: &'static str = "theme";
 }
 
+/// The glyph set views draw with.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Glyphs {
@@ -31,11 +32,11 @@ pub enum Glyphs {
 /// `[tree]`: which columns the tree may show, before narrow panes drop some. Read by EXC-2473.
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
-pub struct TreeColumns {
+pub struct Tree {
     pub columns: Vec<Column>,
 }
 
-impl Default for TreeColumns {
+impl Default for Tree {
     fn default() -> Self {
         Self {
             columns: vec![Column::Size, Column::Lines, Column::Modified, Column::Git],
@@ -43,10 +44,11 @@ impl Default for TreeColumns {
     }
 }
 
-impl Section for TreeColumns {
+impl Section for Tree {
     const NAME: &'static str = "tree";
 }
 
+/// A tree column the config can show or hide.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Column {
@@ -73,7 +75,7 @@ impl Section for Shimmer {
     const NAME: &'static str = "shimmer";
 }
 
-/// `[auto_collapse]`: whether folders activity opened close again, and after how long. Read by
+/// `[auto_collapse]`: whether folders that activity opened close again, and after how long. Read by
 /// EXC-2479.
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
@@ -86,7 +88,7 @@ impl Default for AutoCollapse {
     fn default() -> Self {
         Self {
             enabled: false,
-            delay_seconds: NonZeroU64::new(10).expect("10 is nonzero"),
+            delay_seconds: const { NonZeroU64::new(10).expect("10 is nonzero") },
         }
     }
 }
@@ -106,6 +108,7 @@ impl Section for Preview {
     const NAME: &'static str = "preview";
 }
 
+/// Where the preview opens; `Auto` picks by pane width.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum PreviewPosition {
@@ -139,6 +142,10 @@ mod tests {
     use super::*;
     use crate::config::Config;
 
+    fn error<T: Section + std::fmt::Debug>(text: &str) -> String {
+        Config::new(text).section::<T>().unwrap_err().to_string()
+    }
+
     #[test]
     fn reads_every_section() {
         let text = "\
@@ -165,8 +172,8 @@ command = \"hx\"
             }
         );
         assert_eq!(
-            config.section::<TreeColumns>().unwrap(),
-            TreeColumns {
+            config.section::<Tree>().unwrap(),
+            Tree {
                 columns: vec![Column::Git, Column::Size]
             }
         );
@@ -200,7 +207,7 @@ command = \"hx\"
     fn rejects_bad_values() {
         let errors = [
             error::<Theme>("[theme]\nglyphs = \"bogus\"\n"),
-            error::<TreeColumns>("[tree]\ncolumns = [\"date\"]\n"),
+            error::<Tree>("[tree]\ncolumns = [\"date\"]\n"),
             error::<AutoCollapse>("[auto_collapse]\ndelay_seconds = 0\n"),
             error::<Preview>("[preview]\nposition = \"left\"\n"),
             error::<Shimmer>("[shimmer]\nenabled = \"yes\"\n"),
@@ -210,9 +217,5 @@ command = \"hx\"
         for error in errors {
             assert!(error.contains("line 2"), "{error}");
         }
-    }
-
-    fn error<T: Section + std::fmt::Debug>(text: &str) -> String {
-        Config::new(text).section::<T>().unwrap_err().to_string()
     }
 }

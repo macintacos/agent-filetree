@@ -6,7 +6,8 @@
 claude-code-filetree's behaviour, one row per feature and setting, with each row's owning
 issue.
 
-When to edit it: never, from a feature issue. Issues don't edit this file as they land.
+When to edit it: never, from a feature issue, except EXC-2469's Settings Decision column.
+Issues don't edit this file as they land.
 
 What to do instead:
 

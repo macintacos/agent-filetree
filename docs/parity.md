@@ -87,7 +87,8 @@ macOS and Linux. Windows is out of scope (F42).
 In the report's design, the reporter passes the plugin's `ctx.options` to the companion at
 spawn, and header-button choices persist in a state file. The Decision column says whether
 the companion keeps, adapts, drops or defers each setting, and where a kept one lives in
-[config.md](config.md).
+[config.md](config.md). The status column keeps the report's words; the Decision column
+records what this project chose, and EXC-2497 reconciles the two.
 
 | Done | # | Setting | Values (default first) | Companion: how / status | Decision | Owner |
 | --- | --- | --- | --- | --- | --- | --- |

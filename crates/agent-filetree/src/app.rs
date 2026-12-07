@@ -1,10 +1,13 @@
 //! The companion's state and how inputs and events change the loop's course.
 
+use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 
 use agent_filetree::keymap::{Action, Keymap};
 use agent_filetree::opencode::ConnectionState;
 use crossterm::event::{Event, KeyEventKind};
+
+use crate::ui;
 
 /// Leaves the companion.
 pub const QUIT: Action = Action {
@@ -14,21 +17,26 @@ pub const QUIT: Action = Action {
 /// The key actions this module performs.
 pub const ACTIONS: &[&Action] = &[&QUIT];
 
+/// The config sections the companion reads.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Sections {
+    pub keymap: Keymap,
+    pub feed: ui::Feed,
+}
+
 /// The state views read.
 pub struct App {
     root: PathBuf,
-    keymap: Keymap,
-    feed_height: u16,
+    sections: Sections,
     // TODO: the activity shimmer sets this.
     animating: bool,
 }
 
 impl App {
-    pub fn new(root: PathBuf, keymap: Keymap, feed_height: u16) -> Self {
+    pub fn new(root: PathBuf, sections: Sections) -> Self {
         Self {
             root,
-            keymap,
-            feed_height,
+            sections,
             animating: false,
         }
     }
@@ -38,11 +46,11 @@ impl App {
     }
 
     pub fn keymap(&self) -> &Keymap {
-        &self.keymap
+        &self.sections.keymap
     }
 
-    pub fn feed_height(&self) -> u16 {
-        self.feed_height
+    pub fn feed_height(&self) -> NonZeroU16 {
+        self.sections.feed.height
     }
 
     /// Whether anything on screen animates, which is what arms the frame tick.

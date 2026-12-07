@@ -38,7 +38,7 @@ position = "auto"
 command = "nvim"
 ```
 
-## Keys
+## Config keys
 
 Keys whose feature has not landed yet are accepted and checked, but change nothing until
 the issue in the Read by column lands.
@@ -72,11 +72,16 @@ so `quit = ["x"]` makes `x` the only quit key, and `quit = []` unbinds it.
 Keys are written in vim's notation, one string per key sequence:
 
 - A plain character is that key, and its case matters: `G` is Shift+g. Several keys in one
-  string are a sequence pressed in order, such as `gg` or `g<Tab>`.
-- A named key goes in angle brackets, case ignored: `<Esc>`, `<CR>` (or `<Enter>`),
-  `<Tab>`, `<BS>`, `<Space>`, `<Del>`, `<Insert>`, `<Up>`, `<Down>`, `<Left>`, `<Right>`,
-  `<Home>`, `<End>`, `<PageUp>`, `<PageDown>` and `<F1>` to `<F12>`.
+  string are a sequence pressed in order, such as `gg` or `g<Tab>`. A sequence of more
+  than one key is accepted but doesn't fire until EXC-2474's sequence matching lands, so
+  bind single keys until then.
+- A named key goes in angle brackets, case ignored: `<Esc>`, `<CR>` (or `<Enter>`,
+  `<Return>`), `<Tab>`, `<BS>` (or `<Backspace>`), `<Space>`, `<Del>` (or `<Delete>`),
+  `<Insert>`, `<Up>`, `<Down>`, `<Left>`, `<Right>`, `<Home>`, `<End>`, `<PageUp>`,
+  `<PageDown>` and `<F1>` to `<F12>`.
 - A modifier goes before the key inside the brackets: `C-` for control, `A-` or `M-` for
   alt and `S-` for shift, as in `<C-d>`, `<A-x>` or `<C-A-x>`. `<S-a>` is the same key as
   `A`.
 - `<lt>` is the `<` key, since a bare `<` opens a named key.
+- A control character typed into the string, such as a raw tab or escape, is an error:
+  write it as a named key, such as `<Tab>` or `<Esc>`.

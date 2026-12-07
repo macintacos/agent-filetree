@@ -4,6 +4,7 @@ use std::num::NonZeroU16;
 use std::path::Path;
 
 use agent_filetree::config::Section;
+use agent_filetree::keymap::Keymap;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout};
 use ratatui::widgets::Paragraph;
@@ -21,7 +22,7 @@ pub struct Feed {
 impl Default for Feed {
     fn default() -> Self {
         Self {
-            height: NonZeroU16::new(5).expect("5 is nonzero"),
+            height: const { NonZeroU16::new(5).expect("5 is nonzero") },
         }
     }
 }
@@ -35,7 +36,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
     let [header, tree, feed, footer] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Fill(1),
-        Constraint::Length(app.feed_height()),
+        Constraint::Length(app.feed_height().get()),
         Constraint::Length(1),
     ])
     .areas(frame.area());
@@ -44,12 +45,15 @@ pub fn draw(frame: &mut Frame, app: &App) {
     frame.render_widget(Paragraph::new(root_name(app.root())), header);
     frame.render_widget(Paragraph::new("No files yet"), tree);
     frame.render_widget(Paragraph::new("No activity yet"), feed);
-    let quit_hint = app
-        .keymap()
+    frame.render_widget(Paragraph::new(quit_hint(app.keymap())), footer);
+}
+
+/// The quit action's first key and name, or nothing when it has no key.
+fn quit_hint(keymap: &Keymap) -> String {
+    keymap
         .keys(&app::QUIT)
         .first()
-        .map_or_default(|key| format!("{key} {}", app::QUIT.name));
-    frame.render_widget(Paragraph::new(quit_hint), footer);
+        .map_or_default(|key| format!("{key} {}", app::QUIT.name))
 }
 
 /// The root's final component (the whole path for `/`), with control characters dropped so a
@@ -73,8 +77,8 @@ mod tests {
     use agent_filetree::config::Config;
     use agent_filetree::keymap::Keymap;
 
-    use super::{draw, root_name};
-    use crate::app::{ACTIONS, App};
+    use super::{Feed, draw, root_name};
+    use crate::app::{ACTIONS, App, Sections};
 
     fn render(app: &App) -> Terminal<TestBackend> {
         let mut terminal = Terminal::new(TestBackend::new(40, 12)).unwrap();
@@ -84,7 +88,13 @@ mod tests {
 
     fn app_with_config(root: &str, config: &str) -> App {
         let keymap = Keymap::load(&mut Config::new(config), ACTIONS).unwrap();
-        App::new(PathBuf::from(root), keymap, 5)
+        App::new(
+            PathBuf::from(root),
+            Sections {
+                keymap,
+                feed: Feed::default(),
+            },
+        )
     }
 
     fn app(root: &str) -> App {
