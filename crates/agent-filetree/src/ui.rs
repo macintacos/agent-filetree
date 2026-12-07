@@ -154,10 +154,10 @@ mod tests {
     #[test]
     fn drawing_sizes_the_scroll_to_the_tree_area() {
         let mut app = app(test_fs::fixture());
-        let g = Event::Key(KeyEvent::new(KeyCode::Char('G'), KeyModifiers::NONE));
+        let go_to_bottom = Event::Key(KeyEvent::new(KeyCode::Char('G'), KeyModifiers::NONE));
 
         render(&mut app);
-        flow_for_input(&mut app, &g, &MemFs::default());
+        flow_for_input(&mut app, &go_to_bottom, &MemFs::default());
 
         // 12 rows less the header, the default 5-row feed and the footer.
         assert_eq!(app.offset(), app.rows().len() - 5);

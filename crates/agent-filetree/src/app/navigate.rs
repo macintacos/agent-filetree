@@ -98,17 +98,20 @@ pub(super) fn perform(
     count: Option<NonZeroUsize>,
     fs: &impl Fs,
 ) -> Option<Flow> {
-    let n = count.map(NonZeroUsize::get);
-    let step = n.unwrap_or(1);
-    let half_page = n.unwrap_or((app.view.height().get() / 2).max(1));
+    let typed_count = count.map(NonZeroUsize::get);
+    let step = typed_count.unwrap_or(1);
+    let half_page = typed_count.unwrap_or((app.view.height().get() / 2).max(1));
     let len = app.rows.len();
     let cursor = app.view.cursor();
     let view = &mut app.view;
     match action {
         a if a == &DOWN => view.move_to(cursor.saturating_add(step), len),
         a if a == &UP => view.move_to(cursor.saturating_sub(step), len),
-        a if a == &TOP => view.move_to(n.map_or(0, |row| row - 1), len),
-        a if a == &BOTTOM => view.move_to(n.map_or(len.saturating_sub(1), |row| row - 1), len),
+        a if a == &TOP => view.move_to(typed_count.map_or(0, |row| row - 1), len),
+        a if a == &BOTTOM => view.move_to(
+            typed_count.map_or(len.saturating_sub(1), |row| row - 1),
+            len,
+        ),
         a if a == &HALF_PAGE_DOWN => view.page(Direction::Down, half_page, len),
         a if a == &HALF_PAGE_UP => view.page(Direction::Up, half_page, len),
         a if a == &SCROLL_DOWN => view.scroll(Direction::Down, step, len),

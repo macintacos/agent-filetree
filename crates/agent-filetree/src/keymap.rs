@@ -393,16 +393,16 @@ fn check_conflicts(bindings: &[Binding]) -> Result<(), String> {
                 "`{name}` key `{keys}` starts with a digit, which types a count"
             ));
         }
-        for &(other_name, other) in &bound[i + 1..] {
-            if keys == other {
+        for &(other_name, other_keys) in &bound[i + 1..] {
+            if keys == other_keys {
                 return Err(format!(
                     "`{name}` and `{other_name}` are both bound to `{keys}`"
                 ));
             }
-            let (short, long) = if keys.0.len() < other.0.len() {
-                ((name, keys), (other_name, other))
+            let (short, long) = if keys.0.len() < other_keys.0.len() {
+                ((name, keys), (other_name, other_keys))
             } else {
-                ((other_name, other), (name, keys))
+                ((other_name, other_keys), (name, keys))
             };
             if long.1.0.starts_with(&short.1.0) {
                 return Err(format!(
