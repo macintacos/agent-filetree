@@ -240,6 +240,17 @@ the tree view dims and strikes through their names. Focus switches and folded Ac
 refresh the rows, so badges and ghosts swap with the shown family and come back with it
 until the store evicts the family.
 
+`src/app/shimmer.rs` owns the live activity. The event loop calls `App::advance(now)`
+before every frame, which reveals each file the shown family touched within
+`theme::SHIMMER_FADE`, keeping the cursor on its node; scrolls the newest lit row into
+view with `View::show`, unless `App::note_input` saw a key press, click or wheel turn in
+the last 5 s; and closes the folders activity opened once `[auto_collapse] delay_seconds`
+passes after their last touch, a user fold change claiming a folder for the user. The tree
+view patches `theme::shimmer_style` and the sheen over a lit row's name from
+`App::touches()`. The frame tick runs only while `App::is_animating(now)` finds a lit
+touch, and one sleep wakes the loop at `App::next_collapse(now)`, so nothing runs while
+nothing is lit or waiting.
+
 At startup `main.rs` reads `${XDG_CONFIG_HOME:-~/.config}/agent-filetree/config.toml`.
 Before logging or the terminal starts, it takes each feature's section from
 `config::Config` (`src/config.rs`) and builds the `Keymap` (`src/keymap.rs`) from each
