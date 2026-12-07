@@ -5,6 +5,7 @@ mod lifecycle;
 mod opencode;
 mod preview;
 mod scan;
+mod search;
 mod support;
 mod tree;
 mod version;

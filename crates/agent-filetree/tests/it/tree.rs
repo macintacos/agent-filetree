@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
@@ -455,6 +456,25 @@ impl Fs for SyntheticFs {
     fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
         Ok(path.to_path_buf())
     }
+}
+
+#[test]
+fn row_order_follows_each_folders_sort() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("b_dir")).unwrap();
+    fs::create_dir_all(root.join("c_dir")).unwrap();
+    for file in ["b_dir/inner.txt", "a.txt", "c_dir/Z.txt", "c_dir/a.txt"] {
+        fs::write(root.join(file), "").unwrap();
+    }
+    let mut tree = Tree::new(root, SortOrder::Name, &RealFs).unwrap();
+    tree.expand(id(&tree, "b_dir"), &RealFs).unwrap();
+    let order = |a: &str, b: &str| tree.row_order(Path::new(a), Path::new(b));
+
+    assert_eq!(order("b_dir", "a.txt"), Ordering::Less);
+    assert_eq!(order("b_dir", "b_dir/inner.txt"), Ordering::Less);
+    assert_eq!(order("c_dir/Z.txt", "c_dir/a.txt"), Ordering::Greater);
+    assert_eq!(order("/elsewhere/x", "a.txt"), Ordering::Greater);
 }
 
 #[test]

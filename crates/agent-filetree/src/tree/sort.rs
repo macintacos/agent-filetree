@@ -1,6 +1,7 @@
 //! Sort orders for a folder's children.
 
 use std::cmp::Ordering;
+use std::ffi::OsStr;
 
 use super::Node;
 
@@ -42,11 +43,16 @@ fn status_rank(status: Option<GitStatus>) -> u8 {
 }
 
 fn by_name(a: &Node, b: &Node) -> Ordering {
-    let (x, y) = (a.name.to_string_lossy(), b.name.to_string_lossy());
+    compare_names(&a.name, &b.name)
+}
+
+/// Case-insensitive, ties broken by the raw name.
+pub(super) fn compare_names(a: &OsStr, b: &OsStr) -> Ordering {
+    let (x, y) = (a.to_string_lossy(), b.to_string_lossy());
     x.chars()
         .flat_map(char::to_lowercase)
         .cmp(y.chars().flat_map(char::to_lowercase))
-        .then_with(|| a.name.cmp(&b.name))
+        .then_with(|| a.cmp(b))
 }
 
 pub(super) fn compare(order: SortOrder, a: &Node, b: &Node) -> Ordering {

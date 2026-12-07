@@ -9,6 +9,7 @@ mod fs;
 mod scan;
 mod sort;
 
+use std::cmp::Ordering;
 use std::collections::{HashMap, VecDeque};
 use std::ffi::{OsStr, OsString};
 use std::io;
@@ -16,7 +17,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 
 pub use fs::{DirEntry, EntryKind, Fs, RealFs};
-pub(crate) use scan::looks_binary;
+pub(crate) use scan::{looks_binary, walker};
 pub use scan::{
     CancelToken, SCAN_WORKERS, ScanDone, ScanJob, ScanLimits, ScanState, Scanner, Totals,
 };
@@ -395,6 +396,38 @@ impl Tree {
         }
 
         rows
+    }
+
+    /// Orders two paths as their rows would show once revealed. Paths take the forms
+    /// [`Tree::find`] takes; a path outside the root sorts after every path under it.
+    #[must_use]
+    pub fn row_order(&self, a: &Path, b: &Path) -> Ordering {
+        match (self.relative_components(a), self.relative_components(b)) {
+            (Some(a), Some(b)) => self.order_components(&a, &b),
+            (a, b) => a.is_none().cmp(&b.is_none()),
+        }
+    }
+
+    /// An ancestor comes first; at the first differing name, the loaded folder's sorted
+    /// order decides, or the names themselves below a folder not loaded yet.
+    fn order_components(&self, a: &[&OsStr], b: &[&OsStr]) -> Ordering {
+        let mut dir = Some(ROOT);
+        for (x, y) in a.iter().zip(b) {
+            if x != y {
+                let position = |name| {
+                    let dir = dir?;
+                    let id = self.child(dir, name)?;
+                    self.children(dir).iter().position(|&child| child == id)
+                };
+                return match (position(x), position(y)) {
+                    (Some(i), Some(j)) => i.cmp(&j),
+                    _ => sort::compare_names(x, y),
+                };
+            }
+            dir = dir.and_then(|dir| self.child(dir, x));
+        }
+
+        a.len().cmp(&b.len())
     }
 
     /// Re-sorts every loaded folder.
