@@ -56,7 +56,7 @@ EOF
 	chmod +x "$bin/opencode" "$bin/agent-filetree"
 }
 
-service_version() {
+write_service_file() {
 	mkdir -p "$1/state/opencode"
 	printf '{"version":"%s"}\n' "$2" >"$1/state/opencode/service.json"
 }
@@ -65,8 +65,8 @@ service_version() {
 setup() {
 	case $1 in
 	loads_reporter | bare) ;;
-	same_version) service_version "$2" 1.2.3 ;;
-	version_mismatch) service_version "$2" 0.0.0 ;;
+	same_version) write_service_file "$2" 1.2.3 ;;
+	version_mismatch) write_service_file "$2" 0.0.0 ;;
 	no_companion) rm "$2/bin/agent-filetree" ;;
 	no_opencode) rm "$2/bin/opencode" ;;
 	*)
@@ -79,13 +79,13 @@ setup() {
 # run_case <case> <expected exit> [needle...] — the bare case runs try with no arguments, every
 # other with `-- --server http://127.0.0.1:1`.
 run_case() {
-	local name="$1" expected="$2" dir status needle ok=1 args=(-- --server http://127.0.0.1:1) argv
+	local name="$1" expected_status="$2" dir status needle ok=1 args=(-- --server http://127.0.0.1:1) expected_argv
 	shift 2
 	dir="$root/$name"
-	argv=$'--server\nhttp://127.0.0.1:1'
+	expected_argv=$'--server\nhttp://127.0.0.1:1'
 	if [[ $name == bare ]]; then
 		args=()
-		argv=''
+		expected_argv=''
 	fi
 	make_bin "$dir"
 	setup "$name" "$dir"
@@ -97,11 +97,11 @@ run_case() {
 		PATH="$dir/bin:/usr/bin:/bin" TRY_TEST_RECORD="$dir/record" \
 		"$tasks/try" ${args[@]+"${args[@]}"} 2>"$dir/stderr" >/dev/null || status=$?
 
-	[[ $status -eq $expected ]] || ok=0
+	[[ $status -eq $expected_status ]] || ok=0
 	[[ ! -e $dir/home && ! -e $dir/config ]] || ok=0
-	if [[ $expected -eq 0 ]]; then
+	if [[ $expected_status -eq 0 ]]; then
 		jq -e --arg r "$reporter" '.plugins == [$r]' "$dir/record.config" >/dev/null || ok=0
-		[[ $(<"$dir/record.argv") == "$argv" ]] || ok=0
+		[[ $(<"$dir/record.argv") == "$expected_argv" ]] || ok=0
 	else
 		[[ ! -e $dir/record.config ]] || ok=0
 	fi
