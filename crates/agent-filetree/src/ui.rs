@@ -36,9 +36,10 @@ use crate::ui::tree_view::TreeView;
 /// Draws every region of the companion; `now` dates the tree's and the feed's ages.
 ///
 /// - The header, the branch row while the root is in a repo, the tree (with its git columns
-///   only in a repo), the activity feed (the shown family's calls, while the feed shows) and
-///   the footer: the `g/` or `/` line while a search is active, with the terminal cursor in
-///   its open prompt, else the agent's last git command, else the key hint.
+///   only in a repo and its badge column while a family shows), the activity feed (the shown
+///   family's calls, while the feed shows) and the footer: the `g/` or `/` line while a search
+///   is active, with the terminal cursor in its open prompt, else the agent's last git
+///   command, else the key hint.
 /// - The hits list below the tree while it shows, and the preview beside or below the tree
 ///   while it shows, a loaded picture drawn into its body.
 /// - The jump picker, then the help overlay, over them when open.
@@ -83,20 +84,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
 
     app.set_viewport(usize::from(tree.height));
     app.set_areas(tree, preview);
-    frame.render_widget(
-        TreeView {
-            tree: app.tree(),
-            rows: app.rows(),
-            offset: app.offset(),
-            cursor: app.cursor(),
-            glyphs: app.glyphs(),
-            now,
-            matcher: app.search().matcher(),
-            marks: app.marks(),
-            repo: app.repo(),
-        },
-        tree,
-    );
+    draw_tree(frame, app, tree, now);
     draw_feed(frame, app, feed, now);
 
     let footer = match status_line(app.marks().len(), app.attached_files(), app.notice()) {
@@ -170,6 +158,25 @@ fn line_context(app: &App, now: SystemTime) -> LineContext<'_> {
         glyphs: app.glyphs(),
         now,
     }
+}
+
+/// Draws the tree in `area`, with the shown family's badges.
+fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
+    frame.render_widget(
+        TreeView {
+            tree: app.tree(),
+            rows: app.rows(),
+            offset: app.offset(),
+            cursor: app.cursor(),
+            glyphs: app.glyphs(),
+            now,
+            matcher: app.search().matcher(),
+            marks: app.marks(),
+            repo: app.repo(),
+            badges: app.shown_family().map(|family| &family.badges),
+        },
+        area,
+    );
 }
 
 /// Draws the shown family's feed in `area`, or its empty state before any activity, recording
@@ -498,7 +505,11 @@ mod tests {
     }
 
     fn render_at(app: &mut App, width: u16) -> Terminal<TestBackend> {
-        let mut terminal = Terminal::new(TestBackend::new(width, 12)).unwrap();
+        render_sized(app, width, 12)
+    }
+
+    fn render_sized(app: &mut App, width: u16, height: u16) -> Terminal<TestBackend> {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal
             .draw(|frame| draw(frame, app, test_fs::now()))
             .unwrap();
@@ -842,6 +853,58 @@ mod tests {
             at: AT,
             ..test_fs::activity("call_1", Kind::Read, phase)
         }])
+    }
+
+    /// The trimmed tree row of `README.md`: the first line naming it, above the feed and
+    /// skipping the symlink that points at it.
+    fn readme_row(app: &mut App) -> String {
+        render_sized(app, 64, 30)
+            .backend()
+            .to_string()
+            .lines()
+            .find(|line| line.contains("README.md") && !line.contains("->"))
+            .unwrap()
+            .trim_matches('"')
+            .trim_end()
+            .to_owned()
+    }
+
+    #[test]
+    fn badges_switch_with_focus_and_come_back() {
+        let mut app = app(test_fs::fixture());
+        let follow = |app: &mut App, followed| {
+            flow_for_event(app, AppEvent::Followed(followed), &test_fs::fixture_fs());
+        };
+        let readme = Path::new(test_fs::ROOT).join("README.md");
+
+        follow(&mut app, session(Some("ses_a")));
+        follow(
+            &mut app,
+            Followed::Activity(vec![Activity {
+                paths: vec![readme.clone()],
+                write_kind: Some(agent_filetree_core::WriteKind::Modified),
+                at: AT,
+                ..test_fs::activity("call_1", Kind::Write, Phase::Succeeded)
+            }]),
+        );
+        let row = readme_row(&mut app);
+        assert!(row.ends_with('E'), "{row:?}");
+
+        follow(&mut app, session(Some("ses_b")));
+        follow(
+            &mut app,
+            Followed::Activity(vec![Activity {
+                session_id: "ses_b".into(),
+                root_session_id: "ses_b".into(),
+                paths: vec![readme],
+                at: AT,
+                ..test_fs::activity("call_2", Kind::Read, Phase::Succeeded)
+            }]),
+        );
+        assert!(readme_row(&mut app).ends_with('R'));
+
+        follow(&mut app, session(Some("ses_a")));
+        assert!(readme_row(&mut app).ends_with('E'));
     }
 
     #[test]

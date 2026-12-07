@@ -1,11 +1,15 @@
 //! The file tree: one row per visible node, with icons, guides and right-aligned columns.
 
+use std::collections::BTreeMap;
+use std::ops::Bound;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use agent_filetree::git_status::LineCounts;
 use agent_filetree::search::Matcher;
 use agent_filetree::theme::{self, Glyphs};
 use agent_filetree::tree::{Kind, NodeId, Row, ScanState, Totals, Tree};
+use agent_filetree_core::FileBadge;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
@@ -32,11 +36,14 @@ pub struct TreeView<'a> {
     pub marks: &'a Marks,
     /// The last read of the root; `None` outside a repo, which hides the Git and Diff columns.
     pub repo: Option<&'a RepoView>,
+    /// The shown family's badges by absolute path; `None` while no family shows, which hides
+    /// the Badge column.
+    pub badges: Option<&'a BTreeMap<PathBuf, FileBadge>>,
 }
 
 impl Widget for TreeView<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
-        let columns = columns_for_width(area.width, &offered(self.repo));
+        let columns = columns_for_width(area.width, &offered(self.repo, self.badges));
         let columns_width: u16 = columns.iter().map(|column| column.width() + 1).sum();
         let name_width = area.width.saturating_sub(columns_width);
 
@@ -57,7 +64,7 @@ impl Widget for TreeView<'_> {
 
             let mut x = area.x + name_width;
             for &column in &columns {
-                let cell = self.cell(column, row.id);
+                let cell = self.cell(column, row);
                 let text_width = u16::try_from(cell.width()).unwrap_or(u16::MAX);
                 let pad = (column.width() + 1).saturating_sub(text_width);
                 buf.set_line(x + pad, y, &cell, column.width());
@@ -86,6 +93,11 @@ impl TreeView<'_> {
             format!("{} ", self.glyphs.guide).repeat(row.depth),
             theme::MUTED,
         )];
+        let (icon_style, name_style) = if row.ghost {
+            (theme::DIMMED, theme::GHOST)
+        } else {
+            (Style::new(), Style::new())
+        };
 
         match node.kind() {
             Kind::Dir => {
@@ -107,20 +119,27 @@ impl TreeView<'_> {
                 ));
             }
             Kind::File if is_instruction_file(self.tree, row.id) => {
-                spans.push(Span::styled(self.glyphs.instruction, theme::INSTRUCTION));
+                spans.push(Span::styled(
+                    self.glyphs.instruction,
+                    theme::INSTRUCTION.patch(icon_style),
+                ));
                 spans.push(Span::raw(" "));
-                spans.extend(name_spans(&name, Style::new(), self.matcher));
+                spans.extend(name_spans(&name, name_style, self.matcher));
             }
             Kind::File => {
-                spans.push(Span::raw(format!("{} ", self.glyphs.file_icon(&name))));
-                spans.extend(name_spans(&name, Style::new(), self.matcher));
+                spans.push(Span::styled(
+                    format!("{} ", self.glyphs.file_icon(&name)),
+                    icon_style,
+                ));
+                spans.extend(name_spans(&name, name_style, self.matcher));
             }
         }
 
         Line::from(spans)
     }
 
-    fn cell(&self, column: Column, id: NodeId) -> Line<'static> {
+    fn cell(&self, column: Column, row: &Row) -> Line<'static> {
+        let id = row.id;
         let node = self.tree.node(id);
         let scanned = |format: fn(&Totals) -> String| match node.scan() {
             ScanState::Done(totals) => format(totals),
@@ -130,7 +149,9 @@ impl TreeView<'_> {
         let muted = |text: String| Line::styled(text, theme::MUTED);
 
         match (column, node.kind()) {
+            (Column::Badge, _) => self.badge_cell(id),
             (Column::Size | Column::Lines, Kind::Symlink { .. }) => muted(String::new()),
+            (Column::Size, _) if row.ghost => muted(String::new()),
             (Column::Size, Kind::File) => muted(format_size(node.size())),
             (Column::Size, _) => muted(scanned(|totals| format_size(totals.bytes))),
             (Column::Lines, _) => muted(scanned(|totals| format_lines(totals.lines))),
@@ -152,6 +173,34 @@ impl TreeView<'_> {
             (Column::Diff(_), _) => Line::default(),
         }
     }
+
+    /// The row's own badge, else the touched glyph on a collapsed folder with a badge below.
+    fn badge_cell(&self, id: NodeId) -> Line<'static> {
+        let Some(badges) = self.badges else {
+            return Line::default();
+        };
+        let path = self.tree.path(id);
+
+        if let Some(file) = badges.get(&path) {
+            return Line::styled(
+                self.glyphs.badge(file.badge),
+                theme::badge_color(file.badge),
+            );
+        }
+        let node = self.tree.node(id);
+        if matches!(node.kind(), Kind::Dir) && !node.is_expanded() && touched_below(badges, &path) {
+            return Line::styled(self.glyphs.touched, theme::TOUCHED);
+        }
+        Line::default()
+    }
+}
+
+/// Whether any badge sits strictly below `dir`: its descendants sort straight after it.
+fn touched_below(badges: &BTreeMap<PathBuf, FileBadge>, dir: &Path) -> bool {
+    badges
+        .range::<Path, _>((Bound::Excluded(dir), Bound::Unbounded))
+        .next()
+        .is_some_and(|(path, _)| path.starts_with(dir))
 }
 
 /// `name` in `base`, with [`theme::SEARCH_MATCH`] patched over each part `matcher` matches.
@@ -182,6 +231,8 @@ enum Column {
     /// `+added -deleted`, as wide as the widest file's.
     Diff(u16),
     Git,
+    /// What the shown family did to the file.
+    Badge,
 }
 
 impl Column {
@@ -190,15 +241,18 @@ impl Column {
             Column::Size | Column::Lines => 5,
             Column::Modified => 4,
             Column::Diff(width) => width,
-            Column::Git => 1,
+            Column::Git | Column::Badge => 1,
         }
     }
 }
 
-/// The columns the tree can fill, most important first: Git only in a repo, and Diff only
-/// when some file has line counts.
-fn offered(repo: Option<&RepoView>) -> Vec<Column> {
+/// The columns the tree can fill, most important first: Badge only while a family shows, Git
+/// only in a repo, and Diff only when some file has line counts.
+fn offered(repo: Option<&RepoView>, badges: Option<&BTreeMap<PathBuf, FileBadge>>) -> Vec<Column> {
     let mut columns = Vec::new();
+    if badges.is_some() {
+        columns.push(Column::Badge);
+    }
     if let Some(repo) = repo {
         columns.push(Column::Git);
         columns.extend(repo.diff_width.map(Column::Diff));
@@ -321,6 +375,7 @@ mod tests {
     use agent_filetree::theme::{self, GlyphSet};
     use agent_filetree::tree::GitStatus;
     use agent_filetree::tree::{Kind, SortOrder};
+    use agent_filetree_core::Badge;
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
@@ -375,12 +430,158 @@ mod tests {
                         matcher,
                         marks: &Marks::default(),
                         repo: Some(&repo),
+                        badges: None,
                     },
                     frame.area(),
                 );
             })
             .unwrap();
         terminal
+    }
+
+    /// One file per badge, a deleted `gone.rs` that draws as a ghost row, and an edited file
+    /// inside the collapsed `docs`.
+    fn fixture_badges() -> BTreeMap<PathBuf, FileBadge> {
+        [
+            ("README.md", Badge::Read),
+            ("modified.rs", Badge::Edited),
+            ("crates/Cargo.toml", Badge::Created),
+            ("AGENTS.md", Badge::Committed),
+            ("CLAUDE.md", Badge::Pushed),
+            ("gone.rs", Badge::Deleted),
+            ("docs/config.md", Badge::Edited),
+        ]
+        .into_iter()
+        .map(|(path, badge)| {
+            (
+                Path::new(test_fs::ROOT).join(path),
+                FileBadge { badge, at: 0 },
+            )
+        })
+        .collect()
+    }
+
+    /// The fixture with [`fixture_badges`], and its rows with their ghosts.
+    fn badged_fixture() -> (Tree, Vec<Row>, BTreeMap<PathBuf, FileBadge>) {
+        let mut tree = test_fs::fixture();
+        let rows = tree.rows_with_ghosts([Path::new(test_fs::ROOT).join("gone.rs").as_path()]);
+        (tree, rows, fixture_badges())
+    }
+
+    fn render_badges(glyphs: GlyphSet) -> Terminal<TestBackend> {
+        let (tree, rows, badges) = badged_fixture();
+        draw_badged(&tree, &rows, &badges, glyphs)
+    }
+
+    fn draw_badged(
+        tree: &Tree,
+        rows: &[Row],
+        badges: &BTreeMap<PathBuf, FileBadge>,
+        glyphs: GlyphSet,
+    ) -> Terminal<TestBackend> {
+        let repo = repo_view(HashMap::new());
+        let mut terminal = Terminal::new(TestBackend::new(80, 20)).unwrap();
+        terminal
+            .draw(|frame| {
+                frame.render_widget(
+                    TreeView {
+                        tree,
+                        rows,
+                        offset: 0,
+                        cursor: 2,
+                        glyphs: glyphs.glyphs(),
+                        now: test_fs::now(),
+                        matcher: None,
+                        marks: &Marks::default(),
+                        repo: Some(&repo),
+                        badges: Some(badges),
+                    },
+                    frame.area(),
+                );
+            })
+            .unwrap();
+        terminal
+    }
+
+    /// The y of the row for `path`, relative to the fixture root; ghost rows included.
+    fn row_y(tree: &Tree, rows: &[Row], path: &str) -> u16 {
+        let path = Path::new(test_fs::ROOT).join(path);
+        let index = rows
+            .iter()
+            .position(|r| tree.path(r.id) == path)
+            .unwrap_or_else(|| panic!("no row {}", path.display()));
+        u16::try_from(index).unwrap()
+    }
+
+    /// The badged fixture's rightmost cell on the row for `path`.
+    fn last_cell(path: &str) -> ratatui::buffer::Cell {
+        let (tree, rows, _) = badged_fixture();
+        let terminal = render_badges(GlyphSet::Text);
+        let buffer = terminal.backend().buffer();
+        buffer[(buffer.area.width - 1, row_y(&tree, &rows, path))].clone()
+    }
+
+    #[test]
+    fn draws_every_badge_in_nerd_glyphs() {
+        insta::assert_snapshot!(render_badges(GlyphSet::Nerd).backend());
+    }
+
+    #[test]
+    fn draws_every_badge_in_plain_glyphs() {
+        insta::assert_snapshot!(render_badges(GlyphSet::Plain).backend());
+    }
+
+    #[test]
+    fn draws_every_badge_in_text_glyphs() {
+        insta::assert_snapshot!(render_badges(GlyphSet::Text).backend());
+    }
+
+    #[test]
+    fn a_badge_takes_its_colour() {
+        let cell = last_cell("README.md");
+
+        assert_eq!(cell.symbol(), GlyphSet::Text.glyphs().badge(Badge::Read));
+        assert_eq!(cell.fg, theme::badge_color(Badge::Read));
+    }
+
+    #[test]
+    fn a_ghost_row_keeps_its_badge_colour() {
+        let cell = last_cell("gone.rs");
+
+        assert_eq!(cell.symbol(), GlyphSet::Text.glyphs().badge(Badge::Deleted));
+        assert_eq!(cell.fg, theme::badge_color(Badge::Deleted));
+    }
+
+    #[test]
+    fn a_ghost_row_strikes_through_its_name_alone() {
+        let mut tree = test_fs::fixture();
+        let name = "gone.rs";
+        let rows = tree.rows_with_ghosts([Path::new(test_fs::ROOT)
+            .join("crates/core")
+            .join(name)
+            .as_path()]);
+        let terminal = draw_badged(&tree, &rows, &fixture_badges(), GlyphSet::Text);
+        let buffer = terminal.backend().buffer();
+        let y = row_y(&tree, &rows, &format!("crates/core/{name}"));
+        let struck = |x: u16| buffer[(x, y)].modifier.contains(Modifier::CROSSED_OUT);
+
+        // Depth 2: two guides, the icon and a space, then the name.
+        let name_start = 6;
+        let name_end = name_start + u16::try_from(name.len()).unwrap();
+
+        assert!((name_start..name_end).all(struck));
+        assert!(!struck(0), "guide");
+        assert!(!struck(name_end), "cell after the name");
+    }
+
+    #[test]
+    fn only_a_collapsed_folder_shows_the_touched_glyph() {
+        let docs = last_cell("docs");
+        let crates = last_cell("crates");
+
+        assert_eq!(docs.symbol(), GlyphSet::Text.glyphs().touched);
+        assert_eq!(docs.fg, theme::TOUCHED.fg.unwrap());
+        assert_eq!(crates.symbol(), " ");
     }
 
     fn row_of(tree: &Tree, path: &str) -> u16 {
@@ -520,6 +721,7 @@ mod tests {
                         matcher: None,
                         marks: app.marks(),
                         repo: Some(&repo_view(HashMap::new())),
+                        badges: None,
                     },
                     frame.area(),
                 );
@@ -660,6 +862,9 @@ mod tests {
         let outside = [Modified, Lines, Size];
         assert_eq!(columns_for_width(37, &outside), [Size, Lines, Modified]);
         assert_eq!(columns_for_width(36, &outside), [Lines, Modified]);
+
+        let with_badge = offered(None, Some(&BTreeMap::new()));
+        assert_eq!(columns_for_width(22, &with_badge), [Column::Badge]);
     }
 
     #[test]
@@ -667,14 +872,18 @@ mod tests {
         use Column::{Diff, Git, Lines, Modified, Size};
         let (_, counts) = git_fixture();
 
-        assert_eq!(offered(None), [Modified, Lines, Size]);
+        assert_eq!(offered(None, None), [Modified, Lines, Size]);
         assert_eq!(
-            offered(Some(&repo_view(HashMap::new()))),
+            offered(Some(&repo_view(HashMap::new())), None),
             [Git, Modified, Lines, Size]
         );
         assert_eq!(
-            offered(Some(&repo_view(counts))),
+            offered(Some(&repo_view(counts)), None),
             [Git, Diff(6), Modified, Lines, Size]
+        );
+        assert_eq!(
+            offered(None, Some(&BTreeMap::new())),
+            [Column::Badge, Modified, Lines, Size]
         );
     }
 
@@ -777,6 +986,7 @@ mod tests {
                                         matcher: Some(&matcher),
                                         marks: &Marks::default(),
                                         repo: Some(&repo),
+                                        badges: None,
                                     },
                                     frame.area(),
                                 );

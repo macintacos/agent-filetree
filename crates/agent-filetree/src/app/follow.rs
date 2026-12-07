@@ -35,13 +35,16 @@ pub(super) fn followed(app: &mut App, followed: Followed, fs: &impl Fs) -> Flow 
                 .filter(|dir| dir.starts_with(app.root()))
                 .map(Path::to_path_buf)
                 .collect();
-            app.apply_changes(
-                Changes {
-                    folders,
-                    ..Default::default()
-                },
-                fs,
-            )
+            let changes = Changes {
+                folders,
+                ..Default::default()
+            };
+
+            // A folded call can add a badge or a ghost row without changing a listing.
+            if app.apply_changes(changes, fs) == Flow::Continue {
+                app.refresh_rows(app.cursor_node());
+            }
+            Flow::Redraw
         }
         Followed::EventsLost(gap) => {
             app.store.events_lost(gap.agent);
@@ -97,6 +100,8 @@ fn show(app: &mut App, target: Target, fs: &impl Fs) {
         app.clear_root_views();
     }
     app.store.show(&session.root);
+    // Ghost rows belong to the shown family.
+    app.refresh_rows(app.cursor_node());
 }
 
 #[cfg(test)]
@@ -241,6 +246,76 @@ mod tests {
 
             assert_eq!(app.take_git_request().is_some(), asks, "{kind:?} {phase:?}");
         }
+    }
+
+    #[test]
+    fn activity_redraws() {
+        let mut app = app();
+
+        let flow = follow(
+            &mut app,
+            Followed::Activity(vec![activity(Kind::Read, Phase::Succeeded)]),
+        );
+
+        assert_eq!(flow, Flow::Redraw);
+    }
+
+    fn has_ghost(app: &App, path: &Path) -> bool {
+        app.rows()
+            .iter()
+            .any(|row| row.ghost && app.tree().path(row.id) == path)
+    }
+
+    fn delete_gone(app: &mut App) {
+        follow(app, target(PathBuf::from(ROOT), Some("ses_a")));
+        follow(
+            app,
+            Followed::Activity(vec![Activity {
+                write_kind: Some(agent_filetree_core::WriteKind::Deleted),
+                paths: vec![Path::new(ROOT).join("gone.rs")],
+                ..test_fs::activity("call_2", Kind::Write, Phase::Succeeded)
+            }]),
+        );
+    }
+
+    #[test]
+    fn a_deleted_file_stays_as_a_ghost_row() {
+        let mut app = app();
+
+        delete_gone(&mut app);
+
+        assert!(has_ghost(&app, &Path::new(ROOT).join("gone.rs")));
+    }
+
+    #[test]
+    fn a_ghost_row_stays_once_its_deletion_is_committed() {
+        let mut app = app();
+        let gone = Path::new(ROOT).join("gone.rs");
+        delete_gone(&mut app);
+
+        follow(
+            &mut app,
+            Followed::Activity(vec![Activity {
+                git_action: Some(agent_filetree_core::GitAction::Commit),
+                paths: vec![gone.clone()],
+                ..test_fs::activity("call_3", Kind::Git, Phase::Succeeded)
+            }]),
+        );
+
+        assert!(has_ghost(&app, &gone));
+    }
+
+    #[test]
+    fn ghost_rows_follow_focus_and_come_back() {
+        let mut app = app();
+        let gone = Path::new(ROOT).join("gone.rs");
+        delete_gone(&mut app);
+
+        follow(&mut app, target(PathBuf::from(ROOT), Some("ses_b")));
+        assert!(!app.rows().iter().any(|row| row.ghost));
+
+        follow(&mut app, target(PathBuf::from(ROOT), Some("ses_a")));
+        assert!(has_ghost(&app, &gone));
     }
 
     #[test]
