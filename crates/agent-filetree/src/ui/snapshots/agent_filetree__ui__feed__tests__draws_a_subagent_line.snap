@@ -1,0 +1,6 @@
+---
+source: crates/agent-filetree/src/ui/feed.rs
+expression: terminal.backend()
+---
+"-- Activity ----------------------------- 0 active  explore 1 --"
+"16m < read      src/lib.rs                               explore"

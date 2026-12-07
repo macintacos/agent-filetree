@@ -196,5 +196,6 @@ impl App {
         self.clear_search();
         self.clear_grep();
         self.leave_preview();
+        self.leave_feed();
     }
 }

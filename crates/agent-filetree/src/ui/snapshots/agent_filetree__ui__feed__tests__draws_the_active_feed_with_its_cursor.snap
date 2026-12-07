@@ -1,0 +1,8 @@
+---
+source: crates/agent-filetree/src/ui/feed.rs
+expression: terminal.backend()
+---
+"-- Activity ----------------------------------------------------"
+"15m < read      src/file1.rs                                    "
+"14m < read      src/file2.rs                                    "
+"13m < read      src/file3.rs                                    "

@@ -1,0 +1,7 @@
+---
+source: crates/agent-filetree/src/ui/feed.rs
+expression: terminal.backend()
+---
+"-- Activity ----------------------------------------------------"
+"16m $ denied    echo ]0;pwned[2J: no ]0;pwned[2Jway             "
+"16m < read      evil]0;pwned[2J.rs                              "

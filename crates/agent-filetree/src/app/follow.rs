@@ -11,7 +11,8 @@ use agent_filetree_core::{Activity, Kind, Phase};
 use super::{App, Flow};
 
 /// Re-roots on a new session's directory and shows its family, folds Activity into the
-/// store and relists the folders it rescans, and ends calls whose events may be lost.
+/// store and relists the folders it rescans, ends calls whose events may be lost, and marks a
+/// family whose Backfill left older calls out.
 pub(super) fn followed(app: &mut App, followed: Followed, fs: &impl Fs) -> Flow {
     match followed {
         Followed::Target(target) => {
@@ -60,6 +61,10 @@ pub(super) fn followed(app: &mut App, followed: Followed, fs: &impl Fs) -> Flow 
             },
             fs,
         ),
+        Followed::Truncated(root) => {
+            app.store.mark_truncated(&root);
+            Flow::Redraw
+        }
         Followed::Connection(state) => {
             app.connection = Some(state);
             Flow::Redraw
@@ -80,6 +85,10 @@ fn show(app: &mut App, target: Target, fs: &impl Fs) {
         return;
     };
     app.session = Some(session.id);
+    // Feed lines are indexed per family, so a new family hands the keys back.
+    if app.store.shown_root() != Some(session.root.as_str()) {
+        app.leave_feed();
+    }
 
     if target.directory != app.root() && app.re_root(&target.directory, None, fs) {
         app.clear_root_views();
@@ -108,26 +117,9 @@ mod tests {
             Kind::Other => "other",
         };
         Activity {
-            agent: Agent::Opencode,
-            session_id: "ses_a".into(),
-            root_session_id: "ses_a".into(),
-            parent_session_id: None,
-            agent_id: None,
-            agent_type: None,
-            call_id: "call_1".into(),
             tool: tool.into(),
-            kind,
-            write_kind: None,
-            git_action: None,
-            commit: None,
             paths: vec![Path::new(ROOT).join("README.md")],
-            location: PathBuf::from(ROOT),
-            commands: Vec::new(),
-            phase,
-            reason: None,
-            error: None,
-            truncated: None,
-            at: 1,
+            ..test_fs::activity("call_1", kind, phase)
         }
     }
 
@@ -184,6 +176,19 @@ mod tests {
         let feed = &app.store.shown().unwrap().feed;
         assert_eq!(feed.len(), 1);
         assert_eq!(feed[0].call_id, "call_1");
+    }
+
+    #[test]
+    fn a_truncated_backfill_marks_the_family() {
+        let mut app = app();
+        follow(
+            &mut app,
+            Followed::Activity(vec![activity(Kind::Read, Phase::Succeeded)]),
+        );
+
+        follow(&mut app, Followed::Truncated("ses_a".into()));
+
+        assert!(app.store.family("ses_a").unwrap().truncated);
     }
 
     #[test]

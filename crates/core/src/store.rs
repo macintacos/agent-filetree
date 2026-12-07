@@ -35,6 +35,8 @@ pub struct Family {
     pub shimmer: BTreeMap<PathBuf, Touch>,
     /// The newest calls, oldest first, at most [`FEED_LINES`].
     pub feed: VecDeque<FeedLine>,
+    /// Whether older activity was left out when the family's history was loaded.
+    pub truncated: bool,
     /// The agent of the family's first record; lost events end calls only in its agent's
     /// families.
     agent: Agent,
@@ -78,6 +80,16 @@ pub struct FeedLine {
     pub tool: String,
     /// From the call's first record.
     pub kind: Kind,
+    /// From the call's first record: the subagent's type, such as `explore`, when its agent
+    /// reports one.
+    pub agent_type: Option<String>,
+    /// From the call's first record: the subagent that made the call — its agent id, or its
+    /// session id when it ran in a child session; `None` for the root session's own calls.
+    pub subagent: Option<String>,
+    /// The first write kind any phase reported.
+    pub write_kind: Option<WriteKind>,
+    /// Every git action the call's phases named, in the order first seen.
+    pub git_actions: Vec<GitAction>,
     /// Every path the call's phases named, in the order first seen.
     pub paths: Vec<PathBuf>,
     /// Every command the call's phases named, in the order first seen.
@@ -120,6 +132,7 @@ impl Store {
             badges: BTreeMap::new(),
             shimmer: BTreeMap::new(),
             feed: VecDeque::new(),
+            truncated: false,
             agent: activity.agent,
             used: 0,
         });
@@ -134,6 +147,14 @@ impl Store {
     #[must_use]
     pub fn family(&self, root_session_id: &str) -> Option<&Family> {
         self.families.get(root_session_id)
+    }
+
+    /// Marks the family rooted at `root_session_id` as missing older activity. A no-op until
+    /// the family has activity.
+    pub fn mark_truncated(&mut self, root_session_id: &str) {
+        if let Some(family) = self.families.get_mut(root_session_id) {
+            family.truncated = true;
+        }
     }
 
     /// Ends the calls in progress in every family of `agent`, whose events may have been lost.
@@ -161,6 +182,12 @@ impl Store {
         if let Some(family) = self.families.get_mut(root_session_id) {
             family.used = self.uses;
         }
+    }
+
+    /// The root session id of the family shown, whether or not it has activity yet.
+    #[must_use]
+    pub fn shown_root(&self) -> Option<&str> {
+        self.shown.as_deref()
     }
 
     /// The shown family, once it has activity.
@@ -207,6 +234,13 @@ impl Family {
                 session_id: activity.session_id.clone(),
                 tool: activity.tool.clone(),
                 kind: activity.kind,
+                agent_type: activity.agent_type.clone(),
+                subagent: activity.agent_id.clone().or_else(|| {
+                    (activity.session_id != activity.root_session_id)
+                        .then(|| activity.session_id.clone())
+                }),
+                write_kind: activity.write_kind,
+                git_actions: activity.git_action.into_iter().collect(),
                 paths: activity.paths.clone(),
                 commands: activity.commands.clone(),
                 outcome: outcome(activity).unwrap_or(Outcome::InProgress),
@@ -223,6 +257,8 @@ impl Family {
             line.outcome = outcome;
         }
         line.at = line.at.max(activity.at);
+        line.write_kind = line.write_kind.or(activity.write_kind);
+        append_missing(&mut line.git_actions, activity.git_action.as_slice());
         append_missing(&mut line.paths, &activity.paths);
         append_missing(&mut line.commands, &activity.commands);
     }

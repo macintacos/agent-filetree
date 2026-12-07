@@ -1,11 +1,12 @@
+use std::assert_matches;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use agent_filetree::focus::{PaneChannel, follow_pane};
 use agent_filetree::opencode::{
-    ConnectionState, Follow, FollowConfig, Followed, SessionIds, StreamLimits, Target,
-    follow_session,
+    BACKFILL_CAP, ConnectionState, Follow, FollowConfig, Followed, SessionIds, StreamLimits,
+    Target, follow_session,
 };
 use agent_filetree_core::{Activity, Agent, Focus, Gap, Phase, channel_paths};
 use serde_json::json;
@@ -54,6 +55,16 @@ async fn start(
     follow: Follow,
     commit_files: fn(&Path, &str) -> anyhow::Result<Vec<PathBuf>>,
 ) -> Following {
+    start_capped(server, follow, commit_files, BACKFILL_CAP).await
+}
+
+/// [`start`], keeping at most `backfill_cap` of a family's earlier calls.
+async fn start_capped(
+    server: &FakeOpenCode,
+    follow: Follow,
+    commit_files: fn(&Path, &str) -> anyhow::Result<Vec<PathBuf>>,
+    backfill_cap: usize,
+) -> Following {
     let state = tempfile::tempdir().unwrap();
     let service_file = state.path().join("service.json");
     server.write_service_file(&service_file);
@@ -64,6 +75,7 @@ async fn start(
         follow,
         now,
         commit_files,
+        backfill_cap,
     };
     tokio::spawn(follow_session(config, out_tx));
 
@@ -590,6 +602,64 @@ async fn manual_run_follows_the_root_of_a_child_seen_first() {
     );
     let activity = activity_until(&mut run.out, "call_c2").await;
     assert!(activity.iter().all(|a| a.root_session_id == "ses_r2"));
+}
+
+#[tokio::test]
+async fn a_truncated_backfill_says_so() {
+    let routes = family(
+        &FamilyIds {
+            root: A,
+            child: A_CHILD,
+            dir: DIR_A,
+        },
+        &[settled("call_old", 1), settled("call_newer", 2)],
+        None,
+    );
+    let server = FakeOpenCode::start_with_routes(PASSWORD, b"", routes);
+    let (_socket_dir, reporter, follow) = reporter();
+    let mut run = start_capped(&server, follow, unreadable, 1).await;
+
+    reporter.publish(&focus_line(Some(A), Some(A), DIR_A));
+    next_target(&mut run.out).await;
+
+    assert_matches!(
+        next_but_connection(&mut run.out).await,
+        Followed::Activity(_)
+    );
+    assert_eq!(
+        next_but_connection(&mut run.out).await,
+        Followed::Truncated(A.to_owned())
+    );
+}
+
+#[tokio::test]
+async fn a_truncated_backfill_names_the_root_of_a_child_seen_first() {
+    let (_dir, root, project) = manual_root();
+    let mut routes = family(
+        &FamilyIds {
+            root: "ses_r2",
+            child: "ses_c2",
+            dir: &project,
+        },
+        &[settled("call_old", 1), settled("call_newer", 2)],
+        Some(&[]),
+    );
+    routes.extend([root_list(&[])]);
+    let server = FakeOpenCode::start_with_routes(PASSWORD, b"", routes);
+    let mut run = start_capped(&server, Follow::Under(root), unreadable, 1).await;
+
+    push_all(&server, &read_call("ses_c2", &project, "call_c2", 10));
+
+    next_target(&mut run.out).await;
+    next_target(&mut run.out).await;
+    assert_matches!(
+        next_but_connection(&mut run.out).await,
+        Followed::Activity(_)
+    );
+    assert_eq!(
+        next_but_connection(&mut run.out).await,
+        Followed::Truncated("ses_r2".to_owned())
+    );
 }
 
 #[tokio::test]

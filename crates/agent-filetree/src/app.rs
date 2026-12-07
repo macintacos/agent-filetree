@@ -1,5 +1,6 @@
 //! The companion's state and how inputs and events change the loop's course.
 
+mod feed;
 mod folds;
 mod follow;
 mod git;
@@ -16,6 +17,7 @@ mod sort;
 mod view;
 mod yank;
 
+pub use feed::Feed;
 pub use git::RepoView;
 pub use grep::{Grep, HitList};
 pub use jump::Jump;
@@ -26,7 +28,7 @@ pub use prompt::{Prompt, Query};
 pub use search::Search;
 
 use std::io;
-use std::num::{NonZeroU16, NonZeroUsize};
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
 use agent_filetree::git_status::GitRead;
@@ -41,8 +43,6 @@ use agent_filetree::theme::{GlyphSet, Glyphs};
 use agent_filetree::tree::{Fs, NodeId, Row, ScanDone, ScanJob, Tree};
 use agent_filetree::watch::Changes;
 use crossterm::event::{Event, KeyEvent, KeyEventKind};
-
-use crate::ui;
 
 /// Leaves the companion.
 pub const QUIT: Action = Action {
@@ -65,7 +65,7 @@ pub const ACTIONS: &[&Action] = &[&HELP, &QUIT];
 #[derive(Debug, PartialEq, Eq)]
 pub struct Sections {
     pub keymap: Keymap,
-    pub feed: ui::Feed,
+    pub feed: Feed,
     pub preview: agent_filetree::preview::Preview,
     pub editor: agent_filetree::launch::Editor,
 }
@@ -80,6 +80,7 @@ pub struct App {
     pending: Pending,
     help_open: bool,
     preview: preview::PreviewState,
+    feed: feed::FeedState,
     search: Search,
     grep: Grep,
     jump: Option<jump::Jump>,
@@ -110,6 +111,7 @@ impl App {
             pending: Pending::default(),
             help_open: false,
             preview: preview::PreviewState::new(),
+            feed: feed::FeedState::new(sections.feed.height),
             search: Search::default(),
             grep: Grep::default(),
             jump: None,
@@ -181,8 +183,9 @@ impl App {
         &self.sections.keymap
     }
 
-    pub fn feed_height(&self) -> NonZeroU16 {
-        self.sections.feed.height
+    /// The followed session's family, once it has activity.
+    pub fn shown_family(&self) -> Option<&agent_filetree_core::Family> {
+        self.store.shown()
     }
 
     /// The notice the footer shows until the next key, click or wheel turn.
@@ -228,6 +231,7 @@ impl App {
             .or_else(|| prompt::perform(action))
             .or_else(|| marks::perform(self, action, count))
             .or_else(|| yank::perform(self, action))
+            .or_else(|| feed::perform(self, action, count))
             .unwrap_or(Flow::Continue)
     }
 
@@ -359,8 +363,8 @@ pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
 }
 
 /// A press while help is open only closes it; while a prompt is open it edits that prompt;
-/// while the jump picker is open, the picker takes it; while the hits list shows, the list
-/// takes it; otherwise it goes through the keymap.
+/// while the jump picker is open, the picker takes it; while the feed holds the keys, the feed
+/// takes it; while the hits list shows, the list takes it; otherwise it goes through the keymap.
 fn flow_for_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     if app.help_open {
         app.help_open = false;
@@ -374,6 +378,9 @@ fn flow_for_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     }
     if app.jump.is_some() {
         return jump::type_key(app, key, fs);
+    }
+    if app.is_feed_active() {
+        return feed::list_key(app, key, fs);
     }
     if app.grep.is_list_open() {
         return grep::list_key(app, key, fs);
@@ -407,6 +414,7 @@ pub fn actions() -> Vec<&'static Action> {
         prompt::ACTIONS,
         marks::ACTIONS,
         yank::ACTIONS,
+        feed::ACTIONS,
         ACTIONS,
     ]
     .concat()
@@ -462,7 +470,7 @@ mod tests {
     fn sections(text: &str) -> Sections {
         Sections {
             keymap: keymap(text),
-            feed: ui::Feed::default(),
+            feed: Feed::default(),
             preview: agent_filetree::preview::Preview::default(),
             editor: agent_filetree::launch::Editor::default(),
         }
@@ -532,6 +540,14 @@ mod tests {
         }
         if let Some(notice) = app.notice() {
             write!(out, " notice={notice:?}").unwrap();
+        }
+        if !app.is_feed_shown() {
+            out.push_str(" feed=hidden");
+        } else if app.feed_height() != app.sections.feed.height {
+            write!(out, " feed={}", app.feed_height()).unwrap();
+        }
+        if app.is_feed_active() {
+            out.push_str(" feed-active");
         }
 
         out
@@ -1001,6 +1017,30 @@ mod tests {
             "Y",
             "Redraw agent-filetree cursor=0 .git offset=0 rows=17 notice=Copied(1)",
         ),
+        (
+            "toggle_feed",
+            "",
+            "F",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 feed=hidden",
+        ),
+        (
+            "feed_taller",
+            "",
+            "<C-w>+",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 feed=6",
+        ),
+        (
+            "feed_shorter",
+            "",
+            "<C-w>-",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 feed=4",
+        ),
+        (
+            "enter_feed",
+            "",
+            "<C-w>j",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 feed-active",
+        ),
     ];
 
     #[test]
@@ -1046,7 +1086,7 @@ mod tests {
             GlyphSet::Nerd,
             Sections {
                 keymap: keymap(""),
-                feed: ui::Feed::default(),
+                feed: Feed::default(),
                 preview: agent_filetree::preview::Preview::default(),
                 editor: agent_filetree::launch::Editor::default(),
             },

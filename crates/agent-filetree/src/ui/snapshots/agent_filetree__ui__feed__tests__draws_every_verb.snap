@@ -1,0 +1,15 @@
+---
+source: crates/agent-filetree/src/ui/feed.rs
+expression: terminal.backend()
+---
+"-- Activity ----------------------------------------------------"
+"16m < read      README.md                                       "
+"15m > edited    src/app.rs                                      "
+"14m > created   src/new.rs                                      "
+"13m > deleted   src/old.rs                                      "
+"12m ? searched  crates                                          "
+"11m $ ran       cargo test -p core                              "
+"10m @ committed git commit -m wip                               "
+" 9m @ pushed    git push                                        "
+" 8m > denied    .env: guarded path                              "
+" 7m $ failed    cargo build: exit status 101                    "

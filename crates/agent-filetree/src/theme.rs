@@ -1,5 +1,6 @@
 //! Every colour, style and glyph a view draws comes from here.
 
+use agent_filetree_core::Kind;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::symbols::border;
 
@@ -81,6 +82,7 @@ pub struct Glyphs {
     /// Commits behind the upstream.
     pub behind: &'static str,
     badges: Badges,
+    kinds: Kinds,
     /// File name or extension, then its icon.
     file_types: &'static [(&'static str, &'static str)],
 }
@@ -95,7 +97,30 @@ struct Badges {
     pushed: &'static str,
 }
 
+#[derive(Debug)]
+struct Kinds {
+    read: &'static str,
+    write: &'static str,
+    search: &'static str,
+    shell: &'static str,
+    git: &'static str,
+    other: &'static str,
+}
+
 impl Glyphs {
+    /// The glyph a feed line draws for its call's kind.
+    #[must_use]
+    pub fn kind(&self, kind: Kind) -> &'static str {
+        match kind {
+            Kind::Read => self.kinds.read,
+            Kind::Write => self.kinds.write,
+            Kind::Search => self.kinds.search,
+            Kind::Shell => self.kinds.shell,
+            Kind::Git => self.kinds.git,
+            Kind::Other => self.kinds.other,
+        }
+    }
+
     #[must_use]
     pub fn badge(&self, badge: Badge) -> &'static str {
         match badge {
@@ -137,16 +162,6 @@ pub enum Badge {
     Pushed,
 }
 
-/// What the agent is doing to a row right now, which colours its shimmer and feed line.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ActivityKind {
-    Read,
-    Write,
-    Search,
-    Shell,
-    Git,
-}
-
 static NERD: Glyphs = Glyphs {
     folder_closed: "\u{e5ff}", // nf-custom-folder
     folder_open: "\u{e5fe}",   // nf-custom-folder_open
@@ -170,6 +185,14 @@ static NERD: Glyphs = Glyphs {
         deleted: "\u{f1f8}",   // nf-fa-trash
         committed: "\u{f417}", // nf-oct-git_commit
         pushed: "\u{f062}",    // nf-fa-arrow_up
+    },
+    kinds: Kinds {
+        read: "\u{f06e}",   // nf-fa-eye
+        write: "\u{f040}",  // nf-fa-pencil
+        search: "\u{f002}", // nf-fa-search
+        shell: "\u{f489}",  // nf-oct-terminal
+        git: "\u{e725}",    // nf-dev-git_branch
+        other: "\u{f013}",  // nf-fa-cog
     },
     file_types: &[
         ("Cargo.toml", "\u{e7a8}"), // nf-dev-rust
@@ -223,6 +246,14 @@ static PLAIN: Glyphs = Glyphs {
         committed: "\u{25cf}", // black circle
         pushed: "\u{2191}",    // upwards arrow
     },
+    kinds: Kinds {
+        read: "\u{25cb}",   // white circle
+        write: "\u{270e}",  // lower right pencil
+        search: "\u{2315}", // telephone recorder, a magnifier
+        shell: "\u{276f}",  // heavy right-pointing angle quotation mark, a prompt
+        git: "\u{2387}",    // alternative key symbol, a branch
+        other: "\u{2022}",  // bullet
+    },
     file_types: &[],
 };
 
@@ -258,6 +289,14 @@ static TEXT: Glyphs = Glyphs {
         deleted: "D",
         committed: "C",
         pushed: "P",
+    },
+    kinds: Kinds {
+        read: "<",
+        write: ">",
+        search: "?",
+        shell: "$",
+        git: "@",
+        other: "*",
     },
     file_types: &[],
 };
@@ -311,14 +350,16 @@ pub fn palette(index: u8) -> Color {
     }
 }
 
+/// The colour of an activity kind: a row's shimmer and a feed line's kind glyph.
 #[must_use]
-pub fn activity_color(kind: ActivityKind) -> Color {
+pub fn activity_color(kind: Kind) -> Color {
     match kind {
-        ActivityKind::Read => Color::Blue,
-        ActivityKind::Write => Color::Yellow,
-        ActivityKind::Search => Color::Magenta,
-        ActivityKind::Shell => Color::Green,
-        ActivityKind::Git => Color::LightRed,
+        Kind::Read => Color::Blue,
+        Kind::Write => Color::Yellow,
+        Kind::Search => Color::Magenta,
+        Kind::Shell => Color::Green,
+        Kind::Git => Color::LightRed,
+        Kind::Other => Color::DarkGray,
     }
 }
 
@@ -360,6 +401,37 @@ mod tests {
         Badge::Committed,
         Badge::Pushed,
     ];
+
+    const KINDS: [Kind; 6] = [
+        Kind::Read,
+        Kind::Write,
+        Kind::Search,
+        Kind::Shell,
+        Kind::Git,
+        Kind::Other,
+    ];
+
+    fn assert_distinct<T: PartialEq + std::fmt::Debug>(items: &[T], context: &str) {
+        for (i, item) in items.iter().enumerate() {
+            assert!(!items[i + 1..].contains(item), "{context} repeats {item:?}");
+        }
+    }
+
+    #[test]
+    fn every_glyph_set_defines_six_distinct_kinds() {
+        for set in SETS {
+            let glyphs = set.glyphs();
+            let kinds: Vec<&str> = KINDS.iter().map(|&kind| glyphs.kind(kind)).collect();
+            assert!(kinds.iter().all(|kind| !kind.is_empty()), "{set:?}");
+            assert_distinct(&kinds, &format!("{set:?}"));
+        }
+    }
+
+    #[test]
+    fn every_kind_has_a_distinct_activity_color() {
+        let colors: Vec<Color> = KINDS.iter().map(|&kind| activity_color(kind)).collect();
+        assert_distinct(&colors, "activity_color");
+    }
 
     fn detect(vars: &[(&str, &str)]) -> GlyphSet {
         GlyphSet::detect(|key| {
@@ -424,6 +496,7 @@ mod tests {
             glyphs.behind,
         ];
         all.extend(BADGES.iter().map(|&badge| glyphs.badge(badge)));
+        all.extend(KINDS.iter().map(|&kind| glyphs.kind(kind)));
         all.extend(glyphs.file_types.iter().map(|(_, icon)| *icon));
         for glyph in all {
             assert!(glyph.is_ascii(), "{glyph:?}");

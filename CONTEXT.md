@@ -64,15 +64,18 @@ icon
 **Shimmer**: The transient animation on a row while activity on it is live, coloured by
 whether the agent read, wrote or committed it. _Avoid_: Highlight, flash, glow
 
-**Feed**: The list of recent activity events, one line each, at the bottom of the
-companion. _Avoid_: Log, history, timeline
+**Feed**: The list of the agent's recent tool calls, one line each, updated in place as
+each call finishes, at the bottom of the companion. _Avoid_: Log, history, timeline
+
+**Git status line**: The footer's report of the agent's last `git` or `gh` command and its
+result. _Avoid_: Git bar, status bar
 
 **Preview**: The region beside or below the tree that shows the file under the tree
 cursor, highlighted, with line numbers. _Avoid_: Preview pane (Pane is already a term),
 viewer, peek
 
-**Active region**: The tree or the preview, whichever the Move keys act on. _Avoid_: Focus
-(Focus is already a term), active pane, current window
+**Active region**: The tree, the preview or the entered feed, whichever the Move keys act
+on. _Avoid_: Focus (Focus is already a term), active pane, current window
 
 **Branch row**: The row showing the root's branch or detached HEAD, its commits ahead of
 and behind its upstream, and the count of changed entries. _Avoid_: Status line (the

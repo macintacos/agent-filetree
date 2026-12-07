@@ -1,5 +1,6 @@
 //! Rendering the companion's regions.
 
+mod feed;
 mod grep;
 mod help;
 mod jump;
@@ -10,11 +11,9 @@ mod tree_view;
 pub use tree_view::diff_line;
 
 use std::ffi::OsStr;
-use std::num::NonZeroU16;
 use std::path::Path;
 use std::time::SystemTime;
 
-use agent_filetree::config::Section;
 use agent_filetree::git_status::{Branch, Head};
 use agent_filetree::keymap::Keymap;
 use agent_filetree::opencode::{ConnectionState, TESTED_VERSION};
@@ -25,52 +24,41 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Padding, Paragraph};
 use ratatui_image::{FilterType, Resize, StatefulImage};
-use serde::Deserialize;
 
 use crate::app::{self, App, MAX_MARKS, Notice, Region};
+use crate::ui::feed::{FeedCursor, FeedView, LineContext};
 use crate::ui::grep::GrepList;
 use crate::ui::help::Help;
 use crate::ui::preview_view::PreviewView;
 use crate::ui::search::PromptLine;
 use crate::ui::tree_view::TreeView;
 
-/// `[feed]`: the activity feed's rows.
-#[derive(Debug, Deserialize, PartialEq, Eq)]
-#[serde(default, deny_unknown_fields)]
-pub struct Feed {
-    pub height: NonZeroU16,
-}
-
-impl Default for Feed {
-    fn default() -> Self {
-        Self {
-            height: const { NonZeroU16::new(5).expect("5 is nonzero") },
-        }
-    }
-}
-
-impl Section for Feed {
-    const NAME: &'static str = "feed";
-}
-
-/// Draws the header, the branch row while the root is in a repo, the tree (with its git
-/// columns only in a repo), activity feed and footer (the `g/` or `/` line while a search is
-/// active, with the terminal cursor in its open prompt), the hits list below the tree while it
-/// shows, and the jump picker then the help overlay over them when open; `now` dates the tree's
-/// ages. Records the tree area's height with `App::set_viewport`, so scrolling knows the page
-/// size. Draws the preview beside or below the tree when it shows, recording its height with
-/// `App::set_preview_viewport`, and draws a loaded picture into the preview's body. Records the
-/// tree area, less the list, and the preview's area with `App::set_areas`, so clicks and the
-/// wheel know what they hit.
+/// Draws every region of the companion; `now` dates the tree's and the feed's ages.
+///
+/// - The header, the branch row while the root is in a repo, the tree (with its git columns
+///   only in a repo), the activity feed (the shown family's calls, while the feed shows) and
+///   the footer: the `g/` or `/` line while a search is active, with the terminal cursor in
+///   its open prompt, else the agent's last git command, else the key hint.
+/// - The hits list below the tree while it shows, and the preview beside or below the tree
+///   while it shows, a loaded picture drawn into its body.
+/// - The jump picker, then the help overlay, over them when open.
+///
+/// Records the page sizes scrolling needs with `App::set_viewport`, `App::set_feed_viewport`
+/// and `App::set_preview_viewport`, and the tree area, less the list, and the preview's area
+/// with `App::set_areas`, so clicks and the wheel know what they hit.
 pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
-    let [header, branch, tree, feed, footer] = Layout::vertical([
+    let [header, branch, body, footer] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(u16::from(app.repo().is_some())),
         Constraint::Fill(1),
-        Constraint::Length(app.feed_height().get()),
         Constraint::Length(1),
     ])
     .areas(frame.area());
+    let [tree, feed] = Layout::vertical([
+        Constraint::Fill(1),
+        Constraint::Length(app.feed_rows(body.height)),
+    ])
+    .areas(body);
 
     draw_header(frame, app, header);
     if let Some(repo) = app.repo() {
@@ -109,7 +97,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
         },
         tree,
     );
-    frame.render_widget(Paragraph::new("No activity yet"), feed);
+    draw_feed(frame, app, feed, now);
 
     let footer = match status_line(app.marks().len(), app.notice()) {
         Some(status) => {
@@ -143,7 +131,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
         }
         frame.render_widget(line, footer);
     } else {
-        frame.render_widget(Paragraph::new(key_hint(app.keymap())), footer);
+        frame.render_widget(Paragraph::new(idle_footer(app, now, footer.width)), footer);
     }
 
     if let Some(jump) = app.jump() {
@@ -164,6 +152,41 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
             frame.area(),
         );
     }
+}
+
+/// The footer's left side with no prompt open: the agent's last git command, else the key
+/// hint.
+fn idle_footer(app: &App, now: SystemTime, width: u16) -> Line<'static> {
+    let last_git_command = app.shown_family().and_then(|family| {
+        feed::git_status(&family.feed, line_context(app, now), usize::from(width))
+    });
+
+    last_git_command.unwrap_or_else(|| key_hint(app.keymap()).into())
+}
+
+fn line_context(app: &App, now: SystemTime) -> LineContext<'_> {
+    LineContext {
+        root: app.root(),
+        glyphs: app.glyphs(),
+        now,
+    }
+}
+
+/// Draws the shown family's feed in `area`, or its empty state before any activity, recording
+/// how many lines it shows with `App::set_feed_viewport`.
+fn draw_feed(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
+    app.set_feed_viewport(usize::from(area.height.saturating_sub(1)));
+    frame.render_widget(
+        FeedView {
+            family: app.shown_family(),
+            context: line_context(app, now),
+            cursor: app.is_feed_active().then(|| FeedCursor {
+                offset: app.feed_offset(),
+                cursor: app.feed_cursor(),
+            }),
+        },
+        area,
+    );
 }
 
 /// Draws the content search's hits list in `area`, recording how many hits it shows with
@@ -380,7 +403,7 @@ fn root_name(root: &Path) -> String {
 
 /// `text` with control characters dropped, so a hostile name cannot write escape sequences to
 /// the terminal.
-fn printable(text: &OsStr) -> String {
+pub(super) fn printable(text: &OsStr) -> String {
     text.to_string_lossy()
         .chars()
         .filter(|c| !c.is_control())
@@ -423,6 +446,7 @@ mod tests {
     use agent_filetree::preview::{Preview, PreviewPosition};
     use agent_filetree::theme::GlyphSet;
     use agent_filetree::tree::{SortOrder, Tree};
+    use agent_filetree_core::{Activity, GitAction, Kind, Phase};
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
@@ -436,12 +460,13 @@ mod tests {
     use ratatui_image::picker::{Picker, ProtocolType};
 
     use super::{
-        ConnectionState, Feed, TESTED_VERSION, draw, header_labels, root_name, split, status_line,
-        theme,
+        ConnectionState, TESTED_VERSION, draw, header_labels, root_name, split, status_line, theme,
     };
     use agent_filetree::opencode::{Followed, SessionIds, Target};
 
-    use crate::app::{App, AppEvent, Notice, Sections, actions, flow_for_event, flow_for_input};
+    use crate::app::{
+        App, AppEvent, Feed, Notice, Sections, actions, flow_for_event, flow_for_input,
+    };
     use crate::test_fs::{self, MemFs};
 
     pub(super) fn render(app: &mut App) -> Terminal<TestBackend> {
@@ -722,6 +747,100 @@ mod tests {
         render_at(&mut app, 64)
     }
 
+    /// Two minutes before the tests' `now`.
+    const AT: u64 = 1_699_999_880_000;
+
+    fn read(phase: Phase) -> Followed {
+        Followed::Activity(vec![Activity {
+            paths: vec![Path::new(test_fs::ROOT).join("README.md")],
+            at: AT,
+            ..test_fs::activity("call_1", Kind::Read, phase)
+        }])
+    }
+
+    #[test]
+    fn a_started_call_and_its_success_draw_one_line() {
+        let mut app = app(test_fs::fixture());
+        let events = [
+            session(Some("ses_a")),
+            read(Phase::Started),
+            read(Phase::Succeeded),
+        ];
+        for followed in events {
+            flow_for_event(
+                &mut app,
+                AppEvent::Followed(followed),
+                &test_fs::fixture_fs(),
+            );
+        }
+
+        let terminal = render_at(&mut app, 64);
+
+        assert_eq!(app.shown_family().unwrap().feed.len(), 1);
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    fn git(phase: Phase, reason: Option<&str>) -> Followed {
+        Followed::Activity(vec![Activity {
+            git_action: Some(GitAction::Push),
+            commands: vec!["git push origin main".into()],
+            reason: reason.map(Into::into),
+            at: AT,
+            ..test_fs::activity("call_git", Kind::Git, phase)
+        }])
+    }
+
+    #[test]
+    fn the_footer_keeps_a_denied_push_beside_a_long_reason() {
+        let reason = "agent-filetree: command touches guarded \"/work/src/secret/key.pem\"";
+        let terminal = render_followed(vec![
+            session(Some("ses_a")),
+            git(Phase::Denied, Some(reason)),
+        ]);
+
+        let text = terminal.backend().to_string();
+        let footer = text.lines().last().unwrap();
+        assert!(footer.contains("origin main: agent-filetree"), "{footer}");
+    }
+
+    #[test]
+    fn footer_shows_the_last_git_command() {
+        let terminal = render_followed(vec![session(Some("ses_a")), git(Phase::Succeeded, None)]);
+
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn footer_shows_a_denied_git_command_with_its_reason() {
+        let terminal = render_followed(vec![
+            session(Some("ses_a")),
+            git(Phase::Denied, Some("pushes need approval")),
+        ]);
+
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn a_prompt_line_takes_the_footer_from_the_git_status() {
+        let mut app = app(test_fs::fixture());
+        let fs = test_fs::fixture_fs();
+        for followed in [session(Some("ses_a")), git(Phase::Succeeded, None)] {
+            flow_for_event(&mut app, AppEvent::Followed(followed), &fs);
+        }
+        flow_for_input(
+            &mut app,
+            &Event::Key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE)),
+            &fs,
+        );
+
+        let terminal = render_at(&mut app, 64);
+
+        let text = terminal.backend().to_string();
+        let footer = text.lines().last().unwrap();
+        assert!(footer.starts_with("\"/"), "{footer}");
+        assert!(!footer.contains("git push"), "{footer}");
+    }
+
     fn connected(version: &str) -> Followed {
         Followed::Connection(ConnectionState::Connected {
             version: version.into(),
@@ -872,6 +991,19 @@ mod tests {
         };
         flow_for_event(&mut app, AppEvent::GitRead(read), &test_fs::fixture_fs());
         app
+    }
+
+    #[test]
+    fn in_a_repo_a_feed_taller_than_the_pane_leaves_the_branch_and_a_tree_row() {
+        let mut app = in_repo(Head::Branch("main".into()), None, 0);
+        app.set_viewport(28);
+        press(&mut app, "20<C-w>+");
+
+        let text = render(&mut app).backend().to_string();
+
+        let rows: Vec<&str> = text.lines().collect();
+        assert!(rows[1].contains("main"), "{text}");
+        assert!(rows[2].contains(".git"), "{text}");
     }
 
     #[test]

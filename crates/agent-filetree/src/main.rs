@@ -22,7 +22,7 @@ use agent_filetree::git_status::GitReader;
 use agent_filetree::grep::Grepper;
 use agent_filetree::keymap::Keymap;
 use agent_filetree::launch::Launcher;
-use agent_filetree::opencode::{Follow, FollowConfig, StreamLimits};
+use agent_filetree::opencode::{BACKFILL_CAP, Follow, FollowConfig, StreamLimits};
 use agent_filetree::preview::Previewer;
 use agent_filetree::recent::{self, Recent, RecentJob, Sources};
 use agent_filetree::search::{SearchLimits, Searcher};
@@ -165,6 +165,7 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, sources: Sources) -> anyh
         follow,
         now: epoch_ms,
         commit_files: commits::git_commit_files,
+        backfill_cap: BACKFILL_CAP,
     };
     event_loop::spawn_session(&mut producers, config, events_tx.clone());
 
@@ -343,7 +344,7 @@ mod tests {
     use agent_filetree::config::{Config, Section};
     use agent_filetree::settings;
 
-    use super::{load_config, resolve_root, ui};
+    use super::{app, load_config, resolve_root};
 
     const CONFIG_DOC: &str = include_str!("../../../docs/config.md");
 
@@ -370,7 +371,7 @@ mod tests {
             .collect();
         let mut expected = [
             "keymap",
-            ui::Feed::NAME,
+            app::Feed::NAME,
             settings::Theme::NAME,
             settings::Tree::NAME,
             settings::Shimmer::NAME,
