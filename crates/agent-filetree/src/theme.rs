@@ -68,6 +68,8 @@ pub struct Glyphs {
     pub pending: &'static str,
     /// A truncated name.
     pub ellipsis: &'static str,
+    /// Joins related words in a label.
+    pub separator: &'static str,
     /// The help overlay's frame.
     pub border: border::Set<'static>,
     badges: Badges,
@@ -147,6 +149,7 @@ static NERD: Glyphs = Glyphs {
     guide: "\u{2502}",         // box drawings light vertical
     pending: "\u{2026}",       // horizontal ellipsis
     ellipsis: "\u{2026}",      // horizontal ellipsis
+    separator: "\u{b7}",       // middle dot
     border: border::ROUNDED,
     badges: Badges {
         read: "\u{f06e}",      // nf-fa-eye
@@ -194,6 +197,7 @@ static PLAIN: Glyphs = Glyphs {
     guide: "\u{2502}",         // box drawings light vertical
     pending: "\u{2026}",       // horizontal ellipsis
     ellipsis: "\u{2026}",      // horizontal ellipsis
+    separator: "\u{b7}",       // middle dot
     border: border::ROUNDED,
     badges: Badges {
         read: "\u{25cb}",      // white circle
@@ -216,6 +220,7 @@ static TEXT: Glyphs = Glyphs {
     guide: "|",
     pending: ".",
     ellipsis: "~",
+    separator: "-",
     border: border::Set {
         top_left: "+",
         top_right: "+",
@@ -258,6 +263,8 @@ pub const HELP_HEADING: Style = Style::new().add_modifier(Modifier::BOLD);
 pub const HELP_KEY: Style = Style::new().fg(ACCENT);
 /// Text that reports a mistake, such as a regex that does not compile.
 pub const ERROR: Style = Style::new().fg(Color::Red);
+/// Text that flags something that may not work, such as an untested `OpenCode` version.
+pub const WARNING: Style = Style::new().fg(Color::Yellow);
 
 /// An ANSI palette index as a colour: 0–7 as the named colours, the rest `Color::Indexed`.
 #[must_use]

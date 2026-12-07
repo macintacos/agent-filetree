@@ -194,8 +194,8 @@ companion ranks its root history, most recent first, kept in
 root history holds the startup root and each folder picked in the picker; `-` does not add
 to it.
 
-A jump moves only the tree, never the agent. Once the companion follows OpenCode sessions
-(EXC-2468), switching sessions resets the root to that session's folder.
+A jump moves only the tree, never the agent. Switching OpenCode sessions resets the root
+to that session's folder.
 
 ## Name search
 

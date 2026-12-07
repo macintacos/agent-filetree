@@ -1,7 +1,32 @@
-use agent_filetree_core::{Focus, Multiplexer, Source};
+use std::path::{Path, PathBuf};
+
+use agent_filetree_core::{Focus, Multiplexer, Source, channel_paths};
+use serde::Deserialize;
 use serde_json::json;
 
 use crate::support::{assert_round_trips, assert_spellings, cases, fixture_lines};
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ChannelVector {
+    dir: String,
+    pane: String,
+    socket: Option<PathBuf>,
+    state_file: Option<PathBuf>,
+}
+
+#[test]
+fn pane_channel_vectors() {
+    for line in fixture_lines("contracts/pane-channels.jsonl") {
+        let vector: ChannelVector = serde_json::from_str(&line).expect("parses");
+
+        let paths = channel_paths(Path::new(&vector.dir), &vector.pane);
+
+        let got = paths.map(|paths| (paths.socket, paths.state_file));
+        let want = vector.socket.zip(vector.state_file);
+        assert_eq!(got, want, "dir {} pane {}", vector.dir, vector.pane);
+    }
+}
 
 #[test]
 fn recorded_focus_round_trips() {

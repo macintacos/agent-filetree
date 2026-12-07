@@ -16,10 +16,11 @@ use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::os::unix::fs::symlink;
-use std::path::Path;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 
 use base64::prelude::{BASE64_STANDARD, Engine as _};
@@ -208,6 +209,82 @@ pub fn shell_call(
         .collect()
 }
 
+/// A session family the backfill routes serve: a root and, optionally, one child, both in
+/// `dir`.
+pub struct FamilyIds<'a> {
+    pub root: &'a str,
+    pub child: &'a str,
+    pub dir: &'a str,
+}
+
+/// The first page of `session`'s assistant messages, newest first.
+pub fn messages_path(session: &str) -> String {
+    format!("/api/session/{session}/message?type=assistant&order=desc&limit=200")
+}
+
+pub fn info(id: &str, parent: Option<&str>, dir: &str) -> serde_json::Value {
+    let mut info = serde_json::json!({ "id": id, "location": { "directory": dir } });
+    if let Some(parent) = parent {
+        info["parentID"] = serde_json::json!(parent);
+    }
+    info
+}
+
+/// A completed `read` part.
+pub fn settled(id: &str, created: u64) -> serde_json::Value {
+    serde_json::json!({
+        "type": "tool",
+        "id": id,
+        "name": "read",
+        "state": { "status": "completed", "input": { "path": format!("{id}.txt") }, "content": [], "metadata": {} },
+        "time": { "created": created, "ran": created + 1, "completed": created + 2 },
+    })
+}
+
+/// Routes for `ids`' root and its optional child, each session answering with one message
+/// holding its `parts`.
+pub fn family(
+    ids: &FamilyIds<'_>,
+    root_parts: &[serde_json::Value],
+    child_parts: Option<&[serde_json::Value]>,
+) -> HashMap<String, String> {
+    use serde_json::json;
+    let FamilyIds { root, child, dir } = *ids;
+    let page = |parts: &[serde_json::Value]| {
+        json!({ "data": [{ "id": "msg", "type": "assistant", "content": parts }], "cursor": {} })
+            .to_string()
+    };
+    let children: Vec<serde_json::Value> = child_parts
+        .iter()
+        .map(|_| info(child, Some(root), dir))
+        .collect();
+    let mut routes = HashMap::from([
+        (
+            format!("/api/session/{root}"),
+            json!({ "data": info(root, None, dir) }).to_string(),
+        ),
+        (
+            format!("/api/session?parentID={root}"),
+            json!({ "data": children, "cursor": {} }).to_string(),
+        ),
+        (messages_path(root), page(root_parts)),
+    ]);
+    if let Some(child_parts) = child_parts {
+        routes.extend([
+            (
+                format!("/api/session/{child}"),
+                json!({ "data": info(child, Some(root), dir) }).to_string(),
+            ),
+            (
+                format!("/api/session?parentID={child}"),
+                json!({ "data": [], "cursor": {} }).to_string(),
+            ),
+            (messages_path(child), page(child_parts)),
+        ]);
+    }
+    routes
+}
+
 /// The Basic auth credential the service expects for `password`.
 fn basic_credential(password: &str) -> String {
     BASE64_STANDARD.encode(format!("opencode:{password}"))
@@ -229,6 +306,7 @@ pub struct FakeOpenCode {
     password: String,
     subscriptions: Arc<AtomicUsize>,
     requests: Arc<Mutex<Vec<String>>>,
+    held: Arc<Mutex<HashMap<String, mpsc::Receiver<()>>>>,
     stopping: Arc<AtomicBool>,
     open_connections: Arc<Mutex<Vec<TcpStream>>>,
     accept_loop: Option<JoinHandle<()>>,
@@ -241,6 +319,7 @@ struct Service {
     routes: HashMap<String, String>,
     subscriptions: Arc<AtomicUsize>,
     requests: Arc<Mutex<Vec<String>>>,
+    held: Arc<Mutex<HashMap<String, mpsc::Receiver<()>>>>,
 }
 
 impl FakeOpenCode {
@@ -257,12 +336,14 @@ impl FakeOpenCode {
         let addr = listener.local_addr().unwrap();
         let subscriptions = Arc::new(AtomicUsize::new(0));
         let requests = Arc::new(Mutex::new(Vec::new()));
+        let held = Arc::new(Mutex::new(HashMap::new()));
         let service = Service {
             auth: format!("Basic {}", basic_credential(password)),
             stream,
             routes,
             subscriptions: Arc::clone(&subscriptions),
             requests: Arc::clone(&requests),
+            held: Arc::clone(&held),
         };
         let stopping = Arc::new(AtomicBool::new(false));
         let open_connections = Arc::new(Mutex::new(Vec::new()));
@@ -286,10 +367,19 @@ impl FakeOpenCode {
             password: password.to_owned(),
             subscriptions,
             requests,
+            held,
             stopping,
             open_connections,
             accept_loop: Some(accept_loop),
         }
+    }
+
+    /// Holds the answer to the next request for `target` until the returned sender sends or
+    /// drops; other requests are answered meanwhile.
+    pub fn hold_route(&self, target: &str) -> mpsc::Sender<()> {
+        let (release, held) = mpsc::channel();
+        self.held.lock().unwrap().insert(target.to_owned(), held);
+        release
     }
 
     /// Every authorized request target this fake has answered, in order.
@@ -304,6 +394,22 @@ impl FakeOpenCode {
     /// How many authorized subscriptions this fake has answered.
     pub fn subscriptions(&self) -> usize {
         self.subscriptions.load(Ordering::SeqCst)
+    }
+
+    /// Sends `event` to every open `/api/event` subscription, waiting up to a few seconds for
+    /// the first to open.
+    pub fn push(&self, event: &str) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while self.open_connections.lock().unwrap().is_empty() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "no subscription to push to"
+            );
+            thread::sleep(std::time::Duration::from_millis(10));
+        }
+        for mut conn in self.open_connections.lock().unwrap().iter() {
+            let _ = write!(conn, "data: {event}\n\n");
+        }
     }
 
     /// Writes a service file naming this fake, replacing `path` in one step.
@@ -366,14 +472,107 @@ fn answer(conn: &TcpStream, service: &Service) -> bool {
             ),
             |body| ("200 OK", body.as_str()),
         );
-        let _ = write!(
-            conn,
+        let response = format!(
             "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
             body.len()
         );
+        match service.held.lock().unwrap().remove(&target) {
+            Some(released) => {
+                let mut conn = conn.try_clone().unwrap();
+                thread::spawn(move || {
+                    let _ = released.recv();
+                    let _ = conn.write_all(response.as_bytes());
+                });
+            }
+            None => {
+                let _ = conn.write_all(response.as_bytes());
+            }
+        }
         false
     } else {
         let _ = conn.write_all(b"HTTP/1.1 401 Unauthorized\r\ncontent-type: application/json\r\ncontent-length: 64\r\nconnection: close\r\n\r\n{\"_tag\":\"UnauthorizedError\",\"message\":\"Authentication required\"}");
         false
+    }
+}
+
+/// A pane reporter's socket: each client gets the last published line on connect.
+pub struct FakeReporter {
+    socket: PathBuf,
+    last: Arc<Mutex<Option<String>>>,
+    clients: Arc<Mutex<Vec<UnixStream>>>,
+    stopping: Arc<AtomicBool>,
+    accept_loop: Option<JoinHandle<()>>,
+}
+
+impl FakeReporter {
+    /// Serves on `socket`, creating its parent directory; binding again at a closed
+    /// reporter's path is a hot reload's new socket.
+    pub fn bind(socket: &Path) -> Self {
+        fs::create_dir_all(socket.parent().unwrap()).unwrap();
+        let listener = UnixListener::bind(socket).unwrap();
+        let last = Arc::new(Mutex::new(None::<String>));
+        let clients = Arc::new(Mutex::new(Vec::new()));
+        let stopping = Arc::new(AtomicBool::new(false));
+        let accept_loop = thread::spawn({
+            let (last, clients, stopping) = (
+                Arc::clone(&last),
+                Arc::clone(&clients),
+                Arc::clone(&stopping),
+            );
+            move || {
+                for conn in listener.incoming() {
+                    if stopping.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    let Ok(mut conn) = conn else { continue };
+                    let last = last.lock().unwrap();
+                    if let Some(line) = last.as_ref() {
+                        let _ = writeln!(conn, "{line}");
+                    }
+                    clients.lock().unwrap().push(conn);
+                }
+            }
+        });
+        Self {
+            socket: socket.to_owned(),
+            last,
+            clients,
+            stopping,
+            accept_loop: Some(accept_loop),
+        }
+    }
+
+    /// Writes `line` to every client and keeps it for the next to connect.
+    pub fn publish(&self, line: &str) {
+        let mut last = self.last.lock().unwrap();
+        for client in self.clients.lock().unwrap().iter_mut() {
+            let _ = writeln!(client, "{line}");
+        }
+        *last = Some(line.to_owned());
+    }
+
+    /// Drops every client and removes the socket, as a hot reload does.
+    pub fn close(mut self) {
+        self.shut_down();
+    }
+
+    fn shut_down(&mut self) {
+        let Some(accept_loop) = self.accept_loop.take() else {
+            return;
+        };
+        self.stopping.store(true, Ordering::SeqCst);
+        // Wakes the accept loop so it sees `stopping`.
+        let _ = UnixStream::connect(&self.socket);
+        let _ = accept_loop.join();
+        for client in self.clients.lock().unwrap().drain(..) {
+            let _ = client.shutdown(Shutdown::Both);
+        }
+        let _ = fs::remove_file(&self.socket);
+    }
+}
+
+impl Drop for FakeReporter {
+    fn drop(&mut self) {
+        self.shut_down();
     }
 }

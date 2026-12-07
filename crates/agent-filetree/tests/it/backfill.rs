@@ -6,7 +6,9 @@ use agent_filetree::opencode::{
 use agent_filetree_core::{Activity, Agent, Gap, Phase};
 use serde_json::{Value, json};
 
-use crate::support::{FakeOpenCode, assert_secret_absent, lines};
+use crate::support::{
+    FakeOpenCode, FamilyIds, assert_secret_absent, family, info, lines, messages_path, settled,
+};
 
 const PASSWORD: &str = "backfill-secret";
 const S1_EVENTS: &str = include_str!("../../../../tests/fixtures/opencode/s1-events.jsonl");
@@ -16,6 +18,11 @@ const S1_BACKFILL: &str = include_str!("../../../../tests/fixtures/opencode/s1-b
 const DIR: &str = "/work/b";
 const ROOT: &str = "ses_root";
 const CHILD: &str = "ses_child";
+const IDS: FamilyIds<'_> = FamilyIds {
+    root: ROOT,
+    child: CHILD,
+    dir: DIR,
+};
 
 /// A live read in `ROOT`: its `input.started`, `called` and `success` envelopes.
 const LIVE_READ: &str = r#"{"created":1796600000001,"type":"session.tool.input.started","location":{"directory":"/work/b"},"data":{"sessionID":"ses_root","id":"call_live","name":"read"}}
@@ -34,71 +41,10 @@ fn s1_routes() -> HashMap<String, String> {
         .collect()
 }
 
-fn messages_path(session: &str) -> String {
-    format!("/api/session/{session}/message?type=assistant&order=desc&limit=200")
-}
-
-fn info(id: &str, parent: Option<&str>) -> Value {
-    let mut info = json!({ "id": id, "location": { "directory": DIR } });
-    if let Some(parent) = parent {
-        info["parentID"] = json!(parent);
-    }
-    info
-}
-
-/// A completed `read` part.
-fn settled(id: &str, created: u64) -> Value {
-    json!({
-        "type": "tool",
-        "id": id,
-        "name": "read",
-        "state": { "status": "completed", "input": { "path": format!("{id}.txt") }, "content": [], "metadata": {} },
-        "time": { "created": created, "ran": created + 1, "completed": created + 2 },
-    })
-}
-
-/// Routes for a root and its optional child, each session answering with one message holding
-/// its `parts`.
-fn family(root_parts: &[Value], child_parts: Option<&[Value]>) -> HashMap<String, String> {
-    let page = |parts: &[Value]| {
-        json!({ "data": [{ "id": "msg", "type": "assistant", "content": parts }], "cursor": {} })
-            .to_string()
-    };
-    let children: Vec<Value> = child_parts
-        .iter()
-        .map(|_| info(CHILD, Some(ROOT)))
-        .collect();
-    let mut routes = HashMap::from([
-        (
-            format!("/api/session/{ROOT}"),
-            json!({ "data": info(ROOT, None) }).to_string(),
-        ),
-        (
-            format!("/api/session?parentID={ROOT}"),
-            json!({ "data": children, "cursor": {} }).to_string(),
-        ),
-        (messages_path(ROOT), page(root_parts)),
-    ]);
-    if let Some(child_parts) = child_parts {
-        routes.extend([
-            (
-                format!("/api/session/{CHILD}"),
-                json!({ "data": info(CHILD, Some(ROOT)) }).to_string(),
-            ),
-            (
-                format!("/api/session?parentID={CHILD}"),
-                json!({ "data": [], "cursor": {} }).to_string(),
-            ),
-            (messages_path(CHILD), page(child_parts)),
-        ]);
-    }
-    routes
-}
-
 /// Routes for a childless root whose messages span five cursor-linked pages, page `n` (from 1)
 /// holding one message with `content(n)`.
 fn paged_root(content: impl Fn(u64) -> Vec<Value>) -> HashMap<String, String> {
-    let mut routes = family(&[], None);
+    let mut routes = family(&IDS, &[], None);
     for page in 1..=5_u64 {
         let cursor = if page < 5 {
             json!({ "next": format!("p{}", page + 1) })
@@ -204,6 +150,7 @@ async fn backfills_each_family_as_the_live_stream_maps_it() {
 async fn caps_the_family_at_its_newest_calls() {
     let routes = || {
         family(
+            &IDS,
             &[settled("call_1", 100), settled("call_4", 400)],
             Some(&[
                 settled("call_2", 200),
@@ -253,6 +200,23 @@ async fn stops_paging_once_the_cap_is_reached() {
 }
 
 #[tokio::test]
+async fn a_child_loads_its_root_family() {
+    let server = FakeOpenCode::start_with_routes(
+        PASSWORD,
+        b"",
+        family(&IDS, &[settled("call_root", 1)], Some(&[])),
+    );
+
+    let backfill = fetch_backfill(&client(&server), CHILD, BACKFILL_CAP)
+        .await
+        .unwrap();
+
+    assert_eq!(backfill.root(), ROOT);
+    let released = release(backfill);
+    assert!(released.backfill.iter().any(|a| a.call_id == "call_root"));
+}
+
+#[tokio::test]
 async fn a_missing_session_fails_the_fetch() {
     let server = FakeOpenCode::start_with_routes(PASSWORD, b"", HashMap::new());
     let client = client(&server);
@@ -270,7 +234,11 @@ async fn a_missing_session_fails_the_fetch() {
 
 #[tokio::test]
 async fn folds_the_backfill_before_live_events() {
-    let (_server, backfill) = fetch(family(&[settled("call_old", 100)], None), BACKFILL_CAP).await;
+    let (_server, backfill) = fetch(
+        family(&IDS, &[settled("call_old", 100)], None),
+        BACKFILL_CAP,
+    )
+    .await;
     let mut gate = BackfillGate::default();
     let mut adapter = Adapter::default();
 
@@ -293,7 +261,11 @@ async fn folds_the_backfill_before_live_events() {
 
 #[tokio::test]
 async fn a_call_in_both_counts_once() {
-    let (_server, backfill) = fetch(family(&[settled("call_live", 100)], None), BACKFILL_CAP).await;
+    let (_server, backfill) = fetch(
+        family(&IDS, &[settled("call_live", 100)], None),
+        BACKFILL_CAP,
+    )
+    .await;
     let mut gate = BackfillGate::default();
     let mut adapter = Adapter::default();
 
@@ -319,7 +291,7 @@ async fn in_flight_calls_finish_live() {
         "state": { "status": "streaming", "input": "{\"pa" },
         "time": { "created": 200 },
     });
-    let (_server, backfill) = fetch(family(&[running, streaming], None), BACKFILL_CAP).await;
+    let (_server, backfill) = fetch(family(&IDS, &[running, streaming], None), BACKFILL_CAP).await;
     let mut gate = BackfillGate::default();
     let mut adapter = Adapter::default();
 
@@ -348,7 +320,7 @@ async fn in_flight_calls_finish_live() {
 
 #[tokio::test]
 async fn a_child_first_seen_live_joins_its_root() {
-    let (_server, backfill) = fetch(family(&[], Some(&[])), BACKFILL_CAP).await;
+    let (_server, backfill) = fetch(family(&IDS, &[], Some(&[])), BACKFILL_CAP).await;
     let mut gate = BackfillGate::default();
     let mut adapter = Adapter::default();
     gate.release(&mut adapter, backfill);
@@ -393,7 +365,7 @@ fn a_failed_backfill_releases_held_events() {
 
 #[tokio::test]
 async fn a_response_of_the_wrong_shape_fails_the_fetch() {
-    let mut routes = family(&[settled("call_1", 100)], None);
+    let mut routes = family(&IDS, &[settled("call_1", 100)], None);
     routes.insert(
         format!("/api/session?parentID={ROOT}"),
         json!({ "sessions": [] }).to_string(),
@@ -414,7 +386,7 @@ async fn a_call_in_an_unknown_status_finishes_live() {
         "state": { "status": "pending" },
         "time": { "created": 100 },
     });
-    let (_server, backfill) = fetch(family(&[pending], None), BACKFILL_CAP).await;
+    let (_server, backfill) = fetch(family(&IDS, &[pending], None), BACKFILL_CAP).await;
     let mut gate = BackfillGate::default();
     let mut adapter = Adapter::default();
 
@@ -445,21 +417,23 @@ async fn backfills_children_across_session_pages() {
             .to_string()
     };
     let mut routes = family(
+        &IDS,
         &[settled("call_root", 100)],
         Some(&[settled("call_child", 200)]),
     );
     routes.extend([
         (
             format!("/api/session?parentID={ROOT}"),
-            json!({ "data": [info(CHILD, Some(ROOT))], "cursor": { "next": "c2" } }).to_string(),
+            json!({ "data": [info(CHILD, Some(ROOT), DIR)], "cursor": { "next": "c2" } })
+                .to_string(),
         ),
         (
             "/api/session?cursor=c2".to_owned(),
-            json!({ "data": [info(SECOND, Some(ROOT))], "cursor": {} }).to_string(),
+            json!({ "data": [info(SECOND, Some(ROOT), DIR)], "cursor": {} }).to_string(),
         ),
         (
             format!("/api/session?parentID={SECOND}"),
-            json!({ "data": [info(GRANDCHILD, Some(SECOND))], "cursor": {} }).to_string(),
+            json!({ "data": [info(GRANDCHILD, Some(SECOND), DIR)], "cursor": {} }).to_string(),
         ),
         (
             format!("/api/session?parentID={GRANDCHILD}"),
@@ -502,7 +476,7 @@ async fn releasing_a_backfill_leaves_the_gap_clock_alone() {
         "state": { "status": "running", "input": { "path": "r.txt" } },
         "time": { "created": 100, "ran": 101 },
     });
-    let (_server, backfill) = fetch(family(&[running], None), BACKFILL_CAP).await;
+    let (_server, backfill) = fetch(family(&IDS, &[running], None), BACKFILL_CAP).await;
     let mut gate = BackfillGate::default();
     let mut adapter = Adapter::default();
     adapter.connected(1_000);

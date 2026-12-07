@@ -1,6 +1,7 @@
 //! The companion's state and how inputs and events change the loop's course.
 
 mod folds;
+mod follow;
 mod grep;
 mod jump;
 mod launch;
@@ -29,7 +30,7 @@ use std::path::{Path, PathBuf};
 use agent_filetree::grep::Grepped;
 use agent_filetree::keymap::{Action, Keymap, Pending};
 use agent_filetree::launch::Launch;
-use agent_filetree::opencode::ConnectionState;
+use agent_filetree::opencode::{ConnectionState, Followed};
 use agent_filetree::preview::PreviewDone;
 use agent_filetree::recent::{Ranking, RecentJob};
 use agent_filetree::search::Found;
@@ -87,6 +88,9 @@ pub struct App {
     glyphs: GlyphSet,
     sections: Sections,
     launch: Option<Launch>,
+    store: agent_filetree_core::Store,
+    connection: Option<ConnectionState>,
+    session: Option<String>,
     // TODO: the activity shimmer sets this.
     animating: bool,
 }
@@ -111,6 +115,9 @@ impl App {
             glyphs,
             sections,
             launch: None,
+            store: agent_filetree_core::Store::default(),
+            connection: None,
+            session: None,
             animating: false,
         }
     }
@@ -159,6 +166,16 @@ impl App {
     /// The notice the footer shows until the next key, click or wheel turn.
     pub fn notice(&self) -> Option<Notice> {
         self.notice
+    }
+
+    /// The `OpenCode` connection's state; `None` before the first one arrives.
+    pub fn connection(&self) -> Option<&ConnectionState> {
+        self.connection.as_ref()
+    }
+
+    /// The followed session's id; `None` on the agent's home screen.
+    pub fn session(&self) -> Option<&str> {
+        self.session.as_deref()
     }
 
     pub fn take_scan_requests(&mut self) -> Vec<ScanJob> {
@@ -279,8 +296,8 @@ pub enum AppEvent {
     ParentExited,
     /// SIGTERM or SIGHUP arrived.
     Terminated,
-    /// The `OpenCode` connection changed.
-    Connection(ConnectionState),
+    /// The session follower heard from `OpenCode` or the pane's Focus.
+    Followed(Followed),
     /// The preview worker loaded a file.
     Previewed(PreviewDone),
     /// A name search's walk found more matches.
@@ -374,7 +391,7 @@ pub fn actions() -> Vec<&'static Action> {
 /// asked for; search results land in the search; a content search's outcome fills the hits
 /// list; ranked recent folders fill the open jump picker; outside changes list again each
 /// changed folder that shows, redrawing only when a listing changed; the parent exiting or a
-/// signal quits; connection changes draw nothing yet.
+/// signal quits; the followed session's news goes to `follow::followed`.
 pub fn flow_for_event(app: &mut App, event: AppEvent, fs: &impl Fs) -> Flow {
     match event {
         AppEvent::Scanned(batch) => {
@@ -387,13 +404,7 @@ pub fn flow_for_event(app: &mut App, event: AppEvent, fs: &impl Fs) -> Flow {
         AppEvent::Changed(changes) => app.apply_changes(changes, fs),
         AppEvent::Ranked(ranking) => jump::ranked(app, ranking),
         AppEvent::ParentExited | AppEvent::Terminated => Flow::Quit,
-        // TODO: redraw once the header shows the connection state. Until then only the derived
-        // Debug reads the state, which dead-code analysis ignores, so the arm names its variants.
-        AppEvent::Connection(
-            ConnectionState::Connected { .. }
-            | ConnectionState::Reconnecting
-            | ConnectionState::NoService,
-        ) => Flow::Continue,
+        AppEvent::Followed(followed) => follow::followed(app, followed, fs),
     }
 }
 
@@ -1165,16 +1176,18 @@ mod tests {
     }
 
     #[test]
-    fn connection_changes_draw_nothing_yet() {
+    fn a_connection_change_redraws() {
         let mut app = app();
 
         assert_eq!(
             flow_for_event(
                 &mut app,
-                AppEvent::Connection(ConnectionState::NoService),
+                AppEvent::Followed(Followed::Connection(
+                    agent_filetree::opencode::ConnectionState::NoService
+                )),
                 &MemFs::default()
             ),
-            Flow::Continue
+            Flow::Redraw
         );
     }
 

@@ -2,6 +2,7 @@
 
 use std::cmp::Reverse;
 use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use agent_filetree_core::{Activity, Phase};
@@ -26,6 +27,8 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// A session family's earlier tool calls, mapped to Activity.
 #[derive(Debug, Default)]
 pub struct Backfill {
+    /// The family's root: the session asked for, or its topmost ancestor.
+    root: String,
     /// Envelopes that teach the live Adapter the family's sessions and its still-running calls;
     /// they carry no `created`, so they never move the Adapter's Gap clock.
     seed: Vec<Value>,
@@ -137,15 +140,24 @@ impl Collected {
     }
 }
 
-/// Fetches the family rooted at `root`, keeping its `cap` newest calls. Makes one request per
+/// Fetches the family `session` belongs to, keeping its `cap` newest calls; the Backfill names
+/// the family's root, `session`'s topmost ancestor. Makes one request per ancestor, one per
 /// session-list page and up to `cap.div_ceil(200) + 1` message pages per session, one at a time.
 ///
 /// # Errors
 ///
 /// When any request fails, times out, gets a non-2xx status, or returns a body that doesn't
 /// decode as the route's shape.
-pub async fn fetch_backfill(client: &Client, root: &str, cap: usize) -> anyhow::Result<Backfill> {
-    let Body { data: info } = get(client, &format!("/api/session/{root}"), &[]).await?;
+pub async fn fetch_backfill(
+    client: &Client,
+    session: &str,
+    cap: usize,
+) -> anyhow::Result<Backfill> {
+    let Body::<Info> { data: mut info } =
+        get(client, &format!("/api/session/{session}"), &[]).await?;
+    while let Some(parent) = &info.parent {
+        Body { data: info } = get(client, &format!("/api/session/{parent}"), &[]).await?;
+    }
     let sessions = family(client, info).await?;
 
     // ponytail: trimmed after each session, so at most about 2 × cap parts plus one page are
@@ -157,7 +169,7 @@ pub async fn fetch_backfill(client: &Client, root: &str, cap: usize) -> anyhow::
     }
     if collected.skipped > 0 {
         tracing::warn!(
-            root,
+            session,
             skipped = collected.skipped,
             "skipped unreadable OpenCode tool parts"
         );
@@ -194,6 +206,46 @@ async fn family(client: &Client, root: Info) -> anyhow::Result<Vec<Info>> {
     }
 
     Ok(sessions)
+}
+
+/// The most recently updated root session whose directory is under `root`, with that directory.
+pub(super) async fn latest_root_under(
+    client: &Client,
+    root: &Path,
+) -> anyhow::Result<Option<(String, PathBuf)>> {
+    const ROOTS_PER_PAGE: usize = 100;
+    let limit = ROOTS_PER_PAGE.to_string();
+    let mut cursor: Option<String> = None;
+
+    // ponytail: 10 pages of 100 roots; raise it if users run more than 1,000 sessions elsewhere.
+    for _ in 0..10 {
+        let page: Page<Info> = match &cursor {
+            None => {
+                get(
+                    client,
+                    "/api/session",
+                    &[("parentID", "null"), ("limit", &limit)],
+                )
+                .await?
+            }
+            Some(cursor) => get(client, "/api/session", &[("cursor", cursor)]).await?,
+        };
+        cursor = page.cursor.next;
+
+        let last_page = page.data.len() < ROOTS_PER_PAGE || cursor.is_none();
+        let latest = page
+            .data
+            .into_iter()
+            .find(|info| Path::new(&info.location.directory).starts_with(root));
+        if let Some(info) = latest {
+            return Ok(Some((info.id, info.location.directory.into())));
+        }
+        if last_page {
+            break;
+        }
+    }
+
+    Ok(None)
 }
 
 /// Adds the newest tool parts of session `id`, at `index` in the family, to `collected`,
@@ -287,6 +339,7 @@ fn build(sessions: &[Info], parts: Vec<Part>) -> Backfill {
         .collect();
 
     Backfill {
+        root: sessions[0].id.clone(),
         seed,
         activity,
         truncated: false,
@@ -408,6 +461,14 @@ pub struct Released {
     pub live: Vec<Activity>,
     /// Older calls were left out: the feed shows "older activity not loaded".
     pub truncated: bool,
+}
+
+impl Backfill {
+    /// The family's root session.
+    #[must_use]
+    pub fn root(&self) -> &str {
+        &self.root
+    }
 }
 
 impl BackfillGate {

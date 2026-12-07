@@ -6,8 +6,13 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
+use nix::errno::Errno;
+use nix::sys::signal::kill;
+use nix::unistd::Pid;
+
 pub mod commits;
 pub mod config;
+pub mod focus;
 pub mod grep;
 pub mod keymap;
 pub mod launch;
@@ -20,6 +25,16 @@ pub mod shell;
 pub mod theme;
 pub mod tree;
 pub mod watch;
+
+/// Whether process `pid` exists. Only `ESRCH` means gone; `EPERM` is another user's process.
+#[must_use]
+pub fn is_running(pid: Pid) -> bool {
+    probe_says_running(kill(pid, None))
+}
+
+fn probe_says_running(probe: nix::Result<()>) -> bool {
+    probe != Err(Errno::ESRCH)
+}
 
 /// The XDG state base: `$XDG_STATE_HOME` when absolute, else `$HOME/.local/state` when
 /// `$HOME` is absolute, else `None`.
@@ -38,6 +53,13 @@ pub fn state_home(xdg_state_home: Option<OsString>, home: Option<OsString>) -> O
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_esrch_means_the_process_is_gone() {
+        assert!(!probe_says_running(Err(Errno::ESRCH)));
+        assert!(probe_says_running(Err(Errno::EPERM)));
+        assert!(probe_says_running(Ok(())));
+    }
 
     #[test]
     fn state_home_uses_an_absolute_xdg_state_home() {

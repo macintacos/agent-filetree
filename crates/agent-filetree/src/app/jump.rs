@@ -116,9 +116,7 @@ fn pick(app: &mut App, dir: PathBuf, fs: &impl Fs) {
         return;
     }
 
-    app.clear_search();
-    app.clear_grep();
-    app.leave_preview();
+    app.clear_root_views();
     app.recent_jobs.push(RecentJob::Record(dir));
 }
 

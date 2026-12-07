@@ -41,8 +41,12 @@ beside the agent's UI. _Avoid_: Panel, sidebar, app
 relays the companion's requests back to the TUI. _Avoid_: TUI plugin, bridge
 
 **Pane**: One terminal split running an agent's UI, identified by the id its terminal
-multiplexer (such as Rex or tmux) gives it. Each companion follows exactly one pane.
-_Avoid_: Window, block, tab
+multiplexer (such as Rex or tmux) gives it. A companion started with `--pane` follows
+exactly one pane. _Avoid_: Window, block, tab
+
+**Manual run**: A companion started without `--pane`; it follows the most recently active
+root session whose directory is under its root, switching when another such root starts
+working. _Avoid_: standalone mode
 
 **Service file**: The JSON file a running OpenCode service writes about itself, with its
 URL, version and password, which the companion reads to find it. _Avoid_: Registration

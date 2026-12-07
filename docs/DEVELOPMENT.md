@@ -97,10 +97,11 @@ model turns, so it stays out of `check` and CI.
 The companion reads the default service file,
 `${XDG_STATE_HOME:-~/.local/state}/opencode/service.json`. Its `--service-file <path>`
 flag points it at another one, such as the sandbox's. The log records each connection
-change at `info` and each event's type at `debug`:
+change at `info` and each event's type at `debug`. Without `--pane`, it follows the most
+recently active root session under `--root`:
 
 ```sh
-mise run opencode-sandbox -- sh -c 'cargo run -q -p agent-filetree -- --service-file "$OPENCODE_SANDBOX_SERVICE_FILE" --log-level debug'
+mise run opencode-sandbox -- sh -c 'cargo run -q -p agent-filetree -- --service-file "$OPENCODE_SANDBOX_SERVICE_FILE" --root "$OPENCODE_SANDBOX_DIR" --log-level debug'
 ```
 
 ## Logs
@@ -143,7 +144,9 @@ nc -U "${XDG_STATE_HOME:-$HOME/.local/state}/agent-filetree/block_<uuid>.sock"
 `<uuid>` is the pane's block id after `block:`. The state file beside it,
 `block_<uuid>.json`, holds the last Focus. When the socket path would pass 103 bytes, the
 files are named after a hash of the pane id instead, as `docs/ARCHITECTURE.md` § Reporter
-plugin describes.
+plugin describes. The companion reads both through `focus::follow_pane`, and
+`tests/fixtures/contracts/pane-channels.jsonl` pins the naming rule for the Rust and
+TypeScript sides.
 
 The guards plugin is a server plugin. To install it at user level, add its directory to
 the `plugins` list in `${XDG_CONFIG_HOME:-~/.config}/opencode/opencode.jsonc`. The private

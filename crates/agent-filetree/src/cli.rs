@@ -9,7 +9,8 @@ use tracing::level_filters::LevelFilter;
 #[derive(Debug, Parser)]
 #[command(version)]
 pub struct Cli {
-    /// The terminal pane this companion follows.
+    /// The terminal pane this companion follows. Without it, follows the most recently
+    /// active `OpenCode` root session under `--root`.
     #[arg(long, value_name = "ID")]
     pub pane: Option<String>,
     /// Exit when this process exits.

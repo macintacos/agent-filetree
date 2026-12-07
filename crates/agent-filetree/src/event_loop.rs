@@ -1,12 +1,11 @@
 //! The companion's async loop and the producers that feed it events.
 
 use std::io;
-use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
 use agent_filetree::grep::Grepper;
 use agent_filetree::launch::Launcher;
-use agent_filetree::opencode::{self, StreamLimits, Update};
+use agent_filetree::opencode::{self, FollowConfig, Followed};
 use agent_filetree::preview::Previewer;
 use agent_filetree::recent::Recent;
 use agent_filetree::search::Searcher;
@@ -16,7 +15,6 @@ use anyhow::Context;
 use crossterm::event::Event;
 use futures_util::{Stream, StreamExt};
 use nix::errno::Errno;
-use nix::sys::signal::kill;
 use nix::unistd::Pid;
 use ratatui::DefaultTerminal;
 use tokio::signal::unix::{SignalKind, signal};
@@ -135,6 +133,9 @@ pub async fn run(
                         );
                         workers.watcher.rewatch(&changes.folders);
                     }
+                    AppEvent::Followed(Followed::Activity(batch)) => {
+                        tracing::debug!(activity = batch.len(), "followed activity");
+                    }
                     _ => tracing::info!(?event, "app event"),
                 }
                 flow_for_event(app, event, &RealFs)
@@ -182,7 +183,7 @@ pub fn spawn_parent_watch(
         let mut poll = interval(PARENT_POLL);
         loop {
             poll.tick().await;
-            if parent_gone(kill(parent, None)) {
+            if !agent_filetree::is_running(parent) {
                 let _ = events.send(AppEvent::ParentExited).await;
                 return;
             }
@@ -190,34 +191,18 @@ pub fn spawn_parent_watch(
     });
 }
 
-/// Follows the `OpenCode` service `service_file` names, sending each connection change as
-/// `Connection`, and logs each event's type at debug; `tests/it/lifecycle.rs` waits for
-/// those log lines.
-pub fn spawn_opencode(
+/// Follows the session `config` describes, sending what it hears as `Followed`.
+pub fn spawn_session(
     producers: &mut JoinSet<()>,
-    service_file: PathBuf,
+    config: FollowConfig,
     events: mpsc::Sender<AppEvent>,
 ) {
-    let (updates_tx, mut updates) = mpsc::channel(64);
-    producers.spawn(opencode::follow(
-        service_file,
-        StreamLimits::DEFAULT,
-        updates_tx,
-    ));
+    let (followed_tx, mut followed) = mpsc::channel(64);
+    producers.spawn(opencode::follow_session(config, followed_tx));
     producers.spawn(async move {
-        while let Some(update) = updates.recv().await {
-            match update {
-                Update::State(state) => {
-                    if events.send(AppEvent::Connection(state)).await.is_err() {
-                        return;
-                    }
-                }
-                // TODO: feed events through opencode::Adapter and commits::resolve into the store (EXC-2468).
-                // Keep logging each type at debug: tests/it/lifecycle.rs waits for event
-                // types in the log.
-                Update::Event(event) => {
-                    tracing::debug!(event_type = event["type"].as_str(), "OpenCode event");
-                }
+        while let Some(news) = followed.recv().await {
+            if events.send(AppEvent::Followed(news)).await.is_err() {
+                return;
             }
         }
     });
@@ -262,11 +247,6 @@ fn terminal_gone(error: &io::Error) -> bool {
     error.raw_os_error().map(Errno::from_raw) == Some(Errno::EIO)
 }
 
-/// Only `ESRCH` means gone: `EPERM` means the process exists under another user.
-fn parent_gone(probe: nix::Result<()>) -> bool {
-    probe == Err(Errno::ESRCH)
-}
-
 #[cfg(test)]
 mod tests {
     use std::assert_matches;
@@ -281,7 +261,7 @@ mod tests {
     use tokio::sync::mpsc;
     use tokio::task::JoinSet;
 
-    use super::{forward, parent_gone, spawn_scan_results, terminal_gone};
+    use super::{forward, spawn_scan_results, terminal_gone};
     use crate::app::AppEvent;
 
     #[tokio::test]
@@ -359,12 +339,5 @@ mod tests {
         assert!(terminal_gone(&io::Error::from(Errno::EIO)));
         assert!(!terminal_gone(&io::Error::from(Errno::EINTR)));
         assert!(!terminal_gone(&io::Error::other("boom")));
-    }
-
-    #[test]
-    fn only_esrch_means_the_parent_is_gone() {
-        assert!(parent_gone(Err(Errno::ESRCH)));
-        assert!(!parent_gone(Err(Errno::EPERM)));
-        assert!(!parent_gone(Ok(())));
     }
 }
