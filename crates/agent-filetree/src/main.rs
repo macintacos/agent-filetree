@@ -31,6 +31,8 @@ use clap::Parser;
 use crossterm::event::{DisableMouseCapture, EnableMouseCapture, EventStream};
 use crossterm::execute;
 use nix::unistd::Pid;
+use ratatui_image::picker::Picker;
+use ratatui_image::picker::cap_parser::QueryStdioOptions;
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 
@@ -39,6 +41,8 @@ use crate::cli::Cli;
 
 /// How long the cursor rests on a file before the preview loads it.
 const PREVIEW_DEBOUNCE: Duration = Duration::from_millis(100);
+/// How long the terminal has to say which image protocol it speaks.
+const IMAGE_QUERY_TIMEOUT_MS: i32 = 500;
 
 fn main() -> ExitCode {
     match run() {
@@ -154,6 +158,10 @@ fn run_tui(cli: &Cli, app: &mut App, service_file: PathBuf) -> anyhow::Result<()
 
     let mut terminal = ratatui::try_init().context("setting up the terminal")?;
     logging::log_panics();
+    // After try_init: on a timeout ratatui-image's query leaves ICANON and ECHO off, which raw
+    // mode already has off and the exit restore turns back on. Before the EventStream, which
+    // would eat the replies.
+    app.set_image_picker(query_image_picker());
     // ponytail: crossterm turns on any-motion tracking, so every move wakes the loop; enable only ?1000h/?1006h by hand if that costs.
     if let Err(error) = execute!(terminal.backend_mut(), EnableMouseCapture) {
         tracing::warn!(%error, "mouse capture not enabled");
@@ -185,6 +193,21 @@ fn run_tui(cli: &Cli, app: &mut App, service_file: PathBuf) -> anyhow::Result<()
     std::mem::forget(terminal);
 
     result
+}
+
+/// Asks the terminal which image protocol it speaks, falling back to half-blocks.
+fn query_image_picker() -> Picker {
+    let options = QueryStdioOptions {
+        timeout_ms: IMAGE_QUERY_TIMEOUT_MS,
+        ..QueryStdioOptions::default()
+    };
+    let picker = Picker::from_query_stdio_with_options(options).unwrap_or_else(|error| {
+        tracing::warn!(%error, "image protocol query failed");
+        Picker::halfblocks()
+    });
+    tracing::info!(protocol = ?picker.protocol_type(), "image protocol");
+
+    picker
 }
 
 /// Loads the config file at `path`, taking every default when there's no path or no file there.

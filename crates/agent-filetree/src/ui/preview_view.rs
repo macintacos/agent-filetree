@@ -1,6 +1,8 @@
 //! The preview: the file under the tree cursor, with line numbers, in a bordered region.
 
-use agent_filetree::preview::{Content, MAX_BYTES};
+use agent_filetree::preview::{
+    Content, MAX_BYTES, MAX_PICTURE_BYTES, MAX_PICTURE_PIXELS, Oversize,
+};
 use agent_filetree::theme::{self, Glyphs};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -25,7 +27,7 @@ pub struct PreviewView<'a> {
     pub glyphs: &'static Glyphs,
 }
 
-/// Where [`PreviewView`] draws its lines within `area`.
+/// Where [`PreviewView`] draws its lines, and `ui::draw_preview` a picture, within `area`.
 #[must_use]
 pub fn body(area: Rect) -> Rect {
     Block::bordered().inner(area)
@@ -42,27 +44,42 @@ impl Widget for PreviewView<'_> {
             .border_set(self.glyphs.border)
             .border_style(border)
             .title(format!(" {} ", self.name));
-        if let Some(Content::Text {
-            truncated: Some(len),
-            ..
-        }) = self.content
-        {
-            let notice = format!(
+        let footer = match self.content {
+            Some(Content::Text {
+                truncated: Some(len),
+                ..
+            }) => Some(format!(
                 " first {} MiB of {} ",
                 MAX_BYTES / (1024 * 1024),
                 format_size(*len)
-            );
-            block = block.title_bottom(Line::styled(notice, theme::MUTED).right_aligned());
+            )),
+            Some(Content::Picture(picture)) => {
+                Some(format!(" {}×{} ", picture.width, picture.height))
+            }
+            _ => None,
+        };
+        if let Some(footer) = footer {
+            block = block.title_bottom(Line::styled(footer, theme::MUTED).right_aligned());
         }
         let inner = body(area);
         block.render(area, buf);
 
         let notice = match self.content {
-            None => return,
+            // ui::draw_preview draws the picture into the body.
+            None | Some(Content::Picture(_)) => return,
             Some(Content::Text { lines, .. }) => return self.render_lines(lines, inner, buf),
             Some(Content::Binary { len }) => format!("binary file ({})", format_size(*len)),
             Some(Content::Special) => "not a regular file".to_owned(),
             Some(Content::Unreadable(kind)) => format!("can't read: {kind}"),
+            Some(Content::TooLarge(Oversize::Bytes(len))) => format!(
+                "image over {} MiB ({}), not shown",
+                MAX_PICTURE_BYTES / (1024 * 1024),
+                format_size(*len)
+            ),
+            Some(Content::TooLarge(Oversize::Pixels { width, height })) => format!(
+                "image over {} MP ({width}×{height}), not shown",
+                MAX_PICTURE_PIXELS / 1_000_000
+            ),
         };
         buf.set_line(
             inner.x,
@@ -102,8 +119,9 @@ mod tests {
     use std::io;
     use std::sync::LazyLock;
 
-    use agent_filetree::preview::{Content, Highlighter};
+    use agent_filetree::preview::{Content, Highlighter, Oversize, Picture};
     use agent_filetree::theme::{self, GlyphSet};
+    use image::DynamicImage;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::style::Modifier;
@@ -212,6 +230,40 @@ mod tests {
         let content = Content::Binary { len: 2_300_000 };
 
         let terminal = render(view("app.bin", Some(&content)), 48, 6);
+
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn notes_a_pictures_size() {
+        let content = Content::Picture(Picture {
+            image: DynamicImage::new_rgb8(1, 1),
+            width: 4032,
+            height: 3024,
+        });
+
+        let terminal = render(view("photo.jpg", Some(&content)), 48, 6);
+
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn refuses_a_picture_over_50_mib() {
+        let content = Content::TooLarge(Oversize::Bytes(64_000_000));
+
+        let terminal = render(view("huge.png", Some(&content)), 48, 6);
+
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn refuses_a_picture_over_50_mp() {
+        let content = Content::TooLarge(Oversize::Pixels {
+            width: 8000,
+            height: 7000,
+        });
+
+        let terminal = render(view("huge.jpg", Some(&content)), 48, 6);
 
         insta::assert_snapshot!(terminal.backend());
     }

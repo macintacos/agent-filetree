@@ -1,7 +1,8 @@
-//! The preview: the start of the file under the tree cursor, read and highlighted off the UI
-//! thread, and the `[preview]` config section.
+//! The preview: the start of the file under the tree cursor, read and highlighted (or
+//! decoded, when it is a picture) off the UI thread, and the `[preview]` config section.
 
 mod highlight;
+mod picture;
 mod worker;
 
 use std::io::{self, Read};
@@ -10,6 +11,7 @@ use ratatui::text::Line;
 use serde::Deserialize;
 
 pub use highlight::Highlighter;
+pub use picture::{MAX_PICTURE_BYTES, MAX_PICTURE_PIXELS, Oversize, Picture};
 pub use worker::{PreviewDone, PreviewJob, Previewer, load};
 
 use crate::config::Section;
@@ -54,6 +56,10 @@ pub enum Content {
     Special,
     /// Reading failed, such as with [`io::ErrorKind::PermissionDenied`].
     Unreadable(io::ErrorKind),
+    /// A PNG or JPEG, decoded and scaled down to fit.
+    Picture(Picture),
+    /// A PNG or JPEG over the decoder's limits, never decoded.
+    TooLarge(Oversize),
 }
 
 impl Content {
@@ -62,7 +68,11 @@ impl Content {
     pub fn line_count(&self) -> usize {
         match self {
             Content::Text { lines, .. } => lines.len(),
-            Content::Binary { .. } | Content::Special | Content::Unreadable(_) => 0,
+            Content::Binary { .. }
+            | Content::Special
+            | Content::Unreadable(_)
+            | Content::Picture(_)
+            | Content::TooLarge(_) => 0,
         }
     }
 }

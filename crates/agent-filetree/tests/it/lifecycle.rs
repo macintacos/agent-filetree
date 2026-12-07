@@ -262,6 +262,14 @@ fn quits_on_q_and_restores_the_terminal() {
 }
 
 #[test]
+fn falls_back_to_halfblocks_when_the_terminal_does_not_answer() {
+    assert_quits_and_restores(Companion::start(&[], &[]), |c| {
+        c.wait_for_log("protocol=Halfblocks", Duration::from_secs(5));
+        c.press(b"q");
+    });
+}
+
+#[test]
 fn quits_on_a_remapped_quit_key() {
     let config_home = tempfile::tempdir().unwrap();
     let config_dir = config_home.path().join("agent-filetree");

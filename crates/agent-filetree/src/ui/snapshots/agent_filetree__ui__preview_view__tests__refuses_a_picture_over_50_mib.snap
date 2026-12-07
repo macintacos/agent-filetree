@@ -1,0 +1,10 @@
+---
+source: crates/agent-filetree/src/ui/preview_view.rs
+expression: terminal.backend()
+---
+"+ huge.png ------------------------------------+"
+"|image over 50 MiB (61M), not shown            |"
+"|                                              |"
+"|                                              |"
+"|                                              |"
+"+----------------------------------------------+"

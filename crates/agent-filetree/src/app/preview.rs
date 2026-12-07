@@ -1,6 +1,7 @@
 //! Showing and hiding the preview, keeping it on the file under the tree cursor, and moving
 //! the keys between the tree and the preview.
 
+use std::fmt;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -8,6 +9,8 @@ use std::sync::Arc;
 use agent_filetree::keymap::Action;
 use agent_filetree::preview::{Content, PreviewDone, PreviewJob, PreviewPosition};
 use agent_filetree::tree::{CancelToken, Kind, SymlinkTarget};
+use ratatui_image::picker::Picker;
+use ratatui_image::protocol::StatefulProtocol;
 
 use super::view::View;
 use super::{App, Flow};
@@ -59,6 +62,8 @@ enum Target {
         path: PathBuf,
         line: Option<NonZeroUsize>,
         content: Arc<Content>,
+        /// The terminal image of a `Content::Picture`, which drawing resizes and encodes.
+        image: Option<Box<ImageState>>,
     },
 }
 
@@ -70,6 +75,16 @@ impl Target {
     }
 }
 
+/// A loaded picture's terminal image, resized and encoded as it draws. `StatefulProtocol` has
+/// no `Debug`, which `PreviewState` derives.
+struct ImageState(StatefulProtocol);
+
+impl fmt::Debug for ImageState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("ImageState(..)")
+    }
+}
+
 #[derive(Debug)]
 pub(super) struct PreviewState {
     mode: Mode,
@@ -77,6 +92,8 @@ pub(super) struct PreviewState {
     /// The next job for the loop to submit.
     request: Option<PreviewJob>,
     view: View,
+    /// Draws pictures in the terminal's image protocol; half-blocks until main.rs asks.
+    picker: Picker,
 }
 
 impl PreviewState {
@@ -86,6 +103,7 @@ impl PreviewState {
             target: None,
             request: None,
             view: View::new(),
+            picker: Picker::halfblocks(),
         }
     }
 
@@ -154,6 +172,22 @@ impl App {
         self.preview.content()
     }
 
+    /// Draws pictures through `picker`'s protocol. main.rs can ask the terminal only once it
+    /// is raw, after the app exists; until then pictures draw in half-blocks.
+    pub fn set_image_picker(&mut self, picker: Picker) {
+        self.preview.picker = picker;
+    }
+
+    /// The loaded picture's terminal image, which drawing resizes and encodes.
+    pub fn preview_image(&mut self) -> Option<&mut StatefulProtocol> {
+        match &mut self.preview.target {
+            Some(Target::Loaded {
+                image: Some(image), ..
+            }) => Some(&mut image.0),
+            _ => None,
+        }
+    }
+
     pub fn preview_cursor(&self) -> usize {
         self.preview.view.cursor()
     }
@@ -212,6 +246,7 @@ impl App {
                 path: shown,
                 line: shown_line,
                 content,
+                ..
             }) if *shown == path => {
                 if let Some(line) = line {
                     center_on(&mut self.preview.view, line, content.line_count());
@@ -321,10 +356,19 @@ impl App {
             Some(line) => center_on(&mut self.preview.view, line, len),
             None => self.preview.view.move_to(0, len),
         }
+        let image = match &*done.content {
+            Content::Picture(picture) => Some(Box::new(ImageState(
+                self.preview
+                    .picker
+                    .new_resize_protocol(picture.image.clone()),
+            ))),
+            _ => None,
+        };
         self.preview.target = Some(Target::Loaded {
             path: done.path,
             line,
             content: done.content,
+            image,
         });
 
         Flow::Redraw
@@ -344,6 +388,8 @@ fn center_on(view: &mut View, line: NonZeroUsize, len: usize) {
 #[cfg(test)]
 pub(super) mod tests {
     use agent_filetree::launch::Launch;
+    use agent_filetree::preview::Picture;
+    use image::DynamicImage;
     use ratatui::text::Line;
 
     use super::*;
@@ -429,6 +475,31 @@ pub(super) mod tests {
 
         assert_eq!(app.apply_preview(done(current_path, 3)), Flow::Redraw);
         assert_eq!(app.preview_content().map(Content::line_count), Some(3));
+    }
+
+    #[test]
+    fn a_loaded_picture_gets_a_terminal_image_until_the_preview_moves_on() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        feed(&mut app, "P7j", &fs);
+        app.take_preview_request();
+        let picture = Content::Picture(Picture {
+            image: DynamicImage::new_rgb8(2, 2),
+            width: 2,
+            height: 2,
+        });
+        app.apply_preview(PreviewDone {
+            path: cursor_path(&app),
+            content: Arc::new(picture),
+        });
+        assert!(app.preview_image().is_some());
+
+        feed(&mut app, "j", &fs);
+        app.take_preview_request();
+        assert!(app.preview_image().is_none());
+
+        app.apply_preview(done(cursor_path(&app), 3));
+        assert!(app.preview_image().is_none());
     }
 
     #[test]

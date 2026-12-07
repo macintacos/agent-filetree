@@ -19,6 +19,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
+use ratatui_image::{FilterType, Resize, StatefulImage};
 use serde::Deserialize;
 
 use crate::app::{self, App, MAX_MARKS, Notice, Region};
@@ -52,8 +53,9 @@ impl Section for Feed {
 /// shows, and the help overlay over them when it is open; `now` dates the tree's ages. Records
 /// the tree area's height with `App::set_viewport`, so scrolling knows the page size. Draws the
 /// preview beside or below the tree when it shows, recording its height with
-/// `App::set_preview_viewport`. Records the tree area, less the list, and the preview's area
-/// with `App::set_areas`, so clicks and the wheel know what they hit.
+/// `App::set_preview_viewport`, and draws a loaded picture into the preview's body. Records the
+/// tree area, less the list, and the preview's area with `App::set_areas`, so clicks and the
+/// wheel know what they hit.
 pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     let [header, tree, feed, footer] = Layout::vertical([
         Constraint::Length(1),
@@ -165,7 +167,11 @@ fn draw_grep_list(frame: &mut Frame, app: &mut App, area: Rect) {
     frame.render_widget(widget, area);
 }
 
-/// Draws the preview in `area`, recording its body's height with `App::set_preview_viewport`.
+/// How a picture fits the preview: shrunk to fit, never enlarged, smoothed.
+const PICTURE_RESIZE: Resize = Resize::Fit(Some(FilterType::Triangle));
+
+/// Draws the preview in `area` and a loaded picture into its body, recording the body's height
+/// with `App::set_preview_viewport`.
 fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
     app.set_preview_viewport(usize::from(preview_view::body(area).height));
 
@@ -183,6 +189,20 @@ fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
         },
         area,
     );
+
+    // Kitty sends a picture once, into its first cell; an overlay drawn over that cell would
+    // swallow it, so the picture waits until no overlay is open.
+    if !app.is_help_open()
+        && let Some(image) = app.preview_image()
+    {
+        // ponytail: resize and encode run here, on the loop, over at most 1024×1024 pixels;
+        // move them to ratatui-image's ThreadProtocol if a draw ever hitches.
+        frame.render_stateful_widget(
+            StatefulImage::default().resize(PICTURE_RESIZE),
+            preview_view::body(area),
+            image,
+        );
+    }
 }
 
 /// The narrowest tree region `Auto` puts the preview beside rather than below.
@@ -266,8 +286,15 @@ mod tests {
     use ratatui::backend::TestBackend;
     use ratatui::layout::Rect;
 
+    use std::sync::Arc;
+
+    use agent_filetree::preview::{Content, Picture, PreviewDone};
+    use image::{DynamicImage, Rgb, RgbImage};
+    use ratatui::style::Color;
+    use ratatui_image::picker::{Picker, ProtocolType};
+
     use super::{Feed, draw, root_name, split, status_line};
-    use crate::app::{App, Notice, Sections, actions, flow_for_input};
+    use crate::app::{App, AppEvent, Notice, Sections, actions, flow_for_event, flow_for_input};
     use crate::test_fs::{self, MemFs};
 
     pub(super) fn render(app: &mut App) -> Terminal<TestBackend> {
@@ -358,6 +385,88 @@ mod tests {
         let terminal = render_at(&mut app, 120);
 
         insta::assert_snapshot!(terminal.backend());
+    }
+
+    /// Shows a 40×40 picture, red over blue, in the preview of `app` and draws it.
+    fn render_two_tone_picture(app: &mut App) -> Terminal<TestBackend> {
+        land_two_tone_picture(app, "");
+
+        render_at(app, 120)
+    }
+
+    /// Previews a 40×40 red-over-blue picture, pressing `keys` while it decodes.
+    fn land_two_tone_picture(app: &mut App, keys: &str) {
+        let fs = test_fs::fixture_fs();
+        press(app, "P7j");
+        let job = app.take_preview_request().expect("a request");
+        if !keys.is_empty() {
+            press(app, keys);
+        }
+        let image = RgbImage::from_fn(40, 40, |_, y| {
+            if y < 20 {
+                Rgb([255, 0, 0])
+            } else {
+                Rgb([0, 0, 255])
+            }
+        });
+        let picture = Picture {
+            image: DynamicImage::ImageRgb8(image),
+            width: 40,
+            height: 40,
+        };
+        let done = PreviewDone {
+            path: job.path,
+            content: Arc::new(Content::Picture(picture)),
+        };
+        flow_for_event(app, AppEvent::Previewed(done), &fs);
+    }
+
+    #[test]
+    fn draws_a_picture_in_halfblocks() {
+        let mut app = app(test_fs::fixture());
+
+        let terminal = render_two_tone_picture(&mut app);
+
+        let cells = terminal.backend().buffer().content();
+        assert!(
+            cells
+                .iter()
+                .any(|cell| cell.symbol() == "▀" && cell.fg == Color::Rgb(255, 0, 0))
+        );
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn draws_a_picture_with_kitty_placeholders() {
+        let mut app = app(test_fs::fixture());
+        let mut picker = Picker::halfblocks();
+        picker.set_protocol_type(ProtocolType::Kitty);
+        app.set_image_picker(picker);
+
+        let terminal = render_two_tone_picture(&mut app);
+
+        let cells = terminal.backend().buffer().content();
+        assert!(
+            cells
+                .iter()
+                .any(|cell| cell.symbol().contains('\u{10EEEE}'))
+        );
+    }
+
+    #[test]
+    fn sends_a_kitty_picture_that_landed_under_help_once_help_closes() {
+        let mut app = app(test_fs::fixture());
+        let mut picker = Picker::halfblocks();
+        picker.set_protocol_type(ProtocolType::Kitty);
+        app.set_image_picker(picker);
+        land_two_tone_picture(&mut app, "?");
+        render_at(&mut app, 120);
+
+        press(&mut app, "?");
+        let terminal = render_at(&mut app, 120);
+
+        let cells = terminal.backend().buffer().content();
+        assert!(cells.iter().any(|cell| cell.symbol().contains("\u{1b}_G")));
     }
 
     #[test]
