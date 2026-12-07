@@ -103,9 +103,17 @@ path is too long, and the reporter fails to start. A hot reload closes the socke
 opens a new one at the same path, so a client reconnects when its connection drops. The
 last Focus survives the reload in `ctx.storage.memory`.
 
-The same socket will carry the companion's requests back to the TUI, such as a toast, and
-a `/filetree` command will open and close the companion's split. Both land in Phase 4
-(EXC-2464).
+The same socket will carry the companion's requests back to the TUI, such as a toast.
+
+`companion.ts` holds the toggle behind the `agent-filetree.toggle` command (`/filetree`,
+`<leader>d`, the palette), registered in a global keymap layer whether or not `REX_BLOCK`
+is set. Outside Rex the command shows a toast saying it needs Rex. Inside, it opens the
+companion with `rex split` to the right of the pane, unfocused, at `ratio` percent, in the
+TUI's cwd (`--cwd`), passing `--pane` and `--parent-pid`. It keeps the block id from
+`block_ids[0]` in `ctx.storage.memory`, closes it with `rex block close` on the next
+toggle, and opens a fresh split when that close fails because the block is gone.
+`autoOpen` opens it once per TUI. Cleanup never closes it, because the companion exits
+with the TUI through `--parent-pid`.
 
 ## Guards plugin: `plugins/opencode/guards`
 

@@ -117,6 +117,12 @@ them before live events.
 - **Clean up in the function `setup` returns.** OpenCode calls it before a reload's new
   `setup`, and when the TUI exits on `/exit` or SIGHUP. Close sockets and timers there,
   never in `process.on("exit")`, whose listeners pile up across reloads.
+- **Register commands in a global keymap layer.** Call `ctx.keymap.layer(() => …)`, which
+  takes a factory, with `mode: "global"`. `palette: true` and `slash` list a command;
+  `bind` sets its default keys in OpenCode's grammar, where `<leader>` is `ctrl+x`.
+  OpenCode removes the layer when the plugin deactivates.
+- **Never close the companion's split in cleanup.** Cleanup also runs on a hot reload. The
+  companion's `--parent-pid` ends it when the TUI exits.
 
 ## Guards and context
 
