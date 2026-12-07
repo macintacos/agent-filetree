@@ -127,6 +127,7 @@ fn run_tui(cli: &Cli, app: &mut App, service_file: PathBuf) -> anyhow::Result<()
         EventStream::new(),
         &mut events,
         &mut producers,
+        &scanner,
     ));
 
     if let Err(error) = terminal.show_cursor().and(ratatui::try_restore()) {

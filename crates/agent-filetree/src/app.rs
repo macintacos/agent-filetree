@@ -1,6 +1,8 @@
 //! The companion's state and how inputs and events change the loop's course.
 
+mod folds;
 mod navigate;
+mod sort;
 
 use std::num::{NonZeroU16, NonZeroUsize};
 use std::path::Path;
@@ -8,7 +10,7 @@ use std::path::Path;
 use agent_filetree::keymap::{Action, Keymap, Pending};
 use agent_filetree::opencode::ConnectionState;
 use agent_filetree::theme::{GlyphSet, Glyphs};
-use agent_filetree::tree::{Row, ScanDone, ScanJob, Tree};
+use agent_filetree::tree::{Fs, NodeId, Row, ScanDone, ScanJob, Tree};
 use crossterm::event::{Event, KeyEventKind};
 
 use crate::ui;
@@ -103,11 +105,40 @@ impl App {
         self.animating
     }
 
-    fn perform(&mut self, action: &Action, count: Option<NonZeroUsize>) -> Flow {
+    fn perform(&mut self, action: &Action, count: Option<NonZeroUsize>, fs: &impl Fs) -> Flow {
         if action == &QUIT {
             return Flow::Quit;
         }
-        navigate::perform(self, action, count).unwrap_or(Flow::Continue)
+        navigate::perform(self, action, count, fs)
+            .or_else(|| folds::perform(self, action, fs))
+            .or_else(|| sort::perform(self, action))
+            .unwrap_or(Flow::Continue)
+    }
+
+    fn cursor_node(&self) -> Option<NodeId> {
+        self.rows.get(self.cursor).map(|row| row.id)
+    }
+
+    /// Refreshes `rows` from the tree, puts the cursor on `keep` or its nearest visible
+    /// ancestor, and scrolls it into view.
+    fn refresh_rows(&mut self, keep: Option<NodeId>) {
+        self.rows = self.tree.visible_rows();
+
+        let row = std::iter::successors(keep, |&id| self.tree.parent(id))
+            .find_map(|id| self.rows.iter().position(|row| row.id == id));
+        if let Some(row) = row {
+            self.cursor = row;
+        }
+
+        self.keep_cursor_in_view();
+    }
+
+    /// Expands `id`, logging a listing error.
+    fn expand(&mut self, id: NodeId, fs: &impl Fs) {
+        if let Err(error) = self.tree.expand(id, fs) {
+            let path = self.tree.path(id);
+            tracing::warn!(path = %path.display(), %error, "listing a folder failed");
+        }
     }
 
     /// Records finished scans; a scan changes no row, so `rows` stays valid.
@@ -144,11 +175,11 @@ pub enum Flow {
 
 /// Key presses go through the keymap and perform the action they complete; a resize redraws;
 /// anything else is ignored.
-pub fn flow_for_input(app: &mut App, input: &Event) -> Flow {
+pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
     match input {
         Event::Key(key) if key.kind == KeyEventKind::Press => {
             match app.sections.keymap.press(&mut app.pending, key) {
-                Some(fired) => app.perform(fired.action, fired.count),
+                Some(fired) => app.perform(fired.action, fired.count, fs),
                 None => Flow::Continue,
             }
         }
@@ -159,7 +190,7 @@ pub fn flow_for_input(app: &mut App, input: &Event) -> Flow {
 
 /// Every module's key actions, as the keymap registers them.
 pub fn actions() -> Vec<&'static Action> {
-    [navigate::ACTIONS, ACTIONS].concat()
+    [navigate::ACTIONS, folds::ACTIONS, sort::ACTIONS, ACTIONS].concat()
 }
 
 /// Scan results land in the tree and redraw; the parent exiting or a signal quits; connection
@@ -184,15 +215,16 @@ pub fn flow_for_event(app: &mut App, event: AppEvent) -> Flow {
 #[cfg(test)]
 mod tests {
     use std::assert_matches;
+    use std::path::PathBuf;
 
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
 
     use agent_filetree::config::Config;
     use agent_filetree::keymap::KeySequence;
-    use agent_filetree::tree::{ScanState, Totals};
+    use agent_filetree::tree::{ScanState, SortOrder, Totals};
 
     use super::*;
-    use crate::test_fs;
+    use crate::test_fs::{self, MemFs};
 
     fn press(code: KeyCode, modifiers: KeyModifiers) -> Event {
         Event::Key(KeyEvent::new(code, modifiers))
@@ -218,11 +250,11 @@ mod tests {
     }
 
     /// Types `keys`, written in vim notation, and returns the last key's flow.
-    fn feed(app: &mut App, keys: &str) -> Flow {
+    fn feed(app: &mut App, keys: &str, fs: &impl Fs) -> Flow {
         let sequence: KeySequence = keys.parse().unwrap();
         sequence
             .events()
-            .map(|key| flow_for_input(app, &Event::Key(key)))
+            .map(|key| flow_for_input(app, &Event::Key(key), fs))
             .last()
             .unwrap()
     }
@@ -344,8 +376,8 @@ mod tests {
         (
             "half_page_up",
             "G",
-            "2<C-u>",
-            "Redraw agent-filetree cursor=14 link-out offset=10 rows=17",
+            "3<C-u>",
+            "Redraw agent-filetree cursor=13 link-in-root offset=9 rows=17",
         ),
         (
             "scroll_down",
@@ -378,6 +410,108 @@ mod tests {
             "Redraw agent-filetree cursor=14 link-out offset=10 rows=17",
         ),
         (
+            "close_node",
+            "j",
+            "h",
+            "Redraw agent-filetree cursor=1 crates offset=0 rows=13",
+        ),
+        (
+            "close_node",
+            "4j",
+            "h",
+            "Redraw agent-filetree cursor=2 crates/core offset=0 rows=17",
+        ),
+        (
+            "close_node",
+            "7j",
+            "h",
+            "Redraw agent-filetree cursor=7 a-file-name-longer-than-thirty-cells.txt offset=3 rows=17",
+        ),
+        (
+            "open",
+            "6j",
+            "l",
+            "Redraw agent-filetree cursor=6 docs offset=2 rows=18",
+        ),
+        (
+            "open",
+            "6j",
+            "<CR>",
+            "Redraw agent-filetree cursor=6 docs offset=2 rows=18",
+        ),
+        (
+            "open",
+            "7j",
+            "l",
+            "Redraw agent-filetree cursor=7 a-file-name-longer-than-thirty-cells.txt offset=3 rows=17",
+        ),
+        (
+            "navigate_up",
+            "",
+            "-",
+            "Redraw work cursor=0 agent-filetree offset=0 rows=2",
+        ),
+        (
+            "fold_close",
+            "4j",
+            "zc",
+            "Redraw agent-filetree cursor=2 crates/core offset=0 rows=15",
+        ),
+        (
+            "fold_open",
+            "6j",
+            "zo",
+            "Redraw agent-filetree cursor=6 docs offset=2 rows=18",
+        ),
+        (
+            "fold_toggle",
+            "6j",
+            "za",
+            "Redraw agent-filetree cursor=6 docs offset=2 rows=18",
+        ),
+        (
+            "fold_toggle",
+            "6jza",
+            "za",
+            "Redraw agent-filetree cursor=6 docs offset=2 rows=17",
+        ),
+        (
+            "fold_toggle",
+            "4j",
+            "za",
+            "Redraw agent-filetree cursor=2 crates/core offset=0 rows=15",
+        ),
+        (
+            "expand_all",
+            "7j",
+            "zR",
+            "Redraw agent-filetree cursor=8 a-file-name-longer-than-thirty-cells.txt offset=4 rows=18",
+        ),
+        (
+            "collapse_all",
+            "4j",
+            "zM",
+            "Redraw agent-filetree cursor=1 crates offset=0 rows=13",
+        ),
+        (
+            "sort_by_git_status",
+            "15j",
+            "og",
+            "Redraw agent-filetree cursor=7 modified.rs offset=7 rows=17",
+        ),
+        (
+            "sort_by_modified",
+            "15j",
+            "om",
+            "Redraw agent-filetree cursor=8 modified.rs offset=8 rows=17",
+        ),
+        (
+            "sort_by_name",
+            "15jom",
+            "on",
+            "Redraw agent-filetree cursor=15 modified.rs offset=11 rows=17",
+        ),
+        (
             "search",
             "",
             "/",
@@ -399,14 +533,15 @@ mod tests {
 
     #[test]
     fn every_binding_changes_the_state_it_documents() {
+        let fs = test_fs::fixture_fs();
         for &case @ (_, setup, keys, expected) in CASES {
             let mut app = app();
             app.set_viewport(5);
             if !setup.is_empty() {
-                feed(&mut app, setup);
+                feed(&mut app, setup, &fs);
             }
 
-            let flow = feed(&mut app, keys);
+            let flow = feed(&mut app, keys, &fs);
 
             assert_eq!(summary(&app, &flow), expected, "{case:?}");
         }
@@ -428,14 +563,48 @@ mod tests {
     }
 
     #[test]
+    fn navigate_up_stops_at_the_filesystem_root() {
+        let fs = MemFs {
+            dirs: [(PathBuf::from("/"), vec![test_fs::file("a", 1, 1)])].into(),
+            ..MemFs::default()
+        };
+        let tree = Tree::new(Path::new("/"), SortOrder::default(), &fs).unwrap();
+        let mut app = App::new(
+            tree,
+            GlyphSet::Nerd,
+            Sections {
+                keymap: keymap(""),
+                feed: ui::Feed::default(),
+            },
+        );
+
+        feed(&mut app, "-", &fs);
+
+        assert_eq!(app.root(), Path::new("/"));
+        assert_eq!((app.cursor(), app.rows().len()), (0, 1));
+    }
+
+    #[test]
+    fn expanding_and_re_rooting_queue_new_scans() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+
+        feed(&mut app, "6jzo", &fs);
+        assert!(!app.take_scan_requests().is_empty());
+
+        feed(&mut app, "-", &fs);
+        assert!(!app.take_scan_requests().is_empty());
+    }
+
+    #[test]
     fn a_remapped_key_moves_and_the_old_one_does_not() {
         let mut app = app_with_config("[keymap]\ndown = [\"<C-n>\"]\n");
         app.set_viewport(5);
 
-        feed(&mut app, "j");
+        feed(&mut app, "j", &MemFs::default());
         assert_eq!(app.cursor(), 0);
 
-        feed(&mut app, "<C-n>");
+        feed(&mut app, "<C-n>", &MemFs::default());
         assert_eq!(app.cursor(), 1);
     }
 
@@ -444,11 +613,19 @@ mod tests {
         let mut app = app();
 
         assert_eq!(
-            flow_for_input(&mut app, &press(KeyCode::Char('q'), KeyModifiers::NONE)),
+            flow_for_input(
+                &mut app,
+                &press(KeyCode::Char('q'), KeyModifiers::NONE),
+                &MemFs::default()
+            ),
             Flow::Quit
         );
         assert_eq!(
-            flow_for_input(&mut app, &press(KeyCode::Char('c'), KeyModifiers::CONTROL)),
+            flow_for_input(
+                &mut app,
+                &press(KeyCode::Char('c'), KeyModifiers::CONTROL),
+                &MemFs::default()
+            ),
             Flow::Quit
         );
     }
@@ -458,11 +635,19 @@ mod tests {
         let mut app = app_with_config("[keymap]\nquit = [\"x\"]\n");
 
         assert_eq!(
-            flow_for_input(&mut app, &press(KeyCode::Char('x'), KeyModifiers::NONE)),
+            flow_for_input(
+                &mut app,
+                &press(KeyCode::Char('x'), KeyModifiers::NONE),
+                &MemFs::default()
+            ),
             Flow::Quit
         );
         assert_eq!(
-            flow_for_input(&mut app, &press(KeyCode::Char('q'), KeyModifiers::NONE)),
+            flow_for_input(
+                &mut app,
+                &press(KeyCode::Char('q'), KeyModifiers::NONE),
+                &MemFs::default()
+            ),
             Flow::Continue
         );
     }
@@ -470,7 +655,7 @@ mod tests {
     #[test]
     fn resize_redraws() {
         assert_eq!(
-            flow_for_input(&mut app(), &Event::Resize(80, 24)),
+            flow_for_input(&mut app(), &Event::Resize(80, 24), &MemFs::default()),
             Flow::Redraw
         );
     }
@@ -487,10 +672,17 @@ mod tests {
         let mut app = app();
 
         assert_eq!(
-            flow_for_input(&mut app, &press(KeyCode::Char('c'), KeyModifiers::NONE)),
+            flow_for_input(
+                &mut app,
+                &press(KeyCode::Char('c'), KeyModifiers::NONE),
+                &MemFs::default()
+            ),
             Flow::Continue
         );
-        assert_eq!(flow_for_input(&mut app, &release), Flow::Continue);
+        assert_eq!(
+            flow_for_input(&mut app, &release, &MemFs::default()),
+            Flow::Continue
+        );
     }
 
     #[test]

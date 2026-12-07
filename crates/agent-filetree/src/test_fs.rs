@@ -90,12 +90,17 @@ const MINUTE: u64 = 60;
 const HOUR: u64 = 60 * MINUTE;
 const DAY: u64 = 24 * HOUR;
 
-/// A small repo with every symlink state, both instruction-file cases, an ignored and a
-/// modified file, and every scan state.
-pub fn fixture() -> Tree {
+/// The listings [`fixture`] is built from; `/work` and `docs` stay unread until a test
+/// re-roots or expands.
+pub fn fixture_fs() -> MemFs {
     let root = Path::new(ROOT);
-    let fs = MemFs {
+    MemFs {
         dirs: HashMap::from([
+            (
+                PathBuf::from("/work"),
+                vec![dir("agent-filetree", 2 * HOUR), dir("other", DAY)],
+            ),
+            (root.join("docs"), vec![file("config.md", 1_200, 3 * DAY)]),
             (
                 root.to_path_buf(),
                 vec![
@@ -131,7 +136,14 @@ pub fn fixture() -> Tree {
             (root.join("link-out"), Some(PathBuf::from("/etc/hosts"))),
             (root.join("link-broken"), None),
         ]),
-    };
+    }
+}
+
+/// A small repo with every symlink state, both instruction-file cases, an ignored and a
+/// modified file, and every scan state.
+pub fn fixture() -> Tree {
+    let root = Path::new(ROOT);
+    let fs = fixture_fs();
 
     let mut tree = Tree::new(root, SortOrder::default(), &fs).unwrap();
     tree.expand(tree.find(Path::new("crates")).unwrap(), &fs)

@@ -180,6 +180,17 @@ impl Tree {
         &self.nodes[id.0]
     }
 
+    /// The folder holding the node; `None` only for the root.
+    #[must_use]
+    pub fn parent(&self, id: NodeId) -> Option<NodeId> {
+        self.node(id).parent
+    }
+
+    #[must_use]
+    pub fn sort(&self) -> SortOrder {
+        self.sort
+    }
+
     /// The node's absolute path: `root()` joined with its root-relative path.
     #[must_use]
     pub fn path(&self, id: NodeId) -> PathBuf {

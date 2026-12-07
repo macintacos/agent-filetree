@@ -3,6 +3,7 @@
 use std::num::NonZeroUsize;
 
 use agent_filetree::keymap::Action;
+use agent_filetree::tree::{Fs, Tree};
 
 use super::{App, Flow};
 
@@ -54,6 +55,24 @@ pub const SCROLL_UP: Action = Action {
     group: "Move",
     description: "scroll up",
 };
+pub const CLOSE_NODE: Action = Action {
+    name: "close_node",
+    default_keys: &["h"],
+    group: "Tree",
+    description: "collapse, or go to the parent",
+};
+pub const OPEN: Action = Action {
+    name: "open",
+    default_keys: &["l", "<CR>"],
+    group: "Tree",
+    description: "expand the folder",
+};
+pub const NAVIGATE_UP: Action = Action {
+    name: "navigate_up",
+    default_keys: &["-"],
+    group: "Tree",
+    description: "root one folder up",
+};
 /// The key actions this module performs.
 pub const ACTIONS: &[&Action] = &[
     &DOWN,
@@ -64,10 +83,19 @@ pub const ACTIONS: &[&Action] = &[
     &HALF_PAGE_UP,
     &SCROLL_DOWN,
     &SCROLL_UP,
+    &CLOSE_NODE,
+    &OPEN,
+    &NAVIGATE_UP,
 ];
 
-/// Performs `action` when it is one of this module's, with `count` applied as a row count.
-pub(super) fn perform(app: &mut App, action: &Action, count: Option<NonZeroUsize>) -> Option<Flow> {
+/// Performs `action` when it is one of this module's; movement applies `count` as a row
+/// count, and the tree actions ignore it.
+pub(super) fn perform(
+    app: &mut App,
+    action: &Action,
+    count: Option<NonZeroUsize>,
+    fs: &impl Fs,
+) -> Option<Flow> {
     let n = count.map(NonZeroUsize::get);
     let half_page = n.unwrap_or((app.viewport / 2).max(1));
     match action {
@@ -94,6 +122,9 @@ pub(super) fn perform(app: &mut App, action: &Action, count: Option<NonZeroUsize
             app.offset = app.offset.saturating_sub(n.unwrap_or(1));
             app.cursor = app.cursor.min(app.offset + app.viewport - 1);
         }
+        a if a == &CLOSE_NODE => app.close_node(),
+        a if a == &OPEN => app.open(fs),
+        a if a == &NAVIGATE_UP => app.navigate_up(fs),
         _ => return None,
     }
 
@@ -109,13 +140,52 @@ impl App {
         self.keep_cursor_in_view();
     }
 
+    /// Collapses the expanded folder under the cursor, or else moves to its parent folder.
+    fn close_node(&mut self) {
+        let Some(id) = self.cursor_node() else { return };
+        if self.tree.node(id).is_expanded() {
+            self.tree.collapse(id);
+            self.refresh_rows(Some(id));
+        } else {
+            self.refresh_rows(self.tree.parent(id));
+        }
+    }
+
+    pub(super) fn open(&mut self, fs: &impl Fs) {
+        let Some(id) = self.cursor_node() else { return };
+        self.expand(id, fs);
+        self.refresh_rows(Some(id));
+    }
+
+    /// Re-roots the tree one folder up with the cursor on the old root; the old tree's
+    /// expansion and git statuses are not carried over.
+    // ponytail: graft the old subtree if users miss its expansion.
+    fn navigate_up(&mut self, fs: &impl Fs) {
+        let old_root = self.tree.root().to_path_buf();
+        let Some(parent) = old_root.parent() else {
+            return;
+        };
+
+        let tree = match Tree::new(parent, self.tree.sort(), fs) {
+            Ok(tree) => tree,
+            Err(error) => {
+                tracing::warn!(path = %parent.display(), %error, "listing a folder failed");
+                return;
+            }
+        };
+        let keep = tree.find(&old_root);
+        self.tree = tree;
+
+        self.refresh_rows(keep);
+    }
+
     /// The largest offset that leaves no blank space below the last row.
     fn max_offset(&self) -> usize {
         self.rows.len().saturating_sub(self.viewport)
     }
 
     /// Clamps the cursor to the rows, then scrolls the least needed to show it.
-    fn keep_cursor_in_view(&mut self) {
+    pub(super) fn keep_cursor_in_view(&mut self) {
         self.cursor = self.cursor.min(self.rows.len().saturating_sub(1));
         self.offset = self
             .offset

@@ -482,6 +482,28 @@ mod tests {
         last
     }
 
+    #[test]
+    fn press_matches_the_events_a_terminal_sends() {
+        let cases = [
+            ("", KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
+            (
+                "[keymap]\nquit = [\"G\"]\n",
+                KeyEvent::new(KeyCode::Char('G'), KeyModifiers::SHIFT),
+            ),
+            (
+                "[keymap]\nquit = [\"<S-Tab>\"]\n",
+                KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT),
+            ),
+        ];
+        for case @ (config, event) in cases {
+            let keymap = keymap(config).unwrap();
+
+            let fired = keymap.press(&mut Pending::default(), &event);
+
+            assert_eq!(fired, Some(self::fired(&QUIT, None)), "{case:?}");
+        }
+    }
+
     fn fired(action: &'static Action, count: Option<usize>) -> Fired {
         Fired {
             action,
