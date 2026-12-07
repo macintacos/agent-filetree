@@ -35,6 +35,10 @@ and draws each frame.
   and `relist` call `Fs::read_dir` synchronously so `reveal` can return a row and the
   watcher's batches list each changed folder that shows; recursive walks go through
   `Scanner`.
+- **Guard I/O may run on the loop.** `event_loop::submit_guards` runs `guards::open` on
+  each re-root, one `git rev-parse` and a small file read, and `guards::toggle` on each
+  `x`, one small file write and rename. Both are rare and small; the `ponytail:` note on
+  `submit_guards` names the move to a worker thread if a slow disk or git stalls the UI.
 - **Always restore the terminal.** Every exit path, including errors and panics, calls
   `ratatui::try_restore()` so the user's shell gets its normal mode back. Never
   `restore()`, which panics once the pane is gone.

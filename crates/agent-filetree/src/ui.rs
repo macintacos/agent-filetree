@@ -15,6 +15,7 @@ use std::path::Path;
 use std::time::SystemTime;
 
 use agent_filetree::git_status::{Branch, Head};
+use agent_filetree::guards::{Change, GuardError};
 use agent_filetree::keymap::Keymap;
 use agent_filetree::opencode::{ConnectionState, ContextError, TESTED_VERSION};
 use agent_filetree::preview::PreviewPosition;
@@ -87,7 +88,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     draw_tree(frame, app, tree, now);
     draw_feed(frame, app, feed, now);
 
-    let footer = match status_line(app.marks().len(), app.attached_files(), app.notice()) {
+    let footer = match status_line(Counts::of(app), app.notice()) {
         Some(status) => {
             let width = u16::try_from(status.width()).unwrap_or(u16::MAX);
             let [left, right] =
@@ -160,7 +161,8 @@ fn line_context(app: &App, now: SystemTime) -> LineContext<'_> {
     }
 }
 
-/// Draws the tree in `area`, with the shown family's badges.
+/// Draws the tree in `area`, with the shown family's badges, the root's guard locks and any
+/// denied edit's flash.
 fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
     frame.render_widget(
         TreeView {
@@ -174,6 +176,8 @@ fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
             marks: app.marks(),
             repo: app.repo(),
             badges: app.shown_family().map(|family| &family.badges),
+            guards: app.guards(),
+            flash: app.flashed(now),
         },
         area,
     );
@@ -370,16 +374,39 @@ fn short_id(id: &str) -> String {
     id.chars().skip(skip).collect()
 }
 
-/// The footer's right-hand status: the mark count, shaded like marked rows, the files
-/// attached as context, then the notice; `None` when there is none of them.
-fn status_line(
+/// The counts the footer shows.
+#[derive(Debug, Clone, Copy, Default)]
+struct Counts {
     marked: usize,
+    guarded: usize,
+    /// Files attached as context to the focused session; `None` without one.
     attached: Option<usize>,
-    notice: Option<Notice>,
-) -> Option<Line<'static>> {
+}
+
+impl Counts {
+    fn of(app: &App) -> Self {
+        Self {
+            marked: app.marks().len(),
+            guarded: app.guards().map_or(0, |guards| guards.paths.len()),
+            attached: app.attached_files(),
+        }
+    }
+}
+
+/// The footer's right-hand status: the mark count, shaded like marked rows, the guard count,
+/// the files attached as context, then the notice; `None` when there is none of them.
+fn status_line(counts: Counts, notice: Option<Notice>) -> Option<Line<'static>> {
+    let Counts {
+        marked,
+        guarded,
+        attached,
+    } = counts;
     let mut spans = Vec::new();
     if marked > 0 {
         spans.push(Span::styled(format!(" {marked} marked "), theme::MARKED));
+    }
+    if guarded > 0 {
+        spans.push(Span::styled(format!(" {guarded} guarded"), theme::GUARDED));
     }
     match attached {
         Some(1) => spans.push(Span::styled(" context: 1 file", theme::MUTED)),
@@ -409,10 +436,43 @@ fn status_line(
         Some(Notice::Copied(n)) => {
             spans.push(Span::styled(format!(" copied {n} paths"), theme::MUTED));
         }
+        Some(Notice::GuardsChanged(Change::Guarded(n))) => {
+            spans.push(Span::styled(
+                format!(" guarded {}", paths(n)),
+                theme::GUARDED,
+            ));
+        }
+        Some(Notice::GuardsChanged(Change::Unguarded(n))) => {
+            spans.push(Span::styled(
+                format!(" unguarded {}", paths(n)),
+                theme::MUTED,
+            ));
+        }
+        Some(Notice::NothingToGuard) => spans.push(Span::styled(
+            " guards not changed: nothing here to guard",
+            theme::ERROR,
+        )),
+        Some(Notice::GuardFailed(error)) => {
+            let text = match error {
+                GuardError::Invalid => " guards not changed: the guard file is invalid",
+                GuardError::Unavailable => " guards not changed: can't read them here",
+                GuardError::NotSaved => " guards not saved",
+            };
+            spans.push(Span::styled(text, theme::ERROR));
+        }
         None => {}
     }
 
     (!spans.is_empty()).then(|| Line::from(spans))
+}
+
+/// `n` paths, as "1 path" or "n paths".
+fn paths(n: usize) -> String {
+    if n == 1 {
+        "1 path".to_owned()
+    } else {
+        format!("{n} paths")
+    }
 }
 
 /// The help and quit actions' first keys and names, leaving out one with no key.
@@ -491,9 +551,12 @@ mod tests {
     use ratatui_image::picker::{Picker, ProtocolType};
 
     use super::{
-        ConnectionState, TESTED_VERSION, draw, header_labels, root_name, split, status_line, theme,
+        ConnectionState, Counts, TESTED_VERSION, draw, header_labels, root_name, split,
+        status_line, theme,
     };
+    use agent_filetree::guards::{Change, GuardError, Guards};
     use agent_filetree::opencode::{ContextDone, ContextError, Followed, SessionIds, Target};
+    use agent_filetree_core::GuardPath;
 
     use crate::app::{
         App, AppEvent, Feed, Notice, Sections, actions, flow_for_event, flow_for_input,
@@ -716,7 +779,7 @@ mod tests {
     #[test]
     fn the_footer_counts_the_paths_a_yank_copied() {
         let text = |n| {
-            status_line(0, None, Some(Notice::Copied(n)))
+            status_line(Counts::default(), Some(Notice::Copied(n)))
                 .unwrap()
                 .to_string()
         };
@@ -726,8 +789,97 @@ mod tests {
     }
 
     #[test]
+    fn the_footer_counts_the_guarded_paths() {
+        let text = |guarded| {
+            status_line(
+                Counts {
+                    guarded,
+                    ..Counts::default()
+                },
+                None,
+            )
+            .unwrap()
+            .to_string()
+        };
+
+        assert_eq!(text(1).trim(), "1 guarded");
+        assert_eq!(text(3).trim(), "3 guarded");
+    }
+
+    #[test]
+    fn the_footer_says_what_a_guard_toggle_did() {
+        let text = |notice| {
+            status_line(Counts::default(), Some(notice))
+                .unwrap()
+                .to_string()
+        };
+
+        assert_eq!(
+            text(Notice::GuardsChanged(Change::Guarded(1))).trim(),
+            "guarded 1 path"
+        );
+        assert_eq!(
+            text(Notice::GuardsChanged(Change::Guarded(2))).trim(),
+            "guarded 2 paths"
+        );
+        assert_eq!(
+            text(Notice::GuardsChanged(Change::Unguarded(1))).trim(),
+            "unguarded 1 path"
+        );
+        assert_eq!(
+            text(Notice::GuardFailed(GuardError::Invalid)).trim(),
+            "guards not changed: the guard file is invalid"
+        );
+        assert_eq!(
+            text(Notice::GuardFailed(GuardError::Unavailable)).trim(),
+            "guards not changed: can't read them here"
+        );
+        assert_eq!(
+            text(Notice::GuardFailed(GuardError::NotSaved)).trim(),
+            "guards not saved"
+        );
+        assert_eq!(
+            text(Notice::NothingToGuard).trim(),
+            "guards not changed: nothing here to guard"
+        );
+    }
+
+    #[test]
+    fn draws_the_guard_count_in_the_footer() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app(test_fs::fixture());
+        app.guards_opened(Ok(Guards {
+            dir: PathBuf::from(test_fs::ROOT),
+            prefix: PathBuf::new(),
+            file: PathBuf::from("/state/g.json"),
+            paths: ["README.md", "crates"]
+                .map(|p| GuardPath::try_from(p.to_owned()).unwrap())
+                .into(),
+        }));
+        flow_for_input(
+            &mut app,
+            &Event::Key(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::NONE)),
+            &fs,
+        );
+
+        let terminal = render_at(&mut app, 48);
+
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
     fn the_footer_counts_the_files_attached_as_context() {
-        let text = |n| status_line(0, Some(n), None).unwrap().to_string();
+        let text = |n| {
+            status_line(
+                Counts {
+                    attached: Some(n),
+                    ..Counts::default()
+                },
+                None,
+            )
+            .unwrap()
+            .to_string()
+        };
 
         assert_eq!(text(1).trim(), "context: 1 file");
         assert_eq!(text(3).trim(), "context: 3 files");
@@ -735,7 +887,11 @@ mod tests {
 
     #[test]
     fn the_footer_says_why_context_did_not_reach_the_agent() {
-        let text = |notice| status_line(0, None, Some(notice)).unwrap().to_string();
+        let text = |notice| {
+            status_line(Counts::default(), Some(notice))
+                .unwrap()
+                .to_string()
+        };
 
         assert_eq!(
             text(Notice::NoSession).trim(),
@@ -798,7 +954,7 @@ mod tests {
     fn footer_shows_the_remapped_quit_key() {
         let terminal = render(&mut app_with_config(
             test_fs::fixture(),
-            "[keymap]\nquit = [\"x\"]\n",
+            "[keymap]\nquit = [\"x\"]\ntoggle_guard = []\n",
         ));
 
         let text = terminal.backend().to_string();

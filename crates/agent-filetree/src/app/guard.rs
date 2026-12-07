@@ -1,0 +1,277 @@
+//! Guarding the marked paths, or the cursor row's, from agent edits.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use agent_filetree::guards::{Change, GuardError, GuardToggle, Guards};
+use agent_filetree::keymap::Action;
+use agent_filetree_core::{Activity, GuardPath, Phase};
+
+use super::{App, Flow, Notice};
+
+const TOGGLE_GUARD: Action = Action {
+    name: "toggle_guard",
+    default_keys: &["x"],
+    group: "Marks",
+    description: "guard or unguard from edits",
+};
+/// How long a denied edit's row flashes.
+pub(super) const FLASH: Duration = Duration::from_secs(2);
+/// The key actions this module performs.
+pub(super) const ACTIONS: &[&Action] = &[&TOGGLE_GUARD];
+
+/// Performs `action` when it is one of this module's.
+pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
+    if action != &TOGGLE_GUARD {
+        return None;
+    }
+    app.toggle_guard();
+
+    Some(Flow::Redraw)
+}
+
+impl App {
+    /// The tree root to open guards for, once per request.
+    pub fn take_guards_request(&mut self) -> Option<PathBuf> {
+        self.guards_request.take()
+    }
+
+    /// Folds an open's result into the app; a failure shows no notice, only missing locks.
+    pub fn guards_opened(&mut self, opened: Result<Guards, GuardError>) {
+        self.guards = opened;
+    }
+
+    /// The toggle the last `x` queued, handed over once.
+    pub fn take_guard_toggle(&mut self) -> Option<GuardToggle> {
+        self.guard_toggle.take()
+    }
+
+    /// Folds a toggle's result into the guards and the footer's notice.
+    pub fn guards_toggled(&mut self, toggled: Result<(BTreeSet<GuardPath>, Change), GuardError>) {
+        self.notice = Some(toggled.map_or_else(Notice::GuardFailed, |(paths, change)| {
+            if let Ok(guards) = &mut self.guards {
+                guards.paths = paths;
+            }
+            Notice::GuardsChanged(change)
+        }));
+    }
+
+    /// The rows denied edits flash at `now`.
+    pub fn flashed(&self, now: SystemTime) -> Vec<&Path> {
+        self.flash
+            .iter()
+            .filter(|(_, until)| now < *until)
+            .map(|(path, _)| path.as_path())
+            .collect()
+    }
+
+    /// Flashes, for `FLASH` after each denial, the nearest loaded or shown ghost row of every
+    /// denied path under the root, so an old Backfilled denial ends before it is drawn. Flashes
+    /// that had ended by the batch's newest denial are dropped.
+    pub(super) fn flash_denied(&mut self, batch: &[Activity]) {
+        let denied: Vec<&Activity> = batch.iter().filter(|a| a.phase == Phase::Denied).collect();
+        let Some(newest_ms) = denied.iter().map(|a| a.at).max() else {
+            return;
+        };
+
+        let newest_denial = UNIX_EPOCH + Duration::from_millis(newest_ms);
+        self.flash.retain(|(_, until)| *until > newest_denial);
+
+        let tree = &self.tree;
+        let shown = &self.rows;
+        let is_row = |p: &Path| {
+            tree.find(p).is_some() || shown.iter().any(|r| r.ghost && tree.path(r.id) == p)
+        };
+        let denied_rows = denied.iter().flat_map(|a| {
+            a.paths.iter().filter_map(move |path| {
+                let row = path.ancestors().find(|p| is_row(p))?;
+                Some((row.to_path_buf(), ends(a.at)))
+            })
+        });
+        self.flash.extend(denied_rows);
+    }
+
+    /// The root's guards; `None` until opened or when they could not be.
+    pub fn guards(&self) -> Option<&Guards> {
+        self.guards.as_ref().ok()
+    }
+
+    fn toggle_guard(&mut self) {
+        let guards = match &self.guards {
+            Ok(guards) => guards,
+            Err(error) => {
+                self.notice = Some(Notice::GuardFailed(*error));
+                return;
+            }
+        };
+        let picked = self.picked_paths();
+        if picked.is_empty() {
+            return;
+        }
+
+        let entries: Vec<GuardPath> = picked.iter().filter_map(|p| guards.entry(p)).collect();
+        if entries.is_empty() {
+            self.notice = Some(Notice::NothingToGuard);
+            return;
+        }
+        self.guard_toggle = Some(GuardToggle {
+            file: guards.file.clone(),
+            entries,
+        });
+    }
+}
+
+/// When a flash for a denial at `at` milliseconds ends.
+fn ends(at: u64) -> SystemTime {
+    UNIX_EPOCH + Duration::from_millis(at) + FLASH
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::tests::{app, feed};
+    use crate::test_fs::{self, ROOT};
+
+    fn guard_path(path: &str) -> GuardPath {
+        GuardPath::try_from(path.to_owned()).unwrap()
+    }
+
+    fn opened(paths: &[&str]) -> App {
+        let mut app = app();
+        app.guards_opened(Ok(Guards {
+            dir: PathBuf::from(ROOT),
+            prefix: PathBuf::new(),
+            file: PathBuf::from("/state/g.json"),
+            paths: paths.iter().map(|&p| guard_path(p)).collect(),
+        }));
+        app
+    }
+
+    fn queued(app: &mut App) -> Option<Vec<GuardPath>> {
+        app.take_guard_toggle().map(|job| {
+            assert_eq!(job.file, Path::new("/state/g.json"));
+            job.entries
+        })
+    }
+
+    #[test]
+    fn x_queues_the_cursor_row() {
+        let fs = test_fs::fixture_fs();
+        let mut app = opened(&[]);
+
+        feed(&mut app, "5jx", &fs);
+
+        assert_eq!(
+            queued(&mut app),
+            Some(vec![guard_path("crates/Cargo.toml")])
+        );
+        assert_eq!(app.take_guard_toggle(), None);
+    }
+
+    #[test]
+    fn x_queues_every_marked_row() {
+        let fs = test_fs::fixture_fs();
+        let mut app = opened(&[]);
+
+        feed(&mut app, "5jvkvGx", &fs);
+
+        assert_eq!(
+            queued(&mut app),
+            Some(vec![
+                guard_path("crates/Cargo.toml"),
+                guard_path("crates/core/lib.rs")
+            ])
+        );
+    }
+
+    #[test]
+    fn without_guards_x_says_why() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+
+        feed(&mut app, "x", &fs);
+
+        assert_eq!(app.take_guard_toggle(), None);
+        assert_eq!(
+            app.notice(),
+            Some(Notice::GuardFailed(GuardError::Unavailable))
+        );
+
+        app.guards_opened(Err(GuardError::Invalid));
+        feed(&mut app, "x", &fs);
+
+        assert_eq!(app.take_guard_toggle(), None);
+        assert_eq!(app.notice(), Some(Notice::GuardFailed(GuardError::Invalid)));
+    }
+
+    #[test]
+    fn a_failed_open_shows_no_notice() {
+        let mut app = app();
+
+        app.guards_opened(Err(GuardError::Invalid));
+
+        assert_eq!(app.notice(), None);
+    }
+
+    #[test]
+    fn marks_outside_the_root_are_skipped() {
+        let fs = test_fs::fixture_fs();
+        let mut app = opened(&[]);
+        feed(&mut app, "5jv", &fs);
+        app.guards = app.guards.map(|g| Guards {
+            dir: PathBuf::from("/elsewhere"),
+            ..g
+        });
+
+        feed(&mut app, "x", &fs);
+
+        assert_eq!(app.take_guard_toggle(), None);
+        assert_eq!(app.notice(), Some(Notice::NothingToGuard));
+    }
+
+    #[test]
+    fn a_toggle_updates_the_guards_and_the_notice() {
+        let mut app = opened(&[]);
+
+        app.guards_toggled(Ok((BTreeSet::from([guard_path("a")]), Change::Guarded(1))));
+
+        assert_eq!(
+            app.guards().unwrap().paths,
+            BTreeSet::from([guard_path("a")])
+        );
+        assert_eq!(
+            app.notice(),
+            Some(Notice::GuardsChanged(Change::Guarded(1)))
+        );
+    }
+
+    #[test]
+    fn a_failed_save_keeps_the_old_guards() {
+        let mut app = opened(&["a"]);
+
+        app.guards_toggled(Err(GuardError::NotSaved));
+
+        assert_eq!(
+            app.guards().unwrap().paths,
+            BTreeSet::from([guard_path("a")])
+        );
+        assert_eq!(
+            app.notice(),
+            Some(Notice::GuardFailed(GuardError::NotSaved))
+        );
+    }
+
+    #[test]
+    fn guards_are_requested_at_start_and_after_a_re_root() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        let crates = Path::new(ROOT).join("crates");
+
+        assert_eq!(app.take_guards_request(), Some(PathBuf::from(ROOT)));
+        assert_eq!(app.take_guards_request(), None);
+        app.re_root(&crates, None, &fs);
+
+        assert_eq!(app.take_guards_request(), Some(crates));
+    }
+}

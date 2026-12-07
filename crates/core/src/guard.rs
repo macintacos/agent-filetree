@@ -37,9 +37,15 @@ impl From<GuardFile> for GuardFileJson {
 }
 
 /// A worktree-relative, `/`-separated path with no empty, `.` or `..` segment.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct GuardPath(String);
+
+impl std::borrow::Borrow<str> for GuardPath {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
 
 impl GuardPath {
     #[must_use]

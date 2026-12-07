@@ -387,7 +387,7 @@ mod tests {
         feed(&mut app, "V100J", &fs);
         assert_eq!(app.notice(), Some(Notice::MarkLimit));
 
-        let flow = feed(&mut app, "x", &fs);
+        let flow = feed(&mut app, "Z", &fs);
 
         assert_eq!(flow, Flow::Redraw);
         assert_eq!(app.notice(), None);

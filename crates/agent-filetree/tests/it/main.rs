@@ -8,6 +8,7 @@ mod follower;
 mod git_diff;
 mod git_status;
 mod grep;
+mod guards;
 mod lifecycle;
 mod opencode;
 mod preview;

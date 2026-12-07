@@ -1,10 +1,13 @@
 //! The agent-filetree companion's library: the models its terminal UI renders, the agent
 //! adapters that feed them, the theme tokens it draws with, the config and keymap it reads at
 //! startup, the watcher that reports outside changes, the launches that open a node outside
-//! it, the recent folders the jump picker offers, and the git status and diffs it reads.
+//! it, the recent folders the jump picker offers, the git status and diffs it reads, and the
+//! guard files that keep the agent from editing paths.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
 
 use nix::errno::Errno;
 use nix::sys::signal::kill;
@@ -16,6 +19,7 @@ pub mod focus;
 pub mod git_diff;
 pub mod git_status;
 pub mod grep;
+pub mod guards;
 pub mod keymap;
 pub mod launch;
 pub mod opencode;
@@ -52,9 +56,48 @@ pub fn state_home(xdg_state_home: Option<OsString>, home: Option<OsString>) -> O
         })
 }
 
+/// Writes `contents` to `file` through a temp file in the same folder and a rename, so a
+/// reader sees the old bytes or the new ones, never a part; creates the folder.
+///
+/// # Errors
+///
+/// When the folder cannot be created or the write or rename fails; the temp file is removed.
+pub fn write_atomic(file: &Path, contents: &[u8]) -> io::Result<()> {
+    if let Some(parent) = file.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let temp = file.with_added_extension(format!("{}.tmp", std::process::id()));
+    // sync before the rename, or a crash can leave the renamed file empty
+    fs::File::create(&temp)
+        .and_then(|mut out| {
+            io::Write::write_all(&mut out, contents)?;
+            out.sync_all()
+        })
+        .and_then(|()| fs::rename(&temp, file))
+        .inspect_err(|_| {
+            let _ = fs::remove_file(&temp);
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn write_atomic_replaces_the_file_and_leaves_no_temp() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("state/file.json");
+
+        write_atomic(&file, b"first").unwrap();
+        write_atomic(&file, b"second").unwrap();
+
+        assert_eq!(std::fs::read(&file).unwrap(), b"second");
+        let names: Vec<_> = std::fs::read_dir(temp.path().join("state"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["file.json"]);
+    }
 
     #[test]
     fn only_esrch_means_the_process_is_gone() {

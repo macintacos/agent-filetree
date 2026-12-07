@@ -1,7 +1,5 @@
 //! Sending the marked paths, or the cursor row's, to the focused session as context.
 
-use std::path::{Path, PathBuf};
-
 use agent_filetree::keymap::Action;
 use agent_filetree::opencode::{ContextDone, ContextJob, context_entry};
 
@@ -65,11 +63,7 @@ impl App {
             self.notice = Some(Notice::NoSession);
             return;
         };
-        let paths: Vec<PathBuf> = if self.marks.is_empty() {
-            self.row_path(self.cursor()).into_iter().collect()
-        } else {
-            self.marks.iter().map(Path::to_path_buf).collect()
-        };
+        let paths = self.picked_paths();
         if paths.is_empty() {
             return;
         }
@@ -94,6 +88,8 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use std::path::{Path, PathBuf};
+
     use agent_filetree::opencode::{ContextError, Followed, SessionIds, Target};
     use agent_filetree::tree::{SortOrder, Tree};
 

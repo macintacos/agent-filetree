@@ -11,8 +11,8 @@ use agent_filetree_core::{Activity, Kind, Phase};
 use super::{App, Flow, Focused};
 
 /// Re-roots on a new session's directory and shows its family, folds Activity into the
-/// store and relists the folders it rescans, ends calls whose events may be lost, and marks a
-/// family whose Backfill left older calls out.
+/// store, flashes the rows of denied edits and relists the folders it rescans, ends calls
+/// whose events may be lost, and marks a family whose Backfill left older calls out.
 pub(super) fn followed(app: &mut App, followed: Followed, fs: &impl Fs) -> Flow {
     match followed {
         Followed::Target(target) => {
@@ -24,6 +24,7 @@ pub(super) fn followed(app: &mut App, followed: Followed, fs: &impl Fs) -> Flow 
                 app.store.apply(activity);
             }
             tracing::debug!(calls = batch.len(), "folded activity into the store");
+            app.flash_denied(&batch);
 
             if batch.iter().any(changes_git) {
                 app.request_git();
@@ -107,11 +108,13 @@ fn show(app: &mut App, target: Target, fs: &impl Fs) {
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     use agent_filetree::opencode::SessionIds;
     use agent_filetree_core::{Agent, Gap, Outcome};
 
     use super::*;
+    use crate::app::guard::FLASH;
     use crate::app::tests::app;
     use crate::app::{AppEvent, flow_for_event};
     use crate::test_fs::{self, ROOT};
@@ -246,6 +249,129 @@ mod tests {
 
             assert_eq!(app.take_git_request().is_some(), asks, "{kind:?} {phase:?}");
         }
+    }
+
+    const REASON: &str = "agent-filetree: src/a.rs is guarded; ask the user before changing it";
+
+    fn denied(path: PathBuf, at: u64) -> Followed {
+        Followed::Activity(vec![Activity {
+            paths: vec![path],
+            reason: Some(REASON.into()),
+            at,
+            ..activity(Kind::Write, Phase::Denied)
+        }])
+    }
+
+    #[test]
+    fn a_denied_edit_flashes_its_row_until_it_ends() {
+        let mut app = app();
+        let path = Path::new(ROOT).join("modified.rs");
+        let at = 1_700_000_000_000;
+        let start = UNIX_EPOCH + Duration::from_millis(at);
+
+        follow(&mut app, denied(path.clone(), at));
+
+        assert_eq!(app.flashed(start), [path.as_path()]);
+        assert!(app.is_animating(start));
+        assert_eq!(app.flashed(start + FLASH), [] as [&Path; 0]);
+        assert!(!app.is_animating(start + FLASH));
+        let feed = &app.store.family("ses_a").unwrap().feed;
+        assert_eq!(
+            feed.back().unwrap().outcome,
+            Outcome::Denied {
+                reason: Some(REASON.into())
+            }
+        );
+    }
+
+    #[test]
+    fn a_denial_outside_the_root_does_not_flash() {
+        let mut app = app();
+        let at = 1_700_000_000_000;
+
+        follow(&mut app, denied(PathBuf::from("/elsewhere/a.rs"), at));
+
+        assert_eq!(
+            app.flashed(UNIX_EPOCH + Duration::from_millis(at)),
+            [] as [&Path; 0]
+        );
+    }
+
+    #[test]
+    fn a_backfilled_denial_does_not_flash() {
+        let mut app = app();
+
+        follow(&mut app, denied(Path::new(ROOT).join("modified.rs"), 1_000));
+
+        assert_eq!(app.flashed(SystemTime::now()), [] as [&Path; 0]);
+    }
+
+    #[test]
+    fn a_backfilled_denial_released_with_live_calls_does_not_flash() {
+        let mut app = app();
+        let now = SystemTime::now();
+        let at = u64::try_from(now.duration_since(UNIX_EPOCH).unwrap().as_millis()).unwrap();
+        let Followed::Activity(mut batch) = denied(Path::new(ROOT).join("modified.rs"), 1_000)
+        else {
+            unreachable!()
+        };
+        batch.push(Activity {
+            at,
+            ..activity(Kind::Read, Phase::Succeeded)
+        });
+
+        follow(&mut app, Followed::Activity(batch));
+
+        assert_eq!(app.flashed(now), [] as [&Path; 0]);
+    }
+
+    #[test]
+    fn a_later_denial_keeps_an_earlier_flash_to_its_own_end() {
+        let mut app = app();
+        let first = Path::new(ROOT).join("modified.rs");
+        let second = Path::new(ROOT).join("README.md");
+        let at = 1_700_000_000_000;
+        let start = UNIX_EPOCH + Duration::from_millis(at);
+
+        follow(&mut app, denied(first.clone(), at));
+        follow(&mut app, denied(second.clone(), at + 1_000));
+
+        assert_eq!(
+            app.flashed(start + Duration::from_millis(1_500)),
+            [first.as_path(), second.as_path()]
+        );
+        assert_eq!(app.flashed(start + FLASH), [second.as_path()]);
+    }
+
+    #[test]
+    fn a_denied_new_file_flashes_its_nearest_loaded_folder() {
+        let mut app = app();
+        let at = 1_700_000_000_000;
+
+        follow(
+            &mut app,
+            denied(Path::new(ROOT).join("crates/core/new.rs"), at),
+        );
+
+        assert_eq!(
+            app.flashed(UNIX_EPOCH + Duration::from_millis(at)),
+            [Path::new(ROOT).join("crates/core").as_path()]
+        );
+    }
+
+    #[test]
+    fn a_denied_edit_on_a_ghost_flashes_the_ghost_row() {
+        let mut app = app();
+        let gone = Path::new(ROOT).join("gone.rs");
+        let at = 1_700_000_000_000;
+        delete_gone(&mut app);
+
+        follow(&mut app, denied(gone.clone(), at));
+
+        assert_eq!(
+            app.flashed(UNIX_EPOCH + Duration::from_millis(at)),
+            [gone.as_path()]
+        );
     }
 
     #[test]

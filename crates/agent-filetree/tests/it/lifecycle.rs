@@ -281,7 +281,11 @@ fn quits_on_a_remapped_quit_key() {
     let config_home = tempfile::tempdir().unwrap();
     let config_dir = config_home.path().join("agent-filetree");
     fs::create_dir(&config_dir).unwrap();
-    fs::write(config_dir.join("config.toml"), "[keymap]\nquit = [\"x\"]\n").unwrap();
+    fs::write(
+        config_dir.join("config.toml"),
+        "[keymap]\nquit = [\"x\"]\ntoggle_guard = []\n",
+    )
+    .unwrap();
     let config_home = config_home.path().to_str().unwrap();
 
     assert_quits_and_restores(

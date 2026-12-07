@@ -59,6 +59,7 @@ feed_shorter = ["<C-w>-"]
 enter_feed = ["<C-w>j"]
 send_context = ["a"]
 clear_context = ["A"]
+toggle_guard = ["x"]
 help = ["?"]
 quit = ["q", "<C-c>"]
 
@@ -155,6 +156,7 @@ default keys:
 | `enter_feed` | `<C-w>j` | moves the keys to the feed, or back to the tree, showing a hidden feed first; while the feed holds the keys, `open` reveals the line's file, and `close_node`, `clear_marks`, `switch_region` and `quit` hand the keys back |
 | `send_context` | `a` | sends the marked paths, or else the cursor row's, to the focused OpenCode session as context, relative to its directory, after a second's pause |
 | `clear_context` | `A` | removes the context sent to the focused session |
+| `toggle_guard` | `x` | guards the marked paths, or else the cursor row's, from agent edits by writing the worktree's guard file; unguards them when every one is already guarded |
 | `help` | `?` | opens the help overlay, which lists every key action by group; any key closes it and does nothing else |
 | `quit` | `q`, `<C-c>` | leaves the companion |
 
@@ -200,6 +202,18 @@ holds context sent from this companion, the footer shows "context: N files". Whe
 or clear fails, the footer says why: "no session to send context to" on the home screen,
 or "context not updated:" followed by "OpenCode isn't running", "can't reach OpenCode" or
 "OpenCode answered" and the status code.
+
+`x` guards the marked paths, or else the cursor row's, so the guards plugin denies the
+agent's edits there; pressing it again when every one is guarded unguards them. A guarded
+row shows a lock after its name, dimmed on rows under a guarded folder, and the footer
+shows "N guarded". The footer then says "guarded N paths" or "unguarded N paths". When `x`
+fails, it says why instead: "guards not changed: the guard file is invalid", "guards not
+changed: can't read them here", "guards not saved" or "guards not changed: nothing here to
+guard". A guard file that can't be opened shows no count and no locks until `x` says why.
+When the agent's edit is denied, its row flashes for two seconds, or the nearest folder
+shown when the edit would have created a file, and the feed shows the reason. Guards live
+in the guards plugin's guard file, one per worktree outside the worktree, so they survive
+a companion restart.
 
 ## Jumping to a recent folder
 

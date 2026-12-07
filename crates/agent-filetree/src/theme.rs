@@ -63,6 +63,8 @@ pub struct Glyphs {
     pub link_arrow: &'static str,
     /// Marks an instruction file the agent loads.
     pub instruction: &'static str,
+    /// Marks a path guarded from agent edits.
+    pub lock: &'static str,
     /// One indent level.
     pub guide: &'static str,
     /// A scan still running.
@@ -160,6 +162,7 @@ static NERD: Glyphs = Glyphs {
     symlink: "\u{eaee}",       // nf-cod-file_symlink_file
     link_arrow: "\u{2192}",    // rightwards arrow
     instruction: "\u{f09d1}",  // nf-md-brain
+    lock: "\u{f023}",          // nf-fa-lock
     guide: "\u{2502}",         // box drawings light vertical
     pending: "\u{2026}",       // horizontal ellipsis
     ellipsis: "\u{2026}",      // horizontal ellipsis
@@ -221,6 +224,7 @@ static PLAIN: Glyphs = Glyphs {
     symlink: "\u{21aa}",       // rightwards arrow with hook
     link_arrow: "\u{2192}",    // rightwards arrow
     instruction: "\u{2726}",   // black four pointed star
+    lock: "\u{26bf}",          // squared key
     guide: "\u{2502}",         // box drawings light vertical
     pending: "\u{2026}",       // horizontal ellipsis
     ellipsis: "\u{2026}",      // horizontal ellipsis
@@ -257,6 +261,7 @@ static TEXT: Glyphs = Glyphs {
     symlink: "@",
     link_arrow: "->",
     instruction: "*",
+    lock: "#",
     guide: "|",
     pending: ".",
     ellipsis: "~",
@@ -331,6 +336,13 @@ pub const DIFF_DELETED: Style = Style::new().fg(Color::Red);
 pub const DIFF_HUNK: Style = Style::new().fg(Color::Cyan);
 /// A diff's file path, above its hunks.
 pub const DIFF_FILE: Style = Style::new().add_modifier(Modifier::BOLD);
+/// A guarded row's lock, the footer's guard count and guard notices.
+pub const GUARDED: Style = Style::new().fg(Color::LightMagenta);
+/// A row whose agent edit a guard just denied.
+pub const GUARD_FLASH: Style = Style::new()
+    .fg(Color::Black)
+    .bg(Color::Red)
+    .add_modifier(Modifier::BOLD);
 /// The branch row's branch glyph and name.
 pub const BRANCH: Style = Style::new().fg(Color::Magenta);
 /// The branch row's count of changed entries, coloured like a modified file.
@@ -519,6 +531,7 @@ mod tests {
             glyphs.symlink,
             glyphs.link_arrow,
             glyphs.instruction,
+            glyphs.lock,
             glyphs.guide,
             glyphs.pending,
             glyphs.ellipsis,
