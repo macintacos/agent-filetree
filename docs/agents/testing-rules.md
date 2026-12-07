@@ -22,8 +22,9 @@ repo root (added by EXC-2455), and the servers tests run against.
 ## Snapshots
 
 - **Snapshot views with insta.** Render each view with ratatui's `TestBackend` and
-  snapshot it with insta, Rust's snapshot-testing crate (EXC-2467). Review a changed
-  snapshot as you would changed code.
+  snapshot it with insta, Rust's snapshot-testing crate. `crates/agent-filetree/src/ui.rs`
+  shows the pattern and keeps its snapshots in `src/snapshots/`. Review a changed snapshot
+  as you would changed code.
 
 ## OpenCode in tests
 

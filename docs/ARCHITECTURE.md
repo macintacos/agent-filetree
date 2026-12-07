@@ -55,7 +55,14 @@ Phase 4 (EXC-2465). Setting guards from the tree lands in Phase 10 (EXC-2491).
 
 The binary the user runs in a split beside the OpenCode pane. It connects to the
 reporter's pane socket and to the OpenCode service, feeds the core, and renders the tree
-with ratatui. Its shell lands in Phase 5 (EXC-2467 to EXC-2470).
+with ratatui. `src/main.rs` wires a single tokio `select!` loop in `src/event_loop.rs`
+over terminal input, an `AppEvent` channel and a frame tick that runs only while something
+animates. SIGTERM, SIGHUP and the `--parent-pid` watch quit through that channel. A new
+event source adds an `AppEvent` variant, spawns its producer into the loop's `JoinSet`
+holding a `Sender` clone, and maps the variant in `flow_for_event`; a producer that fails
+ends the loop with an error. The log goes to
+`${XDG_STATE_HOME:-~/.local/state}/agent-filetree/logs/`. The rest of Phase 5 lands in
+EXC-2468 to EXC-2470.
 
 The `tree` module (`src/tree.rs` and `src/tree/`) holds the file tree model: it loads a
 folder's children as the folder expands, sorts them, expands and collapses all within

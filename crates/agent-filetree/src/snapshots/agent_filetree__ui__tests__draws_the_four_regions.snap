@@ -1,0 +1,16 @@
+---
+source: crates/agent-filetree/src/ui.rs
+expression: terminal.backend()
+---
+"agent-filetree                          "
+"No files yet                            "
+"                                        "
+"                                        "
+"                                        "
+"                                        "
+"No activity yet                         "
+"                                        "
+"                                        "
+"                                        "
+"                                        "
+"q quit                                  "
