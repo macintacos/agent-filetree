@@ -345,12 +345,13 @@ mod tests {
     #[test]
     fn brain_marks_agents_md_and_a_lone_claude_md() {
         let tree = test_fs::fixture();
-        let is = |path: &str| is_instruction_file(&tree, tree.find(Path::new(path)).unwrap());
+        let is_instruction =
+            |path: &str| is_instruction_file(&tree, tree.find(Path::new(path)).unwrap());
 
-        assert!(is("AGENTS.md"));
-        assert!(is("crates/core/CLAUDE.md"));
-        assert!(!is("CLAUDE.md"));
-        assert!(!is("README.md"));
+        assert!(is_instruction("AGENTS.md"));
+        assert!(is_instruction("crates/core/CLAUDE.md"));
+        assert!(!is_instruction("CLAUDE.md"));
+        assert!(!is_instruction("README.md"));
     }
 
     #[test]
