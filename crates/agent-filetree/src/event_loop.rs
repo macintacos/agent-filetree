@@ -3,6 +3,7 @@
 use std::io;
 use std::time::{Duration, Instant, SystemTime};
 
+use agent_filetree::git_status::GitReader;
 use agent_filetree::grep::Grepper;
 use agent_filetree::launch::Launcher;
 use agent_filetree::opencode::{self, FollowConfig, Followed};
@@ -38,6 +39,7 @@ pub struct Workers {
     pub recent: Recent,
     pub watcher: Watcher,
     pub launcher: Launcher,
+    pub git: GitReader,
 }
 
 impl Workers {
@@ -68,6 +70,14 @@ impl Workers {
             self.launcher.submit(&launch);
         }
     }
+
+    /// Queues the git read `app` asked for. Outside `submit`, which runs only before a draw,
+    /// because a request changes nothing on screen until its read arrives.
+    fn submit_git(&self, app: &mut App) {
+        if let Some(root) = app.take_git_request() {
+            self.git.submit(root);
+        }
+    }
 }
 
 /// Draws `app`, then redraws only when input, an event or an animation frame asks for it,
@@ -86,6 +96,7 @@ pub async fn run(
     frame_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut needs_redraw = true;
     loop {
+        workers.submit_git(app);
         if needs_redraw {
             workers.submit(app);
             match terminal.draw(|frame| ui::draw(frame, app, SystemTime::now())) {
@@ -133,6 +144,11 @@ pub async fn run(
                         );
                         workers.watcher.rewatch(&changes.folders);
                     }
+                    AppEvent::GitRead(read) => tracing::debug!(
+                        root = %read.root.display(),
+                        repo = read.repo.is_some(),
+                        "git status read"
+                    ),
                     AppEvent::Followed(Followed::Activity(batch)) => {
                         tracing::debug!(activity = batch.len(), "followed activity");
                     }

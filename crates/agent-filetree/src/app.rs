@@ -2,6 +2,7 @@
 
 mod folds;
 mod follow;
+mod git;
 mod grep;
 mod jump;
 mod launch;
@@ -27,6 +28,7 @@ use std::io;
 use std::num::{NonZeroU16, NonZeroUsize};
 use std::path::{Path, PathBuf};
 
+use agent_filetree::git_status::GitRead;
 use agent_filetree::grep::Grepped;
 use agent_filetree::keymap::{Action, Keymap, Pending};
 use agent_filetree::launch::Launch;
@@ -91,6 +93,7 @@ pub struct App {
     store: agent_filetree_core::Store,
     connection: Option<ConnectionState>,
     session: Option<String>,
+    git_requested: bool,
     // TODO: the activity shimmer sets this.
     animating: bool,
 }
@@ -118,12 +121,22 @@ impl App {
             store: agent_filetree_core::Store::default(),
             connection: None,
             session: None,
+            git_requested: true,
             animating: false,
         }
     }
 
     pub fn root(&self) -> &Path {
         self.tree.root()
+    }
+
+    /// The root to read git status for, once per request.
+    pub fn take_git_request(&mut self) -> Option<PathBuf> {
+        std::mem::take(&mut self.git_requested).then(|| self.root().to_path_buf())
+    }
+
+    fn request_git(&mut self) {
+        self.git_requested = true;
     }
 
     pub fn tree(&self) -> &Tree {
@@ -268,8 +281,9 @@ impl App {
             }
         }
 
-        // TODO(EXC-2476): ask for a git refresh when changes.git is set or a folder was
-        // listed again.
+        if changes.git || changes.rescan || !folders.is_empty() {
+            self.request_git();
+        }
         if !relisted {
             return Flow::Continue;
         }
@@ -298,6 +312,8 @@ pub enum AppEvent {
     Terminated,
     /// The session follower heard from `OpenCode` or the pane's Focus.
     Followed(Followed),
+    /// The git worker read the root's repo.
+    GitRead(GitRead),
     /// The preview worker loaded a file.
     Previewed(PreviewDone),
     /// A name search's walk found more matches.
@@ -391,7 +407,8 @@ pub fn actions() -> Vec<&'static Action> {
 /// asked for; search results land in the search; a content search's outcome fills the hits
 /// list; ranked recent folders fill the open jump picker; outside changes list again each
 /// changed folder that shows, redrawing only when a listing changed; the parent exiting or a
-/// signal quits; the followed session's news goes to `follow::followed`.
+/// signal quits; the followed session's news goes to `follow::followed`; a git read of the
+/// shown root stamps its statuses on the tree.
 pub fn flow_for_event(app: &mut App, event: AppEvent, fs: &impl Fs) -> Flow {
     match event {
         AppEvent::Scanned(batch) => {
@@ -405,6 +422,7 @@ pub fn flow_for_event(app: &mut App, event: AppEvent, fs: &impl Fs) -> Flow {
         AppEvent::Ranked(ranking) => jump::ranked(app, ranking),
         AppEvent::ParentExited | AppEvent::Terminated => Flow::Quit,
         AppEvent::Followed(followed) => follow::followed(app, followed, fs),
+        AppEvent::GitRead(read) => git::refreshed(app, read),
     }
 }
 
@@ -1238,6 +1256,31 @@ mod tests {
         let mut app = fixture_app(fs);
         app.expand(app.tree().find(Path::new("crates")).unwrap(), fs);
         (app, format!("{ROOT}/crates"))
+    }
+
+    #[test]
+    fn a_new_app_asks_for_git_once() {
+        let mut app = fixture_app(&test_fs::fixture_fs());
+
+        assert_eq!(app.take_git_request(), Some(PathBuf::from(ROOT)));
+        assert_eq!(app.take_git_request(), None);
+    }
+
+    #[test]
+    fn outside_changes_ask_for_git() {
+        let fs = test_fs::fixture_fs();
+        let mut app = fixture_app(&fs);
+        app.take_git_request();
+        let git = AppEvent::Changed(Changes {
+            git: true,
+            ..Changes::default()
+        });
+
+        for event in [git, changed(&[ROOT])] {
+            flow_for_event(&mut app, event, &fs);
+
+            assert_eq!(app.take_git_request(), Some(PathBuf::from(ROOT)));
+        }
     }
 
     #[test]

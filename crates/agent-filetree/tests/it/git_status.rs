@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use agent_filetree::commits::run_git;
-use agent_filetree::git_status::{Head, LineCounts, Repo, read};
+use agent_filetree::git_status::{GitRead, GitReader, Head, LineCounts, Repo, read};
 use agent_filetree::tree::GitStatus;
 
 use crate::support::{fixture_repo, git};
@@ -116,4 +116,61 @@ fn reading_leaves_the_index_untouched() {
     read_repo(dir);
 
     assert!(fs::read(dir.join(".git/index")).unwrap() == index);
+}
+
+fn status_of(read: &GitRead, path: &str) -> Option<GitStatus> {
+    read.repo
+        .as_ref()
+        .unwrap()
+        .statuses
+        .get(Path::new(path))
+        .copied()
+}
+
+#[test]
+fn a_write_and_a_commit_show_within_a_second() {
+    let repo = fixture_repo();
+    let dir = repo.path();
+    let second = Duration::from_secs(1);
+    let (reader, reads) = GitReader::spawn(Duration::from_secs(60), run_git);
+    reader.submit(dir.to_path_buf());
+    reads.recv_timeout(second).unwrap();
+
+    fs::write(dir.join("README.md"), "hello\nworld\n").unwrap();
+    reader.submit(dir.to_path_buf());
+    let read = reads.recv_timeout(second).unwrap();
+    assert_eq!(read.root, dir);
+    assert_eq!(status_of(&read, "README.md"), Some(GitStatus::Modified));
+
+    ok(dir, &["add", "README.md", "conflict.txt"]);
+    ok(dir, &["commit", "-q", "-m", "merged"]);
+    reader.submit(dir.to_path_buf());
+    assert_eq!(
+        status_of(&reads.recv_timeout(second).unwrap(), "README.md"),
+        None
+    );
+}
+
+#[test]
+fn the_poll_reads_again_without_a_request() {
+    let repo = fixture_repo();
+    let dir = repo.path();
+    let (reader, reads) = GitReader::spawn(Duration::from_millis(100), run_git);
+    reader.submit(dir.to_path_buf());
+    reads.recv_timeout(Duration::from_secs(1)).unwrap();
+
+    fs::write(dir.join("README.md"), "hello\nworld\n").unwrap();
+
+    let read = reads.recv_timeout(Duration::from_secs(1)).unwrap();
+    assert_eq!(status_of(&read, "README.md"), Some(GitStatus::Modified));
+}
+
+#[test]
+fn an_unchanged_poll_sends_nothing() {
+    let repo = fixture_repo();
+    let (reader, reads) = GitReader::spawn(Duration::from_millis(100), run_git);
+    reader.submit(repo.path().to_path_buf());
+    reads.recv_timeout(Duration::from_secs(1)).unwrap();
+
+    assert!(reads.recv_timeout(Duration::from_millis(500)).is_err());
 }

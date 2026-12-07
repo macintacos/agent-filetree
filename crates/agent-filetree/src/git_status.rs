@@ -4,6 +4,9 @@ use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use crate::tree::{GitStatus, status_rank};
 
@@ -219,6 +222,93 @@ pub fn read(root: &Path, git: GitRunner) -> anyhow::Result<Option<Repo>> {
         statuses: root_statuses(&prefix, entries),
         line_counts,
     }))
+}
+
+/// What one read found for `root`; `repo` is `None` outside a work tree.
+#[derive(Debug)]
+pub struct GitRead {
+    pub root: PathBuf,
+    pub repo: Option<Repo>,
+}
+
+/// One background thread that reads the newest submitted root, and again every `poll`.
+/// Dropping it joins the thread.
+#[derive(Debug)]
+pub struct GitReader {
+    jobs: Option<Sender<PathBuf>>,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl GitReader {
+    /// Starts the thread; each read it sends arrives on the returned receiver.
+    #[must_use]
+    pub fn spawn(poll: Duration, git: GitRunner) -> (GitReader, Receiver<GitRead>) {
+        let (jobs, queue) = mpsc::channel::<PathBuf>();
+        let (results, reads) = mpsc::channel();
+
+        // ponytail: reads the whole repo per burst and per poll; reach for git's fsmonitor
+        // or untracked cache if a large repo lags.
+        let worker = thread::spawn(move || {
+            let mut current: Option<PathBuf> = None;
+            let mut last: Option<Option<Repo>> = None;
+            loop {
+                let requested = match queue.recv_timeout(poll) {
+                    Ok(root) => {
+                        current = Some(queue.try_iter().last().unwrap_or(root));
+                        true
+                    }
+                    Err(RecvTimeoutError::Timeout) => false,
+                    Err(RecvTimeoutError::Disconnected) => return,
+                };
+                let Some(root) = &current else {
+                    continue;
+                };
+                let repo = match read(root, git) {
+                    Ok(repo) => repo,
+                    Err(error) => {
+                        tracing::warn!(%error, root = %root.display(), "reading git status");
+                        continue;
+                    }
+                };
+                if !requested && last.as_ref() == Some(&repo) {
+                    continue;
+                }
+                last = Some(repo.clone());
+                let read = GitRead {
+                    root: root.clone(),
+                    repo,
+                };
+                if results.send(read).is_err() {
+                    return;
+                }
+            }
+        });
+
+        let reader = GitReader {
+            jobs: Some(jobs),
+            worker: Some(worker),
+        };
+
+        (reader, reads)
+    }
+
+    /// Asks for a read of `root`; a burst of requests coalesces into one read.
+    pub fn submit(&self, root: PathBuf) {
+        if let Some(jobs) = &self.jobs {
+            // Fails only after the worker panicked, when nothing would run it.
+            let _ = jobs.send(root);
+        }
+    }
+}
+
+impl Drop for GitReader {
+    fn drop(&mut self) {
+        self.jobs.take();
+        if let Some(worker) = self.worker.take() {
+            // A worker panic was already reported by the panic hook.
+            let _ = worker.join();
+        }
+    }
 }
 
 /// Splits a record into `fields` space-separated fields and returns its `XY` and its path,
