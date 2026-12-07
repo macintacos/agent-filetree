@@ -289,8 +289,28 @@ path, back through `event_loop::forward` as `AppEvent::Changed`. `App::apply_cha
 lists each named folder again with `Tree::relist`, which skips a folder whose listing
 doesn't show and keeps the nodes of entries still there; after lost events it lists every
 shown folder. Before each draw `Workers::submit` hands the watcher `Tree::shown_folders`,
-and expanding a collapsed folder lists it again. Nothing consumes the git signal until
-EXC-2476.
+and expanding a collapsed folder lists it again. On a git change, a rescan or any changed
+folder, `App::apply_changes` asks `GitReader` for a fresh read.
+
+Git status: the library's `git_status` module (`src/git_status.rs`) runs three git calls
+through `commits::run_git`, which strips inherited `GIT_*` variables.
+`rev-parse --show-prefix` finds the root's place in the repo, and failing means no work
+tree. `status --porcelain=v2 -z --branch` gives each entry and the branch. Plumbing
+`diff-index --numstat -z -M HEAD` gives line counts, skipped on an unborn branch. Every
+call passes `--no-optional-locks`, and line counts use plumbing because porcelain `diff`
+rewrites the index anyway: a rewritten index would reach the watcher as a git change and
+ask for another read, a loop. Paths are parsed as bytes. `root_statuses` keeps the entries
+under the root and gives each folder its strongest entry's status by `status_rank`;
+ignored entries don't roll up, and nothing is pushed down into a wholly untracked folder.
+`GitReader` is one thread: it coalesces a burst of requests into one read of the newest
+root, and polls every 5 s (`GIT_POLL` in `main.rs`), sending a polled read only when it
+changed. Results come back as `AppEvent::GitRead` tagged with the root they read, and
+`app/git.rs` drops one for another root. Reads are asked for at startup, on a re-root, on
+outside changes, a `Gap` or a git rescan, and when a write, shell or git Activity ends;
+the event loop submits a raised request at the top of each turn. In a repo, `ui::draw`
+shows a branch row under the header (the branch or detached short commit, `⇡N ⇣N` ahead
+and behind, and `· N changed`) and the tree view adds a Git column and a Diff column of
+`+added -deleted`. Outside a repo the row and both columns hide.
 
 Launching: `app/launch.rs` binds `e`, `t`, `gx` and Space, which store a `Launch` for the
 node under the cursor. Before the next draw, `Workers::submit` hands it to the library's

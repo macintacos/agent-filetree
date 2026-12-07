@@ -124,7 +124,7 @@ default keys:
 | `expand_all` | `zR` | expands every folder, within the depth and folder limits |
 | `collapse_all` | `zM` | collapses every folder |
 | `sort_by_name` | `on` | sorts by name |
-| `sort_by_git_status` | `og` | sorts by git status, falling back to name order until EXC-2476 supplies statuses |
+| `sort_by_git_status` | `og` | sorts by git status |
 | `sort_by_modified` | `om` | sorts by modified time |
 | `toggle_preview` | `P` | shows the preview of the node under the cursor beside or below the tree, or hides it |
 | `switch_region` | `<Tab>`, `<C-w>w` | moves the keys between the tree and the shown preview; does nothing while it is hidden or the content-search hits list is open |
