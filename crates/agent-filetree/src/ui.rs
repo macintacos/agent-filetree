@@ -274,14 +274,14 @@ fn root_name(root: &Path) -> String {
 
 /// `text` with control characters dropped, so a hostile name cannot write escape sequences to
 /// the terminal.
-pub(super) fn printable(text: &OsStr) -> String {
+fn printable(text: &OsStr) -> String {
     text.to_string_lossy()
         .chars()
         .filter(|c| !c.is_control())
         .collect()
 }
 
-pub(super) fn saturate(n: usize) -> u16 {
+fn saturate(n: usize) -> u16 {
     u16::try_from(n).unwrap_or(u16::MAX)
 }
 

@@ -185,7 +185,8 @@ hold Shift while dragging in most terminals, or Option in iTerm2.
 `zi` opens a picker of up to 10 recent folders, leaving out the root shown now. In the
 picker, a single-key `down` or `up` binding, `<Down>` and `<Up>`, or `<C-n>` and `<C-p>`
 move the selection; `<CR>` roots the tree at the selected folder; `<Esc>`, `<C-c>` or `q`
-closes the picker without moving. Every other key does nothing.
+closes the picker without moving. Every other key does nothing. A jump clears a name
+search and closes the content-search list, whose matches belong to the old root.
 
 When zoxide is installed, it ranks the folders. Otherwise, or when zoxide lists none, the
 companion ranks its root history, most recent first, kept in

@@ -327,11 +327,11 @@ fn flow_for_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     if app.search.prompt().is_open() {
         return search::type_key(app, key, fs);
     }
-    if app.jump.is_some() {
-        return jump::type_key(app, key, fs);
-    }
     if app.grep.prompt().is_open() {
         return grep::type_key(app, key);
+    }
+    if app.jump.is_some() {
+        return jump::type_key(app, key, fs);
     }
     if app.grep.is_list_open() {
         return grep::list_key(app, key, fs);
@@ -371,10 +371,10 @@ pub fn actions() -> Vec<&'static Action> {
 }
 
 /// Scan results land in the tree and redraw; a loaded preview shows when it is still the one
-/// asked for; search results land in the search; ranked recent folders fill the open jump
-/// picker; outside changes list again each changed
-/// folder that shows, redrawing only when a listing changed; the parent exiting or a signal
-/// quits; connection changes draw nothing yet.
+/// asked for; search results land in the search; a content search's outcome fills the hits
+/// list; ranked recent folders fill the open jump picker; outside changes list again each
+/// changed folder that shows, redrawing only when a listing changed; the parent exiting or a
+/// signal quits; connection changes draw nothing yet.
 pub fn flow_for_event(app: &mut App, event: AppEvent, fs: &impl Fs) -> Flow {
     match event {
         AppEvent::Scanned(batch) => {

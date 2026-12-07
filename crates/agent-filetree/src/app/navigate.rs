@@ -166,7 +166,8 @@ impl App {
     /// Re-roots the tree at `dir`, with the cursor on `keep` when the new tree holds it, else on
     /// the first row; the old tree's expansion and git statuses are not carried over. Logs and
     /// returns false, leaving the tree as it is, when `dir` cannot be listed.
-    // TODO(EXC-2468): the focus client re-roots here on a session switch.
+    // TODO(EXC-2468): the focus client re-roots here on a session switch, dropping both
+    // searches as jump::pick does.
     // ponytail: graft the old subtree if users miss its expansion; EXC-2476's git-status
     // source must re-supply statuses after a re-root, and the watcher's git folder stays the
     // startup repository's.
