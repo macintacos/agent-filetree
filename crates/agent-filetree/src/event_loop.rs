@@ -16,7 +16,6 @@ use anyhow::Context;
 use crossterm::event::Event;
 use futures_util::{Stream, StreamExt};
 use nix::errno::Errno;
-use nix::sys::signal::kill;
 use nix::unistd::Pid;
 use ratatui::DefaultTerminal;
 use tokio::signal::unix::{SignalKind, signal};
@@ -182,7 +181,7 @@ pub fn spawn_parent_watch(
         let mut poll = interval(PARENT_POLL);
         loop {
             poll.tick().await;
-            if parent_gone(kill(parent, None)) {
+            if !agent_filetree::is_running(parent) {
                 let _ = events.send(AppEvent::ParentExited).await;
                 return;
             }
@@ -262,11 +261,6 @@ fn terminal_gone(error: &io::Error) -> bool {
     error.raw_os_error().map(Errno::from_raw) == Some(Errno::EIO)
 }
 
-/// Only `ESRCH` means gone: `EPERM` means the process exists under another user.
-fn parent_gone(probe: nix::Result<()>) -> bool {
-    probe == Err(Errno::ESRCH)
-}
-
 #[cfg(test)]
 mod tests {
     use std::assert_matches;
@@ -281,7 +275,7 @@ mod tests {
     use tokio::sync::mpsc;
     use tokio::task::JoinSet;
 
-    use super::{forward, parent_gone, spawn_scan_results, terminal_gone};
+    use super::{forward, spawn_scan_results, terminal_gone};
     use crate::app::AppEvent;
 
     #[tokio::test]
@@ -359,12 +353,5 @@ mod tests {
         assert!(terminal_gone(&io::Error::from(Errno::EIO)));
         assert!(!terminal_gone(&io::Error::from(Errno::EINTR)));
         assert!(!terminal_gone(&io::Error::other("boom")));
-    }
-
-    #[test]
-    fn only_esrch_means_the_parent_is_gone() {
-        assert!(parent_gone(Err(Errno::ESRCH)));
-        assert!(!parent_gone(Err(Errno::EPERM)));
-        assert!(!parent_gone(Ok(())));
     }
 }

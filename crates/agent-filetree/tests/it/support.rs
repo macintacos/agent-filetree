@@ -16,7 +16,8 @@ use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::os::unix::fs::symlink;
-use std::path::Path;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -375,5 +376,87 @@ fn answer(conn: &TcpStream, service: &Service) -> bool {
     } else {
         let _ = conn.write_all(b"HTTP/1.1 401 Unauthorized\r\ncontent-type: application/json\r\ncontent-length: 64\r\nconnection: close\r\n\r\n{\"_tag\":\"UnauthorizedError\",\"message\":\"Authentication required\"}");
         false
+    }
+}
+
+/// A pane reporter's socket: each client gets the last published line on connect.
+pub struct FakeReporter {
+    socket: PathBuf,
+    last: Arc<Mutex<Option<String>>>,
+    clients: Arc<Mutex<Vec<UnixStream>>>,
+    stopping: Arc<AtomicBool>,
+    accept_loop: Option<JoinHandle<()>>,
+}
+
+impl FakeReporter {
+    /// Serves on `socket`, creating its parent directory; binding again at a closed
+    /// reporter's path is a hot reload's new socket.
+    pub fn bind(socket: &Path) -> Self {
+        fs::create_dir_all(socket.parent().unwrap()).unwrap();
+        let listener = UnixListener::bind(socket).unwrap();
+        let last = Arc::new(Mutex::new(None::<String>));
+        let clients = Arc::new(Mutex::new(Vec::new()));
+        let stopping = Arc::new(AtomicBool::new(false));
+        let accept_loop = thread::spawn({
+            let (last, clients, stopping) = (
+                Arc::clone(&last),
+                Arc::clone(&clients),
+                Arc::clone(&stopping),
+            );
+            move || {
+                for conn in listener.incoming() {
+                    if stopping.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    let Ok(mut conn) = conn else { continue };
+                    let last = last.lock().unwrap();
+                    if let Some(line) = last.as_ref() {
+                        let _ = writeln!(conn, "{line}");
+                    }
+                    clients.lock().unwrap().push(conn);
+                }
+            }
+        });
+        Self {
+            socket: socket.to_owned(),
+            last,
+            clients,
+            stopping,
+            accept_loop: Some(accept_loop),
+        }
+    }
+
+    /// Writes `line` to every client and keeps it for the next to connect.
+    pub fn publish(&self, line: &str) {
+        let mut last = self.last.lock().unwrap();
+        for client in self.clients.lock().unwrap().iter_mut() {
+            let _ = writeln!(client, "{line}");
+        }
+        *last = Some(line.to_owned());
+    }
+
+    /// Drops every client and removes the socket, as a hot reload does.
+    pub fn close(mut self) {
+        self.shut_down();
+    }
+
+    fn shut_down(&mut self) {
+        let Some(accept_loop) = self.accept_loop.take() else {
+            return;
+        };
+        self.stopping.store(true, Ordering::SeqCst);
+        // Wakes the accept loop so it sees `stopping`.
+        let _ = UnixStream::connect(&self.socket);
+        let _ = accept_loop.join();
+        for client in self.clients.lock().unwrap().drain(..) {
+            let _ = client.shutdown(Shutdown::Both);
+        }
+        let _ = fs::remove_file(&self.socket);
+    }
+}
+
+impl Drop for FakeReporter {
+    fn drop(&mut self) {
+        self.shut_down();
     }
 }

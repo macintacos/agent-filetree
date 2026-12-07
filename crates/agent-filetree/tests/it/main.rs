@@ -2,6 +2,7 @@ mod adapter;
 mod backfill;
 mod commits;
 mod config;
+mod focus;
 mod grep;
 mod lifecycle;
 mod opencode;
