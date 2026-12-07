@@ -34,7 +34,7 @@ impl Section for Feed {
     const NAME: &'static str = "feed";
 }
 
-/// The rows the layout keeps beside the feed: the header, the footer and one tree row.
+/// The rows the layout always keeps beside the feed: the header, the footer and one tree row.
 const OTHER_ROWS: u16 = 3;
 
 const TOGGLE_FEED: Action = Action {
@@ -165,15 +165,17 @@ impl App {
     }
 
     /// The rows the feed takes in a pane `pane_rows` rows tall: none while hidden, else its
-    /// height, cut so the header, the footer and one tree row still fit.
+    /// height, cut so the header, the branch row in a repo, the footer and one tree row still
+    /// fit.
     pub fn feed_rows(&self, pane_rows: u16) -> u16 {
         if !self.is_feed_shown() {
             return 0;
         }
 
+        let other_rows = OTHER_ROWS + u16::from(self.repo().is_some());
         self.feed_height()
             .get()
-            .min(pane_rows.saturating_sub(OTHER_ROWS))
+            .min(pane_rows.saturating_sub(other_rows))
     }
 
     fn toggle_feed(&mut self) {
@@ -252,10 +254,12 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
     use std::path::{Path, PathBuf};
 
     use std::time::Instant;
 
+    use agent_filetree::git_status::{Branch, GitRead, Head, Repo};
     use agent_filetree::opencode::{Followed, SessionIds, Target};
     use agent_filetree_core::{Activity, Kind, Phase};
     use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -512,5 +516,36 @@ mod tests {
         let text = terminal.backend().to_string();
         let first_tree_row = text.lines().nth(1).unwrap();
         assert!(first_tree_row.contains(".git"), "{text}");
+    }
+
+    #[test]
+    fn in_a_repo_a_feed_taller_than_the_pane_leaves_the_branch_and_a_tree_row() {
+        let mut app = app();
+        let fs = test_fs::fixture_fs();
+        let read = GitRead {
+            root: PathBuf::from(ROOT),
+            repo: Some(Repo {
+                branch: Branch {
+                    head: Head::Branch("main".into()),
+                    ahead_behind: None,
+                    dirty: 0,
+                },
+                statuses: HashMap::new(),
+                line_counts: HashMap::new(),
+            }),
+        };
+        flow_for_event(&mut app, AppEvent::GitRead(read), &fs);
+        app.set_viewport(28);
+        press(&mut app, "20<C-w>+", &fs);
+        let mut terminal = Terminal::new(TestBackend::new(40, 12)).unwrap();
+
+        terminal
+            .draw(|frame| crate::ui::draw(frame, &mut app, test_fs::now()))
+            .unwrap();
+
+        let text = terminal.backend().to_string();
+        let mut rows = text.lines().skip(1);
+        assert!(rows.next().unwrap().contains("main"), "{text}");
+        assert!(rows.next().unwrap().contains(".git"), "{text}");
     }
 }

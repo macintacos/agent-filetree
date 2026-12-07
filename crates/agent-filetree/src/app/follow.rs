@@ -117,20 +117,9 @@ mod tests {
             Kind::Other => "other",
         };
         Activity {
-            agent: Agent::Opencode,
-            session_id: "ses_a".into(),
-            root_session_id: "ses_a".into(),
-            parent_session_id: None,
-            agent_id: None,
-            agent_type: None,
-            call_id: "call_1".into(),
             tool: tool.into(),
-            kind,
-            write_kind: None,
-            git_action: None,
-            commit: None,
             paths: vec![Path::new(ROOT).join("README.md")],
-            ..test_fs::activity("call_1", Kind::Read, phase)
+            ..test_fs::activity("call_1", kind, phase)
         }
     }
 
@@ -192,7 +181,10 @@ mod tests {
     #[test]
     fn a_truncated_backfill_marks_the_family() {
         let mut app = app();
-        follow(&mut app, Followed::Activity(vec![read(Phase::Succeeded)]));
+        follow(
+            &mut app,
+            Followed::Activity(vec![activity(Kind::Read, Phase::Succeeded)]),
+        );
 
         follow(&mut app, Followed::Truncated("ses_a".into()));
 
