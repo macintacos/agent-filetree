@@ -29,6 +29,16 @@ pub(super) struct FeedView<'a> {
     pub now: SystemTime,
     /// The family's Backfill left older calls out.
     pub truncated: bool,
+    /// Some while the feed holds the keys; it then scrolls by its own offset rather than
+    /// tailing.
+    pub focus: Option<Focus>,
+}
+
+/// The focused feed's first shown line and cursor, as indices into `lines`.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Focus {
+    pub offset: usize,
+    pub cursor: usize,
 }
 
 impl Widget for FeedView<'_> {
@@ -37,7 +47,13 @@ impl Widget for FeedView<'_> {
             return;
         }
         let width = usize::from(area.width);
-        title_rule(self.glyphs, self.truncated, width).render(Rect { height: 1, ..area }, buf);
+        let rule_style = if self.focus.is_some() {
+            theme::ACTIVE_BORDER
+        } else {
+            theme::MUTED
+        };
+        title_rule(self.glyphs, self.truncated, rule_style, width)
+            .render(Rect { height: 1, ..area }, buf);
 
         let body = Rect {
             y: area.y + 1,
@@ -47,23 +63,28 @@ impl Widget for FeedView<'_> {
         if self.lines.is_empty() {
             return Line::styled("No activity yet", theme::MUTED).render(body, buf);
         }
-        let shown = self.lines.len().min(usize::from(body.height));
-        let rows = self.lines.iter().skip(self.lines.len() - shown);
-        for (y, line) in (body.y..).zip(rows) {
-            feed_line(line, self.root, self.glyphs, self.now, width).render(
-                Rect {
-                    y,
-                    height: 1,
-                    ..body
-                },
-                buf,
-            );
+        let first = match self.focus {
+            Some(focus) => focus.offset,
+            None => self.lines.len().saturating_sub(usize::from(body.height)),
+        };
+        let rows = self.lines.iter().enumerate().skip(first);
+        for (y, (index, line)) in (body.y..body.bottom()).zip(rows) {
+            let row = Rect {
+                y,
+                height: 1,
+                ..body
+            };
+            feed_line(line, self.root, self.glyphs, self.now, width).render(row, buf);
+            if self.focus.is_some_and(|focus| focus.cursor == index) {
+                buf.set_style(row, theme::CURSOR_ROW);
+            }
         }
     }
 }
 
-/// `── Activity ───`, with a note on its right when older activity was left out.
-fn title_rule(glyphs: &Glyphs, truncated: bool, width: usize) -> Line<'static> {
+/// `── Activity ───` drawn in `rule_style`, with a note on its right when older activity was
+/// left out.
+fn title_rule(glyphs: &Glyphs, truncated: bool, rule_style: Style, width: usize) -> Line<'static> {
     let rule = glyphs.border.horizontal_top;
     let title = " Activity ";
     let note = if truncated {
@@ -75,11 +96,11 @@ fn title_rule(glyphs: &Glyphs, truncated: bool, width: usize) -> Line<'static> {
     let fill = rule.repeat(width.saturating_sub(used));
 
     Line::from(vec![
-        Span::styled(rule.repeat(2), theme::MUTED),
+        Span::styled(rule.repeat(2), rule_style),
         Span::styled(title, theme::HELP_HEADING),
-        Span::styled(fill, theme::MUTED),
+        Span::styled(fill, rule_style),
         Span::styled(note, theme::MUTED),
-        Span::styled(rule.repeat(2), theme::MUTED),
+        Span::styled(rule.repeat(2), rule_style),
     ])
 }
 
@@ -252,12 +273,13 @@ const MIN_TARGET: usize = 16;
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use agent_filetree::theme::GlyphSet;
+    use agent_filetree::theme::{self, GlyphSet};
     use agent_filetree_core::{Activity, Agent, GitAction, Kind, Phase, Store, WriteKind};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+    use ratatui::style::Modifier;
 
-    use super::{FeedView, target, verb};
+    use super::{FeedView, Focus, target, verb};
     use crate::test_fs::{self, ROOT};
 
     const AT: u64 = 1_699_999_000_000;
@@ -318,6 +340,7 @@ mod tests {
                         glyphs: GlyphSet::Text.glyphs(),
                         now: test_fs::now(),
                         truncated,
+                        focus: None,
                     },
                     frame.area(),
                 );
@@ -426,6 +449,48 @@ mod tests {
 
         let terminal = render(&[read], false, 64, 2);
 
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn draws_the_focused_feed_with_its_cursor() {
+        let calls: Vec<Activity> = (0..5u64)
+            .map(|n| {
+                let mut read = call(&n.to_string(), Kind::Read, Phase::Succeeded);
+                read.paths = at(&format!("src/file{n}.rs"));
+                read.at = AT + 60_000 * n;
+                read
+            })
+            .collect();
+        let store = folded(&calls);
+        let mut terminal = Terminal::new(TestBackend::new(64, 4)).unwrap();
+
+        terminal
+            .draw(|frame| {
+                frame.render_widget(
+                    FeedView {
+                        lines: &store.family("ses_a").unwrap().feed,
+                        root: Path::new(ROOT),
+                        glyphs: GlyphSet::Text.glyphs(),
+                        now: test_fs::now(),
+                        truncated: false,
+                        focus: Some(Focus {
+                            offset: 1,
+                            cursor: 2,
+                        }),
+                    },
+                    frame.area(),
+                );
+            })
+            .unwrap();
+
+        let buffer = terminal.backend().buffer();
+        assert_eq!(buffer[(0, 0)].fg, theme::ACTIVE_BORDER.fg.unwrap());
+        let reversed = |y| buffer[(10, y)].modifier.contains(Modifier::REVERSED);
+        assert_eq!(
+            [reversed(1), reversed(2), reversed(3)],
+            [false, true, false]
+        );
         insta::assert_snapshot!(terminal.backend());
     }
 

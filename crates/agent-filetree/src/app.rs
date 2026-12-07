@@ -373,8 +373,8 @@ pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
 }
 
 /// A press while help is open only closes it; while a prompt is open it edits that prompt;
-/// while the jump picker is open, the picker takes it; while the hits list shows, the list
-/// takes it; otherwise it goes through the keymap.
+/// while the jump picker is open, the picker takes it; while the feed holds the keys, the feed
+/// takes it; while the hits list shows, the list takes it; otherwise it goes through the keymap.
 fn flow_for_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     if app.help_open {
         app.help_open = false;
@@ -388,6 +388,9 @@ fn flow_for_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     }
     if app.jump.is_some() {
         return jump::type_key(app, key, fs);
+    }
+    if app.feed.focused {
+        return feed::list_key(app, key, fs);
     }
     if app.grep.is_list_open() {
         return grep::list_key(app, key, fs);
@@ -552,6 +555,9 @@ mod tests {
             out.push_str(" feed=hidden");
         } else if app.feed_height() != app.sections.feed.height {
             write!(out, " feed={}", app.feed_height()).unwrap();
+        }
+        if app.is_feed_focused() {
+            out.push_str(" feed-focused");
         }
 
         out
@@ -1038,6 +1044,12 @@ mod tests {
             "",
             "<C-w>-",
             "Redraw agent-filetree cursor=0 .git offset=0 rows=17 feed=4",
+        ),
+        (
+            "focus_feed",
+            "",
+            "<C-w>j",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 feed-focused",
         ),
     ];
 

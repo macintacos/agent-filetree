@@ -85,6 +85,8 @@ fn show(app: &mut App, target: Target, fs: &impl Fs) {
         return;
     };
     app.session = Some(session.id);
+    // Another family can share the directory, so every session resets the feed's cursor.
+    app.feed.reset();
 
     if target.directory != app.root() && app.re_root(&target.directory, None, fs) {
         app.clear_root_views();

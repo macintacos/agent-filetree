@@ -55,6 +55,7 @@ yank_absolute = ["Y"]
 toggle_feed = ["F"]
 feed_taller = ["<C-w>+"]
 feed_shorter = ["<C-w>-"]
+focus_feed = ["<C-w>j"]
 help = ["?"]
 quit = ["q", "<C-c>"]
 
@@ -147,6 +148,7 @@ default keys:
 | `toggle_feed` | `F` | shows or hides the activity feed |
 | `feed_taller` | `<C-w>+` | grows the feed by the count (default 1), always leaving the tree one row |
 | `feed_shorter` | `<C-w>-` | shrinks the feed by the count (default 1), never below one row |
+| `focus_feed` | `<C-w>j` | moves the keys to the feed, or back to the tree, showing a hidden feed first; while the feed holds the keys, `l`/`<CR>` reveal the line's file and `h`, `<Esc>`, `<Tab>` and `q` hand the keys back |
 | `help` | `?` | opens the help overlay, which lists every key action by group; any key closes it and does nothing else |
 | `quit` | `q`, `<C-c>` | leaves the companion |
 

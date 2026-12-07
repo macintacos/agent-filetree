@@ -186,6 +186,7 @@ impl App {
 
     /// Closes the prompt, queues a search of its folder or the tree root, and opens the list.
     fn run_grep(&mut self) {
+        self.feed.focused = false;
         let grep = &mut self.grep;
         grep.prompt.close();
         grep.cancel.cancel();

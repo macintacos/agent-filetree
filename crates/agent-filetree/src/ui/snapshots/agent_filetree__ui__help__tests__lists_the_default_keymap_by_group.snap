@@ -60,6 +60,7 @@ expression: text
 "|  F             show or hide the feed         |"
 "|  <C-w>+        grow the feed                 |"
 "|  <C-w>-        shrink the feed               |"
+"|  <C-w>j        focus or leave the feed       |"
 "|                                              |"
 "| General                                      |"
 "|  ?             show the keys                 |"

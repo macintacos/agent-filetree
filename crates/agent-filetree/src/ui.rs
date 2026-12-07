@@ -30,7 +30,7 @@ use ratatui_image::{FilterType, Resize, StatefulImage};
 use serde::Deserialize;
 
 use crate::app::{self, App, MAX_MARKS, Notice, Region};
-use crate::ui::feed::FeedView;
+use crate::ui::feed::{FeedView, Focus};
 use crate::ui::grep::GrepList;
 use crate::ui::help::Help;
 use crate::ui::preview_view::PreviewView;
@@ -58,11 +58,11 @@ impl Section for Feed {
 
 /// Draws the header, the branch row while the root is in a repo, the tree (with its git
 /// columns only in a repo), activity feed (the shown family's calls, while the feed shows) and
-/// footer (the `g/` or `/` line while a search is
-/// active, with the terminal cursor in its open prompt), the hits list below the tree while it
-/// shows, and the jump picker then the help overlay over them when open; `now` dates the tree's
-/// ages. Records the tree area's height with `App::set_viewport`, so scrolling knows the page
-/// size. Draws the preview beside or below the tree when it shows, recording its height with
+/// footer (the `g/` or `/` line while a search is active, with the terminal cursor in its open
+/// prompt), the hits list below the tree while it shows, and the jump picker then the help
+/// overlay over them when open; `now` dates the tree's ages. Records the tree area's height
+/// with `App::set_viewport` and the feed's line rows with `App::set_feed_viewport`, so
+/// scrolling knows the page size. Draws the preview beside or below the tree when it shows, recording its height with
 /// `App::set_preview_viewport`, and draws a loaded picture into the preview's body. Records the
 /// tree area, less the list, and the preview's area with `App::set_areas`, so clicks and the
 /// wheel know what they hit.
@@ -174,8 +174,10 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     }
 }
 
-/// Draws the shown family's feed in `area`, or its empty state before any activity.
-fn draw_feed(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
+/// Draws the shown family's feed in `area`, or its empty state before any activity, recording
+/// how many lines it shows with `App::set_feed_viewport`.
+fn draw_feed(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
+    app.set_feed_viewport(usize::from(area.height.saturating_sub(1)));
     let none = VecDeque::new();
     let family = app.shown_family();
     frame.render_widget(
@@ -185,6 +187,10 @@ fn draw_feed(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
             glyphs: app.glyphs(),
             now,
             truncated: family.is_some_and(|family| family.truncated),
+            focus: app.is_feed_focused().then(|| Focus {
+                offset: app.feed_offset(),
+                cursor: app.feed_cursor(),
+            }),
         },
         area,
     );
