@@ -56,8 +56,8 @@ companion. _Avoid_: Log, history, timeline
 ### Tree
 
 **Folder scan**: The background count of a folder's total bytes and lines. It skips
-gitignored files, `node_modules/` and `target/`, and shows blank after three timed-out
-tries. _Avoid_: Folder walk, du
+gitignored files, `.git/`, `node_modules/` and `target/`, and shows blank when the folder
+can't be listed or after three timed-out tries. _Avoid_: Folder walk, du
 
 **Reveal**: Expanding every folder above a path so its row shows, as activity and search
 do. _Avoid_: Jump, focus (Focus is already a term)

@@ -1,4 +1,9 @@
 //! The file tree model: lazily loaded folders, sorting, and the flattened visible rows.
+//!
+//! Expanding and revealing list one folder at a time through an [`Fs`] on the caller's
+//! thread, so [`Tree::reveal`] can return a row. Recursive walks run on a [`Scanner`]:
+//! submit each job from [`Tree::take_scan_requests`] and feed each [`ScanDone`] to
+//! [`Tree::apply_scan`].
 
 mod fs;
 mod scan;
@@ -16,22 +21,27 @@ pub use scan::{
 };
 pub use sort::{GitStatus, SortOrder};
 
-/// `expand_all` expands folders at row depths `0..=EXPAND_ALL_MAX_DEPTH`.
+/// [`Tree::expand_all`] expands folders at row depths `0..=EXPAND_ALL_MAX_DEPTH`. Depth 0
+/// is the root's children, so three levels of folders expand.
 pub const EXPAND_ALL_MAX_DEPTH: usize = 2;
-/// The most folders one `expand_all` call expands.
+/// The most folders one [`Tree::expand_all`] call expands.
 pub const EXPAND_ALL_MAX_FOLDERS: usize = 150;
 
 const ROOT: NodeId = NodeId(0);
 
-/// A node's handle within its [`Tree`].
+/// A node's handle, valid only for the [`Tree`] that returned it. Nodes are never
+/// removed, so it stays valid for that tree's life.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct NodeId(usize);
 
 /// Where a symlink points, relative to the tree's root.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SymlinkTarget {
+    /// Resolves to a path under the canonical root.
     InRoot,
+    /// Resolves outside the canonical root.
     OutOfRoot,
+    /// Does not resolve: missing target, loop or no permission.
     Broken,
 }
 
@@ -41,6 +51,7 @@ pub enum Kind {
     File,
     Dir,
     Symlink {
+        /// The link's own text, as `read_link` returns it; may be relative.
         link: PathBuf,
         target: SymlinkTarget,
     },
@@ -49,8 +60,10 @@ pub enum Kind {
 /// One visible line of the tree. Depth 0 is a child of the root.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Row {
+    /// Look the node up with [`Tree::node`].
     pub id: NodeId,
     pub depth: usize,
+    /// The node or an ancestor is git-ignored.
     pub dimmed: bool,
 }
 
@@ -80,6 +93,8 @@ impl Node {
         &self.kind
     }
 
+    /// The entry's own length, without following symlinks: a file's bytes, a symlink's
+    /// link-text length. Meaningless for folders; see [`Node::scan`].
     #[must_use]
     pub fn size(&self) -> u64 {
         self.len
@@ -90,6 +105,7 @@ impl Node {
         self.modified
     }
 
+    /// `None` until [`Tree::set_git_statuses`] supplies one.
     #[must_use]
     pub fn git_status(&self) -> Option<GitStatus> {
         self.git_status
@@ -111,7 +127,8 @@ impl Node {
     }
 }
 
-/// A folder's tree, loaded one folder at a time as folders expand.
+/// A folder's tree, loaded one folder at a time as folders expand. Dropping it cancels
+/// its outstanding folder scans.
 #[derive(Debug)]
 pub struct Tree {
     root: PathBuf,
@@ -122,7 +139,8 @@ pub struct Tree {
 }
 
 impl Tree {
-    /// Builds the tree of `root` and loads the root's children.
+    /// Builds the tree of `root` and loads the root's children. A relative `root` resolves
+    /// against the process's current directory.
     ///
     /// # Errors
     ///
@@ -151,6 +169,7 @@ impl Tree {
         Ok(tree)
     }
 
+    /// The root as given, made absolute but not canonicalized.
     #[must_use]
     pub fn root(&self) -> &Path {
         &self.root
@@ -167,7 +186,8 @@ impl Tree {
         self.root.join(self.relative(id))
     }
 
-    /// Finds a loaded node by its root-relative path, or an absolute path under the root.
+    /// Finds a loaded node by its root-relative path, or an absolute path under the root
+    /// or the canonical root.
     #[must_use]
     pub fn find(&self, path: &Path) -> Option<NodeId> {
         self.relative_components(path)?
@@ -196,13 +216,14 @@ impl Tree {
         Ok(())
     }
 
-    /// Hides a folder's children and keeps them loaded, cancelling their folders' scans.
+    /// Hides a folder's children and keeps them loaded, cancelling the scans of every
+    /// folder below it.
     pub fn collapse(&mut self, id: NodeId) {
         self.nodes[id.0].expanded = false;
 
         let mut stack = self.children(id).to_vec();
         while let Some(child) = stack.pop() {
-            self.cancel_scan(child);
+            self.nodes[child.0].scan.cancel();
             stack.extend_from_slice(self.children(child));
         }
     }
@@ -212,11 +233,13 @@ impl Tree {
     ///
     /// # Errors
     ///
-    /// Returns the first listing error.
+    /// A folder that fails to list stays collapsed; the first such error is returned
+    /// after the rest expand.
     pub fn expand_all(&mut self, fs: &impl Fs) -> io::Result<()> {
         let mut queue: VecDeque<(NodeId, usize)> =
             self.children(ROOT).iter().map(|&id| (id, 0)).collect();
         let mut expanded = 0;
+        let mut first_err = None;
 
         while let Some((id, depth)) = queue.pop_front() {
             let node = self.node(id);
@@ -228,7 +251,10 @@ impl Tree {
                 if expanded == EXPAND_ALL_MAX_FOLDERS {
                     break;
                 }
-                self.expand(id, fs)?;
+                if let Err(err) = self.expand(id, fs) {
+                    first_err.get_or_insert(err);
+                    continue;
+                }
                 expanded += 1;
             }
 
@@ -237,21 +263,23 @@ impl Tree {
             }
         }
 
-        Ok(())
+        first_err.map_or(Ok(()), Err)
     }
 
-    /// Collapses every folder.
+    /// Collapses every folder and cancels the scans of folders below depth 0.
     pub fn collapse_all(&mut self) {
-        for id in 1..self.nodes.len() {
-            self.nodes[id].expanded = false;
-            if self.nodes[id].parent != Some(ROOT) {
-                self.cancel_scan(NodeId(id));
+        for node in &mut self.nodes[1..] {
+            node.expanded = false;
+            // Depth-0 rows stay visible, so their scans keep running.
+            if node.parent != Some(ROOT) {
+                node.scan.cancel();
             }
         }
     }
 
     /// Marks visible, unscanned folders as scanning and returns their jobs. Heavy
-    /// folders such as `.git` go `Blank` instead.
+    /// folders such as `.git` go `Blank` instead. Submit every returned job to a
+    /// [`Scanner`]; a folder whose job is dropped stays `Scanning`.
     pub fn take_scan_requests(&mut self) -> Vec<ScanJob> {
         let mut jobs = Vec::new();
 
@@ -261,7 +289,7 @@ impl Tree {
                 continue;
             }
 
-            if scan::HEAVY_DIRS.iter().any(|&heavy| node.name == heavy) {
+            if scan::is_heavy(&node.name) {
                 self.nodes[row.id.0].scan = ScanState::Blank;
                 continue;
             }
@@ -277,36 +305,27 @@ impl Tree {
         jobs
     }
 
-    /// Records a finished scan on its folder, unless that scan was cancelled.
+    /// Records a finished scan on its folder, if that folder's scan is outstanding.
     pub fn apply_scan(&mut self, done: ScanDone) {
         let ScanDone { path, totals } = done;
         let Some(id) = self.find(&path) else {
             return;
         };
         let node = &mut self.nodes[id.0];
-        let ScanState::Scanning(cancel) = &node.scan else {
-            return;
-        };
-        if cancel.is_cancelled() {
+        if !matches!(node.scan, ScanState::Scanning(_)) {
             return;
         }
 
         node.scan = totals.map_or(ScanState::Blank, ScanState::Done);
     }
 
-    fn cancel_scan(&mut self, id: NodeId) {
-        let node = &mut self.nodes[id.0];
-        if let ScanState::Scanning(cancel) = &node.scan {
-            cancel.cancel();
-            node.scan = ScanState::Unscanned;
-        }
-    }
-
     /// Expands each ancestor of `path` and returns its index in [`Tree::visible_rows`].
     /// `path` is root-relative, or absolute under the root or the canonical root.
     ///
     /// Returns `Ok(None)` when the path is outside the root, a component is missing, or
-    /// a component before the last is a file or symlink.
+    /// a component before the last is a file or symlink. Ancestors expanded before a
+    /// missing component stay expanded. Loaded folders are not listed again, so a path
+    /// created after its folder loaded reads as missing.
     ///
     /// # Errors
     ///
@@ -367,9 +386,7 @@ impl Tree {
     /// Re-sorts every loaded folder.
     pub fn set_sort(&mut self, order: SortOrder) {
         self.sort = order;
-        for id in 0..self.nodes.len() {
-            self.sort_children(NodeId(id));
-        }
+        self.resort();
     }
 
     /// Replaces the git status snapshot, keyed by root-relative path.
@@ -381,12 +398,19 @@ impl Tree {
         }
 
         if self.sort == SortOrder::GitStatus {
-            self.set_sort(SortOrder::GitStatus);
+            self.resort();
+        }
+    }
+
+    fn resort(&mut self) {
+        for id in 0..self.nodes.len() {
+            self.sort_children(NodeId(id));
         }
     }
 
     fn load(&mut self, dir: NodeId, fs: &impl Fs) -> io::Result<()> {
-        let dir_path = self.path(dir);
+        let dir_relative = self.relative(dir);
+        let dir_path = self.root.join(&dir_relative);
         let entries = fs.read_dir(&dir_path)?;
 
         let mut children = Vec::with_capacity(entries.len());
@@ -399,20 +423,18 @@ impl Tree {
                     Kind::Symlink { link, target }
                 }
             };
-            let id = NodeId(self.nodes.len());
+            children.push(NodeId(self.nodes.len()));
             self.nodes.push(Node {
                 parent: Some(dir),
+                git_status: self.statuses.get(&dir_relative.join(&entry.name)).copied(),
                 name: entry.name,
                 kind,
                 len: entry.len,
                 modified: entry.modified,
-                git_status: None,
                 expanded: false,
                 children: None,
                 scan: ScanState::Unscanned,
             });
-            self.nodes[id.0].git_status = self.statuses.get(&self.relative(id)).copied();
-            children.push(id);
         }
 
         self.nodes[dir.0].children = Some(children);
@@ -433,7 +455,8 @@ impl Tree {
         let Some(mut children) = self.nodes[dir.0].children.take() else {
             return;
         };
-        children.sort_by(|a, b| sort::compare(self.sort, &self.nodes[a.0], &self.nodes[b.0]));
+        children
+            .sort_unstable_by(|a, b| sort::compare(self.sort, &self.nodes[a.0], &self.nodes[b.0]));
         self.nodes[dir.0].children = Some(children);
     }
 
@@ -482,10 +505,6 @@ impl Tree {
 
 impl Drop for Tree {
     fn drop(&mut self) {
-        for node in &self.nodes {
-            if let ScanState::Scanning(cancel) = &node.scan {
-                cancel.cancel();
-            }
-        }
+        self.nodes.iter_mut().for_each(|node| node.scan.cancel());
     }
 }

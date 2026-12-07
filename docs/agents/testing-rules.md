@@ -15,6 +15,9 @@ repo root (added by EXC-2455), and the servers tests run against.
   untracked, ignored and conflicted files; a binary; a PNG; a file over 1 MB; and good and
   broken symlinks. Reuse it, and extend it when a test needs a state it lacks, rather than
   building another.
+- **Spawn `git` only through `support::git`.** Git hooks export `GIT_DIR`, and hk's
+  `pre-push` runs the tests inside one; the helper strips every inherited `GIT_*` variable
+  so a test never writes to the real repo.
 
 ## Snapshots
 

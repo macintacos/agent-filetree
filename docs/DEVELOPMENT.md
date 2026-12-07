@@ -115,5 +115,6 @@ personal details before you commit it. EXC-2455 adds a scrub check to `mise run 
 reads your personal patterns from a gitignored local file.
 
 Tests that need a git repo build one with `fixture_repo()` in
-`crates/agent-filetree/tests/it/support.rs`, which uses a neutral identity and no personal
-details.
+`crates/agent-filetree/tests/it/support.rs`, which ignores your git config and any `GIT_*`
+variables a git hook sets, and uses a neutral identity. It needs `git` 2.28 or later on
+`PATH`.

@@ -60,4 +60,6 @@ with ratatui. Its shell lands in Phase 5 (EXC-2467 to EXC-2470).
 The `tree` module (`src/tree.rs` and `src/tree/`) holds the file tree model: it loads a
 folder's children as the folder expands, sorts them, expands and collapses all within
 limits, reveals a path, and flattens the visible rows. Two background threads scan folder
-sizes and line counts and send the results back as messages.
+sizes and line counts and send the results back as messages. Expanding and revealing list
+one folder at a time on the caller's thread, so `reveal` can return a row; recursive walks
+run on the two scan threads.

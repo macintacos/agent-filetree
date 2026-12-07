@@ -1,15 +1,18 @@
 //! Sort orders for a folder's children.
 
-use std::cmp::{Ordering, Reverse};
+use std::cmp::Ordering;
 
-use super::{Kind, Node};
+use super::Node;
 
 /// How the children of each folder are ordered. Folders always come first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum SortOrder {
+    /// Case-insensitive, ties broken by the raw name.
     #[default]
     Name,
+    /// Conflicted, modified, added, renamed, deleted, untracked, then unchanged, then ignored.
     GitStatus,
+    /// Newest first; unknown times last.
     Modified,
 }
 
@@ -39,20 +42,18 @@ fn status_rank(status: Option<GitStatus>) -> u8 {
 }
 
 fn by_name(a: &Node, b: &Node) -> Ordering {
-    let key = |n: &Node| n.name.to_string_lossy().to_lowercase();
-    key(a).cmp(&key(b)).then_with(|| a.name.cmp(&b.name))
+    let (x, y) = (a.name.to_string_lossy(), b.name.to_string_lossy());
+    x.chars()
+        .flat_map(char::to_lowercase)
+        .cmp(y.chars().flat_map(char::to_lowercase))
+        .then_with(|| a.name.cmp(&b.name))
 }
 
 pub(super) fn compare(order: SortOrder, a: &Node, b: &Node) -> Ordering {
-    let dirs_first = (!matches!(a.kind, Kind::Dir)).cmp(&!matches!(b.kind, Kind::Dir));
+    let dirs_first = b.is_dir().cmp(&a.is_dir());
     let within = match order {
         SortOrder::Name => Ordering::Equal,
-        SortOrder::Modified => match (a.modified, b.modified) {
-            (Some(x), Some(y)) => Reverse(x).cmp(&Reverse(y)),
-            (Some(_), None) => Ordering::Less,
-            (None, Some(_)) => Ordering::Greater,
-            (None, None) => Ordering::Equal,
-        },
+        SortOrder::Modified => b.modified.cmp(&a.modified),
         SortOrder::GitStatus => status_rank(a.git_status).cmp(&status_rank(b.git_status)),
     };
 

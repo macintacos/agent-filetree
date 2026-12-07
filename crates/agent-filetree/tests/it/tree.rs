@@ -240,7 +240,6 @@ fn symlinks_are_in_root_out_of_root_or_broken() {
     let outside_link = id(&tree, "link-outside");
     tree.expand(outside_link, &RealFs).unwrap();
     assert!(!tree.node(outside_link).is_expanded());
-    drop(outside);
 }
 
 #[test]
@@ -300,6 +299,115 @@ fn collapse_all_collapses_every_folder() {
     }
     assert!(tree.visible_rows().iter().all(|r| r.depth == 0));
     assert_eq!(names(&tree), ["a", "x"]);
+}
+
+/// Fails to list any folder named `failing`.
+struct FailingFs<'a> {
+    failing: &'a str,
+}
+
+impl Fs for FailingFs<'_> {
+    fn read_dir(&self, dir: &Path) -> io::Result<Vec<DirEntry>> {
+        if dir.ends_with(self.failing) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        RealFs.read_dir(dir)
+    }
+
+    fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
+        RealFs.canonicalize(path)
+    }
+}
+
+#[test]
+fn expand_all_carries_on_past_a_folder_that_fails_to_list() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("a/inner")).unwrap();
+    fs::create_dir_all(dir.path().join("b/inner")).unwrap();
+    let failing = FailingFs { failing: "a" };
+    let mut tree = Tree::new(dir.path(), SortOrder::Name, &failing).unwrap();
+
+    let err = tree.expand_all(&failing).unwrap_err();
+
+    assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+    assert!(!tree.node(id(&tree, "a")).is_expanded());
+    assert!(tree.node(id(&tree, "b")).is_expanded());
+    assert!(tree.node(id(&tree, "b/inner")).is_expanded());
+}
+
+#[test]
+fn expand_error_leaves_folder_collapsed_and_retries_on_next_expand() {
+    let (dir, mut tree, rec) = src_tree();
+    let src = id(&tree, "src");
+    fs::remove_file(dir.path().join("src/a.rs")).unwrap();
+    fs::remove_dir(dir.path().join("src")).unwrap();
+
+    assert_eq!(
+        tree.expand(src, &rec).unwrap_err().kind(),
+        io::ErrorKind::NotFound
+    );
+    assert!(!tree.node(src).is_expanded());
+
+    fs::create_dir(dir.path().join("src")).unwrap();
+    fs::write(dir.path().join("src/b.rs"), "").unwrap();
+    tree.expand(src, &rec).unwrap();
+    assert_eq!(names(&tree), ["src", "b.rs", "top.txt"]);
+}
+
+#[test]
+fn set_sort_resorts_loaded_folders() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("sub")).unwrap();
+    let base = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+    for (name, secs) in [("a.txt", 0), ("b.txt", 100)] {
+        let f = File::create(dir.path().join("sub").join(name)).unwrap();
+        f.set_modified(base + Duration::from_secs(secs)).unwrap();
+    }
+    let mut tree = Tree::new(dir.path(), SortOrder::Name, &RealFs).unwrap();
+    tree.expand(id(&tree, "sub"), &RealFs).unwrap();
+    assert_eq!(names(&tree), ["sub", "a.txt", "b.txt"]);
+
+    tree.set_sort(SortOrder::Modified);
+
+    assert_eq!(names(&tree), ["sub", "b.txt", "a.txt"]);
+}
+
+#[test]
+fn reveal_and_find_accept_paths_under_the_canonical_root() {
+    let repo = fixture_repo();
+    let canonical = fs::canonicalize(repo.path()).unwrap();
+    if canonical == repo.path() {
+        return;
+    }
+    let mut tree = Tree::new(repo.path(), SortOrder::Name, &RealFs).unwrap();
+    let main_rs = canonical.join("src/main.rs");
+
+    let index = tree.reveal(&main_rs, &RealFs).unwrap().unwrap();
+
+    let rows = tree.visible_rows();
+    assert_eq!(tree.find(&main_rs), Some(rows[index].id));
+    assert_eq!(tree.node(rows[index].id).name(), OsStr::new("main.rs"));
+}
+
+#[test]
+fn collapse_all_cancels_scans_below_depth_0_only() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("a/b")).unwrap();
+    let mut tree = Tree::new(dir.path(), SortOrder::Name, &RealFs).unwrap();
+    tree.expand(id(&tree, "a"), &RealFs).unwrap();
+    let jobs = tree.take_scan_requests();
+    let cancelled = |name: &str| {
+        jobs.iter()
+            .find(|job| job.path.ends_with(name))
+            .unwrap()
+            .cancel
+            .is_cancelled()
+    };
+
+    tree.collapse_all();
+
+    assert!(cancelled("a/b"));
+    assert!(!cancelled("a"));
 }
 
 struct SyntheticFs;

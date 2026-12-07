@@ -57,9 +57,17 @@ pub fn fixture_repo() -> tempfile::TempDir {
     repo
 }
 
-fn git(dir: &Path, args: &[&str]) -> Output {
-    Command::new("git")
-        .args(args)
+/// Runs git in `dir` with no inherited `GIT_*` variables, no user config and a neutral identity.
+pub fn git(dir: &Path, args: &[&str]) -> Output {
+    let mut cmd = Command::new("git");
+    // Git hooks export GIT_DIR and GIT_INDEX_FILE; hk's pre-push runs these tests inside one.
+    for (key, _) in std::env::vars_os() {
+        if key.as_encoded_bytes().starts_with(b"GIT_") {
+            cmd.env_remove(key);
+        }
+    }
+
+    cmd.args(args)
         .current_dir(dir)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -104,4 +112,47 @@ fn fixture_repo_has_every_git_state() {
     );
     assert!(std::fs::read(dir.join("binary.bin")).unwrap().contains(&0));
     assert!(std::fs::metadata(dir.join("large.txt")).unwrap().len() > 1_000_000);
+}
+
+#[test]
+fn fixture_repo_ignores_an_inherited_git_dir() {
+    let decoy = tempfile::tempdir().unwrap();
+    let decoy_dir = decoy.path();
+    assert!(
+        git(decoy_dir, &["init", "-q", "-b", "main", "."])
+            .status
+            .success()
+    );
+    fs::write(decoy_dir.join("keep.txt"), "keep\n").unwrap();
+    assert!(git(decoy_dir, &["add", "-A"]).status.success());
+    assert!(
+        git(decoy_dir, &["commit", "-q", "-m", "decoy"])
+            .status
+            .success()
+    );
+    let snapshot = |args: &[&str]| git(decoy_dir, args).stdout;
+    let before = (
+        snapshot(&["rev-parse", "HEAD"]),
+        snapshot(&["status", "--porcelain"]),
+        snapshot(&["branch", "--list"]),
+    );
+
+    let child = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "support::fixture_repo_has_every_git_state"])
+        .env("GIT_DIR", decoy_dir.join(".git"))
+        .env("GIT_WORK_TREE", decoy_dir)
+        .output()
+        .unwrap();
+
+    assert!(
+        child.status.success(),
+        "{}",
+        String::from_utf8_lossy(&child.stdout)
+    );
+    let after = (
+        snapshot(&["rev-parse", "HEAD"]),
+        snapshot(&["status", "--porcelain"]),
+        snapshot(&["branch", "--list"]),
+    );
+    assert_eq!(before, after);
 }

@@ -11,7 +11,8 @@ pub trait Fs {
     ///
     /// # Errors
     ///
-    /// Returns the error from reading `dir` or one of its entries.
+    /// Returns the error from reading `dir` or one of its entries. An entry
+    /// deleted mid-listing is skipped, not an error.
     fn read_dir(&self, dir: &Path) -> io::Result<Vec<DirEntry>>;
 
     /// Resolves `path` to an absolute path with every symlink followed.
@@ -48,31 +49,102 @@ pub struct RealFs;
 
 impl Fs for RealFs {
     fn read_dir(&self, dir: &Path) -> io::Result<Vec<DirEntry>> {
-        std::fs::read_dir(dir)?
-            .map(|entry| {
-                let entry = entry?;
-                let meta = entry.metadata()?;
-                let kind = if meta.is_symlink() {
-                    EntryKind::Symlink {
-                        link: std::fs::read_link(entry.path())?,
-                    }
-                } else if meta.is_dir() {
-                    EntryKind::Dir
-                } else {
-                    EntryKind::File
-                };
-
-                Ok(DirEntry {
-                    name: entry.file_name(),
+        std::fs::read_dir(dir)
+            .and_then(present_entries)
+            .map_err(|source| {
+                let kind = source.kind();
+                io::Error::new(
                     kind,
-                    len: meta.len(),
-                    modified: meta.modified().ok(),
-                })
+                    ListError {
+                        path: dir.to_path_buf(),
+                        source,
+                    },
+                )
             })
-            .collect()
     }
 
     fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
         std::fs::canonicalize(path)
+    }
+}
+
+/// Converts listed entries, skipping any deleted between the listing and its `lstat`.
+fn present_entries(
+    entries: impl IntoIterator<Item = io::Result<std::fs::DirEntry>>,
+) -> io::Result<Vec<DirEntry>> {
+    entries
+        .into_iter()
+        .filter_map(|entry| match entry.and_then(|e| dir_entry(&e)) {
+            Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+            other => Some(other),
+        })
+        .collect()
+}
+
+fn dir_entry(entry: &std::fs::DirEntry) -> io::Result<DirEntry> {
+    let meta = entry.metadata()?;
+    let kind = if meta.is_symlink() {
+        EntryKind::Symlink {
+            link: std::fs::read_link(entry.path())?,
+        }
+    } else if meta.is_dir() {
+        EntryKind::Dir
+    } else {
+        EntryKind::File
+    };
+
+    Ok(DirEntry {
+        name: entry.file_name(),
+        kind,
+        len: meta.len(),
+        modified: meta.modified().ok(),
+    })
+}
+
+#[derive(Debug)]
+struct ListError {
+    path: PathBuf,
+    source: io::Error,
+}
+
+impl std::fmt::Display for ListError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "listing {}", self.path.display())
+    }
+}
+
+impl std::error::Error for ListError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.source)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_entry_deleted_after_listing_is_skipped() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("kept"), "").unwrap();
+        std::fs::write(dir.path().join("gone"), "").unwrap();
+        let listed: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
+        std::fs::remove_file(dir.path().join("gone")).unwrap();
+
+        let entries = present_entries(listed).unwrap();
+
+        let names: Vec<_> = entries.iter().map(|e| e.name.clone()).collect();
+        assert_eq!(names, ["kept"]);
+    }
+
+    #[test]
+    fn listing_a_missing_folder_names_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing");
+
+        let err = RealFs.read_dir(&missing).unwrap_err();
+
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
+        assert!(err.to_string().contains(&*missing.to_string_lossy()));
     }
 }
