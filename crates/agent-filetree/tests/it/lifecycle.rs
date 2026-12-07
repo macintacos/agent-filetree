@@ -364,14 +364,14 @@ fn an_outside_file_shows_in_the_tree() {
     // Writes a fresh file until one shows, since the native stream starts a little late.
     let root = companion.sandbox.path().join(ROOT_NAME);
     let deadline = Instant::now() + Duration::from_secs(5);
-    let mut n = 0;
+    let mut attempt = 0;
     loop {
-        fs::write(root.join(format!("zzz-outside-{n}.txt")), "").unwrap();
+        fs::write(root.join(format!("zzz-outside-{attempt}.txt")), "").unwrap();
         if companion.shows_within("zzz-outside", Duration::from_millis(300)) {
             break;
         }
         assert!(Instant::now() < deadline, "no outside file drawn");
-        n += 1;
+        attempt += 1;
     }
 
     companion.press(b"q");

@@ -541,7 +541,7 @@ impl Tree {
         let entries = fs.read_dir(&dir_path)?;
 
         let relisting = self.node(dir).children.is_some();
-        let mut previous: HashMap<OsString, NodeId> = self
+        let mut old_children: HashMap<OsString, NodeId> = self
             .children(dir)
             .iter()
             .map(|&id| (self.node(id).name.clone(), id))
@@ -559,10 +559,10 @@ impl Tree {
                 }
             };
 
-            if let Some(&id) = previous.get(&entry.name)
+            if let Some(&id) = old_children.get(&entry.name)
                 && self.node(id).is_dir() == matches!(kind, Kind::Dir)
             {
-                previous.remove(&entry.name);
+                old_children.remove(&entry.name);
                 let node = &mut self.nodes[id.0];
                 if node.kind != kind || node.len != entry.len || node.modified != entry.modified {
                     node.kind = kind;
@@ -593,7 +593,7 @@ impl Tree {
 
         // ponytail: gone nodes stay in the arena until the tree is replaced; compact if
         // long-lived trees grow.
-        let gone: Vec<NodeId> = previous.into_values().collect();
+        let gone: Vec<NodeId> = old_children.into_values().collect();
         changed |= !gone.is_empty();
         self.cancel_scans(gone);
 

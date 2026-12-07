@@ -118,11 +118,11 @@ impl Watcher {
         clock: impl Fn() -> Instant + Send + 'static,
     ) -> (Watcher, Receiver<Changes>) {
         let (raw, raw_events) = mpsc::channel::<RawEvent>();
-        let (changes, results) = mpsc::channel();
+        let (changes_tx, changes) = mpsc::channel();
         let batch_git_dir = git_dir.clone();
         let batcher = std::thread::spawn(move || {
             while let Some(batch) = next_changes(&raw_events, batch_git_dir.as_deref(), &clock) {
-                if changes.send(batch).is_err() {
+                if changes_tx.send(batch).is_err() {
                     break;
                 }
             }
@@ -146,7 +146,7 @@ impl Watcher {
             watcher.fall_back_to_polling();
         }
 
-        (watcher, results)
+        (watcher, changes)
     }
 
     /// Watches the folders whose listings show: `root` once, recursively, on `FSEvents`;
@@ -195,8 +195,8 @@ impl Watcher {
             let _ = running.source.watcher().unwatch(gone);
         }
         let added: Vec<PathBuf> = self.folders.difference(&old_folders).cloned().collect();
-        for added in &added {
-            if self.watch(added, RecursiveMode::NonRecursive).is_err() {
+        for folder in &added {
+            if self.watch(folder, RecursiveMode::NonRecursive).is_err() {
                 self.fall_back_to_polling();
                 return;
             }
@@ -213,7 +213,7 @@ impl Watcher {
             return;
         }
 
-        let again: Vec<PathBuf> = self
+        let children_of_changed: Vec<PathBuf> = self
             .folders
             .iter()
             .filter(|folder| {
@@ -223,7 +223,7 @@ impl Watcher {
             })
             .cloned()
             .collect();
-        for folder in &again {
+        for folder in &children_of_changed {
             if self.watch(folder, RecursiveMode::NonRecursive).is_err() {
                 self.fall_back_to_polling();
                 return;
@@ -303,11 +303,11 @@ fn note(changes: &mut Changes, event: RawEvent, git_dir: Option<&Path>) {
     for path in event.paths {
         match git_dir {
             Some(git_dir) if path.starts_with(git_dir) => {
-                let git_file = path.parent() == Some(git_dir)
+                let head_or_index = path.parent() == Some(git_dir)
                     && path
                         .file_name()
                         .is_some_and(|name| name == "HEAD" || name == "index");
-                changes.git |= git_file;
+                changes.git |= head_or_index;
             }
             _ => {
                 let mut folder = path;
