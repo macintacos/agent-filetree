@@ -112,7 +112,7 @@ async fn report(
 }
 
 /// The service file's contents, or `None` when it is missing or unreadable.
-async fn read_service_file(path: &Path) -> Option<ServiceFile> {
+pub(super) async fn read_service_file(path: &Path) -> Option<ServiceFile> {
     let json = tokio::fs::read(path).await.ok()?;
     ServiceFile::parse(&json)
         .inspect_err(|error| {

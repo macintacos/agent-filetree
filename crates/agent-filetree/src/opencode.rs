@@ -10,11 +10,13 @@
 
 mod adapter;
 mod backfill;
+mod follower;
 mod sse;
 mod stream;
 
 pub use adapter::Adapter;
 pub use backfill::{BACKFILL_CAP, Backfill, BackfillGate, Released, fetch_backfill};
+pub use follower::{Follow, FollowConfig, Followed, Target, follow_session};
 pub use stream::{ConnectionState, StreamLimits, Update, follow};
 
 use std::ffi::OsString;

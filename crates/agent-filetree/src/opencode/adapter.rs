@@ -249,6 +249,12 @@ impl Adapter {
             .map_or_else(Vec::new, |event| map_end(&event, data))
     }
 
+    /// The session's directory as the adapter last saw it.
+    #[must_use]
+    pub fn directory(&self, session_id: &str) -> Option<&Path> {
+        self.sessions.get(session_id)?.dir.as_deref()
+    }
+
     /// Whether `name` is reported for the first time.
     fn first_report(&mut self, name: &str) -> bool {
         self.logged_unmapped.insert(name.to_owned())

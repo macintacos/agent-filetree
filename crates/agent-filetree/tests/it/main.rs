@@ -3,6 +3,7 @@ mod backfill;
 mod commits;
 mod config;
 mod focus;
+mod follower;
 mod grep;
 mod lifecycle;
 mod opencode;

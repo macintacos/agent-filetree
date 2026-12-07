@@ -2,6 +2,7 @@
 
 use std::cmp::Reverse;
 use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use agent_filetree_core::{Activity, Phase};
@@ -194,6 +195,46 @@ async fn family(client: &Client, root: Info) -> anyhow::Result<Vec<Info>> {
     }
 
     Ok(sessions)
+}
+
+/// The most recently updated root session whose directory is under `root`, with that directory.
+pub(super) async fn latest_root_under(
+    client: &Client,
+    root: &Path,
+) -> anyhow::Result<Option<(String, PathBuf)>> {
+    const ROOTS_PER_PAGE: usize = 100;
+    let limit = ROOTS_PER_PAGE.to_string();
+    let mut cursor: Option<String> = None;
+
+    // ponytail: 10 pages of 100 roots; raise it if users run more than 1,000 sessions elsewhere.
+    for _ in 0..10 {
+        let page: Page<Info> = match &cursor {
+            None => {
+                get(
+                    client,
+                    "/api/session",
+                    &[("parentID", "null"), ("limit", &limit)],
+                )
+                .await?
+            }
+            Some(cursor) => get(client, "/api/session", &[("cursor", cursor)]).await?,
+        };
+        cursor = page.cursor.next;
+
+        let last_page = page.data.len() < ROOTS_PER_PAGE || cursor.is_none();
+        let found = page
+            .data
+            .into_iter()
+            .find(|info| Path::new(&info.location.directory).starts_with(root));
+        if let Some(info) = found {
+            return Ok(Some((info.id, info.location.directory.into())));
+        }
+        if last_page {
+            break;
+        }
+    }
+
+    Ok(None)
 }
 
 /// Adds the newest tool parts of session `id`, at `index` in the family, to `collected`,

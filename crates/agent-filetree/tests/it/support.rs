@@ -209,6 +209,82 @@ pub fn shell_call(
         .collect()
 }
 
+/// A session family the backfill routes serve: a root and, optionally, one child, both in
+/// `dir`.
+pub struct FamilyIds<'a> {
+    pub root: &'a str,
+    pub child: &'a str,
+    pub dir: &'a str,
+}
+
+/// The first page of `session`'s assistant messages, newest first.
+pub fn messages_path(session: &str) -> String {
+    format!("/api/session/{session}/message?type=assistant&order=desc&limit=200")
+}
+
+pub fn info(id: &str, parent: Option<&str>, dir: &str) -> serde_json::Value {
+    let mut info = serde_json::json!({ "id": id, "location": { "directory": dir } });
+    if let Some(parent) = parent {
+        info["parentID"] = serde_json::json!(parent);
+    }
+    info
+}
+
+/// A completed `read` part.
+pub fn settled(id: &str, created: u64) -> serde_json::Value {
+    serde_json::json!({
+        "type": "tool",
+        "id": id,
+        "name": "read",
+        "state": { "status": "completed", "input": { "path": format!("{id}.txt") }, "content": [], "metadata": {} },
+        "time": { "created": created, "ran": created + 1, "completed": created + 2 },
+    })
+}
+
+/// Routes for `ids`' root and its optional child, each session answering with one message
+/// holding its `parts`.
+pub fn family(
+    ids: &FamilyIds<'_>,
+    root_parts: &[serde_json::Value],
+    child_parts: Option<&[serde_json::Value]>,
+) -> HashMap<String, String> {
+    use serde_json::json;
+    let FamilyIds { root, child, dir } = *ids;
+    let page = |parts: &[serde_json::Value]| {
+        json!({ "data": [{ "id": "msg", "type": "assistant", "content": parts }], "cursor": {} })
+            .to_string()
+    };
+    let children: Vec<serde_json::Value> = child_parts
+        .iter()
+        .map(|_| info(child, Some(root), dir))
+        .collect();
+    let mut routes = HashMap::from([
+        (
+            format!("/api/session/{root}"),
+            json!({ "data": info(root, None, dir) }).to_string(),
+        ),
+        (
+            format!("/api/session?parentID={root}"),
+            json!({ "data": children, "cursor": {} }).to_string(),
+        ),
+        (messages_path(root), page(root_parts)),
+    ]);
+    if let Some(child_parts) = child_parts {
+        routes.extend([
+            (
+                format!("/api/session/{child}"),
+                json!({ "data": info(child, Some(root), dir) }).to_string(),
+            ),
+            (
+                format!("/api/session?parentID={child}"),
+                json!({ "data": [], "cursor": {} }).to_string(),
+            ),
+            (messages_path(child), page(child_parts)),
+        ]);
+    }
+    routes
+}
+
 /// The Basic auth credential the service expects for `password`.
 fn basic_credential(password: &str) -> String {
     BASE64_STANDARD.encode(format!("opencode:{password}"))
@@ -305,6 +381,22 @@ impl FakeOpenCode {
     /// How many authorized subscriptions this fake has answered.
     pub fn subscriptions(&self) -> usize {
         self.subscriptions.load(Ordering::SeqCst)
+    }
+
+    /// Sends `event` to every open `/api/event` subscription, waiting up to a few seconds for
+    /// the first to open.
+    pub fn push(&self, event: &str) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while self.open_connections.lock().unwrap().is_empty() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "no subscription to push to"
+            );
+            thread::sleep(std::time::Duration::from_millis(10));
+        }
+        for mut conn in self.open_connections.lock().unwrap().iter() {
+            let _ = write!(conn, "data: {event}\n\n");
+        }
     }
 
     /// Writes a service file naming this fake, replacing `path` in one step.
