@@ -161,8 +161,8 @@ fn line_context(app: &App, now: SystemTime) -> LineContext<'_> {
     }
 }
 
-/// Draws the tree in `area`, with the shown family's badges and shimmer, the root's guard locks and any
-/// denied edit's flash.
+/// Draws the tree in `area`, with the shown family's badges and shimmer, the root's guard locks and
+/// any denied edit's flash.
 fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
     frame.render_widget(
         TreeView {
