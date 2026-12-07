@@ -65,7 +65,7 @@ async fn follow_until_closed(
     limits: StreamLimits,
     updates: &mpsc::Sender<Update>,
 ) -> Result<(), SendError<Update>> {
-    let mut last = None;
+    let mut last_sent = None;
     let mut retries = 0;
     loop {
         let state = match read_service_file(service_file).await {
@@ -76,7 +76,7 @@ async fn follow_until_closed(
                     let connected = ConnectionState::Connected {
                         version: service.version,
                     };
-                    report(updates, &mut last, connected).await?;
+                    report(updates, &mut last_sent, connected).await?;
                     forward_events(response, limits.idle, updates).await?;
                     ConnectionState::Reconnecting
                 }
@@ -89,7 +89,7 @@ async fn follow_until_closed(
                 }
             },
         };
-        report(updates, &mut last, state).await?;
+        report(updates, &mut last_sent, state).await?;
         tokio::select! {
             () = sleep(backoff(limits, retries)) => {}
             () = updates.closed() => return Ok(()),
@@ -101,13 +101,13 @@ async fn follow_until_closed(
 /// Sends `state` unless it is the state sent last.
 async fn report(
     updates: &mpsc::Sender<Update>,
-    last: &mut Option<ConnectionState>,
+    last_sent: &mut Option<ConnectionState>,
     state: ConnectionState,
 ) -> Result<(), SendError<Update>> {
-    if last.as_ref() == Some(&state) {
+    if last_sent.as_ref() == Some(&state) {
         return Ok(());
     }
-    *last = Some(state.clone());
+    *last_sent = Some(state.clone());
     updates.send(Update::State(state)).await
 }
 

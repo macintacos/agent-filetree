@@ -19,13 +19,13 @@ fn start_following(
     service_file: &Path,
     limits: StreamLimits,
 ) -> (mpsc::Receiver<Update>, JoinHandle<()>) {
-    let (updates, received) = mpsc::channel(64);
+    let (updates_tx, updates) = mpsc::channel(64);
     let following = tokio::spawn(opencode::follow(
         service_file.to_path_buf(),
         limits,
-        updates,
+        updates_tx,
     ));
-    (received, following)
+    (updates, following)
 }
 
 async fn next(updates: &mut mpsc::Receiver<Update>) -> Update {

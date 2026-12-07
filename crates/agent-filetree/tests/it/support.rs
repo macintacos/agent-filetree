@@ -186,8 +186,8 @@ pub struct FakeOpenCode {
     password: String,
     subscriptions: Arc<AtomicUsize>,
     stopping: Arc<AtomicBool>,
-    open: Arc<Mutex<Vec<TcpStream>>>,
-    accept: Option<JoinHandle<()>>,
+    open_connections: Arc<Mutex<Vec<TcpStream>>>,
+    accept_loop: Option<JoinHandle<()>>,
 }
 
 impl FakeOpenCode {
@@ -197,11 +197,11 @@ impl FakeOpenCode {
         let auth = format!("Basic {}", basic_credential(password));
         let subscriptions = Arc::new(AtomicUsize::new(0));
         let stopping = Arc::new(AtomicBool::new(false));
-        let open = Arc::new(Mutex::new(Vec::new()));
-        let accept = thread::spawn({
+        let open_connections = Arc::new(Mutex::new(Vec::new()));
+        let accept_loop = thread::spawn({
             let subscriptions = Arc::clone(&subscriptions);
             let stopping = Arc::clone(&stopping);
-            let open = Arc::clone(&open);
+            let open_connections = Arc::clone(&open_connections);
             move || {
                 for conn in listener.incoming() {
                     if stopping.load(Ordering::SeqCst) {
@@ -209,7 +209,7 @@ impl FakeOpenCode {
                     }
                     let Ok(conn) = conn else { continue };
                     if answer(&conn, &auth, stream, &subscriptions) {
-                        open.lock().unwrap().push(conn);
+                        open_connections.lock().unwrap().push(conn);
                     }
                 }
             }
@@ -219,8 +219,8 @@ impl FakeOpenCode {
             password: password.to_owned(),
             subscriptions,
             stopping,
-            open,
-            accept: Some(accept),
+            open_connections,
+            accept_loop: Some(accept_loop),
         }
     }
 
@@ -251,10 +251,10 @@ impl Drop for FakeOpenCode {
         self.stopping.store(true, Ordering::SeqCst);
         // Wakes the accept loop so it sees `stopping`.
         let _ = TcpStream::connect(self.addr);
-        if let Some(accept) = self.accept.take() {
-            let _ = accept.join();
+        if let Some(accept_loop) = self.accept_loop.take() {
+            let _ = accept_loop.join();
         }
-        for conn in self.open.lock().unwrap().drain(..) {
+        for conn in self.open_connections.lock().unwrap().drain(..) {
             let _ = conn.shutdown(Shutdown::Both);
         }
     }
