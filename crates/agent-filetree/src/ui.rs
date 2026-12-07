@@ -17,7 +17,7 @@ use std::time::SystemTime;
 use agent_filetree::git_status::{Branch, Head};
 use agent_filetree::keymap::Keymap;
 use agent_filetree::opencode::{ConnectionState, ContextError, TESTED_VERSION};
-use agent_filetree::preview::{PreviewKind, PreviewPosition};
+use agent_filetree::preview::PreviewPosition;
 use agent_filetree::theme::{self, Glyphs};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -228,7 +228,7 @@ fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
             offset: app.preview_offset(),
             cursor: active.then(|| app.preview_cursor()),
             glyphs: app.glyphs(),
-            kind: PreviewKind::File,
+            kind: app.preview_kind(),
         },
         area,
     );

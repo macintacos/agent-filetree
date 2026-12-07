@@ -27,8 +27,14 @@ pub(super) const SWITCH_REGION: Action = Action {
     group: "Preview",
     description: "switch tree and preview",
 };
+const TOGGLE_DIFF: Action = Action {
+    name: "toggle_diff",
+    default_keys: &["d"],
+    group: "Preview",
+    description: "switch the preview between the file and its git diff",
+};
 /// The key actions this module performs.
-pub(super) const ACTIONS: &[&Action] = &[&TOGGLE_PREVIEW, &SWITCH_REGION];
+pub(super) const ACTIONS: &[&Action] = &[&TOGGLE_PREVIEW, &TOGGLE_DIFF, &SWITCH_REGION];
 
 /// The region the Move keys act on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,6 +94,7 @@ impl fmt::Debug for ImageState {
 #[derive(Debug)]
 pub(super) struct PreviewState {
     mode: Mode,
+    kind: PreviewKind,
     target: Option<Target>,
     /// The next job for the loop to submit.
     request: Option<PreviewJob>,
@@ -100,6 +107,7 @@ impl PreviewState {
     pub(super) fn new() -> Self {
         Self {
             mode: Mode::Hidden,
+            kind: PreviewKind::File,
             target: None,
             request: None,
             view: View::new(),
@@ -136,6 +144,19 @@ pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
         }
         return Some(Flow::Redraw);
     }
+    if action == &TOGGLE_DIFF {
+        if preview.mode == Mode::Hidden {
+            preview.mode = Mode::Shown;
+            preview.kind = PreviewKind::Diff;
+        } else {
+            preview.kind = match preview.kind {
+                PreviewKind::File => PreviewKind::Diff,
+                PreviewKind::Diff => PreviewKind::File,
+            };
+        }
+        preview.clear();
+        return Some(Flow::Redraw);
+    }
     if action == &SWITCH_REGION {
         preview.mode = match preview.mode {
             Mode::Hidden => return Some(Flow::Continue),
@@ -168,6 +189,10 @@ impl App {
         }
     }
 
+    pub fn preview_kind(&self) -> PreviewKind {
+        self.preview.kind
+    }
+
     pub fn preview_content(&self) -> Option<&Content> {
         self.preview.content()
     }
@@ -194,8 +219,11 @@ impl App {
 
     /// The line of `path` the user placed: the preview cursor's while the preview holds the
     /// keys on it, otherwise the line a caller asked `show_in_preview` for; `None` while the
-    /// preview is hidden, shows another file, or only followed the tree cursor.
+    /// preview is hidden, shows another file or a diff, or only followed the tree cursor.
     pub(super) fn preview_line(&self, path: &Path) -> Option<NonZeroUsize> {
+        if self.preview.kind == PreviewKind::Diff {
+            return None;
+        }
         match (self.preview.mode, &self.preview.target) {
             (Mode::Hidden, _) => None,
             (Mode::Active, Some(Target::Loaded { path: shown, .. })) if shown == path => {
@@ -239,6 +267,10 @@ impl App {
     pub fn show_in_preview(&mut self, path: PathBuf, line: Option<NonZeroUsize>) {
         if self.preview.mode == Mode::Hidden {
             self.preview.mode = Mode::Shown;
+        }
+        if self.preview.kind == PreviewKind::Diff {
+            self.preview.kind = PreviewKind::File;
+            self.preview.clear();
         }
 
         match &mut self.preview.target {
@@ -327,6 +359,12 @@ impl App {
             return;
         }
 
+        if self.preview.kind == PreviewKind::Diff {
+            self.preview.clear();
+            self.request_diff(path);
+            return;
+        }
+
         match self.tree.node(id).kind() {
             Kind::File
             | Kind::Symlink {
@@ -344,19 +382,63 @@ impl App {
         }
     }
 
-    /// Shows a loaded file when it is still the one the preview waits on; a stale result is
-    /// dropped.
-    pub(super) fn apply_preview(&mut self, done: PreviewDone) -> Flow {
-        let Some(Target::Loading { path, line, .. }) = &self.preview.target else {
+    /// Queues a diff job for `path` and waits on it.
+    fn request_diff(&mut self, path: PathBuf) {
+        let cancel = CancelToken::new();
+        self.preview.request = Some(PreviewJob {
+            path: path.clone(),
+            kind: PreviewKind::Diff,
+            cancel: cancel.clone(),
+        });
+        self.preview.target = Some(Target::Loading {
+            path,
+            line: None,
+            cancel,
+        });
+    }
+
+    /// Asks again for the diff on screen, which stays shown until the new one lands; says
+    /// whether it queued a job.
+    // ponytail: the refresh's token is never cancelled; keep it in PreviewState and cancel it
+    // in `clear()` if stale refreshes ever show.
+    pub(super) fn refresh_diff(&mut self) -> Flow {
+        if self.preview.kind != PreviewKind::Diff {
             return Flow::Continue;
+        }
+        let Some(Target::Loaded { path, .. }) = &self.preview.target else {
+            return Flow::Continue;
+        };
+
+        self.preview.request = Some(PreviewJob {
+            path: path.clone(),
+            kind: PreviewKind::Diff,
+            cancel: CancelToken::new(),
+        });
+
+        Flow::Redraw
+    }
+
+    /// Shows a loaded file or diff when it is still the one the preview waits on, or
+    /// refreshes the one it shows; a stale result is dropped.
+    pub(super) fn apply_preview(&mut self, done: PreviewDone) -> Flow {
+        if done.kind != self.preview.kind {
+            return Flow::Continue;
+        }
+        let (path, line, refresh) = match &self.preview.target {
+            Some(Target::Loading { path, line, .. }) => (path, *line, false),
+            Some(Target::Loaded { path, line, .. }) => (path, *line, true),
+            _ => return Flow::Continue,
         };
         if *path != done.path {
             return Flow::Continue;
         }
 
-        let line = *line;
         let len = done.content.line_count();
         match line {
+            _ if refresh => {
+                let cursor = self.preview.view.cursor();
+                self.preview.view.move_to(cursor, len);
+            }
             Some(line) => center_on(&mut self.preview.view, line, len),
             None => self.preview.view.move_to(0, len),
         }
@@ -391,6 +473,7 @@ fn center_on(view: &mut View, line: NonZeroUsize, len: usize) {
 
 #[cfg(test)]
 pub(super) mod tests {
+    use agent_filetree::git_status::GitRead;
     use agent_filetree::launch::Launch;
     use agent_filetree::preview::Picture;
     use image::DynamicImage;
@@ -398,6 +481,7 @@ pub(super) mod tests {
 
     use super::*;
     use crate::app::tests::{app, feed};
+    use crate::app::{AppEvent, flow_for_event};
     use crate::test_fs;
 
     fn lines(count: usize) -> Arc<Content> {
@@ -612,6 +696,135 @@ pub(super) mod tests {
         feed(&mut app, "e", &fs);
 
         assert_eq!(launched_edit(&mut app), (path, None));
+    }
+
+    fn diff_done(path: PathBuf, count: usize) -> PreviewDone {
+        PreviewDone {
+            kind: PreviewKind::Diff,
+            ..done(path, count)
+        }
+    }
+
+    fn diff_request(app: &mut App) -> PathBuf {
+        let job = app.take_preview_request().expect("a request");
+        assert_eq!(job.kind, PreviewKind::Diff);
+        job.path
+    }
+
+    #[test]
+    fn d_requests_the_diff_of_the_cursor_file() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        feed(&mut app, "P7j", &fs);
+        app.take_preview_request();
+
+        feed(&mut app, "d", &fs);
+
+        assert_eq!(diff_request(&mut app), cursor_path(&app));
+    }
+
+    #[test]
+    fn d_requests_the_diff_of_the_cursor_folder() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        feed(&mut app, "jPd", &fs);
+
+        assert_eq!(diff_request(&mut app), cursor_path(&app));
+    }
+
+    #[test]
+    fn d_while_hidden_shows_the_diff() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        feed(&mut app, "7jd", &fs);
+
+        assert!(app.is_preview_visible());
+        assert_eq!(app.preview_kind(), PreviewKind::Diff);
+        assert_eq!(diff_request(&mut app), cursor_path(&app));
+    }
+
+    #[test]
+    fn moving_the_cursor_keeps_the_diff_view() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        feed(&mut app, "7jd", &fs);
+        app.take_preview_request();
+
+        feed(&mut app, "j", &fs);
+
+        assert_eq!(diff_request(&mut app), cursor_path(&app));
+    }
+
+    #[test]
+    fn d_again_returns_to_the_file_preview() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        feed(&mut app, "7jd", &fs);
+        app.take_preview_request();
+
+        feed(&mut app, "d", &fs);
+
+        assert_eq!(app.preview_kind(), PreviewKind::File);
+        let job = app.take_preview_request().expect("a request");
+        assert_eq!((job.kind, job.path), (PreviewKind::File, cursor_path(&app)));
+    }
+
+    #[test]
+    fn a_stale_file_result_is_dropped_in_the_diff_view() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        feed(&mut app, "7jd", &fs);
+        app.take_preview_request();
+
+        assert_eq!(
+            app.apply_preview(done(cursor_path(&app), 3)),
+            Flow::Continue
+        );
+        assert!(app.preview_content().is_none());
+    }
+
+    #[test]
+    fn a_git_read_refreshes_the_shown_diff() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        feed(&mut app, "7jd", &fs);
+        let path = diff_request(&mut app);
+        app.apply_preview(diff_done(path.clone(), 3));
+
+        let read = AppEvent::GitRead(GitRead {
+            root: PathBuf::from(test_fs::ROOT),
+            repo: None,
+        });
+        assert_eq!(flow_for_event(&mut app, read, &fs), Flow::Redraw);
+
+        assert_eq!(diff_request(&mut app), path);
+        assert_eq!(app.preview_content().map(Content::line_count), Some(3));
+    }
+
+    #[test]
+    fn the_diff_view_names_no_editor_line() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        feed(&mut app, "7jd", &fs);
+        let path = diff_request(&mut app);
+        app.apply_preview(diff_done(path.clone(), 10));
+        feed(&mut app, "ljj", &fs);
+
+        assert_eq!(app.preview_line(&path), None);
+    }
+
+    #[test]
+    fn content_search_leaves_the_diff_view() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        feed(&mut app, "7jd", &fs);
+        app.take_preview_request();
+
+        app.show_in_preview(cursor_path(&app), NonZeroUsize::new(4));
+
+        assert_eq!(app.preview_kind(), PreviewKind::File);
+        let job = app.take_preview_request().expect("a request");
+        assert_eq!(job.kind, PreviewKind::File);
     }
 
     #[test]

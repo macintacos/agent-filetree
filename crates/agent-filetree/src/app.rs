@@ -479,6 +479,7 @@ mod tests {
 
     use agent_filetree::config::Config;
     use agent_filetree::keymap::KeySequence;
+    use agent_filetree::preview::PreviewKind;
     use agent_filetree::search::Syntax;
     use agent_filetree::tree::{ScanState, SortOrder, Totals};
 
@@ -533,7 +534,7 @@ mod tests {
 
     /// The state a case checks: the flow, the root's name, the cursor's index and
     /// root-relative path, the offset, the visible row count, whether help and the preview
-    /// show and which region is active, the search, the launch a key asked for, and the
+    /// show, whether the diff view shows, and which region is active, the search, the launch a key asked for, and the
     /// mark count and notice when there are any.
     pub(super) fn summary(app: &App, flow: &Flow) -> String {
         let root = app.root().file_name().unwrap().to_string_lossy();
@@ -543,10 +544,10 @@ mod tests {
         });
         let help = if app.is_help_open() { " help" } else { "" };
         let jump = if app.jump().is_some() { " jump" } else { "" };
-        let preview = if app.is_preview_visible() {
-            " preview"
-        } else {
-            ""
+        let preview = match (app.is_preview_visible(), app.preview_kind()) {
+            (false, _) => "",
+            (true, PreviewKind::File) => " preview",
+            (true, PreviewKind::Diff) => " preview diff",
         };
         let active = if app.active_region() == preview::Region::Preview {
             " active"
@@ -898,6 +899,12 @@ mod tests {
             "7j",
             "P",
             "Redraw agent-filetree cursor=7 a-file-name-longer-than-thirty-cells.txt offset=3 rows=17 preview",
+        ),
+        (
+            "toggle_diff",
+            "7j",
+            "d",
+            "Redraw agent-filetree cursor=7 a-file-name-longer-than-thirty-cells.txt offset=3 rows=17 preview diff",
         ),
         (
             "switch_region",

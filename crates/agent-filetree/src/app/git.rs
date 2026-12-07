@@ -47,8 +47,9 @@ pub(super) fn refreshed(app: &mut App, read: GitRead) -> Flow {
         ),
         None => (HashMap::new(), None),
     };
+    let refresh = app.refresh_diff();
     if repo == app.repo && &statuses == app.tree.git_statuses() {
-        return Flow::Continue;
+        return refresh;
     }
 
     let keep = app.cursor_node();

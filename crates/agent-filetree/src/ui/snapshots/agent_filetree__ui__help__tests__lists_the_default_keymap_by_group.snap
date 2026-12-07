@@ -37,6 +37,7 @@ expression: text
 "|                                              |"
 "| Preview                                      |"
 "|  P             show or hide the preview      |"
+"|  d             switch the preview between th |"
 "|  <Tab> <C-w>w  switch tree and preview       |"
 "|                                              |"
 "| Search                                       |"
