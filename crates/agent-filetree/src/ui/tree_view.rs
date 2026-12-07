@@ -1,0 +1,508 @@
+//! The file tree: one row per visible node, with icons, guides and right-aligned columns.
+
+use std::time::SystemTime;
+
+use agent_filetree::theme::{self, Glyphs};
+use agent_filetree::tree::{Kind, NodeId, Row, ScanState, Totals, Tree};
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::Style;
+use ratatui::text::{Line, Span};
+use ratatui::widgets::Widget;
+
+use crate::ui::printable;
+
+/// Draws `rows[offset..]` that fit the area, highlighting `cursor`.
+#[derive(Debug)]
+pub struct TreeView<'a> {
+    pub tree: &'a Tree,
+    pub rows: &'a [Row],
+    /// The first row on screen.
+    pub offset: usize,
+    /// The highlighted row.
+    pub cursor: usize,
+    pub glyphs: &'static Glyphs,
+    pub now: SystemTime,
+}
+
+impl Widget for TreeView<'_> {
+    fn render(self, area: Rect, buf: &mut Buffer) {
+        let columns = columns_for_width(area.width);
+        let columns_width: u16 = columns.iter().map(|column| column.width() + 1).sum();
+        let name_width = area.width.saturating_sub(columns_width);
+
+        let on_screen = self
+            .rows
+            .iter()
+            .enumerate()
+            .skip(self.offset)
+            .take(usize::from(area.height));
+        for (y, (index, row)) in (area.y..).zip(on_screen) {
+            let row_area = Rect::new(area.x, y, area.width, 1);
+
+            let line = self.name_line(row);
+            buf.set_line(area.x, y, &line, name_width);
+            if line.width() > usize::from(name_width) && name_width > 0 {
+                buf[(area.x + name_width - 1, y)].set_symbol(self.glyphs.ellipsis);
+            }
+
+            let mut x = area.x + name_width;
+            for &column in &columns {
+                let (text, style) = self.cell(column, row.id);
+                let text_width =
+                    u16::try_from(Span::raw(text.as_str()).width()).unwrap_or(u16::MAX);
+                let pad = (column.width() + 1).saturating_sub(text_width);
+                buf.set_stringn(x + pad, y, &text, usize::from(column.width()), style);
+                x += column.width() + 1;
+            }
+
+            if row.dimmed {
+                buf.set_style(row_area, theme::DIMMED);
+            }
+            if index == self.cursor {
+                buf.set_style(row_area, theme::CURSOR_ROW);
+            }
+        }
+    }
+}
+
+impl TreeView<'_> {
+    /// Guides, icon, name and, for a symlink, its arrow and link text.
+    fn name_line(&self, row: &Row) -> Line<'static> {
+        let node = self.tree.node(row.id);
+        let name = printable(node.name());
+        let mut spans = vec![Span::styled(
+            format!("{} ", self.glyphs.guide).repeat(row.depth),
+            theme::MUTED,
+        )];
+
+        match node.kind() {
+            Kind::Dir => {
+                let icon = if node.is_expanded() {
+                    self.glyphs.folder_open
+                } else {
+                    self.glyphs.folder_closed
+                };
+                spans.push(Span::styled(format!("{icon} {name}"), theme::FOLDER));
+            }
+            Kind::Symlink { link, target } => {
+                spans.push(Span::raw(format!("{} {name} ", self.glyphs.symlink)));
+                spans.push(Span::styled(
+                    format!("{} {}", self.glyphs.link_arrow, printable(link.as_os_str())),
+                    theme::symlink_style(*target),
+                ));
+            }
+            Kind::File if is_instruction_file(self.tree, row.id) => {
+                spans.push(Span::styled(self.glyphs.instruction, theme::INSTRUCTION));
+                spans.push(Span::raw(format!(" {name}")));
+            }
+            Kind::File => {
+                spans.push(Span::raw(format!(
+                    "{} {name}",
+                    self.glyphs.file_icon(&name)
+                )));
+            }
+        }
+
+        Line::from(spans)
+    }
+
+    fn cell(&self, column: Column, id: NodeId) -> (String, Style) {
+        let node = self.tree.node(id);
+        let scanned = |format: fn(&Totals) -> String| match node.scan() {
+            ScanState::Done(totals) => format(totals),
+            ScanState::Scanning(_) => self.glyphs.pending.to_owned(),
+            ScanState::Unscanned | ScanState::Blank => String::new(),
+        };
+        let muted = |text| (text, theme::MUTED);
+
+        match (column, node.kind()) {
+            (Column::Size | Column::Lines, Kind::Symlink { .. }) => muted(String::new()),
+            (Column::Size, Kind::File) => muted(format_size(node.size())),
+            (Column::Size, _) => muted(scanned(|totals| format_size(totals.bytes))),
+            (Column::Lines, _) => muted(scanned(|totals| format_lines(totals.lines))),
+            (Column::Modified, _) => muted(
+                node.modified()
+                    .map_or_default(|modified| format_age(modified, self.now)),
+            ),
+            (Column::Git, _) => node.git_status().map_or_else(
+                || muted(String::new()),
+                |status| {
+                    let (glyph, style) = theme::git_status_glyph(status);
+                    (glyph.to_owned(), style)
+                },
+            ),
+        }
+    }
+}
+
+/// The narrowest the name may get before a column drops.
+const NAME_MIN: u16 = 20;
+
+/// Right-aligned columns, in display order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Column {
+    Size,
+    Lines,
+    Modified,
+    Git,
+}
+
+impl Column {
+    fn width(self) -> u16 {
+        match self {
+            Column::Size | Column::Lines => 5,
+            Column::Modified => 4,
+            Column::Git => 1,
+        }
+    }
+}
+
+/// The columns that leave the name at least [`NAME_MIN`], keeping Git longest and Size
+/// shortest, each with a one-cell gap before it.
+fn columns_for_width(width: u16) -> Vec<Column> {
+    let mut used = NAME_MIN;
+    let mut kept: Vec<Column> = [Column::Git, Column::Modified, Column::Lines, Column::Size]
+        .into_iter()
+        .take_while(|column| {
+            used += column.width() + 1;
+            used <= width
+        })
+        .collect();
+
+    kept.reverse();
+    kept
+}
+
+/// Bytes in binary units: `1023B`, `9.9K`, `12K`.
+fn format_size(bytes: u64) -> String {
+    if bytes < 1024 {
+        return format!("{bytes}B");
+    }
+
+    let units = ["K", "M", "G", "T"];
+    let (unit, divisor) = units
+        .iter()
+        .zip((1..).map(|power| 1024_u128.pow(power)))
+        .take_while(|&(_, divisor)| divisor <= u128::from(bytes))
+        .last()
+        .expect("1024 <= bytes, so K always fits");
+    scaled(u128::from(bytes), divisor, unit)
+}
+
+/// Line counts: `999`, `3.0k`, `999k`, `1.2M`.
+fn format_lines(lines: u64) -> String {
+    match lines {
+        0..1_000 => lines.to_string(),
+        1_000..1_000_000 => scaled(u128::from(lines), 1_000, "k"),
+        _ => scaled(u128::from(lines), 1_000_000, "M"),
+    }
+}
+
+/// `value / divisor` with one truncated decimal below 10, whole above.
+fn scaled(value: u128, divisor: u128, unit: &str) -> String {
+    let tenths = value * 10 / divisor;
+    if tenths < 100 {
+        format!("{}.{}{unit}", tenths / 10, tenths % 10)
+    } else {
+        format!("{}{unit}", value / divisor)
+    }
+}
+
+/// Time since `modified`: `now`, then minutes, hours, days, weeks, months and years.
+fn format_age(modified: SystemTime, now: SystemTime) -> String {
+    const MINUTE: u64 = 60;
+    const HOUR: u64 = 60 * MINUTE;
+    const DAY: u64 = 24 * HOUR;
+    const WEEK: u64 = 7 * DAY;
+    const MONTH: u64 = 30 * DAY;
+    const YEAR: u64 = 365 * DAY;
+
+    let secs = now.duration_since(modified).unwrap_or_default().as_secs();
+    match secs {
+        0..MINUTE => "now".to_owned(),
+        MINUTE..HOUR => format!("{}m", secs / MINUTE),
+        HOUR..DAY => format!("{}h", secs / HOUR),
+        DAY..WEEK => format!("{}d", secs / DAY),
+        WEEK..MONTH => format!("{}w", secs / WEEK),
+        MONTH..YEAR => format!("{}mo", secs / MONTH),
+        YEAR.. => format!("{}y", secs / YEAR),
+    }
+}
+
+/// An instruction file `OpenCode` loads: every `AGENTS.md`, and a `CLAUDE.md` whose folder has
+/// no plain-file `AGENTS.md` (a symlinked one leaves the brain on `CLAUDE.md`).
+fn is_instruction_file(tree: &Tree, id: NodeId) -> bool {
+    let name = tree.node(id).name();
+    name == "AGENTS.md"
+        || (name == "CLAUDE.md"
+            && !tree
+                .find(&tree.path(id).with_file_name("AGENTS.md"))
+                .is_some_and(|agents| matches!(tree.node(agents).kind(), Kind::File)))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::path::{Path, PathBuf};
+    use std::time::{Duration, Instant};
+
+    use agent_filetree::theme::{self, GlyphSet};
+    use agent_filetree::tree::{Kind, SortOrder};
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    use super::*;
+    use crate::test_fs::{self, MemFs, SyntheticFs};
+
+    fn render(tree: &Tree, glyphs: GlyphSet, width: u16) -> Terminal<TestBackend> {
+        let rows = tree.visible_rows();
+        let mut terminal = Terminal::new(TestBackend::new(width, 20)).unwrap();
+        terminal
+            .draw(|frame| {
+                frame.render_widget(
+                    TreeView {
+                        tree,
+                        rows: &rows,
+                        offset: 0,
+                        cursor: 2,
+                        glyphs: glyphs.glyphs(),
+                        now: test_fs::now(),
+                    },
+                    frame.area(),
+                );
+            })
+            .unwrap();
+        terminal
+    }
+
+    fn row_of(tree: &Tree, path: &str) -> u16 {
+        let id = tree.find(Path::new(path)).unwrap();
+        let index = tree.visible_rows().iter().position(|r| r.id == id).unwrap();
+        u16::try_from(index).unwrap()
+    }
+
+    #[test]
+    fn renders_nerd_glyphs_at_80_columns() {
+        insta::assert_snapshot!(render(&test_fs::fixture(), GlyphSet::Nerd, 80).backend());
+    }
+
+    #[test]
+    fn renders_nerd_glyphs_at_30_columns() {
+        insta::assert_snapshot!(render(&test_fs::fixture(), GlyphSet::Nerd, 30).backend());
+    }
+
+    #[test]
+    fn renders_plain_glyphs_at_80_columns() {
+        insta::assert_snapshot!(render(&test_fs::fixture(), GlyphSet::Plain, 80).backend());
+    }
+
+    #[test]
+    fn renders_plain_glyphs_at_30_columns() {
+        insta::assert_snapshot!(render(&test_fs::fixture(), GlyphSet::Plain, 30).backend());
+    }
+
+    #[test]
+    fn renders_text_glyphs_at_80_columns() {
+        insta::assert_snapshot!(render(&test_fs::fixture(), GlyphSet::Text, 80).backend());
+    }
+
+    #[test]
+    fn symlink_arrows_take_their_state_style() {
+        let tree = test_fs::fixture();
+        let terminal = render(&tree, GlyphSet::Text, 80);
+        let buffer = terminal.backend().buffer();
+
+        for name in ["link-in-root", "link-out", "link-broken"] {
+            let id = tree.find(Path::new(name)).unwrap();
+            let Kind::Symlink { target, .. } = tree.node(id).kind() else {
+                panic!("{name} is not a symlink");
+            };
+            let y = row_of(&tree, name);
+            // Text glyphs: "@ " then the name, a space, then "->".
+            let x = u16::try_from(2 + name.len() + 1).unwrap();
+            assert_eq!(buffer[(x, y)].symbol(), "-", "{name}");
+            assert_eq!(
+                buffer[(x, y)].fg,
+                theme::symlink_style(*target).fg.unwrap(),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_cursor_row_is_highlighted() {
+        let terminal = render(&test_fs::fixture(), GlyphSet::Nerd, 80);
+        let buffer = terminal.backend().buffer();
+        let modifiers = theme::CURSOR_ROW.add_modifier;
+
+        for x in 0..80 {
+            assert!(buffer[(x, 2)].modifier.contains(modifiers), "x={x}");
+        }
+        assert!(!buffer[(0, 3)].modifier.contains(modifiers));
+    }
+
+    #[test]
+    fn brain_marks_agents_md_and_a_lone_claude_md() {
+        let tree = test_fs::fixture();
+        let is_instruction =
+            |path: &str| is_instruction_file(&tree, tree.find(Path::new(path)).unwrap());
+
+        assert!(is_instruction("AGENTS.md"));
+        assert!(is_instruction("crates/core/CLAUDE.md"));
+        assert!(!is_instruction("CLAUDE.md"));
+        assert!(!is_instruction("README.md"));
+    }
+
+    #[test]
+    fn brain_marks_claude_md_when_agents_md_links_to_it() {
+        let root = PathBuf::from("/linked");
+        let fs = MemFs {
+            dirs: HashMap::from([(
+                root.clone(),
+                vec![
+                    test_fs::link("AGENTS.md", "CLAUDE.md", 1),
+                    test_fs::file("CLAUDE.md", 1, 1),
+                ],
+            )]),
+            links: HashMap::from([(root.join("AGENTS.md"), Some(root.join("CLAUDE.md")))]),
+        };
+        let tree = Tree::new(&root, SortOrder::default(), &fs).unwrap();
+
+        assert!(is_instruction_file(
+            &tree,
+            tree.find(Path::new("CLAUDE.md")).unwrap()
+        ));
+    }
+
+    #[test]
+    fn columns_drop_in_priority_order_as_the_pane_narrows() {
+        use Column::{Git, Lines, Modified, Size};
+
+        let cases: [(u16, &[Column]); 7] = [
+            (80, &[Size, Lines, Modified, Git]),
+            (39, &[Size, Lines, Modified, Git]),
+            (38, &[Lines, Modified, Git]),
+            (32, &[Modified, Git]),
+            (26, &[Git]),
+            (21, &[]),
+            (0, &[]),
+        ];
+        for (width, expected) in cases {
+            assert_eq!(columns_for_width(width), expected, "width {width}");
+        }
+    }
+
+    #[test]
+    fn formats_sizes_lines_and_ages() {
+        for (bytes, expected) in [
+            (0, "0B"),
+            (1023, "1023B"),
+            (1024, "1.0K"),
+            (10_239, "9.9K"),
+            (10_240, "10K"),
+            (1_047_552, "1023K"),
+            (1_048_576, "1.0M"),
+            (5 << 40, "5.0T"),
+        ] {
+            assert_eq!(format_size(bytes), expected, "{bytes} bytes");
+        }
+
+        for (lines, expected) in [
+            (999, "999"),
+            (1000, "1.0k"),
+            (9_999, "9.9k"),
+            (10_000, "10k"),
+            (999_999, "999k"),
+            (1_200_000, "1.2M"),
+            (12_000_000, "12M"),
+        ] {
+            assert_eq!(format_lines(lines), expected, "{lines} lines");
+        }
+
+        let now = test_fs::now();
+        let day = 86_400;
+        for (ago, expected) in [
+            (59, "now"),
+            (60, "1m"),
+            (3_599, "59m"),
+            (3_600, "1h"),
+            (day, "1d"),
+            (7 * day, "1w"),
+            (30 * day, "1mo"),
+            (365 * day, "1y"),
+        ] {
+            let modified = now - Duration::from_secs(ago);
+            assert_eq!(format_age(modified, now), expected, "{ago}s ago");
+        }
+        assert_eq!(format_age(now + Duration::from_secs(90), now), "now");
+    }
+
+    #[test]
+    fn names_and_link_text_drop_control_characters() {
+        let root = PathBuf::from("/hostile");
+        let fs = MemFs {
+            dirs: HashMap::from([(
+                root.clone(),
+                vec![
+                    test_fs::file("evil\u{1b}[2Jname", 1, 1),
+                    test_fs::link("link", "to\u{9b}2Jthere", 1),
+                ],
+            )]),
+            links: HashMap::from([(root.join("link"), None)]),
+        };
+        let tree = Tree::new(&root, SortOrder::default(), &fs).unwrap();
+
+        let text = render(&tree, GlyphSet::Text, 80).backend().to_string();
+
+        assert!(!text.chars().any(|c| c.is_control() && c != '\n'), "{text}");
+        assert!(text.contains("evil[2Jname"), "{text}");
+        assert!(text.contains("to2Jthere"), "{text}");
+    }
+
+    #[test]
+    fn scrolling_20000_rows_keeps_each_frame_under_16ms() {
+        let mut tree =
+            Tree::new(Path::new("/synthetic"), SortOrder::default(), &SyntheticFs).unwrap();
+        for row in tree.visible_rows() {
+            tree.expand(row.id, &SyntheticFs).unwrap();
+        }
+        let rows = tree.visible_rows();
+        assert_eq!(rows.len(), 20_000);
+        let mut terminal = Terminal::new(TestBackend::new(80, 40)).unwrap();
+        let offsets = (0..rows.len()).step_by(97).chain([rows.len() - 40]);
+
+        let slowest = offsets
+            .map(|offset| {
+                (0..3)
+                    .map(|_| {
+                        let start = Instant::now();
+                        terminal
+                            .draw(|frame| {
+                                frame.render_widget(
+                                    TreeView {
+                                        tree: &tree,
+                                        rows: &rows,
+                                        offset,
+                                        cursor: offset,
+                                        glyphs: GlyphSet::Nerd.glyphs(),
+                                        now: test_fs::now(),
+                                    },
+                                    frame.area(),
+                                );
+                            })
+                            .unwrap();
+                        start.elapsed()
+                    })
+                    .min()
+                    .unwrap()
+            })
+            .max()
+            .unwrap();
+
+        assert!(
+            slowest < Duration::from_millis(16),
+            "slowest frame {slowest:?}"
+        );
+    }
+}

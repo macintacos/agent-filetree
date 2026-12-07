@@ -116,7 +116,7 @@ impl Node {
         self.expanded
     }
 
-    /// The folder's background scan state; files and symlinks stay `Unscanned`.
+    /// The file's or folder's background scan state; symlinks stay `Unscanned`.
     #[must_use]
     pub fn scan(&self) -> &ScanState {
         &self.scan
@@ -128,7 +128,7 @@ impl Node {
 }
 
 /// A folder's tree, loaded one folder at a time as folders expand. Dropping it cancels
-/// its outstanding folder scans.
+/// its outstanding scans.
 #[derive(Debug)]
 pub struct Tree {
     root: PathBuf,
@@ -217,7 +217,7 @@ impl Tree {
     }
 
     /// Hides a folder's children and keeps them loaded, cancelling the scans of every
-    /// folder below it.
+    /// node below it.
     pub fn collapse(&mut self, id: NodeId) {
         self.nodes[id.0].expanded = false;
 
@@ -266,7 +266,7 @@ impl Tree {
         first_err.map_or(Ok(()), Err)
     }
 
-    /// Collapses every folder and cancels the scans of folders below depth 0.
+    /// Collapses every folder and cancels the scans below depth 0.
     pub fn collapse_all(&mut self) {
         for node in &mut self.nodes[1..] {
             node.expanded = false;
@@ -277,19 +277,21 @@ impl Tree {
         }
     }
 
-    /// Marks visible, unscanned folders as scanning and returns their jobs. Heavy
-    /// folders such as `.git` go `Blank` instead. Submit every returned job to a
-    /// [`Scanner`]; a folder whose job is dropped stays `Scanning`.
+    /// Marks visible, unscanned files and folders as scanning and returns their jobs.
+    /// Symlinks are skipped, and heavy folders such as `.git` go `Blank` instead. Submit
+    /// every returned job to a [`Scanner`]; a node whose job is dropped stays `Scanning`.
     pub fn take_scan_requests(&mut self) -> Vec<ScanJob> {
         let mut jobs = Vec::new();
 
         for row in self.visible_rows() {
             let node = self.node(row.id);
-            if !node.is_dir() || !matches!(node.scan, ScanState::Unscanned) {
+            if matches!(node.kind, Kind::Symlink { .. })
+                || !matches!(node.scan, ScanState::Unscanned)
+            {
                 continue;
             }
 
-            if scan::is_heavy(&node.name) {
+            if node.is_dir() && scan::is_heavy(&node.name) {
                 self.nodes[row.id.0].scan = ScanState::Blank;
                 continue;
             }
@@ -305,7 +307,7 @@ impl Tree {
         jobs
     }
 
-    /// Records a finished scan on its folder, if that folder's scan is outstanding.
+    /// Records a finished scan on its file or folder, if that node's scan is outstanding.
     pub fn apply_scan(&mut self, done: ScanDone) {
         let ScanDone { path, totals } = done;
         let Some(id) = self.find(&path) else {

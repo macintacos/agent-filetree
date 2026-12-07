@@ -1,7 +1,11 @@
 //! Rendering the companion's regions.
 
+mod tree_view;
+
+use std::ffi::OsStr;
 use std::num::NonZeroU16;
 use std::path::Path;
+use std::time::SystemTime;
 
 use agent_filetree::config::Section;
 use agent_filetree::keymap::Keymap;
@@ -11,6 +15,7 @@ use ratatui::widgets::Paragraph;
 use serde::Deserialize;
 
 use crate::app::{self, App};
+use crate::ui::tree_view::TreeView;
 
 /// `[feed]`: the activity feed's rows.
 #[derive(Debug, Deserialize, PartialEq, Eq)]
@@ -31,8 +36,8 @@ impl Section for Feed {
     const NAME: &'static str = "feed";
 }
 
-/// Draws the header, tree, activity feed and footer.
-pub fn draw(frame: &mut Frame, app: &App) {
+/// Draws the header, tree, activity feed and footer; `now` dates the tree's ages.
+pub fn draw(frame: &mut Frame, app: &App, now: SystemTime) {
     let [header, tree, feed, footer] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Fill(1),
@@ -43,7 +48,17 @@ pub fn draw(frame: &mut Frame, app: &App) {
 
     // tests/it/lifecycle.rs waits for this name as its first-frame signal.
     frame.render_widget(Paragraph::new(root_name(app.root())), header);
-    frame.render_widget(Paragraph::new("No files yet"), tree);
+    frame.render_widget(
+        TreeView {
+            tree: app.tree(),
+            rows: app.rows(),
+            offset: app.offset(),
+            cursor: app.cursor(),
+            glyphs: app.glyphs(),
+            now,
+        },
+        tree,
+    );
     frame.render_widget(Paragraph::new("No activity yet"), feed);
     frame.render_widget(Paragraph::new(quit_hint(app.keymap())), footer);
 }
@@ -56,12 +71,15 @@ fn quit_hint(keymap: &Keymap) -> String {
         .map_or_default(|key| format!("{key} {}", app::QUIT.name))
 }
 
-/// The root's final component (the whole path for `/`), with control characters dropped so a
-/// hostile directory name cannot write escape sequences to the terminal.
+/// The root's final component (the whole path for `/`), printable.
 fn root_name(root: &Path) -> String {
-    root.file_name()
-        .unwrap_or(root.as_os_str())
-        .to_string_lossy()
+    printable(root.file_name().unwrap_or(root.as_os_str()))
+}
+
+/// `text` with control characters dropped, so a hostile name cannot write escape sequences to
+/// the terminal.
+fn printable(text: &OsStr) -> String {
+    text.to_string_lossy()
         .chars()
         .filter(|c| !c.is_control())
         .collect()
@@ -71,25 +89,30 @@ fn root_name(root: &Path) -> String {
 mod tests {
     use std::path::{Path, PathBuf};
 
+    use agent_filetree::config::Config;
+    use agent_filetree::keymap::Keymap;
+    use agent_filetree::theme::GlyphSet;
+    use agent_filetree::tree::{SortOrder, Tree};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
-    use agent_filetree::config::Config;
-    use agent_filetree::keymap::Keymap;
-
     use super::{Feed, draw, root_name};
     use crate::app::{ACTIONS, App, Sections};
+    use crate::test_fs::{self, MemFs};
 
     fn render(app: &App) -> Terminal<TestBackend> {
         let mut terminal = Terminal::new(TestBackend::new(40, 12)).unwrap();
-        terminal.draw(|frame| draw(frame, app)).unwrap();
+        terminal
+            .draw(|frame| draw(frame, app, test_fs::now()))
+            .unwrap();
         terminal
     }
 
-    fn app_with_config(root: &str, text: &str) -> App {
+    fn app_with_config(tree: Tree, text: &str) -> App {
         let keymap = Keymap::load(&mut Config::new(text), ACTIONS).unwrap();
         App::new(
-            PathBuf::from(root),
+            tree,
+            GlyphSet::Text,
             Sections {
                 keymap,
                 feed: Feed::default(),
@@ -97,13 +120,13 @@ mod tests {
         )
     }
 
-    fn app(root: &str) -> App {
-        app_with_config(root, "")
+    fn app(tree: Tree) -> App {
+        app_with_config(tree, "")
     }
 
     #[test]
     fn draws_the_four_regions() {
-        let terminal = render(&app("/work/agent-filetree"));
+        let terminal = render(&app(test_fs::fixture()));
 
         insta::assert_snapshot!(terminal.backend());
     }
@@ -111,7 +134,7 @@ mod tests {
     #[test]
     fn footer_shows_the_remapped_quit_key() {
         let terminal = render(&app_with_config(
-            "/work/agent-filetree",
+            test_fs::fixture(),
             "[keymap]\nquit = [\"x\"]\n",
         ));
 
@@ -122,7 +145,10 @@ mod tests {
 
     #[test]
     fn header_drops_control_characters_from_the_root_name() {
-        let terminal = render(&app("/work/evil\u{1b}[2Jname"));
+        let root = PathBuf::from("/work/evil\u{1b}[2Jname");
+        let tree = Tree::new(&root, SortOrder::default(), &MemFs::default()).unwrap();
+
+        let terminal = render(&app(tree));
 
         let text = terminal.backend().to_string();
         assert!(!text.contains('\u{1b}'), "{text}");

@@ -2,9 +2,10 @@
 
 use std::io;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use agent_filetree::opencode::{self, StreamLimits, Update};
+use agent_filetree::tree::ScanDone;
 use anyhow::Context;
 use crossterm::event::Event;
 use futures_util::{Stream, StreamExt};
@@ -24,10 +25,11 @@ const FRAME: Duration = Duration::from_millis(33);
 const PARENT_POLL: Duration = Duration::from_millis(500);
 
 /// Draws `app`, then redraws only when input, an event or an animation frame asks for it,
-/// until one of them asks to quit or a producer in `producers` fails.
+/// until one of them asks to quit, a producer in `producers` fails, or the terminal hangs up
+/// mid-draw.
 pub async fn run(
     terminal: &mut DefaultTerminal,
-    app: &App,
+    app: &mut App,
     mut input: impl Stream<Item = io::Result<Event>> + Unpin,
     events: &mut mpsc::Receiver<AppEvent>,
     producers: &mut JoinSet<()>,
@@ -37,9 +39,14 @@ pub async fn run(
     let mut needs_redraw = true;
     loop {
         if needs_redraw {
-            terminal
-                .draw(|frame| ui::draw(frame, app))
-                .context("drawing the frame")?;
+            match terminal.draw(|frame| ui::draw(frame, app, SystemTime::now())) {
+                Ok(_) => {}
+                Err(error) if terminal_gone(&error) => {
+                    tracing::info!("terminal gone");
+                    return Ok(());
+                }
+                Err(error) => return Err(error).context("drawing the frame"),
+            }
             needs_redraw = false;
         }
         let flow = tokio::select! {
@@ -48,8 +55,12 @@ pub async fn run(
                 None => Flow::Quit,
             },
             Some(event) = events.recv() => {
-                tracing::info!(?event, "app event");
-                flow_for_event(&event)
+                if let AppEvent::Scanned(batch) = &event {
+                    tracing::debug!(scans = batch.len(), "scans finished");
+                } else {
+                    tracing::info!(?event, "app event");
+                }
+                flow_for_event(app, event)
             }
             Some(Err(failed)) = producers.join_next() => {
                 return Err(failed).context("an event producer failed");
@@ -131,6 +142,29 @@ pub fn spawn_opencode(
     });
 }
 
+/// Forwards finished scans as one `Scanned` batch per wake-up, on the blocking pool
+/// because `done` blocks; it ends when either channel closes.
+pub fn spawn_scan_results(
+    producers: &mut JoinSet<()>,
+    done: std::sync::mpsc::Receiver<ScanDone>,
+    events: mpsc::Sender<AppEvent>,
+) {
+    producers.spawn_blocking(move || {
+        while let Ok(first) = done.recv() {
+            let batch = std::iter::once(first).chain(done.try_iter()).collect();
+            if events.blocking_send(AppEvent::Scanned(batch)).is_err() {
+                return;
+            }
+        }
+    });
+}
+
+/// A hung-up pty fails writes with `EIO`; a redraw that races the hang-up ends the loop
+/// cleanly, as the hang-up itself would.
+fn terminal_gone(error: &io::Error) -> bool {
+    error.raw_os_error().map(Errno::from_raw) == Some(Errno::EIO)
+}
+
 /// Only `ESRCH` means gone: `EPERM` means the process exists under another user.
 fn parent_gone(probe: nix::Result<()>) -> bool {
     probe == Err(Errno::ESRCH)
@@ -138,9 +172,48 @@ fn parent_gone(probe: nix::Result<()>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use nix::errno::Errno;
+    use std::assert_matches;
+    use std::io;
+    use std::path::PathBuf;
 
-    use super::parent_gone;
+    use agent_filetree::tree::ScanDone;
+    use nix::errno::Errno;
+    use tokio::sync::mpsc;
+    use tokio::task::JoinSet;
+
+    use super::{parent_gone, spawn_scan_results, terminal_gone};
+    use crate::app::AppEvent;
+
+    #[tokio::test]
+    async fn forwards_finished_scans_in_one_batch_then_stops() {
+        let (done_tx, done) = std::sync::mpsc::channel();
+        let scans: Vec<ScanDone> = ["a", "b", "c"]
+            .into_iter()
+            .map(|name| ScanDone {
+                path: PathBuf::from(name),
+                totals: None,
+            })
+            .collect();
+        for scan in &scans {
+            done_tx.send(scan.clone()).unwrap();
+        }
+        drop(done_tx);
+        let (events_tx, mut events) = mpsc::channel(4);
+
+        let mut producers = JoinSet::new();
+        spawn_scan_results(&mut producers, done, events_tx);
+
+        assert_matches!(events.recv().await, Some(AppEvent::Scanned(batch)) if batch == scans);
+        assert!(events.recv().await.is_none());
+        assert!(producers.join_next().await.unwrap().is_ok());
+    }
+
+    #[test]
+    fn only_eio_means_the_terminal_is_gone() {
+        assert!(terminal_gone(&io::Error::from(Errno::EIO)));
+        assert!(!terminal_gone(&io::Error::from(Errno::EINTR)));
+        assert!(!terminal_gone(&io::Error::other("boom")));
+    }
 
     #[test]
     fn only_esrch_means_the_parent_is_gone() {

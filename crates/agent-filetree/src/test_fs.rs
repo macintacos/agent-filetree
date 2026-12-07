@@ -1,0 +1,171 @@
+//! In-memory filesystems and a fixture tree for the binary's view tests.
+
+use std::collections::HashMap;
+use std::ffi::OsString;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use agent_filetree::tree::{DirEntry, EntryKind, Fs, GitStatus, ScanDone, SortOrder, Totals, Tree};
+
+/// Folders mapped to their listings, and symlinks to their resolved target (`None` when broken).
+/// Unlisted folders list empty; any other path canonicalizes to itself.
+#[derive(Debug, Default)]
+pub struct MemFs {
+    pub dirs: HashMap<PathBuf, Vec<DirEntry>>,
+    pub links: HashMap<PathBuf, Option<PathBuf>>,
+}
+
+impl Fs for MemFs {
+    fn read_dir(&self, dir: &Path) -> io::Result<Vec<DirEntry>> {
+        Ok(self.dirs.get(dir).cloned().unwrap_or_default())
+    }
+
+    fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
+        match self.links.get(path) {
+            Some(Some(target)) => Ok(target.clone()),
+            Some(None) => Err(io::ErrorKind::NotFound.into()),
+            None => Ok(path.to_path_buf()),
+        }
+    }
+}
+
+/// `/synthetic` lists 100 folders of 199 files each: 20,000 rows fully expanded.
+#[derive(Debug)]
+pub struct SyntheticFs;
+
+impl Fs for SyntheticFs {
+    fn read_dir(&self, dir: &Path) -> io::Result<Vec<DirEntry>> {
+        Ok(if dir == Path::new("/synthetic") {
+            (0..100)
+                .map(|i| entry(&format!("d{i:03}"), EntryKind::Dir, 0, None))
+                .collect()
+        } else {
+            (0..199)
+                .map(|i| entry(&format!("f{i:03}"), EntryKind::File, 0, None))
+                .collect()
+        })
+    }
+
+    fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
+        Ok(path.to_path_buf())
+    }
+}
+
+pub fn entry(name: &str, kind: EntryKind, len: u64, modified: Option<SystemTime>) -> DirEntry {
+    DirEntry {
+        name: OsString::from(name),
+        kind,
+        len,
+        modified,
+    }
+}
+
+pub fn file(name: &str, len: u64, age_secs: u64) -> DirEntry {
+    entry(name, EntryKind::File, len, Some(ago(age_secs)))
+}
+
+pub fn dir(name: &str, age_secs: u64) -> DirEntry {
+    entry(name, EntryKind::Dir, 0, Some(ago(age_secs)))
+}
+
+pub fn link(name: &str, text: &str, age_secs: u64) -> DirEntry {
+    let kind = EntryKind::Symlink {
+        link: PathBuf::from(text),
+    };
+    entry(name, kind, 0, Some(ago(age_secs)))
+}
+
+/// The fixed instant the fixture's ages count back from.
+pub fn now() -> SystemTime {
+    SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000)
+}
+
+fn ago(secs: u64) -> SystemTime {
+    now() - Duration::from_secs(secs)
+}
+
+const ROOT: &str = "/work/agent-filetree";
+const MINUTE: u64 = 60;
+const HOUR: u64 = 60 * MINUTE;
+const DAY: u64 = 24 * HOUR;
+
+/// A small repo with every symlink state, both instruction-file cases, an ignored and a
+/// modified file, and every scan state.
+pub fn fixture() -> Tree {
+    let root = Path::new(ROOT);
+    let fs = MemFs {
+        dirs: HashMap::from([
+            (
+                root.to_path_buf(),
+                vec![
+                    dir(".git", 5 * MINUTE),
+                    dir("crates", 2 * HOUR),
+                    dir("docs", 3 * DAY),
+                    file("AGENTS.md", 2_400, 2 * 7 * DAY),
+                    file("CLAUDE.md", 180, 3 * 30 * DAY),
+                    file("README.md", 5_300, 2 * 365 * DAY),
+                    file("a-file-name-longer-than-thirty-cells.txt", 12, 40 * MINUTE),
+                    file("image.png", 2_300_000, 6 * DAY),
+                    file("ignored.log", 88_000, 10),
+                    file("modified.rs", 15_000, 20),
+                    link("link-in-root", "README.md", 4 * HOUR),
+                    link("link-out", "/etc/hosts", 9 * DAY),
+                    link("link-broken", "missing.txt", 400 * DAY),
+                ],
+            ),
+            (
+                root.join("crates"),
+                vec![dir("core", 2 * HOUR), file("Cargo.toml", 900, 5 * DAY)],
+            ),
+            (
+                root.join("crates/core"),
+                vec![
+                    file("lib.rs", 42_000, 2 * HOUR),
+                    file("CLAUDE.md", 600, 7 * DAY),
+                ],
+            ),
+        ]),
+        links: HashMap::from([
+            (root.join("link-in-root"), Some(root.join("README.md"))),
+            (root.join("link-out"), Some(PathBuf::from("/etc/hosts"))),
+            (root.join("link-broken"), None),
+        ]),
+    };
+
+    let mut tree = Tree::new(root, SortOrder::default(), &fs).unwrap();
+    tree.expand(tree.find(Path::new("crates")).unwrap(), &fs)
+        .unwrap();
+    tree.expand(tree.find(Path::new("crates/core")).unwrap(), &fs)
+        .unwrap();
+
+    let still_scanning = [root.join("crates"), root.join("crates/core/lib.rs")];
+    for job in tree.take_scan_requests() {
+        if still_scanning.contains(&job.path) {
+            continue;
+        }
+        let totals = scan_totals(job.path.strip_prefix(root).unwrap());
+        tree.apply_scan(ScanDone {
+            path: job.path,
+            totals: Some(totals),
+        });
+    }
+
+    tree.set_git_statuses(HashMap::from([
+        (PathBuf::from("ignored.log"), GitStatus::Ignored),
+        (PathBuf::from("modified.rs"), GitStatus::Modified),
+    ]));
+    tree
+}
+
+/// The fixture's scan results, spanning plain, `k` and `M` values; `image.png` counts no
+/// lines, as the scanner reports for binary content.
+fn scan_totals(path: &Path) -> Totals {
+    let (bytes, lines) = match path.to_str().unwrap() {
+        "crates/core" => (42_600, 1_200),
+        "docs" => (3_000_000, 2_500_000),
+        "image.png" => (2_300_000, 0),
+        _ => (4_000, 100),
+    };
+    Totals { bytes, lines }
+}

@@ -20,6 +20,8 @@ use crate::support::{FakeOpenCode, assert_secret_absent};
 const LEAVE_ALTERNATE_SCREEN: &str = "\x1b[?1049l";
 /// The header shows the root directory's name once the first frame is drawn.
 const ROOT_NAME: &str = "tree-root";
+/// A file in the root, which the tree lists.
+const ROOT_FILE: &str = "root-file.txt";
 
 /// The companion running under a pseudo-terminal, with everything it writes collected.
 struct Companion {
@@ -41,6 +43,13 @@ impl Companion {
     fn start(args: &[&str], env: &[(&str, &str)]) -> Self {
         let sandbox = tempfile::tempdir().unwrap();
         fs::create_dir(sandbox.path().join(ROOT_NAME)).unwrap();
+        fs::write(sandbox.path().join(ROOT_NAME).join(ROOT_FILE), "").unwrap();
+        fs::create_dir(sandbox.path().join(ROOT_NAME).join("folder")).unwrap();
+        fs::write(
+            sandbox.path().join(ROOT_NAME).join("folder/lines.txt"),
+            "line\n".repeat(3_000),
+        )
+        .unwrap();
         let size = Winsize {
             ws_row: 24,
             ws_col: 80,
@@ -88,13 +97,17 @@ impl Companion {
         String::from_utf8_lossy(&self.output).into_owned()
     }
 
-    /// Waits for one word, never a phrase: ratatui's diff writes cursor moves between words.
     fn wait_for_first_frame(&mut self) {
+        self.wait_for(ROOT_NAME);
+    }
+
+    /// Waits for one word, never a phrase: ratatui's diff writes cursor moves between words.
+    fn wait_for(&mut self, word: &str) {
         let deadline = Instant::now() + Duration::from_secs(5);
-        while !self.text().contains(ROOT_NAME) {
+        while !self.text().contains(word) {
             let remaining = deadline.saturating_duration_since(Instant::now());
             let Ok(chunk) = self.chunks.recv_timeout(remaining) else {
-                panic!("no frame drawn: {:?}", self.text());
+                panic!("{word:?} never drawn: {:?}", self.text());
             };
             self.output.extend(chunk);
         }
@@ -318,7 +331,8 @@ fn exits_within_a_second_of_its_parent_dying() {
 #[test]
 fn stays_quiet_while_idle() {
     let mut companion = Companion::start(&[], &[]);
-    companion.wait_for_first_frame();
+    companion.wait_for("3.0k");
+    // The root file's scan has nothing on screen to wait for.
     thread::sleep(Duration::from_millis(500));
 
     let settled_len = companion.text().len();
@@ -328,6 +342,22 @@ fn stays_quiet_while_idle() {
     companion.press(b"q");
     let status = companion.wait_for_exit(Duration::from_secs(2));
     assert!(status.success(), "{status:?}");
+}
+
+#[test]
+fn the_first_frame_lists_the_roots_files() {
+    let mut companion = Companion::start(&[], &[]);
+    companion.wait_for(ROOT_FILE);
+    companion.press(b"q");
+    assert!(companion.wait_for_exit(Duration::from_secs(2)).success());
+}
+
+#[test]
+fn a_folders_scan_fills_in_its_line_count() {
+    let mut companion = Companion::start(&[], &[]);
+    companion.wait_for("3.0k");
+    companion.press(b"q");
+    assert!(companion.wait_for_exit(Duration::from_secs(2)).success());
 }
 
 #[test]
