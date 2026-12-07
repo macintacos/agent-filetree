@@ -26,8 +26,7 @@ writes.
 
 The agent-agnostic model, built from the normalized events it consumes: Activity and Gap
 from each agent's adapter, and Focus from each agent's reporter. It depends on no async
-runtime, filesystem-watching, network or terminal crate. EXC-2456 folds Activity into
-per-session state in Phase 2.
+runtime, filesystem-watching, network or terminal crate.
 
 `src/activity.rs` defines Activity, one phase of one tool call, and Gap, the signal that
 events between two times may have been lost or a commit's files could not be read.
@@ -52,6 +51,16 @@ repo-key vectors. `cargo test -p agent-filetree-core` checks them, the reporter'
 `bun test` checks the Focus examples, and the guards plugin's `bun test` checks the
 guard-file examples and repo-key vectors.
 
+`src/store.rs` folds Activity into what the companion draws for each session family, keyed
+by root session id: a badge per file with the time the family last touched it, the feed of
+recent calls, and each row's last touch for the shimmer. A call's phases share one feed
+line, joined by call id. A call still in progress when a Gap arrives, or when the
+companion shows another family, ends as unknown. A successful commit badges the files its
+Activity lists, and a successful push promotes the family's committed files to pushed.
+Folding a record again changes nothing, so a backfill can replay history the store already
+holds. The store keeps 500 feed lines per family and the 20 most recently used families,
+and reads no clock.
+
 ## OpenCode adapter
 
 Discovers the OpenCode service, subscribes to its SSE stream, joins tool events into
@@ -67,11 +76,12 @@ commands. `opencode::fetch_backfill` loads a session family's newest 2,000 calls
 `Client` as a `Backfill`, and `opencode::BackfillGate` folds it before the live events
 that arrive meanwhile and drops phases it already holds. EXC-2468 runs it on focus. On
 release the gate seeds the live adapter with each family session's `session.created`, so a
-child first seen mid-stream still resolves to its root. EXC-2456's store folds
-`Released.backfill` without shimmer. The gate de-duplicates only the live events it holds
-or sees after its release, so EXC-2456's store keys each call's phases by
-`(callId, phase)` and lets a repeat replace the earlier one. The feed (EXC-2481) shows
-"older activity not loaded" when `Released.truncated` is set.
+child first seen mid-stream still resolves to its root. The store folds
+`Released.backfill` like live Activity; its touches keep their recorded times, so only
+calls seconds old still shimmer. The gate de-duplicates only the live events it holds or
+sees after its release, so the store tolerates a repeated `(callId, phase)`: folding it
+again changes nothing. The feed (EXC-2481) shows "older activity not loaded" when
+`Released.truncated` is set.
 
 The adapter splits each `shell` call with `shell::parse`. On success it gives one Activity
 per write or git action the exit status proves: a zero exit proves only the sub-commands
