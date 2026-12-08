@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Install pinned tools, register git hooks, and fetch Rust and Bun dependencies"
+#MISE description="Install pinned tools, register git hooks, fetch Rust and Bun dependencies, and build xtask"
 
 set -euo pipefail
 
@@ -7,6 +7,7 @@ set -euo pipefail
 mise install
 # cargo comes from rustup (rust-toolchain.toml), not mise.
 cargo fetch --locked
+cargo build --locked -p xtask
 for plugin_dir in plugins/opencode/*/; do
 	(cd "$plugin_dir" && bun install --frozen-lockfile)
 done

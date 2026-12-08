@@ -3,3 +3,4 @@
 pub mod cli;
 pub mod docs_map;
 pub mod git;
+pub mod test;

@@ -1,12 +1,7 @@
 #!/usr/bin/env bash
-#MISE description="Run the Rust and Bun test suites, then the scrub and try tasks' tests"
+#MISE description="Run every test suite through xtask test; pass targets to run only some"
+#MISE raw_args=true
 
 set -euo pipefail
 
-cargo test --workspace --locked
-for plugin_dir in plugins/opencode/*/; do
-	(cd "$plugin_dir" && bun test)
-done
-bun test ./scripts/
-mise run scrub-test
-mise run try-test
+exec cargo run -q --locked -p xtask -- test "$@"

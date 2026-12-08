@@ -415,12 +415,21 @@ exec cargo run -q --locked -p xtask -- docs-map "$@"
 repo root wherever it is invoked, so cargo reads the repo's `rust-toolchain.toml` and
 cargo config, and rebuilds `xtask` only when its source changed. The caller's own
 directory reaches `main` in `MISE_ORIGINAL_CWD`, which falls back to its working directory
-under a bare `cargo run`; a nested `mise run` resets it to the repo root.
+under a bare `cargo run`; a nested `mise run` resets it to the repo root. `mise run setup`
+pre-builds `xtask`.
 
 `docs-map` checks the repository around the caller's directory. Every git call `xtask`
 makes drops the `GIT_DIR`-style variables a git hook exports, so git finds the repository
 from the directory alone.
 
+`test` is the single test entry point behind `mise run test`. With no arguments it runs
+every target in order: `rust` (`cargo test --workspace --locked`), `plugins` (each
+plugin's `bun test`), `scripts` (`bun test ./scripts/`), `scrub` (`mise run scrub-test`)
+and `try` (`mise run try-test`); given targets, it runs only those. It runs in the
+repository cargo ran in, not the caller's directory, and stops at the first suite that
+fails, exiting with its status.
+
 To add a subcommand, add a `cli::Command` variant, a module for its logic with tests under
 `tests/it/`, a `main` arm that calls it, and a `.mise/tasks/<name>` holding the two lines
-above with its own name.
+above with its own name. A ported task's bash tests become Rust tests, and its
+`xtask test` target goes.

@@ -4,13 +4,14 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use xtask::cli::{Cli, Command};
-use xtask::{docs_map, git};
+use xtask::{docs_map, git, test};
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
 
     let result = match cli.command {
         Command::DocsMap => caller_dir().and_then(|dir| run_docs_map(&dir)),
+        Command::Test { targets } => current_root().and_then(|root| test::run(&root, &targets)),
     };
 
     result.unwrap_or_else(|err| {
@@ -26,6 +27,11 @@ fn caller_dir() -> anyhow::Result<PathBuf> {
         Some(dir) => Ok(PathBuf::from(dir)),
         None => Ok(env::current_dir()?),
     }
+}
+
+/// The repository cargo ran in, which the task forwarder makes the repo root.
+fn current_root() -> anyhow::Result<PathBuf> {
+    git::toplevel(&env::current_dir()?)
 }
 
 fn run_docs_map(dir: &Path) -> anyhow::Result<ExitCode> {
