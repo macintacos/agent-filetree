@@ -101,10 +101,15 @@ mod tests {
 
     #[test]
     fn refuses_outside_the_sandbox() {
-        let d = Some(OsStr::new("/d"));
-        let u = Some(OsStr::new("http://u"));
+        let some_dir = Some(OsStr::new("/d"));
+        let some_url = Some(OsStr::new("http://u"));
         let empty = Some(OsStr::new(""));
-        for (url, dir) in [(None, d), (empty, d), (u, None), (u, empty)] {
+        for (url, dir) in [
+            (None, some_dir),
+            (empty, some_dir),
+            (some_url, None),
+            (some_url, empty),
+        ] {
             let err = command(url, dir, None, &[]).unwrap_err();
             assert_eq!(
                 err.to_string(),
