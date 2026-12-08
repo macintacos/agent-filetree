@@ -10,13 +10,13 @@ use crate::support::{docs_fixture, write};
 fn stops_at_the_first_step_that_fails() {
     let repo = docs_fixture();
     write(repo.path(), "docs/stray.md", "# Stray\n");
-    let elsewhere = tempfile::tempdir().unwrap();
+    let not_a_repo = tempfile::tempdir().unwrap();
 
     let output = Command::new(env!("CARGO_BIN_EXE_xtask"))
         .arg("check")
         .current_dir(repo.path())
         // Not a repo: check must use the repo cargo runs in.
-        .env("MISE_ORIGINAL_CWD", elsewhere.path())
+        .env("MISE_ORIGINAL_CWD", not_a_repo.path())
         .output()
         .unwrap();
 
