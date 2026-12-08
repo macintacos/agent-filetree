@@ -39,7 +39,7 @@ pub fn shared_service_file(
 /// # Errors
 ///
 /// Fails when either version cannot be read, or they differ.
-pub fn check_version(
+fn check_version(
     cli_output: Result<&str, &str>,
     shared_file: &Path,
     shared: io::Result<String>,

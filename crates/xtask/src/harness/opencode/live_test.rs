@@ -18,10 +18,8 @@ use std::time::{Duration, Instant};
 use anyhow::Context;
 use serde_json::Value;
 
-use crate::harness::opencode::sandbox::{
-    self as opencode_sandbox, Curl, Password, curl_config, directory_query,
-};
-use crate::harness::opencode::{self, turn as opencode_turn};
+use crate::harness::opencode::sandbox::{self, Curl, Password, curl_config, directory_query};
+use crate::harness::opencode::{self, turn};
 
 const EVENT_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -94,7 +92,7 @@ pub fn run(root: &Path) -> anyhow::Result<ExitCode> {
     let before = read_if_present(&shared)?;
 
     let xtask = env::current_exe().context("finding the xtask binary")?;
-    let status = opencode_sandbox::run(root, &[xtask.into(), "opencode-checks".into()]);
+    let status = sandbox::run(root, &[xtask.into(), "opencode-checks".into()]);
 
     if read_if_present(&shared)? != before {
         return match status {
@@ -167,7 +165,7 @@ fn checks(root: &Path, sandbox: &SandboxEnv) -> anyhow::Result<()> {
 /// Fails before any turn when the server lists no credentials for the turn model's provider.
 /// A model that is not UTF-8 or names no provider skips the check; the turn then reports it.
 fn check_credentials(sandbox: &SandboxEnv) -> anyhow::Result<()> {
-    let Some(model) = opencode_turn::model_or_default(sandbox.model.as_deref()).to_str() else {
+    let Some(model) = turn::model_or_default(sandbox.model.as_deref()).to_str() else {
         return Ok(());
     };
     let curl = Curl {
@@ -311,7 +309,7 @@ fn live_tests(root: &Path) -> anyhow::Result<()> {
 }
 
 fn turn(sandbox: &SandboxEnv, prompt: &str) -> anyhow::Result<Output> {
-    let mut command = opencode_turn::command(
+    let mut command = turn::command(
         Some(OsStr::new(&sandbox.url)),
         Some(sandbox.dir.as_os_str()),
         sandbox.model.as_deref(),

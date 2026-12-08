@@ -18,7 +18,7 @@ use crate::harness::opencode;
 
 /// The `opencode` command for `args`, run in `dir` with `repo`'s reporter loaded.
 #[must_use]
-pub fn command(repo: &Path, dir: &Path, args: &[OsString]) -> Command {
+fn command(repo: &Path, dir: &Path, args: &[OsString]) -> Command {
     let mut command = Command::new("opencode");
     command
         .args(args)
