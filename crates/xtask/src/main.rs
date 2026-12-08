@@ -27,13 +27,13 @@ fn main() -> ExitCode {
             current_root().and_then(|root| install::run(&root)),
         ),
         Command::Lint => ("lint", current_root().and_then(|root| lint::run(&root))),
-        Command::OpencodeSandbox { command } => (
-            "opencode-sandbox",
-            current_root().and_then(|root| opencode_sandbox::run(&root, &command)),
-        ),
         Command::OpencodeChecks => (
             "test opencode",
             current_root().and_then(|root| opencode_test::run_checks(&root)),
+        ),
+        Command::OpencodeSandbox { command } => (
+            "opencode-sandbox",
+            current_root().and_then(|root| opencode_sandbox::run(&root, &command)),
         ),
         Command::OpencodeTurn { args } => ("opencode-turn", opencode_turn::run(&args)),
         Command::Scrub => {

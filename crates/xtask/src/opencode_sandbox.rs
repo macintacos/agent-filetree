@@ -799,6 +799,7 @@ pub(crate) struct Curl<'a> {
 }
 
 impl Curl<'_> {
+    /// The body of `method target`; fails on an error status or after 10 s.
     pub(crate) fn call(&self, method: &str, target: &str) -> anyhow::Result<String> {
         let url = format!("{}{target}", self.url);
         let mut child = Command::new("curl")
@@ -838,6 +839,7 @@ impl Api for Curl<'_> {
     }
 }
 
+/// `project_dir` percent-encoded for a query value.
 pub(crate) fn directory_query(project_dir: &Path) -> String {
     percent_encode(project_dir.as_os_str().as_bytes())
 }

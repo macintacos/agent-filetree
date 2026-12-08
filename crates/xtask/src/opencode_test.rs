@@ -1,8 +1,9 @@
 //! The `opencode` test target: the outer run that guards the shared service file around
 //! `opencode-sandbox`, and the `opencode-checks` run inside it.
 //!
-//! `run`, `run_checks`, `checks` and its steps, `turn` and `Stream` do the I/O; every other
-//! function only computes.
+//! `sandbox_env`, `ensure_credentials`, `session_id`, the NDJSON readers (`error_lines`,
+//! `failure_lines`, `denied_tools`), `sse_event`, `guard_file` and the event predicates only
+//! compute; the rest do I/O.
 
 use std::env;
 use std::ffi::{OsStr, OsString};
@@ -18,66 +19,53 @@ use anyhow::Context;
 use serde_json::Value;
 
 use crate::opencode_sandbox::{self, Curl, Password, curl_config, directory_query};
-use crate::step::{self, Step};
 use crate::{opencode, opencode_turn};
 
 const EVENT_TIMEOUT: Duration = Duration::from_secs(10);
 
+// keep in sync with GUARD_SUBDIR in plugins/opencode/guards/guard-file.ts
 const GUARDS_DIR: &str = "agent-filetree/guards";
 
-const GUARD: &str = "{\"version\":1,\"paths\":[\"src/secret\"]}\n";
+const GUARD: &str = concat!(r#"{"version":1,"paths":["src/secret"]}"#, "\n");
 
-/// The companion's live tests, in order: `cargo` args, the ok line, the failure.
-const LIVE_TESTS: [(&[&str], &str, &str); 3] = [
-    (
-        &[
-            "test",
-            "-p",
-            "agent-filetree",
-            "--locked",
-            "--test",
-            "it",
-            "--",
-            "--ignored",
-            "--exact",
-            "lifecycle::streams_live_events_from_a_private_server",
-        ],
-        "the companion streamed live events through --service-file",
-        "the companion streamed no live events through --service-file",
-    ),
-    // spends the sixth turn: the server appends the event at the start of the session's next turn
-    (
-        &[
-            "test",
-            "-p",
-            "agent-filetree",
-            "--locked",
-            "--test",
-            "it",
-            "--",
-            "--ignored",
-            "--exact",
-            "context::a_send_reaches_the_session_stream",
-        ],
-        "a context send produced session.instructions.updated",
-        "a context send produced no session.instructions.updated",
-    ),
-    (
-        &[
-            "test",
-            "-p",
-            "agent-filetree",
-            "--locked",
-            "--test",
-            "it",
-            "--",
-            "--ignored",
-            "--exact",
-            "guards::a_companion_guard_denies_the_edit",
-        ],
-        "a guard the companion wrote denied the agent's edit",
-        "a guard the companion wrote did not deny the agent's edit",
-    ),
+/// One of the companion's live tests: its `cargo test` name, the ok line, the failure.
+#[derive(Debug)]
+struct LiveTest {
+    name: &'static str,
+    ok: &'static str,
+    failure: &'static str,
+}
+
+const LIVE_TEST_ARGS: [&str; 9] = [
+    "test",
+    "-p",
+    "agent-filetree",
+    "--locked",
+    "--test",
+    "it",
+    "--",
+    "--ignored",
+    "--exact",
+];
+
+/// The companion's live tests, in order.
+const LIVE_TESTS: [LiveTest; 3] = [
+    LiveTest {
+        name: "lifecycle::streams_live_events_from_a_private_server",
+        ok: "the companion streamed live events through --service-file",
+        failure: "the companion streamed no live events through --service-file",
+    },
+    // drives a turn of its own: the server appends the event at the start of the session's next turn
+    LiveTest {
+        name: "context::a_send_reaches_the_session_stream",
+        ok: "a context send produced session.instructions.updated",
+        failure: "a context send produced no session.instructions.updated",
+    },
+    LiveTest {
+        name: "guards::a_companion_guard_denies_the_edit",
+        ok: "a guard the companion wrote denied the agent's edit",
+        failure: "a guard the companion wrote did not deny the agent's edit",
+    },
 ];
 
 /// The sandbox, as `opencode-sandbox` exports it to its command.
@@ -106,10 +94,12 @@ pub fn run(root: &Path) -> anyhow::Result<ExitCode> {
     let xtask = env::current_exe().context("finding the xtask binary")?;
     let status = opencode_sandbox::run(root, &[xtask.into(), "opencode-checks".into()]);
 
-    anyhow::ensure!(
-        read_if_present(&shared)? == before,
-        "shared service file changed"
-    );
+    if read_if_present(&shared)? != before {
+        return match status {
+            Err(err) => Err(err.context("shared service file changed")),
+            Ok(_) => anyhow::bail!("shared service file changed"),
+        };
+    }
     println!("ok: shared service file unchanged");
 
     status
@@ -129,7 +119,7 @@ fn read_if_present(path: &Path) -> anyhow::Result<Option<Vec<u8>>> {
 ///
 /// Fails outside the sandbox, or when a check fails.
 pub fn run_checks(root: &Path) -> anyhow::Result<ExitCode> {
-    checks(root, &sandbox_env(|name| env::var_os(name))?)
+    checks(root, &sandbox_env(|name| env::var_os(name))?).map(|()| ExitCode::SUCCESS)
 }
 
 /// The sandbox from `var`'s lookups. `OPENCODE_TURN_MODEL` is optional; the URL and the
@@ -155,7 +145,7 @@ fn sandbox_env(var: impl Fn(&str) -> Option<OsString>) -> anyhow::Result<Sandbox
     })
 }
 
-fn checks(root: &Path, sandbox: &SandboxEnv) -> anyhow::Result<ExitCode> {
+fn checks(root: &Path, sandbox: &SandboxEnv) -> anyhow::Result<()> {
     check_credentials(sandbox)?;
 
     fs::write(sandbox.dir.join("note.txt"), "plum\n").context("writing note.txt")?;
@@ -173,23 +163,22 @@ fn checks(root: &Path, sandbox: &SandboxEnv) -> anyhow::Result<ExitCode> {
 }
 
 /// Fails before any turn when the server lists no credentials for the turn model's provider.
+/// A model that is not UTF-8 or names no provider skips the check; the turn then reports it.
 fn check_credentials(sandbox: &SandboxEnv) -> anyhow::Result<()> {
-    let Some(model) = opencode_turn::model(sandbox.model.as_deref()).to_str() else {
+    let Some(model) = opencode_turn::model_or_default(sandbox.model.as_deref()).to_str() else {
         return Ok(());
     };
     let curl = Curl {
         url: &sandbox.url,
         password: &sandbox.password,
     };
+    // /api/provider takes location[directory], not directory
     let target = format!(
         "/api/provider?location%5Bdirectory%5D={}",
         directory_query(&sandbox.dir)
     );
 
-    match missing_credentials(&curl.call("GET", &target)?, model)? {
-        Some(message) => Err(anyhow::anyhow!(message)),
-        None => Ok(()),
-    }
+    ensure_credentials(&curl.call("GET", &target)?, model)
 }
 
 fn first_turn(sandbox: &SandboxEnv, events: &mut Events) -> anyhow::Result<()> {
@@ -301,16 +290,19 @@ fn guard_turn(sandbox: &SandboxEnv, name: &str, prompt: &str) -> anyhow::Result<
     Ok((sid, ndjson))
 }
 
-fn live_tests(root: &Path) -> anyhow::Result<ExitCode> {
-    for (args, ok, failure) in LIVE_TESTS {
-        anyhow::ensure!(
-            step::run(&[Step::new("cargo", args, root)])? == ExitCode::SUCCESS,
-            "{failure}"
-        );
+fn live_tests(root: &Path) -> anyhow::Result<()> {
+    for LiveTest { name, ok, failure } in LIVE_TESTS {
+        let status = Command::new("cargo")
+            .args(LIVE_TEST_ARGS)
+            .arg(name)
+            .current_dir(root)
+            .status()
+            .with_context(|| format!("running cargo test {name}"))?;
+        anyhow::ensure!(status.success(), "{failure}");
         println!("ok: {ok}");
     }
 
-    Ok(ExitCode::SUCCESS)
+    Ok(())
 }
 
 fn turn(sandbox: &SandboxEnv, prompt: &str) -> anyhow::Result<Output> {
@@ -334,6 +326,7 @@ fn sse_event(line: &str) -> Option<Value> {
 
 /// The server's event stream: a `curl -N` whose stdout a reader thread parses. Dropping it
 /// kills curl and joins the reader.
+#[derive(Debug)]
 struct Stream {
     curl: Child,
     reader: Option<JoinHandle<()>>,
@@ -353,7 +346,7 @@ impl Drop for Stream {
 /// with the checks.
 fn open_stream(sandbox: &SandboxEnv) -> anyhow::Result<(Stream, Events)> {
     let mut curl = Command::new("curl")
-        .args(["-q", "--noproxy", "*", "-sS", "-N", "-K", "-"])
+        .args(["-q", "--noproxy", "*", "-fsS", "-N", "-K", "-"])
         .arg(format!("{}/api/event", sandbox.url))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -385,6 +378,7 @@ fn open_stream(sandbox: &SandboxEnv) -> anyhow::Result<(Stream, Events)> {
 
 /// Every event the stream has delivered, kept because a check may start waiting after its
 /// event arrived.
+#[derive(Debug)]
 struct Events {
     rx: mpsc::Receiver<Value>,
     seen: Vec<Value>,
@@ -427,24 +421,26 @@ impl Events {
     }
 }
 
-/// Why a turn with `model` would fail for want of credentials, given the server's provider
-/// list; `None` when its provider is listed or `model` names none.
-fn missing_credentials(providers_json: &str, model: &str) -> anyhow::Result<Option<String>> {
+/// Fails when the server's provider list lacks `model`'s provider; passes a model that names
+/// none.
+fn ensure_credentials(providers_json: &str, model: &str) -> anyhow::Result<()> {
     let Some((provider, _)) = model.split_once('/') else {
-        return Ok(None);
+        return Ok(());
     };
     let providers: Value =
         serde_json::from_str(providers_json).context("reading the provider list")?;
 
     let listed = providers["data"]
         .as_array()
-        .is_some_and(|providers| providers.iter().any(|p| p["id"] == provider));
+        .context("the provider list has no data array")?
+        .iter()
+        .any(|p| p["id"] == provider);
 
-    Ok((!listed).then(|| {
-        format!(
-            "no credentials for {provider}, the provider of {model}: add them to your OpenCode data dir, or set OPENCODE_TURN_MODEL to a model whose provider has them"
-        )
-    }))
+    anyhow::ensure!(
+        listed,
+        "no credentials for {provider}, the provider of {model}: add them to your OpenCode data dir, or set OPENCODE_TURN_MODEL to a model whose provider has them"
+    );
+    Ok(())
 }
 
 /// The `sessionID` on a turn's first NDJSON line.
@@ -487,7 +483,8 @@ fn denied_tools(ndjson: &str) -> String {
         .join(",")
 }
 
-/// The guard file the guards plugin reads for the project at `dir`.
+/// The guard file the guards plugin reads for the project at `dir`, which is its own worktree
+/// root: the sandbox dir is canonical and outside any git repo.
 fn guard_file(state_home: &Path, dir: &Path) -> anyhow::Result<PathBuf> {
     let dir = dir.to_str().context("the sandbox dir is not UTF-8")?;
 
@@ -511,7 +508,7 @@ fn is_tool_success(event: &Value, sid: &str) -> bool {
     event["type"] == "session.tool.success" && in_session(event, sid)
 }
 
-// keep in sync with the messages in plugins/opencode/guards/decide.ts
+// these two match the messages in plugins/opencode/guards/decide.ts
 fn denied_by_guard(event: &Value, sid: &str, text: &str) -> bool {
     let error = &event["data"]["error"];
 
@@ -691,25 +688,32 @@ mod tests {
     }
 
     #[test]
-    fn missing_credentials_names_the_provider() {
+    fn ensure_credentials_names_the_missing_provider() {
         let model = "openai/gpt-6-luna-fast";
 
-        let message = missing_credentials(r#"{"data":[{"id":"opencode"}]}"#, model).unwrap();
+        let err = ensure_credentials(r#"{"data":[{"id":"opencode"}]}"#, model).unwrap_err();
         assert!(
-            message
-                .as_deref()
-                .is_some_and(|m| m.contains("no credentials for openai")),
-            "{message:?}"
+            err.to_string().contains("no credentials for openai"),
+            "{err:#}"
         );
-        assert_eq!(
-            missing_credentials(r#"{"data":[{"id":"openai"}]}"#, model).unwrap(),
-            None
-        );
-        assert_eq!(
-            missing_credentials(r#"{"data":[]}"#, "no-slash").unwrap(),
-            None
-        );
-        assert!(missing_credentials("not json", model).is_err());
+        ensure_credentials(r#"{"data":[{"id":"openai"}]}"#, model).unwrap();
+        ensure_credentials(r#"{"data":[]}"#, "no-slash").unwrap();
+        assert!(ensure_credentials("not json", model).is_err());
+    }
+
+    #[test]
+    fn a_provider_list_without_data_is_not_missing_credentials() {
+        let err = ensure_credentials(r#"{"providers":[]}"#, "openai/gpt").unwrap_err();
+
+        assert!(!err.to_string().contains("no credentials"), "{err:#}");
+    }
+
+    #[test]
+    fn a_turn_without_error_lines_fails_with_its_last_five_lines() {
+        let seven = "1\n2\n3\n4\n5\n6\n7\n";
+
+        assert_eq!(failure_lines(seven), ["3", "4", "5", "6", "7"]);
+        assert_eq!(failure_lines("1\n2\n"), ["1", "2"]);
     }
 
     #[test]

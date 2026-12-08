@@ -44,16 +44,14 @@ struct Case {
 }
 
 impl Case {
-    /// A temp dir with stub `curl`, and `opencode` unless `with_opencode` is false, in
-    /// `bin/`, plus `record/`, `tmp/` and the shared service file under `state/`.
-    fn new(with_opencode: bool, providers: &str) -> Self {
+    /// A temp dir with stub `curl` and `opencode` in `bin/`, `providers` as the provider
+    /// list, plus `record/`, `tmp/` and the shared service file under `state/`.
+    fn new(providers: &str) -> Self {
         let tmp = tempfile::tempdir().unwrap();
         let bin = tmp.path().join("bin");
         fs::create_dir(&bin).unwrap();
         stub(&bin, "curl", CURL);
-        if with_opencode {
-            stub(&bin, "opencode", OPENCODE);
-        }
+        stub(&bin, "opencode", OPENCODE);
         for dir in ["record", "tmp", "state/opencode"] {
             fs::create_dir_all(tmp.path().join(dir)).unwrap();
         }
@@ -61,6 +59,14 @@ impl Case {
         fs::write(tmp.path().join("state/opencode/service.json"), SHARED).unwrap();
 
         Self { tmp }
+    }
+
+    /// A case whose `bin/` has no `opencode`.
+    fn without_opencode() -> Self {
+        let case = Self::new("");
+        fs::remove_file(case.path("bin/opencode")).unwrap();
+
+        case
     }
 
     fn path(&self, name: &str) -> PathBuf {
@@ -105,7 +111,7 @@ fn text(bytes: &[u8]) -> String {
 
 #[test]
 fn without_opencode_it_says_so() {
-    let case = Case::new(false, "");
+    let case = Case::without_opencode();
 
     let output = case.run();
 
@@ -117,7 +123,7 @@ fn without_opencode_it_says_so() {
 
 #[test]
 fn without_credentials_it_names_the_provider() {
-    let case = Case::new(true, r#"{"data":[{"id":"opencode"}]}"#);
+    let case = Case::new(r#"{"data":[{"id":"opencode"}]}"#);
 
     let output = case.run();
 
@@ -135,7 +141,7 @@ fn without_credentials_it_names_the_provider() {
 
 #[test]
 fn a_failed_first_turn_fails_the_run() {
-    let case = Case::new(true, r#"{"data":[{"id":"openai"}]}"#);
+    let case = Case::new(r#"{"data":[{"id":"openai"}]}"#);
 
     let output = case.run();
 

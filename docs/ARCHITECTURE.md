@@ -491,8 +491,8 @@ in process.
 `test opencode` reads the shared service file, runs the hidden `opencode-checks`
 subcommand as `opencode-sandbox`'s command, and fails when the file's bytes changed.
 `opencode-checks` reads the sandbox's env, fails before any turn when `/api/provider` does
-not list the turn model's provider, follows the server's SSE stream through `curl -N` on a
-reader thread whose every wait has a timeout, drives four turns through
+not list the turn model's provider, follows the server's SSE stream through `curl -fN` on
+a reader thread, bounding every wait on it at 10 s, drives four turns through
 `opencode_turn::command`, then runs the companion's three `#[ignore]` live tests with
 `cargo test --ignored --exact`. Both live in `src/opencode_test.rs`, which reaches the
 sandbox's `Curl` and `Password` crate-internally and names the guard file with
