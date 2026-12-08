@@ -421,8 +421,9 @@ exec cargo run -q --locked -p xtask -- docs-map "$@"
 repo root wherever it is invoked, so cargo reads the repo's `rust-toolchain.toml` and
 cargo config, and rebuilds `xtask` only when its source changed. The caller's own
 directory reaches `main` in `MISE_ORIGINAL_CWD`; without it (a bare `cargo run`), `main`
-uses its own working directory. A nested `mise run` resets it to the repo root.
-`mise run setup` pre-builds `xtask`.
+uses its own working directory. A nested `mise run` resets it to the repo root. `setup`
+forwards the same way, so its `cargo run` builds `xtask`, and on a fresh clone installs
+the pinned toolchain through rustup, before `xtask setup` runs.
 
 `docs-map` checks the repository around the caller's directory. Every git call `xtask`
 makes drops every inherited `GIT_*` variable, so a hook's `GIT_DIR` cannot point git at
@@ -443,6 +444,26 @@ every target in order: `rust` (`cargo test --workspace --locked`), `plugins` (ea
 plugin's `bun test`); given targets, it runs only those. It runs in the repository cargo
 ran in, not the caller's directory, and stops at the first suite that fails, exiting with
 its status.
+
+`src/step.rs` holds the runner the subcommands that run other tools share: a `Step` is a
+program and its arguments run in a directory, and `step::run` runs a list of them in order
+with inherited stdio, stopping at the first that fails and exiting with its status.
+`test`, `setup`, `lint`, `format` and `install` build their steps and hand them to it;
+`src/plugins.rs` lists the plugin directories `test` and `setup` run `bun` in.
+
+`setup` runs `mise install`, whose postinstall hook runs `hk install --mise` to register
+the git hooks, then `cargo fetch --locked`, then `bun install --frozen-lockfile` in each
+plugin. `lint` runs `hk check --all` and `format` runs `hk fix --all --no-stage`.
+`install` runs `cargo install --locked --path crates/agent-filetree` in the repo root, so
+`CARGO_INSTALL_ROOT` picks where it lands, then prints each plugin's directory and the
+config it belongs in.
+
+`check` runs `docs-map`, `scrub`, `lint` and `test` in-process, in that order, on the
+repository cargo ran in, and stops at the first that fails with its status. Unlike
+`docs-map` run alone it ignores `MISE_ORIGINAL_CWD`, as the nested `mise run docs-map` it
+replaces did. mise runs `setup` first as the task's dependency, so `xtask check` neither
+re-runs setup nor rebuilds itself. It lives in `src/main.rs` rather than a module of its
+own because it calls the `main` handlers the other subcommands use.
 
 To add a subcommand, add a `cli::Command` variant, a module for its logic with tests under
 `tests/it/`, a `pub mod <name>;` line in `src/lib.rs`, a `main` arm that calls it, and a
