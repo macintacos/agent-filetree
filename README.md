@@ -25,8 +25,7 @@ You need:
 - Rex: the toggle opens the companion in a Rex split.
 - OpenCode 2.4.5. Other versions run, but the companion's header flags them `untested`.
 - [rustup](https://rustup.rs): `rust-toolchain.toml` pins the Rust version.
-- Optionally, [mise](https://mise.jdx.dev), for `mise run install` and `mise run try`, and
-  [jq](https://jqlang.org), which `mise run try` needs.
+- Optionally, [mise](https://mise.jdx.dev), for `mise run install` and `mise run try`.
 
 Then:
 
@@ -133,8 +132,8 @@ mise run try
 
 It opens an OpenCode TUI on your usual OpenCode service, with the reporter loaded through
 `OPENCODE_CLI_CONFIG_CONTENT`. It writes no config. The TUI starts in the clone, because
-mise runs tasks there. It refuses when `agent-filetree` isn't on `PATH`, when `jq` isn't,
-or when your `opencode` CLI's version differs from your service's.
+mise runs tasks there. It refuses when `agent-filetree` isn't on `PATH` or when your
+`opencode` CLI's version differs from your service's.
 
 Without mise, run the same thing by hand, with your clone's path:
 

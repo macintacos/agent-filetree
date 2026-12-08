@@ -60,34 +60,36 @@ loads guards and exports the reporter's config to the command it runs.
 | `mise run check` | `setup`, then `docs-map`, `scrub`, `lint` and `test`; run it before you open a PR |
 | `mise run lint` | every linter, through `hk check --all` |
 | `mise run format` | every formatter, through `hk fix --all --no-stage` |
-| `mise run test` | every test suite through `xtask test`: the Rust and Bun suites, then `try-test`; `mise run test <target>` runs only that suite, and `mise run test --help` lists them |
+| `mise run test` | every test suite through `xtask test`: the Rust and Bun suites; `mise run test <target>` runs only that suite, and `mise run test --help` lists them |
 | `mise run docs-map` | checks every doc is on the doc landscape and every crate and plugin is named in `docs/ARCHITECTURE.md`, through `xtask docs-map` |
 | `mise run scrub` | checks every file under `tests/fixtures/` for home paths, email addresses, credentials, git remote URLs and the patterns in `.scrub-patterns`, through `xtask scrub` |
-| `mise run try-test` | the try task's own tests, against a stub `opencode` |
 | `mise run install` | `cargo install --locked` of the companion, then the plugin directories and where each goes |
 | `mise run try` | an OpenCode TUI on your shared service with this repo's reporter loaded; local only |
 | `mise run opencode-sandbox` | a throwaway private `opencode serve` with the guards plugin loaded; local only |
 | `mise run opencode-turn` | one cheap-model `opencode run` turn inside the sandbox, printing its NDJSON; local only |
 | `mise run test-opencode` | the live test: one turn in a fresh sandbox must emit tool events on its SSE stream, three guard turns must be denied or asked; fifth: the companion streams live events through `--service-file`; sixth: a context send reaches the session as `session.instructions.updated`; seventh: a guard the companion writes denies an edit the companion then sees; local only, not part of `check` or CI |
 
-`docs-map`, `scrub` and `test` forward to `xtask`, the repo's internal CLI in
-`crates/xtask`: each task file is one
+`docs-map`, `scrub`, `test`, `opencode-sandbox`, `opencode-turn` and `try` forward to
+`xtask`, the repo's internal CLI in `crates/xtask`: each task file ends in one
 `exec cargo run -q --locked -p xtask -- <subcommand> "$@"` line, so cargo rebuilds `xtask`
 when its source changes, and `mise run <task> --help` shows the subcommand's help. mise
 runs them from the repo root, so they build with the repo's toolchain and cargo config
 from any directory, `mise -C <repo> run test` from outside the repo included. `docs-map`
-reads the directory you ran mise from in `MISE_ORIGINAL_CWD`; `scrub` and `test` check the
-repo cargo runs in. `mise run test` is the single test entry point: add a suite as a Rust
-test or an `xtask test` target, never as another task. `docs/ARCHITECTURE.md` § Internal
-CLI says how to add a subcommand.
+reads the directory you ran mise from in `MISE_ORIGINAL_CWD`; `scrub`, `test`, `try` and
+`opencode-sandbox` act on the repo cargo runs in. `mise run test` is the single test entry
+point: add a suite as a Rust test or an `xtask test` target, never as another task.
+`try`'s forwarder first `cd`s to the repo and passes the caller's directory, so it runs by
+path from any directory. `docs/ARCHITECTURE.md` § Internal CLI says how to add a
+subcommand.
 
 ## Running against a private OpenCode server
 
 Never run a test or a spike against your shared OpenCode service; `mise run try` is the
 one task that attaches to it, and it never reconfigures or restarts it. Use a private
-`opencode serve` instead, started by `mise run opencode-sandbox`. It needs an `opencode`
-CLI whose version matches your shared service's, and exits 1 before starting anything if
-they differ.
+`opencode serve` instead, started by `mise run opencode-sandbox`. It needs `curl` and an
+`opencode` CLI whose version matches your shared service's, and exits 1 before starting
+anything if they differ or either version cannot be read. A missing shared service file
+passes the check.
 
 The sandbox starts the server in a temp root with its own XDG config and state dirs, loads
 the guards plugin into its config and denies skills, generates the server's password, and
@@ -102,12 +104,17 @@ opencode-sandbox: ready at http://127.0.0.1:<port>
 
 It runs in one of two modes:
 
-- **No command.** `mise run opencode-sandbox` waits until Ctrl-C or SIGTERM, then tears
-  down and exits 0. It exits 1 if the server exits on its own. Use it to attach a client
-  from another terminal: the client reads the password from the service file and must run
-  from the project dir, or its sessions escape teardown.
+- **No command.** `mise run opencode-sandbox` waits until Ctrl-C, SIGTERM or SIGHUP, then
+  tears down and exits 0. It exits 1 if the server exits on its own. Use it to attach a
+  client from another terminal: the client reads the password from the service file and
+  must run from the project dir, or its sessions escape teardown.
 - **With a command.** `mise run opencode-sandbox -- <command> [args…]` runs the command
-  with the sandbox env exported, tears down when it exits, and exits with its status.
+  with the sandbox env exported, tears down when it exits, and exits with its status. It
+  exits 127 if the command cannot start.
+
+A signal to the sandbox tears down first, then exits `128 + signal` (130, 143 or 129),
+except once the no-command mode is waiting, which exits 0. A second Ctrl-C during teardown
+is ignored, so teardown always finishes. Teardown that leaves anything behind exits 1.
 
 The command sees these variables:
 
@@ -123,7 +130,11 @@ The sandbox shares your OpenCode data dir, because that dir holds your provider
 credentials. So its sessions briefly land in your OpenCode database. Teardown deletes the
 sessions under the sandbox project dir, stops the server, removes the temp root, and
 prints `opencode-sandbox: deleted <n> session(s), stopped server <pid>`. If any may
-remain, it adds `opencode-sandbox: sessions under <project dir> may remain` and exits 1.
+remain, it adds `opencode-sandbox: sessions under <project dir> may remain` and exits 1. A
+server that does not stop within 10 s of SIGTERM is never killed, since it writes to your
+data dir: teardown reports
+`opencode-sandbox: deleted <n> session(s); server <pid> did not stop within 10 s` instead
+and exits 1.
 
 Run one scripted turn, or attach a TUI:
 

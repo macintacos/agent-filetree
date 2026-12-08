@@ -2,9 +2,11 @@
 //!
 //! [`docs_fixture`] builds a git repo with no commit, so every file is untracked, whose doc
 //! landscape covers every doc, pointer file, crate and plugin it holds. [`scrub_fixture`]
-//! builds a temp dir holding `repo/`, a repo with one committed clean fixture.
+//! builds a temp dir holding `repo/`, a repo with one committed clean fixture. [`stub`]
+//! writes the stub executables the `try` and `opencode-sandbox` tests put on `PATH`.
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -80,6 +82,13 @@ pub fn write(root: &Path, path: &str, contents: &str) {
     let path = root.join(path);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, contents).unwrap();
+}
+
+/// Writes an executable `#!/bin/sh` script `name` running `script` into `bin`.
+pub fn stub(bin: &Path, name: &str, script: &str) {
+    let path = bin.join(name);
+    fs::write(&path, format!("#!/bin/sh\n{script}")).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 /// Inserts `line` as the first bullet under `## The doc landscape`.

@@ -58,12 +58,13 @@ Run `mise run check` before you hand a change back. It runs `setup`, then `docs-
   is named in `docs/ARCHITECTURE.md`, through `xtask docs-map`.
 - `mise run scrub`: checks every fixture under `tests/fixtures/` for personal data,
   including the patterns in `.scrub-patterns`, through `xtask scrub`.
-- `mise run try-test`: runs the try task's own tests against a stub `opencode`.
 
-`docs-map`, `scrub` and `test` forward to `crates/xtask`, the repo's internal CLI, through
-one `exec cargo run -q --locked -p xtask -- <subcommand> "$@"` line each. Add a test suite
-as a Rust test or an `xtask test` target, never as a new `*-test` task;
-`docs/ARCHITECTURE.md` § Internal CLI says how to port a task.
+`docs-map`, `scrub`, `test`, `opencode-sandbox`, `opencode-turn` and `try` forward to
+`crates/xtask`, the repo's internal CLI, through one
+`exec cargo run -q --locked -p xtask -- <subcommand> "$@"` line each; `try`'s forwarder
+first `cd`s to the repo and passes the caller's directory, so it runs by path from
+`$OPENCODE_SANDBOX_DIR`. Add a test suite as a Rust test or an `xtask test` target, never
+as a new `*-test` task; `docs/ARCHITECTURE.md` § Internal CLI says how to port a task.
 
 The OpenCode tasks are local only and outside `check` and CI, because they need OpenCode
 and model credentials:

@@ -9,20 +9,32 @@ use std::process::ExitCode;
 use anyhow::Context;
 use clap::Parser;
 use xtask::cli::{Cli, Command};
-use xtask::{docs_gate, docs_map, git, scrub, test};
+use xtask::{docs_gate, docs_map, git, opencode_sandbox, opencode_turn, scrub, test, r#try};
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
 
-    let result = match cli.command {
-        Command::DocsGate => run_docs_gate(),
-        Command::DocsMap => caller_dir().and_then(|dir| run_docs_map(&dir)),
-        Command::Scrub => Ok(run_scrub()),
-        Command::Test { targets } => current_root().and_then(|root| test::run(&root, &targets)),
+    let (task, result) = match cli.command {
+        Command::DocsGate => ("xtask", run_docs_gate()),
+        Command::DocsMap => ("xtask", caller_dir().and_then(|dir| run_docs_map(&dir))),
+        Command::OpencodeSandbox { command } => (
+            "opencode-sandbox",
+            current_root().and_then(|root| opencode_sandbox::run(&root, &command)),
+        ),
+        Command::OpencodeTurn { args } => ("opencode-turn", opencode_turn::run(&args)),
+        Command::Scrub => return run_scrub(),
+        Command::Test { targets } => (
+            "xtask",
+            current_root().and_then(|root| test::run(&root, &targets)),
+        ),
+        Command::Try { dir, args } => (
+            "try",
+            current_root().and_then(|root| r#try::run(&root, &dir, &args)),
+        ),
     };
 
     result.unwrap_or_else(|err| {
-        eprintln!("xtask: {err:#}");
+        eprintln!("{task}: {err:#}");
         ExitCode::FAILURE
     })
 }
@@ -36,7 +48,8 @@ fn caller_dir() -> anyhow::Result<PathBuf> {
     }
 }
 
-/// The repository cargo ran in, which the task forwarder makes the repo root.
+/// The root of the git repository containing the directory cargo ran in, wherever in it
+/// that was.
 fn current_root() -> anyhow::Result<PathBuf> {
     git::toplevel(&working_dir()?)
 }

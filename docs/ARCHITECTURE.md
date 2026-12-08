@@ -440,11 +440,26 @@ needs no repository and has no mise task: the `docs gate` workflow and the branc
 
 `test` is the single test entry point behind `mise run test`. With no arguments it runs
 every target in order: `rust` (`cargo test --workspace --locked`), `plugins` (each
-plugin's `bun test`) and `try` (`mise run try-test`); given targets, it runs only those.
-It runs in the repository cargo ran in, not the caller's directory, and stops at the first
-suite that fails, exiting with its status.
+plugin's `bun test`); given targets, it runs only those. It runs in the repository cargo
+ran in, not the caller's directory, and stops at the first suite that fails, exiting with
+its status.
 
 To add a subcommand, add a `cli::Command` variant, a module for its logic with tests under
 `tests/it/`, a `pub mod <name>;` line in `src/lib.rs`, a `main` arm that calls it, and a
 `.mise/tasks/<name>` like the file above, with its own description and subcommand. A
 ported task's bash tests become Rust tests, and its `xtask test` target goes.
+
+`try`'s forwarder differs: it records `$PWD`, `cd`s to the repo it lives in, and passes
+the caller's directory as `--dir`. It runs by path from `$OPENCODE_SANDBOX_DIR`, outside
+the repo, where cargo would find no workspace and rustup no `rust-toolchain.toml`, and
+`MISE_ORIGINAL_CWD` there names the outer sandbox's caller, not `try`'s.
+
+`opencode-turn` reads the sandbox's `OPENCODE_SANDBOX_URL` and `OPENCODE_SANDBOX_DIR`, and
+runs `opencode run --archived --format json` against that server from the project dir in
+its own place, so the turn's NDJSON is its only stdout.
+
+`opencode-sandbox` shares `src/opencode.rs`, the version check and reporter config, with
+`try`. Its pure core (the server's command and env, the session filter, the teardown
+report) sits apart from its shell (processes, signals, and `curl` with the credentials on
+stdin), and teardown reaches the server through the `Api` trait, so tests fake the server
+in process.

@@ -247,10 +247,10 @@ fn the_binary_fails_closed_on_labels_that_are_not_a_json_array_of_strings() {
     for labels in [r#""docs-not-needed""#, "[1]", "not json"] {
         let output = gate(&format!("{KEY_BINDING}\n"), Some(labels));
 
-        assert!(!output.status.success(), "{labels}: {output:?}");
+        assert_eq!(output.status.code(), Some(1), "{labels}: {output:?}");
         assert!(
             String::from_utf8_lossy(&output.stderr)
-                .contains("PR_LABELS must be a JSON array of label names"),
+                .starts_with("xtask: PR_LABELS must be a JSON array of label names"),
             "{labels}: {output:?}"
         );
     }
