@@ -48,8 +48,8 @@ looks or how a key feels, in the PR body under "What to test".
 Run `mise run check` before you hand a change back. It runs `setup`, then `docs-map`,
 `scrub`, `lint` and `test`. The tasks also run alone:
 
-- `mise run setup`: installs the pinned tools and the Rust and Bun dependencies, and
-  builds `xtask`.
+- `mise run setup`: builds `xtask`, installs the pinned tools, registers the git hooks,
+  and fetches the Rust and Bun dependencies. It needs only mise and rustup.
 - `mise run lint`: runs every linter through hk, the repo's git-hook and lint runner.
 - `mise run format`: applies every formatter, including rumdl's Markdown reflow.
 - `mise run test`: the single test entry point, through `xtask test`. It runs every suite;
@@ -59,8 +59,8 @@ Run `mise run check` before you hand a change back. It runs `setup`, then `docs-
 - `mise run scrub`: checks every fixture under `tests/fixtures/` for personal data,
   including the patterns in `.scrub-patterns`, through `xtask scrub`.
 
-`docs-map`, `scrub`, `test`, `opencode-sandbox`, `opencode-turn` and `try` forward to
-`crates/xtask`, the repo's internal CLI, through one
+Every task except `test-opencode`, the live test below, forwards to `crates/xtask`, the
+repo's internal CLI, through one
 `exec cargo run -q --locked -p xtask -- <subcommand> "$@"` line each; `try`'s forwarder
 first `cd`s to the repo and passes the caller's directory, so it runs by path from
 `$OPENCODE_SANDBOX_DIR`. Add a test suite as a Rust test or an `xtask test` target, never

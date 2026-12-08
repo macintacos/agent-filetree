@@ -3,7 +3,8 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use anyhow::Context;
+use crate::plugins;
+use crate::step::{self, Step};
 
 /// A suite `xtask test` can run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -12,14 +13,6 @@ pub enum Target {
     Rust,
     /// bun test in each plugin under plugins/opencode
     Plugins,
-}
-
-/// One command of a suite, run in `dir`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Step {
-    pub program: &'static str,
-    pub args: &'static [&'static str],
-    pub dir: PathBuf,
 }
 
 /// The commands for `targets` in the order given, or for every target in declared order when
@@ -31,82 +24,38 @@ pub fn steps(root: &Path, plugin_dirs: &[PathBuf], targets: &[Target]) -> Vec<St
     } else {
         targets
     };
-    let step_in = |program, args, dir: &Path| Step {
-        program,
-        args,
-        dir: dir.to_path_buf(),
-    };
 
     targets
         .iter()
         .flat_map(|target| match target {
-            Target::Rust => vec![step_in("cargo", &["test", "--workspace", "--locked"], root)],
+            Target::Rust => vec![Step::new(
+                "cargo",
+                &["test", "--workspace", "--locked"],
+                root,
+            )],
             Target::Plugins => plugin_dirs
                 .iter()
-                .map(|dir| step_in("bun", &["test"], dir))
+                .map(|dir| Step::new("bun", &["test"], dir))
                 .collect(),
         })
         .collect()
 }
 
-/// Runs the steps for `targets` in the repository at `root` with inherited stdio, stopping at
-/// the first that fails and returning its exit code (1 when a signal killed it).
+/// Runs [`steps`] for `targets` in the repository at `root` through [`step::run`].
 ///
 /// # Errors
 ///
 /// Fails when the plugin directories cannot be listed or a step cannot start.
 pub fn run(root: &Path, targets: &[Target]) -> anyhow::Result<ExitCode> {
-    let plugin_dirs = plugin_dirs(root)?;
-
-    for step in steps(root, &plugin_dirs, targets) {
-        let status = std::process::Command::new(step.program)
-            .args(step.args)
-            .current_dir(&step.dir)
-            .status()
-            .with_context(|| format!("running {} {}", step.program, step.args.join(" ")))?;
-        if !status.success() {
-            return Ok(status
-                .code()
-                .and_then(|code| u8::try_from(code).ok())
-                .map_or(ExitCode::FAILURE, ExitCode::from));
-        }
-    }
-
-    Ok(ExitCode::SUCCESS)
-}
-
-/// The directories under `plugins/opencode/`, sorted, skipping names that start with `.` as
-/// a shell glob does.
-fn plugin_dirs(root: &Path) -> anyhow::Result<Vec<PathBuf>> {
-    let parent = root.join("plugins/opencode");
-    let mut dirs = Vec::new();
-    for entry in
-        std::fs::read_dir(&parent).with_context(|| format!("listing {}", parent.display()))?
-    {
-        let entry = entry?;
-        let path = entry.path();
-        if !entry.file_name().as_encoded_bytes().starts_with(b".") && path.is_dir() {
-            dirs.push(path);
-        }
-    }
-    dirs.sort();
-
-    Ok(dirs)
+    step::run(&steps(root, &plugins::dirs(root)?, targets))
 }
 
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use super::{Step, Target, plugin_dirs, steps};
-
-    fn step(program: &'static str, args: &'static [&'static str], dir: &Path) -> Step {
-        Step {
-            program,
-            args,
-            dir: dir.to_path_buf(),
-        }
-    }
+    use super::{Target, steps};
+    use crate::step::Step;
 
     #[test]
     fn no_targets_runs_every_suite_in_order() {
@@ -119,9 +68,9 @@ mod tests {
         assert_eq!(
             got,
             [
-                step("cargo", &["test", "--workspace", "--locked"], root),
-                step("bun", &["test"], &a),
-                step("bun", &["test"], &b),
+                Step::new("cargo", &["test", "--workspace", "--locked"], root),
+                Step::new("bun", &["test"], &a),
+                Step::new("bun", &["test"], &b),
             ]
         );
     }
@@ -140,23 +89,9 @@ mod tests {
         assert_eq!(
             got,
             [
-                step("bun", &["test"], &a),
-                step("cargo", &["test", "--workspace", "--locked"], root),
+                Step::new("bun", &["test"], &a),
+                Step::new("cargo", &["test", "--workspace", "--locked"], root),
             ]
         );
-    }
-
-    #[test]
-    fn plugin_dirs_lists_visible_directories_sorted() {
-        let root = tempfile::tempdir().unwrap();
-        let parent = root.path().join("plugins/opencode");
-        for name in ["b", "a", ".hidden"] {
-            std::fs::create_dir_all(parent.join(name)).unwrap();
-        }
-        std::fs::write(parent.join("file"), "").unwrap();
-
-        let got = plugin_dirs(root.path()).unwrap();
-
-        assert_eq!(got, [parent.join("a"), parent.join("b")]);
     }
 }

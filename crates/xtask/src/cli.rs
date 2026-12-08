@@ -80,6 +80,30 @@ pub enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<OsString>,
     },
+    /// Run every check: docs-map, scrub, lint and test, in that order.
+    ///
+    /// Runs them in-process on the repository cargo runs in, stopping at the first that fails
+    /// and exiting with its status. Does not run setup, which `mise run check` runs first as
+    /// its dependency.
+    Check,
+    /// Install the pinned tools, register the git hooks, and fetch the Rust and Bun
+    /// dependencies.
+    ///
+    /// Runs `mise install`, whose postinstall hook runs `hk install --mise`, then `cargo fetch
+    /// --locked`, then `bun install --frozen-lockfile` in each plugin under plugins/opencode,
+    /// stopping at the first that fails and exiting with its status.
+    Setup,
+    /// Check formatting and lint rules, read-only, through `hk check --all`.
+    Lint,
+    /// Format all files, formatters only, through `hk fix --all --no-stage`.
+    Format,
+    /// Install the companion with cargo and print the plugin directories.
+    ///
+    /// Runs `cargo install --locked --path crates/agent-filetree` in the repo root, which
+    /// replaces any agent-filetree in cargo's bin dir (`~/.cargo/bin`, or
+    /// `$CARGO_INSTALL_ROOT/bin`), then prints each plugin's directory and the config it
+    /// belongs in.
+    Install,
 }
 
 #[cfg(test)]
@@ -191,6 +215,23 @@ mod tests {
             parse_opencode_sandbox(&["sh", "-c", "x"]),
             ["sh", "-c", "x"]
         );
+    }
+
+    #[test]
+    fn parses_the_argumentless_tasks() {
+        for (name, command) in [
+            ("check", Command::Check),
+            ("setup", Command::Setup),
+            ("lint", Command::Lint),
+            ("format", Command::Format),
+            ("install", Command::Install),
+        ] {
+            assert_eq!(
+                Cli::try_parse_from(["xtask", name]).unwrap().command,
+                command
+            );
+            assert!(Cli::try_parse_from(["xtask", name, "extra"]).is_err());
+        }
     }
 
     #[test]

@@ -1,5 +1,5 @@
-//! xtask: parses the command line, resolves the directory each subcommand acts on, and maps
-//! its result to an exit code.
+//! xtask: parses the command line, resolves the directory each subcommand acts on, runs
+//! check's subcommands in order, and maps the result to an exit code.
 
 use std::env;
 use std::io;
@@ -9,20 +9,37 @@ use std::process::ExitCode;
 use anyhow::Context;
 use clap::Parser;
 use xtask::cli::{Cli, Command};
-use xtask::{docs_gate, docs_map, git, opencode_sandbox, opencode_turn, scrub, test, r#try};
+use xtask::{
+    docs_gate, docs_map, format, git, install, lint, opencode_sandbox, opencode_turn, scrub, setup,
+    step, test, r#try,
+};
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
 
     let (task, result) = match cli.command {
+        Command::Check => ("check", current_root().and_then(|root| run_check(&root))),
         Command::DocsGate => ("xtask", run_docs_gate()),
         Command::DocsMap => ("xtask", caller_dir().and_then(|dir| run_docs_map(&dir))),
+        Command::Format => ("format", current_root().and_then(|root| format::run(&root))),
+        Command::Install => (
+            "install",
+            current_root().and_then(|root| install::run(&root)),
+        ),
+        Command::Lint => ("lint", current_root().and_then(|root| lint::run(&root))),
         Command::OpencodeSandbox { command } => (
             "opencode-sandbox",
             current_root().and_then(|root| opencode_sandbox::run(&root, &command)),
         ),
         Command::OpencodeTurn { args } => ("opencode-turn", opencode_turn::run(&args)),
-        Command::Scrub => return run_scrub(),
+        Command::Scrub => {
+            return report_scrub(
+                current_root()
+                    .context("not inside a git repo")
+                    .and_then(|root| scrub::check(&root)),
+            );
+        }
+        Command::Setup => ("setup", current_root().and_then(|root| setup::run(&root))),
         Command::Test { targets } => (
             "xtask",
             current_root().and_then(|root| test::run(&root, &targets)),
@@ -72,6 +89,18 @@ fn run_docs_map(dir: &Path) -> anyhow::Result<ExitCode> {
     })
 }
 
+/// Runs docs-map, scrub, lint and test on `root` in that order, stopping at the first that
+/// fails and returning its exit code.
+fn run_check(root: &Path) -> anyhow::Result<ExitCode> {
+    let checks: &[fn(&Path) -> anyhow::Result<ExitCode>] = &[
+        run_docs_map,
+        |root| Ok(report_scrub(scrub::check(root))),
+        lint::run,
+        |root| test::run(root, &[]),
+    ];
+    step::first_failure(checks.iter().map(|check| check(root)))
+}
+
 fn run_docs_gate() -> anyhow::Result<ExitCode> {
     let stdin = io::read_to_string(io::stdin()).context("reading the changed paths from stdin")?;
 
@@ -99,11 +128,8 @@ fn run_docs_gate() -> anyhow::Result<ExitCode> {
 }
 
 /// Exits 0 when clean, 1 with one line per hit, and 2 on an error.
-fn run_scrub() -> ExitCode {
-    match current_root()
-        .context("not inside a git repo")
-        .and_then(|root| scrub::check(&root))
-    {
+fn report_scrub(result: anyhow::Result<Vec<scrub::Hit>>) -> ExitCode {
+    match result {
         Ok(hits) => {
             for hit in &hits {
                 eprintln!("scrub: {hit}");
