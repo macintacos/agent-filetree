@@ -400,11 +400,24 @@ changes.
 `xtask` holds the logic behind the repo's mise tasks as subcommands of one `clap` CLI. It
 is a workspace member, so `cargo test --workspace` and clippy cover it; the companion does
 not depend on it, so `cargo install --path crates/agent-filetree` never builds it; and
-`publish = false` blocks an accidental `cargo publish`. `src/main.rs` parses `Cli` from
-`src/cli.rs`, works out the directories a subcommand needs, and prints its result; each
-subcommand's logic lives in a module named after it (`docs-gate` in `src/docs_gate.rs`),
-with its unit tests at its foot, and tests of the binary, where it has CLI behaviour, in a
-module of the same name under `tests/it/`.
+`publish = false` blocks an accidental `cargo publish`.
+
+`src/` is laid out by role:
+
+- `main.rs` parses `Cli`, calls `commands::run`, and prints a failure with the command's
+  label. Nothing else.
+- `cli.rs` holds the `clap` types only.
+- `commands.rs` dispatches each `cli::Command` to its module under `commands/`, one per
+  command (`commands/docs_gate.rs` for `docs-gate`), which holds the command's entry point
+  and its glue: reading stdin, mapping a result to an exit code.
+- `checks/` holds the repo checks `preflight` runs, `docs_map.rs` and `scrub.rs`.
+- `harness/` holds one module per agent harness `try` drives. `harness/opencode.rs` holds
+  what the OpenCode commands share, and `harness/opencode/` its `sandbox`, `turn`, `tui`
+  and `live_test` (the `test opencode` target).
+- `git.rs`, `plugins.rs` and `step.rs` are the shared runners.
+
+Each module keeps its unit tests at its foot. Tests of the binary, where a command has CLI
+behaviour, live in a module named after it under `tests/it/`.
 
 A task forwards to its subcommand in one `exec` line:
 
@@ -427,18 +440,18 @@ through rustup, before `xtask setup` runs.
 Every git call `xtask` makes drops every inherited `GIT_*` variable, so a hook's `GIT_DIR`
 cannot point git at another repository.
 
-`src/docs_map.rs` checks every doc, pointer file, crate and plugin is on the doc
+`src/checks/docs_map.rs` checks every doc, pointer file, crate and plugin is on the doc
 landscape, which it reads from `docs/agents/documentation-rules.md` with `pulldown-cmark`,
 so a `##` line in a code block is no heading and a nested bullet is no bullet.
-`src/scrub.rs` checks every fixture under `tests/fixtures/` for personal data. Neither has
-a subcommand: `preflight` runs both. Scrub matches in Rust rather than through `git grep`,
-so no `.scrub-patterns` entry reaches an argument list or an error message, and it exits 2
-on an error where a match exits 1.
+`src/checks/scrub.rs` checks every fixture under `tests/fixtures/` for personal data.
+Neither has a subcommand: `preflight` runs both. Scrub matches in Rust rather than through
+`git grep`, so no `.scrub-patterns` entry reaches an argument list or an error message,
+and it exits 2 on an error where a match exits 1.
 
 `docs-gate` reads a PR's changed paths on stdin and its labels from `PR_LABELS`, so it
 needs no repository and has no mise task: the `docs gate` workflow and the branch check in
 `AGENTS.md` pipe paths into `cargo run -q --locked -p xtask -- docs-gate`. Its
-`USER_VISIBLE` table and `USER_DOCS` list live in `src/docs_gate.rs`.
+`USER_VISIBLE` table and `USER_DOCS` list live in `src/commands/docs_gate.rs`.
 
 `test` is the single test entry point behind `mise run test`. With no arguments it runs
 `rust` (`cargo test --workspace --locked`) then `plugins` (each plugin's `bun test`);
@@ -469,19 +482,23 @@ docs-map and scrub come first because they do not depend on formatting, so a bin
 whose fixture fails at either never spawns hk. It formats rather than checking formatting;
 CI runs it and then `git diff --exit-code`, which fails the job when the formatter changed
 a file. mise runs `setup` first as the task's dependency, so `xtask preflight` neither
-re-runs setup nor rebuilds itself. It lives in `src/main.rs` rather than a module of its
-own because it calls the `main` handlers the other subcommands use.
+re-runs setup nor rebuilds itself. It lives in `src/commands/preflight.rs`, with the
+mapping of docs-map's gaps and scrub's hits to exit codes.
 
-To add a subcommand, add a `cli::Command` variant, a module for its logic with unit tests,
-and binary tests under `tests/it/` when it has CLI behaviour, a `pub mod <name>;` line in
-`src/lib.rs`, a `main` arm that calls it, and a `.mise/tasks/<name>` like the file above,
-with its own description and subcommand. A ported task's bash tests become Rust tests, and
-its `xtask test` target goes.
+To add a subcommand, add a `cli::Command` variant, a `src/commands/<name>.rs` with its
+entry point and unit tests, a `mod <name>;` line in `src/commands.rs` (`pub mod` only when
+`tests/it` or another module uses it), an arm in `commands::run` that calls it, binary
+tests under `tests/it/` when it has CLI behaviour, and a `.mise/tasks/<name>` like the
+file above, with its own description and subcommand. Logic a second command or a harness
+shares goes in its own module beside the runners, not under `commands/`. A ported task's
+bash tests become Rust tests, and its `xtask test` target goes.
 
 `try` takes a subcommand, `sandbox`, `turn` or `tui`, and each takes
 `-t`/`--target <harness>`. `cli::Harness` lists the harnesses; `opencode`, the only one,
-is the default. A second harness adds a variant, and `main` matches on it to pick the
-module that drives it. The arguments after the subcommand pass through to the harness.
+is the default. A second harness adds a variant, a `src/harness/<name>.rs` with its
+`sandbox`, `turn` and `tui` under `src/harness/<name>/`, and the match arms
+`commands/try.rs` then needs to pick them. The arguments after the subcommand pass through
+to the harness.
 
 `try`'s forwarder differs: it records `$PWD`, `cd`s to the repo it lives in, and passes
 the caller's directory as `--dir`. It runs by path from `$OPENCODE_SANDBOX_DIR`, outside
@@ -492,19 +509,21 @@ the repo, where cargo would find no workspace and rustup no `rust-toolchain.toml
 `opencode run --archived --format json` against that server from the project dir in its
 own place, so the turn's NDJSON is its only stdout.
 
-`try sandbox` shares `src/opencode.rs`, the version check and reporter config, with
-`try tui`, which lives in `src/try.rs`. Its pure core (the server's command and env, the
-session filter, the teardown report) sits apart from its shell (processes, signals, and
-`curl` with the credentials on stdin), and teardown reaches the server through the `Api`
-trait, so tests fake the server in process.
+`try sandbox` shares `src/harness/opencode.rs`, the version check and reporter config,
+with `try tui`, which lives in `src/harness/opencode/tui.rs`. Its pure core sits apart
+from its shell (processes and signals, in `sandbox.rs`), in three child modules under
+`sandbox/`: `server.rs`, the set-up (the layout, the server's command and env, the guards
+config, the service-file JSON); `teardown.rs`, the session sweep, stopping the server and
+the teardown report; and `curl.rs`, the client with the credentials on stdin. Teardown
+reaches the server through the `Api` trait, so tests fake the server in process.
 
 `test opencode` reads the shared service file, runs the hidden `opencode-checks`
 subcommand as `try sandbox`'s command, and fails when the file's bytes changed.
 `opencode-checks` reads the sandbox's env, fails before any turn when `/api/provider` does
 not list the turn model's provider, follows the server's SSE stream through `curl -fN` on
 a reader thread, bounding every wait on it at 10 s, drives four turns through
-`opencode_turn::command`, then runs the companion's three `#[ignore]` live tests with
-`cargo test --ignored --exact`. Both live in `src/opencode_test.rs`, which reaches the
-sandbox's `Curl` and `Password` crate-internally and names the guard file with
+`turn::command`, then runs the companion's three `#[ignore]` live tests with
+`cargo test --ignored --exact`. Both live in `src/harness/opencode/live_test.rs`, which
+reaches the sandbox's `Curl` and `Password` crate-internally and names the guard file with
 `agent_filetree_core::repo_key`, which makes `crates/core` `xtask`'s one workspace
 dependency.

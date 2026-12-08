@@ -131,7 +131,7 @@ changes a key binding or the `?` overlay, a config key or default, a CLI flag, e
 OpenCode plugin (`/filetree`, its keybind, plugin options or the guard file format), or
 what the badges and the feed show. Update that doc in the same change. A file that starts
 drawing, keying or configuring something a user doc describes joins the `USER_VISIBLE`
-table in `crates/xtask/src/docs_gate.rs` in the same change.
+table in `crates/xtask/src/commands/docs_gate.rs` in the same change.
 
 Apply `docs-not-needed` only when the change leaves every user doc accurate (a refactor, a
 test-only edit inside a gated file, a typo no doc quotes), with
