@@ -189,5 +189,5 @@ test-only edit to a gated Rust file's inline `mod tests` trips the gate and take
 `docs-not-needed` label.
 
 To check a branch before pushing, run
-`git diff --name-only origin/trunk... | cargo run -q --locked -p xtask -- docs-gate`; for
-a stacked PR, use its base branch in place of `trunk`.
+`git diff --name-only origin/main... | cargo run -q --locked -p xtask -- docs-gate`; for a
+stacked PR, use its base branch in place of `main`.

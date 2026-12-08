@@ -138,8 +138,8 @@ Apply `docs-not-needed` only when the change leaves every user doc accurate (a r
 test-only edit inside a gated file, a typo no doc quotes), with
 `gh pr edit <number> --add-label docs-not-needed`, and say in the PR body why every doc is
 still accurate. To check a branch before pushing, run
-`git diff --name-only origin/trunk... | cargo run -q --locked -p xtask -- docs-gate`. For
-a stacked PR, use its base branch in place of `trunk`. To simulate the label, set
-`PR_LABELS` to a JSON array of label names, such as `PR_LABELS='["docs-not-needed"]'`;
-unset means no labels. Which paths count:
+`git diff --name-only origin/main... | cargo run -q --locked -p xtask -- docs-gate`. For a
+stacked PR, use its base branch in place of `main`. To simulate the label, set `PR_LABELS`
+to a JSON array of label names, such as `PR_LABELS='["docs-not-needed"]'`; unset means no
+labels. Which paths count:
 [`docs/agents/documentation-rules.md` § The docs gate](docs/agents/documentation-rules.md#the-docs-gate).

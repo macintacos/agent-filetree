@@ -2,7 +2,7 @@ name: docs-gate
 on:
   pull_request:
     # labeled and unlabeled re-run the gate when docs-not-needed is added or removed.
-    # No branches filter: a stacked PR targets the branch below it, not trunk.
+    # No branches filter: a stacked PR targets the branch below it, not main.
     types: [opened, synchronize, reopened, labeled, unlabeled]
 permissions:
   contents: read
@@ -22,7 +22,7 @@ jobs:
         # rustup's cargo proxy installs the toolchain rust-toolchain.toml pins on first use.
         run: cargo --version
       - name: Build xtask
-        # No cargo cache: no trunk run saves one to restore, and a PR's save would evict trunk's.
+        # No cargo cache: no main run saves one to restore, and a PR's save would evict main's.
         run: cargo build --locked -p xtask
       - name: A user-visible change updates a user doc
         # bash's -e stops the step when either gh api call fails, before the gate reads
