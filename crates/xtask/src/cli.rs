@@ -41,6 +41,16 @@ pub enum Command {
     /// never the matched text, and exits 1. Exits 2 outside a git repo, with no fixtures, when
     /// git fails, or when a fixture or .scrub-patterns can't be read as text.
     Scrub,
+    /// Run one cheap-model `OpenCode` turn inside opencode-sandbox.
+    ///
+    /// Runs opencode run against the sandbox's server, from its project dir, in this
+    /// process's place; the turn's NDJSON is the only stdout. `OPENCODE_TURN_MODEL` picks
+    /// another model than openai/gpt-6-luna-fast.
+    OpencodeTurn {
+        /// Arguments for opencode run, such as the prompt
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<OsString>,
+    },
     /// Run the test suites: every target when none is given.
     Test {
         /// The suites to run, in the order given
@@ -131,6 +141,23 @@ mod tests {
         assert_eq!(parse_try(&["--server", "u"]), try_with(&["--server", "u"]));
         assert_eq!(parse_try(&["--version"]), try_with(&["--version"]));
         assert_eq!(parse_try(&[]), try_with(&[]));
+    }
+
+    fn parse_opencode_turn(args: &[&str]) -> Vec<OsString> {
+        let command_line = ["xtask", "opencode-turn"].iter().chain(args);
+        match Cli::try_parse_from(command_line).unwrap().command {
+            Command::OpencodeTurn { args } => args,
+            other => panic!("parsed as {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_opencode_turn_passing_its_arguments_to_opencode_run() {
+        assert_eq!(parse_opencode_turn(&["--", "hi"]), ["hi"]);
+        assert_eq!(
+            parse_opencode_turn(&["--title", "x", "hi"]),
+            ["--title", "x", "hi"]
+        );
     }
 
     #[test]

@@ -6,6 +6,7 @@ pub mod docs_gate;
 pub mod docs_map;
 pub mod git;
 pub mod opencode;
+pub mod opencode_turn;
 pub mod scrub;
 pub mod test;
 pub mod r#try;

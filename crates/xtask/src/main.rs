@@ -9,7 +9,7 @@ use std::process::ExitCode;
 use anyhow::Context;
 use clap::Parser;
 use xtask::cli::{Cli, Command};
-use xtask::{docs_gate, docs_map, git, scrub, test, r#try};
+use xtask::{docs_gate, docs_map, git, opencode_turn, scrub, test, r#try};
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
@@ -17,6 +17,7 @@ fn main() -> ExitCode {
     let (task, result) = match cli.command {
         Command::DocsGate => ("xtask", run_docs_gate()),
         Command::DocsMap => ("xtask", caller_dir().and_then(|dir| run_docs_map(&dir))),
+        Command::OpencodeTurn { args } => ("opencode-turn", opencode_turn::run(&args)),
         Command::Scrub => ("scrub", Ok(run_scrub())),
         Command::Test { targets } => (
             "xtask",

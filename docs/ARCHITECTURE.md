@@ -453,3 +453,7 @@ ported task's bash tests become Rust tests, and its `xtask test` target goes.
 the caller's directory as `--dir`. It runs by path from `$OPENCODE_SANDBOX_DIR`, outside
 the repo, where cargo would find no workspace and rustup no `rust-toolchain.toml`, and
 `MISE_ORIGINAL_CWD` there names the outer sandbox's caller, not `try`'s.
+
+`opencode-turn` reads the sandbox's `OPENCODE_SANDBOX_URL` and `OPENCODE_SANDBOX_DIR`, and
+runs `opencode run --archived --format json` against that server from the project dir in
+its own place, so the turn's NDJSON is its only stdout.
