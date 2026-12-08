@@ -26,13 +26,15 @@ pub enum Gap {
     RulesMissing,
     /// The rules file has no bullets under `## The doc landscape`.
     LandscapeEmpty,
-    /// A bullet has no code-span key; holds its link (`references/<x>.md`, relative to `docs/agents/`), if any.
+    /// A bullet has no code-span key; holds its link (`references/<x>.md`, relative to
+    /// `docs/agents/`), if any.
     KeylessBullet { pointer: Option<String> },
     /// git lists no docs at all.
     NoDocs,
     /// A doc no key covers; holds its repo-relative path.
     MissingDoc(String),
-    /// A key whose link is absent or names no file; holds the key and its link (`references/<x>.md`, relative to `docs/agents/`).
+    /// A key whose link is absent or names no file; holds the key and its link
+    /// (`references/<x>.md`, relative to `docs/agents/`).
     NoPointerFile {
         key: String,
         pointer: Option<String>,
@@ -41,7 +43,8 @@ pub enum Gap {
     KeyNamesNothing(String),
     /// A file key under a directory key; holds both keys.
     FileUnderDirectoryKey { key: String, directory: String },
-    /// A pointer file no bullet links; holds its repo-relative path (`docs/agents/references/<x>.md`).
+    /// A pointer file no bullet links; holds its repo-relative path
+    /// (`docs/agents/references/<x>.md`).
     UnlinkedPointer(String),
     /// A crate or plugin `docs/ARCHITECTURE.md` does not name; holds its repo-relative directory.
     ModuleNotInArchitecture(String),
