@@ -83,7 +83,12 @@ pub fn surface(path: &str) -> Option<&'static str> {
 
     USER_VISIBLE
         .iter()
-        .find(|surface| surface.globs.iter().any(|g| glob(g).is_match(path)))
+        .find(|surface| {
+            surface
+                .globs
+                .iter()
+                .any(|pattern| glob(pattern).is_match(path))
+        })
         .map(|surface| surface.name)
 }
 

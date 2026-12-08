@@ -87,15 +87,15 @@ fn fixtures(root: &Path) -> anyhow::Result<Vec<String>> {
 fn read_fixtures(root: &Path, paths: Vec<String>) -> anyhow::Result<Vec<(String, Vec<u8>)>> {
     let mut files = Vec::new();
     for path in paths {
-        let full = root.join(&path);
-        match fs::symlink_metadata(&full) {
+        let full_path = root.join(&path);
+        match fs::symlink_metadata(&full_path) {
             Ok(meta) if meta.file_type().is_file() => {}
             Ok(_) => continue,
             // A tracked fixture deleted from the worktree has nothing left to leak.
             Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
             Err(err) => return Err(err).with_context(|| format!("reading {path}")),
         }
-        let bytes = fs::read(&full).with_context(|| format!("reading {path}"))?;
+        let bytes = fs::read(&full_path).with_context(|| format!("reading {path}"))?;
         files.push((path, bytes));
     }
 

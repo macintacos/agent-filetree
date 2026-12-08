@@ -189,8 +189,8 @@ fn every_glob_and_user_doc_names_a_file_in_the_repo() {
 #[test]
 fn documentation_rules_lists_every_glob_and_user_doc() {
     let rules = fs::read_to_string(repo_root().join("docs/agents/documentation-rules.md")).unwrap();
-    let after = rules.split_once("## The docs gate").unwrap().1;
-    let section = after.split("\n## ").next().unwrap();
+    let after_heading = rules.split_once("## The docs gate").unwrap().1;
+    let section = after_heading.split("\n## ").next().unwrap();
 
     for path in gated_paths() {
         assert!(section.contains(&format!("`{path}`")), "{path}");
@@ -259,15 +259,15 @@ fn the_binary_fails_closed_on_labels_that_are_not_a_json_array_of_strings() {
 #[test]
 fn the_workflow_runs_on_pull_requests_into_any_base() {
     let text = workflow();
-    let on = block(&text, "on");
+    let on_block = block(&text, "on");
 
-    let keys: Vec<_> = on
+    let keys: Vec<_> = on_block
         .iter()
         .filter(|line| line.starts_with("  ") && !line.starts_with("   "))
         .collect();
     assert_eq!(keys, [&"  pull_request:"]);
 
-    let types = on
+    let types = on_block
         .iter()
         .find_map(|line| line.trim().strip_prefix("types: ["))
         .and_then(|rest| rest.strip_suffix(']'))
@@ -279,7 +279,10 @@ fn the_workflow_runs_on_pull_requests_into_any_base() {
         ["labeled", "opened", "reopened", "synchronize", "unlabeled"]
     );
 
-    assert!(!on.iter().any(|line| line.contains("branches")), "{on:?}");
+    assert!(
+        !on_block.iter().any(|line| line.contains("branches")),
+        "{on_block:?}"
+    );
 }
 
 #[test]
