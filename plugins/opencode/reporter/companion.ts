@@ -51,7 +51,7 @@ export const splitFailed = (detail: string) => `Couldn't open the file tree: ${d
 export const commandMissing = (command: string) =>
   `Couldn't open the file tree: ${command} isn't on PATH.`;
 
-const DEFAULTS: Options = { autoOpen: false, ratio: 30, command: "agent-filetree" };
+const DEFAULTS: Options = { autoOpen: false, ratio: 35, command: "agent-filetree" };
 
 /** Each option falls back to its default on its own when missing or invalid. */
 export function parseOptions(raw: Readonly<Record<string, unknown>>): Options {
@@ -66,7 +66,10 @@ export function parseOptions(raw: Readonly<Record<string, unknown>>): Options {
   };
 }
 
-function splitArgs(origin: Origin, ratio: number, executable: string): string[] {
+/** Whether Rex moves focus to the new split; "unfocused" leaves it on the OpenCode pane. */
+type SplitFocus = "focused" | "unfocused";
+
+function splitArgs(origin: Origin, ratio: number, executable: string, focus: SplitFocus): string[] {
   return [
     "split",
     "-b",
@@ -75,7 +78,7 @@ function splitArgs(origin: Origin, ratio: number, executable: string): string[] 
     "right",
     "--ratio",
     String(ratio),
-    "--focus=false",
+    ...(focus === "unfocused" ? ["--focus=false"] : []),
     "--cwd",
     origin.cwd,
     "--json",
@@ -88,25 +91,25 @@ function splitArgs(origin: Origin, ratio: number, executable: string): string[] 
   ];
 }
 
-/** Closes the companion's split when one is open, and opens one otherwise. Outside Rex it only shows a warning toast. */
+/** Focuses the companion's split when one is open, and opens a focused one otherwise. Outside Rex it only shows a warning toast. */
 export async function toggle(split: CompanionSplit): Promise<void> {
   if (!split.origin) {
     split.toast({ message: NEEDS_REX, variant: "warning" });
     return;
   }
 
-  // ponytail: two toggles in flight can open two splits; any close failure reads as "already gone", so a transient
-  // one orphans a live split, as does a split that times out after creating its block; serialize toggles and probe
-  // `rex block inspect` if either bites.
+  // ponytail: two toggles in flight can open two splits; any focus failure reads as "already gone", so a transient
+  // one opens a second split, and a split that times out after creating its block orphans it; serialize toggles and
+  // probe `rex block inspect` if either bites.
   const block = split.state.block;
   if (block) {
+    if ((await split.rex(["block", "focus", block])).ok) return;
     split.setState((draft) => {
       draft.block = undefined;
     });
-    if ((await split.rex(["block", "close", block])).ok) return;
   }
 
-  await open(split, split.origin);
+  await open(split, split.origin, "focused");
 }
 
 /** Opens the companion once per TUI when autoOpen is on, silently outside Rex. */
@@ -117,17 +120,17 @@ export async function openOnStart(split: CompanionSplit): Promise<void> {
     draft.autoOpened = true;
   });
 
-  if (!split.state.block) await open(split, split.origin);
+  if (!split.state.block) await open(split, split.origin, "unfocused");
 }
 
-async function open(split: CompanionSplit, origin: Origin): Promise<void> {
+async function open(split: CompanionSplit, origin: Origin, focus: SplitFocus): Promise<void> {
   const executable = split.which(split.options.command);
   if (!executable) {
     split.toast({ message: commandMissing(split.options.command), variant: "error" });
     return;
   }
 
-  const result = await split.rex(splitArgs(origin, split.options.ratio, executable));
+  const result = await split.rex(splitArgs(origin, split.options.ratio, executable, focus));
   if (!result.ok) {
     split.toast({ message: splitFailed(result.detail), variant: "error" });
     return;

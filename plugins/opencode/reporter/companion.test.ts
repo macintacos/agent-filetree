@@ -49,7 +49,7 @@ function fakeSplit(
 const autoOpen: Options = parseOptions({ autoOpen: true });
 
 describe("toggle", () => {
-  test("opens a split right of the pane, unfocused, and stores its block", async () => {
+  test("opens a focused split at 35% when none is open", async () => {
     const state: CompanionState = {};
     const { split, calls } = fakeSplit(state, [splitReply("block:companion")]);
     await toggle(split);
@@ -61,8 +61,7 @@ describe("toggle", () => {
         "--split",
         "right",
         "--ratio",
-        "30",
-        "--focus=false",
+        "35",
         "--cwd",
         "/work/cwd",
         "--json",
@@ -92,7 +91,6 @@ describe("toggle", () => {
         "right",
         "--ratio",
         "45",
-        "--focus=false",
         "--cwd",
         "/work/cwd",
         "--json",
@@ -106,12 +104,12 @@ describe("toggle", () => {
     ]);
   });
 
-  test("closes the stored block and forgets it", async () => {
+  test("focuses the stored block while it is open", async () => {
     const state: CompanionState = { block: "block:companion" };
     const { split, calls } = fakeSplit(state, [{ ok: true, stdout: "" }]);
     await toggle(split);
-    expect(calls).toEqual([["block", "close", "block:companion"]]);
-    expect(state.block).toBeUndefined();
+    expect(calls).toEqual([["block", "focus", "block:companion"]]);
+    expect(state.block).toBe("block:companion");
   });
 
   test("opens a fresh split when the stored block was closed by hand", async () => {
@@ -122,7 +120,8 @@ describe("toggle", () => {
     ]);
     await toggle(split);
     expect(calls.map((argv) => argv[0])).toEqual(["block", "split"]);
-    expect(calls[0]).toEqual(["block", "close", "block:companion"]);
+    expect(calls[0]).toEqual(["block", "focus", "block:companion"]);
+    expect(calls[1]).not.toContain("--focus=false");
     expect(state.block).toBe("block:fresh");
   });
 
@@ -161,12 +160,33 @@ describe("toggle", () => {
 });
 
 describe("openOnStart", () => {
-  test("opens once with autoOpen on", async () => {
+  test("opens once with autoOpen on, unfocused at 35%", async () => {
     const state: CompanionState = {};
     const { split, calls } = fakeSplit(state, [splitReply("block:companion")], {
       options: autoOpen,
     });
     await openOnStart(split);
+    expect(calls).toEqual([
+      [
+        "split",
+        "-b",
+        "block:pane",
+        "--split",
+        "right",
+        "--ratio",
+        "35",
+        "--focus=false",
+        "--cwd",
+        "/work/cwd",
+        "--json",
+        "--",
+        "/resolved/agent-filetree",
+        "--pane",
+        "block:pane",
+        "--parent-pid",
+        "4242",
+      ],
+    ]);
     expect(state.block).toBe("block:companion");
     state.block = undefined;
     await openOnStart(split);
@@ -193,8 +213,8 @@ describe("openOnStart", () => {
 });
 
 describe("parseOptions", () => {
-  test("defaults to autoOpen off, ratio 30 and agent-filetree", () => {
-    expect(parseOptions({})).toEqual({ autoOpen: false, ratio: 30, command: "agent-filetree" });
+  test("defaults to autoOpen off, ratio 35 and agent-filetree", () => {
+    expect(parseOptions({})).toEqual({ autoOpen: false, ratio: 35, command: "agent-filetree" });
   });
 
   test("keeps valid options", () => {

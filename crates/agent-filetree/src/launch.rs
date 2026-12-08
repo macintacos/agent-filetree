@@ -183,7 +183,8 @@ pub fn argv(launch: &Launch, block: Option<&OsStr>, os: Os) -> Result<Argv, Unav
     }
 }
 
-/// Starts launches below the companion's own Rex block, logging any that can't run.
+/// Starts launches below the companion's own Rex block and hands focus back to a pane,
+/// logging any that can't run.
 #[derive(Debug)]
 pub struct Launcher {
     block: Option<OsString>,
@@ -204,6 +205,23 @@ impl Launcher {
                 }
             }
             Err(why) => tracing::warn!(%why, ?launch, "can't launch here"),
+        }
+    }
+
+    /// Asks Rex to focus `pane` and blocks until rex answers, logging rather than failing
+    /// when it can't; does nothing outside Rex.
+    pub fn focus(&self, pane: &str) {
+        if self.block.is_none() {
+            return;
+        }
+        match Command::new("rex").args(["block", "focus", pane]).output() {
+            Ok(output) if output.status.success() => {}
+            Ok(output) => tracing::warn!(
+                status = %output.status,
+                stderr = %String::from_utf8_lossy(&output.stderr).trim(),
+                "rex block focus failed"
+            ),
+            Err(error) => tracing::warn!(%error, "rex block focus did not run"),
         }
     }
 }

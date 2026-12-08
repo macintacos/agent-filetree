@@ -75,7 +75,7 @@ support is post-MVP ([EXC-2501](https://linear.app/macintacos/issue/EXC-2501)) (
 | **adapted** | F34 | Vim keys and sorting | Own handler / **adapted** | EXC-2474 |
 | **done** | F35 | `?` overlay | **same** | EXC-2474 |
 | **adapted**: Rex's pane-focus keys | F36 | alt+l / alt+h, `/filetree keys` | Multiplexer focus, or `rex block focus` via reporter / **adapted** | EXC-2464 |
-| **adapted** | F37 | `/filetree` commands | Reporter slash command spawns and closes the split / **adapted** | EXC-2464 |
+| **adapted** | F37 | `/filetree` commands | Reporter slash command spawns or focuses the split; the companion's `quit` closes it and focuses the OpenCode pane / **adapted** | EXC-2464, EXC-2531 |
 | **done** | F38 | Placement and width | Own split, any ratio / **same**; check **dropped (obsolete)** | EXC-2464 |
 | **dropped** | F39 | Desktop-app rendering | **dropped (obsolete)** | dropped (obsolete) |
 | **dropped** | F40 | VS16 emoji narrowing | **dropped (obsolete)** | dropped (obsolete) |
@@ -108,7 +108,7 @@ values, so a **kept** decision is **done**.
 | **dropped** | 7 | copy | relative, absolute | **same** | **dropped**: `y` copies the relative path and `Y` the absolute one (EXC-2475) | EXC-2469 |
 | **deferred** | 8 | work | on, off | **adapted** | **deferred**: Follow work is F18, post-MVP ([EXC-2503](https://linear.app/macintacos/issue/EXC-2503)) | EXC-2469; post-MVP ([EXC-2503](https://linear.app/macintacos/issue/EXC-2503)) |
 | **adapted** | 9 | start | on, off | Reporter spawns the split on session route / **adapted** | **adapted**: the reporter's `autoOpen` plugin option (EXC-2464) | EXC-2469 |
-| **dropped** | 10 | focus | on, off | `rex split --focus` / tmux `-d` / **adapted** | **dropped**: EXC-2464 always opens the split unfocused, and F36's keys move focus | EXC-2469 |
+| **dropped** | 10 | focus | on, off | `rex split --focus` / tmux `-d` / **adapted** | **dropped**: no setting; the toggle opens the split focused and `autoOpen` opens it unfocused (EXC-2531), and F36's keys move focus | EXC-2469, EXC-2531 |
 | **deferred** | 11 | column | date, age, size, loc, files (button) | **same** | **deferred**: `[tree] columns` is accepted and checked, but nothing reads it yet, so the tree shows its default columns; there is no files column | EXC-2469; post-MVP ([EXC-2517](https://linear.app/macintacos/issue/EXC-2517)) |
 | **dropped** | 12 | dates | year-month-day, day-month, month-day | **same** | **dropped**: the modified column and the feed show ages, not dates (EXC-2473, EXC-2481) | EXC-2469 |
 | **dropped** | 13 | clock | 24h, 12h | **same** | **dropped**: with no dates shown there is no clock to format | EXC-2469 |

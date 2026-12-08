@@ -150,12 +150,13 @@ The same socket will carry the companion's requests back to the TUI, such as a t
 `<leader>d`, the palette), registered in a global keymap layer whether or not `REX_BLOCK`
 is set. Outside Rex the command shows a toast saying it needs Rex. Inside, it resolves
 `command` on the TUI's `PATH`, showing an error toast when it is missing, and opens the
-companion with `rex split` to the right of the pane, unfocused, at `ratio` percent, in the
+companion with `rex split` to the right of the pane, focused, at `ratio` percent, in the
 TUI's cwd (`--cwd`), passing `--pane` and `--parent-pid`. A failed split's toast carries
 `rex`'s own error. It keeps the block id from `block_ids[0]` in `ctx.storage.memory`,
-closes it with `rex block close` on the next toggle, and opens a fresh split when that
-close fails, taking the block as already gone. `autoOpen` opens it once per TUI. Cleanup
-never closes it, because the companion exits with the TUI through `--parent-pid`.
+focuses it with `rex block focus` on the next toggle, and opens a fresh split when that
+focus fails, taking the block as already gone. `autoOpen` opens it once per TUI,
+unfocused. Cleanup never closes it, because the companion exits with the TUI through
+`--parent-pid`.
 
 ## Guards plugin: `plugins/opencode/guards`
 
@@ -373,7 +374,10 @@ it with `launch::argv`: a Rex split below the companion's own block; `open` or `
 or `qlmanage -p`. `launch::spawn` starts the argv in its own process group with no
 terminal and reaps it on a detached thread. It keeps stderr only for `rex`, whose message
 names a bad block or flag, and discards it for the openers, whose apps would inherit the
-pipe. Every failure goes to the log.
+pipe. Every failure goes to the log. A user `quit` records its intent on `App`; after
+restoring the terminal, `run_tui` calls `Launcher::focus`, which inside Rex runs
+`rex block focus <--pane>` and waits for it, so focus returns to the pane the companion
+opened from.
 
 Recent folders: `zi` opens the picker in `app/jump.rs`, drawn by `ui/jump.rs`, and queues
 a `recent::RecentJob::Rank` for the library's `recent` worker (`src/recent.rs`). The

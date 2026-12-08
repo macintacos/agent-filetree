@@ -475,15 +475,7 @@ fn reveals_a_name_search_match_in_a_never_opened_folder() {
 #[test]
 fn e_opens_the_file_under_the_cursor_in_a_rex_split_below() {
     let bin = tempfile::tempdir().unwrap();
-    let calls = bin.path().join("rex-calls");
-    let search_path = path_with_fake(
-        bin.path(),
-        "rex",
-        &format!(
-            "for arg in \"$@\"; do echo \"$arg\" >> '{}'; done",
-            calls.display()
-        ),
-    );
+    let (search_path, calls) = recording_rex(bin.path());
     let mut companion = Companion::start(&[], &[("PATH", &search_path), ("REX_BLOCK", "block:T")]);
     companion.wait_for_first_frame();
 
@@ -505,14 +497,81 @@ fn e_opens_the_file_under_the_cursor_in_a_rex_split_below() {
     let file = fs::canonicalize(companion.sandbox.path().join(ROOT_NAME).join(ROOT_FILE)).unwrap();
     let file = file.to_str().unwrap();
     assert_eq!(
-        fs::read_to_string(&calls)
-            .unwrap()
-            .lines()
-            .collect::<Vec<_>>(),
+        recorded(&calls),
         [
             "split", "-b", "block:T", "--split", "below", "--", "nvim", file
         ]
     );
+}
+
+#[test]
+fn quitting_hands_focus_back_to_the_pane_it_opened_from() {
+    assert_quit_focuses_origin_pane(b"q");
+}
+
+#[test]
+fn ctrl_x_d_hands_focus_back_to_the_pane_it_opened_from() {
+    assert_quit_focuses_origin_pane(b"\x18d");
+}
+
+/// Presses `keys` in a companion opened from `block:O` and checks it runs
+/// `rex block focus block:O` on the way out.
+fn assert_quit_focuses_origin_pane(keys: &[u8]) {
+    let bin = tempfile::tempdir().unwrap();
+    let (mut companion, calls) = start_from_origin_pane(bin.path());
+
+    companion.press(keys);
+
+    let status = companion.wait_for_exit(Duration::from_secs(5));
+    assert!(status.success(), "{status:?}");
+    assert_eq!(recorded(&calls), ["block", "focus", "block:O"]);
+}
+
+#[test]
+fn a_signal_quit_leaves_focus_where_it_is() {
+    let bin = tempfile::tempdir().unwrap();
+    let (mut companion, calls) = start_from_origin_pane(bin.path());
+
+    companion.signal(Signal::SIGTERM);
+
+    companion.wait_for_exit(Duration::from_secs(5));
+    assert!(recorded(&calls).is_empty(), "{:?}", recorded(&calls));
+}
+
+/// A companion in Rex block `block:T`, opened from `block:O`, with a recording `rex` in
+/// `bin`; returns it once drawn, with the file of rex's calls.
+fn start_from_origin_pane(bin: &Path) -> (Companion, PathBuf) {
+    let (search_path, calls) = recording_rex(bin);
+    let mut companion = Companion::start(
+        &["--pane", "block:O"],
+        &[("PATH", &search_path), ("REX_BLOCK", "block:T")],
+    );
+    companion.wait_for_first_frame();
+
+    (companion, calls)
+}
+
+/// A `PATH` whose `rex` appends each argument to the returned file, one per line.
+fn recording_rex(bin: &Path) -> (String, PathBuf) {
+    let calls = bin.join("rex-calls");
+    let search_path = path_with_fake(
+        bin,
+        "rex",
+        &format!(
+            "for arg in \"$@\"; do echo \"$arg\" >> '{}'; done",
+            calls.display()
+        ),
+    );
+    (search_path, calls)
+}
+
+/// The arguments the fake `rex` recorded, in order; empty when it never ran.
+fn recorded(calls: &Path) -> Vec<String> {
+    fs::read_to_string(calls)
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect()
 }
 
 /// A `PATH` with `name`, a shell script running `body`, first.

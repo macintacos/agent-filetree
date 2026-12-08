@@ -62,7 +62,7 @@ send_context = ["a"]
 clear_context = ["A"]
 toggle_guard = ["x"]
 help = ["?"]
-quit = ["q", "<C-c>"]
+quit = ["q", "<C-c>", "<C-x>d"]
 
 [theme]
 glyphs = "auto"
@@ -160,7 +160,7 @@ default keys; [keys.md](keys.md) lists them under the help overlay's groups:
 | `clear_context` | `A` | removes the context sent to the focused session |
 | `toggle_guard` | `x` | guards the marked paths, or else the cursor row's, from agent edits by writing the worktree's guard file; unguards them when every one is already guarded |
 | `help` | `?` | opens the help overlay, which lists every key action by group; any key closes it and does nothing else |
-| `quit` | `q`, `<C-c>` | leaves the companion |
+| `quit` | `q`, `<C-c>`, `<C-x>d` | leaves the companion and focuses the pane it opened from |
 
 While the preview is the active region, the Move actions move its cursor and scroll it.
 
@@ -294,10 +294,10 @@ always passed as a pattern, never run by a shell or read as a flag. The list kee
 first 200 hits and says so when there were more.
 
 In the list, the Move keys move between hits. `l` or `<CR>` reveals the hit's file in the
-tree and opens the preview at its line, leaving the list open; `q`, `<C-c>`, `h` or
-`<Esc>` closes the list, so a second `<Esc>` clears the marks. The mark and copy keys act
-on the tree's cursor row, `<Tab>` and `<C-w>w` do nothing, and every other key works as
-usual.
+tree and opens the preview at its line, leaving the list open; `q`, `<C-c>`, `<C-x>d`, `h`
+or `<Esc>` closes the list, so a second `<Esc>` clears the marks. The mark and copy keys
+act on the tree's cursor row, `<Tab>` and `<C-w>w` do nothing, and every other key works
+as usual.
 
 ## Key notation
 

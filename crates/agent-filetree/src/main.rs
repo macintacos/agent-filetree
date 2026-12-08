@@ -295,6 +295,12 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, stores: Stores) -> anyhow
     // Terminal's Drop re-shows a cursor it still thinks hidden and eprintln!s on failure, which panics on a dead tty.
     std::mem::forget(terminal);
 
+    if app.quit_by_user()
+        && let Some(pane) = &cli.pane
+    {
+        workers.launcher.focus(pane);
+    }
+
     result
 }
 
