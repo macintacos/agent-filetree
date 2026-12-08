@@ -63,7 +63,10 @@ pub enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<OsString>,
     },
-    /// Run the test suites: every target when none is given.
+    /// Run the live `OpenCode` checks inside opencode-sandbox; `xtask test opencode` runs it.
+    #[command(hide = true)]
+    OpencodeChecks,
+    /// Run the test suites: rust and plugins when none is given.
     Test {
         /// The suites to run, in the order given
         targets: Vec<Target>,
@@ -153,7 +156,24 @@ mod tests {
                 targets: vec![Target::Rust, Target::Plugins]
             }
         );
+        assert_eq!(
+            Cli::try_parse_from(["xtask", "test", "opencode"])
+                .unwrap()
+                .command,
+            Command::Test {
+                targets: vec![Target::Opencode]
+            }
+        );
         assert!(Cli::try_parse_from(["xtask", "test", "nope"]).is_err());
+    }
+
+    #[test]
+    fn opencode_checks_parses_but_is_hidden() {
+        let cli = Cli::try_parse_from(["xtask", "opencode-checks"]).unwrap();
+        let help = Cli::command().render_long_help().to_string();
+
+        assert_eq!(cli.command, Command::OpencodeChecks);
+        assert!(!help.contains("opencode-checks"), "{help}");
     }
 
     fn parse_try(args: &[&str]) -> Command {

@@ -28,7 +28,7 @@ pub fn command(
     let (Some(url), Some(dir)) = (non_empty(url), non_empty(dir)) else {
         anyhow::bail!("run it inside: mise run opencode-sandbox -- …");
     };
-    let model = non_empty(model).unwrap_or(OsStr::new(DEFAULT_MODEL));
+    let model = self::model(model);
 
     let mut command = Command::new("opencode");
     command
@@ -43,6 +43,11 @@ pub fn command(
         .args(args)
         .current_dir(dir);
     Ok(command)
+}
+
+/// `model`, or the cheap default when it is missing or empty.
+pub(crate) fn model(model: Option<&OsStr>) -> &OsStr {
+    non_empty(model).unwrap_or(OsStr::new(DEFAULT_MODEL))
 }
 
 fn non_empty(value: Option<&OsStr>) -> Option<&OsStr> {
