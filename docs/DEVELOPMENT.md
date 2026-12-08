@@ -77,8 +77,9 @@ Every task except `test-opencode` forwards to `xtask`, the repo's internal CLI i
 when its source changes, and `mise run <task> --help` shows the subcommand's help. mise
 runs them from the repo root, so they build with the repo's toolchain and cargo config
 from any directory, `mise -C <repo> run test` from outside the repo included. `docs-map`
-reads the directory you ran mise from in `MISE_ORIGINAL_CWD`; every other subcommand acts
-on the repo cargo runs in. `mise run check` runs `setup` once, as its mise dependency;
+reads the directory you ran mise from in `MISE_ORIGINAL_CWD`, and `opencode-turn` the
+sandbox's `OPENCODE_SANDBOX_URL` and `OPENCODE_SANDBOX_DIR`; every other task acts on the
+repo cargo runs in. `mise run check` runs `setup` once, as its mise dependency;
 `xtask check` then runs `docs-map`, `scrub`, `lint` and `test` in-process, so it neither
 re-runs `setup` nor rebuilds `xtask`. `mise run test` is the single test entry point: add
 a suite as a Rust test or an `xtask test` target, never as another task. `try`'s forwarder

@@ -41,8 +41,7 @@ pub fn steps(root: &Path, plugin_dirs: &[PathBuf], targets: &[Target]) -> Vec<St
         .collect()
 }
 
-/// Runs the steps for `targets` in the repository at `root` with inherited stdio, stopping at
-/// the first that fails and returning its exit code (1 when a signal killed it).
+/// Runs [`steps`] for `targets` in the repository at `root` through [`step::run`].
 ///
 /// # Errors
 ///
@@ -58,10 +57,6 @@ mod tests {
     use super::{Target, steps};
     use crate::step::Step;
 
-    fn step(program: &'static str, args: &'static [&'static str], dir: &Path) -> Step {
-        Step::new(program, args, dir)
-    }
-
     #[test]
     fn no_targets_runs_every_suite_in_order() {
         let root = Path::new("/repo");
@@ -73,9 +68,9 @@ mod tests {
         assert_eq!(
             got,
             [
-                step("cargo", &["test", "--workspace", "--locked"], root),
-                step("bun", &["test"], &a),
-                step("bun", &["test"], &b),
+                Step::new("cargo", &["test", "--workspace", "--locked"], root),
+                Step::new("bun", &["test"], &a),
+                Step::new("bun", &["test"], &b),
             ]
         );
     }
@@ -94,8 +89,8 @@ mod tests {
         assert_eq!(
             got,
             [
-                step("bun", &["test"], &a),
-                step("cargo", &["test", "--workspace", "--locked"], root),
+                Step::new("bun", &["test"], &a),
+                Step::new("cargo", &["test", "--workspace", "--locked"], root),
             ]
         );
     }

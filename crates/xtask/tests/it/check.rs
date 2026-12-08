@@ -1,3 +1,7 @@
+//! `xtask check` end to end. Every fixture here fails at docs-map or scrub: past them,
+//! `check` spawns `hk check --all` and `cargo test --workspace`, so a passing fixture
+//! would run both from inside the test.
+
 use std::process::Command;
 
 use crate::support::{docs_fixture, write};
@@ -11,6 +15,7 @@ fn stops_at_the_first_step_that_fails() {
     let output = Command::new(env!("CARGO_BIN_EXE_xtask"))
         .arg("check")
         .current_dir(repo.path())
+        // Not a repo: check must use the repo cargo runs in.
         .env("MISE_ORIGINAL_CWD", elsewhere.path())
         .output()
         .unwrap();
@@ -29,12 +34,12 @@ fn exits_with_the_status_of_the_step_that_failed() {
     let output = Command::new(env!("CARGO_BIN_EXE_xtask"))
         .arg("check")
         .current_dir(repo.path())
-        .env_remove("MISE_ORIGINAL_CWD")
         .output()
         .unwrap();
 
-    let stderr = String::from_utf8(output.stderr).unwrap();
     assert_eq!(output.status.code(), Some(2));
-    assert!(stderr.starts_with("scrub: "), "{stderr}");
-    assert_eq!(stderr.lines().count(), 1, "{stderr}");
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        "scrub: found no fixtures under tests/fixtures/\n"
+    );
 }
