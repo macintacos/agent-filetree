@@ -1,7 +1,8 @@
 //! Shared fixtures for `xtask`'s integration tests.
 //!
 //! [`docs_fixture`] builds a git repo with no commit, so every file is untracked, whose doc
-//! landscape covers every doc, pointer file, crate and plugin it holds.
+//! landscape covers every doc, pointer file, crate and plugin it holds. [`scrub_fixture`]
+//! builds a temp dir holding `repo/`, a repo with one committed clean fixture.
 
 use std::fs;
 use std::path::Path;
@@ -49,6 +50,29 @@ pub fn docs_fixture() -> tempfile::TempDir {
     write(dir, "docs/agents/documentation-rules.md", RULES);
 
     repo
+}
+
+/// A temp dir holding `repo/`, a git repo with one clean fixture committed, so a linked
+/// worktree at `../linked` stays inside the temp dir.
+pub fn scrub_fixture() -> tempfile::TempDir {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path().join("repo");
+    fs::create_dir(&repo).unwrap();
+
+    assert!(git(&repo, &["init", "-q"]).status.success());
+    write(
+        &repo,
+        "tests/fixtures/clean.jsonl",
+        "{\"location\":\"/work/repo\",\"paths\":[\"/work/repo/src/a.txt\"]}\n",
+    );
+    assert!(git(&repo, &["add", "-A"]).status.success());
+    assert!(
+        git(&repo, &["commit", "-q", "-m", "fixture"])
+            .status
+            .success()
+    );
+
+    temp
 }
 
 /// Writes `contents` to `path` under `root`, creating its parent directories.

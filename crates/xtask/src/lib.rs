@@ -2,6 +2,8 @@
 //! the git calls they share.
 
 pub mod cli;
+pub mod docs_gate;
 pub mod docs_map;
 pub mod git;
+pub mod scrub;
 pub mod test;

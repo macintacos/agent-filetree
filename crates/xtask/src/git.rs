@@ -51,3 +51,21 @@ pub fn toplevel(dir: &Path) -> anyhow::Result<PathBuf> {
 
     Ok(PathBuf::from(top.trim_end_matches('\n')))
 }
+
+/// The main checkout of the repository around `dir`, shared by every linked worktree.
+///
+/// # Errors
+///
+/// Fails when `dir` is in no git repository or the git common dir has no parent.
+pub fn main_checkout(dir: &Path) -> anyhow::Result<PathBuf> {
+    let common = git(
+        dir,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )?;
+    let common = Path::new(common.trim_end_matches('\n'));
+
+    common
+        .parent()
+        .map(Path::to_path_buf)
+        .context("the git common dir has no parent")
+}

@@ -21,7 +21,7 @@ repo root, and the servers tests run against.
   so a test never writes to the real repo.
 - **In `crates/xtask`, spawn `git` only through its own `support::git`.** Its tests can't
   import the companion's helpers, so `crates/xtask/tests/it/support.rs` holds its own
-  `git` and the docs-map fixture.
+  `git` and the docs-map and scrub fixtures.
 
 ## Snapshots
 

@@ -18,10 +18,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
-        with:
-          # Only ci.yml's trunk run saves: a PR's cache would evict trunk's.
-          cache_save: false
+      - name: Install the pinned Rust toolchain
+        # rustup's cargo proxy installs the toolchain rust-toolchain.toml pins on first use.
+        run: cargo --version
+      - name: Build xtask
+        # No cargo cache: no trunk run saves one to restore, and a PR's save would evict trunk's.
+        run: cargo build --locked -p xtask
       - name: A user-visible change updates a user doc
         # bash's -e stops the step when either gh api call fails, before the gate reads
         # anything. Labels are read now, not from the event, so a re-run judges the labels
@@ -34,4 +36,4 @@ jobs:
           PR_LABELS=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '[.labels[].name]')
           export PR_LABELS
           files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[].filename')
-          bun scripts/docs-gate.ts <<<"$files"
+          cargo run -q --locked -p xtask -- docs-gate <<<"$files"

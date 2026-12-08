@@ -2,19 +2,22 @@
 //! its result to an exit code.
 
 use std::env;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::Context;
 use clap::Parser;
 use xtask::cli::{Cli, Command};
-use xtask::{docs_map, git, test};
+use xtask::{docs_gate, docs_map, git, scrub, test};
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
 
     let result = match cli.command {
+        Command::DocsGate => run_docs_gate(),
         Command::DocsMap => caller_dir().and_then(|dir| run_docs_map(&dir)),
+        Command::Scrub => Ok(run_scrub()),
         Command::Test { targets } => current_root().and_then(|root| test::run(&root, &targets)),
     };
 
@@ -54,4 +57,54 @@ fn run_docs_map(dir: &Path) -> anyhow::Result<ExitCode> {
     } else {
         ExitCode::FAILURE
     })
+}
+
+fn run_docs_gate() -> anyhow::Result<ExitCode> {
+    let stdin = io::read_to_string(io::stdin()).context("reading the changed paths from stdin")?;
+
+    let raw_labels = match env::var("PR_LABELS") {
+        Ok(raw) => Some(raw),
+        Err(env::VarError::NotPresent) => None,
+        Err(err) => return Err(err).context("reading PR_LABELS"),
+    };
+    let labels = docs_gate::labels(raw_labels.as_deref())?;
+    let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+
+    let changed: Vec<&str> = stdin
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+
+    Ok(match docs_gate::report(&changed, &labels) {
+        Some(report) => {
+            println!("::error::docs gate: {report}");
+            ExitCode::FAILURE
+        }
+        None => ExitCode::SUCCESS,
+    })
+}
+
+/// Exits 0 when clean, 1 with one line per hit, and 2 on an error.
+fn run_scrub() -> ExitCode {
+    match current_root()
+        .context("not inside a git repo")
+        .and_then(|root| scrub::check(&root))
+    {
+        Ok(hits) => {
+            for hit in &hits {
+                eprintln!("scrub: {hit}");
+            }
+
+            if hits.is_empty() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        Err(err) => {
+            eprintln!("scrub: {err:#}");
+            ExitCode::from(2)
+        }
+    }
 }

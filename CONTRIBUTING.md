@@ -27,7 +27,7 @@ mise run setup
   `docs-not-needed` label.
 - `mise run format` applies every formatter.
 - `mise run lint` runs every linter.
-- `mise run test` runs the Rust and Bun test suites and the repo checks' own tests.
+- `mise run test` runs the Rust and Bun test suites and the try task's own tests.
 
 Never run tests, experiments or manual checks against your shared OpenCode service, the
 long-running server your own sessions connect to. `mise run opencode-sandbox` starts a

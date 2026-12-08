@@ -20,6 +20,24 @@ pub enum Command {
     /// "docs-map: <gap>" line per gap to stderr and exits 1. Untracked docs count;
     /// the router fences are not read.
     DocsMap,
+    /// Fail a pull request that changes a user-visible path but no user doc.
+    ///
+    /// Reads the changed paths on stdin, one per line, and the PR's labels from `PR_LABELS` as
+    /// a JSON array of names (unset means none). Prints nothing and exits 0 when the PR
+    /// passes; otherwise prints a `::error::docs gate: <reason>` annotation to stdout and
+    /// exits 1. Exits 1 with an "xtask:" line on stderr when stdin can't be read or
+    /// `PR_LABELS` isn't a JSON array of strings.
+    DocsGate,
+    /// Check every fixture under tests/fixtures/ is free of personal data.
+    ///
+    /// Checks every tracked or untracked regular file under tests/fixtures/ of the repository
+    /// it runs in for home paths, email addresses, Authorization headers, password values, git
+    /// remote URLs and each non-blank line of .scrub-patterns at the root of the main checkout,
+    /// trimmed, as a fixed string, all case-insensitively. Prints nothing and exits 0 when none
+    /// matches; otherwise prints one "scrub: <path>:<line>: <class>" line per match to stderr,
+    /// never the matched text, and exits 1. Exits 2 outside a git repo, with no fixtures, when
+    /// git fails, or when a fixture or .scrub-patterns can't be read as text.
+    Scrub,
     /// Run the test suites: every target when none is given.
     Test {
         /// The suites to run, in the order given
@@ -43,6 +61,20 @@ mod tests {
         let cli = Cli::try_parse_from(["xtask", "docs-map"]).unwrap();
 
         assert_eq!(cli.command, Command::DocsMap);
+    }
+
+    #[test]
+    fn parses_docs_gate() {
+        let cli = Cli::try_parse_from(["xtask", "docs-gate"]).unwrap();
+
+        assert_eq!(cli.command, Command::DocsGate);
+    }
+
+    #[test]
+    fn parses_scrub() {
+        let cli = Cli::try_parse_from(["xtask", "scrub"]).unwrap();
+
+        assert_eq!(cli.command, Command::Scrub);
     }
 
     #[test]
