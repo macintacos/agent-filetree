@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="Check formatting and lint rules (read-only)"
+#MISE raw_args=true
 
 set -euo pipefail
 
-hk check --all
+exec cargo run -q --locked -p xtask -- lint "$@"

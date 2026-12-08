@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="Format all files (formatters only, write mode)"
+#MISE raw_args=true
 
 set -euo pipefail
 
-hk fix --all --no-stage
+exec cargo run -q --locked -p xtask -- format "$@"

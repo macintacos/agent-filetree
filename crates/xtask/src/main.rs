@@ -9,7 +9,10 @@ use std::process::ExitCode;
 use anyhow::Context;
 use clap::Parser;
 use xtask::cli::{Cli, Command};
-use xtask::{docs_gate, docs_map, git, opencode_sandbox, opencode_turn, scrub, test, r#try};
+use xtask::{
+    docs_gate, docs_map, format, git, install, lint, opencode_sandbox, opencode_turn, scrub, setup,
+    test, r#try,
+};
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
@@ -17,12 +20,19 @@ fn main() -> ExitCode {
     let (task, result) = match cli.command {
         Command::DocsGate => ("xtask", run_docs_gate()),
         Command::DocsMap => ("xtask", caller_dir().and_then(|dir| run_docs_map(&dir))),
+        Command::Format => ("format", current_root().and_then(|root| format::run(&root))),
+        Command::Install => (
+            "install",
+            current_root().and_then(|root| install::run(&root)),
+        ),
+        Command::Lint => ("lint", current_root().and_then(|root| lint::run(&root))),
         Command::OpencodeSandbox { command } => (
             "opencode-sandbox",
             current_root().and_then(|root| opencode_sandbox::run(&root, &command)),
         ),
         Command::OpencodeTurn { args } => ("opencode-turn", opencode_turn::run(&args)),
         Command::Scrub => return run_scrub(),
+        Command::Setup => ("setup", current_root().and_then(|root| setup::run(&root))),
         Command::Test { targets } => (
             "xtask",
             current_root().and_then(|root| test::run(&root, &targets)),
