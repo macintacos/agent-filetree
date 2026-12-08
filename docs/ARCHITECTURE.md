@@ -394,3 +394,33 @@ config section: the feed can be shown, hidden, resized, and given the keys with
 `enter_feed` (`<C-w>j`). While it holds the keys it is the active region, and a key
 reveals the selected line's file; the feed hands the keys back when the shown family
 changes.
+
+## Internal CLI: `crates/xtask`
+
+`xtask` holds the logic behind the repo's mise tasks as subcommands of one `clap` CLI. It
+is a workspace member with `publish = false`, so `cargo test --workspace` and clippy cover
+it and installing the companion never builds it. `src/main.rs` parses `Cli` from
+`src/cli.rs`, works out the directories a subcommand needs, and prints its result; each
+subcommand's logic lives in a module named after it (`docs-map` in `src/docs_map.rs`), and
+its tests in a module of the same name under `tests/it/`.
+
+A task forwards to its subcommand in one line:
+
+```bash
+#MISE raw_args=true
+exec cargo run -q --locked -p xtask -- docs-map "$@"
+```
+
+`raw_args` hands every argument, `--help` included, to `xtask`. mise runs a task from the
+repo root wherever it is invoked, so cargo reads the repo's `rust-toolchain.toml` and
+cargo config, and rebuilds `xtask` only when its source changed. The caller's own
+directory reaches `main` in `MISE_ORIGINAL_CWD`, which falls back to its working directory
+under a bare `cargo run`; a nested `mise run` resets it to the repo root.
+
+`docs-map` checks the repository around the caller's directory. Every git call `xtask`
+makes drops the `GIT_DIR`-style variables a git hook exports, so git finds the repository
+from the directory alone.
+
+To add a subcommand, add a `cli::Command` variant, a module for its logic with tests under
+`tests/it/`, a `main` arm that calls it, and a `.mise/tasks/<name>` holding the two lines
+above with its own name.
