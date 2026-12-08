@@ -37,7 +37,7 @@ pub fn steps(root: &Path, plugin_dirs: &[PathBuf], targets: &[Target]) -> Vec<St
     } else {
         targets
     };
-    let at = |program, args, dir: &Path| Step {
+    let step_in = |program, args, dir: &Path| Step {
         program,
         args,
         dir: dir.to_path_buf(),
@@ -46,14 +46,14 @@ pub fn steps(root: &Path, plugin_dirs: &[PathBuf], targets: &[Target]) -> Vec<St
     targets
         .iter()
         .flat_map(|target| match target {
-            Target::Rust => vec![at("cargo", &["test", "--workspace", "--locked"], root)],
+            Target::Rust => vec![step_in("cargo", &["test", "--workspace", "--locked"], root)],
             Target::Plugins => plugin_dirs
                 .iter()
-                .map(|dir| at("bun", &["test"], dir))
+                .map(|dir| step_in("bun", &["test"], dir))
                 .collect(),
-            Target::Scripts => vec![at("bun", &["test", "./scripts/"], root)],
-            Target::Scrub => vec![at("mise", &["run", "scrub-test"], root)],
-            Target::Try => vec![at("mise", &["run", "try-test"], root)],
+            Target::Scripts => vec![step_in("bun", &["test", "./scripts/"], root)],
+            Target::Scrub => vec![step_in("mise", &["run", "scrub-test"], root)],
+            Target::Try => vec![step_in("mise", &["run", "try-test"], root)],
         })
         .collect()
 }

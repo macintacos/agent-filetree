@@ -47,12 +47,12 @@ mod tests {
 
     #[test]
     fn parses_test_with_and_without_targets() {
-        let bare = Cli::try_parse_from(["xtask", "test"]).unwrap();
-        let some = Cli::try_parse_from(["xtask", "test", "rust", "try"]).unwrap();
+        let without_targets = Cli::try_parse_from(["xtask", "test"]).unwrap();
+        let with_targets = Cli::try_parse_from(["xtask", "test", "rust", "try"]).unwrap();
 
-        assert_eq!(bare.command, Command::Test { targets: vec![] });
+        assert_eq!(without_targets.command, Command::Test { targets: vec![] });
         assert_eq!(
-            some.command,
+            with_targets.command,
             Command::Test {
                 targets: vec![Target::Rust, Target::Try]
             }

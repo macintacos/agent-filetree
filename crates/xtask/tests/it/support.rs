@@ -78,15 +78,16 @@ pub fn add_bullet(root: &Path, line: &str) {
 
 /// Runs git in `dir` with no inherited `GIT_*` variables, no user config and a neutral identity.
 pub fn git(dir: &Path, args: &[&str]) -> Output {
-    let mut cmd = Command::new("git");
+    let mut command = Command::new("git");
     // Git hooks export GIT_DIR and GIT_INDEX_FILE; hk's pre-push runs these tests inside one.
     for (key, _) in std::env::vars_os() {
         if key.as_encoded_bytes().starts_with(b"GIT_") {
-            cmd.env_remove(key);
+            command.env_remove(key);
         }
     }
 
-    cmd.args(args)
+    command
+        .args(args)
         .current_dir(dir)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")

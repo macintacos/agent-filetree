@@ -142,7 +142,7 @@ pub fn check(root: &Path) -> anyhow::Result<Vec<Gap>> {
 fn landscape(rules: &str) -> Vec<Bullet> {
     let mut bullets = Vec::new();
     let mut in_landscape = false;
-    let mut open: Option<String> = None;
+    let mut open_bullet: Option<String> = None;
 
     for line in rules.lines() {
         if line.starts_with("## ") {
@@ -154,18 +154,18 @@ fn landscape(rules: &str) -> Vec<Bullet> {
         }
 
         if line.starts_with("- ") {
-            bullets.extend(open.take().map(|b| bullet(&b)));
-            open = Some(line.to_owned());
-        } else if let Some(text) = open.as_mut()
+            bullets.extend(open_bullet.take().map(|b| bullet(&b)));
+            open_bullet = Some(line.to_owned());
+        } else if let Some(text) = open_bullet.as_mut()
             && is_continuation(line)
         {
             text.push(' ');
             text.push_str(line);
         } else {
-            bullets.extend(open.take().map(|b| bullet(&b)));
+            bullets.extend(open_bullet.take().map(|b| bullet(&b)));
         }
     }
-    bullets.extend(open.map(|b| bullet(&b)));
+    bullets.extend(open_bullet.map(|b| bullet(&b)));
 
     bullets
 }
@@ -370,7 +370,7 @@ mod tests {
         landscape(&format!("## The doc landscape\n{body}"))
     }
 
-    fn entry(key: &str, pointer: Option<&str>) -> Bullet {
+    fn keyed_bullet(key: &str, pointer: Option<&str>) -> Bullet {
         Bullet {
             key: Some(key.into()),
             pointer: pointer.map(Into::into),
@@ -379,14 +379,14 @@ mod tests {
 
     #[test]
     fn an_empty_code_span_is_not_the_key() {
-        assert_eq!(parse("- ``x`` `a.md`\n"), [entry("x", None)]);
+        assert_eq!(parse("- ``x`` `a.md`\n"), [keyed_bullet("x", None)]);
     }
 
     #[test]
     fn a_link_with_an_empty_name_is_not_the_pointer() {
         assert_eq!(
             parse("- `a.md` (references/.md) (references/a.md)\n"),
-            [entry("a.md", Some("references/a.md"))]
+            [keyed_bullet("a.md", Some("references/a.md"))]
         );
     }
 
@@ -394,7 +394,7 @@ mod tests {
     fn a_blank_line_closes_a_bullet() {
         assert_eq!(
             parse("- `a.md`\n\n  (references/a.md)\n"),
-            [entry("a.md", None)]
+            [keyed_bullet("a.md", None)]
         );
     }
 
@@ -402,7 +402,7 @@ mod tests {
     fn a_bullet_open_at_a_heading_is_kept() {
         assert_eq!(
             parse("- `a.md`\n## Other\n  (references/a.md)\n"),
-            [entry("a.md", None)]
+            [keyed_bullet("a.md", None)]
         );
     }
 
@@ -410,7 +410,7 @@ mod tests {
     fn an_indented_line_with_no_bullet_open_is_ignored() {
         assert_eq!(
             parse("  `x.md` (references/x.md)\n- `a.md`\n"),
-            [entry("a.md", None)]
+            [keyed_bullet("a.md", None)]
         );
     }
 }
