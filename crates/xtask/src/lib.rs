@@ -8,6 +8,8 @@ pub mod git;
 pub mod opencode;
 pub mod opencode_sandbox;
 pub mod opencode_turn;
+pub mod plugins;
 pub mod scrub;
+pub mod step;
 pub mod test;
 pub mod r#try;
