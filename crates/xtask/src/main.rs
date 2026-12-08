@@ -2,18 +2,20 @@
 //! its result to an exit code.
 
 use std::env;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::Context;
 use clap::Parser;
 use xtask::cli::{Cli, Command};
-use xtask::{docs_map, git, scrub, test};
+use xtask::{docs_gate, docs_map, git, scrub, test};
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
 
     let result = match cli.command {
+        Command::DocsGate => run_docs_gate(),
         Command::DocsMap => caller_dir().and_then(|dir| run_docs_map(&dir)),
         Command::Scrub => Ok(run_scrub()),
         Command::Test { targets } => current_root().and_then(|root| test::run(&root, &targets)),
@@ -54,6 +56,35 @@ fn run_docs_map(dir: &Path) -> anyhow::Result<ExitCode> {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
+    })
+}
+
+fn run_docs_gate() -> anyhow::Result<ExitCode> {
+    let mut stdin = String::new();
+    io::stdin()
+        .read_to_string(&mut stdin)
+        .context("reading the changed paths from stdin")?;
+
+    let raw_labels = match env::var("PR_LABELS") {
+        Ok(raw) => Some(raw),
+        Err(env::VarError::NotPresent) => None,
+        Err(err) => return Err(err).context("reading PR_LABELS"),
+    };
+    let labels = docs_gate::labels(raw_labels.as_deref())?;
+    let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+
+    let changed: Vec<&str> = stdin
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+
+    Ok(match docs_gate::report(&changed, &labels) {
+        Some(report) => {
+            println!("::error::docs gate: {report}");
+            ExitCode::FAILURE
+        }
+        None => ExitCode::SUCCESS,
     })
 }
 

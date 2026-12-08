@@ -20,6 +20,13 @@ pub enum Command {
     /// "docs-map: <gap>" line per gap to stderr and exits 1. Untracked docs count;
     /// the router fences are not read.
     DocsMap,
+    /// Fail a pull request that changes a user-visible path but no user doc.
+    ///
+    /// Reads the changed paths on stdin, one per line, and the PR's labels from `PR_LABELS` as
+    /// a JSON array of names (unset means none). Prints nothing and exits 0 when the PR
+    /// passes; otherwise prints a `::error::docs gate: <reason>` annotation to stdout and
+    /// exits 1.
+    DocsGate,
     /// Check every fixture under tests/fixtures/ is free of personal data.
     ///
     /// Checks every tracked or untracked file under tests/fixtures/ for home paths, email
@@ -52,6 +59,13 @@ mod tests {
         let cli = Cli::try_parse_from(["xtask", "docs-map"]).unwrap();
 
         assert_eq!(cli.command, Command::DocsMap);
+    }
+
+    #[test]
+    fn parses_docs_gate() {
+        let cli = Cli::try_parse_from(["xtask", "docs-gate"]).unwrap();
+
+        assert_eq!(cli.command, Command::DocsGate);
     }
 
     #[test]

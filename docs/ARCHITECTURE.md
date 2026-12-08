@@ -432,11 +432,16 @@ another repository.
 Rust rather than through `git grep`, so no `.scrub-patterns` entry reaches an argument
 list or an error message, and it exits 2 on an error where a match exits 1.
 
+`docs-gate` reads a PR's changed paths on stdin and its labels from `PR_LABELS`, so it
+needs no repository and has no mise task: the `docs gate` workflow and the branch check in
+`AGENTS.md` pipe paths into `cargo run -q --locked -p xtask -- docs-gate`. Its
+`USER_VISIBLE` table and `USER_DOCS` list live in `src/docs_gate.rs`.
+
 `test` is the single test entry point behind `mise run test`. With no arguments it runs
 every target in order: `rust` (`cargo test --workspace --locked`), `plugins` (each
-plugin's `bun test`), `scripts` (`bun test ./scripts/`) and `try` (`mise run try-test`);
-given targets, it runs only those. It runs in the repository cargo ran in, not the
-caller's directory, and stops at the first suite that fails, exiting with its status.
+plugin's `bun test`) and `try` (`mise run try-test`); given targets, it runs only those.
+It runs in the repository cargo ran in, not the caller's directory, and stops at the first
+suite that fails, exiting with its status.
 
 To add a subcommand, add a `cli::Command` variant, a module for its logic with tests under
 `tests/it/`, a `pub mod <name>;` line in `src/lib.rs`, a `main` arm that calls it, and a

@@ -12,8 +12,6 @@ pub enum Target {
     Rust,
     /// bun test in each plugin under plugins/opencode
     Plugins,
-    /// bun test ./scripts/
-    Scripts,
     /// the try task's tests (mise run try-test)
     Try,
 }
@@ -49,7 +47,6 @@ pub fn steps(root: &Path, plugin_dirs: &[PathBuf], targets: &[Target]) -> Vec<St
                 .iter()
                 .map(|dir| step_in("bun", &["test"], dir))
                 .collect(),
-            Target::Scripts => vec![step_in("bun", &["test", "./scripts/"], root)],
             Target::Try => vec![step_in("mise", &["run", "try-test"], root)],
         })
         .collect()
@@ -128,7 +125,6 @@ mod tests {
                 step("cargo", &["test", "--workspace", "--locked"], root),
                 step("bun", &["test"], &a),
                 step("bun", &["test"], &b),
-                step("bun", &["test", "./scripts/"], root),
                 step("mise", &["run", "try-test"], root),
             ]
         );
