@@ -14,8 +14,8 @@ mise run setup
 ```
 
 `mise run setup` installs the pinned tools, registers the git hooks, fetches the Rust
-crates with `cargo fetch --locked`, and runs `bun install --frozen-lockfile` in each
-plugin under `plugins/opencode/`.
+crates with `cargo fetch --locked`, builds `xtask` so the first task after it starts at
+once, and runs `bun install --frozen-lockfile` in each plugin under `plugins/opencode/`.
 
 ## Try it
 
@@ -60,9 +60,8 @@ loads guards and exports the reporter's config to the command it runs.
 | `mise run check` | `setup`, then `docs-map`, `scrub`, `lint` and `test`; run it before you open a PR |
 | `mise run lint` | every linter, through `hk check --all` |
 | `mise run format` | every formatter, through `hk fix --all --no-stage` |
-| `mise run test` | the Rust and Bun test suites, then `docs-map-test`, `scrub-test` and `try-test` |
-| `mise run docs-map` | checks every doc is on the doc landscape and every crate and plugin is named in `docs/ARCHITECTURE.md` |
-| `mise run docs-map-test` | the docs-map check's own tests |
+| `mise run test` | every test suite through `xtask test`: the Rust and Bun suites, then `scrub-test` and `try-test`; `mise run test <target>` runs only that suite, and `mise run test --help` lists them |
+| `mise run docs-map` | checks every doc is on the doc landscape and every crate and plugin is named in `docs/ARCHITECTURE.md`, through `xtask docs-map` |
 | `mise run scrub` | checks every file under `tests/fixtures/` for home paths, email addresses, credentials, git remote URLs and the patterns in `.scrub-patterns` |
 | `mise run scrub-test` | the scrub check's own tests |
 | `mise run try-test` | the try task's own tests, against a stub `opencode` |
@@ -71,6 +70,16 @@ loads guards and exports the reporter's config to the command it runs.
 | `mise run opencode-sandbox` | a throwaway private `opencode serve` with the guards plugin loaded; local only |
 | `mise run opencode-turn` | one cheap-model `opencode run` turn inside the sandbox, printing its NDJSON; local only |
 | `mise run test-opencode` | the live test: one turn in a fresh sandbox must emit tool events on its SSE stream, three guard turns must be denied or asked; fifth: the companion streams live events through `--service-file`; sixth: a context send reaches the session as `session.instructions.updated`; seventh: a guard the companion writes denies an edit the companion then sees; local only, not part of `check` or CI |
+
+`docs-map` and `test` forward to `xtask`, the repo's internal CLI in `crates/xtask`: each
+task file is one `exec cargo run -q --locked -p xtask -- <subcommand> "$@"` line, so cargo
+rebuilds `xtask` when its source changes, and `mise run <task> --help` shows the
+subcommand's help. mise runs them from the repo root, so they build with the repo's
+toolchain and cargo config from any directory, `mise -C <repo> run test` from outside the
+repo included, and `xtask` reads the directory you ran mise from in `MISE_ORIGINAL_CWD`.
+`mise run test` is the single test entry point: add a suite as a Rust test or an
+`xtask test` target, never as another task. `docs/ARCHITECTURE.md` § Internal CLI says how
+to add a subcommand.
 
 ## Running against a private OpenCode server
 

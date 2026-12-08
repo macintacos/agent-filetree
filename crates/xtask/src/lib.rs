@@ -1,0 +1,7 @@
+//! The logic behind the repo's mise tasks: the command line, one module per subcommand, and
+//! the git calls they share.
+
+pub mod cli;
+pub mod docs_map;
+pub mod git;
+pub mod test;

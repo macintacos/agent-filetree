@@ -1,0 +1,16 @@
+[package]
+name                   = "xtask"
+version.workspace      = true
+edition.workspace      = true
+rust-version.workspace = true
+publish                = false
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = "1.0.105"
+clap   = { version = "4.6.10", features = ["derive"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"

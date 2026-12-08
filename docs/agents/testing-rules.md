@@ -19,6 +19,9 @@ repo root, and the servers tests run against.
 - **Spawn `git` only through `support::git`.** Git hooks export `GIT_DIR`, and hk's
   `pre-push` runs the tests inside one; the helper strips every inherited `GIT_*` variable
   so a test never writes to the real repo.
+- **In `crates/xtask`, spawn `git` only through its own `support::git`.** Its tests can't
+  import the companion's helpers, so `crates/xtask/tests/it/support.rs` holds its own
+  `git` and the docs-map fixture.
 
 ## Snapshots
 
