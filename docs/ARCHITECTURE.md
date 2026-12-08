@@ -478,23 +478,28 @@ and binary tests under `tests/it/` when it has CLI behaviour, a `pub mod <name>;
 with its own description and subcommand. A ported task's bash tests become Rust tests, and
 its `xtask test` target goes.
 
+`try` takes a subcommand, `sandbox`, `turn` or `tui`, and each takes
+`-t`/`--target <harness>`. `cli::Harness` lists the harnesses; `opencode`, the only one,
+is the default. A second harness adds a variant, and `main` matches on it to pick the
+module that drives it. The arguments after the subcommand pass through to the harness.
+
 `try`'s forwarder differs: it records `$PWD`, `cd`s to the repo it lives in, and passes
 the caller's directory as `--dir`. It runs by path from `$OPENCODE_SANDBOX_DIR`, outside
 the repo, where cargo would find no workspace and rustup no `rust-toolchain.toml`, and
 `MISE_ORIGINAL_CWD` there names the outer sandbox's caller, not `try`'s.
 
-`opencode-turn` reads the sandbox's `OPENCODE_SANDBOX_URL` and `OPENCODE_SANDBOX_DIR`, and
-runs `opencode run --archived --format json` against that server from the project dir in
-its own place, so the turn's NDJSON is its only stdout.
+`try turn` reads the sandbox's `OPENCODE_SANDBOX_URL` and `OPENCODE_SANDBOX_DIR`, and runs
+`opencode run --archived --format json` against that server from the project dir in its
+own place, so the turn's NDJSON is its only stdout.
 
-`opencode-sandbox` shares `src/opencode.rs`, the version check and reporter config, with
-`try`. Its pure core (the server's command and env, the session filter, the teardown
-report) sits apart from its shell (processes, signals, and `curl` with the credentials on
-stdin), and teardown reaches the server through the `Api` trait, so tests fake the server
-in process.
+`try sandbox` shares `src/opencode.rs`, the version check and reporter config, with
+`try tui`, which lives in `src/try.rs`. Its pure core (the server's command and env, the
+session filter, the teardown report) sits apart from its shell (processes, signals, and
+`curl` with the credentials on stdin), and teardown reaches the server through the `Api`
+trait, so tests fake the server in process.
 
 `test opencode` reads the shared service file, runs the hidden `opencode-checks`
-subcommand as `opencode-sandbox`'s command, and fails when the file's bytes changed.
+subcommand as `try sandbox`'s command, and fails when the file's bytes changed.
 `opencode-checks` reads the sandbox's env, fails before any turn when `/api/provider` does
 not list the turn model's provider, follows the server's SSE stream through `curl -fN` on
 a reader thread, bounding every wait on it at 10 s, drives four turns through

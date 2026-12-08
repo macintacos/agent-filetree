@@ -31,8 +31,8 @@ mise run setup
 - `mise run test` runs the Rust and Bun test suites and the try task's own tests.
 
 Never run tests, experiments or manual checks against your shared OpenCode service, the
-long-running server your own sessions connect to. `mise run opencode-sandbox` starts a
-private one; see
+long-running server your own sessions connect to. `mise run try sandbox` starts a private
+one; see
 [Running against a private OpenCode server](docs/DEVELOPMENT.md#running-against-a-private-opencode-server).
 
 The full task catalog, private OpenCode servers and fixtures are in

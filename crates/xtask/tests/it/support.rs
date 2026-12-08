@@ -3,7 +3,7 @@
 //! [`docs_fixture`] builds a git repo with no commit, so every file is untracked, whose doc
 //! landscape covers every doc, pointer file, crate and plugin it holds. [`scrub_fixture`]
 //! builds a temp dir holding `repo/`, a repo with one committed clean fixture. [`stub`]
-//! writes the stub executables the `try` and `opencode-sandbox` tests put on `PATH`.
+//! writes the stub executables the `try tui` and `try sandbox` tests put on `PATH`.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;

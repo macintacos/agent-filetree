@@ -8,7 +8,7 @@ use std::process::ExitCode;
 
 use anyhow::Context;
 use clap::Parser;
-use xtask::cli::{Cli, Command};
+use xtask::cli::{Cli, Command, Harness, TryCommand};
 use xtask::{
     docs_gate, docs_map, format, git, install, lint, opencode_sandbox, opencode_test,
     opencode_turn, scrub, setup, step, test, r#try,
@@ -29,11 +29,6 @@ fn main() -> ExitCode {
             "test opencode",
             current_root().and_then(|root| opencode_test::run_checks(&root)),
         ),
-        Command::OpencodeSandbox { command } => (
-            "opencode-sandbox",
-            current_root().and_then(|root| opencode_sandbox::run(&root, &command)),
-        ),
-        Command::OpencodeTurn { args } => ("opencode-turn", opencode_turn::run(&args)),
         Command::Preflight => (
             "preflight",
             current_root().and_then(|root| run_preflight(&root)),
@@ -43,16 +38,35 @@ fn main() -> ExitCode {
             "xtask",
             current_root().and_then(|root| test::run(&root, &targets)),
         ),
-        Command::Try { dir, args } => (
-            "try",
-            current_root().and_then(|root| r#try::run(&root, &dir, &args)),
-        ),
+        Command::Try {
+            dir,
+            target,
+            command,
+        } => run_try(&dir, target, command),
     };
 
     result.unwrap_or_else(|err| {
         eprintln!("{task}: {err:#}");
         ExitCode::FAILURE
     })
+}
+
+fn run_try(
+    dir: &Path,
+    target: Harness,
+    command: TryCommand,
+) -> (&'static str, anyhow::Result<ExitCode>) {
+    match (target, command) {
+        (Harness::Opencode, TryCommand::Sandbox { command }) => (
+            "try sandbox",
+            current_root().and_then(|root| opencode_sandbox::run(&root, &command)),
+        ),
+        (Harness::Opencode, TryCommand::Turn { args }) => ("try turn", opencode_turn::run(&args)),
+        (Harness::Opencode, TryCommand::Tui { args }) => (
+            "try tui",
+            current_root().and_then(|root| r#try::run(&root, dir, &args)),
+        ),
+    }
 }
 
 /// The root of the git repository containing the directory cargo ran in, wherever in it

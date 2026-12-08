@@ -26,7 +26,7 @@ Rex pane:
 
 ```bash
 mise run install
-mise run try
+mise run try tui
 ```
 
 `mise run install` builds the companion with
@@ -35,21 +35,22 @@ cargo's bin dir, `~/.cargo/bin` by default, so that dir must be on your `PATH`. 
 prints the reporter's and the guards plugin's directories and which config each belongs
 in.
 
-`mise run try` starts an OpenCode TUI on your shared service with this repo's reporter
+`mise run try tui` starts an OpenCode TUI on your shared service with this repo's reporter
 loaded through `OPENCODE_CLI_CONFIG_CONTENT`. It writes no config, and the shared service
 never reads the CLI config, so the service is neither reconfigured nor restarted. In the
 TUI, `/filetree` or `<leader>d` opens the companion in a split beside it. `try` refuses to
 run when `agent-filetree` is not on `PATH`, or when your `opencode` CLI's version differs
 from the shared service's. Arguments after `--` go to `opencode`, so
-`mise run try -- --server <url>` targets a private server instead. Against the sandbox,
-run `try` from the sandbox's project dir, or its sessions escape teardown:
+`mise run try tui -- --server <url>` targets a private server instead. Against the
+sandbox, run `try` from the sandbox's project dir, or its sessions escape teardown:
 
 ```bash
-mise run opencode-sandbox -- sh -c 'cd "$OPENCODE_SANDBOX_DIR" && exec "$0" --server "$OPENCODE_SANDBOX_URL"' "$PWD/.mise/tasks/try"
+mise run try sandbox -- sh -c 'cd "$OPENCODE_SANDBOX_DIR" && exec "$0" tui --server "$OPENCODE_SANDBOX_URL"' "$PWD/.mise/tasks/try"
 ```
 
-`mise run try` opens the TUI in the repo root, because mise runs tasks there. To try the
-companion on another project, run `<repo>/.mise/tasks/try` from that project's directory.
+`mise run try tui` opens the TUI in the repo root, because mise runs tasks there. To try
+the companion on another project, run `<repo>/.mise/tasks/try tui` from that project's
+directory.
 
 The guards plugin is a server plugin, so `try` can't load it into your shared service. To
 try guards, use the private server in § Running against a private OpenCode server, which
@@ -65,9 +66,9 @@ loads guards and exports the reporter's config to the command it runs.
 | `mise run format` | every formatter, through `xtask format`, which runs `hk fix --all --no-stage` |
 | `mise run test` | the Rust and Bun suites through `xtask test`; `mise run test <target>` runs only that suite, `mise run test opencode` the live test below, and `mise run test --help` lists them |
 | `mise run install` | `cargo install --locked` of the companion through `xtask install`, then the plugin directories and where each goes |
-| `mise run try` | an OpenCode TUI on your shared service with this repo's reporter loaded; local only |
-| `mise run opencode-sandbox` | a throwaway private `opencode serve` with the guards plugin loaded; local only |
-| `mise run opencode-turn` | one cheap-model `opencode run` turn inside the sandbox, printing its NDJSON; local only |
+| `mise run try tui` | an OpenCode TUI on your shared service with this repo's reporter loaded; local only |
+| `mise run try sandbox` | a throwaway private `opencode serve` with the guards plugin loaded; local only |
+| `mise run try turn` | one cheap-model `opencode run` turn inside the sandbox, printing its NDJSON; local only |
 | `mise run test opencode` | the live test: one turn in a fresh sandbox must emit tool events on its SSE stream, three guard turns must be denied or asked; fifth: the companion streams live events through `--service-file`; sixth: a context send reaches the session as `session.instructions.updated`; seventh: a guard the companion writes denies an edit the companion then sees; local only, not part of `preflight` or CI |
 
 Every task forwards to `xtask`, the repo's internal CLI in `crates/xtask`: each task file
@@ -75,7 +76,7 @@ ends in one `exec cargo run -q --locked -p xtask -- <subcommand> "$@"` line, so 
 rebuilds `xtask` when its source changes, and `mise run <task> --help` shows the
 subcommand's help. mise runs them from the repo root, so they build with the repo's
 toolchain and cargo config from any directory, `mise -C <repo> run test` from outside the
-repo included. `opencode-turn` reads the sandbox's `OPENCODE_SANDBOX_URL` and
+repo included. `try turn` reads the sandbox's `OPENCODE_SANDBOX_URL` and
 `OPENCODE_SANDBOX_DIR`; every other task acts on the repo cargo runs in.
 `mise run preflight` runs `setup` once, as its mise dependency; `xtask preflight` then
 runs its steps in-process, so it neither re-runs `setup` nor rebuilds `xtask`. `setup`
@@ -90,9 +91,9 @@ subcommand.
 
 ## Running against a private OpenCode server
 
-Never run a test or a spike against your shared OpenCode service; `mise run try` is the
-one task that attaches to it, and it never reconfigures or restarts it. Use a private
-`opencode serve` instead, started by `mise run opencode-sandbox`. It needs `curl` and an
+Never run a test or a spike against your shared OpenCode service; `mise run try tui` is
+the one task that attaches to it, and it never reconfigures or restarts it. Use a private
+`opencode serve` instead, started by `mise run try sandbox`. It needs `curl` and an
 `opencode` CLI whose version matches your shared service's, and exits 1 before starting
 anything if they differ or either version cannot be read. A missing shared service file
 passes the check.
@@ -103,20 +104,20 @@ writes a service file for it at `<temp root>/state/opencode/service.json`. Its o
 to stderr and names the URL, never the password:
 
 ```text
-opencode-sandbox: ready at http://127.0.0.1:<port>
+try sandbox: ready at http://127.0.0.1:<port>
   service file  <temp root>/state/opencode/service.json
   project dir   <temp root>/project
 ```
 
 It runs in one of two modes:
 
-- **No command.** `mise run opencode-sandbox` waits until Ctrl-C, SIGTERM or SIGHUP, then
-  tears down and exits 0. It exits 1 if the server exits on its own. Use it to attach a
-  client from another terminal: the client reads the password from the service file and
-  must run from the project dir, or its sessions escape teardown.
-- **With a command.** `mise run opencode-sandbox -- <command> [args…]` runs the command
-  with the sandbox env exported, tears down when it exits, and exits with its status. It
-  exits 127 if the command cannot start.
+- **No command.** `mise run try sandbox` waits until Ctrl-C, SIGTERM or SIGHUP, then tears
+  down and exits 0. It exits 1 if the server exits on its own. Use it to attach a client
+  from another terminal: the client reads the password from the service file and must run
+  from the project dir, or its sessions escape teardown.
+- **With a command.** `mise run try sandbox -- <command> [args…]` runs the command with
+  the sandbox env exported, tears down when it exits, and exits with its status. It exits
+  127 if the command cannot start.
 
 A signal to the sandbox tears down first, then exits `128 + signal` (130, 143 or 129),
 except once the no-command mode is waiting, which exits 0. A second Ctrl-C during teardown
@@ -135,23 +136,23 @@ The command sees these variables:
 The sandbox shares your OpenCode data dir, because that dir holds your provider
 credentials. So its sessions briefly land in your OpenCode database. Teardown deletes the
 sessions under the sandbox project dir, stops the server, removes the temp root, and
-prints `opencode-sandbox: deleted <n> session(s), stopped server <pid>`. If any may
-remain, it adds `opencode-sandbox: sessions under <project dir> may remain` and exits 1. A
-server that does not stop within 10 s of SIGTERM is never killed, since it writes to your
-data dir: teardown reports
-`opencode-sandbox: deleted <n> session(s); server <pid> did not stop within 10 s` instead
-and exits 1.
+prints `try sandbox: deleted <n> session(s), stopped server <pid>`. If any may remain, it
+adds `try sandbox: sessions under <project dir> may remain` and exits 1. A server that
+does not stop within 10 s of SIGTERM is never killed, since it writes to your data dir:
+teardown reports
+`try sandbox: deleted <n> session(s); server <pid> did not stop within 10 s` instead and
+exits 1.
 
 Run one scripted turn, or attach a TUI:
 
 ```bash
-mise run opencode-sandbox -- mise run opencode-turn -- "<prompt>"
-mise run opencode-sandbox -- sh -c 'cd "$OPENCODE_SANDBOX_DIR" && exec opencode --server "$OPENCODE_SANDBOX_URL"'
+mise run try sandbox -- mise run try turn -- "<prompt>"
+mise run try sandbox -- sh -c 'cd "$OPENCODE_SANDBOX_DIR" && exec opencode --server "$OPENCODE_SANDBOX_URL"'
 ```
 
-`opencode-turn` uses `openai/gpt-6-luna-fast`, so it needs OpenAI credentials in your
-OpenCode data dir. `OPENCODE_TURN_MODEL` picks another model, such as
-`opencode/claude-haiku-5-5`, whose tool set has `edit` and `write`.
+`try turn` uses `openai/gpt-6-luna-fast`, so it needs OpenAI credentials in your OpenCode
+data dir. `OPENCODE_TURN_MODEL` picks another model, such as `opencode/claude-haiku-5-5`,
+whose tool set has `edit` and `write`.
 
 `mise run test opencode` runs one turn in a fresh sandbox and checks the SSE stream for
 that session's tool events. Three guard turns follow: a guarded edit and an edit in the
@@ -173,7 +174,7 @@ change at `info` and each event's type at `debug`. Without `--pane`, it follows 
 recently active root session under `--root`:
 
 ```sh
-mise run opencode-sandbox -- sh -c 'cargo run -q -p agent-filetree -- --service-file "$OPENCODE_SANDBOX_SERVICE_FILE" --root "$OPENCODE_SANDBOX_DIR" --log-level debug'
+mise run try sandbox -- sh -c 'cargo run -q -p agent-filetree -- --service-file "$OPENCODE_SANDBOX_SERVICE_FILE" --root "$OPENCODE_SANDBOX_DIR" --log-level debug'
 ```
 
 ## Logs
@@ -189,7 +190,7 @@ there too, and so are errors that end the companion.
 OpenCode loads the reporter, a TUI plugin, from the `plugins` list in your global
 `cli.json` or in `OPENCODE_CLI_CONFIG_CONTENT`. To try this repo's reporter without
 editing your global `cli.json`, set that variable to a config that lists its directory.
-`mise run try` sets it for the TUI it starts, and `mise run opencode-sandbox` for the
+`mise run try tui` sets it for the TUI it starts, and `mise run try sandbox` for the
 command it runs. To set it by hand, set it for one command only and start a standalone
 TUI, since nothing checks your CLI's version against the shared service's:
 

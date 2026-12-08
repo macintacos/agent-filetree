@@ -1,5 +1,5 @@
 //! The `opencode` test target: the outer run that guards the shared service file around
-//! `opencode-sandbox`, and the `opencode-checks` run inside it.
+//! `try sandbox`, and the `opencode-checks` run inside it.
 //!
 //! `sandbox_env`, `ensure_credentials`, `session_id`, the NDJSON readers (`error_lines`,
 //! `failure_lines`, `denied_tools`), `sse_event`, `guard_file` and the event predicates only
@@ -68,7 +68,7 @@ const LIVE_TESTS: [LiveTest; 3] = [
     },
 ];
 
-/// The sandbox, as `opencode-sandbox` exports it to its command.
+/// The sandbox, as `try sandbox` exports it to its command.
 #[derive(Debug)]
 struct SandboxEnv {
     url: String,

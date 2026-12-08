@@ -46,12 +46,12 @@ repo root, and the servers tests run against.
 ## Live OpenCode tests
 
 - **Run them inside the sandbox.** Run every live test inside
-  `mise run opencode-sandbox -- <command>`, because the sandbox isolates config and state
-  and deletes its sessions on teardown.
+  `mise run try sandbox -- <command>`, because the sandbox isolates config and state and
+  deletes its sessions on teardown.
 - **Keep them local.** Add them to the `opencode` target of `xtask test`
   (`mise run test opencode`), in `crates/xtask/src/opencode_test.rs`, never to its default
   targets, `preflight` or a git hook, because CI has no OpenCode and no model credentials.
-- **Drive turns with `opencode-turn`.** Spend one cheap-model turn per check, with a tiny
+- **Drive turns with `try turn`.** Spend one cheap-model turn per check, with a tiny
   prompt, because every turn costs money and time.
 - **Run every client from `$OPENCODE_SANDBOX_DIR`.** Teardown deletes only the sessions
   under it; a session made elsewhere stays in your OpenCode database.

@@ -82,6 +82,7 @@ impl Case {
             .arg("try")
             .arg("--dir")
             .arg(self.path("work"))
+            .arg("tui")
             .args(args)
             .output()
             .unwrap()
@@ -184,6 +185,7 @@ fn runs_by_path_from_outside_the_repo() {
     stub(&case.path("bin"), "cargo", CARGO);
 
     let output = Command::new(repo().join(".mise/tasks/try"))
+        .arg("tui")
         .env_clear()
         .current_dir(case.path("work"))
         .env(
@@ -205,7 +207,7 @@ fn runs_by_path_from_outside_the_repo() {
     assert_eq!(
         case.record("cargo-argv"),
         format!(
-            "run\n-q\n--locked\n-p\nxtask\n--\ntry\n--dir\n{}\n",
+            "run\n-q\n--locked\n-p\nxtask\n--\ntry\n--dir\n{}\ntui\n",
             work.display()
         )
     );

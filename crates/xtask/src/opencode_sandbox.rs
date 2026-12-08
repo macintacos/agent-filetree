@@ -1,4 +1,4 @@
-//! `xtask opencode-sandbox`: a private `opencode serve` in a 0700 temp root, torn down on
+//! `xtask try sandbox`: a private `opencode serve` in a 0700 temp root, torn down on
 //! every exit.
 //!
 //! With no command it waits for SIGINT, SIGTERM or SIGHUP and exits 0; with one it runs it
@@ -391,7 +391,7 @@ struct Teardown {
 }
 
 impl Teardown {
-    /// The report lines, without the `opencode-sandbox: ` prefix.
+    /// The report lines, without the `try sandbox: ` prefix.
     fn lines(&self, project_dir: &Path, root: &Path) -> Vec<String> {
         let mut lines = Vec::new();
         let deleted = self
@@ -457,7 +457,7 @@ fn child_status(status: ExitStatus) -> u8 {
 }
 
 /// Starts the sandbox, runs `command` in it (or, with none, waits for a signal), then tears
-/// it down. Every message goes to stderr prefixed `opencode-sandbox: `.
+/// it down. Every message goes to stderr prefixed `try sandbox: `.
 ///
 /// # Errors
 ///
@@ -783,7 +783,7 @@ fn write_private(path: &Path, contents: &str) -> anyhow::Result<()> {
 }
 
 fn log(message: &str) {
-    write_stderr(&format!("opencode-sandbox: {message}"));
+    write_stderr(&format!("try sandbox: {message}"));
 }
 
 fn write_stderr(text: &str) {

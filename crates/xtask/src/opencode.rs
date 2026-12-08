@@ -1,4 +1,4 @@
-//! What `try` and `opencode-sandbox` share: the version check that keeps them off a shared
+//! What `try tui` and `try sandbox` share: the version check that keeps them off a shared
 //! service running another version, and the reporter's CLI config.
 
 use std::ffi::OsStr;

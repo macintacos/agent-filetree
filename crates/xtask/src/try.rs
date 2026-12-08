@@ -1,4 +1,4 @@
-//! `xtask try`: an `OpenCode` TUI with this repo's reporter loaded through
+//! `xtask try tui`: an `OpenCode` TUI with this repo's reporter loaded through
 //! `OPENCODE_CLI_CONFIG_CONTENT`.
 //!
 //! Unless the arguments pick another server (`--server <url>`, `--standalone`), the TUI

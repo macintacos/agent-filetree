@@ -10,8 +10,8 @@ TypeScript.
 - **Never touch the user's shared OpenCode service.** The shared OpenCode service is the
   long-running server the user's own sessions connect to, found through its default
   service file. Run every test, spike and manual check against a private `opencode serve`
-  instance instead, started without `--service`; `mise run opencode-sandbox` starts one.
-  Never run an `opencode` CLI whose version differs from the shared service's, even with
+  instance instead, started without `--service`; `mise run try sandbox` starts one. Never
+  run an `opencode` CLI whose version differs from the shared service's, even with
   `--server` pointed at a private instance: in a spike, the shared service was replaced
   while a newer `opencode run --server` targeted a private server (cause unconfirmed).
 - **Keep fixtures scrubbed.** A recorded fixture must hold no home paths, user names,
@@ -64,12 +64,13 @@ first `cd`s to the repo and passes the caller's directory, so it runs by path fr
 `$OPENCODE_SANDBOX_DIR`. Add a test suite as a Rust test or an `xtask test` target, never
 as a new `*-test` task; `docs/ARCHITECTURE.md` § Internal CLI says how to port a task.
 
-The OpenCode tasks, and the `opencode` test target, are local only and outside `check` and
-CI, because they need OpenCode and model credentials:
+The `try` task, and the `opencode` test target, are local only and outside `preflight` and
+CI, because they need OpenCode and model credentials. Each `try` subcommand takes
+`-t`/`--target <harness>`, which defaults to `opencode`, the only harness:
 
-- `mise run opencode-sandbox`: starts a throwaway private OpenCode server, alone or around
-  a command.
-- `mise run opencode-turn`: runs one cheap-model turn inside the sandbox.
+- `mise run try sandbox`: starts a throwaway private OpenCode server, alone or around a
+  command.
+- `mise run try turn`: runs one cheap-model turn inside the sandbox.
 - `mise run test opencode`: checks one turn emits tool events on the private server's SSE
   stream, runs three guard turns (a guarded edit and an edit in the guard directory are
   denied; a shell command naming a guarded path asks), then runs the companion's live test
@@ -77,12 +78,12 @@ CI, because they need OpenCode and model credentials:
   seventh checks that a guard the companion writes denies the agent's edit and reaches the
   companion as a denied activity. Bare `mise run test` skips it.
 
-`mise run install` installs the companion with cargo, and `mise run try` opens an OpenCode
-TUI on the user's shared service with the reporter loaded. Both are for the user. Never
-run `install` without `CARGO_INSTALL_ROOT` pointing at a scratch dir, because it replaces
-the user's installed companion. Never run `try` except against the sandbox, from
-`$OPENCODE_SANDBOX_DIR`, as `docs/DEVELOPMENT.md` § Try it shows:
-`mise run opencode-sandbox -- sh -c 'cd "$OPENCODE_SANDBOX_DIR" && exec "$0" --server "$OPENCODE_SANDBOX_URL"' "$PWD/.mise/tasks/try"`.
+`mise run install` installs the companion with cargo, and `mise run try tui` opens an
+OpenCode TUI on the user's shared service with the reporter loaded. Both are for the user.
+Never run `install` without `CARGO_INSTALL_ROOT` pointing at a scratch dir, because it
+replaces the user's installed companion. Never run `try tui` except against the sandbox,
+from `$OPENCODE_SANDBOX_DIR`, as `docs/DEVELOPMENT.md` § Try it shows:
+`mise run try sandbox -- sh -c 'cd "$OPENCODE_SANDBOX_DIR" && exec "$0" tui --server "$OPENCODE_SANDBOX_URL"' "$PWD/.mise/tasks/try"`.
 
 ## Routing
 

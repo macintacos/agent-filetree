@@ -15,7 +15,7 @@ pub enum Target {
     Rust,
     /// bun test in each plugin under plugins/opencode
     Plugins,
-    /// the live `OpenCode` test: seven cheap-model turns in a fresh opencode-sandbox, so it
+    /// the live `OpenCode` test: seven cheap-model turns in a fresh `try sandbox`, so it
     /// needs opencode and model credentials and runs only when named
     Opencode,
 }
