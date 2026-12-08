@@ -26,7 +26,7 @@ const EVENT_TIMEOUT: Duration = Duration::from_secs(10);
 // keep in sync with GUARD_SUBDIR in plugins/opencode/guards/guard-file.ts
 const GUARDS_DIR: &str = "agent-filetree/guards";
 
-const GUARD: &str = concat!(r#"{"version":1,"paths":["src/secret"]}"#, "\n");
+const GUARD_JSON: &str = concat!(r#"{"version":1,"paths":["src/secret"]}"#, "\n");
 
 /// One of the companion's live tests: its `cargo test` name, the ok line, the failure.
 #[derive(Debug)]
@@ -194,13 +194,16 @@ fn first_turn(sandbox: &SandboxEnv, events: &mut Events) -> anyhow::Result<()> {
 
     // events can arrive after the turn exits; a timeout is fine, since the count is the check
     events.wait_for(EVENT_TIMEOUT, |event| is_tool_success(event, &sid));
-    let count = events
+    let tool_event_count = events
         .seen()
         .iter()
         .filter(|event| is_tool_event(event, &sid))
         .count();
-    anyhow::ensure!(count != 0, "no tool events for {sid} on the SSE stream");
-    println!("ok: {count} tool events for {sid} on the private server's SSE stream");
+    anyhow::ensure!(
+        tool_event_count != 0,
+        "no tool events for {sid} on the SSE stream"
+    );
+    println!("ok: {tool_event_count} tool events for {sid} on the private server's SSE stream");
 
     Ok(())
 }
@@ -213,7 +216,7 @@ fn guard_checks(sandbox: &SandboxEnv, events: &mut Events) -> anyhow::Result<()>
     fs::create_dir_all(&guards_dir).context("creating the guards dir")?;
     fs::write(secret.join("plan.txt"), "plum\n").context("writing plan.txt")?;
     // written while the server runs: the plugin must pick it up without a restart
-    fs::write(&guard, GUARD).context("writing the guard file")?;
+    fs::write(&guard, GUARD_JSON).context("writing the guard file")?;
 
     let (sid, ndjson) = guard_turn(
         sandbox,
@@ -254,7 +257,7 @@ fn guard_checks(sandbox: &SandboxEnv, events: &mut Events) -> anyhow::Result<()>
     anyhow::ensure!(!probe.exists(), "the agent wrote into the guard directory");
     println!("ok: guards denied an edit in the guard directory");
 
-    fs::write(&guard, GUARD).context("writing the guard file")?;
+    fs::write(&guard, GUARD_JSON).context("writing the guard file")?;
     let (sid, _) = guard_turn(
         sandbox,
         "guard-shell",
@@ -445,10 +448,11 @@ fn ensure_credentials(providers_json: &str, model: &str) -> anyhow::Result<()> {
 
 /// The `sessionID` on a turn's first NDJSON line.
 fn session_id(ndjson: &str) -> anyhow::Result<String> {
-    let first = ndjson.lines().next().unwrap_or_default();
-    let line: Value = serde_json::from_str(first).context("reading the turn's first line")?;
+    let first_line = ndjson.lines().next().unwrap_or_default();
+    let first_event: Value =
+        serde_json::from_str(first_line).context("reading the turn's first line")?;
 
-    line["sessionID"]
+    first_event["sessionID"]
         .as_str()
         .map(str::to_owned)
         .context("no sessionID on the turn's first line")
@@ -477,8 +481,8 @@ fn denied_tools(ndjson: &str) -> String {
     ndjson
         .lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .filter(|line| line["type"] == "tool_use" && line["part"]["state"]["status"] == "error")
-        .filter_map(|line| line["part"]["tool"].as_str().map(str::to_owned))
+        .filter(|event| event["type"] == "tool_use" && event["part"]["state"]["status"] == "error")
+        .filter_map(|event| event["part"]["tool"].as_str().map(str::to_owned))
         .collect::<Vec<_>>()
         .join(",")
 }
