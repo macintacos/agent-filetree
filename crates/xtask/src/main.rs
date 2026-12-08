@@ -22,7 +22,7 @@ fn main() -> ExitCode {
             current_root().and_then(|root| opencode_sandbox::run(&root, &command)),
         ),
         Command::OpencodeTurn { args } => ("opencode-turn", opencode_turn::run(&args)),
-        Command::Scrub => ("scrub", Ok(run_scrub())),
+        Command::Scrub => return run_scrub(),
         Command::Test { targets } => (
             "xtask",
             current_root().and_then(|root| test::run(&root, &targets)),
@@ -48,7 +48,8 @@ fn caller_dir() -> anyhow::Result<PathBuf> {
     }
 }
 
-/// The repository cargo ran in, which the task forwarder makes the repo root.
+/// The root of the git repository containing the directory cargo ran in, wherever in it
+/// that was.
 fn current_root() -> anyhow::Result<PathBuf> {
     git::toplevel(&working_dir()?)
 }

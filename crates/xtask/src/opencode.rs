@@ -1,8 +1,7 @@
-//! What the `OpenCode` tasks share: the version check that keeps them off a shared service
-//! running another version, the reporter's CLI config, and a `PATH` lookup.
+//! What `try` and `opencode-sandbox` share: the version check that keeps them off a shared
+//! service running another version, and the reporter's CLI config.
 
 use std::ffi::OsStr;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::{env, fs, io, process};
 
@@ -29,33 +28,44 @@ pub fn shared_service_file(
 }
 
 /// The CLI's version when it matches the shared service's, or when no shared service file
-/// exists. `cli_output` is `opencode --version`'s stdout, `None` when it failed; `shared` is
-/// the read of `shared_file`.
+/// exists. `cli_output` is `opencode --version`'s stdout, or its stderr when it failed;
+/// `shared` is the read of `shared_file`.
 ///
 /// # Errors
 ///
 /// Fails when either version cannot be read, or they differ.
 pub fn check_version(
-    cli_output: Option<&str>,
+    cli_output: Result<&str, &str>,
     shared_file: &Path,
     shared: io::Result<String>,
 ) -> anyhow::Result<String> {
     let cli = cli_output
+        .map_err(|stderr| match stderr.trim() {
+            "" => anyhow::anyhow!("opencode --version failed with no output"),
+            stderr => anyhow::anyhow!("{stderr}"),
+        })
         .map(|out| {
             let out = out.trim();
             out.strip_prefix("opencode v").unwrap_or(out)
         })
-        .filter(|version| !version.is_empty() && !version.contains(char::is_whitespace))
+        .and_then(|version| {
+            (!version.is_empty() && !version.contains(char::is_whitespace))
+                .then_some(version)
+                .context("unexpected output")
+        })
         .context("could not read the opencode CLI's version")?;
 
     let shared = match shared {
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(cli.to_owned()),
-        shared => shared_version(shared).with_context(|| {
-            format!(
-                "could not read the shared service's version from {}",
-                shared_file.display()
-            )
-        })?,
+        shared => shared
+            .map_err(anyhow::Error::from)
+            .and_then(|text| shared_version(&text))
+            .with_context(|| {
+                format!(
+                    "could not read the shared service's version from {}",
+                    shared_file.display()
+                )
+            })?,
     };
     if shared != cli {
         anyhow::bail!(
@@ -79,10 +89,13 @@ pub fn matching_cli_version() -> anyhow::Result<String> {
         }
         output => output.context("running opencode --version")?,
     };
-    let cli_output = output
-        .status
-        .success()
-        .then(|| String::from_utf8_lossy(&output.stdout).into_owned());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let cli_output = if output.status.success() {
+        Ok(&*stdout)
+    } else {
+        Err(&*stderr)
+    };
 
     let shared_file = shared_service_file(
         env::var_os("XDG_STATE_HOME").as_deref(),
@@ -90,7 +103,7 @@ pub fn matching_cli_version() -> anyhow::Result<String> {
     )?;
     let shared = fs::read_to_string(&shared_file);
 
-    check_version(cli_output.as_deref(), &shared_file, shared)
+    check_version(cli_output, &shared_file, shared)
 }
 
 /// The `OPENCODE_CLI_CONFIG_CONTENT` that loads `repo`'s reporter plugin.
@@ -100,17 +113,8 @@ pub fn cli_config_content(repo: &Path) -> String {
     serde_json::json!({ "plugins": [reporter] }).to_string()
 }
 
-/// Whether some entry of `path` holds an executable regular file `name`.
-#[must_use]
-pub fn on_path(name: &str, path: Option<&OsStr>) -> bool {
-    path.into_iter().flat_map(env::split_paths).any(|dir| {
-        fs::metadata(dir.join(name))
-            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
-    })
-}
-
-fn shared_version(shared: io::Result<String>) -> anyhow::Result<String> {
-    let json: serde_json::Value = serde_json::from_str(&shared?)?;
+fn shared_version(text: &str) -> anyhow::Result<String> {
+    let json: serde_json::Value = serde_json::from_str(text)?;
     json["version"]
         .as_str()
         .map(str::to_owned)
@@ -120,22 +124,20 @@ fn shared_version(shared: io::Result<String>) -> anyhow::Result<String> {
 #[cfg(test)]
 mod tests {
     use std::ffi::OsStr;
-    use std::fs;
     use std::io;
-    use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
 
-    use super::{check_version, cli_config_content, on_path, shared_service_file};
+    use super::{check_version, cli_config_content, shared_service_file};
 
     const SHARED: &str = "/state/opencode/service.json";
 
-    fn check(cli: Option<&str>, shared: io::Result<&str>) -> anyhow::Result<String> {
+    fn check(cli: Result<&str, &str>, shared: io::Result<&str>) -> anyhow::Result<String> {
         check_version(cli, Path::new(SHARED), shared.map(str::to_owned))
     }
 
     #[test]
     fn a_version_mismatch_refuses() {
-        let err = check(Some("opencode v1.2.3\n"), Ok(r#"{"version":"0.0.0"}"#)).unwrap_err();
+        let err = check(Ok("opencode v1.2.3\n"), Ok(r#"{"version":"0.0.0"}"#)).unwrap_err();
 
         assert_eq!(
             err.to_string(),
@@ -145,14 +147,21 @@ mod tests {
 
     #[test]
     fn an_unreadable_version_refuses() {
-        for cli in [None, Some(""), Some("garbage text")] {
+        for (cli, cause) in [
+            (Err(" \n"), "opencode --version failed with no output"),
+            (Ok(""), "unexpected output"),
+            (Ok("garbage text"), "unexpected output"),
+        ] {
             let err = check(cli, Ok(r#"{"version":"1.2.3"}"#)).unwrap_err();
-            assert_eq!(err.to_string(), "could not read the opencode CLI's version");
+            assert_eq!(
+                format!("{err:#}"),
+                format!("could not read the opencode CLI's version: {cause}")
+            );
         }
 
         let denied = Err(io::Error::from(io::ErrorKind::PermissionDenied));
         for shared in [denied, Ok("not json"), Ok("{}")] {
-            let err = check(Some("opencode v1.2.3"), shared).unwrap_err();
+            let err = check(Ok("opencode v1.2.3"), shared).unwrap_err();
             assert_eq!(
                 err.to_string(),
                 format!("could not read the shared service's version from {SHARED}")
@@ -164,7 +173,7 @@ mod tests {
     fn a_matching_version_passes() {
         for cli in ["opencode v1.2.3\n", "1.2.3"] {
             assert_eq!(
-                check(Some(cli), Ok(r#"{"version":"1.2.3"}"#)).unwrap(),
+                check(Ok(cli), Ok(r#"{"version":"1.2.3"}"#)).unwrap(),
                 "1.2.3"
             );
         }
@@ -174,7 +183,17 @@ mod tests {
     fn a_missing_shared_file_passes() {
         let missing = Err(io::Error::from(io::ErrorKind::NotFound));
 
-        assert_eq!(check(Some("opencode v1.2.3"), missing).unwrap(), "1.2.3");
+        assert_eq!(check(Ok("opencode v1.2.3"), missing).unwrap(), "1.2.3");
+    }
+
+    #[test]
+    fn a_failing_cli_reports_its_stderr() {
+        let err = check(Err("boom\n"), Ok(r#"{"version":"1.2.3"}"#)).unwrap_err();
+
+        assert_eq!(
+            format!("{err:#}"),
+            "could not read the opencode CLI's version: boom"
+        );
     }
 
     #[test]
@@ -206,22 +225,5 @@ mod tests {
             config,
             serde_json::json!({"plugins": ["/repo/plugins/opencode/reporter"]})
         );
-    }
-
-    #[test]
-    fn on_path_finds_only_executable_files() {
-        let tmp = tempfile::tempdir().unwrap();
-        let bin = tmp.path().join("bin");
-        fs::create_dir(&bin).unwrap();
-        for (name, mode) in [("exe", 0o755), ("plain", 0o644)] {
-            fs::write(bin.join(name), "").unwrap();
-            fs::set_permissions(bin.join(name), fs::Permissions::from_mode(mode)).unwrap();
-        }
-        let path = std::env::join_paths(["/nonexistent".as_ref(), bin.as_path()]).unwrap();
-
-        assert!(on_path("exe", Some(&path)));
-        assert!(!on_path("plain", Some(&path)));
-        assert!(!on_path("missing", Some(&path)));
-        assert!(!on_path("exe", None));
     }
 }

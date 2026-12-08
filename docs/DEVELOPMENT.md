@@ -70,16 +70,17 @@ loads guards and exports the reporter's config to the command it runs.
 | `mise run test-opencode` | the live test: one turn in a fresh sandbox must emit tool events on its SSE stream, three guard turns must be denied or asked; fifth: the companion streams live events through `--service-file`; sixth: a context send reaches the session as `session.instructions.updated`; seventh: a guard the companion writes denies an edit the companion then sees; local only, not part of `check` or CI |
 
 `docs-map`, `scrub`, `test`, `opencode-sandbox`, `opencode-turn` and `try` forward to
-`xtask`, the repo's internal CLI in `crates/xtask`: each task file is one
+`xtask`, the repo's internal CLI in `crates/xtask`: each task file ends in one
 `exec cargo run -q --locked -p xtask -- <subcommand> "$@"` line, so cargo rebuilds `xtask`
 when its source changes, and `mise run <task> --help` shows the subcommand's help. mise
 runs them from the repo root, so they build with the repo's toolchain and cargo config
 from any directory, `mise -C <repo> run test` from outside the repo included. `docs-map`
-reads the directory you ran mise from in `MISE_ORIGINAL_CWD`; `scrub` and `test` check the
-repo cargo runs in. `mise run test` is the single test entry point: add a suite as a Rust
-test or an `xtask test` target, never as another task. `try`'s forwarder first `cd`s to
-the repo and passes the caller's directory, so it runs by path from any directory.
-`docs/ARCHITECTURE.md` § Internal CLI says how to add a subcommand.
+reads the directory you ran mise from in `MISE_ORIGINAL_CWD`; `scrub`, `test`, `try` and
+`opencode-sandbox` act on the repo cargo runs in. `mise run test` is the single test entry
+point: add a suite as a Rust test or an `xtask test` target, never as another task.
+`try`'s forwarder first `cd`s to the repo and passes the caller's directory, so it runs by
+path from any directory. `docs/ARCHITECTURE.md` § Internal CLI says how to add a
+subcommand.
 
 ## Running against a private OpenCode server
 
@@ -108,7 +109,12 @@ It runs in one of two modes:
   client from another terminal: the client reads the password from the service file and
   must run from the project dir, or its sessions escape teardown.
 - **With a command.** `mise run opencode-sandbox -- <command> [args…]` runs the command
-  with the sandbox env exported, tears down when it exits, and exits with its status.
+  with the sandbox env exported, tears down when it exits, and exits with its status. It
+  exits 127 if the command cannot start.
+
+A signal to the sandbox tears down first, then exits `128 + signal` (130, 143 or 129),
+except once the no-command mode is waiting, which exits 0. A second Ctrl-C during teardown
+is ignored, so teardown always finishes. Teardown that leaves anything behind exits 1.
 
 The command sees these variables:
 

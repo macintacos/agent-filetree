@@ -43,9 +43,11 @@ pub enum Command {
     Scrub,
     /// Start a throwaway private `OpenCode` server with the guards plugin loaded.
     ///
-    /// Prints where the server is, then runs the command with the sandbox's env set
-    /// and exits with its status. Teardown deletes the sandbox's sessions, stops the server
-    /// and removes the temp root. Never touches the shared `OpenCode` service.
+    /// Prints where the server is. With no command, waits for Ctrl-C, SIGTERM or SIGHUP and
+    /// exits 0. With one, runs it with the sandbox's env set and exits with its status,
+    /// 128 + the signal's number when signalled, or 127 when it cannot start. Teardown deletes
+    /// the sandbox's sessions, stops the server and removes the temp root. Never touches the
+    /// shared `OpenCode` service.
     OpencodeSandbox {
         /// The command to run inside the sandbox; with none, wait for Ctrl-C
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]

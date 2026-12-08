@@ -5,11 +5,14 @@
 //! attaches to the shared service, which never reads the CLI config, so the service is neither
 //! reconfigured nor restarted. Writes no file.
 
-use std::env;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, ExitCode};
+use std::{env, fs};
+
+use anyhow::Context;
 
 use crate::opencode;
 
@@ -36,11 +39,42 @@ pub fn command(repo: &Path, dir: &Path, args: &[OsString]) -> Command {
 pub fn run(repo: &Path, dir: &Path, args: &[OsString]) -> anyhow::Result<ExitCode> {
     opencode::matching_cli_version()?;
 
-    if !opencode::on_path("agent-filetree", env::var_os("PATH").as_deref()) {
+    if !on_path("agent-filetree", env::var_os("PATH").as_deref()) {
         anyhow::bail!("agent-filetree is not on PATH; run mise run install");
     }
 
-    let err = command(repo, dir, args).exec();
+    Err(command(repo, dir, args).exec()).context("running opencode")
+}
 
-    Err(anyhow::Error::new(err).context("running opencode"))
+/// Whether some entry of `path` holds an executable regular file `name`.
+fn on_path(name: &str, path: Option<&OsStr>) -> bool {
+    path.into_iter().flat_map(env::split_paths).any(|dir| {
+        fs::metadata(dir.join(name))
+            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::on_path;
+
+    #[test]
+    fn on_path_finds_only_executable_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = tmp.path().join("bin");
+        fs::create_dir(&bin).unwrap();
+        for (name, mode) in [("exe", 0o755), ("plain", 0o644)] {
+            fs::write(bin.join(name), "").unwrap();
+            fs::set_permissions(bin.join(name), fs::Permissions::from_mode(mode)).unwrap();
+        }
+        let path = std::env::join_paths(["/nonexistent".as_ref(), bin.as_path()]).unwrap();
+
+        assert!(on_path("exe", Some(&path)));
+        assert!(!on_path("plain", Some(&path)));
+        assert!(!on_path("missing", Some(&path)));
+        assert!(!on_path("exe", None));
+    }
 }

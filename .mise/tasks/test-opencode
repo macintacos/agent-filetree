@@ -115,7 +115,7 @@ inner() {
 
 	echo "plum" >"$OPENCODE_SANDBOX_DIR/note.txt"
 
-	# keep in sync with `Curl` in crates/xtask/src/opencode_sandbox.rs: user opencode, credentials on stdin
+	# keep in sync with `curl_config` in crates/xtask/src/opencode_sandbox.rs: user opencode, credentials on stdin
 	printf 'user = "opencode:%s"\n' "$OPENCODE_PASSWORD" |
 		curl -sS -N -K - "$OPENCODE_SANDBOX_URL/api/event" >"$work/events" &
 	stream_pid=$!

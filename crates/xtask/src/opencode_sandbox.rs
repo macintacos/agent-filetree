@@ -1,5 +1,12 @@
-//! The sandbox's pure core: its layout, the private server's command, readiness checks,
-//! the session sweep and what teardown reports.
+//! `xtask opencode-sandbox`: a private `opencode serve` in a 0700 temp root, torn down on
+//! every exit.
+//!
+//! With no command it waits for SIGINT, SIGTERM or SIGHUP and exits 0; with one it runs it
+//! with the sandbox env and exits with its status (`128 + signal` when signalled, 127 when
+//! it cannot start). Teardown deletes only sessions under the project dir, SIGTERMs the
+//! server's group (never SIGKILL) and removes the temp root, exiting 1 when it leaves
+//! anything behind. `run`, `Sandbox`, `stop_server`, `poll` and `Curl` do the I/O; every
+//! other function only computes.
 
 use std::ffi::OsString;
 use std::fmt::{self, Write as _};
@@ -8,7 +15,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitCode, Stdio};
+use std::process::{Child, Command, ExitCode, ExitStatus, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
@@ -22,18 +29,16 @@ use nix::unistd::Pid;
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 
 /// The server password. Reach the string only through [`Password::expose`].
-pub struct Password(String);
+struct Password(String);
 
 impl Password {
     /// The password as lowercase hex.
-    #[must_use]
-    pub fn from_bytes(bytes: &[u8; 32]) -> Self {
+    fn from_bytes(bytes: &[u8; 32]) -> Self {
         Self(hex(bytes))
     }
 
     /// The password itself, for an env value, curl's stdin config or the service file.
-    #[must_use]
-    pub fn expose(&self) -> &str {
+    fn expose(&self) -> &str {
         &self.0
     }
 }
@@ -45,8 +50,7 @@ impl fmt::Debug for Password {
 }
 
 /// `bytes` as a lowercase version-4 UUID.
-#[must_use]
-pub fn uuid_v4(mut bytes: [u8; 16]) -> String {
+fn uuid_v4(mut bytes: [u8; 16]) -> String {
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
     let hex = hex(&bytes);
@@ -69,9 +73,9 @@ pub struct Layout {
     pub state_home: PathBuf,
     /// Canonical, as the server reports it.
     pub project_dir: PathBuf,
-    pub log: PathBuf,
+    log: PathBuf,
     pub config_file: PathBuf,
-    pub service_file: PathBuf,
+    service_file: PathBuf,
 }
 
 impl Layout {
@@ -103,14 +107,7 @@ impl Layout {
         }
 
         let config_file = config_home.join("opencode/opencode.jsonc");
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&config_file)
-            .with_context(|| format!("creating {}", config_file.display()))?;
-        io::Write::write_all(&mut file, guards_config(repo).as_bytes())
-            .with_context(|| format!("writing {}", config_file.display()))?;
+        write_private(&config_file, &guards_config(repo))?;
 
         let project_dir = root
             .join("project")
@@ -131,7 +128,8 @@ impl Layout {
     }
 }
 
-/// The server's config: `repo`'s guards plugin, with skills denied so the model calls tools.
+/// The server's config: `repo`'s guards plugin, with skills denied so the model calls
+/// tools; `test-opencode` relies on it.
 #[must_use]
 pub fn guards_config(repo: &Path) -> String {
     let guards = repo.join("plugins/opencode/guards");
@@ -140,8 +138,8 @@ pub fn guards_config(repo: &Path) -> String {
 
 /// `opencode serve --port 0` in the project dir, in its own process group, with the
 /// password in its env and the user's config kept out. The caller adds stdout and stderr.
-#[must_use]
-pub fn serve_command(layout: &Layout, password: &Password) -> Command {
+/// `XDG_DATA_HOME` stays inherited: it holds the user's provider credentials.
+fn serve_command(layout: &Layout, password: &Password) -> Command {
     let mut command = Command::new("opencode");
     command
         .args(["serve", "--port", "0"])
@@ -153,15 +151,14 @@ pub fn serve_command(layout: &Layout, password: &Password) -> Command {
         .env("OPENCODE_SERVER_PASSWORD", password.expose())
         .env("XDG_CONFIG_HOME", &layout.config_home)
         .env("XDG_STATE_HOME", &layout.state_home)
-        .process_group(0)
-        .stdin(Stdio::null());
+        .process_group(0) // so Ctrl-C cannot stop it before teardown deletes its sessions
+        .stdin(Stdio::null()); // a background group must never read the terminal
 
     command
 }
 
 /// The URL in the log's first `server listening on http:…` line.
-#[must_use]
-pub fn listening_url(log: &str) -> Option<&str> {
+fn listening_url(log: &str) -> Option<&str> {
     log.match_indices("server listening on ")
         .find_map(|(at, marker)| {
             let rest = &log[at + marker.len()..];
@@ -174,8 +171,7 @@ pub fn listening_url(log: &str) -> Option<&str> {
 const GUARDS_ID: &str = "agent-filetree-guards";
 
 /// Whether `/api/plugin`'s answer lists the guards plugin as active.
-#[must_use]
-pub fn guards_active(plugins_json: &str) -> bool {
+fn guards_active(plugins_json: &str) -> bool {
     let Ok(json) = serde_json::from_str::<serde_json::Value>(plugins_json) else {
         return false;
     };
@@ -188,52 +184,47 @@ pub fn guards_active(plugins_json: &str) -> bool {
 }
 
 /// `bytes` percent-encoded, keeping only `A-Z a-z 0-9 - _ . ~`.
-#[must_use]
-pub fn percent_encode(bytes: &[u8]) -> String {
-    bytes
-        .iter()
-        .map(|&byte| {
-            if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
-                char::from(byte).to_string()
-            } else {
-                format!("%{byte:02X}")
-            }
-        })
-        .collect()
+fn percent_encode(bytes: &[u8]) -> String {
+    bytes.iter().fold(String::new(), |mut encoded, &byte| {
+        if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
+            encoded.push(char::from(byte));
+        } else {
+            let _ = write!(encoded, "%{byte:02X}");
+        }
+        encoded
+    })
 }
 
 /// `GET` target listing the sessions under `project_dir`.
-#[must_use]
-pub fn session_list_target(project_dir: &Path) -> String {
+fn session_list_target(project_dir: &Path) -> String {
     format!("/api/session?directory={}", directory_query(project_dir))
 }
 
 /// `GET` target listing the plugins loaded for `project_dir`.
-#[must_use]
-pub fn plugin_list_target(project_dir: &Path) -> String {
+fn plugin_list_target(project_dir: &Path) -> String {
     format!("/api/plugin?directory={}", directory_query(project_dir))
 }
 
-/// The ids in a session list, all of which must lie in `project_dir`.
-///
-/// # Errors
-///
-/// Fails when the list is malformed or any session lies outside `project_dir`: the data
-/// dir is shared, and teardown deletes every id listed.
-pub fn session_ids(list_json: &str, project_dir: &Path) -> anyhow::Result<Vec<String>> {
+/// The ids in a session list, all of which must lie in `project_dir`: the data dir is
+/// shared, and teardown deletes every id listed.
+fn session_ids(list_json: &str, project_dir: &Path) -> anyhow::Result<Vec<String>> {
     let json: serde_json::Value =
         serde_json::from_str(list_json).context("parsing the session list")?;
     let sessions = json["data"]
         .as_array()
         .context("the session list has no data array")?;
 
-    let dir = project_dir.to_str();
-    if dir.is_none()
-        || sessions
-            .iter()
-            .any(|session| session["location"]["directory"].as_str() != dir)
-    {
+    // The server reports dirs as strings, so none can match one that is not UTF-8.
+    let Some(dir) = project_dir.to_str() else {
         anyhow::bail!("session outside {}", project_dir.display());
+    };
+    for session in sessions {
+        let location = session["location"]["directory"]
+            .as_str()
+            .context("a session has no string location.directory")?;
+        if location != dir {
+            anyhow::bail!("session outside {}", project_dir.display());
+        }
     }
 
     sessions
@@ -247,37 +238,31 @@ pub fn session_ids(list_json: &str, project_dir: &Path) -> anyhow::Result<Vec<St
         .collect()
 }
 
-/// The sandbox server's HTTP API, as teardown uses it.
-pub trait Api {
+/// The sandbox server's HTTP API, as teardown uses it. Each call fails when the request
+/// fails or answers an error status.
+trait Api {
     /// The body of a `GET` of `target`.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the request fails or answers an error status.
     fn get(&self, target: &str) -> anyhow::Result<String>;
 
     /// `DELETE`s `target`.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the request fails or answers an error status.
     fn delete(&self, target: &str) -> anyhow::Result<()>;
 }
 
 /// What a session sweep did: how many sessions it deleted, and why it stopped short.
 #[derive(Debug)]
-pub struct Sweep {
-    pub deleted: usize,
-    pub failure: Option<anyhow::Error>,
+struct Sweep {
+    deleted: usize,
+    failure: Option<anyhow::Error>,
 }
 
 const SWEEP_ROUNDS: usize = 5;
 
 /// Deletes every session under `project_dir`, re-listing since the list is paged, for up
 /// to five rounds.
-pub fn delete_sessions(api: &impl Api, project_dir: &Path) -> Sweep {
+fn delete_sessions(api: &impl Api, project_dir: &Path) -> Sweep {
     let target = session_list_target(project_dir);
     let mut deleted = 0;
+    let mut last_err = None;
 
     for _ in 0..SWEEP_ROUNDS {
         let ids = match api
@@ -298,24 +283,31 @@ pub fn delete_sessions(api: &impl Api, project_dir: &Path) -> Sweep {
                 failure: None,
             };
         }
-        deleted += ids
-            .iter()
-            .filter(|id| api.delete(&format!("/api/session/{id}")).is_ok())
-            .count();
+        for id in ids {
+            match api.delete(&format!("/api/session/{id}")) {
+                Ok(()) => deleted += 1,
+                Err(err) => last_err = Some(err),
+            }
+        }
     }
 
+    let remain = format!("sessions remain after {SWEEP_ROUNDS} rounds");
     Sweep {
         deleted,
-        failure: Some(anyhow::anyhow!(
-            "sessions remain after {SWEEP_ROUNDS} rounds"
-        )),
+        failure: Some(match last_err {
+            Some(err) => err.context(remain),
+            None => anyhow::anyhow!(remain),
+        }),
     }
 }
 
-/// curl's arguments for one call; the credentials go on stdin as [`curl_config`].
-#[must_use]
-pub fn curl_args<'a>(method: &'a str, url: &'a str) -> [&'a str; 9] {
+/// curl's arguments for one call; the credentials go on stdin as [`curl_config`]. `-q`,
+/// which must come first, skips the user's `.curlrc`; the server is local, so no proxy.
+fn curl_args<'a>(method: &'a str, url: &'a str) -> [&'a str; 12] {
     [
+        "-q",
+        "--noproxy",
+        "*",
         "-sS",
         "-f",
         "--max-time",
@@ -329,20 +321,13 @@ pub fn curl_args<'a>(method: &'a str, url: &'a str) -> [&'a str; 9] {
 }
 
 /// The config curl reads from stdin, holding the credentials.
-#[must_use]
-pub fn curl_config(password: &Password) -> String {
+// keep in sync with test-opencode's curl -K - call: user opencode, credentials on stdin
+fn curl_config(password: &Password) -> String {
     format!("user = \"opencode:{}\"\n", password.expose())
 }
 
 /// The sandbox's service file, in the shape of the shared service's.
-#[must_use]
-pub fn service_file_json(
-    id: &str,
-    version: &str,
-    url: &str,
-    pid: u32,
-    password: &Password,
-) -> String {
+fn service_file_json(id: &str, version: &str, url: &str, pid: u32, password: &Password) -> String {
     serde_json::json!({
         "id": id,
         "version": version,
@@ -354,8 +339,7 @@ pub fn service_file_json(
 }
 
 /// The variables the wrapped command runs with.
-#[must_use]
-pub fn command_env(
+fn command_env(
     layout: &Layout,
     url: &str,
     password: &Password,
@@ -381,62 +365,89 @@ pub fn command_env(
 }
 
 /// `text` with the password replaced by `<redacted>`.
-#[must_use]
-pub fn redact(text: &str, password: &Password) -> String {
+fn redact(text: &str, password: &Password) -> String {
     text.replace(password.expose(), "<redacted>")
 }
 
-/// Teardown's report lines, without the `opencode-sandbox: ` prefix, and whether it left
-/// nothing behind. `pid` is the server's when one was started; `sweep` is `None` when no
-/// sweep ran.
-#[must_use]
-pub fn teardown_report(
-    project_dir: &Path,
-    pid: Option<u32>,
-    sweep: Option<&Sweep>,
-    stopped: bool,
-    removed: &io::Result<()>,
-    root: &Path,
-) -> (Vec<String>, bool) {
-    let mut lines = Vec::new();
-    let swept = sweep.is_some_and(|sweep| sweep.failure.is_none());
-
-    if let Some(failure) = sweep.and_then(|sweep| sweep.failure.as_ref()) {
-        lines.push(format!("could not delete sessions: {failure:#}"));
-    }
-    if let Some(pid) = pid {
-        let deleted = sweep.map_or_else(|| "?".to_owned(), |sweep| sweep.deleted.to_string());
-        lines.push(if stopped {
-            format!("deleted {deleted} session(s), stopped server {pid}")
-        } else {
-            format!("deleted {deleted} session(s); server {pid} did not stop within 10 s")
-        });
-        if !swept {
-            lines.push(format!(
-                "sessions under {} may remain",
-                project_dir.display()
-            ));
-        }
-    }
-    if let Err(err) = removed {
-        lines.push(format!("could not remove {}: {err}", root.display()));
-    }
-
-    let clean = removed.is_ok() && (pid.is_none() || (swept && stopped));
-    (lines, clean)
+/// What became of the server at teardown.
+#[derive(Debug)]
+enum Server {
+    NotStarted,
+    Stopped(u32),
+    StillRunning(u32),
+    SignalFailed(u32, Errno),
 }
 
-/// The run's exit status: 1 when teardown left something behind, else `run`.
-#[must_use]
-pub fn exit_status(run: u8, teardown_ok: bool) -> u8 {
-    if teardown_ok { run } else { 1 }
+/// What teardown did: the server's fate, the sweep if one ran, and the root's removal.
+#[derive(Debug)]
+struct Teardown {
+    server: Server,
+    sweep: Option<Sweep>,
+    removed: io::Result<()>,
+}
+
+impl Teardown {
+    /// The report lines, without the `opencode-sandbox: ` prefix.
+    fn lines(&self, project_dir: &Path, root: &Path) -> Vec<String> {
+        let mut lines = Vec::new();
+        let deleted = self
+            .sweep
+            .as_ref()
+            .map_or_else(|| "?".to_owned(), |sweep| sweep.deleted.to_string());
+
+        if let Some(failure) = self.sweep.as_ref().and_then(|sweep| sweep.failure.as_ref()) {
+            lines.push(format!("could not delete sessions: {failure:#}"));
+        }
+        let server_line = match &self.server {
+            Server::NotStarted => None,
+            Server::Stopped(pid) => Some(format!(
+                "deleted {deleted} session(s), stopped server {pid}"
+            )),
+            Server::StillRunning(pid) => Some(format!(
+                "deleted {deleted} session(s); server {pid} did not stop within {} s",
+                STOP_TIMEOUT.as_secs()
+            )),
+            Server::SignalFailed(pid, err) => Some(format!(
+                "deleted {deleted} session(s); could not stop server {pid}: {err}"
+            )),
+        };
+        if let Some(line) = server_line {
+            lines.push(line);
+            if !self.swept() {
+                lines.push(format!(
+                    "sessions under {} may remain",
+                    project_dir.display()
+                ));
+            }
+        }
+        if let Err(err) = &self.removed {
+            lines.push(format!("could not remove {}: {err}", root.display()));
+        }
+
+        lines
+    }
+
+    fn left_nothing_behind(&self) -> bool {
+        self.removed.is_ok()
+            && match self.server {
+                Server::NotStarted => true,
+                Server::Stopped(_) => self.swept(),
+                Server::StillRunning(_) | Server::SignalFailed(..) => false,
+            }
+    }
+
+    fn swept(&self) -> bool {
+        self.sweep
+            .as_ref()
+            .is_some_and(|sweep| sweep.failure.is_none())
+    }
 }
 
 /// A child's exit status: its code, else `128 + signal`, else 1.
-#[must_use]
-pub fn child_status(code: Option<i32>, signal: Option<i32>) -> u8 {
-    let status = code.or_else(|| signal.map(|signal| 128 + signal));
+fn child_status(status: ExitStatus) -> u8 {
     status
+        .code()
+        .or_else(|| status.signal().map(|signal| 128 + signal))
         .and_then(|status| u8::try_from(status).ok())
         .unwrap_or(1)
 }
@@ -446,47 +457,64 @@ pub fn child_status(code: Option<i32>, signal: Option<i32>) -> u8 {
 ///
 /// # Errors
 ///
-/// Fails, before anything exists, when the version check refuses or the signal handlers or
-/// temp root cannot be set up. Later failures are reported and exit 1 after teardown.
+/// Fails, before anything exists, when the version check refuses or the signal handlers,
+/// password or temp root cannot be set up. Later failures are reported and exit 1 after
+/// teardown.
 pub fn run(repo: &Path, command: &[OsString]) -> anyhow::Result<ExitCode> {
     let version = crate::opencode::matching_cli_version()?;
+    // The server, curl and the command inherit it, so whatever they write stays private.
     umask(Mode::S_IRWXG | Mode::S_IRWXO);
 
     let signal = register_signals()?;
 
+    let password = Password::from_bytes(&random()?);
     let (temp, layout) = Layout::create(&std::env::temp_dir(), repo)?;
     let mut sandbox = Sandbox {
-        password: Password::from_bytes(&random()?),
+        repo: repo.to_owned(),
+        version,
+        signal,
+        temp,
         layout,
+        password,
         server: None,
         url: None,
     };
 
-    let status = sandbox
-        .session(repo, &version, command, &signal)
-        .unwrap_or_else(|err| {
-            log(&format!("{err:#}"));
-            1
-        });
+    let status = sandbox.session(command).unwrap_or_else(|err| {
+        log(&format!("{err:#}"));
+        1
+    });
 
-    let teardown_ok = sandbox.teardown(temp);
+    let teardown = sandbox.teardown();
 
-    Ok(ExitCode::from(exit_status(status, teardown_ok)))
+    Ok(ExitCode::from(if teardown.left_nothing_behind() {
+        status
+    } else {
+        1
+    }))
 }
 
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(200);
 const STOP_TIMEOUT: Duration = Duration::from_secs(10);
+const STOP_POLL: Duration = Duration::from_millis(100);
 
+#[derive(Debug)]
 struct Sandbox {
+    repo: PathBuf,
+    version: String,
+    signal: Arc<AtomicUsize>,
+    temp: tempfile::TempDir,
     layout: Layout,
     password: Password,
     server: Option<Child>,
+    /// Set once the server logs it, for teardown's sweep.
     url: Option<String>,
 }
 
-enum Wait {
-    Ready,
+#[derive(Debug)]
+enum Wait<T> {
+    Ready(T),
     TimedOut,
     Signalled(u8),
 }
@@ -494,53 +522,58 @@ enum Wait {
 impl Sandbox {
     /// Starts the server, waits for it, then runs the command or waits; returns the run's
     /// exit status.
-    fn session(
-        &mut self,
-        repo: &Path,
-        version: &str,
-        command: &[OsString],
-        signal: &AtomicUsize,
-    ) -> anyhow::Result<u8> {
-        self.start_server()?;
+    fn session(&mut self, command: &[OsString]) -> anyhow::Result<u8> {
+        let pid = self.start_server()?;
+        let signal = Arc::clone(&self.signal);
+        let timeout = READY_TIMEOUT.as_secs();
 
-        match poll(signal, || self.log_ready())? {
-            Wait::Ready => {}
-            Wait::TimedOut => anyhow::bail!(self.start_failure("server did not start within 30 s")),
+        let url = match poll(&signal, || self.logged_url())? {
+            Wait::Ready(url) => url,
+            Wait::TimedOut => anyhow::bail!(
+                self.start_failure(&format!("server did not start within {timeout} s"))
+            ),
+            Wait::Signalled(status) => return Ok(status),
+        };
+        self.url = Some(url.clone());
+
+        match poll(&signal, || self.guards_ready(&url))? {
+            Wait::Ready(()) => {}
+            Wait::TimedOut => anyhow::bail!(self.start_failure(&format!(
+                "guards plugin did not report active within {timeout} s"
+            ))),
             Wait::Signalled(status) => return Ok(status),
         }
-        match poll(signal, || Ok(self.guards_ready()))? {
-            Wait::Ready => {}
-            Wait::TimedOut => anyhow::bail!("guards plugin did not report active within 30 s"),
-            Wait::Signalled(status) => return Ok(status),
-        }
 
-        let url = self.url.clone().expect("log_ready set the URL");
-        self.write_service_file(version, &url)?;
+        self.write_service_file(pid, &url)?;
         log(&format!("ready at {url}"));
-        eprintln!(
+        write_stderr(&format!(
             "  service file  {}\n  project dir   {}",
             self.layout.service_file.display(),
             self.layout.project_dir.display()
-        );
+        ));
 
-        if command.is_empty() {
-            self.wait_for_signal(signal)
-        } else {
-            Ok(self.run_command(repo, &url, command, signal))
+        if let Some(status) = signal_status(&signal) {
+            return Ok(status);
+        }
+        match command {
+            [] => self.wait_for_signal(),
+            [program, args @ ..] => Ok(self.run_command(&url, program, args)),
         }
     }
 
-    fn start_server(&mut self) -> anyhow::Result<()> {
-        let log = std::fs::File::create(&self.layout.log)
+    /// Spawns the server; its pid.
+    fn start_server(&mut self) -> anyhow::Result<u32> {
+        let log_file = std::fs::File::create(&self.layout.log)
             .with_context(|| format!("creating {}", self.layout.log.display()))?;
         let server = serve_command(&self.layout, &self.password)
-            .stdout(log.try_clone().context("opening the server log")?)
-            .stderr(log)
+            .stdout(log_file.try_clone().context("opening the server log")?)
+            .stderr(log_file)
             .spawn()
             .context("starting opencode serve")?;
 
+        let pid = server.id();
         self.server = Some(server);
-        Ok(())
+        Ok(pid)
     }
 
     fn server_running(&mut self) -> bool {
@@ -549,60 +582,51 @@ impl Sandbox {
             .is_some_and(|server| matches!(server.try_wait(), Ok(None)))
     }
 
-    fn log_ready(&mut self) -> anyhow::Result<bool> {
+    /// The URL once the server has logged it; fails if the server has exited.
+    fn logged_url(&mut self) -> anyhow::Result<Option<String>> {
         if !self.server_running() {
             anyhow::bail!(self.start_failure("server exited before it was ready"));
         }
 
-        let log = std::fs::read(&self.layout.log).unwrap_or_default();
-        self.url = listening_url(&String::from_utf8_lossy(&log)).map(str::to_owned);
+        let log_text = std::fs::read(&self.layout.log).unwrap_or_default();
+        Ok(listening_url(&String::from_utf8_lossy(&log_text)).map(str::to_owned))
+    }
 
-        Ok(self.url.is_some())
+    /// `Some` once the guards plugin is active; fails if the server has exited.
+    fn guards_ready(&mut self, url: &str) -> anyhow::Result<Option<()>> {
+        if !self.server_running() {
+            anyhow::bail!(self.start_failure("server exited before the guards plugin was active"));
+        }
+
+        let curl = Curl {
+            url,
+            password: &self.password,
+        };
+        Ok(curl
+            .get(&plugin_list_target(&self.layout.project_dir))
+            .is_ok_and(|plugins| guards_active(&plugins))
+            .then_some(()))
     }
 
     /// `message` followed by the server log's last 20 lines, password redacted.
     fn start_failure(&self, message: &str) -> String {
-        let log = std::fs::read(&self.layout.log).unwrap_or_default();
-        let log = redact(&String::from_utf8_lossy(&log), &self.password);
-        let lines: Vec<_> = log.lines().collect();
+        let log_bytes = std::fs::read(&self.layout.log).unwrap_or_default();
+        let log_text = redact(&String::from_utf8_lossy(&log_bytes), &self.password);
+        let lines: Vec<_> = log_text.lines().collect();
         let tail = lines[lines.len().saturating_sub(20)..].join("\n");
 
         format!("{message}; last log lines:\n{tail}")
     }
 
-    fn guards_ready(&self) -> bool {
-        self.curl().is_some_and(|curl| {
-            curl.get(&plugin_list_target(&self.layout.project_dir))
-                .is_ok_and(|plugins| guards_active(&plugins))
-        })
+    fn write_service_file(&self, pid: u32, url: &str) -> anyhow::Result<()> {
+        let json = service_file_json(&uuid_v4(random()?), &self.version, url, pid, &self.password);
+        write_private(&self.layout.service_file, &json)
     }
 
-    fn curl(&self) -> Option<Curl<'_>> {
-        self.url.as_deref().map(|url| Curl {
-            url,
-            password: &self.password,
-        })
-    }
-
-    fn write_service_file(&self, version: &str, url: &str) -> anyhow::Result<()> {
-        let path = &self.layout.service_file;
-        let pid = self.server.as_ref().expect("the server started").id();
-        let json = service_file_json(&uuid_v4(random()?), version, url, pid, &self.password);
-
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(path)
-            .with_context(|| format!("creating {}", path.display()))?;
-        file.write_all(json.as_bytes())
-            .with_context(|| format!("writing {}", path.display()))
-    }
-
-    fn wait_for_signal(&mut self, signal: &AtomicUsize) -> anyhow::Result<u8> {
+    fn wait_for_signal(&mut self) -> anyhow::Result<u8> {
         log("Ctrl-C stops it.");
         loop {
-            if signal.load(Ordering::Relaxed) != 0 {
+            if self.signal.load(Ordering::Relaxed) != 0 {
                 return Ok(0);
             }
             if !self.server_running() {
@@ -612,100 +636,98 @@ impl Sandbox {
         }
     }
 
-    fn run_command(
-        &self,
-        repo: &Path,
-        url: &str,
-        command: &[OsString],
-        signal: &AtomicUsize,
-    ) -> u8 {
-        let spawned = Command::new(&command[0])
-            .args(&command[1..])
-            .envs(command_env(&self.layout, url, &self.password, repo))
+    fn run_command(&self, url: &str, program: &OsString, args: &[OsString]) -> u8 {
+        let name = Path::new(program).display();
+        let spawned = Command::new(program)
+            .args(args)
+            .envs(command_env(&self.layout, url, &self.password, &self.repo))
             .spawn();
-        let status = match spawned.and_then(|mut child| child.wait()) {
-            Ok(status) => status,
+        let mut child = match spawned {
+            Ok(child) => child,
             Err(err) => {
-                log(&format!(
-                    "could not run {}: {err}",
-                    Path::new(&command[0]).display()
-                ));
+                log(&format!("could not run {name}: {err}"));
                 return 127;
             }
         };
 
-        signal_status(signal).unwrap_or_else(|| child_status(status.code(), status.signal()))
-    }
-
-    /// Sweeps sessions, stops the server, removes the temp root and reports; whether it
-    /// left nothing behind.
-    fn teardown(mut self, temp: tempfile::TempDir) -> bool {
-        let sweep = if self.server_running() {
-            self.curl()
-                .map(|curl| delete_sessions(&curl, &self.layout.project_dir))
-        } else {
-            None
+        let status = match child.wait() {
+            Ok(status) => status,
+            Err(err) => {
+                log(&format!("could not wait for {name}: {err}"));
+                return 1;
+            }
         };
 
-        let pid = self.server.as_ref().map(Child::id);
-        let stopped = self.server.as_mut().is_some_and(stop_server);
+        signal_status(&self.signal).unwrap_or_else(|| child_status(status))
+    }
 
-        let removed = temp.close();
+    /// Sweeps sessions, stops the server, removes the temp root and reports.
+    fn teardown(mut self) -> Teardown {
+        let running = self.server_running();
+        let sweep = self.url.as_deref().filter(|_| running).map(|url| {
+            let curl = Curl {
+                url,
+                password: &self.password,
+            };
+            delete_sessions(&curl, &self.layout.project_dir)
+        });
 
-        let (lines, clean) = teardown_report(
-            &self.layout.project_dir,
-            pid,
-            sweep.as_ref(),
-            stopped,
-            &removed,
-            &self.layout.root,
-        );
-        for line in lines {
+        let server = self.server.as_mut().map_or(Server::NotStarted, stop_server);
+
+        let removed = self.temp.close();
+
+        let teardown = Teardown {
+            server,
+            sweep,
+            removed,
+        };
+        for line in teardown.lines(&self.layout.project_dir, &self.layout.root) {
             log(&line);
         }
 
-        clean
+        teardown
     }
 }
 
-/// SIGTERMs the server's process group, then waits up to 10 s; whether it exited. Never
+/// SIGTERMs the server's process group, then waits up to [`STOP_TIMEOUT`]. Never
 /// SIGKILLs: the server writes to the shared data dir.
-fn stop_server(server: &mut Child) -> bool {
+fn stop_server(server: &mut Child) -> Server {
+    let id = server.id();
     if matches!(server.try_wait(), Ok(Some(_))) {
-        return true;
+        return Server::Stopped(id);
     }
 
-    let pid = Pid::from_raw(i32::try_from(server.id()).expect("a pid fits in i32"));
+    let pid = Pid::from_raw(i32::try_from(id).expect("a pid fits in i32"));
     if let Err(err) = killpg(pid, Signal::SIGTERM)
         && err != Errno::ESRCH
     {
-        log(&format!("could not stop server {pid}: {err}"));
-        return false;
+        return Server::SignalFailed(id, err);
     }
 
     let deadline = Instant::now() + STOP_TIMEOUT;
     while Instant::now() < deadline {
         if matches!(server.try_wait(), Ok(Some(_))) {
-            return true;
+            return Server::Stopped(id);
         }
-        thread::sleep(Duration::from_millis(100));
+        thread::sleep(STOP_POLL);
     }
 
-    false
+    Server::StillRunning(id)
 }
 
-/// Polls `ready` every 200 ms for up to 30 s, stopping early on a signal.
-fn poll(
+/// Polls `ready` every [`POLL`] for up to [`READY_TIMEOUT`] until it yields a value,
+/// stopping early on a signal.
+fn poll<T>(
     signal: &AtomicUsize,
-    mut ready: impl FnMut() -> anyhow::Result<bool>,
-) -> anyhow::Result<Wait> {
+    mut ready: impl FnMut() -> anyhow::Result<Option<T>>,
+) -> anyhow::Result<Wait<T>> {
     let deadline = Instant::now() + READY_TIMEOUT;
     loop {
         if let Some(status) = signal_status(signal) {
             return Ok(Wait::Signalled(status));
         }
-        if ready()? {
-            return Ok(Wait::Ready);
+        if let Some(value) = ready()? {
+            return Ok(Wait::Ready(value));
         }
         if Instant::now() >= deadline {
             return Ok(Wait::TimedOut);
@@ -718,7 +740,7 @@ fn poll(
 fn signal_status(signal: &AtomicUsize) -> Option<u8> {
     match signal.load(Ordering::Relaxed) {
         0 => None,
-        sig => Some(child_status(None, i32::try_from(sig).ok())),
+        sig => Some(u8::try_from(128 + sig).unwrap_or(1)),
     }
 }
 
@@ -744,12 +766,29 @@ fn random<const N: usize>() -> anyhow::Result<[u8; N]> {
     Ok(bytes)
 }
 
+/// Creates `path` 0600, failing if it exists, and writes `contents`.
+fn write_private(path: &Path, contents: &str) -> anyhow::Result<()> {
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+        .with_context(|| format!("creating {}", path.display()))?;
+    file.write_all(contents.as_bytes())
+        .with_context(|| format!("writing {}", path.display()))
+}
+
 fn log(message: &str) {
-    eprintln!("opencode-sandbox: {message}");
+    write_stderr(&format!("opencode-sandbox: {message}"));
+}
+
+fn write_stderr(text: &str) {
+    // After a hangup stderr is gone, and there is nowhere left to report the failure.
+    let _ = writeln!(io::stderr().lock(), "{text}");
 }
 
 /// The sandbox server's API over `curl`, the credentials on its stdin.
-// keep in sync with test-opencode's curl -K - call: user opencode, credentials on stdin
+#[derive(Debug)]
 struct Curl<'a> {
     url: &'a str,
     password: &'a Password,
@@ -760,6 +799,7 @@ impl Curl<'_> {
         let url = format!("{}{target}", self.url);
         let mut child = Command::new("curl")
             .args(curl_args(method, &url))
+            .process_group(0) // a second Ctrl-C must not kill a teardown request
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -977,6 +1017,21 @@ mod tests {
     }
 
     #[test]
+    fn a_sweep_that_keeps_failing_to_delete_gives_the_cause() {
+        let api = FakeApi::new(Vec::new());
+        api.failing_deletes
+            .borrow_mut()
+            .extend(std::iter::repeat_n("/api/session/s".to_owned(), 5));
+
+        let sweep = delete_sessions(&api, Path::new(DIR));
+
+        assert_eq!(
+            format!("{:#}", sweep.failure.unwrap()),
+            "sessions remain after 5 rounds: 500"
+        );
+    }
+
+    #[test]
     fn a_failed_list_fails_before_any_delete() {
         let api = FakeApi::new(vec![Err(anyhow::anyhow!("curl failed"))]);
 
@@ -1077,6 +1132,16 @@ mod tests {
     }
 
     #[test]
+    fn a_session_without_a_location_is_a_shape_error() {
+        assert_eq!(
+            session_ids(r#"{"data": [{"id": "a"}]}"#, Path::new(DIR))
+                .unwrap_err()
+                .to_string(),
+            "a session has no string location.directory"
+        );
+    }
+
+    #[test]
     fn a_project_dir_that_is_not_utf8_matches_no_session() {
         let dir = Path::new(OsStr::from_bytes(b"/p\xff"));
 
@@ -1139,53 +1204,51 @@ mod tests {
         assert_eq!(redact(&text, &pw), "a <redacted> b <redacted>");
     }
 
+    fn swept(deleted: usize) -> Sweep {
+        Sweep {
+            deleted,
+            failure: None,
+        }
+    }
+
     fn report(
-        pid: Option<u32>,
-        sweep: Option<&Sweep>,
-        stopped: bool,
-        removed: &io::Result<()>,
+        server: Server,
+        sweep: Option<Sweep>,
+        removed: io::Result<()>,
     ) -> (Vec<String>, bool) {
-        teardown_report(
-            Path::new("/p"),
-            pid,
+        let teardown = Teardown {
+            server,
             sweep,
-            stopped,
             removed,
-            Path::new("/r"),
+        };
+        (
+            teardown.lines(Path::new("/p"), Path::new("/r")),
+            teardown.left_nothing_behind(),
         )
     }
 
     #[test]
     fn a_clean_teardown_reports_one_line() {
-        let swept = Sweep {
-            deleted: 3,
-            failure: None,
-        };
-
         assert_eq!(
-            report(Some(7), Some(&swept), true, &Ok(())),
+            report(Server::Stopped(7), Some(swept(3)), Ok(())),
             (
                 vec!["deleted 3 session(s), stopped server 7".to_owned()],
                 true
             )
         );
-        assert_eq!(report(None, None, false, &Ok(())), (vec![], true));
+        assert_eq!(report(Server::NotStarted, None, Ok(())), (vec![], true));
     }
 
     #[test]
     fn teardown_reports_what_it_left_behind() {
-        let failed = Sweep {
+        let failed = Some(Sweep {
             deleted: 1,
             failure: Some(anyhow::anyhow!("session outside /p")),
-        };
-        let swept = Sweep {
-            deleted: 2,
-            failure: None,
-        };
-        let removal_failed = Err(io::Error::other("busy"));
+        });
+        let removal_failed = || Err(io::Error::other("busy"));
 
         assert_eq!(
-            report(Some(7), Some(&failed), true, &Ok(())),
+            report(Server::Stopped(7), failed, Ok(())),
             (
                 vec![
                     "could not delete sessions: session outside /p".to_owned(),
@@ -1196,7 +1259,7 @@ mod tests {
             )
         );
         assert_eq!(
-            report(Some(7), None, true, &Ok(())),
+            report(Server::Stopped(7), None, Ok(())),
             (
                 vec![
                     "deleted ? session(s), stopped server 7".to_owned(),
@@ -1206,14 +1269,14 @@ mod tests {
             )
         );
         assert_eq!(
-            report(Some(7), Some(&swept), false, &Ok(())),
+            report(Server::StillRunning(7), Some(swept(2)), Ok(())),
             (
                 vec!["deleted 2 session(s); server 7 did not stop within 10 s".to_owned()],
                 false
             )
         );
         assert_eq!(
-            report(Some(7), Some(&swept), true, &removal_failed),
+            report(Server::Stopped(7), Some(swept(2)), removal_failed()),
             (
                 vec![
                     "deleted 2 session(s), stopped server 7".to_owned(),
@@ -1223,24 +1286,33 @@ mod tests {
             )
         );
         assert_eq!(
-            report(None, None, false, &removal_failed),
+            report(Server::NotStarted, None, removal_failed()),
             (vec!["could not remove /r: busy".to_owned()], false)
         );
     }
 
     #[test]
-    fn exit_status_is_1_when_teardown_left_something() {
-        assert_eq!(exit_status(0, true), 0);
-        assert_eq!(exit_status(130, true), 130);
-        assert_eq!(exit_status(0, false), 1);
-        assert_eq!(exit_status(130, false), 1);
+    fn a_server_that_could_not_be_signalled_is_reported_with_the_error() {
+        assert_eq!(
+            report(
+                Server::SignalFailed(7, Errno::EPERM),
+                Some(swept(2)),
+                Ok(())
+            ),
+            (
+                vec![format!(
+                    "deleted 2 session(s); could not stop server 7: {}",
+                    Errno::EPERM
+                )],
+                false
+            )
+        );
     }
 
     #[test]
     fn child_status_maps_a_signal_to_128_plus_it() {
-        assert_eq!(child_status(Some(3), None), 3);
-        assert_eq!(child_status(None, Some(2)), 130);
-        assert_eq!(child_status(None, None), 1);
+        assert_eq!(child_status(ExitStatus::from_raw(3 << 8)), 3);
+        assert_eq!(child_status(ExitStatus::from_raw(2)), 130);
     }
 
     #[test]

@@ -6,5 +6,6 @@ set -euo pipefail
 
 # Runs by path from any directory: cargo needs the repo's rust-toolchain.toml, opencode the caller's directory.
 caller="$PWD"
-cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+repo=$(dirname -- "${BASH_SOURCE[0]}")/../..
+cd -- "$repo"
 exec cargo run -q --locked -p xtask -- try --dir "$caller" "$@"

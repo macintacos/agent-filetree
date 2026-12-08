@@ -15,6 +15,14 @@ pwd -P >"$RECORD/cwd"
 for arg in "$@"; do printf '%s\n' "$arg"; done >"$RECORD/argv"
 "#;
 
+/// Records where the forwarder ran cargo and with what, then runs the built xtask in its place.
+const CARGO: &str = r#"pwd -P >"$RECORD/cargo-cwd"
+for arg in "$@"; do printf '%s\n' "$arg"; done >"$RECORD/cargo-argv"
+while [ "$1" != -- ]; do shift; done
+shift
+exec "$XTASK" "$@"
+"#;
+
 const SERVER_ARGS: [&str; 3] = ["--", "--server", "http://127.0.0.1:1"];
 
 fn repo() -> PathBuf {
@@ -87,12 +95,12 @@ impl Case {
     fn assert_ran_opencode(&self, output: &Output, argv: &str) {
         assert_eq!(output.status.code(), Some(0), "{output:?}");
         assert!(!self.path("home").exists() && !self.path("config").exists());
-        self.assert_loaded_reporter();
+        self.assert_opencode_ran_in_work();
         assert_eq!(self.record("argv"), argv);
     }
 
     #[track_caller]
-    fn assert_loaded_reporter(&self) {
+    fn assert_opencode_ran_in_work(&self) {
         let config: serde_json::Value = serde_json::from_str(&self.record("config")).unwrap();
         let reporter = repo().join("plugins/opencode/reporter");
         assert_eq!(config["plugins"], serde_json::json!([reporter]));
@@ -173,21 +181,33 @@ fn no_opencode() {
 #[test]
 fn runs_by_path_from_outside_the_repo() {
     let case = Case::new();
-    let path = std::env::join_paths(
-        std::iter::once(case.path("bin"))
-            .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
-    )
-    .unwrap();
+    stub(&case.path("bin"), "cargo", CARGO);
 
     let output = Command::new(repo().join(".mise/tasks/try"))
+        .env_clear()
         .current_dir(case.path("work"))
-        .env("PATH", path)
+        .env(
+            "PATH",
+            format!("{}:/usr/bin:/bin", case.path("bin").display()),
+        )
         .env("XDG_STATE_HOME", case.path("state"))
         .env("RECORD", case.path("record"))
-        .env_remove("RUSTUP_TOOLCHAIN")
+        .env("XTASK", env!("CARGO_BIN_EXE_xtask"))
         .output()
         .unwrap();
 
     assert_eq!(output.status.code(), Some(0), "{output:?}");
-    case.assert_loaded_reporter();
+    assert_eq!(
+        case.record("cargo-cwd").trim_end(),
+        repo().to_str().unwrap()
+    );
+    let work = case.path("work").canonicalize().unwrap();
+    assert_eq!(
+        case.record("cargo-argv"),
+        format!(
+            "run\n-q\n--locked\n-p\nxtask\n--\ntry\n--dir\n{}\n",
+            work.display()
+        )
+    );
+    case.assert_opencode_ran_in_work();
 }

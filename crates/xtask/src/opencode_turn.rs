@@ -9,6 +9,8 @@ use std::ffi::{OsStr, OsString};
 use std::os::unix::process::CommandExt;
 use std::process::{Command, ExitCode};
 
+use anyhow::Context;
+
 // Cheap by default; needs OpenAI credentials in the OpenCode data dir.
 const DEFAULT_MODEL: &str = "openai/gpt-6-luna-fast";
 
@@ -57,9 +59,8 @@ pub fn run(args: &[OsString]) -> anyhow::Result<ExitCode> {
     let dir = env::var_os("OPENCODE_SANDBOX_DIR");
     let model = env::var_os("OPENCODE_TURN_MODEL");
 
-    let err = command(url.as_deref(), dir.as_deref(), model.as_deref(), args)?.exec();
-
-    Err(anyhow::Error::new(err).context("running opencode"))
+    Err(command(url.as_deref(), dir.as_deref(), model.as_deref(), args)?.exec())
+        .context("running opencode")
 }
 
 #[cfg(test)]
