@@ -8,13 +8,14 @@ use std::process::ExitCode;
 use anyhow::Context;
 use clap::Parser;
 use xtask::cli::{Cli, Command};
-use xtask::{docs_map, git, test};
+use xtask::{docs_map, git, scrub, test};
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
 
     let result = match cli.command {
         Command::DocsMap => caller_dir().and_then(|dir| run_docs_map(&dir)),
+        Command::Scrub => Ok(run_scrub()),
         Command::Test { targets } => current_root().and_then(|root| test::run(&root, &targets)),
     };
 
@@ -54,4 +55,25 @@ fn run_docs_map(dir: &Path) -> anyhow::Result<ExitCode> {
     } else {
         ExitCode::FAILURE
     })
+}
+
+/// Exits 0 when clean, 1 with one line per hit, and 2 on an error.
+fn run_scrub() -> ExitCode {
+    match caller_dir().and_then(|dir| scrub::check(&dir)) {
+        Ok(hits) => {
+            for hit in &hits {
+                eprintln!("scrub: {hit}");
+            }
+
+            if hits.is_empty() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        Err(err) => {
+            eprintln!("scrub: {err:#}");
+            ExitCode::from(2)
+        }
+    }
 }

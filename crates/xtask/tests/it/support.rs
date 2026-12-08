@@ -51,6 +51,29 @@ pub fn docs_fixture() -> tempfile::TempDir {
     repo
 }
 
+/// A temp dir holding `repo/`, a git repo with one clean fixture committed, so a linked
+/// worktree at `../linked` stays inside the temp dir.
+pub fn scrub_fixture() -> tempfile::TempDir {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path().join("repo");
+    fs::create_dir(&repo).unwrap();
+
+    assert!(git(&repo, &["init", "-q"]).status.success());
+    write(
+        &repo,
+        "tests/fixtures/clean.jsonl",
+        "{\"location\":\"/work/repo\",\"paths\":[\"/work/repo/src/a.txt\"]}\n",
+    );
+    assert!(git(&repo, &["add", "-A"]).status.success());
+    assert!(
+        git(&repo, &["commit", "-q", "-m", "fixture"])
+            .status
+            .success()
+    );
+
+    temp
+}
+
 /// Writes `contents` to `path` under `root`, creating its parent directories.
 pub fn write(root: &Path, path: &str, contents: &str) {
     let path = root.join(path);

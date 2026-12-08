@@ -14,8 +14,6 @@ pub enum Target {
     Plugins,
     /// bun test ./scripts/
     Scripts,
-    /// the scrub check's tests (mise run scrub-test)
-    Scrub,
     /// the try task's tests (mise run try-test)
     Try,
 }
@@ -52,7 +50,6 @@ pub fn steps(root: &Path, plugin_dirs: &[PathBuf], targets: &[Target]) -> Vec<St
                 .map(|dir| step_in("bun", &["test"], dir))
                 .collect(),
             Target::Scripts => vec![step_in("bun", &["test", "./scripts/"], root)],
-            Target::Scrub => vec![step_in("mise", &["run", "scrub-test"], root)],
             Target::Try => vec![step_in("mise", &["run", "try-test"], root)],
         })
         .collect()
@@ -132,7 +129,6 @@ mod tests {
                 step("bun", &["test"], &a),
                 step("bun", &["test"], &b),
                 step("bun", &["test", "./scripts/"], root),
-                step("mise", &["run", "scrub-test"], root),
                 step("mise", &["run", "try-test"], root),
             ]
         );

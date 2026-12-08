@@ -20,6 +20,15 @@ pub enum Command {
     /// "docs-map: <gap>" line per gap to stderr and exits 1. Untracked docs count;
     /// the router fences are not read.
     DocsMap,
+    /// Check every fixture under tests/fixtures/ is free of personal data.
+    ///
+    /// Checks every tracked or untracked file under tests/fixtures/ for home paths, email
+    /// addresses, Authorization headers, password values, git remote URLs and each line of
+    /// .scrub-patterns at the root of the main checkout, case-insensitively. Prints nothing and
+    /// exits 0 when none matches; otherwise prints one "scrub: <path>:<line>: <class>" line per
+    /// match to stderr, never the matched text, and exits 1. Exits 2 outside a git repo, with
+    /// no fixtures, or when git fails.
+    Scrub,
     /// Run the test suites: every target when none is given.
     Test {
         /// The suites to run, in the order given
@@ -43,6 +52,13 @@ mod tests {
         let cli = Cli::try_parse_from(["xtask", "docs-map"]).unwrap();
 
         assert_eq!(cli.command, Command::DocsMap);
+    }
+
+    #[test]
+    fn parses_scrub() {
+        let cli = Cli::try_parse_from(["xtask", "scrub"]).unwrap();
+
+        assert_eq!(cli.command, Command::Scrub);
     }
 
     #[test]
