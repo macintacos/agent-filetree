@@ -16,7 +16,7 @@ use crate::step;
 /// Fails when docs-map fails or a step cannot start.
 pub fn run(root: &Path) -> anyhow::Result<ExitCode> {
     // docs-map and scrub first: tests/it fail preflight at them, so it never spawns hk or
-    // `cargo test`.
+    // `cargo nextest`.
     let checks: &[fn(&Path) -> anyhow::Result<ExitCode>] = &[
         |root| docs_map::check(root).map(|gaps| report("docs-map", &gaps)),
         |root| Ok(report_scrub(scrub::check(root))),

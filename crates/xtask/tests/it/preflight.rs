@@ -1,6 +1,6 @@
 //! `xtask preflight` end to end. Every fixture here fails at docs-map or scrub: past them,
-//! `preflight` spawns hk and `cargo test --workspace`, so a passing fixture would run them
-//! from inside the test.
+//! `preflight` spawns hk and `cargo nextest run --workspace`, so a passing fixture would
+//! run them from inside the test.
 
 use crate::support::{docs_fixture, preflight, write};
 

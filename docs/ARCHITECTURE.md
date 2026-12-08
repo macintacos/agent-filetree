@@ -398,9 +398,9 @@ changes.
 ## Internal CLI: `crates/xtask`
 
 `xtask` holds the logic behind the repo's mise tasks as subcommands of one `clap` CLI. It
-is a workspace member, so `cargo test --workspace` and clippy cover it; the companion does
-not depend on it, so `cargo install --path crates/agent-filetree` never builds it; and
-`publish = false` blocks an accidental `cargo publish`.
+is a workspace member, so `cargo nextest run --workspace` and clippy cover it; the
+companion does not depend on it, so `cargo install --path crates/agent-filetree` never
+builds it; and `publish = false` blocks an accidental `cargo publish`.
 
 `src/` is laid out by role:
 
@@ -455,10 +455,10 @@ needs no repository and has no mise task: the `docs gate` workflow and the branc
 `USER_VISIBLE` table and `USER_DOCS` list live in `src/commands/docs_gate.rs`.
 
 `test` is the single test entry point behind `mise run test`. With no arguments it runs
-`rust` (`cargo test --workspace --locked`) then `plugins` (each plugin's `bun test`);
-given targets, it runs only those, so `opencode`, the live test, runs only when named. It
-runs in the repository cargo ran in, not the caller's directory, and stops at the first
-suite that fails, exiting with its status.
+`rust` (`cargo nextest run --workspace --locked`) then `plugins` (each plugin's
+`bun test`); given targets, it runs only those, so `opencode`, the live test, runs only
+when named. It runs in the repository cargo ran in, not the caller's directory, and stops
+at the first suite that fails, exiting with its status.
 
 `src/step.rs` holds the runner shared by every subcommand that runs other tools: a `Step`
 is a program and its arguments run in a directory, and `step::run` runs a list of them in

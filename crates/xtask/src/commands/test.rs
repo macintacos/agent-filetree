@@ -12,7 +12,7 @@ use crate::step::{self, Step};
 /// A suite `xtask test` can run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum Target {
-    /// cargo test --workspace --locked
+    /// cargo nextest run --workspace --locked
     Rust,
     /// bun test in each plugin under plugins/opencode
     Plugins,
@@ -46,7 +46,11 @@ fn selected(targets: &[Target]) -> Vec<Target> {
 }
 
 fn rust_step(root: &Path) -> Step {
-    Step::new("cargo", &["test", "--workspace", "--locked"], root)
+    Step::new(
+        "cargo",
+        &["nextest", "run", "--workspace", "--locked"],
+        root,
+    )
 }
 
 fn plugin_steps(plugin_dirs: &[PathBuf]) -> Vec<Step> {
@@ -106,7 +110,11 @@ mod tests {
 
         assert_eq!(
             rust_step(root),
-            Step::new("cargo", &["test", "--workspace", "--locked"], root)
+            Step::new(
+                "cargo",
+                &["nextest", "run", "--workspace", "--locked"],
+                root
+            )
         );
     }
 

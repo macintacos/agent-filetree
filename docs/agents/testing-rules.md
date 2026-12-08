@@ -22,6 +22,8 @@ repo root, and the servers tests run against.
 - **In `crates/xtask`, spawn `git` only through its own `support::git`.** Its tests can't
   import the companion's helpers, so `crates/xtask/tests/it/support.rs` holds its own
   `git` and the docs-map and scrub fixtures.
+- **Put examples in unit tests, not doctests.** `xtask test`'s `rust` target runs
+  cargo-nextest, which runs no doctests.
 
 ## Snapshots
 
