@@ -1,4 +1,4 @@
-//! `xtask opencode-turn`: one scripted `opencode run` turn against the sandbox's private
+//! `xtask try turn`: one scripted `opencode run` turn against the sandbox's private
 //! server.
 //!
 //! Runs from `OPENCODE_SANDBOX_DIR`, so teardown finds and deletes the session. The turn's
@@ -26,7 +26,7 @@ pub fn command(
     args: &[OsString],
 ) -> anyhow::Result<Command> {
     let (Some(url), Some(dir)) = (non_empty(url), non_empty(dir)) else {
-        anyhow::bail!("run it inside: mise run opencode-sandbox -- …");
+        anyhow::bail!("run it inside: mise run try sandbox -- …");
     };
     let model = model_or_default(model);
 
@@ -116,10 +116,7 @@ mod tests {
             (some_url, empty),
         ] {
             let err = command(url, dir, None, &[]).unwrap_err();
-            assert_eq!(
-                err.to_string(),
-                "run it inside: mise run opencode-sandbox -- …"
-            );
+            assert_eq!(err.to_string(), "run it inside: mise run try sandbox -- …");
         }
     }
 

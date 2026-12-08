@@ -24,6 +24,9 @@ zizmor     = "latest"
 
 # No rust entry: rust-toolchain.toml is the single pin, and mise's RUSTUP_TOOLCHAIN would override it.
 
+# xtask test's Rust runner.
+cargo-nextest = "latest"
+
 # TypeScript. node runs tsc, whose bin is `#!/usr/bin/env node`.
 bun   = "latest"
 node  = "latest"

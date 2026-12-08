@@ -7,7 +7,7 @@ use crate::step::{self, Step};
 
 /// Each plugin's directory under `root` and the config it belongs in.
 #[must_use]
-pub fn plugin_directories(root: &Path) -> String {
+fn plugin_directories(root: &Path) -> String {
     let root = root.display();
     format!(
         "\nPlugin directories:\n\n\

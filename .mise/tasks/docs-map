@@ -1,7 +1,0 @@
-#!/usr/bin/env bash
-#MISE description="Check every doc, pointer file, crate and plugin is on the docs map"
-#MISE raw_args=true
-
-set -euo pipefail
-
-exec cargo run -q --locked -p xtask -- docs-map "$@"

@@ -25,7 +25,7 @@ You need:
 - Rex: the toggle opens the companion in a Rex split.
 - OpenCode 2.4.5. Other versions run, but the companion's header flags them `untested`.
 - [rustup](https://rustup.rs): `rust-toolchain.toml` pins the Rust version.
-- Optionally, [mise](https://mise.jdx.dev), for `mise run install` and `mise run try`.
+- Optionally, [mise](https://mise.jdx.dev), for `mise run install` and `mise run try tui`.
 
 Then:
 
@@ -127,7 +127,7 @@ to load it.
 In a Rex pane, from the clone, run:
 
 ```bash
-mise run try
+mise run try tui
 ```
 
 It opens an OpenCode TUI on your usual OpenCode service, with the reporter loaded through

@@ -1,4 +1,4 @@
-//! `Layout::create` in a temp base, and `xtask opencode-sandbox` against stub `opencode`
+//! `Layout::create` in a temp base, and `xtask try sandbox` against stub `opencode`
 //! and `curl` binaries in a cleared environment.
 
 use std::fs;
@@ -9,7 +9,7 @@ use std::process::{Child, Command, Output, Stdio};
 
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
-use xtask::opencode_sandbox::{Layout, guards_config};
+use xtask::harness::opencode::sandbox::{Layout, guards_config};
 
 use crate::support::stub;
 
@@ -152,7 +152,7 @@ impl Case {
             )
             .env("RECORD", self.path("record"))
             .current_dir(env!("CARGO_MANIFEST_DIR"))
-            .arg("opencode-sandbox")
+            .args(["try", "--dir", ".", "sandbox"])
             .args(command);
         xtask
     }
@@ -180,7 +180,7 @@ impl Case {
 
     #[track_caller]
     fn assert_torn_down(&self, stderr: &str, deleted: usize) {
-        let line = format!("deleted {deleted} session(s), stopped server ");
+        let line = format!("try sandbox: deleted {deleted} session(s), stopped server ");
         assert!(stderr.contains(&line), "{line:?} missing from {stderr}");
         assert_eq!(fs::read_dir(self.path("tmp")).unwrap().count(), 0);
 

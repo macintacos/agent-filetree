@@ -8,9 +8,9 @@ repo root, and the servers tests run against.
 ## Fixtures
 
 - **Scrub every fixture.** A recorded fixture holds no home paths, user names, hostnames
-  or other personal details. `mise run scrub` checks every file under `tests/fixtures/` as
-  part of `mise run check`. It reads personal patterns from `.scrub-patterns` at the root
-  of the main checkout, which is gitignored, so the patterns never land in the repo.
+  or other personal details. `mise run preflight` scrubs every file under
+  `tests/fixtures/`. It reads personal patterns from `.scrub-patterns` at the root of the
+  main checkout, which is gitignored, so the patterns never land in the repo.
 - **Build git fixtures with the shared builder.** `fixture_repo()` in
   `crates/agent-filetree/tests/it/support.rs` makes a scratch git repo with a rename;
   untracked, ignored and conflicted files; a binary; a PNG; a file over 1 MB; and good and
@@ -22,6 +22,8 @@ repo root, and the servers tests run against.
 - **In `crates/xtask`, spawn `git` only through its own `support::git`.** Its tests can't
   import the companion's helpers, so `crates/xtask/tests/it/support.rs` holds its own
   `git` and the docs-map and scrub fixtures.
+- **Put examples in unit tests, not doctests.** `xtask test`'s `rust` target runs
+  cargo-nextest, which runs no doctests.
 
 ## Snapshots
 
@@ -46,12 +48,13 @@ repo root, and the servers tests run against.
 ## Live OpenCode tests
 
 - **Run them inside the sandbox.** Run every live test inside
-  `mise run opencode-sandbox -- <command>`, because the sandbox isolates config and state
-  and deletes its sessions on teardown.
+  `mise run try sandbox -- <command>`, because the sandbox isolates config and state and
+  deletes its sessions on teardown.
 - **Keep them local.** Add them to the `opencode` target of `xtask test`
-  (`mise run test opencode`), in `crates/xtask/src/opencode_test.rs`, never to its default
-  targets, `check` or a git hook, because CI has no OpenCode and no model credentials.
-- **Drive turns with `opencode-turn`.** Spend one cheap-model turn per check, with a tiny
+  (`mise run test opencode`), in `crates/xtask/src/harness/opencode/live_test.rs`, never
+  to its default targets, `preflight` or a git hook, because CI has no OpenCode and no
+  model credentials.
+- **Drive turns with `try turn`.** Spend one cheap-model turn per check, with a tiny
   prompt, because every turn costs money and time.
 - **Run every client from `$OPENCODE_SANDBOX_DIR`.** Teardown deletes only the sessions
   under it; a session made elsewhere stays in your OpenCode database.
@@ -59,5 +62,5 @@ repo root, and the servers tests run against.
   hold it, and fixtures are public.
 - **Mark live Rust tests `#[ignore]`.** Give the attribute a reason, read the sandbox from
   `OPENCODE_SANDBOX_SERVICE_FILE`, and add it to `LIVE_TESTS` in
-  `crates/xtask/src/opencode_test.rs`, which runs it with `--ignored --exact`, so
-  `cargo test` and CI skip it.
+  `crates/xtask/src/harness/opencode/live_test.rs`, which runs it with
+  `--ignored --exact`, so `cargo test` and CI skip it.

@@ -1,10 +1,14 @@
 //! `xtask docs-gate`: fails a pull request that changes a user-visible path but no user doc.
 
-use anyhow::anyhow;
+use std::env;
+use std::io;
+use std::process::ExitCode;
+
+use anyhow::{Context, anyhow};
 use globset::{GlobBuilder, GlobMatcher};
 
 /// The PR label that waives the gate when every user doc is still accurate.
-pub const SKIP_LABEL: &str = "docs-not-needed";
+const SKIP_LABEL: &str = "docs-not-needed";
 
 /// The docs a user reads. Keep in sync with docs/agents/documentation-rules.md § The docs
 /// gate and AGENTS.md § The docs gate.
@@ -125,11 +129,43 @@ pub fn report(changed: &[&str], labels: &[&str]) -> Option<String> {
 /// # Errors
 ///
 /// Fails unless `raw` is a JSON array of strings.
-pub fn labels(raw: Option<&str>) -> anyhow::Result<Vec<String>> {
+fn labels(raw: Option<&str>) -> anyhow::Result<Vec<String>> {
     let Some(raw) = raw else {
         return Ok(Vec::new());
     };
 
     serde_json::from_str(raw)
         .map_err(|_| anyhow!("PR_LABELS must be a JSON array of label names, got {raw}"))
+}
+
+/// Reads the changed paths from stdin and the labels from `PR_LABELS`, and prints a
+/// `::error::` annotation and returns 1 when the gate fails.
+///
+/// # Errors
+///
+/// Fails when stdin cannot be read or `PR_LABELS` is not a JSON array of strings.
+pub fn run() -> anyhow::Result<ExitCode> {
+    let stdin = io::read_to_string(io::stdin()).context("reading the changed paths from stdin")?;
+
+    let raw_labels = match env::var("PR_LABELS") {
+        Ok(raw) => Some(raw),
+        Err(env::VarError::NotPresent) => None,
+        Err(err) => return Err(err).context("reading PR_LABELS"),
+    };
+    let labels = labels(raw_labels.as_deref())?;
+    let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+
+    let changed: Vec<&str> = stdin
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+
+    Ok(match report(&changed, &labels) {
+        Some(report) => {
+            println!("::error::docs gate: {report}");
+            ExitCode::FAILURE
+        }
+        None => ExitCode::SUCCESS,
+    })
 }

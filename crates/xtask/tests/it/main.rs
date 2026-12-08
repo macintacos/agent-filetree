@@ -1,8 +1,9 @@
-mod check;
 mod docs_gate;
 mod docs_map;
-mod opencode_sandbox;
-mod opencode_test;
+mod preflight;
 mod scrub;
+mod setup;
 mod support;
-mod r#try;
+mod test_opencode;
+mod try_sandbox;
+mod try_tui;

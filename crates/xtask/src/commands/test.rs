@@ -5,23 +5,24 @@ use std::process::ExitCode;
 
 use clap::ValueEnum;
 
+use crate::harness::opencode::live_test;
+use crate::plugins;
 use crate::step::{self, Step};
-use crate::{opencode_test, plugins};
 
 /// A suite `xtask test` can run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum Target {
-    /// cargo test --workspace --locked
+    /// cargo nextest run --workspace --locked
     Rust,
     /// bun test in each plugin under plugins/opencode
     Plugins,
-    /// the live `OpenCode` test: seven cheap-model turns in a fresh opencode-sandbox, so it
+    /// the live `OpenCode` test: seven cheap-model turns in a fresh `try sandbox`, so it
     /// needs opencode and model credentials and runs only when named
     Opencode,
 }
 
 impl Target {
-    /// Whether bare `xtask test` (so `check`, CI and the `pre-push` hook) runs this target.
+    /// Whether bare `xtask test` (so `preflight`, CI and the `pre-push` hook) runs this target.
     /// `opencode` is left out because it needs `OpenCode` and model credentials.
     const fn runs_by_default(self) -> bool {
         match self {
@@ -45,7 +46,11 @@ fn selected(targets: &[Target]) -> Vec<Target> {
 }
 
 fn rust_step(root: &Path) -> Step {
-    Step::new("cargo", &["test", "--workspace", "--locked"], root)
+    Step::new(
+        "cargo",
+        &["nextest", "run", "--workspace", "--locked"],
+        root,
+    )
 }
 
 fn plugin_steps(plugin_dirs: &[PathBuf]) -> Vec<Step> {
@@ -62,13 +67,13 @@ fn plugin_steps(plugin_dirs: &[PathBuf]) -> Vec<Step> {
 /// # Errors
 ///
 /// Fails when the plugin directories cannot be listed, a step cannot start, or
-/// [`opencode_test::run`] fails.
+/// [`live_test::run`] fails.
 pub fn run(root: &Path, targets: &[Target]) -> anyhow::Result<ExitCode> {
     let targets = selected(targets);
     step::first_failure(targets.iter().map(|&target| match target {
         Target::Rust => step::run(&[rust_step(root)]),
         Target::Plugins => step::run(&plugin_steps(&plugins::dirs(root)?)),
-        Target::Opencode => opencode_test::run(root),
+        Target::Opencode => live_test::run(root),
     }))
 }
 
@@ -105,7 +110,11 @@ mod tests {
 
         assert_eq!(
             rust_step(root),
-            Step::new("cargo", &["test", "--workspace", "--locked"], root)
+            Step::new(
+                "cargo",
+                &["nextest", "run", "--workspace", "--locked"],
+                root
+            )
         );
     }
 

@@ -1,4 +1,4 @@
-//! `xtask lint`: check formatting and lint rules, read-only.
+//! `xtask lint`: run the linters, read-only.
 
 use std::path::Path;
 use std::process::ExitCode;

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Open an OpenCode TUI on your shared service with this repo's reporter loaded (local only)"
+#MISE description="Try the companion against OpenCode (local only): try sandbox starts a private server, try turn runs one turn in it, try tui opens a TUI"
 #MISE raw_args=true
 
 set -euo pipefail

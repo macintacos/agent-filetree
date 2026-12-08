@@ -239,9 +239,14 @@ async fn a_send_reaches_the_session_stream() {
     let turn = tokio::task::spawn_blocking(move || {
         Command::new(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../.mise/tasks/opencode-turn"
+            "/../../.mise/tasks/try"
         ))
-        .args(["--session", &turn_session, "Reply with only the word ok."])
+        .args([
+            "turn",
+            "--session",
+            &turn_session,
+            "Reply with only the word ok.",
+        ])
         .stdout(Stdio::null())
         .status()
     });

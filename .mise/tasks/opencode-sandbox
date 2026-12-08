@@ -1,7 +1,0 @@
-#!/usr/bin/env bash
-#MISE description="Start a throwaway private OpenCode server with the guards plugin loaded (local only)"
-#MISE raw_args=true
-
-set -euo pipefail
-
-exec cargo run -q --locked -p xtask -- opencode-sandbox "$@"

@@ -1,8 +1,0 @@
-#!/usr/bin/env bash
-#MISE description="Run every check: install dependencies, then docs-map, scrub, lint and test"
-#MISE depends=["setup"]
-#MISE raw_args=true
-
-set -euo pipefail
-
-exec cargo run -q --locked -p xtask -- check "$@"

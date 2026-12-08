@@ -661,8 +661,9 @@ fn streams_live_events_from_a_private_server() {
 
     let turn = Command::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../.mise/tasks/opencode-turn"
+        "/../../.mise/tasks/try"
     ))
+    .arg("turn")
     .arg("Read note.txt with your read tool and reply with only the word in it.")
     .stdout(Stdio::null())
     .status()

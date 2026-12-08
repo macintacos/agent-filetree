@@ -8,7 +8,7 @@ use crate::step::{self, Step};
 
 /// The setup steps: tools and crates in `root`, then each plugin's packages.
 #[must_use]
-pub fn steps(root: &Path, plugin_dirs: &[PathBuf]) -> Vec<Step> {
+fn steps(root: &Path, plugin_dirs: &[PathBuf]) -> Vec<Step> {
     let mut steps = vec![
         // mise.toml's postinstall hook runs `hk install --mise`, which registers the git hooks.
         Step::new("mise", &["install"], root),

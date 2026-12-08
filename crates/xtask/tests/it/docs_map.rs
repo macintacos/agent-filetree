@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use xtask::docs_map;
+use xtask::checks::docs_map;
 
 use crate::support::{add_bullet, docs_fixture, git, write};
 
@@ -273,40 +273,4 @@ fn check_ignores_an_inherited_git_dir() {
         snapshot(&["status", "--porcelain"]),
     );
     assert_eq!(before, after);
-}
-
-#[test]
-fn cli_checks_the_repo_mise_ran_from() {
-    let repo = docs_fixture();
-    write(repo.path(), "docs/stray.md", "# Stray\n");
-    let elsewhere = tempfile::tempdir().unwrap();
-
-    let output = Command::new(env!("CARGO_BIN_EXE_xtask"))
-        .arg("docs-map")
-        .current_dir(elsewhere.path())
-        .env("MISE_ORIGINAL_CWD", repo.path())
-        .output()
-        .unwrap();
-
-    assert_eq!(output.status.code(), Some(1));
-    assert_eq!(String::from_utf8_lossy(&output.stdout), "");
-    assert_eq!(
-        String::from_utf8_lossy(&output.stderr),
-        "docs-map: docs/stray.md is missing from the landscape in docs/agents/documentation-rules.md\n"
-    );
-}
-
-#[test]
-fn cli_falls_back_to_its_working_directory() {
-    let repo = docs_fixture();
-
-    let output = Command::new(env!("CARGO_BIN_EXE_xtask"))
-        .arg("docs-map")
-        .current_dir(repo.path())
-        .env_remove("MISE_ORIGINAL_CWD")
-        .output()
-        .unwrap();
-
-    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
-    assert!(output.status.success());
 }

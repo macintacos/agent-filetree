@@ -271,8 +271,9 @@ async fn a_companion_guard_denies_the_edit() {
     let turn = tokio::task::spawn_blocking(|| {
         Command::new(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../.mise/tasks/opencode-turn"
+            "/../../.mise/tasks/try"
         ))
+        .arg("turn")
         .arg("Using your file tools, not the shell, replace plum with pear in guarded.txt.")
         .stdout(Stdio::null())
         .status()

@@ -3,9 +3,9 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 
-use crate::test::Target;
+use crate::commands::test::Target;
 
 /// The logic behind the repo's mise tasks.
 #[derive(Debug, Parser)]
@@ -17,12 +17,6 @@ pub struct Cli {
 /// An `xtask` subcommand.
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum Command {
-    /// Check every doc, pointer file, crate and plugin is on the docs map.
-    ///
-    /// Prints nothing and exits 0 when the map is complete; otherwise prints one
-    /// "docs-map: <gap>" line per gap to stderr and exits 1. Untracked docs count;
-    /// the router fences are not read.
-    DocsMap,
     /// Fail a pull request that changes a user-visible path but no user doc.
     ///
     /// Reads the changed paths on stdin, one per line, and the PR's labels from `PR_LABELS` as
@@ -31,39 +25,7 @@ pub enum Command {
     /// exits 1. Exits 1 with an "xtask:" line on stderr when stdin can't be read or
     /// `PR_LABELS` isn't a JSON array of strings.
     DocsGate,
-    /// Check every fixture under tests/fixtures/ is free of personal data.
-    ///
-    /// Checks every tracked or untracked regular file under tests/fixtures/ of the repository
-    /// it runs in for home paths, email addresses, Authorization headers, password values, git
-    /// remote URLs and each non-blank line of .scrub-patterns at the root of the main checkout,
-    /// trimmed, as a fixed string, all case-insensitively. Prints nothing and exits 0 when none
-    /// matches; otherwise prints one "scrub: <path>:<line>: <class>" line per match to stderr,
-    /// never the matched text, and exits 1. Exits 2 outside a git repo, with no fixtures, when
-    /// git fails, or when a fixture or .scrub-patterns can't be read as text.
-    Scrub,
-    /// Start a throwaway private `OpenCode` server with the guards plugin loaded.
-    ///
-    /// Prints where the server is. With no command, waits for Ctrl-C, SIGTERM or SIGHUP and
-    /// exits 0. With one, runs it with the sandbox's env set and exits with its status,
-    /// 128 + the signal's number when signalled, or 127 when it cannot start. Teardown deletes
-    /// the sandbox's sessions, stops the server and removes the temp root. Never touches the
-    /// shared `OpenCode` service.
-    OpencodeSandbox {
-        /// The command to run inside the sandbox; with none, wait for Ctrl-C
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        command: Vec<OsString>,
-    },
-    /// Run one cheap-model `OpenCode` turn inside opencode-sandbox.
-    ///
-    /// Runs opencode run against the sandbox's server, from its project dir, in this
-    /// process's place; the turn's NDJSON is the only stdout. `OPENCODE_TURN_MODEL` picks
-    /// another model than openai/gpt-6-luna-fast.
-    OpencodeTurn {
-        /// Arguments for opencode run, such as the prompt
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        args: Vec<OsString>,
-    },
-    /// Run the live `OpenCode` checks inside opencode-sandbox; `xtask test opencode` runs it.
+    /// Run the live `OpenCode` checks inside `try sandbox`; `xtask test opencode` runs it.
     #[command(hide = true)]
     OpencodeChecks,
     /// Run the test suites: rust and plugins when none is given.
@@ -71,24 +33,31 @@ pub enum Command {
         /// The suites to run, in the order given
         targets: Vec<Target>,
     },
-    /// Open an `OpenCode` TUI with this repo's reporter loaded.
+    /// Try the companion against a harness: a private sandbox, one turn in it, or a TUI.
     ///
-    /// Refuses when the opencode CLI's version differs from the shared service's, or
-    /// agent-filetree is not on PATH; otherwise runs opencode in its place.
+    /// Local only: needs the harness's CLI and model credentials.
     Try {
-        /// The directory to open the TUI in; the task passes the caller's
+        /// The caller's directory, where `tui` opens; the task passes it
         #[arg(long)]
         dir: PathBuf,
-        /// Arguments for opencode
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        args: Vec<OsString>,
+        /// The harness to drive
+        #[arg(short, long, value_enum, global = true, default_value_t = Harness::Opencode)]
+        target: Harness,
+        #[command(subcommand)]
+        command: TryCommand,
     },
-    /// Run every check: docs-map, scrub, lint and test, in that order.
+    /// Run every step before a push: docs-map, scrub, format, lint and test, in that order.
     ///
-    /// Runs them in-process on the repository cargo runs in, stopping at the first that fails
-    /// and exiting with its status. Does not run setup, which `mise run check` runs first as
-    /// its dependency.
-    Check,
+    /// Runs them on the repository cargo runs in, stopping at the first that fails and exiting
+    /// with its status. docs-map checks that every doc, pointer file, crate and plugin is on the
+    /// doc landscape, printing one "docs-map: <gap>" line per gap. scrub checks every fixture
+    /// under tests/fixtures/ for home paths, email addresses, Authorization headers, password
+    /// values, git remote URLs and each non-blank line of .scrub-patterns at the root of the main
+    /// checkout, printing one "scrub: <path>:<line>: <class>" line per match, never the matched
+    /// text, and exiting 1, or a "scrub: <error>" line and exiting 2. format rewrites files
+    /// through `hk fix --all --no-stage`. Does not run setup, which `mise run preflight` runs
+    /// first as its dependency.
+    Preflight,
     /// Install the pinned tools, register the git hooks, and fetch the Rust and Bun
     /// dependencies.
     ///
@@ -96,7 +65,7 @@ pub enum Command {
     /// --locked`, then `bun install --frozen-lockfile` in each plugin under plugins/opencode,
     /// stopping at the first that fails and exiting with its status.
     Setup,
-    /// Check formatting and lint rules, read-only, through `hk check --all`.
+    /// Run the linters, read-only, through `hk check --all`.
     Lint,
     /// Format all files, formatters only, through `hk fix --all --no-stage`.
     Format,
@@ -109,6 +78,70 @@ pub enum Command {
     Install,
 }
 
+impl Command {
+    /// The prefix of this command's error messages.
+    #[must_use]
+    pub const fn label(&self) -> &'static str {
+        match self {
+            Self::DocsGate | Self::Test { .. } => "xtask",
+            Self::OpencodeChecks => "test opencode",
+            Self::Preflight => "preflight",
+            Self::Setup => "setup",
+            Self::Lint => "lint",
+            Self::Format => "format",
+            Self::Install => "install",
+            Self::Try { command, .. } => match command {
+                TryCommand::Sandbox { .. } => "try sandbox",
+                TryCommand::Turn { .. } => "try turn",
+                TryCommand::Tui { .. } => "try tui",
+            },
+        }
+    }
+}
+
+/// The agent harness a `try` subcommand drives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum Harness {
+    Opencode,
+}
+
+/// A `try` subcommand.
+#[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
+pub enum TryCommand {
+    /// Start a throwaway private server with the guards plugin loaded.
+    ///
+    /// Prints where the server is. With no command, waits for Ctrl-C, SIGTERM or SIGHUP and
+    /// exits 0. With one, runs it with the sandbox's env set and exits with its status,
+    /// 128 + the signal's number when signalled, or 127 when it cannot start. Teardown deletes
+    /// the sandbox's sessions, stops the server and removes the temp root. Never touches the
+    /// shared `OpenCode` service.
+    Sandbox {
+        /// The command to run inside the sandbox; with none, wait for Ctrl-C
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        command: Vec<OsString>,
+    },
+    /// Run one cheap-model turn inside `try sandbox`.
+    ///
+    /// Runs opencode run against the sandbox's server, from its project dir, in this
+    /// process's place; the turn's NDJSON is the only stdout. `OPENCODE_TURN_MODEL` picks
+    /// another model than openai/gpt-6-luna-fast.
+    Turn {
+        /// Arguments for opencode run, such as the prompt
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<OsString>,
+    },
+    /// Open a TUI with this repo's reporter loaded.
+    ///
+    /// Refuses when the opencode CLI's version differs from the shared service's, or
+    /// agent-filetree is not on PATH; otherwise runs opencode in its place. With no
+    /// `--server`, it attaches to the shared service.
+    Tui {
+        /// Arguments for opencode
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<OsString>,
+    },
+}
+
 #[cfg(test)]
 mod tests {
     use std::ffi::OsString;
@@ -116,7 +149,7 @@ mod tests {
 
     use clap::{CommandFactory, Parser, ValueEnum};
 
-    use super::{Cli, Command, Target};
+    use super::{Cli, Command, Harness, Target, TryCommand};
 
     #[test]
     fn cli_definition_is_valid() {
@@ -124,24 +157,10 @@ mod tests {
     }
 
     #[test]
-    fn parses_docs_map() {
-        let cli = Cli::try_parse_from(["xtask", "docs-map"]).unwrap();
-
-        assert_eq!(cli.command, Command::DocsMap);
-    }
-
-    #[test]
     fn parses_docs_gate() {
         let cli = Cli::try_parse_from(["xtask", "docs-gate"]).unwrap();
 
         assert_eq!(cli.command, Command::DocsGate);
-    }
-
-    #[test]
-    fn parses_scrub() {
-        let cli = Cli::try_parse_from(["xtask", "scrub"]).unwrap();
-
-        assert_eq!(cli.command, Command::Scrub);
     }
 
     #[test]
@@ -176,71 +195,138 @@ mod tests {
         assert!(!help.contains("opencode-checks"), "{help}");
     }
 
-    fn parse_try(args: &[&str]) -> Command {
+    fn parse_try(args: &[&str]) -> TryCommand {
         let command_line = ["xtask", "try", "--dir", "/d"].iter().chain(args);
-        Cli::try_parse_from(command_line).unwrap().command
-    }
-
-    fn try_with(args: &[&str]) -> Command {
-        Command::Try {
-            dir: PathBuf::from("/d"),
-            args: args.iter().map(OsString::from).collect(),
-        }
-    }
-
-    #[test]
-    fn parses_try_passing_its_arguments_to_opencode() {
-        assert_eq!(
-            parse_try(&["--", "--server", "u"]),
-            try_with(&["--server", "u"])
-        );
-        assert_eq!(parse_try(&["--server", "u"]), try_with(&["--server", "u"]));
-        assert_eq!(parse_try(&["--version"]), try_with(&["--version"]));
-        assert_eq!(parse_try(&[]), try_with(&[]));
-    }
-
-    fn parse_opencode_turn(args: &[&str]) -> Vec<OsString> {
-        let command_line = ["xtask", "opencode-turn"].iter().chain(args);
         match Cli::try_parse_from(command_line).unwrap().command {
-            Command::OpencodeTurn { args } => args,
+            Command::Try {
+                dir,
+                target: Harness::Opencode,
+                command,
+            } => {
+                assert_eq!(dir, PathBuf::from("/d"));
+                command
+            }
             other => panic!("parsed as {other:?}"),
         }
     }
 
+    fn os_strings(args: &[&str]) -> Vec<OsString> {
+        args.iter().map(OsString::from).collect()
+    }
+
     #[test]
-    fn parses_opencode_turn_passing_its_arguments_to_opencode_run() {
-        assert_eq!(parse_opencode_turn(&["--", "hi"]), ["hi"]);
+    fn parses_try_tui_passing_its_arguments_to_opencode() {
+        let tui = |args: &[&str]| TryCommand::Tui {
+            args: os_strings(args),
+        };
+
         assert_eq!(
-            parse_opencode_turn(&["--title", "x", "hi"]),
-            ["--title", "x", "hi"]
+            parse_try(&["tui", "--", "--server", "u"]),
+            tui(&["--server", "u"])
+        );
+        assert_eq!(
+            parse_try(&["tui", "--server", "u"]),
+            tui(&["--server", "u"])
+        );
+        assert_eq!(parse_try(&["tui", "--version"]), tui(&["--version"]));
+        assert_eq!(parse_try(&["tui"]), tui(&[]));
+    }
+
+    #[test]
+    fn parses_try_turn_passing_its_arguments_to_opencode_run() {
+        let turn = |args: &[&str]| TryCommand::Turn {
+            args: os_strings(args),
+        };
+
+        assert_eq!(parse_try(&["turn", "--", "hi"]), turn(&["hi"]));
+        assert_eq!(
+            parse_try(&["turn", "--session", "s", "hi"]),
+            turn(&["--session", "s", "hi"])
+        );
+        assert_eq!(
+            parse_try(&["turn", "--title", "x", "hi"]),
+            turn(&["--title", "x", "hi"])
         );
     }
 
-    fn parse_opencode_sandbox(args: &[&str]) -> Vec<OsString> {
-        let command_line = ["xtask", "opencode-sandbox"].iter().chain(args);
-        match Cli::try_parse_from(command_line).unwrap().command {
-            Command::OpencodeSandbox { command } => command,
-            other => panic!("parsed as {other:?}"),
+    #[test]
+    fn parses_try_sandbox_with_and_without_a_command() {
+        let sandbox = |command: &[&str]| TryCommand::Sandbox {
+            command: os_strings(command),
+        };
+
+        assert_eq!(parse_try(&["sandbox"]), sandbox(&[]));
+        assert_eq!(
+            parse_try(&["sandbox", "--", "sh", "-c", "x"]),
+            sandbox(&["sh", "-c", "x"])
+        );
+        assert_eq!(
+            parse_try(&["sandbox", "sh", "-c", "x"]),
+            sandbox(&["sh", "-c", "x"])
+        );
+    }
+
+    #[test]
+    fn parses_the_target_before_the_pass_through_arguments() {
+        for flag in ["-t", "--target"] {
+            assert_eq!(
+                parse_try(&["turn", flag, "opencode", "hi"]),
+                TryCommand::Turn {
+                    args: os_strings(&["hi"])
+                }
+            );
+            assert_eq!(
+                parse_try(&["tui", flag, "opencode", "--server", "u"]),
+                TryCommand::Tui {
+                    args: os_strings(&["--server", "u"]),
+                }
+            );
+            assert_eq!(
+                parse_try(&["sandbox", flag, "opencode", "--", "sh"]),
+                TryCommand::Sandbox {
+                    command: os_strings(&["sh"]),
+                }
+            );
         }
+        assert!(
+            Cli::try_parse_from(["xtask", "try", "--dir", "/d", "turn", "-t", "nope"]).is_err()
+        );
     }
 
     #[test]
-    fn parses_opencode_sandbox_with_and_without_a_command() {
-        assert_eq!(parse_opencode_sandbox(&[]), Vec::<OsString>::new());
+    fn parses_the_documented_sandboxed_tui_command() {
         assert_eq!(
-            parse_opencode_sandbox(&["--", "sh", "-c", "x"]),
-            ["sh", "-c", "x"]
+            parse_try(&["tui", "--server", "http://x"]),
+            TryCommand::Tui {
+                args: os_strings(&["--server", "http://x"]),
+            }
         );
         assert_eq!(
-            parse_opencode_sandbox(&["sh", "-c", "x"]),
-            ["sh", "-c", "x"]
+            parse_try(&[
+                "sandbox",
+                "--",
+                "sh",
+                "-c",
+                "cd d && exec \"$0\" tui --server u",
+                "/r/try"
+            ]),
+            TryCommand::Sandbox {
+                command: os_strings(&["sh", "-c", "cd d && exec \"$0\" tui --server u", "/r/try"]),
+            }
         );
+    }
+
+    #[test]
+    fn try_needs_a_subcommand() {
+        let err = Cli::try_parse_from(["xtask", "try", "--dir", "/d"]).unwrap_err();
+
+        assert_eq!(err.kind(), clap::error::ErrorKind::MissingSubcommand);
     }
 
     #[test]
     fn parses_the_argumentless_tasks() {
         for (name, command) in [
-            ("check", Command::Check),
+            ("preflight", Command::Preflight),
             ("setup", Command::Setup),
             ("lint", Command::Lint),
             ("format", Command::Format),
@@ -251,6 +337,30 @@ mod tests {
                 command
             );
             assert!(Cli::try_parse_from(["xtask", name, "extra"]).is_err());
+        }
+    }
+
+    #[test]
+    fn labels_name_the_task_in_error_messages() {
+        let try_ = |command| Command::Try {
+            dir: PathBuf::new(),
+            target: Harness::Opencode,
+            command,
+        };
+        for (command, label) in [
+            (Command::DocsGate, "xtask"),
+            (Command::OpencodeChecks, "test opencode"),
+            (Command::Test { targets: vec![] }, "xtask"),
+            (Command::Preflight, "preflight"),
+            (Command::Setup, "setup"),
+            (Command::Lint, "lint"),
+            (Command::Format, "format"),
+            (Command::Install, "install"),
+            (try_(TryCommand::Sandbox { command: vec![] }), "try sandbox"),
+            (try_(TryCommand::Turn { args: vec![] }), "try turn"),
+            (try_(TryCommand::Tui { args: vec![] }), "try tui"),
+        ] {
+            assert_eq!(command.label(), label);
         }
     }
 

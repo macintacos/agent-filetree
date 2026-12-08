@@ -10,13 +10,13 @@ TypeScript.
 - **Never touch the user's shared OpenCode service.** The shared OpenCode service is the
   long-running server the user's own sessions connect to, found through its default
   service file. Run every test, spike and manual check against a private `opencode serve`
-  instance instead, started without `--service`; `mise run opencode-sandbox` starts one.
-  Never run an `opencode` CLI whose version differs from the shared service's, even with
+  instance instead, started without `--service`; `mise run try sandbox` starts one. Never
+  run an `opencode` CLI whose version differs from the shared service's, even with
   `--server` pointed at a private instance: in a spike, the shared service was replaced
   while a newer `opencode run --server` targeted a private server (cause unconfirmed).
 - **Keep fixtures scrubbed.** A recorded fixture must hold no home paths, user names,
-  hostnames or other personal details, because the repo is public. `mise run scrub`, part
-  of `mise run check`, fails when one slips through; put your own names and hostnames in
+  hostnames or other personal details, because the repo is public. `mise run preflight`'s
+  scrub step fails when one slips through; put your own names and hostnames in
   `.scrub-patterns` at the root of the main checkout, which is gitignored.
 - **Keep parity rows current.** List the `docs/parity.md` rows your PR satisfies in its
   body. A PR that ships a deferred row, or changes what a row does, also updates that
@@ -45,19 +45,19 @@ looks or how a key feels, in the PR body under "What to test".
 
 ## Verifying changes
 
-Run `mise run check` before you hand a change back. It runs `setup`, then `docs-map`,
-`scrub`, `lint` and `test`. The tasks also run alone:
+Run `mise run preflight` before you hand a change back. It runs `setup`, then checks every
+doc is on the doc landscape and every crate and plugin is named in `docs/ARCHITECTURE.md`,
+scrubs every fixture under `tests/fixtures/` for personal data, applies every formatter,
+and runs `lint` and `test`. Commit what the formatter changed. The tasks also run alone:
 
 - `mise run setup`: builds `xtask`, installs the pinned tools, registers the git hooks,
-  and fetches the Rust and Bun dependencies. It needs only mise and rustup.
-- `mise run lint`: runs every linter through hk, the repo's git-hook and lint runner.
+  and fetches the Rust and Bun dependencies. It needs only mise and rustup. It skips
+  itself while its inputs are unchanged; `mise run --force setup` reruns it.
+- `mise run lint`: runs every linter, and no formatter, through hk, the repo's git-hook
+  and lint runner.
 - `mise run format`: applies every formatter, including rumdl's Markdown reflow.
 - `mise run test`: the single test entry point, through `xtask test`. It runs the Rust and
   Bun suites; `mise run test <target>` runs one, and `mise run test --help` lists them.
-- `mise run docs-map`: checks every doc is on the doc landscape and every crate and plugin
-  is named in `docs/ARCHITECTURE.md`, through `xtask docs-map`.
-- `mise run scrub`: checks every fixture under `tests/fixtures/` for personal data,
-  including the patterns in `.scrub-patterns`, through `xtask scrub`.
 
 Every task forwards to `crates/xtask`, the repo's internal CLI, through one
 `exec cargo run -q --locked -p xtask -- <subcommand> "$@"` line each; `try`'s forwarder
@@ -65,12 +65,13 @@ first `cd`s to the repo and passes the caller's directory, so it runs by path fr
 `$OPENCODE_SANDBOX_DIR`. Add a test suite as a Rust test or an `xtask test` target, never
 as a new `*-test` task; `docs/ARCHITECTURE.md` § Internal CLI says how to port a task.
 
-The OpenCode tasks, and the `opencode` test target, are local only and outside `check` and
-CI, because they need OpenCode and model credentials:
+The `try` task, and the `opencode` test target, are local only and outside `preflight` and
+CI, because they need OpenCode and model credentials. Each `try` subcommand takes
+`-t`/`--target <harness>`, which defaults to `opencode`, the only harness:
 
-- `mise run opencode-sandbox`: starts a throwaway private OpenCode server, alone or around
-  a command.
-- `mise run opencode-turn`: runs one cheap-model turn inside the sandbox.
+- `mise run try sandbox`: starts a throwaway private OpenCode server, alone or around a
+  command.
+- `mise run try turn`: runs one cheap-model turn inside the sandbox.
 - `mise run test opencode`: checks one turn emits tool events on the private server's SSE
   stream, runs three guard turns (a guarded edit and an edit in the guard directory are
   denied; a shell command naming a guarded path asks), then runs the companion's live test
@@ -78,12 +79,12 @@ CI, because they need OpenCode and model credentials:
   seventh checks that a guard the companion writes denies the agent's edit and reaches the
   companion as a denied activity. Bare `mise run test` skips it.
 
-`mise run install` installs the companion with cargo, and `mise run try` opens an OpenCode
-TUI on the user's shared service with the reporter loaded. Both are for the user. Never
-run `install` without `CARGO_INSTALL_ROOT` pointing at a scratch dir, because it replaces
-the user's installed companion. Never run `try` except against the sandbox, from
-`$OPENCODE_SANDBOX_DIR`, as `docs/DEVELOPMENT.md` § Try it shows:
-`mise run opencode-sandbox -- sh -c 'cd "$OPENCODE_SANDBOX_DIR" && exec "$0" --server "$OPENCODE_SANDBOX_URL"' "$PWD/.mise/tasks/try"`.
+`mise run install` installs the companion with cargo, and `mise run try tui` opens an
+OpenCode TUI on the user's shared service with the reporter loaded. Both are for the user.
+Never run `install` without `CARGO_INSTALL_ROOT` pointing at a scratch dir, because it
+replaces the user's installed companion. Never run `try tui` except against the sandbox,
+from `$OPENCODE_SANDBOX_DIR`, as `docs/DEVELOPMENT.md` § Try it shows:
+`mise run try sandbox -- sh -c 'cd "$OPENCODE_SANDBOX_DIR" && exec "$0" tui --server "$OPENCODE_SANDBOX_URL"' "$PWD/.mise/tasks/try"`.
 
 ## Routing
 
@@ -117,7 +118,7 @@ edit!: Edit the repo
 When your change makes a doc wrong or incomplete, update that doc in the same change.
 `docs/agents/documentation-rules.md` says which doc covers what and how to edit each one.
 A new rule goes in this file until its area needs a rule file of its own. Add that file's
-exit to `## Routing` in the same change. `mise run docs-map` fails when a doc is missing
+exit to `## Routing` in the same change. `mise run preflight` fails when a doc is missing
 from the map.
 
 When your change lands a piece a doc names as forthcoming, run
@@ -131,7 +132,7 @@ changes a key binding or the `?` overlay, a config key or default, a CLI flag, e
 OpenCode plugin (`/filetree`, its keybind, plugin options or the guard file format), or
 what the badges and the feed show. Update that doc in the same change. A file that starts
 drawing, keying or configuring something a user doc describes joins the `USER_VISIBLE`
-table in `crates/xtask/src/docs_gate.rs` in the same change.
+table in `crates/xtask/src/commands/docs_gate.rs` in the same change.
 
 Apply `docs-not-needed` only when the change leaves every user doc accurate (a refactor, a
 test-only edit inside a gated file, a typo no doc quotes), with

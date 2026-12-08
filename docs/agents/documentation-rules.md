@@ -124,8 +124,8 @@ change with it. Its pointer file says when and how to edit it.
 - **`docs/agents/documentation-rules.md`**: this router and landscape, read by agents
   changing any doc. It holds one exit and one bullet per doc, and the paths the docs gate
   checks. Adding, removing or renaming a doc changes it, and so does a change to the
-  `USER_VISIBLE` table or `USER_DOCS` list in `crates/xtask/src/docs_gate.rs`. See
-  [documentation-rules](references/documentation-rules.md).
+  `USER_VISIBLE` table or `USER_DOCS` list in `crates/xtask/src/commands/docs_gate.rs`.
+  See [documentation-rules](references/documentation-rules.md).
 - **`docs/agents/rust-rules.md`**: rules for the Rust crates, read by agents changing
   `crates/`. It holds module seams, clocks and I/O, and the UI loop. A change to a seam
   also changes `docs/ARCHITECTURE.md`. See [agent-rules](references/agent-rules.md).
@@ -150,16 +150,16 @@ in `AGENTS.md` and move to a rule file once they need one.
 Adding, removing or renaming a doc updates, in the same change, its exit and bullet here,
 its pointer file under `references/` (the shared `references/agent-rules.md` for a rule
 file), and for a rule file its `AGENTS.md` exit. A doc under `docs/` that serves a new
-reader task also gets a row in `docs/README.md`. `mise run docs-map` fails until the
+reader task also gets a row in `docs/README.md`. `mise run preflight` fails until the
 bullet and pointer exist. It doesn't read either `router` fence, so add the exit here and
 the `AGENTS.md` `Load` step by hand.
 
 ## The docs gate
 
 The `docs gate` PR check keeps the user docs in step with the code. `xtask docs-gate`
-(`crates/xtask/src/docs_gate.rs`) reads the PR's changed paths and fails when one is
-user-visible and no user doc changed. Its `USER_VISIBLE` table is the source of truth, and
-a path is reported under the first entry it matches. It gates:
+(`crates/xtask/src/commands/docs_gate.rs`) reads the PR's changed paths and fails when one
+is user-visible and no user doc changed. Its `USER_VISIBLE` table is the source of truth,
+and a path is reported under the first entry it matches. It gates:
 
 - CLI flags: `crates/agent-filetree/src/cli.rs`
 - config keys and defaults: `crates/agent-filetree/src/config.rs`,

@@ -7,8 +7,8 @@ import "package://github.com/jdx/hk/releases/download/v2.15.0/hk@2.15.0#/Builtin
 //
 // Two mappings keep the mise tasks single-purpose:
 //   mise run format -> the `fix` hook   -> `formatters` (write mode)
-//   mise run lint   -> the `check` hook -> `formatters` + `linters` (read-only)
-// The `pre-commit` hook runs BOTH, so every commit stays formatted and clean.
+//   mise run lint   -> the `check` hook -> `linters` (read-only)
+// The `pre-commit` hook runs BOTH in fix mode, so every commit stays formatted and clean.
 //
 // Step keys use a uniform `Language(Action)  [[builtins.tool]]` scheme,
 // column-aligned on the bracket tag, so hk's per-run output reads consistently.
@@ -120,9 +120,9 @@ hooks {
     steps = formatters
   }
 
-  // `mise run lint` — formatters too, read-only, so it fails an unformatted file.
+  // `mise run lint` — linters only, read-only.
   ["check"] {
-    steps = allSteps
+    steps = linters
   }
 
   // `mise run test` on push. hk shows a step's stderr even when it passes, so the

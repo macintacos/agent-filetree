@@ -1,7 +1,0 @@
-#!/usr/bin/env bash
-#MISE description="Run one cheap-model OpenCode turn inside opencode-sandbox (local only)"
-#MISE raw_args=true
-
-set -euo pipefail
-
-exec cargo run -q --locked -p xtask -- opencode-turn "$@"

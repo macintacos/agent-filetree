@@ -19,7 +19,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
-      # Job-level so `mise run check`'s own `mise install` is authenticated too.
+      # Job-level so `mise run preflight`'s own `mise install` is authenticated too.
       MISE_GITHUB_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -29,4 +29,6 @@ jobs:
         with:
           # Only trunk saves: a PR's cache serves that PR alone and evicts trunk's.
           cache_save: ${{ github.event_name == 'push' }}
-      - run: mise run check
+      - run: mise run preflight
+      - name: Fail if the formatter changed a file
+        run: git diff --exit-code

@@ -20,18 +20,19 @@ mise run setup
 
 ## Everyday tasks
 
-- `mise run check` runs everything CI runs except the docs gate. Run it before you push.
-  The docs gate is a PR check that fails when a change to something a user sees updates
-  none of `README.md`, `docs/keys.md` and `docs/config.md`;
+- `mise run preflight` runs everything CI runs except the docs gate, formatting files as
+  it goes. Run it before you push, and commit what it changed. The docs gate is a PR check
+  that fails when a change to something a user sees updates none of `README.md`,
+  `docs/keys.md` and `docs/config.md`;
   [AGENTS.md § The docs gate](AGENTS.md#the-docs-gate) has the local command and the
   `docs-not-needed` label.
 - `mise run format` applies every formatter.
-- `mise run lint` runs every linter.
+- `mise run lint` runs every linter, and no formatter.
 - `mise run test` runs the Rust and Bun test suites and the try task's own tests.
 
 Never run tests, experiments or manual checks against your shared OpenCode service, the
-long-running server your own sessions connect to. `mise run opencode-sandbox` starts a
-private one; see
+long-running server your own sessions connect to. `mise run try sandbox` starts a private
+one; see
 [Running against a private OpenCode server](docs/DEVELOPMENT.md#running-against-a-private-opencode-server).
 
 The full task catalog, private OpenCode servers and fixtures are in

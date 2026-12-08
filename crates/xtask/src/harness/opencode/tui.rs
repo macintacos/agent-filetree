@@ -1,4 +1,4 @@
-//! `xtask try`: an `OpenCode` TUI with this repo's reporter loaded through
+//! `xtask try tui`: an `OpenCode` TUI with this repo's reporter loaded through
 //! `OPENCODE_CLI_CONFIG_CONTENT`.
 //!
 //! Unless the arguments pick another server (`--server <url>`, `--standalone`), the TUI
@@ -14,11 +14,11 @@ use std::{env, fs};
 
 use anyhow::Context;
 
-use crate::opencode;
+use crate::harness::opencode;
 
 /// The `opencode` command for `args`, run in `dir` with `repo`'s reporter loaded.
 #[must_use]
-pub fn command(repo: &Path, dir: &Path, args: &[OsString]) -> Command {
+fn command(repo: &Path, dir: &Path, args: &[OsString]) -> Command {
     let mut command = Command::new("opencode");
     command
         .args(args)
