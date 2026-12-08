@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use xtask::docs_map;
+use xtask::checks::docs_map;
 
 use crate::support::{add_bullet, docs_fixture, git, write};
 

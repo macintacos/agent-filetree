@@ -5,8 +5,9 @@ use std::process::ExitCode;
 
 use clap::ValueEnum;
 
+use crate::harness::opencode::live_test as opencode_test;
+use crate::plugins;
 use crate::step::{self, Step};
-use crate::{opencode_test, plugins};
 
 /// A suite `xtask test` can run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]

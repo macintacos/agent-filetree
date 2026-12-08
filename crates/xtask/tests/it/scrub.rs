@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use xtask::scrub;
+use xtask::checks::scrub;
 
 use crate::support::{docs_fixture, git, scrub_fixture, write};
 

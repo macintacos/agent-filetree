@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand, ValueEnum};
 
-use crate::test::Target;
+use crate::commands::test::Target;
 
 /// The logic behind the repo's mise tasks.
 #[derive(Debug, Parser)]

@@ -9,7 +9,7 @@ use std::process::{Child, Command, Output, Stdio};
 
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
-use xtask::opencode_sandbox::{Layout, guards_config};
+use xtask::harness::opencode::sandbox::{Layout, guards_config};
 
 use crate::support::stub;
 

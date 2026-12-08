@@ -18,8 +18,10 @@ use std::time::{Duration, Instant};
 use anyhow::Context;
 use serde_json::Value;
 
-use crate::opencode_sandbox::{self, Curl, Password, curl_config, directory_query};
-use crate::{opencode, opencode_turn};
+use crate::harness::opencode::sandbox::{
+    self as opencode_sandbox, Curl, Password, curl_config, directory_query,
+};
+use crate::harness::opencode::{self, turn as opencode_turn};
 
 const EVENT_TIMEOUT: Duration = Duration::from_secs(10);
 

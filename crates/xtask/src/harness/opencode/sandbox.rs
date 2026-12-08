@@ -363,7 +363,7 @@ fn command_env(
         ("OPENCODE_PASSWORD", password.expose().into()),
         (
             "OPENCODE_CLI_CONFIG_CONTENT",
-            crate::opencode::cli_config_content(repo).into(),
+            crate::harness::opencode::cli_config_content(repo).into(),
         ),
     ]
 }
@@ -465,7 +465,7 @@ fn child_status(status: ExitStatus) -> u8 {
 /// password or temp root cannot be set up. Later failures are reported and exit 1 after
 /// teardown.
 pub fn run(repo: &Path, command: &[OsString]) -> anyhow::Result<ExitCode> {
-    let version = crate::opencode::matching_cli_version()?;
+    let version = crate::harness::opencode::matching_cli_version()?;
     // The server, curl and the command inherit it, so whatever they write stays private.
     umask(Mode::S_IRWXG | Mode::S_IRWXO);
 

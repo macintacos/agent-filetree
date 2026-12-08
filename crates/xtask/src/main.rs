@@ -8,11 +8,13 @@ use std::process::ExitCode;
 
 use anyhow::Context;
 use clap::Parser;
+use xtask::checks::{docs_map, scrub};
 use xtask::cli::{Cli, Command, Harness, TryCommand};
-use xtask::{
-    docs_gate, docs_map, format, git, install, lint, opencode_sandbox, opencode_test,
-    opencode_turn, scrub, setup, step, test, r#try,
+use xtask::commands::{docs_gate, format, install, lint, setup, test};
+use xtask::harness::opencode::{
+    live_test as opencode_test, sandbox as opencode_sandbox, tui as r#try, turn as opencode_turn,
 };
+use xtask::{git, step};
 
 fn main() -> ExitCode {
     let cli = Cli::parse();

@@ -14,7 +14,7 @@ use std::{env, fs};
 
 use anyhow::Context;
 
-use crate::opencode;
+use crate::harness::opencode;
 
 /// The `opencode` command for `args`, run in `dir` with `repo`'s reporter loaded.
 #[must_use]

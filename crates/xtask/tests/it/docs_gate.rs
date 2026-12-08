@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use regex::Regex;
-use xtask::docs_gate::{USER_DOCS, USER_VISIBLE, glob, report, surface};
+use xtask::commands::docs_gate::{USER_DOCS, USER_VISIBLE, glob, report, surface};
 
 use crate::support::git;
 

@@ -1,6 +1,11 @@
 //! What `try tui` and `try sandbox` share: the version check that keeps them off a shared
 //! service running another version, and the reporter's CLI config.
 
+pub mod live_test;
+pub mod sandbox;
+pub mod tui;
+pub mod turn;
+
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::{env, fs, io, process};
