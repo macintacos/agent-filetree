@@ -1,7 +1,7 @@
 use std::env;
 use std::fs::{self, File};
 use std::io::{PipeReader, PipeWriter, Read, Write};
-use std::os::fd::{AsFd, AsRawFd};
+use std::os::fd::AsFd;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -67,11 +67,7 @@ impl Companion {
         };
         let pty = openpty(Some(&size), None).unwrap();
         // openpty leaves the master inheritable; a companion holding it could never see a hangup.
-        fcntl(
-            pty.master.as_raw_fd(),
-            FcntlArg::F_SETFD(FdFlag::FD_CLOEXEC),
-        )
-        .unwrap();
+        fcntl(&pty.master, FcntlArg::F_SETFD(FdFlag::FD_CLOEXEC)).unwrap();
         let mut command = Command::new(env!("CARGO_BIN_EXE_agent-filetree"));
         command
             .arg("--root")
