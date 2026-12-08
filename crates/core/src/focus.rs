@@ -3,7 +3,6 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 use crate::Agent;
 
@@ -38,7 +37,7 @@ pub fn channel_paths(dir: &Path, pane: &str) -> Option<ChannelPaths> {
     let name = if fits(&file_safe) {
         file_safe
     } else {
-        format!("{:x}", Sha256::digest(pane.as_bytes()))[..16].to_owned()
+        crate::sha256_hex(pane.as_bytes())[..16].to_owned()
     };
 
     fits(&name).then(|| ChannelPaths {

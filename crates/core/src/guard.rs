@@ -1,7 +1,6 @@
 //! The guard file, and `repo_key`, the key that names a worktree's guard file.
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 /// The guard file: the paths the agent must not touch in one worktree.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,5 +77,5 @@ impl From<GuardPath> for String {
 /// The key naming a worktree's guard file: the lowercase hex SHA-256 of the root path's UTF-8 bytes.
 #[must_use]
 pub fn repo_key(worktree_root: &str) -> String {
-    format!("{:x}", Sha256::digest(worktree_root.as_bytes()))
+    crate::sha256_hex(worktree_root.as_bytes())
 }
