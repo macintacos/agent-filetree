@@ -80,6 +80,12 @@ pub enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<OsString>,
     },
+    /// Run every check: docs-map, scrub, lint and test, in that order.
+    ///
+    /// Runs them in-process on the repository cargo runs in, stopping at the first that fails
+    /// and exiting with its status. Does not run setup, which `mise run check` runs first as
+    /// its dependency.
+    Check,
     /// Install the pinned tools, register the git hooks, and fetch the Rust and Bun
     /// dependencies.
     ///
@@ -214,6 +220,7 @@ mod tests {
     #[test]
     fn parses_the_argumentless_tasks() {
         for (name, command) in [
+            ("check", Command::Check),
             ("setup", Command::Setup),
             ("lint", Command::Lint),
             ("format", Command::Format),

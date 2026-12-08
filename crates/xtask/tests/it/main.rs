@@ -1,3 +1,4 @@
+mod check;
 mod docs_gate;
 mod docs_map;
 mod opencode_sandbox;

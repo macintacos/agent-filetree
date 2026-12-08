@@ -18,6 +18,7 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
 
     let (task, result) = match cli.command {
+        Command::Check => ("check", current_root().and_then(|root| run_check(&root))),
         Command::DocsGate => ("xtask", run_docs_gate()),
         Command::DocsMap => ("xtask", caller_dir().and_then(|dir| run_docs_map(&dir))),
         Command::Format => ("format", current_root().and_then(|root| format::run(&root))),
@@ -80,6 +81,25 @@ fn run_docs_map(dir: &Path) -> anyhow::Result<ExitCode> {
     } else {
         ExitCode::FAILURE
     })
+}
+
+/// Runs docs-map, scrub, lint and test on `root` in that order, stopping at the first that
+/// fails and returning its exit code.
+fn run_check(root: &Path) -> anyhow::Result<ExitCode> {
+    let steps: [fn(&Path) -> anyhow::Result<ExitCode>; 4] = [
+        run_docs_map,
+        |_| Ok(run_scrub()),
+        lint::run,
+        |root| test::run(root, &[]),
+    ];
+    for step in steps {
+        let code = step(root)?;
+        if code != ExitCode::SUCCESS {
+            return Ok(code);
+        }
+    }
+
+    Ok(ExitCode::SUCCESS)
 }
 
 fn run_docs_gate() -> anyhow::Result<ExitCode> {
