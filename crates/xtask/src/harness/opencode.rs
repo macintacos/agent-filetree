@@ -1,6 +1,8 @@
-//! What `try tui` and `try sandbox` share: the version check that keeps them off a shared
-//! service running another version, and the reporter's CLI config.
+//! The `opencode` harness: `try`'s `sandbox`, `turn` and `tui`, the `test opencode` target in
+//! `live_test`, and what they share — the server API `client`, the version check and the
+//! reporter's CLI config.
 
+mod client;
 pub mod live_test;
 pub mod sandbox;
 pub mod tui;

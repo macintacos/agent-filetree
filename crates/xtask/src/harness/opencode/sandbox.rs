@@ -5,12 +5,10 @@
 //! with the sandbox env and exits with its status (`128 + signal` when signalled, 127 when
 //! it cannot start). Teardown deletes only sessions under the project dir, SIGTERMs the
 //! server's group (never SIGKILL) and removes the temp root, exiting 1 when it leaves
-//! anything behind. `run`, `Sandbox`, `poll`, `teardown::stop_server` and `curl::Curl` do the
-//! I/O; every other function only computes. `server` holds the set-up, `teardown` the
-//! session sweep and the report, and `curl` the client the sandbox reaches the server with.
+//! anything behind. `server` holds the set-up and `teardown` the session sweep and the
+//! report; the sandbox reaches its server through the sibling `client` module.
 
 use std::ffi::OsString;
-use std::fmt::{self, Write as _};
 use std::io::{self, Read as _, Write as _};
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::ExitStatusExt;
@@ -25,43 +23,16 @@ use anyhow::Context;
 use nix::sys::stat::{Mode, umask};
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 
-mod curl;
 mod server;
 mod teardown;
 
-use curl::plugin_list_target;
-pub(crate) use curl::{Curl, curl_config, directory_query};
+use crate::harness::opencode;
+use crate::harness::opencode::client::{Api, Curl, Password, plugin_list_target};
 pub use server::{Layout, guards_config};
 use server::{
     command_env, guards_active, listening_url, serve_command, service_file_json, uuid_v4,
 };
-use teardown::{Api, Server, Teardown, delete_sessions, stop_server};
-
-/// The server password. Reach the string only through [`Password::expose`].
-pub(crate) struct Password(String);
-
-impl Password {
-    /// The password the sandbox's command reads from `OPENCODE_PASSWORD`.
-    pub(crate) fn new(password: String) -> Self {
-        Self(password)
-    }
-
-    /// The password as lowercase hex.
-    fn from_bytes(bytes: &[u8; 32]) -> Self {
-        Self(hex(bytes))
-    }
-
-    /// The password itself, for an env value, curl's stdin config or the service file.
-    fn expose(&self) -> &str {
-        &self.0
-    }
-}
-
-impl fmt::Debug for Password {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Password(<redacted>)")
-    }
-}
+use teardown::{Server, Teardown, delete_sessions, stop_server};
 
 /// `text` with the password replaced by `<redacted>`.
 fn redact(text: &str, password: &Password) -> String {
@@ -86,7 +57,7 @@ fn child_status(status: ExitStatus) -> u8 {
 /// password or temp root cannot be set up. Later failures are reported and exit 1 after
 /// teardown.
 pub fn run(repo: &Path, command: &[OsString]) -> anyhow::Result<ExitCode> {
-    let version = crate::harness::opencode::matching_cli_version()?;
+    let version = opencode::matching_cli_version()?;
     // The server, curl and the command inherit it, so whatever they write stays private.
     umask(Mode::S_IRWXG | Mode::S_IRWXO);
 
@@ -384,76 +355,13 @@ fn write_stderr(text: &str) {
     let _ = writeln!(io::stderr().lock(), "{text}");
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().fold(String::new(), |mut hex, byte| {
-        let _ = write!(hex, "{byte:02x}");
-        hex
-    })
-}
-
 #[cfg(test)]
 mod tests {
-
-    use std::ffi::OsStr;
-
-    use std::path::PathBuf;
-
-    use super::curl::curl_args;
     use super::*;
-
-    const DIR: &str = "/private/var/x y";
-
-    fn password() -> Password {
-        Password::from_bytes(&[0xab; 32])
-    }
-
-    fn layout() -> Layout {
-        let root = PathBuf::from("/tmp/root");
-        Layout {
-            config_home: root.join("config"),
-            state_home: root.join("state"),
-            project_dir: PathBuf::from(DIR),
-            log: root.join("server.log"),
-            config_file: root.join("config/opencode/opencode.jsonc"),
-            service_file: root.join("state/opencode/service.json"),
-            root,
-        }
-    }
-
-    #[test]
-    fn the_password_stays_out_of_argv() {
-        let password = password();
-        let command = serve_command(&layout(), &password);
-
-        assert_eq!(
-            command.get_args().collect::<Vec<_>>(),
-            ["serve", "--port", "0"]
-        );
-        let envs: Vec<_> = command.get_envs().collect();
-        assert!(envs.contains(&(
-            OsStr::new("OPENCODE_SERVER_PASSWORD"),
-            Some(OsStr::new(password.expose()))
-        )));
-        for removed in [
-            "OPENCODE_PASSWORD",
-            "OPENCODE_CONFIG",
-            "OPENCODE_CONFIG_CONTENT",
-            "OPENCODE_CONFIG_DIR",
-        ] {
-            assert!(envs.contains(&(OsStr::new(removed), None)), "{removed}");
-        }
-        assert!(
-            !curl_args("GET", "http://127.0.0.1:1/x")
-                .iter()
-                .any(|arg| arg.contains(password.expose()))
-        );
-        assert!(curl_config(&password).contains(password.expose()));
-        assert!(!format!("{password:?}").contains(password.expose()));
-    }
 
     #[test]
     fn redact_hides_every_copy_of_the_password() {
-        let pw = password();
+        let pw = Password::from_bytes(&[0xab; 32]);
         let text = format!("a {} b {}", pw.expose(), pw.expose());
 
         assert_eq!(redact(&text, &pw), "a <redacted> b <redacted>");
@@ -463,13 +371,5 @@ mod tests {
     fn child_status_maps_a_signal_to_128_plus_it() {
         assert_eq!(child_status(ExitStatus::from_raw(3 << 8)), 3);
         assert_eq!(child_status(ExitStatus::from_raw(2)), 130);
-    }
-
-    #[test]
-    fn a_password_is_64_hex_characters() {
-        let pw = Password::from_bytes(&[0xab; 32]);
-
-        assert_eq!(pw.expose().len(), 64);
-        assert!(pw.expose().chars().all(|c| c == 'a' || c == 'b'));
     }
 }

@@ -18,7 +18,8 @@ use std::time::{Duration, Instant};
 use anyhow::Context;
 use serde_json::Value;
 
-use crate::harness::opencode::sandbox::{self, Curl, Password, curl_config, directory_query};
+use crate::harness::opencode::client::{Curl, Password, curl_config, directory_query};
+use crate::harness::opencode::sandbox;
 use crate::harness::opencode::{self, turn};
 
 const EVENT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -182,7 +183,7 @@ fn check_credentials(sandbox: &SandboxEnv) -> anyhow::Result<()> {
 }
 
 fn first_turn(sandbox: &SandboxEnv, events: &mut Events) -> anyhow::Result<()> {
-    let output = turn(
+    let output = run_turn(
         sandbox,
         "Read note.txt with your read tool and reply with only the word in it.",
     )?;
@@ -275,7 +276,7 @@ fn guard_checks(sandbox: &SandboxEnv, events: &mut Events) -> anyhow::Result<()>
 /// One guard turn's session id and NDJSON. A failed turn is only noted: a denied tool or an
 /// auto-rejected ask may fail it, and the event stream is the check.
 fn guard_turn(sandbox: &SandboxEnv, name: &str, prompt: &str) -> anyhow::Result<(String, String)> {
-    let output = turn(sandbox, prompt)?;
+    let output = run_turn(sandbox, prompt)?;
     let ndjson = String::from_utf8_lossy(&output.stdout).into_owned();
     if !output.status.success() {
         let code = output
@@ -308,7 +309,7 @@ fn live_tests(root: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn turn(sandbox: &SandboxEnv, prompt: &str) -> anyhow::Result<Output> {
+fn run_turn(sandbox: &SandboxEnv, prompt: &str) -> anyhow::Result<Output> {
     let mut command = turn::command(
         Some(OsStr::new(&sandbox.url)),
         Some(sandbox.dir.as_os_str()),

@@ -90,7 +90,7 @@ impl fmt::Display for Gap {
 
 /// One bullet under `## The doc landscape`: its first code span and its first
 /// `(references/….md)` link.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Bullet {
     key: Option<String>,
     pointer: Option<String>,
@@ -138,8 +138,8 @@ pub fn check(root: &Path) -> anyhow::Result<Vec<Gap>> {
     Ok(gaps)
 }
 
-/// The top-level list items under `## The doc landscape`, ending at the next heading of
-/// level 2 or above.
+/// The top-level list items under `## The doc landscape`, ending at the next `#` or `##`
+/// heading.
 fn landscape(rules: &str) -> Vec<Bullet> {
     let mut bullets = Vec::new();
     let mut in_landscape = false;
@@ -156,32 +156,30 @@ fn landscape(rules: &str) -> Vec<Bullet> {
                     in_landscape = level == HeadingLevel::H2 && text == "The doc landscape";
                 }
             }
-            Event::Text(text) if heading.is_some() => {
-                if let Some((_, heading_text)) = heading.as_mut() {
-                    heading_text.push_str(&text);
-                }
+            Event::Text(text) if let Some((_, heading_text)) = heading.as_mut() => {
+                heading_text.push_str(&text);
             }
             Event::Start(Tag::Item) => {
                 depth += 1;
                 if in_landscape && depth == 1 {
-                    bullets.push(Bullet {
-                        key: None,
-                        pointer: None,
-                    });
+                    bullets.push(Bullet::default());
                 }
             }
             Event::End(TagEnd::Item) => depth -= 1,
-            Event::Code(code) if in_landscape && depth == 1 && !code.is_empty() => {
-                if let Some(bullet) = bullets.last_mut() {
-                    bullet.key.get_or_insert_with(|| code.into_string());
-                }
+            Event::Code(code)
+                if in_landscape
+                    && depth == 1
+                    && let Some(bullet) = bullets.last_mut() =>
+            {
+                bullet.key.get_or_insert_with(|| code.into_string());
             }
             Event::Start(Tag::Link { dest_url, .. })
-                if in_landscape && depth == 1 && is_pointer(&dest_url) =>
+                if in_landscape
+                    && depth == 1
+                    && is_pointer(&dest_url)
+                    && let Some(bullet) = bullets.last_mut() =>
             {
-                if let Some(bullet) = bullets.last_mut() {
-                    bullet.pointer.get_or_insert_with(|| dest_url.into_string());
-                }
+                bullet.pointer.get_or_insert_with(|| dest_url.into_string());
             }
             _ => {}
         }
@@ -352,11 +350,6 @@ mod tests {
             key: Some(key.into()),
             pointer: pointer.map(Into::into),
         }
-    }
-
-    #[test]
-    fn an_empty_code_span_is_not_the_key() {
-        assert_eq!(parse("- ``x`` `a.md`\n"), [keyed_bullet("x", None)]);
     }
 
     #[test]

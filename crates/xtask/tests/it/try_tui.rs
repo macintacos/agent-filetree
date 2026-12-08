@@ -1,4 +1,4 @@
-//! `xtask try` against stub `opencode` and `agent-filetree` binaries in a cleared environment.
+//! `xtask try tui` against stub `opencode` and `agent-filetree` binaries in a cleared environment.
 
 use std::fs;
 use std::path::{Path, PathBuf};

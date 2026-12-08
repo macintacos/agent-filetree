@@ -19,4 +19,4 @@ How to edit it:
 - Name each new crate (`crates/<name>`) and plugin (`plugins/opencode/<name>`) literally:
   `mise run preflight` fails until the map names every one.
 
-After the edit, run `mise run preflight` and `mise run lint`.
+After the edit, run `mise run preflight`.

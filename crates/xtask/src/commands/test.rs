@@ -22,7 +22,7 @@ pub enum Target {
 }
 
 impl Target {
-    /// Whether bare `xtask test` (so `check`, CI and the `pre-push` hook) runs this target.
+    /// Whether bare `xtask test` (so `preflight`, CI and the `pre-push` hook) runs this target.
     /// `opencode` is left out because it needs `OpenCode` and model credentials.
     const fn runs_by_default(self) -> bool {
         match self {

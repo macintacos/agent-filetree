@@ -414,7 +414,8 @@ not depend on it, so `cargo install --path crates/agent-filetree` never builds i
 - `harness/` holds one module per agent harness `try` drives. `harness/opencode.rs` holds
   what the OpenCode commands share, and `harness/opencode/` its `sandbox`, `turn`, `tui`
   and `live_test` (the `test opencode` target).
-- `git.rs`, `plugins.rs` and `step.rs` are the shared runners.
+- `git.rs`, `plugins.rs` and `step.rs` are the shared helpers: git calls, the plugin list
+  and the step runner.
 
 Each module keeps its unit tests at its foot. Tests of the binary, where a command has CLI
 behaviour, live in a module named after it under `tests/it/`.
@@ -487,11 +488,11 @@ mapping of docs-map's gaps and scrub's hits to exit codes.
 
 To add a subcommand, add a `cli::Command` variant, a `src/commands/<name>.rs` with its
 entry point and unit tests, a `mod <name>;` line in `src/commands.rs` (`pub mod` only when
-`tests/it` or another module uses it), an arm in `commands::run` that calls it, binary
-tests under `tests/it/` when it has CLI behaviour, and a `.mise/tasks/<name>` like the
-file above, with its own description and subcommand. Logic a second command or a harness
-shares goes in its own module beside the runners, not under `commands/`. A ported task's
-bash tests become Rust tests, and its `xtask test` target goes.
+`tests/it` or a module outside `commands` uses it), an arm in `commands::run` that calls
+it, binary tests under `tests/it/` when it has CLI behaviour, and a `.mise/tasks/<name>`
+like the file above, with its own description and subcommand. Logic a second command or a
+harness shares goes in its own module beside the runners, not under `commands/`. A ported
+task's bash tests become Rust tests, and its `xtask test` target goes.
 
 `try` takes a subcommand, `sandbox`, `turn` or `tui`, and each takes
 `-t`/`--target <harness>`. `cli::Harness` lists the harnesses; `opencode`, the only one,
@@ -510,12 +511,15 @@ the repo, where cargo would find no workspace and rustup no `rust-toolchain.toml
 own place, so the turn's NDJSON is its only stdout.
 
 `try sandbox` shares `src/harness/opencode.rs`, the version check and reporter config,
-with `try tui`, which lives in `src/harness/opencode/tui.rs`. Its pure core sits apart
-from its shell (processes and signals, in `sandbox.rs`), in three child modules under
-`sandbox/`: `server.rs`, the set-up (the layout, the server's command and env, the guards
-config, the service-file JSON); `teardown.rs`, the session sweep, stopping the server and
-the teardown report; and `curl.rs`, the client with the credentials on stdin. Teardown
-reaches the server through the `Api` trait, so tests fake the server in process.
+with `try tui`, which lives in `src/harness/opencode/tui.rs`. `sandbox.rs` starts the
+server and handles signals, and its two child modules under `sandbox/` split by concern:
+`server.rs`, the set-up (the layout, the server's command and env, the guards config, the
+service-file JSON), where only `Layout::create` touches disk; and `teardown.rs`, the
+session sweep and the teardown report, where only `stop_server` signals. The OpenCode
+server API client, `src/harness/opencode/client.rs`, is shared by `sandbox` and
+`live_test`: it holds `Password`, `Curl`, the `Api` trait, the curl config with the
+credentials on stdin, and the target builders, and only `Curl::call` spawns. Teardown
+reaches the server through `Api`, so tests fake the server in process.
 
 `test opencode` reads the shared service file, runs the hidden `opencode-checks`
 subcommand as `try sandbox`'s command, and fails when the file's bytes changed.

@@ -37,7 +37,7 @@ pub enum Command {
     ///
     /// Local only: needs the harness's CLI and model credentials.
     Try {
-        /// The directory to run in; the task passes the caller's
+        /// The caller's directory, where `tui` opens; the task passes it
         #[arg(long)]
         dir: PathBuf,
         /// The harness to drive
@@ -49,10 +49,10 @@ pub enum Command {
     /// Run every step before a push: docs-map, scrub, format, lint and test, in that order.
     ///
     /// Runs them on the repository cargo runs in, stopping at the first that fails and exiting
-    /// with its status. docs-map prints one "docs-map: <gap>" line per gap that every doc,
-    /// pointer file, crate and plugin is on the doc landscape. scrub checks every fixture under
-    /// tests/fixtures/ for home paths, email addresses, Authorization headers, password values,
-    /// git remote URLs and each non-blank line of .scrub-patterns at the root of the main
+    /// with its status. docs-map checks that every doc, pointer file, crate and plugin is on the
+    /// doc landscape, printing one "docs-map: <gap>" line per gap. scrub checks every fixture
+    /// under tests/fixtures/ for home paths, email addresses, Authorization headers, password
+    /// values, git remote URLs and each non-blank line of .scrub-patterns at the root of the main
     /// checkout, printing one "scrub: <path>:<line>: <class>" line per match, never the matched
     /// text, and exiting 1, or a "scrub: <error>" line and exiting 2. format rewrites files
     /// through `hk fix --all --no-stage`. Does not run setup, which `mise run preflight` runs
@@ -76,6 +76,27 @@ pub enum Command {
     /// `$CARGO_INSTALL_ROOT/bin`), then prints each plugin's directory and the config it
     /// belongs in.
     Install,
+}
+
+impl Command {
+    /// The prefix of this command's error messages.
+    #[must_use]
+    pub const fn label(&self) -> &'static str {
+        match self {
+            Self::DocsGate | Self::Test { .. } => "xtask",
+            Self::OpencodeChecks => "test opencode",
+            Self::Preflight => "preflight",
+            Self::Setup => "setup",
+            Self::Lint => "lint",
+            Self::Format => "format",
+            Self::Install => "install",
+            Self::Try { command, .. } => match command {
+                TryCommand::Sandbox { .. } => "try sandbox",
+                TryCommand::Turn { .. } => "try turn",
+                TryCommand::Tui { .. } => "try tui",
+            },
+        }
+    }
 }
 
 /// The agent harness a `try` subcommand drives.
@@ -310,6 +331,30 @@ mod tests {
                 command
             );
             assert!(Cli::try_parse_from(["xtask", name, "extra"]).is_err());
+        }
+    }
+
+    #[test]
+    fn labels_name_the_task_in_error_messages() {
+        let try_ = |command| Command::Try {
+            dir: PathBuf::new(),
+            target: Harness::Opencode,
+            command,
+        };
+        for (command, label) in [
+            (Command::DocsGate, "xtask"),
+            (Command::OpencodeChecks, "test opencode"),
+            (Command::Test { targets: vec![] }, "xtask"),
+            (Command::Preflight, "preflight"),
+            (Command::Setup, "setup"),
+            (Command::Lint, "lint"),
+            (Command::Format, "format"),
+            (Command::Install, "install"),
+            (try_(TryCommand::Sandbox { command: vec![] }), "try sandbox"),
+            (try_(TryCommand::Turn { args: vec![] }), "try turn"),
+            (try_(TryCommand::Tui { args: vec![] }), "try tui"),
+        ] {
+            assert_eq!(command.label(), label);
         }
     }
 

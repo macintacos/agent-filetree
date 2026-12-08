@@ -51,7 +51,8 @@ scrubs every fixture under `tests/fixtures/` for personal data, applies every fo
 and runs `lint` and `test`. Commit what the formatter changed. The tasks also run alone:
 
 - `mise run setup`: builds `xtask`, installs the pinned tools, registers the git hooks,
-  and fetches the Rust and Bun dependencies. It needs only mise and rustup.
+  and fetches the Rust and Bun dependencies. It needs only mise and rustup. It skips
+  itself while its inputs are unchanged; `mise run --force setup` reruns it.
 - `mise run lint`: runs every linter, and no formatter, through hk, the repo's git-hook
   and lint runner.
 - `mise run format`: applies every formatter, including rumdl's Markdown reflow.

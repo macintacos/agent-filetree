@@ -7,10 +7,11 @@ use xtask::cli::Cli;
 use xtask::commands;
 
 fn main() -> ExitCode {
-    let (task, result) = commands::run(Cli::parse().command);
+    let command = Cli::parse().command;
+    let label = command.label();
 
-    result.unwrap_or_else(|err| {
-        eprintln!("{task}: {err:#}");
+    commands::run(command).unwrap_or_else(|err| {
+        eprintln!("{label}: {err:#}");
         ExitCode::FAILURE
     })
 }

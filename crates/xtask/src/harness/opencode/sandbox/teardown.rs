@@ -11,7 +11,7 @@ use nix::errno::Errno;
 use nix::sys::signal::{Signal, killpg};
 use nix::unistd::Pid;
 
-use super::curl::session_list_target;
+use crate::harness::opencode::client::{Api, session_list_target};
 
 const STOP_TIMEOUT: Duration = Duration::from_secs(10);
 const STOP_POLL: Duration = Duration::from_millis(100);
@@ -49,16 +49,6 @@ pub(super) fn session_ids(list_json: &str, project_dir: &Path) -> anyhow::Result
         .collect()
 }
 
-/// The sandbox server's HTTP API, as teardown uses it. Each call fails when the request
-/// fails or answers an error status.
-pub(super) trait Api {
-    /// The body of a `GET` of `target`.
-    fn get(&self, target: &str) -> anyhow::Result<String>;
-
-    /// `DELETE`s `target`.
-    fn delete(&self, target: &str) -> anyhow::Result<()>;
-}
-
 /// What a session sweep did: how many sessions it deleted, and why it stopped short.
 #[derive(Debug)]
 pub(super) struct Sweep {
@@ -66,7 +56,7 @@ pub(super) struct Sweep {
     pub(super) failure: Option<anyhow::Error>,
 }
 
-pub(super) const SWEEP_ROUNDS: usize = 5;
+const SWEEP_ROUNDS: usize = 5;
 
 /// Deletes every session under `project_dir`, re-listing since the list is paged, for up
 /// to five rounds.

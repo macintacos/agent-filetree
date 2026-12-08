@@ -27,5 +27,5 @@ How to edit it:
 `mise run preflight` checks that every doc has a bullet, each bullet has a backticked key
 naming a path that exists and a pointer link that resolves, every pointer file is linked,
 and every crate and plugin is named in `docs/ARCHITECTURE.md`. It doesn't read either
-`router` fence, so add exits and `AGENTS.md` `Load` steps by hand. Run it, then
-`mise run lint`, after the edit.
+`router` fence, so add exits and `AGENTS.md` `Load` steps by hand. After the edit, run
+`mise run preflight`.

@@ -1,3 +1,3 @@
-//! The agent harnesses `try` drives, one module each.
+//! The agent harnesses `try` and `test opencode` drive, one module each.
 
 pub mod opencode;

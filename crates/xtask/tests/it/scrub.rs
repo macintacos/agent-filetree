@@ -4,11 +4,11 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 use xtask::checks::scrub;
 
-use crate::support::{docs_fixture, git, scrub_fixture, write};
+use crate::support::{self, docs_fixture, git, scrub_fixture, write};
 
 const SECRETS: &[&str] = &[
     "zzplanthost",
@@ -35,11 +35,7 @@ fn hits(dir: &Path) -> Vec<String> {
 /// Runs `xtask preflight` in `dir`, asserting it prints nothing to stdout and never echoes a
 /// planted pattern or matched text.
 fn preflight(dir: &Path) -> Output {
-    let output = Command::new(env!("CARGO_BIN_EXE_xtask"))
-        .arg("preflight")
-        .current_dir(dir)
-        .output()
-        .unwrap();
+    let output = support::preflight(dir);
 
     assert!(output.stdout.is_empty(), "stdout: {output:?}");
     assert_no_secret(&String::from_utf8_lossy(&output.stderr));
@@ -265,7 +261,12 @@ fn errors_outside_a_repo() {
         r#"{"location":"/work/repo"}"#,
     );
 
-    assert!(scrub::check(temp.path()).is_err());
+    let err = scrub::check(temp.path()).unwrap_err();
+
+    assert!(
+        format!("{err:#}").starts_with("git ls-files ") && format!("{err:#}").contains(" failed ("),
+        "{err:#}"
+    );
 }
 
 #[test]

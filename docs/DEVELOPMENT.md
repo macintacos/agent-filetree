@@ -165,7 +165,7 @@ Its companion-written guard test then guards a file through `guards::open` and
 with the plugin's reason. Last, it checks your shared service file is unchanged. It fails
 before starting anything when `opencode` is not on `PATH`, and before the first turn when
 the turn model's provider has no credentials in your OpenCode data dir. It spends seven
-model turns, so bare `mise run test`, `check` and CI skip it.
+model turns, so bare `mise run test`, `preflight` and CI skip it.
 
 The companion reads the default service file,
 `${XDG_STATE_HOME:-~/.local/state}/opencode/service.json`. Its `--service-file <path>`

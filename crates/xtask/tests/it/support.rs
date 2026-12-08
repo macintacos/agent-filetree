@@ -77,6 +77,15 @@ pub fn scrub_fixture() -> tempfile::TempDir {
     temp
 }
 
+/// Runs `xtask preflight` in `dir`.
+pub fn preflight(dir: &Path) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .arg("preflight")
+        .current_dir(dir)
+        .output()
+        .unwrap()
+}
+
 /// Writes `contents` to `path` under `root`, creating its parent directories.
 pub fn write(root: &Path, path: &str, contents: &str) {
     let path = root.join(path);

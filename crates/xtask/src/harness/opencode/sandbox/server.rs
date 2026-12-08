@@ -1,4 +1,4 @@
-//! The pure server set-up: the sandbox layout, the serve command, the guards config, the
+//! The server set-up: the sandbox layout, the serve command, the guards config, the
 //! command env and the service-file JSON.
 
 use std::ffi::OsString;
@@ -9,7 +9,9 @@ use std::process::{Command, Stdio};
 
 use anyhow::Context;
 
-use super::{Password, hex, write_private};
+use super::write_private;
+use crate::harness::opencode;
+use crate::harness::opencode::client::{Password, hex};
 
 /// `bytes` as a lowercase version-4 UUID.
 pub(super) fn uuid_v4(mut bytes: [u8; 16]) -> String {
@@ -130,7 +132,7 @@ pub(super) fn listening_url(log: &str) -> Option<&str> {
 }
 
 // keep in sync with id in plugins/opencode/guards/index.ts
-pub(super) const GUARDS_ID: &str = "agent-filetree-guards";
+const GUARDS_ID: &str = "agent-filetree-guards";
 
 /// Whether `/api/plugin`'s answer lists the guards plugin as active.
 pub(super) fn guards_active(plugins_json: &str) -> bool {
@@ -184,7 +186,7 @@ pub(super) fn command_env(
         ("OPENCODE_PASSWORD", password.expose().into()),
         (
             "OPENCODE_CLI_CONFIG_CONTENT",
-            crate::harness::opencode::cli_config_content(repo).into(),
+            opencode::cli_config_content(repo).into(),
         ),
     ]
 }
@@ -229,6 +231,30 @@ mod tests {
             OsStr::new("XDG_STATE_HOME"),
             Some(OsStr::new("/tmp/root/state"))
         )));
+    }
+
+    #[test]
+    fn the_password_stays_out_of_argv() {
+        let password = password();
+        let command = serve_command(&layout(), &password);
+
+        assert_eq!(
+            command.get_args().collect::<Vec<_>>(),
+            ["serve", "--port", "0"]
+        );
+        let envs: Vec<_> = command.get_envs().collect();
+        assert!(envs.contains(&(
+            OsStr::new("OPENCODE_SERVER_PASSWORD"),
+            Some(OsStr::new(password.expose()))
+        )));
+        for removed in [
+            "OPENCODE_PASSWORD",
+            "OPENCODE_CONFIG",
+            "OPENCODE_CONFIG_CONTENT",
+            "OPENCODE_CONFIG_DIR",
+        ] {
+            assert!(envs.contains(&(OsStr::new(removed), None)), "{removed}");
+        }
     }
 
     #[test]
