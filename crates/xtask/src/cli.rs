@@ -17,12 +17,6 @@ pub struct Cli {
 /// An `xtask` subcommand.
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum Command {
-    /// Check every doc, pointer file, crate and plugin is on the docs map.
-    ///
-    /// Prints nothing and exits 0 when the map is complete; otherwise prints one
-    /// "docs-map: <gap>" line per gap to stderr and exits 1. Untracked docs count;
-    /// the router fences are not read.
-    DocsMap,
     /// Fail a pull request that changes a user-visible path but no user doc.
     ///
     /// Reads the changed paths on stdin, one per line, and the PR's labels from `PR_LABELS` as
@@ -31,16 +25,6 @@ pub enum Command {
     /// exits 1. Exits 1 with an "xtask:" line on stderr when stdin can't be read or
     /// `PR_LABELS` isn't a JSON array of strings.
     DocsGate,
-    /// Check every fixture under tests/fixtures/ is free of personal data.
-    ///
-    /// Checks every tracked or untracked regular file under tests/fixtures/ of the repository
-    /// it runs in for home paths, email addresses, Authorization headers, password values, git
-    /// remote URLs and each non-blank line of .scrub-patterns at the root of the main checkout,
-    /// trimmed, as a fixed string, all case-insensitively. Prints nothing and exits 0 when none
-    /// matches; otherwise prints one "scrub: <path>:<line>: <class>" line per match to stderr,
-    /// never the matched text, and exits 1. Exits 2 outside a git repo, with no fixtures, when
-    /// git fails, or when a fixture or .scrub-patterns can't be read as text.
-    Scrub,
     /// Start a throwaway private `OpenCode` server with the guards plugin loaded.
     ///
     /// Prints where the server is. With no command, waits for Ctrl-C, SIGTERM or SIGHUP and
@@ -83,12 +67,18 @@ pub enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<OsString>,
     },
-    /// Run every check: docs-map, scrub, lint and test, in that order.
+    /// Run every step before a push: docs-map, scrub, format, lint and test, in that order.
     ///
-    /// Runs them in-process on the repository cargo runs in, stopping at the first that fails
-    /// and exiting with its status. Does not run setup, which `mise run check` runs first as
-    /// its dependency.
-    Check,
+    /// Runs them on the repository cargo runs in, stopping at the first that fails and exiting
+    /// with its status. docs-map prints one "docs-map: <gap>" line per gap that every doc,
+    /// pointer file, crate and plugin is on the doc landscape. scrub checks every fixture under
+    /// tests/fixtures/ for home paths, email addresses, Authorization headers, password values,
+    /// git remote URLs and each non-blank line of .scrub-patterns at the root of the main
+    /// checkout, printing one "scrub: <path>:<line>: <class>" line per match, never the matched
+    /// text, and exiting 1, or a "scrub: <error>" line and exiting 2. format rewrites files
+    /// through `hk fix --all --no-stage`. Does not run setup, which `mise run preflight` runs
+    /// first as its dependency.
+    Preflight,
     /// Install the pinned tools, register the git hooks, and fetch the Rust and Bun
     /// dependencies.
     ///
@@ -96,7 +86,7 @@ pub enum Command {
     /// --locked`, then `bun install --frozen-lockfile` in each plugin under plugins/opencode,
     /// stopping at the first that fails and exiting with its status.
     Setup,
-    /// Check formatting and lint rules, read-only, through `hk check --all`.
+    /// Run the linters, read-only, through `hk check --all`.
     Lint,
     /// Format all files, formatters only, through `hk fix --all --no-stage`.
     Format,
@@ -124,24 +114,10 @@ mod tests {
     }
 
     #[test]
-    fn parses_docs_map() {
-        let cli = Cli::try_parse_from(["xtask", "docs-map"]).unwrap();
-
-        assert_eq!(cli.command, Command::DocsMap);
-    }
-
-    #[test]
     fn parses_docs_gate() {
         let cli = Cli::try_parse_from(["xtask", "docs-gate"]).unwrap();
 
         assert_eq!(cli.command, Command::DocsGate);
-    }
-
-    #[test]
-    fn parses_scrub() {
-        let cli = Cli::try_parse_from(["xtask", "scrub"]).unwrap();
-
-        assert_eq!(cli.command, Command::Scrub);
     }
 
     #[test]
@@ -240,7 +216,7 @@ mod tests {
     #[test]
     fn parses_the_argumentless_tasks() {
         for (name, command) in [
-            ("check", Command::Check),
+            ("preflight", Command::Preflight),
             ("setup", Command::Setup),
             ("lint", Command::Lint),
             ("format", Command::Format),

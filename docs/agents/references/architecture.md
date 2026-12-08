@@ -17,6 +17,6 @@ How to edit it:
   the other sections as they are. The epic lands as stacked PRs, so a rewrite here
   conflicts with every PR above yours.
 - Name each new crate (`crates/<name>`) and plugin (`plugins/opencode/<name>`) literally:
-  `mise run docs-map` fails until the map names every one.
+  `mise run preflight` fails until the map names every one.
 
-After the edit, run `mise run docs-map` and `mise run lint`.
+After the edit, run `mise run preflight` and `mise run lint`.

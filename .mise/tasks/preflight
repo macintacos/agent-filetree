@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+#MISE description="Run every step before a push: set up, then docs-map, scrub, format, lint and test"
+#MISE depends=["setup"]
+#MISE raw_args=true
+
+set -euo pipefail
+
+exec cargo run -q --locked -p xtask -- preflight "$@"

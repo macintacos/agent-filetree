@@ -150,7 +150,7 @@ in `AGENTS.md` and move to a rule file once they need one.
 Adding, removing or renaming a doc updates, in the same change, its exit and bullet here,
 its pointer file under `references/` (the shared `references/agent-rules.md` for a rule
 file), and for a rule file its `AGENTS.md` exit. A doc under `docs/` that serves a new
-reader task also gets a row in `docs/README.md`. `mise run docs-map` fails until the
+reader task also gets a row in `docs/README.md`. `mise run preflight` fails until the
 bullet and pointer exist. It doesn't read either `router` fence, so add the exit here and
 the `AGENTS.md` `Load` step by hand.
 

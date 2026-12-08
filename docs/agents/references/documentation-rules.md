@@ -24,7 +24,7 @@ How to edit it:
 - Add a pointer file for the new doc, or link the shared `references/agent-rules.md` for a
   rule file.
 
-`mise run docs-map` checks that every doc has a bullet, each bullet has a backticked key
+`mise run preflight` checks that every doc has a bullet, each bullet has a backticked key
 naming a path that exists and a pointer link that resolves, every pointer file is linked,
 and every crate and plugin is named in `docs/ARCHITECTURE.md`. It doesn't read either
 `router` fence, so add exits and `AGENTS.md` `Load` steps by hand. Run it, then

@@ -23,4 +23,4 @@ How to edit one:
   bullet in `docs/agents/documentation-rules.md`. Every rule file's bullet links this
   pointer.
 
-After the edit, run `mise run docs-map` and `mise run lint`.
+After the edit, run `mise run preflight` and `mise run lint`.

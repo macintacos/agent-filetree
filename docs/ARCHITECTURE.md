@@ -402,7 +402,7 @@ is a workspace member, so `cargo test --workspace` and clippy cover it; the comp
 not depend on it, so `cargo install --path crates/agent-filetree` never builds it; and
 `publish = false` blocks an accidental `cargo publish`. `src/main.rs` parses `Cli` from
 `src/cli.rs`, works out the directories a subcommand needs, and prints its result; each
-subcommand's logic lives in a module named after it (`docs-map` in `src/docs_map.rs`),
+subcommand's logic lives in a module named after it (`docs-gate` in `src/docs_gate.rs`),
 with its unit tests at its foot, and tests of the binary, where it has CLI behaviour, in a
 module of the same name under `tests/it/`.
 
@@ -410,30 +410,30 @@ A task forwards to its subcommand in one `exec` line:
 
 ```bash
 #!/usr/bin/env bash
-#MISE description="Check every doc, pointer file, crate and plugin is on the docs map"
+#MISE description="Run the linters (read-only)"
 #MISE raw_args=true
 
 set -euo pipefail
 
-exec cargo run -q --locked -p xtask -- docs-map "$@"
+exec cargo run -q --locked -p xtask -- lint "$@"
 ```
 
 `raw_args` hands every argument, `--help` included, to `xtask`. mise runs a task from the
 repo root wherever it is invoked, so cargo reads the repo's `rust-toolchain.toml` and
-cargo config, and rebuilds `xtask` only when its source changed. The caller's own
-directory reaches `main` in `MISE_ORIGINAL_CWD`; without it (a bare `cargo run`), `main`
-uses its own working directory. A nested `mise run` resets it to the repo root. `setup`
-forwards the same way, so its `cargo run` builds `xtask`, and on a fresh clone installs
-the pinned toolchain through rustup, before `xtask setup` runs.
+cargo config, and rebuilds `xtask` only when its source changed. `setup` forwards the same
+way, so its `cargo run` builds `xtask`, and on a fresh clone installs the pinned toolchain
+through rustup, before `xtask setup` runs.
 
-`docs-map` checks the repository around the caller's directory. Every git call `xtask`
-makes drops every inherited `GIT_*` variable, so a hook's `GIT_DIR` cannot point git at
-another repository.
+Every git call `xtask` makes drops every inherited `GIT_*` variable, so a hook's `GIT_DIR`
+cannot point git at another repository.
 
-`scrub` checks the fixtures of the repository cargo runs in, as `test` does, so
-`mise -C <repo> run scrub` works from any directory. It matches in Rust rather than
-through `git grep`, so no `.scrub-patterns` entry reaches an argument list or an error
-message, and it exits 2 on an error where a match exits 1.
+`src/docs_map.rs` checks every doc, pointer file, crate and plugin is on the doc
+landscape, which it reads from `docs/agents/documentation-rules.md` with `pulldown-cmark`,
+so a `##` line in a code block is no heading and a nested bullet is no bullet.
+`src/scrub.rs` checks every fixture under `tests/fixtures/` for personal data. Neither has
+a subcommand: `preflight` runs both. Scrub matches in Rust rather than through `git grep`,
+so no `.scrub-patterns` entry reaches an argument list or an error message, and it exits 2
+on an error where a match exits 1.
 
 `docs-gate` reads a PR's changed paths on stdin and its labels from `PR_LABELS`, so it
 needs no repository and has no mise task: the `docs gate` workflow and the branch check in
@@ -449,23 +449,28 @@ suite that fails, exiting with its status.
 `src/step.rs` holds the runner shared by every subcommand that runs other tools: a `Step`
 is a program and its arguments run in a directory, and `step::run` runs a list of them in
 order with inherited stdio, stopping at the first that fails and exiting with its status,
-through `step::first_failure`, which `check` shares. `test`, `setup`, `lint`, `format` and
-`install` build their steps and hand them to it; `src/plugins.rs` lists the plugin
+through `step::first_failure`, which `preflight` shares. `test`, `setup`, `lint`, `format`
+and `install` build their steps and hand them to it; `src/plugins.rs` lists the plugin
 directories `test` and `setup` run `bun` in.
 
 `setup` runs `mise install`, whose postinstall hook runs `hk install --mise` to register
 the git hooks, then `cargo fetch --locked`, then `bun install --frozen-lockfile` in each
-plugin. `lint` runs `hk check --all` and `format` runs `hk fix --all --no-stage`.
+plugin. Its task declares mise `sources`, `outputs={auto=true}` and `quiet=true`, so mise
+skips it silently until a source is newer than its last run; it is not `silent`, which
+would hide a failing step's stderr. `lint` runs `hk check --all`, whose hook in `hk.pkl`
+holds the linters only, and `format` runs `hk fix --all --no-stage`, the formatters.
 `install` runs `cargo install --locked --path crates/agent-filetree` in the repo root. It
 lands in `$CARGO_INSTALL_ROOT/bin` when that is set, else `~/.cargo/bin`, then prints each
 plugin's directory and the config it belongs in.
 
-`check` runs `docs-map`, `scrub`, `lint` and `test` in-process, in that order, on the
-repository cargo ran in, and stops at the first that fails with its status. Its `docs-map`
-step therefore ignores `MISE_ORIGINAL_CWD`, unlike `docs-map` run alone. mise runs `setup`
-first as the task's dependency, so `xtask check` neither re-runs setup nor rebuilds
-itself. It lives in `src/main.rs` rather than a module of its own because it calls the
-`main` handlers the other subcommands use.
+`preflight` runs docs-map, scrub, `format`, `lint` and `test` in-process, in that order,
+on the repository cargo ran in, and stops at the first that fails with its status.
+docs-map and scrub come first because they do not depend on formatting, so a binary test
+whose fixture fails at either never spawns hk. It formats rather than checking formatting;
+CI runs it and then `git diff --exit-code`, which fails the job when the formatter changed
+a file. mise runs `setup` first as the task's dependency, so `xtask preflight` neither
+re-runs setup nor rebuilds itself. It lives in `src/main.rs` rather than a module of its
+own because it calls the `main` handlers the other subcommands use.
 
 To add a subcommand, add a `cli::Command` variant, a module for its logic with unit tests,
 and binary tests under `tests/it/` when it has CLI behaviour, a `pub mod <name>;` line in

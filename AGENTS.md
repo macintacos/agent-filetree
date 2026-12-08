@@ -15,8 +15,8 @@ TypeScript.
   `--server` pointed at a private instance: in a spike, the shared service was replaced
   while a newer `opencode run --server` targeted a private server (cause unconfirmed).
 - **Keep fixtures scrubbed.** A recorded fixture must hold no home paths, user names,
-  hostnames or other personal details, because the repo is public. `mise run scrub`, part
-  of `mise run check`, fails when one slips through; put your own names and hostnames in
+  hostnames or other personal details, because the repo is public. `mise run preflight`'s
+  scrub step fails when one slips through; put your own names and hostnames in
   `.scrub-patterns` at the root of the main checkout, which is gitignored.
 - **Keep parity rows current.** List the `docs/parity.md` rows your PR satisfies in its
   body. A PR that ships a deferred row, or changes what a row does, also updates that
@@ -45,19 +45,18 @@ looks or how a key feels, in the PR body under "What to test".
 
 ## Verifying changes
 
-Run `mise run check` before you hand a change back. It runs `setup`, then `docs-map`,
-`scrub`, `lint` and `test`. The tasks also run alone:
+Run `mise run preflight` before you hand a change back. It runs `setup`, then checks every
+doc is on the doc landscape and every crate and plugin is named in `docs/ARCHITECTURE.md`,
+scrubs every fixture under `tests/fixtures/` for personal data, applies every formatter,
+and runs `lint` and `test`. Commit what the formatter changed. The tasks also run alone:
 
 - `mise run setup`: builds `xtask`, installs the pinned tools, registers the git hooks,
   and fetches the Rust and Bun dependencies. It needs only mise and rustup.
-- `mise run lint`: runs every linter through hk, the repo's git-hook and lint runner.
+- `mise run lint`: runs every linter, and no formatter, through hk, the repo's git-hook
+  and lint runner.
 - `mise run format`: applies every formatter, including rumdl's Markdown reflow.
 - `mise run test`: the single test entry point, through `xtask test`. It runs the Rust and
   Bun suites; `mise run test <target>` runs one, and `mise run test --help` lists them.
-- `mise run docs-map`: checks every doc is on the doc landscape and every crate and plugin
-  is named in `docs/ARCHITECTURE.md`, through `xtask docs-map`.
-- `mise run scrub`: checks every fixture under `tests/fixtures/` for personal data,
-  including the patterns in `.scrub-patterns`, through `xtask scrub`.
 
 Every task forwards to `crates/xtask`, the repo's internal CLI, through one
 `exec cargo run -q --locked -p xtask -- <subcommand> "$@"` line each; `try`'s forwarder
@@ -117,7 +116,7 @@ edit!: Edit the repo
 When your change makes a doc wrong or incomplete, update that doc in the same change.
 `docs/agents/documentation-rules.md` says which doc covers what and how to edit each one.
 A new rule goes in this file until its area needs a rule file of its own. Add that file's
-exit to `## Routing` in the same change. `mise run docs-map` fails when a doc is missing
+exit to `## Routing` in the same change. `mise run preflight` fails when a doc is missing
 from the map.
 
 When your change lands a piece a doc names as forthcoming, run

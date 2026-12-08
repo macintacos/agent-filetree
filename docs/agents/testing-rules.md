@@ -8,9 +8,9 @@ repo root, and the servers tests run against.
 ## Fixtures
 
 - **Scrub every fixture.** A recorded fixture holds no home paths, user names, hostnames
-  or other personal details. `mise run scrub` checks every file under `tests/fixtures/` as
-  part of `mise run check`. It reads personal patterns from `.scrub-patterns` at the root
-  of the main checkout, which is gitignored, so the patterns never land in the repo.
+  or other personal details. `mise run preflight` scrubs every file under
+  `tests/fixtures/`. It reads personal patterns from `.scrub-patterns` at the root of the
+  main checkout, which is gitignored, so the patterns never land in the repo.
 - **Build git fixtures with the shared builder.** `fixture_repo()` in
   `crates/agent-filetree/tests/it/support.rs` makes a scratch git repo with a rename;
   untracked, ignored and conflicted files; a binary; a PNG; a file over 1 MB; and good and
@@ -50,7 +50,7 @@ repo root, and the servers tests run against.
   and deletes its sessions on teardown.
 - **Keep them local.** Add them to the `opencode` target of `xtask test`
   (`mise run test opencode`), in `crates/xtask/src/opencode_test.rs`, never to its default
-  targets, `check` or a git hook, because CI has no OpenCode and no model credentials.
+  targets, `preflight` or a git hook, because CI has no OpenCode and no model credentials.
 - **Drive turns with `opencode-turn`.** Spend one cheap-model turn per check, with a tiny
   prompt, because every turn costs money and time.
 - **Run every client from `$OPENCODE_SANDBOX_DIR`.** Teardown deletes only the sessions

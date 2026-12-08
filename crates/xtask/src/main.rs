@@ -1,5 +1,5 @@
-//! xtask: parses the command line, resolves the directory each subcommand acts on, runs
-//! check's subcommands in order, and maps the result to an exit code.
+//! xtask: parses the command line, resolves the repository each subcommand acts on, runs
+//! preflight's steps in order, and maps the result to an exit code.
 
 use std::env;
 use std::io;
@@ -18,9 +18,7 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
 
     let (task, result) = match cli.command {
-        Command::Check => ("check", current_root().and_then(|root| run_check(&root))),
         Command::DocsGate => ("xtask", run_docs_gate()),
-        Command::DocsMap => ("xtask", caller_dir().and_then(|dir| run_docs_map(&dir))),
         Command::Format => ("format", current_root().and_then(|root| format::run(&root))),
         Command::Install => (
             "install",
@@ -36,13 +34,10 @@ fn main() -> ExitCode {
             current_root().and_then(|root| opencode_sandbox::run(&root, &command)),
         ),
         Command::OpencodeTurn { args } => ("opencode-turn", opencode_turn::run(&args)),
-        Command::Scrub => {
-            return report_scrub(
-                current_root()
-                    .context("not inside a git repo")
-                    .and_then(|root| scrub::check(&root)),
-            );
-        }
+        Command::Preflight => (
+            "preflight",
+            current_root().and_then(|root| run_preflight(&root)),
+        ),
         Command::Setup => ("setup", current_root().and_then(|root| setup::run(&root))),
         Command::Test { targets } => (
             "xtask",
@@ -60,28 +55,15 @@ fn main() -> ExitCode {
     })
 }
 
-/// The directory the user ran the task from: mise runs a task from the repo root and passes
-/// the caller's directory in `MISE_ORIGINAL_CWD`.
-fn caller_dir() -> anyhow::Result<PathBuf> {
-    match env::var_os("MISE_ORIGINAL_CWD") {
-        Some(dir) => Ok(PathBuf::from(dir)),
-        None => working_dir(),
-    }
-}
-
 /// The root of the git repository containing the directory cargo ran in, wherever in it
 /// that was.
 fn current_root() -> anyhow::Result<PathBuf> {
-    git::toplevel(&working_dir()?)
+    let dir = env::current_dir().context("reading the working directory")?;
+    git::toplevel(&dir)
 }
 
-fn working_dir() -> anyhow::Result<PathBuf> {
-    env::current_dir().context("reading the working directory")
-}
-
-fn run_docs_map(dir: &Path) -> anyhow::Result<ExitCode> {
-    let root = git::toplevel(dir)?;
-    let gaps = docs_map::check(&root)?;
+fn run_docs_map(root: &Path) -> anyhow::Result<ExitCode> {
+    let gaps = docs_map::check(root)?;
     for gap in &gaps {
         eprintln!("docs-map: {gap}");
     }
@@ -93,12 +75,13 @@ fn run_docs_map(dir: &Path) -> anyhow::Result<ExitCode> {
     })
 }
 
-/// Runs docs-map, scrub, lint and test on `root` in that order, stopping at the first that
-/// fails and returning its exit code.
-fn run_check(root: &Path) -> anyhow::Result<ExitCode> {
+/// Runs docs-map, scrub, format, lint and test on `root` in that order, stopping at the
+/// first that fails and returning its exit code.
+fn run_preflight(root: &Path) -> anyhow::Result<ExitCode> {
     let checks: &[fn(&Path) -> anyhow::Result<ExitCode>] = &[
         run_docs_map,
         |root| Ok(report_scrub(scrub::check(root))),
+        format::run,
         lint::run,
         |root| test::run(root, &[]),
     ];

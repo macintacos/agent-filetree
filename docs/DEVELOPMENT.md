@@ -59,29 +59,31 @@ loads guards and exports the reporter's config to the command it runs.
 
 | Task | What it runs |
 | --- | --- |
-| `mise run check` | `setup`, then `docs-map`, `scrub`, `lint` and `test` through `xtask check`; run it before you open a PR |
-| `mise run lint` | every linter, through `xtask lint`, which runs `hk check --all` |
+| `mise run preflight` | `setup`, then, through `xtask preflight`, checks every doc is on the doc landscape and every crate and plugin is named in `docs/ARCHITECTURE.md`, scrubs `tests/fixtures/` for personal data, applies every formatter, and runs `lint` and `test`; run it before you open a PR and commit what it formatted |
+| `mise run setup` | installs the pinned tools, registers the git hooks and fetches the Rust and Bun dependencies; skips, printing nothing, until one of its inputs changes |
+| `mise run lint` | every linter, and no formatter, through `xtask lint`, which runs `hk check --all` |
 | `mise run format` | every formatter, through `xtask format`, which runs `hk fix --all --no-stage` |
 | `mise run test` | the Rust and Bun suites through `xtask test`; `mise run test <target>` runs only that suite, `mise run test opencode` the live test below, and `mise run test --help` lists them |
-| `mise run docs-map` | checks every doc is on the doc landscape and every crate and plugin is named in `docs/ARCHITECTURE.md`, through `xtask docs-map` |
-| `mise run scrub` | checks every file under `tests/fixtures/` for home paths, email addresses, credentials, git remote URLs and the patterns in `.scrub-patterns`, through `xtask scrub` |
 | `mise run install` | `cargo install --locked` of the companion through `xtask install`, then the plugin directories and where each goes |
 | `mise run try` | an OpenCode TUI on your shared service with this repo's reporter loaded; local only |
 | `mise run opencode-sandbox` | a throwaway private `opencode serve` with the guards plugin loaded; local only |
 | `mise run opencode-turn` | one cheap-model `opencode run` turn inside the sandbox, printing its NDJSON; local only |
-| `mise run test opencode` | the live test: one turn in a fresh sandbox must emit tool events on its SSE stream, three guard turns must be denied or asked; fifth: the companion streams live events through `--service-file`; sixth: a context send reaches the session as `session.instructions.updated`; seventh: a guard the companion writes denies an edit the companion then sees; local only, not part of `check` or CI |
+| `mise run test opencode` | the live test: one turn in a fresh sandbox must emit tool events on its SSE stream, three guard turns must be denied or asked; fifth: the companion streams live events through `--service-file`; sixth: a context send reaches the session as `session.instructions.updated`; seventh: a guard the companion writes denies an edit the companion then sees; local only, not part of `preflight` or CI |
 
 Every task forwards to `xtask`, the repo's internal CLI in `crates/xtask`: each task file
 ends in one `exec cargo run -q --locked -p xtask -- <subcommand> "$@"` line, so cargo
 rebuilds `xtask` when its source changes, and `mise run <task> --help` shows the
 subcommand's help. mise runs them from the repo root, so they build with the repo's
 toolchain and cargo config from any directory, `mise -C <repo> run test` from outside the
-repo included. `docs-map` reads the directory you ran mise from in `MISE_ORIGINAL_CWD`,
-and `opencode-turn` the sandbox's `OPENCODE_SANDBOX_URL` and `OPENCODE_SANDBOX_DIR`; every
-other task acts on the repo cargo runs in. `mise run check` runs `setup` once, as its mise
-dependency; `xtask check` then runs `docs-map`, `scrub`, `lint` and `test` in-process, so
-it neither re-runs `setup` nor rebuilds `xtask`. `mise run test` is the single test entry
-point: add a suite as a Rust test or an `xtask test` target, never as another task.
+repo included. `opencode-turn` reads the sandbox's `OPENCODE_SANDBOX_URL` and
+`OPENCODE_SANDBOX_DIR`; every other task acts on the repo cargo runs in.
+`mise run preflight` runs `setup` once, as its mise dependency; `xtask preflight` then
+runs its steps in-process, so it neither re-runs `setup` nor rebuilds `xtask`. `setup`
+skips, printing nothing, while none of the files in its `sources` header (`mise.toml`,
+`mise.lock`, `Cargo.lock`, the plugins' `package.json` and `bun.lock`, and others) is
+newer than its last run. That check cannot see a deleted `node_modules` or pruned mise
+tools; after either, run `mise run --force setup`. `mise run test` is the single test
+entry point: add a suite as a Rust test or an `xtask test` target, never as another task.
 `try`'s forwarder first `cd`s to the repo and passes the caller's directory, so it runs by
 path from any directory. `docs/ARCHITECTURE.md` § Internal CLI says how to add a
 subcommand.
@@ -228,11 +230,11 @@ server loads it from its own `opencode.jsonc` the same way.
 Test fixtures live under `tests/fixtures/` at the repo root. They are recorded from real
 sessions, except `opencode/s1-activity.jsonl`, which is generated from the mapping rules,
 so scrub every one of home paths, user names, hostnames and other personal details before
-you commit it. `mise run scrub`, which `mise run check` runs, fails on home paths, email
-addresses, `Authorization` headers, `password` values and git remote URLs in any file
-there, committed or not. Put your own names, handles and hostnames in `.scrub-patterns` at
-the root of the main checkout, one per line: the file is gitignored, every worktree reads
-it from there, and the check matches each line as a case-insensitive fixed string.
+you commit it. `mise run preflight`'s scrub step fails on home paths, email addresses,
+`Authorization` headers, `password` values and git remote URLs in any file there,
+committed or not. Put your own names, handles and hostnames in `.scrub-patterns` at the
+root of the main checkout, one per line: the file is gitignored, every worktree reads it
+from there, and the check matches each line as a case-insensitive fixed string.
 
 `tests/fixtures/opencode/` holds the OpenCode event-stream (SSE) and control-lane
 recordings, the reference adapter's sample Activity and s1's expected Activity and the

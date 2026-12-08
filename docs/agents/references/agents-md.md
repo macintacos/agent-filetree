@@ -21,4 +21,4 @@ How to edit it:
 - Keep the `router` fence a checklist: one exit per rule file and one for the docs router,
   each leading to a `Load docs/agents/<file>.md` step, all ending at `edit!`.
 
-After the edit, run `mise run docs-map` and `mise run lint`.
+After the edit, run `mise run preflight` and `mise run lint`.
