@@ -217,7 +217,7 @@ fn epoch_ms() -> u64 {
 }
 
 fn sandbox_var(name: &str) -> PathBuf {
-    PathBuf::from(std::env::var(name).expect("run it through mise run test-opencode"))
+    PathBuf::from(std::env::var(name).expect("run it through mise run test opencode"))
 }
 
 fn denied_by_guard(activity: &Activity, file: &Path) -> bool {
@@ -229,7 +229,7 @@ fn denied_by_guard(activity: &Activity, file: &Path) -> bool {
 }
 
 #[tokio::test]
-#[ignore = "live: needs the private OpenCode server that mise run test-opencode starts"]
+#[ignore = "live: needs the private OpenCode server that mise run test opencode starts"]
 async fn a_companion_guard_denies_the_edit() {
     let service_file = sandbox_var("OPENCODE_SANDBOX_SERVICE_FILE");
     let dir = fs::canonicalize(sandbox_var("OPENCODE_SANDBOX_DIR")).unwrap();

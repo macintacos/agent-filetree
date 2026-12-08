@@ -3,8 +3,10 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use crate::plugins;
+use clap::ValueEnum;
+
 use crate::step::{self, Step};
+use crate::{opencode_test, plugins};
 
 /// A suite `xtask test` can run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -13,84 +15,110 @@ pub enum Target {
     Rust,
     /// bun test in each plugin under plugins/opencode
     Plugins,
+    /// the live `OpenCode` test: seven cheap-model turns in a fresh opencode-sandbox, so it
+    /// needs opencode and model credentials and runs only when named
+    Opencode,
 }
 
-/// The commands for `targets` in the order given, or for every target in declared order when
-/// `targets` is empty.
-#[must_use]
-pub fn steps(root: &Path, plugin_dirs: &[PathBuf], targets: &[Target]) -> Vec<Step> {
-    let targets = if targets.is_empty() {
-        <Target as clap::ValueEnum>::value_variants()
-    } else {
-        targets
-    };
+impl Target {
+    /// Whether bare `xtask test` (so `check`, CI and the `pre-push` hook) runs this target.
+    /// `opencode` is left out because it needs `OpenCode` and model credentials.
+    const fn runs_by_default(self) -> bool {
+        match self {
+            Self::Rust | Self::Plugins => true,
+            Self::Opencode => false,
+        }
+    }
+}
 
-    targets
+/// `targets`, or every target that runs by default when none is given.
+fn selected(targets: &[Target]) -> Vec<Target> {
+    if targets.is_empty() {
+        Target::value_variants()
+            .iter()
+            .copied()
+            .filter(|target| target.runs_by_default())
+            .collect()
+    } else {
+        targets.to_vec()
+    }
+}
+
+fn rust_step(root: &Path) -> Step {
+    Step::new("cargo", &["test", "--workspace", "--locked"], root)
+}
+
+fn plugin_steps(plugin_dirs: &[PathBuf]) -> Vec<Step> {
+    plugin_dirs
         .iter()
-        .flat_map(|target| match target {
-            Target::Rust => vec![Step::new(
-                "cargo",
-                &["test", "--workspace", "--locked"],
-                root,
-            )],
-            Target::Plugins => plugin_dirs
-                .iter()
-                .map(|dir| Step::new("bun", &["test"], dir))
-                .collect(),
-        })
+        .map(|dir| Step::new("bun", &["test"], dir))
         .collect()
 }
 
-/// Runs [`steps`] for `targets` in the repository at `root` through [`step::run`].
+/// Runs `targets` in the repository at `root` in order, or every target that runs by
+/// default when none is given, stopping at the first that fails and returning its exit
+/// code.
 ///
 /// # Errors
 ///
-/// Fails when the plugin directories cannot be listed or a step cannot start.
+/// Fails when the plugin directories cannot be listed, a step cannot start, or
+/// [`opencode_test::run`] fails.
 pub fn run(root: &Path, targets: &[Target]) -> anyhow::Result<ExitCode> {
-    step::run(&steps(root, &plugins::dirs(root)?, targets))
+    let targets = selected(targets);
+    step::first_failure(targets.iter().map(|&target| match target {
+        Target::Rust => step::run(&[rust_step(root)]),
+        Target::Plugins => step::run(&plugin_steps(&plugins::dirs(root)?)),
+        Target::Opencode => opencode_test::run(root),
+    }))
 }
 
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use super::{Target, steps};
+    use super::{Target, plugin_steps, rust_step, selected};
     use crate::step::Step;
 
     #[test]
-    fn no_targets_runs_every_suite_in_order() {
-        let root = Path::new("/repo");
-        let a = PathBuf::from("/repo/plugins/opencode/a");
-        let b = PathBuf::from("/repo/plugins/opencode/b");
+    fn no_targets_select_rust_then_plugins() {
+        assert_eq!(selected(&[]), [Target::Rust, Target::Plugins]);
+    }
 
-        let got = steps(root, &[a.clone(), b.clone()], &[]);
+    #[test]
+    fn only_opencode_is_left_out_by_default() {
+        assert!(Target::Rust.runs_by_default());
+        assert!(Target::Plugins.runs_by_default());
+        assert!(!Target::Opencode.runs_by_default());
+    }
 
+    #[test]
+    fn given_targets_are_selected_in_order() {
         assert_eq!(
-            got,
-            [
-                Step::new("cargo", &["test", "--workspace", "--locked"], root),
-                Step::new("bun", &["test"], &a),
-                Step::new("bun", &["test"], &b),
-            ]
+            selected(&[Target::Opencode, Target::Rust]),
+            [Target::Opencode, Target::Rust]
         );
     }
 
     #[test]
-    fn given_targets_run_only_those_in_order() {
+    fn rust_runs_the_workspace_tests() {
         let root = Path::new("/repo");
-        let a = PathBuf::from("/repo/plugins/opencode/a");
-
-        let got = steps(
-            root,
-            std::slice::from_ref(&a),
-            &[Target::Plugins, Target::Rust],
-        );
 
         assert_eq!(
-            got,
+            rust_step(root),
+            Step::new("cargo", &["test", "--workspace", "--locked"], root)
+        );
+    }
+
+    #[test]
+    fn plugins_run_bun_test_in_each_plugin() {
+        let a = PathBuf::from("/repo/plugins/opencode/a");
+        let b = PathBuf::from("/repo/plugins/opencode/b");
+
+        assert_eq!(
+            plugin_steps(&[a.clone(), b.clone()]),
             [
                 Step::new("bun", &["test"], &a),
-                Step::new("cargo", &["test", "--workspace", "--locked"], root),
+                Step::new("bun", &["test"], &b),
             ]
         );
     }

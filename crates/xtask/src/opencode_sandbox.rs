@@ -29,9 +29,14 @@ use nix::unistd::Pid;
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 
 /// The server password. Reach the string only through [`Password::expose`].
-struct Password(String);
+pub(crate) struct Password(String);
 
 impl Password {
+    /// The password the sandbox's command reads from `OPENCODE_PASSWORD`.
+    pub(crate) fn new(password: String) -> Self {
+        Self(password)
+    }
+
     /// The password as lowercase hex.
     fn from_bytes(bytes: &[u8; 32]) -> Self {
         Self(hex(bytes))
@@ -129,7 +134,7 @@ impl Layout {
 }
 
 /// The server's config: `repo`'s guards plugin, with skills denied so the model calls
-/// tools; `test-opencode` relies on it.
+/// tools; the `opencode` test target relies on it.
 #[must_use]
 pub fn guards_config(repo: &Path) -> String {
     let guards = repo.join("plugins/opencode/guards");
@@ -321,8 +326,7 @@ fn curl_args<'a>(method: &'a str, url: &'a str) -> [&'a str; 12] {
 }
 
 /// The config curl reads from stdin, holding the credentials.
-// keep in sync with test-opencode's curl -K - call: user opencode, credentials on stdin
-fn curl_config(password: &Password) -> String {
+pub(crate) fn curl_config(password: &Password) -> String {
     format!("user = \"opencode:{}\"\n", password.expose())
 }
 
@@ -789,13 +793,14 @@ fn write_stderr(text: &str) {
 
 /// The sandbox server's API over `curl`, the credentials on its stdin.
 #[derive(Debug)]
-struct Curl<'a> {
-    url: &'a str,
-    password: &'a Password,
+pub(crate) struct Curl<'a> {
+    pub(crate) url: &'a str,
+    pub(crate) password: &'a Password,
 }
 
 impl Curl<'_> {
-    fn call(&self, method: &str, target: &str) -> anyhow::Result<String> {
+    /// The body of `method target`; fails on an error status or after 10 s.
+    pub(crate) fn call(&self, method: &str, target: &str) -> anyhow::Result<String> {
         let url = format!("{}{target}", self.url);
         let mut child = Command::new("curl")
             .args(curl_args(method, &url))
@@ -834,7 +839,8 @@ impl Api for Curl<'_> {
     }
 }
 
-fn directory_query(project_dir: &Path) -> String {
+/// `project_dir` percent-encoded for a query value.
+pub(crate) fn directory_query(project_dir: &Path) -> String {
     percent_encode(project_dir.as_os_str().as_bytes())
 }
 

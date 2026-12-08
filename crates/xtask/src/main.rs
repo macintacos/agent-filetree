@@ -10,8 +10,8 @@ use anyhow::Context;
 use clap::Parser;
 use xtask::cli::{Cli, Command};
 use xtask::{
-    docs_gate, docs_map, format, git, install, lint, opencode_sandbox, opencode_turn, scrub, setup,
-    step, test, r#try,
+    docs_gate, docs_map, format, git, install, lint, opencode_sandbox, opencode_test,
+    opencode_turn, scrub, setup, step, test, r#try,
 };
 
 fn main() -> ExitCode {
@@ -27,6 +27,10 @@ fn main() -> ExitCode {
             current_root().and_then(|root| install::run(&root)),
         ),
         Command::Lint => ("lint", current_root().and_then(|root| lint::run(&root))),
+        Command::OpencodeChecks => (
+            "test opencode",
+            current_root().and_then(|root| opencode_test::run_checks(&root)),
+        ),
         Command::OpencodeSandbox { command } => (
             "opencode-sandbox",
             current_root().and_then(|root| opencode_sandbox::run(&root, &command)),

@@ -10,6 +10,7 @@ pub mod install;
 pub mod lint;
 pub mod opencode;
 pub mod opencode_sandbox;
+pub mod opencode_test;
 pub mod opencode_turn;
 pub mod plugins;
 pub mod scrub;

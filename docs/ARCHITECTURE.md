@@ -441,10 +441,10 @@ needs no repository and has no mise task: the `docs gate` workflow and the branc
 `USER_VISIBLE` table and `USER_DOCS` list live in `src/docs_gate.rs`.
 
 `test` is the single test entry point behind `mise run test`. With no arguments it runs
-every target in order: `rust` (`cargo test --workspace --locked`), `plugins` (each
-plugin's `bun test`); given targets, it runs only those. It runs in the repository cargo
-ran in, not the caller's directory, and stops at the first suite that fails, exiting with
-its status.
+`rust` (`cargo test --workspace --locked`) then `plugins` (each plugin's `bun test`);
+given targets, it runs only those, so `opencode`, the live test, runs only when named. It
+runs in the repository cargo ran in, not the caller's directory, and stops at the first
+suite that fails, exiting with its status.
 
 `src/step.rs` holds the runner shared by every subcommand that runs other tools: a `Step`
 is a program and its arguments run in a directory, and `step::run` runs a list of them in
@@ -487,3 +487,14 @@ its own place, so the turn's NDJSON is its only stdout.
 report) sits apart from its shell (processes, signals, and `curl` with the credentials on
 stdin), and teardown reaches the server through the `Api` trait, so tests fake the server
 in process.
+
+`test opencode` reads the shared service file, runs the hidden `opencode-checks`
+subcommand as `opencode-sandbox`'s command, and fails when the file's bytes changed.
+`opencode-checks` reads the sandbox's env, fails before any turn when `/api/provider` does
+not list the turn model's provider, follows the server's SSE stream through `curl -fN` on
+a reader thread, bounding every wait on it at 10 s, drives four turns through
+`opencode_turn::command`, then runs the companion's three `#[ignore]` live tests with
+`cargo test --ignored --exact`. Both live in `src/opencode_test.rs`, which reaches the
+sandbox's `Curl` and `Password` crate-internally and names the guard file with
+`agent_filetree_core::repo_key`, which makes `crates/core` `xtask`'s one workspace
+dependency.

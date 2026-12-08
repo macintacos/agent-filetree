@@ -192,14 +192,14 @@ fn instructions_updated(update: &Update, session: &str) -> bool {
 }
 
 #[tokio::test]
-#[ignore = "live: needs the private OpenCode server that mise run test-opencode starts"]
+#[ignore = "live: needs the private OpenCode server that mise run test opencode starts"]
 async fn a_send_reaches_the_session_stream() {
     let service_file = PathBuf::from(
         std::env::var("OPENCODE_SANDBOX_SERVICE_FILE")
-            .expect("run it through mise run test-opencode"),
+            .expect("run it through mise run test opencode"),
     );
     let dir = PathBuf::from(
-        std::env::var("OPENCODE_SANDBOX_DIR").expect("run it through mise run test-opencode"),
+        std::env::var("OPENCODE_SANDBOX_DIR").expect("run it through mise run test opencode"),
     );
     let (updates_tx, mut updates) = mpsc::channel(64);
     tokio::spawn(opencode::follow(

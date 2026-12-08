@@ -642,12 +642,12 @@ fn follows_the_service_file_flag_without_logging_the_password() {
 }
 
 #[test]
-#[ignore = "live: needs the private OpenCode server that mise run test-opencode starts"]
+#[ignore = "live: needs the private OpenCode server that mise run test opencode starts"]
 fn streams_live_events_from_a_private_server() {
     let service_file =
-        env::var("OPENCODE_SANDBOX_SERVICE_FILE").expect("run it through mise run test-opencode");
+        env::var("OPENCODE_SANDBOX_SERVICE_FILE").expect("run it through mise run test opencode");
     let project = PathBuf::from(
-        env::var("OPENCODE_SANDBOX_DIR").expect("run it through mise run test-opencode"),
+        env::var("OPENCODE_SANDBOX_DIR").expect("run it through mise run test opencode"),
     );
     fs::write(project.join("note.txt"), "plum\n").unwrap();
     let mut companion = Companion::start_at(

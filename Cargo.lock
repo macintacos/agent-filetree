@@ -3606,6 +3606,7 @@ dependencies = [
 name = "xtask"
 version = "0.1.0"
 dependencies = [
+ "agent-filetree-core",
  "anyhow",
  "clap",
  "globset",
