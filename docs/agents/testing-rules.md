@@ -48,8 +48,9 @@ repo root, and the servers tests run against.
 - **Run them inside the sandbox.** Run every live test inside
   `mise run opencode-sandbox -- <command>`, because the sandbox isolates config and state
   and deletes its sessions on teardown.
-- **Keep them local.** Add them to `.mise/tasks/test-opencode`, never to `check`, `test`
-  or a git hook, because CI has no OpenCode and no model credentials.
+- **Keep them local.** Add them to the `opencode` target of `xtask test`
+  (`mise run test opencode`), in `crates/xtask/src/opencode_test.rs`, never to its default
+  targets, `check` or a git hook, because CI has no OpenCode and no model credentials.
 - **Drive turns with `opencode-turn`.** Spend one cheap-model turn per check, with a tiny
   prompt, because every turn costs money and time.
 - **Run every client from `$OPENCODE_SANDBOX_DIR`.** Teardown deletes only the sessions
@@ -57,5 +58,6 @@ repo root, and the servers tests run against.
 - **Keep the password out of output and fixtures.** The service file and the command's env
   hold it, and fixtures are public.
 - **Mark live Rust tests `#[ignore]`.** Give the attribute a reason, read the sandbox from
-  `OPENCODE_SANDBOX_SERVICE_FILE`, and run the test from `.mise/tasks/test-opencode` with
-  `--ignored --exact`, so `cargo test` and CI skip it.
+  `OPENCODE_SANDBOX_SERVICE_FILE`, and add it to `LIVE_TESTS` in
+  `crates/xtask/src/opencode_test.rs`, which runs it with `--ignored --exact`, so
+  `cargo test` and CI skip it.

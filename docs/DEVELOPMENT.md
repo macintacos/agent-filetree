@@ -62,29 +62,29 @@ loads guards and exports the reporter's config to the command it runs.
 | `mise run check` | `setup`, then `docs-map`, `scrub`, `lint` and `test` through `xtask check`; run it before you open a PR |
 | `mise run lint` | every linter, through `xtask lint`, which runs `hk check --all` |
 | `mise run format` | every formatter, through `xtask format`, which runs `hk fix --all --no-stage` |
-| `mise run test` | every test suite through `xtask test`: the Rust and Bun suites; `mise run test <target>` runs only that suite, and `mise run test --help` lists them |
+| `mise run test` | the Rust and Bun suites through `xtask test`; `mise run test <target>` runs only that suite, `mise run test opencode` the live test below, and `mise run test --help` lists them |
 | `mise run docs-map` | checks every doc is on the doc landscape and every crate and plugin is named in `docs/ARCHITECTURE.md`, through `xtask docs-map` |
 | `mise run scrub` | checks every file under `tests/fixtures/` for home paths, email addresses, credentials, git remote URLs and the patterns in `.scrub-patterns`, through `xtask scrub` |
 | `mise run install` | `cargo install --locked` of the companion through `xtask install`, then the plugin directories and where each goes |
 | `mise run try` | an OpenCode TUI on your shared service with this repo's reporter loaded; local only |
 | `mise run opencode-sandbox` | a throwaway private `opencode serve` with the guards plugin loaded; local only |
 | `mise run opencode-turn` | one cheap-model `opencode run` turn inside the sandbox, printing its NDJSON; local only |
-| `mise run test-opencode` | the live test: one turn in a fresh sandbox must emit tool events on its SSE stream, three guard turns must be denied or asked; fifth: the companion streams live events through `--service-file`; sixth: a context send reaches the session as `session.instructions.updated`; seventh: a guard the companion writes denies an edit the companion then sees; local only, not part of `check` or CI |
+| `mise run test opencode` | the live test: one turn in a fresh sandbox must emit tool events on its SSE stream, three guard turns must be denied or asked; fifth: the companion streams live events through `--service-file`; sixth: a context send reaches the session as `session.instructions.updated`; seventh: a guard the companion writes denies an edit the companion then sees; local only, not part of `check` or CI |
 
-Every task except `test-opencode` forwards to `xtask`, the repo's internal CLI in
-`crates/xtask`: each task file ends in one
-`exec cargo run -q --locked -p xtask -- <subcommand> "$@"` line, so cargo rebuilds `xtask`
-when its source changes, and `mise run <task> --help` shows the subcommand's help. mise
-runs them from the repo root, so they build with the repo's toolchain and cargo config
-from any directory, `mise -C <repo> run test` from outside the repo included. `docs-map`
-reads the directory you ran mise from in `MISE_ORIGINAL_CWD`, and `opencode-turn` the
-sandbox's `OPENCODE_SANDBOX_URL` and `OPENCODE_SANDBOX_DIR`; every other task acts on the
-repo cargo runs in. `mise run check` runs `setup` once, as its mise dependency;
-`xtask check` then runs `docs-map`, `scrub`, `lint` and `test` in-process, so it neither
-re-runs `setup` nor rebuilds `xtask`. `mise run test` is the single test entry point: add
-a suite as a Rust test or an `xtask test` target, never as another task. `try`'s forwarder
-first `cd`s to the repo and passes the caller's directory, so it runs by path from any
-directory. `docs/ARCHITECTURE.md` § Internal CLI says how to add a subcommand.
+Every task forwards to `xtask`, the repo's internal CLI in `crates/xtask`: each task file
+ends in one `exec cargo run -q --locked -p xtask -- <subcommand> "$@"` line, so cargo
+rebuilds `xtask` when its source changes, and `mise run <task> --help` shows the
+subcommand's help. mise runs them from the repo root, so they build with the repo's
+toolchain and cargo config from any directory, `mise -C <repo> run test` from outside the
+repo included. `docs-map` reads the directory you ran mise from in `MISE_ORIGINAL_CWD`,
+and `opencode-turn` the sandbox's `OPENCODE_SANDBOX_URL` and `OPENCODE_SANDBOX_DIR`; every
+other task acts on the repo cargo runs in. `mise run check` runs `setup` once, as its mise
+dependency; `xtask check` then runs `docs-map`, `scrub`, `lint` and `test` in-process, so
+it neither re-runs `setup` nor rebuilds `xtask`. `mise run test` is the single test entry
+point: add a suite as a Rust test or an `xtask test` target, never as another task.
+`try`'s forwarder first `cd`s to the repo and passes the caller's directory, so it runs by
+path from any directory. `docs/ARCHITECTURE.md` § Internal CLI says how to add a
+subcommand.
 
 ## Running against a private OpenCode server
 
@@ -151,7 +151,7 @@ mise run opencode-sandbox -- sh -c 'cd "$OPENCODE_SANDBOX_DIR" && exec opencode 
 OpenCode data dir. `OPENCODE_TURN_MODEL` picks another model, such as
 `opencode/claude-haiku-5-5`, whose tool set has `edit` and `write`.
 
-`mise run test-opencode` runs one turn in a fresh sandbox and checks the SSE stream for
+`mise run test opencode` runs one turn in a fresh sandbox and checks the SSE stream for
 that session's tool events. Three guard turns follow: a guarded edit and an edit in the
 guard directory must be denied, and a shell command naming a guarded path must ask. It
 then runs the companion's live test, which follows the sandbox through `--service-file`
@@ -159,8 +159,10 @@ across a fifth turn, and its context-send test, which puts an instructions entry
 session and drives a sixth turn until the server reports `session.instructions.updated`.
 Its companion-written guard test then guards a file through `guards::open` and
 `guards::toggle` and drives a seventh turn until the companion follows the edit's denial,
-with the plugin's reason. Last, it checks your shared service file is unchanged. It spends
-seven model turns, so it stays out of `check` and CI.
+with the plugin's reason. Last, it checks your shared service file is unchanged. It fails
+before starting anything when `opencode` is not on `PATH`, and before the first turn when
+the turn model's provider has no credentials in your OpenCode data dir. It spends seven
+model turns, so bare `mise run test`, `check` and CI skip it.
 
 The companion reads the default service file,
 `${XDG_STATE_HOME:-~/.local/state}/opencode/service.json`. Its `--service-file <path>`

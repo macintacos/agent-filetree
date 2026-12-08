@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Run every test suite through xtask test; pass targets to run only some"
+#MISE description="Run the Rust and Bun test suites through xtask test; pass targets to run only some, or opencode for the live test"
 #MISE raw_args=true
 
 set -euo pipefail

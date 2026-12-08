@@ -52,32 +52,31 @@ Run `mise run check` before you hand a change back. It runs `setup`, then `docs-
   and fetches the Rust and Bun dependencies. It needs only mise and rustup.
 - `mise run lint`: runs every linter through hk, the repo's git-hook and lint runner.
 - `mise run format`: applies every formatter, including rumdl's Markdown reflow.
-- `mise run test`: the single test entry point, through `xtask test`. It runs every suite;
-  `mise run test <target>` runs one, and `mise run test --help` lists them.
+- `mise run test`: the single test entry point, through `xtask test`. It runs the Rust and
+  Bun suites; `mise run test <target>` runs one, and `mise run test --help` lists them.
 - `mise run docs-map`: checks every doc is on the doc landscape and every crate and plugin
   is named in `docs/ARCHITECTURE.md`, through `xtask docs-map`.
 - `mise run scrub`: checks every fixture under `tests/fixtures/` for personal data,
   including the patterns in `.scrub-patterns`, through `xtask scrub`.
 
-Every task except `test-opencode`, the live test below, forwards to `crates/xtask`, the
-repo's internal CLI, through one
+Every task forwards to `crates/xtask`, the repo's internal CLI, through one
 `exec cargo run -q --locked -p xtask -- <subcommand> "$@"` line each; `try`'s forwarder
 first `cd`s to the repo and passes the caller's directory, so it runs by path from
 `$OPENCODE_SANDBOX_DIR`. Add a test suite as a Rust test or an `xtask test` target, never
 as a new `*-test` task; `docs/ARCHITECTURE.md` § Internal CLI says how to port a task.
 
-The OpenCode tasks are local only and outside `check` and CI, because they need OpenCode
-and model credentials:
+The OpenCode tasks, and the `opencode` test target, are local only and outside `check` and
+CI, because they need OpenCode and model credentials:
 
 - `mise run opencode-sandbox`: starts a throwaway private OpenCode server, alone or around
   a command.
 - `mise run opencode-turn`: runs one cheap-model turn inside the sandbox.
-- `mise run test-opencode`: checks one turn emits tool events on the private server's SSE
+- `mise run test opencode`: checks one turn emits tool events on the private server's SSE
   stream, runs three guard turns (a guarded edit and an edit in the guard directory are
   denied; a shell command naming a guarded path asks), then runs the companion's live test
   through `--service-file` on a fifth turn, its context-send test on a sixth, and on a
   seventh checks that a guard the companion writes denies the agent's edit and reaches the
-  companion as a denied activity.
+  companion as a denied activity. Bare `mise run test` skips it.
 
 `mise run install` installs the companion with cargo, and `mise run try` opens an OpenCode
 TUI on the user's shared service with the reporter loaded. Both are for the user. Never
