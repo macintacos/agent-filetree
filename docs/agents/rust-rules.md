@@ -2,8 +2,9 @@
 
 *Audience: coding agents changing the Rust crates.*
 
-These rules govern every change under `crates/`: the agent-agnostic model in `crates/core`
-and the companion binary in `crates/agent-filetree`.
+These rules govern every change under `crates/`: the agent-agnostic model in
+`crates/core`, the companion binary in `crates/agent-filetree`, and the internal CLI
+behind the mise tasks in `crates/xtask`.
 
 ## Module seams
 
