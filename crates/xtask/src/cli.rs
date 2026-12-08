@@ -210,13 +210,15 @@ mod tests {
         }
     }
 
-    fn os(args: &[&str]) -> Vec<OsString> {
+    fn os_strings(args: &[&str]) -> Vec<OsString> {
         args.iter().map(OsString::from).collect()
     }
 
     #[test]
     fn parses_try_tui_passing_its_arguments_to_opencode() {
-        let tui = |args: &[&str]| TryCommand::Tui { args: os(args) };
+        let tui = |args: &[&str]| TryCommand::Tui {
+            args: os_strings(args),
+        };
 
         assert_eq!(
             parse_try(&["tui", "--", "--server", "u"]),
@@ -232,7 +234,9 @@ mod tests {
 
     #[test]
     fn parses_try_turn_passing_its_arguments_to_opencode_run() {
-        let turn = |args: &[&str]| TryCommand::Turn { args: os(args) };
+        let turn = |args: &[&str]| TryCommand::Turn {
+            args: os_strings(args),
+        };
 
         assert_eq!(parse_try(&["turn", "--", "hi"]), turn(&["hi"]));
         assert_eq!(
@@ -248,7 +252,7 @@ mod tests {
     #[test]
     fn parses_try_sandbox_with_and_without_a_command() {
         let sandbox = |command: &[&str]| TryCommand::Sandbox {
-            command: os(command),
+            command: os_strings(command),
         };
 
         assert_eq!(parse_try(&["sandbox"]), sandbox(&[]));
@@ -267,18 +271,20 @@ mod tests {
         for flag in ["-t", "--target"] {
             assert_eq!(
                 parse_try(&["turn", flag, "opencode", "hi"]),
-                TryCommand::Turn { args: os(&["hi"]) }
+                TryCommand::Turn {
+                    args: os_strings(&["hi"])
+                }
             );
             assert_eq!(
                 parse_try(&["tui", flag, "opencode", "--server", "u"]),
                 TryCommand::Tui {
-                    args: os(&["--server", "u"]),
+                    args: os_strings(&["--server", "u"]),
                 }
             );
             assert_eq!(
                 parse_try(&["sandbox", flag, "opencode", "--", "sh"]),
                 TryCommand::Sandbox {
-                    command: os(&["sh"]),
+                    command: os_strings(&["sh"]),
                 }
             );
         }
@@ -292,7 +298,7 @@ mod tests {
         assert_eq!(
             parse_try(&["tui", "--server", "http://x"]),
             TryCommand::Tui {
-                args: os(&["--server", "http://x"]),
+                args: os_strings(&["--server", "http://x"]),
             }
         );
         assert_eq!(
@@ -305,7 +311,7 @@ mod tests {
                 "/r/try"
             ]),
             TryCommand::Sandbox {
-                command: os(&["sh", "-c", "cd d && exec \"$0\" tui --server u", "/r/try"]),
+                command: os_strings(&["sh", "-c", "cd d && exec \"$0\" tui --server u", "/r/try"]),
             }
         );
     }
