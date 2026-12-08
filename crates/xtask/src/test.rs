@@ -12,8 +12,6 @@ pub enum Target {
     Rust,
     /// bun test in each plugin under plugins/opencode
     Plugins,
-    /// the try task's tests (mise run try-test)
-    Try,
 }
 
 /// One command of a suite, run in `dir`.
@@ -47,7 +45,6 @@ pub fn steps(root: &Path, plugin_dirs: &[PathBuf], targets: &[Target]) -> Vec<St
                 .iter()
                 .map(|dir| step_in("bun", &["test"], dir))
                 .collect(),
-            Target::Try => vec![step_in("mise", &["run", "try-test"], root)],
         })
         .collect()
 }
@@ -125,7 +122,6 @@ mod tests {
                 step("cargo", &["test", "--workspace", "--locked"], root),
                 step("bun", &["test"], &a),
                 step("bun", &["test"], &b),
-                step("mise", &["run", "try-test"], root),
             ]
         );
     }
@@ -133,13 +129,18 @@ mod tests {
     #[test]
     fn given_targets_run_only_those_in_order() {
         let root = Path::new("/repo");
+        let a = PathBuf::from("/repo/plugins/opencode/a");
 
-        let got = steps(root, &[], &[Target::Try, Target::Rust]);
+        let got = steps(
+            root,
+            std::slice::from_ref(&a),
+            &[Target::Plugins, Target::Rust],
+        );
 
         assert_eq!(
             got,
             [
-                step("mise", &["run", "try-test"], root),
+                step("bun", &["test"], &a),
                 step("cargo", &["test", "--workspace", "--locked"], root),
             ]
         );

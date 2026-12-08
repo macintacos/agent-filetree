@@ -58,7 +58,6 @@ Run `mise run check` before you hand a change back. It runs `setup`, then `docs-
   is named in `docs/ARCHITECTURE.md`, through `xtask docs-map`.
 - `mise run scrub`: checks every fixture under `tests/fixtures/` for personal data,
   including the patterns in `.scrub-patterns`, through `xtask scrub`.
-- `mise run try-test`: runs the try task's own tests against a stub `opencode`.
 
 `docs-map`, `scrub` and `test` forward to `crates/xtask`, the repo's internal CLI, through
 one `exec cargo run -q --locked -p xtask -- <subcommand> "$@"` line each. Add a test suite

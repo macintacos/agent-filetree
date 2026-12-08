@@ -60,10 +60,9 @@ loads guards and exports the reporter's config to the command it runs.
 | `mise run check` | `setup`, then `docs-map`, `scrub`, `lint` and `test`; run it before you open a PR |
 | `mise run lint` | every linter, through `hk check --all` |
 | `mise run format` | every formatter, through `hk fix --all --no-stage` |
-| `mise run test` | every test suite through `xtask test`: the Rust and Bun suites, then `try-test`; `mise run test <target>` runs only that suite, and `mise run test --help` lists them |
+| `mise run test` | every test suite through `xtask test`: the Rust and Bun suites; `mise run test <target>` runs only that suite, and `mise run test --help` lists them |
 | `mise run docs-map` | checks every doc is on the doc landscape and every crate and plugin is named in `docs/ARCHITECTURE.md`, through `xtask docs-map` |
 | `mise run scrub` | checks every file under `tests/fixtures/` for home paths, email addresses, credentials, git remote URLs and the patterns in `.scrub-patterns`, through `xtask scrub` |
-| `mise run try-test` | the try task's own tests, against a stub `opencode` |
 | `mise run install` | `cargo install --locked` of the companion, then the plugin directories and where each goes |
 | `mise run try` | an OpenCode TUI on your shared service with this repo's reporter loaded; local only |
 | `mise run opencode-sandbox` | a throwaway private `opencode serve` with the guards plugin loaded; local only |

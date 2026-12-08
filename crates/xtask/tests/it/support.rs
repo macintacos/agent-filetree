@@ -5,7 +5,8 @@
 //! builds a temp dir holding `repo/`, a repo with one committed clean fixture.
 
 use std::fs;
-use std::path::Path;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const ARCHITECTURE: &str = "# Architecture
@@ -80,6 +81,14 @@ pub fn write(root: &Path, path: &str, contents: &str) {
     let path = root.join(path);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, contents).unwrap();
+}
+
+/// Writes an executable `#!/bin/sh` script `name` running `script` into `bin`.
+pub fn stub(bin: &Path, name: &str, script: &str) -> PathBuf {
+    let path = bin.join(name);
+    fs::write(&path, format!("#!/bin/sh\n{script}")).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    path
 }
 
 /// Inserts `line` as the first bullet under `## The doc landscape`.

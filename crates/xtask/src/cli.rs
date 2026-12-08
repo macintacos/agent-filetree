@@ -1,5 +1,8 @@
 //! The `xtask` command line.
 
+use std::ffi::OsString;
+use std::path::PathBuf;
+
 use clap::{Parser, Subcommand};
 
 use crate::test::Target;
@@ -43,10 +46,25 @@ pub enum Command {
         /// The suites to run, in the order given
         targets: Vec<Target>,
     },
+    /// Open an `OpenCode` TUI with this repo's reporter loaded.
+    ///
+    /// Refuses when the opencode CLI's version differs from the shared service's, or
+    /// agent-filetree is not on PATH; otherwise runs opencode in its place.
+    Try {
+        /// The directory to open the TUI in; the task passes the caller's
+        #[arg(long)]
+        dir: PathBuf,
+        /// Arguments for opencode
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<OsString>,
+    },
 }
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsString;
+    use std::path::PathBuf;
+
     use clap::{CommandFactory, Parser, ValueEnum};
 
     use super::{Cli, Command, Target};
@@ -80,16 +98,39 @@ mod tests {
     #[test]
     fn parses_test_with_and_without_targets() {
         let without_targets = Cli::try_parse_from(["xtask", "test"]).unwrap();
-        let with_targets = Cli::try_parse_from(["xtask", "test", "rust", "try"]).unwrap();
+        let with_targets = Cli::try_parse_from(["xtask", "test", "rust", "plugins"]).unwrap();
 
         assert_eq!(without_targets.command, Command::Test { targets: vec![] });
         assert_eq!(
             with_targets.command,
             Command::Test {
-                targets: vec![Target::Rust, Target::Try]
+                targets: vec![Target::Rust, Target::Plugins]
             }
         );
         assert!(Cli::try_parse_from(["xtask", "test", "nope"]).is_err());
+    }
+
+    fn parse_try(args: &[&str]) -> Command {
+        let command_line = ["xtask", "try", "--dir", "/d"].iter().chain(args);
+        Cli::try_parse_from(command_line).unwrap().command
+    }
+
+    fn try_with(args: &[&str]) -> Command {
+        Command::Try {
+            dir: PathBuf::from("/d"),
+            args: args.iter().map(OsString::from).collect(),
+        }
+    }
+
+    #[test]
+    fn parses_try_passing_its_arguments_to_opencode() {
+        assert_eq!(
+            parse_try(&["--", "--server", "u"]),
+            try_with(&["--server", "u"])
+        );
+        assert_eq!(parse_try(&["--server", "u"]), try_with(&["--server", "u"]));
+        assert_eq!(parse_try(&["--version"]), try_with(&["--version"]));
+        assert_eq!(parse_try(&[]), try_with(&[]));
     }
 
     #[test]
