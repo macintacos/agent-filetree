@@ -150,12 +150,13 @@ The same socket will carry the companion's requests back to the TUI, such as a t
 `<leader>d`, the palette), registered in a global keymap layer whether or not `REX_BLOCK`
 is set. Outside Rex the command shows a toast saying it needs Rex. Inside, it resolves
 `command` on the TUI's `PATH`, showing an error toast when it is missing, and opens the
-companion with `rex split` to the right of the pane, unfocused, at `ratio` percent, in the
+companion with `rex split` to the right of the pane, focused, at `ratio` percent, in the
 TUI's cwd (`--cwd`), passing `--pane` and `--parent-pid`. A failed split's toast carries
 `rex`'s own error. It keeps the block id from `block_ids[0]` in `ctx.storage.memory`,
-closes it with `rex block close` on the next toggle, and opens a fresh split when that
-close fails, taking the block as already gone. `autoOpen` opens it once per TUI. Cleanup
-never closes it, because the companion exits with the TUI through `--parent-pid`.
+focuses it with `rex block focus` on the next toggle, and opens a fresh split when that
+focus fails, taking the block as already gone. `autoOpen` opens it once per TUI,
+unfocused. Cleanup never closes it, because the companion exits with the TUI through
+`--parent-pid`.
 
 ## Guards plugin: `plugins/opencode/guards`
 

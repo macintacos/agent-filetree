@@ -184,10 +184,14 @@ or Option in iTerm2.
 ## Opening the companion from OpenCode
 
 In OpenCode, the reporter plugin, agent-filetree's plugin for the OpenCode TUI, adds one
-command that opens the companion beside the pane, or closes it:
+command that opens the companion, focused, beside the pane at 35% of its width, or focuses
+it when it is already open:
 
 - Type `/filetree`.
 - Press `ctrl+x`, then `d`, which OpenCode writes as `<leader>d`.
 - Pick "Toggle file tree" in the command palette.
 
-To rebind it, use the command id `agent-filetree.toggle` in OpenCode's keybind config.
+In the tree, `q` or `ctrl+x` then `d` closes the companion and returns focus to OpenCode.
+
+To rebind it, use the command id `agent-filetree.toggle` in OpenCode's keybind config. If
+you rebind it or OpenCode's leader, remap the companion's `quit` to match.

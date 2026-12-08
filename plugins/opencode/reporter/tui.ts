@@ -48,7 +48,7 @@ export default {
         {
           id: "agent-filetree.toggle",
           title: "Toggle file tree",
-          description: "Open or close the file tree beside this pane",
+          description: "Open or focus the file tree beside this pane",
           palette: true,
           slash: { name: "filetree" },
           bind: "<leader>d",

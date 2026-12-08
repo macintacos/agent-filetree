@@ -101,7 +101,7 @@ To set options, write the entry as an object:
 The reporter takes three options. An invalid value falls back to its default.
 
 - `autoOpen` (default `false`): open the companion once when a TUI starts.
-- `ratio` (default `30`): the companion's share of the pane's width, in percent, an
+- `ratio` (default `35`): the companion's share of the pane's width, in percent, an
   integer from 1 to 99.
 - `command` (default `agent-filetree`): the companion program, an absolute path or a name
   on the TUI's `PATH`.
@@ -147,10 +147,11 @@ guards this way, because a server plugin loads only into the service.
 ## Usage
 
 `/filetree`, `<leader>d` (`ctrl+x`, then `d`) or "Toggle file tree" in OpenCode's command
-palette opens the companion in a split to the right of the OpenCode pane, and closes it on
-the next use. The split opens without focus, so move between the panes with Rex's
-pane-focus keys. To remap the toggle, set the command id `agent-filetree.toggle` in
-OpenCode's keybind config.
+palette opens the companion, focused, in a split to the right of the OpenCode pane at 35%
+of its width, or focuses the companion when it is already open. In the tree, `q` or
+`ctrl+x` then `d` closes it and returns focus to OpenCode. To remap the toggle, set the
+command id `agent-filetree.toggle` in OpenCode's keybind config. If you rebind it or
+OpenCode's leader, remap the companion's `quit` to match.
 
 The companion follows the session its pane shows, and re-roots at that session's folder.
 Its header shows the session's short id (or "no session"), the connection to OpenCode, and
