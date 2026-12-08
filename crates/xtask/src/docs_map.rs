@@ -12,6 +12,7 @@ use std::io;
 use std::path::Path;
 
 use anyhow::Context;
+use pulldown_cmark::{Event, HeadingLevel, Parser, Tag, TagEnd};
 
 use crate::git::git;
 
@@ -137,87 +138,63 @@ pub fn check(root: &Path) -> anyhow::Result<Vec<Gap>> {
     Ok(gaps)
 }
 
-/// Parses the landscape section of the rules file, joining continuation lines to their
-/// bullet.
+/// The top-level list items under `## The doc landscape`, ending at the next heading of
+/// level 2 or above.
 fn landscape(rules: &str) -> Vec<Bullet> {
     let mut bullets = Vec::new();
     let mut in_landscape = false;
-    let mut open_bullet: Option<String> = None;
+    let mut heading: Option<(HeadingLevel, String)> = None;
+    let mut depth = 0_usize;
 
-    for line in rules.lines() {
-        if line.starts_with("## ") {
-            in_landscape = line == "## The doc landscape";
-            continue;
-        }
-        if !in_landscape {
-            continue;
-        }
-
-        if line.starts_with("- ") {
-            bullets.extend(open_bullet.take().map(|b| bullet(&b)));
-            open_bullet = Some(line.to_owned());
-        } else if let Some(text) = open_bullet.as_mut()
-            && is_continuation(line)
-        {
-            text.push(' ');
-            text.push_str(line);
-        } else {
-            bullets.extend(open_bullet.take().map(|b| bullet(&b)));
+    for event in Parser::new(rules) {
+        match event {
+            Event::Start(Tag::Heading { level, .. }) => heading = Some((level, String::new())),
+            Event::End(TagEnd::Heading(_)) => {
+                if let Some((level, text)) = heading.take()
+                    && level <= HeadingLevel::H2
+                {
+                    in_landscape = level == HeadingLevel::H2 && text == "The doc landscape";
+                }
+            }
+            Event::Text(text) if heading.is_some() => {
+                if let Some((_, heading_text)) = heading.as_mut() {
+                    heading_text.push_str(&text);
+                }
+            }
+            Event::Start(Tag::Item) => {
+                depth += 1;
+                if in_landscape && depth == 1 {
+                    bullets.push(Bullet {
+                        key: None,
+                        pointer: None,
+                    });
+                }
+            }
+            Event::End(TagEnd::Item) => depth -= 1,
+            Event::Code(code) if in_landscape && depth == 1 && !code.is_empty() => {
+                if let Some(bullet) = bullets.last_mut() {
+                    bullet.key.get_or_insert_with(|| code.into_string());
+                }
+            }
+            Event::Start(Tag::Link { dest_url, .. })
+                if in_landscape && depth == 1 && is_pointer(&dest_url) =>
+            {
+                if let Some(bullet) = bullets.last_mut() {
+                    bullet.pointer.get_or_insert_with(|| dest_url.into_string());
+                }
+            }
+            _ => {}
         }
     }
-    bullets.extend(open_bullet.map(|b| bullet(&b)));
 
     bullets
 }
 
-/// Whether `line` is leading whitespace followed by text.
-fn is_continuation(line: &str) -> bool {
-    let rest = line.trim_start();
-
-    rest.len() < line.len() && !rest.is_empty()
-}
-
-fn bullet(text: &str) -> Bullet {
-    Bullet {
-        key: code_span(text),
-        pointer: pointer_link(text),
-    }
-}
-
-/// The text of the first non-empty `` `…` `` span in `text`.
-fn code_span(text: &str) -> Option<String> {
-    let mut rest = text;
-    while let Some(start) = rest.find('`') {
-        let after = &rest[start + 1..];
-        let end = after.find('`')?;
-        if end > 0 {
-            return Some(after[..end].to_owned());
-        }
-        rest = after;
-    }
-
-    None
-}
-
-/// The first `(references/<x>.md)` link in `text`, as `references/<x>.md`.
-fn pointer_link(text: &str) -> Option<String> {
-    let mut rest = text;
-    while let Some(start) = rest.find("(references/") {
-        let after = &rest[start + 1..];
-        if let Some(end) = after.find(')') {
-            let link = &after[..end];
-            let name = &link["references/".len()..];
-            if name
-                .strip_suffix(".md")
-                .is_some_and(|stem| !stem.is_empty())
-            {
-                return Some(link.to_owned());
-            }
-        }
-        rest = after;
-    }
-
-    None
+/// Whether `link` is `references/<name>.md` with a non-empty name.
+fn is_pointer(link: &str) -> bool {
+    link.strip_prefix("references/")
+        .and_then(|name| name.strip_suffix(".md"))
+        .is_some_and(|stem| !stem.is_empty())
 }
 
 fn doc_gaps(root: &Path, entries: &[Entry]) -> anyhow::Result<Vec<Gap>> {
@@ -385,23 +362,15 @@ mod tests {
     #[test]
     fn a_link_with_an_empty_name_is_not_the_pointer() {
         assert_eq!(
-            parse("- `a.md` (references/.md) (references/a.md)\n"),
+            parse("- `a.md` [x](references/.md) [y](references/a.md)\n"),
             [keyed_bullet("a.md", Some("references/a.md"))]
-        );
-    }
-
-    #[test]
-    fn a_blank_line_closes_a_bullet() {
-        assert_eq!(
-            parse("- `a.md`\n\n  (references/a.md)\n"),
-            [keyed_bullet("a.md", None)]
         );
     }
 
     #[test]
     fn a_bullet_open_at_a_heading_is_kept() {
         assert_eq!(
-            parse("- `a.md`\n## Other\n  (references/a.md)\n"),
+            parse("- `a.md`\n## Other\n  [x](references/a.md)\n"),
             [keyed_bullet("a.md", None)]
         );
     }
@@ -409,8 +378,40 @@ mod tests {
     #[test]
     fn an_indented_line_with_no_bullet_open_is_ignored() {
         assert_eq!(
-            parse("  `x.md` (references/x.md)\n- `a.md`\n"),
+            parse("  `x.md` [x](references/x.md)\n- `a.md`\n"),
             [keyed_bullet("a.md", None)]
+        );
+    }
+
+    #[test]
+    fn a_heading_line_in_a_fenced_code_block_does_not_end_the_landscape() {
+        assert_eq!(
+            parse("- `a.md`\n\n```\n## Other\n```\n\n- `b.md`\n"),
+            [keyed_bullet("a.md", None), keyed_bullet("b.md", None)]
+        );
+    }
+
+    #[test]
+    fn a_double_backtick_key_is_read_whole() {
+        assert_eq!(parse("- `` a`b ``\n"), [keyed_bullet("a`b", None)]);
+    }
+
+    #[test]
+    fn a_pointer_link_with_a_title_is_found() {
+        assert_eq!(
+            parse("- `a.md` [x](references/x.md \"t\")\n"),
+            [keyed_bullet("a.md", Some("references/x.md"))]
+        );
+    }
+
+    #[test]
+    fn a_nested_bullet_is_neither_a_bullet_nor_its_parents_key() {
+        assert_eq!(
+            parse("- [x](references/a.md)\n  - `b.md` [y](references/b.md)\n"),
+            [Bullet {
+                key: None,
+                pointer: Some("references/a.md".into())
+            }]
         );
     }
 }
