@@ -240,6 +240,7 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, stores: Stores) -> anyhow
         AppEvent::Changed,
     ));
     let git = spawn_git_reader(&mut producers, events_tx.clone());
+    let rex_block = env::var_os("REX_BLOCK");
     // Lives until run_tui returns, after the terminal is restored; dropping it stops each
     // worker, which ends its forwarder.
     let mut workers = event_loop::Workers {
@@ -249,7 +250,7 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, stores: Stores) -> anyhow
         grepper,
         recent,
         watcher,
-        launcher: Launcher::new(env::var_os("REX_BLOCK")),
+        launcher: Launcher::new(rex_block.clone()),
         git,
         context,
         state_home,
@@ -295,7 +296,29 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, stores: Stores) -> anyhow
     // Terminal's Drop re-shows a cursor it still thinks hidden and eprintln!s on failure, which panics on a dead tty.
     std::mem::forget(terminal);
 
+    if app.quit_by_user()
+        && rex_block.is_some()
+        && let Some(pane) = &cli.pane
+    {
+        focus_pane(pane);
+    }
+
     result
+}
+
+/// Hands Rex focus back to `pane`, logging rather than failing when it is gone.
+fn focus_pane(pane: &str) {
+    let status = std::process::Command::new("rex")
+        .args(["block", "focus", pane])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+    match status {
+        Ok(status) if status.success() => {}
+        Ok(status) => tracing::warn!(pane, %status, "rex block focus failed"),
+        Err(error) => tracing::warn!(pane, %error, "rex block focus did not run"),
+    }
 }
 
 /// Starts the git worker and forwards its reads into the loop's events.

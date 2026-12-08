@@ -254,7 +254,7 @@ does, and the action's name, which you use to remap it.
 | Keys | Does | Action |
 | --- | --- | --- |
 | `?` | show the keys | `help` |
-| `q`, `<C-c>` | quit | `quit` |
+| `q`, `<C-c>`, `<C-x>d` | quit | `quit` |
 
 `?` shows these keys in the companion. [docs/keys.md](docs/keys.md) adds the keys outside
 these tables: counts, prompts, the jump picker, the hits list, the feed and the mouse.

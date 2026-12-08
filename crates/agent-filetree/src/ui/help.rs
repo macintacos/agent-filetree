@@ -104,7 +104,7 @@ mod tests {
         flow_for_input(app, &question, &MemFs::default());
 
         let height = crate::ui::saturate(super::lines(app.keymap()).len() + 2);
-        let mut terminal = Terminal::new(TestBackend::new(48, height)).unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(50, height)).unwrap();
         terminal
             .draw(|frame| draw(frame, app, test_fs::now()))
             .unwrap();

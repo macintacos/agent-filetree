@@ -373,7 +373,9 @@ it with `launch::argv`: a Rex split below the companion's own block; `open` or `
 or `qlmanage -p`. `launch::spawn` starts the argv in its own process group with no
 terminal and reaps it on a detached thread. It keeps stderr only for `rex`, whose message
 names a bad block or flag, and discards it for the openers, whose apps would inherit the
-pipe. Every failure goes to the log.
+pipe. Every failure goes to the log. A user `quit` records its intent on `App`, and inside
+Rex `run_tui` then runs `rex block focus <--pane>` after restoring the terminal, so focus
+returns to the pane the companion opened from.
 
 Recent folders: `zi` opens the picker in `app/jump.rs`, drawn by `ui/jump.rs`, and queues
 a `recent::RecentJob::Rank` for the library's `recent` worker (`src/recent.rs`). The

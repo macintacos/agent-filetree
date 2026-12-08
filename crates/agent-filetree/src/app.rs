@@ -54,7 +54,7 @@ use crossterm::event::{Event, KeyEvent, KeyEventKind};
 /// Leaves the companion.
 pub const QUIT: Action = Action {
     name: "quit",
-    default_keys: &["q", "<C-c>"],
+    default_keys: &["q", "<C-c>", "<C-x>d"],
     group: "General",
     description: "quit",
 };
@@ -120,6 +120,7 @@ pub struct App {
     /// Rows denied edits flash, each until its own wall-clock end.
     flash: Vec<(PathBuf, SystemTime)>,
     shimmer: shimmer::ShimmerState,
+    quit_by_user: bool,
 }
 
 /// The focused session and the directory its relative paths resolve against.
@@ -162,7 +163,13 @@ impl App {
             guard_toggle: None,
             attached_by_session: HashMap::new(),
             flash: Vec::new(),
+            quit_by_user: false,
         }
+    }
+
+    /// Whether the user's `quit` key, not the parent's exit or a signal, ended the run.
+    pub fn quit_by_user(&self) -> bool {
+        self.quit_by_user
     }
 
     pub fn root(&self) -> &Path {
@@ -248,6 +255,7 @@ impl App {
 
     fn perform(&mut self, action: &Action, count: Option<NonZeroUsize>, fs: &impl Fs) -> Flow {
         if action == &QUIT {
+            self.quit_by_user = true;
             return Flow::Quit;
         }
         if action == &HELP {
@@ -687,6 +695,12 @@ mod tests {
             "quit",
             "",
             "<C-c>",
+            "Quit agent-filetree cursor=0 .git offset=0 rows=17",
+        ),
+        (
+            "quit",
+            "",
+            "<C-x>d",
             "Quit agent-filetree cursor=0 .git offset=0 rows=17",
         ),
         (
@@ -1248,6 +1262,26 @@ mod tests {
             ),
             Flow::Quit
         );
+        assert!(app.quit_by_user());
+
+        let mut app = super::tests::app();
+        assert_eq!(
+            flow_for_input(
+                &mut app,
+                &press(KeyCode::Char('x'), KeyModifiers::CONTROL),
+                &MemFs::default()
+            ),
+            Flow::Continue
+        );
+        assert_eq!(
+            flow_for_input(
+                &mut app,
+                &press(KeyCode::Char('d'), KeyModifiers::NONE),
+                &MemFs::default()
+            ),
+            Flow::Quit
+        );
+        assert!(app.quit_by_user());
     }
 
     #[test]
@@ -1330,6 +1364,7 @@ mod tests {
             flow_for_event(&mut app, AppEvent::Terminated, &fs),
             Flow::Quit
         );
+        assert!(!app.quit_by_user());
     }
 
     #[test]

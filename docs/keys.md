@@ -101,7 +101,7 @@ action's name, which is its key under `[keymap]`.
 | Keys | Does | Action |
 | --- | --- | --- |
 | `?` | show the keys | `help` |
-| `q`, `<C-c>` | quit | `quit` |
+| `q`, `<C-c>`, `<C-x>d` | quit | `quit` |
 
 ## Counts
 
@@ -139,7 +139,7 @@ In the hits list that `g/` opens:
 - The Move keys move between hits.
 - `l` or `<CR>` reveals the hit's file in the tree and opens the preview at its line,
   leaving the list open.
-- `q`, `<C-c>`, `h` or `<Esc>` closes the list.
+- `q`, `<C-c>`, `<C-x>d`, `h` or `<Esc>` closes the list.
 - The mark and copy keys act on the tree's cursor row.
 - `<Tab>` and `<C-w>w` do nothing.
 - Every other key works as usual.
@@ -162,8 +162,8 @@ keys, after `<C-w>j`:
 
 - The Move keys move its cursor.
 - `l` or `<CR>` reveals the line's file in the tree.
-- `h`, `<Esc>`, `<Tab>`, `<C-w>w`, `<C-w>j`, `q` or `<C-c>` hands the keys back to the
-  tree, rather than quitting.
+- `h`, `<Esc>`, `<Tab>`, `<C-w>w`, `<C-w>j`, `q`, `<C-c>` or `<C-x>d` hands the keys back
+  to the tree, rather than quitting.
 
 Every other key works as usual.
 

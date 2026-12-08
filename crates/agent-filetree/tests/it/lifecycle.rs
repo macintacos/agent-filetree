@@ -515,6 +515,48 @@ fn e_opens_the_file_under_the_cursor_in_a_rex_split_below() {
     );
 }
 
+#[test]
+fn quitting_hands_focus_back_to_the_pane_it_opened_from() {
+    assert_quit_focuses_origin_pane(b"q");
+}
+
+#[test]
+fn ctrl_x_d_hands_focus_back_to_the_pane_it_opened_from() {
+    assert_quit_focuses_origin_pane(b"\x18d");
+}
+
+/// Presses `keys` in a companion opened from `block:O` and checks it runs
+/// `rex block focus block:O` on the way out.
+fn assert_quit_focuses_origin_pane(keys: &[u8]) {
+    let bin = tempfile::tempdir().unwrap();
+    let calls = bin.path().join("rex-calls");
+    let search_path = path_with_fake(
+        bin.path(),
+        "rex",
+        &format!(
+            "for arg in \"$@\"; do echo \"$arg\" >> '{}'; done",
+            calls.display()
+        ),
+    );
+    let mut companion = Companion::start(
+        &["--pane", "block:O"],
+        &[("PATH", &search_path), ("REX_BLOCK", "block:T")],
+    );
+    companion.wait_for_first_frame();
+
+    companion.press(keys);
+
+    let status = companion.wait_for_exit(Duration::from_secs(5));
+    assert!(status.success(), "{status:?}");
+    assert_eq!(
+        fs::read_to_string(&calls)
+            .unwrap_or_default()
+            .lines()
+            .collect::<Vec<_>>(),
+        ["block", "focus", "block:O"]
+    );
+}
+
 /// A `PATH` with `name`, a shell script running `body`, first.
 fn path_with_fake(bin: &std::path::Path, name: &str, body: &str) -> String {
     let fake = bin.join(name);
