@@ -41,6 +41,16 @@ pub enum Command {
     /// never the matched text, and exits 1. Exits 2 outside a git repo, with no fixtures, when
     /// git fails, or when a fixture or .scrub-patterns can't be read as text.
     Scrub,
+    /// Start a throwaway private `OpenCode` server with the guards plugin loaded.
+    ///
+    /// Prints where the server is, then runs the command with the sandbox's env set
+    /// and exits with its status. Teardown deletes the sandbox's sessions, stops the server
+    /// and removes the temp root. Never touches the shared `OpenCode` service.
+    OpencodeSandbox {
+        /// The command to run inside the sandbox; with none, wait for Ctrl-C
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        command: Vec<OsString>,
+    },
     /// Run one cheap-model `OpenCode` turn inside opencode-sandbox.
     ///
     /// Runs opencode run against the sandbox's server, from its project dir, in this
@@ -157,6 +167,27 @@ mod tests {
         assert_eq!(
             parse_opencode_turn(&["--title", "x", "hi"]),
             ["--title", "x", "hi"]
+        );
+    }
+
+    fn parse_opencode_sandbox(args: &[&str]) -> Vec<OsString> {
+        let command_line = ["xtask", "opencode-sandbox"].iter().chain(args);
+        match Cli::try_parse_from(command_line).unwrap().command {
+            Command::OpencodeSandbox { command } => command,
+            other => panic!("parsed as {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_opencode_sandbox_with_and_without_a_command() {
+        assert_eq!(parse_opencode_sandbox(&[]), Vec::<OsString>::new());
+        assert_eq!(
+            parse_opencode_sandbox(&["--", "sh", "-c", "x"]),
+            ["sh", "-c", "x"]
+        );
+        assert_eq!(
+            parse_opencode_sandbox(&["sh", "-c", "x"]),
+            ["sh", "-c", "x"]
         );
     }
 

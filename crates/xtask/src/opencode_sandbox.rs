@@ -3,14 +3,23 @@
 
 use std::ffi::OsString;
 use std::fmt::{self, Write as _};
-use std::io;
+use std::io::{self, Read as _, Write as _};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
-use std::os::unix::process::CommandExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, ExitCode, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use anyhow::Context;
+use nix::errno::Errno;
+use nix::sys::signal::{Signal, killpg};
+use nix::sys::stat::{Mode, umask};
+use nix::unistd::Pid;
+use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 
 /// The server password. Reach the string only through [`Password::expose`].
 pub struct Password(String);
@@ -430,6 +439,359 @@ pub fn child_status(code: Option<i32>, signal: Option<i32>) -> u8 {
     status
         .and_then(|status| u8::try_from(status).ok())
         .unwrap_or(1)
+}
+
+/// Starts the sandbox, runs `command` in it (or, with none, waits for a signal), then tears
+/// it down. Every message goes to stderr prefixed `opencode-sandbox: `.
+///
+/// # Errors
+///
+/// Fails, before anything exists, when the version check refuses or the signal handlers or
+/// temp root cannot be set up. Later failures are reported and exit 1 after teardown.
+pub fn run(repo: &Path, command: &[OsString]) -> anyhow::Result<ExitCode> {
+    let version = crate::opencode::matching_cli_version()?;
+    umask(Mode::S_IRWXG | Mode::S_IRWXO);
+
+    let signal = register_signals()?;
+
+    let (temp, layout) = Layout::create(&std::env::temp_dir(), repo)?;
+    let mut sandbox = Sandbox {
+        password: Password::from_bytes(&random()?),
+        layout,
+        server: None,
+        url: None,
+    };
+
+    let status = sandbox
+        .session(repo, &version, command, &signal)
+        .unwrap_or_else(|err| {
+            log(&format!("{err:#}"));
+            1
+        });
+
+    let teardown_ok = sandbox.teardown(temp);
+
+    Ok(ExitCode::from(exit_status(status, teardown_ok)))
+}
+
+const READY_TIMEOUT: Duration = Duration::from_secs(30);
+const POLL: Duration = Duration::from_millis(200);
+const STOP_TIMEOUT: Duration = Duration::from_secs(10);
+
+struct Sandbox {
+    layout: Layout,
+    password: Password,
+    server: Option<Child>,
+    url: Option<String>,
+}
+
+enum Wait {
+    Ready,
+    TimedOut,
+    Signalled(u8),
+}
+
+impl Sandbox {
+    /// Starts the server, waits for it, then runs the command or waits; returns the run's
+    /// exit status.
+    fn session(
+        &mut self,
+        repo: &Path,
+        version: &str,
+        command: &[OsString],
+        signal: &AtomicUsize,
+    ) -> anyhow::Result<u8> {
+        self.start_server()?;
+
+        match poll(signal, || self.log_ready())? {
+            Wait::Ready => {}
+            Wait::TimedOut => anyhow::bail!(self.start_failure("server did not start within 30 s")),
+            Wait::Signalled(status) => return Ok(status),
+        }
+        match poll(signal, || Ok(self.guards_ready()))? {
+            Wait::Ready => {}
+            Wait::TimedOut => anyhow::bail!("guards plugin did not report active within 30 s"),
+            Wait::Signalled(status) => return Ok(status),
+        }
+
+        let url = self.url.clone().expect("log_ready set the URL");
+        self.write_service_file(version, &url)?;
+        log(&format!("ready at {url}"));
+        eprintln!(
+            "  service file  {}\n  project dir   {}",
+            self.layout.service_file.display(),
+            self.layout.project_dir.display()
+        );
+
+        if command.is_empty() {
+            self.wait_for_signal(signal)
+        } else {
+            Ok(self.run_command(repo, &url, command, signal))
+        }
+    }
+
+    fn start_server(&mut self) -> anyhow::Result<()> {
+        let log = std::fs::File::create(&self.layout.log)
+            .with_context(|| format!("creating {}", self.layout.log.display()))?;
+        let server = serve_command(&self.layout, &self.password)
+            .stdout(log.try_clone().context("opening the server log")?)
+            .stderr(log)
+            .spawn()
+            .context("starting opencode serve")?;
+
+        self.server = Some(server);
+        Ok(())
+    }
+
+    fn server_running(&mut self) -> bool {
+        self.server
+            .as_mut()
+            .is_some_and(|server| matches!(server.try_wait(), Ok(None)))
+    }
+
+    fn log_ready(&mut self) -> anyhow::Result<bool> {
+        if !self.server_running() {
+            anyhow::bail!(self.start_failure("server exited before it was ready"));
+        }
+
+        let log = std::fs::read(&self.layout.log).unwrap_or_default();
+        self.url = listening_url(&String::from_utf8_lossy(&log)).map(str::to_owned);
+
+        Ok(self.url.is_some())
+    }
+
+    /// `message` followed by the server log's last 20 lines, password redacted.
+    fn start_failure(&self, message: &str) -> String {
+        let log = std::fs::read(&self.layout.log).unwrap_or_default();
+        let log = redact(&String::from_utf8_lossy(&log), &self.password);
+        let lines: Vec<_> = log.lines().collect();
+        let tail = lines[lines.len().saturating_sub(20)..].join("\n");
+
+        format!("{message}; last log lines:\n{tail}")
+    }
+
+    fn guards_ready(&self) -> bool {
+        self.curl().is_some_and(|curl| {
+            curl.get(&plugin_list_target(&self.layout.project_dir))
+                .is_ok_and(|plugins| guards_active(&plugins))
+        })
+    }
+
+    fn curl(&self) -> Option<Curl<'_>> {
+        self.url.as_deref().map(|url| Curl {
+            url,
+            password: &self.password,
+        })
+    }
+
+    fn write_service_file(&self, version: &str, url: &str) -> anyhow::Result<()> {
+        let path = &self.layout.service_file;
+        let pid = self.server.as_ref().expect("the server started").id();
+        let json = service_file_json(&uuid_v4(random()?), version, url, pid, &self.password);
+
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)
+            .with_context(|| format!("creating {}", path.display()))?;
+        file.write_all(json.as_bytes())
+            .with_context(|| format!("writing {}", path.display()))
+    }
+
+    fn wait_for_signal(&mut self, signal: &AtomicUsize) -> anyhow::Result<u8> {
+        log("Ctrl-C stops it.");
+        loop {
+            if signal.load(Ordering::Relaxed) != 0 {
+                return Ok(0);
+            }
+            if !self.server_running() {
+                anyhow::bail!("server exited unexpectedly");
+            }
+            thread::sleep(POLL);
+        }
+    }
+
+    fn run_command(
+        &self,
+        repo: &Path,
+        url: &str,
+        command: &[OsString],
+        signal: &AtomicUsize,
+    ) -> u8 {
+        let spawned = Command::new(&command[0])
+            .args(&command[1..])
+            .envs(command_env(&self.layout, url, &self.password, repo))
+            .spawn();
+        let status = match spawned.and_then(|mut child| child.wait()) {
+            Ok(status) => status,
+            Err(err) => {
+                log(&format!(
+                    "could not run {}: {err}",
+                    Path::new(&command[0]).display()
+                ));
+                return 127;
+            }
+        };
+
+        signal_status(signal).unwrap_or_else(|| child_status(status.code(), status.signal()))
+    }
+
+    /// Sweeps sessions, stops the server, removes the temp root and reports; whether it
+    /// left nothing behind.
+    fn teardown(mut self, temp: tempfile::TempDir) -> bool {
+        let sweep = if self.server_running() {
+            self.curl()
+                .map(|curl| delete_sessions(&curl, &self.layout.project_dir))
+        } else {
+            None
+        };
+
+        let pid = self.server.as_ref().map(Child::id);
+        let stopped = self.server.as_mut().is_some_and(stop_server);
+
+        let removed = temp.close();
+
+        let (lines, clean) = teardown_report(
+            &self.layout.project_dir,
+            pid,
+            sweep.as_ref(),
+            stopped,
+            &removed,
+            &self.layout.root,
+        );
+        for line in lines {
+            log(&line);
+        }
+
+        clean
+    }
+}
+
+/// SIGTERMs the server's process group, then waits up to 10 s; whether it exited. Never
+/// SIGKILLs: the server writes to the shared data dir.
+fn stop_server(server: &mut Child) -> bool {
+    if matches!(server.try_wait(), Ok(Some(_))) {
+        return true;
+    }
+
+    let pid = Pid::from_raw(i32::try_from(server.id()).expect("a pid fits in i32"));
+    if let Err(err) = killpg(pid, Signal::SIGTERM)
+        && err != Errno::ESRCH
+    {
+        log(&format!("could not stop server {pid}: {err}"));
+        return false;
+    }
+
+    let deadline = Instant::now() + STOP_TIMEOUT;
+    while Instant::now() < deadline {
+        if matches!(server.try_wait(), Ok(Some(_))) {
+            return true;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+
+    false
+}
+
+/// Polls `ready` every 200 ms for up to 30 s, stopping early on a signal.
+fn poll(
+    signal: &AtomicUsize,
+    mut ready: impl FnMut() -> anyhow::Result<bool>,
+) -> anyhow::Result<Wait> {
+    let deadline = Instant::now() + READY_TIMEOUT;
+    loop {
+        if let Some(status) = signal_status(signal) {
+            return Ok(Wait::Signalled(status));
+        }
+        if ready()? {
+            return Ok(Wait::Ready);
+        }
+        if Instant::now() >= deadline {
+            return Ok(Wait::TimedOut);
+        }
+        thread::sleep(POLL);
+    }
+}
+
+/// `128 + signal` once SIGINT, SIGTERM or SIGHUP has arrived.
+fn signal_status(signal: &AtomicUsize) -> Option<u8> {
+    match signal.load(Ordering::Relaxed) {
+        0 => None,
+        sig => Some(child_status(None, i32::try_from(sig).ok())),
+    }
+}
+
+/// One flag, holding the number of the last SIGINT, SIGTERM or SIGHUP received. The
+/// handlers stay installed through teardown, so a second Ctrl-C cannot interrupt it.
+fn register_signals() -> anyhow::Result<Arc<AtomicUsize>> {
+    let flag = Arc::new(AtomicUsize::new(0));
+    for sig in [SIGINT, SIGTERM, SIGHUP] {
+        let number = usize::try_from(sig).expect("signal numbers are positive");
+        signal_hook::flag::register_usize(sig, Arc::clone(&flag), number)
+            .context("installing the signal handlers")?;
+    }
+
+    Ok(flag)
+}
+
+fn random<const N: usize>() -> anyhow::Result<[u8; N]> {
+    let mut bytes = [0; N];
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut urandom| urandom.read_exact(&mut bytes))
+        .context("reading /dev/urandom")?;
+
+    Ok(bytes)
+}
+
+fn log(message: &str) {
+    eprintln!("opencode-sandbox: {message}");
+}
+
+/// The sandbox server's API over `curl`, the credentials on its stdin.
+// keep in sync with test-opencode's curl -K - call: user opencode, credentials on stdin
+struct Curl<'a> {
+    url: &'a str,
+    password: &'a Password,
+}
+
+impl Curl<'_> {
+    fn call(&self, method: &str, target: &str) -> anyhow::Result<String> {
+        let url = format!("{}{target}", self.url);
+        let mut child = Command::new("curl")
+            .args(curl_args(method, &url))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .context("starting curl")?;
+        child
+            .stdin
+            .take()
+            .expect("curl's stdin is piped")
+            .write_all(curl_config(self.password).as_bytes())
+            .context("writing curl's config")?;
+
+        let output = child.wait_with_output().context("running curl")?;
+        if !output.status.success() {
+            anyhow::bail!(
+                "{method} {target} failed: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            );
+        }
+
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+}
+
+impl Api for Curl<'_> {
+    fn get(&self, target: &str) -> anyhow::Result<String> {
+        self.call("GET", target)
+    }
+
+    fn delete(&self, target: &str) -> anyhow::Result<()> {
+        self.call("DELETE", target).map(drop)
+    }
 }
 
 fn directory_query(project_dir: &Path) -> String {

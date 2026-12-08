@@ -457,3 +457,9 @@ the repo, where cargo would find no workspace and rustup no `rust-toolchain.toml
 `opencode-turn` reads the sandbox's `OPENCODE_SANDBOX_URL` and `OPENCODE_SANDBOX_DIR`, and
 runs `opencode run --archived --format json` against that server from the project dir in
 its own place, so the turn's NDJSON is its only stdout.
+
+`opencode-sandbox` shares `src/opencode.rs`, the version check and reporter config, with
+`try` and `opencode-turn`. Its pure core (the server's command and env, the session
+filter, the teardown report) sits apart from its shell (processes, signals, and `curl`
+with the credentials on stdin), and teardown reaches the server through the `Api` trait,
+so tests fake the server in process.

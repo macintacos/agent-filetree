@@ -3609,8 +3609,10 @@ dependencies = [
  "anyhow",
  "clap",
  "globset",
+ "nix 0.32.0",
  "regex",
  "serde_json",
+ "signal-hook",
  "tempfile",
 ]
 
