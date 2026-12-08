@@ -428,9 +428,10 @@ uses its own working directory. A nested `mise run` resets it to the repo root.
 makes drops every inherited `GIT_*` variable, so a hook's `GIT_DIR` cannot point git at
 another repository.
 
-`scrub` checks the fixtures of the repository around the caller's directory. It matches in
-Rust rather than through `git grep`, so no `.scrub-patterns` entry reaches an argument
-list or an error message, and it exits 2 on an error where a match exits 1.
+`scrub` checks the fixtures of the repository cargo runs in, as `test` does, so
+`mise -C <repo> run scrub` works from any directory. It matches in Rust rather than
+through `git grep`, so no `.scrub-patterns` entry reaches an argument list or an error
+message, and it exits 2 on an error where a match exits 1.
 
 `docs-gate` reads a PR's changed paths on stdin and its labels from `PR_LABELS`, so it
 needs no repository and has no mise task: the `docs gate` workflow and the branch check in

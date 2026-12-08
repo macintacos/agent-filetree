@@ -2,7 +2,7 @@
 //! its result to an exit code.
 
 use std::env;
-use std::io::{self, Read};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -60,10 +60,7 @@ fn run_docs_map(dir: &Path) -> anyhow::Result<ExitCode> {
 }
 
 fn run_docs_gate() -> anyhow::Result<ExitCode> {
-    let mut stdin = String::new();
-    io::stdin()
-        .read_to_string(&mut stdin)
-        .context("reading the changed paths from stdin")?;
+    let stdin = io::read_to_string(io::stdin()).context("reading the changed paths from stdin")?;
 
     let raw_labels = match env::var("PR_LABELS") {
         Ok(raw) => Some(raw),
@@ -90,7 +87,10 @@ fn run_docs_gate() -> anyhow::Result<ExitCode> {
 
 /// Exits 0 when clean, 1 with one line per hit, and 2 on an error.
 fn run_scrub() -> ExitCode {
-    match caller_dir().and_then(|dir| scrub::check(&dir)) {
+    match current_root()
+        .context("not inside a git repo")
+        .and_then(|root| scrub::check(&root))
+    {
         Ok(hits) => {
             for hit in &hits {
                 eprintln!("scrub: {hit}");

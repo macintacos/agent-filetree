@@ -3,6 +3,7 @@
 use anyhow::anyhow;
 use globset::{GlobBuilder, GlobMatcher};
 
+/// The PR label that waives the gate when every user doc is still accurate.
 pub const SKIP_LABEL: &str = "docs-not-needed";
 
 /// The docs a user reads. Keep in sync with docs/agents/documentation-rules.md § The docs
@@ -63,7 +64,7 @@ const TEST_FILE: &str = "**/*.test.ts";
 ///
 /// # Panics
 ///
-/// Panics when `pattern` is not a valid glob; every caller passes a static table entry.
+/// Panics when `pattern` is not a valid glob; every caller passes a literal pattern.
 #[must_use]
 pub fn glob(pattern: &str) -> GlobMatcher {
     GlobBuilder::new(pattern)

@@ -1,7 +1,8 @@
 //! Shared fixtures for `xtask`'s integration tests.
 //!
 //! [`docs_fixture`] builds a git repo with no commit, so every file is untracked, whose doc
-//! landscape covers every doc, pointer file, crate and plugin it holds.
+//! landscape covers every doc, pointer file, crate and plugin it holds. [`scrub_fixture`]
+//! builds a temp dir holding `repo/`, a repo with one committed clean fixture.
 
 use std::fs;
 use std::path::Path;

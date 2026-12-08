@@ -19,7 +19,6 @@ fn scrub(dir: &Path) -> Output {
     let output = Command::new(env!("CARGO_BIN_EXE_xtask"))
         .arg("scrub")
         .current_dir(dir)
-        .env_remove("MISE_ORIGINAL_CWD")
         .output()
         .unwrap();
 
@@ -231,6 +230,56 @@ fn reports_root_relative_paths_from_a_subdirectory() {
 }
 
 #[test]
+fn skips_a_tracked_symlink_to_a_directory() {
+    let temp = scrub_fixture();
+    let dir = repo(&temp);
+    fs::create_dir(dir.join("target")).unwrap();
+    std::os::unix::fs::symlink("../../target", dir.join("tests/fixtures/dirlink")).unwrap();
+    assert!(git(&dir, &["add", "-A"]).status.success());
+    assert!(git(&dir, &["commit", "-q", "-m", "link"]).status.success());
+
+    assert_pass(&scrub(&dir));
+}
+
+#[test]
+fn skips_an_untracked_nested_repo() {
+    let temp = scrub_fixture();
+    let dir = repo(&temp);
+    let nested = dir.join("tests/fixtures/nested");
+    fs::create_dir(&nested).unwrap();
+    assert!(git(&nested, &["init", "-q"]).status.success());
+
+    assert_pass(&scrub(&dir));
+}
+
+#[test]
+fn skips_a_tracked_fixture_deleted_from_the_worktree() {
+    let temp = scrub_fixture();
+    let dir = repo(&temp);
+    plant(&dir, r#"{"path":"/Users/someone/x"}"#);
+    assert!(git(&dir, &["add", "-A"]).status.success());
+    assert!(git(&dir, &["commit", "-q", "-m", "plant"]).status.success());
+    fs::remove_file(dir.join("tests/fixtures/plant.txt")).unwrap();
+
+    assert_pass(&scrub(&dir));
+}
+
+#[test]
+fn ignores_the_callers_directory() {
+    let temp = scrub_fixture();
+    let elsewhere = tempfile::tempdir().unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .arg("scrub")
+        .current_dir(repo(&temp))
+        .env("MISE_ORIGINAL_CWD", elsewhere.path())
+        .output()
+        .unwrap();
+
+    assert_pass(&output);
+}
+
+#[test]
 fn errors_with_no_fixtures() {
     let temp = scrub_fixture();
     let dir = repo(&temp);
@@ -256,5 +305,11 @@ fn errors_outside_a_repo() {
         r#"{"location":"/work/repo"}"#,
     );
 
-    assert_error(&scrub(temp.path()), "scrub: not inside a git repo");
+    let output = scrub(temp.path());
+
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).starts_with("scrub: not inside a git repo"),
+        "{output:?}"
+    );
 }

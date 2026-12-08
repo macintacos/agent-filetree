@@ -22,7 +22,7 @@ jobs:
         # rustup's cargo proxy installs the toolchain rust-toolchain.toml pins on first use.
         run: cargo --version
       - name: Build xtask
-        # No cargo cache: a PR's cache would evict trunk's.
+        # No cargo cache: no trunk run saves one to restore, and a PR's save would evict trunk's.
         run: cargo build --locked -p xtask
       - name: A user-visible change updates a user doc
         # bash's -e stops the step when either gh api call fails, before the gate reads

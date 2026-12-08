@@ -62,7 +62,7 @@ loads guards and exports the reporter's config to the command it runs.
 | `mise run format` | every formatter, through `hk fix --all --no-stage` |
 | `mise run test` | every test suite through `xtask test`: the Rust and Bun suites, then `try-test`; `mise run test <target>` runs only that suite, and `mise run test --help` lists them |
 | `mise run docs-map` | checks every doc is on the doc landscape and every crate and plugin is named in `docs/ARCHITECTURE.md`, through `xtask docs-map` |
-| `mise run scrub` | checks every file under `tests/fixtures/` for home paths, email addresses, credentials, git remote URLs and the patterns in `.scrub-patterns` |
+| `mise run scrub` | checks every file under `tests/fixtures/` for home paths, email addresses, credentials, git remote URLs and the patterns in `.scrub-patterns`, through `xtask scrub` |
 | `mise run try-test` | the try task's own tests, against a stub `opencode` |
 | `mise run install` | `cargo install --locked` of the companion, then the plugin directories and where each goes |
 | `mise run try` | an OpenCode TUI on your shared service with this repo's reporter loaded; local only |
@@ -75,10 +75,11 @@ loads guards and exports the reporter's config to the command it runs.
 `exec cargo run -q --locked -p xtask -- <subcommand> "$@"` line, so cargo rebuilds `xtask`
 when its source changes, and `mise run <task> --help` shows the subcommand's help. mise
 runs them from the repo root, so they build with the repo's toolchain and cargo config
-from any directory, `mise -C <repo> run test` from outside the repo included, and `xtask`
-reads the directory you ran mise from in `MISE_ORIGINAL_CWD`. `mise run test` is the
-single test entry point: add a suite as a Rust test or an `xtask test` target, never as
-another task. `docs/ARCHITECTURE.md` § Internal CLI says how to add a subcommand.
+from any directory, `mise -C <repo> run test` from outside the repo included. `docs-map`
+reads the directory you ran mise from in `MISE_ORIGINAL_CWD`; `scrub` and `test` check the
+repo cargo runs in. `mise run test` is the single test entry point: add a suite as a Rust
+test or an `xtask test` target, never as another task. `docs/ARCHITECTURE.md` § Internal
+CLI says how to add a subcommand.
 
 ## Running against a private OpenCode server
 

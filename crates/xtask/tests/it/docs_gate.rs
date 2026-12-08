@@ -219,6 +219,14 @@ fn the_binary_fails_with_a_workflow_error_annotation() {
 }
 
 #[test]
+fn the_binary_fails_closed_on_a_blank_line_even_with_the_skip_label() {
+    let output = gate("\n", Some(r#"["docs-not-needed"]"#));
+
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("no changed paths"));
+}
+
+#[test]
 fn the_binary_passes_silently_with_the_skip_label() {
     let output = gate(&format!("{KEY_BINDING}\n"), Some(r#"["docs-not-needed"]"#));
 
