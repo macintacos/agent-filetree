@@ -1,4 +1,5 @@
-//! The logic behind the repo's mise tasks, one module per `xtask` subcommand.
+//! The logic behind the repo's mise tasks: the command line, one module per subcommand, and
+//! the git calls they share.
 
 pub mod cli;
 pub mod docs_map;

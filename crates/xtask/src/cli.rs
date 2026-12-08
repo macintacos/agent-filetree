@@ -15,9 +15,16 @@ pub struct Cli {
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum Command {
     /// Check every doc, pointer file, crate and plugin is on the docs map.
+    ///
+    /// Prints nothing and exits 0 when the map is complete; otherwise prints one
+    /// "docs-map: <gap>" line per gap to stderr and exits 1. Untracked docs count;
+    /// the router fences are not read.
     DocsMap,
     /// Run the test suites: every target when none is given.
-    Test { targets: Vec<Target> },
+    Test {
+        /// The suites to run, in the order given
+        targets: Vec<Target>,
+    },
 }
 
 #[cfg(test)]

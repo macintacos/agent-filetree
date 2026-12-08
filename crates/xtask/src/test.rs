@@ -84,15 +84,17 @@ pub fn run(root: &Path, targets: &[Target]) -> anyhow::Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// The directories under `plugins/opencode/`, sorted.
+/// The directories under `plugins/opencode/`, sorted, skipping names that start with `.` as
+/// a shell glob does.
 fn plugin_dirs(root: &Path) -> anyhow::Result<Vec<PathBuf>> {
     let parent = root.join("plugins/opencode");
     let mut dirs = Vec::new();
     for entry in
         std::fs::read_dir(&parent).with_context(|| format!("listing {}", parent.display()))?
     {
-        let path = entry?.path();
-        if path.is_dir() {
+        let entry = entry?;
+        let path = entry.path();
+        if !entry.file_name().as_encoded_bytes().starts_with(b".") && path.is_dir() {
             dirs.push(path);
         }
     }
@@ -105,7 +107,7 @@ fn plugin_dirs(root: &Path) -> anyhow::Result<Vec<PathBuf>> {
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use super::{Step, Target, steps};
+    use super::{Step, Target, plugin_dirs, steps};
 
     fn step(program: &'static str, args: &'static [&'static str], dir: &Path) -> Step {
         Step {
@@ -149,5 +151,19 @@ mod tests {
                 step("cargo", &["test", "--workspace", "--locked"], root),
             ]
         );
+    }
+
+    #[test]
+    fn plugin_dirs_lists_visible_directories_sorted() {
+        let root = tempfile::tempdir().unwrap();
+        let parent = root.path().join("plugins/opencode");
+        for name in ["b", "a", ".hidden"] {
+            std::fs::create_dir_all(parent.join(name)).unwrap();
+        }
+        std::fs::write(parent.join("file"), "").unwrap();
+
+        let got = plugin_dirs(root.path()).unwrap();
+
+        assert_eq!(got, [parent.join("a"), parent.join("b")]);
     }
 }

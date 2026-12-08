@@ -8,6 +8,7 @@
 
 use std::fmt;
 use std::fs;
+use std::io;
 use std::path::Path;
 
 use anyhow::Context;
@@ -21,23 +22,28 @@ const ARCHITECTURE: &str = "docs/ARCHITECTURE.md";
 /// One way the doc landscape and the repository disagree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Gap {
+    /// `docs/agents/documentation-rules.md` does not exist.
     RulesMissing,
+    /// The rules file has no bullets under `## The doc landscape`.
     LandscapeEmpty,
-    KeylessBullet {
-        pointer: Option<String>,
-    },
+    /// A bullet has no code-span key; holds its link (`references/<x>.md`, relative to `docs/agents/`), if any.
+    KeylessBullet { pointer: Option<String> },
+    /// git lists no docs at all.
     NoDocs,
+    /// A doc no key covers; holds its repo-relative path.
     MissingDoc(String),
+    /// A key whose link is absent or names no file; holds the key and its link (`references/<x>.md`, relative to `docs/agents/`).
     NoPointerFile {
         key: String,
         pointer: Option<String>,
     },
+    /// A key naming no file or directory; holds the key.
     KeyNamesNothing(String),
-    FileUnderDirectoryKey {
-        key: String,
-        directory: String,
-    },
+    /// A file key under a directory key; holds both keys.
+    FileUnderDirectoryKey { key: String, directory: String },
+    /// A pointer file no bullet links; holds its repo-relative path (`docs/agents/references/<x>.md`).
     UnlinkedPointer(String),
+    /// A crate or plugin `docs/ARCHITECTURE.md` does not name; holds its repo-relative directory.
     ModuleNotInArchitecture(String),
 }
 
@@ -87,6 +93,7 @@ struct Bullet {
 }
 
 /// A keyed landscape bullet.
+#[derive(Debug)]
 struct Entry {
     key: String,
     pointer: Option<String>,
@@ -284,7 +291,8 @@ fn key_gaps(root: &Path, entries: &[Entry]) -> Vec<Gap> {
 fn pointer_gaps(root: &Path, entries: &[Entry]) -> anyhow::Result<Vec<Gap>> {
     let pointers = files_in(root, REFS, |name| {
         let pointer = format!("{REFS}/{name}");
-        (name.strip_suffix(".md").is_some() && root.join(&pointer).is_file()).then_some(pointer)
+        let is_md = Path::new(name).extension().is_some_and(|ext| ext == "md");
+        (is_md && root.join(&pointer).is_file()).then_some(pointer)
     })?;
 
     Ok(pointers
@@ -300,7 +308,10 @@ fn pointer_gaps(root: &Path, entries: &[Entry]) -> anyhow::Result<Vec<Gap>> {
 }
 
 fn module_gaps(root: &Path) -> anyhow::Result<Vec<Gap>> {
-    let architecture = fs::read_to_string(root.join(ARCHITECTURE)).unwrap_or_default();
+    let architecture = match fs::read_to_string(root.join(ARCHITECTURE)) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => String::new(),
+        read => read.with_context(|| format!("reading {ARCHITECTURE}"))?,
+    };
 
     let mut modules = modules_in(root, "crates", "Cargo.toml")?;
     modules.extend(modules_in(root, "plugins/opencode", "package.json")?);
@@ -323,22 +334,80 @@ fn modules_in(root: &Path, parent: &str, manifest: &str) -> anyhow::Result<Vec<S
     })
 }
 
-/// The sorted entries of `root/dir` that `pick` maps to a value; none when `dir` is absent.
+/// The sorted entries of `root/dir` that `pick` maps to a value, skipping names that start
+/// with `.` as a shell glob does; none when `dir` does not exist.
 fn files_in(
     root: &Path,
     dir: &str,
     pick: impl Fn(&str) -> Option<String>,
 ) -> anyhow::Result<Vec<String>> {
-    let Ok(entries) = fs::read_dir(root.join(dir)) else {
-        return Ok(Vec::new());
+    let entries = match fs::read_dir(root.join(dir)) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        read => read.with_context(|| format!("listing {dir}"))?,
     };
 
     let mut names = Vec::new();
     for entry in entries {
         let entry = entry.with_context(|| format!("listing {dir}"))?;
-        names.push(entry.file_name().to_string_lossy().into_owned());
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.starts_with('.') {
+            names.push(name);
+        }
     }
     names.sort();
 
     Ok(names.iter().filter_map(|name| pick(name)).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(body: &str) -> Vec<Bullet> {
+        landscape(&format!("## The doc landscape\n{body}"))
+    }
+
+    fn entry(key: &str, pointer: Option<&str>) -> Bullet {
+        Bullet {
+            key: Some(key.into()),
+            pointer: pointer.map(Into::into),
+        }
+    }
+
+    #[test]
+    fn an_empty_code_span_is_not_the_key() {
+        assert_eq!(parse("- ``x`` `a.md`\n"), [entry("x", None)]);
+    }
+
+    #[test]
+    fn a_link_with_an_empty_name_is_not_the_pointer() {
+        assert_eq!(
+            parse("- `a.md` (references/.md) (references/a.md)\n"),
+            [entry("a.md", Some("references/a.md"))]
+        );
+    }
+
+    #[test]
+    fn a_blank_line_closes_a_bullet() {
+        assert_eq!(
+            parse("- `a.md`\n\n  (references/a.md)\n"),
+            [entry("a.md", None)]
+        );
+    }
+
+    #[test]
+    fn a_bullet_open_at_a_heading_is_kept() {
+        assert_eq!(
+            parse("- `a.md`\n## Other\n  (references/a.md)\n"),
+            [entry("a.md", None)]
+        );
+    }
+
+    #[test]
+    fn an_indented_line_with_no_bullet_open_is_ignored() {
+        assert_eq!(
+            parse("  `x.md` (references/x.md)\n- `a.md`\n"),
+            [entry("a.md", None)]
+        );
+    }
 }

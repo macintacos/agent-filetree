@@ -174,6 +174,67 @@ fn fails_outright_on_an_empty_landscape() {
 }
 
 #[test]
+fn reports_every_module_when_architecture_is_missing() {
+    let repo = docs_fixture();
+    fs::remove_file(repo.path().join("docs/ARCHITECTURE.md")).unwrap();
+
+    assert_eq!(
+        gaps(repo.path()),
+        [
+            "the landscape names docs/ARCHITECTURE.md, which does not exist",
+            "crates/core is not named in docs/ARCHITECTURE.md",
+            "plugins/opencode/guards is not named in docs/ARCHITECTURE.md",
+        ]
+    );
+}
+
+#[test]
+fn fails_when_architecture_cannot_be_read() {
+    let repo = docs_fixture();
+    fs::remove_file(repo.path().join("docs/ARCHITECTURE.md")).unwrap();
+    fs::create_dir(repo.path().join("docs/ARCHITECTURE.md")).unwrap();
+
+    let err = docs_map::check(repo.path()).unwrap_err();
+
+    assert_eq!(err.to_string(), "reading docs/ARCHITECTURE.md");
+}
+
+#[test]
+fn fails_when_a_module_directory_cannot_be_listed() {
+    let repo = docs_fixture();
+    fs::remove_dir_all(repo.path().join("plugins/opencode")).unwrap();
+    write(repo.path(), "plugins/opencode", "not a directory\n");
+
+    let err = docs_map::check(repo.path()).unwrap_err();
+
+    assert_eq!(err.to_string(), "listing plugins/opencode");
+}
+
+#[test]
+fn ignores_dot_entries_like_a_shell_glob() {
+    let repo = docs_fixture();
+    write(
+        repo.path(),
+        "docs/agents/references/.hidden.md",
+        "# Hidden\n",
+    );
+    write(repo.path(), "crates/.hidden/Cargo.toml", "[package]\n");
+    write(repo.path(), "plugins/opencode/.hidden/package.json", "{}\n");
+
+    assert_eq!(gaps(repo.path()), Vec::<String>::new());
+}
+
+#[test]
+fn skips_a_staged_doc_deleted_from_disk() {
+    let repo = docs_fixture();
+    write(repo.path(), "docs/gone.md", "# Gone\n");
+    assert!(git(repo.path(), &["add", "docs/gone.md"]).status.success());
+    fs::remove_file(repo.path().join("docs/gone.md")).unwrap();
+
+    assert_eq!(gaps(repo.path()), Vec::<String>::new());
+}
+
+#[test]
 fn check_ignores_an_inherited_git_dir() {
     let decoy = tempfile::tempdir().unwrap();
     let decoy_dir = decoy.path();
@@ -202,10 +263,10 @@ fn check_ignores_an_inherited_git_dir() {
         .output()
         .unwrap();
 
+    let stdout = String::from_utf8_lossy(&child.stdout);
     assert!(
-        child.status.success(),
-        "{}",
-        String::from_utf8_lossy(&child.stdout)
+        child.status.success() && stdout.contains("1 passed"),
+        "{stdout}"
     );
     let after = (
         snapshot(&["rev-parse", "HEAD"]),

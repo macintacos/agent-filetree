@@ -52,9 +52,8 @@ Run `mise run check` before you hand a change back. It runs `setup`, then `docs-
   builds `xtask`.
 - `mise run lint`: runs every linter through hk, the repo's git-hook and lint runner.
 - `mise run format`: applies every formatter, including rumdl's Markdown reflow.
-- `mise run test`: the single test entry point, `xtask test`: runs the Rust and Bun test
-  suites, then `scrub-test` and `try-test`. `mise run test <target>` runs one suite;
-  `mise run test --help` lists them.
+- `mise run test`: the single test entry point, through `xtask test`. It runs every suite;
+  `mise run test <target>` runs one, and `mise run test --help` lists them.
 - `mise run docs-map`: checks every doc is on the doc landscape and every crate and plugin
   is named in `docs/ARCHITECTURE.md`, through `xtask docs-map`.
 - `mise run scrub`: checks every fixture under `tests/fixtures/` for personal data,

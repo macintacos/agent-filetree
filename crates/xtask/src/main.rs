@@ -1,7 +1,11 @@
+//! xtask: parses the command line, resolves the directory each subcommand acts on, and maps
+//! its result to an exit code.
+
 use std::env;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use anyhow::Context;
 use clap::Parser;
 use xtask::cli::{Cli, Command};
 use xtask::{docs_map, git, test};
@@ -25,13 +29,17 @@ fn main() -> ExitCode {
 fn caller_dir() -> anyhow::Result<PathBuf> {
     match env::var_os("MISE_ORIGINAL_CWD") {
         Some(dir) => Ok(PathBuf::from(dir)),
-        None => Ok(env::current_dir()?),
+        None => working_dir(),
     }
 }
 
 /// The repository cargo ran in, which the task forwarder makes the repo root.
 fn current_root() -> anyhow::Result<PathBuf> {
-    git::toplevel(&env::current_dir()?)
+    git::toplevel(&working_dir()?)
+}
+
+fn working_dir() -> anyhow::Result<PathBuf> {
+    env::current_dir().context("reading the working directory")
 }
 
 fn run_docs_map(dir: &Path) -> anyhow::Result<ExitCode> {

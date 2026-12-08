@@ -1,34 +1,40 @@
 //! Git calls that find the repository from a directory alone.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use anyhow::{Context, bail};
 
 /// Runs `git` in `dir` and returns its stdout.
 ///
-/// Drops the `GIT_DIR`-style variables a git hook exports, so git finds the repository from
-/// `dir` rather than from the hook's.
+/// Drops every inherited `GIT_*` variable, so a git hook's `GIT_DIR` cannot point git at
+/// another repository.
 ///
 /// # Errors
 ///
 /// Fails when git cannot start, exits non-zero, or prints output that is not UTF-8.
 pub fn git(dir: &Path, args: &[&str]) -> anyhow::Result<String> {
-    let output = Command::new("git")
+    let mut command = Command::new("git");
+    for (key, _) in std::env::vars_os() {
+        if key.as_encoded_bytes().starts_with(b"GIT_") {
+            command.env_remove(key);
+        }
+    }
+    let output = command
         .args(args)
         .current_dir(dir)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .env_remove("GIT_COMMON_DIR")
+        .stdin(Stdio::null())
         .output()
         .with_context(|| format!("running git {}", args.join(" ")))?;
     if !output.status.success() {
-        bail!(
-            "git {} failed: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&output.stderr).trim()
-        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stderr = stderr.trim();
+        let detail = if stderr.is_empty() {
+            String::new()
+        } else {
+            format!(": {stderr}")
+        };
+        bail!("git {} failed ({}){detail}", args.join(" "), output.status);
     }
 
     String::from_utf8(output.stdout).context("reading git's output")

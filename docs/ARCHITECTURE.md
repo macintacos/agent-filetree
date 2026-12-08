@@ -398,29 +398,35 @@ changes.
 ## Internal CLI: `crates/xtask`
 
 `xtask` holds the logic behind the repo's mise tasks as subcommands of one `clap` CLI. It
-is a workspace member with `publish = false`, so `cargo test --workspace` and clippy cover
-it and installing the companion never builds it. `src/main.rs` parses `Cli` from
+is a workspace member, so `cargo test --workspace` and clippy cover it; the companion does
+not depend on it, so `cargo install --path crates/agent-filetree` never builds it; and
+`publish = false` blocks an accidental `cargo publish`. `src/main.rs` parses `Cli` from
 `src/cli.rs`, works out the directories a subcommand needs, and prints its result; each
 subcommand's logic lives in a module named after it (`docs-map` in `src/docs_map.rs`), and
 its tests in a module of the same name under `tests/it/`.
 
-A task forwards to its subcommand in one line:
+A task forwards to its subcommand in one `exec` line:
 
 ```bash
+#!/usr/bin/env bash
+#MISE description="Check every doc, pointer file, crate and plugin is on the docs map"
 #MISE raw_args=true
+
+set -euo pipefail
+
 exec cargo run -q --locked -p xtask -- docs-map "$@"
 ```
 
 `raw_args` hands every argument, `--help` included, to `xtask`. mise runs a task from the
 repo root wherever it is invoked, so cargo reads the repo's `rust-toolchain.toml` and
 cargo config, and rebuilds `xtask` only when its source changed. The caller's own
-directory reaches `main` in `MISE_ORIGINAL_CWD`, which falls back to its working directory
-under a bare `cargo run`; a nested `mise run` resets it to the repo root. `mise run setup`
-pre-builds `xtask`.
+directory reaches `main` in `MISE_ORIGINAL_CWD`; without it (a bare `cargo run`), `main`
+uses its own working directory. A nested `mise run` resets it to the repo root.
+`mise run setup` pre-builds `xtask`.
 
 `docs-map` checks the repository around the caller's directory. Every git call `xtask`
-makes drops the `GIT_DIR`-style variables a git hook exports, so git finds the repository
-from the directory alone.
+makes drops every inherited `GIT_*` variable, so a hook's `GIT_DIR` cannot point git at
+another repository.
 
 `test` is the single test entry point behind `mise run test`. With no arguments it runs
 every target in order: `rust` (`cargo test --workspace --locked`), `plugins` (each
@@ -430,6 +436,6 @@ repository cargo ran in, not the caller's directory, and stops at the first suit
 fails, exiting with its status.
 
 To add a subcommand, add a `cli::Command` variant, a module for its logic with tests under
-`tests/it/`, a `main` arm that calls it, and a `.mise/tasks/<name>` holding the two lines
-above with its own name. A ported task's bash tests become Rust tests, and its
-`xtask test` target goes.
+`tests/it/`, a `pub mod <name>;` line in `src/lib.rs`, a `main` arm that calls it, and a
+`.mise/tasks/<name>` like the file above, with its own description and subcommand. A
+ported task's bash tests become Rust tests, and its `xtask test` target goes.
