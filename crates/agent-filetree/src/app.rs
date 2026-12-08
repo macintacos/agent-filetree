@@ -167,7 +167,8 @@ impl App {
         }
     }
 
-    /// Whether the user's `quit` key, not the parent's exit or a signal, ended the run.
+    /// Whether the `quit` action ended the run, rather than the parent's exit, a signal or
+    /// the terminal going away.
     pub fn quit_by_user(&self) -> bool {
         self.quit_by_user
     }

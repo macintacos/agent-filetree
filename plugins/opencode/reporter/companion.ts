@@ -66,9 +66,10 @@ export function parseOptions(raw: Readonly<Record<string, unknown>>): Options {
   };
 }
 
-type Focus = "focused" | "unfocused";
+/** Whether Rex moves focus to the new split; "unfocused" leaves it on the OpenCode pane. */
+type SplitFocus = "focused" | "unfocused";
 
-function splitArgs(origin: Origin, ratio: number, executable: string, focus: Focus): string[] {
+function splitArgs(origin: Origin, ratio: number, executable: string, focus: SplitFocus): string[] {
   return [
     "split",
     "-b",
@@ -122,7 +123,7 @@ export async function openOnStart(split: CompanionSplit): Promise<void> {
   if (!split.state.block) await open(split, split.origin, "unfocused");
 }
 
-async function open(split: CompanionSplit, origin: Origin, focus: Focus): Promise<void> {
+async function open(split: CompanionSplit, origin: Origin, focus: SplitFocus): Promise<void> {
   const executable = split.which(split.options.command);
   if (!executable) {
     split.toast({ message: commandMissing(split.options.command), variant: "error" });

@@ -50,10 +50,16 @@ git push -u origin HEAD
 2. Type `/filetree`. Look for: focus moves to the companion. Press `q` in the tree. Look
    for: the split closes and focus lands on OpenCode. Type `/filetree` again, and it
    opens, focused.
-3. Press `<leader>d` (`ctrl+x`, then `d`). Look for: the same as `/filetree`. Press
-   `ctrl+x`, then `d`, in the tree, and it closes with focus back on OpenCode.
-4. Run "Toggle file tree" from OpenCode's command palette. Look for: it focuses the
-   companion when open, and opens it, focused, when closed.
+3. Move focus back to OpenCode with Rex's pane-focus keys, then press `<leader>d`
+   (`ctrl+x`, then `d`). Look for: focus moves to the companion, and no second split
+   opens. Press `ctrl+x`, then `d`, in the tree. Look for: the split closes and focus
+   lands on OpenCode. Press `<leader>d` again, and it opens, focused.
+4. Move focus back to OpenCode and run "Toggle file tree" from the command palette. Look
+   for: focus moves to the companion. Close it with `q`, run the entry again, and it
+   opens, focused.
+5. In the tree, press `t` to open a shell split below it, move focus back to the tree, and
+   press `q`. Look for: the tree's split closes and focus lands on OpenCode, not on the
+   shell. Close the shell split before going on.
 
 ## A subagent run
 

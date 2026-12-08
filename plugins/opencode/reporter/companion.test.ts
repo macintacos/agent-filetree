@@ -73,7 +73,6 @@ describe("toggle", () => {
         "4242",
       ],
     ]);
-    expect(calls[0]?.some((arg) => arg.startsWith("--focus"))).toBe(false);
     expect(state.block).toBe("block:companion");
   });
 
@@ -167,8 +166,27 @@ describe("openOnStart", () => {
       options: autoOpen,
     });
     await openOnStart(split);
-    expect(calls[0]).toContain("--focus=false");
-    expect(calls[0]?.slice(5, 7)).toEqual(["--ratio", "35"]);
+    expect(calls).toEqual([
+      [
+        "split",
+        "-b",
+        "block:pane",
+        "--split",
+        "right",
+        "--ratio",
+        "35",
+        "--focus=false",
+        "--cwd",
+        "/work/cwd",
+        "--json",
+        "--",
+        "/resolved/agent-filetree",
+        "--pane",
+        "block:pane",
+        "--parent-pid",
+        "4242",
+      ],
+    ]);
     expect(state.block).toBe("block:companion");
     state.block = undefined;
     await openOnStart(split);
