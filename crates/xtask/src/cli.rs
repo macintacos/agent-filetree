@@ -62,7 +62,7 @@ pub enum Command {
     /// dependencies.
     ///
     /// Runs `mise install`, whose postinstall hook runs `hk install --mise`, then `cargo fetch
-    /// --locked`, then `bun install --frozen-lockfile` in each plugin under plugins/opencode,
+    /// --locked`, then `bun install --frozen-lockfile` in each Bun package under plugins/,
     /// stopping at the first that fails and exiting with its status.
     Setup,
     /// Run the linters, read-only, through `hk check --all`.

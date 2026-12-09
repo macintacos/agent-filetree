@@ -1,0 +1,12 @@
+{
+  "name": "agent-filetree",
+  "owner": { "name": "agent-filetree" },
+  "description": "Feeds the agent-filetree companion from Claude Code.",
+  "plugins": [
+    {
+      "name": "agent-filetree",
+      "source": "./plugins/claude",
+      "description": "Reports Claude Code's tool calls and its pane's session to the agent-filetree companion."
+    }
+  ]
+}

@@ -14,7 +14,7 @@ use crate::step::{self, Step};
 pub enum Target {
     /// cargo nextest run --workspace --locked
     Rust,
-    /// bun test in each plugin under plugins/opencode
+    /// bun test in each Bun package under plugins/
     Plugins,
     /// the live `OpenCode` test: seven cheap-model turns in a fresh `try sandbox`, so it
     /// needs opencode and model credentials and runs only when named

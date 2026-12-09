@@ -1,0 +1,4 @@
+{
+  "name": "agent-filetree",
+  "description": "Reports Claude Code's tool calls and its pane's session to the agent-filetree companion."
+}

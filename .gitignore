@@ -1,3 +1,4 @@
 target/
 node_modules/
 .scrub-patterns
+plugins/claude/.claude-plugin/types/
