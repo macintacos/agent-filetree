@@ -2,9 +2,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+use agent_filetree::follow::ConnectionState;
 use agent_filetree::opencode::{
-    self, Client, ConnectionState, ContextDone, ContextError, ContextJob, ServiceFile,
-    StreamLimits, Update, context_entry, send_context,
+    self, Client, ContextDone, ContextError, ContextJob, ServiceFile, StreamLimits, Update,
+    context_entry, send_context,
 };
 use reqwest::Method;
 use serde_json::Value;

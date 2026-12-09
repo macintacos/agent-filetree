@@ -6,10 +6,9 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agent_filetree::commits::{self, run_git};
+use agent_filetree::follow::{ConnectionState, Followed};
 use agent_filetree::guards::{Change, GuardError, GuardToggle, Guards, guard_file, open, toggle};
-use agent_filetree::opencode::{
-    self, ConnectionState, Follow, FollowConfig, Followed, StreamLimits, follow_session,
-};
+use agent_filetree::opencode::{self, Follow, FollowConfig, StreamLimits, follow_session};
 use agent_filetree_core::{Activity, GuardFile, GuardPath, Phase, repo_key};
 use serde_json::json;
 use tokio::sync::mpsc;

@@ -361,7 +361,7 @@ mod tests {
     use std::path::Path;
 
     use agent_filetree::config::Config;
-    use agent_filetree::opencode::{Followed, SessionIds, Target};
+    use agent_filetree::follow::{Followed, SessionIds, Target};
     use agent_filetree_core::{Activity, Kind, Phase};
 
     use super::*;

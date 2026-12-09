@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use agent_filetree::opencode::{Followed, Target};
+use agent_filetree::follow::{Followed, Target};
 use agent_filetree::tree::Fs;
 use agent_filetree::watch::Changes;
 use agent_filetree_core::{Activity, Kind, Phase};
@@ -110,7 +110,7 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-    use agent_filetree::opencode::SessionIds;
+    use agent_filetree::follow::SessionIds;
     use agent_filetree_core::{Agent, Gap, Outcome};
 
     use super::*;

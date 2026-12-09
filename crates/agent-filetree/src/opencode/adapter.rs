@@ -16,9 +16,9 @@ use crate::shell::{self, Effect, SubCommand};
 
 /// Joins `OpenCode`'s tool events into [`Activity`] and ties each session to its root.
 ///
-/// Feed it every [`Update::Event`](super::Update::Event) in order, and call
-/// [`Adapter::connected`] on each [`ConnectionState::Connected`](super::ConnectionState::Connected).
-/// It does no I/O.
+/// Feed it every [`Update::Event`](super::Update::Event) in order, and call [`Adapter::connected`]
+/// on each [`ConnectionState::Connected`](crate::follow::ConnectionState::Connected). It does no
+/// I/O.
 #[derive(Debug, Default)]
 pub struct Adapter {
     /// Every session seen, keyed by session id.

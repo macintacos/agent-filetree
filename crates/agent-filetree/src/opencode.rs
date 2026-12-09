@@ -3,11 +3,12 @@
 //! A running service registers itself in a [`ServiceFile`]. A [`Client`] sends
 //! authenticated requests to the service one names. [`follow`] reads the service file on
 //! every attempt, subscribes to its event stream, and sends every event and each
-//! [`ConnectionState`] change as an [`Update`]. An [`Adapter`] turns the stream's events into
-//! Activity, and each reconnect into a Gap. [`fetch_backfill`] loads a session family's earlier
-//! calls as a [`Backfill`], and a [`BackfillGate`] folds it before the live events that arrive
-//! meanwhile. [`follow_session`] runs them for the followed session family and sends each change
-//! as [`Followed`]; [`TESTED_VERSION`] is the version the header doesn't warn about.
+//! [`ConnectionState`](crate::follow::ConnectionState) change as an [`Update`]. An [`Adapter`]
+//! turns the stream's events into Activity, and each reconnect into a Gap. [`fetch_backfill`]
+//! loads a session family's earlier calls as a [`Backfill`], and a [`BackfillGate`] folds it
+//! before the live events that arrive meanwhile. [`follow_session`] runs them for the followed
+//! session family and sends each change as [`Followed`](crate::follow::Followed);
+//! [`TESTED_VERSION`] is the version the header doesn't warn about.
 //! [`send_context`] puts or removes a session's instructions entry listing the user's picked files.
 
 mod adapter;
@@ -22,8 +23,8 @@ pub use backfill::{BACKFILL_CAP, Backfill, BackfillGate, Released, fetch_backfil
 pub use context::{
     CONTEXT_KEY, ContextDone, ContextError, ContextJob, context_entry, send_context,
 };
-pub use follower::{Follow, FollowConfig, Followed, SessionIds, Target, follow_session};
-pub use stream::{ConnectionState, StreamLimits, Update, follow};
+pub use follower::{Follow, FollowConfig, follow_session};
+pub use stream::{StreamLimits, Update, follow};
 
 /// The `OpenCode` version the adapter is tested against.
 pub const TESTED_VERSION: &str = "2.4.5";
