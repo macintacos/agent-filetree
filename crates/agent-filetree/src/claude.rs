@@ -1,5 +1,6 @@
 //! The per-session Activity files Claude Code's hook writes and the companion follows.
 
+pub mod follower;
 pub mod hook;
 
 use std::fs::{self, DirBuilder, File, OpenOptions};

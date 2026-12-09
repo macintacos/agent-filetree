@@ -6,18 +6,19 @@ use std::time::Duration;
 use agent_filetree::focus::{PaneChannel, follow_pane};
 use agent_filetree::follow::{ConnectionState, Followed, SessionIds, Target};
 use agent_filetree::opencode::{BACKFILL_CAP, Follow, FollowConfig, StreamLimits, follow_session};
-use agent_filetree_core::{Activity, Agent, Focus, Gap, Phase, channel_paths};
+use agent_filetree_core::{Activity, Agent, Focus, Gap, channel_paths};
 use serde_json::json;
 use tokio::sync::mpsc;
 use tokio::time::timeout;
 
-use crate::support::{FakeOpenCode, FakeReporter, FamilyIds, family, info, messages_path, settled};
+use crate::support::{
+    FakeOpenCode, FakeReporter, FamilyIds, WAIT, activity_until, assert_no_activity, family, info,
+    messages_path, next, next_but_connection, settled,
+};
 
 const PASSWORD: &str = "follower-secret";
 const PANE: &str = "block:1";
 const NOW: u64 = 5_000;
-const WAIT: Duration = Duration::from_secs(5);
-const QUIET: Duration = Duration::from_millis(500);
 const LIMITS: StreamLimits = StreamLimits {
     backoff_min: Duration::from_millis(20),
     backoff_max: Duration::from_millis(100),
@@ -172,59 +173,11 @@ fn push_all(server: &FakeOpenCode, events: &[String]) {
     }
 }
 
-async fn next(out: &mut mpsc::Receiver<Followed>) -> Followed {
-    timeout(WAIT, out.recv())
-        .await
-        .expect("the follower should send in time")
-        .expect("the follower stopped")
-}
-
-/// The next message that isn't a connection change.
-async fn next_but_connection(out: &mut mpsc::Receiver<Followed>) -> Followed {
-    loop {
-        match next(out).await {
-            Followed::Connection(_) => {}
-            followed => return followed,
-        }
-    }
-}
-
 async fn next_target(out: &mut mpsc::Receiver<Followed>) -> Target {
     match next_but_connection(out).await {
         Followed::Target(target) => target,
         other => panic!("expected a Target, got {other:?}"),
     }
-}
-
-/// Every Activity batch up to the one holding `call`'s success, flattened.
-async fn activity_until(out: &mut mpsc::Receiver<Followed>, call: &str) -> Vec<Activity> {
-    let mut all = Vec::new();
-    loop {
-        match next_but_connection(out).await {
-            Followed::Activity(batch) => {
-                let done = batch
-                    .iter()
-                    .any(|a| a.call_id == call && a.phase == Phase::Succeeded);
-                all.extend(batch);
-                if done {
-                    return all;
-                }
-            }
-            other => panic!("expected Activity, got {other:?}"),
-        }
-    }
-}
-
-async fn assert_no_activity(out: &mut mpsc::Receiver<Followed>) {
-    let quiet = timeout(QUIET, async {
-        loop {
-            if let Followed::Activity(batch) = next(out).await {
-                return batch;
-            }
-        }
-    })
-    .await;
-    assert!(quiet.is_err(), "unexpected Activity: {quiet:?}");
 }
 
 fn calls(activity: &[Activity]) -> Vec<&str> {
