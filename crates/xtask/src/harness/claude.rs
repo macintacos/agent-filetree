@@ -2,7 +2,8 @@
 //! throwaway `CLAUDE_CONFIG_DIR`, then the pane's Focus and the session's Activity on disk,
 //! then a companion started on the turn's pane must fold the turn's Activity; then two guard
 //! turns: a guarded Write and a Write in the guard directory must be denied, and the companion
-//! must follow the denial.
+//! must follow the denial. Last, the companion writes `quince.txt` as a fixed session's
+//! selection, and a second turn in that session must name it.
 //!
 //! `executable`, `turn`, `focus_session`, `turn_failure`, `activity_lines`, `denied`,
 //! `session_file` and `ready_state` only compute; the rest do I/O.
@@ -26,6 +27,8 @@ const PANE: &str = "block:00000000-0000-7000-8000-0000000c1a0d";
 // keep in sync with claude::sessions_dir in crates/agent-filetree/src/claude.rs
 const SESSIONS_DIR: &str = "agent-filetree/claude";
 const READY_WAIT: Duration = Duration::from_secs(60);
+const SELECTION_SESSION: &str = "00000000-0000-4000-8000-0000000c0de5";
+const SELECTED: &str = "quince.txt";
 
 /// The turn's throwaway dirs: Claude Code's config, the state home, and the project.
 #[derive(Debug)]
@@ -100,6 +103,32 @@ pub fn run(root: &Path) -> anyhow::Result<ExitCode> {
     println!("ok: the companion folded the turn's Activity from the session file");
 
     guard_checks(turn_env)?;
+
+    write_selection(root, &scratch)?;
+    println!("ok: the companion wrote the selection for {SELECTION_SESSION}");
+
+    let output = run_turn(
+        turn_env,
+        &[
+            "Which files did the user pick in agent-filetree? Reply with only their file names."
+                .as_ref(),
+            "--session-id".as_ref(),
+            SELECTION_SESSION.as_ref(),
+        ],
+    )?;
+    let selection = self::turn(&String::from_utf8_lossy(&output.stdout));
+    if !output.status.success() || selection.is_error {
+        anyhow::bail!(
+            "{}",
+            turn_failure(selection.result.as_deref(), has_credential())
+        );
+    }
+    let named = selection.result.as_deref().unwrap_or_default();
+    anyhow::ensure!(
+        named.contains(SELECTED),
+        "the selection turn did not name {SELECTED}: {named:?}"
+    );
+    println!("ok: the next turn named the selected file");
 
     Ok(ExitCode::SUCCESS)
 }
@@ -303,6 +332,35 @@ fn run_turn(turn_env: TurnEnv<'_>, args: &[&OsStr]) -> anyhow::Result<Output> {
         .stderr(Stdio::inherit())
         .output()
         .context("running claude -p")
+}
+
+/// Runs the companion's ignored test that writes `quince.txt` as `SELECTION_SESSION`'s
+/// selection, owned by this process so the mod treats it as live.
+fn write_selection(root: &Path, scratch: &Scratch) -> anyhow::Result<()> {
+    let status = Command::new("cargo")
+        .args(COMPANION_TESTS)
+        .args(LIVE_TEST_FILTER)
+        .arg("claude_context::writes_the_selection_for_a_live_turn")
+        .current_dir(root)
+        .env("AGENT_FILETREE_CLAUDE_STATE_HOME", &scratch.state)
+        .env("AGENT_FILETREE_CLAUDE_SESSION", SELECTION_SESSION)
+        .env("AGENT_FILETREE_CLAUDE_PROJECT", &scratch.project)
+        .env(
+            "AGENT_FILETREE_CLAUDE_SELECTED",
+            scratch.project.join(SELECTED),
+        )
+        .env(
+            "AGENT_FILETREE_CLAUDE_OWNER_PID",
+            std::process::id().to_string(),
+        )
+        .status()
+        .context("running the companion's selection test")?;
+    anyhow::ensure!(
+        status.success(),
+        "the companion did not write the selection"
+    );
+
+    Ok(())
 }
 
 /// The session the pane's state file names, after checking its Focus and its modes.

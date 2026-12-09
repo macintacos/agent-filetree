@@ -1,9 +1,10 @@
-use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::{env, fs};
 
+use agent_filetree::claude;
 use agent_filetree::claude::context::{ContextFile, write_context};
-use agent_filetree::opencode::{ContextDone, ContextError, ContextJob};
+use agent_filetree::opencode::{ContextDone, ContextError, ContextJob, context_entry};
 use tokio::sync::{mpsc, watch};
 
 const PID: u32 = 4242;
@@ -198,4 +199,24 @@ async fn write_context_applies_jobs_and_follows_the_shown_session() {
 
     drop(jobs_tx);
     task.await.unwrap();
+}
+
+#[test]
+#[ignore = "live: mise run test claude runs it before its selection turn"]
+fn writes_the_selection_for_a_live_turn() {
+    let var = |name| env::var(name).expect("run it through mise run test claude");
+    let state = PathBuf::from(var("AGENT_FILETREE_CLAUDE_STATE_HOME"));
+    let session = var("AGENT_FILETREE_CLAUDE_SESSION");
+    let project = PathBuf::from(var("AGENT_FILETREE_CLAUDE_PROJECT"));
+    let selected = PathBuf::from(var("AGENT_FILETREE_CLAUDE_SELECTED"));
+    let owner_pid = var("AGENT_FILETREE_CLAUDE_OWNER_PID").parse().unwrap();
+
+    let mut file = ContextFile::new(claude::sessions_dir(&state), owner_pid);
+    let done = file.apply(ContextJob::Put {
+        session: session.clone(),
+        text: context_entry(&[selected], &project),
+        files: 1,
+    });
+
+    assert_eq!(done, [ContextDone::Attached { session, files: 1 }]);
 }
