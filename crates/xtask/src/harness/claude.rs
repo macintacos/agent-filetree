@@ -1,13 +1,14 @@
 //! The `claude` test target: one cheap `claude -p` turn with `plugins/claude` loaded in a
 //! throwaway `CLAUDE_CONFIG_DIR`, then the pane's Focus and the session's Activity on disk.
 //!
-//! `executable`, `turn`, `focus_session`, `turn_failure` and `activity_lines` only compute;
-//! the rest do I/O.
+//! `executable`, `turn`, `focus_session`, `turn_failure`, `activity_lines` and `ready_state` only
+//! compute; the rest do I/O.
 
 use std::io::Read as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Output, Stdio};
+use std::process::{Child, Command, ExitCode, ExitStatus, Output, Stdio};
+use std::time::{Duration, Instant};
 use std::{env, fs, iter};
 
 use agent_filetree_core::{Activity, Agent, Focus, channel_paths};
@@ -15,9 +16,12 @@ use anyhow::Context as _;
 use serde_json::Value;
 use tempfile::TempDir;
 
+use super::LIVE_TEST_ARGS;
+
 const PANE: &str = "block:00000000-0000-7000-8000-0000000c1a0d";
 // keep in sync with claude::sessions_dir in crates/agent-filetree/src/claude.rs
 const SESSIONS_DIR: &str = "agent-filetree/claude";
+const READY_WAIT: Duration = Duration::from_secs(60);
 
 /// The turn's throwaway dirs: Claude Code's config, the state home, and the project.
 #[derive(Debug)]
@@ -55,6 +59,9 @@ pub fn run(root: &Path) -> anyhow::Result<ExitCode> {
     anyhow::ensure!(validated.success(), "claude plugin validate failed");
     println!("ok: claude plugin validate passed");
 
+    let ready = scratch.state.with_file_name("ready");
+    let mut live_test = start_live_test(root, &scratch, &ready)?;
+
     let output = run_turn(root, &companion, &scratch)?;
     let turn = turn(&String::from_utf8_lossy(&output.stdout));
 
@@ -75,6 +82,13 @@ pub fn run(root: &Path) -> anyhow::Result<ExitCode> {
     let jsonl = read_locked(&session_file)?;
     let lines = activity_lines(&jsonl)?;
     println!("ok: the session file holds {lines} Activity lines for {session_id}");
+
+    let followed = live_test.0.wait().context("waiting for the live test")?;
+    anyhow::ensure!(
+        followed.success(),
+        "the companion folded no Activity from the session file"
+    );
+    println!("ok: the companion folded the turn's Activity from the session file");
 
     Ok(ExitCode::SUCCESS)
 }
@@ -267,8 +281,83 @@ fn activity_lines(jsonl: &str) -> anyhow::Result<usize> {
     Ok(count)
 }
 
+/// Where the ready-file wait stands.
+#[derive(Debug, PartialEq, Eq)]
+enum ReadyWait {
+    Waiting,
+    Ready,
+    Exited(ExitStatus),
+    TimedOut,
+}
+
+fn ready_state(exists: bool, exited: Option<ExitStatus>, waited: Duration) -> ReadyWait {
+    match exited {
+        _ if exists => ReadyWait::Ready,
+        Some(status) => ReadyWait::Exited(status),
+        None if waited > READY_WAIT => ReadyWait::TimedOut,
+        None => ReadyWait::Waiting,
+    }
+}
+
+/// The companion's live test, killed and reaped on drop so a failed turn cannot leave it.
+// ponytail: killing cargo leaves the test binary to time out on its own; kill the process group
+// if that wait matters.
+struct LiveTest(Child);
+
+impl Drop for LiveTest {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn start_live_test(root: &Path, scratch: &Scratch, ready: &Path) -> anyhow::Result<LiveTest> {
+    let built = Command::new("cargo")
+        .args([
+            "test",
+            "-p",
+            "agent-filetree",
+            "--locked",
+            "--test",
+            "it",
+            "--no-run",
+        ])
+        .current_dir(root)
+        .status()
+        .context("building the companion's tests")?;
+    anyhow::ensure!(built.success(), "building the companion's tests failed");
+
+    let child = Command::new("cargo")
+        .args(LIVE_TEST_ARGS)
+        .arg("lifecycle::follows_a_live_claude_code_session")
+        .current_dir(root)
+        .env("AGENT_FILETREE_CLAUDE_STATE_HOME", &scratch.state)
+        .env("AGENT_FILETREE_CLAUDE_PANE", PANE)
+        .env("AGENT_FILETREE_CLAUDE_READY", ready)
+        .spawn()
+        .context("running the companion's live test")?;
+    let mut test = LiveTest(child);
+
+    let started = Instant::now();
+    loop {
+        let exited = test.0.try_wait().context("polling the live test")?;
+        match ready_state(ready.exists(), exited, started.elapsed()) {
+            ReadyWait::Ready => return Ok(test),
+            ReadyWait::Exited(status) => {
+                anyhow::bail!("the companion's live test exited early: {status}")
+            }
+            ReadyWait::TimedOut => {
+                anyhow::bail!("the companion was not ready after {READY_WAIT:?}")
+            }
+            ReadyWait::Waiting => std::thread::sleep(Duration::from_millis(100)),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::os::unix::process::ExitStatusExt as _;
+
     use agent_filetree_core::Multiplexer;
 
     use super::*;
@@ -373,6 +462,22 @@ mod tests {
         assert!(message.contains("CLAUDE_CODE_OAUTH_TOKEN"), "{message}");
         assert!(message.contains("ANTHROPIC_API_KEY"), "{message}");
         assert!(!turn_failure(None, true).contains("ANTHROPIC_API_KEY"));
+    }
+
+    #[test]
+    fn ready_state_waits_for_the_file_or_gives_up() {
+        let exited = ExitStatus::from_raw(1 << 8);
+        let early = Duration::from_secs(1);
+        let late = Duration::from_secs(61);
+
+        assert_eq!(ready_state(false, None, early), ReadyWait::Waiting);
+        assert_eq!(ready_state(true, None, early), ReadyWait::Ready);
+        assert_eq!(ready_state(true, Some(exited), late), ReadyWait::Ready);
+        assert_eq!(
+            ready_state(false, Some(exited), early),
+            ReadyWait::Exited(exited)
+        );
+        assert_eq!(ready_state(false, None, late), ReadyWait::TimedOut);
     }
 
     #[test]

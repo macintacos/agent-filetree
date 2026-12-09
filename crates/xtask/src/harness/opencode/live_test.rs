@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use anyhow::Context;
 use serde_json::Value;
 
+use crate::harness::LIVE_TEST_ARGS;
 use crate::harness::opencode::client::{Curl, Password, curl_config, directory_query};
 use crate::harness::opencode::sandbox;
 use crate::harness::opencode::{self, turn};
@@ -36,18 +37,6 @@ struct LiveTest {
     ok: &'static str,
     failure: &'static str,
 }
-
-const LIVE_TEST_ARGS: [&str; 9] = [
-    "test",
-    "-p",
-    "agent-filetree",
-    "--locked",
-    "--test",
-    "it",
-    "--",
-    "--ignored",
-    "--exact",
-];
 
 /// The companion's live tests, in order.
 const LIVE_TESTS: [LiveTest; 3] = [
