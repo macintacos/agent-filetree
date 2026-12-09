@@ -56,7 +56,7 @@ impl Tool {
 struct Call<'a> {
     payload: &'a Payload,
     id: &'a str,
-    name: &'a str,
+    tool_name: &'a str,
     tool: Tool,
     subs: Vec<SubCommand>,
 }
@@ -65,11 +65,11 @@ impl<'a> Call<'a> {
     /// `None` without a tool name, a tool-use id, or an absolute `cwd`.
     fn new(payload: &'a Payload) -> Option<Self> {
         let id = payload.tool_use_id.as_deref()?;
-        let name = payload.tool_name.as_deref()?;
+        let tool_name = payload.tool_name.as_deref()?;
         if !payload.cwd.is_absolute() {
             return None;
         }
-        let tool = Tool::parse(name);
+        let tool = Tool::parse(tool_name);
 
         let subs = payload.tool_input["command"]
             .as_str()
@@ -79,7 +79,7 @@ impl<'a> Call<'a> {
         Some(Self {
             payload,
             id,
-            name,
+            tool_name,
             tool,
             subs,
         })
@@ -101,7 +101,7 @@ impl<'a> Call<'a> {
             agent_id: payload.agent_id.clone(),
             agent_type: payload.agent_type.clone(),
             call_id: self.id.to_owned(),
-            tool: self.name.to_owned(),
+            tool: self.tool_name.to_owned(),
             kind: self.kind(),
             write_kind: None,
             git_action: None,
@@ -143,7 +143,7 @@ impl<'a> Call<'a> {
 
     fn found_paths(&self) -> Vec<PathBuf> {
         let response = &self.payload.tool_response;
-        let root = match self.payload.tool_input["path"].as_str() {
+        let search_root = match self.payload.tool_input["path"].as_str() {
             Some(path) => self.payload.cwd.join(path),
             None => self.payload.cwd.clone(),
         };
@@ -157,7 +157,10 @@ impl<'a> Call<'a> {
             filenames
         };
 
-        found.into_iter().map(|file| root.join(file)).collect()
+        found
+            .into_iter()
+            .map(|file| search_root.join(file))
+            .collect()
     }
 }
 
@@ -224,9 +227,9 @@ fn content_files(content: &str) -> Vec<&str> {
 }
 
 fn match_file(line: &str) -> Option<&str> {
-    line.match_indices(':').find_map(|(at, _)| {
-        let rest = &line[at + 1..];
+    line.match_indices(':').find_map(|(colon, _)| {
+        let rest = &line[colon + 1..];
         let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-        (digits > 0 && rest[digits..].starts_with(':')).then(|| &line[..at])
+        (digits > 0 && rest[digits..].starts_with(':')).then(|| &line[..colon])
     })
 }
