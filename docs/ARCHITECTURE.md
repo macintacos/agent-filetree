@@ -99,17 +99,18 @@ tolerates a repeated `(callId, phase)`: folding it again changes nothing. When
 family's root after the batch, `app/follow.rs` calls `Store::mark_truncated`, and the
 feed's title rule shows "older activity not loaded" while `Family::truncated` is set.
 
-The adapter splits each `shell` call with `shell::parse`. On success it gives one Activity
-per write or git action the exit status proves: a zero exit proves only the sub-commands
-that must have run (`a || b` proves neither, `a | b` only `b`, and after `;` only the last
-list). A commit that printed its SHA counts whatever the exit status. A git action sits at
-the directory git ran in; writes and the call itself sit at the call's `workdir`, and the
-call's plain Activity is added whenever nothing else sits there, so every shell call that
-ran rescans its directory. Activities of one call share their `rescan_dir`, so the
-companion relists each directory once per batch. `commits::resolve` fills each commit's
-files through `git diff-tree` and returns one Gap spanning the commits it could not read.
-`follow_session` runs `commits::resolve` off the loop on each mapped batch, in order,
-before the store, and sends `follow::Followed::GitRescan` for that Gap.
+The adapter splits each `shell` call with `shell::parse`. On success it hands the
+sub-commands, the exit status and the output to `shell::succeeded_activities`, which gives
+one Activity per write or git action the exit status proves: a zero exit proves only the
+sub-commands that must have run (`a || b` proves neither, `a | b` only `b`, and after `;`
+only the last list). A commit that printed its SHA counts whatever the exit status. A git
+action sits at the directory git ran in; writes and the call itself sit at the call's
+`workdir`, and the call's plain Activity is added whenever nothing else sits there, so
+every shell call that ran rescans its directory. Activities of one call share their
+`rescan_dir`, so the companion relists each directory once per batch. `commits::resolve`
+fills each commit's files through `git diff-tree` and returns one Gap spanning the commits
+it could not read. `follow_session` runs `commits::resolve` off the loop on each mapped
+batch, in order, before the store, and sends `follow::Followed::GitRescan` for that Gap.
 
 What `follow_session` sends lives outside the adapter, in the library's agent-neutral
 `follow` module, `src/follow.rs`: `follow::Followed`, and the `follow::Target`,
@@ -541,3 +542,37 @@ a reader thread, bounding every wait on it at 10 s, drives four turns through
 reaches the sandbox's `Curl` and `Password` crate-internally and names the guard file with
 `agent_filetree_core::repo_key`, which makes `crates/core` `xtask`'s one workspace
 dependency.
+
+## Claude Code hook
+
+`agent-filetree hook` is how Claude Code reports tool calls, since it has no event stream
+like OpenCode's. Claude Code runs it once per hook event with the event's JSON payload on
+stdin. `main` branches to it before any of the companion's startup work: it loads no
+config, scans no tree, starts no tokio runtime, sets up no terminal and looks up no
+OpenCode service. It prints nothing on stdout, and on any error, an argument it does not
+know included, it reports the error on stderr and still exits 0, because exit 2 would
+block a `PreToolUse` call.
+
+`claude::hook` parses the payload and dispatches on its `hook_event_name` through a table:
+each event module exports a `HANDLERS` slice and `hook::MODULES` lists the slices, as
+`app::actions()` collects each feature's `ACTIONS`. A handler maps the payload to Activity
+and does no I/O. `claude::hook::tool` maps `PreToolUse` to started, `PostToolUse` to
+succeeded and `PostToolUseFailure` to failed, each carrying `tool_use_id` as its call id
+and stamped with the hook's clock. File tools read `tool_input.file_path`; Glob and Grep
+read `tool_response.filenames`, and Grep falls back to the `file:line:` prefixes of
+`tool_response.content`; Bash goes through `shell::parse` with the payload's `cwd` and
+shares `shell::succeeded_activities` with the OpenCode adapter. A Bash `PostToolUse`
+counts as a clean exit only when it was not interrupted, not run in the background, and
+carries no `returnCodeInterpretation`; otherwise only a commit that printed its SHA
+counts. A subagent's calls keep its `agent_id` and `agent_type`, under the session id
+`<session_id>/<agent_id>`.
+
+`claude::append` writes each Activity as one JSON line to
+`<state>/agent-filetree/claude/<session_id>.jsonl`, the session file, with the folder at
+mode 0700 and the file at 0600. Each line goes out in one `write_all` while the hook holds
+an exclusive `flock` on the file, so concurrent hooks never interleave. A `session_id`
+holding anything but ASCII letters, digits, `-` and `_` fails the payload parse and writes
+nothing. The hook that creates a session file deletes the session files beside it
+untouched for seven days. Mapping before writing keeps file contents and command output
+off disk. The hook runs no `git`: the Claude Code follower (EXC-2584) reads these files
+and resolves commits, as the OpenCode adapter does.

@@ -9,10 +9,10 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use agent_filetree_core::{Activity, Agent, Gap, GitAction, Kind, Phase, WriteKind};
+use agent_filetree_core::{Activity, Agent, Gap, Kind, Phase, WriteKind};
 use serde_json::Value;
 
-use crate::shell::{self, Effect, SubCommand};
+use crate::shell::{self, SubCommand};
 
 /// Joins `OpenCode`'s tool events into [`Activity`] and ties each session to its root.
 ///
@@ -480,79 +480,16 @@ fn write_kind(status: &Value) -> Option<WriteKind> {
     }
 }
 
-/// A succeeded `shell` call's Activities: one per write or git action it is known to have done,
-/// after the plain Activity at its workdir whenever none of those sits there, so the workdir is
-/// always rescanned. A commit counts when it printed its SHA; anything else only when the call
-/// exited `0` and that exit proves its sub-command ran.
+/// Reads a `shell` success's exit status and output text for [`shell::succeeded_activities`].
 fn shell_effects(event: &CallEvent, data: &Value) -> Vec<Activity> {
-    let exited_cleanly = data["metadata"]["exit"].as_i64() == Some(0);
     let subs = event.sub_commands();
     let base = event.activity_of(Phase::Succeeded, Vec::new(), &subs);
-    let effects: Vec<(Effect, bool)> = subs
-        .into_iter()
-        .flat_map(|sub| {
-            let proven = exited_cleanly && sub.proven_by_exit;
-            sub.effects.into_iter().map(move |effect| (effect, proven))
-        })
-        .collect();
-
-    let commit_count = effects
-        .iter()
-        .filter(|(effect, _)| {
-            matches!(
-                effect,
-                Effect::Git {
-                    action: GitAction::Commit,
-                    ..
-                }
-            )
-        })
-        .count();
-    let shas: Vec<&str> = if commit_count == 0 {
-        Vec::new()
-    } else {
-        output_lines(data).filter_map(shell::commit_sha).collect()
+    let finish = shell::Finish {
+        exited_cleanly: data["metadata"]["exit"].as_i64() == Some(0),
+        output: output_lines(data).collect(),
     };
-    // Pairing in order is only safe when every commit printed exactly one SHA.
-    let mut shas = (shas.len() == commit_count).then(|| shas.into_iter());
 
-    let workdir = event.workdir();
-    let produced: Vec<Activity> = effects
-        .into_iter()
-        .filter_map(|(effect, proven)| match effect {
-            Effect::Git {
-                action: GitAction::Commit,
-                dir,
-            } => {
-                let sha = shas.as_mut().and_then(Iterator::next);
-                (sha.is_some() || proven).then(|| Activity {
-                    kind: Kind::Git,
-                    git_action: Some(GitAction::Commit),
-                    commit: sha.filter(|_| dir.is_some()).map(str::to_owned),
-                    location: dir.unwrap_or_else(|| workdir.to_path_buf()),
-                    ..base.clone()
-                })
-            }
-            Effect::Git { action, dir } => proven.then(|| Activity {
-                kind: Kind::Git,
-                git_action: Some(action),
-                location: dir.unwrap_or_else(|| workdir.to_path_buf()),
-                ..base.clone()
-            }),
-            Effect::Write { paths, kind } => proven.then(|| Activity {
-                kind: Kind::Write,
-                write_kind: kind,
-                paths,
-                ..base.clone()
-            }),
-        })
-        .collect();
-
-    if produced.iter().any(|activity| activity.location == workdir) {
-        produced
-    } else {
-        std::iter::once(base).chain(produced).collect()
-    }
+    shell::succeeded_activities(base, subs, &finish)
 }
 
 /// A success's output text, line by line.

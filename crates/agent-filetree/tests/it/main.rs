@@ -1,5 +1,6 @@
 mod adapter;
 mod backfill;
+mod claude;
 mod commits;
 mod config;
 mod context;
@@ -9,6 +10,7 @@ mod git_diff;
 mod git_status;
 mod grep;
 mod guards;
+mod hook;
 mod lifecycle;
 mod opencode;
 mod preview;

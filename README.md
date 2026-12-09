@@ -157,6 +157,12 @@ The companion follows the session its pane shows, and re-roots at that session's
 Its header shows the session's short id (or "no session"), the connection to OpenCode, and
 OpenCode's version, flagged `untested` when it isn't 2.4.5.
 
+`agent-filetree hook` is the groundwork for Claude Code support. It reads one Claude Code
+hook payload on stdin and appends what the tool call did to
+`$XDG_STATE_HOME/agent-filetree/claude/<session_id>.jsonl` (`~/.local/state` when
+`XDG_STATE_HOME` is unset). It prints nothing and always exits 0. Nothing registers it
+with Claude Code or reads those files yet.
+
 ## Keys
 
 The companion takes vim-style keys. Each table gives an action's default keys, what it

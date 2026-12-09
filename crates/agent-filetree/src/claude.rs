@@ -1,0 +1,129 @@
+//! The per-session Activity files Claude Code's hook writes and the companion follows.
+
+pub mod hook;
+
+use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::io::{self, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use agent_filetree_core::Activity;
+use serde::Deserialize;
+
+/// How long a session file may go untouched before `prune` deletes it.
+const STALE_AFTER: Duration = Duration::from_hours(7 * 24);
+
+/// A Claude Code session id that is safe as a file name: ASCII letters, digits, `-` and `_`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
+#[serde(try_from = "String")]
+pub struct SessionId(String);
+
+impl TryFrom<String> for SessionId {
+    type Error = InvalidSessionId;
+
+    fn try_from(id: String) -> Result<Self, Self::Error> {
+        let plain = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_';
+
+        if id.is_empty() || !id.bytes().all(plain) {
+            return Err(InvalidSessionId(id));
+        }
+
+        Ok(Self(id))
+    }
+}
+
+impl SessionId {
+    /// The id as Claude Code sent it.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// A session id holding something other than ASCII letters, digits, `-` and `_`.
+#[derive(Debug, thiserror::Error)]
+#[error("session id {0:?} is not a plain id")]
+pub struct InvalidSessionId(String);
+
+/// Whether `append` made the session file or found it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Opened {
+    Created,
+    Existing,
+}
+
+/// `<state_home>/agent-filetree/claude`.
+#[must_use]
+pub fn sessions_dir(state_home: &Path) -> PathBuf {
+    state_home.join("agent-filetree/claude")
+}
+
+/// `<dir>/<session>.jsonl`.
+#[must_use]
+pub fn session_file(dir: &Path, session: &SessionId) -> PathBuf {
+    dir.join(format!("{}.jsonl", session.as_str()))
+}
+
+/// Appends each Activity as one JSON line under an exclusive lock, one `write_all` per line;
+/// creates `dir` at mode 0700 and the file at 0600.
+///
+/// # Errors
+///
+/// Any I/O or serialization error.
+pub fn append(dir: &Path, session: &SessionId, activities: &[Activity]) -> io::Result<Opened> {
+    DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+
+    let (mut file, opened) = open(&session_file(dir, session))?;
+    file.lock()?;
+
+    for activity in activities {
+        let mut line = serde_json::to_vec(activity)?;
+        line.push(b'\n');
+        file.write_all(&line)?;
+    }
+
+    Ok(opened)
+}
+
+fn open(path: &Path) -> io::Result<(File, Opened)> {
+    match OpenOptions::new()
+        .append(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+    {
+        Ok(file) => Ok((file, Opened::Created)),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok((
+            OpenOptions::new().append(true).open(path)?,
+            Opened::Existing,
+        )),
+        Err(error) => Err(error),
+    }
+}
+
+/// Deletes the `.jsonl` files in `dir` untouched for more than seven days before `now`.
+/// A file another hook removed first is skipped.
+///
+/// # Errors
+///
+/// When `dir` or one of its entries cannot be read.
+pub fn prune(dir: &Path, now: SystemTime) -> io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.extension().is_some_and(|ext| ext == "jsonl") && is_stale(&path, now) {
+            let _ = fs::remove_file(&path);
+        }
+    }
+
+    Ok(())
+}
+
+fn is_stale(path: &Path, now: SystemTime) -> bool {
+    fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .is_ok_and(|modified| {
+            now.duration_since(modified)
+                .is_ok_and(|age| age > STALE_AFTER)
+        })
+}

@@ -11,7 +11,7 @@ mod ui;
 
 use std::env;
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant, SystemTime};
@@ -41,7 +41,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 
 use crate::app::{App, AppEvent, Sections};
-use crate::cli::Cli;
+use crate::cli::{Cli, Command};
 
 /// How long the cursor rests on a file before the preview loads it.
 const PREVIEW_DEBOUNCE: Duration = Duration::from_millis(100);
@@ -53,7 +53,20 @@ const CONTEXT_DEBOUNCE: Duration = Duration::from_secs(1);
 const IMAGE_QUERY_TIMEOUT_MS: i32 = 500;
 
 fn main() -> ExitCode {
-    match run() {
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        // clap exits 2 on a usage error, and exit 2 blocks Claude Code's tool call.
+        Err(e) if e.use_stderr() && env::args_os().nth(1).is_some_and(|arg| arg == "hook") => {
+            let _ = e.print();
+            return hook();
+        }
+        Err(e) => e.exit(),
+    };
+    if let Some(Command::Hook) = cli.command {
+        return hook();
+    }
+
+    match run(&cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             // Not eprintln!, which panics when the pane, and so stderr, is gone.
@@ -63,9 +76,28 @@ fn main() -> ExitCode {
     }
 }
 
-fn run() -> anyhow::Result<()> {
-    let cli = Cli::parse();
+/// Runs `agent-filetree hook`. Always exits 0: exit 2 would block Claude Code's tool call.
+fn hook() -> ExitCode {
+    let mut input = Vec::new();
+    let result = io::stdin()
+        .read_to_end(&mut input)
+        .context("reading stdin")
+        .and_then(|_| {
+            agent_filetree::claude::hook::handle(
+                &input,
+                agent_filetree::state_home(env::var_os("XDG_STATE_HOME"), env::var_os("HOME"))
+                    .as_deref(),
+                SystemTime::now(),
+            )
+        });
+    if let Err(e) = result {
+        let _ = writeln!(io::stderr(), "agent-filetree hook: {e:#}");
+    }
 
+    ExitCode::SUCCESS
+}
+
+fn run(cli: &Cli) -> anyhow::Result<()> {
     let root = resolve_root(&cli.root)?;
 
     let sections = load_config_file(
@@ -122,7 +154,7 @@ fn run() -> anyhow::Result<()> {
         .transpose()?;
 
     let result = run_tui(
-        &cli,
+        cli,
         &mut App::new(tree, glyphs, sections),
         Session { service_file, pane },
         Stores {

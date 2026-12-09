@@ -52,6 +52,10 @@ working. _Avoid_: standalone mode
 URL, version and password, which the companion reads to find it. _Avoid_: Registration
 file, config file
 
+**Session file**: The JSONL file of one Claude Code session's Activity, at
+`<state>/agent-filetree/claude/<session_id>.jsonl`, which the hook appends to and the
+Claude Code follower will read. _Avoid_: Session log, activity file
+
 **Connection state**: Whether the companion hears the OpenCode service: connected,
 reconnecting, or no service. _Avoid_: Status, online
 
