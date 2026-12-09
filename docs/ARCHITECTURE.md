@@ -95,7 +95,7 @@ family; `Backfill::root()` names that top. The store folds each family oldest fi
 touches keep their recorded times, so only calls seconds old still shimmer. The gate
 de-duplicates only the live events it holds or sees after its release, so the store
 tolerates a repeated `(callId, phase)`: folding it again changes nothing. When
-`Released.truncated` is set, `follow_session` sends `Followed::Truncated` with the
+`Released.truncated` is set, `follow_session` sends `follow::Followed::Truncated` with the
 family's root after the batch, `app/follow.rs` calls `Store::mark_truncated`, and the
 feed's title rule shows "older activity not loaded" while `Family::truncated` is set.
 
@@ -109,7 +109,12 @@ ran rescans its directory. Activities of one call share their `rescan_dir`, so t
 companion relists each directory once per batch. `commits::resolve` fills each commit's
 files through `git diff-tree` and returns one Gap spanning the commits it could not read.
 `follow_session` runs `commits::resolve` off the loop on each mapped batch, in order,
-before the store, and sends `Followed::GitRescan` for that Gap.
+before the store, and sends `follow::Followed::GitRescan` for that Gap.
+
+What `follow_session` sends lives outside the adapter, in the library's agent-neutral
+`follow` module, `src/follow.rs`: `follow::Followed`, and the `follow::Target`,
+`follow::SessionIds` and `follow::ConnectionState` it carries. Another agent's follower
+sends the same messages without importing `opencode`.
 
 ## Reporter plugin: `plugins/opencode/reporter`
 
@@ -191,11 +196,12 @@ over terminal input, an `AppEvent` channel and a frame tick that runs only while
 animates. SIGTERM, SIGHUP and the `--parent-pid` watch quit through that channel. Terminal
 input comes from a thread of its own (`event_loop::spawn_input`), because crossterm's read
 spins once the terminal hangs up and would starve that channel. `opencode::follow_session`
-reports what it hears through it as `AppEvent::Followed`, connection changes included,
-following `--service-file` or the default service file. A new event source adds an
-`AppEvent` variant, spawns its producer into the loop's `JoinSet` holding a `Sender`
-clone, and maps the variant in `flow_for_event`; a producer that fails ends the loop with
-an error. The log goes to `${XDG_STATE_HOME:-~/.local/state}/agent-filetree/logs/`.
+reports what it hears through it as `AppEvent::Followed`, wrapping a `follow::Followed`
+from `src/follow.rs`, connection changes included, following `--service-file` or the
+default service file. A new event source adds an `AppEvent` variant, spawns its producer
+into the loop's `JoinSet` holding a `Sender` clone, and maps the variant in
+`flow_for_event`; a producer that fails ends the loop with an error. The log goes to
+`${XDG_STATE_HOME:-~/.local/state}/agent-filetree/logs/`.
 
 With `--pane`, `focus::follow_pane` (`src/focus.rs`) reads the pane's Focus from the
 reporter's socket, reconnecting every 300 ms, and between connections falls back to the
@@ -203,15 +209,15 @@ state file while its `pid` runs. It logs and drops a Focus that breaks the contr
 names another pane or agent, and sends each new one to `opencode::follow_session`
 (`src/opencode/follower.rs`). Without `--pane`, a manual run, `follow_session` follows the
 most recently active root session whose directory is under `--root`, and switches when
-another such root acts. On each switch it sends the new `Target`; when the followed root
-changes it loads the family's Backfill through the gate, re-targeting on the Backfill's
-root when a manual run first saw a subagent, and then forwards the family's live Activity.
-It reports everything as `AppEvent::Followed`: `app/follow.rs` re-roots the tree on the
-target's directory and shows the root's family (the home screen keeps the tree), folds
-Activity into the store and relists the folders it rescans, and on a Gap ends lost calls
-and rescans. The header shows the session's short id or "no session", the connection
-state, and the OpenCode version, in the warning colour with `untested` when it isn't
-`opencode::TESTED_VERSION`.
+another such root acts. On each switch it sends the new `follow::Target`; when the
+followed root changes it loads the family's Backfill through the gate, re-targeting on the
+Backfill's root when a manual run first saw a subagent, and then forwards the family's
+live Activity. It reports everything as `AppEvent::Followed`: `app/follow.rs` re-roots the
+tree on the target's directory and shows the root's family (the home screen keeps the
+tree), folds Activity into the store and relists the folders it rescans, and on a Gap ends
+lost calls and rescans. The header shows the session's short id or "no session", the
+connection state, and the OpenCode version, in the warning colour with `untested` when it
+isn't `opencode::TESTED_VERSION`.
 
 The `tree` module (`src/tree.rs` and `src/tree/`) holds the file tree model: it loads a
 folder's children as the folder expands, sorts them, expands and collapses all within
