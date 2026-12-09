@@ -70,6 +70,7 @@ loads guards and exports the reporter's config to the command it runs.
 | `mise run try sandbox` | a throwaway private `opencode serve` with the guards plugin loaded; local only |
 | `mise run try turn` | one cheap-model `opencode run` turn inside the sandbox, printing its NDJSON; local only |
 | `mise run test opencode` | the live test: one turn in a fresh sandbox must emit tool events on its SSE stream, three guard turns must be denied or asked; fifth: the companion streams live events through `--service-file`; sixth: a context send reaches the session as `session.instructions.updated`; seventh: a guard the companion writes denies an edit the companion then sees; local only, not part of `preflight` or CI |
+| `mise run test claude` | the Claude Code live test: `claude plugin validate`, then one `claude -p` turn with `--plugin-dir plugins/claude` in a scratch `CLAUDE_CONFIG_DIR`, checking the pane's state file names the session and the hook wrote its session file; needs `claude` and `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`; local only, not part of `preflight` or CI |
 
 Every task forwards to `xtask`, the repo's internal CLI in `crates/xtask`: each task file
 ends in one `exec cargo run -q --locked -p xtask -- <subcommand> "$@"` line, so cargo
@@ -225,6 +226,19 @@ TypeScript sides.
 The guards plugin is a server plugin. To install it at user level, add its directory to
 the `plugins` list in `${XDG_CONFIG_HOME:-~/.config}/opencode/opencode.jsonc`. The private
 server loads it from its own `opencode.jsonc` the same way.
+
+To check the Claude Code plugin by hand without touching your Claude Code configuration,
+start Claude Code in a Rex pane with a throwaway config directory and the plugin loaded
+from the clone, with the `agent-filetree` under test first on `PATH`:
+
+```bash
+CLAUDE_CONFIG_DIR="$(mktemp -d)" claude --plugin-dir plugins/claude
+```
+
+Its mod writes the pane's Focus to the same state file the reporter does,
+`${XDG_STATE_HOME:-$HOME/.local/state}/agent-filetree/block_<uuid>.json`, on every session
+start, switch and end; the hook appends tool calls to
+`${XDG_STATE_HOME:-$HOME/.local/state}/agent-filetree/claude/<session_id>.jsonl`.
 
 ## Fixtures
 

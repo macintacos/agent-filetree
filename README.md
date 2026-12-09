@@ -2,8 +2,9 @@
 
 agent-filetree is a live file tree that sits in a Rex split beside OpenCode and follows
 what your coding agent reads, edits and runs. It is for people who run OpenCode inside
-Rex, the terminal multiplexer whose split it opens in. It works with OpenCode today;
-Claude Code support isn't built yet.
+Rex, the terminal multiplexer whose split it opens in. It works with OpenCode today; a
+Claude Code plugin records Claude Code's tool calls, but the companion doesn't follow
+Claude Code sessions yet.
 
 ## What it does
 
@@ -64,11 +65,11 @@ Then:
 
 ## Register the plugins
 
-agent-filetree has two OpenCode plugins in the clone. The reporter is a TUI plugin, which
-the OpenCode terminal UI (TUI) loads from `cli.json`. The guards plugin is a server
-plugin, which your OpenCode service, the long-running OpenCode server your TUIs attach to,
-loads from `opencode.jsonc`. `opencode plugin add` installs only npm and Git packages, so
-add each plugin's directory to its file by hand.
+agent-filetree has two OpenCode plugins and a Claude Code plugin in the clone. The
+reporter is a TUI plugin, which the OpenCode terminal UI (TUI) loads from `cli.json`. The
+guards plugin is a server plugin, which your OpenCode service, the long-running OpenCode
+server your TUIs attach to, loads from `opencode.jsonc`. `opencode plugin add` installs
+only npm and Git packages, so add each plugin's directory to its file by hand.
 
 ### The reporter
 
@@ -122,6 +123,21 @@ Use the global file, not a project's, because OpenCode gives each directory its 
 instance, and a project's plugins see only sessions there. Restart your OpenCode service
 to load it.
 
+### The Claude Code plugin
+
+The Claude Code plugin records each tool call Claude Code makes, and which session each
+Rex pane shows, for the companion to read. The companion doesn't follow Claude Code
+sessions yet. Install it from the clone's marketplace inside Claude Code:
+
+```text
+/plugin marketplace add /path/to/agent-filetree
+/plugin install agent-filetree@agent-filetree
+```
+
+Its hooks run `agent-filetree hook`, so `agent-filetree` must be on the `PATH` Claude Code
+starts with. Update the binary before you install or update the plugin: an
+`agent-filetree` without the `hook` subcommand exits 2, which blocks every tool call.
+
 ## Try it without registering
 
 In a Rex pane, from the clone, run:
@@ -160,8 +176,8 @@ OpenCode's version, flagged `untested` when it isn't 2.4.5.
 `agent-filetree hook` is the groundwork for Claude Code support. It reads one Claude Code
 hook payload on stdin and appends what the tool call did to
 `$XDG_STATE_HOME/agent-filetree/claude/<session_id>.jsonl` (`~/.local/state` when
-`XDG_STATE_HOME` is unset). It prints nothing and always exits 0. Nothing registers it
-with Claude Code or reads those files yet.
+`XDG_STATE_HOME` is unset). It prints nothing and always exits 0. The Claude Code plugin
+registers it; the companion doesn't read those files yet.
 
 ## Keys
 

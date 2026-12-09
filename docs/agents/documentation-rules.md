@@ -167,6 +167,9 @@ and a path is reported under the first entry it matches. It gates:
   `crates/agent-filetree/src/preview.rs`
 - the OpenCode plugins, `/filetree`, its keybind, plugin options and the guard file
   format: `plugins/opencode/*/*.ts`, `crates/core/src/guard.rs`
+- the Claude Code plugin, its hooks, its Focus mod and its marketplace entry:
+  `plugins/claude/*.ts`, `plugins/claude/hooks/*`,
+  `plugins/claude/.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`
 - what the badges and the feed show: `crates/agent-filetree/src/ui/tree_view.rs`,
   `crates/agent-filetree/src/ui/feed.rs`, `crates/agent-filetree/src/theme.rs`,
   `crates/core/src/store.rs`

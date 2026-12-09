@@ -188,6 +188,49 @@ tree root's guard file, keyed by the worktree root as the plugin keys it, and to
 entries with `write_atomic`; § Companion covers how the toggle runs. A denied Activity
 flashes its row.
 
+## Claude Code plugin: `plugins/claude`
+
+A Claude Code plugin, written against Claude Code 2.1.340, installed from the repo-root
+marketplace, `.claude-plugin/marketplace.json`, whose one entry points at
+`./plugins/claude`. One `hooks/hooks.json` holds both halves: three command hooks that run
+`agent-filetree hook` (§ Claude Code hook), and the `register.ts` mod module.
+
+`PreToolUse` runs the hook synchronously; `PostToolUse` and `PostToolUseFailure` run it
+with `async`, so they never hold up a turn. The hook always exits 0, but an
+`agent-filetree` too old to know `hook` fails clap's argument parse with exit 2, which
+Claude Code reads as a block on every `PreToolUse` call; so the binary is updated before
+the plugin.
+
+The mod writes the pane's Focus to the pane's state file, the same file the reporter
+writes, so the companion knows which session the pane shows. Without `REX_BLOCK` it writes
+nothing. The Focus carries `agent: "claude-code"`, the pane, `sessionId` (also
+`rootSessionId`), `directory`, `pid`, `at`, `multiplexer: "rex"` and a `source`:
+`session.start` writes `startup`; `session.load` of a new, empty session (`/clear`) writes
+`clear`, and any other load (`/resume`, `/branch`, `/rewind`) writes `resume`. On
+`session.end` it writes the same fields with `ended: true` and no `source`, except for
+reason `clear`, which a `session.load` follows. The reporter never writes `ended`, because
+its cleanup also runs on hot reload; a Claude Code reload raises no `session.end`. The
+session id comes from `$.session.id()`, and `pid` from
+`(await $.process.hookEnv()).CLAUDE_PID`, the `claude` process, since `CLAUDE_PID` is
+unset in the mod's own environment.
+
+`$.fs` has no mkdir mode or `chmod`, so the write runs in five steps, modes through
+`$.process.run`: `mkdir -p -m 700` the folder, `chmod 700` it (mkdir's mode applies only
+to a folder it creates, and the companion's logger may have made it 0755), write a `.tmp`
+file, `chmod 600` it, and rename it over the state file. A failed write logs to the debug
+log and the session goes on.
+
+A mod has no Node APIs and imports only files inside its plugin, so `channel.ts` ports
+Rust's `channel_paths` rather than importing the reporter's: `TextEncoder` for byte
+length, `crypto.subtle` for the hash, `/` joins.
+`tests/fixtures/contracts/pane-channels.jsonl` pins the port, as it pins the reporter's.
+`focus.ts` and `channel.ts` are pure and carry `bun test` files; `register.ts` is the
+shell. `tsconfig.json` includes only the root `*.ts` files, because the `claude-code`
+module `register.ts` imports types from exists only inside the engine;
+`claude plugin validate` checks `hooks/` instead. An interactive
+`claude --plugin-dir plugins/claude` lays the engine's types into `.claude-plugin/types/`,
+which is gitignored.
+
 ## Companion: `crates/agent-filetree`
 
 The binary the user runs in a split beside the OpenCode pane. It connects to the
@@ -207,7 +250,8 @@ log goes to `${XDG_STATE_HOME:-~/.local/state}/agent-filetree/logs/`.
 With `--pane`, `focus::follow_pane` (`src/focus.rs`) reads the pane's Focus from the
 reporter's socket, reconnecting every 300 ms, and between connections falls back to the
 state file while its `pid` runs. It logs and drops a Focus that breaks the contract or
-names another pane or agent, and sends each new one to `opencode::follow_session`
+names another pane, accepts either agent's Focus, treats an ended one as a Target with no
+session, and sends each new one to `opencode::follow_session`
 (`src/opencode/follower.rs`). Without `--pane`, a manual run, `follow_session` follows the
 most recently active root session whose directory is under `--root`, and switches when
 another such root acts. On each switch it sends the new `follow::Target`; when the
@@ -424,7 +468,9 @@ builds it; and `publish = false` blocks an accidental `cargo publish`.
 - `checks/` holds the repo checks `preflight` runs, `docs_map.rs` and `scrub.rs`.
 - `harness/` holds one module per agent harness `try` drives. `harness/opencode.rs` holds
   what the OpenCode commands share, and `harness/opencode/` its `sandbox`, `turn`, `tui`
-  and `live_test` (the `test opencode` target).
+  and `live_test` (the `test opencode` target). `harness/claude.rs` is the `test claude`
+  target, which runs one `claude -p` turn with `--plugin-dir plugins/claude` in a scratch
+  `CLAUDE_CONFIG_DIR`.
 - `git.rs`, `plugins.rs` and `step.rs` are the shared helpers: git calls, the plugin list
   and the step runner.
 

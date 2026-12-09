@@ -95,6 +95,21 @@ fn reports_a_plugin_missing_from_architecture() {
 }
 
 #[test]
+fn reports_a_claude_plugin_missing_from_architecture() {
+    let repo = docs_fixture();
+    write(
+        repo.path(),
+        "plugins/claude/.claude-plugin/plugin.json",
+        "{}\n",
+    );
+
+    assert_eq!(
+        gaps(repo.path()),
+        ["plugins/claude is not named in docs/ARCHITECTURE.md"]
+    );
+}
+
+#[test]
 fn reports_a_bullet_with_no_pointer_link() {
     let repo = docs_fixture();
     add_bullet(repo.path(), "- **`README.md`** — no pointer link here.");
