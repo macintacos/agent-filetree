@@ -62,7 +62,8 @@ pub enum Followed {
 /// Whether the companion hears the agent's service.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConnectionState {
-    /// Subscribed to a service running this agent version.
+    /// Subscribed to a service running agent version `version`. The header labels it
+    /// `OpenCode` and warns unless it is [`crate::opencode::TESTED_VERSION`].
     Connected { version: String },
     /// The service file names a service, but its stream is down; retrying.
     Reconnecting,

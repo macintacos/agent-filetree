@@ -113,8 +113,8 @@ before the store, and sends `follow::Followed::GitRescan` for that Gap.
 
 What `follow_session` sends lives outside the adapter, in the library's agent-neutral
 `follow` module, `src/follow.rs`: `follow::Followed`, and the `follow::Target`,
-`follow::SessionIds` and `follow::ConnectionState` it carries. Another agent's follower
-sends the same messages without importing `opencode`.
+`follow::SessionIds` and `follow::ConnectionState` it carries. The Claude Code follower
+(EXC-2584) will send the same messages without importing `opencode`.
 
 ## Reporter plugin: `plugins/opencode/reporter`
 
@@ -195,13 +195,13 @@ with ratatui. `src/main.rs` wires a single tokio `select!` loop in `src/event_lo
 over terminal input, an `AppEvent` channel and a frame tick that runs only while something
 animates. SIGTERM, SIGHUP and the `--parent-pid` watch quit through that channel. Terminal
 input comes from a thread of its own (`event_loop::spawn_input`), because crossterm's read
-spins once the terminal hangs up and would starve that channel. `opencode::follow_session`
+spins once the terminal hangs up and would starve that channel.
+`opencode::follow_session`, following `--service-file` or the default service file,
 reports what it hears through it as `AppEvent::Followed`, wrapping a `follow::Followed`
-from `src/follow.rs`, connection changes included, following `--service-file` or the
-default service file. A new event source adds an `AppEvent` variant, spawns its producer
-into the loop's `JoinSet` holding a `Sender` clone, and maps the variant in
-`flow_for_event`; a producer that fails ends the loop with an error. The log goes to
-`${XDG_STATE_HOME:-~/.local/state}/agent-filetree/logs/`.
+from `src/follow.rs`, connection changes included. A new event source adds an `AppEvent`
+variant, spawns its producer into the loop's `JoinSet` holding a `Sender` clone, and maps
+the variant in `flow_for_event`; a producer that fails ends the loop with an error. The
+log goes to `${XDG_STATE_HOME:-~/.local/state}/agent-filetree/logs/`.
 
 With `--pane`, `focus::follow_pane` (`src/focus.rs`) reads the pane's Focus from the
 reporter's socket, reconnecting every 300 ms, and between connections falls back to the
