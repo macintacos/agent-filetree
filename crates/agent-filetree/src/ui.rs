@@ -299,8 +299,8 @@ fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
     }
 }
 
-/// The session's short id (or `no session`) and the connection state, muted; an untested
-/// `OpenCode` version draws in the warning colour with `untested` after it. Empty, session
+/// The session's short id (or `no session`) and the followed agent's connection or follow
+/// state, muted; an untested `OpenCode` version draws in the warning colour with `untested` after it. Empty, session
 /// included, until the first connection state arrives.
 fn header_labels(
     glyphs: &Glyphs,
@@ -331,6 +331,18 @@ fn header_labels(
         }
         ConnectionState::NoService => {
             spans.push(Span::styled("no OpenCode service", theme::MUTED));
+        }
+        ConnectionState::Tailing => {
+            spans.push(Span::styled(
+                format!("following {} Claude Code", glyphs.separator),
+                theme::MUTED,
+            ));
+        }
+        ConnectionState::NoSessionFile => {
+            spans.push(Span::styled(
+                format!("waiting {} Claude Code", glyphs.separator),
+                theme::MUTED,
+            ));
         }
     }
 
@@ -1251,6 +1263,36 @@ mod tests {
         let terminal = render_followed(vec![
             Followed::Connection(ConnectionState::Reconnecting),
             session(Some("ses_0123456789abcdef")),
+        ]);
+
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    fn header_text(connection: &ConnectionState) -> String {
+        header_labels(GlyphSet::Plain.glyphs(), None, Some(connection))
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect()
+    }
+
+    #[test]
+    fn header_shows_claude_code_tailing() {
+        assert!(header_text(&ConnectionState::Tailing).contains("Claude Code"));
+        let terminal = render_followed(vec![
+            Followed::Connection(ConnectionState::Tailing),
+            session(Some("ses_0123456789abcdef")),
+        ]);
+
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn header_shows_claude_code_without_a_session_file() {
+        assert!(header_text(&ConnectionState::NoSessionFile).contains("Claude Code"));
+        let terminal = render_followed(vec![
+            Followed::Connection(ConnectionState::NoSessionFile),
+            session(None),
         ]);
 
         insta::assert_snapshot!(terminal.backend());

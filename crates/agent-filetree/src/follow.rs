@@ -113,16 +113,21 @@ pub enum Followed {
     Truncated(String),
 }
 
-/// Whether the companion hears the agent's service.
+/// Whether the companion hears the agent: `OpenCode`'s service, or the Claude Code session
+/// file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConnectionState {
     /// Subscribed to a service running agent version `version`. The header labels it
     /// `OpenCode` and warns unless it is [`crate::opencode::TESTED_VERSION`].
     Connected { version: String },
-    /// The service file names a service, but its stream is down; retrying.
+    /// `OpenCode`: the service file names a service, but its stream is down; retrying.
     Reconnecting,
-    /// No readable service file; retrying.
+    /// `OpenCode`: no readable service file; retrying.
     NoService,
+    /// Claude Code: reading the followed session's file.
+    Tailing,
+    /// Claude Code: no session is open, or its session file doesn't exist yet; checking again.
+    NoSessionFile,
 }
 
 #[cfg(test)]
