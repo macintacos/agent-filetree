@@ -5,6 +5,7 @@ use std::os::fd::AsFd;
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
+use agent_filetree::claude::{self, context::ContextFile};
 use agent_filetree::commits;
 use agent_filetree::follow::Followed;
 use agent_filetree::git_status::GitReader;
@@ -17,6 +18,7 @@ use agent_filetree::recent::Recent;
 use agent_filetree::search::Searcher;
 use agent_filetree::tree::{RealFs, ScanDone, Scanner};
 use agent_filetree::watch::Watcher;
+use agent_filetree_core::Agent;
 use anyhow::Context;
 use crossterm::event::Event;
 use futures_util::{Stream, StreamExt};
@@ -45,7 +47,7 @@ pub struct Workers {
     pub watcher: Watcher,
     pub launcher: Launcher,
     pub git: GitReader,
-    pub context: watch::Sender<Option<ContextJob>>,
+    pub context: ContextSinks,
     /// Where `guards::open` finds guard files.
     pub state_home: PathBuf,
 }
@@ -78,8 +80,9 @@ impl Workers {
             self.launcher.submit(&launch);
         }
         if let Some(job) = app.take_context_job() {
-            self.context.send_replace(Some(job));
+            self.context.send(job);
         }
+        self.context.show(app.session());
     }
 
     /// Queues the git read `app` asked for. Outside `submit`, which runs only before a draw,
@@ -276,21 +279,73 @@ pub fn spawn_followed(
     followed_tx
 }
 
-/// Runs [`opencode::send_context`] on the jobs queued on the returned sender, sending the
-/// latest once `debounce` passes with no newer one, and forwards each outcome as
-/// `AppEvent::Context`.
+/// What [`spawn_context`] needs to start both agents' context sinks.
+#[derive(Debug)]
+pub struct ContextConfig {
+    pub service_file: PathBuf,
+    pub sessions_dir: PathBuf,
+    pub debounce: Duration,
+    /// The agent the pane's Focus names; `OpenCode` without `--pane`.
+    pub agent: watch::Receiver<Agent>,
+    /// The companion's own pid, which the Claude Code context file carries.
+    pub pid: u32,
+}
+
+/// Routes context jobs to the sink of the agent the pane focuses.
+#[derive(Debug)]
+pub struct ContextSinks {
+    agent: watch::Receiver<Agent>,
+    opencode: watch::Sender<Option<ContextJob>>,
+    claude: watch::Sender<Option<ContextJob>>,
+    shown: watch::Sender<Option<String>>,
+}
+
+impl ContextSinks {
+    /// Hands `job` to the sink of the agent the pane focuses.
+    fn send(&self, job: ContextJob) {
+        match *self.agent.borrow() {
+            Agent::Opencode => self.opencode.send_replace(Some(job)),
+            Agent::ClaudeCode => self.claude.send_replace(Some(job)),
+        };
+    }
+
+    /// While the pane focuses Claude Code, tells its sink which session the companion shows.
+    fn show(&self, session: Option<&str>) {
+        if *self.agent.borrow() != Agent::ClaudeCode {
+            return;
+        }
+        self.shown.send_if_modified(|shown| {
+            let changed = shown.as_deref() != session;
+            if changed {
+                *shown = session.map(str::to_owned);
+            }
+            changed
+        });
+    }
+}
+
+/// Starts both context sinks — [`opencode::send_context`], which sends the latest job once
+/// `debounce` passes with no newer one, and [`claude::context::write_context`] — and
+/// forwards each outcome as `AppEvent::Context`.
 pub fn spawn_context(
     producers: &mut JoinSet<()>,
-    service_file: PathBuf,
-    debounce: Duration,
+    config: ContextConfig,
     events: mpsc::Sender<AppEvent>,
-) -> watch::Sender<Option<ContextJob>> {
-    let (jobs_tx, jobs) = watch::channel(None);
+) -> ContextSinks {
+    let (opencode_tx, opencode_jobs) = watch::channel(None);
+    let (claude_tx, claude_jobs) = watch::channel(None);
+    let (shown_tx, shown) = watch::channel(None);
     let (done_tx, mut done) = mpsc::channel(8);
     producers.spawn(opencode::send_context(
-        service_file,
-        debounce,
-        jobs,
+        config.service_file,
+        config.debounce,
+        opencode_jobs,
+        done_tx.clone(),
+    ));
+    producers.spawn(claude::context::write_context(
+        ContextFile::new(config.sessions_dir, config.pid),
+        claude_jobs,
+        shown,
         done_tx,
     ));
     producers.spawn(async move {
@@ -300,7 +355,13 @@ pub fn spawn_context(
             }
         }
     });
-    jobs_tx
+
+    ContextSinks {
+        agent: config.agent,
+        opencode: opencode_tx,
+        claude: claude_tx,
+        shown: shown_tx,
+    }
 }
 
 /// Forwards finished scans as one `Scanned` batch per wake-up, on the blocking pool
@@ -356,8 +417,74 @@ mod tests {
     use tokio::sync::mpsc;
     use tokio::task::JoinSet;
 
-    use super::{forward, hung_up, spawn_scan_results};
+    use agent_filetree::opencode::ContextJob;
+    use agent_filetree_core::Agent;
+    use tokio::sync::watch;
+
+    use super::{ContextSinks, forward, hung_up, spawn_scan_results};
     use crate::app::AppEvent;
+
+    struct Rig {
+        sinks: ContextSinks,
+        agent: watch::Sender<Agent>,
+        opencode: watch::Receiver<Option<ContextJob>>,
+        claude: watch::Receiver<Option<ContextJob>>,
+        shown: watch::Receiver<Option<String>>,
+    }
+
+    fn sinks() -> Rig {
+        let (agent, agent_rx) = watch::channel(Agent::Opencode);
+        let (opencode_tx, opencode) = watch::channel(None);
+        let (claude_tx, claude) = watch::channel(None);
+        let (shown_tx, shown) = watch::channel(None);
+        Rig {
+            sinks: ContextSinks {
+                agent: agent_rx,
+                opencode: opencode_tx,
+                claude: claude_tx,
+                shown: shown_tx,
+            },
+            agent,
+            opencode,
+            claude,
+            shown,
+        }
+    }
+
+    fn remove(session: &str) -> ContextJob {
+        ContextJob::Remove {
+            session: session.to_owned(),
+        }
+    }
+
+    #[test]
+    fn sends_each_job_to_the_focused_agents_sink() {
+        let mut s = sinks();
+
+        s.sinks.send(remove("a"));
+        assert_matches!(&*s.opencode.borrow_and_update(), Some(ContextJob::Remove { session }) if session == "a");
+        assert!(!s.claude.has_changed().unwrap());
+
+        s.agent.send_replace(Agent::ClaudeCode);
+        s.sinks.send(remove("b"));
+        assert_matches!(&*s.claude.borrow_and_update(), Some(ContextJob::Remove { session }) if session == "b");
+        assert!(!s.opencode.has_changed().unwrap());
+    }
+
+    #[test]
+    fn shows_the_session_only_while_claude_code_is_focused() {
+        let mut s = sinks();
+
+        s.sinks.show(Some("a"));
+        assert!(!s.shown.has_changed().unwrap());
+
+        s.agent.send_replace(Agent::ClaudeCode);
+        s.sinks.show(Some("a"));
+        assert_eq!(s.shown.borrow_and_update().as_deref(), Some("a"));
+
+        s.sinks.show(Some("a"));
+        assert!(!s.shown.has_changed().unwrap());
+    }
 
     #[tokio::test]
     async fn forwards_finished_scans_in_one_batch_then_stops() {
