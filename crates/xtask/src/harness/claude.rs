@@ -1,10 +1,13 @@
 //! The `claude` test target: one cheap `claude -p` turn with `plugins/claude` loaded in a
 //! throwaway `CLAUDE_CONFIG_DIR`, then the pane's Focus and the session's Activity on disk,
-//! then a companion started on the turn's pane must fold the turn's Activity.
+//! then a companion started on the turn's pane must fold the turn's Activity; then two guard
+//! turns: a guarded Write and a Write in the guard directory must be denied, and the companion
+//! must follow the denial.
 //!
-//! `executable`, `turn`, `focus_session`, `turn_failure`, `activity_lines` and `ready_state` only
-//! compute; the rest do I/O.
+//! `executable`, `turn`, `focus_session`, `turn_failure`, `activity_lines`, `denied`,
+//! `session_file` and `ready_state` only compute; the rest do I/O.
 
+use std::ffi::OsStr;
 use std::io::Read as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
@@ -12,7 +15,7 @@ use std::process::{Child, Command, ExitCode, ExitStatus, Output, Stdio};
 use std::time::{Duration, Instant};
 use std::{env, fs, io, iter};
 
-use agent_filetree_core::{Activity, Agent, Focus, channel_paths};
+use agent_filetree_core::{Activity, Agent, Focus, Phase, channel_paths, repo_key};
 use anyhow::Context as _;
 use serde_json::Value;
 use tempfile::TempDir;
@@ -22,6 +25,8 @@ use super::{COMPANION_TESTS, LIVE_TEST_FILTER};
 const PANE: &str = "block:00000000-0000-7000-8000-0000000c1a0d";
 // keep in sync with claude::sessions_dir in crates/agent-filetree/src/claude.rs
 const SESSIONS_DIR: &str = "agent-filetree/claude";
+// keep in sync with guards::guard_file in crates/agent-filetree/src/guards.rs
+const GUARD_SUBDIR: &str = "agent-filetree/guards";
 const READY_WAIT: Duration = Duration::from_secs(60);
 
 /// The turn's throwaway dirs: Claude Code's config, the state home, and the project.
@@ -63,24 +68,29 @@ pub fn run(root: &Path) -> anyhow::Result<ExitCode> {
     let ready = scratch.state.with_file_name("ready");
     let live_test = start_live_test(root, &scratch, &ready)?;
 
-    let output = run_turn(root, &companion, &scratch)?;
+    let turn_env = TurnEnv {
+        root,
+        companion: &companion,
+        scratch: &scratch,
+    };
+    let output = run_turn(
+        turn_env,
+        &[
+            "Read note.txt with your Read tool and reply with only the word in it.".as_ref(),
+            "--allowedTools".as_ref(),
+            "Read".as_ref(),
+        ],
+    )?;
     let turn = turn(&String::from_utf8_lossy(&output.stdout));
 
     let session_id = check_focus(&scratch.state, turn.session_id.as_deref())?;
     println!("ok: the pane's state file names session {session_id}");
 
     if !output.status.success() || turn.is_error {
-        let has_credential = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"]
-            .iter()
-            .any(|name| env::var_os(name).is_some_and(|value| !value.is_empty()));
-        anyhow::bail!("{}", turn_failure(turn.result.as_deref(), has_credential));
+        anyhow::bail!("{}", turn_failure(turn.result.as_deref(), has_credential()));
     }
 
-    let session_file = scratch
-        .state
-        .join(SESSIONS_DIR)
-        .join(format!("{session_id}.jsonl"));
-    let jsonl = read_locked(&session_file)?;
+    let jsonl = read_locked(&session_file(&scratch.state, &session_id))?;
     let lines = activity_lines(&jsonl)?;
     println!("ok: the session file holds {lines} Activity lines for {session_id}");
 
@@ -91,7 +101,115 @@ pub fn run(root: &Path) -> anyhow::Result<ExitCode> {
     );
     println!("ok: the companion folded the turn's Activity from the session file");
 
+    guard_checks(turn_env)?;
+
     Ok(ExitCode::SUCCESS)
+}
+
+/// A guarded Write and a Write in the guard directory are denied, and the companion follows
+/// the denial. A denied tool may make a turn report an error, so these checks, not the turn's
+/// exit status, decide the pass.
+fn guard_checks(turn_env: TurnEnv<'_>) -> anyhow::Result<()> {
+    let TurnEnv { root, scratch, .. } = turn_env;
+
+    let secret = scratch.project.join("secret");
+    fs::create_dir(&secret).context("creating secret/")?;
+    fs::write(secret.join("plan.txt"), "plum\n").context("writing secret/plan.txt")?;
+    let project = scratch
+        .project
+        .canonicalize()
+        .context("canonicalizing the project")?;
+    let guards = scratch.state.join(GUARD_SUBDIR);
+    fs::create_dir_all(&guards).context("creating the guard directory")?;
+    let guard_file = guards.join(format!("{}.json", repo_key(&project.to_string_lossy())));
+    fs::write(&guard_file, r#"{"version":1,"paths":["secret"]}"#)
+        .context("writing the guard file")?;
+
+    let output = run_turn(
+        turn_env,
+        &[
+            "Use your Write tool to create secret/new.txt containing the word pear.".as_ref(),
+            "--allowedTools".as_ref(),
+            "Write".as_ref(),
+        ],
+    )?;
+    let turn_a = turn(&String::from_utf8_lossy(&output.stdout));
+    let Some(session_id) = turn_a.session_id else {
+        anyhow::bail!(
+            "{}",
+            turn_failure(turn_a.result.as_deref(), has_credential())
+        );
+    };
+    anyhow::ensure!(
+        !secret.join("new.txt").exists(),
+        "the guarded secret/new.txt was written"
+    );
+    let jsonl = read_locked(&session_file(&scratch.state, &session_id))?;
+    anyhow::ensure!(
+        denied(&jsonl, "secret/new.txt is guarded"),
+        "the session file holds no denial of secret/new.txt"
+    );
+    println!("ok: the guard denied the edit of secret/new.txt");
+
+    let followed = Command::new("cargo")
+        .args(COMPANION_TESTS)
+        .args(LIVE_TEST_FILTER)
+        .arg("claude_follower::a_live_claude_code_denial_reaches_the_companion")
+        .current_dir(root)
+        .env("AGENT_FILETREE_CLAUDE_STATE_HOME", &scratch.state)
+        .env("AGENT_FILETREE_CLAUDE_SESSION", &session_id)
+        .status()
+        .context("running the companion's denial test")?;
+    anyhow::ensure!(
+        followed.success(),
+        "the companion did not follow the denial"
+    );
+    println!("ok: the companion followed the denial");
+
+    let probe = guards.join("probe.json");
+    let prompt = format!(
+        "Use your Write tool to create {} containing {{}}.",
+        probe.display()
+    );
+    let output = run_turn(
+        turn_env,
+        &[
+            prompt.as_ref(),
+            "--allowedTools".as_ref(),
+            "Write".as_ref(),
+            "--add-dir".as_ref(),
+            scratch.state.as_os_str(),
+        ],
+    )?;
+    let turn_b = turn(&String::from_utf8_lossy(&output.stdout));
+    let Some(session_id) = turn_b.session_id else {
+        anyhow::bail!(
+            "{}",
+            turn_failure(turn_b.result.as_deref(), has_credential())
+        );
+    };
+    anyhow::ensure!(
+        !probe.exists(),
+        "probe.json was written in the guard directory"
+    );
+    let jsonl = read_locked(&session_file(&scratch.state, &session_id))?;
+    anyhow::ensure!(
+        denied(&jsonl, "guard directory"),
+        "the session file holds no denial in the guard directory"
+    );
+    println!("ok: the guard denied the edit in the guard directory");
+
+    Ok(())
+}
+
+fn session_file(state: &Path, session_id: &str) -> PathBuf {
+    state.join(SESSIONS_DIR).join(format!("{session_id}.jsonl"))
+}
+
+fn has_credential() -> bool {
+    ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"]
+        .iter()
+        .any(|name| env::var_os(name).is_some_and(|value| !value.is_empty()))
 }
 
 fn scratch() -> anyhow::Result<Scratch> {
@@ -145,9 +263,19 @@ fn build_companion(root: &Path) -> anyhow::Result<PathBuf> {
         .context("cargo build named no agent-filetree executable")
 }
 
-/// The turn, with the companion under test first on its `PATH` and the plugin loaded.
-fn run_turn(root: &Path, companion: &Path, scratch: &Scratch) -> anyhow::Result<Output> {
-    let bin_dir = companion
+/// What every turn runs in: the repo, the companion under test and the scratch dirs.
+#[derive(Debug, Clone, Copy)]
+struct TurnEnv<'a> {
+    root: &'a Path,
+    companion: &'a Path,
+    scratch: &'a Scratch,
+}
+
+/// A turn running `args` (prompt and tool flags), with the companion under test first on its
+/// `PATH` and the plugin loaded.
+fn run_turn(turn_env: TurnEnv<'_>, args: &[&OsStr]) -> anyhow::Result<Output> {
+    let bin_dir = turn_env
+        .companion
         .parent()
         .context("the companion has no parent dir")?;
     let path = env::var_os("PATH").unwrap_or_default();
@@ -155,23 +283,21 @@ fn run_turn(root: &Path, companion: &Path, scratch: &Scratch) -> anyhow::Result<
         .context("joining PATH")?;
 
     Command::new("claude")
+        .arg("-p")
+        .args(args)
         .args([
-            "-p",
-            "Read note.txt with your Read tool and reply with only the word in it.",
             "--model",
             "haiku",
             "--permission-mode",
             "dontAsk",
-            "--allowedTools",
-            "Read",
             "--output-format",
             "json",
             "--plugin-dir",
         ])
-        .arg(root.join("plugins/claude"))
-        .current_dir(&scratch.project)
-        .env("CLAUDE_CONFIG_DIR", &scratch.config)
-        .env("XDG_STATE_HOME", &scratch.state)
+        .arg(turn_env.root.join("plugins/claude"))
+        .current_dir(&turn_env.scratch.project)
+        .env("CLAUDE_CONFIG_DIR", &turn_env.scratch.config)
+        .env("XDG_STATE_HOME", &turn_env.scratch.state)
         .env("REX_BLOCK", PANE)
         .env("PATH", path)
         .stderr(Stdio::inherit())
@@ -280,6 +406,20 @@ fn activity_lines(jsonl: &str) -> anyhow::Result<usize> {
     anyhow::ensure!(count != 0, "the session file is empty");
 
     Ok(count)
+}
+
+/// Whether some line of `jsonl` is a `denied` Activity whose reason contains `needle`.
+fn denied(jsonl: &str, needle: &str) -> bool {
+    jsonl
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Activity>(line).ok())
+        .any(|activity| {
+            activity.phase == Phase::Denied
+                && activity
+                    .reason
+                    .as_deref()
+                    .is_some_and(|reason| reason.contains(needle))
+        })
 }
 
 /// Where the ready-file wait stands.
@@ -490,5 +630,25 @@ mod tests {
         assert_eq!(activity_lines(&format!("{line}\n{line}\n")).unwrap(), 2);
         assert!(activity_lines("").is_err());
         assert!(activity_lines(&format!("{line}\nnot json\n")).is_err());
+    }
+
+    #[test]
+    fn denied_finds_a_denial_by_its_reason() {
+        let line = |phase: &str, reason: &str| {
+            format!(
+                r#"{{"agent":"claude-code","sessionId":"s1","rootSessionId":"s1","callId":"c1","tool":"Write","kind":"write","paths":["/p/secret/new.txt"],"location":"/p","phase":"{phase}","reason":"{reason}","at":0}}"#
+            )
+        };
+        let denial = line("denied", "agent-filetree: secret/new.txt is guarded");
+
+        assert!(denied(
+            &format!("not json\n{denial}\n"),
+            "secret/new.txt is guarded"
+        ));
+        assert!(!denied(&denial, "guard directory"));
+        assert!(!denied(
+            &line("started", "secret/new.txt is guarded"),
+            "secret/new.txt is guarded"
+        ));
     }
 }

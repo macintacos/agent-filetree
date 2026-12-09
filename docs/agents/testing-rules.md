@@ -69,3 +69,6 @@ repo root, and the servers tests run against.
   `AGENT_FILETREE_CLAUDE_STATE_HOME`, `AGENT_FILETREE_CLAUDE_PANE` and
   `AGENT_FILETREE_CLAUDE_READY`, which the harness sets, and runs from
   `crates/xtask/src/harness/claude.rs` (`mise run test claude`).
+  `claude_follower::a_live_claude_code_denial_reaches_the_companion` is ignored the same
+  way and reads `AGENT_FILETREE_CLAUDE_STATE_HOME` and `AGENT_FILETREE_CLAUDE_SESSION`,
+  the guarded turn's session.

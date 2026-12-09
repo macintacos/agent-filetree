@@ -353,6 +353,47 @@ async fn interleaved_calls_fold_to_the_in_order_feed_and_badges() {
 }
 
 #[tokio::test]
+#[ignore = "live: needs the guarded Claude Code turn that mise run test claude runs"]
+async fn a_live_claude_code_denial_reaches_the_companion() {
+    let var = |name| std::env::var(name).expect("run it through mise run test claude");
+    let (state, session) = (
+        var("AGENT_FILETREE_CLAUDE_STATE_HOME"),
+        var("AGENT_FILETREE_CLAUDE_SESSION"),
+    );
+    let (focus_tx, focus_rx) = mpsc::channel(8);
+    let (out_tx, mut out) = mpsc::channel(64);
+    tokio::spawn(follow_session(
+        FollowConfig {
+            sessions_dir: agent_filetree::claude::sessions_dir(Path::new(&state)),
+            focus: focus_rx,
+            poll: POLL,
+            commit_files: unreadable,
+            backfill_cap: BACKFILL_CAP,
+        },
+        out_tx,
+    ));
+
+    focus_tx.send(focus(Some(&session))).await.unwrap();
+
+    let denial = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            if let Some(Followed::Activity(batch)) = out.recv().await
+                && let Some(denial) = batch.into_iter().find(|a| a.phase == Phase::Denied)
+            {
+                break denial;
+            }
+        }
+    })
+    .await
+    .expect("no denied Activity within 30 s");
+    let reason = denial.reason.unwrap_or_default();
+    assert!(
+        reason.starts_with("agent-filetree: ") && reason.contains("is guarded"),
+        "{reason}"
+    );
+}
+
+#[tokio::test]
 async fn a_hook_appending_meanwhile_is_never_stalled() {
     let mut following = start(Duration::from_millis(1), unreadable, BACKFILL_CAP);
     following.append(A, &[record(A, "c0", Phase::Started, 0)]);
