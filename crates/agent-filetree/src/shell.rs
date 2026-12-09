@@ -1,10 +1,11 @@
 //! Reads an agent's shell command line into sub-commands, with the git actions and writes each
-//! is known to perform. It never guesses: whatever it cannot follow yields no path.
+//! is known to perform, and builds the Activities a succeeded call produced. It never guesses:
+//! whatever it cannot follow yields no path.
 
 use std::path::{Component, Path, PathBuf};
 use std::{iter::Peekable, mem, str::CharIndices};
 
-use agent_filetree_core::{GitAction, WriteKind};
+use agent_filetree_core::{Activity, GitAction, Kind, WriteKind};
 
 /// One sub-command of a command line.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,6 +64,98 @@ pub fn commit_sha(line: &str) -> Option<&str> {
     let hex = sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
 
     (hex && (7..=64).contains(&sha.len())).then_some(sha)
+}
+
+/// How a shell call that ran to its end finished.
+#[derive(Debug, Clone)]
+pub struct Finish<'a> {
+    /// Whether it exited `0`.
+    pub exited_cleanly: bool,
+    /// What it printed, line by line; a `git commit` prints its SHA on one.
+    pub output: Vec<&'a str>,
+}
+
+/// The Activities a succeeded shell call is known to have produced, each built from `base`, its
+/// plain Activity at its workdir: one per write or git action of `subs`, after `base` whenever
+/// none of those sits at `base.location`, so the workdir is always rescanned. A commit counts
+/// when it printed its SHA; anything else only when the call exited `0` and that exit proves its
+/// sub-command ran.
+#[must_use]
+pub fn succeeded_activities(
+    base: Activity,
+    subs: Vec<SubCommand>,
+    finish: &Finish,
+) -> Vec<Activity> {
+    let effects: Vec<(Effect, bool)> = subs
+        .into_iter()
+        .flat_map(|sub| {
+            let proven = finish.exited_cleanly && sub.proven_by_exit;
+            sub.effects.into_iter().map(move |effect| (effect, proven))
+        })
+        .collect();
+
+    let commit_count = effects
+        .iter()
+        .filter(|(effect, _)| {
+            matches!(
+                effect,
+                Effect::Git {
+                    action: GitAction::Commit,
+                    ..
+                }
+            )
+        })
+        .count();
+    let shas: Vec<&str> = if commit_count == 0 {
+        Vec::new()
+    } else {
+        finish
+            .output
+            .iter()
+            .copied()
+            .filter_map(commit_sha)
+            .collect()
+    };
+    // Pairing in order is only safe when every commit printed exactly one SHA.
+    let mut shas = (shas.len() == commit_count).then(|| shas.into_iter());
+
+    let workdir = base.location.clone();
+    let produced: Vec<Activity> = effects
+        .into_iter()
+        .filter_map(|(effect, proven)| match effect {
+            Effect::Git {
+                action: GitAction::Commit,
+                dir,
+            } => {
+                let sha = shas.as_mut().and_then(Iterator::next);
+                (sha.is_some() || proven).then(|| Activity {
+                    kind: Kind::Git,
+                    git_action: Some(GitAction::Commit),
+                    commit: sha.filter(|_| dir.is_some()).map(str::to_owned),
+                    location: dir.unwrap_or_else(|| workdir.clone()),
+                    ..base.clone()
+                })
+            }
+            Effect::Git { action, dir } => proven.then(|| Activity {
+                kind: Kind::Git,
+                git_action: Some(action),
+                location: dir.unwrap_or_else(|| workdir.clone()),
+                ..base.clone()
+            }),
+            Effect::Write { paths, kind } => proven.then(|| Activity {
+                kind: Kind::Write,
+                write_kind: kind,
+                paths,
+                ..base.clone()
+            }),
+        })
+        .collect();
+
+    if produced.iter().any(|activity| activity.location == workdir) {
+        produced
+    } else {
+        std::iter::once(base).chain(produced).collect()
+    }
 }
 
 /// For each segment, whether a zero exit of the whole line proves it succeeded. Without
