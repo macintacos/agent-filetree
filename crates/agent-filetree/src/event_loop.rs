@@ -11,7 +11,7 @@ use agent_filetree::git_status::GitReader;
 use agent_filetree::grep::Grepper;
 use agent_filetree::guards;
 use agent_filetree::launch::Launcher;
-use agent_filetree::opencode::{self, ContextJob, FollowConfig};
+use agent_filetree::opencode::{self, ContextJob};
 use agent_filetree::preview::Previewer;
 use agent_filetree::recent::Recent;
 use agent_filetree::search::Searcher;
@@ -259,14 +259,12 @@ pub fn spawn_parent_watch(
     });
 }
 
-/// Follows the session `config` describes, sending what it hears as `Followed`.
-pub fn spawn_session(
+/// Forwards what a follower sends on the returned sender as `AppEvent::Followed`.
+pub fn spawn_followed(
     producers: &mut JoinSet<()>,
-    config: FollowConfig,
     events: mpsc::Sender<AppEvent>,
-) {
+) -> mpsc::Sender<Followed> {
     let (followed_tx, mut followed) = mpsc::channel(64);
-    producers.spawn(opencode::follow_session(config, followed_tx));
     producers.spawn(async move {
         while let Some(news) = followed.recv().await {
             if events.send(AppEvent::Followed(news)).await.is_err() {
@@ -274,6 +272,8 @@ pub fn spawn_session(
             }
         }
     });
+
+    followed_tx
 }
 
 /// Runs [`opencode::send_context`] on the jobs queued on the returned sender, sending the

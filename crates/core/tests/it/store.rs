@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use agent_filetree_core::{
-    Activity, Agent, Badge, FAMILIES, FEED_LINES, FileBadge, GitAction, Kind, Outcome, Phase,
-    Store, Touch, WriteKind,
+    Activity, Agent, Badge, FAMILIES, FEED_LINES, FileBadge, GitAction, Kind, MARKS, Outcome,
+    Phase, Store, Touch, WriteKind,
 };
 
 use crate::support::fixture_lines;
@@ -779,4 +779,83 @@ fn a_truncated_family_says_so() {
     assert!(!family(&store).truncated);
     store.mark_truncated("r");
     assert!(family(&store).truncated);
+}
+
+#[test]
+fn a_late_older_edit_still_marks_the_file_edited() {
+    let store = fold(&[
+        read("/w/a.rs", 40),
+        written(WriteKind::Modified, &["/w/a.rs"], 30),
+    ]);
+
+    assert_eq!(
+        family(&store).badges[&PathBuf::from("/w/a.rs")],
+        badge(Badge::Edited, 40)
+    );
+}
+
+#[test]
+fn a_refold_keeps_the_badges_of_records_past_the_window() {
+    let mut records = vec![written(WriteKind::Created, &["/w/b"], 1)];
+    let reads = (0..MARKS as u64).map(|i| read(&format!("/w/r{i}"), i + 2));
+    records.extend(reads);
+    let last = MARKS as u64 + 10;
+    records.push(read("/w/z", last));
+    records.push(written(WriteKind::Modified, &["/w/z"], last - 1));
+
+    let store = fold(&records);
+
+    let badges = &family(&store).badges;
+    assert_eq!(badges[&PathBuf::from("/w/b")], badge(Badge::Created, 1));
+    assert_eq!(badges[&PathBuf::from("/w/z")], badge(Badge::Edited, last));
+}
+
+#[test]
+fn a_refold_keeps_the_badge_of_a_record_older_than_the_window() {
+    let mut records: Vec<Activity> = (0..MARKS as u64)
+        .map(|i| read(&format!("/w/r{i}"), i + 100))
+        .collect();
+    records.push(written(WriteKind::Created, &["/w/old"], 1));
+    let last = MARKS as u64 + 200;
+    records.push(read("/w/z", last));
+    records.push(written(WriteKind::Modified, &["/w/z"], last - 1));
+
+    let store = fold(&records);
+
+    assert_eq!(
+        family(&store).badges[&PathBuf::from("/w/old")],
+        badge(Badge::Created, 1)
+    );
+}
+
+#[test]
+fn badges_from_interleaved_records_match_the_in_order_fold() {
+    let calls = [
+        written(WriteKind::Modified, &["/w/a"], 1),
+        read("/w/a", 2),
+        written(WriteKind::Created, &["/w/b"], 3),
+        written(WriteKind::Modified, &["/w/b"], 4),
+        commit(&["/w/a", "/w/b"], 5),
+        push(6),
+        read("/w/a", 2),
+    ];
+    let started = |done: &Activity| Activity {
+        phase: Phase::Started,
+        ..done.clone()
+    };
+
+    let in_order: Vec<Activity> = calls
+        .iter()
+        .flat_map(|done| [started(done), done.clone()])
+        .collect();
+
+    let mut interleaved: Vec<Activity> = calls.iter().map(started).collect();
+    for pair in calls.chunks(2) {
+        interleaved.extend(pair.iter().rev().cloned());
+    }
+
+    assert_eq!(
+        family(&fold(&interleaved)).badges,
+        family(&fold(&in_order)).badges
+    );
 }

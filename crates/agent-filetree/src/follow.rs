@@ -1,9 +1,103 @@
-//! What an agent's follower sends the companion: the session to show, the connection to the
-//! agent's service, and the Activity it hears.
+//! The agent-neutral follow seam: what a follower sends the companion, the helpers both
+//! followers share, and [`by_agent`], which routes a pane's Focus to the follower of its
+//! agent.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use agent_filetree_core::{Activity, Focus, Gap};
+use agent_filetree_core::{Activity, Agent, Focus, Gap};
+use futures_util::future::BoxFuture;
+use tokio::sync::mpsc::{self, error::SendError};
+use tokio::task::{JoinSet, spawn_blocking};
+
+use crate::commits;
+
+/// The most calls a family's history load keeps: [`crate::opencode::fetch_backfill`], or
+/// the Claude Code attach.
+pub const BACKFILL_CAP: usize = 2_000;
+
+/// `target` with its directory canonical, when it resolves: `--root` is canonical, and macOS
+/// spells /private/var as /var.
+pub async fn canonical(mut target: Target) -> Target {
+    if let Ok(canonical) = tokio::fs::canonicalize(&target.directory).await {
+        target.directory = canonical;
+    }
+    target
+}
+
+/// Sends `root`'s part of `batch` as `Followed::Activity`, its commits resolved off the loop
+/// through `commit_files`, then `Followed::GitRescan` when a commit's files could not be read.
+///
+/// # Errors
+///
+/// When `out` is closed.
+///
+/// # Panics
+///
+/// Re-raises a panic from `commit_files`.
+pub async fn forward(
+    out: &mpsc::Sender<Followed>,
+    root: &str,
+    mut batch: Vec<Activity>,
+    commit_files: fn(&Path, &str) -> anyhow::Result<Vec<PathBuf>>,
+) -> Result<(), SendError<Followed>> {
+    batch.retain(|activity| activity.root_session_id == root);
+    if batch.is_empty() {
+        return Ok(());
+    }
+
+    let resolved = spawn_blocking(move || {
+        let gap = commits::resolve(&mut batch, commit_files);
+        (batch, gap)
+    })
+    .await;
+    let (batch, gap) = match resolved {
+        Ok(resolved) => resolved,
+        Err(error) => std::panic::resume_unwind(error.into_panic()),
+    };
+
+    out.send(Followed::Activity(batch)).await?;
+    if gap.is_some() {
+        out.send(Followed::GitRescan).await?;
+    }
+
+    Ok(())
+}
+
+/// Hands each Focus to the follower of the agent it names. The first Focus, and each that
+/// names another agent, aborts the running follower and starts a fresh one through `start`.
+/// A follower's panic is re-raised. Returns once `focus` closes.
+pub async fn by_agent(
+    mut focus: mpsc::Receiver<Focus>,
+    mut start: impl FnMut(Agent, mpsc::Receiver<Focus>) -> BoxFuture<'static, ()> + Send,
+) {
+    let mut running: Option<(Agent, mpsc::Sender<Focus>)> = None;
+    let mut follower = JoinSet::new();
+    loop {
+        let next = tokio::select! {
+            next = focus.recv() => next,
+            Some(Err(error)) = follower.join_next() => {
+                if error.is_panic() {
+                    std::panic::resume_unwind(error.into_panic());
+                }
+                continue;
+            }
+        };
+        let Some(next) = next else { return };
+
+        let sender = match &running {
+            Some((agent, sender)) if *agent == next.agent => sender.clone(),
+            _ => {
+                follower.abort_all();
+                let (sender, receiver) = mpsc::channel(16);
+                follower.spawn(start(next.agent, receiver));
+                running = Some((next.agent, sender.clone()));
+                sender
+            }
+        };
+        // A follower that has returned no longer wants Focus.
+        let _ = sender.send(next).await;
+    }
+}
 
 /// The session the companion shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,10 +139,11 @@ impl From<Focus> for Target {
     }
 }
 
-/// What a follower, such as [`crate::opencode::follow_session`], sends.
+/// What a follower, [`crate::opencode::follow_session`] or
+/// [`crate::claude::follower::follow_session`], sends.
 #[derive(Debug, PartialEq)]
 pub enum Followed {
-    /// The stream's connection changed.
+    /// The follower's connection state changed.
     Connection(ConnectionState),
     /// The session to show changed, or its directory moved.
     Target(Target),
@@ -58,20 +153,26 @@ pub enum Followed {
     EventsLost(Gap),
     /// A commit's files could not be read.
     GitRescan,
-    /// The followed family's Backfill left its older calls out; holds the root session id.
+    /// The followed family's history load, `OpenCode`'s Backfill or Claude Code's attach,
+    /// left older calls out; holds the root session id.
     Truncated(String),
 }
 
-/// Whether the companion hears the agent's service.
+/// Whether the companion hears the agent: `OpenCode`'s service, or the Claude Code session
+/// file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConnectionState {
     /// Subscribed to a service running agent version `version`. The header labels it
     /// `OpenCode` and warns unless it is [`crate::opencode::TESTED_VERSION`].
     Connected { version: String },
-    /// The service file names a service, but its stream is down; retrying.
+    /// `OpenCode`: the service file names a service, but its stream is down; retrying.
     Reconnecting,
-    /// No readable service file; retrying.
+    /// `OpenCode`: no readable service file; retrying.
     NoService,
+    /// Claude Code: reading the followed session's file.
+    Tailing,
+    /// Claude Code: no session is open, or its session file doesn't exist yet; checking again.
+    NoSessionFile,
 }
 
 #[cfg(test)]
@@ -100,5 +201,75 @@ mod tests {
         let target = Target::from(focus(false));
 
         assert_eq!(target.session, Some(SessionIds::root("s1".to_owned())));
+    }
+
+    fn focus_of(agent: &str, session: &str) -> Focus {
+        serde_json::from_value(serde_json::json!({
+            "agent": agent, "pane": "block:1", "sessionId": session, "rootSessionId": session,
+            "directory": "/work/repo", "pid": 1, "at": 1, "multiplexer": "rex",
+        }))
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn focus_for_another_agent_restarts_the_follower() {
+        use futures_util::future::FutureExt;
+
+        let (focus_tx, focus_rx) = mpsc::channel(4);
+        let (started_tx, mut started) = mpsc::channel(8);
+        let (heard_tx, mut heard) = mpsc::channel(8);
+        let start = move |agent: Agent, mut focus: mpsc::Receiver<Focus>| {
+            let (sentinel, alive) = mpsc::channel::<()>(1);
+            started_tx.try_send((agent, alive)).unwrap();
+            let heard = heard_tx.clone();
+            async move {
+                let _sentinel = sentinel;
+                while let Some(focus) = focus.recv().await {
+                    heard.send((agent, focus.session_id)).await.unwrap();
+                }
+                std::future::pending::<()>().await;
+            }
+            .boxed()
+        };
+        let routing = tokio::spawn(by_agent(focus_rx, start));
+
+        focus_tx.send(focus_of("opencode", "o1")).await.unwrap();
+        let (agent, mut opencode_alive) = started.recv().await.unwrap();
+        assert_eq!(agent, Agent::Opencode);
+        assert_eq!(
+            heard.recv().await.unwrap(),
+            (Agent::Opencode, Some("o1".into()))
+        );
+
+        focus_tx.send(focus_of("opencode", "o2")).await.unwrap();
+        assert_eq!(
+            heard.recv().await.unwrap(),
+            (Agent::Opencode, Some("o2".into()))
+        );
+        assert!(started.try_recv().is_err());
+
+        focus_tx.send(focus_of("claude-code", "c1")).await.unwrap();
+        assert_eq!(opencode_alive.recv().await, None);
+        assert_eq!(started.recv().await.unwrap().0, Agent::ClaudeCode);
+        assert_eq!(
+            heard.recv().await.unwrap(),
+            (Agent::ClaudeCode, Some("c1".into()))
+        );
+
+        drop(focus_tx);
+        routing.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_follower_panic_reaches_the_router() {
+        use futures_util::future::FutureExt;
+
+        let (focus_tx, focus_rx) = mpsc::channel(4);
+        let start = |_: Agent, _: mpsc::Receiver<Focus>| async { panic!("follower") }.boxed();
+        let routing = tokio::spawn(by_agent(focus_rx, start));
+
+        focus_tx.send(focus_of("opencode", "o1")).await.unwrap();
+
+        assert!(routing.await.unwrap_err().is_panic());
     }
 }

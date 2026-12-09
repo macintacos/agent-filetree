@@ -22,8 +22,12 @@ use std::process::{Command, Output};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
+use agent_filetree::follow::Followed;
+use agent_filetree_core::{Activity, Phase};
 use base64::prelude::{BASE64_STANDARD, Engine as _};
+use tokio::time::timeout;
 
 const PNG: [u8; 70] = [
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
@@ -614,4 +618,67 @@ impl Drop for FakeReporter {
     fn drop(&mut self) {
         self.shut_down();
     }
+}
+
+/// How long a follower test waits for a message it expects.
+pub const WAIT: Duration = Duration::from_secs(5);
+/// How long a follower test waits to be sure a message doesn't come.
+pub const QUIET: Duration = Duration::from_millis(500);
+
+pub async fn next(out: &mut tokio::sync::mpsc::Receiver<Followed>) -> Followed {
+    timeout(WAIT, out.recv())
+        .await
+        .expect("the follower should send in time")
+        .expect("the follower stopped")
+}
+
+/// The next message that isn't a connection change.
+pub async fn next_but_connection(out: &mut tokio::sync::mpsc::Receiver<Followed>) -> Followed {
+    loop {
+        match next(out).await {
+            Followed::Connection(_) => {}
+            followed => return followed,
+        }
+    }
+}
+
+/// Every Activity batch up to the one holding `call`'s success, flattened.
+pub async fn activity_until(
+    out: &mut tokio::sync::mpsc::Receiver<Followed>,
+    call: &str,
+) -> Vec<Activity> {
+    let mut all = Vec::new();
+    loop {
+        match next_but_connection(out).await {
+            Followed::Activity(batch) => {
+                let done = batch
+                    .iter()
+                    .any(|a| a.call_id == call && a.phase == Phase::Succeeded);
+                all.extend(batch);
+                if done {
+                    return all;
+                }
+            }
+            other => panic!("expected Activity, got {other:?}"),
+        }
+    }
+}
+
+/// Each run of lines' call id, once per run.
+pub fn calls(activity: &[Activity]) -> Vec<&str> {
+    let mut calls: Vec<&str> = activity.iter().map(|a| a.call_id.as_str()).collect();
+    calls.dedup();
+    calls
+}
+
+pub async fn assert_no_activity(out: &mut tokio::sync::mpsc::Receiver<Followed>) {
+    let quiet = timeout(QUIET, async {
+        loop {
+            if let Followed::Activity(batch) = next(out).await {
+                return batch;
+            }
+        }
+    })
+    .await;
+    assert!(quiet.is_err(), "unexpected Activity: {quiet:?}");
 }

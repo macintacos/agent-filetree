@@ -1,14 +1,14 @@
 # agent-filetree
 
-agent-filetree is a live file tree that sits in a Rex split beside OpenCode and follows
-what your coding agent reads, edits and runs. It is for people who run OpenCode inside
-Rex, the terminal multiplexer whose split it opens in. It works with OpenCode today; a
-Claude Code plugin records Claude Code's tool calls, but the companion doesn't follow
-Claude Code sessions yet.
+agent-filetree is a live file tree that sits in a Rex split beside your coding agent and
+follows what it reads, edits and runs. It is for people who run OpenCode or Claude Code
+inside Rex, the terminal multiplexer whose split it opens in. It follows OpenCode and
+Claude Code sessions; Claude Code needs its plugin.
 
 ## What it does
 
-- Follows the focused OpenCode session, and re-roots the tree when you switch sessions.
+- Follows the focused OpenCode or Claude Code session, and re-roots the tree when you
+  switch sessions.
 - Shimmers the rows the agent is touching, and badges every file it touched.
 - Shows an activity feed of the agent's recent work, and a git status line.
 - Shows each file's git status, and a row for the current branch.
@@ -127,8 +127,9 @@ to load it.
 ### The Claude Code plugin
 
 The Claude Code plugin records each tool call Claude Code makes, and which session each
-Rex pane shows, for the companion to read. The companion doesn't follow Claude Code
-sessions yet. Install it from the clone's marketplace inside Claude Code:
+Rex pane shows, for the companion to read. A companion started with `--pane` naming a
+Claude Code pane (its `$REX_BLOCK`) follows the session that pane shows. Install it from
+the clone's marketplace inside Claude Code:
 
 ```text
 /plugin marketplace add /path/to/agent-filetree
@@ -188,14 +189,17 @@ command id `agent-filetree.toggle` in OpenCode's keybind config. If you rebind i
 OpenCode's leader, remap the companion's `quit` to match.
 
 The companion follows the session its pane shows, and re-roots at that session's folder.
-Its header shows the session's short id (or "no session"), the connection to OpenCode, and
-OpenCode's version, flagged `untested` when it isn't 2.4.5.
+Its header shows the session's short id (or "no session"). For an OpenCode session it
+shows the connection to OpenCode and OpenCode's version, flagged `untested` when it isn't
+2.4.5. For a Claude Code session it shows `following · Claude Code` while it reads the
+session's file, and `waiting · Claude Code` while no session is open or its file doesn't
+exist yet. A run without `--pane` follows OpenCode only.
 
-`agent-filetree hook` is the groundwork for Claude Code support. It reads one Claude Code
-hook payload on stdin and appends what the tool call did to
+`agent-filetree hook` records Claude Code's tool calls. It reads one Claude Code hook
+payload on stdin and appends what the tool call did to
 `$XDG_STATE_HOME/agent-filetree/claude/<session_id>.jsonl` (`~/.local/state` when
 `XDG_STATE_HOME` is unset). It prints nothing and always exits 0. The Claude Code plugin
-registers it; the companion doesn't read those files yet.
+registers it; the companion reads them.
 
 ## Keys
 

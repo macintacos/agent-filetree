@@ -14,8 +14,7 @@ use tokio::task::spawn_blocking;
 
 use super::{Adapter, Client};
 
-/// The newest calls kept per session family.
-pub const BACKFILL_CAP: usize = 2_000;
+pub use crate::follow::BACKFILL_CAP;
 
 /// The most messages the service returns per page.
 const PAGE_SIZE: usize = 200;
@@ -455,7 +454,8 @@ pub struct BackfillGate {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Released {
     /// Earlier calls, oldest first, each `at` as recorded: fold them before any of the
-    /// family's live Activity, since the store folds each family oldest first.
+    /// family's live Activity, so the feed lists them first and their badges fold in time
+    /// order: a Backfill is longer than the store's refold window.
     pub backfill: Vec<Activity>,
     /// Live events that arrived while the Backfill loaded, minus phases it already held.
     pub live: Vec<Activity>,

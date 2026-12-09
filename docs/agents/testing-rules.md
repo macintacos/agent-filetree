@@ -64,3 +64,8 @@ repo root, and the servers tests run against.
   `OPENCODE_SANDBOX_SERVICE_FILE`, and add it to `LIVE_TESTS` in
   `crates/xtask/src/harness/opencode/live_test.rs`, which runs it with
   `--ignored --exact`, so `cargo test` and CI skip it.
+- **Keep the Claude Code live test ignored too.**
+  `lifecycle::follows_a_live_claude_code_session` is `#[ignore]`d, reads
+  `AGENT_FILETREE_CLAUDE_STATE_HOME`, `AGENT_FILETREE_CLAUDE_PANE` and
+  `AGENT_FILETREE_CLAUDE_READY`, which the harness sets, and runs from
+  `crates/xtask/src/harness/claude.rs` (`mise run test claude`).

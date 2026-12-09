@@ -13,7 +13,8 @@ behind the mise tasks in `crates/xtask`.
   from each agent's reporter. It depends on no async runtime, filesystem-watching, network
   or terminal crate, so it can be tested with plain values.
 - **Put adapters at the edge.** Code that talks to an agent, such as the OpenCode adapter
-  reading the server's event stream, turns what it hears into core events. Nothing
+  reading the server's event stream or the Claude Code follower tailing the session file,
+  turns what it hears into core events, and both send through the `follow` seam. Nothing
   agent-specific reaches the core.
 - **Build the UI on top.** The terminal UI in `crates/agent-filetree` reads the core's
   model and renders it. It never parses agent events itself.

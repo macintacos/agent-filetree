@@ -16,7 +16,8 @@ use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
 use tempfile::TempDir;
 
-use agent_filetree_core::channel_paths;
+use agent_filetree::claude::{self, SessionId};
+use agent_filetree_core::{Activity, channel_paths};
 
 use crate::support::{FakeOpenCode, FakeReporter, assert_secret_absent};
 
@@ -35,6 +36,8 @@ struct Companion {
     chunks: mpsc::Receiver<Vec<u8>>,
     output: Vec<u8>,
     sandbox: TempDir,
+    /// The `XDG_STATE_HOME` it was started with.
+    state: PathBuf,
 }
 
 /// The thread copying the pty's output into `chunks`; dropping `stop` ends it.
@@ -82,6 +85,13 @@ impl Companion {
             .stdout(Stdio::from(pty.slave.try_clone().unwrap()))
             .stderr(Stdio::from(pty.slave));
         let child = command.spawn().unwrap();
+        let state = env
+            .iter()
+            .find(|(name, _)| *name == "XDG_STATE_HOME")
+            .map_or_else(
+                || sandbox.path().join("state"),
+                |(_, value)| PathBuf::from(value),
+            );
         // Closes this process's copies of the pty's child end, so the reader sees EOF when the companion exits.
         drop(command);
         let terminal = File::from(pty.master);
@@ -95,6 +105,7 @@ impl Companion {
             reader: Some(Reader { stop, thread }),
             chunks,
             output: Vec::new(),
+            state,
             sandbox,
         }
     }
@@ -188,7 +199,7 @@ impl Companion {
     }
 
     fn log(&self) -> String {
-        let logs: Vec<_> = fs::read_dir(self.sandbox.path().join("state/agent-filetree/logs"))
+        let logs: Vec<_> = fs::read_dir(self.state.join("agent-filetree/logs"))
             .unwrap()
             .map(|entry| entry.unwrap().path())
             .collect();
@@ -763,4 +774,74 @@ fn follows_the_panes_focus() {
 
     companion.wait_for("followed-root");
     companion.wait_for("abcd5678");
+}
+
+#[test]
+fn follows_a_claude_code_panes_session_file() {
+    let mut companion = Companion::start(&["--pane", "test-pane", "--log-level", "debug"], &[]);
+    let sandbox = companion.sandbox.path().to_path_buf();
+    let followed = sandbox.join("followed-root");
+    fs::create_dir(&followed).unwrap();
+    let state = sandbox.join("state/agent-filetree");
+    let paths = channel_paths(&state, "test-pane").unwrap();
+    let session = "0123abcd-5678-4ef0-9abc-def012345678";
+    fs::create_dir_all(paths.state_file.parent().unwrap()).unwrap();
+    fs::write(
+        &paths.state_file,
+        serde_json::json!({
+            "agent": "claude-code",
+            "pane": "test-pane",
+            "sessionId": session,
+            "rootSessionId": session,
+            "directory": followed,
+            "pid": std::process::id(),
+            "at": 1,
+            "multiplexer": "rex",
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let read: Activity = serde_json::from_value(serde_json::json!({
+        "agent": "claude-code",
+        "sessionId": session,
+        "rootSessionId": session,
+        "callId": "toolu_1",
+        "tool": "Read",
+        "kind": "read",
+        "paths": [followed.join("a.rs")],
+        "location": followed,
+        "commands": [],
+        "phase": "succeeded",
+        "at": 1,
+    }))
+    .unwrap();
+    claude::append(
+        &state.join("claude"),
+        &SessionId::try_from(session.to_owned()).unwrap(),
+        &[read],
+    )
+    .unwrap();
+
+    companion.wait_for("followed-root");
+    companion.wait_for("Claude Code");
+    companion.wait_for_log("folded activity", Duration::from_secs(5));
+}
+
+#[test]
+#[ignore = "live: needs the Claude Code turn that mise run test claude runs"]
+fn follows_a_live_claude_code_session() {
+    let var = |name| env::var(name).expect("run it through mise run test claude");
+    let (state, pane, ready) = (
+        var("AGENT_FILETREE_CLAUDE_STATE_HOME"),
+        var("AGENT_FILETREE_CLAUDE_PANE"),
+        var("AGENT_FILETREE_CLAUDE_READY"),
+    );
+    let mut companion = Companion::start(
+        &["--pane", &pane, "--log-level", "debug"],
+        &[("XDG_STATE_HOME", &state)],
+    );
+    companion.wait_for_first_frame();
+
+    fs::write(ready, "").unwrap();
+    companion.wait_for_log("folded activity", Duration::from_secs(120));
 }

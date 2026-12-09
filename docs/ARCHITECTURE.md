@@ -1,10 +1,12 @@
 # Architecture
 
-agent-filetree is a companion process that follows one OpenCode pane. It learns which
-session the pane shows from the reporter plugin, and what the agent does from OpenCode's
-event stream. Each component below has its own section; a PR that changes a component
-extends that section and leaves the others alone. "Phase N" names a phase of the MVP epic,
-EXC-2448, and the issues listed with it build that component.
+agent-filetree is a companion process that follows one OpenCode or Claude Code pane. For
+OpenCode it learns which session the pane shows from the reporter plugin, and what the
+agent does from OpenCode's event stream. For Claude Code it learns both from files: the
+session from the Focus mod's pane state file, and the tool calls from the hook's session
+file. Each component below has its own section; a PR that changes a component extends that
+section and leaves the others alone. "Phase N" names a phase of the MVP epic, EXC-2448,
+and the issues listed with it build that component.
 
 ## System map
 
@@ -15,6 +17,13 @@ OpenCode TUI pane                        OpenCode server
                                companion (crates/agent-filetree)
                                  ├─ OpenCode adapter → crates/core
                                  └─ writes guard file ──► guards plugin (server)
+
+Claude Code pane
+  ├─ Focus mod ──pane state file──┐
+  └─ hooks ──session file─────────┤
+                                  ▼
+                               companion
+                                 └─ Claude Code follower → crates/core
 ```
 
 The reporter sends its pane's Focus over a per-pane socket. The companion reads raw tool
@@ -58,8 +67,11 @@ line, joined by call id. A call still in progress when the agent's events may ha
 lost, or when the companion shows another family, ends as unknown. A Gap from a dropped
 event stream ends calls; one for a commit whose files could not be read lost no events and
 ends none. A successful commit badges the files its Activity lists, and a successful push
-promotes the family's committed files to pushed. Each family's records must be folded
-oldest first, since a badge ignores a record older than itself. Folding a record again
+promotes the family's committed files to pushed. Records may arrive out of time order. A
+succeeded record older than one already folded refolds the family's badges in time order,
+within the newest `MARKS`, 64, succeeded records; badges of records that left that window
+stay as they were. A record older than the whole window folds alone, so a badge newer than
+that record keeps its own time. The feed keeps first-seen order. Folding a record again
 changes nothing, so a backfill can replay history the store already holds. The store keeps
 `FEED_LINES`, 500, feed lines per family and the `FAMILIES`, 20, most recently used
 families, and reads no clock.
@@ -90,9 +102,10 @@ session's `session.created`, so a child the Backfill saw resolves to its root. O
 while a root is followed, `follow_session` reloads that family's Backfill through the
 gate, which seeds sessions created in the gap and brings back the gap's calls.
 `fetch_backfill` walks the requested session up `parentID` and loads the top session's
-family; `Backfill::root()` names that top. The store folds each family oldest first, so
-`follow_session` sends `Released.backfill` before any of that family's live Activity; its
-touches keep their recorded times, so only calls seconds old still shimmer. The gate
+family; `Backfill::root()` names that top. `follow_session` sends `Released.backfill`
+before any of that family's live Activity, so the feed reads oldest first and the
+Backfill, longer than the store's refold window, `MARKS`, folds its badges in time order;
+its touches keep their recorded times, so only calls seconds old still shimmer. The gate
 de-duplicates only the live events it holds or sees after its release, so the store
 tolerates a repeated `(callId, phase)`: folding it again changes nothing. When
 `Released.truncated` is set, `follow_session` sends `follow::Followed::Truncated` with the
@@ -114,8 +127,10 @@ batch, in order, before the store, and sends `follow::Followed::GitRescan` for t
 
 What `follow_session` sends lives outside the adapter, in the library's agent-neutral
 `follow` module, `src/follow.rs`: `follow::Followed`, and the `follow::Target`,
-`follow::SessionIds` and `follow::ConnectionState` it carries. The Claude Code follower
-(EXC-2584) will send the same messages without importing `opencode`.
+`follow::SessionIds` and `follow::ConnectionState` it carries. The Claude Code follower,
+`claude::follower`, sends the same messages without importing `opencode`. It also holds
+what both followers share: `BACKFILL_CAP`, `canonical`, `forward`, and the `by_agent`
+router.
 
 ## Reporter plugin: `plugins/opencode/reporter`
 
@@ -635,5 +650,38 @@ an exclusive `flock` on the file, so concurrent hooks never interleave. A `sessi
 holding anything but ASCII letters, digits, `-` and `_` fails the payload parse and writes
 nothing. The hook that creates a session file deletes the session files beside it
 untouched for seven days. Mapping before writing keeps file contents and command output
-off disk. The hook runs no `git`: the Claude Code follower (EXC-2584) reads these files
-and resolves commits, as the OpenCode adapter does.
+off disk. The hook runs no `git`: the Claude Code follower, `claude::follower`, reads
+these files and resolves commits, as the OpenCode adapter does.
+
+## Claude Code adapter
+
+`claude::follower::follow_session` follows one Claude Code session by tailing its session
+file, and sends the same `follow::Followed` messages as the OpenCode adapter. Claude Code
+has no event stream, so the follower polls the file every `POLL`, 200 ms, in one
+`spawn_blocking` task that reads only what the file gained, parses it, caps it and sorts
+it, so nothing is parsed on the UI loop. When the file shrinks it reads from the start
+again, as a fresh attach. It holds `File::lock_shared` only around the read, in
+`read_from`. The hook writes each line under an exclusive `flock`, so the shared lock
+never sees half a line. Releasing it after the read keeps the hooks, which block the
+agent's tool calls, from waiting on the companion.
+
+Attaching to a session mid-way folds the newest `follow::BACKFILL_CAP`, 2,000, calls in
+the file, chosen by the `at` of each call's first line, and sends
+`Followed::Truncated(root)` when it dropped any, as the OpenCode backfill does. The hooks
+run async, so lines of different calls can land out of time order. The follower
+stable-sorts each batch by `at`, and the store refolds a late succeeded record, as § Core
+model says. Each batch then goes through `follow::forward`, which runs `commits::resolve`
+off the event loop before the store, as the OpenCode adapter does.
+
+The header's connection state is `ConnectionState::Tailing`, `following · Claude Code`,
+while the follower reads the session file, and `ConnectionState::NoSessionFile`,
+`waiting · Claude Code`, while no session is open or its file doesn't exist yet. Any other
+error reading the file leaves the state `Tailing` and is logged once per kind of error,
+until a read succeeds.
+
+`follow::by_agent(focus, start)` routes the pane's Focus. It hands each Focus to the
+running follower. On the first Focus, or one naming another agent, it aborts that follower
+and starts a fresh one. `main.rs`'s `spawn_follower` maps `Agent::Opencode` to
+`opencode::follow_session` and `Agent::ClaudeCode` to `claude::follower::follow_session`.
+With `--pane`, no follower runs until the pane's first Focus arrives. A manual run,
+without `--pane`, follows OpenCode only.
