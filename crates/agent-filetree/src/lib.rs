@@ -66,12 +66,28 @@ pub fn state_home(xdg_state_home: Option<OsString>, home: Option<OsString>) -> O
 ///
 /// When the folder cannot be created or the write or rename fails; the temp file is removed.
 pub fn write_atomic(file: &Path, contents: &[u8]) -> io::Result<()> {
+    write_atomic_mode(file, contents, 0o666)
+}
+
+/// [`write_atomic`], creating the file with `mode` (before the umask).
+///
+/// # Errors
+///
+/// Any I/O error creating the folder, writing the temp file or renaming it.
+pub fn write_atomic_mode(file: &Path, contents: &[u8], mode: u32) -> io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+
     if let Some(parent) = file.parent() {
         fs::create_dir_all(parent)?;
     }
     let temp = file.with_added_extension(format!("{}.tmp", std::process::id()));
     // sync before the rename, or a crash can leave the renamed file empty
-    fs::File::create(&temp)
+    fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(mode)
+        .open(&temp)
         .and_then(|mut out| {
             io::Write::write_all(&mut out, contents)?;
             out.sync_all()
@@ -100,6 +116,18 @@ mod tests {
             .map(|entry| entry.unwrap().file_name())
             .collect();
         assert_eq!(names, ["file.json"]);
+    }
+
+    #[test]
+    fn write_atomic_mode_sets_the_file_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("secret");
+
+        write_atomic_mode(&file, b"x", 0o600).unwrap();
+
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
     }
 
     #[test]

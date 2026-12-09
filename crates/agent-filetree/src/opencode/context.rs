@@ -48,6 +48,8 @@ pub enum ContextError {
     Unreachable,
     /// The service answered with this non-2xx status.
     Status(u16),
+    /// The Claude Code context file could not be written or removed.
+    Write,
 }
 
 /// The entry text: one sentence, then each path relative to `directory` (absolute when

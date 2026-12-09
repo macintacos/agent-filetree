@@ -1,0 +1,201 @@
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+
+use agent_filetree::claude::context::{ContextFile, write_context};
+use agent_filetree::opencode::{ContextDone, ContextError, ContextJob};
+use tokio::sync::{mpsc, watch};
+
+const PID: u32 = 4242;
+
+fn mode(path: &Path) -> u32 {
+    fs::metadata(path).unwrap().permissions().mode() & 0o777
+}
+
+fn put(session: &str, text: &str) -> ContextJob {
+    ContextJob::Put {
+        session: session.into(),
+        text: text.into(),
+        files: 2,
+    }
+}
+
+fn attached(session: &str) -> ContextDone {
+    ContextDone::Attached {
+        session: session.into(),
+        files: 2,
+    }
+}
+
+fn cleared(session: &str) -> ContextDone {
+    ContextDone::Cleared {
+        session: session.into(),
+    }
+}
+
+fn setup() -> (tempfile::TempDir, PathBuf, ContextFile) {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("claude");
+    let file = ContextFile::new(dir.clone(), PID);
+    (temp, dir, file)
+}
+
+fn names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<_> = fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_put_writes_the_pid_and_text_privately() {
+    let (_temp, dir, mut file) = setup();
+
+    assert_eq!(file.apply(put("s", "one")), [attached("s")]);
+
+    let path = dir.join("s.context");
+    assert_eq!(fs::read_to_string(&path).unwrap(), format!("{PID}\none"));
+    assert_eq!(mode(&path), 0o600);
+    assert_eq!(mode(&dir), 0o700);
+}
+
+#[test]
+fn a_second_put_replaces_the_bytes_and_leaves_no_temp() {
+    let (_temp, dir, mut file) = setup();
+
+    file.apply(put("s", "one"));
+    assert_eq!(file.apply(put("s", "two")), [attached("s")]);
+
+    assert_eq!(
+        fs::read_to_string(dir.join("s.context")).unwrap(),
+        format!("{PID}\ntwo")
+    );
+    assert_eq!(names(&dir), ["s.context"]);
+}
+
+#[test]
+fn a_put_for_another_session_removes_the_first_file() {
+    let (_temp, dir, mut file) = setup();
+
+    file.apply(put("s1", "one"));
+
+    assert_eq!(
+        file.apply(put("s2", "two")),
+        [cleared("s1"), attached("s2")]
+    );
+    assert_eq!(names(&dir), ["s2.context"]);
+}
+
+#[test]
+fn a_remove_deletes_the_file() {
+    let (_temp, dir, mut file) = setup();
+    file.apply(put("s", "one"));
+
+    let done = file.apply(ContextJob::Remove {
+        session: "s".into(),
+    });
+
+    assert_eq!(done, [cleared("s")]);
+    assert_eq!(names(&dir), Vec::<String>::new());
+}
+
+#[test]
+fn a_remove_without_a_file_clears() {
+    let (_temp, _dir, mut file) = setup();
+
+    let done = file.apply(ContextJob::Remove {
+        session: "s".into(),
+    });
+
+    assert_eq!(done, [cleared("s")]);
+}
+
+#[test]
+fn follow_moves_the_selection_to_the_new_session() {
+    let (_temp, dir, mut file) = setup();
+    file.apply(put("s1", "one"));
+    let bytes = fs::read(dir.join("s1.context")).unwrap();
+
+    assert_eq!(file.follow("s2"), [cleared("s1"), attached("s2")]);
+
+    assert_eq!(names(&dir), ["s2.context"]);
+    assert_eq!(fs::read(dir.join("s2.context")).unwrap(), bytes);
+}
+
+#[test]
+fn follow_to_the_held_session_or_with_nothing_held_does_nothing() {
+    let (_temp, _dir, mut file) = setup();
+
+    assert_eq!(file.follow("s1"), []);
+
+    file.apply(put("s1", "one"));
+    assert_eq!(file.follow("s1"), []);
+}
+
+#[test]
+fn a_session_id_that_is_not_plain_fails_and_writes_nothing() {
+    let (temp, _dir, mut file) = setup();
+
+    assert_eq!(
+        file.apply(put("../x", "one")),
+        [ContextDone::Failed(ContextError::Write)]
+    );
+    assert_eq!(names(temp.path()), Vec::<String>::new());
+}
+
+#[test]
+fn a_sessions_dir_under_a_regular_file_fails() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::write(temp.path().join("blocker"), "").unwrap();
+    let mut file = ContextFile::new(temp.path().join("blocker/claude"), PID);
+
+    assert_eq!(
+        file.apply(put("s", "one")),
+        [ContextDone::Failed(ContextError::Write)]
+    );
+}
+
+#[test]
+fn a_failed_put_keeps_the_held_selection() {
+    let (_temp, dir, mut file) = setup();
+    file.apply(put("s1", "one"));
+
+    assert_eq!(
+        file.apply(put("../x", "two")),
+        [ContextDone::Failed(ContextError::Write)]
+    );
+
+    assert_eq!(file.follow("s2"), [cleared("s1"), attached("s2")]);
+    assert_eq!(
+        fs::read_to_string(dir.join("s2.context")).unwrap(),
+        format!("{PID}\none")
+    );
+}
+
+#[tokio::test]
+async fn write_context_applies_jobs_and_follows_the_shown_session() {
+    let (_temp, dir, file) = setup();
+    let (jobs_tx, jobs) = watch::channel(None);
+    let (shown_tx, shown) = watch::channel(None);
+    let (done_tx, mut done) = mpsc::channel(8);
+    let task = tokio::spawn(write_context(file, jobs, shown, done_tx));
+
+    jobs_tx.send_replace(Some(put("s1", "one")));
+    assert_eq!(done.recv().await.unwrap(), attached("s1"));
+
+    shown_tx.send_replace(Some("s2".into()));
+    assert_eq!(done.recv().await.unwrap(), cleared("s1"));
+    assert_eq!(done.recv().await.unwrap(), attached("s2"));
+    assert_eq!(names(&dir), ["s2.context"]);
+
+    jobs_tx.send_replace(Some(ContextJob::Remove {
+        session: "s2".into(),
+    }));
+    assert_eq!(done.recv().await.unwrap(), cleared("s2"));
+    assert_eq!(names(&dir), Vec::<String>::new());
+
+    drop(jobs_tx);
+    task.await.unwrap();
+}
