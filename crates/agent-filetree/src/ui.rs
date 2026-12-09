@@ -14,10 +14,11 @@ use std::ffi::OsStr;
 use std::path::Path;
 use std::time::SystemTime;
 
+use agent_filetree::follow::ConnectionState;
 use agent_filetree::git_status::{Branch, Head};
 use agent_filetree::guards::{Change, GuardError};
 use agent_filetree::keymap::Keymap;
-use agent_filetree::opencode::{ConnectionState, ContextError, TESTED_VERSION};
+use agent_filetree::opencode::{ContextError, TESTED_VERSION};
 use agent_filetree::preview::PreviewPosition;
 use agent_filetree::theme::{self, Glyphs};
 use ratatui::Frame;
@@ -561,8 +562,9 @@ mod tests {
         ConnectionState, Counts, TESTED_VERSION, draw, header_labels, root_name, split,
         status_line, theme,
     };
+    use agent_filetree::follow::{Followed, SessionIds, Target};
     use agent_filetree::guards::{Change, GuardError, Guards};
-    use agent_filetree::opencode::{ContextDone, ContextError, Followed, SessionIds, Target};
+    use agent_filetree::opencode::{ContextDone, ContextError};
     use agent_filetree_core::GuardPath;
 
     use crate::app::{

@@ -90,7 +90,8 @@ impl App {
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use agent_filetree::opencode::{ContextError, Followed, SessionIds, Target};
+    use agent_filetree::follow::{Followed, SessionIds, Target};
+    use agent_filetree::opencode::ContextError;
     use agent_filetree::tree::{SortOrder, Tree};
 
     use super::*;

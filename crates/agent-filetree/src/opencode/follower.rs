@@ -3,7 +3,7 @@
 use std::future::pending;
 use std::path::{Path, PathBuf};
 
-use agent_filetree_core::{Activity, Focus, Gap};
+use agent_filetree_core::{Activity, Focus};
 use anyhow::Context as _;
 use tokio::sync::mpsc::{self, error::SendError};
 use tokio::task::{JoinSet, spawn_blocking};
@@ -11,10 +11,10 @@ use tokio::task::{JoinSet, spawn_blocking};
 use super::backfill::latest_root_under;
 use super::stream::read_service_file;
 use super::{
-    Adapter, Backfill, BackfillGate, Client, ConnectionState, StreamLimits, Update, fetch_backfill,
-    follow,
+    Adapter, Backfill, BackfillGate, Client, StreamLimits, Update, fetch_backfill, follow,
 };
 use crate::commits;
+use crate::follow::{ConnectionState, Followed, SessionIds, Target};
 
 /// Which session to follow.
 #[derive(Debug)]
@@ -37,59 +37,6 @@ pub struct FollowConfig {
     pub commit_files: fn(&Path, &str) -> anyhow::Result<Vec<PathBuf>>,
     /// The most earlier calls a family's Backfill keeps; [`super::BACKFILL_CAP`] outside tests.
     pub backfill_cap: usize,
-}
-
-/// The session the companion shows.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Target {
-    pub directory: PathBuf,
-    /// `None` on the agent's home screen.
-    pub session: Option<SessionIds>,
-}
-
-/// A session and the root of its family.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SessionIds {
-    pub id: String,
-    pub root: String,
-}
-
-impl SessionIds {
-    fn root(root: String) -> Self {
-        Self {
-            id: root.clone(),
-            root,
-        }
-    }
-}
-
-impl From<Focus> for Target {
-    fn from(focus: Focus) -> Self {
-        Self {
-            directory: focus.directory,
-            session: focus
-                .session_id
-                .zip(focus.root_session_id)
-                .map(|(id, root)| SessionIds { id, root }),
-        }
-    }
-}
-
-/// What [`follow_session`] sends.
-#[derive(Debug, PartialEq)]
-pub enum Followed {
-    /// The stream's connection changed.
-    Connection(ConnectionState),
-    /// The session to show changed, or its directory moved.
-    Target(Target),
-    /// The followed family's Activity, oldest first, commits resolved.
-    Activity(Vec<Activity>),
-    /// The stream reconnected; events in the Gap may be lost.
-    EventsLost(Gap),
-    /// A commit's files could not be read.
-    GitRescan,
-    /// The followed family's Backfill left its older calls out; holds the root session id.
-    Truncated(String),
 }
 
 /// Follows the service and the target until `out` closes.

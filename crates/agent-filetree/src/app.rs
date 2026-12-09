@@ -37,12 +37,13 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use agent_filetree::follow::{ConnectionState, Followed};
 use agent_filetree::git_status::GitRead;
 use agent_filetree::grep::Grepped;
 use agent_filetree::guards::{Change, GuardError, GuardToggle, Guards};
 use agent_filetree::keymap::{Action, Keymap, Pending};
 use agent_filetree::launch::Launch;
-use agent_filetree::opencode::{ConnectionState, ContextDone, ContextError, ContextJob, Followed};
+use agent_filetree::opencode::{ContextDone, ContextError, ContextJob};
 use agent_filetree::preview::PreviewDone;
 use agent_filetree::recent::{Ranking, RecentJob};
 use agent_filetree::search::Found;
@@ -1392,7 +1393,7 @@ mod tests {
             flow_for_event(
                 &mut app,
                 AppEvent::Followed(Followed::Connection(
-                    agent_filetree::opencode::ConnectionState::NoService
+                    agent_filetree::follow::ConnectionState::NoService
                 )),
                 &MemFs::default()
             ),

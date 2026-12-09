@@ -6,11 +6,12 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
 use agent_filetree::commits;
+use agent_filetree::follow::Followed;
 use agent_filetree::git_status::GitReader;
 use agent_filetree::grep::Grepper;
 use agent_filetree::guards;
 use agent_filetree::launch::Launcher;
-use agent_filetree::opencode::{self, ContextJob, FollowConfig, Followed};
+use agent_filetree::opencode::{self, ContextJob, FollowConfig};
 use agent_filetree::preview::Previewer;
 use agent_filetree::recent::Recent;
 use agent_filetree::search::Searcher;

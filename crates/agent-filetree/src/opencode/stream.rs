@@ -9,17 +9,7 @@ use tokio::time::{sleep, timeout};
 
 use super::sse::Frames;
 use super::{Client, ServiceFile};
-
-/// Whether the companion hears the `OpenCode` service.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ConnectionState {
-    /// Subscribed to a service running this `OpenCode` version.
-    Connected { version: String },
-    /// The service file names a service, but its stream is down; retrying.
-    Reconnecting,
-    /// No readable service file; retrying.
-    NoService,
-}
+use crate::follow::ConnectionState;
 
 /// What [`follow`] sends.
 #[derive(Debug, PartialEq)]

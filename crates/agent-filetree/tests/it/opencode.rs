@@ -2,9 +2,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use agent_filetree::opencode::{
-    self, Adapter, Client, ConnectionState, ServiceFile, StreamLimits, Update,
-};
+use agent_filetree::follow::ConnectionState;
+use agent_filetree::opencode::{self, Adapter, Client, ServiceFile, StreamLimits, Update};
 use agent_filetree_core::Phase;
 use reqwest::Method;
 use serde_json::Value;

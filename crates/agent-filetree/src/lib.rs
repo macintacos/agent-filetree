@@ -16,6 +16,7 @@ use nix::unistd::Pid;
 pub mod commits;
 pub mod config;
 pub mod focus;
+pub mod follow;
 pub mod git_diff;
 pub mod git_status;
 pub mod grep;

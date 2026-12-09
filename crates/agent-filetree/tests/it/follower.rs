@@ -4,10 +4,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use agent_filetree::focus::{PaneChannel, follow_pane};
-use agent_filetree::opencode::{
-    BACKFILL_CAP, ConnectionState, Follow, FollowConfig, Followed, SessionIds, StreamLimits,
-    Target, follow_session,
-};
+use agent_filetree::follow::{ConnectionState, Followed, SessionIds, Target};
+use agent_filetree::opencode::{BACKFILL_CAP, Follow, FollowConfig, StreamLimits, follow_session};
 use agent_filetree_core::{Activity, Agent, Focus, Gap, Phase, channel_paths};
 use serde_json::json;
 use tokio::sync::mpsc;
