@@ -77,9 +77,9 @@ impl Marks {
     /// Inserts `activity` in `at` order unless it is a repeat, moving the oldest record into
     /// `settled` past [`MARKS`].
     fn place(&mut self, activity: &Activity) -> Placed {
-        let same_at = self.window.partition_point(|m| m.at < activity.at);
-        let end = self.window.partition_point(|m| m.at <= activity.at);
-        if self.window.range(same_at..end).any(|m| m == activity) {
+        let same_at = self.window.partition_point(|mark| mark.at < activity.at);
+        let end = self.window.partition_point(|mark| mark.at <= activity.at);
+        if self.window.range(same_at..end).any(|mark| mark == activity) {
             return Placed::Repeat;
         }
 

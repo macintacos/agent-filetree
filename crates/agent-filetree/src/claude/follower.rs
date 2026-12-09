@@ -199,7 +199,8 @@ impl Tail {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Polled::NoSessionFile,
             Ok(Some(chunk)) => {
                 self.failure = None;
-                let (batch, truncated) = chunk.map_or((Vec::new(), false), |c| self.take(&c, cap));
+                let (batch, truncated) =
+                    chunk.map_or((Vec::new(), false), |chunk| self.take(&chunk, cap));
                 Polled::Read(batch, truncated)
             }
             Err(error) => {
@@ -358,7 +359,10 @@ mod tests {
     }
 
     fn ids(lines: &[Activity]) -> Vec<&str> {
-        lines.iter().map(|a| a.call_id.as_str()).collect()
+        lines
+            .iter()
+            .map(|activity| activity.call_id.as_str())
+            .collect()
     }
 
     fn chunk(from: u64, bytes: Vec<u8>) -> Chunk {

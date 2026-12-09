@@ -200,7 +200,7 @@ fn spawn_follower(
         events.clone(),
     );
     let service_file = session.service_file;
-    let config = move |follow| opencode::FollowConfig {
+    let opencode_config = move |follow| opencode::FollowConfig {
         service_file: service_file.clone(),
         limits: StreamLimits::DEFAULT,
         follow,
@@ -212,7 +212,7 @@ fn spawn_follower(
     let out = event_loop::spawn_followed(producers, events.clone());
     let Some(channel) = session.pane else {
         producers.spawn(opencode::follow_session(
-            config(Follow::Under(root.to_path_buf())),
+            opencode_config(Follow::Under(root.to_path_buf())),
             out,
         ));
         return context;
@@ -225,7 +225,7 @@ fn spawn_follower(
         focus_rx,
         move |agent, focus| match agent {
             Agent::Opencode => {
-                opencode::follow_session(config(Follow::Pane(focus)), out.clone()).boxed()
+                opencode::follow_session(opencode_config(Follow::Pane(focus)), out.clone()).boxed()
             }
             Agent::ClaudeCode => claude::follower::follow_session(
                 claude::follower::FollowConfig {
