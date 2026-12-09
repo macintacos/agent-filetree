@@ -98,9 +98,12 @@ Never run `install` without `CARGO_INSTALL_ROOT` pointing at a scratch dir, beca
 replaces the user's installed companion. Never run the OpenCode `try tui` except against
 the sandbox, from `$OPENCODE_SANDBOX_DIR`, as `docs/DEVELOPMENT.md` § Try it shows:
 `mise run try sandbox -- sh -c 'cd "$OPENCODE_SANDBOX_DIR" && exec "$0" tui --server "$OPENCODE_SANDBOX_URL"' "$PWD/.mise/tasks/try"`.
-Run `try tui -t claude` only with `CLAUDE_CONFIG_DIR` pointing at a throwaway directory,
-never on the user's own Claude Code config. That session has no login, so it can open
-`/filetree` and the companion but cannot run a turn.
+Run `try tui -t claude` only in a scratch Rex block, on a throwaway `CLAUDE_CONFIG_DIR`
+seeded past onboarding, never on the user's own Claude Code config: write
+`{"hasCompletedOnboarding":true}` to `<dir>/.claude.json`, then
+`rex split -b "$REX_BLOCK" --focus=false --interactive --env CLAUDE_CONFIG_DIR=<dir> -- "$PWD/.mise/tasks/try" tui -t claude`.
+Without `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` that session has no login, so it
+can open `/filetree` but cannot run a turn.
 
 ## Routing
 

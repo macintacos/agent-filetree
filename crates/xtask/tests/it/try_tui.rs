@@ -23,6 +23,12 @@ shift
 exec "$XTASK" "$@"
 "#;
 
+const CLAUDE: &str = r#"pwd -P >"$RECORD/cwd"
+for arg in "$@"; do printf '%s\n' "$arg"; done >"$RECORD/argv"
+printf '%s\n' "$PATH" >"$RECORD/path"
+printf '%s\n' "${CLAUDE_CONFIG_DIR-unset}" >"$RECORD/claude-config-dir"
+"#;
+
 const SERVER_ARGS: [&str; 3] = ["--", "--server", "http://127.0.0.1:1"];
 
 fn repo() -> PathBuf {
@@ -68,8 +74,14 @@ impl Case {
     }
 
     fn run(&self, args: &[&str]) -> Output {
+        self.run_try("tui", &[], args)
+    }
+
+    /// Runs `xtask try --dir work <subcommand> <args>` in a cleared environment plus `extra`.
+    fn run_try(&self, subcommand: &str, extra: &[(&str, &str)], args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_xtask"))
             .env_clear()
+            .envs(extra.iter().copied())
             .env("HOME", self.path("home"))
             .env("XDG_CONFIG_HOME", self.path("config"))
             .env("XDG_STATE_HOME", self.path("state"))
@@ -82,10 +94,27 @@ impl Case {
             .arg("try")
             .arg("--dir")
             .arg(self.path("work"))
-            .arg("tui")
+            .arg(subcommand)
             .args(args)
             .output()
             .unwrap()
+    }
+
+    /// `try <subcommand> -t claude <args>` with stub `cargo` and `claude` in `bin/` and the
+    /// caller's `extra` environment.
+    fn run_claude(&self, subcommand: &str, extra: &[(&str, &str)], args: &[&str]) -> Output {
+        let cargo = format!(
+            "touch \"$RECORD/cargo\"\necho '{{\"reason\":\"compiler-artifact\",\"target\":{{\"name\":\"agent-filetree\"}},\"executable\":\"{}/build/agent-filetree\"}}'\n",
+            self.tmp.path().display()
+        );
+        stub(&self.path("bin"), "cargo", &cargo);
+        stub(&self.path("bin"), "claude", CLAUDE);
+
+        let all: Vec<&str> = ["-t", "claude"]
+            .into_iter()
+            .chain(args.iter().copied())
+            .collect();
+        self.run_try(subcommand, extra, &all)
     }
 
     fn record(&self, name: &str) -> String {
@@ -212,4 +241,71 @@ fn runs_by_path_from_outside_the_repo() {
         )
     );
     case.assert_opencode_ran_in_work();
+}
+
+#[test]
+fn claude_refuses_outside_rex_before_building() {
+    let case = Case::new();
+
+    let output = case.run_claude("tui", &[], &[]);
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("try tui: the companion needs a Rex pane"),
+        "{stderr}"
+    );
+    assert!(!case.path("record/cargo").exists());
+}
+
+#[test]
+fn claude_runs_in_the_callers_dir_with_the_plugin_and_build() {
+    let case = Case::new();
+
+    let output = case.run_claude(
+        "tui",
+        &[
+            ("REX_BLOCK", "block:1"),
+            ("CLAUDE_CONFIG_DIR", "/scratch/cc"),
+        ],
+        &["--resume", "s1"],
+    );
+
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(
+        case.record("cwd").trim_end(),
+        case.path("work").canonicalize().unwrap().to_str().unwrap()
+    );
+    assert_eq!(
+        case.record("argv"),
+        format!(
+            "--plugin-dir\n{}\n--resume\ns1\n",
+            repo().join("plugins/claude").display()
+        )
+    );
+    assert!(
+        case.record("path")
+            .starts_with(&format!("{}:", case.path("build").display())),
+        "{}",
+        case.record("path")
+    );
+    assert_eq!(case.record("claude-config-dir"), "/scratch/cc\n");
+}
+
+#[test]
+fn only_tui_takes_the_claude_target() {
+    for subcommand in ["sandbox", "turn"] {
+        let case = Case::new();
+
+        let output = case.run_claude(subcommand, &[("REX_BLOCK", "block:1")], &[]);
+
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{stderr}");
+        assert!(
+            stderr.contains(&format!(
+                "try {subcommand}: only try tui supports -t claude"
+            )),
+            "{stderr}"
+        );
+    }
 }

@@ -64,14 +64,15 @@ mise run try tui -t claude
 
 It builds the companion with cargo, the same build `mise run test claude` runs, then
 starts `claude --plugin-dir plugins/claude` with the build's directory first on that
-session's `PATH`, so the hooks, the mod and `/filetree` all run the build, never the
-`agent-filetree` you installed. Claude Code reads your own config, so your login works,
-and the plugin loads for that session only: nothing is installed and no config is written.
-It fails before building when `REX_BLOCK` is unset, since the companion needs a Rex pane.
-Arguments after `--` go to `claude`. Like the OpenCode `try tui`, it starts Claude Code in
-the directory it was run from, which for `mise run` is the repo root; to start it in
-another project, run `<repo>/.mise/tasks/try tui -t claude` from there. `try sandbox` and
-`try turn` refuse `-t claude`.
+session's `PATH`, so the hooks, the mod and `/filetree` with the plugin's default
+`command` all run the build, never the `agent-filetree` you installed. Claude Code reads
+your own config, so your login works, and the plugin loads for that session only: nothing
+is installed and no config is written. It fails before building when `REX_BLOCK` is unset
+or empty, since the companion needs a Rex pane. Arguments after `--` go to `claude`. Like
+the OpenCode `try tui`, it starts Claude Code in the directory it was run from, which for
+`mise run` is the repo root; to start it in another project, run
+`<repo>/.mise/tasks/try tui -t claude` from there. `try sandbox` and `try turn` refuse
+`-t claude`.
 
 Then check by hand:
 
@@ -83,8 +84,9 @@ Then check by hand:
    feed shows the denial.
 
 To keep the session out of your Claude Code config, set `CLAUDE_CONFIG_DIR` to a throwaway
-directory, as § Loading the plugins shows. That session has no login, so `/filetree` works
-but a turn doesn't.
+directory, as § Loading the plugins shows. Without `ANTHROPIC_API_KEY` or
+`CLAUDE_CODE_OAUTH_TOKEN` exported, that session has no login, so `/filetree` works but a
+turn doesn't.
 
 ## Tasks
 
@@ -259,10 +261,13 @@ the `plugins` list in `${XDG_CONFIG_HOME:-~/.config}/opencode/opencode.jsonc`. T
 server loads it from its own `opencode.jsonc` the same way.
 
 To check the Claude Code plugin by hand without touching your Claude Code configuration,
-run `try tui -t claude` (§ Try it) in a Rex pane with a throwaway config directory:
+run `try tui -t claude` (§ Try it) in a Rex pane with a throwaway config directory, seeded
+past Claude Code's first-run onboarding so the session reaches its prompt:
 
 ```bash
-CLAUDE_CONFIG_DIR="$(mktemp -d)" mise run try tui -t claude
+config="$(mktemp -d)"
+printf '%s\n' '{"hasCompletedOnboarding":true}' > "$config/.claude.json"
+CLAUDE_CONFIG_DIR="$config" mise run try tui -t claude
 ```
 
 Its mod writes the pane's Focus to the same state file the reporter does,

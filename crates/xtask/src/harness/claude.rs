@@ -1,4 +1,7 @@
-//! The `claude` test target: one cheap `claude -p` turn with `plugins/claude` loaded in a
+//! The `claude` harness: the `test claude` target, and the companion build, plugin dir and
+//! `PATH` that `tui` (`try tui -t claude`) shares with it.
+//!
+//! The target runs one cheap `claude -p` turn with `plugins/claude` loaded in a
 //! throwaway `CLAUDE_CONFIG_DIR`, then the pane's Focus and the session's Activity on disk,
 //! then a companion started on the turn's pane must fold the turn's Activity; then two guard
 //! turns: a guarded Write and a Write in the guard directory must be denied, and the companion
@@ -8,8 +11,6 @@
 //! `executable`, `turn`, `focus_session`, `turn_failure`, `activity_lines`, `denied`,
 //! `session_file`, `ready_state`, `plugin_dir` and `path_with_companion` only compute; the
 //! rest do I/O.
-//!
-//! Its `tui` module is `try tui -t claude`.
 
 use std::ffi::{OsStr, OsString};
 use std::io::Read as _;

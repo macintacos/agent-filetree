@@ -131,7 +131,7 @@ pub enum TryCommand {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<OsString>,
     },
-    /// Open a TUI with this repo's reporter loaded.
+    /// Open an agent's TUI with this repo's plugin loaded.
     ///
     /// For opencode, refuses when the opencode CLI's version differs from the shared
     /// service's, or agent-filetree is not on PATH; otherwise runs opencode in its place. With

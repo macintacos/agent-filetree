@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-#MISE description="Try the companion against OpenCode (local only): try sandbox starts a private server, try turn runs one turn in it, try tui opens a TUI"
+#MISE description="Try the companion (local only): try sandbox starts a private OpenCode server, try turn runs one turn in it, try tui opens an OpenCode TUI, or Claude Code with -t claude"
 #MISE raw_args=true
 
 set -euo pipefail
 
-# Runs by path from any directory: cargo needs the repo's rust-toolchain.toml, opencode the caller's directory.
+# Runs by path from any directory: cargo needs the repo's rust-toolchain.toml, the agent the caller's directory.
 caller="$PWD"
 repo=$(dirname -- "${BASH_SOURCE[0]}")/../..
 cd -- "$repo"

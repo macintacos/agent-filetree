@@ -13,6 +13,7 @@ use std::process::{Command, ExitCode};
 use anyhow::Context;
 
 /// What the `claude` command is built from.
+#[derive(Debug, Clone, Copy)]
 struct Launch<'a> {
     repo: &'a Path,
     companion: &'a Path,
@@ -37,11 +38,11 @@ fn command(launch: &Launch<'_>) -> anyhow::Result<Command> {
     Ok(command)
 }
 
-/// Fails unless `rex_block`, the caller's `REX_BLOCK`, names a pane.
+/// Fails unless `rex_block`, the caller's `REX_BLOCK`, is set and non-empty.
 fn require_rex(rex_block: Option<&OsStr>) -> anyhow::Result<()> {
     anyhow::ensure!(
         rex_block.is_some_and(|block| !block.is_empty()),
-        "the companion needs a Rex pane, and REX_BLOCK is unset"
+        "the companion needs a Rex pane, and REX_BLOCK is unset or empty"
     );
     Ok(())
 }
@@ -64,6 +65,7 @@ pub fn run(repo: &Path, dir: &Path, args: &[OsString]) -> anyhow::Result<ExitCod
         path: path.as_deref(),
         args,
     };
+
     Err(command(&launch)?.exec()).context("running claude")
 }
 
@@ -105,7 +107,7 @@ mod tests {
 
     #[test]
     fn the_companion_needs_a_rex_pane() {
-        assert!(require_rex(Some(OsStr::new("block:1"))).is_ok());
+        require_rex(Some(OsStr::new("block:1"))).unwrap();
         for rex_block in [None, Some(OsStr::new(""))] {
             let err = require_rex(rex_block).unwrap_err();
             assert!(err.to_string().contains("needs a Rex pane"), "{err}");
