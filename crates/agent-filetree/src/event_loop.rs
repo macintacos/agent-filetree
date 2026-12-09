@@ -434,7 +434,7 @@ mod tests {
         shown: watch::Receiver<Option<String>>,
     }
 
-    fn sinks() -> Rig {
+    fn rig() -> Rig {
         let (agent, agent_rx) = watch::channel(Agent::Opencode);
         let (opencode_tx, opencode) = watch::channel(None);
         let (claude_tx, claude) = watch::channel(None);
@@ -461,31 +461,31 @@ mod tests {
 
     #[test]
     fn sends_each_job_to_the_focused_agents_sink() {
-        let mut s = sinks();
+        let mut rig = rig();
 
-        s.sinks.send(remove("a"));
-        assert_matches!(&*s.opencode.borrow_and_update(), Some(ContextJob::Remove { session }) if session == "a");
-        assert!(!s.claude.has_changed().unwrap());
+        rig.sinks.send(remove("a"));
+        assert_matches!(&*rig.opencode.borrow_and_update(), Some(ContextJob::Remove { session }) if session == "a");
+        assert!(!rig.claude.has_changed().unwrap());
 
-        s.agent.send_replace(Agent::ClaudeCode);
-        s.sinks.send(remove("b"));
-        assert_matches!(&*s.claude.borrow_and_update(), Some(ContextJob::Remove { session }) if session == "b");
-        assert!(!s.opencode.has_changed().unwrap());
+        rig.agent.send_replace(Agent::ClaudeCode);
+        rig.sinks.send(remove("b"));
+        assert_matches!(&*rig.claude.borrow_and_update(), Some(ContextJob::Remove { session }) if session == "b");
+        assert!(!rig.opencode.has_changed().unwrap());
     }
 
     #[test]
     fn shows_the_session_only_while_claude_code_is_focused() {
-        let mut s = sinks();
+        let mut rig = rig();
 
-        s.sinks.show(Some("a"));
-        assert!(!s.shown.has_changed().unwrap());
+        rig.sinks.show(Some("a"));
+        assert!(!rig.shown.has_changed().unwrap());
 
-        s.agent.send_replace(Agent::ClaudeCode);
-        s.sinks.show(Some("a"));
-        assert_eq!(s.shown.borrow_and_update().as_deref(), Some("a"));
+        rig.agent.send_replace(Agent::ClaudeCode);
+        rig.sinks.show(Some("a"));
+        assert_eq!(rig.shown.borrow_and_update().as_deref(), Some("a"));
 
-        s.sinks.show(Some("a"));
-        assert!(!s.shown.has_changed().unwrap());
+        rig.sinks.show(Some("a"));
+        assert!(!rig.shown.has_changed().unwrap());
     }
 
     #[tokio::test]

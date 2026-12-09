@@ -279,8 +279,8 @@ fn writes_every_context_file_contract_case() {
     )) {
         let temp = tempfile::tempdir().unwrap();
         let state = temp.path().to_str().unwrap();
-        let home = |path: &str| PathBuf::from(path.replacen("/s", state, 1));
-        let dir = claude::sessions_dir(&home(case["stateHome"].as_str().unwrap()));
+        let in_temp = |path: &str| PathBuf::from(path.replacen("/s", state, 1));
+        let dir = claude::sessions_dir(&in_temp(case["stateHome"].as_str().unwrap()));
         let session = case["session"].as_str().unwrap().to_owned();
 
         let Some(path) = case["path"].as_str() else {
@@ -290,7 +290,7 @@ fn writes_every_context_file_contract_case() {
         let id = SessionId::try_from(session.clone()).unwrap();
         assert_eq!(
             claude::context_file(&dir, &id),
-            home(path),
+            in_temp(path),
             "{}",
             case["case"]
         );
@@ -302,7 +302,7 @@ fn writes_every_context_file_contract_case() {
             files: 1,
         });
         assert_eq!(
-            fs::read_to_string(home(path)).unwrap(),
+            fs::read_to_string(in_temp(path)).unwrap(),
             case["bytes"].as_str().unwrap(),
             "{}",
             case["case"]

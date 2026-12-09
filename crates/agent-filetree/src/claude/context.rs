@@ -74,7 +74,7 @@ impl ContextFile {
             return failed;
         };
 
-        let new = context_file(&self.sessions_dir, &session);
+        let path = context_file(&self.sessions_dir, &session);
         // keep in sync with plugins/claude/context.ts;
         // tests/fixtures/contracts/context-files.jsonl pins it
         let bytes = format!("{}\n{text}", self.pid);
@@ -82,25 +82,25 @@ impl ContextFile {
             .recursive(true)
             .mode(0o700)
             .create(&self.sessions_dir)
-            .and_then(|()| crate::write_atomic_mode(&new, bytes.as_bytes(), 0o600))
+            .and_then(|()| crate::write_atomic_mode(&path, bytes.as_bytes(), 0o600))
         {
             tracing::warn!(%error, "context file not written");
             return failed;
         }
 
-        let mut done = Vec::new();
+        let mut outcomes = Vec::new();
         if let Some(old) = self.held.as_ref().filter(|held| held.session != session) {
             if let Err(error) = remove_file(context_file(&self.sessions_dir, &old.session)) {
                 tracing::warn!(%error, "old context file not removed");
-                let _ = fs::remove_file(&new);
+                let _ = fs::remove_file(&path);
                 return failed;
             }
-            done.push(ContextDone::Cleared {
+            outcomes.push(ContextDone::Cleared {
                 session: old.session.as_str().to_owned(),
             });
         }
 
-        done.push(ContextDone::Attached {
+        outcomes.push(ContextDone::Attached {
             session: session.as_str().to_owned(),
             files,
         });
@@ -110,7 +110,7 @@ impl ContextFile {
             files,
         });
 
-        done
+        outcomes
     }
 
     fn remove(&mut self, session: String) -> Vec<ContextDone> {
@@ -214,7 +214,7 @@ pub async fn write_context(
         })
         .await
         {
-            Ok(done) => done,
+            Ok(file_and_outcomes) => file_and_outcomes,
             Err(error) => std::panic::resume_unwind(error.into_panic()),
         };
         guard.0 = Some(file);

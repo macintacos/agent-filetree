@@ -117,17 +117,17 @@ pub fn run(root: &Path) -> anyhow::Result<ExitCode> {
             CONTEXT_SESSION.as_ref(),
         ],
     )?;
-    let context = self::turn(&String::from_utf8_lossy(&output.stdout));
-    if !output.status.success() || context.is_error {
+    let context_turn = self::turn(&String::from_utf8_lossy(&output.stdout));
+    if !output.status.success() || context_turn.is_error {
         anyhow::bail!(
             "{}",
-            turn_failure(context.result.as_deref(), has_credential())
+            turn_failure(context_turn.result.as_deref(), has_credential())
         );
     }
-    let named = context.result.as_deref().unwrap_or_default();
+    let reply = context_turn.result.as_deref().unwrap_or_default();
     anyhow::ensure!(
-        named.contains(SELECTED),
-        "the context turn did not name {SELECTED}: {named:?}"
+        reply.contains(SELECTED),
+        "the context turn did not name {SELECTED}: {reply:?}"
     );
     println!("ok: the next turn named the selected file");
 
