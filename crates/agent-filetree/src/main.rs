@@ -50,7 +50,8 @@ use crate::cli::{Cli, Command};
 const PREVIEW_DEBOUNCE: Duration = Duration::from_millis(100);
 /// How often git status is read again with no request; the backstop for missed changes.
 const GIT_POLL: Duration = Duration::from_secs(5);
-/// How long `OpenCode` context sends rest before the latest goes out; each one adds a session history item.
+/// How long `OpenCode` context sends rest before the latest goes out; each one adds a session
+/// history item.
 const CONTEXT_DEBOUNCE: Duration = Duration::from_secs(1);
 /// How long the terminal has to say which image protocol it speaks.
 const IMAGE_QUERY_TIMEOUT_MS: i32 = 500;

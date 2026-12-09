@@ -161,7 +161,10 @@ async function publish($: EngineInterface, sessionId: string, change: Change): P
   }
 }
 
-/** The companion's context for this session as a system-prompt section; undefined when there is none; never throws. */
+/**
+ * The companion's context for this session as a system-prompt section; undefined when there is
+ * none; never throws.
+ */
 async function readContext($: EngineInterface): Promise<Section | undefined> {
   try {
     const dir = stateDir(await $.env.get("XDG_STATE_HOME"), (await $.env.get("HOME")) ?? "");

@@ -48,7 +48,8 @@ pub enum ContextError {
     Unreachable,
     /// The service answered with this non-2xx status.
     Status(u16),
-    /// The Claude Code context file could not be written or removed, or the session id is not a plain id.
+    /// The Claude Code context file could not be written or removed, or the session id is not a
+    /// plain id.
     Write,
 }
 
