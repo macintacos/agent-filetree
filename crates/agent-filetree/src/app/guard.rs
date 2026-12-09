@@ -118,6 +118,7 @@ impl App {
         self.guard_toggle = Some(GuardToggle {
             file: guards.file.clone(),
             entries,
+            case: guards.case,
         });
     }
 }
@@ -144,6 +145,7 @@ mod tests {
             prefix: PathBuf::new(),
             file: PathBuf::from("/state/g.json"),
             paths: paths.iter().map(|&p| guard_path(p)).collect(),
+            case: agent_filetree::guards::paths::PathCase::Sensitive,
         }));
         app
     }

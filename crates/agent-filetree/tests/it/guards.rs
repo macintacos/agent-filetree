@@ -22,6 +22,7 @@ fn job(file: &Path, entries: &[&str]) -> GuardToggle {
     GuardToggle {
         file: file.to_path_buf(),
         entries: entries.iter().map(|entry| path(entry)).collect(),
+        case: PathCase::Sensitive,
     }
 }
 
@@ -51,6 +52,7 @@ fn writes_every_valid_contract_case() {
         toggle(&GuardToggle {
             file: file.clone(),
             entries: paths,
+            case: PathCase::Sensitive,
         })
         .unwrap();
 
