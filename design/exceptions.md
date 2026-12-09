@@ -1,0 +1,35 @@
+# agent-filetree design exceptions
+
+*Audience: coding agents changing how agent-filetree looks, moves, or reads, and the
+people who maintain its design direction.*
+
+The `/taste` skill starts every repo from the same defaults, the maintainer's design taste
+across projects. agent-filetree departs from those defaults on purpose in the places
+below. Each entry names the default it replaces and why, so `/taste review` and a human
+reviewer read the departure as intended.
+
+- **Key hints: in the footer, following focus, not on each control.** The default shows
+  each control's key on the control itself. A file tree's rows are its controls, so a key
+  on each would crowd every row. The maintainer picked footer hints that change with
+  focus, and `?` lists every key.
+- **Motion: the touch shimmer outlasts `/taste`'s motion timings.** The default gives a
+  routine state change 150–300 ms. A touch stays lit for up to 3 s
+  (`theme::SHIMMER_FADE`), because the user glances over from the agent's pane and would
+  miss a short flash. The tree-and-badges redesign (EXC-2504 Phase 4) may retune the
+  timing when it moves the shimmer onto the name.
+- **Meta strings: middle dots earned back.** The default refuses `A · B · C` meta strings
+  as decorative chrome. The maintainer's own taste earns them back, and the header and
+  branch row use them.
+- **Themes: from the terminal, not the app.** The default is an app with a light and a
+  dark theme. A TUI on ANSI slots gets both from the terminal's theme, so agent-filetree
+  ships no theme of its own.
+
+## Refused
+
+These stay out of agent-filetree:
+
+- **The eyebrow**, a small label above a heading. The code has none: the feed's
+  `── Activity ──` rule titles a region and is not a label above a heading. Don't add one.
+- **A palette of agent-filetree's own**, fixed hex values independent of the terminal's
+  theme.
+- **The travelling sheen bar** across a touched row, at the maintainer's request.

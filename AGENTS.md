@@ -22,9 +22,6 @@ plugin, written in TypeScript.
   body. A PR that ships a deferred row, or changes what a row does, also updates that
   row's Final and Owner cells, and for a setting its Decision cell, so the checklist stays
   the record of what ships.
-- **Use `/taste` for UI gut calls.** `/taste` is the user's design skill. Until the repo
-  has a `design/` directory holding a design direction, run `/taste` on any user-facing
-  layout, colour or wording decision rather than guessing.
 
 ## Hot files
 
@@ -116,12 +113,15 @@ file whose exit matches your change before you edit that area.
 touch: Load every file whose area the change touches
   Rust: crates, module seams, clocks and I/O > rust
   TUI: rendering, keymap, theme, snapshots > tui
+  UI design: how agent-filetree looks, moves, or reads > design
   OpenCode: events, plugins, private servers > opencode
   tests: fixtures, snapshots, fake servers > testing
   any doc: which one to update, and how > documentation
 rust: Load docs/agents/rust-rules.md
   > edit
 tui: Load docs/agents/tui-rules.md
+  > edit
+design: Load design/README.md
   > edit
 opencode: Load docs/agents/opencode-integration.md
   > edit

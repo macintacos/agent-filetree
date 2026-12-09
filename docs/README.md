@@ -8,6 +8,7 @@ Find the row for what you came to do.
 | set up the repo, run checks, try the companion on your own sessions, or test against a private OpenCode server | [DEVELOPMENT.md](DEVELOPMENT.md) |
 | change the companion's settings or remap its keys | [config.md](config.md) |
 | look up every key and what it does | [keys.md](keys.md) |
+| check how the companion should look, move and read | [design/](../design/README.md) |
 | see which features the companion keeps from claude-code-filetree, the Claude Code file tree it ports | [parity.md](parity.md) |
 | check the whole companion by hand against a real OpenCode session | [e2e.md](e2e.md) |
 | learn why a design decision was made | [adr/](adr/) |

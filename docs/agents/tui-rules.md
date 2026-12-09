@@ -33,9 +33,6 @@ These rules govern the companion's rendering, keymap, theme and view tests in
 
 - **Take colours and glyphs from the theme tokens.** They live in
   `crates/agent-filetree/src/theme.rs`. Never pick a colour or glyph ad hoc in a view.
-- **Make gut calls with `/taste`.** `/taste` is the user's design skill. Until the repo
-  has a `design/` directory holding a design direction, run `/taste` on any layout, colour
-  or wording choice the tokens don't settle.
 
 ## Snapshots
 

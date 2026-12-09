@@ -13,6 +13,7 @@ docs: Edit every doc the change affects
   what the project is, install, keys, config, troubleshooting > readme
   the contributor front door > contributing
   the docs index > docs-readme
+  design direction: brief, tokens, patterns, departures from the /taste defaults, dated picks > design
   the system map and its modules > architecture
   setup, tasks, private servers, fixtures > development
   config file keys and defaults > config
@@ -34,6 +35,8 @@ readme: Edit README.md
 contributing: Edit CONTRIBUTING.md
   > done
 docs-readme: Edit docs/README.md
+  > done
+design: Edit design/
   > done
 architecture: Edit docs/ARCHITECTURE.md
   > done
@@ -88,6 +91,12 @@ change with it. Its pointer file says when and how to edit it.
   the right doc. It holds one row per reader task, each linking the doc that serves it.
   Adding a doc under `docs/` that serves a new task changes it. See
   [docs-readme](references/docs-readme.md).
+- **`design/`**: agent-filetree's design direction, for coding agents changing how the
+  companion looks, moves, or reads, and the people who maintain that direction. Its entry
+  file, `design/README.md`, routes to the other files in it. Its `tokens.md` changes when
+  a token in `crates/agent-filetree/src/theme.rs` it names is renamed or moved, and its
+  `patterns.md` changes with the `ui/` modules it names. See
+  [design](references/design.md).
 - **`docs/ARCHITECTURE.md`**: the system map, read by contributors and agents before they
   change a component. It holds one section per component, naming its module or the phase
   it lands in. A new crate or plugin changes it, and so does `docs/adr/` when a decision
@@ -145,8 +154,9 @@ change with it. Its pointer file says when and how to edit it.
 ## The maintenance rule
 
 Put a new doc where its readers look. A contributor guide goes in `docs/`, a decision
-record in `docs/adr/`, and an agent rule file in `docs/agents/`. A new area's rules start
-in `AGENTS.md` and move to a rule file once they need one.
+record in `docs/adr/`, and an agent rule file in `docs/agents/`. `design/` is the
+exception: it sits at the repo root, because the `/taste` skill reads it there. A new
+area's rules start in `AGENTS.md` and move to a rule file once they need one.
 
 Adding, removing or renaming a doc updates, in the same change, its exit and bullet here,
 its pointer file under `references/` (the shared `references/agent-rules.md` for a rule

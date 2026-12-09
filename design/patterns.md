@@ -1,0 +1,64 @@
+# agent-filetree design patterns
+
+*Audience: coding agents changing how agent-filetree looks, moves, or reads, and the
+people who maintain its design direction.*
+
+Each pattern names the module that builds it. Build a new element by extending that
+module's pattern, so the companion keeps one way of doing each thing. Module paths are
+relative to `crates/agent-filetree/src/`. "Today" is what the code draws; "Direction" is
+what a redesign changes.
+
+## Tree rows
+
+`ui/tree_view.rs` builds each row: the file-type icon, the name, then the columns in muted
+text (size, lines or the `+n -n` diff count, and age), the git status letter, and the
+badges at the row's right end. Folders are blue, indent guides are muted, ignored rows are
+dimmed, and a guarded row carries a lock.
+
+Today a touched row lights in its kind's colour. It is bold while a four-cell sheen
+crosses it for 2 s, then dimmed until 3 s, then off. `sheen` in `ui/tree_view.rs` places
+the band.
+
+Direction: the shimmer moves onto the filename's own letters, colour-coded by kind, with
+no bar.
+
+## Badges
+
+`badge_cell` in `ui/tree_view.rs` draws a row's badges, with `theme::badge_color` and the
+`Glyphs` sets. Each badge (read, edited, created, deleted, committed, pushed) has one
+glyph and one colour. A collapsed folder with a badge below it shows the touched dot.
+
+## Header and branch row
+
+`ui.rs` draws the header: the root's name, the session, and the connection as a middle-dot
+meta string, such as `following · Claude Code`. The branch row shows the branch glyph and
+name, the ahead and behind arrows, and the dirty count, such as `main ⇡1 · 2 changed`.
+
+## Feed
+
+`ui/feed.rs` titles the feed with a `── Activity ──` rule. Each line holds the age, the
+kind's glyph in the kind's colour, the verb, then the path or command.
+
+## Preview
+
+`ui/preview_view.rs` draws a rounded frame titled with the file's name, with `diff` at the
+frame's right when it shows the git diff. The frame turns accent when it has focus. Added
+lines are green, deleted lines red, the `@@` line cyan, and the file path bold.
+
+## The `?` overlay
+
+`ui/help.rs` draws a rounded frame titled `Help`, with keys grouped under bold headings.
+Each key is in the accent, and `any key closes` sits in the bottom border.
+
+## Prompts
+
+`ui/search.rs`, `ui/grep.rs` and `ui/jump.rs` draw the search, grep and jump prompts.
+Today a name search's match is black on yellow.
+
+## Footer
+
+`ui.rs` draws the footer: `? help  q quit` on the left, then marks, notices, the guard
+count, the attached context, and the last git command.
+
+Direction: key hints that follow focus. No redesign owns the footer by name, so this stays
+an open item in `decisions.md` until one builds it.
