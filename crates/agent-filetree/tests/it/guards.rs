@@ -1,12 +1,14 @@
 use std::collections::BTreeSet;
 use std::fs;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agent_filetree::commits::{self, run_git};
 use agent_filetree::follow::{ConnectionState, Followed};
+use agent_filetree::guards::decide::{Action, Decision, Effect, GuardList, Scope, decide};
+use agent_filetree::guards::paths::{PathCase, realpath_deep};
 use agent_filetree::guards::{Change, GuardError, GuardToggle, Guards, guard_file, open, toggle};
 use agent_filetree::opencode::{self, Follow, FollowConfig, StreamLimits, follow_session};
 use agent_filetree_core::{Activity, GuardFile, GuardPath, Phase, repo_key};
@@ -203,6 +205,106 @@ fn guards_survive_a_reopen() {
     toggle(&job(&guards.file, &["a.txt"])).unwrap();
 
     assert_eq!(open_plain(work.path(), state.path()).paths, set(&["a.txt"]));
+}
+
+fn strings(value: &serde_json::Value) -> Vec<String> {
+    value.as_array().map_or_else(Vec::new, |items| {
+        items
+            .iter()
+            .map(|item| item.as_str().unwrap().to_owned())
+            .collect()
+    })
+}
+
+/// What the contract `case` decides, built in fresh temp dirs, or `None` for no decision.
+// keep in sync with the beforeEach in plugins/opencode/guards/decide.test.ts
+fn decide_case(case: &serde_json::Value) -> (Option<Decision>, Option<Decision>) {
+    let home_dir = tempfile::tempdir().unwrap();
+    let state_dir = tempfile::tempdir().unwrap();
+    let home = fs::canonicalize(home_dir.path()).unwrap();
+    let state = fs::canonicalize(state_dir.path()).unwrap();
+    let root = home.join("proj");
+    let placed = |text: &str| {
+        text.replace("{root}", root.to_str().unwrap())
+            .replace("{home}", home.to_str().unwrap())
+            .replace("{state}", state.to_str().unwrap())
+    };
+
+    fs::create_dir_all(root.join("src/secret")).unwrap();
+    fs::create_dir(root.join("notes")).unwrap();
+    fs::write(root.join("src/secret/plan.txt"), "plum").unwrap();
+    fs::write(root.join("src/secretary.txt"), "").unwrap();
+    fs::write(root.join("src/open.txt"), "").unwrap();
+    symlink(root.join("src/secret"), root.join("alias")).unwrap();
+    for dir in strings(&case["dirs"]) {
+        fs::create_dir_all(placed(&dir)).unwrap();
+    }
+    for file in strings(&case["files"]) {
+        fs::write(placed(&file), "").unwrap();
+    }
+    for link in case["links"].as_array().into_iter().flatten() {
+        let [target, link] = strings(link).try_into().unwrap();
+        symlink(placed(&target), placed(&link)).unwrap();
+    }
+
+    let scope = Scope {
+        directory: PathBuf::from(placed(case["directory"].as_str().unwrap_or("{root}"))),
+        root: root.clone(),
+        case: match case["pathCase"].as_str() {
+            Some("insensitive") => PathCase::Insensitive,
+            _ => PathCase::Sensitive,
+        },
+        guard_dir: realpath_deep(
+            Path::new(&placed(
+                case["guardDir"]
+                    .as_str()
+                    .unwrap_or("{state}/agent-filetree/guards"),
+            )),
+            |path| fs::canonicalize(path),
+        ),
+        home: Some(home.clone()),
+        realpath: |path| fs::canonicalize(path),
+    };
+    let guards = match case["invalid"].as_str() {
+        Some(invalid) => GuardList::Invalid(invalid.to_owned()),
+        None if case["guards"].is_null() => {
+            GuardList::Paths(vec![path("src/secret"), path("notes/Plan.md")])
+        }
+        None => GuardList::Paths(strings(&case["guards"]).iter().map(|p| path(p)).collect()),
+    };
+    let resources: Vec<String> = strings(&case["resources"])
+        .iter()
+        .map(|r| placed(r))
+        .collect();
+    let resources: Vec<&str> = resources.iter().map(String::as_str).collect();
+
+    let decided = match case["action"].as_str().unwrap() {
+        "edit" => decide(Action::Edit, &resources, &scope, &guards),
+        "shell" => decide(Action::Shell, &resources, &scope, &guards),
+        _ => None,
+    };
+    let expected = case["decision"].as_object().map(|decision| Decision {
+        effect: match decision["effect"].as_str().unwrap() {
+            "deny" => Effect::Deny,
+            _ => Effect::Ask,
+        },
+        message: placed(decision["message"].as_str().unwrap()),
+    });
+    (decided, expected)
+}
+
+#[test]
+fn decides_every_contract_case() {
+    let mismatches: Vec<String> = lines(include_str!(
+        "../../../../tests/fixtures/contracts/guard-decisions.jsonl"
+    ))
+    .filter_map(|case| {
+        let (decided, expected) = decide_case(&case);
+        (decided != expected).then(|| format!("{}: {decided:?} != {expected:?}", case["case"]))
+    })
+    .collect();
+
+    assert!(mismatches.is_empty(), "{mismatches:#?}");
 }
 
 fn epoch_ms() -> u64 {

@@ -1,6 +1,7 @@
 //! Guards: the worktree paths the guards plugin keeps the agent from editing, read from and
 //! written to the worktree's guard file.
 
+pub mod decide;
 pub mod paths;
 
 use std::collections::BTreeSet;
@@ -97,12 +98,15 @@ impl Guards {
     }
 }
 
+/// The guard directory, relative to the state home.
+// keep in sync with GUARD_SUBDIR in plugins/opencode/guards/guard-file.ts
+pub const GUARD_SUBDIR: &str = "agent-filetree/guards";
+
 /// `<state_home>/agent-filetree/guards/<repo_key(worktree_root)>.json`.
 #[must_use]
 pub fn guard_file(state_home: &Path, worktree_root: &str) -> PathBuf {
-    // keep in sync with GUARD_SUBDIR in plugins/opencode/guards/guard-file.ts
     state_home
-        .join("agent-filetree/guards")
+        .join(GUARD_SUBDIR)
         .join(format!("{}.json", repo_key(worktree_root)))
 }
 
