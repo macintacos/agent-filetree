@@ -42,7 +42,7 @@ struct Turn {
 ///
 /// Fails when a step cannot start or a check fails.
 pub fn run(root: &Path) -> anyhow::Result<ExitCode> {
-    let binary = build_companion(root)?;
+    let companion = build_companion(root)?;
 
     let scratch = scratch()?;
 
@@ -55,11 +55,11 @@ pub fn run(root: &Path) -> anyhow::Result<ExitCode> {
     anyhow::ensure!(validated.success(), "claude plugin validate failed");
     println!("ok: claude plugin validate passed");
 
-    let output = run_turn(root, &binary, &scratch)?;
+    let output = run_turn(root, &companion, &scratch)?;
     let turn = turn(&String::from_utf8_lossy(&output.stdout));
 
-    let sid = check_focus(&scratch.state, turn.session_id.as_deref())?;
-    println!("ok: the pane's state file names session {sid}");
+    let session_id = check_focus(&scratch.state, turn.session_id.as_deref())?;
+    println!("ok: the pane's state file names session {session_id}");
 
     if !output.status.success() || turn.is_error {
         let has_credential = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"]
@@ -71,10 +71,10 @@ pub fn run(root: &Path) -> anyhow::Result<ExitCode> {
     let session_file = scratch
         .state
         .join(SESSIONS_DIR)
-        .join(format!("{sid}.jsonl"));
+        .join(format!("{session_id}.jsonl"));
     let jsonl = read_locked(&session_file)?;
     let lines = activity_lines(&jsonl)?;
-    println!("ok: the session file holds {lines} Activity lines for {sid}");
+    println!("ok: the session file holds {lines} Activity lines for {session_id}");
 
     Ok(ExitCode::SUCCESS)
 }
@@ -131,8 +131,10 @@ fn build_companion(root: &Path) -> anyhow::Result<PathBuf> {
 }
 
 /// The turn, with the companion under test first on its `PATH` and the plugin loaded.
-fn run_turn(root: &Path, binary: &Path, scratch: &Scratch) -> anyhow::Result<Output> {
-    let bin_dir = binary.parent().context("the companion has no parent dir")?;
+fn run_turn(root: &Path, companion: &Path, scratch: &Scratch) -> anyhow::Result<Output> {
+    let bin_dir = companion
+        .parent()
+        .context("the companion has no parent dir")?;
     let path = env::var_os("PATH").unwrap_or_default();
     let path = env::join_paths(iter::once(bin_dir.to_path_buf()).chain(env::split_paths(&path)))
         .context("joining PATH")?;
@@ -173,7 +175,7 @@ fn check_focus(state: &Path, turn_session: Option<&str>) -> anyhow::Result<Strin
         )
     })?;
     let focus: Focus = serde_json::from_str(&json).context("reading the pane's Focus")?;
-    let sid = focus_session(&focus, PANE, turn_session)?;
+    let session_id = focus_session(&focus, PANE, turn_session)?;
 
     let mode = |path: &Path| {
         fs::metadata(path)
@@ -186,7 +188,7 @@ fn check_focus(state: &Path, turn_session: Option<&str>) -> anyhow::Result<Strin
         "the state file is {file_mode:o} in a {dir_mode:o} dir, not 600 in 700"
     );
 
-    Ok(sid)
+    Ok(session_id)
 }
 
 /// The `agent-filetree` binary in cargo's `--message-format=json` output: the last
@@ -228,18 +230,18 @@ fn focus_session(focus: &Focus, pane: &str, turn_session: Option<&str>) -> anyho
         "the Focus names pane {}, not {pane}",
         focus.pane
     );
-    let sid = focus
+    let session_id = focus
         .session_id
         .clone()
         .context("the Focus names no session")?;
     if let Some(turn_session) = turn_session {
         anyhow::ensure!(
-            sid == turn_session,
-            "the Focus names session {sid}, but the turn ran {turn_session}"
+            session_id == turn_session,
+            "the Focus names session {session_id}, but the turn ran {turn_session}"
         );
     }
 
-    Ok(sid)
+    Ok(session_id)
 }
 
 /// Why the turn failed, with a hint when no credential was exported.
@@ -339,10 +341,13 @@ mod tests {
 
     #[test]
     fn focus_session_names_the_panes_claude_session() {
-        let ok = focus(Agent::ClaudeCode, PANE, Some("s1"));
+        let claude_focus = focus(Agent::ClaudeCode, PANE, Some("s1"));
 
-        assert_eq!(focus_session(&ok, PANE, Some("s1")).unwrap(), "s1");
-        assert_eq!(focus_session(&ok, PANE, None).unwrap(), "s1");
+        assert_eq!(
+            focus_session(&claude_focus, PANE, Some("s1")).unwrap(),
+            "s1"
+        );
+        assert_eq!(focus_session(&claude_focus, PANE, None).unwrap(), "s1");
     }
 
     #[test]
