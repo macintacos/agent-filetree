@@ -92,7 +92,7 @@ impl Guards {
         if self
             .paths
             .iter()
-            .any(|guard| same(guard, &entry, self.case))
+            .any(|guard| same_path(guard, &entry, self.case))
         {
             Coverage::Own
         } else if self.paths.iter().any(|guard| {
@@ -237,11 +237,11 @@ fn toggled(
     case: PathCase,
 ) -> (BTreeSet<GuardPath>, Change) {
     let listed = |paths: &BTreeSet<GuardPath>, entry: &GuardPath| {
-        paths.iter().any(|path| same(path, entry, case))
+        paths.iter().any(|path| same_path(path, entry, case))
     };
     if entries.iter().all(|entry| listed(&paths, entry)) {
         let before = paths.len();
-        paths.retain(|path| !entries.iter().any(|entry| same(path, entry, case)));
+        paths.retain(|path| !entries.iter().any(|entry| same_path(path, entry, case)));
         let removed = before - paths.len();
         (paths, Change::Unguarded(removed))
     } else {
@@ -254,7 +254,7 @@ fn toggled(
 }
 
 /// Whether `a` and `b` name the same path under `case`.
-fn same(a: &GuardPath, b: &GuardPath, case: PathCase) -> bool {
+fn same_path(a: &GuardPath, b: &GuardPath, case: PathCase) -> bool {
     let (a, b) = (Path::new(a.as_str()), Path::new(b.as_str()));
     paths::covers(a, b, case) && paths::covers(b, a, case)
 }

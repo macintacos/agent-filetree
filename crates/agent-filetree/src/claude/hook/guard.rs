@@ -35,7 +35,7 @@ fn pre_tool_use(payload: &Payload, env: &Env, at: u64) -> Option<Verdict> {
         fs::canonicalize(path)
     })
     .ok()?;
-    let list = guards::list(&guards::guard_file(state_home, root.to_str()?));
+    let guard_list = guards::list(&guards::guard_file(state_home, root.to_str()?));
     let scope = Scope {
         directory: payload.cwd.clone(),
         case: paths::volume_case(&root),
@@ -47,7 +47,7 @@ fn pre_tool_use(payload: &Payload, env: &Env, at: u64) -> Option<Verdict> {
         root,
     };
 
-    let decision = decide::decide(action, &[resource], &scope, &list)?;
+    let decision = decide::decide(action, &[resource], &scope, &guard_list)?;
 
     let activities = match decision.effect {
         Effect::Deny => vec![Activity {

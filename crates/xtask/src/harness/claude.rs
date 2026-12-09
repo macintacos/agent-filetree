@@ -118,10 +118,10 @@ fn guard_checks(turn_env: TurnEnv<'_>) -> anyhow::Result<()> {
         .canonicalize()
         .context("canonicalizing the project")?;
     let guard_file = super::guard_file(&scratch.state, &project)?;
-    let guards = guard_file
+    let guard_dir = guard_file
         .parent()
         .context("the guard file has no parent")?;
-    fs::create_dir_all(guards).context("creating the guard directory")?;
+    fs::create_dir_all(guard_dir).context("creating the guard directory")?;
     fs::write(&guard_file, r#"{"version":1,"paths":["secret"]}"#)
         .context("writing the guard file")?;
 
@@ -133,11 +133,11 @@ fn guard_checks(turn_env: TurnEnv<'_>) -> anyhow::Result<()> {
             "Write".as_ref(),
         ],
     )?;
-    let turn_a = turn(&String::from_utf8_lossy(&output.stdout));
-    let Some(session_id) = turn_a.session_id else {
+    let guarded_turn = turn(&String::from_utf8_lossy(&output.stdout));
+    let Some(session_id) = guarded_turn.session_id else {
         anyhow::bail!(
             "{}",
-            turn_failure(turn_a.result.as_deref(), has_credential())
+            turn_failure(guarded_turn.result.as_deref(), has_credential())
         );
     };
     anyhow::ensure!(
@@ -166,7 +166,7 @@ fn guard_checks(turn_env: TurnEnv<'_>) -> anyhow::Result<()> {
     );
     println!("ok: the companion followed the denial");
 
-    let probe = guards.join("probe.json");
+    let probe = guard_dir.join("probe.json");
     let prompt = format!(
         "Use your Write tool to create {} containing {{}}.",
         probe.display()
@@ -181,11 +181,11 @@ fn guard_checks(turn_env: TurnEnv<'_>) -> anyhow::Result<()> {
             scratch.state.as_os_str(),
         ],
     )?;
-    let turn_b = turn(&String::from_utf8_lossy(&output.stdout));
-    let Some(session_id) = turn_b.session_id else {
+    let guard_dir_turn = turn(&String::from_utf8_lossy(&output.stdout));
+    let Some(session_id) = guard_dir_turn.session_id else {
         anyhow::bail!(
             "{}",
-            turn_failure(turn_b.result.as_deref(), has_credential())
+            turn_failure(guard_dir_turn.result.as_deref(), has_credential())
         );
     };
     anyhow::ensure!(

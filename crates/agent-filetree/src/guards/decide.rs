@@ -169,8 +169,8 @@ fn in_guard_dir(real: &Path, scope: &Scope) -> bool {
 /// Whether `real` is in the directory holding the guard directory, whose removal takes every
 /// guard file with it; folds case as [`in_guard_dir`] does.
 fn in_guard_state(real: &Path, scope: &Scope) -> bool {
-    let state = scope.guard_dir.parent().unwrap_or(&scope.guard_dir);
-    covers(state, real, PathCase::Insensitive)
+    let state_dir = scope.guard_dir.parent().unwrap_or(&scope.guard_dir);
+    covers(state_dir, real, PathCase::Insensitive)
 }
 
 fn guarded_by(real: &Path, scope: &Scope, paths: &[GuardPath]) -> bool {
