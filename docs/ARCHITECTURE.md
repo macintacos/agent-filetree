@@ -245,6 +245,11 @@ to a folder it creates, and the companion's logger may have made it 0755), write
 file, `chmod 600` it, and rename it over the state file. A failed write logs to the debug
 log and the session goes on.
 
+The mod's `prompt.compose` hook reads the session's context file each turn and appends
+`context.ts`'s `contextSection` as a session-scoped system-prompt section: the text after
+the pid line, while that pid is alive. With no file, a malformed one or a dead pid it adds
+nothing, so a cleared selection is gone from the next turn.
+
 A mod has no Node APIs and imports only files inside its plugin, so `channel.ts` ports
 Rust's `channel_paths` rather than importing the reporter's: `TextEncoder` for byte
 length, `crypto.subtle` for the hash, `/` joins.
@@ -369,10 +374,16 @@ on, and every restore path, normal exit and the panic hook in `logging.rs`, turn
 The loop routes `Event::Mouse` to `app::flow_for_mouse` with its clock and every other
 input to `flow_for_input`; `ui::draw` records the areas it hit-tests with
 `App::set_areas`. `src/app/context.rs` queues a `ContextJob` that
-`event_loop::spawn_context` hands to `opencode::send_context`, which debounces it and puts
-or removes the session's `agent-filetree` instructions entry. `src/app/guard.rs` binds
-`x`, queues a `GuardToggle` and a guards open on each re-root for the loop, and holds the
-guards and a denied edit's flash.
+`event_loop::spawn_context` starts both sinks and returns `ContextSinks`, which routes
+each job by the agent watch `main.rs::spawn_follower` sets from each Focus. For OpenCode,
+`opencode::send_context` debounces the job and puts or removes the session's
+`agent-filetree` instructions entry. For Claude Code, `claude::context::write_context`
+writes `<state>/agent-filetree/claude/<session_id>.context`, atomically at mode 0600,
+holding the companion's pid on the first line and `context_entry`'s text after it, and
+removes it on clear; when the shown session changes it moves the held selection to the new
+session's file and removes the old one. `src/app/guard.rs` binds `x`, queues a
+`GuardToggle` and a guards open on each re-root for the loop, and holds the guards and a
+denied edit's flash.
 
 The preview's core is the library's `preview` module (`src/preview.rs` and
 `src/preview/`). It reads at most the first 1 MiB of a file, spots binaries by a NUL in

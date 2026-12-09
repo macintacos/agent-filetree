@@ -57,7 +57,7 @@ support is post-MVP ([EXC-2501](https://linear.app/macintacos/issue/EXC-2501)) (
 | **dropped** | F16 | Clawd button | **dropped (obsolete)** | dropped (obsolete) |
 | **deferred**: as N3 | F17 | `file:line` links under replies | **dropped (no equivalent)** | post-MVP ([EXC-2507](https://linear.app/macintacos/issue/EXC-2507)) |
 | **deferred** | F18 | Follow work | Same via client / **adapted** | post-MVP ([EXC-2503](https://linear.app/macintacos/issue/EXC-2503)) |
-| **adapted** | F19 | Selection as context | Same via client / **adapted** | EXC-2492 |
+| **adapted** | F19 | Selection as context | Same via client / **adapted**: OpenCode's instructions entry; Claude Code's mod section | EXC-2492; EXC-2586 |
 | **deferred** | F20 | `@path` reveal | Same from SSE / **adapted** | post-MVP ([EXC-2507](https://linear.app/macintacos/issue/EXC-2507)) |
 | **adapted** | F21 | Mouse selection | **adapted** | EXC-2475 |
 | **done** | F22 | Keyboard marking | Own key handling / **same** | EXC-2475 |
