@@ -19,6 +19,12 @@ fn focus_line(session: &str, pid: u32) -> String {
     )
 }
 
+fn claude_line(session: &str, pid: u32) -> String {
+    format!(
+        r#"{{"agent":"claude-code","pane":"{PANE}","sessionId":"{session}","rootSessionId":"{session}","directory":"/work/repo","pid":{pid},"at":1,"multiplexer":"rex","source":"startup"}}"#
+    )
+}
+
 fn parse(line: &str) -> Focus {
     serde_json::from_str(line).unwrap()
 }
@@ -114,8 +120,34 @@ async fn ignores_malformed_focus_lines() {
     reporter
         .publish(&focus_line("ses_a", 1).replace(r#""sessionId":"ses_a""#, r#""sessionId":null"#));
     reporter.publish(&focus_line("ses_a", 1).replace(PANE, "block:2"));
-    reporter.publish(&focus_line("ses_a", 1).replace("opencode", "claude-code"));
     reporter.publish(&focus_line("ses_b", 1));
 
     assert_eq!(next(&mut focus).await, parse(&focus_line("ses_b", 1)));
+}
+
+#[tokio::test]
+async fn follows_a_claude_code_state_file_without_a_socket() {
+    let dir = scratch();
+    let (channel, mut focus, tx) = follow(dir.path());
+    let line = claude_line("s1", std::process::id());
+    fs::write(&channel.paths.state_file, &line).unwrap();
+    tokio::spawn(follow_pane(channel, RECONNECT, tx));
+
+    assert_eq!(next(&mut focus).await, parse(&line));
+}
+
+#[tokio::test]
+async fn the_newest_write_wins_after_opencode() {
+    let dir = scratch();
+    let (channel, mut focus, tx) = follow(dir.path());
+    let state_file = channel.paths.state_file.clone();
+    let opencode = focus_line("ses_a", std::process::id());
+    fs::write(&state_file, &opencode).unwrap();
+    tokio::spawn(follow_pane(channel, RECONNECT, tx));
+    assert_eq!(next(&mut focus).await, parse(&opencode));
+
+    let claude = claude_line("s1", std::process::id());
+    fs::write(&state_file, &claude).unwrap();
+
+    assert_eq!(next(&mut focus).await, parse(&claude));
 }

@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use agent_filetree_core::{Agent, ChannelPaths, Focus};
+use agent_filetree_core::{ChannelPaths, Focus};
 use nix::unistd::Pid;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::UnixStream;
@@ -65,12 +65,9 @@ async fn follow_until_closed(
     }
 }
 
-/// The Focus `line` holds, when it keeps the contract and names `pane`'s `OpenCode`.
+/// The Focus `line` holds, when it keeps the contract and names `pane`.
 fn accept(line: &str, pane: &str) -> Result<Focus, String> {
     let focus: Focus = serde_json::from_str(line).map_err(|error| error.to_string())?;
-    if focus.agent != Agent::Opencode {
-        return Err("not an OpenCode Focus".to_owned());
-    }
     if focus.pane != pane {
         return Err("another pane's Focus".to_owned());
     }
