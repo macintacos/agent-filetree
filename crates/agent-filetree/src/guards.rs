@@ -1,11 +1,11 @@
 //! Guards: the worktree paths the guards plugin keeps the agent from editing, read from and
 //! written to the worktree's guard file.
 
+pub mod paths;
+
 use std::collections::BTreeSet;
-use std::ffi::OsStr;
 use std::fs;
 use std::io;
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use agent_filetree_core::{GuardFile, GuardPath, repo_key};
@@ -119,20 +119,10 @@ pub fn open(dir: &Path, state_home: &Path, git: GitRunner) -> Result<Guards, Gua
         GuardError::Unavailable
     })?;
 
-    // keep in sync with worktreeRoot in plugins/opencode/guards/paths.ts
-    let root = match git(dir, &["rev-parse", "--show-toplevel"]) {
-        Ok(output) => {
-            let toplevel = output.strip_suffix(b"\n").unwrap_or(&output);
-            fs::canonicalize(OsStr::from_bytes(toplevel)).map_err(|error| {
-                tracing::warn!(%error, "resolving the worktree root");
-                GuardError::Unavailable
-            })?
-        }
-        Err(error) => {
-            tracing::debug!(%error, "no git worktree; guarding the folder itself");
-            canonical_dir.clone()
-        }
-    };
+    let root = paths::worktree_root(dir, git, |path| fs::canonicalize(path)).map_err(|error| {
+        tracing::warn!(%error, "resolving the worktree root");
+        GuardError::Unavailable
+    })?;
 
     let Some(root_str) = root.to_str() else {
         tracing::warn!(root = %root.display(), "the worktree root is not UTF-8");
