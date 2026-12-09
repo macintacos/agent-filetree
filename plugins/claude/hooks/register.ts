@@ -22,7 +22,11 @@ export const register: Register = (on, options) => {
   on("session.start", async ($, e, next) => {
     const result = await next(e);
     await publish($, await $.session.id(), { source: "startup" });
-    await startCompanion($, companionOptions);
+    await registerFiletree($);
+    await autoOpenCompanion($, {
+      ...companionOptions,
+      autoOpen: companionOptions.autoOpen && e.isInteractive,
+    });
     return result;
   });
 
@@ -47,20 +51,30 @@ export const register: Register = (on, options) => {
   });
 };
 
-/** Registers /filetree and, with autoOpen on, opens the companion; never throws. */
-async function startCompanion($: EngineInterface, options: Options): Promise<void> {
+/** Registers /filetree; never throws. */
+async function registerFiletree($: EngineInterface): Promise<void> {
   try {
     await $.command.register({
       name: "filetree",
       description: "Open or focus the file tree beside this pane",
       immediate: true,
     });
+  } catch (error) {
+    $.ui.log(`agent-filetree: registering /filetree failed: ${String(error)}`, { to: "debug" });
+  }
+}
+
+/** With autoOpen on, opens the companion once per process; never throws. */
+async function autoOpenCompanion($: EngineInterface, options: Options): Promise<void> {
+  try {
     await $.state.set(
       COMPANION,
       await openOnStart(await companionSplit($, options), await companionState($)),
     );
   } catch (error) {
-    $.ui.log(`agent-filetree: starting the file tree failed: ${String(error)}`, { to: "debug" });
+    $.ui.log(`agent-filetree: opening the file tree at start failed: ${String(error)}`, {
+      to: "debug",
+    });
   }
 }
 

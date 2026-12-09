@@ -13,7 +13,7 @@
     "ratio": {
       "type": "number",
       "title": "File tree width",
-      "description": "The file tree's share of the pane's width, in percent, from 1 to 99.",
+      "description": "The file tree's share of the pane's width, in percent: a whole number from 1 to 99.",
       "default": 35,
       "min": 1,
       "max": 99

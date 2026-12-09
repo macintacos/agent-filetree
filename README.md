@@ -135,25 +135,26 @@ sessions yet. Install it from the clone's marketplace inside Claude Code:
 /plugin install agent-filetree@agent-filetree
 ```
 
-The plugin gives you `/filetree`. It opens the companion to the right of the Claude Code
-pane, focused, at 35% of its width, in Claude Code's folder, or focuses the companion when
-it's already open. It runs no model turn, so it works while a turn runs. It needs Rex. The
-companion quits with Claude Code.
-
-The plugin takes three options. Claude Code asks for them when you install the plugin and
-lists them in `/config`. An invalid value falls back to its default.
-
-- `autoOpen` (default `false`): open the companion once, unfocused, when Claude Code
-  starts.
-- `ratio` (default `35`): the companion's share of the pane's width, in percent, an
-  integer from 1 to 99.
-- `command` (default `agent-filetree`): the companion program, an absolute path or a name
-  on the `PATH` Claude Code starts with.
-
 Its hooks run `agent-filetree hook`, so `agent-filetree` must be on the `PATH` Claude Code
 starts with. Update the binary before you install or update the plugin: an
 `agent-filetree` without the `hook` subcommand exits 2, which the plugin turns into a hook
 error on every tool call, recording nothing.
+
+The plugin gives you `/filetree`. It opens the companion to the right of the Claude Code
+pane, focused, at 35% of its width, in Claude Code's folder, or focuses the companion when
+it's already open. It runs no model turn, and it runs at once, even mid-turn. It needs
+Rex. The companion quits with Claude Code.
+
+The plugin takes three options. Claude Code asks for them when you install the plugin and
+lists them in `/config`. An invalid value falls back to its default.
+[docs/config.md § Plugin options](docs/config.md#plugin-options) lists them too.
+
+- `autoOpen` (default `false`): open the companion once, unfocused, when an interactive
+  Claude Code starts. It doesn't open in `claude -p` runs; `/filetree` still works there.
+- `ratio` (default `35`): the companion's share of the pane's width, in percent, a whole
+  number from 1 to 99.
+- `command` (default `agent-filetree`): the companion program, an absolute path or a name
+  on the `PATH` Claude Code starts with.
 
 ## Try it without registering
 
@@ -339,8 +340,10 @@ position = "below"
 - **"The file tree needs Rex for now: run Claude Code in a Rex pane."** Claude Code isn't
   running in a Rex pane. Start it in one.
 - **"Couldn't open the file tree: agent-filetree isn't on PATH."** Add cargo's bin
-  directory to the `PATH` OpenCode or Claude Code starts with, or set the reporter's or
-  the Claude Code plugin's `command` option to the binary's absolute path.
+  directory to the `PATH` OpenCode or Claude Code starts with. With OpenCode you can
+  instead set the reporter's `command` option to the binary's absolute path. The Claude
+  Code plugin's hooks also run `agent-filetree`, so it must be on Claude Code's `PATH`
+  whatever its `command` option says.
 - **The header says `no OpenCode service`.** The companion finds OpenCode through
   `${XDG_STATE_HOME:-~/.local/state}/opencode/service.json`, and that file is missing or
   unreadable. Start OpenCode. The companion keeps retrying.

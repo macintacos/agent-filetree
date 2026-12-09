@@ -124,6 +124,16 @@ describe("toggle", () => {
     expect(state.block).toBe("block:fresh");
   });
 
+  test("drops a gone block and keeps autoOpened when reopening fails", async () => {
+    const { split, toasts } = fakeSplit([
+      { ok: false, detail: "no such block" },
+      { ok: false, detail: "boom" },
+    ]);
+    const { state } = await toggle(split, { block: "block:gone", autoOpened: true });
+    expect(state).toEqual({ autoOpened: true });
+    expect(toasts).toEqual([splitFailed("boom")]);
+  });
+
   test("toasts why rex split failed and keeps no block", async () => {
     const noBlockId = splitFailed("rex split printed no block id");
     for (const [reply, message] of [

@@ -3,11 +3,12 @@
 *Audience: coding agents and contributors.*
 
 `docs/config.md` is the config file reference: every section, key and default, the key
-actions and the key notation.
+actions, the key notation, and the Claude Code plugin's options.
 
 When to edit it:
 
 - A feature adds, renames or removes a config section, key or default.
+- A plugin option is added, renamed or changes its default.
 - A feature registers a key action or changes an action's default keys.
 - A feature named in a Read by cell lands: change that cell to the feature's module.
 

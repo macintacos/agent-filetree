@@ -45,6 +45,7 @@ export function focusOf(seen: Seen, change: Change): Focus | undefined {
   };
 }
 
+/** The pid in `text` (hookEnv's CLAUDE_PID): decimal digits with no sign or leading zero, in 1..2^31-1; else undefined. */
 export function parsePid(text: string | undefined): number | undefined {
   if (!/^[1-9][0-9]*$/.test(text ?? "")) return undefined;
   const pid = Number(text);

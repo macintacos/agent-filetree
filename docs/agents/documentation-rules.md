@@ -99,8 +99,9 @@ change with it. Its pointer file says when and how to edit it.
   See [development](references/development.md).
 - **`docs/config.md`**: the config file reference, read by users tuning the companion and
   by agents adding a setting or key action. It holds every section, key and default, and
-  the key notation. A feature that adds a config key or a key action changes it. See
-  [config](references/config.md).
+  the key notation, and the Claude Code plugin's options. A feature that adds a config key
+  or a key action changes it, and so does a plugin option that is added, renamed or
+  changes its default. See [config](references/config.md).
 - **`docs/keys.md`**: the keymap reference, read by users looking up a key and by agents
   adding a key action. It holds every key action under the `?` overlay's groups, and the
   keys of counts, prompts, pickers, the feed, the mouse and OpenCode's toggle. A feature
@@ -167,8 +168,8 @@ and a path is reported under the first entry it matches. It gates:
   `crates/agent-filetree/src/preview.rs`
 - the OpenCode plugins, `/filetree`, its keybind, plugin options and the guard file
   format: `plugins/opencode/*/*.ts`, `crates/core/src/guard.rs`
-- the Claude Code plugin, its hooks, its Focus mod and its marketplace entry:
-  `plugins/claude/*.ts`, `plugins/claude/hooks/*`,
+- the Claude Code plugin, `/filetree`, its options, its hooks, its Focus mod and its
+  marketplace entry: `plugins/claude/*.ts`, `plugins/claude/hooks/*`,
   `plugins/claude/.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`
 - what the badges and the feed show: `crates/agent-filetree/src/ui/tree_view.rs`,
   `crates/agent-filetree/src/ui/feed.rs`, `crates/agent-filetree/src/theme.rs`,

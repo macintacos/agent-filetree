@@ -232,12 +232,16 @@ the `claude-code` module `register.ts` imports types from exists only inside the
 `claude --plugin-dir plugins/claude` lays the engine's types into `.claude-plugin/types/`,
 which is gitignored.
 
-`companion.ts` ports the reporter's toggle and is pure. In `session.start`, after
-publishing the Focus, `register.ts` registers `/filetree` as `immediate` and answers it in
-a `command.run` hook, with no model turn. The companion's block id and `autoOpened` live
-in `$.state`, which survives the reload a `/config` change causes, declared by the
-`types/index.d.ts` contract that `plugin.json` names. Options come from `userConfig`.
-Outside Rex the command answers that it needs Rex.
+`companion.ts` ports the reporter's toggle by copy, as `channel.ts` does, but takes the
+state as an argument and returns the next state, because `$.state` reads are async. In
+`session.start`, after publishing the Focus, `register.ts` registers `/filetree` as
+`immediate` and answers it in a `command.run` hook, with no model turn. The block id and
+`autoOpened` live in `$.state`, declared by the `types/index.d.ts` contract that
+`plugin.json` names, and `companion.ts` derives its state type from that contract.
+`$.state` survives the reload a `/config` change causes, and a reload runs `session.start`
+again, so `autoOpened` keeps `autoOpen` from opening a second companion. `autoOpen` is
+skipped when the session isn't interactive (`claude -p`, the SDK). Options come from
+`userConfig`. Outside Rex the command answers that it needs Rex.
 
 ## Companion: `crates/agent-filetree`
 

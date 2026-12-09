@@ -1,5 +1,10 @@
-/** Keep in sync with CompanionState in ../companion.ts. */
-export type AgentFiletreeCompanion = { block?: string; autoOpened?: boolean };
+/** The companion's state in $.state, which outlives a reload. */
+export type AgentFiletreeCompanion = {
+  /** The companion's Rex block id while its split is open. */
+  block?: string;
+  /** Set once autoOpen has fired, because a reload (a /config change) runs session.start again. */
+  autoOpened?: boolean;
+};
 
 declare module "claude-code" {
   interface PluginState {

@@ -1,6 +1,7 @@
 import { parsePid } from "./focus.ts";
+import type { AgentFiletreeCompanion } from "./types/index.d.ts";
 
-/** The mod's options, validated from its options by parseOptions. */
+/** The plugin's options, parsed by parseOptions from the userConfig values register receives. */
 export type Options = {
   readonly autoOpen: boolean;
   /** The companion's share of the pane's width, in percent. */
@@ -11,13 +12,7 @@ export type Options = {
 /** The Claude Code process in its Rex pane, which the companion opens beside. */
 export type Origin = { readonly pane: string; readonly pid: number; readonly cwd: string };
 
-/** The companion's state, kept in $.state under agent-filetree.companion; keep in sync with types/index.d.ts. */
-export type CompanionState = {
-  /** The companion's Rex block id while its split is open. */
-  readonly block?: string;
-  /** Set once autoOpen has fired, so a later session.start in this process doesn't open it again. */
-  readonly autoOpened?: boolean;
-};
+export type CompanionState = Readonly<AgentFiletreeCompanion>;
 
 /** One rex run: its stdout on success, or why it failed. */
 export type RexResult =

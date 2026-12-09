@@ -43,7 +43,7 @@ pub const USER_VISIBLE: &[Surface] = &[
         globs: &["plugins/opencode/*/*.ts", "crates/core/src/guard.rs"],
     },
     Surface {
-        name: "the Claude Code plugin: its hooks, its Focus mod and its marketplace entry",
+        name: "the Claude Code plugin: /filetree, its options, its hooks, its Focus mod and its marketplace entry",
         globs: &[
             "plugins/claude/*.ts",
             "plugins/claude/hooks/*",
