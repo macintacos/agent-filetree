@@ -81,7 +81,8 @@ harness:
   companion as a denied activity. Bare `mise run test` skips it.
 - `mise run test claude`: validates `plugins/claude`, runs one `claude -p` turn with it in
   a throwaway `CLAUDE_CONFIG_DIR`, and checks the pane's state file names the turn's
-  session and the hook's session file holds its Activity. It needs `claude` and
+  session and the hook's session file holds its Activity, then starts a companion on the
+  turn's pane and checks it folds the turn's Activity. It needs `claude` and
   `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`. Bare `mise run test` skips it.
 
 `mise run install` installs the companion with cargo, and `mise run try tui` opens an

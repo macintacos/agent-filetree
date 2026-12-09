@@ -45,8 +45,8 @@ multiplexer (such as Rex or tmux) gives it. A companion started with `--pane` fo
 exactly one pane. _Avoid_: Window, block, tab
 
 **Manual run**: A companion started without `--pane`; it follows the most recently active
-root session whose directory is under its root, switching when another such root starts
-working. _Avoid_: standalone mode
+OpenCode root session whose directory is under its root, switching when another such root
+starts working. _Avoid_: standalone mode
 
 **Service file**: The JSON file a running OpenCode service writes about itself, with its
 URL, version and password, which the companion reads to find it. _Avoid_: Registration
@@ -54,10 +54,11 @@ file, config file
 
 **Session file**: The JSONL file of one Claude Code session's Activity, at
 `<state>/agent-filetree/claude/<session_id>.jsonl`, which the hook appends to and the
-Claude Code follower will read. _Avoid_: Session log, activity file
+Claude Code follower reads. _Avoid_: Session log, activity file
 
-**Connection state**: Whether the companion hears the OpenCode service: connected,
-reconnecting, or no service. _Avoid_: Status, online
+**Connection state**: Whether the companion hears the agent: for OpenCode, connected,
+reconnecting or no service; for Claude Code, following the session file, or waiting while
+no session is open or its file doesn't exist yet. _Avoid_: Status, online
 
 ### Display
 
