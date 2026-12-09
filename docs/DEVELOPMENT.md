@@ -1,8 +1,8 @@
 # Development
 
 This guide covers setting up the repo, running its checks, trying the companion on your
-own OpenCode sessions, and running it against a private OpenCode server. The repo uses
-mise for tools and tasks, and hk for linters, formatters and git hooks.
+own OpenCode and Claude Code sessions, and running it against a private OpenCode server.
+The repo uses mise for tools and tasks, and hk for linters, formatters and git hooks.
 
 ## Setup
 
@@ -56,6 +56,36 @@ The guards plugin is a server plugin, so `try` can't load it into your shared se
 try guards, use the private server in § Running against a private OpenCode server, which
 loads guards and exports the reporter's config to the command it runs.
 
+To try the Claude Code adapter, run this in a Rex pane:
+
+```bash
+mise run try tui -t claude
+```
+
+It builds the companion with cargo, the same build `mise run test claude` runs, then
+starts `claude --plugin-dir plugins/claude` with the build's directory first on that
+session's `PATH`, so the hooks, the mod and `/filetree` all run the build, never the
+`agent-filetree` you installed. Claude Code reads your own config, so your login works,
+and the plugin loads for that session only: nothing is installed and no config is written.
+It fails before building when `REX_BLOCK` is unset, since the companion needs a Rex pane.
+Arguments after `--` go to `claude`. Like the OpenCode `try tui`, it starts Claude Code in
+the directory it was run from, which for `mise run` is the repo root; to start it in
+another project, run `<repo>/.mise/tasks/try tui -t claude` from there. `try sandbox` and
+`try turn` refuse `-t claude`.
+
+Then check by hand:
+
+1. `/filetree` opens the companion beside Claude Code.
+2. Ask for a turn that reads one file and edits another: both show in the tree and the
+   feed.
+3. Select a file and press `a`: the next turn knows it. `A` clears it.
+4. Guard a file with `x`, then ask Claude Code to edit it: the edit is denied, and the
+   feed shows the denial.
+
+To keep the session out of your Claude Code config, set `CLAUDE_CONFIG_DIR` to a throwaway
+directory, as § Loading the plugins shows. That session has no login, so `/filetree` works
+but a turn doesn't.
+
 ## Tasks
 
 | Task | What it runs |
@@ -67,6 +97,7 @@ loads guards and exports the reporter's config to the command it runs.
 | `mise run test` | the Rust and Bun suites through `xtask test`; `mise run test <target>` runs only that suite, `mise run test opencode` and `mise run test claude` the live tests below, and `mise run test --help` lists them |
 | `mise run install` | `cargo install --locked` of the companion through `xtask install`, then the plugin directories and where each goes |
 | `mise run try tui` | an OpenCode TUI on your shared service with this repo's reporter loaded; local only |
+| `mise run try tui -t claude` | an interactive Claude Code with `plugins/claude` loaded and the companion built from the clone first on its `PATH`; needs Rex; local only |
 | `mise run try sandbox` | a throwaway private `opencode serve` with the guards plugin loaded; local only |
 | `mise run try turn` | one cheap-model `opencode run` turn inside the sandbox, printing its NDJSON; local only |
 | `mise run test opencode` | the live test: one turn in a fresh sandbox must emit tool events on its SSE stream, three guard turns must be denied or asked; fifth: the companion streams live events through `--service-file`; sixth: a context send reaches the session as `session.instructions.updated`; seventh: a guard the companion writes denies an edit the companion then sees; local only, not part of `preflight` or CI |
@@ -228,12 +259,10 @@ the `plugins` list in `${XDG_CONFIG_HOME:-~/.config}/opencode/opencode.jsonc`. T
 server loads it from its own `opencode.jsonc` the same way.
 
 To check the Claude Code plugin by hand without touching your Claude Code configuration,
-start Claude Code in a Rex pane with a throwaway config directory and the plugin loaded
-from the clone, with the `agent-filetree` under test first on `PATH`:
+run `try tui -t claude` (§ Try it) in a Rex pane with a throwaway config directory:
 
 ```bash
-cargo build -p agent-filetree
-PATH="$PWD/target/debug:$PATH" CLAUDE_CONFIG_DIR="$(mktemp -d)" claude --plugin-dir plugins/claude
+CLAUDE_CONFIG_DIR="$(mktemp -d)" mise run try tui -t claude
 ```
 
 Its mod writes the pane's Focus to the same state file the reporter does,

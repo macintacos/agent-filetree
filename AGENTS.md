@@ -67,12 +67,15 @@ as a new `*-test` task; `docs/ARCHITECTURE.md` § Internal CLI says how to port 
 
 The `try` task, and the `opencode` and `claude` test targets, are local only and outside
 `preflight` and CI, because they need OpenCode or Claude Code and model credentials. Each
-`try` subcommand takes `-t`/`--target <harness>`, which defaults to `opencode`, the only
-harness:
+`try` subcommand takes `-t`/`--target <harness>`, which defaults to `opencode`; `try tui`
+also takes `claude`:
 
 - `mise run try sandbox`: starts a throwaway private OpenCode server, alone or around a
   command.
 - `mise run try turn`: runs one cheap-model turn inside the sandbox.
+- `mise run try tui -t claude`: builds the companion, then starts an interactive Claude
+  Code in the caller's directory with `plugins/claude` loaded through `--plugin-dir` and
+  the build first on its `PATH`. It fails outside Rex.
 - `mise run test opencode`: checks one turn emits tool events on the private server's SSE
   stream, runs three guard turns (a guarded edit and an edit in the guard directory are
   denied; a shell command naming a guarded path asks), then runs the companion's live test
@@ -92,9 +95,12 @@ harness:
 `mise run install` installs the companion with cargo, and `mise run try tui` opens an
 OpenCode TUI on the user's shared service with the reporter loaded. Both are for the user.
 Never run `install` without `CARGO_INSTALL_ROOT` pointing at a scratch dir, because it
-replaces the user's installed companion. Never run `try tui` except against the sandbox,
-from `$OPENCODE_SANDBOX_DIR`, as `docs/DEVELOPMENT.md` § Try it shows:
+replaces the user's installed companion. Never run the OpenCode `try tui` except against
+the sandbox, from `$OPENCODE_SANDBOX_DIR`, as `docs/DEVELOPMENT.md` § Try it shows:
 `mise run try sandbox -- sh -c 'cd "$OPENCODE_SANDBOX_DIR" && exec "$0" tui --server "$OPENCODE_SANDBOX_URL"' "$PWD/.mise/tasks/try"`.
+Run `try tui -t claude` only with `CLAUDE_CONFIG_DIR` pointing at a throwaway directory,
+never on the user's own Claude Code config. That session has no login, so it can open
+`/filetree` and the companion but cannot run a turn.
 
 ## Routing
 

@@ -189,6 +189,11 @@ OPENCODE_CLI_CONFIG_CONTENT='{"plugins":["/path/to/agent-filetree/plugins/openco
 Run it with the same `opencode` your service runs. Then type `/filetree`. You can't try
 guards this way, because a server plugin loads only into the service.
 
+For Claude Code, run `mise run try tui -t claude` from the clone in a Rex pane. It builds
+the companion and starts Claude Code with the plugin loaded for that session only, through
+`--plugin-dir`, and the build first on its `PATH`. It installs nothing and writes no
+config. Then type `/filetree`.
+
 ## Usage
 
 `/filetree`, `<leader>d` (`ctrl+x`, then `d`) or "Toggle file tree" in OpenCode's command
