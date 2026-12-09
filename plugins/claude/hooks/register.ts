@@ -31,8 +31,18 @@ export const register: Register = (on, options) => {
   });
 
   on("session.load", async ($, e, next) => {
+    const companion = await companionState($).catch((error: unknown) => {
+      $.ui.log(`agent-filetree: reading the file tree's state failed: ${String(error)}`, {
+        to: "debug",
+      });
+      return undefined;
+    });
+
     const result = await next(e);
-    if (result.id !== undefined) await publish($, result.id, { source: loadSource(e) });
+    if (result.id !== undefined) {
+      await keepCompanion($, companion);
+      await publish($, result.id, { source: loadSource(e) });
+    }
     return result;
   });
 
@@ -73,6 +83,19 @@ async function autoOpenCompanion($: EngineInterface, options: Options): Promise<
     );
   } catch (error) {
     $.ui.log(`agent-filetree: opening the file tree at start failed: ${String(error)}`, {
+      to: "debug",
+    });
+  }
+}
+
+/** Writes the companion's state into the session a swap bound, which starts with none; never throws. */
+async function keepCompanion($: EngineInterface, state: CompanionState | undefined): Promise<void> {
+  if (state === undefined) return;
+
+  try {
+    await $.state.set(COMPANION, state);
+  } catch (error) {
+    $.ui.log(`agent-filetree: keeping the file tree's state failed: ${String(error)}`, {
       to: "debug",
     });
   }

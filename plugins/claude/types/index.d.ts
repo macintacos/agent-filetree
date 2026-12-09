@@ -1,4 +1,4 @@
-/** The companion's state in $.state, which outlives a reload. */
+/** The companion's state in $.state, which outlives a reload; session.load carries it into each new session. */
 export type AgentFiletreeCompanion = {
   /** The companion's Rex block id while its split is open. */
   block?: string;

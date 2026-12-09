@@ -238,10 +238,13 @@ state as an argument and returns the next state, because `$.state` reads are asy
 `immediate` and answers it in a `command.run` hook, with no model turn. The block id and
 `autoOpened` live in `$.state`, declared by the `types/index.d.ts` contract that
 `plugin.json` names, and `companion.ts` derives its state type from that contract.
-`$.state` survives the reload a `/config` change causes, and a reload runs `session.start`
-again, so `autoOpened` keeps `autoOpen` from opening a second companion. `autoOpen` is
-skipped when the session isn't interactive (`claude -p`, the SDK). Options come from
-`userConfig`. Outside Rex the command answers that it needs Rex.
+`$.state` is held per session: it survives the reload a `/config` change causes, but each
+session `/clear`, `/resume`, `/branch` or `/rewind` binds starts without it, so the
+`session.load` hook carries the value into the new session. A reload runs `session.start`
+again, so `autoOpened` keeps `autoOpen` from opening a second companion. The value never
+leaves the process, so a new Claude Code opens its own. `autoOpen` is skipped when the
+session isn't interactive (`claude -p`, the SDK). Options come from `userConfig`. Outside
+Rex the command answers that it needs Rex.
 
 ## Companion: `crates/agent-filetree`
 
