@@ -1,11 +1,28 @@
 import type { EngineInterface, Register } from "claude-code";
 import { channelPaths, stateDir } from "../channel.ts";
+import {
+  type CompanionSplit,
+  type CompanionState,
+  type Options,
+  openOnStart,
+  originOf,
+  parseOptions,
+  rexFrom,
+  toggle,
+  whichFrom,
+} from "../companion.ts";
 import { type Change, endsFocus, focusOf, loadSource } from "../focus.ts";
 
-export const register: Register = (on) => {
+// keep in sync with PluginState in ../types/index.d.ts
+const COMPANION = { plugin: "agent-filetree", key: "companion" } as const;
+
+export const register: Register = (on, options) => {
+  const companionOptions = parseOptions(options);
+
   on("session.start", async ($, e, next) => {
     const result = await next(e);
     await publish($, await $.session.id(), { source: "startup" });
+    await startCompanion($, companionOptions);
     return result;
   });
 
@@ -19,7 +36,52 @@ export const register: Register = (on) => {
     if (endsFocus(e.reason)) await publish($, e.sessionId, { ended: true });
     return next(e);
   });
+
+  on("command.run", { command: "filetree" }, async ($) => {
+    const { state, answer } = await toggle(
+      await companionSplit($, companionOptions),
+      await companionState($),
+    );
+    await $.state.set(COMPANION, state);
+    return answer === undefined ? {} : { text: answer, isTextDisplayOnly: true };
+  });
 };
+
+/** Registers /filetree and, with autoOpen on, opens the companion; never throws. */
+async function startCompanion($: EngineInterface, options: Options): Promise<void> {
+  try {
+    await $.command.register({
+      name: "filetree",
+      description: "Open or focus the file tree beside this pane",
+      immediate: true,
+    });
+    await $.state.set(
+      COMPANION,
+      await openOnStart(await companionSplit($, options), await companionState($)),
+    );
+  } catch (error) {
+    $.ui.log(`agent-filetree: starting the file tree failed: ${String(error)}`, { to: "debug" });
+  }
+}
+
+async function companionSplit($: EngineInterface, options: Options): Promise<CompanionSplit> {
+  const run = (argv: readonly string[]) => $.process.run(argv);
+  return {
+    origin: originOf(
+      await $.env.get("REX_BLOCK"),
+      (await $.process.hookEnv()).CLAUDE_PID,
+      await $.session.cwd(),
+    ),
+    options,
+    rex: rexFrom(run),
+    which: whichFrom(run),
+    toast: (message) => $.ui.toast(message),
+  };
+}
+
+async function companionState($: EngineInterface): Promise<CompanionState> {
+  return (await $.state.get(COMPANION)).value ?? {};
+}
 
 /** Writes this pane's Focus to its state file at mode 0600; never throws. */
 async function publish($: EngineInterface, sessionId: string, change: Change): Promise<void> {
