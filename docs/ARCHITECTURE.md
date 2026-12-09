@@ -525,7 +525,8 @@ builds it; and `publish = false` blocks an accidental `cargo publish`.
   what the OpenCode commands share, and `harness/opencode/` its `sandbox`, `turn`, `tui`
   and `live_test` (the `test opencode` target). `harness/claude.rs` is the `test claude`
   target, which runs one `claude -p` turn with `--plugin-dir plugins/claude` in a scratch
-  `CLAUDE_CONFIG_DIR`.
+  `CLAUDE_CONFIG_DIR`. `harness/claude/tui.rs` is `try tui -t claude`, which shares its
+  companion build.
 - `git.rs`, `plugins.rs` and `step.rs` are the shared helpers: git calls, the plugin list
   and the step runner.
 
@@ -607,11 +608,11 @@ harness shares goes in its own module beside the runners, not under `commands/`.
 task's bash tests become Rust tests, and its `xtask test` target goes.
 
 `try` takes a subcommand, `sandbox`, `turn` or `tui`, and each takes
-`-t`/`--target <harness>`. `cli::Harness` lists the harnesses; `opencode`, the only one,
-is the default. A second harness adds a variant, a `src/harness/<name>.rs` with its
-`sandbox`, `turn` and `tui` under `src/harness/<name>/`, and the match arms
-`commands/try.rs` then needs to pick them. The arguments after the subcommand pass through
-to the harness.
+`-t`/`--target <harness>`. `cli::Harness` lists the harnesses: `opencode`, the default,
+and `claude`, which has only `tui`; `commands/try.rs` refuses `sandbox` and `turn` on it.
+A harness adds a variant, a `src/harness/<name>.rs` with its `sandbox`, `turn` and `tui`
+under `src/harness/<name>/`, and the match arms `commands/try.rs` then needs to pick them.
+The arguments after the subcommand pass through to the harness.
 
 `try`'s forwarder differs: it records `$PWD`, `cd`s to the repo it lives in, and passes
 the caller's directory as `--dir`. It runs by path from `$OPENCODE_SANDBOX_DIR`, outside
@@ -632,6 +633,16 @@ server API client, `src/harness/opencode/client.rs`, is shared by `sandbox` and
 `live_test`: it holds `Password`, `Curl`, the `Api` trait, the curl config with the
 credentials on stdin, and the target builders, and only `Curl::call` spawns. Teardown
 reaches the server through `Api`, so tests fake the server in process.
+
+`try tui -t claude` lives in `src/harness/claude/tui.rs`. It fails outside Rex, builds the
+companion with `harness/claude.rs`'s `build_companion`, the build `test claude` runs, and
+replaces itself with `claude --plugin-dir plugins/claude <args>` in the caller's
+directory, with the build's directory first on `PATH` through `path_with_companion`, which
+`test claude`'s turns share. The mod resolves `agent-filetree` on that `PATH` before it
+opens the companion, so the hooks, the mod and `/filetree` with the plugin's default
+`command` all run the build. It sets nothing else, so Claude Code reads the caller's
+config, or the `CLAUDE_CONFIG_DIR` the caller set, and the plugin loads for that session
+only.
 
 `test opencode` reads the shared service file, runs the hidden `opencode-checks`
 subcommand as `try sandbox`'s command, and fails when the file's bytes changed.

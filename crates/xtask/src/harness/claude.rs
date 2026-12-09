@@ -1,4 +1,7 @@
-//! The `claude` test target: one cheap `claude -p` turn with `plugins/claude` loaded in a
+//! The `claude` harness: the `test claude` target, and the companion build, plugin dir and
+//! `PATH` that `tui` (`try tui -t claude`) shares with it.
+//!
+//! The target runs one cheap `claude -p` turn with `plugins/claude` loaded in a
 //! throwaway `CLAUDE_CONFIG_DIR`, then the pane's Focus and the session's Activity on disk,
 //! then a companion started on the turn's pane must fold the turn's Activity; then two guard
 //! turns: a guarded Write and a Write in the guard directory must be denied, and the companion
@@ -6,9 +9,10 @@
 //! held context, and a turn in that session must name it.
 //!
 //! `executable`, `turn`, `focus_session`, `turn_failure`, `activity_lines`, `denied`,
-//! `session_file` and `ready_state` only compute; the rest do I/O.
+//! `session_file`, `ready_state`, `plugin_dir` and `path_with_companion` only compute; the
+//! rest do I/O.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::io::Read as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
@@ -22,6 +26,8 @@ use serde_json::Value;
 use tempfile::TempDir;
 
 use super::{COMPANION_TESTS, LIVE_TEST_FILTER};
+
+pub mod tui;
 
 const PANE: &str = "block:00000000-0000-7000-8000-0000000c1a0d";
 // keep in sync with claude::sessions_dir in crates/agent-filetree/src/claude.rs
@@ -313,16 +319,26 @@ struct TurnEnv<'a> {
     scratch: &'a Scratch,
 }
 
+/// `plugins/claude` in `root`, the plugin each Claude Code run loads through `--plugin-dir`.
+fn plugin_dir(root: &Path) -> PathBuf {
+    root.join("plugins/claude")
+}
+
+/// `path` with the companion's directory first, so `agent-filetree` names the build under test.
+fn path_with_companion(companion: &Path, path: Option<&OsStr>) -> anyhow::Result<OsString> {
+    let bin_dir = companion
+        .parent()
+        .context("the companion has no parent dir")?;
+    env::join_paths(
+        iter::once(bin_dir.to_path_buf()).chain(path.into_iter().flat_map(env::split_paths)),
+    )
+    .context("joining PATH")
+}
+
 /// A turn running `args` (the prompt and that turn's own flags), with the companion under test
 /// first on its `PATH` and the plugin loaded.
 fn run_turn(turn_env: TurnEnv<'_>, args: &[&OsStr]) -> anyhow::Result<Output> {
-    let bin_dir = turn_env
-        .companion
-        .parent()
-        .context("the companion has no parent dir")?;
-    let path = env::var_os("PATH").unwrap_or_default();
-    let path = env::join_paths(iter::once(bin_dir.to_path_buf()).chain(env::split_paths(&path)))
-        .context("joining PATH")?;
+    let path = path_with_companion(turn_env.companion, env::var_os("PATH").as_deref())?;
 
     Command::new("claude")
         .arg("-p")
@@ -336,7 +352,7 @@ fn run_turn(turn_env: TurnEnv<'_>, args: &[&OsStr]) -> anyhow::Result<Output> {
             "json",
             "--plugin-dir",
         ])
-        .arg(turn_env.root.join("plugins/claude"))
+        .arg(plugin_dir(turn_env.root))
         .current_dir(&turn_env.scratch.project)
         .env("CLAUDE_CONFIG_DIR", &turn_env.scratch.config)
         .env("XDG_STATE_HOME", &turn_env.scratch.state)
@@ -572,6 +588,20 @@ mod tests {
     use agent_filetree_core::Multiplexer;
 
     use super::*;
+
+    #[test]
+    fn path_with_companion_puts_the_build_first() {
+        let companion = Path::new("/r/target/debug/agent-filetree");
+
+        assert_eq!(
+            path_with_companion(companion, Some(OsStr::new("/usr/bin:/bin"))).unwrap(),
+            "/r/target/debug:/usr/bin:/bin"
+        );
+        assert_eq!(
+            path_with_companion(companion, None).unwrap(),
+            "/r/target/debug"
+        );
+    }
 
     #[test]
     fn executable_is_the_last_agent_filetree_artifact_with_one() {

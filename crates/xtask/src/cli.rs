@@ -103,6 +103,7 @@ impl Command {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum Harness {
     Opencode,
+    Claude,
 }
 
 /// A `try` subcommand.
@@ -114,7 +115,7 @@ pub enum TryCommand {
     /// exits 0. With one, runs it with the sandbox's env set and exits with its status,
     /// 128 + the signal's number when signalled, or 127 when it cannot start. Teardown deletes
     /// the sandbox's sessions, stops the server and removes the temp root. Never touches the
-    /// shared `OpenCode` service.
+    /// shared `OpenCode` service. `OpenCode` only.
     Sandbox {
         /// The command to run inside the sandbox; with none, wait for Ctrl-C
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -124,19 +125,22 @@ pub enum TryCommand {
     ///
     /// Runs opencode run against the sandbox's server, from its project dir, in this
     /// process's place; the turn's NDJSON is the only stdout. `OPENCODE_TURN_MODEL` picks
-    /// another model than openai/gpt-6-luna-fast.
+    /// another model than openai/gpt-6-luna-fast. `OpenCode` only.
     Turn {
         /// Arguments for opencode run, such as the prompt
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<OsString>,
     },
-    /// Open a TUI with this repo's reporter loaded.
+    /// Open an agent's TUI with this repo's plugin loaded.
     ///
-    /// Refuses when the opencode CLI's version differs from the shared service's, or
-    /// agent-filetree is not on PATH; otherwise runs opencode in its place. With no
-    /// `--server`, it attaches to the shared service.
+    /// For opencode, refuses when the opencode CLI's version differs from the shared
+    /// service's, or agent-filetree is not on PATH; otherwise runs opencode in its place. With
+    /// no `--server`, it attaches to the shared service.
+    ///
+    /// For claude, refuses outside Rex, builds the companion, then runs `claude --plugin-dir
+    /// plugins/claude` in its place with the build first on PATH.
     Tui {
-        /// Arguments for opencode
+        /// Arguments for opencode or claude
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<OsString>,
     },
@@ -203,18 +207,48 @@ mod tests {
         assert!(!help.contains("opencode-checks"), "{help}");
     }
 
-    fn parse_try(args: &[&str]) -> TryCommand {
+    fn parse_try_target(args: &[&str]) -> (Harness, TryCommand) {
         let command_line = ["xtask", "try", "--dir", "/d"].iter().chain(args);
         match Cli::try_parse_from(command_line).unwrap().command {
             Command::Try {
                 dir,
-                target: Harness::Opencode,
+                target,
                 command,
             } => {
                 assert_eq!(dir, PathBuf::from("/d"));
-                command
+                (target, command)
             }
             other => panic!("parsed as {other:?}"),
+        }
+    }
+
+    fn parse_try(args: &[&str]) -> TryCommand {
+        let (target, command) = parse_try_target(args);
+        assert_eq!(target, Harness::Opencode);
+        command
+    }
+
+    #[test]
+    fn parses_try_tui_with_the_claude_target() {
+        let tui = |args: &[&str]| {
+            (
+                Harness::Claude,
+                TryCommand::Tui {
+                    args: os_strings(args),
+                },
+            )
+        };
+
+        for flag in ["-t", "--target"] {
+            assert_eq!(parse_try_target(&["tui", flag, "claude"]), tui(&[]));
+            assert_eq!(
+                parse_try_target(&["tui", flag, "claude", "--", "--resume", "s1"]),
+                tui(&["--resume", "s1"])
+            );
+            assert_eq!(
+                parse_try_target(&["tui", flag, "claude", "--resume", "s1"]),
+                tui(&["--resume", "s1"])
+            );
         }
     }
 
