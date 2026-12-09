@@ -1,7 +1,9 @@
 //! The store, which folds each session family's Activity into what the companion draws: a
 //! badge per file, the feed of recent calls, and each row's last touch for its shimmer. It
-//! does no I/O and reads no clock; every time comes from the events. Each family's records
-//! must be folded oldest first.
+//! does no I/O and reads no clock; every time comes from the events. Badges come out as if
+//! each family's newest `MARKS` succeeded records were folded in time order, whatever order
+//! they arrive in;
+//! the feed keeps the order calls are first seen.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -10,6 +12,10 @@ use crate::{Activity, Agent, GitAction, Kind, Phase, WriteKind};
 
 /// The most lines a family's feed keeps; the oldest falls off first.
 pub const FEED_LINES: usize = 500;
+
+/// The most succeeded records a family keeps for a refold. Hooks report an outcome at most a
+/// few calls late, so a window as long as the feed is ample.
+const MARKS: usize = FEED_LINES;
 
 /// The most session families the store keeps; it evicts the least recently used.
 pub const FAMILIES: usize = 20;
@@ -42,6 +48,13 @@ pub struct Family {
     agent: Agent,
     /// `Store::uses` at the family's last apply or show; eviction drops the smallest.
     used: u64,
+    /// The newest succeeded records marked, at most [`MARKS`], in `at` order, ties in
+    /// arrival order.
+    // ponytail: a record older than the whole window folds alone and may be lost; widen MARKS
+    // if hooks lag further.
+    marks: VecDeque<Activity>,
+    /// The badges folded, in order, from the records that have left `marks`.
+    settled: BTreeMap<PathBuf, FileBadge>,
 }
 
 /// The one mark a file keeps for what the family did to it. A read never replaces another
@@ -118,8 +131,10 @@ impl Store {
     /// Folds one Activity into its root session's family. A new root first evicts the least
     /// recently used family other than the shown one once [`FAMILIES`] are held.
     ///
-    /// Fold each family's records oldest first: a badge ignores a record older than itself,
-    /// and a new feed line always goes to the back. Folding a record again changes nothing,
+    /// Records may arrive out of time order: a succeeded record older than one already folded
+    /// refolds its family's badges in time order, within the newest `MARKS` succeeded
+    /// records. A new feed line still goes to the back, so
+    /// the feed keeps the order calls are first seen. Folding a record again changes nothing,
     /// so history the store already holds can be replayed.
     pub fn apply(&mut self, activity: &Activity) {
         let root = &activity.root_session_id;
@@ -135,6 +150,8 @@ impl Store {
             truncated: false,
             agent: activity.agent,
             used: 0,
+            marks: VecDeque::new(),
+            settled: BTreeMap::new(),
         });
         family.used = self.uses;
 
@@ -282,72 +299,108 @@ impl Family {
         }
     }
 
-    /// Applies a succeeded record to the badges it changes: its own paths, or every committed
-    /// file for a push. A record older than a badge leaves it.
+    /// Folds a succeeded record into the badges. A record older than the newest mark refolds
+    /// `settled` plus every mark in time order; a record already marked changes nothing.
     fn mark(&mut self, activity: &Activity) {
         if activity.phase != Phase::Succeeded {
             return;
         }
 
-        let at = activity.at;
-        match (activity.write_kind, activity.git_action, activity.kind) {
-            (Some(WriteKind::Moved), ..) => {
-                if let [from, to] = activity.paths.as_slice() {
-                    self.set(from, at, |_| Badge::Deleted);
-                    self.set(to, at, |_| Badge::Created);
-                }
-            }
-            (Some(WriteKind::Created), ..) => self.set_all(activity, |_| Badge::Created),
-            (Some(WriteKind::Deleted), ..) => self.set_all(activity, |_| Badge::Deleted),
-            (Some(WriteKind::Modified), ..) | (None, None, Kind::Write) => {
-                self.set_all(activity, |old| match old {
-                    Some(Badge::Created) => Badge::Created,
-                    _ => Badge::Edited,
-                });
-            }
-            (None, Some(GitAction::Commit), _) => self.set_all(activity, |_| Badge::Committed),
-            (None, Some(GitAction::Push), _) => {
-                for file in self.badges.values_mut() {
-                    if file.badge == Badge::Committed && file.at <= at {
-                        *file = FileBadge {
-                            badge: Badge::Pushed,
-                            at,
-                        };
-                    }
-                }
-            }
-            (None, None, Kind::Read) => self.set_all(activity, |old| old.unwrap_or(Badge::Read)),
-            (
-                None,
-                Some(
-                    GitAction::Switch
-                    | GitAction::Checkout
-                    | GitAction::PrCreate
-                    | GitAction::PrMerge,
-                ),
-                _,
-            )
-            | (None, None, Kind::Search | Kind::Shell | Kind::Git | Kind::Other) => {}
-        }
-    }
-
-    fn set_all(&mut self, activity: &Activity, badge: impl Fn(Option<Badge>) -> Badge) {
-        for path in &activity.paths {
-            self.set(path, activity.at, &badge);
-        }
-    }
-
-    /// Sets `path`'s badge from its current one, unless the badge is newer than `at`.
-    fn set(&mut self, path: &Path, at: u64, badge: impl Fn(Option<Badge>) -> Badge) {
-        let old = self.badges.get(path);
-        if old.is_some_and(|old| old.at > at) {
+        let same_at = self.marks.partition_point(|m| m.at < activity.at);
+        let end = self.marks.partition_point(|m| m.at <= activity.at);
+        if self.marks.range(same_at..end).any(|m| m == activity) {
             return;
         }
 
-        let badge = badge(old.map(|old| old.badge));
-        self.badges
-            .insert(path.to_path_buf(), FileBadge { badge, at });
+        if end == 0 && self.marks.len() == MARKS {
+            apply_mark(&mut self.badges, activity);
+            return;
+        }
+
+        self.marks.insert(end, activity.clone());
+        if end + 1 < self.marks.len() {
+            self.badges = self.settled.clone();
+            for mark in &self.marks {
+                apply_mark(&mut self.badges, mark);
+            }
+        } else {
+            apply_mark(&mut self.badges, activity);
+        }
+
+        if self.marks.len() > MARKS
+            && let Some(oldest) = self.marks.pop_front()
+        {
+            apply_mark(&mut self.settled, &oldest);
+        }
     }
+}
+
+/// Applies a succeeded record to the badges it changes: its own paths, or every committed
+/// file for a push. A record older than a badge leaves it.
+fn apply_mark(badges: &mut BTreeMap<PathBuf, FileBadge>, activity: &Activity) {
+    let at = activity.at;
+    match (activity.write_kind, activity.git_action, activity.kind) {
+        (Some(WriteKind::Moved), ..) => {
+            if let [from, to] = activity.paths.as_slice() {
+                set(badges, from, at, |_| Badge::Deleted);
+                set(badges, to, at, |_| Badge::Created);
+            }
+        }
+        (Some(WriteKind::Created), ..) => set_all(badges, activity, |_| Badge::Created),
+        (Some(WriteKind::Deleted), ..) => set_all(badges, activity, |_| Badge::Deleted),
+        (Some(WriteKind::Modified), ..) | (None, None, Kind::Write) => {
+            set_all(badges, activity, |old| match old {
+                Some(Badge::Created) => Badge::Created,
+                _ => Badge::Edited,
+            });
+        }
+        (None, Some(GitAction::Commit), _) => set_all(badges, activity, |_| Badge::Committed),
+        (None, Some(GitAction::Push), _) => {
+            for file in badges.values_mut() {
+                if file.badge == Badge::Committed && file.at <= at {
+                    *file = FileBadge {
+                        badge: Badge::Pushed,
+                        at,
+                    };
+                }
+            }
+        }
+        (None, None, Kind::Read) => set_all(badges, activity, |old| old.unwrap_or(Badge::Read)),
+        (
+            None,
+            Some(
+                GitAction::Switch | GitAction::Checkout | GitAction::PrCreate | GitAction::PrMerge,
+            ),
+            _,
+        )
+        | (None, None, Kind::Search | Kind::Shell | Kind::Git | Kind::Other) => {}
+    }
+}
+
+fn set_all(
+    badges: &mut BTreeMap<PathBuf, FileBadge>,
+    activity: &Activity,
+    badge: impl Fn(Option<Badge>) -> Badge,
+) {
+    for path in &activity.paths {
+        set(badges, path, activity.at, &badge);
+    }
+}
+
+/// Sets `path`'s badge from its current one, unless the badge is newer than `at`.
+fn set(
+    badges: &mut BTreeMap<PathBuf, FileBadge>,
+    path: &Path,
+    at: u64,
+    badge: impl Fn(Option<Badge>) -> Badge,
+) {
+    let old = badges.get(path);
+    if old.is_some_and(|old| old.at > at) {
+        return;
+    }
+
+    let badge = badge(old.map(|old| old.badge));
+    badges.insert(path.to_path_buf(), FileBadge { badge, at });
 }
 
 /// The outcome a finishing record sets; a started record sets none.
