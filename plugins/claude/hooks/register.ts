@@ -1,17 +1,48 @@
 import type { EngineInterface, Register } from "claude-code";
 import { channelPaths, stateDir } from "../channel.ts";
+import {
+  type CompanionSplit,
+  type CompanionState,
+  type Options,
+  openOnStart,
+  originOf,
+  parseOptions,
+  rexFrom,
+  toggle,
+  whichFrom,
+} from "../companion.ts";
 import { type Change, endsFocus, focusOf, loadSource } from "../focus.ts";
 
-export const register: Register = (on) => {
+// keep in sync with PluginState in ../types/index.d.ts
+const COMPANION = { plugin: "agent-filetree", key: "companion" } as const;
+
+export const register: Register = (on, options) => {
+  const companionOptions = parseOptions(options);
+
   on("session.start", async ($, e, next) => {
     const result = await next(e);
     await publish($, await $.session.id(), { source: "startup" });
+    await registerFiletree($);
+    await autoOpenCompanion($, {
+      ...companionOptions,
+      autoOpen: companionOptions.autoOpen && e.isInteractive,
+    });
     return result;
   });
 
   on("session.load", async ($, e, next) => {
+    const companion = await companionState($).catch((error: unknown) => {
+      $.ui.log(`agent-filetree: reading the file tree's state failed: ${String(error)}`, {
+        to: "debug",
+      });
+      return undefined;
+    });
+
     const result = await next(e);
-    if (result.id !== undefined) await publish($, result.id, { source: loadSource(e) });
+    if (result.id !== undefined) {
+      await keepCompanion($, companion);
+      await publish($, result.id, { source: loadSource(e) });
+    }
     return result;
   });
 
@@ -19,7 +50,75 @@ export const register: Register = (on) => {
     if (endsFocus(e.reason)) await publish($, e.sessionId, { ended: true });
     return next(e);
   });
+
+  on("command.run", { command: "filetree" }, async ($) => {
+    const { state, answer } = await toggle(
+      await companionSplit($, companionOptions),
+      await companionState($),
+    );
+    await $.state.set(COMPANION, state);
+    return answer === undefined ? {} : { text: answer, isTextDisplayOnly: true };
+  });
 };
+
+/** Registers /filetree; never throws. */
+async function registerFiletree($: EngineInterface): Promise<void> {
+  try {
+    await $.command.register({
+      name: "filetree",
+      description: "Open or focus the file tree beside this pane",
+      immediate: true,
+    });
+  } catch (error) {
+    $.ui.log(`agent-filetree: registering /filetree failed: ${String(error)}`, { to: "debug" });
+  }
+}
+
+/** With autoOpen on, opens the companion once per process; never throws. */
+async function autoOpenCompanion($: EngineInterface, options: Options): Promise<void> {
+  try {
+    await $.state.set(
+      COMPANION,
+      await openOnStart(await companionSplit($, options), await companionState($)),
+    );
+  } catch (error) {
+    $.ui.log(`agent-filetree: opening the file tree at start failed: ${String(error)}`, {
+      to: "debug",
+    });
+  }
+}
+
+/** Writes the companion's state into the session a swap bound, which starts with none; never throws. */
+async function keepCompanion($: EngineInterface, state: CompanionState | undefined): Promise<void> {
+  if (state === undefined) return;
+
+  try {
+    await $.state.set(COMPANION, state);
+  } catch (error) {
+    $.ui.log(`agent-filetree: keeping the file tree's state failed: ${String(error)}`, {
+      to: "debug",
+    });
+  }
+}
+
+async function companionSplit($: EngineInterface, options: Options): Promise<CompanionSplit> {
+  const run = (argv: readonly string[]) => $.process.run(argv);
+  return {
+    origin: originOf(
+      await $.env.get("REX_BLOCK"),
+      (await $.process.hookEnv()).CLAUDE_PID,
+      await $.session.cwd(),
+    ),
+    options,
+    rex: rexFrom(run),
+    which: whichFrom(run),
+    toast: (message) => $.ui.toast(message),
+  };
+}
+
+async function companionState($: EngineInterface): Promise<CompanionState> {
+  return (await $.state.get(COMPANION)).value ?? {};
+}
 
 /** Writes this pane's Focus to its state file at mode 0600; never throws. */
 async function publish($: EngineInterface, sessionId: string, change: Change): Promise<void> {

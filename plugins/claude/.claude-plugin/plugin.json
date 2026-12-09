@@ -1,5 +1,28 @@
 {
   "name": "agent-filetree",
-  "description": "Reports Claude Code's tool calls and its pane's session to the agent-filetree companion.",
-  "author": { "name": "agent-filetree" }
+  "description": "Reports Claude Code's tool calls and its pane's session to the agent-filetree companion, and opens the companion beside the pane with /filetree.",
+  "author": { "name": "agent-filetree" },
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "autoOpen": {
+      "type": "boolean",
+      "title": "Open the file tree at start",
+      "description": "Open the file tree beside this pane once when Claude Code starts.",
+      "default": false
+    },
+    "ratio": {
+      "type": "number",
+      "title": "File tree width",
+      "description": "The file tree's share of the pane's width, in percent: a whole number from 1 to 99.",
+      "default": 35,
+      "min": 1,
+      "max": 99
+    },
+    "command": {
+      "type": "string",
+      "title": "File tree command",
+      "description": "The companion program: an absolute path, or a name on the PATH Claude Code starts with.",
+      "default": "agent-filetree"
+    }
+  }
 }

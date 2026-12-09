@@ -135,10 +135,10 @@ The `docs gate` PR check fails a PR that changes a user-visible path but none of
 docs: `README.md`, `docs/keys.md` and `docs/config.md`. A change needs a user doc when it
 changes a key binding or the `?` overlay, a config key or default, a CLI flag, either
 OpenCode plugin (`/filetree`, its keybind, plugin options or the guard file format), the
-Claude Code plugin (its hooks, its mod, its marketplace entry), or what the badges and the
-feed show. Update that doc in the same change. A file that starts drawing, keying or
-configuring something a user doc describes joins the `USER_VISIBLE` table in
-`crates/xtask/src/commands/docs_gate.rs` in the same change.
+Claude Code plugin (`/filetree`, its options, its hooks, its mod, its marketplace entry),
+or what the badges and the feed show. Update that doc in the same change. A file that
+starts drawing, keying or configuring something a user doc describes joins the
+`USER_VISIBLE` table in `crates/xtask/src/commands/docs_gate.rs` in the same change.
 
 Apply `docs-not-needed` only when the change leaves every user doc accurate (a refactor, a
 test-only edit inside a gated file, a typo no doc quotes), with

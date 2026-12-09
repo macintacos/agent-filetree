@@ -1,6 +1,6 @@
 {
   "name": "agent-filetree-claude",
-  "description": "The Claude Code plugin's Focus logic, tested with bun.",
+  "description": "The Claude Code plugin's Focus and companion-toggle logic, tested with bun.",
   "private": true,
   "type": "module",
   "devDependencies": {

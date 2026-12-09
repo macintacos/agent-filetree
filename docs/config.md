@@ -320,3 +320,17 @@ Keys are written in vim's notation, one string per key sequence:
 - `<lt>` is the `<` key, since a bare `<` opens a named key.
 - A control character typed into the string, such as a raw tab or escape, is an error:
   write it as a named key, such as `<Tab>` or `<Esc>`.
+
+## Plugin options
+
+The plugins take their options in each agent's own config, not in `config.toml`. For
+OpenCode, see [the reporter's options](../README.md#the-reporter).
+
+The Claude Code plugin takes three. Claude Code asks for them when you install the plugin
+and lists them in `/config`. An invalid value falls back to its default.
+
+| Option | Default | Values | What it does |
+| --- | --- | --- | --- |
+| `autoOpen` | `false` | `true`, `false` | opens the companion once, unfocused, when an interactive Claude Code starts (not in `claude -p` runs) |
+| `ratio` | `35` | a whole number from 1 to 99 | sets the companion's share of the pane's width, in percent |
+| `command` | `agent-filetree` | an absolute path or a name on the `PATH` Claude Code starts with | names the companion program `/filetree` runs |
