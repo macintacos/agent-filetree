@@ -229,13 +229,14 @@ server loads it from its own `opencode.jsonc` the same way.
 ## Fixtures
 
 Test fixtures live under `tests/fixtures/` at the repo root. They are recorded from real
-sessions, except `opencode/s1-activity.jsonl`, which is generated from the mapping rules,
-so scrub every one of home paths, user names, hostnames and other personal details before
-you commit it. `mise run preflight`'s scrub step fails on home paths, email addresses,
-`Authorization` headers, `password` values and git remote URLs in any file there,
-committed or not. Put your own names, handles and hostnames in `.scrub-patterns` at the
-root of the main checkout, one per line: the file is gitignored, every worktree reads it
-from there, and the check matches each line as a case-insensitive fixed string.
+sessions, except `opencode/s1-activity.jsonl`, generated from the mapping rules, and the
+hook half of `claude/activity.jsonl`, kept by hand to them, so scrub every one of home
+paths, user names, hostnames and other personal details before you commit it.
+`mise run preflight`'s scrub step fails on home paths, email addresses, `Authorization`
+headers, `password` values and git remote URLs in any file there, committed or not. Put
+your own names, handles and hostnames in `.scrub-patterns` at the root of the main
+checkout, one per line: the file is gitignored, every worktree reads it from there, and
+the check matches each line as a case-insensitive fixed string.
 
 `tests/fixtures/opencode/` holds the OpenCode event-stream (SSE) and control-lane
 recordings, the reference adapter's sample Activity and s1's expected Activity and the

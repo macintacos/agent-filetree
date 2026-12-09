@@ -53,7 +53,15 @@ const CONTEXT_DEBOUNCE: Duration = Duration::from_secs(1);
 const IMAGE_QUERY_TIMEOUT_MS: i32 = 500;
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        // clap exits 2 on a usage error, and exit 2 blocks Claude Code's tool call.
+        Err(e) if e.use_stderr() && env::args_os().nth(1).is_some_and(|arg| arg == "hook") => {
+            let _ = e.print();
+            return hook();
+        }
+        Err(e) => e.exit(),
+    };
     if let Some(Command::Hook) = cli.command {
         return hook();
     }

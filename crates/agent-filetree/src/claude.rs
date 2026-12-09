@@ -11,6 +11,7 @@ use std::time::{Duration, SystemTime};
 use agent_filetree_core::Activity;
 use serde::Deserialize;
 
+/// How long a session file may go untouched before `prune` deletes it.
 const STALE_AFTER: Duration = Duration::from_hours(7 * 24);
 
 /// A Claude Code session id that is safe as a file name: ASCII letters, digits, `-` and `_`.
@@ -33,12 +34,14 @@ impl TryFrom<String> for SessionId {
 }
 
 impl SessionId {
+    /// The id as Claude Code sent it.
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
     }
 }
 
+/// A session id holding something other than ASCII letters, digits, `-` and `_`.
 #[derive(Debug, thiserror::Error)]
 #[error("session id {0:?} is not a plain id")]
 pub struct InvalidSessionId(String);
@@ -104,7 +107,7 @@ fn open(path: &Path) -> io::Result<(File, Opened)> {
 ///
 /// # Errors
 ///
-/// When `dir` cannot be read.
+/// When `dir` or one of its entries cannot be read.
 pub fn prune(dir: &Path, now: SystemTime) -> io::Result<()> {
     for entry in fs::read_dir(dir)? {
         let path = entry?.path();

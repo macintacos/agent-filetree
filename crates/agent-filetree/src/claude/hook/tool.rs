@@ -1,5 +1,5 @@
 //! Maps `PreToolUse` to started, `PostToolUse` to succeeded and `PostToolUseFailure` to failed,
-//! joined by `tool_use_id`.
+//! each carrying `tool_use_id` as its call id.
 
 use std::path::PathBuf;
 
@@ -23,6 +23,7 @@ pub(super) const HANDLERS: &[Handler] = &[
     },
 ];
 
+/// A Claude Code tool the hook maps; any other name is `Other` and becomes an `other` Activity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tool {
     Read,
@@ -51,8 +52,11 @@ impl Tool {
 }
 
 /// One tool call as a payload describes it.
+#[derive(Debug)]
 struct Call<'a> {
     payload: &'a Payload,
+    id: &'a str,
+    name: &'a str,
     tool: Tool,
     subs: Vec<SubCommand>,
 }
@@ -60,10 +64,12 @@ struct Call<'a> {
 impl<'a> Call<'a> {
     /// `None` without a tool name, a tool-use id, or an absolute `cwd`.
     fn new(payload: &'a Payload) -> Option<Self> {
-        if payload.tool_use_id.is_none() || !payload.cwd.is_absolute() {
+        let id = payload.tool_use_id.as_deref()?;
+        let name = payload.tool_name.as_deref()?;
+        if !payload.cwd.is_absolute() {
             return None;
         }
-        let tool = Tool::parse(payload.tool_name.as_deref()?);
+        let tool = Tool::parse(name);
 
         let subs = payload.tool_input["command"]
             .as_str()
@@ -72,6 +78,8 @@ impl<'a> Call<'a> {
 
         Some(Self {
             payload,
+            id,
+            name,
             tool,
             subs,
         })
@@ -92,8 +100,8 @@ impl<'a> Call<'a> {
             parent_session_id: None,
             agent_id: payload.agent_id.clone(),
             agent_type: payload.agent_type.clone(),
-            call_id: payload.tool_use_id.clone().unwrap_or_default(),
-            tool: payload.tool_name.clone().unwrap_or_default(),
+            call_id: self.id.to_owned(),
+            tool: self.name.to_owned(),
             kind: self.kind(),
             write_kind: None,
             git_action: None,
@@ -171,7 +179,11 @@ fn succeeded(payload: &Payload, at: u64) -> Vec<Activity> {
         Tool::Bash => {
             let response = &payload.tool_response;
             let finish = Finish {
-                exited_cleanly: response["interrupted"] != true,
+                // Claude Code reports a non-zero exit as PostToolUseFailure, but a backgrounded
+                // call or a non-zero exit it calls success also arrives here.
+                exited_cleanly: response["interrupted"] != true
+                    && payload.tool_input["run_in_background"] != true
+                    && response["returnCodeInterpretation"].is_null(),
                 output: response["stdout"]
                     .as_str()
                     .unwrap_or_default()

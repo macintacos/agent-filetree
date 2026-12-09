@@ -1,4 +1,4 @@
-//! The companion's command-line flags.
+//! The companion's command-line flags and its `hook` subcommand.
 
 use std::path::PathBuf;
 
@@ -34,6 +34,7 @@ pub struct Cli {
     pub command: Option<Command>,
 }
 
+/// What to run instead of the tree.
 #[derive(Debug, Subcommand)]
 pub enum Command {
     /// Read one Claude Code hook payload on stdin and record the tool call it describes

@@ -480,10 +480,7 @@ fn write_kind(status: &Value) -> Option<WriteKind> {
     }
 }
 
-/// A succeeded `shell` call's Activities: one per write or git action it is known to have done,
-/// after the plain Activity at its workdir whenever none of those sits there, so the workdir is
-/// always rescanned. A commit counts when it printed its SHA; anything else only when the call
-/// exited `0` and that exit proves its sub-command ran.
+/// Reads a `shell` success's exit status and output text for [`shell::succeeded_activities`].
 fn shell_effects(event: &CallEvent, data: &Value) -> Vec<Activity> {
     let subs = event.sub_commands();
     let base = event.activity_of(Phase::Succeeded, Vec::new(), &subs);

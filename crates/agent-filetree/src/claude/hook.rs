@@ -19,18 +19,25 @@ pub struct Payload {
     pub hook_event_name: String,
     pub session_id: SessionId,
     pub cwd: PathBuf,
+    /// Tool events only.
     pub tool_name: Option<String>,
+    /// Tool events only.
     pub tool_use_id: Option<String>,
     #[serde(default)]
     pub tool_input: Value,
+    /// The tool's result; `PostToolUse` only.
     #[serde(default)]
     pub tool_response: Value,
+    /// The failure; `PostToolUseFailure` only.
     pub error: Option<String>,
+    /// Set only on a subagent's calls, which share the root's `session_id`.
     pub agent_id: Option<String>,
+    /// Set only on a subagent's calls, which share the root's `session_id`.
     pub agent_type: Option<String>,
 }
 
 /// One event's mapping, registered by the module that owns the event.
+#[derive(Debug)]
 struct Handler {
     /// The `hook_event_name` it handles.
     event: &'static str,
@@ -53,8 +60,8 @@ pub fn activities(payload: &Payload, at: u64) -> Vec<Activity> {
 }
 
 /// Parses `input` as a hook payload, maps it, and appends the Activity to its session's file
-/// under `state_home`; on creating that file, prunes stale ones. An event no handler maps
-/// writes nothing and needs no `state_home`.
+/// under `state_home`; on creating that file, prunes stale ones. A payload that maps to
+/// no Activity writes nothing and needs no `state_home`.
 ///
 /// # Errors
 ///

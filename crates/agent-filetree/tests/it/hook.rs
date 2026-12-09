@@ -144,6 +144,35 @@ fn maps_a_bash_commit_to_its_printed_sha() {
     assert_eq!(mapped[0].commit.as_deref(), Some("abc1234"));
 }
 
+fn assert_only_the_plain_succeeded_activity(mapped: &[Activity]) {
+    assert_eq!(mapped.len(), 1, "{mapped:?}");
+    assert_eq!(mapped[0].phase, Phase::Succeeded);
+    assert_eq!(mapped[0].git_action, None);
+    assert!(mapped[0].paths.is_empty(), "{mapped:?}");
+}
+
+#[test]
+fn a_backgrounded_bash_call_proves_no_effect() {
+    let mapped = map(post(
+        "Bash",
+        json!({ "command": "mkdir out && git commit -m x", "run_in_background": true }),
+        json!({ "stdout": "", "backgroundTaskId": "b1", "interrupted": false }),
+    ));
+
+    assert_only_the_plain_succeeded_activity(&mapped);
+}
+
+#[test]
+fn a_bash_exit_claude_code_reinterprets_proves_no_effect() {
+    let mapped = map(post(
+        "Bash",
+        json!({ "command": "mkdir out && grep -q x f" }),
+        json!({ "stdout": "", "interrupted": false, "returnCodeInterpretation": "No matches found" }),
+    ));
+
+    assert_only_the_plain_succeeded_activity(&mapped);
+}
+
 #[test]
 fn handle_writes_nothing_for_a_session_id_that_is_not_plain() {
     let state = tempfile::tempdir().unwrap();
@@ -195,9 +224,10 @@ impl Homes {
         }
     }
 
-    fn run_hook(&self, stdin: &[u8]) -> Output {
+    fn run_hook(&self, args: &[&str], stdin: &[u8]) -> Output {
         let mut child = Command::new(env!("CARGO_BIN_EXE_agent-filetree"))
             .arg("hook")
+            .args(args)
             .env("HOME", self.home.path())
             .env("XDG_STATE_HOME", self.state.path())
             .env("XDG_CONFIG_HOME", self.config.path())
@@ -228,11 +258,15 @@ fn the_hook_skips_startup_work_and_prints_nothing() {
     fs::write(&config, "not = [valid toml").unwrap();
     let payload = first_pre_tool_use();
 
-    let output = homes.run_hook(&serde_json::to_vec(&payload).unwrap());
+    let output = homes.run_hook(&[], &serde_json::to_vec(&payload).unwrap());
 
     assert!(output.status.success(), "{output:?}");
     assert_eq!(output.stdout, b"");
     assert_eq!(output.stderr, b"");
+    assert_one_started_activity(&homes, &payload);
+}
+
+fn assert_one_started_activity(homes: &Homes, payload: &Value) {
     let id = SessionId::try_from(payload["session_id"].as_str().unwrap().to_owned()).unwrap();
     let written = fs::read_to_string(session_file(&sessions_dir(homes.state.path()), &id)).unwrap();
     let written: Vec<Activity> = written
@@ -244,8 +278,20 @@ fn the_hook_skips_startup_work_and_prints_nothing() {
 }
 
 #[test]
+fn the_hook_exits_0_on_an_unexpected_argument() {
+    let homes = Homes::new();
+    let payload = first_pre_tool_use();
+
+    let output = homes.run_hook(&["--event", "pre"], &serde_json::to_vec(&payload).unwrap());
+
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"");
+    assert_one_started_activity(&homes, &payload);
+}
+
+#[test]
 fn the_hook_exits_0_on_a_bad_payload() {
-    let output = Homes::new().run_hook(b"not json");
+    let output = Homes::new().run_hook(&[], b"not json");
 
     assert!(output.status.success(), "{output:?}");
     assert_eq!(output.stdout, b"");
@@ -261,7 +307,7 @@ fn handling_a_pre_tool_use_payload_takes_under_100_ms() {
     let fastest = (0..3)
         .map(|_| {
             let start = Instant::now();
-            assert!(homes.run_hook(&payload).status.success());
+            assert!(homes.run_hook(&[], &payload).status.success());
             start.elapsed()
         })
         .min()

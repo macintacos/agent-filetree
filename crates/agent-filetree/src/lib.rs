@@ -1,7 +1,7 @@
 //! The agent-filetree companion's library: the models its terminal UI renders, the agent
 //! adapters that feed them, the theme tokens it draws with, the config and keymap it reads at
 //! startup, the watcher that reports outside changes, the launches that open a node outside
-//! it, the recent folders the jump picker offers, the git status and diffs it reads, and the
+//! it, the recent folders the jump picker offers, the git status and diffs it reads, the
 //! guard files that keep the agent from editing paths, and the Claude Code hook that records
 //! tool calls.
 
