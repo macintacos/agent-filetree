@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { stateDir } from "./channel.ts";
 import { contextFile, contextSection } from "./context.ts";
+
+type ContextVector =
+  | { stateHome: string; session: string; path: string; bytes: string; text: string }
+  | { stateHome: string; session: string; path: null };
 
 const alive = async () => true;
 const unreachable = async (): Promise<boolean> => {
@@ -33,13 +39,25 @@ describe("contextSection", () => {
   });
 });
 
-describe("contextFile", () => {
-  test("names the session's file under the claude folder", () => {
-    expect(contextFile("/s/agent-filetree", "abc-1_2")).toBe(
-      "/s/agent-filetree/claude/abc-1_2.context",
-    );
+describe("the context-file contract", () => {
+  test("matches the shared context-file vectors", async () => {
+    const url = new URL("../../tests/fixtures/contracts/context-files.jsonl", import.meta.url);
+    const vectors = readFileSync(url, "utf8")
+      .trim()
+      .split("\n")
+      .map((record) => JSON.parse(record) as ContextVector);
+    for (const vector of vectors) {
+      expect(contextFile(stateDir(vector.stateHome, ""), vector.session)).toBe(
+        vector.path ?? undefined,
+      );
+      if (vector.path !== null) {
+        expect((await contextSection(vector.bytes, alive))?.text).toBe(vector.text);
+      }
+    }
   });
+});
 
+describe("contextFile", () => {
   test("refuses an id that is not a plain id", () => {
     expect(contextFile("/s", "../x")).toBeUndefined();
     expect(contextFile("/s", "")).toBeUndefined();

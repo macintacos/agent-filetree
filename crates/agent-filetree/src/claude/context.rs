@@ -7,11 +7,12 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::PathBuf;
 
 use tokio::sync::{mpsc, watch};
+use tokio::task::spawn_blocking;
 
 use super::{SessionId, context_file};
 use crate::opencode::{ContextDone, ContextError, ContextJob};
 
-/// Writes the selection to the context file of one session at a time.
+/// Writes the context to the context file of one session at a time.
 #[derive(Debug)]
 pub struct ContextFile {
     sessions_dir: PathBuf,
@@ -19,6 +20,7 @@ pub struct ContextFile {
     held: Option<Held>,
 }
 
+/// The last put, which [`ContextFile::follow`] moves to a new shown session.
 #[derive(Debug)]
 struct Held {
     session: SessionId,
@@ -37,8 +39,11 @@ impl ContextFile {
         }
     }
 
-    /// Put: writes the selection to its session's file, then removes the file of any other
-    /// session holding it. Remove: removes the session's file. Returns the footer's outcomes.
+    /// Put: writes the context to its session's file, then removes the file of any other
+    /// session holding it. Remove: removes the session's file and the held context's, since
+    /// a clear drops the held context whichever session it names. Returns the footer's
+    /// outcomes. Any failure answers `Failed(Write)` and leaves the files and the held
+    /// context as they were.
     pub fn apply(&mut self, job: ContextJob) -> Vec<ContextDone> {
         match job {
             ContextJob::Put {
@@ -50,7 +55,7 @@ impl ContextFile {
         }
     }
 
-    /// Moves the held selection to `session`'s file when it names another session.
+    /// Moves the held context to `session`'s file when it names another session.
     pub fn follow(&mut self, session: &str) -> Vec<ContextDone> {
         let Some(held) = &self.held else {
             return Vec::new();
@@ -70,7 +75,8 @@ impl ContextFile {
         };
 
         let new = context_file(&self.sessions_dir, &session);
-        // keep in sync with plugins/claude/context.ts
+        // keep in sync with plugins/claude/context.ts;
+        // tests/fixtures/contracts/context-files.jsonl pins it
         let bytes = format!("{}\n{text}", self.pid);
         if let Err(error) = DirBuilder::new()
             .recursive(true)
@@ -112,21 +118,48 @@ impl ContextFile {
             return vec![ContextDone::Failed(ContextError::Write)];
         };
 
-        if let Err(error) = remove_file(context_file(&self.sessions_dir, &session)) {
-            tracing::warn!(%error, "context file not removed");
-            return vec![ContextDone::Failed(ContextError::Write)];
-        }
-        if self
-            .held
-            .as_ref()
-            .is_some_and(|held| held.session == session)
+        let mut sessions = vec![session];
+        if let Some(held) = &self.held
+            && held.session != sessions[0]
         {
-            self.held = None;
+            sessions.push(held.session.clone());
         }
 
-        vec![ContextDone::Cleared {
-            session: session.as_str().to_owned(),
-        }]
+        for session in &sessions {
+            if let Err(error) = remove_file(context_file(&self.sessions_dir, session)) {
+                tracing::warn!(%error, "context file not removed");
+                return vec![ContextDone::Failed(ContextError::Write)];
+            }
+        }
+        self.held = None;
+
+        sessions
+            .into_iter()
+            .map(|session| ContextDone::Cleared {
+                session: session.as_str().to_owned(),
+            })
+            .collect()
+    }
+
+    /// Removes the held context's file and forgets it.
+    pub fn release(&mut self) {
+        let Some(held) = self.held.take() else {
+            return;
+        };
+        if let Err(error) = remove_file(context_file(&self.sessions_dir, &held.session)) {
+            tracing::debug!(%error, "context file not removed on release");
+        }
+    }
+}
+
+/// Releases the writer's held context when the task that owns it ends or is aborted.
+struct Releasing(Option<ContextFile>);
+
+impl Drop for Releasing {
+    fn drop(&mut self) {
+        if let Some(file) = &mut self.0 {
+            file.release();
+        }
     }
 }
 
@@ -137,36 +170,54 @@ fn remove_file(path: PathBuf) -> io::Result<()> {
     }
 }
 
-/// Runs until `jobs` or `shown` closes: applies each job, then moves the held selection to
-/// the session `shown` names, sending every outcome on `done`.
+/// Runs until `jobs` or `shown` closes: applies each job, then moves the held context to
+/// the session `shown` names, sending every outcome on `done`. The file I/O runs on the
+/// blocking pool, and the held context's file is removed when the task ends or is aborted.
+///
+/// # Panics
+///
+/// When the blocking file I/O panics; the panic is resumed here.
 pub async fn write_context(
-    mut file: ContextFile,
+    file: ContextFile,
     mut jobs: watch::Receiver<Option<ContextJob>>,
     mut shown: watch::Receiver<Option<String>>,
     done: mpsc::Sender<ContextDone>,
 ) {
+    let mut guard = Releasing(Some(file));
     loop {
-        let mut outcomes = tokio::select! {
+        let job = tokio::select! {
             changed = jobs.changed() => {
                 if changed.is_err() {
                     return;
                 }
-                let job = jobs.borrow_and_update().clone();
-                job.map_or_else(Vec::new, |job| file.apply(job))
+                jobs.borrow_and_update().clone()
             }
             changed = shown.changed() => {
                 if changed.is_err() {
                     return;
                 }
-                Vec::new()
+                None
             }
         };
-
-        // ponytail: writes inline on the loop; move to spawn_blocking if a frame stalls on a slow disk.
         let session = shown.borrow_and_update().clone();
-        if let Some(session) = session {
-            outcomes.extend(file.follow(&session));
-        }
+
+        let mut file = guard
+            .0
+            .take()
+            .expect("the writer holds its file between wake-ups");
+        let (file, outcomes) = match spawn_blocking(move || {
+            let mut outcomes = job.map_or_else(Vec::new, |job| file.apply(job));
+            if let Some(session) = session {
+                outcomes.extend(file.follow(&session));
+            }
+            (file, outcomes)
+        })
+        .await
+        {
+            Ok(done) => done,
+            Err(error) => std::panic::resume_unwind(error.into_panic()),
+        };
+        guard.0 = Some(file);
 
         for outcome in outcomes {
             if done.send(outcome).await.is_err() {

@@ -1,5 +1,6 @@
 //! The per-session Activity files Claude Code's hook writes and the companion follows;
-//! [`follower`] tails the file of the session the pane's Focus names.
+//! [`follower`] tails the file of the session the pane's Focus names; [`context`] writes the
+//! context file the plugin's mod adds to each turn.
 
 pub mod context;
 pub mod follower;
@@ -73,6 +74,8 @@ pub fn session_file(dir: &Path, session: &SessionId) -> PathBuf {
 /// `<dir>/<session>.context`.
 #[must_use]
 pub fn context_file(dir: &Path, session: &SessionId) -> PathBuf {
+    // keep in sync with plugins/claude/context.ts; tests/fixtures/contracts/context-files.jsonl
+    // pins it
     dir.join(format!("{}.context", session.as_str()))
 }
 

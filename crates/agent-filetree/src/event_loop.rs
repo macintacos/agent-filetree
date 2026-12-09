@@ -56,7 +56,8 @@ impl Workers {
     /// Queues what `app` asked for since the last call: the tree's new scans, the preview's
     /// file, the name search's new walk, the content search's job and the recent-folder work,
     /// points the watcher at the folders whose listings show, and queues the launch and the
-    /// context send or clear a key asked for.
+    /// context send or clear a key asked for, and tells the context sinks which session
+    /// shows.
     fn submit(&mut self, app: &mut App) {
         // ponytail: walks every visible row per redraw; queue jobs where rows change if slow.
         for job in app.take_scan_requests() {
@@ -283,7 +284,9 @@ pub fn spawn_followed(
 #[derive(Debug)]
 pub struct ContextConfig {
     pub service_file: PathBuf,
+    /// Where the Claude Code context files go.
     pub sessions_dir: PathBuf,
+    /// How long `OpenCode` sends rest before the latest goes out; Claude Code writes at once.
     pub debounce: Duration,
     /// The agent the pane's Focus names; `OpenCode` without `--pane`.
     pub agent: watch::Receiver<Agent>,
@@ -291,7 +294,7 @@ pub struct ContextConfig {
     pub pid: u32,
 }
 
-/// Routes context jobs to the sink of the agent the pane focuses.
+/// Routes context jobs, and the shown session, to the sink of the agent the pane focuses.
 #[derive(Debug)]
 pub struct ContextSinks {
     agent: watch::Receiver<Agent>,
@@ -301,7 +304,6 @@ pub struct ContextSinks {
 }
 
 impl ContextSinks {
-    /// Hands `job` to the sink of the agent the pane focuses.
     fn send(&self, job: ContextJob) {
         match *self.agent.borrow() {
             Agent::Opencode => self.opencode.send_replace(Some(job)),

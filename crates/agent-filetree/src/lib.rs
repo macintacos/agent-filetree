@@ -73,7 +73,9 @@ pub fn write_atomic(file: &Path, contents: &[u8]) -> io::Result<()> {
 ///
 /// # Errors
 ///
-/// Any I/O error creating the folder, writing the temp file or renaming it.
+/// Any I/O error creating the folder, writing the temp file or renaming it; the temp file is
+/// removed. The folder gets the default mode; create a private folder first, as
+/// `ContextFile` does.
 pub fn write_atomic_mode(file: &Path, contents: &[u8], mode: u32) -> io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
 

@@ -54,7 +54,7 @@ export const register: Register = (on, options) => {
 
   on("prompt.compose", async ($, e, next) => {
     const result = await next(e);
-    const section = await selection($);
+    const section = await readContext($);
     return section ? { ...result, sections: [...result.sections, section] } : result;
   });
 
@@ -161,20 +161,19 @@ async function publish($: EngineInterface, sessionId: string, change: Change): P
   }
 }
 
-/** The companion's selection for this session as a system-prompt section; undefined when there is none; never throws. */
-async function selection($: EngineInterface): Promise<Section | undefined> {
+/** The companion's context for this session as a system-prompt section; undefined when there is none; never throws. */
+async function readContext($: EngineInterface): Promise<Section | undefined> {
   try {
     const dir = stateDir(await $.env.get("XDG_STATE_HOME"), (await $.env.get("HOME")) ?? "");
     const path = contextFile(dir, await $.session.id());
-    if (!path) return undefined;
+    if (!path || !(await $.fs.exists(path))) return undefined;
 
-    const raw = await $.fs.read(path).catch(() => undefined);
     return await contextSection(
-      raw,
+      await $.fs.read(path),
       async (pid) => (await $.process.run(["kill", "-0", String(pid)])).exitCode === 0,
     );
   } catch (error) {
-    $.ui.log(`agent-filetree: reading the selection failed: ${String(error)}`, { to: "debug" });
+    $.ui.log(`agent-filetree: reading the context file failed: ${String(error)}`, { to: "debug" });
     return undefined;
   }
 }

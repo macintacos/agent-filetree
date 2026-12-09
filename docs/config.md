@@ -200,9 +200,9 @@ hold Shift while dragging in most terminals, or Option in iTerm2.
 
 `a` sends the marked paths, or else the cursor row's, to the focused session, OpenCode or
 Claude Code, as context the agent sees on its next turn, and `A` removes it. For Claude
-Code the companion writes the selection to the session's context file, which the plugin
-adds to every turn's system prompt while this companion runs; when the pane moves to a new
-session on `/clear` or `/resume`, the selection moves with it. While the focused session
+Code the companion writes the context to the session's context file, which the plugin adds
+to every turn's system prompt while this companion runs; when the pane moves to a new
+session on `/clear` or `/resume`, the context moves with it. While the focused session
 holds context sent from this companion, the footer shows "context: N files". When a send
 or clear fails, the footer says why: "no session to send context to" on the home screen,
 or "context not updated:" followed by "OpenCode isn't running", "can't reach OpenCode",

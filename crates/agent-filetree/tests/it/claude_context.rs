@@ -2,10 +2,12 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
-use agent_filetree::claude;
 use agent_filetree::claude::context::{ContextFile, write_context};
+use agent_filetree::claude::{self, SessionId};
 use agent_filetree::opencode::{ContextDone, ContextError, ContextJob, context_entry};
 use tokio::sync::{mpsc, watch};
+
+use crate::support::lines;
 
 const PID: u32 = 4242;
 
@@ -114,7 +116,7 @@ fn a_remove_without_a_file_clears() {
 }
 
 #[test]
-fn follow_moves_the_selection_to_the_new_session() {
+fn follow_moves_the_context_to_the_new_session() {
     let (_temp, dir, mut file) = setup();
     file.apply(put("s1", "one"));
     let bytes = fs::read(dir.join("s1.context")).unwrap();
@@ -159,7 +161,7 @@ fn a_sessions_dir_under_a_regular_file_fails() {
 }
 
 #[test]
-fn a_failed_put_keeps_the_held_selection() {
+fn a_failed_put_keeps_the_held_context() {
     let (_temp, dir, mut file) = setup();
     file.apply(put("s1", "one"));
 
@@ -202,8 +204,115 @@ async fn write_context_applies_jobs_and_follows_the_shown_session() {
 }
 
 #[test]
-#[ignore = "live: mise run test claude runs it before its selection turn"]
-fn writes_the_selection_for_a_live_turn() {
+fn a_remove_for_another_session_clears_the_held_context_too() {
+    let (_temp, dir, mut file) = setup();
+    file.apply(put("s1", "one"));
+
+    let done = file.apply(ContextJob::Remove {
+        session: "s2".into(),
+    });
+
+    assert_eq!(done, [cleared("s2"), cleared("s1")]);
+    assert_eq!(file.follow("s2"), []);
+    assert_eq!(names(&dir), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn write_context_puts_a_raced_job_in_the_shown_session() {
+    let (_temp, dir, file) = setup();
+    let (jobs_tx, jobs) = watch::channel(None);
+    let (shown_tx, shown) = watch::channel(None);
+    shown_tx.send_replace(Some("s2".to_owned()));
+    jobs_tx.send_replace(Some(put("s1", "one")));
+    let (done_tx, mut done) = mpsc::channel(8);
+    let _task = tokio::spawn(write_context(file, jobs, shown, done_tx));
+
+    while done.recv().await.unwrap() != attached("s2") {}
+
+    assert_eq!(names(&dir), ["s2.context"]);
+}
+
+async fn put_through_the_writer() -> (
+    tempfile::TempDir,
+    PathBuf,
+    watch::Sender<Option<ContextJob>>,
+    watch::Sender<Option<String>>,
+    tokio::task::JoinHandle<()>,
+) {
+    let (temp, dir, file) = setup();
+    let (jobs_tx, jobs) = watch::channel(None);
+    let (shown_tx, shown) = watch::channel(None);
+    let (done_tx, mut done) = mpsc::channel(8);
+    let task = tokio::spawn(write_context(file, jobs, shown, done_tx));
+
+    jobs_tx.send_replace(Some(put("s1", "one")));
+    assert_eq!(done.recv().await.unwrap(), attached("s1"));
+    assert_eq!(names(&dir), ["s1.context"]);
+
+    (temp, dir, jobs_tx, shown_tx, task)
+}
+
+#[tokio::test]
+async fn the_writer_removes_its_file_when_its_jobs_close() {
+    let (_temp, dir, jobs_tx, _shown_tx, task) = put_through_the_writer().await;
+
+    drop(jobs_tx);
+    task.await.unwrap();
+
+    assert_eq!(names(&dir), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn the_writer_removes_its_file_when_aborted() {
+    let (_temp, dir, _jobs_tx, _shown_tx, task) = put_through_the_writer().await;
+
+    task.abort();
+    assert!(task.await.unwrap_err().is_cancelled());
+
+    assert_eq!(names(&dir), Vec::<String>::new());
+}
+
+#[test]
+fn writes_every_context_file_contract_case() {
+    for case in lines(include_str!(
+        "../../../../tests/fixtures/contracts/context-files.jsonl"
+    )) {
+        let temp = tempfile::tempdir().unwrap();
+        let state = temp.path().to_str().unwrap();
+        let home = |path: &str| PathBuf::from(path.replacen("/s", state, 1));
+        let dir = claude::sessions_dir(&home(case["stateHome"].as_str().unwrap()));
+        let session = case["session"].as_str().unwrap().to_owned();
+
+        let Some(path) = case["path"].as_str() else {
+            assert!(SessionId::try_from(session).is_err(), "{}", case["case"]);
+            continue;
+        };
+        let id = SessionId::try_from(session.clone()).unwrap();
+        assert_eq!(
+            claude::context_file(&dir, &id),
+            home(path),
+            "{}",
+            case["case"]
+        );
+
+        let pid = u32::try_from(case["pid"].as_u64().unwrap()).unwrap();
+        ContextFile::new(dir, pid).apply(ContextJob::Put {
+            session,
+            text: case["text"].as_str().unwrap().into(),
+            files: 1,
+        });
+        assert_eq!(
+            fs::read_to_string(home(path)).unwrap(),
+            case["bytes"].as_str().unwrap(),
+            "{}",
+            case["case"]
+        );
+    }
+}
+
+#[test]
+#[ignore = "live: mise run test claude runs it before its context turn"]
+fn writes_the_context_for_a_live_turn() {
     let var = |name| env::var(name).expect("run it through mise run test claude");
     let state = PathBuf::from(var("AGENT_FILETREE_CLAUDE_STATE_HOME"));
     let session = var("AGENT_FILETREE_CLAUDE_SESSION");

@@ -15,7 +15,7 @@ use super::{Client, ServiceFile};
 /// The instructions-entry key every send replaces and every clear removes.
 pub const CONTEXT_KEY: &str = "agent-filetree";
 
-/// A change to a session's entry for [`send_context`] to make.
+/// A change to a session's context for its agent's sink to make.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ContextJob {
     /// Put `text`, which lists `files` paths, as the session's entry.
@@ -31,9 +31,9 @@ pub enum ContextJob {
 /// How a [`ContextJob`] ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ContextDone {
-    /// The session's entry now lists `files` paths.
+    /// The session's context now lists `files` paths.
     Attached { session: String, files: usize },
-    /// The session holds no entry under [`CONTEXT_KEY`].
+    /// The session holds no context from this companion.
     Cleared { session: String },
     /// Nothing changed; the session keeps whatever entry it had.
     Failed(ContextError),
@@ -48,7 +48,7 @@ pub enum ContextError {
     Unreachable,
     /// The service answered with this non-2xx status.
     Status(u16),
-    /// The Claude Code context file could not be written or removed.
+    /// The Claude Code context file could not be written or removed, or the session id is not a plain id.
     Write,
 }
 
