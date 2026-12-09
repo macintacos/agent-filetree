@@ -225,12 +225,19 @@ A mod has no Node APIs and imports only files inside its plugin, so `channel.ts`
 Rust's `channel_paths` rather than importing the reporter's: `TextEncoder` for byte
 length, `crypto.subtle` for the hash, `/` joins.
 `tests/fixtures/contracts/pane-channels.jsonl` pins the port, as it pins the reporter's.
-`focus.ts` and `channel.ts` are pure and carry `bun test` files; `register.ts` is the
-shell. `tsconfig.json` includes only the root `*.ts` files, because the `claude-code`
-module `register.ts` imports types from exists only inside the engine;
+`focus.ts`, `channel.ts` and `companion.ts` are pure and carry `bun test` files;
+`register.ts` is the shell. `tsconfig.json` includes only the root `*.ts` files, because
+the `claude-code` module `register.ts` imports types from exists only inside the engine;
 `claude plugin validate` checks `hooks/` instead. An interactive
 `claude --plugin-dir plugins/claude` lays the engine's types into `.claude-plugin/types/`,
 which is gitignored.
+
+`companion.ts` ports the reporter's toggle and is pure. In `session.start`, after
+publishing the Focus, `register.ts` registers `/filetree` as `immediate` and answers it in
+a `command.run` hook, with no model turn. The companion's block id and `autoOpened` live
+in `$.state`, which survives the reload a `/config` change causes, declared by the
+`types/index.d.ts` contract that `plugin.json` names. Options come from `userConfig`.
+Outside Rex the command answers that it needs Rex.
 
 ## Companion: `crates/agent-filetree`
 

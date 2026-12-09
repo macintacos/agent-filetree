@@ -104,6 +104,20 @@ yet, so they change nothing.
 | `preview.position` | `"auto"` | `auto` (beside the tree at 100 columns or wider, below otherwise), `below`, `beside` | `src/preview.rs` |
 | `editor.command` | `"nvim"` | a program's name or path, never blank, passed as one argument and never split, as `<command> [+<line>] <file>` in a Rex split; Rex starts it with your login shell's environment, so it must be on that `PATH`; put arguments in a wrapper script | `src/launch.rs` |
 
+## Plugin options
+
+The plugins take their options in each agent's own config, not in `config.toml`. For
+OpenCode, see [the reporter's options](../README.md#the-reporter).
+
+The Claude Code plugin takes three. Claude Code asks for them when you install the plugin
+and lists them in `/config`. An invalid value falls back to its default.
+
+| Option | Default | Values | What it does |
+| --- | --- | --- | --- |
+| `autoOpen` | `false` | `true`, `false` | opens the companion once, unfocused, when Claude Code starts |
+| `ratio` | `35` | an integer from 1 to 99 | sets the companion's share of the pane's width, in percent |
+| `command` | `agent-filetree` | an absolute path or a name on the `PATH` Claude Code starts with | names the companion program `/filetree` runs |
+
 ## Key actions
 
 A key action is something the companion does when its keys are pressed. Each action has
