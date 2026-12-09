@@ -696,6 +696,7 @@ mod tests {
                 .map(|path| agent_filetree_core::GuardPath::try_from(path.to_owned()).unwrap())
                 .into_iter()
                 .collect(),
+            case: agent_filetree::guards::paths::PathCase::Sensitive,
         };
         let flash = Path::new(test_fs::ROOT).join("README.md");
         let marks = Marks::default();

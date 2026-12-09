@@ -70,7 +70,7 @@ support is post-MVP ([EXC-2501](https://linear.app/macintacos/issue/EXC-2501)) (
 | **adapted** | F29 | Diff | **adapted** | EXC-2488 |
 | **done** | F30 | Open files, `t` shell | **same** | EXC-2493 |
 | **done** | F31 | Quick Look | **same** | EXC-2493 |
-| **adapted** | F32 | Guards | Same server part; RPC from client / **adapted** | EXC-2465, EXC-2491 |
+| **adapted** | F32 | Guards | Same server part; RPC from client / **adapted** | EXC-2465, EXC-2491; post-MVP ([EXC-2585](https://linear.app/macintacos/issue/EXC-2585)) |
 | **deferred** | F33 | Outside-repo writes | Own footer badge; toast via reporter / **adapted** | post-MVP ([EXC-2506](https://linear.app/macintacos/issue/EXC-2506), [EXC-2505](https://linear.app/macintacos/issue/EXC-2505)) |
 | **adapted** | F34 | Vim keys and sorting | Own handler / **adapted** | EXC-2474 |
 | **done** | F35 | `?` overlay | **same** | EXC-2474 |

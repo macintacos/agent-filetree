@@ -137,9 +137,16 @@ the clone's marketplace inside Claude Code:
 ```
 
 Its hooks run `agent-filetree hook`, so `agent-filetree` must be on the `PATH` Claude Code
-starts with. Update the binary before you install or update the plugin: an
-`agent-filetree` without the `hook` subcommand exits 2, which the plugin turns into a hook
-error on every tool call, recording nothing.
+starts with.
+
+The plugin also enforces the guards you set with `x`: it denies Claude Code's Edit, Write
+and NotebookEdit calls under a guarded path or in the guard directory, and asks before a
+Bash command that names one. If the guard hook can't run, because `agent-filetree` is
+missing, crashes, takes over 5 seconds or is too old to know `hook`, Claude Code blocks
+the call and shows the hook's error. The hook runs before every tool, so that blocks every
+call, reads included. Update `agent-filetree` before you install or update the plugin.
+Guards don't catch a Bash command that builds a path at run time (a variable, a glob, or
+`cd` then a relative path), or MCP tools that write files.
 
 The plugin gives you `/filetree`. It opens the companion to the right of the Claude Code
 pane, focused, at 35% of its width, in Claude Code's folder, or focuses the companion when
@@ -198,8 +205,10 @@ exist yet. A run without `--pane` follows OpenCode only.
 `agent-filetree hook` records Claude Code's tool calls. It reads one Claude Code hook
 payload on stdin and appends what the tool call did to
 `$XDG_STATE_HOME/agent-filetree/claude/<session_id>.jsonl` (`~/.local/state` when
-`XDG_STATE_HOME` is unset). It prints nothing and always exits 0. The Claude Code plugin
-registers it; the companion reads them.
+`XDG_STATE_HOME` is unset). It always exits 0. On a `PreToolUse` call a guard covers, it
+prints Claude Code's permission decision, `deny` for an edit or `ask` for a Bash command;
+otherwise it prints nothing. The Claude Code plugin registers it; the companion reads
+them.
 
 ## Keys
 

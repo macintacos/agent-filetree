@@ -155,6 +155,10 @@ them before live events.
 - **Protect the guard directory.** Deny edits and ask before shell commands naming it or
   its parent, even with no guards set, always folding case, so the agent cannot switch
   guards off.
+- **Keep the Rust port in step.** `crates/agent-filetree/src/guards/paths.rs` and
+  `decide.rs` port `paths.ts` and `decide.ts` for the Claude Code hook. The plugin is the
+  specification: a change to either side updates
+  `tests/fixtures/contracts/guard-decisions.jsonl`.
 - **Send marked paths as an instructions entry.** The companion keeps one entry per
   session under the fixed key `agent-filetree`. It reads the service file on every send,
   so a restarted service's port and password are picked up. Each change adds a message to

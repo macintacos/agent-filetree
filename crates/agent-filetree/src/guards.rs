@@ -1,16 +1,19 @@
-//! Guards: the worktree paths the guards plugin keeps the agent from editing, read from and
-//! written to the worktree's guard file.
+//! Guards: the worktree paths that the guards plugin and the Claude Code hook keep the agent
+//! from editing, read from and written to the worktree's guard file.
+
+pub mod decide;
+pub mod paths;
 
 use std::collections::BTreeSet;
-use std::ffi::OsStr;
 use std::fs;
 use std::io;
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use agent_filetree_core::{GuardFile, GuardPath, repo_key};
 
 use crate::git_status::GitRunner;
+use decide::GuardList;
+use paths::PathCase;
 
 /// One tree root's guards: where its file is and what it guards.
 // ponytail: the file is re-read on every toggle and re-root, never watched; watch it if
@@ -25,6 +28,8 @@ pub struct Guards {
     pub file: PathBuf,
     /// The file's entries, as written.
     pub paths: BTreeSet<GuardPath>,
+    /// How the worktree's volume compares names.
+    pub case: PathCase,
 }
 
 /// Whether a path is guarded: by its own entry, or by a folder above it.
@@ -59,6 +64,7 @@ pub enum GuardError {
 pub struct GuardToggle {
     pub file: PathBuf,
     pub entries: Vec<GuardPath>,
+    pub case: PathCase,
 }
 
 impl Guards {
@@ -70,10 +76,10 @@ impl Guards {
         GuardPath::try_from(relative.to_str()?.to_owned()).ok()
     }
 
-    /// `Own` when `path`'s entry is listed, `Inherited` when an entry is a whole-segment
-    /// prefix of it (`src` covers `src/a`, never `srcx`).
-    // ponytail: an entry differing from the on-disk name only by case or Unicode form shows
-    // no lock, though the plugin honours it.
+    /// `Own` when a listed path and `path`'s entry cover each other, `Inherited` when one
+    /// covers the entry (`src` covers `src/a`, never `srcx`), compared under [`paths::covers`].
+    // ponytail: guards compare lexically, so a guarded symlink's target shows no lock though
+    // the hook and the plugin deny it; realpath the guards at `open` if that matters.
     #[must_use]
     pub fn coverage(&self, path: &Path) -> Coverage {
         if self.paths.is_empty() {
@@ -83,13 +89,19 @@ impl Guards {
             return Coverage::Unguarded;
         };
 
-        if self.paths.contains(&entry) {
-            Coverage::Own
-        } else if entry
-            .as_str()
-            .match_indices('/')
-            .any(|(i, _)| self.paths.contains(&entry.as_str()[..i]))
+        if self
+            .paths
+            .iter()
+            .any(|guard| same_path(guard, &entry, self.case))
         {
+            Coverage::Own
+        } else if self.paths.iter().any(|guard| {
+            paths::covers(
+                Path::new(guard.as_str()),
+                Path::new(entry.as_str()),
+                self.case,
+            )
+        }) {
             Coverage::Inherited
         } else {
             Coverage::Unguarded
@@ -97,13 +109,31 @@ impl Guards {
     }
 }
 
+/// The guard directory, relative to the state home.
+// keep in sync with GUARD_SUBDIR in plugins/opencode/guards/guard-file.ts and GUARDS_DIR in
+// crates/xtask/src/harness.rs
+pub const GUARD_SUBDIR: &str = "agent-filetree/guards";
+
+/// `<state_home>/agent-filetree/guards`.
+#[must_use]
+pub fn guard_dir(state_home: &Path) -> PathBuf {
+    state_home.join(GUARD_SUBDIR)
+}
+
 /// `<state_home>/agent-filetree/guards/<repo_key(worktree_root)>.json`.
 #[must_use]
 pub fn guard_file(state_home: &Path, worktree_root: &str) -> PathBuf {
-    // keep in sync with GUARD_SUBDIR in plugins/opencode/guards/guard-file.ts
-    state_home
-        .join("agent-filetree/guards")
-        .join(format!("{}.json", repo_key(worktree_root)))
+    guard_dir(state_home).join(format!("{}.json", repo_key(worktree_root)))
+}
+
+/// The guard `file`'s entries (none when it is missing), or `<file>: <reason>` when it is
+/// unreadable or invalid.
+#[must_use]
+pub fn list(file: &Path) -> GuardList {
+    match load(file) {
+        Ok(paths) => GuardList::Paths(paths.into_iter().collect()),
+        Err((_, reason)) => GuardList::Invalid(format!("{}: {reason}", file.display())),
+    }
 }
 
 /// Finds `dir`'s worktree root with `git rev-parse --show-toplevel` (realpathed), or `dir`'s
@@ -119,20 +149,10 @@ pub fn open(dir: &Path, state_home: &Path, git: GitRunner) -> Result<Guards, Gua
         GuardError::Unavailable
     })?;
 
-    // keep in sync with worktreeRoot in plugins/opencode/guards/paths.ts
-    let root = match git(dir, &["rev-parse", "--show-toplevel"]) {
-        Ok(output) => {
-            let toplevel = output.strip_suffix(b"\n").unwrap_or(&output);
-            fs::canonicalize(OsStr::from_bytes(toplevel)).map_err(|error| {
-                tracing::warn!(%error, "resolving the worktree root");
-                GuardError::Unavailable
-            })?
-        }
-        Err(error) => {
-            tracing::debug!(%error, "no git worktree; guarding the folder itself");
-            canonical_dir.clone()
-        }
-    };
+    let root = paths::worktree_root(dir, git, |path| fs::canonicalize(path)).map_err(|error| {
+        tracing::warn!(%error, "resolving the worktree root");
+        GuardError::Unavailable
+    })?;
 
     let Some(root_str) = root.to_str() else {
         tracing::warn!(root = %root.display(), "the worktree root is not UTF-8");
@@ -158,6 +178,7 @@ pub fn open(dir: &Path, state_home: &Path, git: GitRunner) -> Result<Guards, Gua
         prefix,
         file,
         paths,
+        case: paths::volume_case(&root),
     })
 }
 
@@ -174,7 +195,7 @@ pub fn open(dir: &Path, state_home: &Path, git: GitRunner) -> Result<Guards, Gua
 // ponytail: two companions racing a toggle lose one (last rename wins); lock the file if
 // guards go missing.
 pub fn toggle(job: &GuardToggle) -> Result<(BTreeSet<GuardPath>, Change), GuardError> {
-    let (paths, change) = toggled(read(&job.file)?, &job.entries);
+    let (paths, change) = toggled(read(&job.file)?, &job.entries, job.case);
 
     let updated = GuardFile {
         paths: paths.iter().cloned().collect(),
@@ -190,35 +211,52 @@ pub fn toggle(job: &GuardToggle) -> Result<(BTreeSet<GuardPath>, Change), GuardE
 
 /// The entries in the guard `file`; none when it is missing.
 fn read(file: &Path) -> Result<BTreeSet<GuardPath>, GuardError> {
+    load(file).map_err(|(kind, reason)| {
+        tracing::warn!(error = %reason, file = %file.display(), "reading the guard file");
+        kind
+    })
+}
+
+fn load(file: &Path) -> Result<BTreeSet<GuardPath>, (GuardError, String)> {
     let contents = match fs::read(file) {
         Ok(contents) => contents,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(BTreeSet::new()),
-        Err(error) => {
-            tracing::warn!(%error, file = %file.display(), "reading the guard file");
-            return Err(GuardError::Unavailable);
-        }
+        Err(error) => return Err((GuardError::Unavailable, error.to_string())),
     };
 
-    let parsed = serde_json::from_slice::<GuardFile>(&contents).map_err(|error| {
-        tracing::warn!(%error, file = %file.display(), "the guard file is invalid");
-        GuardError::Invalid
-    })?;
+    let parsed = serde_json::from_slice::<GuardFile>(&contents)
+        .map_err(|error| (GuardError::Invalid, error.to_string()))?;
 
     Ok(parsed.paths.into_iter().collect())
 }
 
 /// Guards every entry unless all are already guarded, then unguards them all.
-fn toggled(mut paths: BTreeSet<GuardPath>, entries: &[GuardPath]) -> (BTreeSet<GuardPath>, Change) {
-    if entries.iter().all(|entry| paths.contains(entry)) {
-        let removed = entries.iter().filter(|entry| paths.remove(*entry)).count();
+fn toggled(
+    mut paths: BTreeSet<GuardPath>,
+    entries: &[GuardPath],
+    case: PathCase,
+) -> (BTreeSet<GuardPath>, Change) {
+    let listed = |paths: &BTreeSet<GuardPath>, entry: &GuardPath| {
+        paths.iter().any(|path| same_path(path, entry, case))
+    };
+    if entries.iter().all(|entry| listed(&paths, entry)) {
+        let before = paths.len();
+        paths.retain(|path| !entries.iter().any(|entry| same_path(path, entry, case)));
+        let removed = before - paths.len();
         (paths, Change::Unguarded(removed))
     } else {
         let added = entries
             .iter()
-            .filter(|entry| paths.insert((*entry).clone()))
+            .filter(|entry| !listed(&paths, entry) && paths.insert((*entry).clone()))
             .count();
         (paths, Change::Guarded(added))
     }
+}
+
+/// Whether `a` and `b` name the same path under `case`.
+fn same_path(a: &GuardPath, b: &GuardPath, case: PathCase) -> bool {
+    let (a, b) = (Path::new(a.as_str()), Path::new(b.as_str()));
+    paths::covers(a, b, case) && paths::covers(b, a, case)
 }
 
 #[cfg(test)]
@@ -243,12 +281,47 @@ mod tests {
             prefix: PathBuf::from("sub"),
             file: PathBuf::from("/state/guards.json"),
             paths: set(paths),
+            case: PathCase::Sensitive,
         }
     }
 
     #[test]
+    fn coverage_folds_case_on_an_insensitive_volume() {
+        let row = Path::new("/w/sub/src/a.rs");
+        let sensitive = guards(&["Sub/SRC"]);
+        let insensitive = Guards {
+            case: PathCase::Insensitive,
+            ..sensitive.clone()
+        };
+
+        assert_eq!(insensitive.coverage(row), Coverage::Inherited);
+        assert_eq!(sensitive.coverage(row), Coverage::Unguarded);
+    }
+
+    #[test]
+    fn coverage_matches_nfc_and_nfd() {
+        let sensitive = guards(&["sub/caf\u{e9}"]);
+        let insensitive = Guards {
+            case: PathCase::Insensitive,
+            ..sensitive.clone()
+        };
+        let row = Path::new("/w/sub/cafe\u{301}");
+
+        assert_eq!(sensitive.coverage(row), Coverage::Own);
+        assert_eq!(insensitive.coverage(row), Coverage::Own);
+    }
+
+    #[test]
+    fn toggled_unguards_an_entry_spelled_another_way() {
+        let (paths, change) = toggled(set(&["SRC"]), &entries(&["src"]), PathCase::Insensitive);
+
+        assert_eq!(paths, set(&[]));
+        assert_eq!(change, Change::Unguarded(1));
+    }
+
+    #[test]
     fn toggled_guards_every_entry_unless_all_are_guarded() {
-        let (paths, change) = toggled(set(&["a", "b"]), &entries(&["b", "c"]));
+        let (paths, change) = toggled(set(&["a", "b"]), &entries(&["b", "c"]), PathCase::Sensitive);
 
         assert_eq!(paths, set(&["a", "b", "c"]));
         assert_eq!(change, Change::Guarded(1));
@@ -256,7 +329,11 @@ mod tests {
 
     #[test]
     fn toggled_unguards_when_all_are_guarded() {
-        let (paths, change) = toggled(set(&["a", "b", "c"]), &entries(&["b", "c"]));
+        let (paths, change) = toggled(
+            set(&["a", "b", "c"]),
+            &entries(&["b", "c"]),
+            PathCase::Sensitive,
+        );
 
         assert_eq!(paths, set(&["a"]));
         assert_eq!(change, Change::Unguarded(2));

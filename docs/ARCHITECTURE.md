@@ -21,6 +21,7 @@ OpenCode TUI pane                        OpenCode server
 Claude Code pane
   ├─ Focus mod ──pane state file──┐
   └─ hooks ──session file─────────┤
+     └─ PreToolUse hook reads guard file
                                   ▼
                                companion
                                  └─ Claude Code follower → crates/core
@@ -28,8 +29,8 @@ Claude Code pane
 
 The reporter sends its pane's Focus over a per-pane socket. The companion reads raw tool
 and session events from the server-sent events (SSE) stream, and the OpenCode adapter
-turns them into Activity and Gap. The guards plugin reads the guard file the companion
-writes.
+turns them into Activity and Gap. The guards plugin and the Claude Code plugin's
+`PreToolUse` hook read the guard file the companion writes.
 
 ## Core model: `crates/core`
 
@@ -43,7 +44,8 @@ events between two times may have been lost or a commit's files could not be rea
 record. Both serialize as camelCase JSON and ignore unknown fields. `src/guard.rs` defines
 the guard file, `{"version": 1, "paths": [...]}`, whose paths are relative to the worktree
 root, `/`-separated, with no empty, `.` or `..` segment and no trailing `/`. The companion
-writes it and the guards plugin reads it, and both find it the same way:
+writes it, and the guards plugin and the Claude Code hook read it; all find it the same
+way:
 
 - The worktree root is the realpath of `git rev-parse --show-toplevel`, or of the session
   directory outside git.
@@ -203,6 +205,13 @@ tree root's guard file, keyed by the worktree root as the plugin keys it, and to
 entries with `write_atomic`; § Companion covers how the toggle runs. A denied Activity
 flashes its row.
 
+`crates/agent-filetree/src/guards/paths.rs` and `guards/decide.rs` are the Rust port of
+`paths.ts` and `decide.ts` that the Claude Code hook uses (§ Claude Code hook), and the
+companion's `coverage` uses the same `covers`, so the tree's locks and the hook agree,
+except on a guarded symlink's target. The plugin is the specification:
+`tests/fixtures/contracts/guard-decisions.jsonl` holds the cases both `decide.test.ts` and
+`tests/it/guards.rs` check.
+
 ## Claude Code plugin: `plugins/claude`
 
 A Claude Code plugin, written against Claude Code 2.1.340, installed from the repo-root
@@ -210,12 +219,12 @@ marketplace, `.claude-plugin/marketplace.json`, whose one entry points at
 `./plugins/claude`. One `hooks/hooks.json` holds both halves: three command hooks that run
 `agent-filetree hook` (§ Claude Code hook), and the `register.ts` mod module.
 
-`PreToolUse` runs the hook synchronously, so its `started` line is on disk before the tool
-runs and before the Post hooks append theirs; `PostToolUse` and `PostToolUseFailure` run
-it with `async`, so they never hold up a turn. Each command is
-`agent-filetree hook || exit 1`, so any failure, the exit 2 of an `agent-filetree` too old
-to know `hook` included, is a non-blocking hook error, and no exit code from
-`agent-filetree` can block a tool call.
+`PreToolUse` runs `agent-filetree hook` synchronously, with `onFailure: "block"` and a
+5-second `timeout`, so its `started` line is on disk before the tool runs and before the
+Post hooks append theirs, and a hook that is missing, crashes, times out or is too old to
+know `hook` blocks the call and shows its error. `PostToolUse` and `PostToolUseFailure`
+run `agent-filetree hook || exit 1` with `async`, so they never hold up a turn and any
+failure is a non-blocking hook error.
 
 The mod writes the pane's Focus to the pane's state file, the same file the reporter
 writes, so the companion knows which session the pane shows. Without `REX_BLOCK` it writes
@@ -625,9 +634,10 @@ dependency.
 like OpenCode's. Claude Code runs it once per hook event with the event's JSON payload on
 stdin. `main` branches to it before any of the companion's startup work: it loads no
 config, scans no tree, starts no tokio runtime, sets up no terminal and looks up no
-OpenCode service. It prints nothing on stdout, and on any error, an argument it does not
-know included, it reports the error on stderr and still exits 0, because exit 2 would
-block a `PreToolUse` call.
+OpenCode service. It prints nothing on stdout but a guard decision, and on any error, an
+argument it does not know included, it reports the error on stderr and still exits 0,
+because `PreToolUse` runs with `onFailure: "block"`, so any non-zero exit blocks Claude
+Code's tool call.
 
 `claude::hook` parses the payload and dispatches on its `hook_event_name` through a table:
 each event module exports a `HANDLERS` slice and `hook::MODULES` lists the slices, as
@@ -650,8 +660,24 @@ an exclusive `flock` on the file, so concurrent hooks never interleave. A `sessi
 holding anything but ASCII letters, digits, `-` and `_` fails the payload parse and writes
 nothing. The hook that creates a session file deletes the session files beside it
 untouched for seven days. Mapping before writing keeps file contents and command output
-off disk. The hook runs no `git`: the Claude Code follower, `claude::follower`, reads
-these files and resolves commits, as the OpenCode adapter does.
+off disk. Recording runs no `git`; only the guard gate runs
+`git rev-parse --show-toplevel`, to find the worktree root. The Claude Code follower,
+`claude::follower`, reads these files and resolves commits, as the OpenCode adapter does.
+
+Before recording, `claude::hook::handle` asks the event's gates for a decision. Gates
+register as handlers do: an event module exports a `GATES` slice. A gate may read the file
+system; its clock, state home, `$HOME`, project directory and git runner come from the
+`Env` it is handed. `guards::decide` is the pure core, its file-system reads arriving as
+`Scope::realpath`, and the gate is the I/O shell around it. The guard root comes from
+`Env::project_dir`, filled from `CLAUDE_PROJECT_DIR`, or the payload's `cwd` when that is
+unset, so a `cd` in the Bash tool cannot move it off the root the companion keys the
+guards by; relative resources still resolve against the payload's `cwd`.
+`claude::hook::guard` gates `PreToolUse` with the ported guard rules (§ Guards plugin): it
+denies an Edit, Write or NotebookEdit under a guard or in the guard directory, asks before
+a Bash command that names one, and asks before every edit in the worktree while the guard
+file is invalid. A deny appends a `denied` line after the `started` one, since Claude Code
+fires no Post event for a denied call. `main` prints the decision as Claude Code's
+`hookSpecificOutput` even when the append fails.
 
 ## Claude Code adapter
 

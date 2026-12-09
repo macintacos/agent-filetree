@@ -2,7 +2,7 @@
 //! `try sandbox`, and the `opencode-checks` run inside it.
 //!
 //! `sandbox_env`, `ensure_credentials`, `session_id`, the NDJSON readers (`error_lines`,
-//! `failure_lines`, `denied_tools`), `sse_event`, `guard_file` and the event predicates only
+//! `failure_lines`, `denied_tools`), `sse_event` and the event predicates only
 //! compute; the rest do I/O.
 
 use std::env;
@@ -21,12 +21,9 @@ use serde_json::Value;
 use crate::harness::opencode::client::{Curl, Password, curl_config, directory_query};
 use crate::harness::opencode::sandbox;
 use crate::harness::opencode::{self, turn};
-use crate::harness::{COMPANION_TESTS, LIVE_TEST_FILTER};
+use crate::harness::{COMPANION_TESTS, GUARDS_DIR, LIVE_TEST_FILTER, guard_file};
 
 const EVENT_TIMEOUT: Duration = Duration::from_secs(10);
-
-// keep in sync with GUARD_SUBDIR in plugins/opencode/guards/guard-file.ts
-const GUARDS_DIR: &str = "agent-filetree/guards";
 
 const GUARD_JSON: &str = concat!(r#"{"version":1,"paths":["src/secret"]}"#, "\n");
 
@@ -478,16 +475,6 @@ fn denied_tools(ndjson: &str) -> String {
         .join(",")
 }
 
-/// The guard file the guards plugin reads for the project at `dir`, which is its own worktree
-/// root: the sandbox dir is canonical and outside any git repo.
-fn guard_file(state_home: &Path, dir: &Path) -> anyhow::Result<PathBuf> {
-    let dir = dir.to_str().context("the sandbox dir is not UTF-8")?;
-
-    Ok(state_home
-        .join(GUARDS_DIR)
-        .join(format!("{}.json", agent_filetree_core::repo_key(dir))))
-}
-
 fn in_session(event: &Value, sid: &str) -> bool {
     event["data"]["sessionID"] == sid
 }
@@ -528,7 +515,6 @@ fn asked_before_shell(event: &Value, sid: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use std::ffi::OsString;
-    use std::path::Path;
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
 
@@ -709,16 +695,6 @@ mod tests {
 
         assert_eq!(failure_lines(seven), ["3", "4", "5", "6", "7"]);
         assert_eq!(failure_lines("1\n2\n"), ["1", "2"]);
-    }
-
-    #[test]
-    fn the_guard_file_is_named_by_the_repo_key() {
-        let key = agent_filetree_core::repo_key("/p");
-
-        assert_eq!(
-            guard_file(Path::new("/state"), Path::new("/p")).unwrap(),
-            Path::new("/state/agent-filetree/guards").join(format!("{key}.json"))
-        );
     }
 
     const REQUIRED: [&str; 4] = [

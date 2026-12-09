@@ -879,6 +879,7 @@ mod tests {
             paths: ["README.md", "crates"]
                 .map(|p| GuardPath::try_from(p.to_owned()).unwrap())
                 .into(),
+            case: agent_filetree::guards::paths::PathCase::Sensitive,
         }));
         flow_for_input(
             &mut app,
