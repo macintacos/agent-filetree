@@ -3,9 +3,10 @@
 
 use std::path::{Path, PathBuf};
 
-use agent_filetree_core::{Activity, Focus, Gap};
+use agent_filetree_core::{Activity, Agent, Focus, Gap};
+use futures_util::future::BoxFuture;
 use tokio::sync::mpsc::{self, error::SendError};
-use tokio::task::spawn_blocking;
+use tokio::task::{JoinSet, spawn_blocking};
 
 use crate::commits;
 
@@ -54,6 +55,42 @@ pub async fn forward(
     }
 
     Ok(())
+}
+
+/// Hands each Focus to the follower of the agent it names. The first Focus, and each that
+/// names another agent, aborts the running follower and starts a fresh one through `start`.
+/// A follower's panic is re-raised. Returns once `focus` closes.
+pub async fn by_agent(
+    mut focus: mpsc::Receiver<Focus>,
+    mut start: impl FnMut(Agent, mpsc::Receiver<Focus>) -> BoxFuture<'static, ()> + Send,
+) {
+    let mut running: Option<(Agent, mpsc::Sender<Focus>)> = None;
+    let mut follower = JoinSet::new();
+    loop {
+        let next = tokio::select! {
+            next = focus.recv() => next,
+            Some(Err(error)) = follower.join_next() => {
+                if error.is_panic() {
+                    std::panic::resume_unwind(error.into_panic());
+                }
+                continue;
+            }
+        };
+        let Some(next) = next else { return };
+
+        let sender = match &running {
+            Some((agent, sender)) if *agent == next.agent => sender.clone(),
+            _ => {
+                follower.abort_all();
+                let (sender, receiver) = mpsc::channel(16);
+                follower.spawn(start(next.agent, receiver));
+                running = Some((next.agent, sender.clone()));
+                sender
+            }
+        };
+        // A follower that has returned no longer wants Focus.
+        let _ = sender.send(next).await;
+    }
 }
 
 /// The session the companion shows.
@@ -156,5 +193,62 @@ mod tests {
         let target = Target::from(focus(false));
 
         assert_eq!(target.session, Some(SessionIds::root("s1".to_owned())));
+    }
+
+    fn focus_of(agent: &str, session: &str) -> Focus {
+        serde_json::from_value(serde_json::json!({
+            "agent": agent, "pane": "block:1", "sessionId": session, "rootSessionId": session,
+            "directory": "/work/repo", "pid": 1, "at": 1, "multiplexer": "rex",
+        }))
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn focus_for_another_agent_restarts_the_follower() {
+        use futures_util::future::FutureExt;
+
+        let (focus_tx, focus_rx) = mpsc::channel(4);
+        let (started_tx, mut started) = mpsc::channel(8);
+        let (heard_tx, mut heard) = mpsc::channel(8);
+        let start = move |agent: Agent, mut focus: mpsc::Receiver<Focus>| {
+            let (sentinel, alive) = mpsc::channel::<()>(1);
+            started_tx.try_send((agent, alive)).unwrap();
+            let heard = heard_tx.clone();
+            async move {
+                let _sentinel = sentinel;
+                while let Some(focus) = focus.recv().await {
+                    heard.send((agent, focus.session_id)).await.unwrap();
+                }
+                std::future::pending::<()>().await;
+            }
+            .boxed()
+        };
+        let routing = tokio::spawn(by_agent(focus_rx, start));
+
+        focus_tx.send(focus_of("opencode", "o1")).await.unwrap();
+        let (agent, mut opencode_alive) = started.recv().await.unwrap();
+        assert_eq!(agent, Agent::Opencode);
+        assert_eq!(
+            heard.recv().await.unwrap(),
+            (Agent::Opencode, Some("o1".into()))
+        );
+
+        focus_tx.send(focus_of("opencode", "o2")).await.unwrap();
+        assert_eq!(
+            heard.recv().await.unwrap(),
+            (Agent::Opencode, Some("o2".into()))
+        );
+        assert!(started.try_recv().is_err());
+
+        focus_tx.send(focus_of("claude-code", "c1")).await.unwrap();
+        assert_eq!(opencode_alive.recv().await, None);
+        assert_eq!(started.recv().await.unwrap().0, Agent::ClaudeCode);
+        assert_eq!(
+            heard.recv().await.unwrap(),
+            (Agent::ClaudeCode, Some("c1".into()))
+        );
+
+        drop(focus_tx);
+        routing.await.unwrap();
     }
 }

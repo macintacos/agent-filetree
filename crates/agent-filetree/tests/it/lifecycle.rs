@@ -16,7 +16,8 @@ use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
 use tempfile::TempDir;
 
-use agent_filetree_core::channel_paths;
+use agent_filetree::claude::{self, SessionId};
+use agent_filetree_core::{Activity, channel_paths};
 
 use crate::support::{FakeOpenCode, FakeReporter, assert_secret_absent};
 
@@ -763,4 +764,55 @@ fn follows_the_panes_focus() {
 
     companion.wait_for("followed-root");
     companion.wait_for("abcd5678");
+}
+
+#[test]
+fn follows_a_claude_code_panes_session_file() {
+    let mut companion = Companion::start(&["--pane", "test-pane", "--log-level", "debug"], &[]);
+    let sandbox = companion.sandbox.path().to_path_buf();
+    let followed = sandbox.join("followed-root");
+    fs::create_dir(&followed).unwrap();
+    let state = sandbox.join("state/agent-filetree");
+    let paths = channel_paths(&state, "test-pane").unwrap();
+    let session = "0123abcd-5678-4ef0-9abc-def012345678";
+    fs::create_dir_all(paths.state_file.parent().unwrap()).unwrap();
+    fs::write(
+        &paths.state_file,
+        serde_json::json!({
+            "agent": "claude-code",
+            "pane": "test-pane",
+            "sessionId": session,
+            "rootSessionId": session,
+            "directory": followed,
+            "pid": std::process::id(),
+            "at": 1,
+            "multiplexer": "rex",
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let read: Activity = serde_json::from_value(serde_json::json!({
+        "agent": "claude-code",
+        "sessionId": session,
+        "rootSessionId": session,
+        "callId": "toolu_1",
+        "tool": "Read",
+        "kind": "read",
+        "paths": [followed.join("a.rs")],
+        "location": followed,
+        "commands": [],
+        "phase": "succeeded",
+        "at": 1,
+    }))
+    .unwrap();
+    claude::append(
+        &state.join("claude"),
+        &SessionId::try_from(session.to_owned()).unwrap(),
+        &[read],
+    )
+    .unwrap();
+
+    companion.wait_for("followed-root");
+    companion.wait_for("Claude Code");
+    companion.wait_for_log("folded activity", Duration::from_secs(5));
 }
