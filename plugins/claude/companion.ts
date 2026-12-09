@@ -80,8 +80,8 @@ export function rexFrom(run: ProcessRun): Rex {
     try {
       const { exitCode, stdout, stderr } = await run(["rex", ...args]);
       if (exitCode === 0) return { ok: true, stdout };
-      const line = stderr.split("\n").find((l) => l.trim());
-      return { ok: false, detail: line?.trim() ?? `rex exited ${exitCode}` };
+      const firstErrorLine = stderr.split("\n").find((l) => l.trim());
+      return { ok: false, detail: firstErrorLine?.trim() ?? `rex exited ${exitCode}` };
     } catch (error: unknown) {
       return { ok: false, detail: error instanceof Error ? error.message : String(error) };
     }
