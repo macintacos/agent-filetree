@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 use clap::ValueEnum;
 
-use crate::harness::{self, opencode::live_test};
+use crate::harness::{claude, opencode::live_test};
 use crate::plugins;
 use crate::step::{self, Step};
 
@@ -70,14 +70,14 @@ fn plugin_steps(plugin_dirs: &[PathBuf]) -> Vec<Step> {
 /// # Errors
 ///
 /// Fails when the plugin directories cannot be listed, a step cannot start, or
-/// [`live_test::run`] fails.
+/// [`live_test::run`] or [`claude::run`] fails.
 pub fn run(root: &Path, targets: &[Target]) -> anyhow::Result<ExitCode> {
     let targets = selected(targets);
     step::first_failure(targets.iter().map(|&target| match target {
         Target::Rust => step::run(&[rust_step(root)]),
         Target::Plugins => step::run(&plugin_steps(&plugins::dirs(root)?)),
         Target::Opencode => live_test::run(root),
-        Target::Claude => harness::claude::run(root),
+        Target::Claude => claude::run(root),
     }))
 }
 

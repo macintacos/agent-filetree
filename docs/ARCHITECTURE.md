@@ -195,11 +195,12 @@ marketplace, `.claude-plugin/marketplace.json`, whose one entry points at
 `./plugins/claude`. One `hooks/hooks.json` holds both halves: three command hooks that run
 `agent-filetree hook` (§ Claude Code hook), and the `register.ts` mod module.
 
-`PreToolUse` runs the hook synchronously; `PostToolUse` and `PostToolUseFailure` run it
-with `async`, so they never hold up a turn. The hook always exits 0, but an
-`agent-filetree` too old to know `hook` fails clap's argument parse with exit 2, which
-Claude Code reads as a block on every `PreToolUse` call; so the binary is updated before
-the plugin.
+`PreToolUse` runs the hook synchronously, so its `started` line is on disk before the tool
+runs and before the Post hooks append theirs; `PostToolUse` and `PostToolUseFailure` run
+it with `async`, so they never hold up a turn. Each command is
+`agent-filetree hook || exit 1`, so any failure, the exit 2 of an `agent-filetree` too old
+to know `hook` included, is a non-blocking hook error, and no exit code from
+`agent-filetree` can block a tool call.
 
 The mod writes the pane's Focus to the pane's state file, the same file the reporter
 writes, so the companion knows which session the pane shows. Without `REX_BLOCK` it writes
@@ -249,20 +250,20 @@ log goes to `${XDG_STATE_HOME:-~/.local/state}/agent-filetree/logs/`.
 
 With `--pane`, `focus::follow_pane` (`src/focus.rs`) reads the pane's Focus from the
 reporter's socket, reconnecting every 300 ms, and between connections falls back to the
-state file while its `pid` runs. It logs and drops a Focus that breaks the contract or
-names another pane, accepts either agent's Focus, treats an ended one as a Target with no
-session, and sends each new one to `opencode::follow_session`
-(`src/opencode/follower.rs`). Without `--pane`, a manual run, `follow_session` follows the
-most recently active root session whose directory is under `--root`, and switches when
-another such root acts. On each switch it sends the new `follow::Target`; when the
-followed root changes it loads the family's Backfill through the gate, re-targeting on the
-Backfill's root when a manual run first saw a subagent, and then forwards the family's
-live Activity. It reports everything as `AppEvent::Followed`: `app/follow.rs` re-roots the
-tree on the target's directory and shows the root's family (the home screen keeps the
-tree), folds Activity into the store and relists the folders it rescans, and on a Gap ends
-lost calls and rescans. The header shows the session's short id or "no session", the
-connection state, and the OpenCode version, in the warning colour with `untested` when it
-isn't `opencode::TESTED_VERSION`.
+state file while its `pid` runs, or once it records an ended session. It logs and drops a
+Focus that breaks the contract or names another pane, accepts either agent's Focus, and
+sends each new one to `opencode::follow_session` (`src/opencode/follower.rs`), which turns
+it into a `follow::Target`, with no session once the Focus has ended. Without `--pane`, a
+manual run, `follow_session` follows the most recently active root session whose directory
+is under `--root`, and switches when another such root acts. On each switch it sends the
+new `follow::Target`; when the followed root changes it loads the family's Backfill
+through the gate, re-targeting on the Backfill's root when a manual run first saw a
+subagent, and then forwards the family's live Activity. It reports everything as
+`AppEvent::Followed`: `app/follow.rs` re-roots the tree on the target's directory and
+shows the root's family (the home screen keeps the tree), folds Activity into the store
+and relists the folders it rescans, and on a Gap ends lost calls and rescans. The header
+shows the session's short id or "no session", the connection state, and the OpenCode
+version, in the warning colour with `untested` when it isn't `opencode::TESTED_VERSION`.
 
 The `tree` module (`src/tree.rs` and `src/tree/`) holds the file tree model: it loads a
 folder's children as the folder expands, sorts them, expands and collapses all within
@@ -513,9 +514,9 @@ needs no repository and has no mise task: the `docs gate` workflow and the branc
 
 `test` is the single test entry point behind `mise run test`. With no arguments it runs
 `rust` (`cargo nextest run --workspace --locked`) then `plugins` (each plugin's
-`bun test`); given targets, it runs only those, so `opencode`, the live test, runs only
-when named. It runs in the repository cargo ran in, not the caller's directory, and stops
-at the first suite that fails, exiting with its status.
+`bun test`); given targets, it runs only those, so the live tests, `opencode` and
+`claude`, run only when named. It runs in the repository cargo ran in, not the caller's
+directory, and stops at the first suite that fails, exiting with its status.
 
 `src/step.rs` holds the runner shared by every subcommand that runs other tools: a `Step`
 is a program and its arguments run in a directory, and `step::run` runs a list of them in

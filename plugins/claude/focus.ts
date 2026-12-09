@@ -10,9 +10,10 @@ export type Focus = {
   readonly pid: number;
   readonly at: number;
   readonly multiplexer: "rex";
-  readonly source?: Source;
-  readonly ended?: true;
-};
+} & Change;
+
+/** What a write records: the session's start, or the end of the pane's Focus. */
+export type Change = { readonly source: Source } | { readonly ended: true };
 
 /** What the mod read from Claude Code for one write; `claudePid` is hookEnv's CLAUDE_PID. */
 export type Seen = {
@@ -26,12 +27,9 @@ export type Seen = {
 const MAX_PID = 2 ** 31 - 1;
 
 /** The Focus to write, or undefined when `seen` makes no valid one: an empty pane or session id, a pid outside 1..2^31-1, a relative directory. */
-export function focusOf(
-  seen: Seen,
-  change: { readonly source: Source } | { readonly ended: true },
-): Focus | undefined {
-  const pid = /^[1-9][0-9]*$/.test(seen.claudePid ?? "") ? Number(seen.claudePid) : 0;
-  if (!seen.pane || !seen.sessionId || pid > MAX_PID || pid < 1) return undefined;
+export function focusOf(seen: Seen, change: Change): Focus | undefined {
+  const pid = parsePid(seen.claudePid);
+  if (!seen.pane || !seen.sessionId || pid === undefined) return undefined;
   if (!seen.directory.startsWith("/")) return undefined;
 
   return {
@@ -47,12 +45,18 @@ export function focusOf(
   };
 }
 
-/** `clear` for a load of a new, empty session (`/clear`), else `resume`. */
+function parsePid(text: string | undefined): number | undefined {
+  if (!/^[1-9][0-9]*$/.test(text ?? "")) return undefined;
+  const pid = Number(text);
+  return pid <= MAX_PID ? pid : undefined;
+}
+
+/** `clear` for a load with no `id` and no messages (`{}` or `{ messages: [] }`), else `resume`. */
 export function loadSource(load: {
   readonly id?: string;
   readonly messages?: readonly unknown[];
 }): Source {
-  return load.id === undefined && load.messages === undefined ? "clear" : "resume";
+  return load.id === undefined && !load.messages?.length ? "clear" : "resume";
 }
 
 /** Whether a `session.end` with `reason` ends the pane's Focus: every reason but `clear`, after which a new session follows. */

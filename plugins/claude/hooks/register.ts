@@ -1,6 +1,6 @@
 import type { EngineInterface, Register } from "claude-code";
 import { channelPaths, stateDir } from "../channel.ts";
-import { endsFocus, focusOf, loadSource, type Source } from "../focus.ts";
+import { type Change, endsFocus, focusOf, loadSource } from "../focus.ts";
 
 export const register: Register = (on) => {
   on("session.start", async ($, e, next) => {
@@ -22,11 +22,7 @@ export const register: Register = (on) => {
 };
 
 /** Writes this pane's Focus to its state file at mode 0600; never throws. */
-async function publish(
-  $: EngineInterface,
-  sessionId: string,
-  change: { readonly source: Source } | { readonly ended: true },
-): Promise<void> {
+async function publish($: EngineInterface, sessionId: string, change: Change): Promise<void> {
   try {
     const pane = await $.env.get("REX_BLOCK");
     if (!pane) return;
@@ -48,13 +44,19 @@ async function publish(
     if (!paths) return;
 
     const tmp = `${paths.stateFile}.tmp`;
-    await $.process.run(["mkdir", "-p", "-m", "700", paths.dir]);
+    await runOrThrow($, ["mkdir", "-p", "-m", "700", paths.dir]);
     // mkdir's mode applies only to a directory it creates; the companion's logger may have made this one 0755.
-    await $.process.run(["chmod", "700", paths.dir]);
+    await runOrThrow($, ["chmod", "700", paths.dir]);
     await $.fs.write(tmp, `${JSON.stringify(focus)}\n`);
-    await $.process.run(["chmod", "600", tmp]);
+    await runOrThrow($, ["chmod", "600", tmp]);
     await $.fs.rename(tmp, paths.stateFile);
   } catch (error) {
     $.ui.log(`agent-filetree: writing the pane's Focus failed: ${String(error)}`, { to: "debug" });
   }
+}
+
+/** Runs `argv`, throwing when it exits non-zero. */
+async function runOrThrow($: EngineInterface, argv: readonly string[]): Promise<void> {
+  const { exitCode, stderr } = await $.process.run(argv);
+  if (exitCode !== 0) throw new Error(`${argv.join(" ")} exited ${exitCode}: ${stderr.trim()}`);
 }

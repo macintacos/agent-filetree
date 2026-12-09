@@ -9,7 +9,7 @@ use agent_filetree_core::{Activity, Focus, Gap};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Target {
     pub directory: PathBuf,
-    /// `None` on the agent's home screen.
+    /// `None` on the agent's home screen, or once its session has ended.
     pub session: Option<SessionIds>,
 }
 
@@ -32,16 +32,15 @@ impl SessionIds {
 
 impl From<Focus> for Target {
     fn from(focus: Focus) -> Self {
+        let session = focus
+            .session_id
+            .zip(focus.root_session_id)
+            .filter(|_| !focus.ended)
+            .map(|(id, root)| SessionIds { id, root });
+
         Self {
             directory: focus.directory,
-            session: if focus.ended {
-                None
-            } else {
-                focus
-                    .session_id
-                    .zip(focus.root_session_id)
-                    .map(|(id, root)| SessionIds { id, root })
-            },
+            session,
         }
     }
 }

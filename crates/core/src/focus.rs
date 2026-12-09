@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Agent;
 
-/// macOS's `sun_path` limit minus its NUL; the reporter and the companion both cut at it.
+/// macOS's `sun_path` limit minus its NUL; the reporters and the companion all cut at it.
 pub const MAX_SOCKET_PATH_BYTES: usize = 103;
 
 /// Where a pane's reporter publishes its Focus.
@@ -19,8 +19,8 @@ pub struct ChannelPaths {
 /// Names a pane's socket and state file in `dir` as the agents' reporters do: the pane id
 /// made file-safe, or a hash of it when the socket path would pass [`MAX_SOCKET_PATH_BYTES`].
 /// `None` when even the hashed socket path is too long. Mirrors `channelPaths` in
-/// `plugins/opencode/reporter/channel.ts`; `tests/fixtures/contracts/pane-channels.jsonl`
-/// pins both.
+/// `plugins/opencode/reporter/channel.ts` and `plugins/claude/channel.ts`;
+/// `tests/fixtures/contracts/pane-channels.jsonl` pins all three.
 #[must_use]
 pub fn channel_paths(dir: &Path, pane: &str) -> Option<ChannelPaths> {
     // JavaScript's regex replaces each UTF-16 code unit, so one char may become two `_`.

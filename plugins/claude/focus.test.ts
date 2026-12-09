@@ -35,7 +35,7 @@ describe("focusOf", () => {
   test("builds the contract's Claude Code examples", () => {
     expect(examples.length).toBeGreaterThan(0);
     for (const { value } of examples) {
-      const change = value.ended ? { ended: true as const } : { source: value.source ?? "startup" };
+      const change = "ended" in value ? { ended: true as const } : { source: value.source };
       expect(focusOf(seenOf(value), change)).toEqual(value);
     }
   });
@@ -59,11 +59,13 @@ describe("focusOf", () => {
 describe("loadSource", () => {
   test("is clear for a new, empty session", () => {
     expect(loadSource({})).toBe("clear");
+    expect(loadSource({ messages: [] })).toBe("clear");
   });
 
-  test("is resume for a saved session or a rewind", () => {
+  test("is resume for a saved session, a branch or a rewind", () => {
+    expect(loadSource({ messages: ["m"] })).toBe("resume");
     expect(loadSource({ id: "s" })).toBe("resume");
-    expect(loadSource({ messages: [] })).toBe("resume");
+    expect(loadSource({ id: "s", messages: ["m"] })).toBe("resume");
   });
 });
 

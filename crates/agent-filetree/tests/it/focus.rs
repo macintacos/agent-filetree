@@ -108,6 +108,20 @@ async fn ignores_a_state_file_whose_pid_is_dead() {
 }
 
 #[tokio::test]
+async fn takes_an_ended_state_file_whose_pid_is_dead() {
+    let dir = scratch();
+    let (channel, mut focus, tx) = follow(dir.path());
+    let mut child = std::process::Command::new("true").spawn().unwrap();
+    let dead = child.id();
+    child.wait().unwrap();
+    let ended = claude_line("s1", dead).replace(r#""source":"startup""#, r#""ended":true"#);
+    fs::write(&channel.paths.state_file, &ended).unwrap();
+    tokio::spawn(follow_pane(channel, RECONNECT, tx));
+
+    assert_eq!(next(&mut focus).await, parse(&ended));
+}
+
+#[tokio::test]
 async fn ignores_malformed_focus_lines() {
     let dir = scratch();
     let (channel, mut focus, tx) = follow(dir.path());

@@ -69,7 +69,8 @@ agent-filetree has two OpenCode plugins and a Claude Code plugin in the clone. T
 reporter is a TUI plugin, which the OpenCode terminal UI (TUI) loads from `cli.json`. The
 guards plugin is a server plugin, which your OpenCode service, the long-running OpenCode
 server your TUIs attach to, loads from `opencode.jsonc`. `opencode plugin add` installs
-only npm and Git packages, so add each plugin's directory to its file by hand.
+only npm and Git packages, so add each OpenCode plugin's directory to its file by hand.
+The Claude Code plugin installs from the clone's marketplace.
 
 ### The reporter
 
@@ -136,7 +137,8 @@ sessions yet. Install it from the clone's marketplace inside Claude Code:
 
 Its hooks run `agent-filetree hook`, so `agent-filetree` must be on the `PATH` Claude Code
 starts with. Update the binary before you install or update the plugin: an
-`agent-filetree` without the `hook` subcommand exits 2, which blocks every tool call.
+`agent-filetree` without the `hook` subcommand exits 2, which the plugin turns into a hook
+error on every tool call, recording nothing.
 
 ## Try it without registering
 

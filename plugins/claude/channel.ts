@@ -1,4 +1,5 @@
 // Mirrors Rust's `channel_paths` and the OpenCode reporter's channel.ts; pane-channels.jsonl pins all three.
+// Node-free: a Claude Code mod has no node:* or Buffer, so this ports the reporter's rather than importing it.
 
 // Readers such as the companion and nc -U can't connect past macOS's 104-byte sun_path (NUL included); Bun itself can.
 const MAX_SOCKET_PATH_BYTES = 103;

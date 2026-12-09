@@ -2,8 +2,8 @@
 
 agent-filetree is a terminal file-tree companion that sits in a split beside OpenCode and
 shows what the agent is reading, editing and running. It is a Rust binary built on an
-agent-agnostic core, fed by an OpenCode adapter and two OpenCode plugins written in
-TypeScript.
+agent-agnostic core, fed by an OpenCode adapter, two OpenCode plugins and a Claude Code
+plugin, written in TypeScript.
 
 ## Rules for every change
 

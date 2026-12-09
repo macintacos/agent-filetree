@@ -16,7 +16,8 @@ How to edit it:
 - Keep edits small and append-only. Add or extend your own component's section, and leave
   the other sections as they are. The epic lands as stacked PRs, so a rewrite here
   conflicts with every PR above yours.
-- Name each new crate (`crates/<name>`) and plugin (`plugins/opencode/<name>`) literally:
-  `mise run preflight` fails until the map names every one.
+- Name each new crate (`crates/<name>`) and plugin (`plugins/opencode/<name>`, or
+  `plugins/<name>` for a Claude Code plugin) literally: `mise run preflight` fails until
+  the map names every one.
 
 After the edit, run `mise run preflight`.

@@ -2,8 +2,9 @@
 //! throwaway `CLAUDE_CONFIG_DIR`, then the pane's Focus and the session's Activity on disk.
 //!
 //! `executable`, `turn`, `focus_session`, `turn_failure` and `activity_lines` only compute;
-//! `run` does the I/O.
+//! the rest do I/O.
 
+use std::io::Read as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Output, Stdio};
@@ -12,8 +13,20 @@ use std::{env, fs, iter};
 use agent_filetree_core::{Activity, Agent, Focus, channel_paths};
 use anyhow::Context as _;
 use serde_json::Value;
+use tempfile::TempDir;
 
 const PANE: &str = "block:00000000-0000-7000-8000-0000000c1a0d";
+// keep in sync with claude::sessions_dir in crates/agent-filetree/src/claude.rs
+const SESSIONS_DIR: &str = "agent-filetree/claude";
+
+/// The turn's throwaway dirs: Claude Code's config, the state home, and the project.
+#[derive(Debug)]
+struct Scratch {
+    _dir: TempDir,
+    config: PathBuf,
+    state: PathBuf,
+    project: PathBuf,
+}
 
 /// What `claude -p --output-format json` printed.
 #[derive(Debug, PartialEq, Eq)]
@@ -31,28 +44,21 @@ struct Turn {
 pub fn run(root: &Path) -> anyhow::Result<ExitCode> {
     let binary = build_companion(root)?;
 
-    let scratch = tempfile::tempdir().context("creating the scratch dir")?;
-    let config = scratch.path().join("config");
-    let state = scratch.path().join("state");
-    let project = scratch.path().join("project");
-    for dir in [&config, &state, &project] {
-        fs::create_dir(dir).with_context(|| format!("creating {}", dir.display()))?;
-    }
-    fs::write(project.join("note.txt"), "plum\n").context("writing note.txt")?;
+    let scratch = scratch()?;
 
     let validated = Command::new("claude")
         .args(["plugin", "validate"])
         .arg(root)
-        .env("CLAUDE_CONFIG_DIR", &config)
+        .env("CLAUDE_CONFIG_DIR", &scratch.config)
         .status()
         .context("running claude plugin validate")?;
     anyhow::ensure!(validated.success(), "claude plugin validate failed");
     println!("ok: claude plugin validate passed");
 
-    let output = run_turn(root, &binary, &config, &state, &project)?;
+    let output = run_turn(root, &binary, &scratch)?;
     let turn = turn(&String::from_utf8_lossy(&output.stdout));
 
-    let sid = check_focus(&state, turn.session_id.as_deref())?;
+    let sid = check_focus(&scratch.state, turn.session_id.as_deref())?;
     println!("ok: the pane's state file names session {sid}");
 
     if !output.status.success() || turn.is_error {
@@ -62,14 +68,45 @@ pub fn run(root: &Path) -> anyhow::Result<ExitCode> {
         anyhow::bail!("{}", turn_failure(turn.result.as_deref(), has_credential));
     }
 
-    // keep in sync with claude::sessions_dir in crates/agent-filetree/src/claude.rs
-    let session_file = state.join(format!("agent-filetree/claude/{sid}.jsonl"));
-    let jsonl = fs::read_to_string(&session_file)
-        .with_context(|| format!("reading {}", session_file.display()))?;
+    let session_file = scratch
+        .state
+        .join(SESSIONS_DIR)
+        .join(format!("{sid}.jsonl"));
+    let jsonl = read_locked(&session_file)?;
     let lines = activity_lines(&jsonl)?;
     println!("ok: the session file holds {lines} Activity lines for {sid}");
 
     Ok(ExitCode::SUCCESS)
+}
+
+fn scratch() -> anyhow::Result<Scratch> {
+    let dir = tempfile::tempdir().context("creating the scratch dir")?;
+    let scratch = Scratch {
+        config: dir.path().join("config"),
+        state: dir.path().join("state"),
+        project: dir.path().join("project"),
+        _dir: dir,
+    };
+    for dir in [&scratch.config, &scratch.state, &scratch.project] {
+        fs::create_dir(dir).with_context(|| format!("creating {}", dir.display()))?;
+    }
+
+    fs::write(scratch.project.join("note.txt"), "plum\n").context("writing note.txt")?;
+
+    Ok(scratch)
+}
+
+/// `path`'s text, read under a shared lock so a hook still appending cannot tear a line.
+fn read_locked(path: &Path) -> anyhow::Result<String> {
+    let mut file = fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    file.lock_shared()
+        .with_context(|| format!("locking {}", path.display()))?;
+
+    let mut text = String::new();
+    file.read_to_string(&mut text)
+        .with_context(|| format!("reading {}", path.display()))?;
+
+    Ok(text)
 }
 
 fn build_companion(root: &Path) -> anyhow::Result<PathBuf> {
@@ -94,13 +131,7 @@ fn build_companion(root: &Path) -> anyhow::Result<PathBuf> {
 }
 
 /// The turn, with the companion under test first on its `PATH` and the plugin loaded.
-fn run_turn(
-    root: &Path,
-    binary: &Path,
-    config: &Path,
-    state: &Path,
-    project: &Path,
-) -> anyhow::Result<Output> {
+fn run_turn(root: &Path, binary: &Path, scratch: &Scratch) -> anyhow::Result<Output> {
     let bin_dir = binary.parent().context("the companion has no parent dir")?;
     let path = env::var_os("PATH").unwrap_or_default();
     let path = env::join_paths(iter::once(bin_dir.to_path_buf()).chain(env::split_paths(&path)))
@@ -121,9 +152,9 @@ fn run_turn(
             "--plugin-dir",
         ])
         .arg(root.join("plugins/claude"))
-        .current_dir(project)
-        .env("CLAUDE_CONFIG_DIR", config)
-        .env("XDG_STATE_HOME", state)
+        .current_dir(&scratch.project)
+        .env("CLAUDE_CONFIG_DIR", &scratch.config)
+        .env("XDG_STATE_HOME", &scratch.state)
         .env("REX_BLOCK", PANE)
         .env("PATH", path)
         .stderr(Stdio::inherit())
@@ -236,9 +267,7 @@ fn activity_lines(jsonl: &str) -> anyhow::Result<usize> {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
-    use agent_filetree_core::{Agent, Focus, Multiplexer};
+    use agent_filetree_core::Multiplexer;
 
     use super::*;
 

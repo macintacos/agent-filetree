@@ -1,4 +1,5 @@
-//! Following a pane's Focus over its reporter's socket.
+//! Following a pane's Focus over its reporter's socket, or its state file, which is all a
+//! Claude Code pane has.
 
 use std::time::Duration;
 
@@ -22,7 +23,8 @@ pub struct PaneChannel {
 }
 
 /// Sends each new valid Focus for `channel.pane` until `focus` closes. Between connections
-/// to the reporter's socket it falls back to the state file while that file's `pid` runs.
+/// to the reporter's socket, and always for a Claude Code pane, which has none, it reads the
+/// state file: its Focus while that file's `pid` runs, or an ended one whatever the `pid`.
 pub async fn follow_pane(channel: PaneChannel, reconnect: Duration, focus: mpsc::Sender<Focus>) {
     // Returns once the receiver is gone; that is how a caller stops it.
     let _ = follow_until_closed(&channel, reconnect, &focus).await;
@@ -75,7 +77,8 @@ fn accept(line: &str, pane: &str) -> Result<Focus, String> {
     Ok(focus)
 }
 
-/// The state file's Focus while its agent runs; `None` when missing, unreadable or stale.
+/// The state file's Focus while its agent runs, or once it has ended whatever its pid; `None`
+/// when missing, unreadable or stale.
 async fn read_state_file(channel: &PaneChannel) -> Option<Focus> {
     let line = tokio::fs::read_to_string(&channel.paths.state_file)
         .await
@@ -83,7 +86,7 @@ async fn read_state_file(channel: &PaneChannel) -> Option<Focus> {
     let saved = accept(line.trim(), &channel.pane).ok()?;
     let pid = Pid::from_raw(i32::try_from(saved.pid).expect("decoding bounds the pid to i32"));
 
-    is_running(pid).then_some(saved)
+    (saved.ended || is_running(pid)).then_some(saved)
 }
 
 /// Sends `next` unless it is the Focus sent last.

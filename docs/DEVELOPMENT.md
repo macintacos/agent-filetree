@@ -15,7 +15,7 @@ mise run setup
 
 `mise run setup` builds `xtask`, installs the pinned tools, registers the git hooks,
 fetches the Rust crates with `cargo fetch --locked`, and runs
-`bun install --frozen-lockfile` in each plugin under `plugins/opencode/`. Rust comes from
+`bun install --frozen-lockfile` in each Bun package under `plugins/`. Rust comes from
 rustup, not mise: the first `cargo` call in the repo, the one that builds `xtask`,
 installs the toolchain `rust-toolchain.toml` pins.
 
@@ -64,7 +64,7 @@ loads guards and exports the reporter's config to the command it runs.
 | `mise run setup` | installs the pinned tools, registers the git hooks and fetches the Rust and Bun dependencies; skips, printing nothing, until one of its inputs changes |
 | `mise run lint` | every linter, and no formatter, through `xtask lint`, which runs `hk check --all` |
 | `mise run format` | every formatter, through `xtask format`, which runs `hk fix --all --no-stage` |
-| `mise run test` | the Rust and Bun suites through `xtask test`; `mise run test <target>` runs only that suite, `mise run test opencode` the live test below, and `mise run test --help` lists them |
+| `mise run test` | the Rust and Bun suites through `xtask test`; `mise run test <target>` runs only that suite, `mise run test opencode` and `mise run test claude` the live tests below, and `mise run test --help` lists them |
 | `mise run install` | `cargo install --locked` of the companion through `xtask install`, then the plugin directories and where each goes |
 | `mise run try tui` | an OpenCode TUI on your shared service with this repo's reporter loaded; local only |
 | `mise run try sandbox` | a throwaway private `opencode serve` with the guards plugin loaded; local only |
@@ -232,7 +232,8 @@ start Claude Code in a Rex pane with a throwaway config directory and the plugin
 from the clone, with the `agent-filetree` under test first on `PATH`:
 
 ```bash
-CLAUDE_CONFIG_DIR="$(mktemp -d)" claude --plugin-dir plugins/claude
+cargo build -p agent-filetree
+PATH="$PWD/target/debug:$PATH" CLAUDE_CONFIG_DIR="$(mktemp -d)" claude --plugin-dir plugins/claude
 ```
 
 Its mod writes the pane's Focus to the same state file the reporter does,
