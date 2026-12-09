@@ -1,9 +1,60 @@
 //! What an agent's follower sends the companion: the session to show, the connection to the
 //! agent's service, and the Activity it hears.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use agent_filetree_core::{Activity, Focus, Gap};
+use tokio::sync::mpsc::{self, error::SendError};
+use tokio::task::spawn_blocking;
+
+use crate::commits;
+
+/// The most calls a family's history load keeps: [`crate::opencode::fetch_backfill`], or the Claude Code attach.
+pub const BACKFILL_CAP: usize = 2_000;
+
+/// `target` with its directory canonical, when it resolves: `--root` is canonical, and macOS
+/// spells /private/var as /var.
+pub async fn canonical(mut target: Target) -> Target {
+    if let Ok(canonical) = tokio::fs::canonicalize(&target.directory).await {
+        target.directory = canonical;
+    }
+    target
+}
+
+/// Sends `root`'s part of `batch` as `Followed::Activity`, its commits resolved off the loop
+/// through `commit_files`, then `Followed::GitRescan` when a commit's files could not be read.
+///
+/// # Errors
+///
+/// When `out` is closed.
+pub async fn forward(
+    out: &mpsc::Sender<Followed>,
+    root: &str,
+    mut batch: Vec<Activity>,
+    commit_files: fn(&Path, &str) -> anyhow::Result<Vec<PathBuf>>,
+) -> Result<(), SendError<Followed>> {
+    batch.retain(|activity| activity.root_session_id == root);
+    if batch.is_empty() {
+        return Ok(());
+    }
+
+    let resolved = spawn_blocking(move || {
+        let gap = commits::resolve(&mut batch, commit_files);
+        (batch, gap)
+    })
+    .await;
+    let (batch, gap) = match resolved {
+        Ok(resolved) => resolved,
+        Err(error) => std::panic::resume_unwind(error.into_panic()),
+    };
+
+    out.send(Followed::Activity(batch)).await?;
+    if gap.is_some() {
+        out.send(Followed::GitRescan).await?;
+    }
+
+    Ok(())
+}
 
 /// The session the companion shows.
 #[derive(Clone, Debug, PartialEq, Eq)]

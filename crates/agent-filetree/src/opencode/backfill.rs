@@ -14,8 +14,7 @@ use tokio::task::spawn_blocking;
 
 use super::{Adapter, Client};
 
-/// The newest calls kept per session family.
-pub const BACKFILL_CAP: usize = 2_000;
+pub use crate::follow::BACKFILL_CAP;
 
 /// The most messages the service returns per page.
 const PAGE_SIZE: usize = 200;

@@ -6,15 +6,12 @@ use std::path::{Path, PathBuf};
 use agent_filetree_core::{Activity, Focus};
 use anyhow::Context as _;
 use tokio::sync::mpsc::{self, error::SendError};
-use tokio::task::{JoinSet, spawn_blocking};
+use tokio::task::JoinSet;
 
 use super::backfill::latest_root_under;
 use super::stream::read_service_file;
-use super::{
-    Adapter, Backfill, BackfillGate, Client, StreamLimits, Update, fetch_backfill, follow,
-};
-use crate::commits;
-use crate::follow::{ConnectionState, Followed, SessionIds, Target};
+use super::{Adapter, Backfill, BackfillGate, Client, StreamLimits, Update, fetch_backfill};
+use crate::follow::{self, ConnectionState, Followed, SessionIds, Target};
 
 /// Which session to follow.
 #[derive(Debug)]
@@ -42,7 +39,7 @@ pub struct FollowConfig {
 /// Follows the service and the target until `out` closes.
 pub async fn follow_session(config: FollowConfig, out: mpsc::Sender<Followed>) {
     let (updates_tx, updates) = mpsc::channel(64);
-    let stream = follow(config.service_file.clone(), config.limits, updates_tx);
+    let stream = super::follow(config.service_file.clone(), config.limits, updates_tx);
     let follower = Follower {
         config,
         out,
@@ -180,11 +177,8 @@ impl Follower {
         }
     }
 
-    async fn switch(&mut self, mut target: Target) -> Sent {
-        // `--root` is canonical, and macOS spells /private/var as /var.
-        if let Ok(canonical) = tokio::fs::canonicalize(&target.directory).await {
-            target.directory = canonical;
-        }
+    async fn switch(&mut self, target: Target) -> Sent {
+        let target = follow::canonical(target).await;
         let root_changed = self.root() != target.session.as_ref().map(|ids| ids.root.as_str());
         self.target = Some(target.clone());
         self.out.send(Followed::Target(target)).await?;
@@ -251,32 +245,11 @@ impl Follower {
     }
 
     /// Sends the followed family's part of `batch`, commits resolved off the loop.
-    async fn forward(&self, mut batch: Vec<Activity>) -> Sent {
+    async fn forward(&self, batch: Vec<Activity>) -> Sent {
         let Some(root) = self.root() else {
             return Ok(());
         };
-        batch.retain(|activity| activity.root_session_id == root);
-        if batch.is_empty() {
-            return Ok(());
-        }
-
-        let commit_files = self.config.commit_files;
-        let resolved = spawn_blocking(move || {
-            let gap = commits::resolve(&mut batch, commit_files);
-            (batch, gap)
-        })
-        .await;
-        let (batch, gap) = match resolved {
-            Ok(resolved) => resolved,
-            Err(error) => std::panic::resume_unwind(error.into_panic()),
-        };
-
-        self.out.send(Followed::Activity(batch)).await?;
-        if gap.is_some() {
-            self.out.send(Followed::GitRescan).await?;
-        }
-
-        Ok(())
+        follow::forward(&self.out, root, batch, self.config.commit_files).await
     }
 }
 
