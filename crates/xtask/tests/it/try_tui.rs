@@ -77,11 +77,11 @@ impl Case {
         self.run_try("tui", &[], args)
     }
 
-    /// Runs `xtask try --dir work <subcommand> <args>` in a cleared environment plus `extra`.
-    fn run_try(&self, subcommand: &str, extra: &[(&str, &str)], args: &[&str]) -> Output {
+    /// Runs `xtask try --dir work <subcommand> <args>` in a cleared environment plus `extra_env`.
+    fn run_try(&self, subcommand: &str, extra_env: &[(&str, &str)], args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_xtask"))
             .env_clear()
-            .envs(extra.iter().copied())
+            .envs(extra_env.iter().copied())
             .env("HOME", self.path("home"))
             .env("XDG_CONFIG_HOME", self.path("config"))
             .env("XDG_STATE_HOME", self.path("state"))
@@ -101,8 +101,8 @@ impl Case {
     }
 
     /// `try <subcommand> -t claude <args>` with stub `cargo` and `claude` in `bin/` and the
-    /// caller's `extra` environment.
-    fn run_claude(&self, subcommand: &str, extra: &[(&str, &str)], args: &[&str]) -> Output {
+    /// caller's `extra_env` environment.
+    fn run_claude(&self, subcommand: &str, extra_env: &[(&str, &str)], args: &[&str]) -> Output {
         let cargo = format!(
             "touch \"$RECORD/cargo\"\necho '{{\"reason\":\"compiler-artifact\",\"target\":{{\"name\":\"agent-filetree\"}},\"executable\":\"{}/build/agent-filetree\"}}'\n",
             self.tmp.path().display()
@@ -110,11 +110,11 @@ impl Case {
         stub(&self.path("bin"), "cargo", &cargo);
         stub(&self.path("bin"), "claude", CLAUDE);
 
-        let all: Vec<&str> = ["-t", "claude"]
+        let target_and_args: Vec<&str> = ["-t", "claude"]
             .into_iter()
             .chain(args.iter().copied())
             .collect();
-        self.run_try(subcommand, extra, &all)
+        self.run_try(subcommand, extra_env, &target_and_args)
     }
 
     fn record(&self, name: &str) -> String {
