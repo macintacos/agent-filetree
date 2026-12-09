@@ -1,0 +1,352 @@
+//! The `claude` test target: one cheap `claude -p` turn with `plugins/claude` loaded in a
+//! throwaway `CLAUDE_CONFIG_DIR`, then the pane's Focus and the session's Activity on disk.
+//!
+//! `executable`, `turn`, `focus_session`, `turn_failure` and `activity_lines` only compute;
+//! `run` does the I/O.
+
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Output, Stdio};
+use std::{env, fs, iter};
+
+use agent_filetree_core::{Activity, Agent, Focus, channel_paths};
+use anyhow::Context as _;
+use serde_json::Value;
+
+const PANE: &str = "block:00000000-0000-7000-8000-0000000c1a0d";
+
+/// What `claude -p --output-format json` printed.
+#[derive(Debug, PartialEq, Eq)]
+struct Turn {
+    session_id: Option<String>,
+    is_error: bool,
+    result: Option<String>,
+}
+
+/// Runs the live Claude Code checks.
+///
+/// # Errors
+///
+/// Fails when a step cannot start or a check fails.
+pub fn run(root: &Path) -> anyhow::Result<ExitCode> {
+    let binary = build_companion(root)?;
+
+    let scratch = tempfile::tempdir().context("creating the scratch dir")?;
+    let config = scratch.path().join("config");
+    let state = scratch.path().join("state");
+    let project = scratch.path().join("project");
+    for dir in [&config, &state, &project] {
+        fs::create_dir(dir).with_context(|| format!("creating {}", dir.display()))?;
+    }
+    fs::write(project.join("note.txt"), "plum\n").context("writing note.txt")?;
+
+    let validated = Command::new("claude")
+        .args(["plugin", "validate"])
+        .arg(root)
+        .env("CLAUDE_CONFIG_DIR", &config)
+        .status()
+        .context("running claude plugin validate")?;
+    anyhow::ensure!(validated.success(), "claude plugin validate failed");
+    println!("ok: claude plugin validate passed");
+
+    let output = run_turn(root, &binary, &config, &state, &project)?;
+    let turn = turn(&String::from_utf8_lossy(&output.stdout));
+
+    let sid = check_focus(&state, turn.session_id.as_deref())?;
+    println!("ok: the pane's state file names session {sid}");
+
+    if !output.status.success() || turn.is_error {
+        let has_credential = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"]
+            .iter()
+            .any(|name| env::var_os(name).is_some_and(|value| !value.is_empty()));
+        anyhow::bail!("{}", turn_failure(turn.result.as_deref(), has_credential));
+    }
+
+    // keep in sync with claude::sessions_dir in crates/agent-filetree/src/claude.rs
+    let session_file = state.join(format!("agent-filetree/claude/{sid}.jsonl"));
+    let jsonl = fs::read_to_string(&session_file)
+        .with_context(|| format!("reading {}", session_file.display()))?;
+    let lines = activity_lines(&jsonl)?;
+    println!("ok: the session file holds {lines} Activity lines for {sid}");
+
+    Ok(ExitCode::SUCCESS)
+}
+
+fn build_companion(root: &Path) -> anyhow::Result<PathBuf> {
+    let output = Command::new("cargo")
+        .args([
+            "build",
+            "--locked",
+            "-p",
+            "agent-filetree",
+            "--bin",
+            "agent-filetree",
+            "--message-format=json-render-diagnostics",
+        ])
+        .current_dir(root)
+        .stderr(Stdio::inherit())
+        .output()
+        .context("running cargo build")?;
+    anyhow::ensure!(output.status.success(), "building agent-filetree failed");
+
+    executable(&String::from_utf8_lossy(&output.stdout))
+        .context("cargo build named no agent-filetree executable")
+}
+
+/// The turn, with the companion under test first on its `PATH` and the plugin loaded.
+fn run_turn(
+    root: &Path,
+    binary: &Path,
+    config: &Path,
+    state: &Path,
+    project: &Path,
+) -> anyhow::Result<Output> {
+    let bin_dir = binary.parent().context("the companion has no parent dir")?;
+    let path = env::var_os("PATH").unwrap_or_default();
+    let path = env::join_paths(iter::once(bin_dir.to_path_buf()).chain(env::split_paths(&path)))
+        .context("joining PATH")?;
+
+    Command::new("claude")
+        .args([
+            "-p",
+            "Read note.txt with your Read tool and reply with only the word in it.",
+            "--model",
+            "haiku",
+            "--permission-mode",
+            "dontAsk",
+            "--allowedTools",
+            "Read",
+            "--output-format",
+            "json",
+            "--plugin-dir",
+        ])
+        .arg(root.join("plugins/claude"))
+        .current_dir(project)
+        .env("CLAUDE_CONFIG_DIR", config)
+        .env("XDG_STATE_HOME", state)
+        .env("REX_BLOCK", PANE)
+        .env("PATH", path)
+        .stderr(Stdio::inherit())
+        .output()
+        .context("running claude -p")
+}
+
+/// The session the pane's state file names, after checking its Focus and its modes.
+fn check_focus(state: &Path, turn_session: Option<&str>) -> anyhow::Result<String> {
+    let dir = state.join("agent-filetree");
+    let paths = channel_paths(&dir, PANE).context("the pane's channel paths are too long")?;
+    let json = fs::read_to_string(&paths.state_file).with_context(|| {
+        format!(
+            "reading the pane's state file {}",
+            paths.state_file.display()
+        )
+    })?;
+    let focus: Focus = serde_json::from_str(&json).context("reading the pane's Focus")?;
+    let sid = focus_session(&focus, PANE, turn_session)?;
+
+    let mode = |path: &Path| {
+        fs::metadata(path)
+            .map(|meta| meta.permissions().mode() & 0o777)
+            .with_context(|| format!("reading the mode of {}", path.display()))
+    };
+    let (file_mode, dir_mode) = (mode(&paths.state_file)?, mode(&dir)?);
+    anyhow::ensure!(
+        file_mode == 0o600 && dir_mode == 0o700,
+        "the state file is {file_mode:o} in a {dir_mode:o} dir, not 600 in 700"
+    );
+
+    Ok(sid)
+}
+
+/// The `agent-filetree` binary in cargo's `--message-format=json` output: the last
+/// `compiler-artifact` for it with an executable.
+fn executable(cargo_json: &str) -> Option<PathBuf> {
+    cargo_json
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|message| {
+            message["reason"] == "compiler-artifact"
+                && message["target"]["name"] == "agent-filetree"
+        })
+        .filter_map(|message| message["executable"].as_str().map(PathBuf::from))
+        .next_back()
+}
+
+/// The turn `stdout` reports; an error with nothing else when it is not `claude -p`'s JSON.
+fn turn(stdout: &str) -> Turn {
+    let json: Value = serde_json::from_str(stdout).unwrap_or_default();
+    let text = |key: &str| json[key].as_str().map(str::to_owned);
+
+    Turn {
+        session_id: text("session_id"),
+        is_error: json["is_error"].as_bool().unwrap_or(true),
+        result: text("result"),
+    }
+}
+
+/// The session `focus` names, when it is a Claude Code Focus for `pane` that agrees with the
+/// turn's own session id, if the turn printed one.
+fn focus_session(focus: &Focus, pane: &str, turn_session: Option<&str>) -> anyhow::Result<String> {
+    anyhow::ensure!(
+        focus.agent == Agent::ClaudeCode,
+        "the Focus is from {:?}, not Claude Code",
+        focus.agent
+    );
+    anyhow::ensure!(
+        focus.pane == pane,
+        "the Focus names pane {}, not {pane}",
+        focus.pane
+    );
+    let sid = focus
+        .session_id
+        .clone()
+        .context("the Focus names no session")?;
+    if let Some(turn_session) = turn_session {
+        anyhow::ensure!(
+            sid == turn_session,
+            "the Focus names session {sid}, but the turn ran {turn_session}"
+        );
+    }
+
+    Ok(sid)
+}
+
+/// Why the turn failed, with a hint when no credential was exported.
+fn turn_failure(result: Option<&str>, has_credential: bool) -> String {
+    let mut message = format!("the turn failed: {}", result.unwrap_or("no result"));
+    if !has_credential {
+        message.push_str("\na fresh CLAUDE_CONFIG_DIR has no login: export CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`) or ANTHROPIC_API_KEY");
+    }
+
+    message
+}
+
+/// How many lines `jsonl` holds; fails when it holds none or one is not an Activity.
+fn activity_lines(jsonl: &str) -> anyhow::Result<usize> {
+    let mut count = 0;
+    for line in jsonl.lines() {
+        serde_json::from_str::<Activity>(line)
+            .with_context(|| format!("reading an Activity from {line:?}"))?;
+        count += 1;
+    }
+    anyhow::ensure!(count != 0, "the session file is empty");
+
+    Ok(count)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use agent_filetree_core::{Agent, Focus, Multiplexer};
+
+    use super::*;
+
+    #[test]
+    fn executable_is_the_last_agent_filetree_artifact_with_one() {
+        let json = [
+            r#"{"reason":"compiler-artifact","target":{"name":"agent-filetree"},"executable":"/t/old"}"#,
+            r#"{"reason":"compiler-artifact","target":{"name":"agent-filetree-core"},"executable":null}"#,
+            r#"{"reason":"compiler-artifact","target":{"name":"agent-filetree"},"executable":"/t/agent-filetree"}"#,
+            r#"{"reason":"compiler-artifact","target":{"name":"other"},"executable":"/t/other"}"#,
+            r#"{"reason":"build-finished","success":true}"#,
+        ]
+        .join("\n");
+
+        assert_eq!(executable(&json), Some(PathBuf::from("/t/agent-filetree")));
+        assert_eq!(
+            executable(
+                r#"{"reason":"compiler-artifact","target":{"name":"agent-filetree"},"executable":null}"#
+            ),
+            None
+        );
+        assert_eq!(executable("not json"), None);
+    }
+
+    #[test]
+    fn turn_reads_claudes_json() {
+        let json = r#"{"type":"result","is_error":false,"result":"plum","session_id":"s1"}"#;
+
+        assert_eq!(
+            turn(json),
+            Turn {
+                session_id: Some("s1".into()),
+                is_error: false,
+                result: Some("plum".into()),
+            }
+        );
+    }
+
+    #[test]
+    fn output_that_is_not_claudes_json_is_an_error() {
+        for stdout in ["", "Invalid API key", "{}"] {
+            assert_eq!(
+                turn(stdout),
+                Turn {
+                    session_id: None,
+                    is_error: true,
+                    result: None,
+                },
+                "{stdout:?}"
+            );
+        }
+    }
+
+    fn focus(agent: Agent, pane: &str, session: Option<&str>) -> Focus {
+        Focus {
+            agent,
+            pane: pane.into(),
+            session_id: session.map(Into::into),
+            root_session_id: session.map(Into::into),
+            directory: "/p".into(),
+            pid: 1,
+            at: 0,
+            multiplexer: Multiplexer::Rex,
+            source: None,
+            transcript_path: None,
+            ended: false,
+        }
+    }
+
+    #[test]
+    fn focus_session_names_the_panes_claude_session() {
+        let ok = focus(Agent::ClaudeCode, PANE, Some("s1"));
+
+        assert_eq!(focus_session(&ok, PANE, Some("s1")).unwrap(), "s1");
+        assert_eq!(focus_session(&ok, PANE, None).unwrap(), "s1");
+    }
+
+    #[test]
+    fn focus_session_rejects_a_focus_that_does_not_match() {
+        for (focus, turn_session) in [
+            (focus(Agent::Opencode, PANE, Some("s1")), None),
+            (focus(Agent::ClaudeCode, "block:other", Some("s1")), None),
+            (focus(Agent::ClaudeCode, PANE, None), None),
+            (focus(Agent::ClaudeCode, PANE, Some("s1")), Some("s2")),
+        ] {
+            assert!(
+                focus_session(&focus, PANE, turn_session).is_err(),
+                "{focus:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_failure_without_a_credential_says_how_to_log_in() {
+        let message = turn_failure(Some("Not logged in"), false);
+
+        assert!(message.contains("Not logged in"), "{message}");
+        assert!(message.contains("CLAUDE_CODE_OAUTH_TOKEN"), "{message}");
+        assert!(message.contains("ANTHROPIC_API_KEY"), "{message}");
+        assert!(!turn_failure(None, true).contains("ANTHROPIC_API_KEY"));
+    }
+
+    #[test]
+    fn activity_lines_counts_activities() {
+        let line = r#"{"agent":"claude-code","sessionId":"s1","rootSessionId":"s1","callId":"c1","tool":"Read","kind":"read","paths":["/p/a"],"location":"/p","phase":"started","at":0}"#;
+
+        assert_eq!(activity_lines(&format!("{line}\n{line}\n")).unwrap(), 2);
+        assert!(activity_lines("").is_err());
+        assert!(activity_lines(&format!("{line}\nnot json\n")).is_err());
+    }
+}

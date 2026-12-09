@@ -183,6 +183,14 @@ mod tests {
                 targets: vec![Target::Opencode]
             }
         );
+        assert_eq!(
+            Cli::try_parse_from(["xtask", "test", "claude"])
+                .unwrap()
+                .command,
+            Command::Test {
+                targets: vec![Target::Claude]
+            }
+        );
         assert!(Cli::try_parse_from(["xtask", "test", "nope"]).is_err());
     }
 
