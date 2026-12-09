@@ -143,9 +143,10 @@ The plugin also enforces the guards you set with `x`: it denies Claude Code's Ed
 and NotebookEdit calls under a guarded path or in the guard directory, and asks before a
 Bash command that names one. If the guard hook can't run, because `agent-filetree` is
 missing, crashes, takes over 5 seconds or is too old to know `hook`, Claude Code blocks
-the call and shows the hook's error. Update `agent-filetree` before you install or update
-the plugin. Guards don't catch a Bash command that builds a path at run time (a variable,
-a glob, or `cd` then a relative path), or MCP tools that write files.
+the call and shows the hook's error. The hook runs before every tool, so that blocks every
+call, reads included. Update `agent-filetree` before you install or update the plugin.
+Guards don't catch a Bash command that builds a path at run time (a variable, a glob, or
+`cd` then a relative path), or MCP tools that write files.
 
 The plugin gives you `/filetree`. It opens the companion to the right of the Claude Code
 pane, focused, at 35% of its width, in Claude Code's folder, or focuses the companion when

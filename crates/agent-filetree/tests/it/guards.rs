@@ -218,7 +218,8 @@ fn strings(value: &serde_json::Value) -> Vec<String> {
     })
 }
 
-/// What the contract `case` decides, built in fresh temp dirs, or `None` for no decision.
+/// The decision the contract `case` gets, built in fresh temp dirs, and the one its line
+/// expects.
 // keep in sync with the beforeEach in plugins/opencode/guards/decide.test.ts
 fn decide_case(case: &serde_json::Value) -> (Option<Decision>, Option<Decision>) {
     let home_dir = tempfile::tempdir().unwrap();
@@ -288,7 +289,8 @@ fn decide_case(case: &serde_json::Value) -> (Option<Decision>, Option<Decision>)
     let expected = case["decision"].as_object().map(|decision| Decision {
         effect: match decision["effect"].as_str().unwrap() {
             "deny" => Effect::Deny,
-            _ => Effect::Ask,
+            "ask" => Effect::Ask,
+            other => panic!("unknown effect {other}"),
         },
         message: placed(decision["message"].as_str().unwrap()),
     });

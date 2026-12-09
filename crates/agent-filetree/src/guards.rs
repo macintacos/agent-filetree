@@ -1,5 +1,5 @@
-//! Guards: the worktree paths the guards plugin keeps the agent from editing, read from and
-//! written to the worktree's guard file.
+//! Guards: the worktree paths that the guards plugin and the Claude Code hook keep the agent
+//! from editing, read from and written to the worktree's guard file.
 
 pub mod decide;
 pub mod paths;
@@ -110,10 +110,11 @@ impl Guards {
 }
 
 /// The guard directory, relative to the state home.
+// keep in sync with GUARD_SUBDIR in plugins/opencode/guards/guard-file.ts and GUARDS_DIR in
+// crates/xtask/src/harness.rs
 pub const GUARD_SUBDIR: &str = "agent-filetree/guards";
 
 /// `<state_home>/agent-filetree/guards`.
-// keep in sync with GUARD_SUBDIR in plugins/opencode/guards/guard-file.ts
 #[must_use]
 pub fn guard_dir(state_home: &Path) -> PathBuf {
     state_home.join(GUARD_SUBDIR)

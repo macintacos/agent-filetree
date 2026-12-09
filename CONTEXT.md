@@ -134,13 +134,13 @@ selection
 
 ### Guards
 
-**Guard**: A user's flag on a path that stops the agent changing it: the guards plugin
-denies edits to it and asks before shell commands that name it. _Avoid_: Lock, protection,
-block
+**Guard**: A user's flag on a path that stops the agent changing it: the guards plugin and
+the Claude Code hook deny edits to it and asks before shell commands that name it.
+_Avoid_: Lock, protection, block
 
 **Guard file**: The file outside the repo, keyed per worktree, that holds a worktree's
-guards and that both the companion and the guards plugin read. _Avoid_: Guard list,
-guards.json
+guards and that the companion, the guards plugin and the Claude Code hook read. _Avoid_:
+Guard list, guards.json
 
 **Repo key**: The lowercase hex SHA-256 of a worktree root's path, naming that worktree's
 guard file. _Avoid_: Repo hash, worktree id

@@ -58,7 +58,7 @@ const IMAGE_QUERY_TIMEOUT_MS: i32 = 500;
 fn main() -> ExitCode {
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
-        // clap exits 2 on a usage error, and exit 2 blocks Claude Code's tool call.
+        // clap exits 2 on a usage error, and any non-zero exit blocks Claude Code's tool call.
         Err(e) if e.use_stderr() && env::args_os().nth(1).is_some_and(|arg| arg == "hook") => {
             let _ = e.print();
             return hook();
@@ -79,7 +79,8 @@ fn main() -> ExitCode {
     }
 }
 
-/// Runs `agent-filetree hook`. Always exits 0: exit 2 would block Claude Code's tool call.
+/// Runs `agent-filetree hook`. Always exits 0: `PreToolUse` runs with `onFailure: "block"`, so
+/// any non-zero exit blocks Claude Code's tool call.
 fn hook() -> ExitCode {
     let mut input = Vec::new();
     if let Err(e) = io::stdin().read_to_end(&mut input) {
@@ -91,11 +92,15 @@ fn hook() -> ExitCode {
     let home = env::var_os("HOME")
         .map(PathBuf::from)
         .filter(|home| home.is_absolute());
+    let project_dir = env::var_os("CLAUDE_PROJECT_DIR")
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_absolute());
     let handled = agent_filetree::claude::hook::handle(
         &input,
         &agent_filetree::claude::hook::Env {
             state_home: state_home.as_deref(),
             home: home.as_deref(),
+            project_dir: project_dir.as_deref(),
             now: SystemTime::now(),
             git: agent_filetree::commits::run_git,
         },

@@ -1,5 +1,6 @@
 //! Path rules the guard decision shares with the guards plugin: the worktree root, the
-//! volume's case rule, deep realpaths, guard coverage and shell words.
+//! volume's case rule, deep realpaths, guard coverage and shell words. Each function ports the
+//! same-named export of `plugins/opencode/guards/paths.ts`.
 
 use std::ffi::OsStr;
 use std::io;
@@ -12,7 +13,7 @@ use regex::Regex;
 
 use crate::git_status::GitRunner;
 
-/// Whether a volume tells paths apart by letter case; twin of `PathCase` in `paths.ts`.
+/// Whether a volume tells paths apart by letter case.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PathCase {
     Sensitive,
@@ -22,8 +23,7 @@ pub enum PathCase {
 /// Resolves every symlink in an existing path.
 pub type Realpath = fn(&Path) -> io::Result<PathBuf>;
 
-/// The realpath of the git worktree holding `dir`, or of `dir` itself outside git; twin of
-/// `worktreeRoot`.
+/// The realpath of the git worktree holding `dir`, or of `dir` itself outside git.
 ///
 /// # Errors
 ///
@@ -43,7 +43,7 @@ pub fn worktree_root(dir: &Path, git: GitRunner, realpath: Realpath) -> io::Resu
 }
 
 /// Whether the volume holding `root` ignores case: `root` with its deepest lettered
-/// component case-swapped stats to the same file; twin of `volumeCase`.
+/// component case-swapped stats to the same file.
 // keep in sync with volumeCase in plugins/opencode/guards/paths.ts
 #[must_use]
 pub fn volume_case(root: &Path) -> PathCase {
@@ -59,8 +59,7 @@ pub fn volume_case(root: &Path) -> PathCase {
     }
 }
 
-/// `path` with the case of its deepest component that has letters swapped; twin of
-/// `caseSwapped`.
+/// `path` with the case of its deepest component that has letters swapped.
 // keep in sync with caseSwapped in plugins/opencode/guards/paths.ts
 #[must_use]
 pub fn case_swapped(path: &str) -> String {
@@ -88,8 +87,7 @@ fn swap_case(text: &str) -> String {
         .collect()
 }
 
-/// The realpath of `path`'s deepest existing ancestor, with the missing rest rejoined; twin
-/// of `realpathDeep`.
+/// The realpath of `path`'s deepest existing ancestor, with the missing rest rejoined.
 // keep in sync with realpathDeep in plugins/opencode/guards/paths.ts
 #[must_use]
 pub fn realpath_deep(path: &Path, realpath: Realpath) -> PathBuf {
@@ -104,7 +102,7 @@ pub fn realpath_deep(path: &Path, realpath: Realpath) -> PathBuf {
 }
 
 /// Whether `base`'s segments prefix `path`'s, after lowercasing (when `case` is
-/// insensitive), then NFC normalization; twin of `covers`.
+/// insensitive), then NFC normalization.
 // keep in sync with covers in plugins/opencode/guards/paths.ts
 #[must_use]
 pub fn covers(base: &Path, path: &Path, case: PathCase) -> bool {
@@ -126,7 +124,7 @@ fn segments(path: &Path, case: PathCase) -> Vec<String> {
 }
 
 /// A sub-command's words, each split on `=`, with quotes and backslash escapes dropped as
-/// the shell would; twin of `shellWords`.
+/// the shell would.
 // keep in sync with shellWords in plugins/opencode/guards/paths.ts
 // ponytail: no variable expansion, globs or `cd` tracking, so words resolve against the
 // session's directory; parse with a real shell grammar if that matters.

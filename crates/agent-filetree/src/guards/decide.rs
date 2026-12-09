@@ -17,7 +17,8 @@ pub enum Action {
     Shell,
 }
 
-/// Fixed per worktree; `directory` is what relative resources resolve against.
+/// A worktree's guard setting, and the directory this call's relative resources resolve
+/// against.
 #[derive(Debug, Clone)]
 pub struct Scope {
     pub directory: PathBuf,
@@ -29,6 +30,7 @@ pub struct Scope {
     pub guard_dir: PathBuf,
     /// What a leading `~/` expands to; left as written when `None`.
     pub home: Option<PathBuf>,
+    /// Resolves every symlink in an existing path; `fs::canonicalize` outside tests.
     pub realpath: Realpath,
 }
 
@@ -39,6 +41,7 @@ pub enum GuardList {
     Invalid(String),
 }
 
+/// What a decision does to the call: refuse it, or have the user confirm it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Effect {
     Deny,

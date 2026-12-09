@@ -1,5 +1,5 @@
-//! Maps one Claude Code hook payload to Activity through each event module's handlers, and
-//! appends it to the session's file.
+//! Maps one Claude Code hook payload to Activity through each event module's handlers, asks
+//! its gates for a permission decision, and appends the Activity to the session's file.
 
 mod guard;
 mod tool;
@@ -62,24 +62,31 @@ pub fn activities(payload: &Payload, at: u64) -> Vec<Activity> {
         .collect()
 }
 
-/// What a gate may read beyond the payload.
+/// What `handle` takes from the world: where to record, `$HOME`, the project directory, the
+/// clock and git.
 #[derive(Debug, Clone, Copy)]
 pub struct Env<'a> {
     pub state_home: Option<&'a Path>,
     /// `$HOME`, absolute; expands a Bash word's leading `~/`.
     pub home: Option<&'a Path>,
+    /// `$CLAUDE_PROJECT_DIR`, absolute; roots the guards in place of the call's `cwd`, which a
+    /// Bash `cd` moves.
+    pub project_dir: Option<&'a Path>,
     pub now: SystemTime,
     pub git: GitRunner,
 }
 
-/// One event's gate, registered by the module that owns it: decides a call before it runs,
-/// reading the world only through the [`Env`] it is handed.
+/// One event's gate, registered by the module that owns it: decides a call before it runs.
+/// It may read the file system; its clock, state home, `$HOME`, project directory and git
+/// runner come from [`Env`].
+#[derive(Debug)]
 struct Gate {
     event: &'static str,
     decide: fn(&Payload, &Env, u64) -> Option<Verdict>,
 }
 
 /// A gate's decision, and the Activity it adds (a `denied` line on deny).
+#[derive(Debug)]
 struct Verdict {
     decision: Decision,
     activities: Vec<Activity>,

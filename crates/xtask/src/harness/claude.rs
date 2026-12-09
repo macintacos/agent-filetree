@@ -15,7 +15,7 @@ use std::process::{Child, Command, ExitCode, ExitStatus, Output, Stdio};
 use std::time::{Duration, Instant};
 use std::{env, fs, io, iter};
 
-use agent_filetree_core::{Activity, Agent, Focus, Phase, channel_paths, repo_key};
+use agent_filetree_core::{Activity, Agent, Focus, Phase, channel_paths};
 use anyhow::Context as _;
 use serde_json::Value;
 use tempfile::TempDir;
@@ -25,8 +25,6 @@ use super::{COMPANION_TESTS, LIVE_TEST_FILTER};
 const PANE: &str = "block:00000000-0000-7000-8000-0000000c1a0d";
 // keep in sync with claude::sessions_dir in crates/agent-filetree/src/claude.rs
 const SESSIONS_DIR: &str = "agent-filetree/claude";
-// keep in sync with guards::guard_file in crates/agent-filetree/src/guards.rs
-const GUARD_SUBDIR: &str = "agent-filetree/guards";
 const READY_WAIT: Duration = Duration::from_secs(60);
 
 /// The turn's throwaway dirs: Claude Code's config, the state home, and the project.
@@ -119,9 +117,11 @@ fn guard_checks(turn_env: TurnEnv<'_>) -> anyhow::Result<()> {
         .project
         .canonicalize()
         .context("canonicalizing the project")?;
-    let guards = scratch.state.join(GUARD_SUBDIR);
-    fs::create_dir_all(&guards).context("creating the guard directory")?;
-    let guard_file = guards.join(format!("{}.json", repo_key(&project.to_string_lossy())));
+    let guard_file = super::guard_file(&scratch.state, &project)?;
+    let guards = guard_file
+        .parent()
+        .context("the guard file has no parent")?;
+    fs::create_dir_all(guards).context("creating the guard directory")?;
     fs::write(&guard_file, r#"{"version":1,"paths":["secret"]}"#)
         .context("writing the guard file")?;
 

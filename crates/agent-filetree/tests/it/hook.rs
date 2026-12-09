@@ -93,9 +93,41 @@ fn env(state_home: &Path, now: SystemTime) -> Env<'_> {
     Env {
         state_home: Some(state_home),
         home: None,
+        project_dir: None,
         now,
         git: agent_filetree::commits::run_git,
     }
+}
+
+#[test]
+fn guards_follow_the_project_directory_not_the_calls_cwd() {
+    let state = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(project.path()).unwrap();
+    fs::create_dir(root.join("sub")).unwrap();
+    let file = agent_filetree::guards::guard_file(state.path(), root.to_str().unwrap());
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, r#"{"version":1,"paths":["secret"]}"#).unwrap();
+    let payload = serde_json::to_vec(&json!({
+        "hook_event_name": "PreToolUse",
+        "session_id": "s1",
+        "cwd": root.join("sub"),
+        "tool_name": "Edit",
+        "tool_use_id": "t1",
+        "tool_input": { "file_path": root.join("secret/x") },
+    }))
+    .unwrap();
+
+    let handled = handle(
+        &payload,
+        &Env {
+            project_dir: Some(&root),
+            ..env(state.path(), SystemTime::now())
+        },
+    );
+
+    let printed: Value = serde_json::from_str(&handled.stdout.unwrap()).unwrap();
+    assert_eq!(printed["hookSpecificOutput"]["permissionDecision"], "deny");
 }
 
 #[test]
@@ -333,7 +365,7 @@ fn the_hook_exits_0_on_a_bad_payload() {
     assert_ne!(output.stderr, b"");
 }
 
-/// A project directory whose guard file under `homes` lists `guards`.
+/// A project directory with a guard file under `homes`.
 struct Project {
     dir: TempDir,
 }

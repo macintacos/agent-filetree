@@ -31,7 +31,10 @@ fn pre_tool_use(payload: &Payload, env: &Env, at: u64) -> Option<Verdict> {
     };
 
     let state_home = env.state_home?;
-    let root = paths::worktree_root(&payload.cwd, env.git, |path| fs::canonicalize(path)).ok()?;
+    let root = paths::worktree_root(env.project_dir.unwrap_or(&payload.cwd), env.git, |path| {
+        fs::canonicalize(path)
+    })
+    .ok()?;
     let list = guards::list(&guards::guard_file(state_home, root.to_str()?));
     let scope = Scope {
         directory: payload.cwd.clone(),
