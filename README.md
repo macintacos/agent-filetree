@@ -1,9 +1,9 @@
 # agent-filetree
 
-agent-filetree is a live file tree that sits in a Rex split beside OpenCode and follows
-what your coding agent reads, edits and runs. It is for people who run OpenCode inside
-Rex, the terminal multiplexer whose split it opens in. It follows OpenCode and Claude Code
-sessions; Claude Code needs its plugin.
+agent-filetree is a live file tree that sits in a Rex split beside your coding agent and
+follows what it reads, edits and runs. It is for people who run OpenCode or Claude Code
+inside Rex, the terminal multiplexer whose split it opens in. It follows OpenCode and
+Claude Code sessions; Claude Code needs its plugin.
 
 ## What it does
 

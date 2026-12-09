@@ -69,7 +69,7 @@ event stream ends calls; one for a commit whose files could not be read lost no 
 ends none. A successful commit badges the files its Activity lists, and a successful push
 promotes the family's committed files to pushed. Records may arrive out of time order. A
 succeeded record older than one already folded refolds the family's badges in time order,
-within the newest `MARKS`, 500, succeeded records; badges of records that left that window
+within the newest `MARKS`, 64, succeeded records; badges of records that left that window
 stay as they were. A record older than the whole window folds alone, so a badge newer than
 that record keeps its own time. The feed keeps first-seen order. Folding a record again
 changes nothing, so a backfill can replay history the store already holds. The store keeps
@@ -102,9 +102,10 @@ session's `session.created`, so a child the Backfill saw resolves to its root. O
 while a root is followed, `follow_session` reloads that family's Backfill through the
 gate, which seeds sessions created in the gap and brings back the gap's calls.
 `fetch_backfill` walks the requested session up `parentID` and loads the top session's
-family; `Backfill::root()` names that top. The store folds each family oldest first, so
-`follow_session` sends `Released.backfill` before any of that family's live Activity; its
-touches keep their recorded times, so only calls seconds old still shimmer. The gate
+family; `Backfill::root()` names that top. `follow_session` sends `Released.backfill`
+before any of that family's live Activity, so the feed reads oldest first and the
+Backfill, longer than the store's refold window, `MARKS`, folds its badges in time order;
+its touches keep their recorded times, so only calls seconds old still shimmer. The gate
 de-duplicates only the live events it holds or sees after its release, so the store
 tolerates a repeated `(callId, phase)`: folding it again changes nothing. When
 `Released.truncated` is set, `follow_session` sends `follow::Followed::Truncated` with the
@@ -127,7 +128,9 @@ batch, in order, before the store, and sends `follow::Followed::GitRescan` for t
 What `follow_session` sends lives outside the adapter, in the library's agent-neutral
 `follow` module, `src/follow.rs`: `follow::Followed`, and the `follow::Target`,
 `follow::SessionIds` and `follow::ConnectionState` it carries. The Claude Code follower,
-`claude::follower`, sends the same messages without importing `opencode`.
+`claude::follower`, sends the same messages without importing `opencode`. It also holds
+what both followers share: `BACKFILL_CAP`, `canonical`, `forward`, and the `by_agent`
+router.
 
 ## Reporter plugin: `plugins/opencode/reporter`
 
@@ -654,12 +657,13 @@ these files and resolves commits, as the OpenCode adapter does.
 
 `claude::follower::follow_session` follows one Claude Code session by tailing its session
 file, and sends the same `follow::Followed` messages as the OpenCode adapter. Claude Code
-has no event stream, so the follower polls the file's size every `POLL`, 200 ms, and reads
-only what the file gained, in `spawn_blocking`. It reads from the start again when the
-file shrinks. It holds `File::lock_shared` only around the read, in `read_from`. The hook
-writes each line under an exclusive `flock`, so the shared lock never sees half a line.
-Releasing it after the read keeps the hooks, which block the agent's tool calls, from
-waiting on the companion.
+has no event stream, so the follower polls the file every `POLL`, 200 ms, in one
+`spawn_blocking` task that reads only what the file gained, parses it, caps it and sorts
+it, so nothing is parsed on the UI loop. When the file shrinks it reads from the start
+again, as a fresh attach. It holds `File::lock_shared` only around the read, in
+`read_from`. The hook writes each line under an exclusive `flock`, so the shared lock
+never sees half a line. Releasing it after the read keeps the hooks, which block the
+agent's tool calls, from waiting on the companion.
 
 Attaching to a session mid-way folds the newest `follow::BACKFILL_CAP`, 2,000, calls in
 the file, chosen by the `at` of each call's first line, and sends
@@ -671,7 +675,9 @@ off the event loop before the store, as the OpenCode adapter does.
 
 The header's connection state is `ConnectionState::Tailing`, `following · Claude Code`,
 while the follower reads the session file, and `ConnectionState::NoSessionFile`,
-`waiting · Claude Code`, while no session is open or its file doesn't exist yet.
+`waiting · Claude Code`, while no session is open or its file doesn't exist yet. Any other
+error reading the file leaves the state `Tailing` and is logged once per kind of error,
+until a read succeeds.
 
 `follow::by_agent(focus, start)` routes the pane's Focus. It hands each Focus to the
 running follower. On the first Focus, or one naming another agent, it aborts that follower

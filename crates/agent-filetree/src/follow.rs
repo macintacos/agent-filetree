@@ -1,5 +1,6 @@
-//! What an agent's follower sends the companion: the session to show, the connection to the
-//! agent's service, and the Activity it hears.
+//! The agent-neutral follow seam: what a follower sends the companion, the helpers both
+//! followers share, and [`by_agent`], which routes a pane's Focus to the follower of its
+//! agent.
 
 use std::path::{Path, PathBuf};
 
@@ -10,7 +11,8 @@ use tokio::task::{JoinSet, spawn_blocking};
 
 use crate::commits;
 
-/// The most calls a family's history load keeps: [`crate::opencode::fetch_backfill`], or the Claude Code attach.
+/// The most calls a family's history load keeps: [`crate::opencode::fetch_backfill`], or
+/// the Claude Code attach.
 pub const BACKFILL_CAP: usize = 2_000;
 
 /// `target` with its directory canonical, when it resolves: `--root` is canonical, and macOS
@@ -28,6 +30,10 @@ pub async fn canonical(mut target: Target) -> Target {
 /// # Errors
 ///
 /// When `out` is closed.
+///
+/// # Panics
+///
+/// Re-raises a panic from `commit_files`.
 pub async fn forward(
     out: &mpsc::Sender<Followed>,
     root: &str,
@@ -133,10 +139,11 @@ impl From<Focus> for Target {
     }
 }
 
-/// What a follower, such as [`crate::opencode::follow_session`], sends.
+/// What a follower, [`crate::opencode::follow_session`] or
+/// [`crate::claude::follower::follow_session`], sends.
 #[derive(Debug, PartialEq)]
 pub enum Followed {
-    /// The stream's connection changed.
+    /// The follower's connection state changed.
     Connection(ConnectionState),
     /// The session to show changed, or its directory moved.
     Target(Target),
@@ -146,7 +153,8 @@ pub enum Followed {
     EventsLost(Gap),
     /// A commit's files could not be read.
     GitRescan,
-    /// The followed family's Backfill left its older calls out; holds the root session id.
+    /// The followed family's history load, `OpenCode`'s Backfill or Claude Code's attach,
+    /// left older calls out; holds the root session id.
     Truncated(String),
 }
 
@@ -250,5 +258,18 @@ mod tests {
 
         drop(focus_tx);
         routing.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_follower_panic_reaches_the_router() {
+        use futures_util::future::FutureExt;
+
+        let (focus_tx, focus_rx) = mpsc::channel(4);
+        let start = |_: Agent, _: mpsc::Receiver<Focus>| async { panic!("follower") }.boxed();
+        let routing = tokio::spawn(by_agent(focus_rx, start));
+
+        focus_tx.send(focus_of("opencode", "o1")).await.unwrap();
+
+        assert!(routing.await.unwrap_err().is_panic());
     }
 }

@@ -18,11 +18,12 @@ use std::time::{Duration, Instant, SystemTime};
 
 use agent_filetree::config::{self, Config};
 use agent_filetree::focus::{self, PaneChannel};
+use agent_filetree::follow::BACKFILL_CAP;
 use agent_filetree::git_status::GitReader;
 use agent_filetree::grep::Grepper;
 use agent_filetree::keymap::Keymap;
 use agent_filetree::launch::Launcher;
-use agent_filetree::opencode::{BACKFILL_CAP, ContextJob, Follow, StreamLimits};
+use agent_filetree::opencode::{ContextJob, Follow, StreamLimits};
 use agent_filetree::preview::Previewer;
 use agent_filetree::recent::{self, Recent, RecentJob, Sources};
 use agent_filetree::search::{SearchLimits, Searcher};
@@ -158,7 +159,11 @@ fn run(cli: &Cli) -> anyhow::Result<()> {
     let result = run_tui(
         cli,
         &mut App::new(tree, glyphs, sections),
-        Session { service_file, pane },
+        Session {
+            service_file,
+            sessions_dir: claude::sessions_dir(&state_home),
+            pane,
+        },
         Stores {
             sources,
             state_home,
@@ -174,6 +179,8 @@ fn run(cli: &Cli) -> anyhow::Result<()> {
 /// Where the companion learns which session to follow.
 struct Session {
     service_file: PathBuf,
+    /// Claude Code's session files.
+    sessions_dir: PathBuf,
     /// `--pane`'s reporter channel; `None` follows the latest root session under `--root`.
     pane: Option<PaneChannel>,
 }
@@ -184,7 +191,6 @@ fn spawn_follower(
     producers: &mut JoinSet<()>,
     session: Session,
     root: &Path,
-    state_home: &Path,
     events: &mpsc::Sender<AppEvent>,
 ) -> tokio::sync::watch::Sender<Option<ContextJob>> {
     let context = event_loop::spawn_context(
@@ -203,41 +209,37 @@ fn spawn_follower(
         backfill_cap: BACKFILL_CAP,
     };
 
+    let out = event_loop::spawn_followed(producers, events.clone());
     let Some(channel) = session.pane else {
-        let under = Follow::Under(root.to_path_buf());
-        event_loop::spawn_session(
-            producers,
-            move |out| opencode::follow_session(config(under), out),
-            events.clone(),
-        );
+        producers.spawn(opencode::follow_session(
+            config(Follow::Under(root.to_path_buf())),
+            out,
+        ));
         return context;
     };
 
     let (focus_tx, focus_rx) = mpsc::channel(16);
     producers.spawn(focus::follow_pane(channel, focus::RECONNECT, focus_tx));
-    let sessions_dir = claude::sessions_dir(state_home);
-    event_loop::spawn_session(
-        producers,
-        move |out| {
-            follow::by_agent(focus_rx, move |agent, focus| match agent {
-                Agent::Opencode => {
-                    opencode::follow_session(config(Follow::Pane(focus)), out.clone()).boxed()
-                }
-                Agent::ClaudeCode => claude::follower::follow_session(
-                    claude::follower::FollowConfig {
-                        sessions_dir: sessions_dir.clone(),
-                        focus,
-                        poll: claude::follower::POLL,
-                        commit_files: commits::git_commit_files,
-                        backfill_cap: follow::BACKFILL_CAP,
-                    },
-                    out.clone(),
-                )
-                .boxed(),
-            })
+    let sessions_dir = session.sessions_dir;
+    producers.spawn(follow::by_agent(
+        focus_rx,
+        move |agent, focus| match agent {
+            Agent::Opencode => {
+                opencode::follow_session(config(Follow::Pane(focus)), out.clone()).boxed()
+            }
+            Agent::ClaudeCode => claude::follower::follow_session(
+                claude::follower::FollowConfig {
+                    sessions_dir: sessions_dir.clone(),
+                    focus,
+                    poll: claude::follower::POLL,
+                    commit_files: commits::git_commit_files,
+                    backfill_cap: BACKFILL_CAP,
+                },
+                out.clone(),
+            )
+            .boxed(),
         },
-        events.clone(),
-    );
+    ));
 
     context
 }
@@ -266,7 +268,7 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, stores: Stores) -> anyhow
     let (events_tx, mut events) = mpsc::channel(64);
     let mut producers = JoinSet::new();
     event_loop::spawn_termination_signals(&mut producers, events_tx.clone())?;
-    let context = spawn_follower(&mut producers, session, app.root(), &state_home, &events_tx);
+    let context = spawn_follower(&mut producers, session, app.root(), &events_tx);
 
     let (scanner, scan_results) = Scanner::spawn(ScanLimits::DEFAULT, Instant::now);
     event_loop::spawn_scan_results(&mut producers, scan_results, events_tx.clone());

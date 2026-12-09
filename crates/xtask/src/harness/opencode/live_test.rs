@@ -18,10 +18,10 @@ use std::time::{Duration, Instant};
 use anyhow::Context;
 use serde_json::Value;
 
-use crate::harness::LIVE_TEST_ARGS;
 use crate::harness::opencode::client::{Curl, Password, curl_config, directory_query};
 use crate::harness::opencode::sandbox;
 use crate::harness::opencode::{self, turn};
+use crate::harness::{COMPANION_TESTS, LIVE_TEST_FILTER};
 
 const EVENT_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -286,7 +286,8 @@ fn guard_turn(sandbox: &SandboxEnv, name: &str, prompt: &str) -> anyhow::Result<
 fn live_tests(root: &Path) -> anyhow::Result<()> {
     for LiveTest { name, ok, failure } in LIVE_TESTS {
         let status = Command::new("cargo")
-            .args(LIVE_TEST_ARGS)
+            .args(COMPANION_TESTS)
+            .args(LIVE_TEST_FILTER)
             .arg(name)
             .current_dir(root)
             .status()

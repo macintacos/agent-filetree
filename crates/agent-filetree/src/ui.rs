@@ -299,9 +299,9 @@ fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
     }
 }
 
-/// The session's short id (or `no session`) and the followed agent's connection or follow
-/// state, muted; an untested `OpenCode` version draws in the warning colour with `untested` after it. Empty, session
-/// included, until the first connection state arrives.
+/// The session's short id (or `no session`) and the followed agent's connection state,
+/// muted; an untested `OpenCode` version draws in the warning colour with `untested` after
+/// it. Empty, session included, until the first connection state arrives.
 fn header_labels(
     glyphs: &Glyphs,
     session: Option<&str>,

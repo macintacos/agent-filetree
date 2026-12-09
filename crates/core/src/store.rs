@@ -1,9 +1,8 @@
 //! The store, which folds each session family's Activity into what the companion draws: a
 //! badge per file, the feed of recent calls, and each row's last touch for its shimmer. It
 //! does no I/O and reads no clock; every time comes from the events. Badges come out as if
-//! each family's newest `MARKS` succeeded records were folded in time order, whatever order
-//! they arrive in;
-//! the feed keeps the order calls are first seen.
+//! each family's succeeded records were folded in time order, provided none arrives behind
+//! more than `MARKS` newer ones; the feed keeps the order calls are first seen.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -14,8 +13,9 @@ use crate::{Activity, Agent, GitAction, Kind, Phase, WriteKind};
 pub const FEED_LINES: usize = 500;
 
 /// The most succeeded records a family keeps for a refold. Hooks report an outcome at most a
-/// few calls late, so a window as long as the feed is ample.
-const MARKS: usize = FEED_LINES;
+/// few calls late, and a late record refolds the whole window on the UI loop, so the window
+/// stays small.
+pub const MARKS: usize = 64;
 
 /// The most session families the store keeps; it evicts the least recently used.
 pub const FAMILIES: usize = 20;
@@ -48,13 +48,70 @@ pub struct Family {
     agent: Agent,
     /// `Store::uses` at the family's last apply or show; eviction drops the smallest.
     used: u64,
-    /// The newest succeeded records marked, at most [`MARKS`], in `at` order, ties in
-    /// arrival order.
-    // ponytail: a record older than the whole window folds alone and may be lost; widen MARKS
-    // if hooks lag further.
-    marks: VecDeque<Activity>,
-    /// The badges folded, in order, from the records that have left `marks`.
+    marks: Marks,
+}
+
+/// A family's newest succeeded records, and the badges of those that left them.
+#[derive(Debug, Default)]
+struct Marks {
+    /// At most [`MARKS`] records in `at` order, ties in arrival order.
+    window: VecDeque<Activity>,
+    /// The badges folded from every record that left `window` or arrived before it.
     settled: BTreeMap<PathBuf, FileBadge>,
+}
+
+/// Where [`Marks::place`] put a record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Placed {
+    /// Already in the window; nothing changed.
+    Repeat,
+    /// After every record in the window.
+    Newest,
+    /// Inside the window, before a newer record.
+    Late,
+    /// Older than a full window, so folded straight into `settled`.
+    BeforeWindow,
+}
+
+impl Marks {
+    /// Inserts `activity` in `at` order unless it is a repeat, moving the oldest record into
+    /// `settled` past [`MARKS`].
+    fn place(&mut self, activity: &Activity) -> Placed {
+        let same_at = self.window.partition_point(|m| m.at < activity.at);
+        let end = self.window.partition_point(|m| m.at <= activity.at);
+        if self.window.range(same_at..end).any(|m| m == activity) {
+            return Placed::Repeat;
+        }
+
+        if end == 0 && self.window.len() == MARKS {
+            apply_mark(&mut self.settled, activity);
+            return Placed::BeforeWindow;
+        }
+
+        let placed = if end < self.window.len() {
+            Placed::Late
+        } else {
+            Placed::Newest
+        };
+        self.window.insert(end, activity.clone());
+        if self.window.len() > MARKS
+            && let Some(oldest) = self.window.pop_front()
+        {
+            apply_mark(&mut self.settled, &oldest);
+        }
+
+        placed
+    }
+
+    /// The badges of `settled` with every record in the window folded on in order.
+    fn refold(&self) -> BTreeMap<PathBuf, FileBadge> {
+        let mut badges = self.settled.clone();
+        for mark in &self.window {
+            apply_mark(&mut badges, mark);
+        }
+
+        badges
+    }
 }
 
 /// The one mark a file keeps for what the family did to it. A read never replaces another
@@ -133,9 +190,9 @@ impl Store {
     ///
     /// Records may arrive out of time order: a succeeded record older than one already folded
     /// refolds its family's badges in time order, within the newest `MARKS` succeeded
-    /// records. A new feed line still goes to the back, so
-    /// the feed keeps the order calls are first seen. Folding a record again changes nothing,
-    /// so history the store already holds can be replayed.
+    /// records. A new feed line still goes to the back, so the feed keeps the order calls are
+    /// first seen. Folding a record again changes nothing, so history the store already holds
+    /// can be replayed.
     pub fn apply(&mut self, activity: &Activity) {
         let root = &activity.root_session_id;
         if !self.families.contains_key(root) && self.families.len() == FAMILIES {
@@ -150,8 +207,7 @@ impl Store {
             truncated: false,
             agent: activity.agent,
             used: 0,
-            marks: VecDeque::new(),
-            settled: BTreeMap::new(),
+            marks: Marks::default(),
         });
         family.used = self.uses;
 
@@ -300,37 +356,18 @@ impl Family {
     }
 
     /// Folds a succeeded record into the badges. A record older than the newest mark refolds
-    /// `settled` plus every mark in time order; a record already marked changes nothing.
+    /// every mark in time order; a record already marked changes nothing.
     fn mark(&mut self, activity: &Activity) {
         if activity.phase != Phase::Succeeded {
             return;
         }
 
-        let same_at = self.marks.partition_point(|m| m.at < activity.at);
-        let end = self.marks.partition_point(|m| m.at <= activity.at);
-        if self.marks.range(same_at..end).any(|m| m == activity) {
-            return;
-        }
-
-        if end == 0 && self.marks.len() == MARKS {
-            apply_mark(&mut self.badges, activity);
-            return;
-        }
-
-        self.marks.insert(end, activity.clone());
-        if end + 1 < self.marks.len() {
-            self.badges = self.settled.clone();
-            for mark in &self.marks {
-                apply_mark(&mut self.badges, mark);
-            }
-        } else {
-            apply_mark(&mut self.badges, activity);
-        }
-
-        if self.marks.len() > MARKS
-            && let Some(oldest) = self.marks.pop_front()
-        {
-            apply_mark(&mut self.settled, &oldest);
+        match self.marks.place(activity) {
+            Placed::Repeat => {}
+            Placed::Late => self.badges = self.marks.refold(),
+            // ponytail: a record older than the whole window folds against the newer badges
+            // rather than in time order; widen MARKS if hooks lag further.
+            Placed::Newest | Placed::BeforeWindow => apply_mark(&mut self.badges, activity),
         }
     }
 }

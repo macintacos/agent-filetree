@@ -1,4 +1,5 @@
-//! The per-session Activity files Claude Code's hook writes and the companion follows.
+//! The per-session Activity files Claude Code's hook writes and the companion follows;
+//! [`follower`] tails the file of the session the pane's Focus names.
 
 pub mod follower;
 pub mod hook;

@@ -9,7 +9,7 @@ use agent_filetree_core::{
 };
 use tokio::sync::mpsc;
 
-use crate::support::{WAIT, activity_until, assert_no_activity, next, next_but_connection};
+use crate::support::{WAIT, activity_until, assert_no_activity, calls, next, next_but_connection};
 
 const A: &str = "sess-a";
 const B: &str = "sess-b";
@@ -32,13 +32,22 @@ impl Following {
         append(self.sessions.path(), &id, activities).unwrap();
     }
 
-    async fn focus(&self, session: Option<&str>, ended: bool) {
-        self.focus.send(focus(session, ended)).await.unwrap();
+    async fn focus(&self, session: Option<&str>) {
+        self.focus.send(focus(session)).await.unwrap();
+    }
+
+    /// Sends the Focus Claude Code sends when `session` ends.
+    async fn end(&self, session: &str) {
+        let ended = Focus {
+            ended: true,
+            ..focus(Some(session))
+        };
+        self.focus.send(ended).await.unwrap();
     }
 
     /// Focuses `session` and takes its `Target`.
     async fn attach(&mut self, session: &str) {
-        self.focus(Some(session), false).await;
+        self.focus(Some(session)).await;
         assert_eq!(
             next_but_connection(&mut self.out).await,
             Followed::Target(target(Some(session)))
@@ -70,7 +79,7 @@ fn start(
     }
 }
 
-fn focus(session: Option<&str>, ended: bool) -> Focus {
+fn focus(session: Option<&str>) -> Focus {
     Focus {
         agent: Agent::ClaudeCode,
         pane: "block:1".to_owned(),
@@ -82,7 +91,7 @@ fn focus(session: Option<&str>, ended: bool) -> Focus {
         multiplexer: Multiplexer::Rex,
         source: None,
         transcript_path: None,
-        ended,
+        ended: false,
     }
 }
 
@@ -149,18 +158,12 @@ async fn next_batch(out: &mut mpsc::Receiver<Followed>) -> Vec<Activity> {
     }
 }
 
-fn calls(activity: &[Activity]) -> Vec<&str> {
-    let mut calls: Vec<&str> = activity.iter().map(|a| a.call_id.as_str()).collect();
-    calls.dedup();
-    calls
-}
-
 #[tokio::test]
 async fn follows_the_focused_session_file_and_tails_new_lines() {
     let mut run = start(POLL, unreadable, BACKFILL_CAP);
     run.append(A, &[record(A, "c1", Phase::Succeeded, 10)]);
 
-    run.focus(Some(A), false).await;
+    run.focus(Some(A)).await;
 
     assert_eq!(next(&mut run.out).await, Followed::Target(target(Some(A))));
     assert_eq!(
@@ -176,7 +179,7 @@ async fn follows_the_focused_session_file_and_tails_new_lines() {
 async fn reports_whether_the_session_file_exists() {
     let mut run = start(POLL, unreadable, BACKFILL_CAP);
 
-    run.focus(Some(A), false).await;
+    run.focus(Some(A)).await;
 
     assert_eq!(next(&mut run.out).await, Followed::Target(target(Some(A))));
     assert_eq!(
@@ -199,7 +202,7 @@ async fn switches_when_the_focus_moves_and_stops_when_it_ends() {
     run.attach(A).await;
     activity_until(&mut run.out, "a1").await;
 
-    run.focus(Some(B), false).await;
+    run.focus(Some(B)).await;
 
     assert_eq!(
         next_but_connection(&mut run.out).await,
@@ -209,7 +212,7 @@ async fn switches_when_the_focus_moves_and_stops_when_it_ends() {
     run.append(A, &[record(A, "a2", Phase::Succeeded, 30)]);
     assert_no_activity(&mut run.out).await;
 
-    run.focus(Some(B), true).await;
+    run.end(B).await;
 
     assert_eq!(next(&mut run.out).await, Followed::Target(target(None)));
     assert_eq!(
@@ -274,6 +277,24 @@ async fn attaching_folds_the_newest_calls_and_marks_the_family_truncated() {
         ],
     );
     assert_eq!(next_batch(&mut run.out).await.len(), 2);
+}
+
+#[tokio::test]
+async fn rereads_a_session_file_rewritten_shorter() {
+    let mut run = start(POLL, unreadable, BACKFILL_CAP);
+    for at in 1..=5 {
+        run.append(A, &[record(A, "old", Phase::Succeeded, at)]);
+    }
+    run.attach(A).await;
+    activity_until(&mut run.out, "old").await;
+
+    let mut short = serde_json::to_vec(&record(A, "short", Phase::Succeeded, 15)).unwrap();
+    short.push(b'\n');
+    std::fs::write(run.sessions.path().join(format!("{A}.jsonl")), short).unwrap();
+    run.append(A, &[record(A, "new", Phase::Succeeded, 20)]);
+
+    let reread = activity_until(&mut run.out, "new").await;
+    assert_eq!(calls(&reread).last(), Some(&"new"));
 }
 
 #[tokio::test]

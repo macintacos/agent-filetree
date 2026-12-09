@@ -454,7 +454,8 @@ pub struct BackfillGate {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Released {
     /// Earlier calls, oldest first, each `at` as recorded: fold them before any of the
-    /// family's live Activity, since the store folds each family oldest first.
+    /// family's live Activity, so the feed lists them first and their badges fold in time
+    /// order: a Backfill is longer than the store's refold window.
     pub backfill: Vec<Activity>,
     /// Live events that arrived while the Backfill loaded, minus phases it already held.
     pub live: Vec<Activity>,

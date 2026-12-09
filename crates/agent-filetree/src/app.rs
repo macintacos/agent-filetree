@@ -235,7 +235,7 @@ impl App {
         self.notice
     }
 
-    /// The followed agent's connection or follow state;`None` before the first one arrives.
+    /// The followed agent's connection state; `None` before the first one arrives.
     pub fn connection(&self) -> Option<&ConnectionState> {
         self.connection.as_ref()
     }

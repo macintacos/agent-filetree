@@ -259,14 +259,12 @@ pub fn spawn_parent_watch(
     });
 }
 
-/// Runs the follower `follow` builds around its sender, sending what it hears as `Followed`.
-pub fn spawn_session<F: Future<Output = ()> + Send + 'static>(
+/// Forwards what a follower sends on the returned sender as `AppEvent::Followed`.
+pub fn spawn_followed(
     producers: &mut JoinSet<()>,
-    follow: impl FnOnce(mpsc::Sender<Followed>) -> F,
     events: mpsc::Sender<AppEvent>,
-) {
+) -> mpsc::Sender<Followed> {
     let (followed_tx, mut followed) = mpsc::channel(64);
-    producers.spawn(follow(followed_tx));
     producers.spawn(async move {
         while let Some(news) = followed.recv().await {
             if events.send(AppEvent::Followed(news)).await.is_err() {
@@ -274,6 +272,8 @@ pub fn spawn_session<F: Future<Output = ()> + Send + 'static>(
             }
         }
     });
+
+    followed_tx
 }
 
 /// Runs [`opencode::send_context`] on the jobs queued on the returned sender, sending the

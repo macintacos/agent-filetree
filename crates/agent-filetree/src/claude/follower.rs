@@ -23,7 +23,7 @@ pub const POLL: Duration = Duration::from_millis(200);
 /// What [`follow_session`] follows, and the poll, git lookup and attach cap it uses.
 #[derive(Debug)]
 pub struct FollowConfig {
-    /// `claude::sessions_dir` of the state home outside tests.
+    /// [`crate::claude::sessions_dir`] of the state home outside tests.
     pub sessions_dir: PathBuf,
     /// The pane's Focus, while it names Claude Code.
     pub focus: mpsc::Receiver<Focus>,
@@ -31,67 +31,107 @@ pub struct FollowConfig {
     pub poll: Duration,
     /// `commits::git_commit_files` outside tests.
     pub commit_files: fn(&Path, &str) -> anyhow::Result<Vec<PathBuf>>,
-    /// The most calls an attach folds; `follow::BACKFILL_CAP` outside tests.
+    /// The most calls an attach folds; [`crate::follow::BACKFILL_CAP`] outside tests.
     pub backfill_cap: usize,
 }
 
-/// Where the followed session file has been read to.
-#[derive(Debug)]
-struct Tail {
-    root: String,
-    path: PathBuf,
-    offset: u64,
-    /// The unterminated end of the last read.
-    partial: Vec<u8>,
-    /// Whether a read has found bytes since the last reset; only the first is capped.
-    attached: bool,
-}
-
-impl Tail {
-    fn new(root: String, path: PathBuf) -> Self {
-        Self {
-            root,
-            path,
-            offset: 0,
-            partial: Vec::new(),
-            attached: false,
-        }
-    }
-}
-
-/// The bytes of a session file from `from` to its end.
-#[derive(Debug)]
-struct Chunk {
-    from: u64,
-    bytes: Vec<u8>,
-}
+type Sent = Result<(), SendError<Followed>>;
 
 /// Follows the session the Focus names, tailing its session file, until `out` or the Focus
-/// closes.
-pub async fn follow_session(mut config: FollowConfig, out: mpsc::Sender<Followed>) {
-    let mut tail: Option<Tail> = None;
-    let mut state: Option<ConnectionState> = None;
-    let mut tick = tokio::time::interval(config.poll);
-    tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+/// closes. Sends `Target` per Focus, `Connection(Tailing | NoSessionFile)` on change, each
+/// read's Activity sorted by `at`, and `Truncated` after a capped attach. A Focus with no
+/// session drops the tail.
+pub async fn follow_session(config: FollowConfig, out: mpsc::Sender<Followed>) {
+    Follower {
+        config,
+        out,
+        tail: None,
+        state: None,
+    }
+    .run()
+    .await;
+}
 
-    loop {
-        tokio::select! {
-            focus = config.focus.recv() => {
-                let Some(focus) = focus else { return };
-                let target = follow::canonical(Target::from(focus)).await;
-                let root = target.session.as_ref().map(|session| session.root.clone());
-                if out.send(Followed::Target(target)).await.is_err() {
-                    return;
+struct Follower {
+    config: FollowConfig,
+    out: mpsc::Sender<Followed>,
+    tail: Option<Tail>,
+    state: Option<ConnectionState>,
+}
+
+impl Follower {
+    async fn run(mut self) {
+        let mut tick = tokio::time::interval(self.config.poll);
+        tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+
+        loop {
+            tokio::select! {
+                focus = self.config.focus.recv() => {
+                    let Some(focus) = focus else { return };
+                    if self.switch(focus).await.is_err() {
+                        return;
+                    }
                 }
-                tail = retarget(tail, root, &config.sessions_dir);
+                _ = tick.tick() => {}
+                () = self.out.closed() => return,
             }
-            _ = tick.tick() => {}
-            () = out.closed() => return,
+
+            if self.poll().await.is_err() {
+                return;
+            }
+        }
+    }
+
+    async fn switch(&mut self, focus: Focus) -> Sent {
+        let target = follow::canonical(Target::from(focus)).await;
+        let root = target.session.as_ref().map(|session| session.root.clone());
+        self.out.send(Followed::Target(target)).await?;
+
+        self.tail = retarget(self.tail.take(), root, &self.config.sessions_dir);
+
+        Ok(())
+    }
+
+    /// Reads what the session file gained since the last read, off the loop, and forwards it.
+    async fn poll(&mut self) -> Sent {
+        let Some(mut tail) = self.tail.take() else {
+            return self.report(ConnectionState::NoSessionFile).await;
+        };
+
+        let cap = self.config.backfill_cap;
+        let (tail, polled) = match spawn_blocking(move || {
+            let polled = tail.poll(cap);
+            (tail, polled)
+        })
+        .await
+        {
+            Ok(done) => done,
+            Err(error) => std::panic::resume_unwind(error.into_panic()),
+        };
+        let root = tail.root.clone();
+        self.tail = Some(tail);
+
+        let Polled::Read(batch, truncated) = polled else {
+            return self.report(ConnectionState::NoSessionFile).await;
+        };
+        self.report(ConnectionState::Tailing).await?;
+
+        follow::forward(&self.out, &root, batch, self.config.commit_files).await?;
+        if truncated {
+            self.out.send(Followed::Truncated(root)).await?;
         }
 
-        if poll(&mut tail, &mut state, &config, &out).await.is_err() {
-            return;
+        Ok(())
+    }
+
+    /// Sends `now` unless it is already the reported state.
+    async fn report(&mut self, now: ConnectionState) -> Sent {
+        if self.state.as_ref() == Some(&now) {
+            return Ok(());
         }
+
+        self.state = Some(now.clone());
+        self.out.send(Followed::Connection(now)).await
     }
 }
 
@@ -111,67 +151,95 @@ fn retarget(tail: Option<Tail>, root: Option<String>, sessions_dir: &Path) -> Op
     }
 }
 
-/// Reads what the session file gained since the last read and forwards it.
-async fn poll(
-    tail: &mut Option<Tail>,
-    state: &mut Option<ConnectionState>,
-    config: &FollowConfig,
-    out: &mpsc::Sender<Followed>,
-) -> Result<(), SendError<Followed>> {
-    let Some(tail) = tail else {
-        return report(state, ConnectionState::NoSessionFile, out).await;
-    };
-    let Ok(metadata) = tokio::fs::metadata(&tail.path).await else {
-        return report(state, ConnectionState::NoSessionFile, out).await;
-    };
-    report(state, ConnectionState::Tailing, out).await?;
-    if metadata.len() == tail.offset {
-        return Ok(());
-    }
-
-    let (path, offset) = (tail.path.clone(), tail.offset);
-    let chunk = match spawn_blocking(move || read_from(&path, offset)).await {
-        Ok(Ok(Some(chunk))) => chunk,
-        Ok(Ok(None)) => return Ok(()),
-        Ok(Err(error)) => {
-            tracing::warn!(%error, path = %tail.path.display(), "reading a session file failed");
-            return Ok(());
-        }
-        Err(error) => std::panic::resume_unwind(error.into_panic()),
-    };
-    if chunk.from < tail.offset {
-        *tail = Tail::new(tail.root.clone(), tail.path.clone());
-    }
-    tail.offset = chunk.from + chunk.bytes.len() as u64;
-
-    let mut batch = complete_lines(&mut tail.partial, &chunk.bytes);
-    let mut truncated = false;
-    if !tail.attached && !chunk.bytes.is_empty() {
-        tail.attached = true;
-        (batch, truncated) = newest_calls(batch, config.backfill_cap);
-    }
-    batch.sort_by_key(|activity| activity.at);
-
-    follow::forward(out, &tail.root, batch, config.commit_files).await?;
-    if truncated {
-        out.send(Followed::Truncated(tail.root.clone())).await?;
-    }
-
-    Ok(())
+/// What one poll of the session file found.
+#[derive(Debug)]
+enum Polled {
+    NoSessionFile,
+    /// The new Activity, sorted by `at`, and whether the attach cap dropped any call.
+    Read(Vec<Activity>, bool),
 }
 
-/// Sends `now` unless it is already the reported state.
-async fn report(
-    state: &mut Option<ConnectionState>,
-    now: ConnectionState,
-    out: &mpsc::Sender<Followed>,
-) -> Result<(), SendError<Followed>> {
-    if state.as_ref() == Some(&now) {
-        return Ok(());
+/// Where the followed session file has been read to.
+#[derive(Debug)]
+struct Tail {
+    root: String,
+    path: PathBuf,
+    offset: u64,
+    /// The unterminated end of the last read.
+    partial: Vec<u8>,
+    /// Whether a read has found bytes since the last reset; only the first is capped.
+    attached: bool,
+    /// The kind of the last I/O error logged, so a lasting one is logged once.
+    failure: Option<io::ErrorKind>,
+}
+
+impl Tail {
+    fn new(root: String, path: PathBuf) -> Self {
+        Self {
+            root,
+            path,
+            offset: 0,
+            partial: Vec::new(),
+            attached: false,
+            failure: None,
+        }
     }
 
-    *state = Some(now.clone());
-    out.send(Followed::Connection(now)).await
+    /// Reads and folds what the file gained. Blocking: runs off the UI loop.
+    fn poll(&mut self, cap: usize) -> Polled {
+        let read = std::fs::metadata(&self.path).and_then(|metadata| {
+            if metadata.len() == self.offset {
+                return Ok(Some(None));
+            }
+            read_from(&self.path, self.offset).map(|chunk| chunk.map(Some))
+        });
+
+        match read {
+            Ok(None) => Polled::NoSessionFile,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Polled::NoSessionFile,
+            Ok(Some(chunk)) => {
+                self.failure = None;
+                let (batch, truncated) = chunk.map_or((Vec::new(), false), |c| self.take(&c, cap));
+                Polled::Read(batch, truncated)
+            }
+            Err(error) => {
+                if self.failure != Some(error.kind()) {
+                    self.failure = Some(error.kind());
+                    tracing::warn!(%error, path = %self.path.display(), "reading a session file failed");
+                }
+                Polled::Read(Vec::new(), false)
+            }
+        }
+    }
+
+    /// Folds a chunk read from the file into the tail: restarts on a shrink, keeps the
+    /// unterminated line, and caps the first non-empty read. Returns the lines sorted by `at`
+    /// and whether the cap dropped any call.
+    fn take(&mut self, chunk: &Chunk, cap: usize) -> (Vec<Activity>, bool) {
+        if chunk.from < self.offset {
+            self.offset = 0;
+            self.partial.clear();
+            self.attached = false;
+        }
+        self.offset = chunk.from + chunk.bytes.len() as u64;
+
+        let mut batch = complete_lines(&mut self.partial, &chunk.bytes);
+        let mut truncated = false;
+        if !self.attached && !chunk.bytes.is_empty() {
+            self.attached = true;
+            (batch, truncated) = newest_calls(batch, cap);
+        }
+        batch.sort_by_key(|activity| activity.at);
+
+        (batch, truncated)
+    }
+}
+
+/// The bytes of a session file from `from` to its end.
+#[derive(Debug)]
+struct Chunk {
+    from: u64,
+    bytes: Vec<u8>,
 }
 
 /// The file at `path` from `offset` to its end, or from 0 when it is now shorter than
@@ -234,7 +302,7 @@ fn newest_calls(lines: Vec<Activity>, cap: usize) -> (Vec<Activity>, bool) {
         return (lines, false);
     }
 
-    firsts.sort_by_key(|&(at, _)| Reverse(at));
+    firsts.select_nth_unstable_by_key(cap, |&(at, _)| Reverse(at));
     let kept: HashSet<String> = firsts[..cap]
         .iter()
         .map(|&(_, call)| call.to_owned())
@@ -285,8 +353,20 @@ mod tests {
         line
     }
 
+    fn lines(activities: &[Activity]) -> Vec<u8> {
+        activities.iter().flat_map(line).collect()
+    }
+
     fn ids(lines: &[Activity]) -> Vec<&str> {
         lines.iter().map(|a| a.call_id.as_str()).collect()
+    }
+
+    fn chunk(from: u64, bytes: Vec<u8>) -> Chunk {
+        Chunk { from, bytes }
+    }
+
+    fn tail() -> Tail {
+        Tail::new("s".into(), PathBuf::from("/s.jsonl"))
     }
 
     #[test]
@@ -331,5 +411,52 @@ mod tests {
 
         assert_eq!(ids(&kept), ["late", "mid"]);
         assert!(dropped);
+    }
+
+    #[test]
+    fn caps_only_the_first_read_and_sorts_by_at() {
+        let mut tail = tail();
+
+        let first = chunk(
+            0,
+            lines(&[activity("a", 2), activity("b", 1), activity("c", 3)]),
+        );
+        let (batch, truncated) = tail.take(&first, 2);
+        assert_eq!((ids(&batch), truncated), (vec!["a", "c"], true));
+
+        let second = chunk(
+            first.bytes.len() as u64,
+            lines(&[activity("d", 5), activity("e", 4)]),
+        );
+        let (batch, truncated) = tail.take(&second, 1);
+        assert_eq!((ids(&batch), truncated), (vec!["e", "d"], false));
+    }
+
+    #[test]
+    fn a_first_read_of_only_a_partial_line_still_attaches() {
+        let mut tail = tail();
+        let whole = line(&activity("c1", 1));
+        let (head, rest) = whole.split_at(10);
+
+        let (batch, _) = tail.take(&chunk(0, head.to_vec()), 0);
+        assert_eq!(ids(&batch), [] as [&str; 0]);
+
+        let (batch, truncated) = tail.take(&chunk(10, rest.to_vec()), 0);
+        assert_eq!((ids(&batch), truncated), (vec!["c1"], false));
+    }
+
+    #[test]
+    fn a_shrunk_file_drops_the_partial_line_and_recaps() {
+        let mut tail = tail();
+        let mut first = lines(&[activity("a", 1), activity("b", 2)]);
+        first.extend_from_slice(b"{\"half");
+        tail.take(&chunk(0, first), 9);
+
+        let shorter = chunk(0, lines(&[activity("x", 3), activity("y", 4)]));
+        let (batch, truncated) = tail.take(&shorter, 1);
+
+        assert_eq!((ids(&batch), truncated), (vec!["y"], true));
+        assert_eq!(tail.offset, shorter.bytes.len() as u64);
+        assert_eq!(tail.partial, [] as [u8; 0]);
     }
 }

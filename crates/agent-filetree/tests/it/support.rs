@@ -664,6 +664,13 @@ pub async fn activity_until(
     }
 }
 
+/// Each run of lines' call id, once per run.
+pub fn calls(activity: &[Activity]) -> Vec<&str> {
+    let mut calls: Vec<&str> = activity.iter().map(|a| a.call_id.as_str()).collect();
+    calls.dedup();
+    calls
+}
+
 pub async fn assert_no_activity(out: &mut tokio::sync::mpsc::Receiver<Followed>) {
     let quiet = timeout(QUIET, async {
         loop {

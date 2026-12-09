@@ -1,5 +1,6 @@
 //! The `claude` test target: one cheap `claude -p` turn with `plugins/claude` loaded in a
-//! throwaway `CLAUDE_CONFIG_DIR`, then the pane's Focus and the session's Activity on disk.
+//! throwaway `CLAUDE_CONFIG_DIR`, then the pane's Focus and the session's Activity on disk,
+//! then a companion started on the turn's pane must fold the turn's Activity.
 //!
 //! `executable`, `turn`, `focus_session`, `turn_failure`, `activity_lines` and `ready_state` only
 //! compute; the rest do I/O.
@@ -9,14 +10,14 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, ExitStatus, Output, Stdio};
 use std::time::{Duration, Instant};
-use std::{env, fs, iter};
+use std::{env, fs, io, iter};
 
 use agent_filetree_core::{Activity, Agent, Focus, channel_paths};
 use anyhow::Context as _;
 use serde_json::Value;
 use tempfile::TempDir;
 
-use super::LIVE_TEST_ARGS;
+use super::{COMPANION_TESTS, LIVE_TEST_FILTER};
 
 const PANE: &str = "block:00000000-0000-7000-8000-0000000c1a0d";
 // keep in sync with claude::sessions_dir in crates/agent-filetree/src/claude.rs
@@ -60,7 +61,7 @@ pub fn run(root: &Path) -> anyhow::Result<ExitCode> {
     println!("ok: claude plugin validate passed");
 
     let ready = scratch.state.with_file_name("ready");
-    let mut live_test = start_live_test(root, &scratch, &ready)?;
+    let live_test = start_live_test(root, &scratch, &ready)?;
 
     let output = run_turn(root, &companion, &scratch)?;
     let turn = turn(&String::from_utf8_lossy(&output.stdout));
@@ -83,7 +84,7 @@ pub fn run(root: &Path) -> anyhow::Result<ExitCode> {
     let lines = activity_lines(&jsonl)?;
     println!("ok: the session file holds {lines} Activity lines for {session_id}");
 
-    let followed = live_test.0.wait().context("waiting for the live test")?;
+    let followed = live_test.finish().context("waiting for the live test")?;
     anyhow::ensure!(
         followed.success(),
         "the companion folded no Activity from the session file"
@@ -290,45 +291,47 @@ enum ReadyWait {
     TimedOut,
 }
 
+/// Ready once the file exists, even if the test has exited; otherwise `Exited`, `TimedOut`
+/// past `READY_WAIT`, or `Waiting`.
 fn ready_state(exists: bool, exited: Option<ExitStatus>, waited: Duration) -> ReadyWait {
-    match exited {
-        _ if exists => ReadyWait::Ready,
-        Some(status) => ReadyWait::Exited(status),
-        None if waited > READY_WAIT => ReadyWait::TimedOut,
-        None => ReadyWait::Waiting,
+    match (exists, exited) {
+        (true, _) => ReadyWait::Ready,
+        (false, Some(status)) => ReadyWait::Exited(status),
+        (false, None) if waited > READY_WAIT => ReadyWait::TimedOut,
+        (false, None) => ReadyWait::Waiting,
     }
 }
 
 /// The companion's live test, killed and reaped on drop so a failed turn cannot leave it.
 // ponytail: killing cargo leaves the test binary to time out on its own; kill the process group
 // if that wait matters.
-struct LiveTest(Child);
+struct LiveTestRun(Child);
 
-impl Drop for LiveTest {
+impl LiveTestRun {
+    fn finish(mut self) -> io::Result<ExitStatus> {
+        self.0.wait()
+    }
+}
+
+impl Drop for LiveTestRun {
     fn drop(&mut self) {
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
 }
 
-fn start_live_test(root: &Path, scratch: &Scratch, ready: &Path) -> anyhow::Result<LiveTest> {
+fn start_live_test(root: &Path, scratch: &Scratch, ready: &Path) -> anyhow::Result<LiveTestRun> {
     let built = Command::new("cargo")
-        .args([
-            "test",
-            "-p",
-            "agent-filetree",
-            "--locked",
-            "--test",
-            "it",
-            "--no-run",
-        ])
+        .args(COMPANION_TESTS)
+        .arg("--no-run")
         .current_dir(root)
         .status()
         .context("building the companion's tests")?;
     anyhow::ensure!(built.success(), "building the companion's tests failed");
 
     let child = Command::new("cargo")
-        .args(LIVE_TEST_ARGS)
+        .args(COMPANION_TESTS)
+        .args(LIVE_TEST_FILTER)
         .arg("lifecycle::follows_a_live_claude_code_session")
         .current_dir(root)
         .env("AGENT_FILETREE_CLAUDE_STATE_HOME", &scratch.state)
@@ -336,7 +339,7 @@ fn start_live_test(root: &Path, scratch: &Scratch, ready: &Path) -> anyhow::Resu
         .env("AGENT_FILETREE_CLAUDE_READY", ready)
         .spawn()
         .context("running the companion's live test")?;
-    let mut test = LiveTest(child);
+    let mut test = LiveTestRun(child);
 
     let started = Instant::now();
     loop {

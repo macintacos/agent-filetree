@@ -6,14 +6,14 @@ use std::time::Duration;
 use agent_filetree::focus::{PaneChannel, follow_pane};
 use agent_filetree::follow::{ConnectionState, Followed, SessionIds, Target};
 use agent_filetree::opencode::{BACKFILL_CAP, Follow, FollowConfig, StreamLimits, follow_session};
-use agent_filetree_core::{Activity, Agent, Focus, Gap, channel_paths};
+use agent_filetree_core::{Agent, Focus, Gap, channel_paths};
 use serde_json::json;
 use tokio::sync::mpsc;
 use tokio::time::timeout;
 
 use crate::support::{
-    FakeOpenCode, FakeReporter, FamilyIds, WAIT, activity_until, assert_no_activity, family, info,
-    messages_path, next, next_but_connection, settled,
+    FakeOpenCode, FakeReporter, FamilyIds, WAIT, activity_until, assert_no_activity, calls, family,
+    info, messages_path, next, next_but_connection, settled,
 };
 
 const PASSWORD: &str = "follower-secret";
@@ -178,12 +178,6 @@ async fn next_target(out: &mut mpsc::Receiver<Followed>) -> Target {
         Followed::Target(target) => target,
         other => panic!("expected a Target, got {other:?}"),
     }
-}
-
-fn calls(activity: &[Activity]) -> Vec<&str> {
-    let mut calls: Vec<&str> = activity.iter().map(|a| a.call_id.as_str()).collect();
-    calls.dedup();
-    calls
 }
 
 fn routes_for_a_and_b() -> HashMap<String, String> {
