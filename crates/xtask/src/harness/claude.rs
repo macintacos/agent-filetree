@@ -3,7 +3,7 @@
 //! then a companion started on the turn's pane must fold the turn's Activity; then two guard
 //! turns: a guarded Write and a Write in the guard directory must be denied, and the companion
 //! must follow the denial. Last, the companion writes [`SELECTED`] as a fixed session's
-//! held context, and a second turn in that session must name it.
+//! held context, and a turn in that session must name it.
 //!
 //! `executable`, `turn`, `focus_session`, `turn_failure`, `activity_lines`, `denied`,
 //! `session_file` and `ready_state` only compute; the rest do I/O.
@@ -104,32 +104,7 @@ pub fn run(root: &Path) -> anyhow::Result<ExitCode> {
     println!("ok: the companion folded the turn's Activity from the session file");
 
     guard_checks(turn_env)?;
-
-    write_context_file(root, &scratch)?;
-    println!("ok: the companion wrote the context for {CONTEXT_SESSION}");
-
-    let output = run_turn(
-        turn_env,
-        &[
-            "Which files did the user pick in agent-filetree? Reply with only their file names."
-                .as_ref(),
-            "--session-id".as_ref(),
-            CONTEXT_SESSION.as_ref(),
-        ],
-    )?;
-    let context_turn = self::turn(&String::from_utf8_lossy(&output.stdout));
-    if !output.status.success() || context_turn.is_error {
-        anyhow::bail!(
-            "{}",
-            turn_failure(context_turn.result.as_deref(), has_credential())
-        );
-    }
-    let reply = context_turn.result.as_deref().unwrap_or_default();
-    anyhow::ensure!(
-        reply.contains(SELECTED),
-        "the context turn did not name {SELECTED}: {reply:?}"
-    );
-    println!("ok: the next turn named the selected file");
+    context_checks(turn_env)?;
 
     Ok(ExitCode::SUCCESS)
 }
@@ -232,6 +207,43 @@ fn guard_checks(turn_env: TurnEnv<'_>) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The companion writes [`SELECTED`] as [`CONTEXT_SESSION`]'s held context, and a turn in that
+/// session must name it.
+fn context_checks(turn_env: TurnEnv<'_>) -> anyhow::Result<()> {
+    let TurnEnv { root, scratch, .. } = turn_env;
+
+    write_context_file(root, scratch)?;
+    println!("ok: the companion wrote the context for {CONTEXT_SESSION}");
+
+    let output = run_turn(
+        turn_env,
+        &[
+            "Which files did the user pick in agent-filetree? Reply with only their file names."
+                .as_ref(),
+            "--allowedTools".as_ref(),
+            "Read".as_ref(),
+            "--session-id".as_ref(),
+            CONTEXT_SESSION.as_ref(),
+        ],
+    )?;
+    let context_turn = turn(&String::from_utf8_lossy(&output.stdout));
+    if !output.status.success() || context_turn.is_error {
+        anyhow::bail!(
+            "{}",
+            turn_failure(context_turn.result.as_deref(), has_credential())
+        );
+    }
+
+    let reply = context_turn.result.as_deref().unwrap_or_default();
+    anyhow::ensure!(
+        reply.contains(SELECTED),
+        "the context turn did not name {SELECTED}: {reply:?}"
+    );
+    println!("ok: the next turn named the selected file");
+
+    Ok(())
+}
+
 fn session_file(state: &Path, session_id: &str) -> PathBuf {
     state.join(SESSIONS_DIR).join(format!("{session_id}.jsonl"))
 }
@@ -301,8 +313,8 @@ struct TurnEnv<'a> {
     scratch: &'a Scratch,
 }
 
-/// A turn running `args` (prompt and tool flags), with the companion under test first on its
-/// `PATH` and the plugin loaded.
+/// A turn running `args` (the prompt and that turn's own flags), with the companion under test
+/// first on its `PATH` and the plugin loaded.
 fn run_turn(turn_env: TurnEnv<'_>, args: &[&OsStr]) -> anyhow::Result<Output> {
     let bin_dir = turn_env
         .companion

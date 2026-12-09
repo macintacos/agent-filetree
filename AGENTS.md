@@ -85,7 +85,7 @@ harness:
   turn's pane and checks it folds the turn's Activity, then runs two guard turns (a
   guarded Write and a Write in the guard directory are denied and logged as `denied`) and
   checks a companion following the first receives its denial. Last, the companion writes
-  context for a fixed session, and a second turn there must name the selected file. It
+  context for a fixed session, and a turn in that session must name the selected file. It
   needs `claude` and `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`. Bare
   `mise run test` skips it.
 
