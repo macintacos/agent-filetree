@@ -2,8 +2,8 @@
 
 agent-filetree is a terminal file-tree companion that sits in a split beside OpenCode and
 shows what the agent is reading, editing and running. It is a Rust binary built on an
-agent-agnostic core, fed by an OpenCode adapter and two OpenCode plugins written in
-TypeScript.
+agent-agnostic core, fed by an OpenCode adapter, two OpenCode plugins and a Claude Code
+plugin, written in TypeScript.
 
 ## Rules for every change
 
@@ -65,9 +65,10 @@ first `cd`s to the repo and passes the caller's directory, so it runs by path fr
 `$OPENCODE_SANDBOX_DIR`. Add a test suite as a Rust test or an `xtask test` target, never
 as a new `*-test` task; `docs/ARCHITECTURE.md` § Internal CLI says how to port a task.
 
-The `try` task, and the `opencode` test target, are local only and outside `preflight` and
-CI, because they need OpenCode and model credentials. Each `try` subcommand takes
-`-t`/`--target <harness>`, which defaults to `opencode`, the only harness:
+The `try` task, and the `opencode` and `claude` test targets, are local only and outside
+`preflight` and CI, because they need OpenCode or Claude Code and model credentials. Each
+`try` subcommand takes `-t`/`--target <harness>`, which defaults to `opencode`, the only
+harness:
 
 - `mise run try sandbox`: starts a throwaway private OpenCode server, alone or around a
   command.
@@ -78,6 +79,10 @@ CI, because they need OpenCode and model credentials. Each `try` subcommand take
   through `--service-file` on a fifth turn, its context-send test on a sixth, and on a
   seventh checks that a guard the companion writes denies the agent's edit and reaches the
   companion as a denied activity. Bare `mise run test` skips it.
+- `mise run test claude`: validates `plugins/claude`, runs one `claude -p` turn with it in
+  a throwaway `CLAUDE_CONFIG_DIR`, and checks the pane's state file names the turn's
+  session and the hook's session file holds its Activity. It needs `claude` and
+  `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`. Bare `mise run test` skips it.
 
 `mise run install` installs the companion with cargo, and `mise run try tui` opens an
 OpenCode TUI on the user's shared service with the reporter loaded. Both are for the user.
@@ -129,10 +134,11 @@ When your change lands a piece a doc names as forthcoming, run
 The `docs gate` PR check fails a PR that changes a user-visible path but none of the user
 docs: `README.md`, `docs/keys.md` and `docs/config.md`. A change needs a user doc when it
 changes a key binding or the `?` overlay, a config key or default, a CLI flag, either
-OpenCode plugin (`/filetree`, its keybind, plugin options or the guard file format), or
-what the badges and the feed show. Update that doc in the same change. A file that starts
-drawing, keying or configuring something a user doc describes joins the `USER_VISIBLE`
-table in `crates/xtask/src/commands/docs_gate.rs` in the same change.
+OpenCode plugin (`/filetree`, its keybind, plugin options or the guard file format), the
+Claude Code plugin (its hooks, its mod, its marketplace entry), or what the badges and the
+feed show. Update that doc in the same change. A file that starts drawing, keying or
+configuring something a user doc describes joins the `USER_VISIBLE` table in
+`crates/xtask/src/commands/docs_gate.rs` in the same change.
 
 Apply `docs-not-needed` only when the change leaves every user doc accurate (a refactor, a
 test-only edit inside a gated file, a typo no doc quotes), with

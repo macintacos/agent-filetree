@@ -293,6 +293,7 @@ fn module_gaps(root: &Path) -> anyhow::Result<Vec<Gap>> {
 
     let mut modules = modules_in(root, "crates", "Cargo.toml")?;
     modules.extend(modules_in(root, "plugins/opencode", "package.json")?);
+    modules.extend(modules_in(root, "plugins", ".claude-plugin/plugin.json")?);
 
     Ok(modules
         .into_iter()

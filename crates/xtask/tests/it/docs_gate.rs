@@ -115,6 +115,7 @@ fn passes_a_change_to_tests_only() {
         "crates/agent-filetree/tests/it/config.rs",
         "crates/agent-filetree/src/ui/snapshots/agent_filetree__ui__help__tests__lists_the_default_keymap_by_group.snap",
         "plugins/opencode/reporter/companion.test.ts",
+        "plugins/claude/focus.test.ts",
     ];
 
     assert_eq!(report(&changed, &[]), None);
@@ -140,6 +141,8 @@ fn passes_a_dependency_only_bump() {
         "mise.lock",
         "plugins/opencode/reporter/package.json",
         "plugins/opencode/reporter/bun.lock",
+        "plugins/claude/package.json",
+        "plugins/claude/bun.lock",
     ];
 
     assert_eq!(report(&changed, &[]), None);
@@ -164,6 +167,8 @@ fn each_surface_claims_its_paths() {
             "the OpenCode plugins",
         ),
         ("crates/core/src/guard.rs", "the OpenCode plugins"),
+        ("plugins/claude/hooks/hooks.json", "the Claude Code plugin"),
+        (".claude-plugin/marketplace.json", "the Claude Code plugin"),
         ("crates/agent-filetree/src/ui/tree_view.rs", "the badges"),
         ("crates/agent-filetree/src/ui/feed.rs", "the feed"),
         ("crates/agent-filetree/src/ui/help.rs", "the ? overlay"),

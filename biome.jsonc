@@ -22,6 +22,27 @@
       "preset": "recommended"
     }
   },
+  "overrides": [
+    {
+      "includes": ["plugins/claude/**/*.ts", "!plugins/claude/**/*.test.ts"],
+      "linter": {
+        "rules": {
+          "correctness": { "noNodejsModules": "error" },
+          "style": {
+            "noRestrictedGlobals": {
+              "level": "error",
+              "options": {
+                "deniedGlobals": {
+                  "Buffer": "a Claude Code mod has no Node",
+                  "process": "read through $.env / $.process"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
   "javascript": {
     "formatter": {
       "quoteStyle": "double",

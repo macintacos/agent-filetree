@@ -9,7 +9,7 @@ use agent_filetree_core::{Activity, Focus, Gap};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Target {
     pub directory: PathBuf,
-    /// `None` on the agent's home screen.
+    /// `None` on the agent's home screen, or once its session has ended.
     pub session: Option<SessionIds>,
 }
 
@@ -32,12 +32,15 @@ impl SessionIds {
 
 impl From<Focus> for Target {
     fn from(focus: Focus) -> Self {
+        let session = focus
+            .session_id
+            .zip(focus.root_session_id)
+            .filter(|_| !focus.ended)
+            .map(|(id, root)| SessionIds { id, root });
+
         Self {
             directory: focus.directory,
-            session: focus
-                .session_id
-                .zip(focus.root_session_id)
-                .map(|(id, root)| SessionIds { id, root }),
+            session,
         }
     }
 }
@@ -69,4 +72,33 @@ pub enum ConnectionState {
     Reconnecting,
     /// No readable service file; retrying.
     NoService,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn focus(ended: bool) -> Focus {
+        let mut focus: Focus = serde_json::from_str(
+            r#"{"agent":"claude-code","pane":"block:1","sessionId":"s1","rootSessionId":"s1","directory":"/work/repo","pid":1,"at":1,"multiplexer":"rex"}"#,
+        )
+        .unwrap();
+        focus.ended = ended;
+        focus
+    }
+
+    #[test]
+    fn an_ended_focus_has_no_session() {
+        let target = Target::from(focus(true));
+
+        assert_eq!(target.session, None);
+        assert_eq!(target.directory, PathBuf::from("/work/repo"));
+    }
+
+    #[test]
+    fn a_live_focus_keeps_its_session() {
+        let target = Target::from(focus(false));
+
+        assert_eq!(target.session, Some(SessionIds::root("s1".to_owned())));
+    }
 }

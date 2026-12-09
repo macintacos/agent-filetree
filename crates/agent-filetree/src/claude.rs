@@ -56,6 +56,7 @@ pub enum Opened {
 /// `<state_home>/agent-filetree/claude`.
 #[must_use]
 pub fn sessions_dir(state_home: &Path) -> PathBuf {
+    // keep in sync with SESSIONS_DIR in crates/xtask/src/harness/claude.rs
     state_home.join("agent-filetree/claude")
 }
 

@@ -12,3 +12,4 @@
 {"case":"relative directory","value":{"agent":"opencode","pane":"%3","sessionId":"ses_root","rootSessionId":"ses_root","directory":"work/repo","pid":4242,"at":1796585746746,"multiplexer":"tmux"}}
 {"case":"pid 0","value":{"agent":"opencode","pane":"%3","sessionId":"ses_root","rootSessionId":"ses_root","directory":"/work/repo","pid":0,"at":1796585746746,"multiplexer":"tmux"}}
 {"case":"pid past i32::MAX","value":{"agent":"opencode","pane":"%3","sessionId":"ses_root","rootSessionId":"ses_root","directory":"/work/repo","pid":2147483648,"at":1796585746746,"multiplexer":"tmux"}}
+{"case":"claude-code in rex without its time","value":{"agent":"claude-code","pane":"block:00000000-0000-7000-8000-000000000002","sessionId":"0f1e2d3c-4b5a-4687-9a8b-7c6d5e4f3a2b","rootSessionId":"0f1e2d3c-4b5a-4687-9a8b-7c6d5e4f3a2b","directory":"/work/repo","pid":4245,"multiplexer":"rex","source":"startup"}}

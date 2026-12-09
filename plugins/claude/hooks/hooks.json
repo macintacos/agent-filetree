@@ -1,0 +1,18 @@
+{
+  "modules": ["./register.ts"],
+  "hooks": {
+    "PreToolUse": [
+      { "hooks": [{ "type": "command", "command": "agent-filetree hook || exit 1" }] }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [{ "type": "command", "command": "agent-filetree hook || exit 1", "async": true }]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "hooks": [{ "type": "command", "command": "agent-filetree hook || exit 1", "async": true }]
+      }
+    ]
+  }
+}

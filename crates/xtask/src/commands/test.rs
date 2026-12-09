@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 use clap::ValueEnum;
 
-use crate::harness::opencode::live_test;
+use crate::harness::{claude, opencode::live_test};
 use crate::plugins;
 use crate::step::{self, Step};
 
@@ -14,20 +14,23 @@ use crate::step::{self, Step};
 pub enum Target {
     /// cargo nextest run --workspace --locked
     Rust,
-    /// bun test in each plugin under plugins/opencode
+    /// bun test in each Bun package under plugins/
     Plugins,
     /// the live `OpenCode` test: seven cheap-model turns in a fresh `try sandbox`, so it
     /// needs opencode and model credentials and runs only when named
     Opencode,
+    /// the live Claude Code test: one cheap `claude -p` turn with plugins/claude loaded in a
+    /// throwaway `CLAUDE_CONFIG_DIR`, so it needs claude and credentials and runs only when named
+    Claude,
 }
 
 impl Target {
     /// Whether bare `xtask test` (so `preflight`, CI and the `pre-push` hook) runs this target.
-    /// `opencode` is left out because it needs `OpenCode` and model credentials.
+    /// The live targets are left out because they need an agent and model credentials.
     const fn runs_by_default(self) -> bool {
         match self {
             Self::Rust | Self::Plugins => true,
-            Self::Opencode => false,
+            Self::Opencode | Self::Claude => false,
         }
     }
 }
@@ -67,13 +70,14 @@ fn plugin_steps(plugin_dirs: &[PathBuf]) -> Vec<Step> {
 /// # Errors
 ///
 /// Fails when the plugin directories cannot be listed, a step cannot start, or
-/// [`live_test::run`] fails.
+/// [`live_test::run`] or [`claude::run`] fails.
 pub fn run(root: &Path, targets: &[Target]) -> anyhow::Result<ExitCode> {
     let targets = selected(targets);
     step::first_failure(targets.iter().map(|&target| match target {
         Target::Rust => step::run(&[rust_step(root)]),
         Target::Plugins => step::run(&plugin_steps(&plugins::dirs(root)?)),
         Target::Opencode => live_test::run(root),
+        Target::Claude => claude::run(root),
     }))
 }
 
@@ -90,10 +94,11 @@ mod tests {
     }
 
     #[test]
-    fn only_opencode_is_left_out_by_default() {
+    fn only_the_live_targets_are_left_out_by_default() {
         assert!(Target::Rust.runs_by_default());
         assert!(Target::Plugins.runs_by_default());
         assert!(!Target::Opencode.runs_by_default());
+        assert!(!Target::Claude.runs_by_default());
     }
 
     #[test]
