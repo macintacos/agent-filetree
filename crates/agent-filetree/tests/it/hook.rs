@@ -1,11 +1,14 @@
 use std::fs::{self, File};
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant, SystemTime};
 
 use agent_filetree::claude::hook::{Payload, activities, handle};
 use agent_filetree::claude::{SessionId, session_file, sessions_dir};
-use agent_filetree_core::{Activity, GitAction};
+use agent_filetree_core::{Activity, GitAction, Phase};
 use serde_json::{Value, json};
+use tempfile::TempDir;
 
 use crate::support::lines;
 
@@ -174,4 +177,95 @@ fn handle_appends_the_activity_and_prunes_on_create() {
     let written = fs::read_to_string(session_file(&dir, &id)).unwrap();
     assert_eq!(written.lines().count(), 1);
     assert!(!old_file.exists());
+}
+
+/// The `HOME`, `XDG_STATE_HOME` and `XDG_CONFIG_HOME` a spawned hook sees.
+struct Homes {
+    home: TempDir,
+    state: TempDir,
+    config: TempDir,
+}
+
+impl Homes {
+    fn new() -> Self {
+        Self {
+            home: tempfile::tempdir().unwrap(),
+            state: tempfile::tempdir().unwrap(),
+            config: tempfile::tempdir().unwrap(),
+        }
+    }
+
+    fn run_hook(&self, stdin: &[u8]) -> Output {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_agent-filetree"))
+            .arg("hook")
+            .env("HOME", self.home.path())
+            .env("XDG_STATE_HOME", self.state.path())
+            .env("XDG_CONFIG_HOME", self.config.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(stdin).unwrap();
+
+        child.wait_with_output().unwrap()
+    }
+}
+
+/// The fixture's first `PreToolUse` payload.
+fn first_pre_tool_use() -> Value {
+    lines(HOOKS)
+        .map(|line| line["payload"].clone())
+        .find(|payload| payload["hook_event_name"] == "PreToolUse")
+        .unwrap()
+}
+
+#[test]
+fn the_hook_skips_startup_work_and_prints_nothing() {
+    let homes = Homes::new();
+    let config = agent_filetree::config::path(Some(homes.config.path().into()), None).unwrap();
+    fs::create_dir_all(config.parent().unwrap()).unwrap();
+    fs::write(&config, "not = [valid toml").unwrap();
+    let payload = first_pre_tool_use();
+
+    let output = homes.run_hook(&serde_json::to_vec(&payload).unwrap());
+
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"");
+    assert_eq!(output.stderr, b"");
+    let id = SessionId::try_from(payload["session_id"].as_str().unwrap().to_owned()).unwrap();
+    let written = fs::read_to_string(session_file(&sessions_dir(homes.state.path()), &id)).unwrap();
+    let written: Vec<Activity> = written
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(written.len(), 1);
+    assert_eq!(written[0].phase, Phase::Started);
+}
+
+#[test]
+fn the_hook_exits_0_on_a_bad_payload() {
+    let output = Homes::new().run_hook(b"not json");
+
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"");
+    assert_ne!(output.stderr, b"");
+}
+
+#[test]
+fn handling_a_pre_tool_use_payload_takes_under_100_ms() {
+    let homes = Homes::new();
+    let payload = serde_json::to_vec(&first_pre_tool_use()).unwrap();
+
+    // Best of three, so a cold first exec doesn't flake it.
+    let fastest = (0..3)
+        .map(|_| {
+            let start = Instant::now();
+            assert!(homes.run_hook(&payload).status.success());
+            start.elapsed()
+        })
+        .min()
+        .unwrap();
+
+    assert!(fastest < Duration::from_millis(100), "{fastest:?}");
 }

@@ -541,3 +541,33 @@ a reader thread, bounding every wait on it at 10 s, drives four turns through
 reaches the sandbox's `Curl` and `Password` crate-internally and names the guard file with
 `agent_filetree_core::repo_key`, which makes `crates/core` `xtask`'s one workspace
 dependency.
+
+## Claude Code hook
+
+`agent-filetree hook` is how Claude Code reports tool calls, since it has no event stream
+like OpenCode's. Claude Code runs it once per hook event with the event's JSON payload on
+stdin. `main` branches to it before any of the companion's startup work: it loads no
+config, scans no tree, starts no tokio runtime, sets up no terminal and looks up no
+OpenCode service. It prints nothing on stdout, and on any error it writes one line to
+stderr and still exits 0, because exit 2 would block a `PreToolUse` call.
+
+`claude::hook` parses the payload and dispatches on its `hook_event_name` through a table:
+each event module exports a `HANDLERS` slice and `hook::MODULES` lists the slices, as
+`app::actions()` collects each feature's `ACTIONS`. A handler maps the payload to Activity
+and does no I/O. `claude::hook::tool` maps `PreToolUse` to started, `PostToolUse` to
+succeeded and `PostToolUseFailure` to failed, joined by `tool_use_id` and stamped with the
+hook's clock. File tools read `tool_input.file_path`; Glob and Grep read
+`tool_response.filenames`, and Grep falls back to the `file:line:` prefixes of
+`tool_response.content`; Bash goes through `shell::parse` with the payload's `cwd` and
+shares `shell::succeeded_activities` with the OpenCode adapter. A subagent's calls keep
+its `agent_id` and `agent_type`, under the session id `<session_id>/<agent_id>`.
+
+`claude::append` writes each Activity as one JSON line to
+`<state>/agent-filetree/claude/<session_id>.jsonl`, under `state_home`, with the folder at
+mode 0700 and the file at 0600. Each line is one `write` under an exclusive `flock`, so
+concurrent hooks never interleave. A `session_id` holding anything but ASCII letters,
+digits, `-` and `_` fails the payload parse and writes nothing. The hook that creates a
+session file deletes the session files beside it untouched for seven days. Mapping before
+writing keeps file contents and command output off disk. The hook runs no `git`: the
+Claude Code follower (EXC-2584) reads these files and resolves commits, as the OpenCode
+adapter does.

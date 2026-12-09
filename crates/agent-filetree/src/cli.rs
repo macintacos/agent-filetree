@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use clap::Parser;
+use clap::{Parser, Subcommand};
 use tracing::level_filters::LevelFilter;
 
 /// A terminal file tree that follows a coding agent's session.
@@ -30,16 +30,25 @@ pub struct Cli {
     /// How much to write to the log file: off, error, warn, info, debug or trace.
     #[arg(long, value_name = "LEVEL", default_value = "info")]
     pub log_level: LevelFilter,
+    #[command(subcommand)]
+    pub command: Option<Command>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// Read one Claude Code hook payload on stdin and record the tool call it describes
+    Hook,
 }
 
 #[cfg(test)]
 mod tests {
+    use std::assert_matches;
     use std::path::Path;
 
     use clap::{CommandFactory, Parser};
     use tracing::level_filters::LevelFilter;
 
-    use super::Cli;
+    use super::{Cli, Command};
 
     #[test]
     fn cli_definition_is_valid() {
@@ -79,6 +88,14 @@ mod tests {
 
         assert_eq!(cli.root, Path::new("."));
         assert_eq!(cli.log_level, LevelFilter::INFO);
+        assert!(cli.command.is_none());
+    }
+
+    #[test]
+    fn parses_the_hook_subcommand() {
+        let cli = Cli::try_parse_from(["agent-filetree", "hook"]).unwrap();
+
+        assert_matches!(cli.command, Some(Command::Hook));
     }
 
     #[test]
