@@ -45,7 +45,7 @@ export function focusOf(seen: Seen, change: Change): Focus | undefined {
   };
 }
 
-function parsePid(text: string | undefined): number | undefined {
+export function parsePid(text: string | undefined): number | undefined {
   if (!/^[1-9][0-9]*$/.test(text ?? "")) return undefined;
   const pid = Number(text);
   return pid <= MAX_PID ? pid : undefined;
