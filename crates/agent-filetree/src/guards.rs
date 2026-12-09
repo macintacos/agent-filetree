@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use agent_filetree_core::{GuardFile, GuardPath, repo_key};
 
 use crate::git_status::GitRunner;
+use decide::GuardList;
 use paths::PathCase;
 
 /// One tree root's guards: where its file is and what it guards.
@@ -109,15 +110,29 @@ impl Guards {
 }
 
 /// The guard directory, relative to the state home.
-// keep in sync with GUARD_SUBDIR in plugins/opencode/guards/guard-file.ts
 pub const GUARD_SUBDIR: &str = "agent-filetree/guards";
+
+/// `<state_home>/agent-filetree/guards`.
+// keep in sync with GUARD_SUBDIR in plugins/opencode/guards/guard-file.ts
+#[must_use]
+pub fn guard_dir(state_home: &Path) -> PathBuf {
+    state_home.join(GUARD_SUBDIR)
+}
 
 /// `<state_home>/agent-filetree/guards/<repo_key(worktree_root)>.json`.
 #[must_use]
 pub fn guard_file(state_home: &Path, worktree_root: &str) -> PathBuf {
-    state_home
-        .join(GUARD_SUBDIR)
-        .join(format!("{}.json", repo_key(worktree_root)))
+    guard_dir(state_home).join(format!("{}.json", repo_key(worktree_root)))
+}
+
+/// The guard `file`'s entries (none when it is missing), or `<file>: <reason>` when it is
+/// unreadable or invalid.
+#[must_use]
+pub fn list(file: &Path) -> GuardList {
+    match load(file) {
+        Ok(paths) => GuardList::Paths(paths.into_iter().collect()),
+        Err((_, reason)) => GuardList::Invalid(format!("{}: {reason}", file.display())),
+    }
 }
 
 /// Finds `dir`'s worktree root with `git rev-parse --show-toplevel` (realpathed), or `dir`'s
@@ -195,19 +210,21 @@ pub fn toggle(job: &GuardToggle) -> Result<(BTreeSet<GuardPath>, Change), GuardE
 
 /// The entries in the guard `file`; none when it is missing.
 fn read(file: &Path) -> Result<BTreeSet<GuardPath>, GuardError> {
+    load(file).map_err(|(kind, reason)| {
+        tracing::warn!(error = %reason, file = %file.display(), "reading the guard file");
+        kind
+    })
+}
+
+fn load(file: &Path) -> Result<BTreeSet<GuardPath>, (GuardError, String)> {
     let contents = match fs::read(file) {
         Ok(contents) => contents,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(BTreeSet::new()),
-        Err(error) => {
-            tracing::warn!(%error, file = %file.display(), "reading the guard file");
-            return Err(GuardError::Unavailable);
-        }
+        Err(error) => return Err((GuardError::Unavailable, error.to_string())),
     };
 
-    let parsed = serde_json::from_slice::<GuardFile>(&contents).map_err(|error| {
-        tracing::warn!(%error, file = %file.display(), "the guard file is invalid");
-        GuardError::Invalid
-    })?;
+    let parsed = serde_json::from_slice::<GuardFile>(&contents)
+        .map_err(|error| (GuardError::Invalid, error.to_string()))?;
 
     Ok(parsed.paths.into_iter().collect())
 }

@@ -82,18 +82,29 @@ fn main() -> ExitCode {
 /// Runs `agent-filetree hook`. Always exits 0: exit 2 would block Claude Code's tool call.
 fn hook() -> ExitCode {
     let mut input = Vec::new();
-    let result = io::stdin()
-        .read_to_end(&mut input)
-        .context("reading stdin")
-        .and_then(|_| {
-            agent_filetree::claude::hook::handle(
-                &input,
-                agent_filetree::state_home(env::var_os("XDG_STATE_HOME"), env::var_os("HOME"))
-                    .as_deref(),
-                SystemTime::now(),
-            )
-        });
-    if let Err(e) = result {
+    if let Err(e) = io::stdin().read_to_end(&mut input) {
+        let _ = writeln!(io::stderr(), "agent-filetree hook: reading stdin: {e}");
+        return ExitCode::SUCCESS;
+    }
+
+    let state_home = agent_filetree::state_home(env::var_os("XDG_STATE_HOME"), env::var_os("HOME"));
+    let home = env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|home| home.is_absolute());
+    let handled = agent_filetree::claude::hook::handle(
+        &input,
+        &agent_filetree::claude::hook::Env {
+            state_home: state_home.as_deref(),
+            home: home.as_deref(),
+            now: SystemTime::now(),
+            git: agent_filetree::commits::run_git,
+        },
+    );
+
+    if let Some(stdout) = handled.stdout {
+        let _ = writeln!(io::stdout(), "{stdout}");
+    }
+    if let Some(e) = handled.error {
         let _ = writeln!(io::stderr(), "agent-filetree hook: {e:#}");
     }
 

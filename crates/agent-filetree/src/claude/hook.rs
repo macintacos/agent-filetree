@@ -1,6 +1,7 @@
 //! Maps one Claude Code hook payload to Activity through each event module's handlers, and
 //! appends it to the session's file.
 
+mod guard;
 mod tool;
 
 use std::path::{Path, PathBuf};
@@ -9,9 +10,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use agent_filetree_core::Activity;
 use anyhow::Context;
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::{Opened, SessionId};
+use crate::git_status::GitRunner;
+use crate::guards::decide::{Decision, Effect};
 
 /// The fields of a Claude Code hook payload the handlers read; the rest are ignored.
 #[derive(Debug, Clone, Deserialize)]
@@ -59,25 +62,102 @@ pub fn activities(payload: &Payload, at: u64) -> Vec<Activity> {
         .collect()
 }
 
-/// Parses `input` as a hook payload, maps it, and appends the Activity to its session's file
-/// under `state_home`; on creating that file, prunes stale ones. A payload that maps to
-/// no Activity writes nothing and needs no `state_home`.
-///
-/// # Errors
-///
-/// A payload that does not parse (a session id that isn't plain included), no `state_home`
-/// when there is Activity to write, or an I/O error.
-pub fn handle(input: &[u8], state_home: Option<&Path>, now: SystemTime) -> anyhow::Result<()> {
-    let payload: Payload = serde_json::from_slice(input).context("reading the hook payload")?;
+/// What a gate may read beyond the payload.
+#[derive(Debug, Clone, Copy)]
+pub struct Env<'a> {
+    pub state_home: Option<&'a Path>,
+    /// `$HOME`, absolute; expands a Bash word's leading `~/`.
+    pub home: Option<&'a Path>,
+    pub now: SystemTime,
+    pub git: GitRunner,
+}
 
-    let activities = activities(&payload, epoch_ms(now));
+/// One event's gate, registered by the module that owns it: decides a call before it runs,
+/// reading the world only through the [`Env`] it is handed.
+struct Gate {
+    event: &'static str,
+    decide: fn(&Payload, &Env, u64) -> Option<Verdict>,
+}
+
+/// A gate's decision, and the Activity it adds (a `denied` line on deny).
+struct Verdict {
+    decision: Decision,
+    activities: Vec<Activity>,
+}
+
+/// What `agent-filetree hook` prints on stdout, and the error it reports on stderr.
+#[derive(Debug)]
+pub struct Handled {
+    pub stdout: Option<String>,
+    pub error: Option<anyhow::Error>,
+}
+
+/// Every event module's gates; a module registers by adding its slice here.
+const GATES: &[&[Gate]] = &[guard::GATES];
+
+/// Parses `input` as a hook payload, asks its event's gates for a decision, and appends the
+/// Activity (then the gate's) to its session's file under `env.state_home`, pruning stale
+/// files on creating one. The decision is returned even when the append fails.
+#[must_use]
+pub fn handle(input: &[u8], env: &Env) -> Handled {
+    let payload: Payload = match serde_json::from_slice(input).context("reading the hook payload") {
+        Ok(payload) => payload,
+        Err(error) => {
+            return Handled {
+                stdout: None,
+                error: Some(error),
+            };
+        }
+    };
+    let at = epoch_ms(env.now);
+
+    let verdict = GATES
+        .iter()
+        .flat_map(|gates| gates.iter())
+        .filter(|gate| gate.event == payload.hook_event_name)
+        .find_map(|gate| (gate.decide)(&payload, env, at));
+
+    let mut activities = activities(&payload, at);
+    let stdout = verdict.map(|verdict| {
+        activities.extend(verdict.activities);
+        render(&payload.hook_event_name, &verdict.decision)
+    });
+
+    Handled {
+        stdout,
+        error: record(&payload, &activities, env).err(),
+    }
+}
+
+/// Claude Code's `hookSpecificOutput` for `decision`.
+fn render(event: &str, decision: &Decision) -> String {
+    let effect = match decision.effect {
+        Effect::Deny => "deny",
+        Effect::Ask => "ask",
+    };
+
+    json!({
+        "hookSpecificOutput": {
+            "hookEventName": event,
+            "permissionDecision": effect,
+            "permissionDecisionReason": decision.message,
+        }
+    })
+    .to_string()
+}
+
+/// Appends `activities` to the payload's session file; no Activity writes nothing and needs
+/// no state home.
+fn record(payload: &Payload, activities: &[Activity], env: &Env) -> anyhow::Result<()> {
     if activities.is_empty() {
         return Ok(());
     }
 
-    let state_home = state_home.context("no state directory to write the hook's Activity to")?;
+    let state_home = env
+        .state_home
+        .context("no state directory to write the hook's Activity to")?;
     let dir = super::sessions_dir(state_home);
-    let opened = super::append(&dir, &payload.session_id, &activities).with_context(|| {
+    let opened = super::append(&dir, &payload.session_id, activities).with_context(|| {
         format!(
             "appending to {}",
             super::session_file(&dir, &payload.session_id).display()
@@ -85,7 +165,7 @@ pub fn handle(input: &[u8], state_home: Option<&Path>, now: SystemTime) -> anyho
     })?;
 
     if opened == Opened::Created {
-        super::prune(&dir, now).with_context(|| format!("pruning {}", dir.display()))?;
+        super::prune(&dir, env.now).with_context(|| format!("pruning {}", dir.display()))?;
     }
 
     Ok(())
