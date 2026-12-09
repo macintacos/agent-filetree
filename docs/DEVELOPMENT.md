@@ -241,13 +241,14 @@ from there, and the check matches each line as a case-insensitive fixed string.
 recordings, the reference adapter's sample Activity and s1's expected Activity and the
 reporter's Focus records; `tests/fixtures/claude/` holds a Claude Code hook and transcript
 recording and the Activity they map to; `tests/fixtures/contracts/` holds the Focus and
-guard-file examples and repo-key vectors both languages test against. Both recorded
-Activity files are the spike mappers' output renamed to the contract's field names, so
-they omit optional fields the recordings could support; `opencode/adapter-activity.jsonl`
-comes from a separate live run whose events were not recorded, so it is a sample of the
-shape, not the expected output of `s1-events.jsonl`. `opencode/s1-activity.jsonl` is that
-expected output: the Activity the adapter must map `s1-events.jsonl` to, written from the
-mapping rules independently of the adapter's code by the jq oracle
+guard-file examples and repo-key vectors both languages test against.
+`opencode/adapter-activity.jsonl` and the transcript half of `claude/activity.jsonl` are
+the spike mappers' output renamed to the contract's field names, so they omit optional
+fields the recordings could support; `opencode/adapter-activity.jsonl` comes from a
+separate live run whose events were not recorded, so it is a sample of the shape, not the
+expected output of `s1-events.jsonl`. `opencode/s1-activity.jsonl` is that expected
+output: the Activity the adapter must map `s1-events.jsonl` to, written from the mapping
+rules independently of the adapter's code by the jq oracle
 `tests/oracle/opencode-activity.jq`. Regenerate it with
 `jq -n -c -f tests/oracle/opencode-activity.jq tests/fixtures/opencode/s1-events.jsonl > tests/fixtures/opencode/s1-activity.jsonl`.
 `opencode/s1-backfill.jsonl` holds the session routes `s1-events.jsonl` implies, one
@@ -256,8 +257,12 @@ Regenerate it with
 `jq -n -c -f tests/oracle/opencode-backfill.jq tests/fixtures/opencode/s1-events.jsonl > tests/fixtures/opencode/s1-backfill.jsonl`.
 When the mapping rules change, change the oracle and regenerate the golden from it, never
 from the adapter. `claude/activity.jsonl` is the hook mapping (lines 1–26) followed by the
-transcript mapping (lines 27–50) of one session, so each call appears in both halves. Each
-line of a `contracts/*-valid.jsonl` or `*-invalid.jsonl` file is
+transcript mapping (lines 27–50) of one session, so each call appears in both halves. The
+hook half is what `agent_filetree::claude::hook` maps `hooks.jsonl` to, edited by hand
+from the spike's output to add each subagent call's `agentType`, the failed call's
+`error`, and the Bash call's split `commands` and `commit` git action. When the hook's
+mapping rules change, edit it by hand, never by regenerating it from the mapper. Each line
+of a `contracts/*-valid.jsonl` or `*-invalid.jsonl` file is
 `{"case": "<what it shows>", "value": <the example>}`, where invalid values are
 well-formed JSON that breaks the schema, and `repo-keys.jsonl` lines are
 `{"root": …, "key": …}`. Every fixture is JSONL, one record per line, or a raw SSE stream

@@ -1,5 +1,7 @@
 //! The per-session Activity files Claude Code's hook writes and the companion follows.
 
+pub mod hook;
+
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};

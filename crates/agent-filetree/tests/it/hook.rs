@@ -1,0 +1,177 @@
+use std::fs::{self, File};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use agent_filetree::claude::hook::{Payload, activities, handle};
+use agent_filetree::claude::{SessionId, session_file, sessions_dir};
+use agent_filetree_core::{Activity, GitAction};
+use serde_json::{Value, json};
+
+use crate::support::lines;
+
+const HOOKS: &str = include_str!("../../../../tests/fixtures/claude/hooks.jsonl");
+const ACTIVITY: &str = include_str!("../../../../tests/fixtures/claude/activity.jsonl");
+/// The hook half of `activity.jsonl`; the transcript half follows it.
+const HOOK_HALF: usize = 26;
+
+fn map(payload: Value) -> Vec<Activity> {
+    activities(&serde_json::from_value(payload).unwrap(), 1)
+}
+
+fn paths(activities: &[Activity]) -> Vec<PathBuf> {
+    activities
+        .iter()
+        .flat_map(|activity| activity.paths.clone())
+        .collect()
+}
+
+fn post(tool: &str, input: Value, response: Value) -> Value {
+    let mut payload = json!({
+        "hook_event_name": "PostToolUse",
+        "session_id": "s1",
+        "cwd": "/work",
+        "tool_name": tool,
+        "tool_use_id": "t1",
+    });
+    payload["tool_input"] = input;
+    payload["tool_response"] = response;
+
+    payload
+}
+
+fn pre_tool_use(session_id: &str) -> Vec<u8> {
+    serde_json::to_vec(&json!({
+        "hook_event_name": "PreToolUse",
+        "session_id": session_id,
+        "cwd": "/work",
+        "tool_name": "Read",
+        "tool_use_id": "t1",
+        "tool_input": { "file_path": "a.rs" },
+    }))
+    .unwrap()
+}
+
+fn is_empty(dir: &Path) -> bool {
+    fs::read_dir(dir).unwrap().next().is_none()
+}
+
+#[test]
+fn maps_the_recorded_hooks_into_their_expected_activity() {
+    let mapped: Vec<Value> = lines(HOOKS)
+        .flat_map(|line| {
+            let payload: Payload = serde_json::from_value(line["payload"].clone()).unwrap();
+            activities(&payload, line["captured_at"].as_u64().unwrap())
+        })
+        .map(|activity| serde_json::to_value(activity).unwrap())
+        .collect();
+
+    let expected: Vec<Value> = lines(ACTIVITY).take(HOOK_HALF).collect();
+    assert_eq!(mapped, expected);
+}
+
+#[test]
+fn ignores_events_no_module_handles() {
+    let payload = json!({ "hook_event_name": "SessionStart", "session_id": "s1", "cwd": "/work" });
+    assert_eq!(map(payload.clone()), []);
+
+    let state = tempfile::tempdir().unwrap();
+    handle(
+        &serde_json::to_vec(&payload).unwrap(),
+        Some(state.path()),
+        SystemTime::now(),
+    )
+    .unwrap();
+    assert!(is_empty(state.path()));
+}
+
+#[test]
+fn reads_a_notebook_path() {
+    let mapped = map(json!({
+        "hook_event_name": "PreToolUse",
+        "session_id": "s1",
+        "cwd": "/work",
+        "tool_name": "NotebookEdit",
+        "tool_use_id": "t1",
+        "tool_input": { "notebook_path": "nb.ipynb" },
+    }));
+
+    assert_eq!(paths(&mapped), [PathBuf::from("/work/nb.ipynb")]);
+}
+
+#[test]
+fn reads_search_results_relative_to_the_search_path() {
+    let glob = map(post(
+        "Glob",
+        json!({ "pattern": "*.rs", "path": "src" }),
+        json!({ "filenames": ["a.rs"] }),
+    ));
+    assert_eq!(paths(&glob), [PathBuf::from("/work/src/a.rs")]);
+
+    let grep = map(post(
+        "Grep",
+        json!({ "pattern": "x" }),
+        json!({ "filenames": ["a.rs", "b.rs"] }),
+    ));
+    assert_eq!(
+        paths(&grep),
+        [PathBuf::from("/work/a.rs"), PathBuf::from("/work/b.rs")]
+    );
+
+    let content = map(post(
+        "Grep",
+        json!({ "pattern": "x" }),
+        json!({ "filenames": [], "content": "a.rs:3:x\na.rs:9:y\nb.rs-4-context\nsrc/c.rs:12:z" }),
+    ));
+    assert_eq!(
+        paths(&content),
+        [PathBuf::from("/work/a.rs"), PathBuf::from("/work/src/c.rs")]
+    );
+}
+
+#[test]
+fn maps_a_bash_commit_to_its_printed_sha() {
+    let mapped = map(post(
+        "Bash",
+        json!({ "command": "git commit -m wip" }),
+        json!({ "stdout": "[main abc1234] wip\n 1 file changed", "interrupted": false }),
+    ));
+
+    assert_eq!(mapped.len(), 1);
+    assert_eq!(mapped[0].git_action, Some(GitAction::Commit));
+    assert_eq!(mapped[0].commit.as_deref(), Some("abc1234"));
+}
+
+#[test]
+fn handle_writes_nothing_for_a_session_id_that_is_not_plain() {
+    let state = tempfile::tempdir().unwrap();
+
+    assert!(
+        handle(
+            &pre_tool_use("../escape"),
+            Some(state.path()),
+            SystemTime::now()
+        )
+        .is_err()
+    );
+    assert!(is_empty(state.path()));
+}
+
+#[test]
+fn handle_appends_the_activity_and_prunes_on_create() {
+    let state = tempfile::tempdir().unwrap();
+    let dir = sessions_dir(state.path());
+    fs::create_dir_all(&dir).unwrap();
+    let now = SystemTime::now();
+    let old_file = dir.join("old.jsonl");
+    File::create(&old_file)
+        .unwrap()
+        .set_modified(now - Duration::from_hours(8 * 24))
+        .unwrap();
+
+    handle(&pre_tool_use("s1"), Some(state.path()), now).unwrap();
+
+    let id = SessionId::try_from("s1".to_owned()).unwrap();
+    let written = fs::read_to_string(session_file(&dir, &id)).unwrap();
+    assert_eq!(written.lines().count(), 1);
+    assert!(!old_file.exists());
+}
