@@ -1,5 +1,6 @@
 mod adapter;
 mod backfill;
+mod claude;
 mod commits;
 mod config;
 mod context;

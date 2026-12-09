@@ -2,7 +2,8 @@
 //! adapters that feed them, the theme tokens it draws with, the config and keymap it reads at
 //! startup, the watcher that reports outside changes, the launches that open a node outside
 //! it, the recent folders the jump picker offers, the git status and diffs it reads, and the
-//! guard files that keep the agent from editing paths.
+//! guard files that keep the agent from editing paths, and the Claude Code hook that records
+//! tool calls.
 
 use std::ffi::OsString;
 use std::fs;
@@ -13,6 +14,7 @@ use nix::errno::Errno;
 use nix::sys::signal::kill;
 use nix::unistd::Pid;
 
+pub mod claude;
 pub mod commits;
 pub mod config;
 pub mod focus;
