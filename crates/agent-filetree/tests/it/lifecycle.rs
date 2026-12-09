@@ -828,6 +828,58 @@ fn follows_a_claude_code_panes_session_file() {
 }
 
 #[test]
+fn sends_context_to_a_claude_code_panes_session() {
+    let mut companion = Companion::start(&["--pane", "test-pane"], &[]);
+    let sandbox = companion.sandbox.path().to_path_buf();
+    let followed = sandbox.join("followed-root");
+    fs::create_dir(&followed).unwrap();
+    fs::write(followed.join("a.rs"), "").unwrap();
+    let state = sandbox.join("state/agent-filetree");
+    let paths = channel_paths(&state, "test-pane").unwrap();
+    let session = "0123abcd-5678-4ef0-9abc-def012345678";
+    fs::create_dir_all(paths.state_file.parent().unwrap()).unwrap();
+    fs::write(
+        &paths.state_file,
+        serde_json::json!({
+            "agent": "claude-code",
+            "pane": "test-pane",
+            "sessionId": session,
+            "rootSessionId": session,
+            "directory": followed,
+            "pid": std::process::id(),
+            "at": 1,
+            "multiplexer": "rex",
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let context_file = claude::context_file(
+        &state.join("claude"),
+        &SessionId::try_from(session.to_owned()).unwrap(),
+    );
+    companion.wait_for("a.rs");
+    companion.wait_for("Claude Code");
+
+    companion.press(b"a");
+    companion.wait_for("context: 1 file");
+    let written = fs::read_to_string(&context_file).unwrap();
+    assert_eq!(
+        written.lines().next(),
+        Some(companion.child.id().to_string().as_str())
+    );
+
+    companion.press(b"A");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while context_file.exists() {
+        assert!(
+            Instant::now() < deadline,
+            "context file still there after A"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
 #[ignore = "live: needs the Claude Code turn that mise run test claude runs"]
 fn follows_a_live_claude_code_session() {
     let var = |name| env::var(name).expect("run it through mise run test claude");

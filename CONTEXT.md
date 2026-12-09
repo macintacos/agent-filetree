@@ -127,10 +127,14 @@ when it is installed, otherwise by the root history. _Avoid_: Bookmark
 **Root history**: The companion's own file of the roots it showed, most recent first,
 which ranks recent folders when zoxide lists none. _Avoid_: Record, recents
 
-**Context**: The instructions entry the companion keeps on the focused session under the
-key `agent-filetree`, listing the paths `a` sent: the marked paths, or else the cursor
-row's. The agent sees it from its next turn, and `A` removes it. _Avoid_: Attachment,
-selection
+**Context**: The paths `a` sent to the focused session: the marked paths, or else the
+cursor row's. For OpenCode, the instructions entry under the key `agent-filetree`; for
+Claude Code, the Context file the plugin's mod adds to each turn's system prompt. The
+agent sees it from its next turn, and `A` removes it. _Avoid_: Attachment, selection
+
+**Context file**: The file holding a Claude Code session's Context and the companion's
+pid, at `<state>/agent-filetree/claude/<session_id>.context`; the companion writes it and
+the plugin's mod reads it. _Avoid_: selection file
 
 ### Guards
 

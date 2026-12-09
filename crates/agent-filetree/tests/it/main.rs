@@ -1,6 +1,7 @@
 mod adapter;
 mod backfill;
 mod claude;
+mod claude_context;
 mod claude_follower;
 mod commits;
 mod config;

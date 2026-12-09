@@ -2,7 +2,8 @@
 //! throwaway `CLAUDE_CONFIG_DIR`, then the pane's Focus and the session's Activity on disk,
 //! then a companion started on the turn's pane must fold the turn's Activity; then two guard
 //! turns: a guarded Write and a Write in the guard directory must be denied, and the companion
-//! must follow the denial.
+//! must follow the denial. Last, the companion writes [`SELECTED`] as a fixed session's
+//! held context, and a turn in that session must name it.
 //!
 //! `executable`, `turn`, `focus_session`, `turn_failure`, `activity_lines`, `denied`,
 //! `session_file` and `ready_state` only compute; the rest do I/O.
@@ -26,6 +27,9 @@ const PANE: &str = "block:00000000-0000-7000-8000-0000000c1a0d";
 // keep in sync with claude::sessions_dir in crates/agent-filetree/src/claude.rs
 const SESSIONS_DIR: &str = "agent-filetree/claude";
 const READY_WAIT: Duration = Duration::from_secs(60);
+const CONTEXT_SESSION: &str = "00000000-0000-4000-8000-0000000c0de5";
+// Never written to disk, so only the context section can name it.
+const SELECTED: &str = "quince.txt";
 
 /// The turn's throwaway dirs: Claude Code's config, the state home, and the project.
 #[derive(Debug)]
@@ -100,6 +104,7 @@ pub fn run(root: &Path) -> anyhow::Result<ExitCode> {
     println!("ok: the companion folded the turn's Activity from the session file");
 
     guard_checks(turn_env)?;
+    context_checks(turn_env)?;
 
     Ok(ExitCode::SUCCESS)
 }
@@ -202,6 +207,43 @@ fn guard_checks(turn_env: TurnEnv<'_>) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The companion writes [`SELECTED`] as [`CONTEXT_SESSION`]'s held context, and a turn in that
+/// session must name it.
+fn context_checks(turn_env: TurnEnv<'_>) -> anyhow::Result<()> {
+    let TurnEnv { root, scratch, .. } = turn_env;
+
+    write_context_file(root, scratch)?;
+    println!("ok: the companion wrote the context for {CONTEXT_SESSION}");
+
+    let output = run_turn(
+        turn_env,
+        &[
+            "Which files did the user pick in agent-filetree? Reply with only their file names."
+                .as_ref(),
+            "--allowedTools".as_ref(),
+            "Read".as_ref(),
+            "--session-id".as_ref(),
+            CONTEXT_SESSION.as_ref(),
+        ],
+    )?;
+    let context_turn = turn(&String::from_utf8_lossy(&output.stdout));
+    if !output.status.success() || context_turn.is_error {
+        anyhow::bail!(
+            "{}",
+            turn_failure(context_turn.result.as_deref(), has_credential())
+        );
+    }
+
+    let reply = context_turn.result.as_deref().unwrap_or_default();
+    anyhow::ensure!(
+        reply.contains(SELECTED),
+        "the context turn did not name {SELECTED}: {reply:?}"
+    );
+    println!("ok: the next turn named the selected file");
+
+    Ok(())
+}
+
 fn session_file(state: &Path, session_id: &str) -> PathBuf {
     state.join(SESSIONS_DIR).join(format!("{session_id}.jsonl"))
 }
@@ -271,8 +313,8 @@ struct TurnEnv<'a> {
     scratch: &'a Scratch,
 }
 
-/// A turn running `args` (prompt and tool flags), with the companion under test first on its
-/// `PATH` and the plugin loaded.
+/// A turn running `args` (the prompt and that turn's own flags), with the companion under test
+/// first on its `PATH` and the plugin loaded.
 fn run_turn(turn_env: TurnEnv<'_>, args: &[&OsStr]) -> anyhow::Result<Output> {
     let bin_dir = turn_env
         .companion
@@ -303,6 +345,32 @@ fn run_turn(turn_env: TurnEnv<'_>, args: &[&OsStr]) -> anyhow::Result<Output> {
         .stderr(Stdio::inherit())
         .output()
         .context("running claude -p")
+}
+
+/// Runs the companion's ignored test that writes [`SELECTED`] as [`CONTEXT_SESSION`]'s
+/// held context, owned by this process so the mod treats it as live.
+fn write_context_file(root: &Path, scratch: &Scratch) -> anyhow::Result<()> {
+    let status = Command::new("cargo")
+        .args(COMPANION_TESTS)
+        .args(LIVE_TEST_FILTER)
+        .arg("claude_context::writes_the_context_for_a_live_turn")
+        .current_dir(root)
+        .env("AGENT_FILETREE_CLAUDE_STATE_HOME", &scratch.state)
+        .env("AGENT_FILETREE_CLAUDE_SESSION", CONTEXT_SESSION)
+        .env("AGENT_FILETREE_CLAUDE_PROJECT", &scratch.project)
+        .env(
+            "AGENT_FILETREE_CLAUDE_SELECTED",
+            scratch.project.join(SELECTED),
+        )
+        .env(
+            "AGENT_FILETREE_CLAUDE_OWNER_PID",
+            std::process::id().to_string(),
+        )
+        .status()
+        .context("running the companion's context test")?;
+    anyhow::ensure!(status.success(), "the companion did not write the context");
+
+    Ok(())
 }
 
 /// The session the pane's state file names, after checking its Focus and its modes.

@@ -1,0 +1,2 @@
+{"case":"a plain id","stateHome":"/s","session":"abc-1_2","path":"/s/agent-filetree/claude/abc-1_2.context","pid":42,"text":"Picked:\n- \"a.rs\"","bytes":"42\nPicked:\n- \"a.rs\""}
+{"case":"an id with a path separator","stateHome":"/s","session":"../x","path":null}

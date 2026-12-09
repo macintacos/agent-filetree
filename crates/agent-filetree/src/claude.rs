@@ -1,6 +1,8 @@
 //! The per-session Activity files Claude Code's hook writes and the companion follows;
-//! [`follower`] tails the file of the session the pane's Focus names.
+//! [`follower`] tails the file of the session the pane's Focus names; [`context`] writes the
+//! context file the plugin's mod adds to each turn.
 
+pub mod context;
 pub mod follower;
 pub mod hook;
 
@@ -58,7 +60,8 @@ pub enum Opened {
 /// `<state_home>/agent-filetree/claude`.
 #[must_use]
 pub fn sessions_dir(state_home: &Path) -> PathBuf {
-    // keep in sync with SESSIONS_DIR in crates/xtask/src/harness/claude.rs
+    // keep in sync with SESSIONS_DIR in crates/xtask/src/harness/claude.rs and
+    // plugins/claude/context.ts
     state_home.join("agent-filetree/claude")
 }
 
@@ -66,6 +69,14 @@ pub fn sessions_dir(state_home: &Path) -> PathBuf {
 #[must_use]
 pub fn session_file(dir: &Path, session: &SessionId) -> PathBuf {
     dir.join(format!("{}.jsonl", session.as_str()))
+}
+
+/// `<dir>/<session>.context`.
+#[must_use]
+pub fn context_file(dir: &Path, session: &SessionId) -> PathBuf {
+    // keep in sync with plugins/claude/context.ts; tests/fixtures/contracts/context-files.jsonl
+    // pins it
+    dir.join(format!("{}.context", session.as_str()))
 }
 
 /// Appends each Activity as one JSON line under an exclusive lock, one `write_all` per line;

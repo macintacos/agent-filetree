@@ -64,11 +64,14 @@ repo root, and the servers tests run against.
   `OPENCODE_SANDBOX_SERVICE_FILE`, and add it to `LIVE_TESTS` in
   `crates/xtask/src/harness/opencode/live_test.rs`, which runs it with
   `--ignored --exact`, so `cargo test` and CI skip it.
-- **Keep the Claude Code live test ignored too.**
-  `lifecycle::follows_a_live_claude_code_session` is `#[ignore]`d, reads
+- **Keep the Claude Code live tests ignored too.** Each is `#[ignore]`d, and
+  `crates/xtask/src/harness/claude.rs` sets its variables and runs it
+  (`mise run test claude`): `lifecycle::follows_a_live_claude_code_session` reads
   `AGENT_FILETREE_CLAUDE_STATE_HOME`, `AGENT_FILETREE_CLAUDE_PANE` and
-  `AGENT_FILETREE_CLAUDE_READY`, which the harness sets, and runs from
-  `crates/xtask/src/harness/claude.rs` (`mise run test claude`).
-  `claude_follower::a_live_claude_code_denial_reaches_the_companion` is ignored the same
-  way and reads `AGENT_FILETREE_CLAUDE_STATE_HOME` and `AGENT_FILETREE_CLAUDE_SESSION`,
-  the guarded turn's session.
+  `AGENT_FILETREE_CLAUDE_READY`;
+  `claude_follower::a_live_claude_code_denial_reaches_the_companion` reads
+  `AGENT_FILETREE_CLAUDE_STATE_HOME` and `AGENT_FILETREE_CLAUDE_SESSION`, the guarded
+  turn's session; and `claude_context::writes_the_context_for_a_live_turn` reads
+  `AGENT_FILETREE_CLAUDE_STATE_HOME`, `AGENT_FILETREE_CLAUDE_SESSION`,
+  `AGENT_FILETREE_CLAUDE_PROJECT`, `AGENT_FILETREE_CLAUDE_SELECTED` and
+  `AGENT_FILETREE_CLAUDE_OWNER_PID`.

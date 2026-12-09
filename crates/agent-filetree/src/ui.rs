@@ -442,6 +442,9 @@ fn status_line(counts: Counts, notice: Option<Notice>) -> Option<Line<'static>> 
         Some(Notice::ContextFailed(ContextError::Status(code))) => {
             spans.push(not_updated(&format!("OpenCode answered {code}")));
         }
+        Some(Notice::ContextFailed(ContextError::Write)) => {
+            spans.push(not_updated("can't write the context file"));
+        }
         Some(Notice::MarkLimit) => spans.push(Span::styled(
             format!(" at most {MAX_MARKS} marks"),
             theme::ERROR,
@@ -945,6 +948,10 @@ mod tests {
         assert_eq!(
             text(Notice::ContextFailed(ContextError::Status(404))).trim(),
             "context not updated: OpenCode answered 404"
+        );
+        assert_eq!(
+            text(Notice::ContextFailed(ContextError::Write)).trim(),
+            "context not updated: can't write the context file"
         );
     }
 

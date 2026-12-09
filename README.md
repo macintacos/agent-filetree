@@ -153,6 +153,9 @@ pane, focused, at 35% of its width, in Claude Code's folder, or focuses the comp
 it's already open. It runs no model turn, and it runs at once, even mid-turn. It needs
 Rex. The companion quits with Claude Code.
 
+While the companion runs, the plugin adds the files you send it with `a` to each turn's
+system prompt, from the next turn on; `A` removes them.
+
 The plugin takes three options. Claude Code asks for them when you install the plugin and
 lists them in `/config`. An invalid value falls back to its default.
 [docs/config.md § Plugin options](docs/config.md#plugin-options) lists them too.

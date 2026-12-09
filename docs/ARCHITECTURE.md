@@ -245,14 +245,22 @@ to a folder it creates, and the companion's logger may have made it 0755), write
 file, `chmod 600` it, and rename it over the state file. A failed write logs to the debug
 log and the session goes on.
 
+The mod's `prompt.compose` hook reads the session's context file on every request and
+appends `context.ts`'s `contextSection` as a session-scoped system-prompt section: the
+text after the pid line, while that pid is alive. With no file, a malformed one or a dead
+pid it adds nothing, so cleared context is gone from the next turn. `readContext` checks
+`$.fs.exists` first, so only a missing file is silent; any other read failure logs to the
+debug log. `tests/fixtures/contracts/context-files.jsonl` pins the file's path, the
+plain-id rule and its bytes for both the Rust writer and `context.ts`.
+
 A mod has no Node APIs and imports only files inside its plugin, so `channel.ts` ports
 Rust's `channel_paths` rather than importing the reporter's: `TextEncoder` for byte
 length, `crypto.subtle` for the hash, `/` joins.
 `tests/fixtures/contracts/pane-channels.jsonl` pins the port, as it pins the reporter's.
-`focus.ts`, `channel.ts` and `companion.ts` are pure and carry `bun test` files;
-`register.ts` is the shell. `tsconfig.json` includes only the root `*.ts` files, because
-the `claude-code` module `register.ts` imports types from exists only inside the engine;
-`claude plugin validate` checks `hooks/` instead. An interactive
+`focus.ts`, `channel.ts`, `companion.ts` and `context.ts` are pure and carry `bun test`
+files; `register.ts` is the shell. `tsconfig.json` includes only the root `*.ts` files,
+because the `claude-code` module `register.ts` imports types from exists only inside the
+engine; `claude plugin validate` checks `hooks/` instead. An interactive
 `claude --plugin-dir plugins/claude` lays the engine's types into `.claude-plugin/types/`,
 which is gitignored.
 
@@ -369,10 +377,18 @@ on, and every restore path, normal exit and the panic hook in `logging.rs`, turn
 The loop routes `Event::Mouse` to `app::flow_for_mouse` with its clock and every other
 input to `flow_for_input`; `ui::draw` records the areas it hit-tests with
 `App::set_areas`. `src/app/context.rs` queues a `ContextJob` that
-`event_loop::spawn_context` hands to `opencode::send_context`, which debounces it and puts
-or removes the session's `agent-filetree` instructions entry. `src/app/guard.rs` binds
-`x`, queues a `GuardToggle` and a guards open on each re-root for the loop, and holds the
-guards and a denied edit's flash.
+`event_loop::spawn_context` starts both sinks and returns `ContextSinks`, which routes
+each job by the agent watch `main.rs::spawn_follower` sets whenever the pane's Focus
+changes agent. For OpenCode, `opencode::send_context` debounces the job and puts or
+removes the session's `agent-filetree` instructions entry. For Claude Code,
+`claude::context::write_context` writes
+`<state>/agent-filetree/claude/<session_id>.context`, atomically at mode 0600, holding the
+companion's pid on the first line and `context_entry`'s text after it. Its file I/O runs
+in `spawn_blocking`, off the UI loop's thread. A clear removes the held context whichever
+session it names; when the shown session changes it moves the held context to the new
+session's file and removes the old one; on quit it removes the held file, so the pid check
+covers only a crash. `src/app/guard.rs` binds `x`, queues a `GuardToggle` and a guards
+open on each re-root for the loop, and holds the guards and a denied edit's flash.
 
 The preview's core is the library's `preview` module (`src/preview.rs` and
 `src/preview/`). It reads at most the first 1 MiB of a file, spots binaries by a NUL in

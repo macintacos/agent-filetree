@@ -156,7 +156,7 @@ default keys; [keys.md](keys.md) lists them under the help overlay's groups:
 | `feed_taller` | `<C-w>+` | grows a shown feed by the count (default 1), always leaving the tree one row |
 | `feed_shorter` | `<C-w>-` | shrinks a shown feed by the count (default 1), never below one row |
 | `enter_feed` | `<C-w>j` | moves the keys to the feed, or back to the tree, showing a hidden feed first; while the feed holds the keys, `open` reveals the line's file, and `close_node`, `clear_marks`, `switch_region` and `quit` hand the keys back |
-| `send_context` | `a` | sends the marked paths, or else the cursor row's, to the focused OpenCode session as context, relative to its directory, after a second's pause |
+| `send_context` | `a` | sends the marked paths, or else the cursor row's, to the focused session as context, relative to its directory: to OpenCode after a second's pause, to Claude Code from its next turn |
 | `clear_context` | `A` | removes the context sent to the focused session |
 | `toggle_guard` | `x` | guards the marked paths, or else the cursor row's, from agent edits by writing the worktree's guard file; unguards them when every one is already guarded |
 | `help` | `?` | opens the help overlay, which lists every key action by group; any key closes it and does nothing else |
@@ -198,12 +198,15 @@ three rows a turn. The mouse does nothing while the help overlay, a search promp
 content-search hits list or the jump picker is open. To select text in the pane anyway,
 hold Shift while dragging in most terminals, or Option in iTerm2.
 
-`a` sends the marked paths, or else the cursor row's, to the focused OpenCode session as
-context the agent sees on its next turn, and `A` removes it. While the focused session
+`a` sends the marked paths, or else the cursor row's, to the focused session, OpenCode or
+Claude Code, as context the agent sees on its next turn, and `A` removes it. For Claude
+Code the companion writes the context to the session's context file, which the plugin adds
+to every turn's system prompt while this companion runs; when the pane moves to a new
+session on `/clear` or `/resume`, the context moves with it. While the focused session
 holds context sent from this companion, the footer shows "context: N files". When a send
 or clear fails, the footer says why: "no session to send context to" on the home screen,
-or "context not updated:" followed by "OpenCode isn't running", "can't reach OpenCode" or
-"OpenCode answered" and the status code.
+or "context not updated:" followed by "OpenCode isn't running", "can't reach OpenCode",
+"OpenCode answered" and the status code, or "can't write the context file".
 
 `x` guards the marked paths, or else the cursor row's, so the agent's edits there are
 denied, by the guards plugin in OpenCode and by the Claude Code plugin in Claude Code;

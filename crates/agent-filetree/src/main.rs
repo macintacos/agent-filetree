@@ -23,7 +23,7 @@ use agent_filetree::git_status::GitReader;
 use agent_filetree::grep::Grepper;
 use agent_filetree::keymap::Keymap;
 use agent_filetree::launch::Launcher;
-use agent_filetree::opencode::{ContextJob, Follow, StreamLimits};
+use agent_filetree::opencode::{Follow, StreamLimits};
 use agent_filetree::preview::Previewer;
 use agent_filetree::recent::{self, Recent, RecentJob, Sources};
 use agent_filetree::search::{SearchLimits, Searcher};
@@ -50,7 +50,8 @@ use crate::cli::{Cli, Command};
 const PREVIEW_DEBOUNCE: Duration = Duration::from_millis(100);
 /// How often git status is read again with no request; the backstop for missed changes.
 const GIT_POLL: Duration = Duration::from_secs(5);
-/// How long context sends rest before the latest goes out; each one adds a session history item.
+/// How long `OpenCode` context sends rest before the latest goes out; each one adds a session
+/// history item.
 const CONTEXT_DEBOUNCE: Duration = Duration::from_secs(1);
 /// How long the terminal has to say which image protocol it speaks.
 const IMAGE_QUERY_TIMEOUT_MS: i32 = 500;
@@ -202,17 +203,24 @@ struct Session {
 }
 
 /// Follows the agent `session`'s pane Focus names, or the latest `OpenCode` root session
-/// under `root` when it has no pane, and returns the sender its context jobs go to.
+/// under `root` when it has no pane, and returns the sinks its context jobs go to, which
+/// follow the agent the pane focuses.
 fn spawn_follower(
     producers: &mut JoinSet<()>,
     session: Session,
     root: &Path,
     events: &mpsc::Sender<AppEvent>,
-) -> tokio::sync::watch::Sender<Option<ContextJob>> {
+) -> event_loop::ContextSinks {
+    let (agent_tx, agent) = tokio::sync::watch::channel(Agent::Opencode);
     let context = event_loop::spawn_context(
         producers,
-        session.service_file.clone(),
-        CONTEXT_DEBOUNCE,
+        event_loop::ContextConfig {
+            service_file: session.service_file.clone(),
+            sessions_dir: session.sessions_dir.clone(),
+            debounce: CONTEXT_DEBOUNCE,
+            agent,
+            pid: std::process::id(),
+        },
         events.clone(),
     );
     let service_file = session.service_file;
@@ -237,9 +245,10 @@ fn spawn_follower(
     let (focus_tx, focus_rx) = mpsc::channel(16);
     producers.spawn(focus::follow_pane(channel, focus::RECONNECT, focus_tx));
     let sessions_dir = session.sessions_dir;
-    producers.spawn(follow::by_agent(
-        focus_rx,
-        move |agent, focus| match agent {
+    producers.spawn(follow::by_agent(focus_rx, move |agent, focus| {
+        // by_agent calls this on the first Focus and whenever the pane's agent changes.
+        agent_tx.send_replace(agent);
+        match agent {
             Agent::Opencode => {
                 opencode::follow_session(opencode_config(Follow::Pane(focus)), out.clone()).boxed()
             }
@@ -254,8 +263,8 @@ fn spawn_follower(
                 out.clone(),
             )
             .boxed(),
-        },
-    ));
+        }
+    }));
 
     context
 }
