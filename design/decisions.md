@@ -48,11 +48,11 @@ Add new entries at the top, dated.
   direction we're going". On Van Helsing a colour and its bright variant are ΔE 2 to 7
   apart, and a white head only ΔE 14 to 15 from yellow and cyan, so only a block of the
   colour stands out from an edit's yellow and a search's cyan.
-- **Open:** search, shell and other calls name no paths in their start in either adapter,
-  so they ripple only once they end until a search's start names its root; cyan means both
-  the accent and a call in progress on the tree; the feed's kind glyphs and the header's
-  magenta branch beside its yellow dirty count; the guarded lock's 4.1:1 on Alucard;
-  whether the block reads as the rejected bar.
+- **Open:** a Claude Code search names its folder at its start, but OpenCode's searches
+  and every shell and other call name no paths in their start, so they ripple only once
+  they end; cyan means both the accent and a call in progress on the tree; the feed's kind
+  glyphs and the header's magenta branch beside its yellow dirty count; the guarded lock's
+  4.1:1 on Alucard; whether the block reads as the rejected bar.
 
 ## 2026-12-09: File and diff preview
 
