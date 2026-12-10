@@ -219,14 +219,19 @@ impl App {
         self.store.shown().map_or(0, |family| family.feed.len())
     }
 
-    /// Reveals the first file of the line under the feed's cursor in the tree; a line with no
-    /// path, or one the tree cannot reveal, changes nothing.
+    /// Reveals the first path of the line under the feed's cursor other than the root in the
+    /// tree; a line with no such path, or one the tree cannot reveal, changes nothing.
     fn open_feed_line(&mut self, fs: &impl Fs) -> Flow {
         let Some(path) = self
             .store
             .shown()
             .and_then(|family| family.feed.get(self.feed.view.cursor()))
-            .and_then(|line| line.paths.first().cloned())
+            .and_then(|line| {
+                line.paths
+                    .iter()
+                    .find(|path| path.as_path() != self.root())
+                    .cloned()
+            })
         else {
             return Flow::Continue;
         };
@@ -313,6 +318,22 @@ mod tests {
             .unwrap();
         assert!(app.tree().node(core).is_expanded());
         assert!(app.is_feed_active());
+    }
+
+    #[test]
+    fn enter_on_a_search_of_the_root_reveals_its_first_found_file() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app_with(vec![Activity {
+            paths: vec![
+                PathBuf::from(ROOT),
+                Path::new(ROOT).join("crates/core/lib.rs"),
+            ],
+            ..test_fs::activity("1", Kind::Search, Phase::Succeeded)
+        }]);
+
+        press(&mut app, "<C-w>j<CR>", &fs);
+
+        assert_eq!(cursor_path(&app), Path::new("crates/core/lib.rs"));
     }
 
     #[test]

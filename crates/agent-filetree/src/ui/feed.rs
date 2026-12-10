@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 use std::ffi::OsStr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agent_filetree::theme::{self, Glyphs};
@@ -188,12 +188,16 @@ fn names_command(line: &FeedLine) -> bool {
         }
 }
 
+/// The paths `line` names other than `root`, which has no row.
+fn shown_paths<'a>(line: &'a FeedLine, root: &'a Path) -> impl Iterator<Item = &'a PathBuf> {
+    line.paths.iter().filter(move |path| path.as_path() != root)
+}
+
 /// The command a shell or git call ran, else the root-relative path it touched, else its tool;
 /// a read, write or search the other way round.
 fn target(line: &FeedLine, root: &Path) -> String {
-    let path = line
-        .paths
-        .first()
+    let path = shown_paths(line, root)
+        .next()
         .map(|path| printable(path.strip_prefix(root).unwrap_or(path).as_os_str()));
     let command = command_summary(line);
     let text = if names_command(line) {
@@ -280,8 +284,8 @@ fn feed_line(line: &FeedLine, context: LineContext, width: usize) -> Line<'stati
         Span::styled(format!("{:<VERB_WIDTH$}", verb(line)), style),
     ];
 
-    let more_paths = (!names_command(line) && line.paths.len() > 1)
-        .then(|| format!(" +{}", line.paths.len() - 1));
+    let shown = shown_paths(line, root).count();
+    let more_paths = (!names_command(line) && shown > 1).then(|| format!(" +{}", shown - 1));
     let reason = reason(&line.outcome).map(|reason| format!(": {reason}"));
     let tag = subagent_label(line);
     let target = target(line, root);
@@ -729,6 +733,31 @@ mod tests {
         ran.commands = vec!["cargo test".into()];
 
         assert_eq!(git_status_text(&[ran]), None);
+    }
+
+    #[test]
+    fn a_search_names_its_folder_but_never_the_root() {
+        let mut scoped = call("1", Kind::Search, Phase::Started);
+        scoped.paths = at("crates");
+        let mut whole = call("2", Kind::Search, Phase::Started);
+        whole.paths = vec![PathBuf::from(ROOT)];
+        let mut found = call("2", Kind::Search, Phase::Succeeded);
+        found.paths = [at("README.md"), at("src/lib.rs")].concat();
+
+        let running = folded(&[scoped, whole.clone()]);
+        let feed = &running.family("ses_a").unwrap().feed;
+        assert_eq!(target(&feed[0], Path::new(ROOT)), "crates");
+        assert_eq!(target(&feed[1], Path::new(ROOT)), "tool");
+
+        let terminal = render(&[whole, found], 64, 2);
+        let text: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(ratatui::buffer::Cell::symbol)
+            .collect();
+        assert!(text.contains("README.md +1"), "{text}");
     }
 
     #[test]
