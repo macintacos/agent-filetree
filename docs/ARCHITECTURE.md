@@ -350,14 +350,13 @@ the family.
 
 `src/app/shimmer.rs` owns the live activity. The event loop calls `App::advance(now)`
 before every frame, which reveals each file the shown family touched within `FOLLOW_FOR`
-(3 s) of the touch's start, however long its call runs, keeping the cursor on its node;
-scrolls the newest such row into view with `View::show`, which drags the cursor only as
-far as it must to stay on screen, unless the preview shows or `App::note_input` saw a key
-press, click or wheel turn in the last 5 s; and closes the folders activity opened once
-`[auto_collapse] delay_seconds` passes after the last call below them ends,
-`Touch::ended_at` counting a call with no end as ending `RIPPLE_CAP` after its start, a
-user fold change claiming a folder for the user. Only a cursor the user placed keeps its
-folder open; one follow dragged there does not. The tree view patches
+(3 s) of the touch's start, keeping the cursor on its node; scrolls the newest such row
+into view with `View::show`, which drags the cursor only as far as it must to stay on
+screen, unless the preview shows or `App::note_input` saw a key press, click or wheel turn
+in the last 5 s. It closes the folders activity opened once
+`[auto_collapse] delay_seconds` passes after the last call below them ends, by
+`Touch::ended_at`; a user fold change claims a folder for the user. Only a cursor the user
+placed keeps its folder open; one follow dragged there does not. The tree view patches
 `theme::shimmer_style` and the sheen over a lit row's name from `App::touches()`. The
 frame tick runs only while `App::is_animating(drawn_at)` finds a lit touch or a denied
 edit's flash in the frame on screen, so the frame that clears them is always drawn, and

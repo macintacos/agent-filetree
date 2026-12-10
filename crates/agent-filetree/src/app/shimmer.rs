@@ -11,7 +11,7 @@ use agent_filetree::config::Section;
 use agent_filetree::keymap::Action;
 use agent_filetree::theme;
 use agent_filetree::tree::{Fs, NodeId};
-use agent_filetree_core::Touch;
+use agent_filetree_core::{Family, Touch};
 use crossterm::event::{Event, KeyEventKind, MouseEventKind};
 use serde::Deserialize;
 
@@ -98,12 +98,24 @@ fn is_followed(at: u64, now: SystemTime) -> bool {
     touch_age(at, now) < FOLLOW_FOR
 }
 
-/// How long from `now` until `delay` after `at`, in epoch milliseconds; zero once it has
-/// passed.
+/// How long from `now` until `delay` past `at`, an epoch-milliseconds stamp; zero once that
+/// has passed.
 fn due_in(at: u64, delay: Duration, now: SystemTime) -> Duration {
-    (UNIX_EPOCH + Duration::from_millis(at) + delay)
-        .duration_since(now)
-        .unwrap_or_default()
+    Duration::from_millis(at)
+        .saturating_add(delay)
+        .saturating_sub(now.duration_since(UNIX_EPOCH).unwrap_or_default())
+}
+
+// ponytail: scans the shown family's touches below every opened folder each turn of the loop;
+// keep each folder's latest end in `collapsing`, updated as records apply, if that grows slow.
+/// When the last call below `folder` ends, in epoch milliseconds: the latest
+/// [`Touch::ended_at`] among `family`'s touches below it, or `last_touch` when none ends later.
+fn last_end_below(family: Option<&Family>, folder: &Path, last_touch: u64) -> u64 {
+    family
+        .into_iter()
+        .flat_map(|family| in_root(&family.shimmer, folder))
+        .map(|(_, touch)| touch.ended_at())
+        .fold(last_touch, u64::max)
 }
 
 /// How long after a key press or click the tree leaves the view where the user put it.
@@ -155,34 +167,16 @@ impl App {
     /// How long until the next folder that activity opened is due to close; `None` while none
     /// waits, so the loop sets no timer.
     pub fn next_collapse(&self, now: SystemTime) -> Option<Duration> {
-        self.collapse_waits(now).map(|(_, wait)| wait).min()
-    }
-
-    /// Each folder activity opened, with how long from `now` until it is due to close:
-    /// `delay_seconds` after the last call below it ends.
-    fn collapse_waits(&self, now: SystemTime) -> impl Iterator<Item = (&PathBuf, Duration)> {
         let delay = self.collapse_delay();
+        let family = self.shown_family();
         self.shimmer
             .collapsing
             .iter()
             .flatten()
-            .map(move |(folder, &last_touch)| {
-                (
-                    folder,
-                    due_in(self.last_end_below(folder, last_touch), delay, now),
-                )
+            .map(|(folder, &last_touch)| {
+                due_in(last_end_below(family, folder, last_touch), delay, now)
             })
-    }
-
-    /// When the last call below `folder` ends, in epoch milliseconds: the latest end among the
-    /// shown family's touches below it, counting a call with no end as ending `RIPPLE_CAP`
-    /// after its start, or `last_touch` when none ends later.
-    fn last_end_below(&self, folder: &Path, last_touch: u64) -> u64 {
-        self.shown_family()
-            .into_iter()
-            .flat_map(|family| in_root(&family.shimmer, folder))
-            .map(|(_, touch)| touch.ended_at())
-            .fold(last_touch, u64::max)
+            .min()
     }
 
     fn collapse_delay(&self) -> Duration {
@@ -192,16 +186,20 @@ impl App {
     /// Closes each folder activity opened `delay_seconds` after the last call below it ends,
     /// and forgets it, except one holding the cursor, which it only forgets.
     fn collapse_due(&mut self, now: SystemTime) {
-        let due: Vec<PathBuf> = self
-            .collapse_waits(now)
-            .filter(|(_, wait)| wait.is_zero())
-            .map(|(folder, _)| folder.clone())
+        let delay = self.collapse_delay();
+        // A field borrow, so `collapsing` can borrow mutably beside it.
+        let family = self.store.shown();
+        let Some(opened) = &mut self.shimmer.collapsing else {
+            return;
+        };
+        let due: Vec<PathBuf> = opened
+            .extract_if(|folder, &mut last_touch| {
+                due_in(last_end_below(family, folder, last_touch), delay, now).is_zero()
+            })
+            .map(|(folder, _)| folder)
             .collect();
         if due.is_empty() {
             return;
-        }
-        if let Some(opened) = &mut self.shimmer.collapsing {
-            opened.retain(|folder, _| !due.contains(folder));
         }
 
         let keep = self.cursor_node();
@@ -258,11 +256,11 @@ impl App {
     }
 
     /// Brings the live activity up to `now` before a frame: reveals each file touched within
-    /// `FOLLOW_FOR` of its start, however long its call runs, keeping the cursor on its node,
-    /// then, unless the preview shows or a key or click came within `HANDS_OFF`, scrolls the
-    /// newest such row into view, which drags the cursor only as far as it must to stay on
-    /// screen; and closes each folder that activity opened `delay_seconds` after the last call
-    /// below it ends, unless the user put the cursor inside it.
+    /// `FOLLOW_FOR` of its start, keeping the cursor on its node, then, unless the preview
+    /// shows or a key or click came within `HANDS_OFF`, scrolls the newest such row into view,
+    /// which drags the cursor only as far as it must to stay on screen; and closes each folder
+    /// that activity opened `delay_seconds` after the last call below it ends, unless the user
+    /// put the cursor inside it.
     pub fn advance(&mut self, now: SystemTime, fs: &impl Fs) {
         let recent = self.recent(now);
 
@@ -542,7 +540,7 @@ mod tests {
     }
 
     #[test]
-    fn a_touch_past_the_fade_reveals_nothing() {
+    fn a_touch_past_follow_for_reveals_nothing() {
         let mut app = app();
         touch(&mut app, read_of("docs/config.md", NOW_MS - 10_000));
 
@@ -579,7 +577,7 @@ mod tests {
     }
 
     #[test]
-    fn the_newest_lit_row_scrolls_into_view() {
+    fn the_newest_touched_row_scrolls_into_view() {
         let mut app = app();
         app.set_viewport(5);
         touch(&mut app, read(NOW_MS));
@@ -642,14 +640,30 @@ mod tests {
         app.tree().node(id).is_expanded()
     }
 
-    /// An app with `config` whose activity opened `docs` at `NOW_MS`.
-    fn docs_opened_by_activity(config: &str) -> App {
+    /// An app with `config` whose `activity` at `NOW_MS` opened `docs`.
+    fn docs_opened_by(config: &str, activity: Activity) -> App {
         let mut app = app_with_config(config);
         app.set_viewport(20);
-        touch(&mut app, read_of("docs/config.md", NOW_MS));
+        touch(&mut app, activity);
         app.advance(test_fs::now(), &test_fs::fixture_fs());
         assert!(docs_expanded(&app));
         app
+    }
+
+    fn docs_opened_by_activity(config: &str) -> App {
+        docs_opened_by(config, read_of("docs/config.md", NOW_MS))
+    }
+
+    #[test]
+    fn a_delay_too_long_for_the_clock_never_closes_a_folder() {
+        let mut app = docs_opened_by(
+            "[auto_collapse]\nenabled = true\ndelay_seconds = 9223372036854775807\n",
+            read_of("docs/config.md", NOW_MS),
+        );
+
+        app.advance(test_fs::now() + secs(60), &test_fs::fixture_fs());
+
+        assert!(docs_expanded(&app));
     }
 
     #[test]
@@ -922,10 +936,7 @@ mod tests {
     fn a_folder_stays_open_while_a_call_below_it_runs() {
         let fs = test_fs::fixture_fs();
         let now = test_fs::now();
-        let mut app = app_with_config(AUTO_COLLAPSE_ON);
-        app.set_viewport(20);
-        touch(&mut app, started_edit_of("docs/config.md", NOW_MS));
-        app.advance(now, &fs);
+        let mut app = docs_opened_by(AUTO_COLLAPSE_ON, started_edit_of("docs/config.md", NOW_MS));
 
         app.advance(now + secs(30), &fs);
         assert!(docs_expanded(&app));
@@ -954,10 +965,7 @@ mod tests {
     fn an_unended_call_closes_its_folder_its_delay_after_the_ripple_cap() {
         let fs = test_fs::fixture_fs();
         let closes = test_fs::now() + RIPPLE_CAP + secs(10);
-        let mut app = app_with_config(AUTO_COLLAPSE_ON);
-        app.set_viewport(20);
-        touch(&mut app, started_edit_of("docs/config.md", NOW_MS));
-        app.advance(test_fs::now(), &fs);
+        let mut app = docs_opened_by(AUTO_COLLAPSE_ON, started_edit_of("docs/config.md", NOW_MS));
 
         app.advance(closes - Duration::from_millis(1), &fs);
         assert!(docs_expanded(&app));
@@ -970,10 +978,7 @@ mod tests {
     fn a_folder_whose_family_left_closes_its_delay_after_its_last_touch() {
         let fs = test_fs::fixture_fs();
         let now = test_fs::now();
-        let mut app = app_with_config(AUTO_COLLAPSE_ON);
-        app.set_viewport(20);
-        touch(&mut app, started_edit_of("docs/config.md", NOW_MS));
-        app.advance(now, &fs);
+        let mut app = docs_opened_by(AUTO_COLLAPSE_ON, started_edit_of("docs/config.md", NOW_MS));
         let ses_b = Followed::Target(Target {
             directory: PathBuf::from(ROOT),
             session: Some(SessionIds {
