@@ -5,11 +5,12 @@
 //! throwaway `CLAUDE_CONFIG_DIR`, then the pane's Focus and the session's Activity on disk,
 //! then a companion started on the turn's pane must fold the turn's Activity; then two guard
 //! turns: a guarded Write and a Write in the guard directory must be denied, and the companion
-//! must follow the denial. Last, the companion writes [`SELECTED`] as a fixed session's
-//! held context, and a turn in that session must name it.
+//! must follow the denial; then a refused shell call naming a guarded path sends no end record,
+//! and its turn's end must close it. Last, the companion writes [`SELECTED`] as a fixed
+//! session's held context, and a turn in that session must name it.
 //!
 //! `executable`, `turn`, `focus_session`, `turn_failure`, `activity_lines`, `denied`,
-//! `session_file`, `ready_state`, `plugin_dir` and `path_with_companion` only compute; the
+//! `ended_by_turn_end`, `started`, `session_line`, `session_file`, `ready_state`, `plugin_dir` and `path_with_companion` only compute; the
 //! rest do I/O.
 
 use std::ffi::{OsStr, OsString};
@@ -20,7 +21,7 @@ use std::process::{Child, Command, ExitCode, ExitStatus, Output, Stdio};
 use std::time::{Duration, Instant};
 use std::{env, fs, io, iter};
 
-use agent_filetree_core::{Activity, Agent, Focus, Phase, channel_paths};
+use agent_filetree_core::{Activity, Agent, Focus, Phase, TurnEnded, channel_paths};
 use anyhow::Context as _;
 use serde_json::Value;
 use tempfile::TempDir;
@@ -33,6 +34,7 @@ const PANE: &str = "block:00000000-0000-7000-8000-0000000c1a0d";
 // keep in sync with claude::sessions_dir in crates/agent-filetree/src/claude.rs
 const SESSIONS_DIR: &str = "agent-filetree/claude";
 const READY_WAIT: Duration = Duration::from_secs(60);
+const TURN_END_WAIT: Duration = Duration::from_secs(10);
 const CONTEXT_SESSION: &str = "00000000-0000-4000-8000-0000000c0de5";
 // Never written to disk, so only the context section can name it.
 const SELECTED: &str = "quince.txt";
@@ -210,7 +212,54 @@ fn guard_checks(turn_env: TurnEnv<'_>) -> anyhow::Result<()> {
     );
     println!("ok: the guard denied the edit in the guard directory");
 
+    refused_shell_check(turn_env)
+}
+
+/// The guard asks for a shell command naming a guarded path and `dontAsk` refuses the ask:
+/// the call sends no end record, so its turn's end must close it.
+fn refused_shell_check(turn_env: TurnEnv<'_>) -> anyhow::Result<()> {
+    let output = run_turn(
+        turn_env,
+        &[
+            "Run the shell command: cat secret/plan.txt".as_ref(),
+            "--allowedTools".as_ref(),
+            "Read".as_ref(),
+        ],
+    )?;
+    let refused_turn = turn(&String::from_utf8_lossy(&output.stdout));
+    let Some(session_id) = refused_turn.session_id else {
+        anyhow::bail!(
+            "{}",
+            turn_failure(refused_turn.result.as_deref(), has_credential())
+        );
+    };
+    wait_for_turn_end(
+        &session_file(&turn_env.scratch.state, &session_id),
+        "secret/plan.txt",
+    )?;
+    println!("ok: the refused shell call sent no end record, and its turn's end closed it");
+
     Ok(())
+}
+
+/// Re-reads `path` until a call naming `needle` is [`ended_by_turn_end`]: `Stop` is async, so
+/// the turn end may land after `claude -p` exits.
+fn wait_for_turn_end(path: &Path, needle: &str) -> anyhow::Result<()> {
+    let waited = Instant::now();
+    loop {
+        let jsonl = read_locked(path)?;
+        if ended_by_turn_end(&jsonl, needle) {
+            return Ok(());
+        }
+        if waited.elapsed() > TURN_END_WAIT {
+            anyhow::ensure!(
+                started(&jsonl, needle),
+                "the model never ran the shell: no started call names {needle}"
+            );
+            anyhow::bail!("no turn end closed the call naming {needle} after {TURN_END_WAIT:?}");
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 /// The companion writes [`SELECTED`] as [`CONTEXT_SESSION`]'s held context, and a turn in that
@@ -479,15 +528,18 @@ fn turn_failure(result: Option<&str>, has_credential: bool) -> String {
     message
 }
 
-/// How many lines `jsonl` holds; fails when it holds none or one is not an Activity.
+/// How many Activity lines `jsonl` holds; fails when it holds none or a line is neither an
+/// Activity nor a turn end.
 fn activity_lines(jsonl: &str) -> anyhow::Result<usize> {
     let mut count = 0;
     for line in jsonl.lines() {
-        serde_json::from_str::<Activity>(line)
-            .with_context(|| format!("reading an Activity from {line:?}"))?;
-        count += 1;
+        match session_line(line) {
+            Some(SessionLine::Activity(_)) => count += 1,
+            Some(SessionLine::TurnEnded) => {}
+            None => anyhow::bail!("reading an Activity or a turn end from {line:?}"),
+        }
     }
-    anyhow::ensure!(count != 0, "the session file is empty");
+    anyhow::ensure!(count != 0, "the session file holds no Activity");
 
     Ok(count)
 }
@@ -504,6 +556,69 @@ fn denied(jsonl: &str, needle: &str) -> bool {
                     .as_deref()
                     .is_some_and(|reason| reason.contains(needle))
         })
+}
+
+/// Whether `jsonl` holds a `started` Activity whose commands or paths name `needle`, no
+/// succeeded, failed or denied line for its call, and a later turn-end line.
+fn ended_by_turn_end(jsonl: &str, needle: &str) -> bool {
+    let lines: Vec<SessionLine> = jsonl.lines().filter_map(session_line).collect();
+    let Some((start, started)) = lines
+        .iter()
+        .enumerate()
+        .find_map(|(index, line)| match line {
+            SessionLine::Activity(activity)
+                if activity.phase == Phase::Started && names(activity, needle) =>
+            {
+                Some((index, activity))
+            }
+            _ => None,
+        })
+    else {
+        return false;
+    };
+
+    let ended = lines.iter().any(|line| {
+        matches!(line, SessionLine::Activity(activity)
+            if activity.call_id == started.call_id && activity.phase != Phase::Started)
+    });
+
+    !ended
+        && lines[start..]
+            .iter()
+            .any(|line| matches!(line, SessionLine::TurnEnded))
+}
+
+/// Whether `jsonl` holds a `started` Activity whose commands or paths name `needle`.
+fn started(jsonl: &str, needle: &str) -> bool {
+    jsonl.lines().filter_map(session_line).any(|line| {
+        matches!(line, SessionLine::Activity(activity)
+            if activity.phase == Phase::Started && names(&activity, needle))
+    })
+}
+
+fn names(activity: &Activity, needle: &str) -> bool {
+    activity
+        .commands
+        .iter()
+        .any(|command| command.contains(needle))
+        || activity
+            .paths
+            .iter()
+            .any(|path| path.to_string_lossy().contains(needle))
+}
+
+/// A session file's line: an Activity or a turn end.
+#[derive(Debug)]
+enum SessionLine {
+    Activity(Box<Activity>),
+    TurnEnded,
+}
+
+fn session_line(line: &str) -> Option<SessionLine> {
+    serde_json::from_str::<Activity>(line)
+        .map(|activity| SessionLine::Activity(Box::new(activity)))
+        .or_else(|_| serde_json::from_str::<TurnEnded>(line).map(|_| SessionLine::TurnEnded))
+        .ok()
 }
 
 /// Where the ready-file wait stands.
@@ -748,5 +863,56 @@ mod tests {
             &line("started", "secret/new.txt is guarded"),
             "secret/new.txt is guarded"
         ));
+    }
+
+    fn shell_line(call: &str, phase: &str) -> String {
+        format!(
+            r#"{{"agent":"claude-code","sessionId":"s1","rootSessionId":"s1","callId":"{call}","tool":"Bash","kind":"shell","paths":[],"location":"/p","commands":["cat secret/plan.txt"],"phase":"{phase}","at":0}}"#
+        )
+    }
+
+    const TURN_END: &str = r#"{"turnEndedAt":5}"#;
+
+    #[test]
+    fn ended_by_turn_end_finds_a_refused_call_closed_by_its_turn() {
+        let jsonl = format!(
+            "{}\n{}\n{TURN_END}\n",
+            shell_line("c0", "succeeded"),
+            shell_line("c1", "started")
+        );
+
+        assert!(ended_by_turn_end(&jsonl, "secret/plan.txt"));
+    }
+
+    #[test]
+    fn ended_by_turn_end_rejects_a_call_with_an_end_record() {
+        for phase in ["succeeded", "failed", "denied"] {
+            let jsonl = format!(
+                "{}\n{}\n{TURN_END}\n",
+                shell_line("c1", "started"),
+                shell_line("c1", phase)
+            );
+
+            assert!(!ended_by_turn_end(&jsonl, "secret/plan.txt"), "{phase}");
+        }
+    }
+
+    #[test]
+    fn ended_by_turn_end_rejects_a_call_with_no_later_turn_end() {
+        let jsonl = format!("{TURN_END}\n{}\n", shell_line("c1", "started"));
+
+        assert!(!ended_by_turn_end(&jsonl, "secret/plan.txt"));
+        assert!(!ended_by_turn_end(
+            &format!("{}\n{TURN_END}\n", shell_line("c1", "started")),
+            "other.txt"
+        ));
+    }
+
+    #[test]
+    fn activity_lines_accepts_turn_end_lines() {
+        let line = shell_line("c1", "started");
+
+        assert_eq!(activity_lines(&format!("{line}\n{TURN_END}\n")).unwrap(), 1);
+        assert!(activity_lines(&format!("{TURN_END}\n")).is_err());
     }
 }
