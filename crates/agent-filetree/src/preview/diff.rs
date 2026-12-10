@@ -134,18 +134,18 @@ impl DiffReader {
             timeout: self.config.timeout,
             now: self.config.now,
         };
-        let timed_out = (path.to_path_buf(), pager.command.clone());
-        if self.timed_out.contains(&timed_out) {
+        let path_and_pager = (path.to_path_buf(), pager.command.clone());
+        if self.timed_out.contains(&path_and_pager) {
             let failure = PagerError::TimedOut {
                 name: pager.name().to_owned(),
             };
             return self.built_in(path, Some(failure.to_string()), watch.stop);
         }
 
-        let told = Cell::new(false);
+        let slow_reported = Cell::new(false);
         let stop = || {
-            if !told.get() && (self.config.now)().duration_since(started) >= SLOW {
-                told.set(true);
+            if !slow_reported.get() && (self.config.now)().duration_since(started) >= SLOW {
+                slow_reported.set(true);
                 (watch.slow)(pager.name());
             }
             (watch.stop)()
@@ -190,7 +190,7 @@ impl DiffReader {
             Err(error) => {
                 tracing::warn!(error = ?error, path = %path.display(), "drawing the diff");
                 if matches!(error, PagerError::TimedOut { .. }) {
-                    self.timed_out.insert(timed_out);
+                    self.timed_out.insert(path_and_pager);
                 }
                 self.built_in(path, Some(error.to_string()), watch.stop)?
             }

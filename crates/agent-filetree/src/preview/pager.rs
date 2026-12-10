@@ -150,7 +150,7 @@ impl Pager {
         };
 
         let mut child = self.command(width).spawn().map_err(io_error)?;
-        let group = Pid::from_raw(i32::try_from(child.id()).expect("a pid fits in i32"));
+        let process_group = Pid::from_raw(i32::try_from(child.id()).expect("a pid fits in i32"));
         let mut stdin = child.stdin.take().expect("stdin is piped");
         let stdout = child.stdout.take().expect("stdout is piped");
         let deadline = (self.now)() + self.timeout;
@@ -163,9 +163,9 @@ impl Pager {
             scope.spawn(move || {
                 let _ = stdin.write_all(diff);
             });
-            let read = reports.clone();
+            let read_reports = reports.clone();
             scope.spawn(move || {
-                let _ = read.send(Report::Read(read_past_max(stdout)));
+                let _ = read_reports.send(Report::Read(read_past_max(stdout)));
             });
             scope.spawn(move || {
                 let _ = reports.send(Report::Exited(child.wait()));
@@ -174,18 +174,18 @@ impl Pager {
             let (mut output, mut status) = (None, None);
             // Only while the pager is unreaped or a member still holds stdout open, when its
             // group id can't belong to another.
-            let kill = |output: &Option<Drawn>, status: &Option<ExitStatus>| {
+            let kill_if_running = |output: &Option<Drawn>, status: &Option<ExitStatus>| {
                 if output.is_none() || status.is_none() {
-                    let _ = killpg(group, Signal::SIGKILL);
+                    let _ = killpg(process_group, Signal::SIGKILL);
                 }
             };
             while output.is_none() || status.is_none() {
                 if stop() {
-                    kill(&output, &status);
+                    kill_if_running(&output, &status);
                     return Ok(None);
                 }
                 if (self.now)() >= deadline {
-                    kill(&output, &status);
+                    kill_if_running(&output, &status);
                     return Err(PagerError::TimedOut { name: name() });
                 }
                 match incoming.recv_timeout(POLL) {
@@ -197,7 +197,7 @@ impl Pager {
                             truncated,
                         });
                         if truncated {
-                            kill(&output, &status);
+                            kill_if_running(&output, &status);
                         }
                     }
                     Ok(Report::Exited(exited)) => status = Some(exited.map_err(io_error)?),
