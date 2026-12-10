@@ -46,7 +46,7 @@ pub struct TreeView<'a> {
     pub flash: Vec<&'a Path>,
     /// The shown family's touches by absolute path; `None` while the shimmer is off or no
     /// family shows.
-    pub shimmer: Option<&'a BTreeMap<PathBuf, Touch>>,
+    pub shimmer: Option<&'a BTreeMap<PathBuf, Vec<Touch>>>,
 }
 
 impl Widget for TreeView<'_> {
@@ -92,7 +92,11 @@ impl Widget for TreeView<'_> {
                 buf.set_style(dimmed_area, theme::DIMMED);
             }
             let path = self.tree.path(row.id);
-            if let Some(touch) = self.shimmer.and_then(|touches| touches.get(&path)) {
+            let newest = self
+                .shimmer
+                .and_then(|touches| touches.get(&path))
+                .and_then(|row| row.iter().max_by_key(|touch| touch.at));
+            if let Some(touch) = newest {
                 shimmer(buf, Rect::new(area.x, y, name_width, 1), touch, self.now);
             }
             if self.marks.contains(&path) {
@@ -1342,19 +1346,19 @@ mod tests {
         ("image.png", ActivityKind::Other),
     ];
 
-    fn touches(lit: &[(&str, ActivityKind)]) -> BTreeMap<PathBuf, Touch> {
+    fn touches(lit: &[(&str, ActivityKind)]) -> BTreeMap<PathBuf, Vec<Touch>> {
         lit.iter()
             .map(|&(path, kind)| {
                 (
                     Path::new(test_fs::ROOT).join(path),
-                    Touch::started(kind, test_fs::NOW_MS, path.to_owned()),
+                    vec![Touch::started(kind, test_fs::NOW_MS, path.to_owned())],
                 )
             })
             .collect()
     }
 
     /// The fixture's rows that `touches` lights, in tree order.
-    fn lit_rows(tree: &Tree, touches: &BTreeMap<PathBuf, Touch>) -> Vec<Row> {
+    fn lit_rows(tree: &Tree, touches: &BTreeMap<PathBuf, Vec<Touch>>) -> Vec<Row> {
         tree.visible_rows()
             .into_iter()
             .filter(|row| touches.contains_key(&tree.path(row.id)))
@@ -1363,7 +1367,7 @@ mod tests {
 
     /// Draws only the lit rows, 40 columns wide, with no cursor among them.
     fn render_shimmer(
-        touches: &BTreeMap<PathBuf, Touch>,
+        touches: &BTreeMap<PathBuf, Vec<Touch>>,
         now: SystemTime,
     ) -> Terminal<TestBackend> {
         let tree = test_fs::fixture();
@@ -1385,7 +1389,7 @@ mod tests {
 
     fn first_cell(
         terminal: &Terminal<TestBackend>,
-        touches: &BTreeMap<PathBuf, Touch>,
+        touches: &BTreeMap<PathBuf, Vec<Touch>>,
         path: &str,
     ) -> ratatui::buffer::Cell {
         let tree = test_fs::fixture();

@@ -1,6 +1,6 @@
 //! The store, which folds each session family's Activity into what the companion draws: a
-//! badge per file, the feed of recent calls, and each row's last touch, from its call's
-//! start to its end. It does no I/O and reads no clock; every time comes from the events.
+//! badge per file, the feed of recent calls, and each row's touches, one per call, from the
+//! call's start to its end. It does no I/O and reads no clock; every time comes from the events.
 //! Badges come out as if each family's succeeded records were folded in time order, provided
 //! none arrives behind more than `MARKS` newer ones; the feed keeps the order calls are first
 //! seen.
@@ -38,14 +38,15 @@ pub struct Store {
 }
 
 /// What one session family did.
-// ponytail: badges and shimmer grow with the files touched; drop ended touches past the fade
-// window if that ever matters.
+// ponytail: badges and touches grow with the files touched; drop rows whose touches all ended
+// past the ripple cap if that ever matters.
 #[derive(Debug)]
 pub struct Family {
     /// Each file's one badge.
     pub badges: BTreeMap<PathBuf, FileBadge>,
-    /// Each row's last touch.
-    pub shimmer: BTreeMap<PathBuf, Touch>,
+    /// Each row's touches, one per call: its newest call's, and every older call's still
+    /// running when the newest started.
+    pub touches: BTreeMap<PathBuf, Vec<Touch>>,
     /// The newest calls, oldest first, at most [`FEED_LINES`].
     pub feed: VecDeque<FeedLine>,
     /// Whether older activity was left out when the family's history was loaded.
@@ -249,7 +250,7 @@ impl Store {
         self.uses += 1;
         let family = self.families.entry(root.clone()).or_insert_with(|| Family {
             badges: BTreeMap::new(),
-            shimmer: BTreeMap::new(),
+            touches: BTreeMap::new(),
             feed: VecDeque::new(),
             truncated: false,
             agent: activity.agent,
@@ -347,7 +348,7 @@ impl Family {
             }
         }
 
-        for touch in self.shimmer.values_mut() {
+        for touch in self.touches.values_mut().flatten() {
             touch.ended = touch.ended.or(Some(touch.at));
         }
     }
@@ -365,7 +366,7 @@ impl Family {
             }
         }
 
-        for touch in self.shimmer.values_mut() {
+        for touch in self.touches.values_mut().flatten() {
             if touch.ended.is_none() && touch.at <= at && touch.is_running(at) {
                 touch.ended = Some(at);
                 touch.badge = None;
@@ -416,16 +417,25 @@ impl Family {
         append_missing(&mut line.commands, &activity.commands);
     }
 
-    /// Lights the rows a record names, one touch per row. A record of the row's own call keeps
-    /// the earlier start and may refine its badge, though a start record only fills an empty
-    /// one, and only while the touch runs. Another call's record takes the row unless it is
-    /// older than the touch, or it is an end record and the touch's call still runs at the
-    /// record's time. A succeeded, failed or denied record then ends every touch of its call.
+    /// Lights the rows a record names, one touch per call. A record of a call the row already
+    /// holds keeps the earlier start and may refine its badge, though a start record only fills
+    /// an empty one, and only while the touch runs. Another call's record adds its own touch,
+    /// unless it starts a call that already finished, as a replayed start does. A succeeded,
+    /// failed or denied record then ends every touch of its call, and each row the record names
+    /// drops the touches that ended by its newest touch's start.
     fn light(&mut self, activity: &Activity) {
+        let replayed_start =
+            activity.phase == Phase::Started && self.has_finished(&activity.call_id);
         for (index, path) in activity.paths.iter().enumerate() {
             let badge = badge_on(activity, index);
-            match self.shimmer.get_mut(path) {
-                Some(touch) if touch.call_id == activity.call_id => {
+            let held = self
+                .touches
+                .get_mut(path)
+                .into_iter()
+                .flatten()
+                .find(|touch| touch.call_id == activity.call_id);
+            match held {
+                Some(touch) => {
                     touch.at = touch.at.min(activity.at);
                     touch.badge = if activity.phase == Phase::Started {
                         if touch.ended.is_none() {
@@ -437,24 +447,33 @@ impl Family {
                         badge.or(touch.badge)
                     };
                 }
-                Some(touch)
-                    if touch.at > activity.at
-                        || (activity.phase != Phase::Started && touch.is_running(activity.at)) => {}
-                _ => {
-                    self.shimmer.insert(
-                        path.clone(),
-                        Touch {
-                            badge,
-                            ..Touch::started(activity.kind, activity.at, activity.call_id.clone())
-                        },
-                    );
-                }
+                None if replayed_start => {}
+                None => self.touches.entry(path.clone()).or_default().push(Touch {
+                    badge,
+                    ..Touch::started(activity.kind, activity.at, activity.call_id.clone())
+                }),
             }
         }
 
         if activity.phase != Phase::Started {
             self.end_call(activity);
         }
+        for path in &activity.paths {
+            if let Some(row) = self.touches.get_mut(path) {
+                drop_ended(row);
+            }
+        }
+    }
+
+    // ponytail: scans up to FEED_LINES lines per start record, and a call whose line has fallen
+    // off the feed counts as unfinished; index lines by call id if that matters.
+    /// Whether the feed holds `call_id`'s line with an outcome other than `InProgress`.
+    fn has_finished(&self, call_id: &str) -> bool {
+        self.feed
+            .iter()
+            .rev()
+            .find(|line| line.call_id == call_id)
+            .is_some_and(|line| line.outcome != Outcome::InProgress)
     }
 
     /// Ends every touch of the end record's call at its time, unless a later end already came,
@@ -463,8 +482,9 @@ impl Family {
         // ponytail: scans every touch per end record; index touches by call id if profiling
         // shows it.
         for touch in self
-            .shimmer
+            .touches
             .values_mut()
+            .flatten()
             .filter(|touch| touch.call_id == end.call_id)
         {
             touch.ended = touch.ended.max(Some(end.at));
@@ -561,6 +581,12 @@ fn set(badges: &mut BTreeMap<PathBuf, FileBadge>, path: &Path, at: u64, new: Bad
 
     let badge = kept(old.map(|old| old.badge), new);
     badges.insert(path.to_path_buf(), FileBadge { badge, at });
+}
+
+/// Drops each of a row's touches that ended by its newest touch's start.
+fn drop_ended(row: &mut Vec<Touch>) {
+    let newest = row.iter().map(|touch| touch.at).max().unwrap_or_default();
+    row.retain(|touch| touch.at == newest || touch.is_running(newest));
 }
 
 /// The outcome a finishing record sets; a started record sets none.

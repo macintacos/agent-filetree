@@ -113,8 +113,9 @@ fn due_in(at: u64, delay: Duration, now: SystemTime) -> Duration {
 fn last_end_below(family: Option<&Family>, folder: &Path, last_touch: u64) -> u64 {
     family
         .into_iter()
-        .flat_map(|family| in_root(&family.shimmer, folder))
-        .map(|(_, touch)| touch.ended_at())
+        .flat_map(|family| in_root(&family.touches, folder))
+        .flat_map(|(_, row)| row)
+        .map(Touch::ended_at)
         .fold(last_touch, u64::max)
 }
 
@@ -280,9 +281,9 @@ impl App {
         let mut recent: Vec<_> = self
             .shown_family()
             .into_iter()
-            .flat_map(|family| in_root(&family.shimmer, self.root()))
-            .filter(|(_, touch)| is_followed(touch.at, now))
-            .map(|(path, touch)| (path.clone(), touch.at))
+            .flat_map(|family| in_root(&family.touches, self.root()))
+            .filter_map(|(path, row)| Some((path.clone(), row.iter().map(|touch| touch.at).max()?)))
+            .filter(|&(_, at)| is_followed(at, now))
             .collect();
 
         recent.sort_by_key(|&(_, at)| at);
@@ -295,7 +296,9 @@ impl App {
     /// Whether a shown touch under the root lights its row at `now`.
     pub(super) fn any_lit(&self, now: SystemTime) -> bool {
         self.touches().is_some_and(|touches| {
-            in_root(touches, self.root()).any(|(_, touch)| is_lit(touch.at, now))
+            in_root(touches, self.root())
+                .flat_map(|(_, row)| row)
+                .any(|touch| is_lit(touch.at, now))
         })
     }
 
@@ -375,19 +378,19 @@ impl App {
     }
 
     /// The shown family's touches by absolute path, while the shimmer is on.
-    pub fn touches(&self) -> Option<&BTreeMap<PathBuf, Touch>> {
+    pub fn touches(&self) -> Option<&BTreeMap<PathBuf, Vec<Touch>>> {
         if !self.sections.shimmer.enabled {
             return None;
         }
-        self.shown_family().map(|family| &family.shimmer)
+        self.shown_family().map(|family| &family.touches)
     }
 }
 
 /// The `touches` under `root`, which sort together.
 fn in_root<'a>(
-    touches: &'a BTreeMap<PathBuf, Touch>,
+    touches: &'a BTreeMap<PathBuf, Vec<Touch>>,
     root: &'a Path,
-) -> impl Iterator<Item = (&'a PathBuf, &'a Touch)> {
+) -> impl Iterator<Item = (&'a PathBuf, &'a Vec<Touch>)> {
     touches
         .range::<Path, _>((Bound::Included(root), Bound::Unbounded))
         .take_while(move |(path, _)| path.starts_with(root))
@@ -954,6 +957,45 @@ mod tests {
             &fs,
         );
         assert_eq!(app.next_collapse(now + secs(45)), Some(secs(5)));
+        app.advance(now + Duration::from_millis(49_999), &fs);
+        assert!(docs_expanded(&app));
+
+        app.advance(now + secs(50), &fs);
+        assert!(!docs_expanded(&app));
+    }
+
+    #[test]
+    fn a_folder_stays_open_until_the_last_overlapping_call_below_it_ends() {
+        let fs = test_fs::fixture_fs();
+        let now = test_fs::now();
+        let mut app = docs_opened_by(AUTO_COLLAPSE_ON, started_edit_of("docs/config.md", NOW_MS));
+        let short = |phase, at| Activity {
+            call_id: "call_short".into(),
+            phase,
+            ..started_edit_of("docs/config.md", at)
+        };
+        for record in [
+            short(Phase::Started, NOW_MS + 1_000),
+            short(Phase::Succeeded, NOW_MS + 2_000),
+        ] {
+            flow_for_event(
+                &mut app,
+                AppEvent::Followed(Followed::Activity(vec![record])),
+                &fs,
+            );
+        }
+
+        app.advance(now + secs(30), &fs);
+        assert!(docs_expanded(&app));
+
+        flow_for_event(
+            &mut app,
+            AppEvent::Followed(Followed::Activity(vec![ended_edit_of(
+                "docs/config.md",
+                NOW_MS + 40_000,
+            )])),
+            &fs,
+        );
         app.advance(now + Duration::from_millis(49_999), &fs);
         assert!(docs_expanded(&app));
 
