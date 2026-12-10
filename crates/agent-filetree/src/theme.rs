@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use agent_filetree_core::{Badge, Kind};
+use agent_filetree_core::{Badge, Kind, RIPPLE_CAP};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::symbols::border;
 
@@ -370,7 +370,7 @@ pub fn palette(index: u8) -> Color {
     }
 }
 
-/// The colour of an activity kind: a row's shimmer and a feed line's kind glyph.
+/// The colour of a feed line's kind glyph.
 #[must_use]
 pub fn activity_color(kind: Kind) -> Color {
     match kind {
@@ -393,6 +393,120 @@ pub fn badge_color(badge: Badge) -> Color {
         Badge::Created => Color::Green,
         Badge::Deleted => Color::Red,
         Badge::Committed | Badge::Pushed => Color::Reset,
+    }
+}
+
+/// How long a ripple's light takes to cross an icon and name once.
+pub const RIPPLE_PASS: Duration = Duration::from_secs(1);
+
+/// The colour a call's ripple runs in: its badge's colour, and cyan for a call that leaves
+/// none, such as a search, a shell command, or an edit that failed or was denied.
+#[must_use]
+pub fn ripple_color(badge: Option<Badge>) -> Color {
+    badge.map_or(Color::Cyan, badge_color)
+}
+
+/// A touched row's ripple at one moment. A light crosses its icon and name once a
+/// [`RIPPLE_PASS`] from the call's start through the pass in progress when the call ends,
+/// then once more to hand the name back when it rests in another colour. Nothing ripples
+/// [`RIPPLE_CAP`] after the start.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Ripple {
+    /// [`ripple_color`] of the badge the call leaves.
+    pub colour: Color,
+    /// How long since the call first touched the row.
+    pub age: Duration,
+    /// How long the call ran before it ended; [`RIPPLE_CAP`] while it has no end.
+    pub ran: Duration,
+    /// The colour the name rests in after the ripple. A last pass hands the name back to it
+    /// unless it is `colour`; `None` counts that pass whatever the name rests in.
+    pub rest: Option<Color>,
+}
+
+impl Ripple {
+    /// Whether any cell still lights at this moment.
+    #[must_use]
+    pub fn is_lit(&self) -> bool {
+        self.age < RIPPLE_CAP && self.pass() < self.passes()
+    }
+
+    /// The style of cell `cell` of an icon and name `width` cells wide whose name starts at
+    /// cell `name_at`. The light's head is two cells: a block of the colour on the name's
+    /// letters, white on the icon and the space after it. A bold cell in the colour's bright
+    /// variant, then a bold cell in the colour, sits either side, and the rest is bold in the
+    /// colour. `None` where the cell keeps the row's own style: ahead of the light on the
+    /// first pass, behind it on the last, and everywhere once the ripple ends.
+    #[must_use]
+    pub fn cell(&self, cell: u16, width: u16, name_at: u16) -> Option<Style> {
+        if !self.is_lit() {
+            return None;
+        }
+        let half_head = 1.0;
+        let reach = half_head + 2.0;
+        let centre = -reach + 2.0f32.mul_add(reach, f32::from(width)) * self.progress();
+        let ahead = f32::from(cell) + 0.5 - centre;
+        let step = ahead.abs() - half_head;
+
+        let glow = match step {
+            s if s < 0.0 && cell >= name_at => Glow::Block,
+            s if s < 0.0 => Glow::White,
+            s if s < 1.0 => Glow::Light,
+            s if s < 2.0 => Glow::Bold,
+            _ if self.pass() == 0 && ahead > 0.0 => return None,
+            _ if self.pass() + 1 == self.passes() && ahead < 0.0 => return None,
+            _ => Glow::Bold,
+        };
+        Some(glow_style(self.colour, glow))
+    }
+
+    fn pass(&self) -> u128 {
+        self.age.as_millis() / RIPPLE_PASS.as_millis()
+    }
+
+    /// One pass per started [`RIPPLE_PASS`] the call ran, at least one, plus the hand-back.
+    fn passes(&self) -> u128 {
+        let ran = self.ran.clamp(RIPPLE_PASS, RIPPLE_CAP).as_millis();
+        ran.div_ceil(RIPPLE_PASS.as_millis()) + u128::from(self.rest != Some(self.colour))
+    }
+
+    /// How far through its pass the light is, from 0 to 1.
+    fn progress(&self) -> f32 {
+        (self.age.as_secs_f32() % RIPPLE_PASS.as_secs_f32()) / RIPPLE_PASS.as_secs_f32()
+    }
+}
+
+/// How bright one cell of a ripple is.
+#[derive(Debug, Clone, Copy)]
+enum Glow {
+    Bold,
+    /// The colour's bright variant.
+    Light,
+    White,
+    /// A block of the colour: the cell in reverse video.
+    Block,
+}
+
+fn glow_style(colour: Color, glow: Glow) -> Style {
+    let style = Style::new()
+        .add_modifier(Modifier::BOLD)
+        .remove_modifier(Modifier::DIM);
+    match glow {
+        Glow::Bold => style.fg(colour),
+        Glow::Light => style.fg(bright(colour)),
+        Glow::White => style.fg(Color::White),
+        Glow::Block => style.fg(colour).add_modifier(Modifier::REVERSED),
+    }
+}
+
+/// The bright variant of a ripple colour; white for the default text colour.
+fn bright(colour: Color) -> Color {
+    match colour {
+        Color::Red => Color::LightRed,
+        Color::Green => Color::LightGreen,
+        Color::Yellow => Color::LightYellow,
+        Color::Blue => Color::LightBlue,
+        Color::Cyan => Color::LightCyan,
+        _ => Color::White,
     }
 }
 
@@ -654,5 +768,122 @@ mod tests {
         }
         let nerd = GlyphSet::Nerd.glyphs();
         assert_ne!(nerd.file_icon("main.rs"), nerd.file);
+    }
+
+    fn ripple(age_ms: u64, ran_ms: u64, rest: Option<Color>) -> Ripple {
+        Ripple {
+            colour: Color::Yellow,
+            age: Duration::from_millis(age_ms),
+            ran: Duration::from_millis(ran_ms),
+            rest,
+        }
+    }
+
+    /// The last moment a ripple lights, in milliseconds since its start.
+    fn last_lit(ran_ms: u64, rest: Option<Color>) -> u64 {
+        let ms = (0..=cap_ms())
+            .rev()
+            .find(|&ms| ripple(ms, ran_ms, rest).is_lit())
+            .expect("a ripple should light at its start");
+        assert!(!ripple(ms + 1, ran_ms, rest).is_lit());
+        ms
+    }
+
+    const WIDTH: u16 = 11;
+    const NAME_AT: u16 = 2;
+
+    fn cells(ripple: &Ripple) -> Vec<Option<Style>> {
+        (0..WIDTH)
+            .map(|cell| ripple.cell(cell, WIDTH, NAME_AT))
+            .collect()
+    }
+
+    fn bold(colour: Color) -> Style {
+        Style::new()
+            .fg(colour)
+            .add_modifier(Modifier::BOLD)
+            .remove_modifier(Modifier::DIM)
+    }
+
+    fn cap_ms() -> u64 {
+        u64::try_from(RIPPLE_CAP.as_millis()).expect("the ripple cap should fit in u64 ms")
+    }
+
+    #[test]
+    fn ripple_color_takes_the_badge_colour_or_cyan() {
+        for badge in BADGES {
+            assert_eq!(ripple_color(Some(badge)), badge_color(badge), "{badge:?}");
+        }
+        assert_eq!(ripple_color(None), Color::Cyan);
+    }
+
+    #[test]
+    fn a_four_second_call_ripples_to_the_end_of_its_pass() {
+        let rest = Some(Color::Yellow);
+        assert_eq!(last_lit(4_000, rest), 3_999);
+        assert_eq!(last_lit(4_200, rest), 4_999);
+    }
+
+    #[test]
+    fn a_tenth_of_a_second_call_ripples_one_pass() {
+        assert_eq!(last_lit(100, Some(Color::Yellow)), 999);
+    }
+
+    #[test]
+    fn a_ripple_hands_back_in_one_more_pass() {
+        for rest in [Some(Color::Blue), None] {
+            assert_eq!(last_lit(4_000, rest), 4_999, "{rest:?}");
+            assert_eq!(last_lit(4_200, rest), 5_999, "{rest:?}");
+            assert_eq!(last_lit(100, rest), 1_999, "{rest:?}");
+        }
+    }
+
+    #[test]
+    fn nothing_ripples_past_the_ripple_cap() {
+        let cap = cap_ms();
+        assert!(ripple(cap - 1, cap, None).is_lit());
+        assert!(!ripple(cap, cap, None).is_lit());
+    }
+
+    #[test]
+    fn the_head_is_a_block_on_the_name_and_white_on_the_icon() {
+        let cap = cap_ms();
+        let block = Some(bold(Color::Yellow).add_modifier(Modifier::REVERSED));
+        let light = Some(bold(Color::LightYellow));
+        let white = Some(bold(Color::White));
+        let body = Some(bold(Color::Yellow));
+
+        assert_eq!(
+            cells(&ripple(550, cap, None)),
+            [
+                body, body, body, body, light, block, block, light, body, None, None
+            ]
+        );
+
+        let early = cells(&ripple(235, cap, None));
+        assert_eq!(early[..2], [white, white]);
+    }
+
+    #[test]
+    fn the_last_pass_hands_each_letter_back() {
+        let cap = cap_ms();
+        let last = cells(&ripple(550, 100, Some(Color::Yellow)));
+        assert_eq!(last[..3], [None, None, None]);
+
+        let middle = cells(&ripple(1_550, cap, None));
+        assert!(middle.iter().all(|style| style.is_some_and(|style| style
+            .add_modifier
+            .contains(Modifier::BOLD))));
+    }
+
+    #[test]
+    fn no_cell_is_dimmed_while_it_ripples() {
+        let cap = cap_ms();
+        for age in (0..3_000).step_by(50) {
+            for style in cells(&ripple(age, cap, None)).into_iter().flatten() {
+                assert!(!style.add_modifier.contains(Modifier::DIM));
+                assert!(style.sub_modifier.contains(Modifier::DIM));
+            }
+        }
     }
 }
