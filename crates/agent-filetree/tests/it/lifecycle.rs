@@ -597,12 +597,13 @@ fn path_with_fake(bin: &std::path::Path, name: &str, body: &str) -> String {
     search_path.into_string().unwrap()
 }
 
-/// A folder named `jump-target` holding `jumped-to.txt`, inside a temp folder.
+/// A folder named `jump-target` holding `arrived.txt`, inside a temp folder. The file's
+/// name shares no cell with the `folder` row it replaces, so ratatui's diff writes it whole.
 fn jump_target() -> (TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let target = dir.path().join("jump-target");
     fs::create_dir(&target).unwrap();
-    fs::write(target.join("jumped-to.txt"), "").unwrap();
+    fs::write(target.join("arrived.txt"), "").unwrap();
     (dir, target)
 }
 
@@ -623,7 +624,7 @@ fn zi_jumps_to_a_folder_zoxide_ranks() {
     companion.press(b"\r");
 
     assert!(
-        companion.shows_within("jumped-to.txt", Duration::from_secs(5)),
+        companion.shows_within("arrived.txt", Duration::from_secs(5)),
         "never jumped: {}",
         companion.log()
     );
@@ -657,7 +658,7 @@ fn zi_falls_back_to_the_roots_history_without_zoxide() {
     // The log lands under the overridden state folder, not where `Companion::log` looks.
     let logs = state.path().join("agent-filetree/logs");
     assert!(
-        companion.shows_within("jumped-to.txt", Duration::from_secs(5)),
+        companion.shows_within("arrived.txt", Duration::from_secs(5)),
         "never jumped: {:?}",
         fs::read_dir(&logs)
             .into_iter()

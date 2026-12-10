@@ -333,19 +333,20 @@ lines.
 
 The theme tokens live in the library's `src/theme.rs`: the palette, the glyph sets, a
 colour and a glyph per activity kind, the badge glyphs, a colour per badge, the touched
-glyph and the ghost row's style. Every view draws its colours and glyphs from them. The
+glyph and the ghost row's styles. Every view draws its colours and glyphs from them. The
 tree view, `src/ui/tree_view.rs`, draws only the rows on screen, so a large tree scrolls
 at the same cost as a small one.
 
 `ui::draw` hands the tree view the shown family's badges (`App::shown_family`), and the
-view adds a rightmost Badge column. A collapsed folder with a badge below it shows the
-touched glyph. `App::refresh_rows` builds its rows with `Tree::rows_with_ghosts`, which
-adds a ghost row, a file node outside its folder's children, for each file the shown
-family deleted that its shown folder no longer lists; the ghost keeps the file's badge
-through the agent's commit and push. Ghost rows trail their folder's listed rows, by name;
-the tree view dims and strikes through their names. Focus switches and folded Activity
-refresh the rows, so badges and ghosts swap with the shown family and come back with it
-until the store evicts the family.
+view adds a rightmost Badge column and draws a badged row's icon and name in its badge's
+colour. A collapsed folder with a badge below it shows the touched glyph.
+`App::refresh_rows` builds its rows with `Tree::rows_with_ghosts`, which adds a ghost row,
+a file node outside its folder's children, for each file the shown family deleted that its
+shown folder no longer lists; the ghost keeps the file's badge through the agent's commit
+and push. Ghost rows trail their folder's listed rows, by name; the tree view draws their
+names red and struck through. Focus switches and folded Activity refresh the rows, so
+badges and ghosts swap with the shown family and come back with it until the store evicts
+the family.
 
 `src/app/shimmer.rs` owns the live activity. The event loop calls `App::advance(now)`
 before every frame, which reveals each file the shown family touched within

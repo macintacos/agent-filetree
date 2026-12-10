@@ -9,7 +9,9 @@ Claude Code sessions; Claude Code needs its plugin.
 
 - Follows the focused OpenCode or Claude Code session, and re-roots the tree when you
   switch sessions.
-- Shimmers the rows the agent is touching, and badges every file it touched.
+- Shimmers the rows the agent is touching, and badges every file it touched. A badged
+  file's name rests in its badge's colour: blue for read, yellow for edited, green for
+  created, red for deleted, and your text colour for committed and pushed.
 - Shows an activity feed of the agent's recent work, and a git status line.
 - Shows each file's git status, and a row for the current branch.
 - Searches file names and file contents.

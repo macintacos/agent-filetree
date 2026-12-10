@@ -11,14 +11,16 @@ picked but not yet in code is listed under [Pending](#pending) until it lands.
 ## Colour
 
 Every colour is an ANSI slot, such as `Color::Cyan`, so the terminal's theme draws it.
-`theme.rs` defines no hex value.
+`theme.rs` defines no hex value. `Color::Reset` is the terminal's default text colour.
 
 - **Styles:** `ACCENT`, the one accent `Color`, and the `Style` consts that follow it
-  through `BRANCH_DIRTY`. Each style names its role, such as `FOLDER`, `MUTED`,
+  through `BRANCH_DIRTY`. Each style names its role, such as `FOLDER`, `GHOST`, `MUTED`,
   `SEARCH_MATCH`, `DIFF_HUNK` and `GUARDED`.
 - **Activity kinds:** `activity_color` gives each kind its colour, used by a row's shimmer
   and a feed line's kind glyph.
-- **Badges:** `badge_color` gives each badge its colour.
+- **Badges:** `badge_color` gives each badge its colour, which a badged row's icon and
+  name also rest in. Committed and pushed share the default text colour, so their glyphs
+  tell them apart.
 - **Git status:** `git_status_glyph` gives each status its porcelain letter and style.
 - **Symlinks:** `symlink_style` colours a link by whether its target is in the root,
   outside it, or broken.
