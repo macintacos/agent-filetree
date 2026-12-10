@@ -1,5 +1,5 @@
 //! Showing, hiding and resizing the activity feed, handing it the keys, and revealing a line's
-//! file.
+//! first file or folder in the tree.
 
 use std::num::{NonZeroU16, NonZeroUsize};
 
@@ -14,6 +14,7 @@ use super::navigate::{CLOSE_NODE, OPEN};
 use super::preview::SWITCH_REGION;
 use super::view::View;
 use super::{App, Flow, QUIT};
+use crate::ui::shown_paths;
 
 /// `[feed]`: the activity feed's rows.
 #[derive(Debug, Deserialize, PartialEq, Eq)]
@@ -122,8 +123,9 @@ pub(super) fn perform(app: &mut App, action: &Action, count: Option<NonZeroUsize
 }
 
 /// Presses `key` through the keymap while the feed holds the keys: `open` reveals the line's
-/// file, `quit`, `close_node`, `clear_marks`, `switch_region` and `enter_feed` hand the keys
-/// back to the tree, and every other action performs as usual, the Move actions on the feed.
+/// first file or folder in the tree, `quit`, `close_node`, `clear_marks`, `switch_region` and
+/// `enter_feed` hand the keys back to the tree, and every other action performs as usual, the
+/// Move actions on the feed.
 pub(super) fn list_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     let Some(fired) = app.sections.keymap.press(&mut app.pending, key) else {
         return Flow::Continue;
@@ -219,14 +221,15 @@ impl App {
         self.store.shown().map_or(0, |family| family.feed.len())
     }
 
-    /// Reveals the first file of the line under the feed's cursor in the tree; a line with no
-    /// path, or one the tree cannot reveal, changes nothing.
+    /// Reveals in the tree the first path the line under the feed's cursor names other than the
+    /// root and its ancestors; a line with no such path, or one the tree cannot reveal, changes
+    /// nothing.
     fn open_feed_line(&mut self, fs: &impl Fs) -> Flow {
         let Some(path) = self
             .store
             .shown()
             .and_then(|family| family.feed.get(self.feed.view.cursor()))
-            .and_then(|line| line.paths.first().cloned())
+            .and_then(|line| shown_paths(line, self.root()).next().cloned())
         else {
             return Flow::Continue;
         };
@@ -313,6 +316,38 @@ mod tests {
             .unwrap();
         assert!(app.tree().node(core).is_expanded());
         assert!(app.is_feed_active());
+    }
+
+    #[test]
+    fn enter_on_a_search_of_the_root_reveals_its_first_found_file() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app_with(vec![Activity {
+            paths: vec![
+                PathBuf::from(ROOT),
+                Path::new(ROOT).join("crates/core/lib.rs"),
+            ],
+            ..test_fs::activity("1", Kind::Search, Phase::Succeeded)
+        }]);
+
+        press(&mut app, "<C-w>j<CR>", &fs);
+
+        assert_eq!(cursor_path(&app), Path::new("crates/core/lib.rs"));
+    }
+
+    #[test]
+    fn enter_on_a_scoped_search_reveals_its_folder() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app_with(vec![Activity {
+            paths: vec![
+                Path::new(ROOT).join("crates/core"),
+                Path::new(ROOT).join("crates/core/lib.rs"),
+            ],
+            ..test_fs::activity("1", Kind::Search, Phase::Succeeded)
+        }]);
+
+        press(&mut app, "<C-w>j<CR>", &fs);
+
+        assert_eq!(cursor_path(&app), Path::new("crates/core"));
     }
 
     #[test]

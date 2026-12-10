@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 use std::ffi::OsStr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agent_filetree::theme::{self, Glyphs};
@@ -188,12 +188,21 @@ fn names_command(line: &FeedLine) -> bool {
         }
 }
 
-/// The command a shell or git call ran, else the root-relative path it touched, else its tool;
-/// a read, write or search the other way round.
+/// The paths `line` names other than the root and its ancestors, which have no tree row.
+pub(crate) fn shown_paths<'a>(
+    line: &'a FeedLine,
+    root: &'a Path,
+) -> impl Iterator<Item = &'a PathBuf> {
+    line.paths
+        .iter()
+        .filter(move |path| !root.starts_with(path))
+}
+
+/// The command a shell or git call ran, else its first shown path relative to the root, else
+/// its tool; a read, write or search the other way round.
 fn target(line: &FeedLine, root: &Path) -> String {
-    let path = line
-        .paths
-        .first()
+    let path = shown_paths(line, root)
+        .next()
         .map(|path| printable(path.strip_prefix(root).unwrap_or(path).as_os_str()));
     let command = command_summary(line);
     let text = if names_command(line) {
@@ -280,8 +289,9 @@ fn feed_line(line: &FeedLine, context: LineContext, width: usize) -> Line<'stati
         Span::styled(format!("{:<VERB_WIDTH$}", verb(line)), style),
     ];
 
-    let more_paths = (!names_command(line) && line.paths.len() > 1)
-        .then(|| format!(" +{}", line.paths.len() - 1));
+    let shown_count = shown_paths(line, root).count();
+    let more_paths =
+        (!names_command(line) && shown_count > 1).then(|| format!(" +{}", shown_count - 1));
     let reason = reason(&line.outcome).map(|reason| format!(": {reason}"));
     let tag = subagent_label(line);
     let target = target(line, root);
@@ -729,6 +739,48 @@ mod tests {
         ran.commands = vec!["cargo test".into()];
 
         assert_eq!(git_status_text(&[ran]), None);
+    }
+
+    #[test]
+    fn a_search_names_its_folder_but_never_the_root() {
+        let mut scoped = call("1", Kind::Search, Phase::Started);
+        scoped.paths = at("crates");
+        let mut whole = call("2", Kind::Search, Phase::Started);
+        whole.paths = vec![PathBuf::from(ROOT)];
+        let mut found = call("2", Kind::Search, Phase::Succeeded);
+        found.paths = [at("README.md"), at("src/lib.rs")].concat();
+
+        let running = folded(&[scoped, whole.clone()]);
+        let feed = &running.family("ses_a").unwrap().feed;
+        assert_eq!(target(&feed[0], Path::new(ROOT)), "crates");
+        assert_eq!(target(&feed[1], Path::new(ROOT)), "tool");
+
+        let text = render(&[whole, found], 64, 2).backend().to_string();
+        let line = text.lines().nth(1).unwrap();
+        assert!(line.contains("README.md +1"), "{line}");
+    }
+
+    #[test]
+    fn a_scoped_search_names_its_folder_and_counts_what_it_found() {
+        let mut started = call("1", Kind::Search, Phase::Started);
+        started.paths = at("crates");
+        let mut found = call("1", Kind::Search, Phase::Succeeded);
+        found.paths = [at("crates/a.rs"), at("crates/b.rs")].concat();
+
+        let text = render(&[started, found], 64, 2).backend().to_string();
+        let line = text.lines().nth(1).unwrap();
+        assert!(line.contains("crates +2"), "{line}");
+    }
+
+    #[test]
+    fn a_search_above_the_root_names_what_it_found() {
+        let mut searched = call("1", Kind::Search, Phase::Succeeded);
+        searched.paths = vec![PathBuf::from(ROOT), Path::new(ROOT).join("crates/a.rs")];
+
+        let store = folded(&[searched]);
+        let line = &store.family("ses_a").unwrap().feed[0];
+
+        assert_eq!(target(line, &Path::new(ROOT).join("crates")), "a.rs");
     }
 
     #[test]

@@ -304,10 +304,13 @@ impl App {
     // newest-touch time in the store if a family's touched files ever make that slow.
     // ponytail: counts a hand-back pass every ripple may not need, so the tick can run up to
     // one `RIPPLE_PASS` past a ripple; read each row's resting colour if those frames matter.
-    /// Whether a shown touch under the root ripples at `now`.
+    /// Whether a shown touch under the root, other than one on the root itself, ripples at
+    /// `now`.
     pub(super) fn any_lit(&self, now: SystemTime) -> bool {
         self.touches().is_some_and(|touches| {
             in_root(touches, self.root())
+                // The root has no row to ripple.
+                .filter(|(path, _)| path.as_path() != self.root())
                 .flat_map(|(_, row)| row)
                 .any(|touch| ripple_of(touch, now, None).is_lit())
         })
@@ -829,6 +832,31 @@ mod tests {
         );
 
         assert!(!app.is_animating(test_fs::now()));
+    }
+
+    #[test]
+    fn a_running_search_ripples_its_folder_but_not_the_root() {
+        for (folder, animates) in [
+            (Path::new(ROOT).join("docs"), true),
+            (PathBuf::from(ROOT), false),
+        ] {
+            let mut app = app();
+            touch(
+                &mut app,
+                Activity {
+                    paths: vec![folder.clone()],
+                    at: NOW_MS,
+                    ..test_fs::activity("call_search", Kind::Search, Phase::Started)
+                },
+            );
+
+            assert_eq!(
+                app.is_animating(test_fs::now()),
+                animates,
+                "{}",
+                folder.display()
+            );
+        }
     }
 
     #[test]

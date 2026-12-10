@@ -137,16 +137,25 @@ impl<'a> Call<'a> {
                 .map(|path| self.payload.cwd.join(path))
                 .into_iter()
                 .collect(),
-            Tool::Glob | Tool::Grep | Tool::Bash | Tool::Other => Vec::new(),
+            Tool::Glob | Tool::Grep => vec![self.search_root()],
+            Tool::Bash | Tool::Other => Vec::new(),
         }
+    }
+
+    /// The folder a Glob or Grep searches: its `path` input against `cwd`, else `cwd`, with `.`
+    /// and `..` folded without touching the filesystem.
+    fn search_root(&self) -> PathBuf {
+        let cwd = &self.payload.cwd;
+        let root = self.payload.tool_input["path"]
+            .as_str()
+            .map_or_else(|| cwd.clone(), |path| cwd.join(path));
+
+        shell::normalize(&root)
     }
 
     fn found_paths(&self) -> Vec<PathBuf> {
         let response = &self.payload.tool_response;
-        let search_root = match self.payload.tool_input["path"].as_str() {
-            Some(path) => self.payload.cwd.join(path),
-            None => self.payload.cwd.clone(),
-        };
+        let search_root = self.search_root();
 
         let filenames: Vec<&str> = response["filenames"]
             .as_array()

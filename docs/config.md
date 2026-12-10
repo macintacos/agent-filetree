@@ -158,7 +158,7 @@ default keys; [keys.md](keys.md) lists them under the help overlay's groups:
 | `toggle_feed` | `F` | shows or hides the activity feed |
 | `feed_taller` | `<C-w>+` | grows a shown feed by the count (default 1), always leaving the tree one row |
 | `feed_shorter` | `<C-w>-` | shrinks a shown feed by the count (default 1), never below one row |
-| `enter_feed` | `<C-w>j` | moves the keys to the feed, or back to the tree, showing a hidden feed first; while the feed holds the keys, `open` reveals the line's file, and `close_node`, `clear_marks`, `switch_region` and `quit` hand the keys back |
+| `enter_feed` | `<C-w>j` | moves the keys to the feed, or back to the tree, showing a hidden feed first; while the feed holds the keys, `open` reveals the line's first file or folder in the tree, and `close_node`, `clear_marks`, `switch_region` and `quit` hand the keys back |
 | `send_context` | `a` | sends the marked paths, or else the cursor row's, to the focused session as context, relative to its directory: to OpenCode after a second's pause, to Claude Code from its next turn |
 | `clear_context` | `A` | removes the context sent to the focused session |
 | `toggle_guard` | `x` | guards the marked paths, or else the cursor row's, from agent edits by writing the worktree's guard file; unguards them when every one is already guarded |
@@ -248,14 +248,17 @@ commits, a light ripples across the icon and name of each row it touches, once a
 until the call ends, finishing the pass in progress. A quick call still gets one pass. The
 ripple takes the colour of the badge the call leaves: blue read, yellow edited, green
 created, red deleted, your text colour committed or pushed. A search, a shell command or
-another call, or a call that failed or was denied, ripples cyan. The name is bold while
-the call runs, and one more pass hands it back to its resting colour when the colours
-differ. A row two calls touch at once ripples until the last ends. A call whose end never
-arrives stops after two minutes. A subagent's touches ripple too. A file touched in the
-last three seconds inside a closed folder is revealed, and the newest such row scrolls
-into view, moving the cursor only as far as it must to stay on screen, unless the preview
-shows or a key, click or wheel turn came in the last five seconds. The companion draws
-about 30 frames a second while a row ripples or a denied edit flashes, and none otherwise.
+another call, or a call that failed or was denied, ripples cyan. A Claude Code search
+ripples the folder it searches while it runs, and its feed line names that folder; a
+search of the whole root ripples nothing until its found files light, and an OpenCode
+search ripples only the files it found, once it ends. The name is bold while the call
+runs, and one more pass hands it back to its resting colour when the colours differ. A row
+two calls touch at once ripples until the last ends. A call whose end never arrives stops
+after two minutes. A subagent's touches ripple too. A file touched in the last three
+seconds inside a closed folder is revealed, and the newest such row scrolls into view,
+moving the cursor only as far as it must to stay on screen, unless the preview shows or a
+key, click or wheel turn came in the last five seconds. The companion draws about 30
+frames a second while a row ripples or a denied edit flashes, and none otherwise.
 `[shimmer] enabled = false` stops the ripple; touched files are still revealed and
 followed.
 

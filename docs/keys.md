@@ -190,7 +190,7 @@ The feed is the list of the agent's recent activity below the tree. While it hol
 keys, after `<C-w>j`:
 
 - The Move keys move its cursor.
-- `l` or `<CR>` reveals the line's file in the tree.
+- `l` or `<CR>` reveals the line's first file or folder in the tree.
 - `h`, `<Esc>`, `<Tab>`, `<C-w>w`, `<C-w>j`, `q`, `<C-c>` or `<C-x>d` hands the keys back
   to the tree, rather than quitting.
 
