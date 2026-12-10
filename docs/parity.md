@@ -45,7 +45,7 @@ support is post-MVP ([EXC-2501](https://linear.app/macintacos/issue/EXC-2501)) (
 | **done** | F4 | Symlink arrows | **same** | EXC-2472, EXC-2473 |
 | **adapted** | F5 | Brain icon | **adapted** | EXC-2473 |
 | **adapted** | F6 | Glyph sets | Own renderer / **adapted** | EXC-2473 |
-| **adapted** | F7 | Colours and accent | Terminal palette as today / **adapted** | EXC-2473 |
+| **adapted** | F7 | Colours and accent | Terminal palette as today / **adapted** | EXC-2473; post-MVP ([EXC-2604](https://linear.app/macintacos/issue/EXC-2604)) |
 | **adapted** | F8 | Live outside changes | **adapted** | EXC-2477 |
 | **done** | F9 | Name search | **same** | EXC-2483 |
 | **done** | F10 | Content search | **same** | EXC-2484 |
@@ -125,7 +125,7 @@ values, so a **kept** decision is **done**.
 | **adapted** | 24 | diff | empty, command | **same** | **adapted**: the diff runs through the pager the user's git config names for `git diff`, such as delta, with no setting of its own | EXC-2469; post-MVP ([EXC-2504](https://linear.app/macintacos/issue/EXC-2504)) |
 | **deferred** | 25 | groups | folder, kind, off | **same** | **deferred**: EXC-2488 groups a folder's diff by file; other groupings wait for post-MVP | EXC-2469; post-MVP ([EXC-2520](https://linear.app/macintacos/issue/EXC-2520)) |
 | **deferred** | 26 | target | auto, right, below, tab, workspace | **adapted** | **deferred**: EXC-2493 always opens a Rex split below; other targets wait for post-MVP | EXC-2469; post-MVP ([EXC-2521](https://linear.app/macintacos/issue/EXC-2521)) |
-| **deferred** | 27 | ignore | names | **same** | **deferred**: the tree dims git-ignored files; hiding extra names waits for post-MVP | EXC-2469; post-MVP ([EXC-2518](https://linear.app/macintacos/issue/EXC-2518)) |
+| **deferred** | 27 | ignore | names | **same** | **deferred**: the tree dims git-ignored files, except the icon and name of a badged one; hiding extra names waits for post-MVP | EXC-2469; post-MVP ([EXC-2518](https://linear.app/macintacos/issue/EXC-2518), [EXC-2604](https://linear.app/macintacos/issue/EXC-2604)) |
 | **adapted** | 28 | split | bottom, top | **same** | **adapted**: `[preview] position` is `auto`, `below` or `beside` (EXC-2487) | EXC-2469 |
 | **deferred** | 29 | treemap | auto, image, cells, off | **adapted** | **deferred**: the treemap is F28, post-MVP ([EXC-2502](https://linear.app/macintacos/issue/EXC-2502)) | EXC-2469; post-MVP ([EXC-2502](https://linear.app/macintacos/issue/EXC-2502)) |
 | **dropped** | 30 | transparent | off, on | Renderer without background fill / **adapted** | **dropped**: the companion never fills the background (EXC-2473), so the terminal's shows through | EXC-2469 |

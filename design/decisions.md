@@ -6,6 +6,54 @@ people who maintain its design direction.*
 Each entry records one design pick: what was asked, what was compared, what won, and why.
 Add new entries at the top, dated.
 
+## 2026-12-09: Tree shimmer and badges
+
+- **Asked:** how a touched row's icon and name shimmer, how long, and which colour each
+  badge, shimmer and resting name takes, within the tree-and-badges interview's answers
+  (Q1–Q8); then how strong the light should be. Artifacts:
+  <https://claude.ai/artifact/VUtBvk35BLkY7UPinBgzoh> ("Glint tree shimmer"),
+  <https://claude.ai/artifact/1azen6o6yrJqYWqqn97gYU> ("Ink tree shimmer", revised),
+  <https://claude.ai/artifact/LB6HBeGZg7GEJExECohX54> ("Comet tree shimmer") and
+  <https://claude.ai/artifact/YA1eQQPeKPq2KGoS4tbrFG> ("Ripple tree shimmer": three
+  strengths; the version first compared and the live version are in its history): real
+  captures of scratch builds following a Claude Code session, in Van Helsing and Alucard,
+  at their real timings.
+- **Compared:** "Glint", "Ink" and "Comet"; then Ink revised so nothing on a lit row dims,
+  against "Ripple", a light in the same colour crossing the name three times in 3 s.
+  Ripple was picked and made live. Its light, the bright variant of the colour, was too
+  faint, so three strengths of it were compared side by side: 1 · White head (a bold white
+  head, the bright variant either side, five cells), 2 · Beam (a two-cell white head, and
+  the whole name bold while the call runs) and 3 · Block (Beam with the head as a two-cell
+  block of the colour on the name's letters).
+- **Won:** "Ripple", live, at strength 3 · Block. A light crosses the icon and name once a
+  second from the call's start until it succeeds, fails or is denied, at least once,
+  finishing the pass in progress. Its head is a two-cell block of the call's colour behind
+  the name's letters (reverse video), white over the icon and the space after it, with a
+  bright-variant cell and then a bold colour cell either side; the whole name is bold
+  while the call runs, and the last pass hands back the weight. The name then rests in its
+  badge's colour for as long as the badge shows: read blue, edited yellow, created green,
+  deleted red, committed and pushed the default text colour. A search, shell or other call
+  ripples cyan and never rests: one more pass hands the name back to the colour it had, as
+  it does after any ripple whose colour differs from the row's badge. `RIPPLE_CAP` (2 min)
+  stops a call whose end never arrives. Nothing dims. Folders and git's `R` leave blue.
+  The sheen and `SHIMMER_FADE` go.
+- **Why:** "I think I like the ripple the most. however, I want to make sure that the
+  color remains after the animation is completed. And honestly - it shouldn't be static.
+  the ripple shimmer should continue as the agent is accessing / manipulating the folder
+  or file in question. it should only stop shimmering when the agent has completed its
+  operation on the related file or folder, and the color should remain when its complete
+  (no longer shimmering, but the folder and file should remain the main color of the
+  shimmer, if that makes sense)". Then: "The ripple now seems really way too subtle, it
+  needs to be more obvious that it's happening. it's almost there though, I like the
+  direction we're going". On Van Helsing a colour and its bright variant are ΔE 2 to 7
+  apart, and a white head only ΔE 14 to 15 from yellow and cyan, so only a block of the
+  colour stands out from an edit's yellow and a search's cyan.
+- **Open:** search, shell and other calls name no paths in their start in either adapter,
+  so they ripple only once they end until a search's start names its root; cyan means both
+  the accent and a call in progress on the tree; the feed's kind glyphs and the header's
+  magenta branch beside its yellow dirty count; the guarded lock's 4.1:1 on Alucard;
+  whether the block reads as the rejected bar.
+
 ## 2026-12-09: File and diff preview
 
 - **Asked:** what the preview is for, which view it opens in, and how its diff looks. An

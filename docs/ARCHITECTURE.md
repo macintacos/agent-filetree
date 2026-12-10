@@ -343,7 +343,7 @@ touched glyph. `App::refresh_rows` builds its rows with `Tree::rows_with_ghosts`
 adds a ghost row, a file node outside its folder's children, for each file the shown
 family deleted that its shown folder no longer lists; the ghost keeps the file's badge
 through the agent's commit and push. Ghost rows trail their folder's listed rows, by name;
-the tree view dims and strikes through their names. Focus switches and folded Activity
+the tree view draws their names red and struck through. Focus switches and folded Activity
 refresh the rows, so badges and ghosts swap with the shown family and come back with it
 until the store evicts the family.
 

@@ -66,8 +66,9 @@ no session is open or its file doesn't exist yet. _Avoid_: Status, online
 file, such as read, edited, created, deleted, committed or pushed. A collapsed folder with
 a badge below it shows the touched glyph instead. _Avoid_: Tag, status icon
 
-**Ghost row**: A dimmed, struck-through row that stands in for a file the session family
-deleted, with its badge, until the file is back on disk. _Avoid_: Tombstone, phantom row
+**Ghost row**: A row whose name rests red and struck through, standing in for a file the
+session family deleted, with its badge, until the file is back on disk. _Avoid_:
+Tombstone, phantom row
 
 **Shimmer**: The transient animation on a row while activity on it is live, coloured by
 whether the agent read, wrote or committed it. _Avoid_: Highlight, flash, glow
