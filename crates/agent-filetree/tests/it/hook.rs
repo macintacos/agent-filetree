@@ -42,6 +42,42 @@ fn post(tool: &str, input: Value, response: Value) -> Value {
     payload
 }
 
+fn pre(tool: &str, input: Value) -> Value {
+    let mut payload = json!({
+        "hook_event_name": "PreToolUse",
+        "session_id": "s1",
+        "cwd": "/work",
+        "tool_name": tool,
+        "tool_use_id": "t1",
+    });
+    payload["tool_input"] = input;
+
+    payload
+}
+
+#[test]
+fn a_search_start_names_its_root() {
+    for tool in ["Grep", "Glob"] {
+        for (input, root) in [
+            (json!({ "pattern": "x", "path": "/work/src" }), "/work/src"),
+            (
+                json!({ "pattern": "x", "path": "src/../lib/./a" }),
+                "/work/lib/a",
+            ),
+            (
+                json!({ "pattern": "x", "path": "/elsewhere" }),
+                "/elsewhere",
+            ),
+            (json!({ "pattern": "x" }), "/work"),
+            (json!({ "pattern": "x", "path": 7 }), "/work"),
+        ] {
+            let mapped = map(pre(tool, input.clone()));
+
+            assert_eq!(paths(&mapped), [PathBuf::from(root)], "{tool} {input}");
+        }
+    }
+}
+
 fn pre_tool_use(session_id: &str) -> Vec<u8> {
     serde_json::to_vec(&json!({
         "hook_event_name": "PreToolUse",
@@ -561,6 +597,26 @@ fn an_unguarded_edit_prints_nothing() {
 
     assert!(output.status.success(), "{output:?}");
     assert_eq!(output.stdout, b"");
+}
+
+#[test]
+fn a_search_of_a_guarded_folder_is_allowed_and_names_it() {
+    for tool in ["Grep", "Glob"] {
+        let homes = Homes::new();
+        let project = Project::guarding(&homes, &["secret"]);
+
+        let output = homes.run_hook(
+            &[],
+            &project.pre_tool_use(tool, json!({ "pattern": "x", "path": "secret" })),
+        );
+
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, b"", "{tool}");
+        let lines = written(&homes);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert_eq!(lines[0].phase, Phase::Started);
+        assert_eq!(lines[0].paths, [project.dir.path().join("secret")]);
+    }
 }
 
 #[test]
