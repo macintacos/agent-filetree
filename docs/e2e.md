@@ -69,6 +69,16 @@ Ask: "Use a subagent to read README.md and src/main.rs and summarise them." Look
 - the feed's title rule showing `1 active` and the subagent's call count;
 - the files it reads shimmering.
 
+## An agent search
+
+1. Ask: "Use your grep tool to search the src folder for println." Look for: the `src` row
+   rippling cyan while the search runs, then src/main.rs rippling, and a `searched src +1`
+   feed line.
+2. Ask: "Use your glob tool to find every Markdown file in the repo." Look for: no row
+   rippling until the search ends, a `searched glob` feed line while it runs, then
+   README.md rippling and the feed line reading `searched README.md`; `<CR>` on it reveals
+   README.md.
+
 ## Edit, write and patch
 
 The `edit` and `write` tools show as `edited`, even for a new file. A patch that only adds

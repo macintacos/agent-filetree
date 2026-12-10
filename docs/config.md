@@ -248,19 +248,18 @@ commits, a light ripples across the icon and name of each row it touches, once a
 until the call ends, finishing the pass in progress. A quick call still gets one pass. The
 ripple takes the colour of the badge the call leaves: blue read, yellow edited, green
 created, red deleted, your text colour committed or pushed. A search, a shell command or
-another call, or a call that failed or was denied, ripples cyan. A Claude Code search
-ripples the folder it searches while it runs, and its feed line names that folder; a
-search of the whole root ripples nothing until its found files light, and an OpenCode
-search ripples only the files it found, once it ends. The name is bold while the call
-runs, and one more pass hands it back to its resting colour when the colours differ. A row
-two calls touch at once ripples until the last ends. A call whose end never arrives stops
-after two minutes. A subagent's touches ripple too. A file touched in the last three
-seconds inside a closed folder is revealed, and the newest such row scrolls into view,
-moving the cursor only as far as it must to stay on screen, unless the preview shows or a
-key, click or wheel turn came in the last five seconds. The companion draws about 30
-frames a second while a row ripples or a denied edit flashes, and none otherwise.
-`[shimmer] enabled = false` stops the ripple; touched files are still revealed and
-followed.
+another call, or a call that failed or was denied, ripples cyan. A search ripples the
+folder it searches while it runs, and its feed line names that folder; a search of the
+root, or of a folder above it, ripples nothing until its found files light, and until then
+its feed line names the tool. The name is bold while the call runs, and one more pass
+hands it back to its resting colour when the colours differ. A row two calls touch at once
+ripples until the last ends. A call whose end never arrives stops after two minutes. A
+subagent's touches ripple too. A file touched in the last three seconds inside a closed
+folder is revealed, and the newest such row scrolls into view, moving the cursor only as
+far as it must to stay on screen, unless the preview shows or a key, click or wheel turn
+came in the last five seconds. The companion draws about 30 frames a second while a row
+ripples or a denied edit flashes, and none otherwise. `[shimmer] enabled = false` stops
+the ripple; touched files are still revealed and followed.
 
 With `[auto_collapse] enabled = true`, or once `zA` turns it on, a folder that activity
 opened closes `delay_seconds` after the last call below it ends, so it stays open while a

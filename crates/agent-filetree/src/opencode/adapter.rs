@@ -4,7 +4,8 @@
 //! known. A session first seen mid-stream is its own root until a [`Backfill`](super::Backfill)
 //! seeds its `session.created`. Unknown tool ids map to `other` and unmapped event types to
 //! nothing, each logged once. A `patch` success gives one write per file, with moves read from
-//! the patch text. A `shell` success gives one per write or git action it can determine.
+//! the patch text. A `shell` success gives one per write or git action it can determine. A
+//! `grep` or `glob` start names the folder it searches, else the session's directory.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -400,9 +401,14 @@ fn input_paths(call: &Call, dir: &Path) -> Vec<PathBuf> {
             .filter_map(patch_header)
             .map(|(_, path)| dir.join(path))
             .collect(),
-        Tool::Shell | Tool::Grep | Tool::Glob | Tool::Subagent | Tool::Todowrite | Tool::Other => {
-            Vec::new()
+        // Folded: `in_root` compares components, so an unfolded `<dir>/../x` would count as
+        // under the root.
+        Tool::Grep | Tool::Glob => {
+            vec![shell::normalize(
+                &dir.join(call.input["path"].as_str().unwrap_or_default()),
+            )]
         }
+        Tool::Shell | Tool::Subagent | Tool::Todowrite | Tool::Other => Vec::new(),
     }
 }
 

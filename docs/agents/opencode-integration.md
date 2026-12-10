@@ -29,12 +29,14 @@ These rules govern the OpenCode adapter in the Rust crates, the reporter plugin 
   root's family.
 - **Know the tool ids.** The 2.4.5 tools are `read`, `write`, `edit`, `patch`, `shell`,
   `grep`, `glob`, `subagent` and `todowrite`, among others such as `skill` and MCP tools.
-  `read` and `write` take `path`. `patch` takes one `patchText` that can touch several
-  files; its success `metadata.files[]` lists each one, relative to the session's
-  directory. `subagent` returns at once and the child works in the background, so child
-  activity can arrive after the calling session has moved on. `shell` takes `command` and
-  an absolute `workdir`; its success carries the output in `content[].text` and the exit
-  status in `metadata.exit`.
+  `read` and `write` take `path`. `grep` and `glob` take an optional `path`, the folder
+  they search, absolute or relative to the session's directory; without one they search
+  the session's directory. `patch` takes one `patchText` that can touch several files; its
+  success `metadata.files[]` lists each one, relative to the session's directory.
+  `subagent` returns at once and the child works in the background, so child activity can
+  arrive after the calling session has moved on. `shell` takes `command` and an absolute
+  `workdir`; its success carries the output in `content[].text` and the exit status in
+  `metadata.exit`.
 - **Never guess from a shell command.** Report a path or directory only when the command
   names it literally. Stop reading at command substitution, heredocs, subshells, groups
   and control keywords. Trust a commit only through the SHA it printed. A wrong badge

@@ -488,3 +488,127 @@ fn shell_activity_resolves_against_workdir() {
         ))
     );
 }
+
+/// Replays one `tool` call with `input` in a session at [`SANDBOX`], ending with `end`'s type and
+/// data when given.
+fn search_call(tool: &str, input: &Value, end: Option<(&str, Value)>) -> Vec<Activity> {
+    let location = json!({ "directory": SANDBOX });
+    let mut events = vec![
+        json!({"created": 1, "type": "session.created", "location": location,
+               "data": {"sessionID": "ses_search", "location": location}}),
+        json!({"created": 2, "type": "session.tool.input.started", "location": location,
+               "data": {"sessionID": "ses_search", "id": "call_search", "name": tool}}),
+        json!({"created": 3, "type": "session.tool.called", "location": location,
+               "data": {"sessionID": "ses_search", "id": "call_search", "input": input}}),
+    ];
+    if let Some((end_type, mut data)) = end {
+        data["sessionID"] = json!("ses_search");
+        data["id"] = json!("call_search");
+        events.push(json!({"created": 4, "type": end_type, "location": location, "data": data}));
+    }
+
+    let mut adapter = Adapter::default();
+    events
+        .iter()
+        .flat_map(|event| adapter.event(event))
+        .collect()
+}
+
+/// Each record's phase and paths, the paths as strings so an unfolded `.` or trailing `/` shows.
+fn phases_and_path_strings(activity: &[Activity]) -> Vec<(Phase, Vec<&str>)> {
+    activity
+        .iter()
+        .map(|a| {
+            (
+                a.phase,
+                a.paths.iter().map(|p| p.to_str().unwrap()).collect(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_search_start_names_its_root() {
+    let cases = [
+        (
+            json!({"pattern": "x", "path": "/work/control/sandbox/src"}),
+            "/work/control/sandbox/src",
+        ),
+        (
+            json!({"pattern": "x", "path": "src"}),
+            "/work/control/sandbox/src",
+        ),
+        (
+            json!({"pattern": "x", "path": "./src/"}),
+            "/work/control/sandbox/src",
+        ),
+        (
+            json!({"pattern": "x", "path": "../elsewhere"}),
+            "/work/control/elsewhere",
+        ),
+        (json!({"pattern": "x", "path": "/elsewhere"}), "/elsewhere"),
+        (json!({"pattern": "x", "path": ""}), "/work/control/sandbox"),
+        (json!({"pattern": "x", "path": 42}), "/work/control/sandbox"),
+        (json!({"pattern": "x"}), "/work/control/sandbox"),
+    ];
+
+    for tool in ["grep", "glob"] {
+        for (input, root) in &cases {
+            let activity = search_call(tool, input, None);
+
+            assert_eq!(
+                phases_and_path_strings(&activity),
+                [(Phase::Started, vec![*root])],
+                "{tool} {input}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_search_success_still_names_the_found_files() {
+    let grep_found = json!({"content": [{"type": "text",
+        "text": "Found 1 matches\n/work/control/sandbox/src/a.rs:\n  Line 1: x"}]});
+    let glob_found =
+        json!({"content": [{"type": "text", "text": "/work/control/sandbox/src/a.rs"}]});
+
+    for (tool, data) in [("grep", grep_found), ("glob", glob_found)] {
+        let activity = search_call(
+            tool,
+            &json!({"pattern": "x", "path": "src"}),
+            Some(("session.tool.success", data)),
+        );
+
+        assert_eq!(
+            phases_and_path_strings(&activity),
+            [
+                (Phase::Started, vec!["/work/control/sandbox/src"]),
+                (Phase::Succeeded, vec!["/work/control/sandbox/src/a.rs"]),
+            ],
+            "{tool}"
+        );
+    }
+}
+
+#[test]
+fn a_search_failure_names_its_root() {
+    for (error_type, message, phase) in [
+        ("unknown", "boom", Phase::Failed),
+        ("permission.rejected", "no", Phase::Denied),
+    ] {
+        let activity = search_call(
+            "grep",
+            &json!({"pattern": "x", "path": "src"}),
+            Some((
+                "session.tool.failed",
+                json!({"error": {"type": error_type, "message": message}}),
+            )),
+        );
+
+        assert_eq!(
+            phases_and_path_strings(&activity).last(),
+            Some(&(phase, vec!["/work/control/sandbox/src"])),
+            "{error_type}"
+        );
+    }
+}

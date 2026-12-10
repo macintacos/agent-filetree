@@ -37,4 +37,5 @@
 {"case":"invalid guard file makes no decision for a shell command","action":"shell","resources":["cat src/open.txt"],"invalid":"g.json: unsupported guard file version","decision":null}
 {"case":"no decision for read","action":"read","resources":["src/secret/plan.txt"],"decision":null}
 {"case":"no decision for glob","action":"glob","resources":["src/secret/plan.txt"],"decision":null}
+{"case":"no decision for grep of a guarded folder","action":"grep","resources":["src/secret"],"decision":null}
 {"case":"no decision for external_directory","action":"external_directory","resources":["src/secret/plan.txt"],"decision":null}

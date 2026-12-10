@@ -1,5 +1,5 @@
 # Mapping-rule oracle for OpenCode events → Activity; regenerate the golden with: jq -n -c -f tests/oracle/opencode-activity.jq tests/fixtures/opencode/s1-events.jsonl > tests/fixtures/opencode/s1-activity.jsonl
-# Quoting, directory tracking, writes and git actions are pinned by crates/agent-filetree/tests/it/shell.rs and adapter.rs, not mirrored here.
+# Quoting, directory tracking, writes, git actions and a search root's `.`, `..` and trailing-`/` folding are pinned by crates/agent-filetree/tests/it/shell.rs and adapter.rs, not mirrored here.
 def resolve($dir): if startswith("/") then . else $dir + "/" + . end;
 def sub_commands:
   if test("[^-A-Za-z0-9_./=:@%+, \t\n&|;]") or test("(^|[^&])&([^&]|$)")
@@ -26,6 +26,7 @@ def kind($tool; $input):
 def input_paths($tool; $input; $dir):
   if $tool == "read" or $tool == "write" or $tool == "edit" then [ $input.path | select(type == "string") | resolve($dir) ]
   elif $tool == "patch" then ($input | patch_paths($dir))
+  elif $tool == "grep" or $tool == "glob" then [ ($input.path | select(type == "string" and . != "") | resolve($dir)) // $dir ]
   else [] end;
 def text: [ .content[]? | .text // empty ] | join("\n") | split("\n");
 def found_paths($tool):
