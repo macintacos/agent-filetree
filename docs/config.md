@@ -256,11 +256,11 @@ followed.
 
 With `[auto_collapse] enabled = true`, or once `zA` turns it on, a folder that activity
 opened closes `delay_seconds` after the last call below it ends, so it stays open while a
-call inside it runs; a call whose end never arrives counts as ending two minutes after it
-started. A folder you opened, closed or toggled with a fold key or a click is never closed
-for you, and neither is one holding the cursor when its time comes. `zA` turns
-auto-collapse on or off until the companion quits, and forgets the folders that activity
-opened so far.
+call inside it runs; a call whose end never arrives counts as ending when its Claude Code
+turn ends, or two minutes after it started, whichever comes first. A folder you opened,
+closed or toggled with a fold key or a click is never closed for you, and neither is one
+holding the cursor when its time comes. `zA` turns auto-collapse on or off until the
+companion quits, and forgets the folders that activity opened so far.
 
 ## Name search
 

@@ -530,6 +530,139 @@ fn lost_events_end_every_running_touch() {
     assert_eq!(touch_of(&store, "a", "/w/a").ended_at(), 6);
 }
 
+fn started_write(root: &str, call: &str, path: &str, at: u64) -> Activity {
+    Activity {
+        kind: Kind::Write,
+        paths: paths(&[path]),
+        at,
+        ..record(root, call, Phase::Started)
+    }
+}
+
+#[test]
+fn a_turn_end_ends_the_calls_still_running() {
+    let mut store = fold(&[started_write("r", "c1", "/w/a", 1)]);
+
+    store.turn_ended("r", 5);
+
+    let touch = touch_of(&store, "r", "/w/a");
+    assert_eq!(touch.ended_at(), 5);
+    assert!(!touch.is_running(5));
+    assert_eq!(touch.badge, None);
+    assert_eq!(outcomes(&store, "r"), [Outcome::Unknown]);
+}
+
+#[test]
+fn a_turn_end_leaves_calls_started_after_it() {
+    let mut store = fold(&[started_write("r", "c1", "/w/a", 9)]);
+
+    store.turn_ended("r", 5);
+
+    assert!(touch_of(&store, "r", "/w/a").is_running(9));
+    assert_eq!(outcomes(&store, "r"), [Outcome::InProgress]);
+}
+
+#[test]
+fn a_turn_end_keeps_an_ended_calls_end_and_outcome() {
+    let started = started_write("r", "c1", "/w/a", 1);
+    let mut store = fold(&[
+        started.clone(),
+        Activity {
+            phase: Phase::Succeeded,
+            at: 3,
+            ..started
+        },
+    ]);
+    let before = touch_of(&store, "r", "/w/a").clone();
+
+    store.turn_ended("r", 5);
+
+    assert_eq!(touch_of(&store, "r", "/w/a"), &before);
+    assert!(before.badge.is_some());
+    assert_eq!(outcomes(&store, "r"), [Outcome::Succeeded]);
+}
+
+#[test]
+fn a_late_end_record_still_wins_over_a_turn_end() {
+    let started = started_write("r", "c1", "/w/a", 1);
+    let mut store = fold(std::slice::from_ref(&started));
+    store.turn_ended("r", 5);
+
+    store.apply(&Activity {
+        phase: Phase::Succeeded,
+        at: 3,
+        ..started
+    });
+
+    let touch = touch_of(&store, "r", "/w/a");
+    assert_eq!(outcomes(&store, "r"), [Outcome::Succeeded]);
+    assert!(touch.badge.is_some());
+    assert!(!touch.is_running(5));
+}
+
+#[test]
+fn a_turn_end_leaves_other_families_alone() {
+    let mut store = fold(&[
+        started_write("r", "c1", "/w/a", 1),
+        started_write("o", "c2", "/w/b", 1),
+    ]);
+
+    store.turn_ended("r", 5);
+
+    assert!(touch_of(&store, "o", "/w/b").is_running(5));
+    assert_eq!(outcomes(&store, "o"), [Outcome::InProgress]);
+}
+
+#[test]
+fn a_turn_end_keeps_a_capped_touchs_end() {
+    let mut store = fold(&[started_write("r", "c1", "/w/a", 1)]);
+
+    store.turn_ended("r", 10 + cap_ms());
+
+    assert_eq!(touch_of(&store, "r", "/w/a").ended_at(), 1 + cap_ms());
+}
+
+#[test]
+fn folding_a_turn_end_twice_changes_nothing() {
+    let mut store = fold(&[started_write("r", "c1", "/w/a", 1)]);
+    store.turn_ended("r", 5);
+    let (shimmer, feed) = (family(&store).shimmer.clone(), family(&store).feed.clone());
+
+    store.turn_ended("r", 5);
+
+    assert_eq!(family(&store).shimmer, shimmer);
+    assert_eq!(family(&store).feed, feed);
+}
+
+#[test]
+fn refolding_a_turn_end_and_its_call_changes_nothing() {
+    let started = started_write("r", "c1", "/w/a", 1);
+    let mut store = fold(std::slice::from_ref(&started));
+    store.turn_ended("r", 5);
+    let shimmer = family(&store).shimmer.clone();
+
+    store.apply(&started);
+    store.turn_ended("r", 5);
+
+    assert_eq!(family(&store).shimmer, shimmer);
+}
+
+#[test]
+fn a_started_record_after_its_calls_end_adds_no_badge() {
+    let started = started_write("r", "c1", "/w/a", 1);
+
+    let store = fold(&[
+        Activity {
+            phase: Phase::Failed,
+            at: 3,
+            ..started.clone()
+        },
+        started,
+    ]);
+
+    assert_eq!(touch_of(&store, "r", "/w/a").badge, None);
+}
+
 #[test]
 fn a_session_switch_ends_the_left_familys_running_touches() {
     let mut store = Store::default();

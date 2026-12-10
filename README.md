@@ -219,8 +219,10 @@ payload on stdin and appends what the tool call did to
 `$XDG_STATE_HOME/agent-filetree/claude/<session_id>.jsonl` (`~/.local/state` when
 `XDG_STATE_HOME` is unset). It always exits 0. On a `PreToolUse` call a guard covers, it
 prints Claude Code's permission decision, `deny` for an edit or `ask` for a Bash command;
-otherwise it prints nothing. The Claude Code plugin registers it; the companion reads
-them.
+otherwise it prints nothing. It also records where each turn ends, on `Stop` and
+`UserPromptSubmit`, so a call Claude Code refused or the user interrupted stops reading as
+running at the end of its turn; it prints nothing for those events. The Claude Code plugin
+registers it; the companion reads them.
 
 ## Keys
 

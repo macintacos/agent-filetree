@@ -1,4 +1,4 @@
-//! The per-session Activity files Claude Code's hook writes and the companion follows;
+//! The per-session files of [`SessionLine`]s Claude Code's hook writes and the companion follows;
 //! [`follower`] tails the file of the session the pane's Focus names; [`context`] writes the
 //! context file the plugin's mod adds to each turn.
 
@@ -12,7 +12,7 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use agent_filetree_core::Activity;
+use agent_filetree_core::SessionLine;
 use serde::Deserialize;
 
 /// How long a session file may go untouched before `prune` deletes it.
@@ -79,20 +79,20 @@ pub fn context_file(dir: &Path, session: &SessionId) -> PathBuf {
     dir.join(format!("{}.context", session.as_str()))
 }
 
-/// Appends each Activity as one JSON line under an exclusive lock, one `write_all` per line;
-/// creates `dir` at mode 0700 and the file at 0600.
+/// Appends each of `lines` as one JSON session line under an exclusive lock, one `write_all`
+/// per line; creates `dir` at mode 0700 and the file at 0600.
 ///
 /// # Errors
 ///
 /// Any I/O or serialization error.
-pub fn append(dir: &Path, session: &SessionId, activities: &[Activity]) -> io::Result<Opened> {
+pub fn append(dir: &Path, session: &SessionId, lines: &[SessionLine]) -> io::Result<Opened> {
     DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
 
     let (mut file, opened) = open(&session_file(dir, session))?;
     file.lock()?;
 
-    for activity in activities {
-        let mut line = serde_json::to_vec(activity)?;
+    for entry in lines {
+        let mut line = serde_json::to_vec(entry)?;
         line.push(b'\n');
         file.write_all(&line)?;
     }

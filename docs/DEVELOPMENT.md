@@ -102,8 +102,8 @@ turn doesn't.
 | `mise run try tui -t claude` | an interactive Claude Code with `plugins/claude` loaded and the companion built from the clone first on its `PATH`; needs Rex; local only |
 | `mise run try sandbox` | a throwaway private `opencode serve` with the guards plugin loaded; local only |
 | `mise run try turn` | one cheap-model `opencode run` turn inside the sandbox, printing its NDJSON; local only |
-| `mise run test opencode` | the live test: one turn in a fresh sandbox must emit tool events on its SSE stream, three guard turns must be denied or asked; fifth: the companion streams live events through `--service-file`; sixth: a context send reaches the session as `session.instructions.updated`; seventh: a guard the companion writes denies an edit the companion then sees; local only, not part of `preflight` or CI |
-| `mise run test claude` | the Claude Code live test: `claude plugin validate`, then one `claude -p` turn with `--plugin-dir plugins/claude` in a scratch `CLAUDE_CONFIG_DIR`, checking the pane's state file names the session and the hook wrote its session file, then starting a companion on the turn's pane and checking it folds the turn's Activity, then two guard turns: a Write under a guarded `secret/` and a Write in the guard directory must both be denied and leave `denied` lines in the session file, and a companion following the first must receive its denial; last, the companion writes context for a fixed session, and a turn in that session must name the selected file; needs `claude` and `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`; local only, not part of `preflight` or CI |
+| `mise run test opencode` | the live test: one turn in a fresh sandbox must emit tool events on its SSE stream, three guard turns must be denied or asked, and the refused shell call must end; fifth: the companion streams live events through `--service-file`; sixth: a context send reaches the session as `session.instructions.updated`; seventh: a guard the companion writes denies an edit the companion then sees; local only, not part of `preflight` or CI |
+| `mise run test claude` | the Claude Code live test: `claude plugin validate`, then one `claude -p` turn with `--plugin-dir plugins/claude` in a scratch `CLAUDE_CONFIG_DIR`, checking the pane's state file names the session and the hook wrote its session file, then starting a companion on the turn's pane and checking it folds the turn's Activity, then two guard turns: a Write under a guarded `secret/` and a Write in the guard directory must both be denied and leave `denied` lines in the session file, and a companion following the first must receive its denial; then a refused shell command naming a guarded path sends no end record, and the turn-end line must close it; last, the companion writes context for a fixed session, and a turn in that session must name the selected file; needs `claude` and `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`; local only, not part of `preflight` or CI |
 
 Every task forwards to `xtask`, the repo's internal CLI in `crates/xtask`: each task file
 ends in one `exec cargo run -q --locked -p xtask -- <subcommand> "$@"` line, so cargo
@@ -190,11 +190,12 @@ whose tool set has `edit` and `write`.
 
 `mise run test opencode` runs one turn in a fresh sandbox and checks the SSE stream for
 that session's tool events. Three guard turns follow: a guarded edit and an edit in the
-guard directory must be denied, and a shell command naming a guarded path must ask. It
-then runs the companion's live test, which follows the sandbox through `--service-file`
-across a fifth turn, and its context-send test, which puts an instructions entry on a new
-session and drives a sixth turn until the server reports `session.instructions.updated`.
-Its companion-written guard test then guards a file through `guards::open` and
+guard directory must be denied, and a shell command naming a guarded path must ask, and
+the refused call must end with a `session.tool.failed` or `session.tool.success`. It then
+runs the companion's live test, which follows the sandbox through `--service-file` across
+a fifth turn, and its context-send test, which puts an instructions entry on a new session
+and drives a sixth turn until the server reports `session.instructions.updated`. Its
+companion-written guard test then guards a file through `guards::open` and
 `guards::toggle` and drives a seventh turn until the companion follows the edit's denial,
 with the plugin's reason. Last, it checks your shared service file is unchanged. It fails
 before starting anything when `opencode` is not on `PATH`, and before the first turn when

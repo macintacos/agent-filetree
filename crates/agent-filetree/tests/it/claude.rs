@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 use agent_filetree::claude::{Opened, SessionId, append, prune, session_file, sessions_dir};
-use agent_filetree_core::{Activity, Agent, Kind, Phase};
+use agent_filetree_core::{Activity, Agent, Kind, Phase, SessionLine};
 
 const DAY: Duration = Duration::from_hours(24);
 
@@ -56,7 +56,7 @@ fn creates_the_folder_0700_and_the_file_0600() {
     let temp = tempfile::tempdir().unwrap();
     let dir = sessions_dir(temp.path());
 
-    append(&dir, &id("s1"), &[activity(vec![])]).unwrap();
+    append(&dir, &id("s1"), &[activity(vec![]).into()]).unwrap();
 
     assert_eq!(mode(&dir), 0o700);
     assert_eq!(mode(&session_file(&dir, &id("s1"))), 0o600);
@@ -68,11 +68,11 @@ fn reports_whether_it_created_the_file() {
     let dir = sessions_dir(temp.path());
 
     assert_eq!(
-        append(&dir, &id("s1"), &[activity(vec![])]).unwrap(),
+        append(&dir, &id("s1"), &[activity(vec![]).into()]).unwrap(),
         Opened::Created
     );
     assert_eq!(
-        append(&dir, &id("s1"), &[activity(vec![])]).unwrap(),
+        append(&dir, &id("s1"), &[activity(vec![]).into()]).unwrap(),
         Opened::Existing
     );
 
@@ -84,7 +84,7 @@ fn reports_whether_it_created_the_file() {
 fn concurrent_writers_leave_every_line_whole() {
     let temp = tempfile::tempdir().unwrap();
     let dir = sessions_dir(temp.path());
-    let big = activity(vec!["x".repeat(64 * 1024)]);
+    let big = SessionLine::from(activity(vec!["x".repeat(64 * 1024)]));
 
     std::thread::scope(|scope| {
         for _ in 0..8 {
@@ -100,7 +100,7 @@ fn concurrent_writers_leave_every_line_whole() {
     let lines: Vec<_> = text.lines().collect();
     assert_eq!(lines.len(), 400);
     for line in lines {
-        assert_eq!(serde_json::from_str::<Activity>(line).unwrap(), big);
+        assert_eq!(serde_json::from_str::<SessionLine>(line).unwrap(), big);
     }
 }
 

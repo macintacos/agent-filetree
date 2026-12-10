@@ -193,6 +193,9 @@ pub async fn run(
                     AppEvent::Followed(Followed::Activity(batch)) => {
                         tracing::debug!(activity = batch.len(), "followed activity");
                     }
+                    AppEvent::Followed(Followed::TurnEnds { ats, .. }) => {
+                        tracing::debug!(turn_ends = ats.len(), "followed turn ends");
+                    }
                     _ => tracing::info!(?event, "app event"),
                 }
                 flow_for_event(app, event, &RealFs)

@@ -2,7 +2,7 @@
 //! `try sandbox`, and the `opencode-checks` run inside it.
 //!
 //! `sandbox_env`, `ensure_credentials`, `session_id`, the NDJSON readers (`error_lines`,
-//! `failure_lines`, `denied_tools`), `sse_event` and the event predicates only
+//! `failure_lines`, `denied_tools`), `sse_event`, `asked_call` and the event predicates only
 //! compute; the rest do I/O.
 
 use std::env;
@@ -255,6 +255,20 @@ fn guard_checks(sandbox: &SandboxEnv, events: &mut Events) -> anyhow::Result<()>
         "the shell command naming a guarded path did not ask"
     );
     println!("ok: guards asked before a shell command naming a guarded path");
+
+    let call = asked_call(events.seen(), &sid).context("the guard's shell ask names no call")?;
+    anyhow::ensure!(
+        events.wait_for(EVENT_TIMEOUT, |event| ends_call(event, &sid, &call)),
+        "the refused shell call {call} never ended"
+    );
+    let ended = events
+        .seen()
+        .iter()
+        .find(|event| ends_call(event, &sid, &call))
+        .and_then(|event| event["type"].as_str())
+        .unwrap_or_default()
+        .to_owned();
+    println!("ok: the refused shell call ended ({ended})");
 
     Ok(())
 }
@@ -512,6 +526,22 @@ fn asked_before_shell(event: &Value, sid: &str) -> bool {
         })
 }
 
+/// The tool call behind the guard's shell ask in `sid`, read from the ask's `source.id`.
+fn asked_call(events: &[Value], sid: &str) -> Option<String> {
+    events
+        .iter()
+        .find(|event| asked_before_shell(event, sid))
+        .and_then(|ask| ask["data"]["source"]["id"].as_str())
+        .map(str::to_owned)
+}
+
+/// Whether `event` ends tool call `call` in `sid`.
+fn ends_call(event: &Value, sid: &str, call: &str) -> bool {
+    (event["type"] == "session.tool.failed" || event["type"] == "session.tool.success")
+        && in_session(event, sid)
+        && event["data"]["id"] == call
+}
+
 #[cfg(test)]
 mod tests {
     use std::ffi::OsString;
@@ -644,6 +674,63 @@ mod tests {
             &ask("shell", "agent-filetree: src/secret/plan.txt"),
             "s1"
         ));
+    }
+
+    fn guard_ask(sid: &str, call: &str) -> Value {
+        json!({
+            "type": "permission.asked",
+            "data": {
+                "id": "per_1",
+                "sessionID": sid,
+                "action": "shell",
+                "message": "agent-filetree: src/secret/plan.txt is guarded",
+                "source": {"type": "tool", "id": call},
+            },
+        })
+    }
+
+    #[test]
+    fn asked_call_reads_the_asks_tool_call() {
+        let events = [
+            json!({"type": "session.tool.called", "data": {"sessionID": "s1", "id": "call_1"}}),
+            guard_ask("s2", "call_other"),
+            guard_ask("s1", "call_1"),
+        ];
+
+        assert_eq!(asked_call(&events, "s1").as_deref(), Some("call_1"));
+        assert_eq!(asked_call(&events[..1], "s1"), None);
+    }
+
+    fn tool_end(kind: &str, sid: &str, call: &str) -> Value {
+        json!({
+            "type": kind,
+            "data": {
+                "sessionID": sid,
+                "id": call,
+                "error": {"type": "aborted", "message": "The user declined this tool call"},
+            },
+        })
+    }
+
+    #[test]
+    fn ends_call_matches_only_its_call() {
+        assert!(ends_call(
+            &tool_end("session.tool.failed", "s1", "call_1"),
+            "s1",
+            "call_1"
+        ));
+        assert!(ends_call(
+            &tool_end("session.tool.success", "s1", "call_1"),
+            "s1",
+            "call_1"
+        ));
+        for event in [
+            tool_end("session.tool.called", "s1", "call_1"),
+            tool_end("session.tool.failed", "s2", "call_1"),
+            tool_end("session.tool.failed", "s1", "call_2"),
+        ] {
+            assert!(!ends_call(&event, "s1", "call_1"), "{event}");
+        }
     }
 
     #[test]

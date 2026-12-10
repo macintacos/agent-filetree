@@ -150,11 +150,12 @@ pub struct Touch {
     pub at: u64,
     pub call_id: String,
     /// The badge the call leaves on the row, by the rule the badges fold with: what it would
-    /// leave while it runs, and `None` once it fails or is denied, or for a call that badges
-    /// nothing, such as a search, a shell, or a push, switch, checkout or PR call.
+    /// leave while it runs, and `None` once it fails, is denied, or is still running when its
+    /// turn ends, or for a call that badges nothing, such as a search, a shell, or a push,
+    /// switch, checkout or PR call.
     pub badge: Option<Badge>,
     /// The call's latest end record's time, or the touch's start once a Gap or a switch to
-    /// another family ended it.
+    /// another family ended it, or the turn's end once a turn end ended it.
     ended: Option<u64>,
 }
 
@@ -226,7 +227,7 @@ pub enum Outcome {
     Denied {
         reason: Option<String>,
     },
-    /// A Gap, or a switch to another family, came before the call finished.
+    /// A Gap, a switch to another family, or the end of its turn came before the call finished.
     Unknown,
 }
 
@@ -287,6 +288,14 @@ impl Store {
         }
     }
 
+    /// Ends the calls the family rooted at `root_session_id` left running when its turn ended
+    /// at `at`, in epoch milliseconds; a no-op until the family has activity.
+    pub fn turn_ended(&mut self, root_session_id: &str, at: u64) {
+        if let Some(family) = self.families.get_mut(root_session_id) {
+            family.end_turn(at);
+        }
+    }
+
     /// Shows the family of `root_session_id`, ending the calls in progress in the family it
     /// leaves.
     pub fn show(&mut self, root_session_id: &str) {
@@ -343,6 +352,27 @@ impl Family {
         }
     }
 
+    /// Sets every call still in progress that started by `at` to `Unknown`, and ends each
+    /// touch with no recorded end that started by `at` and still runs at `at`, at `at`, with
+    /// no badge: a call with no end record by its turn's end is taken as refused or
+    /// interrupted; a late end record still sets its outcome and badge.
+    // ponytail: also ends a background subagent's call in flight at the boundary; scope it by
+    // agent if that shows.
+    fn end_turn(&mut self, at: u64) {
+        for line in &mut self.feed {
+            if line.outcome == Outcome::InProgress && line.at <= at {
+                line.outcome = Outcome::Unknown;
+            }
+        }
+
+        for touch in self.shimmer.values_mut() {
+            if touch.ended.is_none() && touch.at <= at && touch.is_running(at) {
+                touch.ended = Some(at);
+                touch.badge = None;
+            }
+        }
+    }
+
     /// Joins the record onto its call's newest feed line, or adds a line for it.
     fn record(&mut self, activity: &Activity) {
         // ponytail: scans up to FEED_LINES lines per record; index lines by call id if
@@ -388,9 +418,9 @@ impl Family {
 
     /// Lights the rows a record names, one touch per row. A record of the row's own call keeps
     /// the earlier start and may refine its badge, though a start record only fills an empty
-    /// one. Another call's record takes the row unless it is older than the touch, or it is an
-    /// end record and the touch's call still runs at the record's time. A succeeded, failed or
-    /// denied record then ends every touch of its call.
+    /// one, and only while the touch runs. Another call's record takes the row unless it is
+    /// older than the touch, or it is an end record and the touch's call still runs at the
+    /// record's time. A succeeded, failed or denied record then ends every touch of its call.
     fn light(&mut self, activity: &Activity) {
         for (index, path) in activity.paths.iter().enumerate() {
             let badge = badge_on(activity, index);
@@ -398,7 +428,11 @@ impl Family {
                 Some(touch) if touch.call_id == activity.call_id => {
                     touch.at = touch.at.min(activity.at);
                     touch.badge = if activity.phase == Phase::Started {
-                        touch.badge.or(badge)
+                        if touch.ended.is_none() {
+                            touch.badge.or(badge)
+                        } else {
+                            touch.badge
+                        }
                     } else {
                         badge.or(touch.badge)
                     };

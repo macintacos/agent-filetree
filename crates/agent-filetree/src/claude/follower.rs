@@ -7,7 +7,7 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use agent_filetree_core::{Activity, Focus};
+use agent_filetree_core::{Activity, Focus, SessionLine};
 use tokio::sync::mpsc::{self, error::SendError};
 use tokio::task::spawn_blocking;
 use tokio::time::MissedTickBehavior;
@@ -39,8 +39,8 @@ type Sent = Result<(), SendError<Followed>>;
 
 /// Follows the session the Focus names, tailing its session file, until `out` or the Focus
 /// closes. Sends `Target` per Focus, `Connection(Tailing | NoSessionFile)` on change, each
-/// read's Activity sorted by `at`, and `Truncated` after a capped attach. A Focus with no
-/// session drops the tail.
+/// read's Activity sorted by `at`, then one `TurnEnds` holding the turn ends it read, if any,
+/// and `Truncated` after a capped attach. A Focus with no session drops the tail.
 pub async fn follow_session(config: FollowConfig, out: mpsc::Sender<Followed>) {
     Follower {
         config,
@@ -111,13 +111,17 @@ impl Follower {
         let root = tail.root.clone();
         self.tail = Some(tail);
 
-        let Polled::Read(batch, truncated) = polled else {
+        let Polled::Read(read) = polled else {
             return self.report(ConnectionState::NoSessionFile).await;
         };
         self.report(ConnectionState::Tailing).await?;
 
-        follow::forward(&self.out, &root, batch, self.config.commit_files).await?;
-        if truncated {
+        follow::forward(&self.out, &root, read.batch, self.config.commit_files).await?;
+        if !read.turn_ends.is_empty() {
+            let (root, ats) = (root.clone(), read.turn_ends);
+            self.out.send(Followed::TurnEnds { root, ats }).await?;
+        }
+        if read.truncated {
             self.out.send(Followed::Truncated(root)).await?;
         }
 
@@ -155,8 +159,18 @@ fn retarget(tail: Option<Tail>, root: Option<String>, sessions_dir: &Path) -> Op
 #[derive(Debug)]
 enum Polled {
     NoSessionFile,
-    /// The new Activity, sorted by `at`, and whether the attach cap dropped any call.
-    Read(Vec<Activity>, bool),
+    Read(Gained),
+}
+
+/// What one read of the session file gained.
+#[derive(Debug, Default)]
+struct Gained {
+    /// The new Activity, sorted by `at`.
+    batch: Vec<Activity>,
+    /// Each turn end's `at`, in file order; the attach cap keeps them all.
+    turn_ends: Vec<u64>,
+    /// Whether the attach cap dropped any call.
+    truncated: bool,
 }
 
 /// Where the followed session file has been read to.
@@ -199,24 +213,21 @@ impl Tail {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Polled::NoSessionFile,
             Ok(Some(chunk)) => {
                 self.failure = None;
-                let (batch, truncated) =
-                    chunk.map_or((Vec::new(), false), |chunk| self.take(&chunk, cap));
-                Polled::Read(batch, truncated)
+                Polled::Read(chunk.map_or_else(Gained::default, |chunk| self.take(&chunk, cap)))
             }
             Err(error) => {
                 if self.failure != Some(error.kind()) {
                     self.failure = Some(error.kind());
                     tracing::warn!(%error, path = %self.path.display(), "reading a session file failed");
                 }
-                Polled::Read(Vec::new(), false)
+                Polled::Read(Gained::default())
             }
         }
     }
 
     /// Folds a chunk read from the file into the tail: restarts on a shrink, keeps the
-    /// unterminated line, and caps the first non-empty read. Returns the lines sorted by `at`
-    /// and whether the cap dropped any call.
-    fn take(&mut self, chunk: &Chunk, cap: usize) -> (Vec<Activity>, bool) {
+    /// unterminated line, and caps the first non-empty read's calls.
+    fn take(&mut self, chunk: &Chunk, cap: usize) -> Gained {
         if chunk.from < self.offset {
             self.offset = 0;
             self.partial.clear();
@@ -224,7 +235,7 @@ impl Tail {
         }
         self.offset = chunk.from + chunk.bytes.len() as u64;
 
-        let mut batch = complete_lines(&mut self.partial, &chunk.bytes);
+        let (mut batch, turn_ends) = split(complete_lines(&mut self.partial, &chunk.bytes));
         let mut truncated = false;
         if !self.attached && !chunk.bytes.is_empty() {
             self.attached = true;
@@ -232,7 +243,11 @@ impl Tail {
         }
         batch.sort_by_key(|activity| activity.at);
 
-        (batch, truncated)
+        Gained {
+            batch,
+            turn_ends,
+            truncated,
+        }
     }
 }
 
@@ -268,8 +283,8 @@ fn read_from(path: &Path, offset: u64) -> io::Result<Option<Chunk>> {
 }
 
 /// Appends `bytes` to `partial` and parses each complete line, leaving the unterminated rest
-/// in `partial`. A line that isn't an Activity is skipped.
-fn complete_lines(partial: &mut Vec<u8>, bytes: &[u8]) -> Vec<Activity> {
+/// in `partial`. A line that is not a [`SessionLine`] is skipped.
+fn complete_lines(partial: &mut Vec<u8>, bytes: &[u8]) -> Vec<SessionLine> {
     partial.extend_from_slice(bytes);
     let Some(end) = partial.iter().rposition(|&byte| byte == b'\n') else {
         return Vec::new();
@@ -283,11 +298,25 @@ fn complete_lines(partial: &mut Vec<u8>, bytes: &[u8]) -> Vec<Activity> {
         .filter_map(|line| {
             serde_json::from_slice(line)
                 .inspect_err(|error| {
-                    tracing::warn!(%error, "skipping a session file line that isn't an Activity");
+                    tracing::warn!(%error, "skipping a session file line it can't read");
                 })
                 .ok()
         })
         .collect()
+}
+
+/// `lines` split into their Activity and their turn ends' `at`, each in file order.
+fn split(lines: Vec<SessionLine>) -> (Vec<Activity>, Vec<u64>) {
+    let mut activity = Vec::new();
+    let mut turn_ends = Vec::new();
+    for line in lines {
+        match line {
+            SessionLine::Activity(one) => activity.push(*one),
+            SessionLine::TurnEnded(end) => turn_ends.push(end.at),
+        }
+    }
+
+    (activity, turn_ends)
 }
 
 /// The lines of the `cap` calls whose first line is newest, in file order, and whether any
@@ -358,6 +387,10 @@ mod tests {
         activities.iter().flat_map(line).collect()
     }
 
+    fn activities(lines: Vec<SessionLine>) -> Vec<Activity> {
+        split(lines).0
+    }
+
     fn ids(lines: &[Activity]) -> Vec<&str> {
         lines
             .iter()
@@ -379,8 +412,11 @@ mod tests {
         let (head, tail) = whole.split_at(10);
         let mut partial = Vec::new();
 
-        assert_eq!(ids(&complete_lines(&mut partial, head)), [] as [&str; 0]);
-        assert_eq!(ids(&complete_lines(&mut partial, tail)), ["c1"]);
+        assert_eq!(
+            ids(&activities(complete_lines(&mut partial, head))),
+            [] as [&str; 0]
+        );
+        assert_eq!(ids(&activities(complete_lines(&mut partial, tail))), ["c1"]);
         assert_eq!(partial, [] as [u8; 0]);
     }
 
@@ -389,7 +425,35 @@ mod tests {
         let mut bytes = b"not json\n".to_vec();
         bytes.extend(line(&activity("c1", 1)));
 
-        assert_eq!(ids(&complete_lines(&mut Vec::new(), &bytes)), ["c1"]);
+        assert_eq!(
+            ids(&activities(complete_lines(&mut Vec::new(), &bytes))),
+            ["c1"]
+        );
+    }
+
+    #[test]
+    fn reads_a_turn_end_line() {
+        let mut tail = tail();
+
+        let read = tail.take(&chunk(0, b"{\"turnEndedAt\":5}\n".to_vec()), 9);
+
+        assert_eq!(read.turn_ends, [5]);
+        assert_eq!(ids(&read.batch), [] as [&str; 0]);
+    }
+
+    #[test]
+    fn the_attach_cap_keeps_every_turn_end() {
+        let mut tail = tail();
+        let mut bytes = lines(&[activity("old", 1)]);
+        bytes.extend_from_slice(b"{\"turnEndedAt\":2}\n");
+        bytes.extend(lines(&[activity("new", 3)]));
+        bytes.extend_from_slice(b"{\"turnEndedAt\":4}\n");
+
+        let read = tail.take(&chunk(0, bytes), 1);
+
+        assert_eq!(ids(&read.batch), ["new"]);
+        assert_eq!(read.turn_ends, [2, 4]);
+        assert!(read.truncated);
     }
 
     #[test]
@@ -425,14 +489,18 @@ mod tests {
             0,
             lines(&[activity("a", 2), activity("b", 1), activity("c", 3)]),
         );
-        let (batch, truncated) = tail.take(&first, 2);
+        let Gained {
+            batch, truncated, ..
+        } = tail.take(&first, 2);
         assert_eq!((ids(&batch), truncated), (vec!["a", "c"], true));
 
         let second = chunk(
             first.bytes.len() as u64,
             lines(&[activity("d", 5), activity("e", 4)]),
         );
-        let (batch, truncated) = tail.take(&second, 1);
+        let Gained {
+            batch, truncated, ..
+        } = tail.take(&second, 1);
         assert_eq!((ids(&batch), truncated), (vec!["e", "d"], false));
     }
 
@@ -442,10 +510,12 @@ mod tests {
         let whole = line(&activity("c1", 1));
         let (head, rest) = whole.split_at(10);
 
-        let (batch, _) = tail.take(&chunk(0, head.to_vec()), 0);
+        let Gained { batch, .. } = tail.take(&chunk(0, head.to_vec()), 0);
         assert_eq!(ids(&batch), [] as [&str; 0]);
 
-        let (batch, truncated) = tail.take(&chunk(10, rest.to_vec()), 0);
+        let Gained {
+            batch, truncated, ..
+        } = tail.take(&chunk(10, rest.to_vec()), 0);
         assert_eq!((ids(&batch), truncated), (vec!["c1"], false));
     }
 
@@ -457,7 +527,9 @@ mod tests {
         tail.take(&chunk(0, first), 9);
 
         let shorter = chunk(0, lines(&[activity("x", 3), activity("y", 4)]));
-        let (batch, truncated) = tail.take(&shorter, 1);
+        let Gained {
+            batch, truncated, ..
+        } = tail.take(&shorter, 1);
 
         assert_eq!((ids(&batch), truncated), (vec!["y"], true));
         assert_eq!(tail.offset, shorter.bytes.len() as u64);

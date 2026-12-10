@@ -5,7 +5,8 @@ use agent_filetree::claude::follower::{FollowConfig, follow_session};
 use agent_filetree::claude::{SessionId, append};
 use agent_filetree::follow::{BACKFILL_CAP, ConnectionState, Followed, SessionIds, Target};
 use agent_filetree_core::{
-    Activity, Agent, Badge, Focus, GitAction, Kind, Multiplexer, Phase, Store, WriteKind,
+    Activity, Agent, Badge, Focus, GitAction, Kind, Multiplexer, Phase, SessionLine, Store,
+    TurnEnded, WriteKind,
 };
 use tokio::sync::mpsc;
 
@@ -29,7 +30,8 @@ struct Following {
 impl Following {
     fn append(&self, session: &str, activities: &[Activity]) {
         let id = SessionId::try_from(session.to_owned()).unwrap();
-        append(self.sessions.path(), &id, activities).unwrap();
+        let lines: Vec<SessionLine> = activities.iter().cloned().map(SessionLine::from).collect();
+        append(self.sessions.path(), &id, &lines).unwrap();
     }
 
     async fn focus(&self, session: Option<&str>) {
@@ -405,7 +407,7 @@ async fn a_hook_appending_meanwhile_is_never_stalled() {
         let begun = Instant::now();
         for at in 1..=500 {
             let call = format!("c{at}");
-            append(&dir, &id, &[record(A, &call, Phase::Succeeded, at)]).unwrap();
+            append(&dir, &id, &[record(A, &call, Phase::Succeeded, at).into()]).unwrap();
         }
         begun.elapsed()
     });
@@ -416,4 +418,25 @@ async fn a_hook_appending_meanwhile_is_never_stalled() {
     }
     assert!(hook.await.unwrap() < WAIT);
     assert_eq!(lines, 501);
+}
+
+#[tokio::test]
+async fn a_turn_end_follows_its_batchs_activity() {
+    let mut following = start(POLL, unreadable, BACKFILL_CAP);
+    let started = record(A, "c1", Phase::Started, 10);
+    following.append(A, std::slice::from_ref(&started));
+    let id = SessionId::try_from(A.to_owned()).unwrap();
+    let ends = [TurnEnded { at: 20 }.into(), TurnEnded { at: 30 }.into()];
+    append(following.sessions.path(), &id, &ends).unwrap();
+
+    following.attach(A).await;
+
+    assert_eq!(next_batch(&mut following.out).await, [started]);
+    assert_eq!(
+        next_but_connection(&mut following.out).await,
+        Followed::TurnEnds {
+            root: A.to_owned(),
+            ats: vec![20, 30]
+        }
+    );
 }

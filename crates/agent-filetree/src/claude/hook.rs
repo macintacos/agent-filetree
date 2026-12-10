@@ -1,13 +1,16 @@
 //! Maps one Claude Code hook payload to Activity through each event module's handlers, asks
-//! its gates for a permission decision, and appends the Activity to the session's file.
+//! its gates for a permission decision, and appends the Activity, and the turn end a `Stop` or
+//! `UserPromptSubmit` marks, to the session's file as session lines. `turn` is the one event
+//! module outside the `MODULES` and `GATES` tables, because a turn end is not Activity.
 
 mod guard;
 mod tool;
+mod turn;
 
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use agent_filetree_core::Activity;
+use agent_filetree_core::{Activity, SessionLine};
 use anyhow::Context;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -103,8 +106,9 @@ pub struct Handled {
 const GATES: &[&[Gate]] = &[guard::GATES];
 
 /// Parses `input` as a hook payload, asks its event's gates for a decision, and appends the
-/// Activity (then the gate's) to its session's file under `env.state_home`, pruning stale
-/// files on creating one. The decision is returned even when the append fails.
+/// Activity (then the gate's, then the turn end a `Stop` or `UserPromptSubmit` marks) to its
+/// session's file under `env.state_home`, pruning stale files on creating one. The decision is
+/// returned even when the append fails.
 #[must_use]
 pub fn handle(input: &[u8], env: &Env) -> Handled {
     let payload: Payload = match serde_json::from_slice(input).context("reading the hook payload") {
@@ -130,9 +134,15 @@ pub fn handle(input: &[u8], env: &Env) -> Handled {
         render(&payload.hook_event_name, &verdict.decision)
     });
 
+    let lines: Vec<SessionLine> = activities
+        .into_iter()
+        .map(SessionLine::from)
+        .chain(turn::line(&payload, at))
+        .collect();
+
     Handled {
         stdout,
-        error: record(&payload, &activities, env).err(),
+        error: record(&payload, &lines, env).err(),
     }
 }
 
@@ -153,18 +163,18 @@ fn render(event: &str, decision: &Decision) -> String {
     .to_string()
 }
 
-/// Appends `activities` to the payload's session file; no Activity writes nothing and needs
-/// no state home.
-fn record(payload: &Payload, activities: &[Activity], env: &Env) -> anyhow::Result<()> {
-    if activities.is_empty() {
+/// Appends `lines` to the payload's session file; no line writes nothing and needs no state
+/// home.
+fn record(payload: &Payload, lines: &[SessionLine], env: &Env) -> anyhow::Result<()> {
+    if lines.is_empty() {
         return Ok(());
     }
 
     let state_home = env
         .state_home
-        .context("no state directory to write the hook's Activity to")?;
+        .context("no state directory to write the hook's lines to")?;
     let dir = super::sessions_dir(state_home);
-    let opened = super::append(&dir, &payload.session_id, activities).with_context(|| {
+    let opened = super::append(&dir, &payload.session_id, lines).with_context(|| {
         format!(
             "appending to {}",
             super::session_file(&dir, &payload.session_id).display()
