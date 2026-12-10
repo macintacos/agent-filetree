@@ -1,4 +1,4 @@
-//! `xtask install`: install the companion with cargo and print the plugin directories.
+//! `xtask build`: install the companion with cargo and print the plugin directories.
 
 use std::path::Path;
 use std::process::ExitCode;

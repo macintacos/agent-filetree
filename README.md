@@ -31,7 +31,7 @@ You need:
 - Rex: the toggle opens the companion in a Rex split.
 - OpenCode 2.4.5. Other versions run, but the companion's header flags them `untested`.
 - [rustup](https://rustup.rs): `rust-toolchain.toml` pins the Rust version.
-- Optionally, [mise](https://mise.jdx.dev), for `mise run install` and `mise run try tui`.
+- Optionally, [mise](https://mise.jdx.dev), for `mise run build` and `mise run try tui`.
 
 Then:
 
@@ -48,7 +48,7 @@ Then:
 
    ```bash
    mise trust
-   mise run install
+   mise run build
    ```
 
    Or, without mise:

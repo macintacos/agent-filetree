@@ -620,7 +620,7 @@ directory, and stops at the first suite that fails, exiting with its status.
 is a program and its arguments run in a directory, and `step::run` runs a list of them in
 order with inherited stdio, stopping at the first that fails and exiting with its status,
 through `step::first_failure`, which `preflight` shares. `test`, `setup`, `lint`, `format`
-and `install` build their steps and hand them to it; `src/plugins.rs` lists the plugin
+and `build` assemble their steps and hand them to it; `src/plugins.rs` lists the plugin
 directories `test` and `setup` run `bun` in.
 
 `setup` runs `mise install`, whose postinstall hook runs `hk install --mise` to register

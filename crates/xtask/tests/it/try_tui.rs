@@ -195,7 +195,7 @@ fn no_companion() {
 
     let output = case.run(&SERVER_ARGS);
 
-    case.assert_refused(&output, "mise run install");
+    case.assert_refused(&output, "mise run build");
 }
 
 #[test]

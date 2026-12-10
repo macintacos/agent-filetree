@@ -25,11 +25,11 @@ To run the companion beside your own OpenCode sessions, run these from the repo 
 Rex pane:
 
 ```bash
-mise run install
+mise run build
 mise run try tui
 ```
 
-`mise run install` builds the companion with
+`mise run build` builds the companion with
 `cargo install --locked --path crates/agent-filetree`, which puts `agent-filetree` in
 cargo's bin dir, `~/.cargo/bin` by default, so that dir must be on your `PATH`. It then
 prints the reporter's and the guards plugin's directories and which config each belongs
@@ -97,7 +97,7 @@ turn doesn't.
 | `mise run lint` | every linter, and no formatter, through `xtask lint`, which runs `hk check --all` |
 | `mise run format` | every formatter, through `xtask format`, which runs `hk fix --all --no-stage` |
 | `mise run test` | the Rust and Bun suites through `xtask test`; `mise run test <target>` runs only that suite, `mise run test opencode` and `mise run test claude` the live tests below, and `mise run test --help` lists them |
-| `mise run install` | `cargo install --locked` of the companion through `xtask install`, then the plugin directories and where each goes |
+| `mise run build` | `cargo install --locked` of the companion through `xtask build`, then the plugin directories and where each goes |
 | `mise run try tui` | an OpenCode TUI on your shared service with this repo's reporter loaded; local only |
 | `mise run try tui -t claude` | an interactive Claude Code with `plugins/claude` loaded and the companion built from the clone first on its `PATH`; needs Rex; local only |
 | `mise run try sandbox` | a throwaway private `opencode serve` with the guards plugin loaded; local only |

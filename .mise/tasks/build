@@ -4,4 +4,4 @@
 
 set -euo pipefail
 
-exec cargo run -q --locked -p xtask -- install "$@"
+exec cargo run -q --locked -p xtask -- build "$@"

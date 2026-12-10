@@ -40,7 +40,7 @@ pub fn run(repo: &Path, dir: &Path, args: &[OsString]) -> anyhow::Result<ExitCod
     opencode::matching_cli_version()?;
 
     if !on_path("agent-filetree", env::var_os("PATH").as_deref()) {
-        anyhow::bail!("agent-filetree is not on PATH; run mise run install");
+        anyhow::bail!("agent-filetree is not on PATH; run mise run build");
     }
 
     Err(command(repo, dir, args).exec()).context("running opencode")

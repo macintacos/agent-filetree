@@ -75,7 +75,7 @@ pub enum Command {
     /// replaces any agent-filetree in cargo's bin dir (`~/.cargo/bin`, or
     /// `$CARGO_INSTALL_ROOT/bin`), then prints each plugin's directory and the config it
     /// belongs in.
-    Install,
+    Build,
 }
 
 impl Command {
@@ -89,7 +89,7 @@ impl Command {
             Self::Setup => "setup",
             Self::Lint => "lint",
             Self::Format => "format",
-            Self::Install => "install",
+            Self::Build => "build",
             Self::Try { command, .. } => match command {
                 TryCommand::Sandbox { .. } => "try sandbox",
                 TryCommand::Turn { .. } => "try turn",
@@ -372,7 +372,7 @@ mod tests {
             ("setup", Command::Setup),
             ("lint", Command::Lint),
             ("format", Command::Format),
-            ("install", Command::Install),
+            ("build", Command::Build),
         ] {
             assert_eq!(
                 Cli::try_parse_from(["xtask", name]).unwrap().command,
@@ -397,7 +397,7 @@ mod tests {
             (Command::Setup, "setup"),
             (Command::Lint, "lint"),
             (Command::Format, "format"),
-            (Command::Install, "install"),
+            (Command::Build, "build"),
             (try_(TryCommand::Sandbox { command: vec![] }), "try sandbox"),
             (try_(TryCommand::Turn { args: vec![] }), "try turn"),
             (try_(TryCommand::Tui { args: vec![] }), "try tui"),

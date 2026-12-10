@@ -10,7 +10,7 @@ the companion without `--service-file`, so it always follows your own service, a
 
 ## Before you start
 
-- From a checkout of the branch you're checking, run `mise run install`, and point both
+- From a checkout of the branch you're checking, run `mise run build`, and point both
   plugin entries (`cli.json`'s reporter, `opencode.jsonc`'s guards plugin) at that
   checkout's `plugins/opencode/` directories, as the README's Register the plugins section
   shows. Restart your OpenCode service so it loads that guards plugin.

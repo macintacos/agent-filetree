@@ -1,8 +1,8 @@
 //! One module per command, and [`run`], which dispatches a parsed command to it.
 
+mod build;
 pub mod docs_gate;
 mod format;
-mod install;
 mod lint;
 mod preflight;
 mod setup;
@@ -26,9 +26,9 @@ use crate::harness::opencode;
 /// Fails when the command cannot run; [`Command::label`] names it in the message.
 pub fn run(command: Command) -> anyhow::Result<ExitCode> {
     match command {
+        Command::Build => build::run(&current_root()?),
         Command::DocsGate => docs_gate::run(),
         Command::Format => format::run(&current_root()?),
-        Command::Install => install::run(&current_root()?),
         Command::Lint => lint::run(&current_root()?),
         Command::OpencodeChecks => opencode::live_test::run_checks(&current_root()?),
         Command::Preflight => preflight::run(&current_root()?),
