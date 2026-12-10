@@ -91,7 +91,9 @@ runs its touch carries the badge it would leave, and a failed or denied call lea
 Another call's record takes the row unless it is older than the touch, or it ends a call
 while the row's call still runs. A succeeded, failed or denied record ends every touch of
 its call at the record's time, and a Gap or a switch ends a running touch at its start. A
-touch whose call has not ended reads as ended `RIPPLE_CAP`, 2 minutes, after its start.
+touch whose call has not ended reads as ended `RIPPLE_CAP`, 2 minutes, after its start. A
+turn end ends the family's calls still running at its time, at that time and with no
+badge, and their feed lines read unknown.
 
 ## OpenCode adapter
 

@@ -226,7 +226,7 @@ pub enum Outcome {
     Denied {
         reason: Option<String>,
     },
-    /// A Gap, or a switch to another family, came before the call finished.
+    /// A Gap, a switch to another family, or the end of its turn came before the call finished.
     Unknown,
 }
 
@@ -287,6 +287,14 @@ impl Store {
         }
     }
 
+    /// Ends the calls the family rooted at `root_session_id` left running when its turn ended
+    /// at `at`, in epoch milliseconds; a no-op until the family has activity.
+    pub fn turn_ended(&mut self, root_session_id: &str, at: u64) {
+        if let Some(family) = self.families.get_mut(root_session_id) {
+            family.end_turn(at);
+        }
+    }
+
     /// Shows the family of `root_session_id`, ending the calls in progress in the family it
     /// leaves.
     pub fn show(&mut self, root_session_id: &str) {
@@ -340,6 +348,26 @@ impl Family {
 
         for touch in self.shimmer.values_mut() {
             touch.ended = touch.ended.or(Some(touch.at));
+        }
+    }
+
+    /// Sets every call still in progress that started by `at` to `Unknown`, and ends each
+    /// touch with no recorded end that started by `at` and still runs at `at`, at `at`, with
+    /// no badge: a call with no end record by its turn's end was refused or interrupted.
+    // ponytail: also ends a background subagent's call in flight at the boundary; scope it by
+    // agent if that shows.
+    fn end_turn(&mut self, at: u64) {
+        for line in &mut self.feed {
+            if line.outcome == Outcome::InProgress && line.at <= at {
+                line.outcome = Outcome::Unknown;
+            }
+        }
+
+        for touch in self.shimmer.values_mut() {
+            if touch.ended.is_none() && touch.at <= at && touch.is_running(at) {
+                touch.ended = Some(at);
+                touch.badge = None;
+            }
         }
     }
 
