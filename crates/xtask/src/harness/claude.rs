@@ -249,7 +249,7 @@ fn refused_shell_check(turn_env: TurnEnv<'_>) -> anyhow::Result<()> {
 /// [`refused_call`] judges: `Stop` is async, so the file and the turn end may land after
 /// `claude -p` exits.
 fn wait_for_turn_end(path: &Path, needle: &str) -> anyhow::Result<()> {
-    let waited = Instant::now();
+    let started = Instant::now();
     loop {
         let jsonl = if path.exists() {
             read_locked(path)?
@@ -261,7 +261,7 @@ fn wait_for_turn_end(path: &Path, needle: &str) -> anyhow::Result<()> {
             Refused::EndRecord(phase) => {
                 anyhow::bail!("the refused call naming {needle} sent a {phase:?} end record")
             }
-            Refused::NoCall | Refused::Open if waited.elapsed() <= TURN_END_WAIT => {
+            Refused::NoCall | Refused::Open if started.elapsed() <= TURN_END_WAIT => {
                 std::thread::sleep(TURN_END_POLL);
             }
             Refused::NoCall => {
