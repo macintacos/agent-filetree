@@ -89,15 +89,16 @@ kind any phase reported, and its `git_actions` every git action the phases named
 order first seen, so `git commit && git push` keeps both. `Family::truncated` records that
 the family's history was loaded without its older calls.
 
-Each row keeps one touch, from the call that last touched it: the call's id, the badge the
-call leaves there by the rule the badges fold with, its start, and its end. While the call
-runs its touch carries the badge it would leave, and a failed or denied call leaves none.
-Another call's record takes the row unless it is older than the touch, or it ends a call
-while the row's call still runs. A succeeded, failed or denied record ends every touch of
-its call at the record's time, and a Gap or a switch ends a running touch at its start. A
-touch whose call has not ended reads as ended `RIPPLE_CAP`, 2 minutes, after its start. A
-turn end ends the family's calls still running at its time, at that time and with no
-badge, and their feed lines read unknown.
+Each row keeps one touch per call, in `Family::touches`: its newest call's, and every
+older call's still running when the newest started, so a row two calls touch at once stays
+live until the last ends. A touch holds the call's id, the badge the call leaves there by
+the rule the badges fold with, its start, and its end. While the call runs its touch
+carries the badge it would leave, and a failed or denied call leaves none. A replayed
+start of a call that already finished adds no touch. A succeeded, failed or denied record
+ends every touch of its call at the record's time, and a Gap or a switch ends a running
+touch at its start. A touch whose call has not ended reads as ended `RIPPLE_CAP`, 2
+minutes, after its start. A turn end ends the family's calls still running at its time, at
+that time and with no badge, and their feed lines read unknown.
 
 ## OpenCode adapter
 
@@ -121,12 +122,13 @@ gate, which seeds sessions created in the gap and brings back the gap's calls.
 family; `Backfill::root()` names that top. `follow_session` sends `Released.backfill`
 before any of that family's live Activity, so the feed reads oldest first and the
 Backfill, longer than the store's refold window, `MARKS`, folds its badges in time order;
-its touches keep their recorded times, so only calls seconds old still shimmer. The gate
-de-duplicates only the live events it holds or sees after its release, so the store
-tolerates a repeated `(callId, phase)`: folding it again changes nothing. When
-`Released.truncated` is set, `follow_session` sends `follow::Followed::Truncated` with the
-family's root after the batch, `app/follow.rs` calls `Store::mark_truncated`, and the
-feed's title rule shows "older activity not loaded" while `Family::truncated` is set.
+its touches keep their recorded times, so only a call still running, or ended within its
+last pass, ripples. The gate de-duplicates only the live events it holds or sees after its
+release, so the store tolerates a repeated `(callId, phase)`: folding it again changes
+nothing. When `Released.truncated` is set, `follow_session` sends
+`follow::Followed::Truncated` with the family's root after the batch, `app/follow.rs`
+calls `Store::mark_truncated`, and the feed's title rule shows "older activity not loaded"
+while `Family::truncated` is set.
 
 The adapter splits each `shell` call with `shell::parse`. On success it hands the
 sub-commands, the exit status and the output to `shell::succeeded_activities`, which gives
@@ -370,8 +372,8 @@ in the last 5 s. It closes the folders activity opened once
 `[auto_collapse] delay_seconds` passes after the last call below them ends, by
 `Touch::ended_at`; a user fold change claims a folder for the user. Only a cursor the user
 placed keeps its folder open; one follow dragged there does not. The tree view patches
-`theme::shimmer_style` and the sheen over a lit row's name from `App::touches()`. The
-frame tick runs only while `App::is_animating(drawn_at)` finds a lit touch or a denied
+`theme::Ripple` over a touched row's icon and name from `App::touches()`. The frame tick
+runs only while `App::is_animating(drawn_at)` finds a touch that ripples or a denied
 edit's flash in the frame on screen, so the frame that clears them is always drawn, and
 one sleep wakes the loop at `App::next_collapse(now)`, so nothing runs while nothing is
 lit, flashing or waiting.
