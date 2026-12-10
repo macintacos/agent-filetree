@@ -18,8 +18,10 @@ Every colour is an ANSI slot, such as `Color::Cyan`, so the terminal's theme dra
   `SEARCH_MATCH`, `DIFF_HUNK` and `GUARDED`.
 - **Activity kinds:** `activity_color` gives each kind its colour, used by a feed line's
   kind glyph only.
-- **Ripples:** `ripple_color` gives a call's ripple colour: its badge's colour, and cyan
-  for a search, shell or other call, or one that failed or was denied.
+- **Ripples:** `ripple_color` gives a call's ripple colour: its badge's colour, and
+  `WORKING` for a search, shell or other call, or one that failed or was denied. Its light
+  uses each colour's bright variant (`bright`), and white where the head crosses the icon.
+- **Working:** `WORKING`, cyan, marks where the agent is working now.
 - **Badges:** `badge_color` gives each badge its colour, which a badged row's icon and
   name also rest in. Committed and pushed share the default text colour, so their glyphs
   tell them apart.
@@ -32,7 +34,8 @@ Every colour is an ANSI slot, such as `Color::Cyan`, so the terminal's theme dra
 
 ## Motion
 
-- **The ripple:** `Ripple` and `RIPPLE_PASS`, with `RIPPLE_CAP` from
+- **The ripple:** `RIPPLE_PASS` is how long the light takes to cross a row once; `Ripple`
+  gives each cell's style at a moment; nothing ripples past `RIPPLE_CAP`, from
   `agent_filetree_core`.
 
 ## Glyphs

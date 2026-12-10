@@ -13,6 +13,7 @@ use agent_filetree::theme;
 use agent_filetree::tree::{Fs, NodeId};
 use agent_filetree_core::{Family, Touch};
 use crossterm::event::{Event, KeyEventKind, MouseEventKind};
+use ratatui::style::Color;
 use serde::Deserialize;
 
 use super::{App, Flow, Notice};
@@ -79,19 +80,19 @@ pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
 }
 
 /// How long ago a touch at `at`, in epoch milliseconds, was at `now`; zero for one stamped later.
-pub fn touch_age(at: u64, now: SystemTime) -> Duration {
+fn touch_age(at: u64, now: SystemTime) -> Duration {
     now.duration_since(UNIX_EPOCH + Duration::from_millis(at))
         .unwrap_or_default()
 }
 
-/// `touch`'s ripple at `now`, coloured by the badge its call leaves. Its `rest` is `None`:
-/// the tree sets the row's resting colour.
-pub fn ripple_of(touch: &Touch, now: SystemTime) -> theme::Ripple {
+/// `touch`'s ripple at `now`, coloured by the badge its call leaves and handing back to
+/// `rest`.
+pub fn ripple_of(touch: &Touch, now: SystemTime, rest: Option<Color>) -> theme::Ripple {
     theme::Ripple {
         colour: theme::ripple_color(touch.badge),
         age: touch_age(touch.at, now),
         ran: Duration::from_millis(touch.ended_at().saturating_sub(touch.at)),
-        rest: None,
+        rest,
     }
 }
 
@@ -288,8 +289,10 @@ impl App {
             .shown_family()
             .into_iter()
             .flat_map(|family| in_root(&family.touches, self.root()))
-            .filter_map(|(path, row)| Some((path.clone(), row.iter().map(|touch| touch.at).max()?)))
-            .filter(|&(_, at)| is_followed(at, now))
+            .filter_map(|(path, row)| {
+                let at = row.iter().map(|touch| touch.at).max()?;
+                is_followed(at, now).then(|| (path.clone(), at))
+            })
             .collect();
 
         recent.sort_by_key(|&(_, at)| at);
@@ -299,14 +302,14 @@ impl App {
 
     // ponytail: scans the shown family's touches under the root each turn of the loop; keep a
     // newest-touch time in the store if a family's touched files ever make that slow.
-    /// Whether a shown touch under the root ripples at `now`.
     // ponytail: counts a hand-back pass every ripple may not need, so the tick can run up to
     // one `RIPPLE_PASS` past a ripple; read each row's resting colour if those frames matter.
+    /// Whether a shown touch under the root ripples at `now`.
     pub(super) fn any_lit(&self, now: SystemTime) -> bool {
         self.touches().is_some_and(|touches| {
             in_root(touches, self.root())
                 .flat_map(|(_, row)| row)
-                .any(|touch| ripple_of(touch, now).is_lit())
+                .any(|touch| ripple_of(touch, now, None).is_lit())
         })
     }
 

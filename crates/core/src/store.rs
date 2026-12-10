@@ -44,8 +44,8 @@ pub struct Store {
 pub struct Family {
     /// Each file's one badge.
     pub badges: BTreeMap<PathBuf, FileBadge>,
-    /// Each row's touches, one per call: its newest call's, and every older call's still
-    /// running when the newest started.
+    /// Each row's touches, one per call: one touch at its newest start (the earliest held),
+    /// and every older call's still running when the newest started.
     pub touches: BTreeMap<PathBuf, Vec<Touch>>,
     /// The newest calls, oldest first, at most [`FEED_LINES`].
     pub feed: VecDeque<FeedLine>,
@@ -141,8 +141,8 @@ pub struct FileBadge {
     pub at: u64,
 }
 
-/// A row's last touch: the call that touched it, from the call's first record of the row to
-/// its end. Times are epoch milliseconds.
+/// One call's touch of a row, from the call's first record of the row to its end. Times are
+/// epoch milliseconds.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Touch {
     /// When the call first touched the row.
@@ -455,6 +455,7 @@ impl Family {
         if activity.phase != Phase::Started {
             self.end_call(activity);
         }
+
         for path in &activity.paths {
             if let Some(row) = self.touches.get_mut(path) {
                 drop_ended(row);
@@ -580,10 +581,15 @@ fn set(badges: &mut BTreeMap<PathBuf, FileBadge>, path: &Path, at: u64, new: Bad
     badges.insert(path.to_path_buf(), FileBadge { badge, at });
 }
 
-/// Drops each of a row's touches that ended by its newest touch's start.
+/// Keeps a row's earliest-held touch at the newest start, and every touch still running then.
 fn drop_ended(row: &mut Vec<Touch>) {
     let newest = row.iter().map(|touch| touch.at).max().unwrap_or_default();
-    row.retain(|touch| touch.at == newest || touch.is_running(newest));
+    let mut kept_newest = false;
+    row.retain(|touch| {
+        let first_newest = touch.at == newest && !kept_newest;
+        kept_newest |= first_newest;
+        first_newest || touch.is_running(newest)
+    });
 }
 
 /// The outcome a finishing record sets; a started record sets none.

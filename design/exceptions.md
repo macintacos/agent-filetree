@@ -14,9 +14,10 @@ reviewer read the departure as intended.
   `?` alone, opening every key in a palette, and the title-row toggles show their key in a
   hover tip rather than on the control.
 - **Motion: the touch ripple outlasts `/taste`'s motion timings.** The default gives a
-  routine state change 150–300 ms. A ripple runs as long as its call runs, one
-  `theme::RIPPLE_PASS` a second, up to `RIPPLE_CAP`, because the user glances over from
-  the agent's pane and would miss a short flash.
+  routine state change 150–300 ms. A ripple runs as long as its call runs, one pass each
+  `theme::RIPPLE_PASS`, up to `RIPPLE_CAP`, and a quick call still lights for a full pass,
+  two when it hands back, because the user glances over from the agent's pane and would
+  miss a short flash.
 - **Meta strings: middle dots earned back.** The default refuses `A · B · C` meta strings
   as decorative chrome. The maintainer's own taste earns them back, and the header and
   branch row use them.

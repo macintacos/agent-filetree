@@ -67,20 +67,19 @@ guard-file examples and repo-key vectors.
 
 `src/store.rs` folds Activity into what the companion draws for each session family, keyed
 by root session id: a badge per file with the time the family last touched it, the feed of
-recent calls, and a touch per call on each row: its newest, and every older one still
-running when the newest started. A call's phases share one feed line, joined by call id. A
-call still in progress when the agent's events may have been lost, or when the companion
-shows another family, ends as unknown. A Gap from a dropped event stream ends calls; one
-for a commit whose files could not be read lost no events and ends none. A successful
-commit badges the files its Activity lists, and a successful push promotes the family's
-committed files to pushed. Records may arrive out of time order. A succeeded record older
-than one already folded refolds the family's badges in time order, within the newest
-`MARKS`, 64, succeeded records; badges of records that left that window stay as they were.
-A record older than the whole window folds alone, so a badge newer than that record keeps
-its own time. The feed keeps first-seen order. Folding a record again changes nothing, so
-a backfill can replay history the store already holds. The store keeps `FEED_LINES`, 500,
-feed lines per family and the `FAMILIES`, 20, most recently used families, and reads no
-clock.
+recent calls, and each row's touches, one per call. A call's phases share one feed line,
+joined by call id. A call still in progress when the agent's events may have been lost, or
+when the companion shows another family, ends as unknown. A Gap from a dropped event
+stream ends calls; one for a commit whose files could not be read lost no events and ends
+none. A successful commit badges the files its Activity lists, and a successful push
+promotes the family's committed files to pushed. Records may arrive out of time order. A
+succeeded record older than one already folded refolds the family's badges in time order,
+within the newest `MARKS`, 64, succeeded records; badges of records that left that window
+stay as they were. A record older than the whole window folds alone, so a badge newer than
+that record keeps its own time. The feed keeps first-seen order. Folding a record again
+changes nothing, so a backfill can replay history the store already holds. The store keeps
+`FEED_LINES`, 500, feed lines per family and the `FAMILIES`, 20, most recently used
+families, and reads no clock.
 
 A `FeedLine` takes its `agent_type` and `subagent` from the call's first record:
 `subagent` is the record's agent id, else its session id when the call ran in a child
@@ -89,16 +88,17 @@ kind any phase reported, and its `git_actions` every git action the phases named
 order first seen, so `git commit && git push` keeps both. `Family::truncated` records that
 the family's history was loaded without its older calls.
 
-Each row keeps one touch per call, in `Family::touches`: its newest call's, and every
-older call's still running when the newest started, so a row two calls touch at once stays
-live until the last ends. A touch holds the call's id, the badge the call leaves there by
-the rule the badges fold with, its start, and its end. While the call runs its touch
-carries the badge it would leave, and a failed or denied call leaves none. A replayed
-start of a call that already finished adds no touch. A succeeded, failed or denied record
-ends every touch of its call at the record's time, and a Gap or a switch ends a running
-touch at its start. A touch whose call has not ended reads as ended `RIPPLE_CAP`, 2
-minutes, after its start. A turn end ends the family's calls still running at its time, at
-that time and with no badge, and their feed lines read unknown.
+Each row keeps one touch per call, in `Family::touches`: one touch at its newest start
+(the earliest held), and every older call's still running when the newest started, so a
+row two calls touch at once stays live until the last ends. A touch holds the call's id,
+the badge the call leaves there by the rule the badges fold with, its start, and its end.
+While the call runs its touch carries the badge it would leave, and a failed or denied
+call leaves none. A replayed start of a call that already finished adds no touch. A
+succeeded, failed or denied record ends every touch of its call at the record's time, and
+a Gap or a switch ends a running touch at its start. A touch whose call has not ended
+reads as ended `RIPPLE_CAP`, 2 minutes, after its start. A turn end ends the family's
+calls still running at its time, at that time and with no badge, and their feed lines read
+unknown.
 
 ## OpenCode adapter
 
@@ -371,12 +371,13 @@ screen, unless the preview shows or `App::note_input` saw a key press, click or 
 in the last 5 s. It closes the folders activity opened once
 `[auto_collapse] delay_seconds` passes after the last call below them ends, by
 `Touch::ended_at`; a user fold change claims a folder for the user. Only a cursor the user
-placed keeps its folder open; one follow dragged there does not. The tree view patches
-`theme::Ripple` over a touched row's icon and name from `App::touches()`. The frame tick
-runs only while `App::is_animating(drawn_at)` finds a touch that ripples or a denied
-edit's flash in the frame on screen, so the frame that clears them is always drawn, and
-one sleep wakes the loop at `App::next_collapse(now)`, so nothing runs while nothing is
-lit, flashing or waiting.
+placed keeps its folder open; one follow dragged there does not. The tree view draws each
+row's newest lit touch from `App::touches()` as a `theme::Ripple` (built by
+`app::ripple_of`, which the frame tick shares) over its icon and name. The frame tick runs
+only while `App::is_animating(drawn_at)` finds a touch that ripples or a denied edit's
+flash in the frame on screen, so the frame that clears them is always drawn, and one sleep
+wakes the loop at `App::next_collapse(now)`, so nothing runs while nothing is lit,
+flashing or waiting.
 
 At startup `main.rs` reads `${XDG_CONFIG_HOME:-~/.config}/agent-filetree/config.toml`.
 Before logging or the terminal starts, it takes each feature's section from

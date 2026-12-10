@@ -179,7 +179,7 @@ fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
             badges: app.shown_family().map(|family| &family.badges),
             guards: app.guards(),
             flash: app.flashed(now),
-            shimmer: app.touches(),
+            touches: app.touches(),
         },
         area,
     );

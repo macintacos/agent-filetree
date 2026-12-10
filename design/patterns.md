@@ -22,13 +22,15 @@ A touched row's icon and name ripple ([Touch motion](#touch-motion)).
 
 ## Touch motion
 
-`theme::Ripple` and `draw_ripple` in `ui/tree_view.rs` draw it. A light crosses the icon
-and name once a `RIPPLE_PASS` while the call runs, at least once, finishing the pass in
-progress. The head is a two-cell block of the call's colour on the name's letters, white
-over the icon and the space after it, with a bright-variant cell and then a bold colour
-cell either side. The name is bold while the call runs. One more pass hands the name back
-when the ripple's colour differs from the resting colour. A row two calls touch at once
-ripples until the last ends. Nothing ripples `RIPPLE_CAP` after its start.
+`theme::Ripple` and `draw_ripple` in `ui/tree_view.rs` draw a touched row's ripple. A
+light crosses the icon and name once a `RIPPLE_PASS` while the call runs, at least once,
+finishing the pass in progress. The head is a two-cell block of the call's colour on the
+name's letters, white over the icon and the space after it, with a bright-variant cell and
+then a bold colour cell either side. The name is bold while the call runs. One more pass
+hands the name back when the ripple's colour differs from the resting colour. A row two
+calls touch at once ripples until the last ends. Nothing ripples `RIPPLE_CAP` after its
+start. On the cursor row the cursor inverts the ripple cell by cell, so the head draws
+un-reversed, a gap in the reversed bar.
 
 ## Badges
 

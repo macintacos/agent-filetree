@@ -1,4 +1,4 @@
-//! The store's fold: badges, feed and shimmer per session family, from the shared fixtures and
+//! The store's fold: badges, feed and touches per session family, from the shared fixtures and
 //! from records built here.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -950,7 +950,9 @@ fn a_touch_that_ended_before_a_newer_call_starts_is_dropped() {
 
 #[test]
 fn a_replayed_record_changes_no_touch() {
-    for records in [overlap(), drop_sequence()] {
+    let c1 = started_on_a("c1", 1);
+    let same_ms_handoff = vec![c1.clone(), ended(&c1, 2), started_on_a("c2", 2)];
+    for records in [overlap(), drop_sequence(), same_ms_handoff] {
         let mut store = fold(&records);
         let folded = row(&store, "/w/a").clone();
 
@@ -1002,6 +1004,7 @@ fn the_feed_stays_bounded_over_a_long_session() {
     assert_eq!(fam.feed.back().expect("line").call_id, "c49999");
     assert_eq!(fam.badges.len(), 50);
     assert_eq!(fam.touches.len(), 50);
+    assert!(fam.touches.values().all(|row| row.len() == 1));
 
     for i in 0..10_000 {
         store.apply(&record("r", &format!("u{i}"), Phase::Started));

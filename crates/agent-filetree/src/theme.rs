@@ -399,11 +399,14 @@ pub fn badge_color(badge: Badge) -> Color {
 /// How long a ripple's light takes to cross an icon and name once.
 pub const RIPPLE_PASS: Duration = Duration::from_secs(1);
 
-/// The colour a call's ripple runs in: its badge's colour, and cyan for a call that leaves
-/// none, such as a search, a shell command, or an edit that failed or was denied.
+/// The agent is working here now.
+pub const WORKING: Color = Color::Cyan;
+
+/// The colour a call's ripple runs in: its badge's colour, and [`WORKING`] for a call that
+/// leaves none, such as a search, a shell command, or an edit that failed or was denied.
 #[must_use]
 pub fn ripple_color(badge: Option<Badge>) -> Color {
-    badge.map_or(Color::Cyan, badge_color)
+    badge.map_or(WORKING, badge_color)
 }
 
 /// A touched row's ripple at one moment. A light crosses its icon and name once a
@@ -498,7 +501,8 @@ fn glow_style(colour: Color, glow: Glow) -> Style {
     }
 }
 
-/// The bright variant of a ripple colour; white for the default text colour.
+/// The bright variant of a ripple colour; white for any other colour, such as the default
+/// text colour.
 fn bright(colour: Color) -> Color {
     match colour {
         Color::Red => Color::LightRed,
@@ -740,11 +744,11 @@ mod tests {
     }
 
     #[test]
-    fn ripple_color_takes_the_badge_colour_or_cyan() {
+    fn ripple_color_takes_the_badge_colour_or_working() {
         for badge in BADGES {
             assert_eq!(ripple_color(Some(badge)), badge_color(badge), "{badge:?}");
         }
-        assert_eq!(ripple_color(None), Color::Cyan);
+        assert_eq!(ripple_color(None), WORKING);
     }
 
     #[test]

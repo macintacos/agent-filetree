@@ -46,7 +46,7 @@ pub struct TreeView<'a> {
     pub flash: Vec<&'a Path>,
     /// The shown family's touches by absolute path; `None` while the shimmer is off or no
     /// family shows.
-    pub shimmer: Option<&'a BTreeMap<PathBuf, Vec<Touch>>>,
+    pub touches: Option<&'a BTreeMap<PathBuf, Vec<Touch>>>,
 }
 
 impl Widget for TreeView<'_> {
@@ -65,7 +65,7 @@ impl Widget for TreeView<'_> {
             let row_area = Rect::new(area.x, y, area.width, 1);
 
             let resting = self.resting(row);
-            let line = self.name_line(row, resting);
+            let NameLine { line, run } = self.name_line(row, resting);
             buf.set_line(area.x, y, &line, name_width);
             if line.width() > usize::from(name_width) && name_width > 0 {
                 buf[(area.x + name_width - 1, y)].set_symbol(self.glyphs.ellipsis);
@@ -92,26 +92,12 @@ impl Widget for TreeView<'_> {
                 buf.set_style(dimmed_area, theme::DIMMED);
             }
             let path = self.tree.path(row.id);
-            let rest = resting
-                .and_then(|(_, name)| name.fg)
-                .unwrap_or(Color::Reset);
-            let ripple = self
-                .shimmer
-                .and_then(|touches| touches.get(&path))
-                .into_iter()
-                .flatten()
-                .map(|touch| {
-                    let ripple = theme::Ripple {
-                        rest: Some(rest),
-                        ..ripple_of(touch, self.now)
-                    };
-                    (touch.at, ripple)
-                })
-                .filter(|(_, ripple)| ripple.is_lit())
-                .max_by_key(|&(at, _)| at);
-            if let Some((_, ripple)) = ripple {
-                let name_area = Rect::new(area.x, y, name_width, 1);
-                draw_ripple(buf, self.icon_and_name(row, name_area), &ripple);
+            if let Some(ripple) = self.ripple(&path, rest_colour(resting)) {
+                draw_ripple(
+                    buf,
+                    run.within(Rect::new(area.x, y, name_width, 1)),
+                    &ripple,
+                );
             }
             if self.marks.contains(&path) {
                 buf.set_style(row_area, theme::MARKED);
@@ -120,8 +106,51 @@ impl Widget for TreeView<'_> {
                 buf.set_style(row_area, theme::GUARD_FLASH);
             }
             if index == self.cursor {
-                buf.set_style(row_area, theme::CURSOR_ROW);
+                invert(buf, row_area);
             }
+        }
+    }
+}
+
+/// Toggles [`theme::CURSOR_ROW`]'s modifiers on each cell of `area`, so a ripple's block
+/// head reads as a gap in the cursor's bar rather than vanishing into it.
+fn invert(buf: &mut Buffer, area: Rect) {
+    for position in area.positions() {
+        buf[position].modifier ^= theme::CURSOR_ROW.add_modifier;
+    }
+}
+
+/// The colour a row's name rests in: its resting name style's, else the default.
+fn rest_colour(resting: Option<(Style, Style)>) -> Color {
+    resting
+        .and_then(|(_, name)| name.fg)
+        .unwrap_or(Color::Reset)
+}
+
+/// A row's name line and where its icon and name sit in it.
+#[derive(Debug)]
+struct NameLine {
+    line: Line<'static>,
+    run: Run,
+}
+
+/// The cells of a name line a ripple may style, in cells from the line's start: the icon
+/// from `start`, the name from `name_at`, up to `end`.
+#[derive(Debug, Clone, Copy)]
+struct Run {
+    start: u16,
+    name_at: u16,
+    end: u16,
+}
+
+impl Run {
+    /// The run's cells in a line drawn at `name_area`, clamped to its width.
+    fn within(self, name_area: Rect) -> IconAndName {
+        let x = self.start.min(name_area.width);
+        let end = self.end.min(name_area.width);
+        IconAndName {
+            area: Rect::new(name_area.x + x, name_area.y, end - x, 1),
+            name_at: self.name_at - self.start,
         }
     }
 }
@@ -132,6 +161,18 @@ struct IconAndName {
     area: Rect,
     /// Where the name starts, in cells from `area`'s left.
     name_at: u16,
+}
+
+/// What a row's icon draws: the instruction mark, or any other glyph.
+#[derive(Debug, Clone, Copy)]
+enum Icon {
+    Instruction(&'static str),
+    Plain(&'static str),
+}
+
+/// The width of `spans` in cells.
+fn width(spans: &[Span]) -> u16 {
+    u16::try_from(spans.iter().map(Span::width).sum::<usize>()).unwrap_or(u16::MAX)
 }
 
 /// Styles each cell of `cells` as `ripple` lights it, leaving the cells it does not light.
@@ -147,35 +188,36 @@ fn draw_ripple(buf: &mut Buffer, cells: IconAndName, ripple: &theme::Ripple) {
 impl TreeView<'_> {
     /// The glyph a row's icon draws: an open or closed folder, a symlink, the instruction
     /// mark, or the file's icon.
-    fn icon(&self, row: &Row) -> &'static str {
+    fn icon(&self, row: &Row) -> Icon {
         let node = self.tree.node(row.id);
         match node.kind() {
-            Kind::Dir if node.is_expanded() => self.glyphs.folder_open,
-            Kind::Dir => self.glyphs.folder_closed,
-            Kind::Symlink { .. } => self.glyphs.symlink,
-            Kind::File if is_instruction_file(self.tree, row.id) => self.glyphs.instruction,
-            Kind::File => self.glyphs.file_icon(&printable(node.name())),
+            Kind::Dir if node.is_expanded() => Icon::Plain(self.glyphs.folder_open),
+            Kind::Dir => Icon::Plain(self.glyphs.folder_closed),
+            Kind::Symlink { .. } => Icon::Plain(self.glyphs.symlink),
+            Kind::File if is_instruction_file(self.tree, row.id) => {
+                Icon::Instruction(self.glyphs.instruction)
+            }
+            Kind::File => Icon::Plain(self.glyphs.file_icon(&printable(node.name()))),
         }
     }
 
-    /// Where `row`'s icon and name draw within `name_area`, clamped to its width.
-    fn icon_and_name(&self, row: &Row, name_area: Rect) -> IconAndName {
-        let width = |text: String| u16::try_from(Span::raw(text).width()).unwrap_or(u16::MAX);
-        let guides = width(format!("{} ", self.glyphs.guide).repeat(row.depth));
-        let name_at = width(format!("{} ", self.icon(row)));
-        let name = width(printable(self.tree.node(row.id).name()));
-
-        let x = guides.min(name_area.width);
-        let run = name_at.saturating_add(name).min(name_area.width - x);
-        IconAndName {
-            area: Rect::new(name_area.x + x, name_area.y, run, 1),
-            name_at,
-        }
+    /// The newest of `path`'s touches whose ripple still lights at `now`, handing back to
+    /// `rest`.
+    fn ripple(&self, path: &Path, rest: Color) -> Option<theme::Ripple> {
+        self.touches?
+            .get(path)?
+            .iter()
+            .filter_map(|touch| {
+                let ripple = ripple_of(touch, self.now, Some(rest));
+                ripple.is_lit().then_some((touch.at, ripple))
+            })
+            .max_by_key(|&(at, _)| at)
+            .map(|(_, ripple)| ripple)
     }
 
     /// Guides, icon, name, a lock on a guarded path and, for a symlink, its arrow and link
     /// text. The icon and name take `resting`'s styles, else their kind's.
-    fn name_line(&self, row: &Row, resting: Option<(Style, Style)>) -> Line<'static> {
+    fn name_line(&self, row: &Row, resting: Option<(Style, Style)>) -> NameLine {
         let node = self.tree.node(row.id);
         let name = printable(node.name());
         let mut spans = vec![Span::styled(
@@ -187,14 +229,22 @@ impl TreeView<'_> {
             _ => (Style::new(), Style::new()),
         });
 
-        let icon = self.icon(row);
-        if matches!(node.kind(), Kind::File) && is_instruction_file(self.tree, row.id) {
-            spans.push(Span::styled(icon, theme::INSTRUCTION.patch(icon_style)));
-            spans.push(Span::raw(" "));
-        } else {
-            spans.push(Span::styled(format!("{icon} "), icon_style));
+        let start = width(&spans);
+        match self.icon(row) {
+            Icon::Instruction(icon) => {
+                spans.push(Span::styled(icon, theme::INSTRUCTION.patch(icon_style)));
+                spans.push(Span::raw(" "));
+            }
+            Icon::Plain(icon) => spans.push(Span::styled(format!("{icon} "), icon_style)),
         }
+        let name_at = width(&spans);
         spans.extend(name_spans(&name, name_style, self.matcher));
+        let run = Run {
+            start,
+            name_at,
+            end: width(&spans),
+        };
+
         spans.extend(self.lock(row.id));
         if let Kind::Symlink { link, target } = node.kind() {
             spans.push(Span::raw(" "));
@@ -204,7 +254,10 @@ impl TreeView<'_> {
             ));
         }
 
-        Line::from(spans)
+        NameLine {
+            line: Line::from(spans),
+            run,
+        }
     }
 
     /// A space and the lock, bright for a row's own guard and muted under a guarded folder.
@@ -507,7 +560,7 @@ mod tests {
             badges: None,
             guards: None,
             flash: Vec::new(),
-            shimmer: None,
+            touches: None,
         }
     }
 
@@ -722,7 +775,7 @@ mod tests {
                 20,
                 TreeView {
                     badges: Some(&badges),
-                    shimmer: Some(&lit),
+                    touches: Some(&lit),
                     now: test_fs::now() + Duration::from_millis(ms),
                     cursor: usize::MAX,
                     ..bare(&tree, &rows, &marks)
@@ -1378,7 +1431,7 @@ mod tests {
             TreeView {
                 cursor: usize::MAX,
                 now,
-                shimmer: Some(touches),
+                touches: Some(touches),
                 ..bare(&tree, &rows, &marks)
             },
         )
@@ -1454,7 +1507,7 @@ mod tests {
             20,
             TreeView {
                 flash: vec![readme.as_path()],
-                shimmer: Some(&lit),
+                touches: Some(&lit),
                 now: test_fs::now() + Duration::from_millis(500),
                 cursor: usize::MAX,
                 ..bare(&tree, &rows, &marks)
@@ -1472,9 +1525,9 @@ mod tests {
         let rows = tree.visible_rows();
         let marks = Marks::default();
         let empty = BTreeMap::new();
-        let render = |shimmer| {
+        let render = |touches| {
             let view = TreeView {
-                shimmer,
+                touches,
                 now: test_fs::now() + Duration::from_millis(500),
                 ..bare(&tree, &rows, &marks)
             };
@@ -1520,7 +1573,7 @@ mod tests {
             20,
             TreeView {
                 badges,
-                shimmer: touches,
+                touches,
                 now: test_fs::now() + Duration::from_millis(ms),
                 cursor: usize::MAX,
                 ..bare(tree, rows, &marks)
@@ -1613,7 +1666,7 @@ mod tests {
                     repo: Some(&repo),
                     badges: Some(&badges),
                     guards: Some(&guards),
-                    shimmer: touches,
+                    touches,
                     now: test_fs::now() + Duration::from_millis(ms),
                     cursor: usize::MAX,
                     ..bare(&tree, &rows, &marks)
@@ -1737,10 +1790,7 @@ mod tests {
         let marks = Marks::default();
         let view = bare(&tree, &rows, &marks);
         let ghost = &rows[usize::from(y)];
-        assert_eq!(
-            view.resting(ghost).and_then(|(_, name)| name.fg),
-            Some(Color::Red)
-        );
+        assert_eq!(rest_colour(view.resting(ghost)), Color::Red);
     }
 
     /// `path`'s run as `records` ripple it on the badged fixture, `ms` after `NOW_MS`.
@@ -1765,7 +1815,7 @@ mod tests {
         let fg = |cells: &[ratatui::buffer::Cell]| cells.iter().map(|c| c.fg).collect::<Vec<_>>();
 
         let first = fg(&badged_run_at(&search, "modified.rs", 550));
-        assert!(first[..5].iter().all(|&c| c == Color::Cyan), "{first:?}");
+        assert!(first[..5].iter().all(|&c| c == theme::WORKING), "{first:?}");
         assert!(first[10..].iter().all(|&c| c == Color::Yellow), "{first:?}");
 
         let hand_back = fg(&badged_run_at(&search, "modified.rs", 1_550));
@@ -1774,7 +1824,7 @@ mod tests {
             "{hand_back:?}"
         );
         assert!(
-            hand_back[10..].iter().all(|&c| c == Color::Cyan),
+            hand_back[10..].iter().all(|&c| c == theme::WORKING),
             "{hand_back:?}"
         );
 
@@ -1803,7 +1853,7 @@ mod tests {
 
         let hand_back = badged_run_at(&failed, "image.png", 1_550);
         assert!(hand_back[..3].iter().all(|c| c.fg == Color::Reset));
-        assert!(hand_back[10..].iter().all(|c| c.fg == Color::Cyan));
+        assert!(hand_back[10..].iter().all(|c| c.fg == theme::WORKING));
 
         assert_eq!(
             badged_run_at(&failed, "image.png", 2_000),
@@ -1848,13 +1898,77 @@ mod tests {
 
         let both = colours(1_550);
         assert!(
-            both.contains(&Color::Cyan) && !both.contains(&Color::Yellow),
+            both.contains(&theme::WORKING) && !both.contains(&Color::Yellow),
             "{both:?}"
         );
         let older = colours(2_550);
         assert!(
-            older.contains(&Color::Yellow) && !older.contains(&Color::Cyan),
+            older.contains(&Color::Yellow) && !older.contains(&theme::WORKING),
             "{older:?}"
         );
+    }
+
+    #[test]
+    fn the_cursor_inverts_a_rippling_row() {
+        let tree = test_fs::fixture();
+        let rows = tree.visible_rows();
+        let marks = Marks::default();
+        let touches = folded_touches(&[call(
+            "c1",
+            "README.md",
+            test_fs::NOW_MS,
+            Phase::Started,
+            ActivityKind::Write,
+        )]);
+        let y = row_y(&tree, &rows, "README.md");
+        let buffer = draw(
+            40,
+            20,
+            TreeView {
+                touches: Some(&touches),
+                now: test_fs::now() + Duration::from_millis(550),
+                cursor: usize::from(y),
+                ..bare(&tree, &rows, &marks)
+            },
+        )
+        .backend()
+        .buffer()
+        .clone();
+        let reversed: Vec<_> = (0..40)
+            .map(|x| buffer[(x, y)].modifier.contains(Modifier::REVERSED))
+            .collect();
+
+        let (_, icon, _) = name_cells(&tree, &rows, "README.md");
+        let head = usize::from(icon) + 5..usize::from(icon) + 7;
+        for (x, &is_reversed) in reversed.iter().enumerate() {
+            assert_eq!(is_reversed, !head.contains(&x), "x={x}");
+        }
+    }
+
+    #[test]
+    fn a_long_touched_name_ripples_within_a_narrow_pane() {
+        let tree = test_fs::fixture();
+        let rows = tree.visible_rows();
+        let marks = Marks::default();
+        let touches = touches(&[
+            "a-file-name-longer-than-thirty-cells.txt",
+            "crates/core/lib.rs",
+        ]);
+
+        for width in 1..=24 {
+            for ms in [250, 550] {
+                draw(
+                    width,
+                    20,
+                    TreeView {
+                        glyphs: GlyphSet::Nerd.glyphs(),
+                        touches: Some(&touches),
+                        now: test_fs::now() + Duration::from_millis(ms),
+                        cursor: usize::MAX,
+                        ..bare(&tree, &rows, &marks)
+                    },
+                );
+            }
+        }
     }
 }
