@@ -10,14 +10,14 @@ Add new entries at the top, dated.
 
 - **Asked:** what the preview is for, which view it opens in, and how its diff looks. An
   interview with no mockups: the maintainer ruled them out once the diff became the user's
-  own diff tool.
+  own diff pager.
 - **Compared:** git's diff against only the agent's own changes, or the agent's hunks
   marked; diff first against the view last left on; a diff the companion draws against the
-  user's configured diff tool.
+  user's diff pager.
 - **Won:** the diff the user's git shows, drawn by the pager their git config names, such
-  as delta, in the preview and in inspect alike. Without one, the built-in diff stays as
-  it is. A file with changes opens in the diff view, and a file with none in the file
-  view; `d` still switches.
+  as delta, in the preview, and in the feed's inspect view once EXC-2617 adds it. Without
+  one, the built-in diff stays as it is. A file with changes opens in the diff view, and a
+  file with none in the file view; `d` still switches.
 - **Why:** the maintainer uses the preview "mostly checking what the agent changed in a
   file. if I want to view the file directly, I'll open it from there in my editor of
   choice", asked to "just show me the diff", and then said "the diff view should be

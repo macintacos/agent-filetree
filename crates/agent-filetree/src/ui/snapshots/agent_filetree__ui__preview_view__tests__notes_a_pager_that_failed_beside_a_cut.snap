@@ -7,4 +7,4 @@ expression: terminal.backend()
 "|@@ -1 +1 @@                                   |"
 "|+a                                            |"
 "|                                              |"
-"+--- delta timed out · first 1 MiB of the diff +"
+"+--- delta timed out - first 1 MiB of the diff +"

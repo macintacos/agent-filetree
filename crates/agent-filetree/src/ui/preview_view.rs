@@ -62,7 +62,8 @@ impl Widget for PreviewView<'_> {
                 let cut = truncated
                     .then(|| format!("first {} MiB of the diff", MAX_BYTES / (1024 * 1024)));
                 let notes: Vec<_> = pager_failed.iter().cloned().chain(cut).collect();
-                (!notes.is_empty()).then(|| format!(" {} ", notes.join(" · ")))
+                (!notes.is_empty())
+                    .then(|| format!(" {} ", notes.join(&format!(" {} ", self.glyphs.separator))))
             }
             Some(Content::Text {
                 truncated: Some(len),
@@ -85,7 +86,7 @@ impl Widget for PreviewView<'_> {
 
         let notice = match self.content {
             None => match self.drawing {
-                Some(pager) => format!("{pager}…"),
+                Some(pager) => format!("{pager}{}", self.glyphs.ellipsis),
                 None => return,
             },
             // ui::draw_preview draws the picture into the body.

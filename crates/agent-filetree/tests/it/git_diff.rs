@@ -352,6 +352,19 @@ fn a_patch_past_max_bytes_is_cut_at_a_line() {
 }
 
 #[test]
+fn an_untracked_file_cut_inside_a_long_line_patches_as_truncated() {
+    let repo = fixture_repo();
+    let dir = repo.path();
+    let bundle = format!("/* licence */\n{}\n", "x".repeat(MAX_BYTES * 2));
+    fs::write(dir.join("bundle.js"), bundle).unwrap();
+
+    let (text, truncated) = patch(&dir.join("bundle.js"));
+
+    assert!(text.len() < MAX_BYTES);
+    assert!(truncated);
+}
+
+#[test]
 fn a_patch_names_a_path_outside_a_repo_or_before_a_commit() {
     let outside = tempfile::tempdir().unwrap();
     let unborn = tempfile::tempdir().unwrap();

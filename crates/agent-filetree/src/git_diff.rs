@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use crate::git_status::{GitRunner, path_from, show_prefix};
 use crate::preview::{MAX_BYTES, Start, cut_at_max, read_start};
 
-/// What `d` shows for one path.
+/// The built-in diff of one path, shown when no diff pager draws it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RepoDiff {
     /// The path is in no git work tree.
@@ -181,6 +181,7 @@ pub fn read_patch(
     };
 
     let mut text = Vec::new();
+    let mut cut = false;
     for (path, change) in entries {
         if text.len() > MAX_BYTES {
             break;
@@ -191,7 +192,9 @@ pub fn read_patch(
 
         if change == Change::Untracked {
             let rel = path.strip_prefix(&prefix).unwrap_or(&path);
-            text.extend(untracked_patch(&dir.join(rel), &path, color));
+            let (added, file_cut) = untracked_patch(&dir.join(rel), &path, color);
+            text.extend(added);
+            cut |= file_cut;
             continue;
         }
         let from = match &change {
@@ -206,7 +209,7 @@ pub fn read_patch(
         }
     }
 
-    let truncated = cut_at_max(&mut text);
+    let truncated = cut_at_max(&mut text) || cut;
     Ok(Some(RepoPatch::Patch { text, truncated }))
 }
 
@@ -470,12 +473,13 @@ fn diff_index_args(path: &Path, from: Option<&Path>, color: PatchColor) -> Optio
 
 /// An untracked file's patch as `git diff --no-index /dev/null <file>` prints it, at `path`,
 /// less the `index` line, which needs the blob's hash; nothing past its header for a file
-/// that can't be read, isn't UTF-8, or isn't a regular file or a symlink.
+/// that can't be read, isn't UTF-8, or isn't a regular file or a symlink; and whether the
+/// file was cut.
 // ponytail: an added line takes git's default green whole; read `color.diff.*` and mark
 // whitespace errors if a pager ever shows the difference.
-fn untracked_patch(file: &Path, path: &Path, color: PatchColor) -> Vec<u8> {
+fn untracked_patch(file: &Path, path: &Path, color: PatchColor) -> (Vec<u8>, bool) {
     let name = path.to_string_lossy();
-    let meta = |text: &str| color.paint("1", text);
+    let meta = |text: &str| color.paint(META, text);
     let mode = match fs::symlink_metadata(file) {
         Ok(meta) if meta.is_symlink() => "120000",
         Ok(meta) if meta.permissions().mode() & 0o111 != 0 => "100755",
@@ -486,7 +490,8 @@ fn untracked_patch(file: &Path, path: &Path, color: PatchColor) -> Vec<u8> {
         meta(&format!("diff --git a/{name} b/{name}")),
         meta(&format!("new file mode {mode}")),
     ];
-    match untracked_body(file).0 {
+    let (body, cut) = untracked_body(file);
+    match body {
         Body::Binary => lines.push(format!("Binary files /dev/null and b/{name} differ")),
         Body::Lines(body) if !body.is_empty() => {
             lines.push(meta("--- /dev/null"));
@@ -498,17 +503,28 @@ fn untracked_patch(file: &Path, path: &Path, color: PatchColor) -> Vec<u8> {
 
     let mut text = lines.join("\n").into_bytes();
     text.push(b'\n');
-    text
+    (text, cut)
 }
+
+/// `color.diff.meta`'s default.
+const META: &str = "1";
+/// `color.diff.frag`'s default.
+const FRAG: &str = "36";
+/// `color.diff.new`'s default.
+const NEW: &str = "32";
+/// `color.diff.old`'s default.
+const OLD: &str = "31";
 
 /// One line of a new file's patch, painted as git paints it.
 fn new_file_line(line: &DiffLine, color: PatchColor) -> String {
     match line {
-        DiffLine::Hunk(text) => color.paint("36", text),
-        DiffLine::Added(text) if text.is_empty() => color.paint("32", "+"),
-        DiffLine::Added(text) => color.paint("32", "+") + &color.paint("32", text),
-        DiffLine::Deleted(text) => color.paint("31", "-") + &color.paint("31", text),
+        DiffLine::Hunk(text) => color.paint(FRAG, text),
+        DiffLine::Added(text) if text.is_empty() => color.paint(NEW, "+"),
+        DiffLine::Added(text) => color.paint(NEW, "+") + &color.paint(NEW, text),
+        DiffLine::Deleted(text) => color.paint(OLD, "-") + &color.paint(OLD, text),
         DiffLine::Context(text) => format!(" {text}"),
+        // A lone reset matches git's bytes, which
+        // `an_untracked_file_patches_as_git_diffs_a_new_file` compares.
         DiffLine::Note(text) => match color {
             PatchColor::Always => format!("{text}\x1b[m"),
             PatchColor::Never => text.clone(),

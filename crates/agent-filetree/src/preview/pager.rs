@@ -32,8 +32,9 @@ pub fn find(dir: &Path, git: GitRunner, git_pager: Option<&str>) -> Option<Strin
             .ok()
             .map(|out| String::from_utf8_lossy(&out).trim_end().to_owned())
     };
-    // `git config --get` exits 1 when the key is unset.
-    let pager_diff = read(&["config", "--get", "pager.diff"]);
+    // `git config --get` exits 1 when the key is unset; `bool-or-str` prints every boolean
+    // spelling, valueless included, as `true` or `false`.
+    let pager_diff = read(&["config", "--type=bool-or-str", "--get", "pager.diff"]);
     let git_var = match git_pager {
         Some(_) => None,
         None => read(&["var", "GIT_PAGER"]),
@@ -42,30 +43,21 @@ pub fn find(dir: &Path, git: GitRunner, git_pager: Option<&str>) -> Option<Strin
     choose(git_pager, pager_diff.as_deref(), git_var.as_deref()).map(str::to_owned)
 }
 
-/// [`find`]'s choice among the values it read; `pager_diff` is a boolean or a command.
+/// [`find`]'s choice among the values it read; `pager_diff` is `true`, `false` or a command.
 fn choose<'a>(
     git_pager: Option<&'a str>,
     pager_diff: Option<&'a str>,
     git_var: Option<&'a str>,
 ) -> Option<&'a str> {
-    let diff_command = match pager_diff.map(|value| (value, git_bool(value))) {
-        Some((_, Some(false))) => return None,
-        Some((command, None)) => Some(command),
-        Some((_, Some(true))) | None => None,
+    let diff_command = match pager_diff {
+        Some("false") => return None,
+        Some("true") | None => None,
+        Some(command) => Some(command),
     };
     let command = git_pager.or(diff_command).or(git_var)?;
 
     let shows_git_output = matches!(program(command), "" | "cat" | "less" | "more");
     (!shows_git_output).then_some(command)
-}
-
-/// A git boolean, as `pager.diff` may hold; `None` for anything else, such as a command.
-fn git_bool(value: &str) -> Option<bool> {
-    match value.to_ascii_lowercase().as_str() {
-        "true" | "yes" | "on" | "1" => Some(true),
-        "false" | "no" | "off" | "0" => Some(false),
-        _ => None,
-    }
 }
 
 /// The program a shell command runs first, without its folder, past a leading `exec` and
@@ -180,32 +172,33 @@ impl Pager {
             });
 
             let (mut output, mut status) = (None, None);
-            // Only before the pager is reaped, when its group id can't belong to another.
-            let kill = |status: &Option<ExitStatus>| {
-                if status.is_none() {
+            // Only while the pager is unreaped or a member still holds stdout open, when its
+            // group id can't belong to another.
+            let kill = |output: &Option<Drawn>, status: &Option<ExitStatus>| {
+                if output.is_none() || status.is_none() {
                     let _ = killpg(group, Signal::SIGKILL);
                 }
             };
             while output.is_none() || status.is_none() {
                 if stop() {
-                    kill(&status);
+                    kill(&output, &status);
                     return Ok(None);
                 }
                 if (self.now)() >= deadline {
-                    kill(&status);
+                    kill(&output, &status);
                     return Err(PagerError::TimedOut { name: name() });
                 }
                 match incoming.recv_timeout(POLL) {
                     Ok(Report::Read(read)) => {
                         let mut bytes = read.map_err(io_error)?;
                         let truncated = cut_at_max(&mut bytes);
-                        if truncated {
-                            kill(&status);
-                        }
                         output = Some(Drawn {
                             output: bytes,
                             truncated,
                         });
+                        if truncated {
+                            kill(&output, &status);
+                        }
                     }
                     Ok(Report::Exited(exited)) => status = Some(exited.map_err(io_error)?),
                     // Neither sender hangs up before it reports.
@@ -289,12 +282,8 @@ mod tests {
 
     #[test]
     fn a_boolean_pager_diff_turns_the_pager_on_or_off() {
-        for on in ["true", "yes", "on", "1", "TRUE"] {
-            assert_eq!(choose(None, Some(on), Some("delta")), Some("delta"), "{on}");
-        }
-        for off in ["false", "no", "off", "0"] {
-            assert_eq!(choose(None, Some(off), Some("delta")), None, "{off}");
-        }
+        assert_eq!(choose(None, Some("true"), Some("delta")), Some("delta"));
+        assert_eq!(choose(None, Some("false"), Some("delta")), None);
     }
 
     #[test]
@@ -355,6 +344,20 @@ mod tests {
 
         assert_matches!(error, PagerError::TimedOut { .. });
         assert_eq!(error.to_string(), "sleep timed out");
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_pager_child_holding_output_past_its_exited_leader_is_killed() {
+        let orphaning = Pager {
+            timeout: Duration::from_millis(100),
+            ..pager("sleep 30 &")
+        };
+        let started = Instant::now();
+
+        let error = orphaning.draw(b"a\n", 40, &|| false).unwrap_err();
+
+        assert_matches!(error, PagerError::TimedOut { .. });
         assert!(started.elapsed() < Duration::from_secs(10));
     }
 

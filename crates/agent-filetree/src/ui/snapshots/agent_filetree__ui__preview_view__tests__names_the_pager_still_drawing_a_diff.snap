@@ -3,7 +3,7 @@ source: crates/agent-filetree/src/ui/preview_view.rs
 expression: terminal.backend()
 ---
 "+ main.rs ------------------------------- diff +"
-"|delta…                                        |"
+"|delta~                                        |"
 "|                                              |"
 "|                                              |"
 "|                                              |"

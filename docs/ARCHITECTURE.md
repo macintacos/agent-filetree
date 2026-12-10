@@ -422,41 +422,16 @@ beside file jobs but reads each diff again, since a diff changes when the index 
 moves. `src/preview/diff.rs` styles the result, and a git read of the root reloads a shown
 diff.
 
-Diff pager: `preview::DiffReader` is the one way to read a diff for the screen, so inspect
-reuses it. `src/preview/pager.rs` finds the pager `git diff` would run, the first of these
-that applies:
-
-1. None, when `pager.diff` is false.
-2. The companion's `GIT_PAGER`, passed in because `run_git` strips `GIT_*`.
-3. `pager.diff`, when it holds a command; `true` falls through.
-4. `git var GIT_PAGER`, which prints `core.pager`, `PAGER` or git's default.
-
-`less`, `more` and `cat` count as none, even behind a leading `exec` or `VAR=value` word.
-`git_diff::read_patch` builds the unified diff `git diff HEAD` would hand it, with
-plumbing. It writes an untracked file's patch from disk. It colours the diff when
-`color.diff` would colour it for a pager, and cuts it at 1 MiB. The pager runs under
-`sh -c` in its own process group, with `COLUMNS` set to the preview body's width. That
-width is an `Arc<AtomicU16>` the draw writes and each job reads when its pager runs, and a
-resize asks for the shown diff again. Stdin is fed from a thread, stdout is capped at 1
-MiB, and stderr is discarded. The whole group is killed on cancel, on `PAGER_TIMEOUT` (5
-seconds, beside the pager so the docs gate covers it), or past the cap. Once a diff read
-has run 300 ms, the worker sends an `Outcome::Drawing` naming the pager ahead of the
-diff's `Outcome::Loaded`, and the app names the pager only while the preview waits on that
-diff. The 300 ms and the timeout run on the clock `main` hands `DiffReader::new`, which
-passes it on to the `Pager`, so tests can supply a fake one. The reader keeps its last
-draw, or the built-in diff a pager that failed left, with the path, command, width and
-patch bytes it came from. Each job's `Reading` says whether it opens a node or refreshes
-the diff on screen, as `App::refresh_diff` does on a git read or a resize. Only a refresh
-reuses the last draw, and only while all four match, so the refresh a git read asks for
-doesn't run the pager again, even one that failed. A node opened anew runs the pager,
-which picks up what else its output depends on, such as the terminal's appearance. The
-exception is a path the pager timed out on: the reader remembers each one and never runs
-that pager on it again, so a hung pager doesn't run on every git read while other paths
-still use it. `src/preview/ansi.rs` parses the output with `anstyle-parse` and keeps only
-SGR (Select Graphic Rendition) colours and styles, plus erase-to-line-end as a background
-filling the row. Every other escape is dropped and control characters are made inert. A
-pager that fails or times out leaves the built-in diff, with the pager named in
-`Content::Diff`'s `pager_failed`.
+Diff pager: `preview::DiffReader` is the one way to read a diff for the screen; the feed's
+inspect view (EXC-2617) will reuse it. It runs `pager::find` (`src/preview/pager.rs`),
+which finds the pager `git diff` would run, in the order `docs/keys.md` § The preview
+gives; `git_diff::read_patch`, which builds the patch with plumbing; `Pager::draw`; and
+`ansi::lines` (`src/preview/ansi.rs`), which keeps only SGR (Select Graphic Rendition)
+colours and styles and drops every other escape. With no pager, or one that fails or times
+out, it falls back to `git_diff::read`'s built-in diff. Each job says whether it opens a
+node or refreshes the diff on screen: only a refresh reuses the last draw, while its path,
+command, width and patch bytes all match, so a git read doesn't rerun the pager. A path
+the pager timed out on is remembered, and that pager never runs on it again.
 
 Name search: `app/search.rs` owns the `/` prompt and its matches. Each query change
 cancels the last walk and queues a `SearchJob` tagged with a new generation; `Searcher`

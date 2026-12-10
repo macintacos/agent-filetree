@@ -29,7 +29,9 @@ const SLOW: Duration = Duration::from_millis(300);
 pub struct Watch<'a> {
     /// Returns true once the read should stop.
     pub stop: &'a dyn Fn() -> bool,
-    /// Hears the pager's name, once, when the read is still running [`SLOW`] after it began.
+    /// Hears the pager's name, once, when the read is still running [`SLOW`] after it began;
+    /// checked only when the read polls `stop`: per file while reading the patch, every 20 ms
+    /// while drawing.
     pub slow: &'a dyn Fn(&str),
 }
 
@@ -85,13 +87,19 @@ pub struct DiffReader {
     last: Option<LastDraw>,
 }
 
-/// The diff a pager's run left, and what it was drawn from.
-#[derive(Debug)]
-struct LastDraw {
+/// What a pager's run drew from.
+#[derive(Debug, PartialEq, Eq)]
+struct DrawnFrom {
     path: PathBuf,
     command: String,
     width: u16,
     patch: Vec<u8>,
+}
+
+/// The diff a pager's run left, and what it was drawn from.
+#[derive(Debug)]
+struct LastDraw {
+    from: DrawnFrom,
     content: Arc<Content>,
 }
 
@@ -158,17 +166,19 @@ impl DiffReader {
             })));
         }
 
+        let from = DrawnFrom {
+            path: path.to_path_buf(),
+            command: pager.command.clone(),
+            width,
+            patch: text,
+        };
         if reading == Reading::Refresh
-            && let Some(last) = &self.last
-            && last.path == path
-            && last.command == pager.command
-            && last.width == width
-            && last.patch == text
+            && let Some(last) = self.last.as_ref().filter(|last| last.from == from)
         {
             return Some(Arc::clone(&last.content));
         }
 
-        let content = match pager.draw(&text, width, &stop) {
+        let content = match pager.draw(&from.patch, width, &stop) {
             Ok(drawn) => {
                 let drawn = drawn?;
                 Arc::new(Content::Diff {
@@ -181,17 +191,13 @@ impl DiffReader {
                 tracing::warn!(error = ?error, path = %path.display(), "drawing the diff");
                 if matches!(error, PagerError::TimedOut { .. }) {
                     self.timed_out.insert(timed_out);
-                    return self.built_in(path, Some(error.to_string()), watch.stop);
                 }
                 self.built_in(path, Some(error.to_string()), watch.stop)?
             }
         };
 
         self.last = Some(LastDraw {
-            path: path.to_path_buf(),
-            command: pager.command,
-            width,
-            patch: text,
+            from,
             content: Arc::clone(&content),
         });
         Some(content)

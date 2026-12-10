@@ -1,5 +1,6 @@
-//! Showing and hiding the preview, keeping it on the node under the tree cursor, switching
-//! it to that node's git diff, and moving the keys between the tree and the preview.
+//! Showing and hiding the preview, keeping it on the node under the tree cursor, opening
+//! each node in its diff or file view by its git status, `d` switching between them, and
+//! moving the keys between the tree and the preview.
 
 use std::fmt;
 use std::num::NonZeroUsize;

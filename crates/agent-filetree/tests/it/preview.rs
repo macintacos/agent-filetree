@@ -398,6 +398,38 @@ fn pager_diff_false_turns_off_the_git_pager_too() {
     assert_eq!(diff_lines(&content)[0], "M README.md");
 }
 
+#[test]
+fn a_valueless_pager_diff_pages_through_the_core_pager() {
+    let (repo, readme) = edited_repo();
+    assert!(
+        git(repo.path(), &["config", "core.pager", "sed s/^/core:/"])
+            .status
+            .success()
+    );
+    let config = repo.path().join(".git/config");
+    let mut text = fs::read_to_string(&config).unwrap();
+    text.push_str("[pager]\n\tdiff\n");
+    fs::write(&config, text).unwrap();
+
+    let content = read_diff(&mut reader(None), &readme);
+
+    assert!(diff_lines(&content)[0].starts_with("core:"), "{content:?}");
+}
+
+#[test]
+fn an_empty_pager_diff_turns_off_the_git_pager_too() {
+    let (repo, readme) = edited_repo();
+    assert!(
+        git(repo.path(), &["config", "pager.diff", ""])
+            .status
+            .success()
+    );
+
+    let content = read_diff(&mut reader(Some("sed s/^/x/")), &readme);
+
+    assert_eq!(diff_lines(&content)[0], "M README.md");
+}
+
 /// The fixture repo with `README.md` edited, and a pager that logs each run to a file in
 /// `.git` before running `then`.
 fn counted_pager(then: &str) -> (tempfile::TempDir, PathBuf, PathBuf, String) {

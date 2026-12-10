@@ -88,9 +88,9 @@ node git reports changed opens in it, and any other node in the file view. `d` s
 the node on screen between the two. _Avoid_: Diff mode, diff pane (Pane is already a
 term), git view
 
-**Diff pager**: The pager `git diff` would run (`GIT_PAGER`, `pager.diff`, `core.pager`,
-`PAGER`), which draws the diff view. `less`, `more` and `cat` count as none. _Avoid_: diff
-tool, external diff (`diff.external` is a different git setting)
+**Diff pager**: The pager `git diff` would run, which draws the diff view; `less`, `more`
+and `cat` count as none. _Avoid_: diff tool, external diff (`diff.external` is a different
+git setting)
 
 **Active region**: The tree, the preview or the entered feed, whichever the Move keys act
 on. _Avoid_: Focus (Focus is already a term), active pane, current window
