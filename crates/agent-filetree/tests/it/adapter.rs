@@ -501,10 +501,10 @@ fn search_call(tool: &str, input: &Value, end: Option<(&str, Value)>) -> Vec<Act
         json!({"created": 3, "type": "session.tool.called", "location": location,
                "data": {"sessionID": "ses_search", "id": "call_search", "input": input}}),
     ];
-    if let Some((kind, mut data)) = end {
+    if let Some((end_type, mut data)) = end {
         data["sessionID"] = json!("ses_search");
         data["id"] = json!("call_search");
-        events.push(json!({"created": 4, "type": kind, "location": location, "data": data}));
+        events.push(json!({"created": 4, "type": end_type, "location": location, "data": data}));
     }
 
     let mut adapter = Adapter::default();
@@ -592,7 +592,7 @@ fn a_search_success_still_names_the_found_files() {
 
 #[test]
 fn a_search_failure_names_its_root() {
-    for (kind, message, phase) in [
+    for (error_type, message, phase) in [
         ("unknown", "boom", Phase::Failed),
         ("permission.rejected", "no", Phase::Denied),
     ] {
@@ -601,14 +601,14 @@ fn a_search_failure_names_its_root() {
             &json!({"pattern": "x", "path": "src"}),
             Some((
                 "session.tool.failed",
-                json!({"error": {"type": kind, "message": message}}),
+                json!({"error": {"type": error_type, "message": message}}),
             )),
         );
 
         assert_eq!(
             phases_and_path_strings(&activity).last(),
             Some(&(phase, vec!["/work/control/sandbox/src"])),
-            "{kind}"
+            "{error_type}"
         );
     }
 }
