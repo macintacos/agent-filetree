@@ -1,6 +1,7 @@
 //! Maps one Claude Code hook payload to Activity through each event module's handlers, asks
 //! its gates for a permission decision, and appends the Activity, and the turn end a `Stop` or
-//! `UserPromptSubmit` marks, to the session's file.
+//! `UserPromptSubmit` marks, to the session's file as session lines. `turn` is the one event
+//! module outside the `MODULES` and `GATES` tables, because a turn end is not Activity.
 
 mod guard;
 mod tool;
@@ -9,12 +10,12 @@ mod turn;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use agent_filetree_core::Activity;
+use agent_filetree_core::{Activity, SessionLine};
 use anyhow::Context;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Line, Opened, SessionId};
+use super::{Opened, SessionId};
 use crate::git_status::GitRunner;
 use crate::guards::decide::{Decision, Effect};
 
@@ -105,8 +106,9 @@ pub struct Handled {
 const GATES: &[&[Gate]] = &[guard::GATES];
 
 /// Parses `input` as a hook payload, asks its event's gates for a decision, and appends the
-/// Activity (then the gate's) to its session's file under `env.state_home`, pruning stale
-/// files on creating one. The decision is returned even when the append fails.
+/// Activity (then the gate's, then the turn end a `Stop` or `UserPromptSubmit` marks) to its
+/// session's file under `env.state_home`, pruning stale files on creating one. The decision is
+/// returned even when the append fails.
 #[must_use]
 pub fn handle(input: &[u8], env: &Env) -> Handled {
     let payload: Payload = match serde_json::from_slice(input).context("reading the hook payload") {
@@ -132,9 +134,9 @@ pub fn handle(input: &[u8], env: &Env) -> Handled {
         render(&payload.hook_event_name, &verdict.decision)
     });
 
-    let lines: Vec<Line> = activities
+    let lines: Vec<SessionLine> = activities
         .into_iter()
-        .map(|activity| Line::Activity(Box::new(activity)))
+        .map(SessionLine::from)
         .chain(turn::line(&payload, at))
         .collect();
 
@@ -163,7 +165,7 @@ fn render(event: &str, decision: &Decision) -> String {
 
 /// Appends `lines` to the payload's session file; no line writes nothing and needs no state
 /// home.
-fn record(payload: &Payload, lines: &[Line], env: &Env) -> anyhow::Result<()> {
+fn record(payload: &Payload, lines: &[SessionLine], env: &Env) -> anyhow::Result<()> {
     if lines.is_empty() {
         return Ok(());
     }

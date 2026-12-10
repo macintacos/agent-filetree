@@ -17,8 +17,8 @@ session's root. _Avoid_: Selection, current session
 between two times were lost, such as during a reconnect, or a commit's files could not be
 read. _Avoid_: Disconnect, missed events
 
-**Turn end**: A signal that a session's turn ended, so a call it still ran then will send
-no end record.
+**Turn end**: A signal that a session's turn ended, so a call it still ran then is taken
+to have ended. _Avoid_: Turn boundary, stop
 
 **Adapter**: The per-agent code that turns one agent's events into Activity, Gap and Turn
 end for the core. Focus comes from the agent's Reporter instead. _Avoid_: Driver,
@@ -55,7 +55,7 @@ starts working. _Avoid_: standalone mode
 URL, version and password, which the companion reads to find it. _Avoid_: Registration
 file, config file
 
-**Session file**: The JSONL file of one Claude Code session's Activity, at
+**Session file**: The JSONL file of one Claude Code session's Activity and turn ends, at
 `<state>/agent-filetree/claude/<session_id>.jsonl`, which the hook appends to and the
 Claude Code follower reads. _Avoid_: Session log, activity file
 

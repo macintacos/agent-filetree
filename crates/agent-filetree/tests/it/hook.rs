@@ -279,10 +279,7 @@ fn session_lines(state: &Path, session: &str) -> Vec<Value> {
     let id = SessionId::try_from(session.to_owned()).unwrap();
     let written = fs::read_to_string(session_file(&sessions_dir(state), &id)).unwrap();
 
-    written
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect()
+    lines(&written).collect()
 }
 
 #[test]

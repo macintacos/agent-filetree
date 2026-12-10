@@ -7,12 +7,12 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use agent_filetree_core::{Activity, Focus};
+use agent_filetree_core::{Activity, Focus, SessionLine};
 use tokio::sync::mpsc::{self, error::SendError};
 use tokio::task::spawn_blocking;
 use tokio::time::MissedTickBehavior;
 
-use crate::claude::{Line, SessionId, session_file};
+use crate::claude::{SessionId, session_file};
 use crate::follow::{self, ConnectionState, Followed, Target};
 
 /// How often the followed session file is checked for new lines.
@@ -39,8 +39,8 @@ type Sent = Result<(), SendError<Followed>>;
 
 /// Follows the session the Focus names, tailing its session file, until `out` or the Focus
 /// closes. Sends `Target` per Focus, `Connection(Tailing | NoSessionFile)` on change, each
-/// read's Activity sorted by `at`, then `TurnEnded` for each turn end it read, and `Truncated`
-/// after a capped attach. A Focus with no session drops the tail.
+/// read's Activity sorted by `at`, then one `TurnEnds` holding the turn ends it read, if any,
+/// and `Truncated` after a capped attach. A Focus with no session drops the tail.
 pub async fn follow_session(config: FollowConfig, out: mpsc::Sender<Followed>) {
     Follower {
         config,
@@ -117,9 +117,9 @@ impl Follower {
         self.report(ConnectionState::Tailing).await?;
 
         follow::forward(&self.out, &root, read.batch, self.config.commit_files).await?;
-        for at in read.turn_ends {
-            let root = root.clone();
-            self.out.send(Followed::TurnEnded { root, at }).await?;
+        if !read.turn_ends.is_empty() {
+            let (root, ats) = (root.clone(), read.turn_ends);
+            self.out.send(Followed::TurnEnds { root, ats }).await?;
         }
         if read.truncated {
             self.out.send(Followed::Truncated(root)).await?;
@@ -283,8 +283,8 @@ fn read_from(path: &Path, offset: u64) -> io::Result<Option<Chunk>> {
 }
 
 /// Appends `bytes` to `partial` and parses each complete line, leaving the unterminated rest
-/// in `partial`. A line that is neither an Activity nor a turn end is skipped.
-fn complete_lines(partial: &mut Vec<u8>, bytes: &[u8]) -> Vec<Line> {
+/// in `partial`. A line that is not a [`SessionLine`] is skipped.
+fn complete_lines(partial: &mut Vec<u8>, bytes: &[u8]) -> Vec<SessionLine> {
     partial.extend_from_slice(bytes);
     let Some(end) = partial.iter().rposition(|&byte| byte == b'\n') else {
         return Vec::new();
@@ -298,7 +298,7 @@ fn complete_lines(partial: &mut Vec<u8>, bytes: &[u8]) -> Vec<Line> {
         .filter_map(|line| {
             serde_json::from_slice(line)
                 .inspect_err(|error| {
-                    tracing::warn!(%error, "skipping a session file line the hook didn't write");
+                    tracing::warn!(%error, "skipping a session file line it can't read");
                 })
                 .ok()
         })
@@ -306,13 +306,13 @@ fn complete_lines(partial: &mut Vec<u8>, bytes: &[u8]) -> Vec<Line> {
 }
 
 /// `lines` split into their Activity and their turn ends' `at`, each in file order.
-fn split(lines: Vec<Line>) -> (Vec<Activity>, Vec<u64>) {
+fn split(lines: Vec<SessionLine>) -> (Vec<Activity>, Vec<u64>) {
     let mut activity = Vec::new();
     let mut turn_ends = Vec::new();
     for line in lines {
         match line {
-            Line::Activity(one) => activity.push(*one),
-            Line::TurnEnded(end) => turn_ends.push(end.at),
+            SessionLine::Activity(one) => activity.push(*one),
+            SessionLine::TurnEnded(end) => turn_ends.push(end.at),
         }
     }
 
@@ -387,7 +387,7 @@ mod tests {
         activities.iter().flat_map(line).collect()
     }
 
-    fn activities(lines: Vec<Line>) -> Vec<Activity> {
+    fn activities(lines: Vec<SessionLine>) -> Vec<Activity> {
         split(lines).0
     }
 

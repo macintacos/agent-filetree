@@ -635,6 +635,35 @@ fn folding_a_turn_end_twice_changes_nothing() {
 }
 
 #[test]
+fn refolding_a_turn_end_and_its_call_changes_nothing() {
+    let started = started_write("r", "c1", "/w/a", 1);
+    let mut store = fold(std::slice::from_ref(&started));
+    store.turn_ended("r", 5);
+    let shimmer = family(&store).shimmer.clone();
+
+    store.apply(&started);
+    store.turn_ended("r", 5);
+
+    assert_eq!(family(&store).shimmer, shimmer);
+}
+
+#[test]
+fn a_started_record_after_its_calls_end_adds_no_badge() {
+    let started = started_write("r", "c1", "/w/a", 1);
+
+    let store = fold(&[
+        Activity {
+            phase: Phase::Failed,
+            at: 3,
+            ..started.clone()
+        },
+        started,
+    ]);
+
+    assert_eq!(touch_of(&store, "r", "/w/a").badge, None);
+}
+
+#[test]
 fn a_session_switch_ends_the_left_familys_running_touches() {
     let mut store = Store::default();
     store.show("a");

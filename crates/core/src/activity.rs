@@ -1,6 +1,7 @@
 //! Activity, one phase of one tool call, and Gap, the signal that events between two times may
 //! have been lost or a commit's files could not be read; and `TurnEnded`, the signal that a
-//! session's turn ended, so a call it still ran then will send no end record.
+//! session's turn ended, so a call it still ran then is taken as refused or interrupted; and
+//! `SessionLine`, one line of a session file.
 
 use std::path::{Path, PathBuf};
 
@@ -139,10 +140,32 @@ pub struct Gap {
     pub to: u64,
 }
 
-/// A session's turn ended: a call it still ran then sent no end record, and never will.
+/// A session's turn ended: a call it still ran then is taken as refused or interrupted, though a
+/// late end record still wins.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TurnEnded {
     /// When, in epoch milliseconds.
     #[serde(rename = "turnEndedAt")]
     pub at: u64,
+}
+
+/// One line of a session file. Untagged: a line is a turn end exactly when it carries
+/// `turnEndedAt`, which no Activity has.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum SessionLine {
+    Activity(Box<Activity>),
+    TurnEnded(TurnEnded),
+}
+
+impl From<Activity> for SessionLine {
+    fn from(activity: Activity) -> Self {
+        Self::Activity(Box::new(activity))
+    }
+}
+
+impl From<TurnEnded> for SessionLine {
+    fn from(end: TurnEnded) -> Self {
+        Self::TurnEnded(end)
+    }
 }

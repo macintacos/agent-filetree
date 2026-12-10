@@ -66,8 +66,10 @@ pub(super) fn followed(app: &mut App, followed: Followed, fs: &impl Fs) -> Flow 
             },
             fs,
         ),
-        Followed::TurnEnded { root, at } => {
-            app.store.turn_ended(&root, at);
+        Followed::TurnEnds { root, ats } => {
+            for at in ats {
+                app.store.turn_ended(&root, at);
+            }
             Flow::Redraw
         }
         Followed::Truncated(root) => {
@@ -249,9 +251,9 @@ mod tests {
 
         let flow = follow(
             &mut app,
-            Followed::TurnEnded {
+            Followed::TurnEnds {
                 root: "ses_a".into(),
-                at,
+                ats: vec![at],
             },
         );
 

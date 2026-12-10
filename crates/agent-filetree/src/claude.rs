@@ -1,4 +1,4 @@
-//! The per-session files of lines Claude Code's hook writes and the companion follows;
+//! The per-session files of [`SessionLine`]s Claude Code's hook writes and the companion follows;
 //! [`follower`] tails the file of the session the pane's Focus names; [`context`] writes the
 //! context file the plugin's mod adds to each turn.
 
@@ -12,8 +12,8 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use agent_filetree_core::{Activity, TurnEnded};
-use serde::{Deserialize, Serialize};
+use agent_filetree_core::SessionLine;
+use serde::Deserialize;
 
 /// How long a session file may go untouched before `prune` deletes it.
 const STALE_AFTER: Duration = Duration::from_hours(7 * 24);
@@ -79,21 +79,13 @@ pub fn context_file(dir: &Path, session: &SessionId) -> PathBuf {
     dir.join(format!("{}.context", session.as_str()))
 }
 
-/// One line of a session file.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum Line {
-    Activity(Box<Activity>),
-    TurnEnded(TurnEnded),
-}
-
-/// Appends each of `lines` as one JSON line under an exclusive lock, one `write_all` per
-/// line; creates `dir` at mode 0700 and the file at 0600.
+/// Appends each of `lines` as one JSON session line under an exclusive lock, one `write_all`
+/// per line; creates `dir` at mode 0700 and the file at 0600.
 ///
 /// # Errors
 ///
 /// Any I/O or serialization error.
-pub fn append<L: Serialize>(dir: &Path, session: &SessionId, lines: &[L]) -> io::Result<Opened> {
+pub fn append(dir: &Path, session: &SessionId, lines: &[SessionLine]) -> io::Result<Opened> {
     DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
 
     let (mut file, opened) = open(&session_file(dir, session))?;

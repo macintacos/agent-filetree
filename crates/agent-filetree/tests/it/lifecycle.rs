@@ -819,7 +819,7 @@ fn follows_a_claude_code_panes_session_file() {
     claude::append(
         &state.join("claude"),
         &SessionId::try_from(session.to_owned()).unwrap(),
-        &[read],
+        &[read.into()],
     )
     .unwrap();
 

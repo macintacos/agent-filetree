@@ -34,16 +34,19 @@ turns them into Activity and Gap. The guards plugin and the Claude Code plugin's
 
 ## Core model: `crates/core`
 
-The agent-agnostic model, built from the normalized events it consumes: Activity and Gap
-from each agent's adapter, and Focus from each agent's reporter. It depends on no async
-runtime, filesystem-watching, network or terminal crate.
+The agent-agnostic model, built from the normalized events it consumes: Activity, Gap and
+Turn end from each agent's adapter, and Focus from each agent's reporter. It depends on no
+async runtime, filesystem-watching, network or terminal crate.
 
 `src/activity.rs` defines Activity, one phase of one tool call, and Gap, the signal that
-events between two times may have been lost or a commit's files could not be read.
-`src/focus.rs` defines Focus, the session a pane shows, with `ended` set on its last
-record. Both serialize as camelCase JSON and ignore unknown fields. `src/guard.rs` defines
-the guard file, `{"version": 1, "paths": [...]}`, whose paths are relative to the worktree
-root, `/`-separated, with no empty, `.` or `..` segment and no trailing `/`. The companion
+events between two times may have been lost or a commit's files could not be read. It also
+defines `TurnEnded`, a turn end serialized as `{"turnEndedAt":<ms>}`, and `SessionLine`,
+one line of a Claude Code session file: an untagged Activity or `TurnEnded`, which is a
+turn end exactly when it carries `turnEndedAt`. `src/focus.rs` defines Focus, the session
+a pane shows, with `ended` set on its last record. Both serialize as camelCase JSON and
+ignore unknown fields. `src/guard.rs` defines the guard file,
+`{"version": 1, "paths": [...]}`, whose paths are relative to the worktree root,
+`/`-separated, with no empty, `.` or `..` segment and no trailing `/`. The companion
 writes it, and the guards plugin and the Claude Code hook read it; all find it the same
 way:
 
@@ -144,11 +147,12 @@ What `follow_session` sends lives outside the adapter, in the library's agent-ne
 what both followers share: `BACKFILL_CAP`, `canonical`, `forward`, and the `by_agent`
 router.
 
-A refused or interrupted call still ends on OpenCode, as observed on 2.4.6: both send
-`session.tool.failed`, which the adapter maps to failed. A refused permission carries
-`error.type: "aborted"` and the message `The user declined this tool call`; an interrupt
-carries `error.type: "tool.execution"` and `metadata.interrupted: true`. Either way
-`session.execution.interrupted` follows, and the adapter leaves it unmapped.
+A refused or interrupted call still ends on OpenCode, as observed on 2.4.6, one patch past
+the tested 2.4.5: both send `session.tool.failed`, which the adapter maps to failed. A
+refused permission carries `error.type: "aborted"` and the message
+`The user declined this tool call`; an interrupt carries `error.type: "tool.execution"`
+and `metadata.interrupted: true`. Either way `session.execution.interrupted` follows, and
+the adapter leaves it unmapped.
 
 ## Reporter plugin: `plugins/opencode/reporter`
 
@@ -702,11 +706,13 @@ Code's tool call.
 
 `claude::hook` parses the payload and dispatches on its `hook_event_name` through a table:
 each event module exports a `HANDLERS` slice and `hook::MODULES` lists the slices, as
-`app::actions()` collects each feature's `ACTIONS`. A handler maps the payload to Activity
-and does no I/O. `claude::hook::tool` maps `PreToolUse` to started, `PostToolUse` to
-succeeded and `PostToolUseFailure` to failed, each carrying `tool_use_id` as its call id
-and stamped with the hook's clock. File tools read `tool_input.file_path`; Glob and Grep
-read `tool_response.filenames`, and Grep falls back to the `file:line:` prefixes of
+`app::actions()` collects each feature's `ACTIONS`. `claude::hook::turn` is the one module
+outside the `MODULES` and `GATES` tables, because a turn end is not Activity: `handle`
+appends its line after the Activity. A handler maps the payload to Activity and does no
+I/O. `claude::hook::tool` maps `PreToolUse` to started, `PostToolUse` to succeeded and
+`PostToolUseFailure` to failed, each carrying `tool_use_id` as its call id and stamped
+with the hook's clock. File tools read `tool_input.file_path`; Glob and Grep read
+`tool_response.filenames`, and Grep falls back to the `file:line:` prefixes of
 `tool_response.content`; Bash goes through `shell::parse` with the payload's `cwd` and
 shares `shell::succeeded_activities` with the OpenCode adapter. A Bash `PostToolUse`
 counts as a clean exit only when it was not interrupted, not run in the background, and
@@ -714,7 +720,7 @@ carries no `returnCodeInterpretation`; otherwise only a commit that printed its 
 counts. A subagent's calls keep its `agent_id` and `agent_type`, under the session id
 `<session_id>/<agent_id>`.
 
-`claude::append` writes each Activity as one JSON line to
+`claude::append` writes each `SessionLine`, an Activity or a turn end, as one JSON line to
 `<state>/agent-filetree/claude/<session_id>.jsonl`, the session file, with the folder at
 mode 0700 and the file at 0600. Each line goes out in one `write_all` while the hook holds
 an exclusive `flock` on the file, so concurrent hooks never interleave. A `session_id`
@@ -741,16 +747,17 @@ fires no Post event for a denied call. `main` prints the decision as Claude Code
 `hookSpecificOutput` even when the append fails.
 
 Claude Code sends no end record for a call whose permission is refused or that the user
-interrupts ([hooks reference](https://code.claude.com/docs/en/hooks), Claude Code
-2.1.341). A refusal fires only `PreToolUse`: "Permission denials fire `PreToolUse` but not
-this event" (`PostToolUseFailure`), and `PermissionDenied` "doesn't run when you deny a
-permission dialog". An interrupt fires nothing: "Cancelling a running tool does not fire
-this hook; the tool result carries the interruption message instead". And `Stop` "does not
-run if the stoppage occurred due to a user interrupt". So `claude::hook::turn` maps `Stop`
-and `UserPromptSubmit` to a `{"turnEndedAt":<ms>}` line, the core's `TurnEnded`, written
-after any Activity of the same payload: `Stop` ends a turn that carried on past a refusal,
-and the next `UserPromptSubmit` ends one an interrupt cut short. Its `line` is pure; the
-session file's lines are `claude::Line`, an untagged Activity or `TurnEnded`.
+interrupts ([hooks reference](https://code.claude.com/docs/en/hooks), as of Claude Code
+2.1.341, one patch past the 2.1.340 the plugin is written against). A refusal fires only
+`PreToolUse`: "Permission denials fire `PreToolUse` but not this event"
+(`PostToolUseFailure`), and `PermissionDenied` "doesn't run when you deny a permission
+dialog". An interrupt fires nothing: "Cancelling a running tool does not fire this hook;
+the tool result carries the interruption message instead". And `Stop` "does not run if the
+stoppage occurred due to a user interrupt". So `claude::hook::turn` maps `Stop` and
+`UserPromptSubmit` to a `{"turnEndedAt":<ms>}` line, the core's `TurnEnded`, written after
+any Activity of the same payload: `Stop` ends a turn that carried on past a refusal, and
+the next `UserPromptSubmit` ends one an interrupt cut short. Its `line` is pure; the
+session file's lines are the core's `SessionLine`, an untagged Activity or `TurnEnded`.
 
 ## Claude Code adapter
 
@@ -773,11 +780,13 @@ model says. Each batch then goes through `follow::forward`, which runs `commits:
 off the event loop before the store, as the OpenCode adapter does.
 
 The session file also holds the turn-end lines the `Stop` and `UserPromptSubmit` hooks
-append, `{"turnEndedAt":…}`. The follower parses each line as a `claude::Line` and splits
+append, `{"turnEndedAt":…}`. The follower parses each line as a `SessionLine` and splits
 the read into its Activity and its turn ends; the attach cap drops only calls, never a
-turn end. After the batch it sends `Followed::TurnEnded { root, at }` for each turn end in
-file order, and the store ends the family's calls still running at `at`, since Claude Code
-sends no end record for a refused or interrupted call.
+turn end. After the batch's Activity, and before any `Truncated`, it sends one
+`Followed::TurnEnds { root, ats }` holding every turn end the read found, in file order,
+when there is at least one. The App folds each `at` through `Store::turn_ended`, which
+ends the family's calls still running at `at`, and redraws once, since Claude Code sends
+no end record for a refused or interrupted call.
 
 The header's connection state is `ConnectionState::Tailing`, `following · Claude Code`,
 while the follower reads the session file, and `ConnectionState::NoSessionFile`,
