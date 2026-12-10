@@ -289,8 +289,9 @@ fn feed_line(line: &FeedLine, context: LineContext, width: usize) -> Line<'stati
         Span::styled(format!("{:<VERB_WIDTH$}", verb(line)), style),
     ];
 
-    let shown = shown_paths(line, root).count();
-    let more_paths = (!names_command(line) && shown > 1).then(|| format!(" +{}", shown - 1));
+    let shown_count = shown_paths(line, root).count();
+    let more_paths =
+        (!names_command(line) && shown_count > 1).then(|| format!(" +{}", shown_count - 1));
     let reason = reason(&line.outcome).map(|reason| format!(": {reason}"));
     let tag = subagent_label(line);
     let target = target(line, root);
