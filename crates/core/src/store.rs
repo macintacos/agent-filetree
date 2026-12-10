@@ -376,51 +376,61 @@ impl Family {
 /// file for a push. A record older than a badge leaves it.
 fn apply_mark(badges: &mut BTreeMap<PathBuf, FileBadge>, activity: &Activity) {
     let at = activity.at;
-    match (activity.write_kind, activity.git_action, activity.kind) {
-        (Some(WriteKind::Moved), ..) => {
-            if let [from, to] = activity.paths.as_slice() {
-                set(badges, from, at, |_| Badge::Deleted);
-                set(badges, to, at, |_| Badge::Created);
+    if (activity.write_kind, activity.git_action) == (None, Some(GitAction::Push)) {
+        for file in badges.values_mut() {
+            if file.badge == Badge::Committed && file.at <= at {
+                *file = FileBadge {
+                    badge: Badge::Pushed,
+                    at,
+                };
             }
         }
-        (Some(WriteKind::Created), ..) => set_all(badges, activity, |_| Badge::Created),
-        (Some(WriteKind::Deleted), ..) => set_all(badges, activity, |_| Badge::Deleted),
-        (Some(WriteKind::Modified), ..) | (None, None, Kind::Write) => {
-            set_all(badges, activity, |old| match old {
-                Some(Badge::Created) => Badge::Created,
-                _ => Badge::Edited,
-            });
+        return;
+    }
+
+    for (index, path) in activity.paths.iter().enumerate() {
+        if let Some(new) = badge_on(activity, index) {
+            set(badges, path, at, |old| kept(old, new));
         }
-        (None, Some(GitAction::Commit), _) => set_all(badges, activity, |_| Badge::Committed),
-        (None, Some(GitAction::Push), _) => {
-            for file in badges.values_mut() {
-                if file.badge == Badge::Committed && file.at <= at {
-                    *file = FileBadge {
-                        badge: Badge::Pushed,
-                        at,
-                    };
-                }
-            }
-        }
-        (None, None, Kind::Read) => set_all(badges, activity, |old| old.unwrap_or(Badge::Read)),
-        (
-            None,
-            Some(
-                GitAction::Switch | GitAction::Checkout | GitAction::PrCreate | GitAction::PrMerge,
-            ),
-            _,
-        )
-        | (None, None, Kind::Search | Kind::Shell | Kind::Git | Kind::Other) => {}
     }
 }
 
-fn set_all(
-    badges: &mut BTreeMap<PathBuf, FileBadge>,
-    activity: &Activity,
-    badge: impl Fn(Option<Badge>) -> Badge,
-) {
-    for path in &activity.paths {
-        set(badges, path, activity.at, &badge);
+/// The badge `activity` leaves on its `index`th path when the file has none: what a succeeded
+/// record folds into the badges, and what the record's touch carries.
+fn badge_on(activity: &Activity, index: usize) -> Option<Badge> {
+    match (activity.write_kind, activity.git_action, activity.kind) {
+        (Some(WriteKind::Moved), ..) => match (activity.paths.len(), index) {
+            (2, 0) => Some(Badge::Deleted),
+            (2, 1) => Some(Badge::Created),
+            _ => None,
+        },
+        (Some(WriteKind::Created), ..) => Some(Badge::Created),
+        (Some(WriteKind::Deleted), ..) => Some(Badge::Deleted),
+        (Some(WriteKind::Modified), ..) | (None, None, Kind::Write) => Some(Badge::Edited),
+        (None, Some(GitAction::Commit), _) => Some(Badge::Committed),
+        (None, None, Kind::Read) => Some(Badge::Read),
+        (
+            None,
+            Some(
+                GitAction::Push
+                | GitAction::Switch
+                | GitAction::Checkout
+                | GitAction::PrCreate
+                | GitAction::PrMerge,
+            ),
+            _,
+        )
+        | (None, None, Kind::Search | Kind::Shell | Kind::Git | Kind::Other) => None,
+    }
+}
+
+/// The badge a file keeps when a record leaves `new` on it: a read never replaces another
+/// badge, and an edit keeps a created file `Created`.
+fn kept(old: Option<Badge>, new: Badge) -> Badge {
+    match (old, new) {
+        (Some(old), Badge::Read) => old,
+        (Some(Badge::Created), Badge::Edited) => Badge::Created,
+        _ => new,
     }
 }
 
