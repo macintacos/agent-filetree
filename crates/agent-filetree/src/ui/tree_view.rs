@@ -10,7 +10,7 @@ use agent_filetree::guards::{Coverage, Guards};
 use agent_filetree::search::Matcher;
 use agent_filetree::theme::{self, Glyphs};
 use agent_filetree::tree::{Kind, NodeId, Row, ScanState, Totals, Tree};
-use agent_filetree_core::{FileBadge, Touch};
+use agent_filetree_core::{Badge, FileBadge, Touch};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
@@ -64,7 +64,8 @@ impl Widget for TreeView<'_> {
         for (y, (index, row)) in (area.y..).zip(on_screen) {
             let row_area = Rect::new(area.x, y, area.width, 1);
 
-            let line = self.name_line(row);
+            let resting = self.resting(row);
+            let line = self.name_line(row, resting);
             buf.set_line(area.x, y, &line, name_width);
             if line.width() > usize::from(name_width) && name_width > 0 {
                 buf[(area.x + name_width - 1, y)].set_symbol(self.glyphs.ellipsis);
@@ -80,7 +81,15 @@ impl Widget for TreeView<'_> {
             }
 
             if row.dimmed {
-                buf.set_style(row_area, theme::DIMMED);
+                let dimmed = if resting.is_some() {
+                    let past_name = u16::try_from(line.width())
+                        .unwrap_or(u16::MAX)
+                        .min(name_width);
+                    Rect::new(area.x + past_name, y, area.width - past_name, 1)
+                } else {
+                    row_area
+                };
+                buf.set_style(dimmed, theme::DIMMED);
             }
             let path = self.tree.path(row.id);
             if let Some(touch) = self.shimmer.and_then(|touches| touches.get(&path)) {
@@ -134,18 +143,14 @@ fn sheen(area: Rect, age: Duration) -> Option<Rect> {
 impl TreeView<'_> {
     /// Guides, icon, name, a lock on a guarded path and, for a symlink, its arrow and link
     /// text.
-    fn name_line(&self, row: &Row) -> Line<'static> {
+    fn name_line(&self, row: &Row, resting: Option<(Style, Style)>) -> Line<'static> {
         let node = self.tree.node(row.id);
         let name = printable(node.name());
         let mut spans = vec![Span::styled(
             format!("{} ", self.glyphs.guide).repeat(row.depth),
             theme::MUTED,
         )];
-        let (icon_style, file_name_style) = if row.ghost {
-            (theme::DIMMED, theme::GHOST)
-        } else {
-            (Style::new(), Style::new())
-        };
+        let (icon_style, file_name_style) = resting.unwrap_or_default();
 
         let name_style = match node.kind() {
             Kind::Dir => {
@@ -154,12 +159,16 @@ impl TreeView<'_> {
                 } else {
                     self.glyphs.folder_closed
                 };
-                spans.push(Span::styled(format!("{icon} "), theme::FOLDER));
-                theme::FOLDER
+                let (icon_style, name_style) = resting.unwrap_or((theme::FOLDER, theme::FOLDER));
+                spans.push(Span::styled(format!("{icon} "), icon_style));
+                name_style
             }
             Kind::Symlink { .. } => {
-                spans.push(Span::raw(format!("{} ", self.glyphs.symlink)));
-                Style::new()
+                spans.push(Span::styled(
+                    format!("{} ", self.glyphs.symlink),
+                    icon_style,
+                ));
+                file_name_style
             }
             Kind::File if is_instruction_file(self.tree, row.id) => {
                 spans.push(Span::styled(
@@ -249,19 +258,32 @@ impl TreeView<'_> {
         }
     }
 
+    /// The row's own badge in the shown family, if it has one.
+    fn badge(&self, id: NodeId) -> Option<Badge> {
+        self.badges?.get(&self.tree.path(id)).map(|file| file.badge)
+    }
+
+    /// The icon and name styles of a row whose name rests in a colour: a ghost's red, else
+    /// its badge's colour; `None` for a row with neither.
+    fn resting(&self, row: &Row) -> Option<(Style, Style)> {
+        if row.ghost {
+            return Some((theme::GHOST_ICON, theme::GHOST));
+        }
+
+        let style = Style::new().fg(theme::badge_color(self.badge(row.id)?));
+
+        Some((style, style))
+    }
+
     /// The row's own badge, else the touched glyph on a collapsed folder with a badge below.
     fn badge_cell(&self, id: NodeId) -> Line<'static> {
         let Some(badges) = self.badges else {
             return Line::default();
         };
-        let path = self.tree.path(id);
-
-        if let Some(file) = badges.get(&path) {
-            return Line::styled(
-                self.glyphs.badge(file.badge),
-                theme::badge_color(file.badge),
-            );
+        if let Some(badge) = self.badge(id) {
+            return Line::styled(self.glyphs.badge(badge), theme::badge_color(badge));
         }
+        let path = self.tree.path(id);
         let node = self.tree.node(id);
         if matches!(node.kind(), Kind::Dir) && !node.is_expanded() && touched_below(badges, &path) {
             return Line::styled(self.glyphs.touched, theme::TOUCHED);
@@ -610,17 +632,26 @@ mod tests {
 
     #[test]
     fn draws_every_badge_in_nerd_glyphs() {
-        insta::assert_snapshot!(render_badges(GlyphSet::Nerd).backend());
+        insta::assert_snapshot!(format!(
+            "{:?}",
+            render_badges(GlyphSet::Nerd).backend().buffer()
+        ));
     }
 
     #[test]
     fn draws_every_badge_in_plain_glyphs() {
-        insta::assert_snapshot!(render_badges(GlyphSet::Plain).backend());
+        insta::assert_snapshot!(format!(
+            "{:?}",
+            render_badges(GlyphSet::Plain).backend().buffer()
+        ));
     }
 
     #[test]
     fn draws_every_badge_in_text_glyphs() {
-        insta::assert_snapshot!(render_badges(GlyphSet::Text).backend());
+        insta::assert_snapshot!(format!(
+            "{:?}",
+            render_badges(GlyphSet::Text).backend().buffer()
+        ));
     }
 
     #[test]
@@ -669,6 +700,131 @@ mod tests {
         assert_eq!(docs.symbol(), GlyphSet::Text.glyphs().touched);
         assert_eq!(docs.fg, theme::TOUCHED.fg.unwrap());
         assert_eq!(crates.symbol(), " ");
+    }
+
+    /// The icon cell and the name cells of `path`'s row, drawn in text glyphs.
+    fn icon_and_name(
+        buffer: &Buffer,
+        tree: &Tree,
+        rows: &[Row],
+        path: &str,
+    ) -> (ratatui::buffer::Cell, Vec<ratatui::buffer::Cell>) {
+        let y = row_y(tree, rows, path);
+        let depth = u16::try_from(rows[usize::from(y)].depth).unwrap();
+        let name = Path::new(path).file_name().unwrap().len();
+        let icon = 2 * depth;
+        let name_start = icon + 2;
+        let name_end = name_start + u16::try_from(name).unwrap();
+
+        (
+            buffer[(icon, y)].clone(),
+            (name_start..name_end)
+                .map(|x| buffer[(x, y)].clone())
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn a_badged_row_rests_in_its_badge_colour() {
+        let (tree, rows, badges) = badged_fixture();
+        let terminal = draw_badged(&tree, &rows, &badges, GlyphSet::Text);
+        let buffer = terminal.backend().buffer();
+
+        for (path, file) in &badges {
+            let path = path.strip_prefix(test_fs::ROOT).unwrap().to_str().unwrap();
+            if matches!(path, "gone.rs" | "docs/config.md") {
+                continue;
+            }
+            let (icon, name) = icon_and_name(buffer, &tree, &rows, path);
+            for cell in std::iter::once(&icon).chain(&name) {
+                assert_eq!(cell.fg, theme::badge_color(file.badge), "{path}");
+                assert!(!cell.modifier.contains(Modifier::DIM), "{path}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_unbadged_row_keeps_its_style() {
+        let (tree, rows, badges) = badged_fixture();
+        let terminal = draw_badged(&tree, &rows, &badges, GlyphSet::Text);
+        let (_, name) = icon_and_name(terminal.backend().buffer(), &tree, &rows, "image.png");
+
+        for cell in &name {
+            assert_eq!(cell.fg, Style::new().fg.unwrap_or_default());
+            assert!(cell.modifier.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_badged_folder_rests_in_its_badge_colour() {
+        let (tree, rows, mut badges) = badged_fixture();
+        badges.insert(
+            Path::new(test_fs::ROOT).join("crates"),
+            FileBadge {
+                badge: Badge::Read,
+                at: 0,
+            },
+        );
+        let terminal = draw_badged(&tree, &rows, &badges, GlyphSet::Text);
+        let (icon, name) = icon_and_name(terminal.backend().buffer(), &tree, &rows, "crates");
+
+        for cell in std::iter::once(&icon).chain(&name) {
+            assert_eq!(cell.fg, theme::badge_color(Badge::Read));
+        }
+    }
+
+    #[test]
+    fn a_ghost_row_rests_red_and_struck() {
+        let (tree, rows, badges) = badged_fixture();
+        let terminal = draw_badged(&tree, &rows, &badges, GlyphSet::Text);
+        let (icon, name) = icon_and_name(terminal.backend().buffer(), &tree, &rows, "gone.rs");
+
+        assert_eq!(icon.fg, theme::GHOST_ICON.fg.unwrap());
+        assert!(!icon.modifier.contains(Modifier::CROSSED_OUT));
+        assert!(!icon.modifier.contains(Modifier::DIM));
+        for cell in &name {
+            assert_eq!(cell.fg, theme::GHOST.fg.unwrap());
+            assert!(cell.modifier.contains(Modifier::CROSSED_OUT));
+            assert!(!cell.modifier.contains(Modifier::DIM));
+        }
+    }
+
+    #[test]
+    fn an_ignored_badged_row_dims_past_its_name() {
+        let (tree, rows, mut badges) = badged_fixture();
+        badges.insert(
+            Path::new(test_fs::ROOT).join("ignored.log"),
+            FileBadge {
+                badge: Badge::Edited,
+                at: 0,
+            },
+        );
+        let terminal = draw_badged(&tree, &rows, &badges, GlyphSet::Text);
+        let buffer = terminal.backend().buffer();
+        let (icon, name) = icon_and_name(buffer, &tree, &rows, "ignored.log");
+        let y = row_y(&tree, &rows, "ignored.log");
+        let past_name = &buffer[(2 + u16::try_from(name.len()).unwrap(), y)];
+        let badge = &buffer[(buffer.area.width - 1, y)];
+
+        for cell in std::iter::once(&icon).chain(&name) {
+            assert_eq!(cell.fg, theme::badge_color(Badge::Edited));
+            assert!(!cell.modifier.contains(Modifier::DIM));
+        }
+        assert!(past_name.modifier.contains(Modifier::DIM));
+        assert!(badge.modifier.contains(Modifier::DIM));
+        assert_eq!(badge.fg, theme::DIMMED.fg.unwrap());
+    }
+
+    #[test]
+    fn an_ignored_unbadged_row_stays_dimmed() {
+        let (tree, rows, badges) = badged_fixture();
+        let terminal = draw_badged(&tree, &rows, &badges, GlyphSet::Text);
+        let (_, name) = icon_and_name(terminal.backend().buffer(), &tree, &rows, "ignored.log");
+
+        for cell in &name {
+            assert_eq!(cell.fg, theme::DIMMED.fg.unwrap());
+            assert!(cell.modifier.contains(Modifier::DIM));
+        }
     }
 
     fn row_of(tree: &Tree, path: &str) -> u16 {

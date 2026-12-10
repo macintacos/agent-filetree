@@ -309,12 +309,15 @@ pub const FOLDER: Style = Style::new().fg(Color::Reset);
 pub const INSTRUCTION: Style = Style::new().fg(ACCENT);
 /// Guides, column text and pending scans.
 pub const MUTED: Style = Style::new().fg(Color::DarkGray);
-/// Patched over a git-ignored row.
+/// Patched over a git-ignored row, or over its columns alone when its name rests in a
+/// colour.
 pub const DIMMED: Style = Style::new().fg(Color::DarkGray).add_modifier(Modifier::DIM);
 /// The touched glyph on a collapsed folder.
 pub const TOUCHED: Style = Style::new().fg(Color::Gray);
-/// A ghost row's name.
-pub const GHOST: Style = DIMMED.add_modifier(Modifier::CROSSED_OUT);
+/// A ghost row's icon, in a deleted file's red.
+pub const GHOST_ICON: Style = Style::new().fg(Color::Red);
+/// A ghost row's name: red and struck through, never dimmed.
+pub const GHOST: Style = GHOST_ICON.add_modifier(Modifier::CROSSED_OUT);
 /// Patched over a marked row, and the footer's mark count.
 pub const MARKED: Style = Style::new().fg(Color::Black).bg(ACCENT);
 pub const CURSOR_ROW: Style = Style::new().add_modifier(Modifier::REVERSED);
