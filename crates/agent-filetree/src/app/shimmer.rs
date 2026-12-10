@@ -632,10 +632,10 @@ mod tests {
         let mut app = docs_opened_by_activity(AUTO_COLLAPSE_ON);
         flow_for_event(
             &mut app,
-            AppEvent::Followed(Followed::Activity(vec![read_of(
-                "docs/config.md",
-                NOW_MS + 8_000,
-            )])),
+            AppEvent::Followed(Followed::Activity(vec![Activity {
+                call_id: "call_2".into(),
+                ..read_of("docs/config.md", NOW_MS + 8_000)
+            }])),
             &fs,
         );
 

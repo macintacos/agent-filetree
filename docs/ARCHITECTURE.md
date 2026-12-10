@@ -68,15 +68,19 @@ recent calls, and each row's last touch for the shimmer. A call's phases share o
 line, joined by call id. A call still in progress when the agent's events may have been
 lost, or when the companion shows another family, ends as unknown. A Gap from a dropped
 event stream ends calls; one for a commit whose files could not be read lost no events and
-ends none. A successful commit badges the files its Activity lists, and a successful push
-promotes the family's committed files to pushed. Records may arrive out of time order. A
-succeeded record older than one already folded refolds the family's badges in time order,
-within the newest `MARKS`, 64, succeeded records; badges of records that left that window
-stay as they were. A record older than the whole window folds alone, so a badge newer than
-that record keeps its own time. The feed keeps first-seen order. Folding a record again
-changes nothing, so a backfill can replay history the store already holds. The store keeps
-`FEED_LINES`, 500, feed lines per family and the `FAMILIES`, 20, most recently used
-families, and reads no clock.
+ends none. Each row keeps one touch, from the call that last touched it: the call's id,
+the badge it leaves there by the rule the badges fold with, its start, and its end. A
+succeeded, failed or denied record ends every touch of its call at the record's time, and
+a Gap or a switch ends a running touch at its start. A touch whose call has not ended
+reads as ended `RIPPLE_CAP`, 2 minutes, after its start. A successful commit badges the
+files its Activity lists, and a successful push promotes the family's committed files to
+pushed. Records may arrive out of time order. A succeeded record older than one already
+folded refolds the family's badges in time order, within the newest `MARKS`, 64, succeeded
+records; badges of records that left that window stay as they were. A record older than
+the whole window folds alone, so a badge newer than that record keeps its own time. The
+feed keeps first-seen order. Folding a record again changes nothing, so a backfill can
+replay history the store already holds. The store keeps `FEED_LINES`, 500, feed lines per
+family and the `FAMILIES`, 20, most recently used families, and reads no clock.
 
 A `FeedLine` takes its `agent_type` and `subagent` from the call's first record:
 `subagent` is the record's agent id, else its session id when the call ran in a child

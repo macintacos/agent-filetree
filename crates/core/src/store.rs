@@ -1,11 +1,12 @@
 //! The store, which folds each session family's Activity into what the companion draws: a
-//! badge per file, the feed of recent calls, and each row's last touch for its shimmer. It
+//! badge per file, the feed of recent calls, and each row's last touch, from its call's start to its end. It
 //! does no I/O and reads no clock; every time comes from the events. Badges come out as if
 //! each family's succeeded records were folded in time order, provided none arrives behind
 //! more than `MARKS` newer ones; the feed keeps the order calls are first seen.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::{Activity, Agent, GitAction, Kind, Phase, WriteKind};
 
@@ -19,6 +20,10 @@ pub const MARKS: usize = 64;
 
 /// The most session families the store keeps; it evicts the least recently used.
 pub const FAMILIES: usize = 20;
+
+/// How long a touch whose call never ended reads as running, so a lost end record never keeps
+/// a row busy.
+pub const RIPPLE_CAP: Duration = Duration::from_secs(120);
 
 /// Every session family's state, keyed by root session id.
 #[derive(Debug, Default)]
@@ -133,11 +138,37 @@ pub struct FileBadge {
     pub at: u64,
 }
 
-/// A row's last touch: what kind of call touched it, and when, in epoch milliseconds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// A row's last touch: the call that touched it, from the call's first record of the row to
+/// its end. Times are epoch milliseconds.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Touch {
+    /// From the call's first record of the row.
     pub kind: Kind,
+    /// When the call first touched the row.
     pub at: u64,
+    pub call_id: String,
+    /// The badge the call leaves on the row; `None` for a search, shell or other call.
+    pub badge: Option<Badge>,
+    /// When the call's succeeded, failed or denied record came, or the touch's start when a
+    /// Gap or a switch to another family ended it; `None` while it runs. Read it through
+    /// [`Touch::ended_at`], which applies [`RIPPLE_CAP`].
+    pub ended: Option<u64>,
+}
+
+impl Touch {
+    /// When the touch's call ended: its end, or [`RIPPLE_CAP`] after its start while none has
+    /// come.
+    #[must_use]
+    pub fn ended_at(&self) -> u64 {
+        self.ended
+            .unwrap_or_else(|| self.at.saturating_add(RIPPLE_CAP.as_secs() * 1_000))
+    }
+
+    /// Whether the touch's call still runs at `now`, in epoch milliseconds.
+    #[must_use]
+    pub fn is_running(&self, now: u64) -> bool {
+        now < self.ended_at()
+    }
 }
 
 /// One call in the feed, its phases joined by call id.
@@ -284,12 +315,16 @@ impl Store {
 }
 
 impl Family {
-    /// Sets every call still in progress to `Unknown`.
+    /// Sets every call still in progress to `Unknown`, and ends each running touch at its start.
     fn end_calls(&mut self) {
         for line in &mut self.feed {
             if line.outcome == Outcome::InProgress {
                 line.outcome = Outcome::Unknown;
             }
+        }
+
+        for touch in self.shimmer.values_mut() {
+            touch.ended = touch.ended.or(Some(touch.at));
         }
     }
 
@@ -336,21 +371,47 @@ impl Family {
         append_missing(&mut line.commands, &activity.commands);
     }
 
-    /// Lights the rows a started or succeeded record touches, keeping each row's later touch.
+    /// Lights the rows a record names, one touch per row. A record of the row's own call keeps the
+    /// touch's start and may refine its badge; another call's record takes the row unless it is
+    /// older than the touch. A succeeded, failed or denied record then ends every touch of its
+    /// call at its own time.
     fn light(&mut self, activity: &Activity) {
-        if !matches!(activity.phase, Phase::Started | Phase::Succeeded) {
-            return;
+        for (index, path) in activity.paths.iter().enumerate() {
+            let badge = badge_on(activity, index);
+            match self.shimmer.get_mut(path) {
+                Some(touch) if touch.call_id == activity.call_id => {
+                    touch.at = touch.at.min(activity.at);
+                    touch.badge = badge.or(touch.badge);
+                }
+                Some(touch) if touch.at > activity.at => {}
+                _ => {
+                    self.shimmer.insert(
+                        path.clone(),
+                        Touch {
+                            kind: activity.kind,
+                            at: activity.at,
+                            call_id: activity.call_id.clone(),
+                            badge,
+                            ended: None,
+                        },
+                    );
+                }
+            }
         }
 
-        let touch = Touch {
-            kind: activity.kind,
-            at: activity.at,
-        };
-
-        for path in &activity.paths {
-            let last_touch = self.shimmer.entry(path.clone()).or_insert(touch);
-            if touch.at >= last_touch.at {
-                *last_touch = touch;
+        if activity.phase != Phase::Started {
+            // ponytail: scans every touch per end record; index touches by call id if profiling
+            // shows it.
+            for touch in self
+                .shimmer
+                .values_mut()
+                .filter(|touch| touch.call_id == activity.call_id)
+            {
+                touch.ended = Some(
+                    touch
+                        .ended
+                        .map_or(activity.at, |ended| ended.max(activity.at)),
+                );
             }
         }
     }

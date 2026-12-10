@@ -2,11 +2,12 @@
 //! from records built here.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use agent_filetree_core::{
     Activity, Agent, Badge, FAMILIES, FEED_LINES, FileBadge, GitAction, Kind, MARKS, Outcome,
-    Phase, Store, Touch, WriteKind,
+    Phase, RIPPLE_CAP, Store, Touch, WriteKind,
 };
 
 use crate::support::fixture_lines;
@@ -123,6 +124,14 @@ fn fold(records: &[Activity]) -> Store {
 
 fn family(store: &Store) -> &agent_filetree_core::Family {
     store.family("r").expect("family r")
+}
+
+fn cap_ms() -> u64 {
+    u64::try_from(RIPPLE_CAP.as_millis()).expect("RIPPLE_CAP fits in u64 milliseconds")
+}
+
+fn touch_of<'a>(store: &'a Store, root: &str, path: &str) -> &'a Touch {
+    &store.family(root).expect("family").shimmer[Path::new(path)]
 }
 
 fn badge(badge: Badge, at: u64) -> FileBadge {
@@ -426,63 +435,253 @@ fn a_call_reported_per_file_joins_one_feed_line() {
 }
 
 #[test]
-fn started_and_succeeded_records_light_their_rows() {
-    let a = PathBuf::from("/w/a");
-    let started = Activity {
+fn a_started_touch_runs_until_its_call_ends() {
+    for end in [Phase::Succeeded, Phase::Failed, Phase::Denied] {
+        let started = Activity {
+            kind: Kind::Write,
+            paths: paths(&["/w/a", "/w/b"]),
+            at: 1,
+            ..record("r", "c1", Phase::Started)
+        };
+        let mut store = fold(std::slice::from_ref(&started));
+        let running = touch_of(&store, "r", "/w/a");
+        assert_eq!(
+            *running,
+            Touch {
+                kind: Kind::Write,
+                at: 1,
+                call_id: "c1".into(),
+                badge: Some(Badge::Edited),
+                ended: None,
+            }
+        );
+        assert!(running.is_running(1));
+
+        store.apply(&Activity {
+            phase: end,
+            paths: paths(&["/w/a"]),
+            at: 5,
+            ..started
+        });
+
+        for path in ["/w/a", "/w/b"] {
+            let touch = touch_of(&store, "r", path);
+            assert_eq!((touch.at, touch.ended), (1, Some(5)), "{end:?} on {path}");
+        }
+    }
+}
+
+#[test]
+fn a_path_first_named_by_an_end_record_is_lit_already_ended() {
+    let store = fold(&[search(&["/w/a", "/w/b"], 3)]);
+
+    for path in ["/w/a", "/w/b"] {
+        let touch = touch_of(&store, "r", path);
+        assert_eq!(
+            (touch.kind, touch.at, touch.badge, touch.ended),
+            (Kind::Search, 3, None, Some(3))
+        );
+        assert!(!touch.is_running(3));
+    }
+}
+
+#[test]
+fn lost_events_end_every_running_touch() {
+    let running = Activity {
+        paths: paths(&["/w/a"]),
+        at: 1,
+        ..record("a", "c1", Phase::Started)
+    };
+    let finished = Activity {
+        paths: paths(&["/w/c"]),
+        at: 3,
+        ..record("a", "c3", Phase::Started)
+    };
+    let claude = Activity {
+        agent: Agent::ClaudeCode,
+        paths: paths(&["/w/b"]),
+        at: 2,
+        ..record("b", "c2", Phase::Started)
+    };
+    let mut store = fold(&[
+        running,
+        finished.clone(),
+        Activity {
+            phase: Phase::Succeeded,
+            at: 4,
+            ..finished
+        },
+        claude,
+    ]);
+
+    store.events_lost(Agent::Opencode);
+
+    assert_eq!(touch_of(&store, "a", "/w/a").ended, Some(1));
+    assert_eq!(touch_of(&store, "a", "/w/c").ended, Some(4));
+    assert_eq!(touch_of(&store, "b", "/w/b").ended, None);
+}
+
+#[test]
+fn a_session_switch_ends_the_left_familys_running_touches() {
+    let mut store = Store::default();
+    store.show("a");
+    store.apply(&Activity {
+        paths: paths(&["/w/a"]),
+        at: 1,
+        ..record("a", "c1", Phase::Started)
+    });
+    store.apply(&Activity {
+        paths: paths(&["/w/b"]),
+        at: 2,
+        ..record("b", "c2", Phase::Started)
+    });
+
+    store.show("b");
+
+    assert_eq!(touch_of(&store, "a", "/w/a").ended, Some(1));
+    assert_eq!(touch_of(&store, "b", "/w/b").ended, None);
+}
+
+#[test]
+fn a_running_touch_reads_ended_once_ripple_cap_passes() {
+    assert_eq!(RIPPLE_CAP, Duration::from_secs(120));
+    let store = fold(&[Activity {
+        paths: paths(&["/w/a"]),
+        at: 1_000,
+        ..record("r", "c1", Phase::Started)
+    }]);
+    let touch = touch_of(&store, "r", "/w/a");
+
+    assert_eq!(touch.ended, None);
+    assert_eq!(touch.ended_at(), 1_000 + cap_ms());
+    assert!(touch.is_running(1_000 + cap_ms() - 1));
+    assert!(!touch.is_running(1_000 + cap_ms()));
+}
+
+#[test]
+fn replayed_history_never_reads_as_running() {
+    let stuck = Activity {
         paths: paths(&["/w/a"]),
         at: 1,
         ..record("r", "c1", Phase::Started)
     };
-    let mut store = fold(std::slice::from_ref(&started));
-    assert_eq!(
-        family(&store).shimmer[&a],
-        Touch {
-            kind: Kind::Read,
-            at: 1
-        }
-    );
+    let finished = Activity {
+        paths: paths(&["/w/b"]),
+        at: 2,
+        ..record("r", "c2", Phase::Started)
+    };
+    let store = fold(&[
+        stuck,
+        finished.clone(),
+        Activity {
+            phase: Phase::Succeeded,
+            at: 3,
+            ..finished
+        },
+    ]);
+    let now = 1 + cap_ms();
+
+    assert!(!touch_of(&store, "r", "/w/a").is_running(now));
+    assert_eq!(touch_of(&store, "r", "/w/b").ended_at(), 3);
+    assert!(!touch_of(&store, "r", "/w/b").is_running(now));
+}
+
+#[test]
+fn a_touch_carries_the_badge_its_call_leaves() {
+    let started_write = Activity {
+        kind: Kind::Write,
+        paths: paths(&["/w/new"]),
+        at: 1,
+        ..record("r", "new", Phase::Started)
+    };
+    let mut store = fold(&[
+        read("/w/read", 1),
+        write("/w/edit", 1),
+        written(WriteKind::Created, &["/w/created"], 1),
+        written(WriteKind::Deleted, &["/w/deleted"], 1),
+        written(WriteKind::Moved, &["/w/from", "/w/to"], 1),
+        commit(&["/w/committed"], 1),
+        search(&["/w/found"], 1),
+        git(&["/w/git"], 1),
+        Activity {
+            kind: Kind::Shell,
+            paths: paths(&["/w/shell"]),
+            at: 1,
+            ..record("r", "sh", Phase::Succeeded)
+        },
+        started_write.clone(),
+    ]);
+    assert_eq!(touch_of(&store, "r", "/w/new").badge, Some(Badge::Edited));
 
     store.apply(&Activity {
         phase: Phase::Succeeded,
+        write_kind: Some(WriteKind::Created),
         at: 2,
-        ..started
+        ..started_write
     });
-    assert_eq!(
-        family(&store).shimmer[&a],
-        Touch {
-            kind: Kind::Read,
-            at: 2
-        }
-    );
 
-    store.apply(&search(&["/w/a", "/w/b"], 3));
+    let fam = family(&store);
+    let left: BTreeMap<&Path, Option<Badge>> = fam
+        .shimmer
+        .iter()
+        .map(|(path, touch)| (path.as_path(), touch.badge))
+        .collect();
+    let folded: BTreeMap<&Path, Option<Badge>> = fam
+        .shimmer
+        .keys()
+        .map(|path| (path.as_path(), fam.badges.get(path).map(|file| file.badge)))
+        .collect();
+    assert_eq!(left, folded);
     assert_eq!(
-        family(&store).shimmer[&a],
-        Touch {
-            kind: Kind::Search,
-            at: 3
-        }
+        left,
+        BTreeMap::from([
+            (Path::new("/w/committed"), Some(Badge::Committed)),
+            (Path::new("/w/created"), Some(Badge::Created)),
+            (Path::new("/w/deleted"), Some(Badge::Deleted)),
+            (Path::new("/w/edit"), Some(Badge::Edited)),
+            (Path::new("/w/found"), None),
+            (Path::new("/w/from"), Some(Badge::Deleted)),
+            (Path::new("/w/git"), None),
+            (Path::new("/w/new"), Some(Badge::Created)),
+            (Path::new("/w/read"), Some(Badge::Read)),
+            (Path::new("/w/shell"), None),
+            (Path::new("/w/to"), Some(Badge::Created)),
+        ])
     );
-    assert_eq!(
-        family(&store).shimmer[&PathBuf::from("/w/b")],
-        Touch {
-            kind: Kind::Search,
-            at: 3
-        }
-    );
+}
 
-    store.apply(&Activity {
+#[test]
+fn another_calls_newer_record_takes_the_row() {
+    let first = Activity {
+        paths: paths(&["/w/a"]),
+        at: 1,
+        ..record("r", "c1", Phase::Started)
+    };
+    let second = Activity {
         kind: Kind::Write,
         paths: paths(&["/w/a"]),
-        at: 4,
-        ..record("r", "c3", Phase::Failed)
+        at: 2,
+        ..record("r", "c2", Phase::Started)
+    };
+    let mut store = fold(&[first.clone(), second]);
+
+    store.apply(&Activity {
+        phase: Phase::Succeeded,
+        paths: Vec::new(),
+        at: 3,
+        ..first
     });
+    store.apply(&Activity {
+        paths: paths(&["/w/a"]),
+        at: 0,
+        ..record("r", "c0", Phase::Started)
+    });
+
+    assert_eq!(family(&store).shimmer.len(), 1);
+    let touch = touch_of(&store, "r", "/w/a");
     assert_eq!(
-        family(&store).shimmer[&a],
-        Touch {
-            kind: Kind::Search,
-            at: 3
-        }
+        (touch.call_id.as_str(), touch.at, touch.ended),
+        ("c2", 2, None)
     );
 }
 
