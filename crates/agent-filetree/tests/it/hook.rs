@@ -28,20 +28,6 @@ fn paths(activities: &[Activity]) -> Vec<PathBuf> {
         .collect()
 }
 
-fn post(tool: &str, input: Value, response: Value) -> Value {
-    let mut payload = json!({
-        "hook_event_name": "PostToolUse",
-        "session_id": "s1",
-        "cwd": "/work",
-        "tool_name": tool,
-        "tool_use_id": "t1",
-    });
-    payload["tool_input"] = input;
-    payload["tool_response"] = response;
-
-    payload
-}
-
 fn pre(tool: &str, input: Value) -> Value {
     let mut payload = json!({
         "hook_event_name": "PreToolUse",
@@ -55,27 +41,12 @@ fn pre(tool: &str, input: Value) -> Value {
     payload
 }
 
-#[test]
-fn a_search_start_names_its_root() {
-    for tool in ["Grep", "Glob"] {
-        for (input, root) in [
-            (json!({ "pattern": "x", "path": "/work/src" }), "/work/src"),
-            (
-                json!({ "pattern": "x", "path": "src/../lib/./a" }),
-                "/work/lib/a",
-            ),
-            (
-                json!({ "pattern": "x", "path": "/elsewhere" }),
-                "/elsewhere",
-            ),
-            (json!({ "pattern": "x" }), "/work"),
-            (json!({ "pattern": "x", "path": 7 }), "/work"),
-        ] {
-            let mapped = map(pre(tool, input.clone()));
+fn post(tool: &str, input: Value, response: Value) -> Value {
+    let mut payload = pre(tool, input);
+    payload["hook_event_name"] = "PostToolUse".into();
+    payload["tool_response"] = response;
 
-            assert_eq!(paths(&mapped), [PathBuf::from(root)], "{tool} {input}");
-        }
-    }
+    payload
 }
 
 fn pre_tool_use(session_id: &str) -> Vec<u8> {
@@ -207,6 +178,29 @@ fn reads_a_notebook_path() {
 }
 
 #[test]
+fn a_search_start_names_its_root() {
+    for tool in ["Grep", "Glob"] {
+        for (input, root) in [
+            (json!({ "pattern": "x", "path": "/work/src" }), "/work/src"),
+            (
+                json!({ "pattern": "x", "path": "src/../lib/./a" }),
+                "/work/lib/a",
+            ),
+            (
+                json!({ "pattern": "x", "path": "/elsewhere" }),
+                "/elsewhere",
+            ),
+            (json!({ "pattern": "x" }), "/work"),
+            (json!({ "pattern": "x", "path": 7 }), "/work"),
+        ] {
+            let mapped = map(pre(tool, input.clone()));
+
+            assert_eq!(paths(&mapped), [PathBuf::from(root)], "{tool} {input}");
+        }
+    }
+}
+
+#[test]
 fn reads_search_results_relative_to_the_search_path() {
     let glob = map(post(
         "Glob",
@@ -214,6 +208,13 @@ fn reads_search_results_relative_to_the_search_path() {
         json!({ "filenames": ["a.rs"] }),
     ));
     assert_eq!(paths(&glob), [PathBuf::from("/work/src/a.rs")]);
+
+    let dotted = map(post(
+        "Glob",
+        json!({ "pattern": "*", "path": "src/../lib" }),
+        json!({ "filenames": ["a.rs"] }),
+    ));
+    assert_eq!(paths(&dotted), [PathBuf::from("/work/lib/a.rs")]);
 
     let grep = map(post(
         "Grep",

@@ -188,13 +188,18 @@ fn names_command(line: &FeedLine) -> bool {
         }
 }
 
-/// The paths `line` names other than `root`, which has no row.
-fn shown_paths<'a>(line: &'a FeedLine, root: &'a Path) -> impl Iterator<Item = &'a PathBuf> {
-    line.paths.iter().filter(move |path| path.as_path() != root)
+/// The paths `line` names other than the root and its ancestors, which have no tree row.
+pub(crate) fn shown_paths<'a>(
+    line: &'a FeedLine,
+    root: &'a Path,
+) -> impl Iterator<Item = &'a PathBuf> {
+    line.paths
+        .iter()
+        .filter(move |path| !root.starts_with(path))
 }
 
-/// The command a shell or git call ran, else the root-relative path it touched, else its tool;
-/// a read, write or search the other way round.
+/// The command a shell or git call ran, else its first shown path relative to the root, else
+/// its tool; a read, write or search the other way round.
 fn target(line: &FeedLine, root: &Path) -> String {
     let path = shown_paths(line, root)
         .next()
@@ -749,15 +754,32 @@ mod tests {
         assert_eq!(target(&feed[0], Path::new(ROOT)), "crates");
         assert_eq!(target(&feed[1], Path::new(ROOT)), "tool");
 
-        let terminal = render(&[whole, found], 64, 2);
-        let text: String = terminal
-            .backend()
-            .buffer()
-            .content()
-            .iter()
-            .map(ratatui::buffer::Cell::symbol)
-            .collect();
-        assert!(text.contains("README.md +1"), "{text}");
+        let text = render(&[whole, found], 64, 2).backend().to_string();
+        let line = text.lines().nth(1).unwrap();
+        assert!(line.contains("README.md +1"), "{line}");
+    }
+
+    #[test]
+    fn a_scoped_search_names_its_folder_and_counts_what_it_found() {
+        let mut started = call("1", Kind::Search, Phase::Started);
+        started.paths = at("crates");
+        let mut found = call("1", Kind::Search, Phase::Succeeded);
+        found.paths = [at("crates/a.rs"), at("crates/b.rs")].concat();
+
+        let text = render(&[started, found], 64, 2).backend().to_string();
+        let line = text.lines().nth(1).unwrap();
+        assert!(line.contains("crates +2"), "{line}");
+    }
+
+    #[test]
+    fn a_search_above_the_root_names_what_it_found() {
+        let mut searched = call("1", Kind::Search, Phase::Succeeded);
+        searched.paths = vec![PathBuf::from(ROOT), Path::new(ROOT).join("crates/a.rs")];
+
+        let store = folded(&[searched]);
+        let line = &store.family("ses_a").unwrap().feed[0];
+
+        assert_eq!(target(line, &Path::new(ROOT).join("crates")), "a.rs");
     }
 
     #[test]

@@ -304,7 +304,8 @@ impl App {
     // newest-touch time in the store if a family's touched files ever make that slow.
     // ponytail: counts a hand-back pass every ripple may not need, so the tick can run up to
     // one `RIPPLE_PASS` past a ripple; read each row's resting colour if those frames matter.
-    /// Whether a shown touch below the root ripples at `now`.
+    /// Whether a shown touch under the root, other than one on the root itself, ripples at
+    /// `now`.
     pub(super) fn any_lit(&self, now: SystemTime) -> bool {
         self.touches().is_some_and(|touches| {
             in_root(touches, self.root())

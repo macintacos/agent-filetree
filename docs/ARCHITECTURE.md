@@ -374,10 +374,10 @@ in the last 5 s. It closes the folders activity opened once
 placed keeps its folder open; one follow dragged there does not. The tree view draws each
 row's newest lit touch from `App::touches()` as a `theme::Ripple` (built by
 `app::ripple_of`, which the frame tick shares) over its icon and name. The frame tick runs
-only while `App::is_animating(drawn_at)` finds a touch below the root that ripples or a
-denied edit's flash in the frame on screen, so the frame that clears them is always drawn,
-and one sleep wakes the loop at `App::next_collapse(now)`, so nothing runs while nothing
-is lit, flashing or waiting.
+only while `App::is_animating(drawn_at)` finds a touch under the root, other than on the
+root itself, that ripples or a denied edit's flash in the frame on screen, so the frame
+that clears them is always drawn, and one sleep wakes the loop at
+`App::next_collapse(now)`, so nothing runs while nothing is lit, flashing or waiting.
 
 At startup `main.rs` reads `${XDG_CONFIG_HOME:-~/.config}/agent-filetree/config.toml`.
 Before logging or the terminal starts, it takes each feature's section from
@@ -538,14 +538,15 @@ and `app/follow.rs` calls on a session switch.
 
 Activity feed: `ui/feed.rs` draws a title rule, then one line per call, newest at the
 bottom, each with its age, kind glyph, verb, target, the reason a call was denied or
-failed, and its subagent tag; the target and its `+N` count skip the tree's root. Every
-drawn string is stripped of control characters. The rule counts the subagents in the feed
-and their calls; one is active while it has a call in progress or one under 60 s old. The
-footer's git status line draws the newest git call the same way. `app/feed.rs` holds the
-feed's runtime state, its keys and its `[feed]` config section: the feed can be shown,
-hidden, resized, and given the keys with `enter_feed` (`<C-w>j`). While it holds the keys
-it is the active region, and a key reveals the selected line's first path other than the
-root; the feed hands the keys back when the shown family changes.
+failed, and its subagent tag; the target and its `+N` count skip the tree's root and its
+ancestors. Every drawn string is stripped of control characters. The rule counts the
+subagents in the feed and their calls; one is active while it has a call in progress or
+one under 60 s old. The footer's git status line draws the newest git call the same way.
+`app/feed.rs` holds the feed's runtime state, its keys and its `[feed]` config section:
+the feed can be shown, hidden, resized, and given the keys with `enter_feed` (`<C-w>j`).
+While it holds the keys it is the active region, and a key reveals the selected line's
+first path other than the root and its ancestors; the feed hands the keys back when the
+shown family changes.
 
 ## Internal CLI: `crates/xtask`
 
@@ -716,14 +717,15 @@ appends its line after the Activity. A handler maps the payload to Activity and 
 I/O. `claude::hook::tool` maps `PreToolUse` to started, `PostToolUse` to succeeded and
 `PostToolUseFailure` to failed, each carrying `tool_use_id` as its call id and stamped
 with the hook's clock. File tools read `tool_input.file_path`; Glob and Grep name their
-search root, `tool_input.path` folded lexically onto `cwd` or else `cwd`, until they end,
-then read `tool_response.filenames`, and Grep falls back to the `file:line:` prefixes of
-`tool_response.content`; Bash goes through `shell::parse` with the payload's `cwd` and
-shares `shell::succeeded_activities` with the OpenCode adapter. A Bash `PostToolUse`
-counts as a clean exit only when it was not interrupted, not run in the background, and
-carries no `returnCodeInterpretation`; otherwise only a commit that printed its SHA
-counts. A subagent's calls keep its `agent_id` and `agent_type`, under the session id
-`<session_id>/<agent_id>`.
+search root, `tool_input.path` joined onto `cwd` (else `cwd`) with `.` and `..` folded
+lexically, in their started and failed records; a succeeded one names the files
+`tool_response.filenames` lists under that root, and Grep falls back to the `file:line:`
+prefixes of `tool_response.content`; Bash goes through `shell::parse` with the payload's
+`cwd` and shares `shell::succeeded_activities` with the OpenCode adapter. A Bash
+`PostToolUse` counts as a clean exit only when it was not interrupted, not run in the
+background, and carries no `returnCodeInterpretation`; otherwise only a commit that
+printed its SHA counts. A subagent's calls keep its `agent_id` and `agent_type`, under the
+session id `<session_id>/<agent_id>`.
 
 `claude::append` writes each `SessionLine`, an Activity or a turn end, as one JSON line to
 `<state>/agent-filetree/claude/<session_id>.jsonl`, the session file, with the folder at

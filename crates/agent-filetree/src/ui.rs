@@ -8,6 +8,7 @@ mod preview_view;
 mod search;
 mod tree_view;
 
+pub(crate) use feed::shown_paths;
 pub use tree_view::diff_line;
 
 use std::ffi::OsStr;
