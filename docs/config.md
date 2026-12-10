@@ -248,10 +248,9 @@ commits, a light ripples across the icon and name of each row it touches, once a
 until the call ends, finishing the pass in progress. A quick call still gets one pass. The
 ripple takes the colour of the badge the call leaves: blue read, yellow edited, green
 created, red deleted, your text colour committed or pushed. A search, a shell command or
-another call, or a call that failed or was denied, ripples cyan. A Claude Code search
-ripples the folder it searches while it runs, and its feed line names that folder; a
-search of the whole root ripples nothing until its found files light, and an OpenCode
-search ripples only the files it found, once it ends. The name is bold while the call
+another call, or a call that failed or was denied, ripples cyan. A search ripples the
+folder it searches while it runs, and its feed line names that folder; a search of the
+whole root ripples nothing until its found files light. The name is bold while the call
 runs, and one more pass hands it back to its resting colour when the colours differ. A row
 two calls touch at once ripples until the last ends. A call whose end never arrives stops
 after two minutes. A subagent's touches ripple too. A file touched in the last three
