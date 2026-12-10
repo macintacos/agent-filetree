@@ -22,10 +22,10 @@ but recedes.
   collisions still open. The tokens stay in `crates/agent-filetree/src/theme.rs`.
 - **Move only to show state.** A touched filename shimmers: its own letters light and fade
   in its kind's colour, with no bar crossing the row. Today a sheen, a four-cell band,
-  crosses the row instead, until the tree-and-badges redesign (EXC-2504 Phase 4) replaces
-  it. Nothing else animates.
-- **Use vim keys everywhere.** Footer key hints follow focus, on the tree, the feed, the
-  preview or a prompt, and `?` still lists every key.
+  crosses the row instead, until the tree-and-badges redesign (EXC-2603) replaces it.
+  Nothing else animates.
+- **Use vim keys everywhere.** `?` lists every key. The overlays redesign (EXC-2618) makes
+  it the footer's only hint, opening a palette that filters and runs keys.
 - **Pair each Nerd Font glyph with a word.** The Plain and Text glyph sets stand in on a
   terminal without a Nerd Font or without UTF-8.
 - **Keep rows compact, with one-cell gutters.**

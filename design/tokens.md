@@ -32,7 +32,7 @@ Every colour is an ANSI slot, such as `Color::Cyan`, so the terminal's theme dra
   `SHIMMER_FADE` is how long a touch stays lit.
 - **The sheen:** `sheen_style`, `SHEEN_FOR`, `SHEEN_SWEEP` and `SHEEN_WIDTH` draw the band
   that crosses a lit row. The direction refuses it, but keep it until the tree-and-badges
-  redesign (EXC-2504 Phase 4) moves the shimmer onto the filename's letters.
+  redesign (EXC-2603) moves the shimmer onto the filename's letters.
 
 ## Glyphs
 

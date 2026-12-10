@@ -67,5 +67,5 @@ Today a name search's match is black on yellow.
 `ui.rs` draws the footer: `? help  q quit` on the left, then marks, notices, the guard
 count, the attached context, and the last git command.
 
-Direction: key hints that follow focus. No redesign owns the footer by name, so this stays
-an open item in `decisions.md` until one builds it.
+Direction: `?` alone, opening every key in a palette that filters and runs them
+(EXC-2618).

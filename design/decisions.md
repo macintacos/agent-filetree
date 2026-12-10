@@ -41,7 +41,7 @@ Add new entries at the top, dated.
 - **Won:** a touched file's name shimmers on its own letters, in its kind's colour. The
   sheen band (`theme::sheen_style`, `SHEEN_*`, `sheen` in `ui/tree_view.rs`) goes.
 - **Why:** the maintainer's own request. Not built yet: the tree-and-badges redesign
-  (EXC-2504 Phase 4) builds it.
+  (EXC-2603) builds it.
 
 ## 2026-12-09: Key hints
 
@@ -50,8 +50,9 @@ Add new entries at the top, dated.
   region's frame".
 - **Won:** footer hints that follow focus, on the tree, the feed, the preview or a prompt;
   `?` still lists every key.
-- **Open:** no redesign owns the footer by name. The overlays redesign (EXC-2504 Phase 7)
-  is the nearest, so this stays open until one builds it.
+- **Superseded:** the overlays redesign (EXC-2618) replaces this decision. `?` becomes the
+  footer's only hint and opens a palette of every key; EXC-2619 records that decision
+  here.
 
 ## 2026-12-09: Palette
 
