@@ -304,7 +304,8 @@ static TEXT: Glyphs = Glyphs {
 
 /// The one accent colour beside the terminal's named palette.
 pub const ACCENT: Color = Color::Cyan;
-pub const FOLDER: Style = Style::new().fg(Color::Blue);
+/// A folder's icon and name: the terminal's default text colour.
+pub const FOLDER: Style = Style::new().fg(Color::Reset);
 pub const INSTRUCTION: Style = Style::new().fg(ACCENT);
 /// Guides, column text and pending scans.
 pub const MUTED: Style = Style::new().fg(Color::DarkGray);
@@ -379,7 +380,8 @@ pub fn activity_color(kind: Kind) -> Color {
     }
 }
 
-/// The colour a badge draws in.
+/// The colour a badge draws in, and a badged row's icon and name rest in. Committed and
+/// pushed take the terminal's default text colour, so their glyphs tell them apart.
 #[must_use]
 pub fn badge_color(badge: Badge) -> Color {
     match badge {
@@ -387,8 +389,7 @@ pub fn badge_color(badge: Badge) -> Color {
         Badge::Edited => Color::Yellow,
         Badge::Created => Color::Green,
         Badge::Deleted => Color::Red,
-        Badge::Committed => Color::Magenta,
-        Badge::Pushed => Color::Cyan,
+        Badge::Committed | Badge::Pushed => Color::Reset,
     }
 }
 
@@ -443,7 +444,7 @@ pub fn git_status_glyph(status: GitStatus) -> (&'static str, Style) {
         GitStatus::Conflicted => ("U", Color::Red),
         GitStatus::Modified => ("M", Color::Yellow),
         GitStatus::Added => ("A", Color::Green),
-        GitStatus::Renamed => ("R", Color::Blue),
+        GitStatus::Renamed => ("R", Color::Yellow),
         GitStatus::Deleted => ("D", Color::Red),
         GitStatus::Untracked => ("?", Color::Green),
         GitStatus::Ignored => ("!", Color::DarkGray),
@@ -534,9 +535,22 @@ mod tests {
     }
 
     #[test]
-    fn every_badge_has_a_distinct_color() {
-        let colors: Vec<Color> = BADGES.iter().map(|&badge| badge_color(badge)).collect();
-        assert_distinct(&colors, "badge_color");
+    fn each_badge_takes_its_slot() {
+        assert_eq!(badge_color(Badge::Read), Color::Blue);
+        assert_eq!(badge_color(Badge::Edited), Color::Yellow);
+        assert_eq!(badge_color(Badge::Created), Color::Green);
+        assert_eq!(badge_color(Badge::Deleted), Color::Red);
+        assert_eq!(badge_color(Badge::Committed), Color::Reset);
+        assert_eq!(badge_color(Badge::Pushed), Color::Reset);
+    }
+
+    #[test]
+    fn folders_and_renames_leave_blue() {
+        assert_eq!(FOLDER.fg, Some(Color::Reset));
+        assert_eq!(
+            git_status_glyph(GitStatus::Renamed).1.fg,
+            Some(Color::Yellow)
+        );
     }
 
     #[test]
