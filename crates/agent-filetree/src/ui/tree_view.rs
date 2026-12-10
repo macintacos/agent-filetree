@@ -693,6 +693,55 @@ mod tests {
     }
 
     #[test]
+    fn a_ghost_strike_stops_at_its_name_across_frames() {
+        let mut tree = test_fs::fixture();
+        let name = "gone.rs";
+        let rows = tree.rows_with_ghosts([Path::new(test_fs::ROOT)
+            .join("crates/core")
+            .join(name)
+            .as_path()]);
+        let badges = fixture_badges();
+        let lit = touches(&[
+            ("crates/core/CLAUDE.md", ActivityKind::Write),
+            ("crates/core/lib.rs", ActivityKind::Write),
+            ("crates/core/gone.rs", ActivityKind::Write),
+            ("crates/Cargo.toml", ActivityKind::Write),
+        ]);
+        let marks = Marks::default();
+        let y = row_y(&tree, &rows, &format!("crates/core/{name}"));
+        let name_start = 6;
+        let name_end = name_start + u16::try_from(name.len()).unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(80, 20)).unwrap();
+
+        let mut frames: Vec<_> = (0..=theme::SHIMMER_FADE.as_millis() / 100 + 1)
+            .map(|step| (Some(&lit), u64::try_from(step).unwrap() * 100))
+            .collect();
+        frames.push((None, frames.last().unwrap().1));
+
+        for (shimmer, ms) in frames {
+            let view = TreeView {
+                badges: Some(&badges),
+                shimmer,
+                now: test_fs::now() + Duration::from_millis(ms),
+                cursor: usize::MAX,
+                ..bare(&tree, &rows, &marks)
+            };
+            terminal
+                .draw(|frame| frame.render_widget(view, frame.area()))
+                .unwrap();
+
+            let buffer = terminal.backend().buffer();
+            let struck = |x: u16| buffer[(x, y)].modifier.contains(Modifier::CROSSED_OUT);
+            assert!((name_start..name_end).all(struck), "name at {ms}ms");
+            assert!(
+                !(name_end..80).any(struck),
+                "after the name at {ms}ms, shimmer {}",
+                shimmer.is_some()
+            );
+        }
+    }
+
+    #[test]
     fn only_a_collapsed_folder_shows_the_touched_glyph() {
         let docs = last_cell("docs");
         let crates = last_cell("crates");
