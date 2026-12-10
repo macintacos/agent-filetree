@@ -75,7 +75,7 @@ Ask: "Use a subagent to read README.md and src/main.rs and summarise them." Look
    rippling cyan while the search runs, then src/main.rs rippling, and a `searched src +1`
    feed line.
 2. Ask: "Use your glob tool to find every Markdown file in the repo." Look for: no row
-   rippling until the search ends, a feed line naming the tool while it runs, then
+   rippling until the search ends, a `searched glob` feed line while it runs, then
    README.md rippling and the feed line reading `searched README.md`; `<CR>` on it reveals
    README.md.
 

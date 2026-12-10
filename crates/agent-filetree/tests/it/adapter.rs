@@ -493,7 +493,6 @@ fn shell_activity_resolves_against_workdir() {
 /// data when given.
 fn search_call(tool: &str, input: &Value, end: Option<(&str, Value)>) -> Vec<Activity> {
     let location = json!({ "directory": SANDBOX });
-    let ids = json!({"sessionID": "ses_search", "id": "call_search"});
     let mut events = vec![
         json!({"created": 1, "type": "session.created", "location": location,
                "data": {"sessionID": "ses_search", "location": location}}),
@@ -503,9 +502,8 @@ fn search_call(tool: &str, input: &Value, end: Option<(&str, Value)>) -> Vec<Act
                "data": {"sessionID": "ses_search", "id": "call_search", "input": input}}),
     ];
     if let Some((kind, mut data)) = end {
-        data.as_object_mut()
-            .unwrap()
-            .extend(ids.as_object().unwrap().clone());
+        data["sessionID"] = json!("ses_search");
+        data["id"] = json!("call_search");
         events.push(json!({"created": 4, "type": kind, "location": location, "data": data}));
     }
 
@@ -517,7 +515,7 @@ fn search_call(tool: &str, input: &Value, end: Option<(&str, Value)>) -> Vec<Act
 }
 
 /// Each record's phase and paths, the paths as strings so an unfolded `.` or trailing `/` shows.
-fn phases_and_paths(activity: &[Activity]) -> Vec<(Phase, Vec<&str>)> {
+fn phases_and_path_strings(activity: &[Activity]) -> Vec<(Phase, Vec<&str>)> {
     activity
         .iter()
         .map(|a| {
@@ -559,7 +557,7 @@ fn a_search_start_names_its_root() {
             let activity = search_call(tool, input, None);
 
             assert_eq!(
-                phases_and_paths(&activity),
+                phases_and_path_strings(&activity),
                 [(Phase::Started, vec![*root])],
                 "{tool} {input}"
             );
@@ -582,7 +580,7 @@ fn a_search_success_still_names_the_found_files() {
         );
 
         assert_eq!(
-            phases_and_paths(&activity),
+            phases_and_path_strings(&activity),
             [
                 (Phase::Started, vec!["/work/control/sandbox/src"]),
                 (Phase::Succeeded, vec!["/work/control/sandbox/src/a.rs"]),
@@ -608,7 +606,7 @@ fn a_search_failure_names_its_root() {
         );
 
         assert_eq!(
-            phases_and_paths(&activity).last(),
+            phases_and_path_strings(&activity).last(),
             Some(&(phase, vec!["/work/control/sandbox/src"])),
             "{kind}"
         );
