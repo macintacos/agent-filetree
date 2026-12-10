@@ -400,9 +400,12 @@ fn input_paths(call: &Call, dir: &Path) -> Vec<PathBuf> {
             .filter_map(patch_header)
             .map(|(_, path)| dir.join(path))
             .collect(),
-        Tool::Shell | Tool::Grep | Tool::Glob | Tool::Subagent | Tool::Todowrite | Tool::Other => {
-            Vec::new()
+        Tool::Grep | Tool::Glob => {
+            vec![shell::normalize(
+                &dir.join(call.input["path"].as_str().unwrap_or_default()),
+            )]
         }
+        Tool::Shell | Tool::Subagent | Tool::Todowrite | Tool::Other => Vec::new(),
     }
 }
 
