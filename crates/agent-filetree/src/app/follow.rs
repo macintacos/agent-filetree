@@ -12,7 +12,8 @@ use super::{App, Flow, Focused};
 
 /// Re-roots on a new session's directory and shows its family, folds Activity into the
 /// store, flashes the rows of denied edits and relists the folders it rescans, ends calls
-/// whose events may be lost, and marks a family whose Backfill left older calls out.
+/// whose events may be lost, ends calls a turn left running, and marks a family whose Backfill
+/// left older calls out.
 pub(super) fn followed(app: &mut App, followed: Followed, fs: &impl Fs) -> Flow {
     match followed {
         Followed::Target(target) => {
@@ -65,6 +66,10 @@ pub(super) fn followed(app: &mut App, followed: Followed, fs: &impl Fs) -> Flow 
             },
             fs,
         ),
+        Followed::TurnEnded { root, at } => {
+            app.store.turn_ended(&root, at);
+            Flow::Redraw
+        }
         Followed::Truncated(root) => {
             app.store.mark_truncated(&root);
             Flow::Redraw
@@ -231,6 +236,30 @@ mod tests {
 
         let feed = &app.store.family("ses_a").unwrap().feed;
         assert_eq!(feed[0].outcome, Outcome::Unknown);
+    }
+
+    #[test]
+    fn a_turn_end_ends_its_familys_running_calls() {
+        let mut app = app();
+        follow(
+            &mut app,
+            Followed::Activity(vec![activity(Kind::Read, Phase::Started)]),
+        );
+        let at = 5_000;
+
+        let flow = follow(
+            &mut app,
+            Followed::TurnEnded {
+                root: "ses_a".into(),
+                at,
+            },
+        );
+
+        assert_eq!(flow, Flow::Redraw);
+        let family = app.store.family("ses_a").unwrap();
+        assert_eq!(family.feed[0].outcome, Outcome::Unknown);
+        let touch = &family.shimmer[&Path::new(ROOT).join("README.md")];
+        assert!(!touch.is_running(at));
     }
 
     #[test]

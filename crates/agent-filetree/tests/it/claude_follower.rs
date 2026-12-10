@@ -5,7 +5,7 @@ use agent_filetree::claude::follower::{FollowConfig, follow_session};
 use agent_filetree::claude::{SessionId, append};
 use agent_filetree::follow::{BACKFILL_CAP, ConnectionState, Followed, SessionIds, Target};
 use agent_filetree_core::{
-    Activity, Agent, Badge, Focus, GitAction, Kind, Multiplexer, Phase, Store, WriteKind,
+    Activity, Agent, Badge, Focus, GitAction, Kind, Multiplexer, Phase, Store, TurnEnded, WriteKind,
 };
 use tokio::sync::mpsc;
 
@@ -416,4 +416,24 @@ async fn a_hook_appending_meanwhile_is_never_stalled() {
     }
     assert!(hook.await.unwrap() < WAIT);
     assert_eq!(lines, 501);
+}
+
+#[tokio::test]
+async fn a_turn_end_follows_its_batchs_activity() {
+    let mut following = start(POLL, unreadable, BACKFILL_CAP);
+    let started = record(A, "c1", Phase::Started, 10);
+    following.append(A, std::slice::from_ref(&started));
+    let id = SessionId::try_from(A.to_owned()).unwrap();
+    append(following.sessions.path(), &id, &[TurnEnded { at: 20 }]).unwrap();
+
+    following.attach(A).await;
+
+    assert_eq!(next_batch(&mut following.out).await, [started]);
+    assert_eq!(
+        next_but_connection(&mut following.out).await,
+        Followed::TurnEnded {
+            root: A.to_owned(),
+            at: 20
+        }
+    );
 }

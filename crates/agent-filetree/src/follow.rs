@@ -151,6 +151,9 @@ pub enum Followed {
     Activity(Vec<Activity>),
     /// The stream reconnected; events in the Gap may be lost.
     EventsLost(Gap),
+    /// The followed family's turn ended at `at`, epoch ms; its calls still running then sent no
+    /// end record.
+    TurnEnded { root: String, at: u64 },
     /// A commit's files could not be read.
     GitRescan,
     /// The followed family's history load, `OpenCode`'s Backfill or Claude Code's attach,

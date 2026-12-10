@@ -766,6 +766,13 @@ stable-sorts each batch by `at`, and the store refolds a late succeeded record, 
 model says. Each batch then goes through `follow::forward`, which runs `commits::resolve`
 off the event loop before the store, as the OpenCode adapter does.
 
+The session file also holds the turn-end lines the `Stop` and `UserPromptSubmit` hooks
+append, `{"turnEndedAt":…}`. The follower parses each line as a `claude::Line` and splits
+the read into its Activity and its turn ends; the attach cap drops only calls, never a
+turn end. After the batch it sends `Followed::TurnEnded { root, at }` for each turn end in
+file order, and the store ends the family's calls still running at `at`, since Claude Code
+sends no end record for a refused or interrupted call.
+
 The header's connection state is `ConnectionState::Tailing`, `following · Claude Code`,
 while the follower reads the session file, and `ConnectionState::NoSessionFile`,
 `waiting · Claude Code`, while no session is open or its file doesn't exist yet. Any other
