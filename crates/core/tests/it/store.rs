@@ -1,4 +1,4 @@
-//! The store's fold: badges, feed and shimmer per session family, from the shared fixtures and
+//! The store's fold: badges, feed and touches per session family, from the shared fixtures and
 //! from records built here.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -136,8 +136,9 @@ fn touch_of<'a>(store: &'a Store, root: &str, path: &str) -> &'a Touch {
     store
         .family(root)
         .expect("family")
-        .shimmer
+        .touches
         .get(Path::new(path))
+        .and_then(|row| row.iter().max_by_key(|touch| touch.at))
         .unwrap_or_else(|| panic!("no touch on {path}"))
 }
 
@@ -452,7 +453,7 @@ fn a_started_touch_runs_until_its_call_ends() {
         };
         let mut store = fold(std::slice::from_ref(&started));
         let running = touch_of(&store, "r", "/w/a");
-        let mut expected = Touch::started(Kind::Write, 1, "c1".into());
+        let mut expected = Touch::started(1, "c1".into());
         expected.badge = Some(Badge::Edited);
         assert_eq!(*running, expected);
         assert!(running.is_running(1));
@@ -477,10 +478,7 @@ fn a_path_first_named_by_an_end_record_is_lit_already_ended() {
 
     for path in ["/w/a", "/w/b"] {
         let touch = touch_of(&store, "r", path);
-        assert_eq!(
-            (touch.kind, touch.at, touch.badge, touch.ended_at()),
-            (Kind::Search, 3, None, 3)
-        );
+        assert_eq!((touch.at, touch.badge, touch.ended_at()), (3, None, 3));
         assert!(!touch.is_running(3));
     }
 }
@@ -626,11 +624,11 @@ fn a_turn_end_keeps_a_capped_touchs_end() {
 fn folding_a_turn_end_twice_changes_nothing() {
     let mut store = fold(&[started_write("r", "c1", "/w/a", 1)]);
     store.turn_ended("r", 5);
-    let (shimmer, feed) = (family(&store).shimmer.clone(), family(&store).feed.clone());
+    let (touches, feed) = (family(&store).touches.clone(), family(&store).feed.clone());
 
     store.turn_ended("r", 5);
 
-    assert_eq!(family(&store).shimmer, shimmer);
+    assert_eq!(family(&store).touches, touches);
     assert_eq!(family(&store).feed, feed);
 }
 
@@ -639,12 +637,12 @@ fn refolding_a_turn_end_and_its_call_changes_nothing() {
     let started = started_write("r", "c1", "/w/a", 1);
     let mut store = fold(std::slice::from_ref(&started));
     store.turn_ended("r", 5);
-    let shimmer = family(&store).shimmer.clone();
+    let touches = family(&store).touches.clone();
 
     store.apply(&started);
     store.turn_ended("r", 5);
 
-    assert_eq!(family(&store).shimmer, shimmer);
+    assert_eq!(family(&store).touches, touches);
 }
 
 #[test]
@@ -777,12 +775,17 @@ fn a_touch_carries_the_badge_its_call_leaves() {
 
     let fam = family(&store);
     let touch_badges: BTreeMap<&Path, Option<Badge>> = fam
-        .shimmer
-        .iter()
-        .map(|(path, touch)| (path.as_path(), touch.badge))
+        .touches
+        .keys()
+        .map(|path| {
+            (
+                path.as_path(),
+                touch_of(&store, "r", path.to_str().unwrap()).badge,
+            )
+        })
         .collect();
     let file_badges: BTreeMap<&Path, Option<Badge>> = fam
-        .shimmer
+        .touches
         .keys()
         .map(|path| (path.as_path(), fam.badges.get(path).map(|file| file.badge)))
         .collect();
@@ -808,7 +811,7 @@ fn a_touch_carries_the_badge_its_call_leaves() {
 }
 
 #[test]
-fn another_calls_newer_record_takes_the_row() {
+fn a_rows_newest_touch_is_its_latest_started_call() {
     let first = Activity {
         paths: paths(&["/w/a"]),
         at: 1,
@@ -834,7 +837,7 @@ fn another_calls_newer_record_takes_the_row() {
         ..record("r", "c0", Phase::Started)
     });
 
-    assert_eq!(family(&store).shimmer.len(), 1);
+    assert_eq!(family(&store).touches.len(), 1);
     let touch = touch_of(&store, "r", "/w/a");
     assert_eq!(
         (touch.call_id.as_str(), touch.at, touch.ended_at()),
@@ -843,7 +846,7 @@ fn another_calls_newer_record_takes_the_row() {
 }
 
 #[test]
-fn another_calls_end_leaves_a_running_touch() {
+fn another_calls_end_adds_its_touch_beside_a_running_one() {
     let edit = Activity {
         kind: Kind::Write,
         paths: paths(&["/w/a"]),
@@ -866,9 +869,19 @@ fn another_calls_end_leaves_a_running_touch() {
         },
     ]);
 
-    let touch = touch_of(&store, "r", "/w/a");
-    assert_eq!((touch.call_id.as_str(), touch.at), ("edit", 2));
-    assert!(touch.is_running(3));
+    let edit_touch = |store: &Store| {
+        row(store, "/w/a")
+            .iter()
+            .find(|touch| touch.call_id == "edit")
+            .expect("edit's touch")
+            .clone()
+    };
+    let calls: Vec<(&str, u64)> = row(&store, "/w/a")
+        .iter()
+        .map(|touch| (touch.call_id.as_str(), touch.ended_at()))
+        .collect();
+    assert_eq!(calls, [("edit", 2 + cap_ms()), ("grep", 3)]);
+    assert!(edit_touch(&store).is_running(3));
 
     store.apply(&Activity {
         phase: Phase::Succeeded,
@@ -876,8 +889,78 @@ fn another_calls_end_leaves_a_running_touch() {
         ..edit
     });
 
-    let touch = touch_of(&store, "r", "/w/a");
+    let touch = edit_touch(&store);
     assert_eq!((touch.at, touch.ended_at()), (2, 10));
+}
+
+fn started_on_a(call: &str, at: u64) -> Activity {
+    Activity {
+        paths: paths(&["/w/a"]),
+        at,
+        ..record("r", call, Phase::Started)
+    }
+}
+
+fn ended(started: &Activity, at: u64) -> Activity {
+    Activity {
+        phase: Phase::Succeeded,
+        at,
+        ..started.clone()
+    }
+}
+
+fn row<'a>(store: &'a Store, path: &str) -> &'a Vec<Touch> {
+    family(store)
+        .touches
+        .get(Path::new(path))
+        .unwrap_or_else(|| panic!("no row {path}"))
+}
+
+fn overlap() -> Vec<Activity> {
+    let (c1, c2) = (started_on_a("c1", 1), started_on_a("c2", 2));
+    vec![c1.clone(), c2.clone(), ended(&c2, 3), ended(&c1, 5)]
+}
+
+fn drop_sequence() -> Vec<Activity> {
+    let c1 = started_on_a("c1", 1);
+    vec![c1.clone(), ended(&c1, 2), started_on_a("c2", 3)]
+}
+
+#[test]
+fn overlapping_calls_keep_a_row_running_until_the_last_ends() {
+    let records = overlap();
+    let store = fold(&records[..3]);
+    assert!(row(&store, "/w/a").iter().any(|touch| touch.is_running(4)));
+
+    let store = fold(&records);
+    let latest = row(&store, "/w/a").iter().map(Touch::ended_at).max();
+    assert_eq!(latest, Some(5));
+}
+
+#[test]
+fn a_touch_that_ended_before_a_newer_call_starts_is_dropped() {
+    let store = fold(&drop_sequence());
+
+    let calls: Vec<&str> = row(&store, "/w/a")
+        .iter()
+        .map(|touch| touch.call_id.as_str())
+        .collect();
+    assert_eq!(calls, ["c2"]);
+}
+
+#[test]
+fn a_replayed_record_changes_no_touch() {
+    let c1 = started_on_a("c1", 1);
+    let same_ms_handoff = vec![c1.clone(), ended(&c1, 2), started_on_a("c2", 2)];
+    for records in [overlap(), drop_sequence(), same_ms_handoff] {
+        let mut store = fold(&records);
+        let folded = row(&store, "/w/a").clone();
+
+        for activity in &records {
+            store.apply(activity);
+            assert_eq!(*row(&store, "/w/a"), folded, "replaying {activity:?}");
+        }
+    }
 }
 
 #[test]
@@ -920,7 +1003,8 @@ fn the_feed_stays_bounded_over_a_long_session() {
     assert_eq!(fam.feed.len(), FEED_LINES);
     assert_eq!(fam.feed.back().expect("line").call_id, "c49999");
     assert_eq!(fam.badges.len(), 50);
-    assert_eq!(fam.shimmer.len(), 50);
+    assert_eq!(fam.touches.len(), 50);
+    assert!(fam.touches.values().all(|row| row.len() == 1));
 
     for i in 0..10_000 {
         store.apply(&record("r", &format!("u{i}"), Phase::Started));
@@ -966,7 +1050,7 @@ fn folding_history_again_changes_nothing() {
     ];
     let mut store = fold(&history);
     let fam = family(&store);
-    let (badges, shimmer, feed) = (fam.badges.clone(), fam.shimmer.clone(), fam.feed.clone());
+    let (badges, touches, feed) = (fam.badges.clone(), fam.touches.clone(), fam.feed.clone());
 
     for activity in &history {
         store.apply(activity);
@@ -974,7 +1058,7 @@ fn folding_history_again_changes_nothing() {
 
     let fam = family(&store);
     assert_eq!(fam.badges, badges);
-    assert_eq!(fam.shimmer, shimmer);
+    assert_eq!(fam.touches, touches);
     assert_eq!(fam.feed, feed);
 }
 

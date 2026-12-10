@@ -77,7 +77,8 @@ Tombstone, phantom row
 its badge's colour, or a ghost's red. _Avoid_: Idle colour, base colour
 
 **Shimmer**: The transient animation on a row while activity on it is live, coloured by
-whether the agent read, wrote or committed it. _Avoid_: Highlight, flash, glow
+the badge its call leaves, or cyan for a call that leaves none, drawn as a ripple: a light
+crossing the row's icon and name once each pass. _Avoid_: Highlight, flash, glow
 
 **Feed**: The list of the agent's recent tool calls, one line each, updated in place as
 each call finishes, at the bottom of the companion. _Avoid_: Log, history, timeline

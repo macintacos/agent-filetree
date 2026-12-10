@@ -13,6 +13,7 @@ use agent_filetree::theme;
 use agent_filetree::tree::{Fs, NodeId};
 use agent_filetree_core::{Family, Touch};
 use crossterm::event::{Event, KeyEventKind, MouseEventKind};
+use ratatui::style::Color;
 use serde::Deserialize;
 
 use super::{App, Flow, Notice};
@@ -79,14 +80,20 @@ pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
 }
 
 /// How long ago a touch at `at`, in epoch milliseconds, was at `now`; zero for one stamped later.
-pub fn touch_age(at: u64, now: SystemTime) -> Duration {
+fn touch_age(at: u64, now: SystemTime) -> Duration {
     now.duration_since(UNIX_EPOCH + Duration::from_millis(at))
         .unwrap_or_default()
 }
 
-/// Whether a touch at `at` still lights its row at `now`.
-pub(super) fn is_lit(at: u64, now: SystemTime) -> bool {
-    touch_age(at, now) < theme::SHIMMER_FADE
+/// `touch`'s ripple at `now`, coloured by the badge its call leaves and handing back to
+/// `rest`.
+pub fn ripple_of(touch: &Touch, now: SystemTime, rest: Option<Color>) -> theme::Ripple {
+    theme::Ripple {
+        colour: theme::ripple_color(touch.badge),
+        age: touch_age(touch.at, now),
+        ran: Duration::from_millis(touch.ended_at().saturating_sub(touch.at)),
+        rest,
+    }
 }
 
 /// How long from its start a touch is revealed and its row followed, however long its call
@@ -113,8 +120,9 @@ fn due_in(at: u64, delay: Duration, now: SystemTime) -> Duration {
 fn last_end_below(family: Option<&Family>, folder: &Path, last_touch: u64) -> u64 {
     family
         .into_iter()
-        .flat_map(|family| in_root(&family.shimmer, folder))
-        .map(|(_, touch)| touch.ended_at())
+        .flat_map(|family| in_root(&family.touches, folder))
+        .flat_map(|(_, row)| row)
+        .map(Touch::ended_at)
         .fold(last_touch, u64::max)
 }
 
@@ -280,9 +288,11 @@ impl App {
         let mut recent: Vec<_> = self
             .shown_family()
             .into_iter()
-            .flat_map(|family| in_root(&family.shimmer, self.root()))
-            .filter(|(_, touch)| is_followed(touch.at, now))
-            .map(|(path, touch)| (path.clone(), touch.at))
+            .flat_map(|family| in_root(&family.touches, self.root()))
+            .filter_map(|(path, row)| {
+                let at = row.iter().map(|touch| touch.at).max()?;
+                is_followed(at, now).then(|| (path.clone(), at))
+            })
             .collect();
 
         recent.sort_by_key(|&(_, at)| at);
@@ -292,10 +302,14 @@ impl App {
 
     // ponytail: scans the shown family's touches under the root each turn of the loop; keep a
     // newest-touch time in the store if a family's touched files ever make that slow.
-    /// Whether a shown touch under the root lights its row at `now`.
+    // ponytail: counts a hand-back pass every ripple may not need, so the tick can run up to
+    // one `RIPPLE_PASS` past a ripple; read each row's resting colour if those frames matter.
+    /// Whether a shown touch under the root ripples at `now`.
     pub(super) fn any_lit(&self, now: SystemTime) -> bool {
         self.touches().is_some_and(|touches| {
-            in_root(touches, self.root()).any(|(_, touch)| is_lit(touch.at, now))
+            in_root(touches, self.root())
+                .flat_map(|(_, row)| row)
+                .any(|touch| ripple_of(touch, now, None).is_lit())
         })
     }
 
@@ -375,19 +389,19 @@ impl App {
     }
 
     /// The shown family's touches by absolute path, while the shimmer is on.
-    pub fn touches(&self) -> Option<&BTreeMap<PathBuf, Touch>> {
+    pub fn touches(&self) -> Option<&BTreeMap<PathBuf, Vec<Touch>>> {
         if !self.sections.shimmer.enabled {
             return None;
         }
-        self.shown_family().map(|family| &family.shimmer)
+        self.shown_family().map(|family| &family.touches)
     }
 }
 
 /// The `touches` under `root`, which sort together.
 fn in_root<'a>(
-    touches: &'a BTreeMap<PathBuf, Touch>,
+    touches: &'a BTreeMap<PathBuf, Vec<Touch>>,
     root: &'a Path,
-) -> impl Iterator<Item = (&'a PathBuf, &'a Touch)> {
+) -> impl Iterator<Item = (&'a PathBuf, &'a Vec<Touch>)> {
     touches
         .range::<Path, _>((Bound::Included(root), Bound::Unbounded))
         .take_while(move |(path, _)| path.starts_with(root))
@@ -437,14 +451,19 @@ mod tests {
     }
 
     #[test]
-    fn a_touch_animates_until_the_fade_ends() {
-        let mut app = app();
-        touch(&mut app, read(NOW_MS));
+    fn a_call_animates_until_its_last_pass_and_hand_back_end() {
         let now = test_fs::now();
+        let mut ended = app();
+        touch(&mut ended, started_edit_of("README.md", NOW_MS));
+        touch(&mut ended, ended_edit_of("README.md", NOW_MS + 4_000));
 
-        assert!(app.is_animating(now));
-        assert!(app.is_animating(now + Duration::from_millis(2_999)));
-        assert!(!app.is_animating(now + Duration::from_secs(3)));
+        assert!(ended.is_animating(now + Duration::from_millis(4_999)));
+        assert!(!ended.is_animating(now + Duration::from_millis(5_000)));
+
+        let mut running = app();
+        touch(&mut running, started_edit_of("README.md", NOW_MS));
+
+        assert!(running.is_animating(now + secs(60)));
     }
 
     #[test]
@@ -453,9 +472,17 @@ mod tests {
     }
 
     #[test]
-    fn history_past_the_fade_never_animates() {
+    fn history_never_animates() {
         let mut app = app();
         touch(&mut app, read(NOW_MS - 10_000));
+
+        assert!(!app.is_animating(test_fs::now()));
+    }
+
+    #[test]
+    fn a_touch_past_the_ripple_cap_never_animates() {
+        let mut app = app();
+        touch(&mut app, started_edit_of("README.md", NOW_MS - 120_000));
 
         assert!(!app.is_animating(test_fs::now()));
     }
@@ -954,6 +981,45 @@ mod tests {
             &fs,
         );
         assert_eq!(app.next_collapse(now + secs(45)), Some(secs(5)));
+        app.advance(now + Duration::from_millis(49_999), &fs);
+        assert!(docs_expanded(&app));
+
+        app.advance(now + secs(50), &fs);
+        assert!(!docs_expanded(&app));
+    }
+
+    #[test]
+    fn a_folder_stays_open_until_the_last_overlapping_call_below_it_ends() {
+        let fs = test_fs::fixture_fs();
+        let now = test_fs::now();
+        let mut app = docs_opened_by(AUTO_COLLAPSE_ON, started_edit_of("docs/config.md", NOW_MS));
+        let short = |phase, at| Activity {
+            call_id: "call_short".into(),
+            phase,
+            ..started_edit_of("docs/config.md", at)
+        };
+        for record in [
+            short(Phase::Started, NOW_MS + 1_000),
+            short(Phase::Succeeded, NOW_MS + 2_000),
+        ] {
+            flow_for_event(
+                &mut app,
+                AppEvent::Followed(Followed::Activity(vec![record])),
+                &fs,
+            );
+        }
+
+        app.advance(now + secs(30), &fs);
+        assert!(docs_expanded(&app));
+
+        flow_for_event(
+            &mut app,
+            AppEvent::Followed(Followed::Activity(vec![ended_edit_of(
+                "docs/config.md",
+                NOW_MS + 40_000,
+            )])),
+            &fs,
+        );
         app.advance(now + Duration::from_millis(49_999), &fs);
         assert!(docs_expanded(&app));
 

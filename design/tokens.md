@@ -16,8 +16,12 @@ Every colour is an ANSI slot, such as `Color::Cyan`, so the terminal's theme dra
 - **Styles:** `ACCENT`, the one accent `Color`, and the `Style` consts that follow it
   through `BRANCH_DIRTY`. Each style names its role, such as `FOLDER`, `GHOST`, `MUTED`,
   `SEARCH_MATCH`, `DIFF_HUNK` and `GUARDED`.
-- **Activity kinds:** `activity_color` gives each kind its colour, used by a row's shimmer
-  and a feed line's kind glyph.
+- **Activity kinds:** `activity_color` gives each kind its colour, used by a feed line's
+  kind glyph only.
+- **Ripples:** `ripple_color` gives a call's ripple colour: its badge's colour, and
+  `WORKING` for a search, shell or other call, or one that failed or was denied. Its light
+  uses each colour's bright variant (`bright`), and white where the head crosses the icon.
+- **Working:** `WORKING`, cyan, marks where the agent is working now.
 - **Badges:** `badge_color` gives each badge its colour, which a badged row's icon and
   name also rest in. Committed and pushed share the default text colour, so their glyphs
   tell them apart.
@@ -30,11 +34,9 @@ Every colour is an ANSI slot, such as `Color::Cyan`, so the terminal's theme dra
 
 ## Motion
 
-- **The shimmer:** `shimmer_style` gives a touched row's style by the touch's age.
-  `SHIMMER_FADE` is how long a touch stays lit.
-- **The sheen:** `sheen_style`, `SHEEN_FOR`, `SHEEN_SWEEP` and `SHEEN_WIDTH` draw the band
-  that crosses a lit row. The direction refuses it, but keep it until the tree-and-badges
-  redesign (EXC-2603) moves the shimmer onto the filename's letters.
+- **The ripple:** `RIPPLE_PASS` is how long the light takes to cross a row once; `Ripple`
+  gives each cell's style at a moment; nothing ripples past `RIPPLE_CAP`, from
+  `agent_filetree_core`.
 
 ## Glyphs
 
@@ -45,6 +47,4 @@ ASCII. `GlyphSet::detect` picks one from the terminal's environment.
 
 ## Pending
 
-- **The filename shimmer.** A touched file's name shimmers on its own letters, in its
-  kind's colour, with no sheen band. It has no token yet. The tree-and-badges redesign
-  builds it, and may retune `SHIMMER_FADE` when it does.
+Nothing is pending.

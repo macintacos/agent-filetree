@@ -260,7 +260,7 @@ mod tests {
         assert_eq!(flow, Flow::Redraw);
         let family = app.store.family("ses_a").unwrap();
         assert_eq!(family.feed[0].outcome, Outcome::Unknown);
-        let touch = &family.shimmer[&Path::new(ROOT).join("README.md")];
+        let touch = &family.touches[&Path::new(ROOT).join("README.md")][0];
         assert!(!touch.is_running(at));
     }
 

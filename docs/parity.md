@@ -52,7 +52,7 @@ support is post-MVP ([EXC-2501](https://linear.app/macintacos/issue/EXC-2501)) (
 | **adapted**: the tree jumps; the agent's move is post-MVP | F11 | `z` jump | `client.session.move` / **adapted** | EXC-2485; post-MVP ([EXC-2503](https://linear.app/macintacos/issue/EXC-2503)) |
 | **done** | F12 | Git status and branch row | **same** | EXC-2476 |
 | **adapted** | F13 | Git/GitHub status line | Same over SSE / **adapted** | EXC-2481, EXC-2460 |
-| **adapted** | F14 | Activity shimmer | SSE, filtered to session family / **adapted** | EXC-2479 |
+| **adapted** | F14 | Activity shimmer | SSE, filtered to session family / **adapted** | EXC-2479, [EXC-2608](https://linear.app/macintacos/issue/EXC-2608) |
 | **done** | F15 | Auto-collapse | **same** | EXC-2479, EXC-2607 |
 | **dropped** | F16 | Clawd button | **dropped (obsolete)** | dropped (obsolete) |
 | **deferred**: as N3 | F17 | `file:line` links under replies | **dropped (no equivalent)** | post-MVP ([EXC-2507](https://linear.app/macintacos/issue/EXC-2507)) |

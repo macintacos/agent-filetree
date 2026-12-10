@@ -9,9 +9,10 @@ Claude Code sessions; Claude Code needs its plugin.
 
 - Follows the focused OpenCode or Claude Code session, and re-roots the tree when you
   switch sessions.
-- Shimmers the rows the agent is touching, and badges every file it touched. A badged
-  file's name rests in its badge's colour: blue for read, yellow for edited, green for
-  created, red for deleted, and your text colour for committed and pushed.
+- Ripples a light across the icon and name of each file or folder the agent is working on,
+  until its call ends, and badges every file it touched. A badged file's name rests in its
+  badge's colour: blue for read, yellow for edited, green for created, red for deleted,
+  and your text colour for committed and pushed.
 - Shows an activity feed of the agent's recent work, and a git status line.
 - Shows each file's git status, and a row for the current branch.
 - Searches file names and file contents.
@@ -348,8 +349,8 @@ position = "below"
   [`tree.columns`](docs/config.md#config-keys) (default `size`, `lines`, `modified` and
   `git`): accepted and checked, but they change nothing yet.
 - [`feed.height`](docs/config.md#config-keys) (default `5`): the feed's height in rows.
-- [`shimmer.enabled`](docs/config.md#config-keys) (default `true`): shimmer the rows the
-  agent is touching.
+- [`shimmer.enabled`](docs/config.md#config-keys) (default `true`): ripple the rows the
+  agent is working on.
 - [`auto_collapse.enabled`](docs/config.md#config-keys) (default `false`): close the
   folders the agent's activity opened, once it stops touching them.
 - [`auto_collapse.delay_seconds`](docs/config.md#config-keys) (default `10`): the seconds

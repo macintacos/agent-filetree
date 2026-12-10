@@ -18,12 +18,19 @@ struck through; `resting` picks both, and `name_line` draws them. Folders take t
 text colour, indent guides are muted, ignored rows are dimmed (one that rests in a colour
 dims only past its name), and a guarded row carries a lock.
 
-Today a touched row lights in its kind's colour. It is bold while a four-cell sheen
-crosses it for 2 s, then dimmed until 3 s, then off. `sheen` in `ui/tree_view.rs` places
-the band.
+A touched row's icon and name ripple ([Touch motion](#touch-motion)).
 
-Direction: the shimmer moves onto the filename's own letters, colour-coded by kind, with
-no bar.
+## Touch motion
+
+`theme::Ripple` and `draw_ripple` in `ui/tree_view.rs` draw a touched row's ripple. A
+light crosses the icon and name once a `RIPPLE_PASS` while the call runs, at least once,
+finishing the pass in progress. The head is a two-cell block of the call's colour on the
+name's letters, white over the icon and the space after it, with a bright-variant cell and
+then a bold colour cell either side. The name is bold while the call runs. One more pass
+hands the name back when the ripple's colour differs from the resting colour. A row two
+calls touch at once ripples until the last ends. Nothing ripples `RIPPLE_CAP` after its
+start. On the cursor row the cursor inverts the ripple cell by cell, so the head draws
+un-reversed, a gap in the reversed bar.
 
 ## Badges
 

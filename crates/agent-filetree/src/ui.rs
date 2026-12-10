@@ -179,7 +179,7 @@ fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
             badges: app.shown_family().map(|family| &family.badges),
             guards: app.guards(),
             flash: app.flashed(now),
-            shimmer: app.touches(),
+            touches: app.touches(),
         },
         area,
     );
@@ -1164,7 +1164,7 @@ mod tests {
             .unwrap();
         assert!(
             row.iter()
-                .any(|cell| cell.fg == theme::activity_color(Kind::Read))
+                .any(|cell| cell.fg == theme::ripple_color(Some(agent_filetree_core::Badge::Read)))
         );
     }
 

@@ -20,10 +20,9 @@ but recedes.
   every colour, in dark and light, and agent-filetree ships no theme of its own. Each
   redesign gives every slot one meaning on its own surface; `decisions.md` lists the
   collisions still open. The tokens stay in `crates/agent-filetree/src/theme.rs`.
-- **Move only to show state.** A touched filename shimmers: its own letters light and fade
-  in its kind's colour, with no bar crossing the row. Today a sheen, a four-cell band,
-  crosses the row instead, until the tree-and-badges redesign (EXC-2603) replaces it.
-  Nothing else animates.
+- **Move only to show state.** While a call runs, a light ripples across the touched row's
+  icon and name in the colour of the badge the call leaves, or the working colour, cyan,
+  for a call that leaves none, with no bar crossing the row.
 - **Use vim keys everywhere.** `?` lists every key. The overlays redesign (EXC-2618) makes
   it the footer's only hint, opening a palette that filters and runs keys.
 - **Pair each Nerd Font glyph with a word.** The Plain and Text glyph sets stand in on a
