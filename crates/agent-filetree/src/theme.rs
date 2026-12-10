@@ -309,8 +309,8 @@ pub const FOLDER: Style = Style::new().fg(Color::Reset);
 pub const INSTRUCTION: Style = Style::new().fg(ACCENT);
 /// Guides, column text and pending scans.
 pub const MUTED: Style = Style::new().fg(Color::DarkGray);
-/// Patched over a git-ignored row, or over its columns alone when its name rests in a
-/// colour.
+/// Patched over a git-ignored row; over one whose name rests in a colour, only past its
+/// name line.
 pub const DIMMED: Style = Style::new().fg(Color::DarkGray).add_modifier(Modifier::DIM);
 /// The touched glyph on a collapsed folder.
 pub const TOUCHED: Style = Style::new().fg(Color::Gray);

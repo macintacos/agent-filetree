@@ -142,7 +142,7 @@ fn sheen(area: Rect, age: Duration) -> Option<Rect> {
 
 impl TreeView<'_> {
     /// Guides, icon, name, a lock on a guarded path and, for a symlink, its arrow and link
-    /// text.
+    /// text. The icon and name take `resting`'s styles, else their kind's.
     fn name_line(&self, row: &Row, resting: Option<(Style, Style)>) -> Line<'static> {
         let node = self.tree.node(row.id);
         let name = printable(node.name());
@@ -150,25 +150,25 @@ impl TreeView<'_> {
             format!("{} ", self.glyphs.guide).repeat(row.depth),
             theme::MUTED,
         )];
-        let (icon_style, file_name_style) = resting.unwrap_or_default();
+        let (icon_style, name_style) = resting.unwrap_or(match node.kind() {
+            Kind::Dir => (theme::FOLDER, theme::FOLDER),
+            _ => (Style::new(), Style::new()),
+        });
 
-        let name_style = match node.kind() {
+        match node.kind() {
             Kind::Dir => {
                 let icon = if node.is_expanded() {
                     self.glyphs.folder_open
                 } else {
                     self.glyphs.folder_closed
                 };
-                let (icon_style, name_style) = resting.unwrap_or((theme::FOLDER, theme::FOLDER));
                 spans.push(Span::styled(format!("{icon} "), icon_style));
-                name_style
             }
             Kind::Symlink { .. } => {
                 spans.push(Span::styled(
                     format!("{} ", self.glyphs.symlink),
                     icon_style,
                 ));
-                file_name_style
             }
             Kind::File if is_instruction_file(self.tree, row.id) => {
                 spans.push(Span::styled(
@@ -176,16 +176,14 @@ impl TreeView<'_> {
                     theme::INSTRUCTION.patch(icon_style),
                 ));
                 spans.push(Span::raw(" "));
-                file_name_style
             }
             Kind::File => {
                 spans.push(Span::styled(
                     format!("{} ", self.glyphs.file_icon(&name)),
                     icon_style,
                 ));
-                file_name_style
             }
-        };
+        }
         spans.extend(name_spans(&name, name_style, self.matcher));
         spans.extend(self.lock(row.id));
         if let Kind::Symlink { link, target } = node.kind() {
@@ -693,12 +691,10 @@ mod tests {
     }
 
     #[test]
-    fn a_ghost_strike_stops_at_its_name_across_frames() {
+    fn a_lit_ghost_strike_stops_at_its_name() {
         let mut tree = test_fs::fixture();
-        let name = "gone.rs";
         let rows = tree.rows_with_ghosts([Path::new(test_fs::ROOT)
-            .join("crates/core")
-            .join(name)
+            .join("crates/core/gone.rs")
             .as_path()]);
         let badges = fixture_badges();
         let lit = touches(&[
@@ -708,36 +704,26 @@ mod tests {
             ("crates/Cargo.toml", ActivityKind::Write),
         ]);
         let marks = Marks::default();
-        let y = row_y(&tree, &rows, &format!("crates/core/{name}"));
-        let name_start = 6;
-        let name_end = name_start + u16::try_from(name.len()).unwrap();
-        let mut terminal = Terminal::new(TestBackend::new(80, 20)).unwrap();
+        let (y, _, name) = name_cells(&tree, &rows, "crates/core/gone.rs");
+        let fade = u64::try_from(theme::SHIMMER_FADE.as_millis()).unwrap();
 
-        let mut frames: Vec<_> = (0..=theme::SHIMMER_FADE.as_millis() / 100 + 1)
-            .map(|step| (Some(&lit), u64::try_from(step).unwrap() * 100))
-            .collect();
-        frames.push((None, frames.last().unwrap().1));
-
-        for (shimmer, ms) in frames {
-            let view = TreeView {
-                badges: Some(&badges),
-                shimmer,
-                now: test_fs::now() + Duration::from_millis(ms),
-                cursor: usize::MAX,
-                ..bare(&tree, &rows, &marks)
-            };
-            terminal
-                .draw(|frame| frame.render_widget(view, frame.area()))
-                .unwrap();
+        for ms in (0..=fade + 100).step_by(100) {
+            let terminal = draw(
+                80,
+                20,
+                TreeView {
+                    badges: Some(&badges),
+                    shimmer: Some(&lit),
+                    now: test_fs::now() + Duration::from_millis(ms),
+                    cursor: usize::MAX,
+                    ..bare(&tree, &rows, &marks)
+                },
+            );
 
             let buffer = terminal.backend().buffer();
             let struck = |x: u16| buffer[(x, y)].modifier.contains(Modifier::CROSSED_OUT);
-            assert!((name_start..name_end).all(struck), "name at {ms}ms");
-            assert!(
-                !(name_end..80).any(struck),
-                "after the name at {ms}ms, shimmer {}",
-                shimmer.is_some()
-            );
+            assert!(name.clone().all(struck), "name at {ms}ms");
+            assert!(!(name.end..80).any(struck), "after the name at {ms}ms");
         }
     }
 
@@ -751,6 +737,14 @@ mod tests {
         assert_eq!(crates.symbol(), " ");
     }
 
+    /// Where `path`'s row draws in text glyphs: its y, its icon's x, and its name's columns.
+    fn name_cells(tree: &Tree, rows: &[Row], path: &str) -> (u16, u16, std::ops::Range<u16>) {
+        let y = row_y(tree, rows, path);
+        let icon = 2 * u16::try_from(rows[usize::from(y)].depth).unwrap();
+        let len = u16::try_from(Path::new(path).file_name().unwrap().len()).unwrap();
+        (y, icon, icon + 2..icon + 2 + len)
+    }
+
     /// The icon cell and the name cells of `path`'s row, drawn in text glyphs.
     fn icon_and_name(
         buffer: &Buffer,
@@ -758,18 +752,10 @@ mod tests {
         rows: &[Row],
         path: &str,
     ) -> (ratatui::buffer::Cell, Vec<ratatui::buffer::Cell>) {
-        let y = row_y(tree, rows, path);
-        let depth = u16::try_from(rows[usize::from(y)].depth).unwrap();
-        let name = Path::new(path).file_name().unwrap().len();
-        let icon = 2 * depth;
-        let name_start = icon + 2;
-        let name_end = name_start + u16::try_from(name).unwrap();
-
+        let (y, icon, name) = name_cells(tree, rows, path);
         (
             buffer[(icon, y)].clone(),
-            (name_start..name_end)
-                .map(|x| buffer[(x, y)].clone())
-                .collect(),
+            name.map(|x| buffer[(x, y)].clone()).collect(),
         )
     }
 
@@ -799,8 +785,7 @@ mod tests {
         let (_, name) = icon_and_name(terminal.backend().buffer(), &tree, &rows, "image.png");
 
         for cell in &name {
-            assert_eq!(cell.fg, Style::new().fg.unwrap_or_default());
-            assert!(cell.modifier.is_empty());
+            assert_eq!(cell.style(), ratatui::buffer::Cell::EMPTY.style());
         }
     }
 
@@ -851,8 +836,8 @@ mod tests {
         let terminal = draw_badged(&tree, &rows, &badges, GlyphSet::Text);
         let buffer = terminal.backend().buffer();
         let (icon, name) = icon_and_name(buffer, &tree, &rows, "ignored.log");
-        let y = row_y(&tree, &rows, "ignored.log");
-        let past_name = &buffer[(2 + u16::try_from(name.len()).unwrap(), y)];
+        let (y, _, name_x) = name_cells(&tree, &rows, "ignored.log");
+        let past_name = &buffer[(name_x.end, y)];
         let badge = &buffer[(buffer.area.width - 1, y)];
 
         for cell in std::iter::once(&icon).chain(&name) {
@@ -862,6 +847,34 @@ mod tests {
         assert!(past_name.modifier.contains(Modifier::DIM));
         assert!(badge.modifier.contains(Modifier::DIM));
         assert_eq!(badge.fg, theme::DIMMED.fg.unwrap());
+    }
+
+    #[test]
+    fn a_narrow_ignored_badged_row_keeps_its_colour() {
+        let (tree, rows, mut badges) = badged_fixture();
+        badges.insert(
+            Path::new(test_fs::ROOT).join("ignored.log"),
+            FileBadge {
+                badge: Badge::Edited,
+                at: 0,
+            },
+        );
+        let marks = Marks::default();
+        let terminal = draw(
+            10,
+            20,
+            TreeView {
+                badges: Some(&badges),
+                cursor: usize::MAX,
+                ..bare(&tree, &rows, &marks)
+            },
+        );
+        let buffer = terminal.backend().buffer();
+        let ellipsis = &buffer[(9, row_y(&tree, &rows, "ignored.log"))];
+
+        assert_eq!(ellipsis.symbol(), GlyphSet::Text.glyphs().ellipsis);
+        assert_eq!(ellipsis.fg, theme::badge_color(Badge::Edited));
+        assert!(!ellipsis.modifier.contains(Modifier::DIM));
     }
 
     #[test]

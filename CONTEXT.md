@@ -70,6 +70,9 @@ a badge below it shows the touched glyph instead. _Avoid_: Tag, status icon
 session family deleted, with its badge, until the file is back on disk. _Avoid_:
 Tombstone, phantom row
 
+**Resting colour**: The colour a row's icon and name keep while no shimmer lights them:
+its badge's colour, or a ghost's red. _Avoid_: Idle colour, base colour
+
 **Shimmer**: The transient animation on a row while activity on it is live, coloured by
 whether the agent read, wrote or committed it. _Avoid_: Highlight, flash, glow
 

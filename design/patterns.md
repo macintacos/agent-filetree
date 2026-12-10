@@ -12,10 +12,11 @@ what a redesign changes.
 
 `ui/tree_view.rs` builds each row: the file-type icon, the name, then the columns in muted
 text (size, lines or the `+n -n` diff count, and age), the git status letter, and the
-badges at the row's right end. A badged row's icon and name rest in its badge's colour,
-never dimmed, and a ghost row's name rests red and struck through; `name_line` picks both.
-Folders take the default text colour, indent guides are muted, ignored rows are dimmed
-(one that rests in a colour dims only past its name), and a guarded row carries a lock.
+badges at the row's right end. A badged row's icon and name, an instruction file's brain
+included, rest in its badge's colour, never dimmed, and a ghost row's name rests red and
+struck through; `resting` picks both, and `name_line` draws them. Folders take the default
+text colour, indent guides are muted, ignored rows are dimmed (one that rests in a colour
+dims only past its name), and a guarded row carries a lock.
 
 Today a touched row lights in its kind's colour. It is bold while a four-cell sheen
 crosses it for 2 s, then dimmed until 3 s, then off. `sheen` in `ui/tree_view.rs` places

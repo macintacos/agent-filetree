@@ -76,9 +76,10 @@ a file shows as `created`, and a patch or shell `rm` that only removes one as `d
 patch that touches several files draws one feed line, naming one of them.
 
 1. Ask the agent to change notes.txt and to create src/lib.rs with its write tool. Look
-   for: an `edited` line for each, and a badge on both files.
+   for: an `edited` line for each, and a badge on both files and both names resting
+   yellow.
 2. Ask: "Delete notes.txt with rm." Look for: a `deleted` line, and notes.txt left as a
-   dimmed, struck-through ghost row with the deleted badge.
+   ghost row, its name red and struck through, with the deleted badge.
 3. With a model whose tools include `patch`, ask for a patch that only adds src/util.rs.
    Look for: a `created` line, and src/util.rs badged.
 4. Ask for one patch that changes both README.md and src/lib.rs. Look for: one feed line
