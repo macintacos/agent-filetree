@@ -14,7 +14,9 @@ These rules govern the companion's rendering, keymap, theme and view tests in
 - **Strip or escape control characters before rendering.** Any text that comes from the
   repo or the agent can carry C0 and C1 control characters, OSC sequences or CSI
   sequences, which would let it move the cursor or rewrite the terminal. That covers file
-  names, commands, reasons, snippets and file contents.
+  names, commands, reasons, snippets and file contents. It covers a diff pager's output
+  too, of which only SGR (Select Graphic Rendition) colours and styles survive, with
+  erase-to-line-end kept as a row background (`preview/ansi.rs`).
 
 ## Keys
 
@@ -32,7 +34,9 @@ These rules govern the companion's rendering, keymap, theme and view tests in
 ## Theme and design
 
 - **Take colours and glyphs from the theme tokens.** They live in
-  `crates/agent-filetree/src/theme.rs`. Never pick a colour or glyph ad hoc in a view.
+  `crates/agent-filetree/src/theme.rs`. Never pick a colour or glyph ad hoc in a view. The
+  exception is a diff drawn by the user's diff pager, which keeps its own colours
+  (`design/exceptions.md`).
 
 ## Snapshots
 

@@ -58,7 +58,7 @@ action's name, which is its key under `[keymap]`.
 | Keys | Does | Action |
 | --- | --- | --- |
 | `P` | show or hide the preview | `toggle_preview` |
-| `d` | switch the preview to the git diff and back | `toggle_diff` |
+| `d` | switch the preview between the diff and the file | `toggle_diff` |
 | `<Tab>`, `<C-w>w` | switch tree and preview | `switch_region` |
 
 ## Search
@@ -115,6 +115,35 @@ other actions ignore them. A count moves `j`, `k`, `J` and `K` that many rows, a
 only. `<Esc>` after typed keys or a count cancels them instead of clearing the marks.
 
 ## The preview
+
+The preview opens each node in the view that fits it. A file or folder git reports changed
+opens in the diff view, and any other node in the file view. `d` switches the node on
+screen to the other view. The next node the cursor lands on picks its own view again.
+
+The diff view shows what `git diff HEAD` shows for the node, untracked files included. It
+runs that diff through the pager `git diff` would use, such as delta, so the diff looks as
+it does in your terminal. The pager is the first of these that is set:
+
+1. `GIT_PAGER`, as set when the companion started.
+2. Your git config's `pager.diff`, when it holds a command.
+3. Your git config's `core.pager`, then `PAGER`.
+
+The companion draws the diff itself instead when:
+
+- Your git config sets `pager.diff` to `false`. This wins even over `GIT_PAGER`.
+- No pager is set, or it is `less`, `more` or `cat`.
+- The pager fails or runs for over 5 seconds. The frame's bottom border then names the
+  pager, such as `delta timed out`.
+
+A pager that timed out on a file or folder doesn't run on it again until you restart the
+companion, and the border keeps naming it there. Other files and folders still go through
+the pager. A pager that failed runs again when you next open that diff or it changes.
+
+The pager reads the preview's width from `COLUMNS`, and runs again when you resize the
+terminal. The companion keeps the pager's text, colours and styles, and drops every other
+escape sequence, such as a hyperlink. While a slow pager runs, the preview shows its name,
+such as `delta…`, until the diff appears. The preview shows the first 1 MiB of a diff and
+of the pager's output.
 
 While the preview is the active region, the Move actions move its cursor and scroll it.
 `h` returns to the tree, as `<Tab>` does. Even then, `n`, `N`, and `<CR>` in the `/`

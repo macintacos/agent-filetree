@@ -134,7 +134,7 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
 
-    use agent_filetree::preview::{Content, PreviewDone, PreviewKind};
+    use agent_filetree::preview::{Content, Outcome, PreviewDone, PreviewKind};
     use agent_filetree::tree::Kind;
     use ratatui::text::Line;
 
@@ -373,10 +373,10 @@ mod tests {
         app.apply_preview(PreviewDone {
             path: cursor_path(&app),
             kind: PreviewKind::File,
-            content: Arc::new(Content::Text {
+            outcome: Outcome::Loaded(Arc::new(Content::Text {
                 lines: (1..=100).map(|n| Line::from(n.to_string())).collect(),
                 truncated: None,
-            }),
+            })),
         });
         app.set_preview_viewport(5);
         app.set_areas(TREE, Some(Rect::new(40, 1, 40, 5)));

@@ -433,14 +433,18 @@ pub enum Flow {
     Quit,
 }
 
-/// A key press clears the notice and goes to `flow_for_key`; a resize redraws; anything else,
-/// mouse events included (the loop sends those to `flow_for_mouse`), is ignored.
+/// A key press clears the notice and goes to `flow_for_key`; a resize redraws, asking again for
+/// a shown diff its pager drew to the old width; anything else, mouse events included (the loop
+/// sends those to `flow_for_mouse`), is ignored.
 pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
     match input {
         Event::Key(key) if key.kind == KeyEventKind::Press => {
             clearing_notice(app, |app| flow_for_key(app, key, fs))
         }
-        Event::Resize(..) => Flow::Redraw,
+        Event::Resize(..) => {
+            app.refresh_diff();
+            Flow::Redraw
+        }
         _ => Flow::Continue,
     }
 }

@@ -2,8 +2,10 @@
 //! decoded, when it is a picture), or the path's git diff, off the UI thread, and the
 //! `[preview]` config section.
 
+mod ansi;
 mod diff;
 mod highlight;
+mod pager;
 mod picture;
 mod worker;
 
@@ -12,12 +14,14 @@ use std::io::{self, Read};
 use ratatui::text::Line;
 use serde::Deserialize;
 
+pub use diff::{DiffConfig, DiffReader, DiffRequest, Reading, Watch};
 pub use highlight::Highlighter;
+pub use pager::PAGER_TIMEOUT;
 pub use picture::{MAX_PICTURE_BYTES, MAX_PICTURE_PIXELS, Oversize, Picture};
-pub use worker::{PreviewDone, PreviewJob, Previewer, load};
+pub use worker::{Outcome, PreviewDone, PreviewJob, Previewer, load};
 
 use crate::config::Section;
-use crate::tree::looks_binary;
+use crate::tree::{GitStatus, looks_binary};
 
 /// The most of a file the preview reads: 1 MiB.
 pub const MAX_BYTES: usize = 1024 * 1024;
@@ -62,12 +66,15 @@ pub enum Content {
     Picture(Picture),
     /// A PNG or JPEG over the decoder's limits, never decoded.
     TooLarge(Oversize),
-    /// A path's git diff against HEAD: each changed file's header, then its hunks, styled
-    /// and inert; empty when nothing changed. `truncated` when only the first [`MAX_BYTES`]
-    /// show.
+    /// A path's git diff against HEAD, as the user's diff pager drew it, else each changed
+    /// file's header, then its hunks; styled and inert, and empty when nothing changed.
+    /// `truncated` when only the first [`MAX_BYTES`] show.
     Diff {
         lines: Vec<Line<'static>>,
         truncated: bool,
+        /// Why the user's pager drew nothing, naming it, such as `delta timed out`; the
+        /// built-in diff shows instead.
+        pager_failed: Option<String>,
     },
     /// A diff asked of a path in no git work tree.
     NotARepo,
@@ -85,6 +92,17 @@ pub enum PreviewKind {
     File,
     /// The git diff against HEAD.
     Diff,
+}
+
+impl PreviewKind {
+    /// The view a node opens in: its diff when git reports it changed, else the file.
+    #[must_use]
+    pub fn opening(status: Option<GitStatus>) -> PreviewKind {
+        match status {
+            None | Some(GitStatus::Ignored) => PreviewKind::File,
+            Some(_) => PreviewKind::Diff,
+        }
+    }
 }
 
 impl Content {
@@ -118,14 +136,31 @@ pub(crate) enum Start {
 /// within the first [`MAX_BYTES`] (at [`MAX_BYTES`] when there is none) and replacing invalid
 /// UTF-8.
 pub(crate) fn read_start(file: &mut impl Read) -> io::Result<Start> {
-    let mut bytes = Vec::new();
-    let limit = u64::try_from(MAX_BYTES).expect("MAX_BYTES fits in u64") + 1;
-    file.take(limit).read_to_end(&mut bytes)?;
+    let mut bytes = read_past_max(file)?;
 
     if looks_binary(&bytes) {
         return Ok(Start::Binary);
     }
 
+    let truncated = cut_at_max(&mut bytes);
+
+    Ok(Start::Text {
+        text: String::from_utf8_lossy(&bytes).into_owned(),
+        truncated,
+    })
+}
+
+/// Reads at most one byte past [`MAX_BYTES`], so [`cut_at_max`] can tell a longer input.
+fn read_past_max(reader: impl Read) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let limit = u64::try_from(MAX_BYTES).expect("MAX_BYTES fits in u64") + 1;
+    reader.take(limit).read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+/// Cuts `bytes` past [`MAX_BYTES`] after the last line break within the first [`MAX_BYTES`]
+/// (at [`MAX_BYTES`] when there is none); says whether it cut.
+pub(crate) fn cut_at_max(bytes: &mut Vec<u8>) -> bool {
     let truncated = bytes.len() > MAX_BYTES;
     if truncated {
         bytes.truncate(MAX_BYTES);
@@ -133,11 +168,7 @@ pub(crate) fn read_start(file: &mut impl Read) -> io::Result<Start> {
             bytes.truncate(last_break + 1);
         }
     }
-
-    Ok(Start::Text {
-        text: String::from_utf8_lossy(&bytes).into_owned(),
-        truncated,
-    })
+    truncated
 }
 
 #[cfg(test)]
@@ -198,6 +229,26 @@ mod tests {
     #[test]
     fn read_start_replaces_invalid_utf8() {
         assert_eq!(read(b"a\xffb"), text("a\u{fffd}b", false));
+    }
+
+    #[test]
+    fn a_node_git_reports_changed_opens_in_the_diff_view() {
+        let changed = [
+            GitStatus::Conflicted,
+            GitStatus::Modified,
+            GitStatus::Added,
+            GitStatus::Renamed,
+            GitStatus::Deleted,
+            GitStatus::Untracked,
+        ];
+        for status in changed {
+            assert_eq!(PreviewKind::opening(Some(status)), PreviewKind::Diff);
+        }
+        assert_eq!(PreviewKind::opening(None), PreviewKind::File);
+        assert_eq!(
+            PreviewKind::opening(Some(GitStatus::Ignored)),
+            PreviewKind::File
+        );
     }
 
     #[test]

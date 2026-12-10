@@ -412,7 +412,7 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::Arc;
 
-    use agent_filetree::preview::{Content, PreviewDone, PreviewKind};
+    use agent_filetree::preview::{Content, Outcome, PreviewDone, PreviewKind};
     use agent_filetree::search::Found;
     use agent_filetree::tree::ScanDone;
     use nix::pty::openpty;
@@ -520,7 +520,7 @@ mod tests {
             .map(|name| PreviewDone {
                 path: PathBuf::from(name),
                 kind: PreviewKind::File,
-                content: Arc::new(Content::Binary { len: 1 }),
+                outcome: Outcome::Loaded(Arc::new(Content::Binary { len: 1 })),
             })
             .collect();
         for preview in &previews {

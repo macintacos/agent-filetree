@@ -23,6 +23,13 @@ reviewer read the departure as intended.
 - **Themes: from the terminal, not the app.** The default is an app with a light and a
   dark theme. A TUI on ANSI slots gets both from the terminal's theme, so agent-filetree
   ships no theme of its own.
+- **The diff: in the user's diff pager's colours.** The default stays within the
+  terminal's ANSI slots. A diff drawn by the user's pager, such as delta, keeps that
+  pager's colours and styles, 24-bit colours included, because the user already reads
+  diffs in them. These colours are the user's choice, not a palette of agent-filetree's
+  own. So are the pager's markers and layout: a pager set up to mark added and removed
+  lines by colour alone is the user's own setup. The built-in diff the companion falls
+  back to keeps its `+` and `-`.
 
 ## Refused
 

@@ -3,10 +3,11 @@
 
 use std::fs::{self, File};
 use std::io;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use crate::git_status::{GitRunner, path_from, show_prefix};
-use crate::preview::{MAX_BYTES, Start, read_start};
+use crate::preview::{MAX_BYTES, Start, cut_at_max, read_start};
 
 /// What `d` shows for one path.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,37 +88,15 @@ pub fn read(
     git: GitRunner,
     stop: &dyn Fn() -> bool,
 ) -> anyhow::Result<Option<RepoDiff>> {
-    let is_dir = fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir());
-    let (dir, name) = if is_dir {
-        (path, None)
-    } else {
-        (path.parent().unwrap_or(path), path.file_name())
+    let (dir, prefix, entries) = match list(path, git)? {
+        Listing::NotARepo => return Ok(Some(RepoDiff::NotARepo)),
+        Listing::NoCommits => return Ok(Some(RepoDiff::NoCommits)),
+        Listing::Changes {
+            dir,
+            prefix,
+            entries,
+        } => (dir, prefix, entries),
     };
-
-    let Some(prefix) = show_prefix(dir, git) else {
-        return Ok(Some(RepoDiff::NotARepo));
-    };
-    let target = name.map_or_else(|| prefix.clone(), |name| prefix.join(name));
-
-    // ponytail: an unborn branch shows a notice; diff against the empty tree if wanted.
-    if git(
-        dir,
-        &[
-            "--no-optional-locks",
-            "rev-parse",
-            "--verify",
-            "--quiet",
-            "HEAD",
-        ],
-    )
-    .is_err()
-    {
-        return Ok(Some(RepoDiff::NoCommits));
-    }
-
-    let mut entries = tracked(dir, git, &target)?;
-    entries.extend(untracked(dir, git, &prefix, name)?);
-    entries.sort_by(|a, b| a.0.cmp(&b.0));
 
     let mut files = Vec::new();
     let mut budget = MAX_BYTES;
@@ -156,6 +135,164 @@ pub fn read(
     }
 
     Ok(Some(RepoDiff::Files { files, truncated }))
+}
+
+/// What `git diff HEAD` would hand a pager for one path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RepoPatch {
+    /// The path is in no git work tree.
+    NotARepo,
+    /// The repo has no commit yet, so there is no HEAD to diff against.
+    NoCommits,
+    /// Each changed file's patch at or under the path, in path order; `truncated` when it
+    /// passed [`MAX_BYTES`] and was cut after the last line break within them.
+    Patch { text: Vec<u8>, truncated: bool },
+}
+
+/// The unified diff `git diff HEAD` would hand a pager for `path`, a file or a folder, with
+/// untracked files as new and git's colours when `color.diff` gives them to a pager;
+/// `Ok(None)` once `stop` returns true. Plumbing only, so the index stays untouched.
+///
+/// Costs three git calls, then one per changed tracked file, in path order until
+/// [`MAX_BYTES`] are read.
+///
+/// # Errors
+///
+/// When `git diff-index` or `git ls-files` fails inside a work tree with commits.
+pub fn read_patch(
+    path: &Path,
+    git: GitRunner,
+    stop: &dyn Fn() -> bool,
+) -> anyhow::Result<Option<RepoPatch>> {
+    let (dir, prefix, entries) = match list(path, git)? {
+        Listing::NotARepo => return Ok(Some(RepoPatch::NotARepo)),
+        Listing::NoCommits => return Ok(Some(RepoPatch::NoCommits)),
+        Listing::Changes {
+            dir,
+            prefix,
+            entries,
+        } => (dir, prefix, entries),
+    };
+
+    // `true`: what git decides for a pager, whose output it treats as a terminal.
+    let color = match git(dir, &["config", "--get-colorbool", "color.diff", "true"]) {
+        Ok(answer) if answer.starts_with(b"true") => PatchColor::Always,
+        _ => PatchColor::Never,
+    };
+
+    let mut text = Vec::new();
+    for (path, change) in entries {
+        if text.len() > MAX_BYTES {
+            break;
+        }
+        if stop() {
+            return Ok(None);
+        }
+
+        if change == Change::Untracked {
+            let rel = path.strip_prefix(&prefix).unwrap_or(&path);
+            text.extend(untracked_patch(&dir.join(rel), &path, color));
+            continue;
+        }
+        let from = match &change {
+            Change::Renamed { from } => Some(from.as_path()),
+            _ => None,
+        };
+        if let Some(args) = diff_index_args(&path, from, color) {
+            text.extend(git(
+                dir,
+                &args.iter().map(String::as_str).collect::<Vec<_>>(),
+            )?);
+        }
+    }
+
+    let truncated = cut_at_max(&mut text);
+    Ok(Some(RepoPatch::Patch { text, truncated }))
+}
+
+/// Whether a patch carries git's colours.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PatchColor {
+    Always,
+    Never,
+}
+
+impl PatchColor {
+    fn flag(self) -> &'static str {
+        match self {
+            PatchColor::Always => "--color=always",
+            PatchColor::Never => "--color=never",
+        }
+    }
+
+    /// `text` in the SGR colour `sgr`, as git paints a patch line's parts.
+    fn paint(self, sgr: &str, text: &str) -> String {
+        match self {
+            PatchColor::Always => format!("\x1b[{sgr}m{text}\x1b[m"),
+            PatchColor::Never => text.to_owned(),
+        }
+    }
+}
+
+/// The changed files at or under a path, or why it has none to list.
+enum Listing<'a> {
+    NotARepo,
+    NoCommits,
+    /// `entries` are repo-relative and sorted; `dir` is the path, or its folder for a file,
+    /// and `prefix` is `dir`'s path from the work tree's root.
+    Changes {
+        dir: &'a Path,
+        prefix: PathBuf,
+        entries: Vec<(PathBuf, Change)>,
+    },
+}
+
+/// The folder git reads `path`'s diff in: `path` for a folder, else its parent.
+#[must_use]
+pub fn folder(path: &Path) -> &Path {
+    let is_dir = fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir());
+    if is_dir {
+        path
+    } else {
+        path.parent().unwrap_or(path)
+    }
+}
+
+/// The tracked and untracked files at or under `path` that differ from HEAD.
+fn list(path: &Path, git: GitRunner) -> anyhow::Result<Listing<'_>> {
+    let dir = folder(path);
+    let name = (dir != path).then(|| path.file_name()).flatten();
+
+    let Some(prefix) = show_prefix(dir, git) else {
+        return Ok(Listing::NotARepo);
+    };
+    let target = name.map_or_else(|| prefix.clone(), |name| prefix.join(name));
+
+    // ponytail: an unborn branch shows a notice; diff against the empty tree if wanted.
+    if git(
+        dir,
+        &[
+            "--no-optional-locks",
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            "HEAD",
+        ],
+    )
+    .is_err()
+    {
+        return Ok(Listing::NoCommits);
+    }
+
+    let mut entries = tracked(dir, git, &target)?;
+    entries.extend(untracked(dir, git, &prefix, name)?);
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+
+    Ok(Listing::Changes {
+        dir,
+        prefix,
+        entries,
+    })
 }
 
 /// The changed tracked files at or under `target`, or renamed from under it.
@@ -290,34 +427,93 @@ pub fn parse_patch(patch: &[u8]) -> Body {
     Body::Lines(lines)
 }
 
-/// The patch of one changed tracked file; a rename names both paths so git pairs them.
+/// The patch of one changed tracked file.
 fn tracked_body(
     dir: &Path,
     git: GitRunner,
     path: &Path,
     from: Option<&Path>,
 ) -> anyhow::Result<Body> {
-    // ponytail: GitRunner takes &str arguments; widen it to OsStr if non-UTF-8 paths matter.
-    let Some(pathspecs) = std::iter::once(path)
-        .chain(from)
-        .map(|path| path.to_str().map(|path| format!(":(top,literal){path}")))
-        .collect::<Option<Vec<_>>>()
-    else {
+    let Some(args) = diff_index_args(path, from, PatchColor::Never) else {
         return Ok(Body::NotUtf8);
     };
 
     // ponytail: run_git buffers the whole patch before the budget cuts it; stream it if one
     // huge file's diff matters.
-    let mut args = vec![
+    let args: Vec<_> = args.iter().map(String::as_str).collect();
+    Ok(parse_patch(&git(dir, &args)?))
+}
+
+/// `git diff-index -p` arguments for one changed tracked file; a rename names both paths so
+/// git pairs them. `None` for a path `GitRunner`'s `&str` arguments cannot carry.
+fn diff_index_args(path: &Path, from: Option<&Path>, color: PatchColor) -> Option<Vec<String>> {
+    // ponytail: GitRunner takes &str arguments; widen it to OsStr if non-UTF-8 paths matter.
+    let pathspecs = std::iter::once(path)
+        .chain(from)
+        .map(|path| path.to_str().map(|path| format!(":(top,literal){path}")))
+        .collect::<Option<Vec<_>>>()?;
+
+    let mut args: Vec<String> = [
         "--no-optional-locks",
         "diff-index",
         "-p",
         "-M",
+        color.flag(),
         "HEAD",
         "--",
+    ]
+    .map(String::from)
+    .into();
+    args.extend(pathspecs);
+    Some(args)
+}
+
+/// An untracked file's patch as `git diff --no-index /dev/null <file>` prints it, at `path`,
+/// less the `index` line, which needs the blob's hash; nothing past its header for a file
+/// that can't be read, isn't UTF-8, or isn't a regular file or a symlink.
+// ponytail: an added line takes git's default green whole; read `color.diff.*` and mark
+// whitespace errors if a pager ever shows the difference.
+fn untracked_patch(file: &Path, path: &Path, color: PatchColor) -> Vec<u8> {
+    let name = path.to_string_lossy();
+    let meta = |text: &str| color.paint("1", text);
+    let mode = match fs::symlink_metadata(file) {
+        Ok(meta) if meta.is_symlink() => "120000",
+        Ok(meta) if meta.permissions().mode() & 0o111 != 0 => "100755",
+        _ => "100644",
+    };
+
+    let mut lines = vec![
+        meta(&format!("diff --git a/{name} b/{name}")),
+        meta(&format!("new file mode {mode}")),
     ];
-    args.extend(pathspecs.iter().map(String::as_str));
-    Ok(parse_patch(&git(dir, &args)?))
+    match untracked_body(file).0 {
+        Body::Binary => lines.push(format!("Binary files /dev/null and b/{name} differ")),
+        Body::Lines(body) if !body.is_empty() => {
+            lines.push(meta("--- /dev/null"));
+            lines.push(meta(&format!("+++ b/{name}")));
+            lines.extend(body.iter().map(|line| new_file_line(line, color)));
+        }
+        Body::Lines(_) | Body::Unreadable(_) | Body::NotAFile | Body::NotUtf8 => {}
+    }
+
+    let mut text = lines.join("\n").into_bytes();
+    text.push(b'\n');
+    text
+}
+
+/// One line of a new file's patch, painted as git paints it.
+fn new_file_line(line: &DiffLine, color: PatchColor) -> String {
+    match line {
+        DiffLine::Hunk(text) => color.paint("36", text),
+        DiffLine::Added(text) if text.is_empty() => color.paint("32", "+"),
+        DiffLine::Added(text) => color.paint("32", "+") + &color.paint("32", text),
+        DiffLine::Deleted(text) => color.paint("31", "-") + &color.paint("31", text),
+        DiffLine::Context(text) => format!(" {text}"),
+        DiffLine::Note(text) => match color {
+            PatchColor::Always => format!("{text}\x1b[m"),
+            PatchColor::Never => text.clone(),
+        },
+    }
 }
 
 /// An untracked path as a patch that adds every line, and whether the file was cut.

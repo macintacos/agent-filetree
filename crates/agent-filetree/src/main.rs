@@ -24,7 +24,7 @@ use agent_filetree::grep::Grepper;
 use agent_filetree::keymap::Keymap;
 use agent_filetree::launch::Launcher;
 use agent_filetree::opencode::{Follow, StreamLimits};
-use agent_filetree::preview::Previewer;
+use agent_filetree::preview::{DiffConfig, DiffReader, PAGER_TIMEOUT, Previewer};
 use agent_filetree::recent::{self, Recent, RecentJob, Sources};
 use agent_filetree::search::{SearchLimits, Searcher};
 use agent_filetree::theme::GlyphSet;
@@ -297,7 +297,8 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, stores: Stores) -> anyhow
 
     let (scanner, scan_results) = Scanner::spawn(ScanLimits::DEFAULT, Instant::now);
     event_loop::spawn_scan_results(&mut producers, scan_results, events_tx.clone());
-    let (previewer, preview_results) = Previewer::spawn(PREVIEW_DEBOUNCE, commits::run_git);
+    let diffs = DiffReader::new(diff_config(env::var("GIT_PAGER").ok()));
+    let (previewer, preview_results) = Previewer::spawn(PREVIEW_DEBOUNCE, diffs);
     producers.spawn_blocking(event_loop::forward(
         preview_results,
         events_tx.clone(),
@@ -400,6 +401,17 @@ fn spawn_git_reader(producers: &mut JoinSet<()>, events: mpsc::Sender<AppEvent>)
     producers.spawn_blocking(event_loop::forward(reads, events, AppEvent::GitRead));
 
     git
+}
+
+/// The preview's diffs: read with the real git and clock, and drawn through `git_pager`, the
+/// `GIT_PAGER` the companion started with.
+fn diff_config(git_pager: Option<String>) -> DiffConfig {
+    DiffConfig {
+        git: commits::run_git,
+        git_pager,
+        timeout: PAGER_TIMEOUT,
+        now: Instant::now,
+    }
 }
 
 /// Asks the terminal which image protocol it speaks, falling back to half-blocks.

@@ -6,6 +6,25 @@ people who maintain its design direction.*
 Each entry records one design pick: what was asked, what was compared, what won, and why.
 Add new entries at the top, dated.
 
+## 2026-12-09: File and diff preview
+
+- **Asked:** what the preview is for, which view it opens in, and how its diff looks. An
+  interview with no mockups: the maintainer ruled them out once the diff became the user's
+  own diff tool.
+- **Compared:** git's diff against only the agent's own changes, or the agent's hunks
+  marked; diff first against the view last left on; a diff the companion draws against the
+  user's configured diff tool.
+- **Won:** the diff the user's git shows, drawn by the pager their git config names, such
+  as delta, in the preview and in inspect alike. Without one, the built-in diff stays as
+  it is. A file with changes opens in the diff view, and a file with none in the file
+  view; `d` still switches.
+- **Why:** the maintainer uses the preview "mostly checking what the agent changed in a
+  file. if I want to view the file directly, I'll open it from there in my editor of
+  choice", asked to "just show me the diff", and then said "the diff view should be
+  whatever diff tool is used in the user's gitconfig. I don't think we need to come up
+  with mockusp for this". A diff that looks the way the user reads diffs everywhere else
+  needs no new design of its own.
+
 ## 2026-12-09: The whole direction
 
 - **Asked:** whether to accept the direction as one summary: the brief, the palette, the
@@ -54,7 +73,9 @@ Add new entries at the top, dated.
 - **Open:** these collisions, where one slot means two things, are for the per-surface
   redesigns to resolve:
   - **Cyan** is the accent (marks, the focused border, the keys in `?`, the instruction
-    glyph), and also the Pushed badge and a diff's `@@` hunk header.
+    glyph), and also the Pushed badge and the `@@` hunk header of the built-in diff the
+    preview falls back to. The File and diff preview entry keeps that diff as it is, its
+    cyan `@@` and bold file path included, beside the accent frame.
   - **Blue** is folders, and also the Read badge, the read shimmer and git's `R`, so a
     file being read briefly looks like a folder.
   - **Yellow** is change (a modified file, an edit, the write shimmer, the branch's dirty

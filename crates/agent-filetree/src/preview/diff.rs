@@ -1,14 +1,228 @@
-//! A [`RepoDiff`] as preview lines: each changed file's header, then its hunks, styled in the
-//! tree's git colours and made inert.
+//! A path's diff as preview lines: drawn by the user's diff pager, or else built from a
+//! [`RepoDiff`], each changed file's header, then its hunks, styled in the tree's git colours
+//! and made inert.
+
+use std::cell::Cell;
+use std::collections::HashSet;
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use super::Content;
+use super::ansi;
 use super::highlight::inert;
-use crate::git_diff::{Body, Change, DiffLine, FileDiff, RepoDiff};
+use super::pager::{self, Pager, PagerError};
+use crate::git_diff::{self, Body, Change, DiffLine, FileDiff, RepoDiff, RepoPatch};
+use crate::git_status::GitRunner;
 use crate::theme;
 use crate::tree::GitStatus;
+
+/// How long a diff reads before its caller hears which pager it waits on.
+const SLOW: Duration = Duration::from_millis(300);
+
+/// How a diff read's caller follows it.
+#[derive(Clone, Copy)]
+pub struct Watch<'a> {
+    /// Returns true once the read should stop.
+    pub stop: &'a dyn Fn() -> bool,
+    /// Hears the pager's name, once, when the read is still running [`SLOW`] after it began.
+    pub slow: &'a dyn Fn(&str),
+}
+
+impl fmt::Debug for Watch<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Watch").finish_non_exhaustive()
+    }
+}
+
+/// Why a preview job reads its path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Reading {
+    /// The node opens anew, so a diff's pager always runs.
+    Open,
+    /// The diff on screen is read again, reusing its last draw while what it was drawn from
+    /// stays the same.
+    Refresh,
+}
+
+/// A diff to read: `path`'s against HEAD, for a preview `width` columns wide.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct DiffRequest<'a> {
+    pub path: &'a Path,
+    pub width: u16,
+    pub reading: Reading,
+}
+
+/// What a [`DiffReader`] reads diffs with.
+#[derive(Debug, Clone)]
+pub struct DiffConfig {
+    /// `commits::run_git` outside tests.
+    pub git: GitRunner,
+    /// The `GIT_PAGER` the companion started with, which outranks git's config but for a
+    /// false `pager.diff`.
+    pub git_pager: Option<String>,
+    /// How long the pager may run before the built-in diff shows instead;
+    /// [`super::PAGER_TIMEOUT`] outside tests.
+    pub timeout: Duration,
+    /// The clock that times the [`SLOW`] notice and the pager's timeout; `Instant::now`
+    /// outside tests.
+    pub now: fn() -> Instant,
+}
+
+/// Reads a path's diff for the preview, drawn by the pager `git diff` would run, or by the
+/// companion when there is none or it fails.
+#[derive(Debug)]
+pub struct DiffReader {
+    config: DiffConfig,
+    /// Each path and pager that timed out on it, which never runs on it again.
+    timed_out: HashSet<(PathBuf, String)>,
+    /// The last diff a pager drew, or the built-in diff a pager that failed left, which a
+    /// refresh reuses while what it was drawn from stays the same.
+    last: Option<LastDraw>,
+}
+
+/// The diff a pager's run left, and what it was drawn from.
+#[derive(Debug)]
+struct LastDraw {
+    path: PathBuf,
+    command: String,
+    width: u16,
+    patch: Vec<u8>,
+    content: Arc<Content>,
+}
+
+impl DiffReader {
+    #[must_use]
+    pub fn new(config: DiffConfig) -> DiffReader {
+        DiffReader {
+            config,
+            timed_out: HashSet::new(),
+            last: None,
+        }
+    }
+
+    /// The diff `request` asks for; `None` once the watch stops it. A refresh reuses the diff
+    /// the pager's last run on the path left, drawn or failed, while its patch and the width
+    /// stay the same, and a pager that timed out on the path never runs on it again.
+    pub fn read(&mut self, request: DiffRequest<'_>, watch: &Watch<'_>) -> Option<Arc<Content>> {
+        let DiffRequest {
+            path,
+            width,
+            reading,
+        } = request;
+        let started = (self.config.now)();
+        let dir = git_diff::folder(path);
+        let Some(command) = pager::find(dir, self.config.git, self.config.git_pager.as_deref())
+        else {
+            return self.built_in(path, None, watch.stop);
+        };
+        let pager = Pager {
+            command,
+            dir: dir.to_path_buf(),
+            timeout: self.config.timeout,
+            now: self.config.now,
+        };
+        let timed_out = (path.to_path_buf(), pager.command.clone());
+        if self.timed_out.contains(&timed_out) {
+            let failure = PagerError::TimedOut {
+                name: pager.name().to_owned(),
+            };
+            return self.built_in(path, Some(failure.to_string()), watch.stop);
+        }
+
+        let told = Cell::new(false);
+        let stop = || {
+            if !told.get() && (self.config.now)().duration_since(started) >= SLOW {
+                told.set(true);
+                (watch.slow)(pager.name());
+            }
+            (watch.stop)()
+        };
+
+        let (text, truncated) = match git_diff::read_patch(path, self.config.git, &stop) {
+            Ok(read) => match read? {
+                RepoPatch::NotARepo => return Some(Arc::new(Content::NotARepo)),
+                RepoPatch::NoCommits => return Some(Arc::new(Content::NoCommits)),
+                RepoPatch::Patch { text, truncated } => (text, truncated),
+            },
+            Err(error) => return Some(Arc::new(diff_failed(path, &error))),
+        };
+        if text.is_empty() {
+            return Some(Arc::new(Content::from(RepoDiff::Files {
+                files: Vec::new(),
+                truncated: false,
+            })));
+        }
+
+        if reading == Reading::Refresh
+            && let Some(last) = &self.last
+            && last.path == path
+            && last.command == pager.command
+            && last.width == width
+            && last.patch == text
+        {
+            return Some(Arc::clone(&last.content));
+        }
+
+        let content = match pager.draw(&text, width, &stop) {
+            Ok(drawn) => {
+                let drawn = drawn?;
+                Arc::new(Content::Diff {
+                    lines: ansi::lines(&drawn.output, width),
+                    truncated: truncated || drawn.truncated,
+                    pager_failed: None,
+                })
+            }
+            Err(error) => {
+                tracing::warn!(error = ?error, path = %path.display(), "drawing the diff");
+                if matches!(error, PagerError::TimedOut { .. }) {
+                    self.timed_out.insert(timed_out);
+                    return self.built_in(path, Some(error.to_string()), watch.stop);
+                }
+                self.built_in(path, Some(error.to_string()), watch.stop)?
+            }
+        };
+
+        self.last = Some(LastDraw {
+            path: path.to_path_buf(),
+            command: pager.command,
+            width,
+            patch: text,
+            content: Arc::clone(&content),
+        });
+        Some(content)
+    }
+
+    /// The diff the companion draws itself, noting why the pager didn't.
+    fn built_in(
+        &self,
+        path: &Path,
+        pager_failed: Option<String>,
+        stop: &dyn Fn() -> bool,
+    ) -> Option<Arc<Content>> {
+        let mut content = match git_diff::read(path, self.config.git, stop) {
+            Ok(diff) => Content::from(diff?),
+            Err(error) => diff_failed(path, &error),
+        };
+        if let Content::Diff {
+            pager_failed: failed,
+            ..
+        } = &mut content
+        {
+            *failed = pager_failed;
+        }
+        Some(Arc::new(content))
+    }
+}
+
+fn diff_failed(path: &Path, error: &anyhow::Error) -> Content {
+    tracing::warn!(error = %format_args!("{error:#}"), path = %path.display(), "reading the diff");
+    Content::DiffFailed
+}
 
 impl From<RepoDiff> for Content {
     fn from(diff: RepoDiff) -> Content {
@@ -18,6 +232,7 @@ impl From<RepoDiff> for Content {
             RepoDiff::Files { files, truncated } => Content::Diff {
                 lines: files_lines(&files),
                 truncated,
+                pager_failed: None,
             },
         }
     }

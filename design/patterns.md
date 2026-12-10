@@ -42,8 +42,15 @@ kind's glyph in the kind's colour, the verb, then the path or command.
 ## Preview
 
 `ui/preview_view.rs` draws a rounded frame titled with the file's name, with `diff` at the
-frame's right when it shows the git diff. The frame turns accent when it has focus. Added
-lines are green, deleted lines red, the `@@` line cyan, and the file path bold.
+frame's right when it shows the git diff. The frame turns accent when it has focus. A node
+git reports changed opens in the diff view, and any other node in the file view.
+
+The diff is drawn by the pager the user's git config names for `git diff`, such as delta,
+at the preview's width. Only its text, colours and styles reach the screen. With no such
+pager, or when it fails, the companion draws the diff itself: added lines green, deleted
+lines red, the `@@` line cyan, and the file path bold. The frame's bottom border names a
+pager that failed, muted, such as `delta timed out`. While a slow pager draws, the empty
+body names it, muted and still, such as `delta…`.
 
 ## The `?` overlay
 

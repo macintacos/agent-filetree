@@ -104,6 +104,9 @@ yet, so they change nothing.
 | `preview.position` | `"auto"` | `auto` (beside the tree at 100 columns or wider, below otherwise), `below`, `beside` | `src/preview.rs` |
 | `editor.command` | `"nvim"` | a program's name or path, never blank, passed as one argument and never split, as `<command> [+<line>] <file>` in a Rex split; Rex starts it with your login shell's environment, so it must be on that `PATH`; put arguments in a wrapper script | `src/launch.rs` |
 
+The preview's diff has no config key of its own. It uses the pager your git config names
+for `git diff`, such as delta, as [keys.md](keys.md#the-preview) describes.
+
 ## Key actions
 
 A key action is something the companion does when its keys are pressed. Each action has
@@ -137,7 +140,7 @@ default keys; [keys.md](keys.md) lists them under the help overlay's groups:
 | `sort_by_git_status` | `og` | sorts by git status |
 | `sort_by_modified` | `om` | sorts by modified time |
 | `toggle_preview` | `P` | shows the preview of the node under the cursor beside or below the tree, or hides it |
-| `toggle_diff` | `d` | switches the preview between the node under the cursor and its git diff against HEAD, staged and unstaged changes together, and back; on a folder, the diffs of every changed file under it; shows the preview when it is hidden |
+| `toggle_diff` | `d` | switches the preview of the node under the cursor between its git diff against HEAD (staged and unstaged changes together; on a folder, the diffs of every changed file under it) and its file; when the preview is hidden, shows it at the diff |
 | `switch_region` | `<Tab>`, `<C-w>w` | moves the keys between the tree and the shown preview; does nothing while it is hidden or the content-search hits list is open |
 | `search` | `/` | opens the name search prompt in the footer |
 | `search_next` | `n` | reveals the next match below the tree cursor, wrapping around |

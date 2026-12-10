@@ -184,6 +184,11 @@ and a path is reported under the first entry it matches. It gates:
 - what the badges and the feed show: `crates/agent-filetree/src/ui/tree_view.rs`,
   `crates/agent-filetree/src/ui/feed.rs`, `crates/agent-filetree/src/theme.rs`,
   `crates/core/src/store.rs`
+- the preview's diff, which pager draws it, its timeout, what of its output shows, and the
+  notices the preview draws for it: `crates/agent-filetree/src/preview/pager.rs`,
+  `crates/agent-filetree/src/preview/ansi.rs`,
+  `crates/agent-filetree/src/preview/diff.rs`,
+  `crates/agent-filetree/src/ui/preview_view.rs`
 - the keymap, the `?` overlay, and each feature's keys and config section:
   `crates/agent-filetree/src/keymap.rs`, `crates/agent-filetree/src/ui/help.rs`,
   `crates/agent-filetree/src/app.rs`, `crates/agent-filetree/src/app/**`

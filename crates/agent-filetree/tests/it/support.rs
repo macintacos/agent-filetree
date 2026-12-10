@@ -94,6 +94,17 @@ pub fn git(dir: &Path, args: &[&str]) -> Output {
         .unwrap()
 }
 
+/// [`git`] as a `GitRunner`, so code under test reads no user config.
+pub fn isolated_git(dir: &Path, args: &[&str]) -> anyhow::Result<Vec<u8>> {
+    let output = git(dir, args);
+    anyhow::ensure!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr).trim()
+    );
+    Ok(output.stdout)
+}
+
 #[test]
 fn fixture_repo_has_every_git_state() {
     let repo = fixture_repo();

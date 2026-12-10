@@ -174,7 +174,12 @@ pub(super) fn inert(text: &str, style: Style) -> Vec<Span<'static>> {
 /// [`theme::MUTED`], tabs as spaces to the next stop. `column` carries across segments.
 // ponytail: a char counts as one column, so wide characters shift later tab stops; measure with
 // unicode-width if that ever shows.
-fn push_inert(text: &str, style: Style, column: &mut usize, spans: &mut Vec<Span<'static>>) {
+pub(super) fn push_inert(
+    text: &str,
+    style: Style,
+    column: &mut usize,
+    spans: &mut Vec<Span<'static>>,
+) {
     let mut run = String::new();
 
     for c in text.chars() {

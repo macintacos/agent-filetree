@@ -13,6 +13,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::ffi::{OsStr, OsString};
 use std::io;
+use std::iter;
 use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 
@@ -598,6 +599,26 @@ impl Tree {
     #[must_use]
     pub fn git_statuses(&self) -> &HashMap<PathBuf, GitStatus> {
         &self.statuses
+    }
+
+    /// Whether the node lies inside a folder git reports wholly untracked, which the snapshot
+    /// marks only on the folder: its nearest folder with a status is `Untracked`, with no
+    /// changed path under it that rolled that status up.
+    #[must_use]
+    pub fn in_untracked_folder(&self, id: NodeId) -> bool {
+        let Some(folder) = iter::successors(self.parent(id), |&dir| self.parent(dir))
+            .find(|&dir| self.node(dir).git_status.is_some())
+        else {
+            return false;
+        };
+        let folder_path = self.relative_path(folder);
+
+        self.node(folder).git_status == Some(GitStatus::Untracked)
+            && !self.statuses.iter().any(|(path, &status)| {
+                status != GitStatus::Ignored
+                    && *path != folder_path
+                    && path.starts_with(&folder_path)
+            })
     }
 
     /// Replaces the git status snapshot, keyed by root-relative path.
