@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::ops::Bound;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use agent_filetree::git_status::LineCounts;
 use agent_filetree::guards::{Coverage, Guards};
@@ -13,11 +13,11 @@ use agent_filetree::tree::{Kind, NodeId, Row, ScanState, Totals, Tree};
 use agent_filetree_core::{Badge, FileBadge, Touch};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::Style;
+use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Widget;
 
-use crate::app::{Marks, RepoView, touch_age};
+use crate::app::{Marks, RepoView, ripple_of};
 use crate::ui::printable;
 
 /// Draws `rows[offset..]` that fit the area, highlighting `cursor`.
@@ -92,12 +92,26 @@ impl Widget for TreeView<'_> {
                 buf.set_style(dimmed_area, theme::DIMMED);
             }
             let path = self.tree.path(row.id);
-            let newest = self
+            let rest = resting
+                .and_then(|(_, name)| name.fg)
+                .unwrap_or(Color::Reset);
+            let ripple = self
                 .shimmer
                 .and_then(|touches| touches.get(&path))
-                .and_then(|row| row.iter().max_by_key(|touch| touch.at));
-            if let Some(touch) = newest {
-                shimmer(buf, Rect::new(area.x, y, name_width, 1), touch, self.now);
+                .into_iter()
+                .flatten()
+                .map(|touch| {
+                    let ripple = theme::Ripple {
+                        rest: Some(rest),
+                        ..ripple_of(touch, self.now)
+                    };
+                    (touch.at, ripple)
+                })
+                .filter(|(_, ripple)| ripple.is_lit())
+                .max_by_key(|&(at, _)| at);
+            if let Some((_, ripple)) = ripple {
+                let name_area = Rect::new(area.x, y, name_width, 1);
+                draw_ripple(buf, self.icon_and_name(row, name_area), &ripple);
             }
             if self.marks.contains(&path) {
                 buf.set_style(row_area, theme::MARKED);
@@ -112,39 +126,53 @@ impl Widget for TreeView<'_> {
     }
 }
 
-/// Lights a touched row's name area in its kind's colour, the sheen crossing it.
-fn shimmer(buf: &mut Buffer, area: Rect, touch: &Touch, now: SystemTime) {
-    let age = touch_age(touch.at, now);
-    let Some(style) = theme::shimmer_style(touch.kind, age) else {
-        return;
-    };
-
-    buf.set_style(area, style);
-
-    if let Some(sheen) = sheen(area, age) {
-        buf.set_style(sheen, theme::sheen_style(touch.kind));
-    }
+/// The cells a ripple may style: a row's icon, the space after it, and its name.
+#[derive(Debug, Clone, Copy)]
+struct IconAndName {
+    area: Rect,
+    /// Where the name starts, in cells from `area`'s left.
+    name_at: u16,
 }
 
-/// The cells the sheen covers `age` into a lit row: a band `SHEEN_WIDTH` wide that enters
-/// at the left and leaves at the right once per `SHEEN_SWEEP`, for `SHEEN_FOR`.
-fn sheen(area: Rect, age: Duration) -> Option<Rect> {
-    if age >= theme::SHEEN_FOR {
-        return None;
+/// Styles each cell of `cells` as `ripple` lights it, leaving the cells it does not light.
+fn draw_ripple(buf: &mut Buffer, cells: IconAndName, ripple: &theme::Ripple) {
+    let IconAndName { area, name_at } = cells;
+    for cell in 0..area.width {
+        if let Some(style) = ripple.cell(cell, area.width, name_at) {
+            buf[(area.x + cell, area.y)].set_style(style);
+        }
     }
-
-    let sweep = theme::SHEEN_SWEEP.as_millis();
-    let travel = u128::from(area.width.saturating_add(theme::SHEEN_WIDTH));
-    let leading_edge =
-        u16::try_from(travel * (age.as_millis() % sweep) / sweep).unwrap_or(u16::MAX);
-
-    let start = leading_edge.saturating_sub(theme::SHEEN_WIDTH);
-    let end = leading_edge.min(area.width);
-
-    (start < end).then(|| Rect::new(area.x + start, area.y, end - start, 1))
 }
 
 impl TreeView<'_> {
+    /// The glyph a row's icon draws: an open or closed folder, a symlink, the instruction
+    /// mark, or the file's icon.
+    fn icon(&self, row: &Row) -> &'static str {
+        let node = self.tree.node(row.id);
+        match node.kind() {
+            Kind::Dir if node.is_expanded() => self.glyphs.folder_open,
+            Kind::Dir => self.glyphs.folder_closed,
+            Kind::Symlink { .. } => self.glyphs.symlink,
+            Kind::File if is_instruction_file(self.tree, row.id) => self.glyphs.instruction,
+            Kind::File => self.glyphs.file_icon(&printable(node.name())),
+        }
+    }
+
+    /// Where `row`'s icon and name draw within `name_area`, clamped to its width.
+    fn icon_and_name(&self, row: &Row, name_area: Rect) -> IconAndName {
+        let width = |text: String| u16::try_from(Span::raw(text).width()).unwrap_or(u16::MAX);
+        let guides = width(format!("{} ", self.glyphs.guide).repeat(row.depth));
+        let name_at = width(format!("{} ", self.icon(row)));
+        let name = width(printable(self.tree.node(row.id).name()));
+
+        let x = guides.min(name_area.width);
+        let run = name_at.saturating_add(name).min(name_area.width - x);
+        IconAndName {
+            area: Rect::new(name_area.x + x, name_area.y, run, 1),
+            name_at,
+        }
+    }
+
     /// Guides, icon, name, a lock on a guarded path and, for a symlink, its arrow and link
     /// text. The icon and name take `resting`'s styles, else their kind's.
     fn name_line(&self, row: &Row, resting: Option<(Style, Style)>) -> Line<'static> {
@@ -159,34 +187,12 @@ impl TreeView<'_> {
             _ => (Style::new(), Style::new()),
         });
 
-        match node.kind() {
-            Kind::Dir => {
-                let icon = if node.is_expanded() {
-                    self.glyphs.folder_open
-                } else {
-                    self.glyphs.folder_closed
-                };
-                spans.push(Span::styled(format!("{icon} "), icon_style));
-            }
-            Kind::Symlink { .. } => {
-                spans.push(Span::styled(
-                    format!("{} ", self.glyphs.symlink),
-                    icon_style,
-                ));
-            }
-            Kind::File if is_instruction_file(self.tree, row.id) => {
-                spans.push(Span::styled(
-                    self.glyphs.instruction,
-                    theme::INSTRUCTION.patch(icon_style),
-                ));
-                spans.push(Span::raw(" "));
-            }
-            Kind::File => {
-                spans.push(Span::styled(
-                    format!("{} ", self.glyphs.file_icon(&name)),
-                    icon_style,
-                ));
-            }
+        let icon = self.icon(row);
+        if matches!(node.kind(), Kind::File) && is_instruction_file(self.tree, row.id) {
+            spans.push(Span::styled(icon, theme::INSTRUCTION.patch(icon_style)));
+            spans.push(Span::raw(" "));
+        } else {
+            spans.push(Span::styled(format!("{icon} "), icon_style));
         }
         spans.extend(name_spans(&name, name_style, self.matcher));
         spans.extend(self.lock(row.id));
@@ -466,7 +472,6 @@ fn is_instruction_file(tree: &Tree, id: NodeId) -> bool {
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
-    use std::fmt::Write;
     use std::path::{Path, PathBuf};
     use std::time::{Duration, Instant};
 
@@ -477,10 +482,11 @@ mod tests {
     use agent_filetree::tree::{Kind, SortOrder};
     use agent_filetree_core::Badge;
     use agent_filetree_core::Kind as ActivityKind;
+    use agent_filetree_core::{Activity, GitAction, Phase, Store, WriteKind};
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
-    use ratatui::style::Modifier;
+    use ratatui::style::{Color, Modifier};
 
     use super::*;
     use crate::app::{Marks, flow_for_input};
@@ -702,16 +708,15 @@ mod tests {
             .as_path()]);
         let badges = fixture_badges();
         let lit = touches(&[
-            ("crates/core/CLAUDE.md", ActivityKind::Write),
-            ("crates/core/lib.rs", ActivityKind::Write),
-            ("crates/core/gone.rs", ActivityKind::Write),
-            ("crates/Cargo.toml", ActivityKind::Write),
+            "crates/core/CLAUDE.md",
+            "crates/core/lib.rs",
+            "crates/core/gone.rs",
+            "crates/Cargo.toml",
         ]);
         let marks = Marks::default();
         let (y, _, name) = name_cells(&tree, &rows, "crates/core/gone.rs");
-        let fade = u64::try_from(theme::SHIMMER_FADE.as_millis()).unwrap();
 
-        for ms in (0..=fade + 100).step_by(100) {
+        for ms in (0..=2_100).step_by(100) {
             let terminal = draw(
                 80,
                 20,
@@ -1336,22 +1341,14 @@ mod tests {
         );
     }
 
-    /// The six activity kinds, one fixture row each.
-    const LIT: [(&str, ActivityKind); 6] = [
-        ("README.md", ActivityKind::Read),
-        ("modified.rs", ActivityKind::Write),
-        ("AGENTS.md", ActivityKind::Search),
-        ("CLAUDE.md", ActivityKind::Shell),
-        ("crates/Cargo.toml", ActivityKind::Git),
-        ("image.png", ActivityKind::Other),
-    ];
-
-    fn touches(lit: &[(&str, ActivityKind)]) -> BTreeMap<PathBuf, Vec<Touch>> {
-        lit.iter()
-            .map(|&(path, kind)| {
+    /// A running touch from `NOW_MS` on each of `paths`.
+    fn touches(paths: &[&str]) -> BTreeMap<PathBuf, Vec<Touch>> {
+        paths
+            .iter()
+            .map(|&path| {
                 (
                     Path::new(test_fs::ROOT).join(path),
-                    vec![Touch::started(kind, test_fs::NOW_MS, path.to_owned())],
+                    vec![Touch::started(test_fs::NOW_MS, path.to_owned())],
                 )
             })
             .collect()
@@ -1398,55 +1395,45 @@ mod tests {
     }
 
     #[test]
-    fn shimmers_each_kind_in_its_colour() {
-        let terminal = render_shimmer(&touches(&LIT), test_fs::now() + Duration::from_millis(500));
+    fn ripples_each_badge_in_its_colour() {
+        let started = |path, kind| call(path, path, test_fs::NOW_MS, Phase::Started, kind);
+        let rippling = folded_touches(&[
+            started("README.md", ActivityKind::Read),
+            started("modified.rs", ActivityKind::Write),
+            Activity {
+                write_kind: Some(WriteKind::Created),
+                ..started("crates/Cargo.toml", ActivityKind::Write)
+            },
+            Activity {
+                write_kind: Some(WriteKind::Deleted),
+                ..started("image.png", ActivityKind::Write)
+            },
+            Activity {
+                git_action: Some(GitAction::Commit),
+                ..started("AGENTS.md", ActivityKind::Git)
+            },
+            started("CLAUDE.md", ActivityKind::Search),
+        ]);
+        let badges: Vec<_> = rippling.values().map(|row| row[0].badge).collect();
+        assert_eq!(
+            badges,
+            [
+                Some(Badge::Committed),
+                None,
+                Some(Badge::Read),
+                Some(Badge::Created),
+                Some(Badge::Deleted),
+                Some(Badge::Edited),
+            ]
+        );
+
+        let terminal = render_shimmer(&rippling, test_fs::now() + Duration::from_millis(550));
         insta::assert_snapshot!(format!("{:?}", terminal.backend().buffer()));
     }
 
     #[test]
-    fn a_lit_row_takes_its_kinds_colour() {
-        let lit = touches(&LIT);
-        let terminal = render_shimmer(&lit, test_fs::now() + Duration::from_millis(500));
-        for (path, kind) in LIT {
-            let cell = first_cell(&terminal, &lit, path);
-            assert_eq!(cell.fg, theme::activity_color(kind), "{path}");
-            assert!(cell.modifier.contains(Modifier::BOLD), "{path}");
-        }
-    }
-
-    #[test]
-    fn the_shimmer_fades_over_three_seconds() {
-        let readme = touches(&[("README.md", ActivityKind::Read)]);
-        let ages = [("250ms", 250), ("2.5s", 2500), ("3s", 3000)];
-        let terminals: Vec<_> = ages
-            .iter()
-            .map(|&(_, ms)| render_shimmer(&readme, test_fs::now() + Duration::from_millis(ms)))
-            .collect();
-        let mut joined = String::new();
-        for ((age, _), terminal) in ages.iter().zip(&terminals) {
-            writeln!(joined, "--- {age} ---\n{:?}", terminal.backend().buffer()).unwrap();
-        }
-        insta::assert_snapshot!(joined);
-
-        assert!(
-            first_cell(&terminals[0], &readme, "README.md")
-                .modifier
-                .contains(Modifier::BOLD)
-        );
-        assert!(
-            first_cell(&terminals[1], &readme, "README.md")
-                .modifier
-                .contains(Modifier::DIM)
-        );
-        assert_ne!(
-            first_cell(&terminals[2], &readme, "README.md").fg,
-            theme::activity_color(ActivityKind::Read)
-        );
-    }
-
-    #[test]
-    fn a_lit_ignored_row_is_bold_not_dim() {
-        let ignored = touches(&[("ignored.log", ActivityKind::Read)]);
+    fn a_rippling_ignored_row_is_bold_not_dim() {
+        let ignored = touches(&["ignored.log"]);
         let terminal = render_shimmer(&ignored, test_fs::now() + Duration::from_millis(250));
 
         let modifier = first_cell(&terminal, &ignored, "ignored.log").modifier;
@@ -1460,7 +1447,7 @@ mod tests {
         let rows = tree.visible_rows();
         let marks = Marks::default();
         let readme = Path::new(test_fs::ROOT).join("README.md");
-        let lit = touches(&[("README.md", ActivityKind::Write)]);
+        let lit = touches(&["README.md"]);
 
         let terminal = draw(
             40,
@@ -1480,17 +1467,6 @@ mod tests {
     }
 
     #[test]
-    fn the_sheen_crosses_the_row() {
-        let area = Rect::new(0, 0, 20, 1);
-        let sheen_at = |ms| sheen(area, Duration::from_millis(ms));
-        assert_eq!(sheen_at(0), None);
-        assert_eq!(sheen_at(500), Some(Rect::new(8, 0, 4, 1)));
-        assert_eq!(sheen_at(999), Some(Rect::new(19, 0, 1, 1)));
-        assert_eq!(sheen_at(1500), Some(Rect::new(8, 0, 4, 1)));
-        assert_eq!(sheen_at(2000), None);
-    }
-
-    #[test]
     fn no_shimmer_without_touches() {
         let tree = test_fs::fixture();
         let rows = tree.visible_rows();
@@ -1506,5 +1482,379 @@ mod tests {
         };
 
         assert_eq!(render(Some(&empty)), render(None));
+    }
+
+    /// A record of call `call_id` on `path`, relative to the fixture root, at `at`.
+    fn call(call_id: &str, path: &str, at: u64, phase: Phase, kind: ActivityKind) -> Activity {
+        Activity {
+            paths: vec![Path::new(test_fs::ROOT).join(path)],
+            at,
+            ..test_fs::activity(call_id, kind, phase)
+        }
+    }
+
+    /// The touches `ses_a`'s family keeps once `records` fold into a store.
+    fn folded_touches(records: &[Activity]) -> BTreeMap<PathBuf, Vec<Touch>> {
+        let mut store = Store::default();
+        for record in records {
+            store.apply(record);
+        }
+        store
+            .family("ses_a")
+            .expect("the records should fold into ses_a's family")
+            .touches
+            .clone()
+    }
+
+    /// Draws `rows` 40 wide with no cursor, `ms` after `NOW_MS`.
+    fn draw_touched(
+        tree: &Tree,
+        rows: &[Row],
+        badges: Option<&BTreeMap<PathBuf, FileBadge>>,
+        touches: Option<&BTreeMap<PathBuf, Vec<Touch>>>,
+        ms: u64,
+    ) -> Buffer {
+        let marks = Marks::default();
+        draw(
+            40,
+            20,
+            TreeView {
+                badges,
+                shimmer: touches,
+                now: test_fs::now() + Duration::from_millis(ms),
+                cursor: usize::MAX,
+                ..bare(tree, rows, &marks)
+            },
+        )
+        .backend()
+        .buffer()
+        .clone()
+    }
+
+    /// The cells of `path`'s icon, the space after it, and its name, in text glyphs.
+    fn run(buffer: &Buffer, tree: &Tree, rows: &[Row], path: &str) -> Vec<ratatui::buffer::Cell> {
+        let (y, icon, name) = name_cells(tree, rows, path);
+        (icon..name.end).map(|x| buffer[(x, y)].clone()).collect()
+    }
+
+    fn glows(cells: &[ratatui::buffer::Cell]) -> Vec<(Color, Modifier)> {
+        cells.iter().map(|cell| (cell.fg, cell.modifier)).collect()
+    }
+
+    fn is_bold(cell: &ratatui::buffer::Cell) -> bool {
+        cell.modifier.contains(Modifier::BOLD)
+    }
+
+    #[test]
+    fn the_head_is_a_block_on_two_letters_and_white_on_the_icon() {
+        let tree = test_fs::fixture();
+        let rows = tree.visible_rows();
+        let touches = folded_touches(&[call(
+            "c1",
+            "README.md",
+            test_fs::NOW_MS,
+            Phase::Started,
+            ActivityKind::Write,
+        )]);
+        let glows_at = |ms| {
+            let buffer = draw_touched(&tree, &rows, None, Some(&touches), ms);
+            glows(&run(&buffer, &tree, &rows, "README.md"))
+        };
+        let body = (Color::Yellow, Modifier::BOLD);
+        let light = (Color::LightYellow, Modifier::BOLD);
+        let block = (Color::Yellow, Modifier::BOLD | Modifier::REVERSED);
+        let white = (Color::White, Modifier::BOLD);
+        let none = (Color::Reset, Modifier::empty());
+
+        assert_eq!(
+            glows_at(550),
+            [
+                body, body, body, body, light, block, block, light, body, none, none
+            ]
+        );
+        assert_eq!(glows_at(235)[..2], [white, white]);
+    }
+
+    #[test]
+    fn no_cell_outside_the_icon_and_name_changes() {
+        let mut tree = test_fs::fixture();
+        let rows = tree.rows_with_ghosts([Path::new(test_fs::ROOT)
+            .join("crates/core/gone.rs")
+            .as_path()]);
+        let badges = fixture_badges();
+        let guards = Guards {
+            dir: PathBuf::from(test_fs::ROOT),
+            prefix: PathBuf::new(),
+            file: PathBuf::from("/state/g.json"),
+            paths: ["crates/core", "modified.rs"]
+                .map(|path| agent_filetree_core::GuardPath::try_from(path.to_owned()).unwrap())
+                .into_iter()
+                .collect(),
+            case: agent_filetree::guards::paths::PathCase::Sensitive,
+        };
+        let repo = repo_view(HashMap::new());
+        let marks = Marks::default();
+        let shown = &rows[..rows.len().min(20)];
+        let records: Vec<_> = shown
+            .iter()
+            .enumerate()
+            .map(|(index, row)| Activity {
+                paths: vec![tree.path(row.id)],
+                at: test_fs::NOW_MS,
+                ..test_fs::activity(&format!("c{index}"), ActivityKind::Write, Phase::Started)
+            })
+            .collect();
+        let touches = folded_touches(&records);
+        let render = |touches, ms| {
+            draw(
+                80,
+                20,
+                TreeView {
+                    repo: Some(&repo),
+                    badges: Some(&badges),
+                    guards: Some(&guards),
+                    shimmer: touches,
+                    now: test_fs::now() + Duration::from_millis(ms),
+                    cursor: usize::MAX,
+                    ..bare(&tree, &rows, &marks)
+                },
+            )
+            .backend()
+            .buffer()
+            .clone()
+        };
+
+        for ms in [200, 550, 1_500, 2_500] {
+            let rippling = render(Some(&touches), ms);
+            let resting = render(None, ms);
+            for (y, row) in (0..).zip(shown) {
+                let path = tree.path(row.id);
+                let relative = path.strip_prefix(test_fs::ROOT).unwrap().to_str().unwrap();
+                let (_, icon, name) = name_cells(&tree, &rows, relative);
+                for x in (0..80).filter(|x| !(icon..name.end).contains(x)) {
+                    assert_eq!(
+                        rippling[(x, y)],
+                        resting[(x, y)],
+                        "{relative} x={x} at {ms}ms"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_name_is_bold_while_its_call_runs_and_rests_after() {
+        let (tree, rows, badges) = badged_fixture();
+        let running = folded_touches(&[call(
+            "c1",
+            "modified.rs",
+            test_fs::NOW_MS,
+            Phase::Started,
+            ActivityKind::Write,
+        )]);
+        let ended = folded_touches(&[
+            call(
+                "c1",
+                "modified.rs",
+                test_fs::NOW_MS,
+                Phase::Started,
+                ActivityKind::Write,
+            ),
+            call(
+                "c1",
+                "modified.rs",
+                test_fs::NOW_MS + 1_000,
+                Phase::Succeeded,
+                ActivityKind::Write,
+            ),
+        ]);
+        let name_of = |buffer: &Buffer| {
+            let (y, _, name) = name_cells(&tree, &rows, "modified.rs");
+            name.map(|x| buffer[(x, y)].clone()).collect::<Vec<_>>()
+        };
+
+        let lit = name_of(&draw_touched(
+            &tree,
+            &rows,
+            Some(&badges),
+            Some(&running),
+            1_550,
+        ));
+        assert!(lit.iter().all(is_bold));
+
+        let after = name_of(&draw_touched(
+            &tree,
+            &rows,
+            Some(&badges),
+            Some(&ended),
+            2_500,
+        ));
+        let resting = name_of(&draw_touched(&tree, &rows, Some(&badges), None, 2_500));
+        assert!(!after.iter().any(is_bold));
+        assert_eq!(after, resting);
+    }
+
+    #[test]
+    fn a_folder_and_a_ghost_ripple_like_a_file() {
+        let (tree, rows, badges) = {
+            let mut tree = test_fs::fixture();
+            let rows = tree.rows_with_ghosts([Path::new(test_fs::ROOT)
+                .join("crates/core/gone.rs")
+                .as_path()]);
+            (tree, rows, fixture_badges())
+        };
+        let touches = folded_touches(&[
+            call(
+                "c1",
+                "docs",
+                test_fs::NOW_MS,
+                Phase::Started,
+                ActivityKind::Write,
+            ),
+            call(
+                "c2",
+                "crates/core/gone.rs",
+                test_fs::NOW_MS,
+                Phase::Started,
+                ActivityKind::Write,
+            ),
+        ]);
+        let buffer = draw_touched(&tree, &rows, Some(&badges), Some(&touches), 550);
+        let block = |cell: &ratatui::buffer::Cell| {
+            cell.fg == theme::badge_color(Badge::Edited)
+                && cell.modifier.contains(Modifier::REVERSED)
+        };
+
+        for path in ["docs", "crates/core/gone.rs"] {
+            assert!(run(&buffer, &tree, &rows, path).iter().any(block), "{path}");
+        }
+        let (y, _, name) = name_cells(&tree, &rows, "crates/core/gone.rs");
+        assert!(
+            name.clone()
+                .all(|x| buffer[(x, y)].modifier.contains(Modifier::CROSSED_OUT))
+        );
+
+        let marks = Marks::default();
+        let view = bare(&tree, &rows, &marks);
+        let ghost = &rows[usize::from(y)];
+        assert_eq!(
+            view.resting(ghost).and_then(|(_, name)| name.fg),
+            Some(Color::Red)
+        );
+    }
+
+    /// `path`'s run as `records` ripple it on the badged fixture, `ms` after `NOW_MS`.
+    fn badged_run_at(records: &[Activity], path: &str, ms: u64) -> Vec<ratatui::buffer::Cell> {
+        let (tree, rows, badges) = badged_fixture();
+        let touches = folded_touches(records);
+        let buffer = draw_touched(&tree, &rows, Some(&badges), Some(&touches), ms);
+        run(&buffer, &tree, &rows, path)
+    }
+
+    /// A call of `kind` on `path` from `NOW_MS` that ends `phase` 100 ms later.
+    fn short_call(path: &str, kind: ActivityKind, phase: Phase) -> [Activity; 2] {
+        [
+            call("c1", path, test_fs::NOW_MS, Phase::Started, kind),
+            call("c1", path, test_fs::NOW_MS + 100, phase, kind),
+        ]
+    }
+
+    #[test]
+    fn a_search_ripples_cyan_and_hands_back() {
+        let search = short_call("modified.rs", ActivityKind::Search, Phase::Succeeded);
+        let fg = |cells: &[ratatui::buffer::Cell]| cells.iter().map(|c| c.fg).collect::<Vec<_>>();
+
+        let first = fg(&badged_run_at(&search, "modified.rs", 550));
+        assert!(first[..5].iter().all(|&c| c == Color::Cyan), "{first:?}");
+        assert!(first[10..].iter().all(|&c| c == Color::Yellow), "{first:?}");
+
+        let hand_back = fg(&badged_run_at(&search, "modified.rs", 1_550));
+        assert!(
+            hand_back[..4].iter().all(|&c| c == Color::Yellow),
+            "{hand_back:?}"
+        );
+        assert!(
+            hand_back[10..].iter().all(|&c| c == Color::Cyan),
+            "{hand_back:?}"
+        );
+
+        let rested = badged_run_at(&search, "modified.rs", 2_000);
+        assert!(rested.iter().all(|c| c.fg == Color::Yellow && !is_bold(c)));
+    }
+
+    #[test]
+    fn a_read_of_an_edited_file_hands_back_to_yellow() {
+        let read = short_call("modified.rs", ActivityKind::Read, Phase::Succeeded);
+        let read_colour = theme::badge_color(Badge::Read);
+
+        let hand_back = badged_run_at(&read, "modified.rs", 1_550);
+        assert!(hand_back[..4].iter().all(|c| c.fg == Color::Yellow));
+        assert!(hand_back[10..].iter().all(|c| c.fg == read_colour));
+
+        let rested = badged_run_at(&read, "modified.rs", 2_000);
+        assert!(rested.iter().all(|c| c.fg == Color::Yellow && !is_bold(c)));
+    }
+
+    #[test]
+    fn a_failed_edit_hands_back_to_the_resting_colour() {
+        let (tree, rows, badges) = badged_fixture();
+        let failed = short_call("image.png", ActivityKind::Write, Phase::Failed);
+        let resting = draw_touched(&tree, &rows, Some(&badges), None, 2_000);
+
+        let hand_back = badged_run_at(&failed, "image.png", 1_550);
+        assert!(hand_back[..3].iter().all(|c| c.fg == Color::Reset));
+        assert!(hand_back[10..].iter().all(|c| c.fg == Color::Cyan));
+
+        assert_eq!(
+            badged_run_at(&failed, "image.png", 2_000),
+            run(&resting, &tree, &rows, "image.png")
+        );
+    }
+
+    #[test]
+    fn a_row_draws_its_newest_rippling_touch() {
+        let tree = test_fs::fixture();
+        let rows = tree.visible_rows();
+        let touches = folded_touches(&[
+            call(
+                "old",
+                "README.md",
+                test_fs::NOW_MS,
+                Phase::Started,
+                ActivityKind::Write,
+            ),
+            call(
+                "new",
+                "README.md",
+                test_fs::NOW_MS + 100,
+                Phase::Started,
+                ActivityKind::Search,
+            ),
+            call(
+                "new",
+                "README.md",
+                test_fs::NOW_MS + 150,
+                Phase::Succeeded,
+                ActivityKind::Search,
+            ),
+        ]);
+        let colours = |ms| {
+            let buffer = draw_touched(&tree, &rows, None, Some(&touches), ms);
+            run(&buffer, &tree, &rows, "README.md")
+                .iter()
+                .map(|cell| cell.fg)
+                .collect::<Vec<_>>()
+        };
+
+        let both = colours(1_550);
+        assert!(
+            both.contains(&Color::Cyan) && !both.contains(&Color::Yellow),
+            "{both:?}"
+        );
+        let older = colours(2_550);
+        assert!(
+            older.contains(&Color::Yellow) && !older.contains(&Color::Cyan),
+            "{older:?}"
+        );
     }
 }

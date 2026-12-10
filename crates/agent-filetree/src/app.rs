@@ -29,7 +29,7 @@ pub use mouse::flow_for_mouse;
 pub use preview::Region;
 pub use prompt::{Prompt, Query};
 pub use search::Search;
-pub use shimmer::{AutoCollapse, Shimmer, touch_age};
+pub use shimmer::{AutoCollapse, Shimmer, ripple_of};
 
 use std::collections::HashMap;
 use std::io;

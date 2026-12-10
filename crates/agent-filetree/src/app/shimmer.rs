@@ -84,9 +84,15 @@ pub fn touch_age(at: u64, now: SystemTime) -> Duration {
         .unwrap_or_default()
 }
 
-/// Whether a touch at `at` still lights its row at `now`.
-pub(super) fn is_lit(at: u64, now: SystemTime) -> bool {
-    touch_age(at, now) < theme::SHIMMER_FADE
+/// `touch`'s ripple at `now`, coloured by the badge its call leaves. Its `rest` is `None`:
+/// the tree sets the row's resting colour.
+pub fn ripple_of(touch: &Touch, now: SystemTime) -> theme::Ripple {
+    theme::Ripple {
+        colour: theme::ripple_color(touch.badge),
+        age: touch_age(touch.at, now),
+        ran: Duration::from_millis(touch.ended_at().saturating_sub(touch.at)),
+        rest: None,
+    }
 }
 
 /// How long from its start a touch is revealed and its row followed, however long its call
@@ -293,12 +299,14 @@ impl App {
 
     // ponytail: scans the shown family's touches under the root each turn of the loop; keep a
     // newest-touch time in the store if a family's touched files ever make that slow.
-    /// Whether a shown touch under the root lights its row at `now`.
+    /// Whether a shown touch under the root ripples at `now`.
+    // ponytail: counts a hand-back pass every ripple may not need, so the tick can run up to
+    // one `RIPPLE_PASS` past a ripple; read each row's resting colour if those frames matter.
     pub(super) fn any_lit(&self, now: SystemTime) -> bool {
         self.touches().is_some_and(|touches| {
             in_root(touches, self.root())
                 .flat_map(|(_, row)| row)
-                .any(|touch| is_lit(touch.at, now))
+                .any(|touch| ripple_of(touch, now).is_lit())
         })
     }
 
@@ -440,14 +448,19 @@ mod tests {
     }
 
     #[test]
-    fn a_touch_animates_until_the_fade_ends() {
-        let mut app = app();
-        touch(&mut app, read(NOW_MS));
+    fn a_call_animates_until_its_last_pass_and_hand_back_end() {
         let now = test_fs::now();
+        let mut ended = app();
+        touch(&mut ended, started_edit_of("README.md", NOW_MS));
+        touch(&mut ended, ended_edit_of("README.md", NOW_MS + 4_000));
 
-        assert!(app.is_animating(now));
-        assert!(app.is_animating(now + Duration::from_millis(2_999)));
-        assert!(!app.is_animating(now + Duration::from_secs(3)));
+        assert!(ended.is_animating(now + Duration::from_millis(4_999)));
+        assert!(!ended.is_animating(now + Duration::from_millis(5_000)));
+
+        let mut running = app();
+        touch(&mut running, started_edit_of("README.md", NOW_MS));
+
+        assert!(running.is_animating(now + secs(60)));
     }
 
     #[test]
@@ -456,9 +469,17 @@ mod tests {
     }
 
     #[test]
-    fn history_past_the_fade_never_animates() {
+    fn history_never_animates() {
         let mut app = app();
         touch(&mut app, read(NOW_MS - 10_000));
+
+        assert!(!app.is_animating(test_fs::now()));
+    }
+
+    #[test]
+    fn a_touch_past_the_ripple_cap_never_animates() {
+        let mut app = app();
+        touch(&mut app, started_edit_of("README.md", NOW_MS - 120_000));
 
         assert!(!app.is_animating(test_fs::now()));
     }

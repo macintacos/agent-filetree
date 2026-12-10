@@ -510,39 +510,6 @@ fn bright(colour: Color) -> Color {
     }
 }
 
-/// How long a touch lights its row, and so how long the frame tick runs.
-pub const SHIMMER_FADE: Duration = Duration::from_secs(3);
-/// How long the sheen keeps crossing a lit row.
-pub const SHEEN_FOR: Duration = Duration::from_secs(2);
-/// How long the sheen takes to cross a row once.
-pub const SHEEN_SWEEP: Duration = Duration::from_secs(1);
-/// The sheen's width in cells.
-pub const SHEEN_WIDTH: u16 = 4;
-
-/// A lit row's style `age` after its touch: its kind's colour, bold while the sheen
-/// crosses, then dimmed until the fade ends; `None` once it has.
-#[must_use]
-pub fn shimmer_style(kind: Kind, age: Duration) -> Option<Style> {
-    let style = Style::new().fg(activity_color(kind));
-    if age < SHEEN_FOR {
-        Some(
-            style
-                .add_modifier(Modifier::BOLD)
-                .remove_modifier(Modifier::DIM),
-        )
-    } else if age < SHIMMER_FADE {
-        Some(style.add_modifier(Modifier::DIM))
-    } else {
-        None
-    }
-}
-
-/// The cells under the sheen: black on the kind's colour.
-#[must_use]
-pub fn sheen_style(kind: Kind) -> Style {
-    Style::new().fg(Color::Black).bg(activity_color(kind))
-}
-
 /// A symlink's arrow and link text: muted in the root, yellow outside it, red when broken.
 #[must_use]
 pub fn symlink_style(target: SymlinkTarget) -> Style {
@@ -611,43 +578,6 @@ mod tests {
     fn every_kind_has_a_distinct_activity_color() {
         let colors: Vec<Color> = KINDS.iter().map(|&kind| activity_color(kind)).collect();
         assert_distinct(&colors, "activity_color");
-    }
-
-    #[test]
-    fn the_shimmer_fades_from_bold_to_dim_to_nothing() {
-        let ms = Duration::from_millis(1);
-        for kind in KINDS {
-            for age in [Duration::ZERO, SHEEN_FOR.checked_sub(ms).unwrap()] {
-                let style = shimmer_style(kind, age).expect("lit");
-                assert_eq!(style.fg, Some(activity_color(kind)));
-                assert!(
-                    style.add_modifier.contains(Modifier::BOLD),
-                    "{kind:?} {age:?}"
-                );
-            }
-            for age in [SHEEN_FOR, SHIMMER_FADE.checked_sub(ms).unwrap()] {
-                let style = shimmer_style(kind, age).expect("lit");
-                assert_eq!(style.fg, Some(activity_color(kind)));
-                assert!(
-                    style.add_modifier.contains(Modifier::DIM),
-                    "{kind:?} {age:?}"
-                );
-                assert!(
-                    !style.add_modifier.contains(Modifier::BOLD),
-                    "{kind:?} {age:?}"
-                );
-            }
-            assert_eq!(shimmer_style(kind, SHIMMER_FADE), None);
-        }
-    }
-
-    #[test]
-    fn the_sheen_is_black_on_the_kinds_colour() {
-        for kind in KINDS {
-            let style = sheen_style(kind);
-            assert_eq!(style.fg, Some(Color::Black));
-            assert_eq!(style.bg, Some(activity_color(kind)));
-        }
     }
 
     #[test]

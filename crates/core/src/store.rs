@@ -145,8 +145,6 @@ pub struct FileBadge {
 /// its end. Times are epoch milliseconds.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Touch {
-    /// From the call's first record of the row.
-    pub kind: Kind,
     /// When the call first touched the row.
     pub at: u64,
     pub call_id: String,
@@ -163,9 +161,8 @@ pub struct Touch {
 impl Touch {
     /// A touch of `call_id` from `at`, running until its call ends.
     #[must_use]
-    pub fn started(kind: Kind, at: u64, call_id: String) -> Self {
+    pub fn started(at: u64, call_id: String) -> Self {
         Self {
-            kind,
             at,
             call_id,
             badge: None,
@@ -450,7 +447,7 @@ impl Family {
                 None if replayed_start => {}
                 None => self.touches.entry(path.clone()).or_default().push(Touch {
                     badge,
-                    ..Touch::started(activity.kind, activity.at, activity.call_id.clone())
+                    ..Touch::started(activity.at, activity.call_id.clone())
                 }),
             }
         }

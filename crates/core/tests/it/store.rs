@@ -453,7 +453,7 @@ fn a_started_touch_runs_until_its_call_ends() {
         };
         let mut store = fold(std::slice::from_ref(&started));
         let running = touch_of(&store, "r", "/w/a");
-        let mut expected = Touch::started(Kind::Write, 1, "c1".into());
+        let mut expected = Touch::started(1, "c1".into());
         expected.badge = Some(Badge::Edited);
         assert_eq!(*running, expected);
         assert!(running.is_running(1));
@@ -478,10 +478,7 @@ fn a_path_first_named_by_an_end_record_is_lit_already_ended() {
 
     for path in ["/w/a", "/w/b"] {
         let touch = touch_of(&store, "r", path);
-        assert_eq!(
-            (touch.kind, touch.at, touch.badge, touch.ended_at()),
-            (Kind::Search, 3, None, 3)
-        );
+        assert_eq!((touch.at, touch.badge, touch.ended_at()), (3, None, 3));
         assert!(!touch.is_running(3));
     }
 }

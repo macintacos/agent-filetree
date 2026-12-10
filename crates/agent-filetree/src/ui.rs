@@ -1164,7 +1164,7 @@ mod tests {
             .unwrap();
         assert!(
             row.iter()
-                .any(|cell| cell.fg == theme::activity_color(Kind::Read))
+                .any(|cell| cell.fg == theme::ripple_color(Some(agent_filetree_core::Badge::Read)))
         );
     }
 
