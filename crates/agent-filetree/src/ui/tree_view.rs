@@ -1129,10 +1129,7 @@ mod tests {
             .map(|&(path, kind)| {
                 (
                     Path::new(test_fs::ROOT).join(path),
-                    Touch {
-                        kind,
-                        at: test_fs::NOW_MS,
-                    },
+                    Touch::started(kind, test_fs::NOW_MS, path.to_owned()),
                 )
             })
             .collect()

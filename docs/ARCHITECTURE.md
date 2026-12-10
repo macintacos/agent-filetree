@@ -85,6 +85,14 @@ kind any phase reported, and its `git_actions` every git action the phases named
 order first seen, so `git commit && git push` keeps both. `Family::truncated` records that
 the family's history was loaded without its older calls.
 
+Each row keeps one touch, from the call that last touched it: the call's id, the badge the
+call leaves there by the rule the badges fold with, its start, and its end. While the call
+runs its touch carries the badge it would leave, and a failed or denied call leaves none.
+Another call's record takes the row unless it is older than the touch, or it ends a call
+while the row's call still runs. A succeeded, failed or denied record ends every touch of
+its call at the record's time, and a Gap or a switch ends a running touch at its start. A
+touch whose call has not ended reads as ended `RIPPLE_CAP`, 2 minutes, after its start.
+
 ## OpenCode adapter
 
 Discovers the OpenCode service, subscribes to its SSE stream, joins tool events into

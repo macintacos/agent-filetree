@@ -1,11 +1,13 @@
 //! The store, which folds each session family's Activity into what the companion draws: a
-//! badge per file, the feed of recent calls, and each row's last touch for its shimmer. It
-//! does no I/O and reads no clock; every time comes from the events. Badges come out as if
-//! each family's succeeded records were folded in time order, provided none arrives behind
-//! more than `MARKS` newer ones; the feed keeps the order calls are first seen.
+//! badge per file, the feed of recent calls, and each row's last touch, from its call's
+//! start to its end. It does no I/O and reads no clock; every time comes from the events.
+//! Badges come out as if each family's succeeded records were folded in time order, provided
+//! none arrives behind more than `MARKS` newer ones; the feed keeps the order calls are first
+//! seen.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::{Activity, Agent, GitAction, Kind, Phase, WriteKind};
 
@@ -20,6 +22,11 @@ pub const MARKS: usize = 64;
 /// The most session families the store keeps; it evicts the least recently used.
 pub const FAMILIES: usize = 20;
 
+/// How long a touch whose call never ended reads as running, so a lost end record never keeps
+/// a row busy.
+pub const RIPPLE_CAP: Duration = Duration::from_millis(RIPPLE_CAP_MS);
+const RIPPLE_CAP_MS: u64 = 120_000;
+
 /// Every session family's state, keyed by root session id.
 #[derive(Debug, Default)]
 pub struct Store {
@@ -31,8 +38,8 @@ pub struct Store {
 }
 
 /// What one session family did.
-// ponytail: badges and shimmer grow with the files touched; drop shimmer touches past the
-// fade window if that ever matters.
+// ponytail: badges and shimmer grow with the files touched; drop ended touches past the fade
+// window if that ever matters.
 #[derive(Debug)]
 pub struct Family {
     /// Each file's one badge.
@@ -133,11 +140,50 @@ pub struct FileBadge {
     pub at: u64,
 }
 
-/// A row's last touch: what kind of call touched it, and when, in epoch milliseconds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// A row's last touch: the call that touched it, from the call's first record of the row to
+/// its end. Times are epoch milliseconds.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Touch {
+    /// From the call's first record of the row.
     pub kind: Kind,
+    /// When the call first touched the row.
     pub at: u64,
+    pub call_id: String,
+    /// The badge the call leaves on the row, by the rule the badges fold with: what it would
+    /// leave while it runs, and `None` once it fails or is denied, or for a call that badges
+    /// nothing, such as a search, a shell, or a push, switch, checkout or PR call.
+    pub badge: Option<Badge>,
+    /// The call's latest end record's time, or the touch's start once a Gap or a switch to
+    /// another family ended it.
+    ended: Option<u64>,
+}
+
+impl Touch {
+    /// A touch of `call_id` from `at`, running until its call ends.
+    #[must_use]
+    pub fn started(kind: Kind, at: u64, call_id: String) -> Self {
+        Self {
+            kind,
+            at,
+            call_id,
+            badge: None,
+            ended: None,
+        }
+    }
+
+    /// When the touch's call ends, in epoch milliseconds: its recorded end, or [`RIPPLE_CAP`]
+    /// after its start while it has none.
+    #[must_use]
+    pub fn ended_at(&self) -> u64 {
+        self.ended
+            .unwrap_or_else(|| self.at.saturating_add(RIPPLE_CAP_MS))
+    }
+
+    /// Whether the touch's call still runs at `now`, in epoch milliseconds.
+    #[must_use]
+    pub fn is_running(&self, now: u64) -> bool {
+        now < self.ended_at()
+    }
 }
 
 /// One call in the feed, its phases joined by call id.
@@ -284,12 +330,16 @@ impl Store {
 }
 
 impl Family {
-    /// Sets every call still in progress to `Unknown`.
+    /// Sets every call still in progress to `Unknown`, and ends each running touch at its start.
     fn end_calls(&mut self) {
         for line in &mut self.feed {
             if line.outcome == Outcome::InProgress {
                 line.outcome = Outcome::Unknown;
             }
+        }
+
+        for touch in self.shimmer.values_mut() {
+            touch.ended = touch.ended.or(Some(touch.at));
         }
     }
 
@@ -336,21 +386,56 @@ impl Family {
         append_missing(&mut line.commands, &activity.commands);
     }
 
-    /// Lights the rows a started or succeeded record touches, keeping each row's later touch.
+    /// Lights the rows a record names, one touch per row. A record of the row's own call keeps
+    /// the earlier start and may refine its badge, though a start record only fills an empty
+    /// one. Another call's record takes the row unless it is older than the touch, or it is an
+    /// end record and the touch's call still runs at the record's time. A succeeded, failed or
+    /// denied record then ends every touch of its call.
     fn light(&mut self, activity: &Activity) {
-        if !matches!(activity.phase, Phase::Started | Phase::Succeeded) {
-            return;
+        for (index, path) in activity.paths.iter().enumerate() {
+            let badge = badge_on(activity, index);
+            match self.shimmer.get_mut(path) {
+                Some(touch) if touch.call_id == activity.call_id => {
+                    touch.at = touch.at.min(activity.at);
+                    touch.badge = if activity.phase == Phase::Started {
+                        touch.badge.or(badge)
+                    } else {
+                        badge.or(touch.badge)
+                    };
+                }
+                Some(touch)
+                    if touch.at > activity.at
+                        || (activity.phase != Phase::Started && touch.is_running(activity.at)) => {}
+                _ => {
+                    self.shimmer.insert(
+                        path.clone(),
+                        Touch {
+                            badge,
+                            ..Touch::started(activity.kind, activity.at, activity.call_id.clone())
+                        },
+                    );
+                }
+            }
         }
 
-        let touch = Touch {
-            kind: activity.kind,
-            at: activity.at,
-        };
+        if activity.phase != Phase::Started {
+            self.end_call(activity);
+        }
+    }
 
-        for path in &activity.paths {
-            let last_touch = self.shimmer.entry(path.clone()).or_insert(touch);
-            if touch.at >= last_touch.at {
-                *last_touch = touch;
+    /// Ends every touch of the end record's call at its time, unless a later end already came,
+    /// and clears their badges when the call failed or was denied.
+    fn end_call(&mut self, end: &Activity) {
+        // ponytail: scans every touch per end record; index touches by call id if profiling
+        // shows it.
+        for touch in self
+            .shimmer
+            .values_mut()
+            .filter(|touch| touch.call_id == end.call_id)
+        {
+            touch.ended = touch.ended.max(Some(end.at));
+            if matches!(end.phase, Phase::Failed | Phase::Denied) {
+                touch.badge = None;
             }
         }
     }
@@ -376,67 +461,71 @@ impl Family {
 /// file for a push. A record older than a badge leaves it.
 fn apply_mark(badges: &mut BTreeMap<PathBuf, FileBadge>, activity: &Activity) {
     let at = activity.at;
+    if (activity.write_kind, activity.git_action) == (None, Some(GitAction::Push)) {
+        for file in badges.values_mut() {
+            if file.badge == Badge::Committed && file.at <= at {
+                *file = FileBadge {
+                    badge: Badge::Pushed,
+                    at,
+                };
+            }
+        }
+        return;
+    }
+
+    for (index, path) in activity.paths.iter().enumerate() {
+        if let Some(new) = badge_on(activity, index) {
+            set(badges, path, at, new);
+        }
+    }
+}
+
+/// The badge `activity` leaves on its `index`th path when the file has none: what a succeeded
+/// record folds into the badges, and what the record's touch carries.
+fn badge_on(activity: &Activity, index: usize) -> Option<Badge> {
     match (activity.write_kind, activity.git_action, activity.kind) {
-        (Some(WriteKind::Moved), ..) => {
-            if let [from, to] = activity.paths.as_slice() {
-                set(badges, from, at, |_| Badge::Deleted);
-                set(badges, to, at, |_| Badge::Created);
-            }
-        }
-        (Some(WriteKind::Created), ..) => set_all(badges, activity, |_| Badge::Created),
-        (Some(WriteKind::Deleted), ..) => set_all(badges, activity, |_| Badge::Deleted),
-        (Some(WriteKind::Modified), ..) | (None, None, Kind::Write) => {
-            set_all(badges, activity, |old| match old {
-                Some(Badge::Created) => Badge::Created,
-                _ => Badge::Edited,
-            });
-        }
-        (None, Some(GitAction::Commit), _) => set_all(badges, activity, |_| Badge::Committed),
-        (None, Some(GitAction::Push), _) => {
-            for file in badges.values_mut() {
-                if file.badge == Badge::Committed && file.at <= at {
-                    *file = FileBadge {
-                        badge: Badge::Pushed,
-                        at,
-                    };
-                }
-            }
-        }
-        (None, None, Kind::Read) => set_all(badges, activity, |old| old.unwrap_or(Badge::Read)),
+        (Some(WriteKind::Moved), ..) => match (activity.paths.len(), index) {
+            (2, 0) => Some(Badge::Deleted),
+            (2, 1) => Some(Badge::Created),
+            _ => None,
+        },
+        (Some(WriteKind::Created), ..) => Some(Badge::Created),
+        (Some(WriteKind::Deleted), ..) => Some(Badge::Deleted),
+        (Some(WriteKind::Modified), ..) | (None, None, Kind::Write) => Some(Badge::Edited),
+        (None, Some(GitAction::Commit), _) => Some(Badge::Committed),
+        (None, None, Kind::Read) => Some(Badge::Read),
         (
             None,
             Some(
-                GitAction::Switch | GitAction::Checkout | GitAction::PrCreate | GitAction::PrMerge,
+                GitAction::Push
+                | GitAction::Switch
+                | GitAction::Checkout
+                | GitAction::PrCreate
+                | GitAction::PrMerge,
             ),
             _,
         )
-        | (None, None, Kind::Search | Kind::Shell | Kind::Git | Kind::Other) => {}
+        | (None, None, Kind::Search | Kind::Shell | Kind::Git | Kind::Other) => None,
     }
 }
 
-fn set_all(
-    badges: &mut BTreeMap<PathBuf, FileBadge>,
-    activity: &Activity,
-    badge: impl Fn(Option<Badge>) -> Badge,
-) {
-    for path in &activity.paths {
-        set(badges, path, activity.at, &badge);
+/// The badge a file keeps when a record leaves `new` on it, by [`Badge`]'s precedence.
+fn kept(old: Option<Badge>, new: Badge) -> Badge {
+    match (old, new) {
+        (Some(old), Badge::Read) => old,
+        (Some(Badge::Created), Badge::Edited) => Badge::Created,
+        _ => new,
     }
 }
 
-/// Sets `path`'s badge from its current one, unless the badge is newer than `at`.
-fn set(
-    badges: &mut BTreeMap<PathBuf, FileBadge>,
-    path: &Path,
-    at: u64,
-    badge: impl Fn(Option<Badge>) -> Badge,
-) {
+/// Leaves `new` on `path` by [`kept`]'s precedence, unless its badge is newer than `at`.
+fn set(badges: &mut BTreeMap<PathBuf, FileBadge>, path: &Path, at: u64, new: Badge) {
     let old = badges.get(path);
     if old.is_some_and(|old| old.at > at) {
         return;
     }
 
-    let badge = badge(old.map(|old| old.badge));
+    let badge = kept(old.map(|old| old.badge), new);
     badges.insert(path.to_path_buf(), FileBadge { badge, at });
 }
 

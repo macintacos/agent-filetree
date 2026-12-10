@@ -376,7 +376,7 @@ mod tests {
             tool: "read".into(),
             paths: vec![Path::new(ROOT).join("README.md")],
             at,
-            ..test_fs::activity("call_1", Kind::Read, Phase::Succeeded)
+            ..test_fs::activity(&format!("call_{at}"), Kind::Read, Phase::Succeeded)
         }
     }
 
