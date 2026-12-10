@@ -448,9 +448,9 @@ impl Ripple {
         let reach = half_head + 2.0;
         let centre = -reach + 2.0f32.mul_add(reach, f32::from(width)) * self.progress();
         let ahead = f32::from(cell) + 0.5 - centre;
-        let step = ahead.abs() - half_head;
+        let past_head = ahead.abs() - half_head;
 
-        let glow = match step {
+        let glow = match past_head {
             s if s < 0.0 && cell >= name_at => Glow::Block,
             s if s < 0.0 => Glow::White,
             s if s < 1.0 => Glow::Light,

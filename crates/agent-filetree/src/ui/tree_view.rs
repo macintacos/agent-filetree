@@ -175,9 +175,9 @@ fn width(spans: &[Span]) -> u16 {
     u16::try_from(spans.iter().map(Span::width).sum::<usize>()).unwrap_or(u16::MAX)
 }
 
-/// Styles each cell of `cells` as `ripple` lights it, leaving the cells it does not light.
-fn draw_ripple(buf: &mut Buffer, cells: IconAndName, ripple: &theme::Ripple) {
-    let IconAndName { area, name_at } = cells;
+/// Styles each cell of `icon_and_name` as `ripple` lights it, leaving the cells it does not light.
+fn draw_ripple(buf: &mut Buffer, icon_and_name: IconAndName, ripple: &theme::Ripple) {
+    let IconAndName { area, name_at } = icon_and_name;
     for cell in 0..area.width {
         if let Some(style) = ripple.cell(cell, area.width, name_at) {
             buf[(area.x + cell, area.y)].set_style(style);
