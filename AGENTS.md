@@ -22,9 +22,6 @@ plugin, written in TypeScript.
   body. A PR that ships a deferred row, or changes what a row does, also updates that
   row's Final and Owner cells, and for a setting its Decision cell, so the checklist stays
   the record of what ships.
-- **Use `/taste` for UI gut calls.** `/taste` is the user's design skill. Until the repo
-  has a `design/` directory holding a design direction, run `/taste` on any user-facing
-  layout, colour or wording decision rather than guessing.
 
 ## Hot files
 
@@ -116,12 +113,15 @@ file whose exit matches your change before you edit that area.
 touch: Load every file whose area the change touches
   Rust: crates, module seams, clocks and I/O > rust
   TUI: rendering, keymap, theme, snapshots > tui
+  UI design: how agent-filetree looks, moves, or reads > design
   OpenCode: events, plugins, private servers > opencode
   tests: fixtures, snapshots, fake servers > testing
   any doc: which one to update, and how > documentation
 rust: Load docs/agents/rust-rules.md
   > edit
 tui: Load docs/agents/tui-rules.md
+  > edit
+design: Load design/README.md
   > edit
 opencode: Load docs/agents/opencode-integration.md
   > edit
@@ -150,9 +150,11 @@ docs: `README.md`, `docs/keys.md` and `docs/config.md`. A change needs a user do
 changes a key binding or the `?` overlay, a config key or default, a CLI flag, either
 OpenCode plugin (`/filetree`, its keybind, plugin options or the guard file format), the
 Claude Code plugin (`/filetree`, its options, its hooks, its mod, its marketplace entry),
-or what the badges and the feed show. Update that doc in the same change. A file that
-starts drawing, keying or configuring something a user doc describes joins the
-`USER_VISIBLE` table in `crates/xtask/src/commands/docs_gate.rs` in the same change.
+what the badges and the feed show, or the preview's diff (which pager draws it, its
+timeout, what of its output shows, and the notices the preview draws for it). Update that
+doc in the same change. A file that starts drawing, keying or configuring something a user
+doc describes joins the `USER_VISIBLE` table in `crates/xtask/src/commands/docs_gate.rs`
+in the same change.
 
 Apply `docs-not-needed` only when the change leaves every user doc accurate (a refactor, a
 test-only edit inside a gated file, a typo no doc quotes), with

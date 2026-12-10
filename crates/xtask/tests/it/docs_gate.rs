@@ -173,6 +173,22 @@ fn each_surface_claims_its_paths() {
         ("crates/agent-filetree/src/ui/feed.rs", "the feed"),
         ("crates/agent-filetree/src/ui/help.rs", "the ? overlay"),
         ("crates/agent-filetree/src/keymap.rs", "the keymap"),
+        (
+            "crates/agent-filetree/src/preview/pager.rs",
+            "the preview's diff",
+        ),
+        (
+            "crates/agent-filetree/src/preview/ansi.rs",
+            "the preview's diff",
+        ),
+        (
+            "crates/agent-filetree/src/preview/diff.rs",
+            "the preview's diff",
+        ),
+        (
+            "crates/agent-filetree/src/ui/preview_view.rs",
+            "the preview's diff",
+        ),
     ];
 
     for (path, want) in cases {

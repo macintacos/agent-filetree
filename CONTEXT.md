@@ -78,13 +78,19 @@ each call finishes, at the bottom of the companion. _Avoid_: Log, history, timel
 **Git status line**: The footer's report of the agent's last `git` or `gh` command and its
 result. _Avoid_: Git bar, status bar
 
-**Preview**: The region beside or below the tree that shows the file under the tree
-cursor, highlighted, with line numbers. _Avoid_: Preview pane (Pane is already a term),
-viewer, peek
+**Preview**: The region beside or below the tree that shows the node under the tree
+cursor: its file view, the file highlighted with line numbers, or its diff view. _Avoid_:
+Preview pane (Pane is already a term), viewer, peek
 
 **Diff view**: The preview showing the git diff against HEAD of the node under the tree
-cursor — a file's, or every changed file's under a folder — in place of its contents; `d`
-switches to it and back. _Avoid_: Diff mode, diff pane (Pane is already a term), git view
+cursor — a file's, or every changed file's under a folder — in place of its contents. A
+node git reports changed opens in it, and any other node in the file view. `d` switches
+the node on screen between the two. _Avoid_: Diff mode, diff pane (Pane is already a
+term), git view
+
+**Diff pager**: The pager `git diff` would run, which draws the diff view; `less`, `more`
+and `cat` count as none. _Avoid_: diff tool, external diff (`diff.external` is a different
+git setting)
 
 **Active region**: The tree, the preview or the entered feed, whichever the Move keys act
 on. _Avoid_: Focus (Focus is already a term), active pane, current window

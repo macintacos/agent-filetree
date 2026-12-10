@@ -244,7 +244,7 @@ mod tests {
     use std::sync::Arc;
 
     use agent_filetree::grep::Tool;
-    use agent_filetree::preview::{Content, PreviewDone, PreviewKind};
+    use agent_filetree::preview::{Content, Outcome, PreviewDone, PreviewKind};
     use agent_filetree::search::Syntax;
     use ratatui::text::Line;
 
@@ -392,7 +392,7 @@ mod tests {
         let done = PreviewDone {
             path: request.path,
             kind: PreviewKind::File,
-            content,
+            outcome: Outcome::Loaded(content),
         };
         flow_for_event(&mut app, AppEvent::Previewed(done), &fs);
         assert_eq!(app.preview_cursor(), 49);

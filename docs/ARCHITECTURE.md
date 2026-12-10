@@ -410,12 +410,28 @@ without decoding it; otherwise the `Previewer` thread decodes it and scales it d
 into ratatui-image's `StatefulProtocol`, and `ui::draw_preview` draws it into the
 preview's body, resizing and encoding it when the area changes.
 
-Diffs: `d` switches the preview to the git diff against HEAD of the node under the tree
-cursor, and back. `src/git_diff.rs` reads it with plumbing only, `diff-index` and
+Diffs: a node the tree's git status marks changed opens in its git diff against HEAD.
+`PreviewKind::opening` decides from that status alone, with no git call of its own. The
+snapshot marks a wholly untracked folder but not the files in it, so a node with no status
+whose nearest folder with one is untracked, with no changed path under that folder, counts
+as untracked (`Tree::in_untracked_folder`). `d` switches the node on screen between its
+diff and its file. `src/git_diff.rs` reads the diff with plumbing only, `diff-index` and
 `ls-files --others`, through `commits::run_git`; it never runs porcelain `git diff`, which
 rewrites the index and would set the watcher off. The `Previewer` thread runs diff jobs
-beside file jobs but never caches them, since a diff changes when the index or HEAD moves.
-`src/preview/diff.rs` styles the result, and a git read of the root reloads a shown diff.
+beside file jobs but reads each diff again, since a diff changes when the index or HEAD
+moves. `src/preview/diff.rs` styles the result, and a git read of the root reloads a shown
+diff.
+
+Diff pager: `preview::DiffReader` is the one way to read a diff for the screen; the feed's
+inspect view (EXC-2617) will reuse it. It runs `pager::find` (`src/preview/pager.rs`),
+which finds the pager `git diff` would run, in the order `docs/keys.md` § The preview
+gives; `git_diff::read_patch`, which builds the patch with plumbing; `Pager::draw`; and
+`ansi::lines` (`src/preview/ansi.rs`), which keeps only SGR (Select Graphic Rendition)
+colours and styles and drops every other escape. With no pager, or one that fails or times
+out, it falls back to `git_diff::read`'s built-in diff. Each job says whether it opens a
+node or refreshes the diff on screen: only a refresh reuses the last draw, while its path,
+command, width and patch bytes all match, so a git read doesn't rerun the pager. A path
+the pager timed out on is remembered, and that pager never runs on it again.
 
 Name search: `app/search.rs` owns the `/` prompt and its matches. Each query change
 cancels the last walk and queues a `SearchJob` tagged with a new generation; `Searcher`

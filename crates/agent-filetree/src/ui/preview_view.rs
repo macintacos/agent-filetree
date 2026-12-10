@@ -21,6 +21,8 @@ pub struct PreviewView<'a> {
     pub name: String,
     /// `None` for a folder, or a file or diff still loading.
     pub content: Option<&'a Content>,
+    /// The pager still drawing a diff that is loading, named in the empty body.
+    pub drawing: Option<&'a str>,
     /// The first line on screen.
     pub offset: usize,
     /// The highlighted line; `Some` while the preview takes the Move keys.
@@ -53,11 +55,16 @@ impl Widget for PreviewView<'_> {
         }
         let footer = match self.content {
             Some(Content::Diff {
-                truncated: true, ..
-            }) => Some(format!(
-                " first {} MiB of the diff ",
-                MAX_BYTES / (1024 * 1024)
-            )),
+                truncated,
+                pager_failed,
+                ..
+            }) => {
+                let cut = truncated
+                    .then(|| format!("first {} MiB of the diff", MAX_BYTES / (1024 * 1024)));
+                let notes: Vec<_> = pager_failed.iter().cloned().chain(cut).collect();
+                (!notes.is_empty())
+                    .then(|| format!(" {} ", notes.join(&format!(" {} ", self.glyphs.separator))))
+            }
             Some(Content::Text {
                 truncated: Some(len),
                 ..
@@ -78,8 +85,12 @@ impl Widget for PreviewView<'_> {
         block.render(area, buf);
 
         let notice = match self.content {
+            None => match self.drawing {
+                Some(pager) => format!("{pager}{}", self.glyphs.ellipsis),
+                None => return,
+            },
             // ui::draw_preview draws the picture into the body.
-            None | Some(Content::Picture(_)) => return,
+            Some(Content::Picture(_)) => return,
             Some(Content::Text { lines, .. }) => {
                 let number_width = lines.len().to_string().len().max(MIN_NUMBER_WIDTH);
                 return self.render_lines(lines, Some(number_width), inner, buf);
@@ -177,6 +188,7 @@ mod tests {
         PreviewView {
             name: name.to_owned(),
             content,
+            drawing: None,
             offset: 0,
             cursor: None,
             glyphs: GlyphSet::Text.glyphs(),
@@ -301,6 +313,36 @@ mod tests {
     }
 
     #[test]
+    fn notes_a_pager_that_failed_beside_a_cut() {
+        let Content::Diff { lines, .. } = Content::from(RepoDiff::Files {
+            files: vec![file(
+                "big.log",
+                Change::Modified,
+                Body::Lines(vec![
+                    DiffLine::Hunk("@@ -1 +1 @@".into()),
+                    DiffLine::Added("a".into()),
+                ]),
+            )],
+            truncated: true,
+        }) else {
+            unreachable!("files make a diff");
+        };
+        let content = Content::Diff {
+            lines,
+            truncated: true,
+            pager_failed: Some("delta timed out".to_owned()),
+        };
+        let view = PreviewView {
+            kind: PreviewKind::Diff,
+            ..view("big.log", Some(&content))
+        };
+
+        let terminal = render(view, 48, 6);
+
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
     fn notes_a_failed_diff() {
         let content = Content::DiffFailed;
         let view = PreviewView {
@@ -311,6 +353,23 @@ mod tests {
         let terminal = render(view, 48, 6);
 
         insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn names_the_pager_still_drawing_a_diff() {
+        let view = PreviewView {
+            kind: PreviewKind::Diff,
+            drawing: Some("delta"),
+            ..view("main.rs", None)
+        };
+
+        let terminal = render(view, 48, 6);
+
+        insta::assert_snapshot!(terminal.backend());
+        assert_eq!(
+            terminal.backend().buffer()[(1, 1)].fg,
+            theme::MUTED.fg.unwrap()
+        );
     }
 
     fn render(view: PreviewView, width: u16, height: u16) -> Terminal<TestBackend> {

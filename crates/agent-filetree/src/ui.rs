@@ -225,10 +225,12 @@ fn draw_grep_list(frame: &mut Frame, app: &mut App, area: Rect) {
 /// How a picture fits the preview: shrunk to fit, never enlarged, smoothed.
 const PICTURE_RESIZE: Resize = Resize::Fit(Some(FilterType::Triangle));
 
-/// Draws the preview in `area` and a loaded picture into its body, recording the body's height
-/// with `App::set_preview_viewport`.
+/// Draws the preview in `area` and a loaded picture into its body, recording the body's size
+/// with `App::set_preview_viewport` and `App::set_preview_width`.
 fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
-    app.set_preview_viewport(usize::from(preview_view::body(area).height));
+    let body = preview_view::body(area);
+    app.set_preview_viewport(usize::from(body.height));
+    app.set_preview_width(body.width);
 
     let active = app.active_region() == Region::Preview;
     frame.render_widget(
@@ -238,6 +240,7 @@ fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
                 .and_then(Path::file_name)
                 .map_or_default(printable),
             content: app.preview_content(),
+            drawing: app.preview_drawing(),
             offset: app.preview_offset(),
             cursor: active.then(|| app.preview_cursor()),
             glyphs: app.glyphs(),
@@ -568,7 +571,7 @@ mod tests {
 
     use std::sync::Arc;
 
-    use agent_filetree::preview::{Content, Picture, PreviewDone, PreviewKind};
+    use agent_filetree::preview::{Content, Outcome, Picture, PreviewDone, PreviewKind};
     use image::{DynamicImage, Rgb, RgbImage};
     use ratatui::style::Color;
     use ratatui_image::picker::{Picker, ProtocolType};
@@ -714,7 +717,7 @@ mod tests {
         let done = PreviewDone {
             path: job.path,
             kind: PreviewKind::File,
-            content: Arc::new(Content::Picture(picture)),
+            outcome: Outcome::Loaded(Arc::new(Content::Picture(picture))),
         };
         flow_for_event(app, AppEvent::Previewed(done), &fs);
     }

@@ -14,7 +14,9 @@ Claude Code sessions; Claude Code needs its plugin.
 - Shows each file's git status, and a row for the current branch.
 - Searches file names and file contents.
 - Keeps a jump list of recent folders.
-- Previews the file under the cursor, its git diff, and inline images.
+- Previews the file under the cursor, including inline images.
+- Opens a changed file or folder at its git diff, drawn by your own diff pager, such as
+  delta.
 - Marks files, copies their paths, sends them to the agent as context, and guards them
   from agent edits.
 - Opens a file in your editor, or a shell, in a Rex split.
@@ -273,7 +275,7 @@ does, and the action's name, which you use to remap it.
 | Keys | Does | Action |
 | --- | --- | --- |
 | `P` | show or hide the preview | `toggle_preview` |
-| `d` | switch the preview to the git diff and back | `toggle_diff` |
+| `d` | switch the preview between the diff and the file | `toggle_diff` |
 | `<Tab>`, `<C-w>w` | switch tree and preview | `switch_region` |
 
 ### Search

@@ -67,7 +67,7 @@ support is post-MVP ([EXC-2501](https://linear.app/macintacos/issue/EXC-2501)) (
 | **adapted** | F26 | Code and Markdown preview | **adapted** | EXC-2487 |
 | **adapted**: PNG and JPEG only | F27 | Image, video, PDF, Word preview | `<image>` in own pane / **adapted** | EXC-2489; post-MVP ([EXC-2522](https://linear.app/macintacos/issue/EXC-2522)) |
 | **deferred** | F28 | Treemap | **adapted** | post-MVP ([EXC-2502](https://linear.app/macintacos/issue/EXC-2502)) |
-| **adapted** | F29 | Diff | **adapted** | EXC-2488 |
+| **adapted** | F29 | Diff | **adapted** | EXC-2488; post-MVP ([EXC-2504](https://linear.app/macintacos/issue/EXC-2504)) |
 | **done** | F30 | Open files, `t` shell | **same** | EXC-2493 |
 | **done** | F31 | Quick Look | **same** | EXC-2493 |
 | **adapted** | F32 | Guards | Same server part; RPC from client / **adapted** | EXC-2465, EXC-2491; post-MVP ([EXC-2585](https://linear.app/macintacos/issue/EXC-2585)) |
@@ -122,7 +122,7 @@ values, so a **kept** decision is **done**.
 | **dropped** | 21 | open | empty, editor, preview, command with `{path}` `{dir}` | **same** | **dropped**: Enter opens the preview (EXC-2474) and the editor key runs `[editor] command` (EXC-2493), one key each | EXC-2469 |
 | **dropped** | 22 | binaries | Open with, default app | **same** | **dropped**: EXC-2493's default-app key opens any file, binaries included | EXC-2469 |
 | **adapted** | 23 | edit | empty, command with `{path}` `{line}` | **same** | **adapted**: `[editor] command`, run by EXC-2493 as `<command> +<line> <file>` instead of a `{path}`/`{line}` template | EXC-2469 |
-| **deferred** | 24 | diff | empty, command | **same** | **deferred**: EXC-2488 leaves an external diff tool for post-MVP | EXC-2469; post-MVP ([EXC-2520](https://linear.app/macintacos/issue/EXC-2520)) |
+| **adapted** | 24 | diff | empty, command | **same** | **adapted**: the diff runs through the pager the user's git config names for `git diff`, such as delta, with no setting of its own | EXC-2469; post-MVP ([EXC-2504](https://linear.app/macintacos/issue/EXC-2504)) |
 | **deferred** | 25 | groups | folder, kind, off | **same** | **deferred**: EXC-2488 groups a folder's diff by file; other groupings wait for post-MVP | EXC-2469; post-MVP ([EXC-2520](https://linear.app/macintacos/issue/EXC-2520)) |
 | **deferred** | 26 | target | auto, right, below, tab, workspace | **adapted** | **deferred**: EXC-2493 always opens a Rex split below; other targets wait for post-MVP | EXC-2469; post-MVP ([EXC-2521](https://linear.app/macintacos/issue/EXC-2521)) |
 | **deferred** | 27 | ignore | names | **same** | **deferred**: the tree dims git-ignored files; hiding extra names waits for post-MVP | EXC-2469; post-MVP ([EXC-2518](https://linear.app/macintacos/issue/EXC-2518)) |

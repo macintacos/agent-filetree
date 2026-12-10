@@ -90,8 +90,21 @@ pub fn git(dir: &Path, args: &[&str]) -> Output {
         .env("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
         .env("GIT_COMMITTER_NAME", "fixture")
         .env("GIT_COMMITTER_EMAIL", "fixture@example.invalid")
+        // Git's default `auto` colour is off when TERM is unset or `dumb`, as on CI.
+        .env("TERM", "xterm-256color")
         .output()
         .unwrap()
+}
+
+/// [`git`] as a `GitRunner`, so code under test reads no user config.
+pub fn isolated_git(dir: &Path, args: &[&str]) -> anyhow::Result<Vec<u8>> {
+    let output = git(dir, args);
+    anyhow::ensure!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr).trim()
+    );
+    Ok(output.stdout)
 }
 
 #[test]
