@@ -396,8 +396,7 @@ pub fn badge_color(badge: Badge) -> Color {
     }
 }
 
-/// How long a touch lights its row; it also bounds how long a touch is revealed and
-/// followed and how long the frame tick runs.
+/// How long a touch lights its row, and so how long the frame tick runs.
 pub const SHIMMER_FADE: Duration = Duration::from_secs(3);
 /// How long the sheen keeps crossing a lit row.
 pub const SHEEN_FOR: Duration = Duration::from_secs(2);

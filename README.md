@@ -351,7 +351,7 @@ position = "below"
 - [`auto_collapse.enabled`](docs/config.md#config-keys) (default `false`): close the
   folders the agent's activity opened, once it stops touching them.
 - [`auto_collapse.delay_seconds`](docs/config.md#config-keys) (default `10`): the seconds
-  after the agent's last touch before auto-collapse closes a folder.
+  after the agent's last call below a folder ends before auto-collapse closes it.
 - [`preview.position`](docs/config.md#config-keys) (default `"auto"`): put the preview
   beside the tree or below it.
 - [`editor.command`](docs/config.md#config-keys) (default `"nvim"`): the editor `e` opens.

@@ -53,7 +53,7 @@ support is post-MVP ([EXC-2501](https://linear.app/macintacos/issue/EXC-2501)) (
 | **done** | F12 | Git status and branch row | **same** | EXC-2476 |
 | **adapted** | F13 | Git/GitHub status line | Same over SSE / **adapted** | EXC-2481, EXC-2460 |
 | **adapted** | F14 | Activity shimmer | SSE, filtered to session family / **adapted** | EXC-2479 |
-| **done** | F15 | Auto-collapse | **same** | EXC-2479 |
+| **done** | F15 | Auto-collapse | **same** | EXC-2479, EXC-2607 |
 | **dropped** | F16 | Clawd button | **dropped (obsolete)** | dropped (obsolete) |
 | **deferred**: as N3 | F17 | `file:line` links under replies | **dropped (no equivalent)** | post-MVP ([EXC-2507](https://linear.app/macintacos/issue/EXC-2507)) |
 | **deferred** | F18 | Follow work | Same via client / **adapted** | post-MVP ([EXC-2503](https://linear.app/macintacos/issue/EXC-2503)) |

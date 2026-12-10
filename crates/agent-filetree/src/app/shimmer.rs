@@ -11,7 +11,7 @@ use agent_filetree::config::Section;
 use agent_filetree::keymap::Action;
 use agent_filetree::theme;
 use agent_filetree::tree::{Fs, NodeId};
-use agent_filetree_core::Touch;
+use agent_filetree_core::{Family, Touch};
 use crossterm::event::{Event, KeyEventKind, MouseEventKind};
 use serde::Deserialize;
 
@@ -89,18 +89,49 @@ pub(super) fn is_lit(at: u64, now: SystemTime) -> bool {
     touch_age(at, now) < theme::SHIMMER_FADE
 }
 
+/// How long from its start a touch is revealed and its row followed, however long its call
+/// runs.
+const FOLLOW_FOR: Duration = Duration::from_secs(3);
+
+/// Whether a touch at `at` is still revealed and followed at `now`.
+fn is_followed(at: u64, now: SystemTime) -> bool {
+    touch_age(at, now) < FOLLOW_FOR
+}
+
+/// How long from `now` until `delay` past `at`, an epoch-milliseconds stamp; zero once that
+/// has passed.
+fn due_in(at: u64, delay: Duration, now: SystemTime) -> Duration {
+    Duration::from_millis(at)
+        .saturating_add(delay)
+        .saturating_sub(now.duration_since(UNIX_EPOCH).unwrap_or_default())
+}
+
+// ponytail: scans the shown family's touches below every opened folder each turn of the loop;
+// keep each folder's latest end in `collapsing`, updated as records apply, if that grows slow.
+/// When the last call below `folder` ends, in epoch milliseconds: the latest
+/// [`Touch::ended_at`] among `family`'s touches below it, or `last_touch` when none ends later.
+fn last_end_below(family: Option<&Family>, folder: &Path, last_touch: u64) -> u64 {
+    family
+        .into_iter()
+        .flat_map(|family| in_root(&family.shimmer, folder))
+        .map(|(_, touch)| touch.ended_at())
+        .fold(last_touch, u64::max)
+}
+
 /// How long after a key press or click the tree leaves the view where the user put it.
 const HANDS_OFF: Duration = Duration::from_secs(5);
 
 /// What the live activity remembers between frames.
 #[derive(Debug)]
 pub(super) struct ShimmerState {
-    /// Each lit path revealed, with the `at` of the touch that revealed it; dropped once unlit.
+    /// Each recent path revealed, with the `at` of the touch that revealed it; dropped once
+    /// `FOLLOW_FOR` passes.
     revealed: HashMap<PathBuf, u64>,
     /// The last key press, click, drag or wheel turn.
     last_input: Option<SystemTime>,
-    /// `Some` while auto-collapse is on: each folder activity opened, with the `at` of the last
-    /// touch below it. Starts from `[auto_collapse] enabled`.
+    /// `Some` while auto-collapse is on: each folder activity opened, with the `at` of the
+    /// last touch revealed below it, which times its close once the shown family no longer
+    /// holds that touch. Starts from `[auto_collapse] enabled`.
     collapsing: Option<HashMap<PathBuf, u64>>,
     /// Whether `follow` moved the cursor since the last key press or click.
     cursor_followed: bool,
@@ -137,12 +168,14 @@ impl App {
     /// waits, so the loop sets no timer.
     pub fn next_collapse(&self, now: SystemTime) -> Option<Duration> {
         let delay = self.collapse_delay();
+        let family = self.shown_family();
         self.shimmer
             .collapsing
             .iter()
             .flatten()
-            .map(|(_, at)| at)
-            .map(|&at| delay.saturating_sub(touch_age(at, now)))
+            .map(|(folder, &last_touch)| {
+                due_in(last_end_below(family, folder, last_touch), delay, now)
+            })
             .min()
     }
 
@@ -150,15 +183,19 @@ impl App {
         Duration::from_secs(self.sections.auto_collapse.delay_seconds.get())
     }
 
-    /// Closes each folder activity opened whose last touch is `delay_seconds` old, and forgets
-    /// it, except one holding the cursor, which it only forgets.
+    /// Closes each folder activity opened `delay_seconds` after the last call below it ends,
+    /// and forgets it, except one holding the cursor, which it only forgets.
     fn collapse_due(&mut self, now: SystemTime) {
         let delay = self.collapse_delay();
+        // A field borrow, so `collapsing` can borrow mutably beside it.
+        let family = self.store.shown();
         let Some(opened) = &mut self.shimmer.collapsing else {
             return;
         };
         let due: Vec<PathBuf> = opened
-            .extract_if(|_, &mut at| touch_age(at, now) >= delay)
+            .extract_if(|folder, &mut last_touch| {
+                due_in(last_end_below(family, folder, last_touch), delay, now).is_zero()
+            })
             .map(|(folder, _)| folder)
             .collect();
         if due.is_empty() {
@@ -218,38 +255,39 @@ impl App {
         }
     }
 
-    /// Brings the live activity up to `now` before a frame: reveals each newly lit file,
-    /// keeping the cursor on its node, then, unless the preview shows or a key or click came
-    /// within `HANDS_OFF`, scrolls the newest lit row into view, which drags the cursor only as
-    /// far as it must to stay on screen; and closes each folder that activity opened
-    /// `delay_seconds` after the last touch below it, unless the user put the cursor inside it.
+    /// Brings the live activity up to `now` before a frame: reveals each file touched within
+    /// `FOLLOW_FOR` of its start, keeping the cursor on its node, then, unless the preview
+    /// shows or a key or click came within `HANDS_OFF`, scrolls the newest such row into view,
+    /// which drags the cursor only as far as it must to stay on screen; and closes each folder
+    /// that activity opened `delay_seconds` after the last call below it ends, unless the user
+    /// put the cursor inside it.
     pub fn advance(&mut self, now: SystemTime, fs: &impl Fs) {
-        let lit = self.lit(now);
+        let recent = self.recent(now);
 
-        self.reveal_lit(&lit, fs);
-        self.shimmer.revealed.retain(|_, at| is_lit(*at, now));
+        self.reveal_recent(&recent, fs);
+        self.shimmer.revealed.retain(|_, at| is_followed(*at, now));
 
         if !self.hands_on(now) {
-            self.follow(&lit);
+            self.follow(&recent);
         }
 
         self.collapse_due(now);
     }
 
-    /// The shown family's touches lit at `now`, oldest first, whether or not the shimmer
-    /// draws.
-    fn lit(&self, now: SystemTime) -> Vec<(PathBuf, u64)> {
-        let mut lit: Vec<_> = self
+    /// The shown family's touches under the root that started within `FOLLOW_FOR` of `now`,
+    /// oldest first, whether or not the shimmer draws.
+    fn recent(&self, now: SystemTime) -> Vec<(PathBuf, u64)> {
+        let mut recent: Vec<_> = self
             .shown_family()
             .into_iter()
             .flat_map(|family| in_root(&family.shimmer, self.root()))
-            .filter(|(_, touch)| is_lit(touch.at, now))
+            .filter(|(_, touch)| is_followed(touch.at, now))
             .map(|(path, touch)| (path.clone(), touch.at))
             .collect();
 
-        lit.sort_by_key(|&(_, at)| at);
+        recent.sort_by_key(|&(_, at)| at);
 
-        lit
+        recent
     }
 
     // ponytail: scans the shown family's touches under the root each turn of the loop; keep a
@@ -261,13 +299,13 @@ impl App {
         })
     }
 
-    /// Reveals each lit touch not yet revealed at its `at`, keeping the cursor on its node,
+    /// Reveals each recent touch not yet revealed at its `at`, keeping the cursor on its node,
     /// and records the folders the reveal opened while auto-collapse is on.
-    fn reveal_lit(&mut self, lit: &[(PathBuf, u64)], fs: &impl Fs) {
+    fn reveal_recent(&mut self, recent: &[(PathBuf, u64)], fs: &impl Fs) {
         let keep = self.cursor_node();
         let mut tree_changed = false;
 
-        for (path, at) in lit {
+        for (path, at) in recent {
             if self.shimmer.revealed.get(path) == Some(at) {
                 continue;
             }
@@ -317,22 +355,22 @@ impl App {
             .is_some_and(|input| now.duration_since(input).is_ok_and(|age| age < HANDS_OFF))
     }
 
-    /// Scrolls the newest lit path that has a row into view, unless the preview shows the
+    /// Scrolls the newest recent path that has a row into view, unless the preview shows the
     /// cursor's file.
-    fn follow(&mut self, lit: &[(PathBuf, u64)]) {
+    fn follow(&mut self, recent: &[(PathBuf, u64)]) {
         if self.is_preview_visible() {
             return;
         }
-        let newest_lit_row = lit.iter().rev().find_map(|(path, _)| {
+        let newest_row = recent.iter().rev().find_map(|(path, _)| {
             let id = self.tree.find(path)?;
             self.rows.iter().position(|row| row.id == id)
         });
-        let Some(newest_lit_row) = newest_lit_row else {
+        let Some(newest_row) = newest_row else {
             return;
         };
 
         let cursor_before = self.view.cursor();
-        self.view.show(newest_lit_row, self.rows.len());
+        self.view.show(newest_row, self.rows.len());
         self.shimmer.cursor_followed |= self.view.cursor() != cursor_before;
     }
 
@@ -362,7 +400,7 @@ mod tests {
 
     use agent_filetree::config::Config;
     use agent_filetree::follow::{Followed, SessionIds, Target};
-    use agent_filetree_core::{Activity, Kind, Phase};
+    use agent_filetree_core::{Activity, Kind, Phase, RIPPLE_CAP};
 
     use super::*;
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
@@ -502,7 +540,7 @@ mod tests {
     }
 
     #[test]
-    fn a_touch_past_the_fade_reveals_nothing() {
+    fn a_touch_past_follow_for_reveals_nothing() {
         let mut app = app();
         touch(&mut app, read_of("docs/config.md", NOW_MS - 10_000));
 
@@ -539,7 +577,7 @@ mod tests {
     }
 
     #[test]
-    fn the_newest_lit_row_scrolls_into_view() {
+    fn the_newest_touched_row_scrolls_into_view() {
         let mut app = app();
         app.set_viewport(5);
         touch(&mut app, read(NOW_MS));
@@ -602,14 +640,30 @@ mod tests {
         app.tree().node(id).is_expanded()
     }
 
-    /// An app with `config` whose activity opened `docs` at `NOW_MS`.
-    fn docs_opened_by_activity(config: &str) -> App {
+    /// An app with `config` whose `activity` at `NOW_MS` opened `docs`.
+    fn docs_opened_by(config: &str, activity: Activity) -> App {
         let mut app = app_with_config(config);
         app.set_viewport(20);
-        touch(&mut app, read_of("docs/config.md", NOW_MS));
+        touch(&mut app, activity);
         app.advance(test_fs::now(), &test_fs::fixture_fs());
         assert!(docs_expanded(&app));
         app
+    }
+
+    fn docs_opened_by_activity(config: &str) -> App {
+        docs_opened_by(config, read_of("docs/config.md", NOW_MS))
+    }
+
+    #[test]
+    fn a_delay_too_long_for_the_clock_never_closes_a_folder() {
+        let mut app = docs_opened_by(
+            "[auto_collapse]\nenabled = true\ndelay_seconds = 9223372036854775807\n",
+            read_of("docs/config.md", NOW_MS),
+        );
+
+        app.advance(test_fs::now() + secs(60), &test_fs::fixture_fs());
+
+        assert!(docs_expanded(&app));
     }
 
     #[test]
@@ -828,5 +882,116 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("line 2"), "{error}");
+    }
+
+    /// An edit `call_long` of `file`, starting at `at`, that has not ended.
+    fn started_edit_of(file: &str, at: u64) -> Activity {
+        Activity {
+            tool: "edit".into(),
+            paths: vec![Path::new(ROOT).join(file)],
+            at,
+            ..test_fs::activity("call_long", Kind::Write, Phase::Started)
+        }
+    }
+
+    /// The end, at `at`, of `started_edit_of(file, _)`'s call.
+    fn ended_edit_of(file: &str, at: u64) -> Activity {
+        Activity {
+            phase: Phase::Succeeded,
+            ..started_edit_of(file, at)
+        }
+    }
+
+    #[test]
+    fn a_running_call_is_followed_for_three_seconds_from_its_start() {
+        for (after, shown) in [(Duration::from_millis(2_999), true), (secs(3), false)] {
+            let mut app = app();
+            app.set_viewport(5);
+            touch(&mut app, started_edit_of("README.md", NOW_MS));
+
+            app.advance(test_fs::now() + after, &test_fs::fixture_fs());
+
+            assert_eq!(readme_shown(&app), shown, "{after:?} after it started");
+        }
+    }
+
+    #[test]
+    fn scrolling_away_from_a_running_call_holds_once_the_hands_off_ends() {
+        let fs = test_fs::fixture_fs();
+        let now = test_fs::now();
+        let mut app = app();
+        app.set_viewport(5);
+        touch(&mut app, started_edit_of("README.md", NOW_MS));
+        app.advance(now, &fs);
+        assert!(readme_shown(&app));
+
+        app.note_input(&key_press(), now + secs(1));
+        feed(&mut app, "gg", &fs);
+        app.advance(now + secs(7), &fs);
+
+        assert_eq!(app.offset(), 0);
+    }
+
+    #[test]
+    fn a_folder_stays_open_while_a_call_below_it_runs() {
+        let fs = test_fs::fixture_fs();
+        let now = test_fs::now();
+        let mut app = docs_opened_by(AUTO_COLLAPSE_ON, started_edit_of("docs/config.md", NOW_MS));
+
+        app.advance(now + secs(30), &fs);
+        assert!(docs_expanded(&app));
+        assert_eq!(
+            app.next_collapse(now + secs(30)),
+            Some((RIPPLE_CAP + secs(10)).saturating_sub(secs(30)))
+        );
+
+        flow_for_event(
+            &mut app,
+            AppEvent::Followed(Followed::Activity(vec![ended_edit_of(
+                "docs/config.md",
+                NOW_MS + 40_000,
+            )])),
+            &fs,
+        );
+        assert_eq!(app.next_collapse(now + secs(45)), Some(secs(5)));
+        app.advance(now + Duration::from_millis(49_999), &fs);
+        assert!(docs_expanded(&app));
+
+        app.advance(now + secs(50), &fs);
+        assert!(!docs_expanded(&app));
+    }
+
+    #[test]
+    fn an_unended_call_closes_its_folder_its_delay_after_the_ripple_cap() {
+        let fs = test_fs::fixture_fs();
+        let closes = test_fs::now() + RIPPLE_CAP + secs(10);
+        let mut app = docs_opened_by(AUTO_COLLAPSE_ON, started_edit_of("docs/config.md", NOW_MS));
+
+        app.advance(closes - Duration::from_millis(1), &fs);
+        assert!(docs_expanded(&app));
+
+        app.advance(closes, &fs);
+        assert!(!docs_expanded(&app));
+    }
+
+    #[test]
+    fn a_folder_whose_family_left_closes_its_delay_after_its_last_touch() {
+        let fs = test_fs::fixture_fs();
+        let now = test_fs::now();
+        let mut app = docs_opened_by(AUTO_COLLAPSE_ON, started_edit_of("docs/config.md", NOW_MS));
+        let ses_b = Followed::Target(Target {
+            directory: PathBuf::from(ROOT),
+            session: Some(SessionIds {
+                id: "ses_b".into(),
+                root: "ses_b".into(),
+            }),
+        });
+        flow_for_event(&mut app, AppEvent::Followed(ses_b), &fs);
+
+        app.advance(now + Duration::from_millis(9_999), &fs);
+        assert!(docs_expanded(&app));
+
+        app.advance(now + secs(10), &fs);
+        assert!(!docs_expanded(&app));
     }
 }
