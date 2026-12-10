@@ -643,19 +643,19 @@ fn a_touch_carries_the_badge_its_call_leaves() {
     });
 
     let fam = family(&store);
-    let left: BTreeMap<&Path, Option<Badge>> = fam
+    let touch_badges: BTreeMap<&Path, Option<Badge>> = fam
         .shimmer
         .iter()
         .map(|(path, touch)| (path.as_path(), touch.badge))
         .collect();
-    let folded: BTreeMap<&Path, Option<Badge>> = fam
+    let file_badges: BTreeMap<&Path, Option<Badge>> = fam
         .shimmer
         .keys()
         .map(|path| (path.as_path(), fam.badges.get(path).map(|file| file.badge)))
         .collect();
-    assert_eq!(left, folded);
+    assert_eq!(touch_badges, file_badges);
     assert_eq!(
-        left,
+        touch_badges,
         BTreeMap::from([
             (Path::new("/w/committed"), Some(Badge::Committed)),
             (Path::new("/w/created"), Some(Badge::Created)),
