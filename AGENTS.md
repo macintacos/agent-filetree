@@ -91,11 +91,12 @@ also takes `claude`:
   must name the selected file. It needs `claude` and `CLAUDE_CODE_OAUTH_TOKEN` or
   `ANTHROPIC_API_KEY`. Bare `mise run test` skips it.
 
-`mise run build` installs the companion with cargo, and `mise run try tui` opens an
-OpenCode TUI on the user's shared service with the reporter loaded. Both are for the user.
-Never run `build` without `CARGO_INSTALL_ROOT` pointing at a scratch dir, because it
-replaces the user's installed companion. Never run the OpenCode `try tui` except against
-the sandbox, from `$OPENCODE_SANDBOX_DIR`, as `docs/DEVELOPMENT.md` § Try it shows:
+`mise run build` installs the companion with cargo, and `mise run try tui` builds the
+companion, then opens an OpenCode TUI on the user's shared service with the reporter
+loaded and the build first on its `PATH`. Both are for the user. Never run `build` without
+`CARGO_INSTALL_ROOT` pointing at a scratch dir, because it replaces the user's installed
+companion. Never run the OpenCode `try tui` except against the sandbox, from
+`$OPENCODE_SANDBOX_DIR`, as `docs/DEVELOPMENT.md` § Try it shows:
 `mise run try sandbox -- sh -c 'cd "$OPENCODE_SANDBOX_DIR" && exec "$0" tui --server "$OPENCODE_SANDBOX_URL"' "$PWD/.mise/tasks/try"`.
 Run `try tui -t claude` only in a scratch Rex block, on a throwaway `CLAUDE_CONFIG_DIR`
 seeded past onboarding, never on the user's own Claude Code config: write

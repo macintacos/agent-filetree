@@ -1,4 +1,4 @@
-//! `xtask try tui` against stub `opencode` and `agent-filetree` binaries in a cleared environment.
+//! `xtask try tui` against stub `opencode`, `claude` and `cargo` binaries in a cleared environment.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -13,15 +13,27 @@ fi
 printf '%s\n' "$OPENCODE_CLI_CONFIG_CONTENT" >"$RECORD/config"
 pwd -P >"$RECORD/cwd"
 for arg in "$@"; do printf '%s\n' "$arg"; done >"$RECORD/argv"
+printf '%s\n' "$PATH" >"$RECORD/path"
 "#;
 
-/// Records where the forwarder ran cargo and with what, then runs the built xtask in its place.
-const CARGO: &str = r#"pwd -P >"$RECORD/cargo-cwd"
+/// Answers `cargo build` with `<tmp>/build/agent-filetree`; for anything else, records where the
+/// forwarder ran cargo and with what, then runs the built xtask in its place.
+fn cargo(tmp: &Path) -> String {
+    format!(
+        r#"if [ "$1" = build ]; then
+	touch "$RECORD/cargo"
+	echo '{{"reason":"compiler-artifact","target":{{"name":"agent-filetree"}},"executable":"{}/build/agent-filetree"}}'
+	exit 0
+fi
+pwd -P >"$RECORD/cargo-cwd"
 for arg in "$@"; do printf '%s\n' "$arg"; done >"$RECORD/cargo-argv"
 while [ "$1" != -- ]; do shift; done
 shift
 exec "$XTASK" "$@"
-"#;
+"#,
+        tmp.display()
+    )
+}
 
 const CLAUDE: &str = r#"pwd -P >"$RECORD/cwd"
 for arg in "$@"; do printf '%s\n' "$arg"; done >"$RECORD/argv"
@@ -43,13 +55,13 @@ struct Case {
 }
 
 impl Case {
-    /// A temp dir with stub `opencode` and `agent-filetree` in `bin/`, `work/` and `record/`.
+    /// A temp dir with stub `opencode` and `cargo` in `bin/`, `work/` and `record/`.
     fn new() -> Self {
         let tmp = tempfile::tempdir().unwrap();
         let bin = tmp.path().join("bin");
         fs::create_dir(&bin).unwrap();
         stub(&bin, "opencode", OPENCODE);
-        stub(&bin, "agent-filetree", "exit 0\n");
+        stub(&bin, "cargo", &cargo(tmp.path()));
         for dir in ["work", "record"] {
             fs::create_dir(tmp.path().join(dir)).unwrap();
         }
@@ -100,14 +112,9 @@ impl Case {
             .unwrap()
     }
 
-    /// `try <subcommand> -t claude <args>` with stub `cargo` and `claude` in `bin/` and the
-    /// caller's `extra_env` environment.
+    /// `try <subcommand> -t claude <args>` with a stub `claude` in `bin/` and the caller's
+    /// `extra_env` environment.
     fn run_claude(&self, subcommand: &str, extra_env: &[(&str, &str)], args: &[&str]) -> Output {
-        let cargo = format!(
-            "touch \"$RECORD/cargo\"\necho '{{\"reason\":\"compiler-artifact\",\"target\":{{\"name\":\"agent-filetree\"}},\"executable\":\"{}/build/agent-filetree\"}}'\n",
-            self.tmp.path().display()
-        );
-        stub(&self.path("bin"), "cargo", &cargo);
         stub(&self.path("bin"), "claude", CLAUDE);
 
         let target_and_args: Vec<&str> = ["-t", "claude"]
@@ -119,6 +126,15 @@ impl Case {
 
     fn record(&self, name: &str) -> String {
         fs::read_to_string(self.path("record").join(name)).unwrap()
+    }
+
+    #[track_caller]
+    fn assert_build_first_on_path(&self) {
+        let path = self.record("path");
+        assert!(
+            path.starts_with(&format!("{}:", self.path("build").display())),
+            "{path}"
+        );
     }
 
     #[track_caller]
@@ -138,6 +154,7 @@ impl Case {
             self.record("cwd").trim_end(),
             self.path("work").canonicalize().unwrap().to_str().unwrap()
         );
+        self.assert_build_first_on_path();
     }
 
     #[track_caller]
@@ -147,6 +164,7 @@ impl Case {
         assert!(stderr.contains(needle), "{needle:?} missing from {stderr}");
         assert!(!self.path("home").exists() && !self.path("config").exists());
         assert!(!self.path("record/config").exists());
+        assert!(!self.path("record/cargo").exists(), "built before refusing");
     }
 }
 
@@ -189,16 +207,6 @@ fn version_mismatch() {
 }
 
 #[test]
-fn no_companion() {
-    let case = Case::new();
-    case.remove_stub("agent-filetree");
-
-    let output = case.run(&SERVER_ARGS);
-
-    case.assert_refused(&output, "mise run build");
-}
-
-#[test]
 fn no_opencode() {
     let case = Case::new();
     case.remove_stub("opencode");
@@ -211,7 +219,6 @@ fn no_opencode() {
 #[test]
 fn runs_by_path_from_outside_the_repo() {
     let case = Case::new();
-    stub(&case.path("bin"), "cargo", CARGO);
 
     let output = Command::new(repo().join(".mise/tasks/try"))
         .arg("tui")
@@ -283,12 +290,7 @@ fn claude_runs_in_the_callers_dir_with_the_plugin_and_build() {
             repo().join("plugins/claude").display()
         )
     );
-    assert!(
-        case.record("path")
-            .starts_with(&format!("{}:", case.path("build").display())),
-        "{}",
-        case.record("path")
-    );
+    case.assert_build_first_on_path();
     assert_eq!(case.record("claude-config-dir"), "/scratch/cc\n");
 }
 

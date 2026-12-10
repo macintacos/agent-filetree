@@ -134,8 +134,8 @@ pub enum TryCommand {
     /// Open an agent's TUI with this repo's plugin loaded.
     ///
     /// For opencode, refuses when the opencode CLI's version differs from the shared
-    /// service's, or agent-filetree is not on PATH; otherwise runs opencode in its place. With
-    /// no `--server`, it attaches to the shared service.
+    /// service's, builds the companion, then runs opencode in its place with the build first on
+    /// PATH. With no `--server`, it attaches to the shared service.
     ///
     /// For claude, refuses outside Rex, builds the companion, then runs `claude --plugin-dir
     /// plugins/claude` in its place with the build first on PATH.

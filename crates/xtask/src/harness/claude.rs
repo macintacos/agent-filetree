@@ -1,5 +1,5 @@
-//! The `claude` harness: the `test claude` target, and the companion build, plugin dir and
-//! `PATH` that `tui` (`try tui -t claude`) shares with it.
+//! The `claude` harness: the `test claude` target, and the plugin dir that `tui`
+//! (`try tui -t claude`) shares with it.
 //!
 //! The target runs one cheap `claude -p` turn with `plugins/claude` loaded in a
 //! throwaway `CLAUDE_CONFIG_DIR`, then the pane's Focus and the session's Activity on disk,
@@ -9,24 +9,23 @@
 //! and its turn's end must close it. Last, the companion writes [`SELECTED`] as a fixed
 //! session's held context, and a turn in that session must name it.
 //!
-//! `executable`, `turn`, `focus_session`, `turn_failure`, `activity_lines`, `denied`,
-//! `refused_call`, `names`, `session_file`, `ready_state`, `plugin_dir` and
-//! `path_with_companion` only compute; the rest do I/O.
+//! `turn`, `focus_session`, `turn_failure`, `activity_lines`, `denied`, `refused_call`,
+//! `names`, `session_file`, `ready_state` and `plugin_dir` only compute; the rest do I/O.
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::io::Read as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, ExitStatus, Output, Stdio};
 use std::time::{Duration, Instant};
-use std::{env, fs, io, iter};
+use std::{env, fs, io};
 
 use agent_filetree_core::{Activity, Agent, Focus, Kind, Phase, SessionLine, channel_paths};
 use anyhow::Context as _;
 use serde_json::Value;
 use tempfile::TempDir;
 
-use super::{COMPANION_TESTS, LIVE_TEST_FILTER};
+use super::{COMPANION_TESTS, LIVE_TEST_FILTER, build_companion, path_with_companion};
 
 pub mod tui;
 
@@ -351,27 +350,6 @@ fn read_locked(path: &Path) -> anyhow::Result<String> {
     Ok(text)
 }
 
-fn build_companion(root: &Path) -> anyhow::Result<PathBuf> {
-    let output = Command::new("cargo")
-        .args([
-            "build",
-            "--locked",
-            "-p",
-            "agent-filetree",
-            "--bin",
-            "agent-filetree",
-            "--message-format=json-render-diagnostics",
-        ])
-        .current_dir(root)
-        .stderr(Stdio::inherit())
-        .output()
-        .context("running cargo build")?;
-    anyhow::ensure!(output.status.success(), "building agent-filetree failed");
-
-    executable(&String::from_utf8_lossy(&output.stdout))
-        .context("cargo build named no agent-filetree executable")
-}
-
 /// What every turn runs in: the repo, the companion under test and the scratch dirs.
 #[derive(Debug, Clone, Copy)]
 struct TurnEnv<'a> {
@@ -383,17 +361,6 @@ struct TurnEnv<'a> {
 /// `plugins/claude` in `root`, the plugin each Claude Code run loads through `--plugin-dir`.
 fn plugin_dir(root: &Path) -> PathBuf {
     root.join("plugins/claude")
-}
-
-/// `path` with the companion's directory first, so `agent-filetree` names the build under test.
-fn path_with_companion(companion: &Path, path: Option<&OsStr>) -> anyhow::Result<OsString> {
-    let bin_dir = companion
-        .parent()
-        .context("the companion has no parent dir")?;
-    env::join_paths(
-        iter::once(bin_dir.to_path_buf()).chain(path.into_iter().flat_map(env::split_paths)),
-    )
-    .context("joining PATH")
 }
 
 /// A turn running `args` (the prompt and that turn's own flags), with the companion under test
@@ -475,20 +442,6 @@ fn check_focus(state: &Path, turn_session: Option<&str>) -> anyhow::Result<Strin
     );
 
     Ok(session_id)
-}
-
-/// The `agent-filetree` binary in cargo's `--message-format=json` output: the last
-/// `compiler-artifact` for it with an executable.
-fn executable(cargo_json: &str) -> Option<PathBuf> {
-    cargo_json
-        .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .filter(|message| {
-            message["reason"] == "compiler-artifact"
-                && message["target"]["name"] == "agent-filetree"
-        })
-        .filter_map(|message| message["executable"].as_str().map(PathBuf::from))
-        .next_back()
 }
 
 /// The turn `stdout` reports; an error with nothing else when it is not `claude -p`'s JSON.
@@ -718,41 +671,6 @@ mod tests {
     use agent_filetree_core::Multiplexer;
 
     use super::*;
-
-    #[test]
-    fn path_with_companion_puts_the_build_first() {
-        let companion = Path::new("/r/target/debug/agent-filetree");
-
-        assert_eq!(
-            path_with_companion(companion, Some(OsStr::new("/usr/bin:/bin"))).unwrap(),
-            "/r/target/debug:/usr/bin:/bin"
-        );
-        assert_eq!(
-            path_with_companion(companion, None).unwrap(),
-            "/r/target/debug"
-        );
-    }
-
-    #[test]
-    fn executable_is_the_last_agent_filetree_artifact_with_one() {
-        let json = [
-            r#"{"reason":"compiler-artifact","target":{"name":"agent-filetree"},"executable":"/t/old"}"#,
-            r#"{"reason":"compiler-artifact","target":{"name":"agent-filetree-core"},"executable":null}"#,
-            r#"{"reason":"compiler-artifact","target":{"name":"agent-filetree"},"executable":"/t/agent-filetree"}"#,
-            r#"{"reason":"compiler-artifact","target":{"name":"other"},"executable":"/t/other"}"#,
-            r#"{"reason":"build-finished","success":true}"#,
-        ]
-        .join("\n");
-
-        assert_eq!(executable(&json), Some(PathBuf::from("/t/agent-filetree")));
-        assert_eq!(
-            executable(
-                r#"{"reason":"compiler-artifact","target":{"name":"agent-filetree"},"executable":null}"#
-            ),
-            None
-        );
-        assert_eq!(executable("not json"), None);
-    }
 
     #[test]
     fn turn_reads_claudes_json() {

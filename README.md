@@ -180,10 +180,11 @@ In a Rex pane, from the clone, run:
 mise run try tui
 ```
 
-It opens an OpenCode TUI on your usual OpenCode service, with the reporter loaded through
-`OPENCODE_CLI_CONFIG_CONTENT`. It writes no config. The TUI starts in the clone, because
-mise runs tasks there. It refuses when `agent-filetree` isn't on `PATH` or when your
-`opencode` CLI's version differs from your service's.
+It builds the companion from the clone, then opens an OpenCode TUI on your usual OpenCode
+service, with the reporter loaded through `OPENCODE_CLI_CONFIG_CONTENT` and the build
+first on its `PATH`. It installs nothing and writes no config. The TUI starts in the
+clone, because mise runs tasks there. It refuses when your `opencode` CLI's version
+differs from your service's.
 
 Without mise, run the same thing by hand, with your clone's path:
 

@@ -568,8 +568,8 @@ builds it; and `publish = false` blocks an accidental `cargo publish`.
   what the OpenCode commands share, and `harness/opencode/` its `sandbox`, `turn`, `tui`
   and `live_test` (the `test opencode` target). `harness/claude.rs` is the `test claude`
   target, which runs one `claude -p` turn with `--plugin-dir plugins/claude` in a scratch
-  `CLAUDE_CONFIG_DIR`. `harness/claude/tui.rs` is `try tui -t claude`, which shares its
-  companion build.
+  `CLAUDE_CONFIG_DIR`. `harness/claude/tui.rs` is `try tui -t claude`. `harness.rs` holds
+  the companion build and `PATH` both `try tui`s share with `test claude`.
 - `git.rs`, `plugins.rs` and `step.rs` are the shared helpers: git calls, the plugin list
   and the step runner.
 
@@ -667,18 +667,19 @@ the repo, where cargo would find no workspace and rustup no `rust-toolchain.toml
 own place, so the turn's NDJSON is its only stdout.
 
 `try sandbox` shares `src/harness/opencode.rs`, the version check and reporter config,
-with `try tui`, which lives in `src/harness/opencode/tui.rs`. `sandbox.rs` starts the
-server and handles signals, and its two child modules under `sandbox/` split by concern:
-`server.rs`, the set-up (the layout, the server's command and env, the guards config, the
-service-file JSON), where only `Layout::create` touches disk; and `teardown.rs`, the
-session sweep and the teardown report, where only `stop_server` signals. The OpenCode
-server API client, `src/harness/opencode/client.rs`, is shared by `sandbox` and
-`live_test`: it holds `Password`, `Curl`, the `Api` trait, the curl config with the
-credentials on stdin, and the target builders, and only `Curl::call` spawns. Teardown
-reaches the server through `Api`, so tests fake the server in process.
+with `try tui`, which lives in `src/harness/opencode/tui.rs` and, like
+`try tui -t claude`, builds the companion and puts the build first on `opencode`'s `PATH`.
+`sandbox.rs` starts the server and handles signals, and its two child modules under
+`sandbox/` split by concern: `server.rs`, the set-up (the layout, the server's command and
+env, the guards config, the service-file JSON), where only `Layout::create` touches disk;
+and `teardown.rs`, the session sweep and the teardown report, where only `stop_server`
+signals. The OpenCode server API client, `src/harness/opencode/client.rs`, is shared by
+`sandbox` and `live_test`: it holds `Password`, `Curl`, the `Api` trait, the curl config
+with the credentials on stdin, and the target builders, and only `Curl::call` spawns.
+Teardown reaches the server through `Api`, so tests fake the server in process.
 
 `try tui -t claude` lives in `src/harness/claude/tui.rs`. It fails outside Rex, builds the
-companion with `harness/claude.rs`'s `build_companion`, the build `test claude` runs, and
+companion with `src/harness.rs`'s `build_companion`, the build `test claude` runs, and
 replaces itself with `claude --plugin-dir plugins/claude <args>` in the caller's
 directory, with the build's directory first on `PATH` through `path_with_companion`, which
 `test claude`'s turns share. The mod resolves `agent-filetree` on that `PATH` before it
