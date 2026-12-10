@@ -81,7 +81,7 @@ impl Widget for TreeView<'_> {
             }
 
             if row.dimmed {
-                let dimmed = if resting.is_some() {
+                let dimmed_area = if resting.is_some() {
                     let past_name = u16::try_from(line.width())
                         .unwrap_or(u16::MAX)
                         .min(name_width);
@@ -89,7 +89,7 @@ impl Widget for TreeView<'_> {
                 } else {
                     row_area
                 };
-                buf.set_style(dimmed, theme::DIMMED);
+                buf.set_style(dimmed_area, theme::DIMMED);
             }
             let path = self.tree.path(row.id);
             if let Some(touch) = self.shimmer.and_then(|touches| touches.get(&path)) {
@@ -740,9 +740,9 @@ mod tests {
     /// Where `path`'s row draws in text glyphs: its y, its icon's x, and its name's columns.
     fn name_cells(tree: &Tree, rows: &[Row], path: &str) -> (u16, u16, std::ops::Range<u16>) {
         let y = row_y(tree, rows, path);
-        let icon = 2 * u16::try_from(rows[usize::from(y)].depth).unwrap();
-        let len = u16::try_from(Path::new(path).file_name().unwrap().len()).unwrap();
-        (y, icon, icon + 2..icon + 2 + len)
+        let icon_x = 2 * u16::try_from(rows[usize::from(y)].depth).unwrap();
+        let name_len = u16::try_from(Path::new(path).file_name().unwrap().len()).unwrap();
+        (y, icon_x, icon_x + 2..icon_x + 2 + name_len)
     }
 
     /// The icon cell and the name cells of `path`'s row, drawn in text glyphs.
