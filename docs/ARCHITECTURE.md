@@ -226,15 +226,15 @@ except on a guarded symlink's target. The plugin is the specification:
 
 A Claude Code plugin, written against Claude Code 2.1.340, installed from the repo-root
 marketplace, `.claude-plugin/marketplace.json`, whose one entry points at
-`./plugins/claude`. One `hooks/hooks.json` holds both halves: three command hooks that run
+`./plugins/claude`. One `hooks/hooks.json` holds both halves: five command hooks that run
 `agent-filetree hook` (§ Claude Code hook), and the `register.ts` mod module.
 
 `PreToolUse` runs `agent-filetree hook` synchronously, with `onFailure: "block"` and a
 5-second `timeout`, so its `started` line is on disk before the tool runs and before the
 Post hooks append theirs, and a hook that is missing, crashes, times out or is too old to
-know `hook` blocks the call and shows its error. `PostToolUse` and `PostToolUseFailure`
-run `agent-filetree hook || exit 1` with `async`, so they never hold up a turn and any
-failure is a non-blocking hook error.
+know `hook` blocks the call and shows its error. `PostToolUse`, `PostToolUseFailure`,
+`Stop` and `UserPromptSubmit` run `agent-filetree hook || exit 1` with `async`, so they
+never hold up a turn and any failure is a non-blocking hook error.
 
 The mod writes the pane's Focus to the pane's state file, the same file the reporter
 writes, so the companion knows which session the pane shows. Without `REX_BLOCK` it writes
@@ -733,6 +733,18 @@ a Bash command that names one, and asks before every edit in the worktree while 
 file is invalid. A deny appends a `denied` line after the `started` one, since Claude Code
 fires no Post event for a denied call. `main` prints the decision as Claude Code's
 `hookSpecificOutput` even when the append fails.
+
+Claude Code sends no end record for a call whose permission is refused or that the user
+interrupts ([hooks reference](https://code.claude.com/docs/en/hooks), Claude Code
+2.1.341). A refusal fires only `PreToolUse`: "Permission denials fire `PreToolUse` but not
+this event" (`PostToolUseFailure`), and `PermissionDenied` "doesn't run when you deny a
+permission dialog". An interrupt fires nothing: "Cancelling a running tool does not fire
+this hook; the tool result carries the interruption message instead". And `Stop` "does not
+run if the stoppage occurred due to a user interrupt". So `claude::hook::turn` maps `Stop`
+and `UserPromptSubmit` to a `{"turnEndedAt":<ms>}` line, the core's `TurnEnded`, written
+after any Activity of the same payload: `Stop` ends a turn that carried on past a refusal,
+and the next `UserPromptSubmit` ends one an interrupt cut short. Its `line` is pure; the
+session file's lines are `claude::Line`, an untagged Activity or `TurnEnded`.
 
 ## Claude Code adapter
 

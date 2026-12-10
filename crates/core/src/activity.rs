@@ -1,5 +1,6 @@
 //! Activity, one phase of one tool call, and Gap, the signal that events between two times may
-//! have been lost or a commit's files could not be read.
+//! have been lost or a commit's files could not be read; and `TurnEnded`, the signal that a
+//! session's turn ended, so a call it still ran then will send no end record.
 
 use std::path::{Path, PathBuf};
 
@@ -136,4 +137,12 @@ pub struct Gap {
     pub agent: Agent,
     pub from: u64,
     pub to: u64,
+}
+
+/// A session's turn ended: a call it still ran then sent no end record, and never will.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnEnded {
+    /// When, in epoch milliseconds.
+    #[serde(rename = "turnEndedAt")]
+    pub at: u64,
 }

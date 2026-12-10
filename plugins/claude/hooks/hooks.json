@@ -22,6 +22,16 @@
       {
         "hooks": [{ "type": "command", "command": "agent-filetree hook || exit 1", "async": true }]
       }
+    ],
+    "Stop": [
+      {
+        "hooks": [{ "type": "command", "command": "agent-filetree hook || exit 1", "async": true }]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [{ "type": "command", "command": "agent-filetree hook || exit 1", "async": true }]
+      }
     ]
   }
 }

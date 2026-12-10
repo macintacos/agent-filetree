@@ -10,7 +10,7 @@ mod focus;
 mod guard;
 mod store;
 
-pub use activity::{Activity, Agent, Gap, GitAction, Kind, Phase, WriteKind};
+pub use activity::{Activity, Agent, Gap, GitAction, Kind, Phase, TurnEnded, WriteKind};
 pub use focus::{ChannelPaths, Focus, MAX_SOCKET_PATH_BYTES, Multiplexer, Source, channel_paths};
 pub use guard::{GuardFile, GuardPath, repo_key};
 pub use store::{

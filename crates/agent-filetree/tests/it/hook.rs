@@ -275,6 +275,53 @@ fn handle_appends_the_activity_and_prunes_on_create() {
     assert!(!old_file.exists());
 }
 
+fn session_lines(state: &Path, session: &str) -> Vec<Value> {
+    let id = SessionId::try_from(session.to_owned()).unwrap();
+    let written = fs::read_to_string(session_file(&sessions_dir(state), &id)).unwrap();
+
+    written
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+#[test]
+fn stop_and_user_prompt_submit_append_a_turn_end() {
+    for event in ["Stop", "UserPromptSubmit"] {
+        let state = tempfile::tempdir().unwrap();
+        let now = SystemTime::UNIX_EPOCH + Duration::from_millis(42);
+        let payload = json!({ "hook_event_name": event, "session_id": "s1", "cwd": "/work" });
+
+        let handled = handle(payload.to_string().as_bytes(), &env(state.path(), now));
+
+        assert!(handled.error.is_none(), "{event}: {handled:?}");
+        assert!(handled.stdout.is_none(), "{event}: {handled:?}");
+        assert_eq!(
+            session_lines(state.path(), "s1"),
+            [json!({ "turnEndedAt": 42 })],
+            "{event}"
+        );
+    }
+}
+
+#[test]
+fn a_tool_event_appends_no_turn_end() {
+    let state = tempfile::tempdir().unwrap();
+    let payload = post("Read", json!({ "file_path": "/work/a.rs" }), json!({}));
+
+    let handled = handle(
+        payload.to_string().as_bytes(),
+        &env(state.path(), SystemTime::now()),
+    );
+    assert!(handled.error.is_none(), "{handled:?}");
+
+    let written = session_lines(state.path(), "s1");
+    assert_ne!(written, [] as [Value; 0]);
+    for line in written {
+        serde_json::from_value::<Activity>(line).unwrap();
+    }
+}
+
 /// The `HOME`, `XDG_STATE_HOME` and `XDG_CONFIG_HOME` a spawned hook sees.
 struct Homes {
     home: TempDir,

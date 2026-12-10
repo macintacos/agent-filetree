@@ -17,9 +17,12 @@ session's root. _Avoid_: Selection, current session
 between two times were lost, such as during a reconnect, or a commit's files could not be
 read. _Avoid_: Disconnect, missed events
 
-**Adapter**: The per-agent code that turns one agent's events into Activity and Gap for
-the core. Focus comes from the agent's Reporter instead. _Avoid_: Driver, integration,
-connector
+**Turn end**: A signal that a session's turn ended, so a call it still ran then will send
+no end record.
+
+**Adapter**: The per-agent code that turns one agent's events into Activity, Gap and Turn
+end for the core. Focus comes from the agent's Reporter instead. _Avoid_: Driver,
+integration, connector
 
 **Backfill**: A session family's earlier tool calls, loaded when the companion focuses the
 family and folded before its live Activity. _Avoid_: History, replay

@@ -1,8 +1,10 @@
 //! Maps one Claude Code hook payload to Activity through each event module's handlers, asks
-//! its gates for a permission decision, and appends the Activity to the session's file.
+//! its gates for a permission decision, and appends the Activity, and the turn end a `Stop` or
+//! `UserPromptSubmit` marks, to the session's file.
 
 mod guard;
 mod tool;
+mod turn;
 
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -12,7 +14,7 @@ use anyhow::Context;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Opened, SessionId};
+use super::{Line, Opened, SessionId};
 use crate::git_status::GitRunner;
 use crate::guards::decide::{Decision, Effect};
 
@@ -130,9 +132,15 @@ pub fn handle(input: &[u8], env: &Env) -> Handled {
         render(&payload.hook_event_name, &verdict.decision)
     });
 
+    let lines: Vec<Line> = activities
+        .into_iter()
+        .map(|activity| Line::Activity(Box::new(activity)))
+        .chain(turn::line(&payload, at))
+        .collect();
+
     Handled {
         stdout,
-        error: record(&payload, &activities, env).err(),
+        error: record(&payload, &lines, env).err(),
     }
 }
 
@@ -153,18 +161,18 @@ fn render(event: &str, decision: &Decision) -> String {
     .to_string()
 }
 
-/// Appends `activities` to the payload's session file; no Activity writes nothing and needs
-/// no state home.
-fn record(payload: &Payload, activities: &[Activity], env: &Env) -> anyhow::Result<()> {
-    if activities.is_empty() {
+/// Appends `lines` to the payload's session file; no line writes nothing and needs no state
+/// home.
+fn record(payload: &Payload, lines: &[Line], env: &Env) -> anyhow::Result<()> {
+    if lines.is_empty() {
         return Ok(());
     }
 
     let state_home = env
         .state_home
-        .context("no state directory to write the hook's Activity to")?;
+        .context("no state directory to write the hook's lines to")?;
     let dir = super::sessions_dir(state_home);
-    let opened = super::append(&dir, &payload.session_id, activities).with_context(|| {
+    let opened = super::append(&dir, &payload.session_id, lines).with_context(|| {
         format!(
             "appending to {}",
             super::session_file(&dir, &payload.session_id).display()
