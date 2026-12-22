@@ -66,6 +66,7 @@ expression: text
 "|  <C-w>+          grow the feed                 |"
 "|  <C-w>-          shrink the feed               |"
 "|  <C-w>j          enter or leave the feed       |"
+"|  <Space>         in the feed: inspect a call   |"
 "|                                                |"
 "| General                                        |"
 "|  ?               show the keys                 |"

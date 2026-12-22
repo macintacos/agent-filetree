@@ -19,8 +19,8 @@ reviewer read the departure as intended.
   two when it hands back, because the user glances over from the agent's pane and would
   miss a short flash.
 - **Meta strings: middle dots earned back.** The default refuses `A · B · C` meta strings
-  as decorative chrome. The maintainer's own taste earns them back, and the header and
-  branch row use them.
+  as decorative chrome. The maintainer's own taste earns them back, and the header, the
+  branch row and inspect's `started` row use them.
 - **Themes: from the terminal, not the app.** The default is an app with a light and a
   dark theme. A TUI on ANSI slots gets both from the terminal's theme, so agent-filetree
   ships no theme of its own.

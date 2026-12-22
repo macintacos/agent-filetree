@@ -1,0 +1,12 @@
+---
+source: crates/agent-filetree/src/ui/inspect.rs
+expression: "drawn(&[search], 60, 8)"
+---
+"+ ? searched Grep -------------------------------- inspect +"
+"|tool     Grep - search                                    |"
+"|path     .                                                |"
+"|outcome  running                                          |"
+"|started  03:26:40 - 16m ago - .                           |"
+"|agent    main agent                                       |"
+"|                                                          |"
+"+----------------------------------------------------------+"

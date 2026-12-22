@@ -26,9 +26,11 @@ These rules govern the companion's rendering, keymap, theme and view tests in
   actions as `keymap::Action` constants in its own module, lists its `ACTIONS` in
   `app::actions()`, and adds its dispatch to `App::perform`. No default may start or equal
   another action's sequence. `Keymap::load` rejects the conflict, so every test that loads
-  the keymap fails. It adds its config section in its own module too, as a
-  `config::Section` that `main.rs` takes. Text-editing keys inside a prompt are fixed, as
-  vim's cmdline's are; a prompt's toggles are keymap actions matched with
+  the keymap fails. The one exception is an action in `app::FEED_ONLY`: its keys work only
+  while the feed holds the keys, and there they win over the same keys elsewhere. Two
+  feed-only actions still conflict. A feature adds its config section in its own module
+  too, as a `config::Section` that `main.rs` takes. Text-editing keys inside a prompt are
+  fixed, as vim's cmdline's are; a prompt's toggles are keymap actions matched with
   `Keymap::binds_key` and must be single keys.
 
 ## Theme and design

@@ -304,7 +304,7 @@ fn summary_spans(subagents: &[SubagentCalls]) -> Vec<Span<'static>> {
 
 /// What the call did, in the past tense: its outcome when it did not succeed, then its git
 /// action, then its write, then its kind.
-fn verb(line: &FeedLine) -> &'static str {
+pub(super) fn verb(line: &FeedLine) -> &'static str {
     if let Some(verb) = outcome_or_git_verb(line) {
         return verb;
     }
@@ -405,7 +405,7 @@ fn verb_style(outcome: &Outcome) -> Style {
 
 /// The kind glyph's style: working while the call runs, error when denied or failed, else
 /// the colour of its line's badge, which a call cut off by a Gap keeps.
-fn glyph_style(line: &FeedLine) -> Style {
+pub(super) fn glyph_style(line: &FeedLine) -> Style {
     match line.outcome {
         Outcome::InProgress => Style::new().fg(theme::WORKING),
         Outcome::Denied { .. } | Outcome::Failed { .. } => theme::ERROR,
@@ -428,7 +428,7 @@ fn reason(outcome: &Outcome) -> Option<String> {
 }
 
 /// The label of a subagent's line: its type, else `subagent`.
-fn subagent_label(line: &FeedLine) -> String {
+pub(super) fn subagent_label(line: &FeedLine) -> String {
     line.agent_type.as_deref().map_or_else(
         || "subagent".to_owned(),
         |agent_type| printable(OsStr::new(agent_type)),
@@ -498,12 +498,9 @@ pub(super) fn last_git_call(
     let line = feed.iter().rev().find(|line| is_git(line))?;
 
     let age = if line.outcome == Outcome::InProgress {
-        format!(" {}", glyphs.pending)
+        glyphs.pending.to_owned()
     } else {
-        match format_age(UNIX_EPOCH + Duration::from_millis(line.at), now).as_str() {
-            "now" => " now".to_owned(),
-            age => format!(" {age} ago"),
-        }
+        time_ago(line.at, now)
     };
 
     Some(Line::from(vec![
@@ -512,8 +509,17 @@ pub(super) fn last_git_call(
             outcome_or_git_verb(line).unwrap_or("ran"),
             verb_style(&line.outcome),
         ),
-        Span::styled(age, theme::MUTED),
+        Span::styled(format!(" {age}"), theme::MUTED),
     ]))
+}
+
+/// How long before `now` the instant `at`, in milliseconds since the epoch, was: `16m ago`,
+/// or `now`.
+pub(super) fn time_ago(at: u64, now: SystemTime) -> String {
+    match format_age(UNIX_EPOCH + Duration::from_millis(at), now).as_str() {
+        "now" => "now".to_owned(),
+        age => format!("{age} ago"),
+    }
 }
 
 /// The fewest target columns a line keeps before its reason is cut.

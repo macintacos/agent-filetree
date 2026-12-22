@@ -56,6 +56,7 @@ pub const USER_VISIBLE: &[Surface] = &[
         globs: &[
             "crates/agent-filetree/src/ui/tree_view.rs",
             "crates/agent-filetree/src/ui/feed.rs",
+            "crates/agent-filetree/src/ui/inspect.rs",
             "crates/agent-filetree/src/ui/lanes.rs",
             "crates/agent-filetree/src/theme.rs",
             "crates/core/src/store.rs",

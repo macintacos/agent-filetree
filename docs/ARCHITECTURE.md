@@ -397,9 +397,11 @@ yet live in `src/settings.rs` until their features land. The keys are listed in
 `app::actions()` collects each feature module's `ACTIONS` for `Keymap::load`.
 `Keymap::press` matches each key against `App`'s pending keys and count, and fires an
 action once a sequence completes; `App::perform` hands the action to each feature module
-in turn. `src/ui/help.rs` draws the `?` help overlay from the keymap's bindings. Before
-each redraw, the event loop submits the tree's new scan requests, so folders a key or
-event expands get their sizes and line counts.
+in turn. While the feed holds the keys, `Keymap::press_in_feed` matches the actions in
+`app::FEED_ONLY` first, so `inspect` can share `<Space>` with Quick Look. `src/ui/help.rs`
+draws the `?` help overlay from the keymap's bindings. Before each redraw, the event loop
+submits the tree's new scan requests, so folders a key or event expands get their sizes
+and line counts.
 
 Marks, copying and the mouse: `src/app/marks.rs` holds `Marks`, the marked absolute paths,
 which `App::marks()` exposes to the tree view and the footer. `App::picked_paths()` gives
@@ -557,7 +559,19 @@ the branch row: its outcome or git action, else `ran`, in the feed's outcome sty
 the feed can be shown, hidden, resized, and given the keys with `enter_feed` (`<C-w>j`).
 While it holds the keys it is the active region, and a key reveals the selected line's
 first path other than the root and its ancestors; the feed hands the keys back when the
-shown family changes.
+shown family changes. `App::fold_activity` keeps the feed's cursor on the same call when a
+full feed drops its oldest lines, or on the oldest line left once that call's own line
+drops.
+
+Inspect: a mode of the feed, `Mode::Inspecting` in `app/feed.rs`, so whatever hides or
+leaves the feed closes it; any other session switch closes it in `follow.rs`'s `show`.
+`App::inspected` gives the line under the feed's cursor, and while there is one `ui::draw`
+puts `ui/inspect.rs`'s `InspectView` where the preview goes and records no preview area,
+so the wheel can't scroll the preview behind it. Opening inspect leaves the preview's own
+state alone, so closing it needs nothing restored. The body's width is still recorded,
+because a resize asks for the hidden diff again. `main.rs` reads the system's time zone
+with `jiff` and hands it to `App::set_time_zone`; the view takes it as a field, so its
+tests pin one.
 
 ## Internal CLI: `crates/xtask`
 

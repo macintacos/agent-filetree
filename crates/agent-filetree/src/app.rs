@@ -20,7 +20,7 @@ mod sort;
 mod view;
 mod yank;
 
-pub use feed::Feed;
+pub use feed::{FEED_ONLY, Feed};
 pub use git::RepoView;
 pub use grep::{Grep, HitList};
 pub use jump::Jump;
@@ -51,6 +51,7 @@ use agent_filetree::theme::{GlyphSet, Glyphs};
 use agent_filetree::tree::{Fs, NodeId, Row, ScanDone, ScanJob, Tree};
 use agent_filetree::watch::Changes;
 use crossterm::event::{Event, KeyEvent, KeyEventKind};
+use jiff::tz::TimeZone;
 
 /// Leaves the companion.
 pub const QUIT: Action = Action {
@@ -101,6 +102,8 @@ pub struct App {
     clipboard: Option<Vec<u8>>,
     mouse: mouse::Mouse,
     glyphs: GlyphSet,
+    /// The zone inspect's clock shows; UTC until main.rs reads the system's.
+    time_zone: TimeZone,
     sections: Sections,
     launch: Option<Launch>,
     store: agent_filetree_core::Store,
@@ -151,6 +154,7 @@ impl App {
             clipboard: None,
             mouse: mouse::Mouse::default(),
             glyphs,
+            time_zone: TimeZone::UTC,
             shimmer: shimmer::ShimmerState::new(sections.auto_collapse.enabled),
             sections,
             launch: None,
@@ -215,6 +219,14 @@ impl App {
 
     pub fn glyphs(&self) -> &'static Glyphs {
         self.glyphs.glyphs()
+    }
+
+    pub fn time_zone(&self) -> &TimeZone {
+        &self.time_zone
+    }
+
+    pub fn set_time_zone(&mut self, time_zone: TimeZone) {
+        self.time_zone = time_zone;
     }
 
     pub fn is_help_open(&self) -> bool {
@@ -557,7 +569,7 @@ mod tests {
     }
 
     pub(super) fn keymap(text: &str) -> Keymap {
-        Keymap::load(&mut Config::new(text), &actions()).unwrap()
+        Keymap::load(&mut Config::new(text), &actions(), FEED_ONLY).unwrap()
     }
 
     fn sections(text: &str) -> Sections {
@@ -1146,6 +1158,13 @@ mod tests {
             "",
             "<C-w>j",
             "Redraw agent-filetree cursor=0 .git offset=0 rows=17 feed-active",
+        ),
+        // This app's feed is empty, so there is no line to inspect.
+        (
+            "inspect",
+            "<C-w>j",
+            "<Space>",
+            "Continue agent-filetree cursor=0 .git offset=0 rows=17 feed-active",
         ),
         (
             "send_context",

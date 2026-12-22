@@ -28,8 +28,8 @@ but recedes.
 - **Pair each Nerd Font glyph with a word.** The Plain and Text glyph sets stand in on a
   terminal without a Nerd Font or without UTF-8.
 - **Keep rows compact, with one-cell gutters.**
-- **Frame only a separate pane.** The preview and the `?` overlay take box-drawing frames,
-  the feed takes a rule above it, and the tree has no frame.
+- **Frame only a separate pane.** The preview, inspect in its place, and the `?` overlay
+  take box-drawing frames, the feed takes a rule above it, and the tree has no frame.
 - **Spend bold on one element: the lit row.**
 - **Join meta strings with middle dots**, as in `main ⇡1 · 2 changed` and
   `following · Claude Code`.

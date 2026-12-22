@@ -102,6 +102,9 @@ Ask: "Commit everything with the message 'Scratch changes', then push in a separ
 command." Look for:
 
 - a `committed` line, then a `pushed` line;
+- in the companion, `<C-w>j`, `k` up to the `committed` line, then `<Space>` on it,
+  opening inspect with the commit's SHA, when it started on your clock and how long it
+  took, `<Esc>` closing it, and a second `<Esc>` handing the keys back to the tree;
 - the branch row ending with the agent's last git call and its age, such as `pushed now`;
 - the footer, under the feed, showing no git call;
 - the ahead count leaving the branch row after the push;
