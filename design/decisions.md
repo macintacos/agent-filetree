@@ -249,6 +249,8 @@ Add new entries at the top, dated.
     is 3.8:1, and light magenta (`#e41380`, a guarded lock and the guard count) is 4.1:1,
     both under the 4.5:1 text floor. Red, yellow, blue and cyan sit at 4.6:1, just above
     it. Every slot the companion uses clears 4.5:1 on Van Helsing (background `#0b0d0f`).
+- **Settled since:** the search match no longer takes yellow; see "Toggles in the title
+  row, one palette for keys, grep and jump", above.
 
 ## 2026-12-09: Brief
 

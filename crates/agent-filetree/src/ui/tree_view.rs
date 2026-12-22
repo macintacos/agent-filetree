@@ -112,8 +112,8 @@ impl Widget for TreeView<'_> {
     }
 }
 
-/// Toggles [`theme::CURSOR_ROW`]'s modifiers on each cell of `area`, so a ripple's block
-/// head reads as a gap in the cursor's bar rather than vanishing into it.
+/// Toggles [`theme::CURSOR_ROW`]'s modifiers on each cell of `area`, so a search match and a
+/// ripple's block head read as gaps in the cursor's bar rather than vanishing into it.
 fn invert(buf: &mut Buffer, area: Rect) {
     for position in area.positions() {
         buf[position].modifier ^= theme::CURSOR_ROW.add_modifier;
@@ -1015,7 +1015,8 @@ mod tests {
         insta::assert_snapshot!(render(&test_fs::fixture(), GlyphSet::Text, 80).backend());
     }
 
-    /// The text of row `y` drawn in [`theme::SEARCH_MATCH`]'s reverse video.
+    /// The text of row `y` drawn in [`theme::SEARCH_MATCH`]'s reverse video. `y` must not be
+    /// the cursor's row, which draws reversed.
     fn highlighted(buffer: &Buffer, y: u16) -> String {
         (0..buffer.area.width)
             .map(|x| &buffer[(x, y)])
@@ -1069,6 +1070,7 @@ mod tests {
             at: 0,
         };
         badges.insert(Path::new(test_fs::ROOT).join("image.png"), deleted);
+
         (tree, rows, badges)
     }
 
@@ -1198,6 +1200,40 @@ mod tests {
             colours.contains(&Color::LightYellow),
             "the light never crossed the match: {colours:?}"
         );
+    }
+
+    #[test]
+    fn a_denied_flash_keeps_the_match() {
+        let (tree, rows, badges) = matched_fixture();
+        let marks = Marks::default();
+        let matcher = first_two_letters();
+        let flash = Path::new(test_fs::ROOT).join("modified.rs");
+        let (y, _, name) = name_cells(&tree, &rows, "modified.rs");
+
+        let terminal = draw(
+            40,
+            20,
+            TreeView {
+                badges: Some(&badges),
+                matcher: Some(&matcher),
+                flash: vec![flash.as_path()],
+                cursor: usize::MAX,
+                ..bare(&tree, &rows, &marks)
+            },
+        );
+        let buffer = terminal.backend().buffer();
+
+        let first_two = name.start..name.start + 2;
+        for x in 0..40 {
+            let cell = &buffer[(x, y)];
+            assert_eq!(Some(cell.fg), theme::GUARD_FLASH.fg, "x={x}");
+            assert_eq!(Some(cell.bg), theme::GUARD_FLASH.bg, "x={x}");
+            assert_eq!(
+                cell.modifier.contains(Modifier::REVERSED),
+                first_two.contains(&x),
+                "x={x}"
+            );
+        }
     }
 
     #[test]
