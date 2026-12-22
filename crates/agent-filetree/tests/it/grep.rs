@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::env;
 use std::ffi::OsStr;
 use std::fs;
@@ -225,6 +226,30 @@ printf './a.txt\0002:second\n'
     };
     let file = root.path().join("a.txt");
     assert_eq!(lines(&last), [(file.clone(), 1), (file, 2)]);
+}
+
+#[test]
+fn dropping_the_grepper_stops_a_running_search() {
+    let path = search_path(&["sleep"]).unwrap();
+    let program = path.path().join("rg");
+    // `exec` makes the blocked process the one the drop kills.
+    let script = r"#!/bin/sh
+printf './a.txt\0001:first\n'
+exec sleep 60
+";
+    fs::write(&program, script).unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let (grepper, messages) = Grepper::spawn(path.path().as_os_str().to_owned());
+
+    grepper.submit(job(root.path(), "x", Syntax::Literal));
+    let first = messages.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert_matches!(first.progress, Progress::Searching(_));
+    drop(grepper);
+
+    for message in messages {
+        assert_matches!(message.progress, Progress::Searching(_));
+    }
 }
 
 #[test]

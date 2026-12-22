@@ -327,6 +327,11 @@ holding a `Sender` clone, and maps the variant in `flow_for_event`; a producer t
 ends the loop with an error. The log goes to
 `${XDG_STATE_HOME:-~/.local/state}/agent-filetree/logs/`.
 
+`Previewer`, `Searcher`, `Grepper`, `GitReader`, `Recent` and `Paster`, described below,
+each own a `Worker` (`src/worker.rs`), one background thread and its job queue. Dropping
+one cancels its token, closes the queue and joins the thread: the first three stop their
+running job, and the other three ignore the token and finish what is queued.
+
 With `--pane`, `focus::follow_pane` (`src/focus.rs`) reads the pane's Focus from the
 reporter's socket, reconnecting every 300 ms, and between connections falls back to the
 state file while its `pid` runs, or once it records an ended session. It logs and drops a
@@ -418,24 +423,24 @@ or event expands get their sizes and line counts.
 Marks, copying and the mouse: `src/app/marks.rs` holds `Marks`, the marked absolute paths,
 which `App::marks()` exposes to the tree view and the footer. `App::picked_paths()` gives
 the marked paths, or the cursor row's when nothing is marked, to `src/app/context.rs`,
-`src/app/guard.rs` and `src/app/yank.rs`. `src/app/yank.rs` fills `App::take_clipboard`,
-which the loop writes as OSC 52 through `src/clipboard.rs`. `main.rs` turns mouse capture
-and focus reporting on, and every restore path, normal exit and the panic hook in
-`logging.rs`, turns both off. The loop routes `Event::Mouse` to `app::flow_for_mouse` with
-its clock and every other input to `flow_for_input`; `ui::draw` records the areas it
-hit-tests with `App::set_areas`, and the title row's toggles with `App::set_toggle_area`.
-`flow_for_mouse` tests the toggles' area before it ignores clicks under a prompt or a
-palette, and runs a clicked toggle's action through the dispatch a key press takes.
-`src/app/toggles.rs` holds what each toggle runs and the `toggle_details` action, and
-`src/ui/toggles.rs` draws the toggles. `Mouse` in `src/app/mouse.rs` keeps the pointer's
-last position until a key press or until the terminal reports that the pane lost focus. A
-move redraws only when the hovered toggle changes. `draw_tip` in `src/ui/toggles.rs` words
-that toggle's tip at each draw. `src/app/context.rs` queues a `ContextJob` that
-`event_loop::spawn_context` starts both sinks and returns `ContextSinks`, which routes
-each job by the agent watch `main.rs::spawn_follower` sets whenever the pane's Focus
-changes agent. For OpenCode, `opencode::send_context` debounces the job and puts or
-removes the session's `agent-filetree` instructions entry. For Claude Code,
-`claude::context::write_context` writes
+`src/app/guard.rs`, `src/app/insert_path.rs` and `src/app/yank.rs`. `src/app/yank.rs`
+fills `App::take_clipboard`, which the loop writes as OSC 52 through `src/clipboard.rs`.
+`main.rs` turns mouse capture and focus reporting on, and every restore path, normal exit
+and the panic hook in `logging.rs`, turns both off. The loop routes `Event::Mouse` to
+`app::flow_for_mouse` with its clock and every other input to `flow_for_input`; `ui::draw`
+records the areas it hit-tests with `App::set_areas`, and the title row's toggles with
+`App::set_toggle_area`. `flow_for_mouse` tests the toggles' area before it ignores clicks
+under a prompt or a palette, and runs a clicked toggle's action through the dispatch a key
+press takes. `src/app/toggles.rs` holds what each toggle runs and the `toggle_details`
+action, and `src/ui/toggles.rs` draws the toggles. `Mouse` in `src/app/mouse.rs` keeps the
+pointer's last position until a key press or until the terminal reports that the pane lost
+focus. A move redraws only when the hovered toggle changes. `draw_tip` in
+`src/ui/toggles.rs` words that toggle's tip at each draw. `src/app/context.rs` queues a
+`ContextJob` that `event_loop::spawn_context` starts both sinks and returns
+`ContextSinks`, which routes each job by the agent watch `main.rs::spawn_follower` sets
+whenever the pane's Focus changes agent. For OpenCode, `opencode::send_context` debounces
+the job and puts or removes the session's `agent-filetree` instructions entry. For Claude
+Code, `claude::context::write_context` writes
 `<state>/agent-filetree/claude/<session_id>.context`, atomically at mode 0600, holding the
 companion's pid on the first line and `context_entry`'s text after it. Its file I/O runs
 in `spawn_blocking`, off the UI loop's thread. A clear removes the held context whichever
@@ -559,15 +564,26 @@ Outside a repo the row and both columns hide.
 
 Launching: `app/launch.rs` binds `e`, `t`, `gx` and Space, which store a `Launch` for the
 node under the cursor. Before the next draw, `Workers::submit` hands it to the library's
-`launch::Launcher` (`src/launch.rs`), built in `main.rs` from `REX_BLOCK`, which resolves
-it with `launch::argv`: a Rex split below the companion's own block; `open` or `xdg-open`;
-or `qlmanage -p`. `launch::spawn` starts the argv in its own process group with no
-terminal and reaps it on a detached thread. It keeps stderr only for `rex`, whose message
-names a bad block or flag, and discards it for the openers, whose apps would inherit the
-pipe. Every failure goes to the log. A user `quit` records its intent on `App`; after
-restoring the terminal, `run_tui` calls `Launcher::focus`, which inside Rex runs
-`rex block focus <--pane>` and waits for it, so focus returns to the pane the companion
-opened from.
+`launch::Launcher` (`src/launch.rs`), which resolves it with `launch::argv`: a Rex split
+below the companion's own block; `open` or `xdg-open`; or `qlmanage -p`. The companion's
+own block is a `rex::OwnBlock` (`src/rex.rs`), which `main.rs` builds from `REX_BLOCK`;
+unset or empty means the companion is not in Rex. `launch::spawn` starts the argv in its
+own process group with no terminal and reaps it on a detached thread. It keeps stderr only
+for `rex`, whose message names a bad block or flag, and discards it for the openers, whose
+apps would inherit the pipe. Every failure goes to the log. A user `quit` records its
+intent on `App`; after restoring the terminal, `run_tui` calls `Launcher::focus`, which
+inside Rex runs `rex block focus <--pane>` and waits for it, so focus returns to the pane
+the companion opened from.
+
+Adding a path to the prompt: `app/insert_path.rs` binds `@` and stores the text
+`pane_paste::paste_text` builds, one paste per path, because OpenCode collapses a long
+paste into a chip, and each bracketed, so no character in a path acts as a key press.
+Before the next draw, `Workers::submit` queues it on the library's `pane_paste::Paster`
+(`src/pane_paste.rs`), one thread that runs `rex send -b <pane> -- <text>` for each paste
+in order. A failure comes back as `AppEvent::PasteFailed` for the footer. `rex send`
+without `-b` falls back to another pane, so the pane is a type, `AgentPane`, built only
+from a non-empty `--pane` and an `OwnBlock`, and nothing is sent without one. `Paster` and
+`Launcher::focus` both run rex through `rex::run`, which waits and returns why it failed.
 
 Recent folders: `zi` opens the jump picker and queues a `recent::RecentJob::Rank` for the
 library's `recent` worker (`src/recent.rs`). `app/jump.rs` holds the picker's palette and

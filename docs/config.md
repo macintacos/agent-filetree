@@ -62,6 +62,7 @@ enter_feed = ["<C-w>j"]
 inspect = ["<Space>"]
 send_context = ["a"]
 clear_context = ["A"]
+insert_path = ["@"]
 toggle_guard = ["x"]
 help = ["?"]
 quit = ["q", "<C-c>", "<C-x>d"]
@@ -165,6 +166,7 @@ default keys; [keys.md](keys.md) lists them under the `?` palette's groups:
 | `inspect` | `<Space>` | works only while the feed holds the keys: opens or closes inspect, which takes the preview's place and shows the details of the cursor line's call, then the current git diff of its first file or folder; while it is open, `half_page_down`, `half_page_up`, `scroll_down` and `scroll_up` scroll inspect, not the feed |
 | `send_context` | `a` | sends the marked paths, or else the cursor row's, to the focused session as context, relative to its directory: to OpenCode after a second's pause, to Claude Code from its next turn |
 | `clear_context` | `A` | removes the context sent to the focused session |
+| `insert_path` | `@` | adds the marked paths, or else the cursor row's, to the prompt in the agent's pane without submitting it, each as `@<path>`: relative to the session's directory, or absolute when outside it or with no session open; needs `--pane` and Rex, and otherwise the footer says why |
 | `toggle_guard` | `x` | guards the marked paths, or else the cursor row's, from agent edits by writing the worktree's guard file; unguards them when every one is already guarded |
 | `help` | `?` | opens the `?` palette, which lists every key action by group: `search` filters it, `<CR>` runs the action under the cursor, and `help`, `quit` or `<Esc>` closes it; see [keys.md](keys.md#the--palette) |
 | `quit` | `q`, `<C-c>`, `<C-x>d` | leaves the companion and focuses the pane it opened from |
@@ -217,6 +219,17 @@ holds context sent from this companion, the footer shows "context: N files". Whe
 or clear fails, the footer says why: "no session to send context to" on the home screen,
 or "context not updated:" followed by "OpenCode isn't running", "can't reach OpenCode",
 "OpenCode answered" and the status code, or "can't write the context file".
+
+`@` adds the marked paths, or else the cursor row's, to the prompt in the agent's pane,
+the one `--pane` names, each as `@<path>` with a space on either side. It submits nothing,
+and the keys stay in the tree. A path is relative to the focused session's directory, or
+absolute when it is outside that directory or no session is open, and one that contains
+whitespace is quoted, as `@"a b.txt"`. It needs Rex and an attached pane. When adding
+fails, the footer says why: "path not added:" followed by "no agent pane attached", "it
+needs Rex", "unsafe character in a name" or "Rex couldn't send it". A name is unsafe when
+it holds a control character or a double quote, or isn't UTF-8, and one such path keeps
+every marked path from being added. OpenCode shows a path longer than about 150 characters
+as `[Pasted ~1 lines]`.
 
 `x` guards the marked paths, or else the cursor row's, so the agent's edits there are
 denied, by the guards plugin in OpenCode and by the Claude Code plugin in Claude Code;

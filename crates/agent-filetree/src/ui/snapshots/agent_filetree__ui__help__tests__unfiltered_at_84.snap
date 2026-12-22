@@ -48,6 +48,7 @@ expression: terminal.backend()
 " Y               copy the absolute path                                        Marks"
 " a               send to the agent as context                                  Marks"
 " A               clear the agent's context                                     Marks"
+" @               add the path to the prompt                                    Marks"
 " x               guard or unguard from edits                                   Marks"
 " F               show or hide the feed                                          Feed"
 " <C-w>+          grow the feed                                                  Feed"

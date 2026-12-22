@@ -1,9 +1,9 @@
 //! The agent-filetree companion's library: the models its terminal UI renders, the agent
 //! adapters that feed them, the theme tokens it draws with, the colours it asks the terminal
 //! for, the config and keymap it reads at startup, the watcher that reports outside changes,
-//! the launches that open a node outside it, the recent folders the jump picker offers, the
-//! git status and diffs it reads, the guard files that keep the agent from editing paths, and
-//! the Claude Code hook that records tool calls.
+//! the launches that open a node outside it, the pastes that put paths into the agent's prompt,
+//! the recent folders the jump picker offers, the git status and diffs it reads, the guard files
+//! that keep the agent from editing paths, and the Claude Code hook that records tool calls.
 
 use std::ffi::OsString;
 use std::fs;
@@ -26,8 +26,10 @@ pub mod guards;
 pub mod keymap;
 pub mod launch;
 pub mod opencode;
+pub mod pane_paste;
 pub mod preview;
 pub mod recent;
+pub mod rex;
 pub mod search;
 pub mod settings;
 pub mod shell;
@@ -35,6 +37,7 @@ pub mod terminal_colours;
 pub mod theme;
 pub mod tree;
 pub mod watch;
+mod worker;
 
 /// Whether process `pid` exists. Only `ESRCH` means gone; `EPERM` is another user's process.
 #[must_use]
@@ -58,6 +61,15 @@ pub fn state_home(xdg_state_home: Option<OsString>, home: Option<OsString>) -> O
                 .filter(|dir| dir.is_absolute())
                 .map(|home| home.join(".local/state"))
         })
+}
+
+/// `path` relative to `directory` when strictly below it, else `path` as given.
+#[must_use]
+pub(crate) fn relative_if_below<'a>(path: &'a Path, directory: &Path) -> &'a Path {
+    path.strip_prefix(directory)
+        .ok()
+        .filter(|relative| !relative.as_os_str().is_empty())
+        .unwrap_or(path)
 }
 
 /// Writes `contents` to `file` through a temp file in the same folder and a rename, so a

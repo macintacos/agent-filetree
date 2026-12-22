@@ -35,8 +35,8 @@ Claude Code sessions; Claude Code needs its plugin.
 - Previews the file under the cursor, including inline images.
 - Opens a changed file or folder at its git diff, drawn by your own diff pager, such as
   delta.
-- Marks files, copies their paths, sends them to the agent as context, and guards them
-  from agent edits.
+- Marks files, copies their paths, adds them to the prompt you're typing, sends them to
+  the agent as context, and guards them from agent edits.
 - Opens a file in your editor, or a shell, in a Rex split.
 
 ## Install
@@ -326,6 +326,7 @@ does, and the action's name, which you use to remap it.
 | `Y` | copy the absolute path | `yank_absolute` |
 | `a` | send to the agent as context | `send_context` |
 | `A` | clear the agent's context | `clear_context` |
+| `@` | add the path to the prompt | `insert_path` |
 | `x` | guard or unguard from edits | `toggle_guard` |
 
 ### Feed
@@ -390,7 +391,7 @@ position = "below"
 ## Troubleshooting
 
 - **"The file tree needs Rex for now: run OpenCode in a Rex pane."** OpenCode isn't
-  running in a Rex pane. Start it in one. The companion's `e` and `t` also need Rex.
+  running in a Rex pane. Start it in one. The companion's `e`, `t` and `@` also need Rex.
 - **"The file tree needs Rex for now: run Claude Code in a Rex pane."** Claude Code isn't
   running in a Rex pane. Start it in one.
 - **"Couldn't open the file tree: agent-filetree isn't on PATH."** Add cargo's bin

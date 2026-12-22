@@ -133,6 +133,10 @@ command." Look for:
    the footer, after about a second.
 2. Ask: "Which files did I attach?" Look for: the agent naming both.
 3. Press `A`. Look for: the context count leaving the footer.
+4. Type `can you simplify` in OpenCode's prompt without sending it, and move focus back to
+   the tree. Press `<Esc>` to clear the marks, then press `@` on src/main.rs. Look for:
+   the prompt reading `can you simplify @src/main.rs`, not sent, and `j` still moving the
+   tree's cursor. Clear the prompt before going on.
 
 ## Name and content search
 

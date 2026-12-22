@@ -13,6 +13,7 @@ use agent_filetree::grep::{Grepper, Progress};
 use agent_filetree::guards;
 use agent_filetree::launch::Launcher;
 use agent_filetree::opencode::{self, ContextJob};
+use agent_filetree::pane_paste::Paster;
 use agent_filetree::preview::Previewer;
 use agent_filetree::recent::Recent;
 use agent_filetree::search::Searcher;
@@ -49,6 +50,7 @@ pub struct Workers {
     pub launcher: Launcher,
     pub git: GitReader,
     pub context: ContextSinks,
+    pub paster: Paster,
     /// Where `guards::open` finds guard files.
     pub state_home: PathBuf,
 }
@@ -57,8 +59,8 @@ impl Workers {
     /// Queues what `app` asked for since the last call: the tree's new scans, the file or diff
     /// the preview or inspect waits on, the name search's new walk, the content search's job
     /// and the recent-folder work, points the watcher at the folders whose listings show, and
-    /// queues the launch and the context send or clear a key asked for, and tells the context
-    /// sinks which session shows.
+    /// queues the launch, the context send or clear and the paste a key asked for, and tells the
+    /// context sinks which session shows.
     fn submit(&mut self, app: &mut App) {
         // ponytail: walks every visible row per redraw; queue jobs where rows change if slow.
         for job in app.take_scan_requests() {
@@ -83,6 +85,9 @@ impl Workers {
         }
         if let Some(job) = app.take_context_job() {
             self.context.send(job);
+        }
+        if let Some(text) = app.take_paste() {
+            self.paster.submit(text);
         }
         self.context.show(app.session());
     }

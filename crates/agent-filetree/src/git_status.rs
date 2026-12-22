@@ -4,11 +4,11 @@ use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::thread::{self, JoinHandle};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::Duration;
 
 use crate::tree::{GitStatus, status_rank};
+use crate::worker::Worker;
 
 /// Runs git in a folder and returns its stdout, as [`crate::commits::run_git`] does.
 pub type GitRunner = fn(&Path, &[&str]) -> anyhow::Result<Vec<u8>>;
@@ -256,20 +256,19 @@ pub struct GitRead {
 /// Dropping it joins the thread.
 #[derive(Debug)]
 pub struct GitReader {
-    jobs: Option<Sender<PathBuf>>,
-    worker: Option<JoinHandle<()>>,
+    worker: Worker<PathBuf>,
 }
 
 impl GitReader {
     /// Starts the thread; each read it sends arrives on the returned receiver.
     #[must_use]
     pub fn spawn(poll: Duration, git: GitRunner) -> (GitReader, Receiver<GitRead>) {
-        let (jobs, queue) = mpsc::channel::<PathBuf>();
         let (results, reads) = mpsc::channel();
 
         // ponytail: reads the whole repo per burst and per poll; `--ignored` bypasses the
         // untracked cache, so read ignored entries less often if a large repo lags.
-        let worker = thread::spawn(move || {
+        let worker = Worker::spawn(move |queue: Receiver<PathBuf>, _shutdown| {
+            // Ignores the token: a root still queued on drop is read.
             let mut current_root: Option<PathBuf> = None;
             let mut last_sent: Option<Option<Repo>> = None;
             loop {
@@ -305,30 +304,12 @@ impl GitReader {
             }
         });
 
-        let reader = GitReader {
-            jobs: Some(jobs),
-            worker: Some(worker),
-        };
-
-        (reader, reads)
+        (GitReader { worker }, reads)
     }
 
     /// Asks for a read of `root`; a burst of requests coalesces into one read.
     pub fn submit(&self, root: PathBuf) {
-        if let Some(jobs) = &self.jobs {
-            // Fails only after the worker panicked, when nothing would run it.
-            let _ = jobs.send(root);
-        }
-    }
-}
-
-impl Drop for GitReader {
-    fn drop(&mut self) {
-        self.jobs.take();
-        if let Some(worker) = self.worker.take() {
-            // A worker panic was already reported by the panic hook.
-            let _ = worker.join();
-        }
+        self.worker.submit(root);
     }
 }
 
