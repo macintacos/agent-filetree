@@ -421,8 +421,7 @@ pub const GHOST_ICON: Style = Style::new().fg(Color::Red);
 pub const GHOST: Style = GHOST_ICON.add_modifier(Modifier::CROSSED_OUT);
 /// Patched over a marked row, and the footer's mark count.
 pub const MARKED: Style = Style::new().fg(Color::Black).bg(ACCENT);
-/// The cursor row's fallback, for a terminal whose own colours are unknown and so gives no
-/// [`CursorBand`].
+/// The cursor row's fallback when the terminal's colours, and so its [`CursorBand`], are unknown.
 pub const CURSOR_ROW: Style = Style::new().add_modifier(Modifier::REVERSED);
 /// The border of the region the Move keys act on.
 pub const ACTIVE_BORDER: Style = Style::new().fg(ACCENT);
@@ -574,7 +573,7 @@ fn readable(colour: Rgb, foreground: Rgb, band: Rgb) -> Rgb {
         .unwrap_or(foreground)
 }
 
-/// The colour `percent` of the way from `from` to `to`, each channel rounded half to even.
+/// The colour `percent` of the way from `from` to `to`.
 fn mix(from: Rgb, to: Rgb, percent: u16) -> Rgb {
     std::array::from_fn(|channel| {
         let total = (100 - percent) * u16::from(from[channel]) + percent * u16::from(to[channel]);
