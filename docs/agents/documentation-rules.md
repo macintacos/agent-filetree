@@ -182,8 +182,9 @@ and a path is reported under the first entry it matches. It gates:
   marketplace entry: `plugins/claude/*.ts`, `plugins/claude/hooks/*`,
   `plugins/claude/.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`
 - what the badges and the feed show: `crates/agent-filetree/src/ui/tree_view.rs`,
-  `crates/agent-filetree/src/ui/feed.rs`, `crates/agent-filetree/src/ui/lanes.rs`,
-  `crates/agent-filetree/src/theme.rs`, `crates/core/src/store.rs`
+  `crates/agent-filetree/src/ui/feed.rs`, `crates/agent-filetree/src/ui/inspect.rs`,
+  `crates/agent-filetree/src/ui/lanes.rs`, `crates/agent-filetree/src/theme.rs`,
+  `crates/core/src/store.rs`
 - the preview's diff, which pager draws it, its timeout, what of its output shows, and the
   notices the preview draws for it: `crates/agent-filetree/src/preview/pager.rs`,
   `crates/agent-filetree/src/preview/ansi.rs`,

@@ -1,0 +1,18 @@
+---
+source: crates/agent-filetree/src/ui/inspect.rs
+expression: "drawn(&[commit, end], 60, 14)"
+---
+"+ @ committed a.rs ------------------------------- inspect +"
+"|tool     Bash - git                                       |"
+"|path     a.rs                                             |"
+"|         b.rs                                             |"
+"|         c.rs                                             |"
+"|         d.rs                                             |"
+"|         +2 more                                          |"
+"|command  git commit -m wip                                |"
+"|commit   4f28b37                                          |"
+"|outcome  succeeded                                        |"
+"|started  03:26:40 - 16m ago - took 1.2s                   |"
+"|agent    general-purpose - e5f60718                       |"
+"|                                                          |"
+"+----------------------------------------------------------+"

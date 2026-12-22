@@ -1,0 +1,20 @@
+---
+source: crates/agent-filetree/src/ui/inspect.rs
+expression: "drawn(&[shell, end], 40, 16)"
+---
+"+ $ failed Bash -------------- inspect +"
+"|tool     Bash - shell                 |"
+"|command  cargo test -p agent-filetree |"
+"|             cargo clippy             |"
+"|         --all-targets                |"
+"|outcome  failed                       |"
+"|         exit status 101              |"
+"|                                      |"
+"|         error: could not compile     |"
+"|         `agent-filetree`             |"
+"|started  03:26:40 - 16m ago - took    |"
+"|         1m05s                        |"
+"|agent    main agent                   |"
+"|                                      |"
+"|                                      |"
+"+--------------------------------------+"

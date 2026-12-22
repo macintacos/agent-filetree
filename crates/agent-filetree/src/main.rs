@@ -37,6 +37,7 @@ use clap::Parser;
 use crossterm::event::{DisableMouseCapture, EnableMouseCapture};
 use crossterm::execute;
 use futures_util::future::FutureExt;
+use jiff::tz::TimeZone;
 use nix::unistd::Pid;
 use ratatui_image::picker::Picker;
 use ratatui_image::picker::cap_parser::QueryStdioOptions;
@@ -356,6 +357,7 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, stores: Stores) -> anyhow
     // mode already has off and the exit restore turns back on. Before the input thread, which
     // would eat the replies.
     app.set_image_picker(query_image_picker());
+    app.set_time_zone(system_time_zone());
     // ponytail: crossterm turns on any-motion tracking, so every move wakes the loop; enable only ?1000h/?1006h by hand if that costs.
     if let Err(error) = execute!(terminal.backend_mut(), EnableMouseCapture) {
         tracing::warn!(%error, "mouse capture not enabled");
@@ -429,6 +431,14 @@ fn query_image_picker() -> Picker {
     picker
 }
 
+/// The system's time zone, or UTC when it can't be read.
+fn system_time_zone() -> TimeZone {
+    TimeZone::try_system().unwrap_or_else(|error| {
+        tracing::warn!(%error, "no system time zone; showing UTC");
+        TimeZone::UTC
+    })
+}
+
 /// Loads the config file at `path`, taking every default when there's no path or no file there.
 fn load_config_file(path: Option<&Path>) -> anyhow::Result<Sections> {
     let Some(path) = path else {
@@ -447,7 +457,7 @@ fn load_config_file(path: Option<&Path>) -> anyhow::Result<Sections> {
 fn load_config(text: &str) -> Result<Sections, toml::de::Error> {
     let mut config = Config::new(text);
     let sections = Sections {
-        keymap: Keymap::load(&mut config, &app::actions())?,
+        keymap: Keymap::load(&mut config, &app::actions(), app::FEED_ONLY)?,
         feed: config.section()?,
         preview: config.section()?,
         editor: config.section()?,

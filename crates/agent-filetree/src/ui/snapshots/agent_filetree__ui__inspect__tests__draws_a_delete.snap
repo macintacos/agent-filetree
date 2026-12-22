@@ -1,0 +1,13 @@
+---
+source: crates/agent-filetree/src/ui/inspect.rs
+expression: "drawn(&[shell, effect], 60, 9)"
+---
+"+ $ deleted old.rs ------------------------------- inspect +"
+"|tool     Bash - shell                                     |"
+"|path     src/old.rs                                       |"
+"|command  rm src/old.rs                                    |"
+"|outcome  succeeded                                        |"
+"|started  03:26:40 - 16m ago - took <0.1s                  |"
+"|agent    main agent                                       |"
+"|                                                          |"
+"+----------------------------------------------------------+"

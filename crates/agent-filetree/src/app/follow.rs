@@ -87,8 +87,14 @@ fn changes_git(activity: &Activity) -> bool {
         && matches!(activity.kind, Kind::Write | Kind::Shell | Kind::Git)
 }
 
-/// Re-roots on a session's directory and shows its family; the home screen keeps the tree.
+/// Re-roots on a session's directory and shows its family; the home screen keeps the tree. A
+/// switch to either closes inspect.
 fn show(app: &mut App, target: Target, fs: &impl Fs) {
+    let shown = app.session.as_ref().map(|session| &session.id);
+    if shown != target.session.as_ref().map(|session| &session.id) {
+        app.close_inspect();
+    }
+
     let Some(session) = target.session else {
         app.session = None;
         return;

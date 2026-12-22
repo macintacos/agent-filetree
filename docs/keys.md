@@ -95,6 +95,7 @@ action's name, which is its key under `[keymap]`.
 | `<C-w>+` | grow the feed | `feed_taller` |
 | `<C-w>-` | shrink the feed | `feed_shorter` |
 | `<C-w>j` | enter or leave the feed | `enter_feed` |
+| `<Space>` | inspect a line's call | `inspect` |
 
 ## General
 
@@ -191,11 +192,25 @@ The feed is the list of the agent's recent activity below the tree. It holds the
 or the companion didn't load them all. While the feed holds the keys, after `<C-w>j`:
 
 - The Move keys move its cursor.
+- `<Space>` opens inspect, a view of the line's call, and closes it again. Outside the
+  feed, `<Space>` is Quick Look.
 - `l` or `<CR>` reveals the line's first file or folder in the tree.
 - `h`, `<Esc>`, `<Tab>`, `<C-w>w`, `<C-w>j`, `q`, `<C-c>` or `<C-x>d` hands the keys back
-  to the tree, rather than quitting.
+  to the tree, rather than quitting. While inspect is open, `<Esc>` only closes inspect.
 
 Every other key works as usual.
+
+Inspect opens where the preview goes, even when the preview is hidden, and follows the
+feed's cursor. It shows the call's tool, its first four paths, its commands, its commit,
+its outcome with the whole reason, its start time in your system's time zone, how long it
+took, and the agent that made it. The duration is missing when the companion didn't see
+the call start. When the rows don't all fit, the frame's bottom border counts the rest.
+Inspect doesn't scroll, so enlarge the pane to see them.
+
+Closing inspect brings the preview back as it was. Hiding or leaving the feed closes
+inspect, and so does switching sessions. `P` and `d` close inspect too, then do what they
+always do: `P` shows or hides the preview, and `d` switches it between the diff and the
+file.
 
 ## The mouse
 
@@ -205,7 +220,7 @@ Every other key works as usual.
   Shift-click for its own selection.
 - A second click on the same row within 500 ms opens it, as `l` does.
 - The wheel scrolls the tree or the preview, whichever is under the pointer, three rows a
-  turn.
+  turn. It does nothing over inspect.
 
 The mouse does nothing while the help overlay, a search prompt, the hits list or the jump
 picker is open. To select text in the pane, hold Shift while you drag in most terminals,

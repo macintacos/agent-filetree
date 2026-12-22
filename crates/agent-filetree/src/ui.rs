@@ -3,6 +3,7 @@
 mod feed;
 mod grep;
 mod help;
+mod inspect;
 mod jump;
 mod lanes;
 mod preview_view;
@@ -33,6 +34,7 @@ use crate::app::{self, App, MAX_MARKS, Notice, Region};
 use crate::ui::feed::{FeedCursor, FeedView, LineContext};
 use crate::ui::grep::GrepList;
 use crate::ui::help::Help;
+use crate::ui::inspect::InspectView;
 use crate::ui::preview_view::PreviewView;
 use crate::ui::search::PromptLine;
 use crate::ui::tree_view::TreeView;
@@ -45,7 +47,8 @@ use crate::ui::tree_view::TreeView;
 ///   footer: the `g/` or `/` line while a search is active, with the terminal cursor in its
 ///   open prompt, else the key hint.
 /// - The hits list below the tree while it shows, and the preview beside or below the tree
-///   while it shows, a loaded picture drawn into its body.
+///   while it shows, a loaded picture drawn into its body; inspect in the preview's place while
+///   it is open.
 /// - The jump picker, then the help overlay, over them when open.
 ///
 /// Records the page sizes scrolling needs with `App::set_viewport`, `App::set_feed_viewport`
@@ -76,7 +79,12 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     } else {
         tree
     };
-    let (tree, preview) = if app.is_preview_visible() {
+    let (tree, preview) = if app.inspected().is_some() {
+        let [tree, inspect] = split(tree, app.preview_position());
+        draw_inspect(frame, app, inspect, now);
+        // Not the preview's area, so the wheel can't scroll the preview inspect hides.
+        (tree, None)
+    } else if app.is_preview_visible() {
         let [tree, preview] = split(tree, app.preview_position());
         draw_preview(frame, app, preview);
         (tree, Some(preview))
@@ -253,6 +261,24 @@ fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
             image,
         );
     }
+}
+
+/// Draws the inspected call in `area`, recording the body's width with `App::set_preview_width`,
+/// since a resize asks for the diff inspect hides again.
+fn draw_inspect(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
+    app.set_preview_width(preview_view::body(area).width);
+
+    let Some(line) = app.inspected() else {
+        return;
+    };
+    frame.render_widget(
+        InspectView {
+            line,
+            context: line_context(app, now),
+            time_zone: app.time_zone(),
+        },
+        area,
+    );
 }
 
 /// The narrowest tree region `Auto` puts the preview beside rather than below.
@@ -574,12 +600,13 @@ mod tests {
     use agent_filetree::theme::GlyphSet;
     use agent_filetree::tree::{SortOrder, Tree};
     use agent_filetree_core::{Activity, GitAction, Kind, Phase};
-    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::layout::Rect;
 
     use std::sync::Arc;
+    use std::time::Instant;
 
     use agent_filetree::preview::{Content, Outcome, Picture, PreviewDone, PreviewKind};
     use image::{DynamicImage, Rgb, RgbImage};
@@ -596,8 +623,8 @@ mod tests {
     use agent_filetree_core::GuardPath;
 
     use crate::app::{
-        App, AppEvent, AutoCollapse, Feed, Notice, Sections, Shimmer, actions, flow_for_event,
-        flow_for_input,
+        App, AppEvent, AutoCollapse, FEED_ONLY, Feed, Flow, Notice, Sections, Shimmer, actions,
+        flow_for_event, flow_for_input, flow_for_mouse,
     };
     use crate::test_fs::{self, MemFs};
 
@@ -618,7 +645,7 @@ mod tests {
     }
 
     pub(super) fn app_with_config(tree: Tree, text: &str) -> App {
-        let keymap = Keymap::load(&mut Config::new(text), &actions()).unwrap();
+        let keymap = Keymap::load(&mut Config::new(text), &actions(), FEED_ONLY).unwrap();
         App::new(
             tree,
             GlyphSet::Text,
@@ -695,6 +722,58 @@ mod tests {
         let terminal = render_at(&mut app, 120);
 
         insta::assert_snapshot!(terminal.backend());
+    }
+
+    /// The fixture app following `ses_a`, whose feed holds one edit, after `keys`.
+    fn app_with_an_edit(keys: &str) -> App {
+        let mut app = app(test_fs::fixture());
+        let fs = test_fs::fixture_fs();
+        let edit = Activity {
+            tool: "edit".into(),
+            paths: vec![Path::new(test_fs::ROOT).join("README.md")],
+            at: 1_699_999_000_000,
+            ..test_fs::activity("1", Kind::Write, Phase::Succeeded)
+        };
+        let target = Target {
+            directory: PathBuf::from(test_fs::ROOT),
+            session: Some(SessionIds {
+                id: "ses_a".into(),
+                root: "ses_a".into(),
+            }),
+        };
+        for followed in [Followed::Target(target), Followed::Activity(vec![edit])] {
+            flow_for_event(&mut app, AppEvent::Followed(followed), &fs);
+        }
+        press(&mut app, keys);
+        app
+    }
+
+    #[test]
+    fn draws_inspect_in_the_previews_place() {
+        let mut app = app_with_an_edit("<C-w>j<Space>");
+
+        let terminal = render_sized(&mut app, 100, 16);
+
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn the_wheel_over_inspect_leaves_the_preview_it_hides() {
+        let mut app = app_with_an_edit("P<C-w>j<Space>");
+        let wheel = MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            column: 80,
+            row: 4,
+            modifiers: KeyModifiers::NONE,
+        };
+        let turn = |app: &mut App| {
+            render_sized(app, 100, 16);
+            flow_for_mouse(app, wheel, &test_fs::fixture_fs(), Instant::now())
+        };
+
+        assert_eq!(turn(&mut app), Flow::Continue);
+        press(&mut app, "<Esc>");
+        assert_eq!(turn(&mut app), Flow::Redraw);
     }
 
     /// Shows a 40×40 picture, red over blue, in the preview of `app` and draws it.

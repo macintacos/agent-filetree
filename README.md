@@ -19,6 +19,9 @@ Claude Code sessions; Claude Code needs its plugin.
   line starts with how long ago its call started, or `…` while it runs. Each subagent's
   calls sit on a rail, labelled once with its type, in up to three lanes; more subagents
   at once share the third.
+- Inspects any call in the feed: after `<C-w>j` moves the keys there, `<Space>` shows the
+  call's commands, paths, commit, full failure reason, start time and duration in the
+  preview's place.
 - Shows each file's git status, and a row for the current branch that ends with the
   agent's last git call, `gh` included, such as `committed 16m ago`.
 - Searches file names and file contents.
@@ -324,6 +327,7 @@ does, and the action's name, which you use to remap it.
 | `<C-w>+` | grow the feed | `feed_taller` |
 | `<C-w>-` | shrink the feed | `feed_shorter` |
 | `<C-w>j` | enter or leave the feed | `enter_feed` |
+| `<Space>` | inspect a line's call | `inspect` |
 
 ### General
 
