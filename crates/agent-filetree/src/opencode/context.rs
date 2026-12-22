@@ -11,6 +11,7 @@ use tokio::time::timeout;
 use super::backfill::REQUEST_TIMEOUT;
 use super::stream::read_service_file;
 use super::{Client, ServiceFile};
+use crate::relative_if_below;
 
 /// The instructions-entry key every send replaces and every clear removes.
 pub const CONTEXT_KEY: &str = "agent-filetree";
@@ -53,8 +54,8 @@ pub enum ContextError {
     Write,
 }
 
-/// The entry text: one sentence, then each path relative to `directory` (absolute when
-/// outside it) as a JSON string literal on its own `- ` line, so a name holding quotes or
+/// The entry text: one sentence, then each path relative to `directory` (absolute when not
+/// below it) as a JSON string literal on its own `- ` line, so a name holding quotes or
 /// newlines can't break out of its line.
 #[must_use]
 pub fn context_entry(paths: &[PathBuf], directory: &Path) -> String {
@@ -62,7 +63,7 @@ pub fn context_entry(paths: &[PathBuf], directory: &Path) -> String {
         "The user picked these files in agent-filetree, relative to the session directory:",
     );
     for path in paths {
-        let path = path.strip_prefix(directory).unwrap_or(path);
+        let path = relative_if_below(path, directory);
         let quoted = serde_json::Value::from(path.to_string_lossy());
         let _ = write!(text, "\n- {quoted}");
     }
@@ -154,6 +155,16 @@ mod tests {
         assert_eq!(
             context_entry(&paths, Path::new("/repo")),
             format!("{HEADER}\n- \"/elsewhere/c.rs\"")
+        );
+    }
+
+    #[test]
+    fn lists_the_directory_itself_absolute() {
+        let paths = [PathBuf::from("/repo")];
+
+        assert_eq!(
+            context_entry(&paths, Path::new("/repo")),
+            format!("{HEADER}\n- \"/repo\"")
         );
     }
 

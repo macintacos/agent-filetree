@@ -61,6 +61,15 @@ pub fn state_home(xdg_state_home: Option<OsString>, home: Option<OsString>) -> O
         })
 }
 
+/// `path` relative to `directory` when strictly below it, else `path` as given.
+#[must_use]
+pub fn relative_if_below<'a>(path: &'a Path, directory: &Path) -> &'a Path {
+    path.strip_prefix(directory)
+        .ok()
+        .filter(|relative| !relative.as_os_str().is_empty())
+        .unwrap_or(path)
+}
+
 /// Writes `contents` to `file` through a temp file in the same folder and a rename, so a
 /// reader sees the old bytes or the new ones, never a part; creates the folder.
 ///

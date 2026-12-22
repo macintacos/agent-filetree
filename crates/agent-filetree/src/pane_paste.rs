@@ -6,6 +6,8 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 
+use crate::relative_if_below;
+
 /// Why no path reached the agent's prompt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PasteError {
@@ -57,10 +59,7 @@ pub fn paste_text(paths: &[PathBuf], directory: Option<&Path>) -> Result<String,
 
 /// `path` as one bracketed paste, quoted when it holds whitespace.
 fn paste(path: &Path, directory: Option<&Path>) -> Result<String, PasteError> {
-    let shown = directory
-        .and_then(|directory| path.strip_prefix(directory).ok())
-        .filter(|relative| !relative.as_os_str().is_empty())
-        .unwrap_or(path);
+    let shown = directory.map_or(path, |directory| relative_if_below(path, directory));
     // An ESC in a name could end the paste early and turn the rest into key presses. A `"`
     // could open or close a quoted mention, which would name another path.
     let shown = shown
