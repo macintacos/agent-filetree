@@ -40,6 +40,8 @@ pub struct TreeView<'a> {
     /// The shown family's badges by absolute path; `None` while no family shows, which hides
     /// the Badge column.
     pub badges: Option<&'a BTreeMap<PathBuf, FileBadge>>,
+    /// Whether to offer the Modified, Lines and Size columns.
+    pub details: bool,
     /// Locks the guarded rows; `None` draws no locks.
     pub guards: Option<&'a Guards>,
     /// Rows a denied edit flashes; a collapsed folder flashes for a path inside it.
@@ -51,7 +53,8 @@ pub struct TreeView<'a> {
 
 impl Widget for TreeView<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
-        let columns = columns_for_width(area.width, &offered(self.repo, self.badges));
+        let offered = offered(self.repo, self.badges, self.details);
+        let columns = columns_for_width(area.width, &offered);
         let columns_width: u16 = columns.iter().map(|column| column.width() + 1).sum();
         let name_width = area.width.saturating_sub(columns_width);
 
@@ -405,8 +408,12 @@ impl Column {
 }
 
 /// The columns the tree can fill, most important first: Badge only while a family shows, Git
-/// only in a repo, and Diff only when some file has line counts.
-fn offered(repo: Option<&RepoView>, badges: Option<&BTreeMap<PathBuf, FileBadge>>) -> Vec<Column> {
+/// only in a repo, Diff only when some file has line counts, and the rest only with `details`.
+fn offered(
+    repo: Option<&RepoView>,
+    badges: Option<&BTreeMap<PathBuf, FileBadge>>,
+    details: bool,
+) -> Vec<Column> {
     let mut columns = Vec::new();
     if badges.is_some() {
         columns.push(Column::Badge);
@@ -415,7 +422,9 @@ fn offered(repo: Option<&RepoView>, badges: Option<&BTreeMap<PathBuf, FileBadge>
         columns.push(Column::Git);
         columns.extend(repo.diff_width.map(Column::Diff));
     }
-    columns.extend([Column::Modified, Column::Lines, Column::Size]);
+    if details {
+        columns.extend([Column::Modified, Column::Lines, Column::Size]);
+    }
     columns
 }
 
@@ -558,6 +567,7 @@ mod tests {
             marks,
             repo: None,
             badges: None,
+            details: true,
             guards: None,
             flash: Vec::new(),
             touches: None,
@@ -1457,7 +1467,7 @@ mod tests {
         assert_eq!(columns_for_width(37, &outside), [Size, Lines, Modified]);
         assert_eq!(columns_for_width(36, &outside), [Lines, Modified]);
 
-        let with_badge = offered(None, Some(&BTreeMap::new()));
+        let with_badge = offered(None, Some(&BTreeMap::new()), true);
         assert_eq!(columns_for_width(22, &with_badge), [Column::Badge]);
     }
 
@@ -1466,19 +1476,32 @@ mod tests {
         use Column::{Diff, Git, Lines, Modified, Size};
         let (_, counts) = git_fixture();
 
-        assert_eq!(offered(None, None), [Modified, Lines, Size]);
+        assert_eq!(offered(None, None, true), [Modified, Lines, Size]);
         assert_eq!(
-            offered(Some(&repo_view(HashMap::new())), None),
+            offered(Some(&repo_view(HashMap::new())), None, true),
             [Git, Modified, Lines, Size]
         );
         assert_eq!(
-            offered(Some(&repo_view(counts)), None),
+            offered(Some(&repo_view(counts)), None, true),
             [Git, Diff(6), Modified, Lines, Size]
         );
         assert_eq!(
-            offered(None, Some(&BTreeMap::new())),
+            offered(None, Some(&BTreeMap::new()), true),
             [Column::Badge, Modified, Lines, Size]
         );
+    }
+
+    #[test]
+    fn details_off_offers_only_the_badge_and_git_columns() {
+        use Column::{Badge, Diff, Git};
+        let (_, counts) = git_fixture();
+
+        assert_eq!(
+            offered(Some(&repo_view(counts)), None, false),
+            [Git, Diff(6)]
+        );
+        assert_eq!(offered(None, Some(&BTreeMap::new()), false), [Badge]);
+        assert_eq!(offered(None, None, false), []);
     }
 
     #[test]

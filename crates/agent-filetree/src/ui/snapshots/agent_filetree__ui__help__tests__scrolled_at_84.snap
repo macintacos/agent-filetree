@@ -12,5 +12,5 @@ expression: terminal.backend()
 " t               shell in a split below                                         Tree"
 " gx              open with the default app                                      Tree"
 " <Space>         Quick Look                                                     Tree"
-" zc              close the fold                                                Folds"
+" I               show or hide details: size, lines, age                         Tree"
 "?                                                                                   "

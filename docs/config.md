@@ -29,6 +29,7 @@ edit = ["e"]
 shell = ["t"]
 default_app = ["gx"]
 quick_look = ["<Space>"]
+toggle_details = ["I"]
 fold_close = ["zc"]
 fold_open = ["zo"]
 fold_toggle = ["za"]
@@ -131,6 +132,7 @@ default keys; [keys.md](keys.md) lists them under the `?` palette's groups:
 | `shell` | `t` | opens a shell in a Rex split below the companion, in the folder under the cursor; on a file or a link, in the folder holding it; outside Rex it does nothing and logs why |
 | `default_app` | `gx` | opens the node under the cursor with the system's default app: `open` on macOS, `xdg-open` on Linux |
 | `quick_look` | `<Space>` | shows the node under the cursor in Quick Look; macOS only |
+| `toggle_details` | `I` | shows or hides the tree's Size, Lines and Modified columns until the companion quits; they start shown, and a pane too narrow for them still leaves them out |
 | `fold_close` | `zc` | collapses the folder under the cursor, or its parent folder and moves there |
 | `fold_open` | `zo` | expands the folder under the cursor |
 | `fold_toggle` | `za` | expands or collapses the folder under the cursor; on a file, as `zc` |

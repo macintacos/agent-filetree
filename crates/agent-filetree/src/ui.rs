@@ -184,6 +184,7 @@ fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
             marks: app.marks(),
             repo: app.repo(),
             badges: app.shown_family().map(|family| &family.badges),
+            details: app.are_details_shown(),
             guards: app.guards(),
             flash: app.flashed(now),
             touches: app.touches(),
@@ -1222,6 +1223,22 @@ mod tests {
             .trim_matches('"')
             .trim_end()
             .to_owned()
+    }
+
+    #[test]
+    fn i_hides_and_shows_the_details_columns() {
+        let mut app = app(test_fs::fixture());
+        let details = |row: &str| ["5.1K", "2y"].map(|detail| row.contains(detail));
+
+        let shown = readme_row(&mut app);
+        assert_eq!(details(&shown), [true, true], "{shown:?}");
+
+        press(&mut app, "I");
+        let hidden = readme_row(&mut app);
+        assert_eq!(details(&hidden), [false, false], "{hidden:?}");
+
+        press(&mut app, "I");
+        assert_eq!(readme_row(&mut app), shown);
     }
 
     #[test]

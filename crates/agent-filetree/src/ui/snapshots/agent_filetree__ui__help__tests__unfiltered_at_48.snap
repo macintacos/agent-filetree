@@ -20,6 +20,7 @@ expression: terminal.backend()
 " t               shell in a split below         "
 " gx              open with the default app      "
 " <Space>         Quick Look                     "
+" I               show or hide details: size, lin"
 " zc              close the fold                 "
 " zo              open the fold                  "
 " za              toggle the fold                "

@@ -33,6 +33,7 @@ the action's name, which is its key under `[keymap]`.
 | `t` | shell in a split below | `shell` |
 | `gx` | open with the default app | `default_app` |
 | `<Space>` | Quick Look | `quick_look` |
+| `I` | show or hide details: size, lines, age | `toggle_details` |
 
 ## Folds
 

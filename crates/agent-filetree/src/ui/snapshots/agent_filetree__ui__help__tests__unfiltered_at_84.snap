@@ -20,6 +20,7 @@ expression: terminal.backend()
 " t               shell in a split below                                         Tree"
 " gx              open with the default app                                      Tree"
 " <Space>         Quick Look                                                     Tree"
+" I               show or hide details: size, lines, age                         Tree"
 " zc              close the fold                                                Folds"
 " zo              open the fold                                                 Folds"
 " za              toggle the fold                                               Folds"
