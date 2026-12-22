@@ -1,5 +1,5 @@
-//! Clicks and the wheel: what a mouse event does to the title row's toggles, the tree, the
-//! preview and inspect.
+//! Clicks, the wheel and the pointer's moves: what a mouse event does to the title row's toggles,
+//! the tree, the preview and inspect.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -13,7 +13,7 @@ use super::preview::Region;
 use super::view::Direction;
 use super::{App, Flow, Toggle, clearing_notice, dispatch};
 
-/// What clicks and the wheel need from earlier frames and clicks.
+/// What clicks, the wheel and hovering need from earlier frames and mouse events.
 #[derive(Debug, Default)]
 pub(super) struct Mouse {
     /// The tree area the last frame drew, which clicks and the wheel hit-test.
@@ -22,6 +22,8 @@ pub(super) struct Mouse {
     preview: Option<Rect>,
     /// The area the last frame drew the title row's toggles in.
     toggles: Rect,
+    /// Where the pointer last moved to; `None` until it moves again after a key press.
+    pointer: Option<Position>,
     /// The last plain click's row path and time; a second click on it within
     /// `DOUBLE_CLICK` opens it.
     last_click: Option<(PathBuf, Instant)>,
@@ -48,6 +50,21 @@ impl Mouse {
 
         Toggle::ALL.get(usize::from(index)).copied()
     }
+
+    /// The title-row toggle the pointer rests on, if any, and the cells it was drawn in.
+    fn hovered(&self) -> Option<(Toggle, Rect)> {
+        let at = self.pointer?;
+        let toggle = self.toggle_at(at)?;
+        let into_toggle = (at.x - self.toggles.x) % Toggle::CELLS;
+        let cells = Rect {
+            x: at.x - into_toggle,
+            width: Toggle::CELLS,
+            ..self.toggles
+        };
+
+        // A narrow pane clips the strip.
+        Some((toggle, cells.intersection(self.toggles)))
+    }
 }
 
 /// The longest gap between two clicks on one row that opens it.
@@ -55,14 +72,18 @@ const DOUBLE_CLICK: Duration = Duration::from_millis(500);
 /// How many rows one turn of the wheel scrolls.
 const WHEEL_ROWS: usize = 3;
 
-/// A left click on a title-row toggle does what its key does, whatever is open over the tree. A
-/// left click on a tree row moves the cursor there (Ctrl toggles its mark, Shift extends the
-/// range to it, and a second click within `DOUBLE_CLICK` opens it); the wheel scrolls the
-/// region under the pointer. Anything else, and everything but a toggle click while a search
-/// prompt or a palette is open, is ignored. A click or a wheel turn also clears the notice;
-/// `now` times double-clicks.
+/// A move hovers the title-row toggle under the pointer, and a left click on one does what its
+/// key does, whatever is open over the tree. A left click on a tree row moves the cursor there
+/// (Ctrl toggles its mark, Shift extends the range to it, and a second click within
+/// `DOUBLE_CLICK` opens it); the wheel scrolls the region under the pointer. Anything else, and
+/// everything but a move or a toggle click while a search prompt or a palette is open, is
+/// ignored. A click or a wheel turn also clears the notice; `now` times double-clicks.
 pub fn flow_for_mouse(app: &mut App, event: MouseEvent, fs: &impl Fs, now: Instant) -> Flow {
     let at = Position::new(event.column, event.row);
+    if event.kind == MouseEventKind::Moved {
+        return app.move_pointer(Some(at));
+    }
+
     if event.kind == MouseEventKind::Down(MouseButton::Left)
         && let Some(toggle) = app.mouse.toggle_at(at)
     {
@@ -112,6 +133,23 @@ impl App {
     /// Records the area the title row's toggles were drawn in, for hit-testing.
     pub fn set_toggle_area(&mut self, area: Rect) {
         self.mouse.toggles = area;
+    }
+
+    /// The title-row toggle the pointer rests on, if any, and the cells the last frame drew it in.
+    pub fn hovered_toggle(&self) -> Option<(Toggle, Rect)> {
+        self.mouse.hovered()
+    }
+
+    /// Puts the pointer at `to`, or nowhere, redrawing only when that changes the hovered toggle.
+    pub(super) fn move_pointer(&mut self, to: Option<Position>) -> Flow {
+        let before = self.mouse.hovered();
+        self.mouse.pointer = to;
+
+        if self.mouse.hovered() == before {
+            Flow::Continue
+        } else {
+            Flow::Redraw
+        }
     }
 
     fn click(&mut self, row: usize, modifiers: KeyModifiers, now: Instant, fs: &impl Fs) -> Flow {
@@ -441,30 +479,88 @@ mod tests {
         assert_eq!(app.cursor(), 0);
     }
 
-    #[test]
-    fn only_a_left_press_on_a_toggle_runs_it() {
-        const STRIP: Rect = Rect::new(16, 0, 12, 1);
-        let fs = test_fs::fixture_fs();
-        let t0 = Instant::now();
-        let mut app = mouse_app();
-        app.set_toggle_area(STRIP);
-        let state = |app: &App| {
-            (
-                app.tree().sort(),
+    const STRIP: Rect = Rect::new(16, 0, 12, 1);
+
+    /// What each title-row toggle shows, in [`Toggle::ALL`]'s order.
+    fn toggle_states(app: &App) -> (SortOrder, [bool; 5]) {
+        (
+            app.tree().sort(),
+            [
                 app.tree().has_open_folder(),
                 app.is_auto_collapse_on(),
                 app.is_preview_visible(),
                 app.is_feed_shown(),
                 app.are_details_shown(),
-            )
-        };
-        let before = state(&app);
+            ],
+        )
+    }
+
+    #[test]
+    fn a_move_redraws_only_when_the_hovered_toggle_changes() {
+        let fs = test_fs::fixture_fs();
+        let mut app = mouse_app();
+        app.set_toggle_area(STRIP);
+        let before = toggle_states(&app);
+        let sort = Some((Toggle::Sort, Rect::new(16, 0, 2, 1)));
+        let folds = Some((Toggle::Folds, Rect::new(18, 0, 2, 1)));
+        let details = Some((Toggle::Details, Rect::new(26, 0, 2, 1)));
+
+        for (column, row, flow, hovered) in [
+            (15, 0, Flow::Continue, None),
+            (16, 0, Flow::Redraw, sort),
+            (17, 0, Flow::Continue, sort),
+            (18, 0, Flow::Redraw, folds),
+            (27, 0, Flow::Redraw, details),
+            (28, 0, Flow::Redraw, None),
+            (16, 1, Flow::Continue, None),
+        ] {
+            let event = mouse(MouseEventKind::Moved, column, row, KeyModifiers::NONE);
+
+            let actual = flow_for_mouse(&mut app, event, &fs, Instant::now());
+
+            assert_eq!(actual, flow, "at {column}, {row}");
+            assert_eq!(app.hovered_toggle(), hovered, "at {column}, {row}");
+            assert_eq!(toggle_states(&app), before, "at {column}, {row}");
+        }
+    }
+
+    #[test]
+    fn the_hovered_toggle_follows_the_strip_under_a_resting_pointer() {
+        let fs = test_fs::fixture_fs();
+        let mut app = mouse_app();
+        app.set_toggle_area(STRIP);
+        let onto_folds = mouse(MouseEventKind::Moved, 18, 0, KeyModifiers::NONE);
+        flow_for_mouse(&mut app, onto_folds, &fs, Instant::now());
+
+        for (strip, hovered) in [
+            (STRIP, (Toggle::Folds, Rect::new(18, 0, 2, 1))),
+            (
+                Rect::new(18, 0, 12, 1),
+                (Toggle::Sort, Rect::new(18, 0, 2, 1)),
+            ),
+            (
+                Rect::new(18, 0, 1, 1),
+                (Toggle::Sort, Rect::new(18, 0, 1, 1)),
+            ),
+        ] {
+            app.set_toggle_area(strip);
+
+            assert_eq!(app.hovered_toggle(), Some(hovered), "strip at {strip}");
+        }
+    }
+
+    #[test]
+    fn only_a_left_press_on_a_toggle_runs_it() {
+        let fs = test_fs::fixture_fs();
+        let t0 = Instant::now();
+        let mut app = mouse_app();
+        app.set_toggle_area(STRIP);
+        let before = toggle_states(&app);
         let left = MouseEventKind::Down(MouseButton::Left);
 
         let presses_beside_strip = [STRIP.x - 1, STRIP.right()].map(|column| (left, column));
         let other_events_on_strip = STRIP.columns().flat_map(|cell| {
             [
-                MouseEventKind::Moved,
                 MouseEventKind::Drag(MouseButton::Left),
                 MouseEventKind::Up(MouseButton::Left),
                 MouseEventKind::Down(MouseButton::Right),
@@ -480,7 +576,7 @@ mod tests {
             let event = mouse(kind, column, 0, KeyModifiers::NONE);
             let flow = flow_for_mouse(&mut app, event, &fs, t0);
             assert_eq!(flow, Flow::Continue, "{kind:?} at {column}");
-            assert_eq!(state(&app), before, "{kind:?} at {column}");
+            assert_eq!(toggle_states(&app), before, "{kind:?} at {column}");
         }
 
         let blank_after_sort = mouse(left, STRIP.x + 1, 0, KeyModifiers::NONE);

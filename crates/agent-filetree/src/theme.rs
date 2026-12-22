@@ -61,7 +61,7 @@ pub struct Glyphs {
     /// The generic file icon, and the fallback for unknown file types.
     pub file: &'static str,
     pub symlink: &'static str,
-    /// Sits between a symlink's name and its link text.
+    /// Sits between a symlink's name and its link text, and between two sort orders in a tip.
     pub link_arrow: &'static str,
     /// Marks an instruction file the agent loads.
     pub instruction: &'static str,
