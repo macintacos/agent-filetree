@@ -1083,7 +1083,6 @@ mod tests {
         "gone.rs",
     ];
 
-    /// Matches the first two letters of every name.
     fn first_two_letters() -> Matcher {
         Matcher::new("^..", Syntax::Regex).unwrap()
     }
