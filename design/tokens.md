@@ -42,11 +42,11 @@ Every colour is an ANSI slot, such as `Color::Cyan`, so the terminal's theme dra
 ## Glyphs
 
 The `Glyphs` struct holds every glyph a view draws, such as file-type icons, folders,
-links, the lock, guides, the branch row's arrows, each badge and each activity kind. Three
-sets fill it: `NERD` for Nerd Font icons, `PLAIN` for Unicode symbols, and `TEXT` for
-ASCII. `GlyphSet::detect` picks one from the terminal's environment.
+links, the lock, guides, the feed's rails, the branch row's arrows, each badge and each
+activity kind. Three sets fill it: `NERD` for Nerd Font icons, `PLAIN` for Unicode
+symbols, and `TEXT` for ASCII. `GlyphSet::detect` picks one from the terminal's
+environment.
 
 ## Pending
 
-- **The lane rail.** The feed's gutter draws a rail per subagent with `╭ ├ │ ╰`. The
-  `Glyphs` sets have no rail glyphs yet; EXC-2615 adds them.
+Nothing is pending.

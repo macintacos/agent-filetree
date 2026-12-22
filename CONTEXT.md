@@ -83,6 +83,13 @@ crossing the row's icon and name once each pass. _Avoid_: Highlight, flash, glow
 **Feed**: The list of the agent's recent tool calls, one line each, updated in place as
 each call finishes, at the bottom of the companion. _Avoid_: Log, history, timeline
 
+**Rail**: The line through the feed that one subagent's calls sit on, from its first call
+to its last, labelled once with the subagent's type. _Avoid_: Thread, track
+
+**Lane**: One of up to three places side by side in the feed's gutter, between the age and
+the call, where a rail is drawn. Rails share the third when more subagents work at once.
+_Avoid_: Column, swimlane
+
 **Preview**: The region beside or below the tree that shows the node under the tree
 cursor: its file view, the file highlighted with line numbers, or its diff view. _Avoid_:
 Preview pane (Pane is already a term), viewer, peek

@@ -65,7 +65,8 @@ git push -u origin HEAD
 
 Ask: "Use a subagent to read README.md and src/main.rs and summarise them." Look for:
 
-- the subagent's feed lines tagged `subagent` (widen the pane if the tag is missing);
+- the subagent's feed lines on one rail, labelled `subagent` on the first of them on
+  screen;
 - the feed's title rule showing `1 active` and the subagent's call count;
 - the files it reads shimmering.
 
