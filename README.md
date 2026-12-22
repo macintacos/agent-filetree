@@ -25,7 +25,8 @@ Claude Code sessions; Claude Code needs its plugin.
   folder. `<C-d>`, `<C-u>`, `<C-e>`, `<C-y>` or the wheel scrolls both.
 - Shows each file's git status, and a row for the current branch that ends with the
   agent's last git call, `gh` included, such as `committed 16m ago`.
-- Searches file names and file contents.
+- Searches file names and file contents. In the tree, the part of a name that matches
+  shows in reverse video, in the name's own colour.
 - Keeps a jump list of recent folders.
 - Previews the file under the cursor, including inline images.
 - Opens a changed file or folder at its git diff, drawn by your own diff pager, such as

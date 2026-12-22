@@ -112,8 +112,8 @@ impl Widget for TreeView<'_> {
     }
 }
 
-/// Toggles [`theme::CURSOR_ROW`]'s modifiers on each cell of `area`, so a ripple's block
-/// head reads as a gap in the cursor's bar rather than vanishing into it.
+/// Toggles [`theme::CURSOR_ROW`]'s modifiers on each cell of `area`, so a search match and a
+/// ripple's block head read as gaps in the cursor's bar rather than vanishing into it.
 fn invert(buf: &mut Buffer, area: Rect) {
     for position in area.positions() {
         buf[position].modifier ^= theme::CURSOR_ROW.add_modifier;
@@ -1015,11 +1015,12 @@ mod tests {
         insta::assert_snapshot!(render(&test_fs::fixture(), GlyphSet::Text, 80).backend());
     }
 
-    /// The text of row `y` drawn with [`theme::SEARCH_MATCH`]'s background.
+    /// The text of row `y` drawn in [`theme::SEARCH_MATCH`]'s reverse video. `y` must not be
+    /// the cursor's row, which draws reversed.
     fn highlighted(buffer: &Buffer, y: u16) -> String {
         (0..buffer.area.width)
             .map(|x| &buffer[(x, y)])
-            .filter(|cell| Some(cell.bg) == theme::SEARCH_MATCH.bg)
+            .filter(|cell| cell.modifier.contains(theme::SEARCH_MATCH.add_modifier))
             .map(ratatui::buffer::Cell::symbol)
             .collect()
     }
@@ -1058,6 +1059,208 @@ mod tests {
         for y in rows {
             assert_eq!(highlighted(terminal.backend().buffer(), y), "", "y={y}");
         }
+    }
+
+    /// The badged fixture, with `image.png` a deleted file that is on disk again, so its row
+    /// is no ghost.
+    fn matched_fixture() -> (Tree, Vec<Row>, BTreeMap<PathBuf, FileBadge>) {
+        let (tree, rows, mut badges) = badged_fixture();
+        let deleted = FileBadge {
+            badge: Badge::Deleted,
+            at: 0,
+        };
+        badges.insert(Path::new(test_fs::ROOT).join("image.png"), deleted);
+
+        (tree, rows, badges)
+    }
+
+    /// A read, an edited, a created and a deleted file, and a deleted file's ghost.
+    const MATCHED: [&str; 5] = [
+        "README.md",
+        "modified.rs",
+        "crates/Cargo.toml",
+        "image.png",
+        "gone.rs",
+    ];
+
+    fn first_two_letters() -> Matcher {
+        Matcher::new("^..", Syntax::Regex).unwrap()
+    }
+
+    #[test]
+    fn a_match_is_the_names_own_colours_in_reverse_video() {
+        let (tree, rows, badges) = matched_fixture();
+        let marks = Marks::default();
+        let matcher = first_two_letters();
+        let draw_with = |matcher| {
+            draw(
+                40,
+                20,
+                TreeView {
+                    badges: Some(&badges),
+                    matcher,
+                    cursor: usize::MAX,
+                    ..bare(&tree, &rows, &marks)
+                },
+            )
+            .backend()
+            .buffer()
+            .clone()
+        };
+        let plain = draw_with(None);
+        let searched = draw_with(Some(&matcher));
+
+        for path in MATCHED {
+            let (_, mut want) = icon_and_name(&plain, &tree, &rows, path);
+            for cell in &mut want[..2] {
+                cell.modifier |= Modifier::REVERSED;
+            }
+            let (_, name) = icon_and_name(&searched, &tree, &rows, path);
+            assert_eq!(name, want, "{path}");
+        }
+    }
+
+    #[test]
+    fn a_match_on_the_cursor_row_is_a_gap_in_the_bar() {
+        let (tree, rows, badges) = matched_fixture();
+        let marks = Marks::default();
+        let matcher = first_two_letters();
+
+        for path in MATCHED {
+            let (y, _, name) = name_cells(&tree, &rows, path);
+            let terminal = draw(
+                40,
+                20,
+                TreeView {
+                    badges: Some(&badges),
+                    matcher: Some(&matcher),
+                    cursor: usize::from(y),
+                    ..bare(&tree, &rows, &marks)
+                },
+            );
+            let buffer = terminal.backend().buffer();
+
+            let gap = name.start..name.start + 2;
+            for x in 0..40 {
+                assert_eq!(
+                    buffer[(x, y)].modifier.contains(Modifier::REVERSED),
+                    !gap.contains(&x),
+                    "{path} at x={x}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_match_stays_reverse_video_while_its_row_ripples() {
+        let (tree, rows, badges) = matched_fixture();
+        let marks = Marks::default();
+        let matcher = first_two_letters();
+        let touches = folded_touches(&[call(
+            "c1",
+            "modified.rs",
+            test_fs::NOW_MS,
+            Phase::Started,
+            ActivityKind::Write,
+        )]);
+        let (y, _, name) = name_cells(&tree, &rows, "modified.rs");
+        let match_cells_at = |ms, cursor| {
+            let terminal = draw(
+                40,
+                20,
+                TreeView {
+                    badges: Some(&badges),
+                    matcher: Some(&matcher),
+                    touches: Some(&touches),
+                    now: test_fs::now() + Duration::from_millis(ms),
+                    cursor,
+                    ..bare(&tree, &rows, &marks)
+                },
+            );
+            let buffer = terminal.backend().buffer();
+            [name.start, name.start + 1].map(|x| buffer[(x, y)].clone())
+        };
+        let reversed = |cell: &ratatui::buffer::Cell| cell.modifier.contains(Modifier::REVERSED);
+
+        let mut colours = Vec::new();
+        for ms in (0..=1_000).step_by(50) {
+            let match_cells = match_cells_at(ms, usize::MAX);
+            assert!(match_cells.iter().all(reversed), "{ms}ms: {match_cells:?}");
+            colours.extend(match_cells.map(|cell| cell.fg));
+
+            let under_cursor = match_cells_at(ms, usize::from(y));
+            assert!(
+                !under_cursor.iter().any(reversed),
+                "{ms}ms under the cursor: {under_cursor:?}"
+            );
+        }
+
+        assert!(
+            colours.contains(&Color::LightYellow),
+            "the light never crossed the match: {colours:?}"
+        );
+    }
+
+    #[test]
+    fn a_denied_flash_keeps_the_match() {
+        let (tree, rows, badges) = matched_fixture();
+        let marks = Marks::default();
+        let matcher = first_two_letters();
+        let flash = Path::new(test_fs::ROOT).join("modified.rs");
+        let (y, _, name) = name_cells(&tree, &rows, "modified.rs");
+
+        let terminal = draw(
+            40,
+            20,
+            TreeView {
+                badges: Some(&badges),
+                matcher: Some(&matcher),
+                flash: vec![flash.as_path()],
+                cursor: usize::MAX,
+                ..bare(&tree, &rows, &marks)
+            },
+        );
+        let buffer = terminal.backend().buffer();
+
+        let matched_columns = name.start..name.start + 2;
+        for x in 0..40 {
+            let cell = &buffer[(x, y)];
+            assert_eq!(Some(cell.fg), theme::GUARD_FLASH.fg, "x={x}");
+            assert_eq!(Some(cell.bg), theme::GUARD_FLASH.bg, "x={x}");
+            assert_eq!(
+                cell.modifier.contains(Modifier::REVERSED),
+                matched_columns.contains(&x),
+                "x={x}"
+            );
+        }
+    }
+
+    #[test]
+    fn highlights_a_match_on_an_edited_name() {
+        let (tree, rows, badges) = badged_fixture();
+        let marks = Marks::default();
+        let matcher = Matcher::new("mod", Syntax::Literal).unwrap();
+        let y = usize::from(row_y(&tree, &rows, "modified.rs"));
+        let snapshot = |cursor| {
+            let terminal = draw(
+                40,
+                3,
+                TreeView {
+                    offset: y - 1,
+                    cursor,
+                    badges: Some(&badges),
+                    matcher: Some(&matcher),
+                    ..bare(&tree, &rows, &marks)
+                },
+            );
+            format!("{:?}", terminal.backend().buffer())
+        };
+
+        insta::assert_snapshot!("highlights_a_match_on_an_edited_name", snapshot(usize::MAX));
+        insta::assert_snapshot!(
+            "highlights_a_match_on_an_edited_name_under_the_cursor",
+            snapshot(y)
+        );
     }
 
     #[test]

@@ -16,6 +16,8 @@ Every colour is an ANSI slot, such as `Color::Cyan`, so the terminal's theme dra
 - **Styles:** `ACCENT`, the one accent `Color`, and the `Style` consts that follow it
   through `BRANCH_DIRTY`. Each style names its role, such as `FOLDER`, `GHOST`, `MUTED`,
   `SEARCH_MATCH`, `DIFF_HUNK` and `GUARDED`.
+- **Search match:** `SEARCH_MATCH` is patched over the name's own style, so a match keeps
+  its name's colours.
 - **Feed glyphs:** a feed line's kind glyph takes `WORKING` while its call runs, `ERROR`
   when the call failed or was denied, and otherwise the `badge_color` of the badge the
   call left. A call that left no badge, such as a search, takes the default text colour.

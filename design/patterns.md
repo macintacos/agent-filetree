@@ -122,7 +122,9 @@ Each key is in the accent, and `any key closes` sits in the bottom border.
 ## Prompts
 
 `ui/search.rs`, `ui/grep.rs` and `ui/jump.rs` draw the search, grep and jump prompts.
-Today a name search's match is black on yellow.
+`name_spans` in `ui/tree_view.rs` draws a name search's match: reverse video over the
+name's own colours, which stays while the row ripples. On the cursor row the cursor
+inverts it, so it draws un-reversed, a gap in the reversed bar.
 
 ## Footer
 

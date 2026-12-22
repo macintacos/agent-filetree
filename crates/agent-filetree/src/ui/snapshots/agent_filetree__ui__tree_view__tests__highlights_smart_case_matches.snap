@@ -123,7 +123,7 @@ Buffer {
         x: 38, y: 15, fg: Reset, bg: Reset, underline: Reset, modifier: NONE,
         x: 39, y: 15, fg: Yellow, bg: Reset, underline: Reset, modifier: NONE,
         x: 0, y: 16, fg: Reset, bg: Reset, underline: Reset, modifier: NONE,
-        x: 2, y: 16, fg: Black, bg: Yellow, underline: Reset, modifier: NONE,
+        x: 2, y: 16, fg: Reset, bg: Reset, underline: Reset, modifier: REVERSED,
         x: 8, y: 16, fg: Reset, bg: Reset, underline: Reset, modifier: NONE,
         x: 23, y: 16, fg: DarkGray, bg: Reset, underline: Reset, modifier: NONE,
         x: 27, y: 16, fg: Reset, bg: Reset, underline: Reset, modifier: NONE,
