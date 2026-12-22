@@ -91,10 +91,10 @@ the subagent's type. _Avoid_: Thread, track
 the call, where a rail is drawn. Rails share the third when more subagents work at once.
 _Avoid_: Column, swimlane
 
-**Cursor band**: The background a cursor row draws on, a tenth of the way from the
-terminal's background to its text colour, worked out from the colours the terminal reports
-at start-up. Without them the row draws in reverse video. _Avoid_: Highlight, selection,
-cursor bar
+**Cursor band**: The background a cursor row and the title row's hovered toggle draw on, a
+tenth of the way from the terminal's background to its text colour, worked out from the
+colours the terminal reports at start-up. Without them both draw in reverse video.
+_Avoid_: Highlight, selection, cursor bar
 
 **Inspect**: The view, in the preview's place, that shows the details of the call under
 the feed's cursor, then the current git diff of its first file or folder. _Avoid_: Details
@@ -122,6 +122,9 @@ the connection state. _Avoid_: Header, title bar
 
 **Toggle**: One of the six clickable glyphs in the title row, which runs a key action and
 shows its state. _Avoid_: Button
+
+**Tip**: The text under the title row that says what a click on the toggle under the
+pointer does, and the keys that do the same. _Avoid_: Tooltip, hint
 
 **Branch row**: The row showing the root's branch or detached HEAD, its commits ahead of
 and behind its upstream, the count of changed entries, and the agent's newest `git` or

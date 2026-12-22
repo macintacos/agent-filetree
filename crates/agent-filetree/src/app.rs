@@ -248,7 +248,7 @@ impl App {
         self.time_zone = time_zone;
     }
 
-    /// What every cursor row draws on; `None` draws it in reverse video.
+    /// What every cursor row and the hovered toggle draw on; `None` draws them in reverse video.
     pub fn cursor_band(&self) -> Option<&CursorBand> {
         self.cursor_band.as_ref()
     }
@@ -484,14 +484,20 @@ pub enum Flow {
     Quit,
 }
 
-/// A key press clears the notice and goes to `flow_for_key`; a resize redraws, asking again for
-/// a shown diff its pager drew to the old width; anything else, mouse events included (the loop
-/// sends those to `flow_for_mouse`), is ignored.
+/// A key press clears the hovered toggle's tip and the notice, and goes to `flow_for_key`; losing
+/// focus clears the tip alone; a resize redraws, asking again for a shown diff its pager drew to
+/// the old width; anything else, mouse events included (the loop sends those to
+/// `flow_for_mouse`), is ignored.
 pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
     match input {
         Event::Key(key) if key.kind == KeyEventKind::Press => {
-            clearing_notice(app, |app| flow_for_key(app, key, fs))
+            let tip_flow = app.move_pointer(None);
+            match clearing_notice(app, |app| flow_for_key(app, key, fs)) {
+                Flow::Continue => tip_flow,
+                flow => flow,
+            }
         }
+        Event::FocusLost => app.move_pointer(None),
         Event::Resize(..) => {
             app.refresh_diff();
             Flow::Redraw

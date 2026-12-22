@@ -34,6 +34,7 @@ use ratatui::widgets::Paragraph;
 use ratatui_image::{FilterType, Resize, StatefulImage};
 
 use crate::app::{self, App, MAX_MARKS, Notice, Region};
+use crate::ui::cursor_row::draw_cursor_row;
 use crate::ui::feed::{FeedCursor, FeedView, LineContext};
 use crate::ui::inspect::InspectView;
 use crate::ui::preview_view::PreviewView;
@@ -51,12 +52,13 @@ use crate::ui::tree_view::TreeView;
 ///   inspect in the preview's place while it is open.
 /// - The `?`, `g/` or `zi` palette, when open, over everything between the branch row and the
 ///   footer.
+/// - The hovered toggle's tip, over whatever is on the row under the title row.
 ///
 /// Records the page sizes scrolling needs with `App::set_viewport`, `App::set_feed_viewport`,
 /// `App::set_preview_viewport`, `App::set_inspect_viewport`, `App::set_help_viewport`,
 /// `App::set_grep_viewport` and `App::set_jump_viewport`, and the tree area and the area of the
 /// preview, or of inspect in its place, with `App::set_areas`, and the toggles' area with
-/// `App::set_toggle_area`, so clicks and the wheel know what they hit.
+/// `App::set_toggle_area`, so clicks, the wheel and hovering know what they hit.
 pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     let [title_row, branch, body, footer] = Layout::vertical([
         Constraint::Length(1),
@@ -116,6 +118,11 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     }
 
     draw_palette(frame, app, body);
+
+    // Last, because outside a repo the tree or a palette has already drawn on this row.
+    if let Some(row) = branch.rows().chain(body.rows()).next() {
+        toggles::draw_tip(frame, app, row);
+    }
 }
 
 /// Draws the open palette over `area`, `?`, else `g/`, else `zi`, with the terminal cursor in
@@ -224,7 +231,8 @@ fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
     );
 
     // Kitty sends a picture once, into its first cell; an overlay drawn over that cell would
-    // swallow it, so the picture waits until no overlay is open.
+    // swallow it, so the picture waits until no overlay is open. The hovered toggle's tip covers
+    // only the frame's top border.
     if !app.is_palette_open()
         && let Some(image) = app.preview_image()
     {
@@ -289,8 +297,8 @@ fn split(area: Rect, position: PreviewPosition) -> [Rect; 2] {
 const TOGGLE_GAP: u16 = 2;
 
 /// The root's name, the toggles, then the session and connection right-aligned; those are left
-/// out whole when they don't fit, and then the name is cut to keep the toggles. Records the
-/// toggles' area with `App::set_toggle_area`.
+/// out whole when they don't fit, and then the name is cut to keep the toggles. The hovered toggle
+/// is marked as a cursor row is. Records the toggles' area with `App::set_toggle_area`.
 fn draw_title_row(frame: &mut Frame, app: &mut App, area: Rect) {
     // tests/it/lifecycle.rs waits for this name as its first-frame signal.
     let name = Span::raw(root_name(app.root()));
@@ -305,7 +313,7 @@ fn draw_title_row(frame: &mut Frame, app: &mut App, area: Rect) {
     ])
     .areas(area);
 
-    draw_root_name(frame, name, app.glyphs(), name_area);
+    draw_cut(frame, name, app.glyphs(), name_area);
 
     frame.render_widget(strip, strip_area);
     app.set_toggle_area(strip_area);
@@ -314,19 +322,23 @@ fn draw_title_row(frame: &mut Frame, app: &mut App, area: Rect) {
     if labels.width() <= usize::from(labels_area.width) {
         frame.render_widget(labels.right_aligned(), labels_area);
     }
+
+    if let Some((_, cells)) = app.hovered_toggle() {
+        draw_cursor_row(frame.buffer_mut(), cells, app.cursor_band());
+    }
 }
 
-/// Draws `name` in `area`, its last cell the ellipsis when the name is too wide.
-fn draw_root_name(frame: &mut Frame, name: Span, glyphs: &Glyphs, area: Rect) {
-    if name.width() <= usize::from(area.width) {
-        frame.render_widget(name, area);
+/// Draws `text` in `area`, its last cell the ellipsis when the text is too wide.
+fn draw_cut(frame: &mut Frame, text: Span, glyphs: &Glyphs, area: Rect) {
+    if text.width() <= usize::from(area.width) {
+        frame.render_widget(text, area);
         return;
     }
 
     // One cell short, so the ellipsis never covers half of a two-cell character.
-    let [cut_name_area, ellipsis_area] =
+    let [cut_text_area, ellipsis_area] =
         Layout::horizontal([Constraint::Fill(1), Constraint::Length(1)]).areas(area);
-    frame.render_widget(name, cut_name_area);
+    frame.render_widget(text, cut_text_area);
     frame.render_widget(glyphs.ellipsis, ellipsis_area);
 }
 
@@ -606,7 +618,7 @@ mod tests {
 
     use agent_filetree::preview::{Content, Outcome, Picture, PreviewDone, PreviewKind};
     use image::{DynamicImage, Rgb, RgbImage};
-    use ratatui::style::Color;
+    use ratatui::style::{Color, Modifier};
     use ratatui::text::Line;
     use ratatui_image::picker::{Picker, ProtocolType};
 
@@ -1537,10 +1549,14 @@ mod tests {
 
     /// The title row's cells, trailing blanks included.
     fn title_row(terminal: &Terminal<TestBackend>) -> String {
+        row_text(terminal, 0)
+    }
+
+    /// The cells of row `y`, trailing blanks included.
+    fn row_text(terminal: &Terminal<TestBackend>, y: u16) -> String {
         let buffer = terminal.backend().buffer();
-        buffer.content()[..usize::from(buffer.area.width)]
-            .iter()
-            .map(ratatui::buffer::Cell::symbol)
+        (0..buffer.area.width)
+            .map(|x| buffer[(x, y)].symbol())
             .collect()
     }
 
@@ -1551,15 +1567,196 @@ mod tests {
 
     /// Clicks `row` in the column the fixture app's title row draws `toggle`'s glyph in.
     fn click_under_toggle(app: &mut App, toggle: Toggle, row: u16) -> Flow {
+        mouse_under_toggle(app, MouseEventKind::Down(MouseButton::Left), toggle, row)
+    }
+
+    /// Moves the pointer onto the cell the fixture app's title row draws `toggle`'s glyph in. The
+    /// app must have been drawn once, which is when it learns where its toggles are.
+    fn hover_toggle(app: &mut App, toggle: Toggle) -> Flow {
+        mouse_under_toggle(app, MouseEventKind::Moved, toggle, 0)
+    }
+
+    /// Sends `kind` at `row` in the column the fixture app's title row draws `toggle`'s glyph in.
+    fn mouse_under_toggle(app: &mut App, kind: MouseEventKind, toggle: Toggle, row: u16) -> Flow {
         let index = Toggle::ALL.iter().position(|&t| t == toggle).unwrap();
         let column = 16 + Toggle::CELLS * u16::try_from(index).unwrap();
-        let click = MouseEvent {
-            kind: MouseEventKind::Down(MouseButton::Left),
+        mouse_at(app, kind, column, row)
+    }
+
+    fn mouse_at(app: &mut App, kind: MouseEventKind, column: u16, row: u16) -> Flow {
+        let event = MouseEvent {
+            kind,
             column,
             row,
             modifiers: KeyModifiers::NONE,
         };
-        flow_for_mouse(app, click, &test_fs::fixture_fs(), Instant::now())
+        flow_for_mouse(app, event, &test_fs::fixture_fs(), Instant::now())
+    }
+
+    #[test]
+    fn a_tip_takes_the_row_under_the_title_row() {
+        let on_main = || in_repo(Head::Branch("main".into()), None, 0);
+        for (name, mut app, width) in [
+            ("tip_in_a_repo_at_48", on_main(), 48),
+            ("tip_in_a_repo_at_84", on_main(), 84),
+            ("tip_outside_a_repo_at_48", typed(""), 48),
+            ("tip_outside_a_repo_at_84", typed(""), 84),
+        ] {
+            render_sized(&mut app, width, 5);
+            hover_toggle(&mut app, Toggle::AutoCollapse);
+
+            insta::assert_snapshot!(name, render_sized(&mut app, width, 5).backend());
+        }
+    }
+
+    #[test]
+    fn a_tip_wider_than_the_pane_is_cut() {
+        let mut app = typed("");
+        render_at(&mut app, 30);
+        hover_toggle(&mut app, Toggle::AutoCollapse);
+
+        assert_eq!(
+            row_text(&render_at(&mut app, 30), 1),
+            "close folders the agent opene~"
+        );
+    }
+
+    #[test]
+    fn the_hovered_toggle_draws_on_the_band_or_in_reverse_video() {
+        let mut app = typed("");
+        render_at(&mut app, 84);
+        hover_toggle(&mut app, Toggle::Folds);
+
+        let terminal = render_at(&mut app, 84);
+        let buffer = terminal.backend().buffer();
+        let reversed: Vec<u16> = (0..84)
+            .filter(|&x| buffer[(x, 0)].modifier.contains(Modifier::REVERSED))
+            .collect();
+        assert_eq!(reversed, [18, 19]);
+
+        app.set_cursor_band(Some(van_helsing_band()));
+        let terminal = render_at(&mut app, 84);
+        let on_band: Vec<u16> = (0..84)
+            .filter(|&x| band_rows(&terminal, x).contains(&0))
+            .collect();
+        assert_eq!(on_band, [18, 19]);
+    }
+
+    #[test]
+    fn a_click_rewords_the_tip_in_place() {
+        let mut app = typed("");
+        render_at(&mut app, 84);
+        hover_toggle(&mut app, Toggle::Sort);
+        let indent = " ".repeat(16);
+        assert_eq!(
+            row_text(&render_at(&mut app, 84), 1).trim_end(),
+            format!("{indent}sort: name -> git (og)")
+        );
+
+        click_toggle(&mut app, Toggle::Sort);
+
+        assert_eq!(
+            row_text(&render_at(&mut app, 84), 1).trim_end(),
+            format!("{indent}sort: git -> modified (om)")
+        );
+    }
+
+    #[test]
+    fn an_auto_reveal_rewords_the_folds_tip() {
+        let mut app = typed("zMzA");
+        render_at(&mut app, 84);
+        hover_toggle(&mut app, Toggle::Folds);
+        assert_eq!(
+            row_text(&render_at(&mut app, 84), 1).trim(),
+            "expand every folder (zR)"
+        );
+
+        auto_reveal(&mut app);
+
+        assert_eq!(
+            row_text(&render_at(&mut app, 84), 1).trim(),
+            "collapse every folder (zM)"
+        );
+    }
+
+    #[test]
+    fn a_tip_clears_when_the_pointer_leaves_and_on_any_key() {
+        type Clear = fn(&mut App) -> Flow;
+        fn press_key(app: &mut App, code: KeyCode) -> Flow {
+            let key = Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
+            flow_for_input(app, &key, &test_fs::fixture_fs())
+        }
+        let clears: [(&str, Clear); 3] = [
+            ("leaving", |app| {
+                mouse_under_toggle(app, MouseEventKind::Moved, Toggle::Folds, 3)
+            }),
+            ("j", |app| press_key(app, KeyCode::Char('j'))),
+            ("F12", |app| press_key(app, KeyCode::F(12))),
+        ];
+
+        for (name, clear) in clears {
+            assert_clears_tip(name, clear);
+        }
+
+        let mut app = typed("");
+        render_at(&mut app, 84);
+        assert_eq!(press_key(&mut app, KeyCode::F(12)), Flow::Continue);
+    }
+
+    #[test]
+    fn a_tip_clears_when_the_pane_loses_focus() {
+        let lose_focus =
+            |app: &mut App| flow_for_input(app, &Event::FocusLost, &test_fs::fixture_fs());
+
+        assert_clears_tip("focus loss", lose_focus);
+
+        let mut app = typed("");
+        render_at(&mut app, 84);
+        assert_eq!(lose_focus(&mut app), Flow::Continue);
+    }
+
+    /// Asserts that `clear` takes a shown tip away and brings back the branch row it covered.
+    #[track_caller]
+    fn assert_clears_tip(name: &str, clear: impl Fn(&mut App) -> Flow) {
+        let mut app = in_repo(Head::Branch("main".into()), None, 0);
+        let branch_row = row_text(&render_at(&mut app, 84), 1);
+        hover_toggle(&mut app, Toggle::Folds);
+        assert_ne!(row_text(&render_at(&mut app, 84), 1), branch_row, "{name}");
+
+        assert_eq!(clear(&mut app), Flow::Redraw, "{name}");
+
+        assert_eq!(row_text(&render_at(&mut app, 84), 1), branch_row, "{name}");
+    }
+
+    #[test]
+    fn a_tip_shows_over_every_prompt_and_palette() {
+        for opening_keys in ["?", "/", "g/", "g/x<CR>", "zi"] {
+            let mut app = typed(opening_keys);
+            render_at(&mut app, 84);
+            hover_toggle(&mut app, Toggle::Sort);
+
+            assert_eq!(
+                row_text(&render_at(&mut app, 84), 1).trim(),
+                "sort: name -> git (og)",
+                "{opening_keys}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_tip_draws_in_a_pane_of_any_size() {
+        for mut app in [in_repo(Head::Branch("main".into()), None, 0), typed("")] {
+            for (width, height) in (1..=40).flat_map(|w| (1..=5).map(move |h| (w, h))) {
+                render_sized(&mut app, width, height);
+
+                // The strip moves and is clipped as the pane narrows, so try every column.
+                for column in 0..width {
+                    if mouse_at(&mut app, MouseEventKind::Moved, column, 0) == Flow::Redraw {
+                        render_sized(&mut app, width, height);
+                    }
+                }
+            }
+        }
     }
 
     /// Asserts that a click on `toggle` and a press of `key` take two apps from `start` to
@@ -1710,24 +1907,30 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_folds_toggle_follows_an_auto_reveal_and_an_auto_collapse() {
+    /// Has the agent read `docs/config.md`, which opens the folders above it.
+    fn auto_reveal(app: &mut App) {
         let fs = test_fs::fixture_fs();
-        let mut app = typed("zMzA");
-        let folds_glyph = |app: &mut App| title_row(&render_at(app, 84)).chars().nth(18);
-        assert_eq!(folds_glyph(&mut app), Some('+'));
-
         let touch = Followed::Activity(vec![Activity {
             paths: vec![Path::new(test_fs::ROOT).join("docs/config.md")],
             at: test_fs::NOW_MS - 500,
             ..test_fs::activity("call_1", Kind::Read, Phase::Succeeded)
         }]);
         for followed in [session(Some("ses_a")), touch] {
-            flow_for_event(&mut app, AppEvent::Followed(followed), &fs);
+            flow_for_event(app, AppEvent::Followed(followed), &fs);
         }
         app.advance(test_fs::now(), &fs);
+    }
+
+    #[test]
+    fn the_folds_toggle_follows_an_auto_reveal_and_an_auto_collapse() {
+        let mut app = typed("zMzA");
+        let folds_glyph = |app: &mut App| title_row(&render_at(app, 84)).chars().nth(18);
+        assert_eq!(folds_glyph(&mut app), Some('+'));
+
+        auto_reveal(&mut app);
         assert_eq!(folds_glyph(&mut app), Some('-'));
 
+        let fs = test_fs::fixture_fs();
         app.advance(test_fs::now() + Duration::from_secs(60), &fs);
         assert_eq!(folds_glyph(&mut app), Some('+'));
     }

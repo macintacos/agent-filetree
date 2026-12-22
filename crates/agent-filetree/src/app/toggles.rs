@@ -43,7 +43,7 @@ impl Toggle {
     pub const CELLS: u16 = 2;
 
     /// The key action a click runs now.
-    pub(super) fn action(self, app: &App) -> &'static Action {
+    pub fn action(self, app: &App) -> &'static Action {
         match self {
             Toggle::Sort => match app.tree.sort() {
                 SortOrder::Name => &SORT_BY_GIT_STATUS,

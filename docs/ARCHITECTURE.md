@@ -361,10 +361,11 @@ lines.
 The theme tokens live in the library's `src/theme.rs`: the palette, the glyph sets, a
 glyph per activity kind, the badge glyphs, a colour per badge, the touched glyph and the
 ghost row's styles. Every view draws its colours and glyphs from them. `CursorBand`, also
-there, works out a cursor row's background and text colours from the terminal's own; `App`
-holds it, and `draw_cursor_row` in `src/ui/cursor_row.rs` draws every view's cursor row
-with it, or in reverse video when there is none. The tree view, `src/ui/tree_view.rs`,
-draws only the rows on screen, so a large tree scrolls at the same cost as a small one.
+there, works out the background and text colours of a cursor row and the title row's
+hovered toggle from the terminal's own; `App` holds it, and `draw_cursor_row` in
+`src/ui/cursor_row.rs` draws every view's cursor row and the hovered toggle with it, or in
+reverse video when there is none. The tree view, `src/ui/tree_view.rs`, draws only the
+rows on screen, so a large tree scrolls at the same cost as a small one.
 
 `ui::draw` hands the tree view the shown family's badges (`App::shown_family`), and the
 view adds a rightmost Badge column and draws a badged row's icon and name in its badge's
@@ -419,14 +420,17 @@ which `App::marks()` exposes to the tree view and the footer. `App::picked_paths
 the marked paths, or the cursor row's when nothing is marked, to `src/app/context.rs`,
 `src/app/guard.rs` and `src/app/yank.rs`. `src/app/yank.rs` fills `App::take_clipboard`,
 which the loop writes as OSC 52 through `src/clipboard.rs`. `main.rs` turns mouse capture
-on, and every restore path, normal exit and the panic hook in `logging.rs`, turns it off.
-The loop routes `Event::Mouse` to `app::flow_for_mouse` with its clock and every other
-input to `flow_for_input`; `ui::draw` records the areas it hit-tests with
-`App::set_areas`, and the title row's toggles with `App::set_toggle_area`.
+and focus reporting on, and every restore path, normal exit and the panic hook in
+`logging.rs`, turns both off. The loop routes `Event::Mouse` to `app::flow_for_mouse` with
+its clock and every other input to `flow_for_input`; `ui::draw` records the areas it
+hit-tests with `App::set_areas`, and the title row's toggles with `App::set_toggle_area`.
 `flow_for_mouse` tests the toggles' area before it ignores clicks under a prompt or a
 palette, and runs a clicked toggle's action through the dispatch a key press takes.
 `src/app/toggles.rs` holds what each toggle runs and the `toggle_details` action, and
-`src/ui/toggles.rs` draws the toggles. `src/app/context.rs` queues a `ContextJob` that
+`src/ui/toggles.rs` draws the toggles. `Mouse` in `src/app/mouse.rs` keeps the pointer's
+last position until a key press or until the terminal reports that the pane lost focus. A
+move redraws only when the hovered toggle changes. `draw_tip` in `src/ui/toggles.rs` words
+that toggle's tip at each draw. `src/app/context.rs` queues a `ContextJob` that
 `event_loop::spawn_context` starts both sinks and returns `ContextSinks`, which routes
 each job by the agent watch `main.rs::spawn_follower` sets whenever the pane's Focus
 changes agent. For OpenCode, `opencode::send_context` debounces the job and puts or
@@ -465,10 +469,10 @@ background and ANSI slots 0–15, and `src/terminal_colours.rs` reads the replie
 200 ms. The request ends with DA1 (Primary Device Attributes), a query every terminal
 answers, so its reply ends the read early. `main.rs` doesn't ask when stdin or stdout
 isn't a terminal, or when `NO_COLOR` is set. Without an answer for every colour there is
-no cursor band, and cursor rows draw in reverse video. `main.rs` asks before the image
-query for two reasons. If it asked after, a late DA1 reply to the image query could end
-the colour read early. Asking first also lets the image query drop colour replies that
-arrive just after the colour read stops.
+no cursor band, and cursor rows and the hovered toggle draw in reverse video. `main.rs`
+asks before the image query for two reasons. If it asked after, a late DA1 reply to the
+image query could end the colour read early. Asking first also lets the image query drop
+colour replies that arrive just after the colour read stops.
 
 Diffs: a node the tree's git status marks changed opens in its git diff against HEAD.
 `PreviewKind::opening` decides from that status alone, with no git call of its own. The

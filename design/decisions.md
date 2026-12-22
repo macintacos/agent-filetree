@@ -6,6 +6,45 @@ people who maintain its design direction.*
 Each entry records one design pick: what was asked, what was compared, what won, and why.
 Add new entries at the top, dated.
 
+## 2026-12-22: The title row's hover tips
+
+- **Asked:** what the 2026-12-09 entry "Toggles in the title row, one palette for keys,
+  grep and jump", below, leaves open about the hover tips (EXC-2624). These were picked
+  while planning the change, with no mockup.
+- **Compared:**
+  - **Several keys**, when a user binds more than one to what a click does: the tip shows
+    all of them, or only the first.
+  - **Wording**, for the toggles other than sort: what a click does, or the toggle's name
+    and state.
+  - **Outside a git repository**, where there is no branch row: the tip covers the row
+    under the title row, or the tree moves down to make room.
+  - **A tip against the pane's right edge**, when a click changes its length: its start
+    moves so the new wording fits, or it stays put.
+  - **After a key clears the tip:** the next pointer move brings it back, or only leaving
+    the toggle and returning does.
+- **Won:**
+  - **Several keys:** all of them, joined by spaces as the `?` palette joins them. An
+    unbound toggle's tip has no parentheses.
+  - **Wording:** what a click does, such as `expand every folder (zR)`,
+    `close folders the agent opened (zA)` and `hide the preview (P)`.
+  - **Outside a git repository:** the tip covers the row, even when that row is an open
+    palette's filter line, where the filter's text cursor still shows, or the top border
+    of a preview beside the tree.
+  - **Against the right edge:** the tip's start moves, by at most the change in its
+    length: one cell for auto-collapse at 48 columns.
+  - **After a key:** the next move brings the tip back, even within the same toggle.
+- **Why:**
+  - **Several keys:** EXC-2624 asks for the toggle's keys, and by default what a click
+    does has one.
+  - **Wording:** the 2026-12-09 entry asks for what a click does from the toggle's state
+    now.
+  - **Outside a git repository:** the cover lasts only while the pointer rests on a
+    toggle, and any key clears it, so typing always uncovers the filter line.
+  - **Against the right edge:** "never moves" in the 2026-12-09 entry is about following
+    the pointer and animating, and the tip does neither.
+  - **After a key:** bringing the tip back only after the pointer leaves the toggle would
+    need the companion to remember which toggle a key dismissed.
+
 ## 2026-12-22: The cursor band
 
 - **Asked:** what "Toggles in the title row, one palette for keys, grep and jump", below,

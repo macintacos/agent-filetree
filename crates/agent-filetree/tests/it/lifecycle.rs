@@ -23,6 +23,8 @@ use crate::support::{FakeOpenCode, FakeReporter, assert_secret_absent};
 
 const LEAVE_ALTERNATE_SCREEN: &str = "\x1b[?1049l";
 const DISABLE_MOUSE: &str = "\x1b[?1000l";
+const ENABLE_FOCUS: &str = "\x1b[?1004h";
+const DISABLE_FOCUS: &str = "\x1b[?1004l";
 /// The title row shows the root directory's name once the first frame is drawn.
 const ROOT_NAME: &str = "tree-root";
 /// A file in the root, which the tree lists.
@@ -261,6 +263,8 @@ fn assert_quits_and_restores(mut companion: Companion, quit: impl FnOnce(&mut Co
     assert!(status.success(), "{status:?}");
     assert!(companion.text().contains(LEAVE_ALTERNATE_SCREEN));
     assert!(companion.text().contains(DISABLE_MOUSE));
+    assert!(companion.text().contains(ENABLE_FOCUS));
+    assert!(companion.text().contains(DISABLE_FOCUS));
 }
 
 fn assert_exits_cleanly_after_hangup(mut companion: Companion, quit: impl FnOnce(&mut Companion)) {
@@ -435,11 +439,15 @@ fn restores_the_terminal_after_a_forced_panic() {
     let mouse_released = text
         .find(DISABLE_MOUSE)
         .expect("mouse capture not released");
+    let focus_released = text
+        .find(DISABLE_FOCUS)
+        .expect("focus reporting not released");
     let panicked = text
         .find("AGENT_FILETREE_TEST_PANIC is set")
         .expect("panic message missing");
     assert!(restored < panicked, "{text:?}");
     assert!(mouse_released < panicked, "{text:?}");
+    assert!(focus_released < panicked, "{text:?}");
     let log = companion.log();
     assert!(log.contains("AGENT_FILETREE_TEST_PANIC is set"), "{log}");
 }
@@ -523,6 +531,26 @@ fn a_ctrl_click_on_a_tree_row_marks_it() {
     let (row, column) = cursor_before(&companion.text(), ROOT_FILE);
     companion.press(format!("\x1b[<16;{column};{row}M\x1b[<16;{column};{row}m").as_bytes());
     companion.wait_for("marked");
+    companion.press(b"q");
+    assert!(companion.wait_for_exit(Duration::from_secs(2)).success());
+}
+
+#[test]
+fn a_toggles_tip_shows_under_the_pointer_and_clears_on_focus_loss() {
+    // This terminal never answers the colour query, so both reports also pass the late-reply filter.
+    let mut companion = Companion::start(&[], &[]);
+    companion.wait_for(ROOT_FILE);
+
+    // 1-based: the sort toggle follows the root's name and two blank cells.
+    let column = ROOT_NAME.len() + 3;
+    companion.press(format!("\x1b[<35;{column};1M").as_bytes());
+    companion.wait_for("sort:");
+
+    // The tip covered the tree's first row, which only a redraw writes again.
+    companion.output.clear();
+    companion.press(b"\x1b[O");
+    companion.wait_for("folder");
+
     companion.press(b"q");
     assert!(companion.wait_for_exit(Duration::from_secs(2)).success());
 }

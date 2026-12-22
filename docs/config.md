@@ -202,9 +202,11 @@ unmarks the row, and a Shift-click extends the range to it, though the terminal 
 Shift-click for its own selection. A second click on the same row within 500 ms opens it,
 as `l` does. The wheel scrolls the tree, the preview or inspect, whichever is under the
 pointer, three rows a turn. A click on [a toggle](keys.md#the-mouse) in the title row, the
-companion's top row, runs its key's action. The toggles also work while a search prompt or
-a palette is open, and leave it open; the mouse does nothing else there. To select text in
-the pane anyway, hold Shift while dragging in most terminals, or Option in iTerm2.
+companion's top row, runs its key's action. Resting the pointer on one shows what a click
+does and the keys that do the same. The toggles and their tips also work while a search
+prompt or a palette is open, and a click leaves it open; the mouse does nothing else
+there. To select text in the pane anyway, hold Shift while dragging in most terminals, or
+Option in iTerm2.
 
 `a` sends the marked paths, or else the cursor row's, to the focused session, OpenCode or
 Claude Code, as context the agent sees on its next turn, and `A` removes it. For Claude

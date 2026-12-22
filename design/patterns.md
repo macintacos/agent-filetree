@@ -59,6 +59,14 @@ what a click does: collapse all while a folder directly under the root is open, 
 expand all. The other four show on or off, and an off one is dark grey. Every other glyph
 takes the default text colour.
 
+`draw_tip` in `ui/toggles.rs` draws the hovered toggle's tip, such as
+`sort: name → git (og)`: what a click does, then the keys that do the same. The tip takes
+the whole branch row, or outside a git repository the first row under the title row, over
+whatever is there. The tip starts under its toggle, or only as far left as it must to fit.
+A tip wider than the pane is cut with the ellipsis. It takes the default text colour and
+never animates. Its words come from the toggle's state and the keymap at each draw, so a
+click rewords it. The hovered toggle's two cells draw on the cursor band.
+
 ## Branch row
 
 `ui.rs` draws the branch row under the title row, in a git repository. It shows the branch

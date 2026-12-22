@@ -59,7 +59,7 @@ support is post-MVP ([EXC-2501](https://linear.app/macintacos/issue/EXC-2501)) (
 | **deferred** | F18 | Follow work | Same via client / **adapted** | post-MVP ([EXC-2503](https://linear.app/macintacos/issue/EXC-2503)) |
 | **adapted** | F19 | Selection as context | OpenCode's instructions entry; Claude Code's context file and mod section / **adapted** | EXC-2492, EXC-2586 |
 | **deferred** | F20 | `@path` reveal | Same from SSE / **adapted** | post-MVP ([EXC-2507](https://linear.app/macintacos/issue/EXC-2507)) |
-| **adapted**: tree rows and the title row's toggles take clicks, and the wheel scrolls | F21 | Mouse selection | **adapted** | EXC-2475, [EXC-2622](https://linear.app/macintacos/issue/EXC-2622) |
+| **adapted**: tree rows and the title row's toggles take clicks, resting the pointer on a toggle shows its tip, and the wheel scrolls | F21 | Mouse selection | **adapted** | EXC-2475, [EXC-2622](https://linear.app/macintacos/issue/EXC-2622), [EXC-2624](https://linear.app/macintacos/issue/EXC-2624) |
 | **done** | F22 | Keyboard marking | Own key handling / **same** | EXC-2475 |
 | **done** | F23 | Clearing marks | **same** | EXC-2475 |
 | **adapted** | F24 | Shading and cursor mark | Cursor row bold on a soft band from the terminal's own colours, or in reverse video when it doesn't report them / **adapted** | EXC-2475, [EXC-2623](https://linear.app/macintacos/issue/EXC-2623) |

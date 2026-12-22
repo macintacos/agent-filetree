@@ -1,9 +1,13 @@
-//! The title row's toggles: a glyph each for the state it is in.
+//! The title row's toggles: a glyph each for the state it is in, and the hovered one's tip.
 
 use agent_filetree::theme::{self, Switch};
 use agent_filetree::tree::SortOrder;
+use ratatui::Frame;
+use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
+use ratatui::widgets::Clear;
 
+use super::{draw_cut, saturate};
 use crate::app::{App, Toggle};
 
 /// Each toggle's glyph, blank-padded to [`Toggle::CELLS`], in the order of [`Toggle::ALL`]; a
@@ -43,13 +47,115 @@ fn switch(glyphs: &Switch, is_on: bool) -> Span<'static> {
     }
 }
 
+/// Draws the hovered toggle's tip in `row`'s place: from under the toggle, or from as far left of
+/// it as the tip needs to fit. A tip wider than the row is cut. Draws nothing while no toggle is
+/// hovered.
+pub(super) fn draw_tip(frame: &mut Frame, app: &App, row: Rect) {
+    let Some((toggle, cells)) = app.hovered_toggle() else {
+        return;
+    };
+    let text = Span::raw(tip(app, toggle));
+    let width = saturate(text.width()).min(row.width);
+    let area = Rect {
+        x: cells.x.min(row.right() - width),
+        width,
+        ..row
+    };
+
+    frame.render_widget(Clear, row);
+    draw_cut(frame, text, app.glyphs(), area);
+}
+
+/// What a click on `toggle` does now, then its keys in parentheses when it has any.
+fn tip(app: &App, toggle: Toggle) -> String {
+    let arrow = app.glyphs().link_arrow;
+    let click_effect = match toggle {
+        Toggle::Sort => match app.tree().sort() {
+            SortOrder::Name => format!("sort: name {arrow} git"),
+            SortOrder::GitStatus => format!("sort: git {arrow} modified"),
+            SortOrder::Modified => format!("sort: modified {arrow} name"),
+        },
+        Toggle::Folds if app.tree().has_open_folder() => "collapse every folder".to_owned(),
+        Toggle::Folds => "expand every folder".to_owned(),
+        Toggle::AutoCollapse if app.is_auto_collapse_on() => {
+            "keep folders the agent opened".to_owned()
+        }
+        Toggle::AutoCollapse => "close folders the agent opened".to_owned(),
+        Toggle::Preview => show_or_hide("the preview", app.is_preview_visible()),
+        Toggle::Feed => show_or_hide("the feed", app.is_feed_shown()),
+        Toggle::Details => show_or_hide("size, lines and modified", app.are_details_shown()),
+    };
+
+    let keys: Vec<String> = app
+        .keymap()
+        .keys(toggle.action(app))
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    if keys.is_empty() {
+        click_effect
+    } else {
+        format!("{click_effect} ({})", keys.join(" "))
+    }
+}
+
+fn show_or_hide(what: &str, is_shown: bool) -> String {
+    let verb = if is_shown { "hide" } else { "show" };
+    format!("{verb} {what}")
+}
+
 #[cfg(test)]
 mod tests {
     use agent_filetree::theme::{GlyphSet, Toggles};
     use ratatui::style::Color;
 
+    use super::tip;
+    use crate::app::Toggle;
     use crate::test_fs;
-    use crate::ui::tests::{app_with_glyphs, press, render_sized};
+    use crate::ui::tests::{app_with_config, app_with_glyphs, press, render_sized};
+
+    #[test]
+    fn a_tip_says_what_a_click_does_now_and_its_keys() {
+        for (keys, toggle, expected) in [
+            ("", Toggle::Sort, "sort: name → git (og)"),
+            ("og", Toggle::Sort, "sort: git → modified (om)"),
+            ("om", Toggle::Sort, "sort: modified → name (on)"),
+            ("zM", Toggle::Folds, "expand every folder (zR)"),
+            ("", Toggle::Folds, "collapse every folder (zM)"),
+            (
+                "",
+                Toggle::AutoCollapse,
+                "close folders the agent opened (zA)",
+            ),
+            (
+                "zA",
+                Toggle::AutoCollapse,
+                "keep folders the agent opened (zA)",
+            ),
+            ("P", Toggle::Preview, "hide the preview (P)"),
+            ("", Toggle::Preview, "show the preview (P)"),
+            ("", Toggle::Feed, "hide the feed (F)"),
+            ("F", Toggle::Feed, "show the feed (F)"),
+            ("", Toggle::Details, "hide size, lines and modified (I)"),
+            ("I", Toggle::Details, "show size, lines and modified (I)"),
+        ] {
+            let mut app = app_with_glyphs(test_fs::fixture(), GlyphSet::Plain, "");
+            press(&mut app, keys);
+
+            assert_eq!(tip(&app, toggle), expected, "{toggle:?} after {keys:?}");
+        }
+    }
+
+    #[test]
+    fn a_tip_shows_rebound_keys_and_none_when_unbound() {
+        let app = app_with_config(
+            test_fs::fixture(),
+            "[keymap]\nsort_by_git_status = [\"og\", \"gs\"]\ntoggle_feed = []\n",
+        );
+
+        assert_eq!(tip(&app, Toggle::Sort), "sort: name -> git (og gs)");
+        assert_eq!(tip(&app, Toggle::Feed), "hide the feed");
+    }
 
     #[test]
     fn each_state_draws_its_own_glyph_in_every_set() {
