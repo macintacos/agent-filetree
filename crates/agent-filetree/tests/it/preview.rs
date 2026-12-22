@@ -36,6 +36,15 @@ fn reader(git_pager: Option<&str>) -> DiffReader {
     DiffReader::new(config(git_pager))
 }
 
+/// Reads diffs drawn through `git_pager` on a clock that never advances, so a slow draw is
+/// never named.
+fn frozen_reader(git_pager: &str) -> DiffReader {
+    DiffReader::new(DiffConfig {
+        now: frozen,
+        ..config(Some(git_pager))
+    })
+}
+
 /// Reads diffs with no user config and no pager.
 fn built_in() -> DiffReader {
     reader(Some("cat"))
@@ -521,9 +530,9 @@ fn diff_job(path: &Path, reading: Reading) -> PreviewJob {
 #[test]
 fn opening_a_diff_again_runs_its_pager_again() {
     let (_repo, readme, flag, command) = flag_pager();
-    let (previewer, done) = Previewer::spawn(Duration::from_millis(1), reader(Some(&command)));
+    let (previewer, done) = Previewer::spawn(Duration::from_millis(1), frozen_reader(&command));
     previewer.submit(diff_job(&readme, Reading::Open));
-    next(&done);
+    loaded(&done);
 
     fs::write(&flag, "light").unwrap();
     previewer.submit(diff_job(&readme, Reading::Open));
@@ -538,7 +547,7 @@ fn opening_a_diff_again_runs_its_pager_again() {
 #[test]
 fn a_refresh_of_an_unchanged_diff_reuses_its_last_draw() {
     let (_repo, readme, flag, command) = flag_pager();
-    let (previewer, done) = Previewer::spawn(Duration::from_millis(1), reader(Some(&command)));
+    let (previewer, done) = Previewer::spawn(Duration::from_millis(1), frozen_reader(&command));
     previewer.submit(diff_job(&readme, Reading::Open));
     let opened = loaded(&done);
 
