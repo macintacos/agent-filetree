@@ -1,0 +1,16 @@
+---
+source: crates/agent-filetree/src/ui/grep.rs
+expression: draw(&mut app).backend()
+---
+"agent-filetree  N - a p F I                                 "
+"g/e                                            200+ hits  rg"
+" README.md:1: e                                             "
+" README.md:2: e                                             "
+" README.md:3: e                                             "
+" README.md:4: e                                             "
+" README.md:5: e                                             "
+" README.md:6: e                                             "
+" README.md:7: e                                             "
+" README.md:8: e                                             "
+"only the first 200 hits are shown                           "
+"?                                                           "

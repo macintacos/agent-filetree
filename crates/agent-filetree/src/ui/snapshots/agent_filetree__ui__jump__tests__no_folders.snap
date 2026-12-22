@@ -1,0 +1,16 @@
+---
+source: crates/agent-filetree/src/ui/jump.rs
+expression: "draw_frame(&[], 0, 60, 12).backend()"
+---
+"agent-filetree  N - a p F I                                 "
+"zi                                            recent folders"
+"no recent folders                                           "
+"                                                            "
+"                                                            "
+"                                                            "
+"                                                            "
+"                                                            "
+"                                                            "
+"                                                            "
+"                                                            "
+"?                                                           "

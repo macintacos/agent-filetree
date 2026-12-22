@@ -1,13 +1,16 @@
-//! The `zi` picker: a list of recent folders whose pick re-roots the tree.
+//! The `zi` palette, the jump picker: recent folders, which typing filters and whose pick
+//! re-roots the tree.
 
 use std::path::PathBuf;
 
 use agent_filetree::keymap::Action;
 use agent_filetree::recent::{Ranking, RecentFolder, RecentJob};
 use agent_filetree::tree::Fs;
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::KeyEvent;
 
-use super::navigate::{DOWN, UP};
+use super::palette::List;
+use super::prompt::{self, Edit, Prompt};
+use super::view::View;
 use super::{App, Flow};
 
 const JUMP: Action = Action {
@@ -19,28 +22,76 @@ const JUMP: Action = Action {
 /// The key actions this module performs.
 pub(super) const ACTIONS: &[&Action] = &[&JUMP];
 
-/// The open picker: its folders (`None` while ranking) and the selected row.
-#[derive(Debug, Default)]
+/// The open `zi` palette: its folders (`None` while ranking), its filter line, which always has
+/// focus, and the view over the folders that match it.
+#[derive(Debug)]
 pub struct Jump {
     folders: Option<Vec<RecentFolder>>,
-    cursor: usize,
+    filter: Prompt,
+    view: View,
 }
 
 impl Jump {
-    /// The folders to offer, or `None` while they are being ranked.
+    fn new() -> Self {
+        Self {
+            folders: None,
+            filter: empty_filter(),
+            view: View::new(),
+        }
+    }
+
+    /// Every folder, before the filter, or `None` while they are being ranked.
     pub fn folders(&self) -> Option<&[RecentFolder]> {
         self.folders.as_deref()
     }
 
+    pub fn filter(&self) -> &Prompt {
+        &self.filter
+    }
+
+    /// The cursor's index into the matching folders.
     pub fn cursor(&self) -> usize {
-        self.cursor
+        self.view.cursor()
+    }
+
+    pub fn offset(&self) -> usize {
+        self.view.offset()
+    }
+
+    /// The folders whose label the filter finds, in the order the cursor indexes them; none
+    /// while they are being ranked.
+    pub fn matching(&self) -> impl Iterator<Item = &RecentFolder> {
+        self.folders
+            .iter()
+            .flatten()
+            .filter(|folder| self.filter.query().admits(&folder.label))
+    }
+
+    /// The matching folders, as the shared keys move over them.
+    fn palette_list(&mut self) -> List<'_> {
+        let len = self.matching().count();
+        List::new(&mut self.view, len)
     }
 }
 
+/// A focused filter with no text.
+fn empty_filter() -> Prompt {
+    let mut filter = Prompt::default();
+    filter.open();
+    filter
+}
+
 impl App {
-    /// The open picker.
+    /// The open `zi` palette.
     pub fn jump(&self) -> Option<&Jump> {
         self.jump.as_ref()
+    }
+
+    /// Records how many folders the palette shows, scrolling so its cursor stays on screen.
+    pub fn set_jump_viewport(&mut self, rows: usize) {
+        if let Some(jump) = &mut self.jump {
+            jump.palette_list().set_height(rows);
+        }
     }
 
     /// The recent-folder work asked for since the last call.
@@ -49,13 +100,13 @@ impl App {
     }
 }
 
-/// Opens the picker and asks for its folders when `action` is the jump action.
+/// Opens the palette and asks for its folders when `action` is the jump action.
 pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
     if action != &JUMP {
         return None;
     }
 
-    app.jump = Some(Jump::default());
+    app.jump = Some(Jump::new());
     app.recent_jobs.push(RecentJob::Rank {
         root: app.root().to_path_buf(),
     });
@@ -63,48 +114,36 @@ pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
     Some(Flow::Redraw)
 }
 
-/// Moves the selection, picks, or closes the picker; every other key does nothing.
-///
-/// `down` and `up` follow the keymap's single-key bindings; `<Down>`/`<Up>`,
-/// `<C-n>`/`<C-p>`, `<CR>`, `<Esc>`, `<C-c>` and `q` are fixed.
+/// Takes `key` while the palette is open: edits the filter, picks the folder under the cursor,
+/// or moves the cursor on a key the filter has no use for. Clearing an empty filter closes the
+/// palette.
 pub(super) fn type_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
-    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-    let keymap = &app.sections.keymap;
-    let down = keymap.binds_key(&DOWN, key)
-        || matches!(
-            (key.code, ctrl),
-            (KeyCode::Down, _) | (KeyCode::Char('n'), true)
-        );
-    let up = keymap.binds_key(&UP, key)
-        || matches!(
-            (key.code, ctrl),
-            (KeyCode::Up, _) | (KeyCode::Char('p'), true)
-        );
-    let close = matches!(
-        (key.code, ctrl),
-        (KeyCode::Esc, _) | (KeyCode::Char('q'), false) | (KeyCode::Char('c'), true)
-    );
-
     let Some(jump) = &mut app.jump else {
         return Flow::Continue;
     };
-    let folder_count = jump.folders.as_ref().map_or(0, Vec::len);
-    if down {
-        jump.cursor = (jump.cursor + 1).min(folder_count.saturating_sub(1));
-    } else if up {
-        jump.cursor = jump.cursor.saturating_sub(1);
-    } else if close {
-        app.jump = None;
-    } else if key.code == KeyCode::Enter {
-        let Some(folder) = jump.folders.as_ref().and_then(|f| f.get(jump.cursor)) else {
-            return Flow::Continue;
-        };
-        let dir = folder.path.clone();
-        app.jump = None;
-        pick(app, dir, fs);
-    } else {
-        return Flow::Continue;
+
+    match prompt::type_text(&mut jump.filter, key) {
+        Edit::Changed => {}
+        Edit::Cleared if jump.filter.text().is_empty() => {
+            app.jump = None;
+            return Flow::Redraw;
+        }
+        Edit::Cleared => jump.filter = empty_filter(),
+        Edit::Submitted => {
+            let Some(folder) = jump.matching().nth(jump.cursor()) else {
+                return Flow::Continue;
+            };
+            let dir = folder.path.clone();
+            app.jump = None;
+            pick(app, dir, fs);
+            return Flow::Redraw;
+        }
+        Edit::FolderToggled | Edit::Ignored => {
+            let moved = jump.palette_list().step(&app.sections.keymap, key);
+            return if moved { Flow::Redraw } else { Flow::Continue };
+        }
     }
+    jump.palette_list().move_to_first();
 
     Flow::Redraw
 }
@@ -120,7 +159,7 @@ fn pick(app: &mut App, dir: PathBuf, fs: &impl Fs) {
     app.recent_jobs.push(RecentJob::Record(dir));
 }
 
-/// Fills the picker still ranking for the shown root; any other ranking is stale and dropped.
+/// Fills the palette still ranking for the shown root; any other ranking is stale and dropped.
 pub(super) fn ranked(app: &mut App, ranking: Ranking) -> Flow {
     let root_matches = ranking.root == app.root();
     let Some(jump) = &mut app.jump else {
@@ -131,17 +170,13 @@ pub(super) fn ranked(app: &mut App, ranking: Ranking) -> Flow {
     }
 
     jump.folders = Some(ranking.folders);
-    jump.cursor = 0;
 
     Flow::Redraw
 }
 
 #[cfg(test)]
 mod tests {
-    use std::num::NonZeroUsize;
     use std::path::Path;
-
-    use agent_filetree::grep::{Grepped, Hit, Hits, Tool};
 
     use super::*;
     use crate::app::tests::{app, app_with_config, feed};
@@ -228,7 +263,7 @@ mod tests {
         let mut app = app();
         feed(&mut app, "zi", &fs);
         rank(&mut app, &[CRATES, OTHER]);
-        feed(&mut app, "j", &fs);
+        feed(&mut app, "<Down>", &fs);
 
         rank(&mut app, &[OTHER]);
 
@@ -237,48 +272,118 @@ mod tests {
         assert_eq!(jump.cursor(), 1);
     }
 
-    #[test]
-    fn the_selection_moves_and_clamps_at_both_ends() {
-        let fs = test_fs::fixture_fs();
-        for (down, up) in [("j", "k"), ("<Down>", "<Up>"), ("<C-n>", "<C-p>")] {
-            let mut app = app();
-            feed(&mut app, "zi", &fs);
-            rank(&mut app, &[CRATES, OTHER, ROOT]);
-
-            feed(&mut app, &format!("{down}{down}{down}"), &fs);
-            assert_eq!(app.jump().unwrap().cursor(), 2, "{down}");
-
-            feed(&mut app, &format!("{up}{up}{up}"), &fs);
-            assert_eq!(app.jump().unwrap().cursor(), 0, "{up}");
-        }
+    /// The paths of the folders the open palette's filter finds, in order.
+    fn matched(app: &App) -> Vec<&Path> {
+        let jump = app.jump().unwrap();
+        jump.matching()
+            .map(|folder| folder.path.as_path())
+            .collect()
     }
 
     #[test]
-    fn a_remapped_down_key_moves_the_selection() {
+    fn typing_filters_the_folders() {
         let fs = test_fs::fixture_fs();
-        let mut app = app_with_config("[keymap]\ndown = [\"s\"]\n");
+        let mut app = app();
         feed(&mut app, "zi", &fs);
+        rank(&mut app, &[CRATES, OTHER, ROOT]);
+        feed(&mut app, "<Down><Down>", &fs);
+
+        let flow = feed(&mut app, "agent", &fs);
+
+        assert_eq!(flow, Flow::Redraw);
+        assert_eq!(matched(&app), [Path::new(CRATES), Path::new(ROOT)]);
+        assert_eq!(app.jump().unwrap().cursor(), 0);
+
+        feed(&mut app, "<Esc>other", &fs);
+
+        assert_eq!(matched(&app), [Path::new(OTHER)]);
+
+        feed(&mut app, "<Esc>Other", &fs);
+
+        assert_eq!(matched(&app), [] as [&Path; 0]);
+    }
+
+    #[test]
+    fn enter_jumps_to_the_filtered_folder() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        feed(&mut app, "zi", &fs);
+        rank(&mut app, &[OTHER, CRATES]);
+
+        feed(&mut app, "crates<CR>", &fs);
+
+        assert!(app.jump().is_none());
+        assert_eq!(app.root(), Path::new(CRATES));
+    }
+
+    #[test]
+    fn a_ranking_that_lands_after_typing_is_filtered() {
+        let mut app = app();
+        feed(&mut app, "ziother", &test_fs::fixture_fs());
+        assert_eq!(matched(&app), [] as [&Path; 0]);
+
         rank(&mut app, &[CRATES, OTHER]);
 
-        feed(&mut app, "s", &fs);
-
-        assert_eq!(app.jump().unwrap().cursor(), 1);
+        assert_eq!(matched(&app), [Path::new(OTHER)]);
     }
 
     #[test]
-    fn esc_ctrl_c_and_q_close_without_re_rooting() {
+    fn letters_are_text_and_fixed_keys_move() {
         let fs = test_fs::fixture_fs();
-        for key in ["<Esc>", "<C-c>", "q"] {
+        let mut app = app_with_config("[keymap]\ndown = [\"j\", \"<C-t>\"]\n");
+        feed(&mut app, "zi", &fs);
+        rank(&mut app, &[CRATES, OTHER, ROOT]);
+
+        for (down, up) in [("<Down>", "<Up>"), ("<C-n>", "<C-p>"), ("<C-t>", "<Up>")] {
+            feed(&mut app, &down.repeat(3), &fs);
+            assert_eq!(app.jump().unwrap().cursor(), 2, "{down}");
+
+            feed(&mut app, &up.repeat(3), &fs);
+            assert_eq!(app.jump().unwrap().cursor(), 0, "{up}");
+        }
+
+        feed(&mut app, "jkq", &fs);
+
+        assert_eq!(app.jump().unwrap().filter().text(), "jkq");
+    }
+
+    #[test]
+    fn escape_clears_the_filter_then_closes() {
+        let fs = test_fs::fixture_fs();
+        for key in ["<Esc>", "<C-c>"] {
             let mut app = app();
             feed(&mut app, "zi", &fs);
-            rank(&mut app, &[CRATES]);
+            rank(&mut app, &[CRATES, OTHER]);
+            feed(&mut app, "other", &fs);
 
-            let flow = feed(&mut app, key, &fs);
+            assert_eq!(feed(&mut app, key, &fs), Flow::Redraw, "{key}");
+            let filter = app.jump().unwrap().filter();
+            assert_eq!((filter.text(), filter.is_open()), ("", true), "{key}");
+            assert_eq!(matched(&app).len(), 2, "{key}");
 
-            assert_eq!(flow, Flow::Redraw, "{key}");
+            assert_eq!(feed(&mut app, key, &fs), Flow::Redraw, "{key}");
             assert!(app.jump().is_none(), "{key}");
             assert_eq!(app.root(), Path::new(ROOT), "{key}");
         }
+
+        let mut app = app();
+        feed(&mut app, "zi<BS>", &fs);
+        assert!(app.jump().is_none());
+    }
+
+    #[test]
+    fn enter_with_no_match_does_nothing() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        feed(&mut app, "zi", &fs);
+        rank(&mut app, &[CRATES]);
+        feed(&mut app, "zzz", &fs);
+
+        let flow = feed(&mut app, "<CR>", &fs);
+
+        assert_eq!(flow, Flow::Continue);
+        assert!(app.jump().is_some());
+        assert_eq!(app.root(), Path::new(ROOT));
     }
 
     #[test]
@@ -292,7 +397,7 @@ mod tests {
         app.take_recent_jobs();
         rank(&mut app, &[OTHER, CRATES]);
 
-        let flow = feed(&mut app, "j<CR>", &fs);
+        let flow = feed(&mut app, "<Down><CR>", &fs);
 
         assert_eq!(flow, Flow::Redraw);
         assert!(app.jump().is_none());
@@ -304,41 +409,6 @@ mod tests {
             app.take_recent_jobs(),
             [RecentJob::Record(PathBuf::from(CRATES))]
         );
-    }
-
-    #[test]
-    fn the_picker_opened_over_a_hits_list_takes_the_keys_and_its_pick_ends_the_search() {
-        let fs = test_fs::fixture_fs();
-        let mut app = app();
-        feed(&mut app, "g/a<CR>", &fs);
-        let job = app.take_grep_job().unwrap();
-        let hit = |relative: &str| Hit {
-            path: Path::new(ROOT).join(relative),
-            line: NonZeroUsize::MIN,
-            snippet: "a".to_owned(),
-        };
-        let grepped = Grepped {
-            generation: job.generation,
-            outcome: Ok(Hits {
-                tool: Tool::Rg,
-                hits: vec![hit("README.md"), hit("Cargo.toml")],
-                more: false,
-            }),
-        };
-        flow_for_event(&mut app, AppEvent::Grepped(grepped), &fs);
-        feed(&mut app, "zi", &fs);
-        rank(&mut app, &[OTHER, CRATES]);
-
-        feed(&mut app, "j", &fs);
-
-        assert_eq!(app.jump().unwrap().cursor(), 1);
-        assert_eq!(app.grep().list().unwrap().cursor(), 0);
-
-        feed(&mut app, "<CR>", &fs);
-
-        assert_eq!(app.root(), Path::new(CRATES));
-        assert!(!app.grep().is_active());
-        assert!(job.cancel.is_cancelled());
     }
 
     #[test]

@@ -1,11 +1,11 @@
 use std::env;
 use std::ffi::OsStr;
 use std::fs;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use agent_filetree::grep::{GrepError, GrepJob, Grepper, Hits, LIMIT, Tool, run};
+use agent_filetree::grep::{GrepError, GrepJob, Grepper, Hits, LIMIT, Progress, Tool, run};
 use agent_filetree::search::Syntax;
 use agent_filetree::tree::CancelToken;
 use tempfile::TempDir;
@@ -50,9 +50,12 @@ fn job(root: &Path, query: &str, syntax: Syntax) -> GrepJob {
 
 #[track_caller]
 fn grep(root: &Path, query: &str, syntax: Syntax, path: &TempDir) -> Hits {
-    run(&job(root, query, syntax), path.path().as_os_str(), &|| {
-        false
-    })
+    run(
+        &job(root, query, syntax),
+        path.path().as_os_str(),
+        &|| false,
+        &mut |_| {},
+    )
     .expect("an unstopped search returns")
     .expect("the search succeeds")
 }
@@ -159,6 +162,7 @@ fn falls_back_from_rg_to_git_grep_to_grep() {
         &job(repo.path(), "hello", Syntax::Literal),
         empty.path().as_os_str(),
         &|| false,
+        &mut |_| {},
     );
     assert_eq!(outcome, Some(Err(GrepError::NoTool)));
 }
@@ -173,9 +177,54 @@ fn a_missing_folder_is_named_rather_than_searched() {
         &job(&gone, "x", Syntax::Literal),
         path.path().as_os_str(),
         &|| false,
+        &mut |_| {},
     );
 
     assert_eq!(outcome, Some(Err(GrepError::MissingFolder(gone))));
+}
+
+#[test]
+fn hits_arrive_before_the_search_ends() {
+    // This `rg` prints its second hit only once `seen` exists, which the first hit's arrival
+    // creates.
+    let path = search_path(&["sleep"]).unwrap();
+    let program = path.path().join("rg");
+    let script = r"#!/bin/sh
+printf './a.txt\0001:first\n'
+tries=0
+while [ ! -e seen ] && [ $tries -lt 500 ]; do
+    sleep 0.01
+    tries=$((tries + 1))
+done
+printf './a.txt\0002:second\n'
+";
+    fs::write(&program, script).unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let (grepper, messages) = Grepper::spawn(path.path().as_os_str().to_owned());
+    let next = || {
+        let message = messages.recv_timeout(Duration::from_secs(10)).unwrap();
+        message.progress
+    };
+
+    grepper.submit(job(root.path(), "x", Syntax::Literal));
+
+    let first = next();
+    assert!(
+        matches!(&first, Progress::Searching(hits) if hits.len() == 1),
+        "{first:?}"
+    );
+    fs::write(root.path().join("seen"), "").unwrap();
+    // A slow machine can pause between the second hit and the tool's exit, sending both hits
+    // as another batch.
+    let last = loop {
+        match next() {
+            Progress::Searching(hits) => assert_eq!(hits.len(), 2),
+            Progress::Done(outcome) => break outcome.unwrap(),
+        }
+    };
+    let file = root.path().join("a.txt");
+    assert_eq!(lines(&last), [(file.clone(), 1), (file, 2)]);
 }
 
 #[test]
@@ -215,6 +264,7 @@ fn a_stopped_search_returns_nothing() {
         &job(repo.path(), "hello", Syntax::Literal),
         path.path().as_os_str(),
         &|| true,
+        &mut |_| {},
     );
 
     assert_eq!(outcome, None);
@@ -235,8 +285,6 @@ fn grepper_tags_results_with_the_jobs_generation() {
 
 #[test]
 fn an_unreadable_folder_does_not_fail_a_search_with_no_hits() {
-    use std::os::unix::fs::PermissionsExt;
-
     let repo = fixture_repo();
     let locked = repo.path().join("locked");
     fs::create_dir(&locked).unwrap();
@@ -253,6 +301,7 @@ fn an_unreadable_folder_does_not_fail_a_search_with_no_hits() {
                 &job(repo.path(), "absent-needle", Syntax::Literal),
                 path.path().as_os_str(),
                 &|| false,
+                &mut |_| {},
             );
             (tool, outcome)
         })
@@ -299,7 +348,7 @@ fn grep_skips_a_fifo() {
     let stopper = cancel.clone();
     std::thread::spawn(move || {
         let stop = || stopper.is_cancelled();
-        let _ = sent.send(run(&searched, path.path().as_os_str(), &stop));
+        let _ = sent.send(run(&searched, path.path().as_os_str(), &stop, &mut |_| {}));
     });
 
     let outcome = received.recv_timeout(Duration::from_secs(5));

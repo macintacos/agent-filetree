@@ -1,19 +1,17 @@
-//! Content search: a `g/` prompt whose query runs through `rg`, `git grep` or `grep` on
-//! `<CR>`, and a quickfix-style list of the hits that holds the keys until it closes.
+//! Content search: the `g/` palette, whose query runs through `rg`, `git grep` or `grep` on
+//! `<CR>`, and whose hits then take the keys until `/` returns to the query or it closes.
 
 use std::path::Path;
 
-use agent_filetree::grep::{GrepError, GrepJob, Grepped, Hit, Hits};
-use agent_filetree::keymap::{Action, Fired};
+use agent_filetree::grep::{GrepJob, Grepped, Hit, Hits, Progress};
+use agent_filetree::keymap::{Action, Pending};
 use agent_filetree::tree::{CancelToken, Fs};
-use crossterm::event::KeyEvent;
+use crossterm::event::{KeyCode, KeyEvent};
 
-use super::marks::CLEAR_MARKS;
-use super::navigate::{CLOSE_NODE, OPEN};
-use super::preview::SWITCH_REGION;
+use super::palette::{List, Pressed};
 use super::prompt::{self, Edit, Prompt, Query};
 use super::view::View;
-use super::{App, Flow, QUIT};
+use super::{App, Flow};
 
 const GREP: Action = Action {
     name: "grep",
@@ -24,23 +22,24 @@ const GREP: Action = Action {
 /// The key actions this module performs.
 pub(super) const ACTIONS: &[&Action] = &[&GREP];
 
-/// The `g/` prompt, the search it ran and the list of its hits.
+/// The `g/` palette: its query, the search it ran and the list of its hits.
 #[derive(Debug, Default)]
 pub struct Grep {
+    /// Has the keys while it is open.
     prompt: Prompt,
     /// Tags the current search; a [`Grepped`] with another generation is stale.
     generation: u64,
     cancel: CancelToken,
     /// The search queued for the loop to submit; taken by [`App::take_grep_job`].
     job: Option<GrepJob>,
-    /// Some while the list shows and holds the keys.
+    /// Some once a query has run; it has the keys while the prompt is closed.
     list: Option<HitList>,
 }
 
-/// The hits list: the search's outcome, `None` while it runs, and the list's cursor.
+/// The hits of one search, and the view over them.
 #[derive(Debug)]
 pub struct HitList {
-    outcome: Option<Result<Hits, GrepError>>,
+    progress: Progress,
     view: View,
 }
 
@@ -53,33 +52,33 @@ impl Grep {
         self.list.as_ref()
     }
 
+    /// Whether a query has run; the prompt can still hold the keys.
     pub fn is_list_open(&self) -> bool {
         self.list.is_some()
     }
 
-    /// Whether the footer shows the `g/` line: the prompt or the list is open.
+    /// Whether the palette is open.
     pub fn is_active(&self) -> bool {
         self.prompt.is_open() || self.is_list_open()
-    }
-
-    /// The list's view and its row count, while it shows.
-    pub(super) fn list_view(&mut self) -> Option<(&mut View, usize)> {
-        let list = self.list.as_mut()?;
-        let len = list.hits().len();
-        Some((&mut list.view, len))
     }
 }
 
 impl HitList {
-    pub fn outcome(&self) -> Option<&Result<Hits, GrepError>> {
-        self.outcome.as_ref()
+    pub fn progress(&self) -> &Progress {
+        &self.progress
     }
 
     pub fn hits(&self) -> &[Hit] {
-        match &self.outcome {
-            Some(Ok(hits)) => &hits.hits,
-            _ => &[],
+        match &self.progress {
+            Progress::Searching(hits) | Progress::Done(Ok(Hits { hits, .. })) => hits,
+            Progress::Done(Err(_)) => &[],
         }
+    }
+
+    /// The hits, as the shared keys move over them.
+    fn palette_list(&mut self) -> List<'_> {
+        let len = self.hits().len();
+        List::new(&mut self.view, len)
     }
 
     pub fn cursor(&self) -> usize {
@@ -92,8 +91,8 @@ impl HitList {
 }
 
 /// Performs `action` when it is this module's: drops any search and opens an empty prompt,
-/// taking the keys from the preview so closing the list returns them to the tree, where `open`
-/// revealed the hit.
+/// taking the keys from the preview so closing the palette returns them to the tree, where
+/// `<CR>` revealed the hit.
 pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
     if action != &GREP {
         return None;
@@ -105,17 +104,31 @@ pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
     Some(Flow::Redraw)
 }
 
-/// Edits the open prompt as `/` does; `<CR>` on a valid query runs it and opens the list.
-pub(super) fn type_key(app: &mut App, key: &KeyEvent) -> Flow {
+/// Takes `key` while the palette is open.
+pub(super) fn type_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
+    if app.grep.prompt.is_open() {
+        type_in_query(app, key)
+    } else {
+        type_over_hits(app, key, fs)
+    }
+}
+
+/// Edits the query as `/` does. `<CR>` runs a valid one and hands the keys to its hits; clearing
+/// a typed query drops its options and hits too, and clearing an empty one closes the palette.
+fn type_in_query(app: &mut App, key: &KeyEvent) -> Flow {
     match prompt::edit(&mut app.grep.prompt, key, &app.sections.keymap) {
         Edit::Changed => {}
         Edit::FolderToggled => {
             let folder = app.folder_under_cursor();
             app.grep.prompt.toggle_folder(folder);
         }
-        Edit::Cleared => app.clear_grep(),
+        Edit::Cleared if app.grep.prompt.text().is_empty() => app.clear_grep(),
+        Edit::Cleared => {
+            app.clear_grep();
+            app.grep.prompt.open();
+        }
         Edit::Submitted => match app.grep.prompt.query() {
-            Query::Empty => app.grep.prompt.close(),
+            Query::Empty => app.clear_grep(),
             Query::Invalid => {}
             Query::Valid(_) => app.run_grep(),
         },
@@ -125,22 +138,33 @@ pub(super) fn type_key(app: &mut App, key: &KeyEvent) -> Flow {
     Flow::Redraw
 }
 
-/// Performs `fired` while the list shows: `open` reveals the hit, `quit`, `close_node` and
-/// `clear_marks` close the list, `switch_region` does nothing, and every other action performs
-/// as usual, the Move actions on the list.
-pub(super) fn dispatch(app: &mut App, fired: &Fired, fs: &impl Fs) -> Flow {
-    match fired.action {
-        a if a == &OPEN => app.open_hit(fs),
-        a if a == &QUIT || a == &CLOSE_NODE || a == &CLEAR_MARKS => {
-            app.clear_grep();
-            Flow::Redraw
-        }
-        a if a == &SWITCH_REGION => Flow::Continue,
-        action => app.perform(action, fired.count, fs),
+/// Opens the hit under the cursor on `<CR>`, moves the cursor, returns to the query, starts over
+/// on `grep`'s keys or closes the palette; every other action does nothing.
+fn type_over_hits(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
+    if key.code == KeyCode::Enter {
+        app.pending = Pending::default();
+        return app.open_hit(fs);
     }
+
+    let Some(list) = &mut app.grep.list else {
+        return Flow::Continue;
+    };
+    match list
+        .palette_list()
+        .press(&app.sections.keymap, &mut app.pending, key)
+    {
+        Pressed::Moved => {}
+        Pressed::Filter => app.grep.prompt.open(),
+        Pressed::Close => app.clear_grep(),
+        Pressed::Fired(action) => return perform(app, action).unwrap_or(Flow::Continue),
+        Pressed::Ignored => return Flow::Continue,
+    }
+
+    Flow::Redraw
 }
 
-/// Shows the current search's outcome in the open list; a stale one is dropped.
+/// Shows what the current search has found so far in the open list, leaving the cursor on its
+/// row; a stale search's message is dropped.
 pub(super) fn grepped(app: &mut App, grepped: Grepped) -> Flow {
     if grepped.generation != app.grep.generation {
         return Flow::Continue;
@@ -149,8 +173,8 @@ pub(super) fn grepped(app: &mut App, grepped: Grepped) -> Flow {
         return Flow::Continue;
     };
 
-    list.outcome = Some(grepped.outcome);
-    list.view.move_to(0, list.hits().len());
+    list.progress = grepped.progress;
+    list.view.move_to(list.cursor(), list.hits().len());
 
     Flow::Redraw
 }
@@ -162,8 +186,8 @@ impl App {
 
     /// Records how many rows the list shows, scrolling so its cursor stays on screen.
     pub fn set_grep_viewport(&mut self, rows: usize) {
-        if let Some((view, len)) = self.grep.list_view() {
-            view.set_height(rows, len);
+        if let Some(list) = &mut self.grep.list {
+            list.palette_list().set_height(rows);
         }
     }
 
@@ -172,7 +196,7 @@ impl App {
         self.grep.job.take()
     }
 
-    /// Closes the prompt and the list and drops the query and any search.
+    /// Closes the palette and drops the query, the hits and any search.
     pub(super) fn clear_grep(&mut self) {
         self.grep.cancel.cancel();
         self.grep = Grep {
@@ -200,13 +224,13 @@ impl App {
             cancel: grep.cancel.clone(),
         });
         grep.list = Some(HitList {
-            outcome: None,
+            progress: Progress::Searching(Vec::new()),
             view: View::new(),
         });
     }
 
-    /// Reveals the hit under the list's cursor in the tree and shows it in the preview at its
-    /// line; a hit the tree cannot reveal changes nothing.
+    /// Reveals the hit under the list's cursor in the tree, shows it in the preview at its line
+    /// and closes the palette; a hit the tree cannot reveal changes nothing.
     fn open_hit(&mut self, fs: &impl Fs) -> Flow {
         let Some(list) = &self.grep.list else {
             return Flow::Continue;
@@ -229,13 +253,14 @@ impl App {
         }
         self.refresh_rows(self.tree.find(&path));
         self.show_in_preview(path, Some(line));
+        self.clear_grep();
 
         Flow::Redraw
     }
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+mod tests {
     use std::num::NonZeroUsize;
     use std::sync::Arc;
 
@@ -246,8 +271,8 @@ pub(super) mod tests {
 
     use super::*;
     use crate::app::preview::tests::launched_edit;
-    use crate::app::tests::{app, feed, relative_cursor_path};
-    use crate::app::{AppEvent, Notice, Region, flow_for_event};
+    use crate::app::tests::{app, feed, relative_cursor_path, summary};
+    use crate::app::{AppEvent, Notice, flow_for_event};
     use crate::test_fs::{self, ROOT};
 
     fn hit(relative: &str, line: usize) -> Hit {
@@ -258,16 +283,36 @@ pub(super) mod tests {
         }
     }
 
+    /// Delivers `job`'s last message.
     fn inject(app: &mut App, job: &GrepJob, hits: Vec<Hit>) -> Flow {
+        let hits = Hits {
+            tool: Tool::Rg,
+            hits,
+            more: false,
+        };
+        inject_progress(app, job, Progress::Done(Ok(hits)))
+    }
+
+    fn inject_progress(app: &mut App, job: &GrepJob, progress: Progress) -> Flow {
         let grepped = Grepped {
             generation: job.generation,
-            outcome: Ok(Hits {
-                tool: Tool::Rg,
-                hits,
-                more: false,
-            }),
+            progress,
         };
         flow_for_event(app, AppEvent::Grepped(grepped), &test_fs::fixture_fs())
+    }
+
+    /// An app whose palette lists `hits` after `g/config<CR>`.
+    fn app_with_hits(fs: &test_fs::MemFs, hits: Vec<Hit>) -> App {
+        let mut app = app();
+        feed(&mut app, "g/config<CR>", fs);
+        let job = app.take_grep_job().unwrap();
+        inject(&mut app, &job, hits);
+        app
+    }
+
+    /// An app whose palette lists `docs/config.md:50`, then `README.md:1`.
+    fn app_with_config_hit(fs: &test_fs::MemFs) -> App {
+        app_with_hits(fs, vec![hit("docs/config.md", 50), hit("README.md", 1)])
     }
 
     #[test]
@@ -319,54 +364,145 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_stale_result_is_dropped() {
+    fn a_new_search_stops_the_first_and_drops_its_late_result() {
+        let fs = test_fs::fixture_fs();
+        for keys in ["g/b<CR>", "/b<CR>"] {
+            let mut app = app();
+            feed(&mut app, "g/a<CR>", &fs);
+            let first_job = app.take_grep_job().unwrap();
+
+            feed(&mut app, keys, &fs);
+
+            assert!(first_job.cancel.is_cancelled(), "{keys}");
+            let flow = inject(&mut app, &first_job, vec![hit("README.md", 1)]);
+            assert_eq!(flow, Flow::Continue, "{keys}");
+            assert_eq!(
+                app.grep().list().unwrap().progress(),
+                &Progress::Searching(Vec::new()),
+                "{keys}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_later_batch_keeps_the_cursor() {
         let fs = test_fs::fixture_fs();
         let mut app = app();
         feed(&mut app, "g/a<CR>", &fs);
-        let first = app.take_grep_job().unwrap();
-        feed(&mut app, "g/b<CR>", &fs);
+        let job = app.take_grep_job().unwrap();
+        let hits = |count| (1..=count).map(|n| hit("README.md", n)).collect();
+        let cursor_and_len = |app: &App| {
+            let list = app.grep().list().unwrap();
+            (list.cursor(), list.hits().len())
+        };
+        inject_progress(&mut app, &job, Progress::Searching(hits(3)));
+        feed(&mut app, "jj", &fs);
 
-        let flow = inject(&mut app, &first, vec![hit("README.md", 1)]);
+        inject_progress(&mut app, &job, Progress::Searching(hits(5)));
 
-        assert_eq!(flow, Flow::Continue);
-        assert!(first.cancel.is_cancelled());
-        assert!(app.grep().list().unwrap().outcome().is_none());
+        assert_eq!(cursor_and_len(&app), (2, 5));
+
+        inject(&mut app, &job, hits(1));
+
+        assert_eq!(cursor_and_len(&app), (0, 1));
     }
 
     #[test]
     fn move_keys_move_the_list() {
         let fs = test_fs::fixture_fs();
-        let mut app = app();
-        feed(&mut app, "g/a<CR>", &fs);
-        let job = app.take_grep_job().unwrap();
-        inject(
-            &mut app,
-            &job,
-            (1..=10).map(|n| hit("README.md", n)).collect(),
-        );
+        let mut app = app_with_hits(&fs, (1..=10).map(|n| hit("README.md", n)).collect());
         app.set_grep_viewport(4);
 
-        let mut seen = Vec::new();
-        for keys in ["j", "3j", "G"] {
+        for (keys, cursor) in [
+            ("j", 1),
+            ("3j", 4),
+            ("G", 9),
+            ("<Up>", 8),
+            ("<C-p>", 7),
+            ("<Down>", 8),
+            ("<C-n>", 9),
+        ] {
             feed(&mut app, keys, &fs);
-            seen.push(app.grep().list().unwrap().cursor());
+            assert_eq!(app.grep().list().unwrap().cursor(), cursor, "{keys}");
         }
 
-        assert_eq!(seen, [1, 4, 9]);
         assert_eq!(app.cursor(), 0);
     }
 
     #[test]
-    fn enter_on_a_hit_reveals_the_file_and_opens_the_preview_at_its_line() {
-        let fs = test_fs::fixture_fs();
+    fn a_typed_q_or_question_mark_goes_into_the_query() {
         let mut app = app();
-        feed(&mut app, "g/config<CR>", &fs);
-        let job = app.take_grep_job().unwrap();
-        inject(
-            &mut app,
-            &job,
-            vec![hit("README.md", 1), hit("docs/config.md", 50)],
-        );
+
+        feed(&mut app, "g/q?", &test_fs::fixture_fs());
+
+        assert!(app.grep().prompt().is_open());
+        assert_eq!(app.grep().prompt().text(), "q?");
+    }
+
+    #[test]
+    fn escape_clears_the_query_then_closes() {
+        let fs = test_fs::fixture_fs();
+        for key in ["<Esc>", "<C-c>"] {
+            let mut app = app();
+            feed(&mut app, "g/<C-r>a<CR>", &fs);
+            let job = app.take_grep_job().unwrap();
+            feed(&mut app, "/", &fs);
+
+            feed(&mut app, key, &fs);
+
+            let prompt = app.grep().prompt();
+            assert!(prompt.is_open(), "{key}");
+            assert_eq!(
+                (prompt.text(), prompt.syntax()),
+                ("", Syntax::Literal),
+                "{key}"
+            );
+            assert!(!app.grep().is_list_open(), "{key}");
+            assert!(job.cancel.is_cancelled(), "{key}");
+
+            feed(&mut app, key, &fs);
+
+            assert!(!app.grep().is_active(), "{key}");
+        }
+
+        let mut app = app();
+        feed(&mut app, "g/<BS>", &fs);
+        assert!(!app.grep().is_active());
+    }
+
+    #[test]
+    fn slash_returns_to_the_query_and_keeps_the_hits() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app_with_config_hit(&fs);
+
+        feed(&mut app, "/j", &fs);
+
+        assert!(app.grep().prompt().is_open());
+        assert_eq!(app.grep().prompt().text(), "configj");
+        assert_eq!(app.grep().list().unwrap().hits().len(), 2);
+
+        feed(&mut app, "<CR>", &fs);
+
+        assert_eq!(app.take_grep_job().unwrap().query, "configj");
+    }
+
+    #[test]
+    fn g_slash_over_the_hits_starts_over() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app_with_config_hit(&fs);
+
+        feed(&mut app, "g/", &fs);
+
+        assert!(app.grep().prompt().is_open());
+        assert_eq!(app.grep().prompt().text(), "");
+        assert!(!app.grep().is_list_open());
+    }
+
+    #[test]
+    fn enter_on_a_hit_closes_the_palette_and_shows_the_file() {
+        let fs = test_fs::fixture_fs();
+        let hits = vec![hit("README.md", 1), hit("docs/config.md", 50)];
+        let mut app = app_with_hits(&fs, hits);
 
         feed(&mut app, "j<CR>", &fs);
 
@@ -387,76 +523,77 @@ pub(super) mod tests {
         };
         flow_for_event(&mut app, AppEvent::Previewed(done), &fs);
         assert_eq!(app.preview_cursor(), 49);
-        assert!(app.grep().is_list_open());
+        assert!(!app.grep().is_active());
     }
 
     #[test]
-    fn q_and_h_close_the_list_and_q_does_not_quit() {
+    fn a_hit_the_tree_cannot_reveal_keeps_the_palette_open() {
         let fs = test_fs::fixture_fs();
-        for key in ["q", "h"] {
+        let mut app = app_with_hits(&fs, vec![hit("vanished.rs", 1)]);
+
+        let flow = feed(&mut app, "<CR>", &fs);
+
+        assert_eq!(flow, Flow::Continue);
+        assert!(app.grep().is_list_open());
+        assert!(!app.is_preview_visible());
+    }
+
+    #[test]
+    fn quit_help_and_escape_close_the_hits() {
+        let fs = test_fs::fixture_fs();
+        for keys in ["q", "?", "<C-c>", "<C-x>d", "<Esc>"] {
             let mut app = app();
             feed(&mut app, "g/a<CR>", &fs);
             let job = app.take_grep_job().unwrap();
 
-            let flow = feed(&mut app, key, &fs);
+            let flow = feed(&mut app, keys, &fs);
 
-            assert_eq!(flow, Flow::Redraw, "{key}");
-            assert!(!app.grep().is_list_open(), "{key}");
-            assert!(job.cancel.is_cancelled(), "{key}");
+            assert_eq!(flow, Flow::Redraw, "{keys}");
+            assert!(!app.grep().is_active(), "{keys}");
+            assert!(job.cancel.is_cancelled(), "{keys}");
+            assert!(!app.quit_by_user(), "{keys}");
         }
     }
 
     #[test]
-    fn other_actions_still_perform_while_the_list_shows() {
+    fn other_keys_do_nothing_over_the_hits() {
         let fs = test_fs::fixture_fs();
-        let mut app = app();
-        feed(&mut app, "g/config<CR>", &fs);
-        let job = app.take_grep_job().unwrap();
-        inject(&mut app, &job, vec![hit("docs/config.md", 1)]);
-        feed(&mut app, "<CR>", &fs);
-        assert!(app.is_preview_visible());
+        for keys in ["l", "h", "P", "e", "y", "v", "<Tab>", "zi"] {
+            let mut app = app_with_config_hit(&fs);
+            feed(&mut app, "j", &fs);
+            let before = summary(&app, &Flow::Continue);
 
-        feed(&mut app, "P", &fs);
+            let flow = feed(&mut app, keys, &fs);
 
-        assert!(!app.is_preview_visible());
-        assert!(app.grep().is_list_open());
-    }
-
-    /// An app whose list shows `docs/config.md:50` after `g/config<CR>`.
-    pub(in crate::app) fn app_with_config_hit(fs: &test_fs::MemFs) -> App {
-        let mut app = app();
-        feed(&mut app, "g/config<CR>", fs);
-        let job = app.take_grep_job().unwrap();
-        inject(
-            &mut app,
-            &job,
-            vec![hit("docs/config.md", 50), hit("README.md", 1)],
-        );
-        app
+            assert_eq!(summary(&app, &flow), before, "{keys}");
+            assert_eq!(app.grep().list().unwrap().cursor(), 1, "{keys}");
+        }
     }
 
     #[test]
-    fn enter_on_an_empty_query_closes_the_prompt_without_a_search() {
+    fn enter_on_an_empty_query_closes_the_palette_without_a_search() {
         let fs = test_fs::fixture_fs();
-        let mut app = app();
+        for (mut app, keys) in [
+            (app(), "g/<CR>"),
+            (app_with_config_hit(&fs), "/<BS><BS><BS><BS><BS><BS><CR>"),
+        ] {
+            feed(&mut app, keys, &fs);
 
-        feed(&mut app, "g/<CR>", &fs);
-
-        assert!(!app.grep().is_active());
-        assert!(app.take_grep_job().is_none());
+            assert!(!app.grep().is_active(), "{keys}");
+            assert!(app.take_grep_job().is_none(), "{keys}");
+        }
     }
 
     #[test]
-    fn switch_region_leaves_the_keys_with_the_list() {
+    fn enter_on_a_hit_drops_a_typed_count() {
         let fs = test_fs::fixture_fs();
         let mut app = app_with_config_hit(&fs);
-        feed(&mut app, "<CR>", &fs);
-        assert!(app.is_preview_visible());
 
-        feed(&mut app, "<Tab>j", &fs);
+        feed(&mut app, "3<CR>", &fs);
+        let opened_row = app.cursor();
+        feed(&mut app, "k", &fs);
 
-        assert_eq!(app.active_region(), Region::Tree);
-        assert_eq!(app.grep().list().unwrap().cursor(), 1);
+        assert_eq!(app.cursor(), opened_row - 1);
     }
 
     #[test]

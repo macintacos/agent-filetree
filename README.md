@@ -343,7 +343,7 @@ does, and the action's name, which you use to remap it.
 
 In the companion, the `?` palette lists these keys, `/` filters them, and `<CR>` runs the
 one under the cursor. [docs/keys.md](docs/keys.md) adds the keys outside these tables:
-counts, prompts, the `?` palette, the jump picker, the hits list, the feed and the mouse.
+counts, the search prompt, the `?`, `g/` and `zi` palettes, the feed and the mouse.
 [Key actions](docs/config.md#key-actions) shows how to remap them.
 
 A click on a toggle in the title row does the same as its key: `on`, `og` or `om` for

@@ -48,8 +48,8 @@ support is post-MVP ([EXC-2501](https://linear.app/macintacos/issue/EXC-2501)) (
 | **adapted** | F7 | Colours and accent | Terminal palette as today / **adapted** | EXC-2473, [EXC-2614](https://linear.app/macintacos/issue/EXC-2614); post-MVP ([EXC-2604](https://linear.app/macintacos/issue/EXC-2604)) |
 | **adapted** | F8 | Live outside changes | **adapted** | EXC-2477 |
 | **done** | F9 | Name search | **same** | EXC-2483 |
-| **done** | F10 | Content search | **same** | EXC-2484 |
-| **adapted**: the tree jumps; the agent's move is post-MVP | F11 | `z` jump | `client.session.move` / **adapted** | EXC-2485; post-MVP ([EXC-2503](https://linear.app/macintacos/issue/EXC-2503)) |
+| **adapted**: a palette whose hits fill in while the search runs | F10 | Content search | **same** | EXC-2484, [EXC-2621](https://linear.app/macintacos/issue/EXC-2621) |
+| **adapted**: the tree jumps, from a palette that filters; the agent's move is post-MVP | F11 | `z` jump | `client.session.move` / **adapted** | EXC-2485, [EXC-2621](https://linear.app/macintacos/issue/EXC-2621); post-MVP ([EXC-2503](https://linear.app/macintacos/issue/EXC-2503)) |
 | **adapted**: the branch row ends with the agent's last git call | F12 | Git status and branch row | **same** | EXC-2476, [EXC-2613](https://linear.app/macintacos/issue/EXC-2613) |
 | **adapted**: the agent's last git call shows on the branch row, with no line of its own | F13 | Git/GitHub status line | Same over SSE / **adapted** | EXC-2481, EXC-2460, [EXC-2613](https://linear.app/macintacos/issue/EXC-2613) |
 | **adapted** | F14 | Activity shimmer | SSE, filtered to session family / **adapted** | EXC-2479, [EXC-2608](https://linear.app/macintacos/issue/EXC-2608), [EXC-2609](https://linear.app/macintacos/issue/EXC-2609), [EXC-2610](https://linear.app/macintacos/issue/EXC-2610) |

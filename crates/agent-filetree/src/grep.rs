@@ -21,7 +21,8 @@ pub const LIMIT: usize = 200;
 /// The most characters a snippet keeps.
 const SNIPPET_CHARS: usize = 240;
 
-/// How often a running search checks whether it should stop.
+/// How often a running search checks whether it should stop, and how long its tool must pause
+/// before the hits so far are sent.
 const POLL: Duration = Duration::from_millis(20);
 
 /// The program that ran a search.
@@ -70,7 +71,7 @@ pub enum GrepError {
 /// A request to search the files under `root` for `query`.
 #[derive(Clone, Debug)]
 pub struct GrepJob {
-    /// Tags the [`Grepped`] this job sends.
+    /// Tags every [`Grepped`] this job sends.
     pub generation: u64,
     pub root: PathBuf,
     pub query: String,
@@ -87,7 +88,7 @@ pub struct Hit {
     pub snippet: String,
 }
 
-/// A finished search's hits; `more` is set when it stopped at [`LIMIT`].
+/// The hits a finished search found; `more` is set when it stopped at [`LIMIT`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hits {
     pub tool: Tool,
@@ -95,15 +96,24 @@ pub struct Hits {
     pub more: bool,
 }
 
-/// One job's outcome, or the error that ended it.
+/// How far a search has got.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Progress {
+    /// Every hit so far; a later message can hold fewer, from the next tool.
+    Searching(Vec<Hit>),
+    Done(Result<Hits, GrepError>),
+}
+
+/// How far one job has got; its last message is [`Progress::Done`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Grepped {
     pub generation: u64,
-    pub outcome: Result<Hits, GrepError>,
+    pub progress: Progress,
 }
 
 /// Searches `job.root` with the first tool found on `search_path`; `None` once `stop()` is
-/// true.
+/// true. While the search runs, `found` receives every hit so far whenever the tool pauses
+/// with new ones; a later call can hold fewer, from the next tool.
 ///
 /// # Errors
 ///
@@ -114,13 +124,14 @@ pub fn run(
     job: &GrepJob,
     search_path: &OsStr,
     stop: &dyn Fn() -> bool,
+    found: &mut dyn FnMut(Vec<Hit>),
 ) -> Option<Result<Hits, GrepError>> {
     if !job.root.is_dir() {
         return Some(Err(GrepError::MissingFolder(job.root.clone())));
     }
 
     for tool in [Tool::Rg, Tool::GitGrep, Tool::Grep] {
-        match search(tool, job, search_path, stop) {
+        match search(tool, job, search_path, stop, found) {
             Attempt::Unavailable => {}
             Attempt::Stopped => return None,
             Attempt::Done(outcome) => return Some(outcome),
@@ -141,8 +152,14 @@ enum Attempt {
 }
 
 /// Runs `tool` over `job.root`, reading at most [`LIMIT`] hits and killing it once it has
-/// more or `stop()` is true.
-fn search(tool: Tool, job: &GrepJob, search_path: &OsStr, stop: &dyn Fn() -> bool) -> Attempt {
+/// more or `stop()` is true; `found` is [`run`]'s.
+fn search(
+    tool: Tool,
+    job: &GrepJob,
+    search_path: &OsStr,
+    stop: &dyn Fn() -> bool,
+    found: &mut dyn FnMut(Vec<Hit>),
+) -> Attempt {
     let mut child = match command(tool, search_path)
         .args(argv(tool, &job.query, job.syntax))
         .current_dir(&job.root)
@@ -180,6 +197,7 @@ fn search(tool: Tool, job: &GrepJob, search_path: &OsStr, stop: &dyn Fn() -> boo
         });
 
         let mut hits = Vec::new();
+        let mut sent_count = 0;
         let more = loop {
             if stop() {
                 kill(&mut child);
@@ -196,7 +214,14 @@ fn search(tool: Tool, job: &GrepJob, search_path: &OsStr, stop: &dyn Fn() -> boo
                     }
                     hits.push(hit);
                 }
-                Err(RecvTimeoutError::Timeout) => {}
+                // ponytail: a tool that never pauses for POLL shows its hits only when it ends or
+                // reaches LIMIT; flush on a clock, as `search::walk` does, if that is ever slow.
+                Err(RecvTimeoutError::Timeout) => {
+                    if hits.len() > sent_count {
+                        sent_count = hits.len();
+                        found(hits.clone());
+                    }
+                }
                 Err(RecvTimeoutError::Disconnected) => break false,
             }
         };
@@ -308,6 +333,8 @@ fn argv(tool: Tool, query: &str, syntax: Syntax) -> Vec<String> {
         Tool::Grep => [
             "-r",
             "-I",
+            // Without it, grep holds back hits until its output buffer fills.
+            "--line-buffered",
             "--line-number",
             "--with-filename",
             "--null",
@@ -405,14 +432,19 @@ impl Grepper {
                         continue;
                     }
                     let stop = || shutdown.is_cancelled() || job.cancel.is_cancelled();
-                    let Some(outcome) = run(&job, &search_path, &stop) else {
+                    let grepped = |progress| Grepped {
+                        generation: job.generation,
+                        progress,
+                    };
+                    let mut found = |hits| {
+                        // Fails only once the receiver is gone, which the last send reports.
+                        let _ = results.send(grepped(Progress::Searching(hits)));
+                    };
+
+                    let Some(outcome) = run(&job, &search_path, &stop, &mut found) else {
                         continue;
                     };
-                    let grepped = Grepped {
-                        generation: job.generation,
-                        outcome,
-                    };
-                    if results.send(grepped).is_err() {
+                    if results.send(grepped(Progress::Done(outcome))).is_err() {
                         return;
                     }
                 }
@@ -428,8 +460,8 @@ impl Grepper {
         (grepper, outcomes)
     }
 
-    /// Queues a search; its result arrives on the receiver from [`Grepper::spawn`], unless
-    /// the job is cancelled first.
+    /// Queues a search; its results arrive on the receiver from [`Grepper::spawn`] until its
+    /// [`Progress::Done`], or until the job is cancelled.
     pub fn submit(&self, job: GrepJob) {
         if let Some(jobs) = &self.jobs {
             // Fails only after the worker panicked, when nothing would run it.
@@ -570,6 +602,23 @@ mod tests {
                     assert!(!args.contains(&other), "{tool:?} {syntax:?} {args:?}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn only_grep_needs_line_buffering() {
+        for (tool, buffered) in [
+            (Tool::Rg, false),
+            (Tool::GitGrep, false),
+            (Tool::Grep, true),
+        ] {
+            let args = argv(tool, "q", Syntax::Literal);
+
+            assert_eq!(
+                strings(&args).contains(&"--line-buffered"),
+                buffered,
+                "{tool:?} {args:?}"
+            );
         }
     }
 

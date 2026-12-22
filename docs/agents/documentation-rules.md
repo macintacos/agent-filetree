@@ -113,10 +113,10 @@ change with it. Its pointer file says when and how to edit it.
   changes its default. See [config](references/config.md).
 - **`docs/keys.md`**: the keymap reference, read by users looking up a key and by agents
   adding a key action. It holds every key action under the `?` palette's groups, and the
-  keys of counts, prompts, the `?` palette, pickers, the feed, the mouse and OpenCode's
+  keys of counts, the search prompt, the palettes, the feed, the mouse and OpenCode's
   toggle. A feature that adds or changes a key action changes it alongside
-  `docs/config.md`, and so does one that changes the keys of a prompt, the `?` palette, a
-  picker, list or mode, or the mouse. See [keys](references/keys.md).
+  `docs/config.md`, and so does one that changes the keys of a prompt, a palette, a list
+  or mode, or the mouse. See [keys](references/keys.md).
 - **`docs/parity.md`**: the parity checklist against claude-code-filetree, the Claude Code
   file tree this project ports, read by reviewers and by anyone shipping or changing a
   row. It holds one row per feature and setting, with its final status and owner. A PR
@@ -190,8 +190,9 @@ and a path is reported under the first entry it matches. It gates:
   `crates/agent-filetree/src/preview/ansi.rs`,
   `crates/agent-filetree/src/preview/diff.rs`,
   `crates/agent-filetree/src/ui/preview_view.rs`
-- the keymap, the `?` palette, the title row's toggles, and each feature's keys and config
+- the keymap, the palettes, the title row's toggles, and each feature's keys and config
   section: `crates/agent-filetree/src/keymap.rs`, `crates/agent-filetree/src/ui/help.rs`,
+  `crates/agent-filetree/src/ui/grep.rs`, `crates/agent-filetree/src/ui/jump.rs`,
   `crates/agent-filetree/src/ui/palette.rs`, `crates/agent-filetree/src/ui/toggles.rs`,
   `crates/agent-filetree/src/app.rs`, `crates/agent-filetree/src/app/**`
 

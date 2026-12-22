@@ -29,12 +29,11 @@ use agent_filetree::theme::{self, Glyphs};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Padding, Paragraph};
+use ratatui::widgets::Paragraph;
 use ratatui_image::{FilterType, Resize, StatefulImage};
 
 use crate::app::{self, App, MAX_MARKS, Notice, Region};
 use crate::ui::feed::{FeedCursor, FeedView, LineContext};
-use crate::ui::grep::GrepList;
 use crate::ui::inspect::InspectView;
 use crate::ui::preview_view::PreviewView;
 use crate::ui::search::PromptLine;
@@ -45,19 +44,18 @@ use crate::ui::tree_view::TreeView;
 /// - The title row (the root's name, the toggles, then the session and connection), the branch row
 ///   while the root is in a repo (ending with the agent's last git call), the tree (with its git
 ///   columns only in a repo and its badge column while a family shows), the activity feed (the
-///   shown family's calls, while the feed shows) and the footer: the `g/` or `/` line while a
-///   search is active, with the terminal cursor in its open prompt, else the key hint.
-/// - The hits list below the tree while it shows, and the preview beside or below the tree
-///   while it shows, a loaded picture drawn into its body; inspect in the preview's place while
-///   it is open.
-/// - The jump picker over them when open. The `?` palette, when open, covers everything between
-///   the branch row and the footer.
+///   shown family's calls, while the feed shows) and the footer: the `/` line while a name search
+///   is active, with the terminal cursor in its open prompt, else the key hint.
+/// - The preview beside or below the tree while it shows, a loaded picture drawn into its body;
+///   inspect in the preview's place while it is open.
+/// - The `?`, `g/` or `zi` palette, when open, over everything between the branch row and the
+///   footer.
 ///
 /// Records the page sizes scrolling needs with `App::set_viewport`, `App::set_feed_viewport`,
-/// `App::set_preview_viewport`, `App::set_inspect_viewport` and `App::set_help_viewport`, and
-/// the tree area, less the list, and the area of the preview, or of inspect in its place, with
-/// `App::set_areas`, and the toggles' area with `App::set_toggle_area`, so clicks and the wheel
-/// know what they hit.
+/// `App::set_preview_viewport`, `App::set_inspect_viewport`, `App::set_help_viewport`,
+/// `App::set_grep_viewport` and `App::set_jump_viewport`, and the tree area and the area of the
+/// preview, or of inspect in its place, with `App::set_areas`, and the toggles' area with
+/// `App::set_toggle_area`, so clicks and the wheel know what they hit.
 pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     let [title_row, branch, body, footer] = Layout::vertical([
         Constraint::Length(1),
@@ -75,14 +73,6 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     draw_title_row(frame, app, title_row);
     draw_branch_row(frame, app, branch, now);
 
-    let tree = if app.grep().is_list_open() {
-        let [tree, list] =
-            Layout::vertical([Constraint::Fill(1), Constraint::Percentage(40)]).areas(tree);
-        draw_grep_list(frame, app, list);
-        tree
-    } else {
-        tree
-    };
     let (tree, preview) = if app.inspected().is_some() {
         let [tree, inspect] = split(tree, app.preview_position());
         draw_inspect(frame, app, inspect, now);
@@ -110,18 +100,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
         }
         None => footer,
     };
-    let search_open = app.search().prompt().is_open();
-    if app.grep().is_active() && !search_open {
-        let line = PromptLine {
-            sigil: "g/",
-            prompt: app.grep().prompt(),
-            status: grep::grep_status(app.grep(), app.glyphs()),
-        };
-        if let Some(cursor) = line.cursor(footer) {
-            frame.set_cursor_position(cursor);
-        }
-        frame.render_widget(line, footer);
-    } else if search_open || app.search().is_active() {
+    if app.search().is_active() {
         let line = PromptLine {
             sigil: "/",
             prompt: app.search().prompt(),
@@ -135,28 +114,29 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
         frame.render_widget(Paragraph::new(key_hint(app.keymap())), footer);
     }
 
-    if let Some(jump) = app.jump() {
-        frame.render_widget(
-            jump::JumpPicker {
-                jump,
-                glyphs: app.glyphs(),
-            },
-            frame.area(),
-        );
-    }
-    draw_help(frame, app, body);
+    draw_palette(frame, app, body);
 }
 
-/// Draws the `?` palette over `area` while it is open, with the terminal cursor in its focused
-/// filter, recording how many entries it shows with `App::set_help_viewport`.
-fn draw_help(frame: &mut Frame, app: &mut App, area: Rect) {
-    let rows = palette::list_height(area);
-    app.set_help_viewport(rows);
+/// Draws the open palette over `area`, `?`, else `g/`, else `zi`, with the terminal cursor in
+/// its focused filter line, recording how many results each shows with `App::set_help_viewport`,
+/// `App::set_grep_viewport` and `App::set_jump_viewport`.
+fn draw_palette(frame: &mut Frame, app: &mut App, area: Rect) {
+    let list_rows = palette::list_height(area);
+    let hit_rows = grep::hit_rows(app, area);
+    app.set_help_viewport(list_rows);
+    app.set_grep_viewport(hit_rows);
+    app.set_jump_viewport(list_rows);
 
-    let Some(help) = app.help() else {
+    let palette = if let Some(help) = app.help() {
+        help::palette(app, help, list_rows)
+    } else if app.grep().is_active() {
+        grep::palette(app, hit_rows)
+    } else if let Some(jump) = app.jump() {
+        jump::palette(app.glyphs(), jump, area)
+    } else {
         return;
     };
-    let palette = help::palette(app, help, rows);
+
     if let Some(cursor) = palette.filter.cursor(area) {
         frame.set_cursor_position(cursor);
     }
@@ -212,26 +192,6 @@ fn draw_feed(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
     );
 }
 
-/// Draws the content search's hits list in `area`, recording how many hits it shows with
-/// `App::set_grep_viewport`.
-fn draw_grep_list(frame: &mut Frame, app: &mut App, area: Rect) {
-    let Some(list) = app.grep().list() else {
-        return;
-    };
-    let rows = grep::hit_rows(list, area);
-    app.set_grep_viewport(rows);
-
-    let Some(list) = app.grep().list() else {
-        return;
-    };
-    let widget = GrepList {
-        list,
-        root: app.root(),
-        glyphs: app.glyphs(),
-    };
-    frame.render_widget(widget, area);
-}
-
 /// How a picture fits the preview: shrunk to fit, never enlarged, smoothed.
 const PICTURE_RESIZE: Resize = Resize::Fit(Some(FilterType::Triangle));
 
@@ -261,8 +221,7 @@ fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
 
     // Kitty sends a picture once, into its first cell; an overlay drawn over that cell would
     // swallow it, so the picture waits until no overlay is open.
-    if !app.is_help_open()
-        && app.jump().is_none()
+    if !app.is_palette_open()
         && let Some(image) = app.preview_image()
     {
         // ponytail: resize and encode run here, on the loop, over at most 1024×1024 pixels;
@@ -612,36 +571,21 @@ fn saturate(n: usize) -> u16 {
     u16::try_from(n).unwrap_or(u16::MAX)
 }
 
-/// A `width` x `height` box centred in `area` and clipped to it.
-fn overlay_area(area: Rect, width: usize, height: usize) -> Rect {
-    area.centered(
-        Constraint::Length(saturate(width)),
-        Constraint::Length(saturate(height)),
-    )
-}
-
-/// The jump picker's bordered frame: `title` on top, `hint` right-aligned at the bottom.
-fn overlay_block<'a>(glyphs: &Glyphs, title: &'a str, hint: &'a str) -> Block<'a> {
-    Block::bordered()
-        .border_set(glyphs.border)
-        .border_style(theme::MUTED)
-        .padding(Padding::horizontal(1))
-        .title(title)
-        .title_bottom(Line::from(hint).right_aligned())
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
+    use std::num::NonZeroUsize;
     use std::path::{Path, PathBuf};
 
     use agent_filetree::git_status::{Branch, GitRead, Head, LineCounts, Repo};
     use agent_filetree::tree::GitStatus;
 
     use agent_filetree::config::Config;
+    use agent_filetree::grep::{Grepped, Hit, Hits, LIMIT, Progress, Tool};
     use agent_filetree::keymap::{KeySequence, Keymap};
     use agent_filetree::launch::Editor;
     use agent_filetree::preview::{Preview, PreviewPosition};
+    use agent_filetree::recent::{Ranking, RecentFolder};
     use agent_filetree::theme::GlyphSet;
     use agent_filetree::tree::{SortOrder, Tree};
     use agent_filetree_core::{Activity, GitAction, Kind, Phase};
@@ -980,6 +924,11 @@ mod tests {
     #[test]
     fn sends_a_kitty_picture_that_landed_under_the_jump_picker_once_it_closes() {
         assert!(sends_kitty_picture_after_overlay("zi", "<Esc>"));
+    }
+
+    #[test]
+    fn sends_a_kitty_picture_that_landed_under_the_grep_palette_once_it_closes() {
+        assert!(sends_kitty_picture_after_overlay("g/", "<Esc>"));
     }
 
     #[test]
@@ -1535,15 +1484,20 @@ mod tests {
 
     /// Clicks the cell the fixture app's title row draws `toggle`'s glyph in.
     fn click_toggle(app: &mut App, toggle: Toggle) {
+        click_under_toggle(app, toggle, 0);
+    }
+
+    /// Clicks `row` in the column the fixture app's title row draws `toggle`'s glyph in.
+    fn click_under_toggle(app: &mut App, toggle: Toggle, row: u16) -> Flow {
         let index = Toggle::ALL.iter().position(|&t| t == toggle).unwrap();
         let column = 16 + Toggle::CELLS * u16::try_from(index).unwrap();
         let click = MouseEvent {
             kind: MouseEventKind::Down(MouseButton::Left),
             column,
-            row: 0,
+            row,
             modifiers: KeyModifiers::NONE,
         };
-        flow_for_mouse(app, click, &test_fs::fixture_fs(), Instant::now());
+        flow_for_mouse(app, click, &test_fs::fixture_fs(), Instant::now())
     }
 
     /// Asserts that a click on `toggle` and a press of `key` take two apps from `start` to
@@ -1622,6 +1576,74 @@ mod tests {
                     title_row(&render_at(&mut typed(key), 84)),
                     "{toggle:?} under {opening_keys}"
                 );
+            }
+        }
+    }
+
+    /// The app with the `g/` palette full of hits.
+    fn app_with_full_hits() -> App {
+        let mut app = typed("g/x<CR>");
+        let hit = Hit {
+            path: Path::new(test_fs::ROOT).join("README.md"),
+            line: NonZeroUsize::MIN,
+            snippet: "x".to_owned(),
+        };
+        let grepped = Grepped {
+            generation: app.take_grep_job().unwrap().generation,
+            progress: Progress::Done(Ok(Hits {
+                tool: Tool::Rg,
+                hits: vec![hit; LIMIT],
+                more: true,
+            })),
+        };
+        flow_for_event(&mut app, AppEvent::Grepped(grepped), &test_fs::fixture_fs());
+        app
+    }
+
+    /// The app with ten folders in the `zi` palette.
+    fn app_with_ten_folders() -> App {
+        let mut app = typed("zi");
+        let ranking = Ranking {
+            root: app.root().to_path_buf(),
+            folders: (0..10)
+                .map(|n| RecentFolder {
+                    path: PathBuf::from(format!("/work/{n}")),
+                    label: format!("/work/{n}"),
+                })
+                .collect(),
+        };
+        flow_for_event(&mut app, AppEvent::Ranked(ranking), &test_fs::fixture_fs());
+        app
+    }
+
+    #[test]
+    fn a_palette_in_a_short_pane_leaves_the_title_row_and_takes_the_clicks_under_it() {
+        type Open = fn() -> App;
+        let palettes: [(&str, Open); 3] = [
+            ("?", || typed("?")),
+            ("g/", app_with_full_hits),
+            ("zi", app_with_ten_folders),
+        ];
+
+        for (name, open) in palettes {
+            for height in 1..=12 {
+                let mut app = open();
+                let title_without_palette = title_row(&render_sized(&mut typed(""), 60, height));
+
+                let title_with_palette = title_row(&render_sized(&mut app, 60, height));
+
+                assert_eq!(
+                    title_with_palette, title_without_palette,
+                    "{name} at {height}"
+                );
+                // The title row and the footer leave a palette nothing in a shorter pane.
+                if height < 3 {
+                    continue;
+                }
+                for toggle in Toggle::ALL {
+                    let flow = click_under_toggle(&mut app, toggle, 1);
+                    assert_eq!(flow, Flow::Continue, "{name} at {height}, {toggle:?}");
+                }
             }
         }
     }

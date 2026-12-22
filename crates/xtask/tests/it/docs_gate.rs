@@ -171,8 +171,10 @@ fn each_surface_claims_its_paths() {
         (".claude-plugin/marketplace.json", "the Claude Code plugin"),
         ("crates/agent-filetree/src/ui/tree_view.rs", "the badges"),
         ("crates/agent-filetree/src/ui/feed.rs", "the feed"),
-        ("crates/agent-filetree/src/ui/help.rs", "the ? palette"),
-        ("crates/agent-filetree/src/ui/palette.rs", "the ? palette"),
+        ("crates/agent-filetree/src/ui/help.rs", "the palettes"),
+        ("crates/agent-filetree/src/ui/grep.rs", "the palettes"),
+        ("crates/agent-filetree/src/ui/jump.rs", "the palettes"),
+        ("crates/agent-filetree/src/ui/palette.rs", "the palettes"),
         (
             "crates/agent-filetree/src/ui/toggles.rs",
             "the title row's toggles",

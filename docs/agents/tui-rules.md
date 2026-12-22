@@ -31,10 +31,16 @@ These rules govern the companion's rendering, keymap, theme and view tests in
   feed-only actions still conflict. A feature adds its config section in its own module
   too, as a `config::Section` that `main.rs` takes. Text-editing keys inside a prompt are
   fixed, as vim's cmdline's are; a prompt's toggles are keymap actions matched with
-  `Keymap::binds_key` and must be single keys. In a picker or the `?` palette, `<CR>` and
-  `<Esc>` are fixed too, and so are `<Down>`, `<Up>`, `<C-n>` and `<C-p>`, except that in
-  the palette a binding of those four wins: any binding in its list, and a Move action's
-  in its filter. `q` and `<C-c>` close a picker.
+  `Keymap::binds_key` and must be single keys. In any palette, `<CR>` and `<Esc>` are
+  fixed too. So are `<Down>`, `<Up>`, `<C-n>` and `<C-p>`, except that a binding of those
+  four wins: any binding while the results have the keys, and a Move action's while a
+  filter line has them. The `g/` query line moves no cursor.
+- **Take a palette's shared keys from `List` in `app/palette.rs`.** Then every palette
+  moves the same way. `List::press` moves the cursor while the results have the keys, and
+  returns `Pressed::Filter` or `Pressed::Close` when the palette must focus its filter
+  line or close. `List::step` moves the cursor while a filter line has them. Each palette
+  acts on those two results, and handles `<CR>`, and `<Esc>` in its filter line, in its
+  own module.
 
 ## Theme and design
 

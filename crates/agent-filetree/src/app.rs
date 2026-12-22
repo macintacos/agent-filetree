@@ -15,6 +15,7 @@ mod loader;
 mod marks;
 mod mouse;
 mod navigate;
+mod palette;
 mod preview;
 mod prompt;
 mod search;
@@ -26,7 +27,7 @@ mod yank;
 
 pub use feed::{FEED_ONLY, Feed};
 pub use git::RepoView;
-pub use grep::{Grep, HitList};
+pub use grep::Grep;
 pub use help::{Entry, Help};
 pub use inspect::{DiffBody, InspectDiff};
 pub use jump::Jump;
@@ -253,6 +254,11 @@ impl App {
         self.help.is_some()
     }
 
+    /// Whether the `?`, `g/` or `zi` palette is open.
+    pub fn is_palette_open(&self) -> bool {
+        self.is_help_open() || self.grep.is_active() || self.jump.is_some()
+    }
+
     pub fn keymap(&self) -> &Keymap {
         &self.sections.keymap
     }
@@ -445,7 +451,7 @@ pub enum AppEvent {
     Previewed(PreviewDone),
     /// A name search's walk found more matches.
     Found(Found),
-    /// A content search finished.
+    /// A content search found hits or finished.
     Grepped(Grepped),
     /// Files or folders changed outside the companion, batched by the watcher.
     Changed(Changes),
@@ -482,9 +488,9 @@ pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
     }
 }
 
-/// While the `?` palette is open, it takes the press; while a prompt is open, the press edits
-/// that prompt; while the jump picker is open, the picker takes it; otherwise it goes through
-/// the keymap to [`dispatch`].
+/// While the `?` palette is open, it takes the press; while the name search's prompt is open,
+/// the press edits it; while the `g/` palette or the jump picker is open, that takes it;
+/// otherwise it goes through the keymap to [`dispatch`].
 fn flow_for_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     if app.is_help_open() {
         return help::type_key(app, key, fs);
@@ -492,8 +498,8 @@ fn flow_for_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     if app.search.prompt().is_open() {
         return search::type_key(app, key, fs);
     }
-    if app.grep.prompt().is_open() {
-        return grep::type_key(app, key);
+    if app.grep.is_active() {
+        return grep::type_key(app, key, fs);
     }
     if app.jump.is_some() {
         return jump::type_key(app, key, fs);
@@ -508,13 +514,10 @@ fn flow_for_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     fired.map_or(Flow::Continue, |fired| dispatch(app, &fired, fs))
 }
 
-/// Performs `fired` as whatever holds the keys does: the feed, then the hits list, then the
-/// tree and the preview.
+/// Performs `fired` as whatever holds the keys does: the feed, else the tree and the preview.
 fn dispatch(app: &mut App, fired: &Fired, fs: &impl Fs) -> Flow {
     if app.is_feed_active() {
         feed::dispatch(app, fired, fs)
-    } else if app.grep.is_list_open() {
-        grep::dispatch(app, fired, fs)
     } else {
         app.perform(fired.action, fired.count, fs)
     }
@@ -554,8 +557,8 @@ pub fn actions() -> Vec<&'static Action> {
 }
 
 /// Scan results land in the tree and redraw; a loaded preview shows when it is still the one
-/// asked for; search results land in the search; a content search's outcome fills the hits
-/// list; ranked recent folders fill the open jump picker; outside changes list again each
+/// asked for; search results land in the search; a content search's hits fill the `g/`
+/// palette; ranked recent folders fill the open jump picker; outside changes list again each
 /// changed folder that shows, redrawing only when a listing changed; the parent exiting or a
 /// signal quits; the followed session's news goes to `follow::followed`; a git read of the
 /// shown root stamps its statuses on the tree; a finished context send or clear updates the

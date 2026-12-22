@@ -127,8 +127,8 @@ default keys; [keys.md](keys.md) lists them under the `?` palette's groups:
 | `close_node` | `h` | collapses the folder under the cursor, or moves to its parent folder; in the preview, returns to the tree |
 | `open` | `l`, `<CR>` | expands the folder under the cursor; on a file or a symlink, shows the preview and moves the keys into it |
 | `navigate_up` | `-` | roots the tree one folder up; does nothing at `/` |
-| `jump` | `zi` | opens a picker of up to 10 recent folders and roots the tree at the one picked |
-| `edit` | `e` | opens the node under the cursor in `editor.command`, in a Rex split below the companion, at the preview cursor's line while the preview holds the keys on that file, or at the line of the content-search hit `open` just showed; outside Rex it does nothing and logs why |
+| `jump` | `zi` | opens the jump picker, a palette that lists up to 10 recent folders and filters them as you type; `<CR>` roots the tree at the one under the cursor; see [Jumping to a recent folder](#jumping-to-a-recent-folder) |
+| `edit` | `e` | opens the node under the cursor in `editor.command`, in a Rex split below the companion, at the preview cursor's line while the preview holds the keys on that file, or at the line of the content-search hit `<CR>` just showed; outside Rex it does nothing and logs why |
 | `shell` | `t` | opens a shell in a Rex split below the companion, in the folder under the cursor; on a file or a link, in the folder holding it; outside Rex it does nothing and logs why |
 | `default_app` | `gx` | opens the node under the cursor with the system's default app: `open` on macOS, `xdg-open` on Linux |
 | `quick_look` | `<Space>` | shows the node under the cursor in Quick Look; macOS only |
@@ -144,18 +144,18 @@ default keys; [keys.md](keys.md) lists them under the `?` palette's groups:
 | `sort_by_modified` | `om` | sorts by modified time |
 | `toggle_preview` | `P` | shows the preview of the node under the cursor beside or below the tree, or hides it |
 | `toggle_diff` | `d` | switches the preview of the node under the cursor between its git diff against HEAD (staged and unstaged changes together; on a folder, the diffs of every changed file under it) and its file; when the preview is hidden, shows it at the diff |
-| `switch_region` | `<Tab>`, `<C-w>w` | moves the keys between the tree and the shown preview; does nothing while it is hidden or the content-search hits list is open |
+| `switch_region` | `<Tab>`, `<C-w>w` | moves the keys between the tree and the shown preview; does nothing while it is hidden |
 | `search` | `/` | opens the name search prompt in the footer |
 | `search_next` | `n` | reveals the next match below the tree cursor, wrapping around |
 | `search_prev` | `N` | reveals the previous match above the tree cursor, wrapping around |
-| `search_regex` | `<C-r>` | in either prompt, switches between literal text and a regex |
-| `search_folder` | `<C-f>` | in either prompt, limits the search to the folder under the tree cursor, or lifts the limit |
-| `grep` | `g/` | opens the content search prompt; see [Content search](#content-search) |
+| `search_regex` | `<C-r>` | while you type a `/` or `g/` query, switches between literal text and a regex |
+| `search_folder` | `<C-f>` | while you type a `/` or `g/` query, limits the search to the folder under the tree cursor, or lifts the limit |
+| `grep` | `g/` | opens the content search palette; see [Content search](#content-search) |
 | `mark` | `v` | marks or unmarks the cursor row, and makes it the range's anchor |
 | `mark_range` | `V` | starts a marked range at the cursor row, keeping the marks already made |
 | `extend_down` | `J` | moves down and marks every row from the range's anchor to the cursor |
 | `extend_up` | `K` | moves up and marks every row from the range's anchor to the cursor |
-| `clear_marks` | `<Esc>` | clears every mark; after typed keys or a count it only cancels them, and while the content-search hits list is open it closes the list instead |
+| `clear_marks` | `<Esc>` | clears every mark; after typed keys or a count it only cancels them |
 | `yank_relative` | `y` | copies the marked paths, one per line, or else the cursor row's, relative to the root, through OSC 52 |
 | `yank_absolute` | `Y` | copies the marked paths, one per line, or else the cursor row's, as absolute paths, through OSC 52 |
 | `toggle_feed` | `F` | shows or hides the activity feed |
@@ -202,10 +202,9 @@ unmarks the row, and a Shift-click extends the range to it, though the terminal 
 Shift-click for its own selection. A second click on the same row within 500 ms opens it,
 as `l` does. The wheel scrolls the tree, the preview or inspect, whichever is under the
 pointer, three rows a turn. A click on [a toggle](keys.md#the-mouse) in the title row, the
-companion's top row, runs its key's action. The toggles also work while the `?` palette, a
-search prompt, the content-search hits list or the jump picker is open, and leave it open;
-the mouse does nothing else there. To select text in the pane anyway, hold Shift while
-dragging in most terminals, or Option in iTerm2.
+companion's top row, runs its key's action. The toggles also work while a search prompt or
+a palette is open, and leave it open; the mouse does nothing else there. To select text in
+the pane anyway, hold Shift while dragging in most terminals, or Option in iTerm2.
 
 `a` sends the marked paths, or else the cursor row's, to the focused session, OpenCode or
 Claude Code, as context the agent sees on its next turn, and `A` removes it. For Claude
@@ -232,11 +231,14 @@ restart.
 
 ## Jumping to a recent folder
 
-`zi` opens a picker of up to 10 recent folders, leaving out the root shown now. In the
-picker, a single-key `down` or `up` binding, `<Down>` and `<Up>`, or `<C-n>` and `<C-p>`
-move the selection; `<CR>` roots the tree at the selected folder; `<Esc>`, `<C-c>` or `q`
-closes the picker without moving. Every other key does nothing. A jump clears a name
-search and closes the content-search list, whose matches belong to the old root.
+`zi` opens the jump picker, a palette of up to 10 recent folders, leaving out the root
+shown now. Typing keeps only the folders whose path, with `~` for your home folder,
+contains the text; the filter ignores case unless you type a capital letter. `<CR>` roots
+the tree at the folder under the cursor. `<Esc>` or `<C-c>` clears the filter, and on an
+empty filter closes the picker without jumping. Every letter is text here, so move with
+`<Down>` and `<Up>`, `<C-n>` and `<C-p>`, or any Move action's single key that types no
+character, such as `<C-d>`. A jump clears a name search, whose matches belong to the old
+root. [keys.md § Jump picker](keys.md#jump-picker) lists every key.
 
 When zoxide is installed, it ranks the folders. Otherwise, or when zoxide lists none, the
 companion ranks its root history, most recent first, kept in
@@ -297,10 +299,10 @@ drops out of the count. The search honours `.gitignore` and never enters `.git`,
 
 ## Content search
 
-`g/` opens the same footer prompt as `/`, with the same editing keys, `<C-r>` and `<C-f>`
-toggles, and smart case. Typing only checks the query, so an invalid regex shows at once;
-`<CR>` runs the search and opens a list of hits across the bottom of the screen, each
-shown as `file:line: snippet`.
+`g/` opens a palette whose first line is the query. It takes the editing keys and the
+`<C-r>` and `<C-f>` toggles of the `/` prompt, and ignores case as `/` does. Typing only
+checks the query, so an invalid regex shows at once. `<CR>` runs the search, and its hits
+fill in under the query while it runs, each shown as `file:line: snippet`.
 
 The search runs the first tool installed, in this order:
 
@@ -309,18 +311,19 @@ The search runs the first tool installed, in this order:
   ignored ones. A regex is an extended regex.
 - `grep`, which searches every file. A regex is an extended regex.
 
-The prompt checks a regex as Rust syntax; under `git grep` and `grep`, escapes such as
+The palette checks a regex as Rust syntax; under `git grep` and `grep`, escapes such as
 `\d` are not supported.
 
 Each skips binary files and never enters `.git`, `node_modules` or `target`. The query is
-always passed as a pattern, never run by a shell or read as a flag. The list keeps the
+always passed as a pattern, never run by a shell or read as a flag. The palette keeps the
 first 200 hits and says so when there were more.
 
-In the list, the Move keys move between hits. `l` or `<CR>` reveals the hit's file in the
-tree and opens the preview at its line, leaving the list open; `q`, `<C-c>`, `<C-x>d`, `h`
-or `<Esc>` closes the list, so a second `<Esc>` clears the marks. The mark and copy keys
-act on the tree's cursor row, `<Tab>` and `<C-w>w` do nothing, and every other key works
-as usual.
+Once the search has started, the Move keys move between hits. `<CR>` closes the palette,
+reveals the hit's file in the tree and opens the preview at its line, so `e` then opens
+the file at that line. `/` returns to the query, `g/` starts over, and `?`, `q` or `<Esc>`
+closes the palette. Every other key does nothing.
+[keys.md § Content search](keys.md#content-search) lists the keys of the query line and
+the hits.
 
 ## Key notation
 
