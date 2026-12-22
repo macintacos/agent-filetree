@@ -473,9 +473,8 @@ pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
 }
 
 /// While the `?` palette is open, it takes the press; while a prompt is open, the press edits
-/// that prompt; while the jump picker is open, the picker takes it; while the feed holds the
-/// keys, the feed takes it; while the hits list shows, the list takes it; otherwise it goes
-/// through the keymap.
+/// that prompt; while the jump picker is open, the picker takes it; otherwise it goes through
+/// the keymap to [`dispatch`].
 fn flow_for_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     if app.is_help_open() {
         return help::type_key(app, key, fs);
