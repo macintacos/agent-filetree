@@ -50,8 +50,8 @@ support is post-MVP ([EXC-2501](https://linear.app/macintacos/issue/EXC-2501)) (
 | **done** | F9 | Name search | **same** | EXC-2483 |
 | **done** | F10 | Content search | **same** | EXC-2484 |
 | **adapted**: the tree jumps; the agent's move is post-MVP | F11 | `z` jump | `client.session.move` / **adapted** | EXC-2485; post-MVP ([EXC-2503](https://linear.app/macintacos/issue/EXC-2503)) |
-| **done** | F12 | Git status and branch row | **same** | EXC-2476 |
-| **adapted** | F13 | Git/GitHub status line | Same over SSE / **adapted** | EXC-2481, EXC-2460 |
+| **adapted**: the branch row ends with the agent's last git call | F12 | Git status and branch row | **same** | EXC-2476, [EXC-2613](https://linear.app/macintacos/issue/EXC-2613) |
+| **adapted**: the agent's last git call shows on the branch row, with no line of its own | F13 | Git/GitHub status line | Same over SSE / **adapted** | EXC-2481, EXC-2460, [EXC-2613](https://linear.app/macintacos/issue/EXC-2613) |
 | **adapted** | F14 | Activity shimmer | SSE, filtered to session family / **adapted** | EXC-2479, [EXC-2608](https://linear.app/macintacos/issue/EXC-2608), [EXC-2609](https://linear.app/macintacos/issue/EXC-2609), [EXC-2610](https://linear.app/macintacos/issue/EXC-2610) |
 | **done** | F15 | Auto-collapse | **same** | EXC-2479, EXC-2607 |
 | **dropped** | F16 | Clawd button | **dropped (obsolete)** | dropped (obsolete) |
@@ -114,7 +114,7 @@ values, so a **kept** decision is **done**.
 | **dropped** | 13 | clock | 24h, 12h | **same** | **dropped**: with no dates shown there is no clock to format | EXC-2469 |
 | **deferred** | 14 | long | 500, a count, off | **same** | **deferred**: no MVP issue flags long files; post-MVP | EXC-2469; post-MVP ([EXC-2519](https://linear.app/macintacos/issue/EXC-2519)) |
 | **deferred** | 15 | remote | off, on | **same** | **deferred**: EXC-2476's branch row shows ahead/behind; naming the upstream waits for post-MVP | EXC-2469; post-MVP ([EXC-2519](https://linear.app/macintacos/issue/EXC-2519)) |
-| **deferred** | 16 | hints | on, off | **same** | **deferred**: the footer shows the agent's last git command, else its key hint; turning the hint off waits for post-MVP | EXC-2469; post-MVP ([EXC-2519](https://linear.app/macintacos/issue/EXC-2519)) |
+| **deferred** | 16 | hints | on, off | **same** | **deferred**: the footer shows its key hint, the agent's last git call shows on the branch row, and turning the hint off still waits for EXC-2519 | EXC-2469; post-MVP ([EXC-2519](https://linear.app/macintacos/issue/EXC-2519)) |
 | **done** | 17 | collapse | off, on (button) | **same** | **kept**: `[auto_collapse] enabled` and `delay_seconds`, read by EXC-2479 | EXC-2469 |
 | **dropped** | 18 | headers | on, off | **same** | **dropped**: the `o` keys sort the tree (EXC-2474), so the columns carry no sortable headers | EXC-2469 |
 | **deferred** | 19 | spacing | on, off | **adapted** | **deferred**: no MVP issue covers search spacing; post-MVP | EXC-2469; post-MVP ([EXC-2519](https://linear.app/macintacos/issue/EXC-2519)) |
