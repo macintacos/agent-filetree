@@ -354,10 +354,10 @@ The scans cover visible files as well as folders, so a file's row shows its own 
 lines.
 
 The theme tokens live in the library's `src/theme.rs`: the palette, the glyph sets, a
-colour and a glyph per activity kind, the badge glyphs, a colour per badge, the touched
-glyph and the ghost row's styles. Every view draws its colours and glyphs from them. The
-tree view, `src/ui/tree_view.rs`, draws only the rows on screen, so a large tree scrolls
-at the same cost as a small one.
+glyph per activity kind, the badge glyphs, a colour per badge, the touched glyph and the
+ghost row's styles. Every view draws its colours and glyphs from them. The tree view,
+`src/ui/tree_view.rs`, draws only the rows on screen, so a large tree scrolls at the same
+cost as a small one.
 
 `ui::draw` hands the tree view the shown family's badges (`App::shown_family`), and the
 view adds a rightmost Badge column and draws a badged row's icon and name in its badge's

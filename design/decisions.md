@@ -6,6 +6,34 @@ people who maintain its design direction.*
 Each entry records one design pick: what was asked, what was compared, what won, and why.
 Add new entries at the top, dated.
 
+## 2026-12-09: Activity feed
+
+- **Asked:** how dense a feed line is, how a call is inspected, and where the last git
+  call shows. Artifacts: <https://claude.ai/artifact/Ft2TGHjx6B4kcWM7KvuaCQ> ("Ledger
+  activity feed"), <https://claude.ai/artifact/V6JGpkK7smL8koLHNAUfzF> ("Dense activity
+  feed") and <https://claude.ai/artifact/PDwDush88MBHyktxAt2dvU> ("Lanes activity feed"):
+  real captures of a scratch build following a demo Claude Code session, in Van Helsing
+  and Alucard, with each field's source and each colour's contrast.
+- **Compared:** "Ledger" (today's line in the tree's colours, inspect on `l`); "Dense"
+  (numbers, duration and subagent columns, inspect that follows the cursor); and "Lanes"
+  (clock times and a rail per subagent, inspect on `<Space>`).
+- **Won:** Lanes, with relative ages in place of its clock times. Each line starts with
+  today's age (`1m`, `16m`), or the pending glyph while the call runs. A gutter of lanes
+  gives each subagent a rail of its own (`╭ ├ │ ╰`), labelled once with its type, up to
+  three lanes. Kind glyphs take their call's badge colour, cyan only while it runs, and
+  denials are red like failures. `<Space>` peeks: inspect opens in the preview's place,
+  follows the cursor, and gives the call's start time and duration. `<Esc>` closes it, and
+  `l` still reveals. The last git call moves to the branch row as `· committed 16m ago`.
+- **Why:** the maintainer asked for "being able to navigate through the history of the
+  session and even "inspect" different items in the feed", "information dense but also
+  clear", and for all of it to "require 0 involvement from the agent; the filetree is
+  operating completely independently, as an "observer"". Lanes make parallel subagent work
+  read as parallel, all from hook payloads and the event stream. On the line's time, the
+  maintainer said: "I think I like almost all of Lanes, but with relative timestamps (like
+  "1m", "5m", etc). I think that would probably read the best." The clock time stays in
+  inspect. Moving git to the branch row ends the doubled commit, because nothing under the
+  feed can be read as a feed line.
+
 ## 2026-12-09: Tree shimmer and badges
 
 - **Asked:** how a touched row's icon and name shimmer, how long, and which colour each

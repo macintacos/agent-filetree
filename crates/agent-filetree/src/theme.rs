@@ -329,7 +329,8 @@ pub const SEARCH_MATCH: Style = Style::new().fg(Color::Black).bg(Color::Yellow);
 pub const HELP_HEADING: Style = Style::new().add_modifier(Modifier::BOLD);
 /// An action's keys in the help overlay.
 pub const HELP_KEY: Style = Style::new().fg(ACCENT);
-/// Text that reports a mistake, such as a regex that does not compile.
+/// Text that reports a mistake, such as a regex that does not compile, and a call that
+/// failed or was denied.
 pub const ERROR: Style = Style::new().fg(Color::Red);
 /// Text that flags something that may not work, such as an untested `OpenCode` version.
 pub const WARNING: Style = Style::new().fg(Color::Yellow);
@@ -367,19 +368,6 @@ pub fn palette(index: u8) -> Color {
         6 => Color::Cyan,
         7 => Color::Gray,
         _ => Color::Indexed(index),
-    }
-}
-
-/// The colour of a feed line's kind glyph.
-#[must_use]
-pub fn activity_color(kind: Kind) -> Color {
-    match kind {
-        Kind::Read => Color::Blue,
-        Kind::Write => Color::Yellow,
-        Kind::Search => Color::Magenta,
-        Kind::Shell => Color::Green,
-        Kind::Git => Color::LightRed,
-        Kind::Other => Color::DarkGray,
     }
 }
 
@@ -576,12 +564,6 @@ mod tests {
             assert!(kinds.iter().all(|kind| !kind.is_empty()), "{set:?}");
             assert_distinct(&kinds, &format!("{set:?}"));
         }
-    }
-
-    #[test]
-    fn every_kind_has_a_distinct_activity_color() {
-        let colors: Vec<Color> = KINDS.iter().map(|&kind| activity_color(kind)).collect();
-        assert_distinct(&colors, "activity_color");
     }
 
     #[test]

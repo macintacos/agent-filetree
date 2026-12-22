@@ -16,8 +16,9 @@ Every colour is an ANSI slot, such as `Color::Cyan`, so the terminal's theme dra
 - **Styles:** `ACCENT`, the one accent `Color`, and the `Style` consts that follow it
   through `BRANCH_DIRTY`. Each style names its role, such as `FOLDER`, `GHOST`, `MUTED`,
   `SEARCH_MATCH`, `DIFF_HUNK` and `GUARDED`.
-- **Activity kinds:** `activity_color` gives each kind its colour, used by a feed line's
-  kind glyph only.
+- **Feed glyphs:** a feed line's kind glyph takes `WORKING` while its call runs, `ERROR`
+  when the call failed or was denied, and otherwise the `badge_color` of the badge the
+  call left. A call that left no badge, such as a search, takes the default text colour.
 - **Ripples:** `ripple_color` gives a call's ripple colour: its badge's colour, and
   `WORKING` for a search, shell or other call, or one that failed or was denied. Its light
   uses each colour's bright variant (`bright`), and white where the head crosses the icon.
@@ -47,4 +48,5 @@ ASCII. `GlyphSet::detect` picks one from the terminal's environment.
 
 ## Pending
 
-Nothing is pending.
+- **The lane rail.** The feed's gutter draws a rail per subagent with `╭ ├ │ ╰`. The
+  `Glyphs` sets have no rail glyphs yet; EXC-2615 adds them.

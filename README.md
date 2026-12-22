@@ -13,7 +13,9 @@ Claude Code sessions; Claude Code needs its plugin.
   until its call ends, and badges every file it touched. A badged file's name rests in its
   badge's colour: blue for read, yellow for edited, green for created, red for deleted,
   and your text colour for committed and pushed.
-- Shows an activity feed of the agent's recent work.
+- Shows an activity feed of the agent's recent work. Each call's glyph is cyan while it
+  runs, then takes the colour of the badge it left, or your text colour when it left none,
+  as a search does. A call that failed or was denied shows in red, with the reason.
 - Shows each file's git status, and a row for the current branch that ends with the
   agent's last git call, `gh` included, such as `committed 16m ago`.
 - Searches file names and file contents.

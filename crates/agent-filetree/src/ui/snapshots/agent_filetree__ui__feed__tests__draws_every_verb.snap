@@ -1,15 +1,58 @@
 ---
 source: crates/agent-filetree/src/ui/feed.rs
-expression: terminal.backend()
+expression: "format!(\"{:?}\", terminal.backend().buffer())"
 ---
-"-- Activity ----------------------------------------------------"
-"16m < read      README.md                                       "
-"15m > edited    src/app.rs                                      "
-"14m > created   src/new.rs                                      "
-"13m > deleted   src/old.rs                                      "
-"12m ? searched  crates                                          "
-"11m $ ran       cargo test -p core                              "
-"10m @ committed git commit -m wip                               "
-" 9m @ pushed    git push                                        "
-" 8m > denied    .env: guarded path                              "
-" 7m $ failed    cargo build: exit status 101                    "
+Buffer {
+    area: Rect { x: 0, y: 0, width: 64, height: 11 },
+    content: [
+        "-- Activity ----------------------------------------------------",
+        "16m < read      README.md                                       ",
+        "15m > edited    src/app.rs                                      ",
+        "14m > created   src/new.rs                                      ",
+        "13m > deleted   src/old.rs                                      ",
+        "12m ? searched  crates                                          ",
+        "11m $ ran       cargo test -p core                              ",
+        "10m @ committed git commit -m wip                               ",
+        " 9m @ pushed    git push                                        ",
+        " 8m > denied    .env: guarded path                              ",
+        " 7m $ failed    cargo build: exit status 101                    ",
+    ],
+    styles: [
+        x: 0, y: 0, fg: DarkGray, bg: Reset, underline: Reset, modifier: NONE,
+        x: 2, y: 0, fg: Reset, bg: Reset, underline: Reset, modifier: BOLD,
+        x: 12, y: 0, fg: DarkGray, bg: Reset, underline: Reset, modifier: NONE,
+        x: 4, y: 1, fg: Blue, bg: Reset, underline: Reset, modifier: NONE,
+        x: 5, y: 1, fg: Reset, bg: Reset, underline: Reset, modifier: NONE,
+        x: 0, y: 2, fg: DarkGray, bg: Reset, underline: Reset, modifier: NONE,
+        x: 4, y: 2, fg: Yellow, bg: Reset, underline: Reset, modifier: NONE,
+        x: 5, y: 2, fg: Reset, bg: Reset, underline: Reset, modifier: NONE,
+        x: 0, y: 3, fg: DarkGray, bg: Reset, underline: Reset, modifier: NONE,
+        x: 4, y: 3, fg: Green, bg: Reset, underline: Reset, modifier: NONE,
+        x: 5, y: 3, fg: Reset, bg: Reset, underline: Reset, modifier: NONE,
+        x: 0, y: 4, fg: DarkGray, bg: Reset, underline: Reset, modifier: NONE,
+        x: 4, y: 4, fg: Red, bg: Reset, underline: Reset, modifier: NONE,
+        x: 5, y: 4, fg: Reset, bg: Reset, underline: Reset, modifier: NONE,
+        x: 0, y: 5, fg: DarkGray, bg: Reset, underline: Reset, modifier: NONE,
+        x: 4, y: 5, fg: Reset, bg: Reset, underline: Reset, modifier: NONE,
+        x: 0, y: 6, fg: DarkGray, bg: Reset, underline: Reset, modifier: NONE,
+        x: 4, y: 6, fg: Reset, bg: Reset, underline: Reset, modifier: NONE,
+        x: 0, y: 7, fg: DarkGray, bg: Reset, underline: Reset, modifier: NONE,
+        x: 4, y: 7, fg: Reset, bg: Reset, underline: Reset, modifier: NONE,
+        x: 0, y: 8, fg: DarkGray, bg: Reset, underline: Reset, modifier: NONE,
+        x: 4, y: 8, fg: Reset, bg: Reset, underline: Reset, modifier: NONE,
+        x: 0, y: 9, fg: DarkGray, bg: Reset, underline: Reset, modifier: NONE,
+        x: 4, y: 9, fg: Red, bg: Reset, underline: Reset, modifier: NONE,
+        x: 5, y: 9, fg: Reset, bg: Reset, underline: Reset, modifier: NONE,
+        x: 6, y: 9, fg: Red, bg: Reset, underline: Reset, modifier: NONE,
+        x: 16, y: 9, fg: Reset, bg: Reset, underline: Reset, modifier: NONE,
+        x: 20, y: 9, fg: Red, bg: Reset, underline: Reset, modifier: NONE,
+        x: 34, y: 9, fg: Reset, bg: Reset, underline: Reset, modifier: NONE,
+        x: 0, y: 10, fg: DarkGray, bg: Reset, underline: Reset, modifier: NONE,
+        x: 4, y: 10, fg: Red, bg: Reset, underline: Reset, modifier: NONE,
+        x: 5, y: 10, fg: Reset, bg: Reset, underline: Reset, modifier: NONE,
+        x: 6, y: 10, fg: Red, bg: Reset, underline: Reset, modifier: NONE,
+        x: 16, y: 10, fg: Reset, bg: Reset, underline: Reset, modifier: NONE,
+        x: 27, y: 10, fg: Red, bg: Reset, underline: Reset, modifier: NONE,
+        x: 44, y: 10, fg: Reset, bg: Reset, underline: Reset, modifier: NONE,
+    ]
+}

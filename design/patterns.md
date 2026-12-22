@@ -51,10 +51,17 @@ leaves out the whole git call.
 
 ## Feed
 
-`ui/feed.rs` titles the feed with a `── Activity ──` rule. Each line holds the age, the
-kind's glyph in the kind's colour, the verb, then the path or command. The verb takes its
-call's outcome style: the default text colour when the call succeeded, red when it failed
-or was denied, and muted while it runs or when its outcome is unknown.
+`ui/feed.rs` titles the feed with a `── Activity ──` rule. Each line holds the age, or the
+pending glyph while the call runs, then the kind's glyph, the verb, and the path or
+command. The kind's glyph says which kind of call it was, and its colour what the call
+did: cyan while it runs, red when it failed or was denied, and otherwise the colour of the
+badge it left, or the default text colour when it left none. The verb takes its call's
+outcome style: the default text colour when the call succeeded, red when it failed or was
+denied, and muted while it runs or when its outcome is unknown. A failed or denied call's
+reason takes the verb's red.
+
+Direction: a gutter of up to three lanes, one rail per subagent (EXC-2615), and `<Space>`
+to inspect a line's call in the preview's place (EXC-2616).
 
 ## Preview
 
