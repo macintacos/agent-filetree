@@ -6,6 +6,22 @@ people who maintain its design direction.*
 Each entry records one design pick: what was asked, what was compared, what won, and why.
 Add new entries at the top, dated.
 
+## 2026-12-21: The diff in inspect
+
+- **Asked:** how inspect's details and its diff share a short pane, and what inspect says
+  of a path the tree can't show (EXC-2617). These were picked while planning the change,
+  with no mockup.
+- **Compared:** for the layout, details pinned above a diff that scrolls, or one column
+  that scrolls whole. For a path the tree can't show, the preview's
+  `not in a git repository`, or a notice of inspect's own.
+- **Won:** one scrolling column of the details, the rule and the diff. A path the tree
+  can't show reads `outside the tree`, and inspect doesn't ask for its diff.
+- **Why:** at 80×24 inspect has six rows and a plain edit's details take five, so pinned
+  details would leave room for the rule and no diff. One column also makes long details
+  reachable. `not in a git repository` would be false for a file in another repository, or
+  for one in this repository above the tree's root. Reading that diff would also run the
+  pager the other repository's config names.
+
 ## 2026-12-21: Feed rails and labels
 
 - **Asked:** how rails and labels behave where "Activity feed", below, leaves room
@@ -111,9 +127,9 @@ Add new entries at the top, dated.
   marked; diff first against the view last left on; a diff the companion draws against the
   user's diff pager.
 - **Won:** the diff the user's git shows, drawn by the pager their git config names, such
-  as delta, in the preview, and in the feed's inspect view once EXC-2617 adds it. Without
-  one, the built-in diff stays as it is. A file with changes opens in the diff view, and a
-  file with none in the file view; `d` still switches.
+  as delta, in the preview and in the feed's inspect view. Without one, the built-in diff
+  stays as it is. A file with changes opens in the diff view, and a file with none in the
+  file view; `d` still switches.
 - **Why:** the maintainer uses the preview "mostly checking what the agent changed in a
   file. if I want to view the file directly, I'll open it from there in my editor of
   choice", asked to "just show me the diff", and then said "the diff view should be

@@ -64,7 +64,7 @@ const INSPECT: Action = Action {
     name: "inspect",
     default_keys: &["<Space>"],
     group: "Feed",
-    description: "in the feed: inspect a call",
+    description: "in the feed: a call, its diff",
 };
 /// The key actions this module performs.
 pub(super) const ACTIONS: &[&Action] = &[

@@ -92,7 +92,8 @@ the call, where a rail is drawn. Rails share the third when more subagents work 
 _Avoid_: Column, swimlane
 
 **Inspect**: The view, in the preview's place, that shows the details of the call under
-the feed's cursor. _Avoid_: Details pane (Pane is already a term), popup
+the feed's cursor, then the current git diff of its first file or folder. _Avoid_: Details
+pane (Pane is already a term), popup
 
 **Preview**: The region beside or below the tree that shows the node under the tree
 cursor: its file view, the file highlighted with line numbers, or its diff view. _Avoid_:

@@ -87,8 +87,19 @@ for its row wraps under itself, after a space where it can. The outcome is in th
 text colour when the call succeeded, cyan while it runs, red with its whole reason when it
 failed or was denied, and muted when its end never arrived. `started` is a middle-dot meta
 string, such as `14:02:09 · 2m ago · took 0.3s`, on a 24-hour clock in the system's time
-zone, and a running call's pending glyph takes the place of `took`. When the rows run past
-the frame, its bottom border counts the rest, muted, such as `3 more rows`.
+zone, and a running call's pending glyph takes the place of `took`.
+
+Under the fields, a muted `── diff now · path ──` rule heads the current git diff of the
+call's first file or folder, drawn as [the preview](#preview) draws it. A path too long
+for the rule is cut from the left, and a call that named no file leaves the path out.
+Where there is no diff, one muted line says why: `the call named no file`,
+`outside the tree`, or the preview's own notice, such as `no changes`. While a slow pager
+draws, that line names it, as in the preview.
+
+The fields, the rule and the diff are one column and scroll together, with no cursor
+drawn. Each call starts at its top. The bottom border shows, muted, the diff's notes (a
+pager that failed, or that only the diff's start shows), then the count of rows below. A
+middle dot joins them, as in `delta timed out · 12 more rows`.
 
 ## Preview
 

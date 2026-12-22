@@ -21,7 +21,8 @@ Claude Code sessions; Claude Code needs its plugin.
   at once share the third.
 - Inspects any call in the feed: after `<C-w>j` moves the keys there, `<Space>` shows the
   call's commands, paths, commit, full failure reason, start time and duration in the
-  preview's place.
+  preview's place. Below those details is the current git diff of the call's first file or
+  folder. `<C-d>`, `<C-u>`, `<C-e>`, `<C-y>` or the wheel scrolls both.
 - Shows each file's git status, and a row for the current branch that ends with the
   agent's last git call, `gh` included, such as `committed 16m ago`.
 - Searches file names and file contents.
@@ -327,7 +328,7 @@ does, and the action's name, which you use to remap it.
 | `<C-w>+` | grow the feed | `feed_taller` |
 | `<C-w>-` | shrink the feed | `feed_shorter` |
 | `<C-w>j` | enter or leave the feed | `enter_feed` |
-| `<Space>` | in the feed: inspect a call | `inspect` |
+| `<Space>` | in the feed: a call, its diff | `inspect` |
 
 ### General
 

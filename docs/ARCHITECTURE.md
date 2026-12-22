@@ -457,8 +457,8 @@ beside file jobs but reads each diff again, since a diff changes when the index 
 moves. `src/preview/diff.rs` styles the result, and a git read of the root reloads a shown
 diff.
 
-Diff pager: `preview::DiffReader` is the one way to read a diff for the screen; the feed's
-inspect view (EXC-2617) will reuse it. It runs `pager::find` (`src/preview/pager.rs`),
+Diff pager: `preview::DiffReader` is the one way to read a diff for the screen, for the
+preview and for the feed's inspect view. It runs `pager::find` (`src/preview/pager.rs`),
 which finds the pager `git diff` would run, in the order `docs/keys.md` § The preview
 gives; `git_diff::read_patch`, which builds the patch with plumbing; `Pager::draw`; and
 `ansi::lines` (`src/preview/ansi.rs`), which keeps only SGR (Select Graphic Rendition)
@@ -566,12 +566,25 @@ drops.
 Inspect: a mode of the feed, `Mode::Inspecting` in `app/feed.rs`, so whatever hides or
 leaves the feed closes it; any other session switch closes it in `follow.rs`'s `show`.
 `App::inspected` gives the line under the feed's cursor, and while there is one `ui::draw`
-puts `ui/inspect.rs`'s `InspectView` where the preview goes and records no preview area,
-so the wheel can't scroll the preview behind it. Opening inspect leaves the preview's own
-state alone, so closing it needs nothing restored. The body's width is still recorded,
-because a resize asks for the hidden diff again. `main.rs` reads the system's time zone
-with `jiff` and hands it to `App::set_time_zone`; the view takes it as a field, so its
-tests pin one.
+puts `ui/inspect.rs`'s `InspectView` where the preview goes: the call's details, a rule,
+then the current git diff of its first path other than the root and its ancestors, as one
+scrolling column. Inspect also takes the preview's recorded area, so the wheel scrolls
+inspect and never the preview behind it, and the preview's recorded width, which its diff
+is drawn to.
+
+`app/inspect.rs` holds inspect's scroll and its diff, and `app/preview.rs` the preview's.
+Each loads through a `Loader` of its own (`app/loader.rs`), which asks for one path's file
+or diff and keeps only the results it still waits on. Both feed the one `Previewer`, which
+runs only the newest job and sends no result for one it drops, so only one of them asks at
+a time. Before each draw, `App::take_preview_request` calls `App::follow_feed`, which
+points inspect's loader at the feed cursor's call. Opening inspect suspends the preview's
+loader: its jobs stop, and what it shows stays. Closing inspect resumes it, which asks
+again for a file or diff still loading, or for a fresh copy of a shown diff.
+`Tree::reaches` refuses a path outside the tree, so inspect doesn't ask for its diff. A
+path behind a symlinked folder the tree hasn't listed yet still passes.
+
+`main.rs` reads the system's time zone with `jiff` and hands it to `App::set_time_zone`;
+`ui/inspect.rs`'s `details` takes it as a parameter, so its tests pin one.
 
 ## Internal CLI: `crates/xtask`
 

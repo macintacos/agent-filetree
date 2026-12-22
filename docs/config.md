@@ -160,7 +160,7 @@ default keys; [keys.md](keys.md) lists them under the help overlay's groups:
 | `feed_taller` | `<C-w>+` | grows a shown feed by the count (default 1), always leaving the tree one row |
 | `feed_shorter` | `<C-w>-` | shrinks a shown feed by the count (default 1), never below one row |
 | `enter_feed` | `<C-w>j` | moves the keys to the feed, or back to the tree, showing a hidden feed first; while the feed holds the keys, `open` reveals the line's first file or folder in the tree, and `close_node`, `clear_marks`, `switch_region` and `quit` hand the keys back, though `clear_marks` only closes inspect while it is open |
-| `inspect` | `<Space>` | works only while the feed holds the keys: opens inspect, which shows the details of the cursor line's call in the preview's place, or closes it again |
+| `inspect` | `<Space>` | works only while the feed holds the keys: opens or closes inspect, which takes the preview's place and shows the details of the cursor line's call, then the current git diff of its first file or folder; while it is open, `half_page_down`, `half_page_up`, `scroll_down` and `scroll_up` scroll inspect, not the feed |
 | `send_context` | `a` | sends the marked paths, or else the cursor row's, to the focused session as context, relative to its directory: to OpenCode after a second's pause, to Claude Code from its next turn |
 | `clear_context` | `A` | removes the context sent to the focused session |
 | `toggle_guard` | `x` | guards the marked paths, or else the cursor row's, from agent edits by writing the worktree's guard file; unguards them when every one is already guarded |
@@ -198,11 +198,10 @@ through OSC 52, so it needs a terminal that allows OSC 52 clipboard writes.
 With the mouse, a click on a tree row moves the cursor there, a Ctrl-click marks or
 unmarks the row, and a Shift-click extends the range to it, though the terminal may keep
 Shift-click for its own selection. A second click on the same row within 500 ms opens it,
-as `l` does. The wheel scrolls the tree or the preview, whichever is under the pointer,
-three rows a turn, and does nothing over inspect. The mouse does nothing while the help
-overlay, a search prompt, the content-search hits list or the jump picker is open. To
-select text in the pane anyway, hold Shift while dragging in most terminals, or Option in
-iTerm2.
+as `l` does. The wheel scrolls the tree, the preview or inspect, whichever is under the
+pointer, three rows a turn. The mouse does nothing while the help overlay, a search
+prompt, the content-search hits list or the jump picker is open. To select text in the
+pane anyway, hold Shift while dragging in most terminals, or Option in iTerm2.
 
 `a` sends the marked paths, or else the cursor row's, to the focused session, OpenCode or
 Claude Code, as context the agent sees on its next turn, and `A` removes it. For Claude
