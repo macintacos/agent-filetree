@@ -45,7 +45,7 @@ use agent_filetree::follow::{ConnectionState, Followed};
 use agent_filetree::git_status::GitRead;
 use agent_filetree::grep::Grepped;
 use agent_filetree::guards::{Change, GuardError, GuardToggle, Guards};
-use agent_filetree::keymap::{Action, Keymap, Pending};
+use agent_filetree::keymap::{Action, Fired, Keymap, Pending};
 use agent_filetree::launch::Launch;
 use agent_filetree::opencode::{ContextDone, ContextError, ContextJob};
 use agent_filetree::preview::PreviewDone;
@@ -486,15 +486,25 @@ fn flow_for_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     if app.jump.is_some() {
         return jump::type_key(app, key, fs);
     }
+
+    let fired = if app.is_feed_active() {
+        app.sections.keymap.press_in_feed(&mut app.pending, key)
+    } else {
+        app.sections.keymap.press(&mut app.pending, key)
+    };
+
+    fired.map_or(Flow::Continue, |fired| run(app, &fired, fs))
+}
+
+/// Performs `fired` as whatever holds the keys does: the feed, then the hits list, then the
+/// tree and the preview.
+fn run(app: &mut App, fired: &Fired, fs: &impl Fs) -> Flow {
     if app.is_feed_active() {
-        return feed::list_key(app, key, fs);
-    }
-    if app.grep.is_list_open() {
-        return grep::list_key(app, key, fs);
-    }
-    match app.sections.keymap.press(&mut app.pending, key) {
-        Some(fired) => app.perform(fired.action, fired.count, fs),
-        None => Flow::Continue,
+        feed::run(app, fired, fs)
+    } else if app.grep.is_list_open() {
+        grep::run(app, fired, fs)
+    } else {
+        app.perform(fired.action, fired.count, fs)
     }
 }
 

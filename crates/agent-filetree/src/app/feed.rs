@@ -4,10 +4,9 @@
 use std::num::{NonZeroU16, NonZeroUsize};
 
 use agent_filetree::config::Section;
-use agent_filetree::keymap::Action;
+use agent_filetree::keymap::{Action, Fired};
 use agent_filetree::tree::Fs;
 use agent_filetree_core::{Activity, FeedLine};
-use crossterm::event::KeyEvent;
 use serde::Deserialize;
 
 use super::marks::CLEAR_MARKS;
@@ -138,15 +137,11 @@ pub(super) fn perform(app: &mut App, action: &Action, count: Option<NonZeroUsize
     Some(Flow::Redraw)
 }
 
-/// Presses `key` through the keymap while the feed holds the keys. `open` reveals the feed
-/// line's file rather than acting on the tree's cursor. Keys that would quit, close a node,
-/// clear marks, switch region or enter the feed hand the keys back to the tree. While inspect
-/// is open, `clear_marks` only closes it, and a preview action closes it first, because it
-/// hides the preview.
-pub(super) fn list_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
-    let Some(fired) = app.sections.keymap.press_in_feed(&mut app.pending, key) else {
-        return Flow::Continue;
-    };
+/// Performs `fired` while the feed holds the keys. `open` reveals the feed line's file rather
+/// than acting on the tree's cursor. Actions that would quit, close a node, clear marks, switch
+/// region or enter the feed hand the keys back to the tree. While inspect is open, `clear_marks`
+/// only closes it, and a preview action closes it first, because it hides the preview.
+pub(super) fn run(app: &mut App, fired: &Fired, fs: &impl Fs) -> Flow {
     let inspecting = app.feed.mode == Mode::Inspecting;
     match fired.action {
         a if a == &OPEN => app.open_feed_line(fs),

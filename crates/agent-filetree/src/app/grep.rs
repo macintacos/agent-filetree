@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use agent_filetree::grep::{GrepError, GrepJob, Grepped, Hit, Hits};
-use agent_filetree::keymap::Action;
+use agent_filetree::keymap::{Action, Fired};
 use agent_filetree::tree::{CancelToken, Fs};
 use crossterm::event::KeyEvent;
 
@@ -125,13 +125,10 @@ pub(super) fn type_key(app: &mut App, key: &KeyEvent) -> Flow {
     Flow::Redraw
 }
 
-/// Presses `key` through the keymap while the list shows: `open` reveals the hit, `quit`,
-/// `close_node` and `clear_marks` close the list, `switch_region` does nothing, and every other
-/// action performs as usual, the Move actions on the list.
-pub(super) fn list_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
-    let Some(fired) = app.sections.keymap.press(&mut app.pending, key) else {
-        return Flow::Continue;
-    };
+/// Performs `fired` while the list shows: `open` reveals the hit, `quit`, `close_node` and
+/// `clear_marks` close the list, `switch_region` does nothing, and every other action performs
+/// as usual, the Move actions on the list.
+pub(super) fn run(app: &mut App, fired: &Fired, fs: &impl Fs) -> Flow {
     match fired.action {
         a if a == &OPEN => app.open_hit(fs),
         a if a == &QUIT || a == &CLOSE_NODE || a == &CLEAR_MARKS => {
