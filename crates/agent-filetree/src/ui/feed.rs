@@ -9,17 +9,31 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use agent_filetree::theme::{self, Glyphs};
 use agent_filetree_core::{Family, FeedLine, GitAction, Kind, Outcome, WriteKind};
 use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
+use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Widget;
 
 use super::jump::fit;
-use super::printable;
+use super::lanes::{Lanes, Rail};
 use super::tree_view::format_age;
+use super::{printable, saturate};
+
+/// The widest age, such as `16m`.
+const AGE_WIDTH: usize = 3;
 
 /// The widest verb, `committed`, and the space after it.
 const VERB_WIDTH: usize = 10;
+
+/// The kind glyph and its space, then the verb.
+const CALL_PREFIX_WIDTH: usize = 2 + VERB_WIDTH;
+
+/// The columns a call with no reason keeps beside its subagent's label: 8 of them for its
+/// target.
+const LABELLED_CALL_WIDTH: usize = CALL_PREFIX_WIDTH + 8;
+
+/// The space between a call and its subagent's label.
+const LABEL_GAP: &str = "  ";
 
 /// What every feed line is drawn against: the root its paths are shown relative to, the
 /// glyphs, and the instant its age counts back from.
@@ -79,6 +93,7 @@ impl Widget for FeedView<'_> {
             Some(cursor) => cursor.offset,
             None => lines.len().saturating_sub(usize::from(body.height)),
         };
+        let feed_lanes = Lanes::new(subagents.iter().map(|subagent| subagent.rail));
         let rows = lines.iter().enumerate().skip(first_shown);
         for (y, (index, line)) in (body.y..body.bottom()).zip(rows) {
             let row = Rect {
@@ -86,11 +101,146 @@ impl Widget for FeedView<'_> {
                 height: 1,
                 ..body
             };
-            feed_line(line, self.context, width).render(row, buf);
+
+            let caller = subagents
+                .iter()
+                .find(|subagent| line.subagent.as_deref() == Some(subagent.id));
+            let labelled_above = lines
+                .range(first_shown..index)
+                .any(|above| above.subagent == line.subagent);
+
+            let shown = ShownLine {
+                line,
+                context: self.context,
+                gutter: feed_lanes.gutter(
+                    index,
+                    caller.map(|subagent| subagent.rail),
+                    self.context.glyphs,
+                ),
+                label: caller
+                    .filter(|_| !labelled_above)
+                    .map(|subagent| subagent.label.as_str()),
+                reason: reason(&line.outcome).map(|reason| format!(": {reason}")),
+            };
+            shown.render(row, buf);
+
             if self.cursor.is_some_and(|cursor| cursor.cursor == index) {
                 buf.set_style(row, theme::CURSOR_ROW);
             }
         }
+    }
+}
+
+/// A feed line on screen, with the rails that cross it: the age, the gutter and the call, then
+/// the label at the row's right edge, cut on its right to the room the call leaves.
+#[derive(Debug)]
+struct ShownLine<'a> {
+    line: &'a FeedLine,
+    context: LineContext<'a>,
+    gutter: String,
+    /// Its subagent's label, on that subagent's first line on screen.
+    label: Option<&'a str>,
+    /// Its call's reason, with the colon before it.
+    reason: Option<String>,
+}
+
+impl Widget for ShownLine<'_> {
+    fn render(self, row: Rect, buf: &mut Buffer) {
+        let age = age_text(self.line, self.context);
+        let age = Line::styled(format!("{age:>AGE_WIDTH$}"), theme::MUTED);
+        let gutter = Line::styled(self.gutter.as_str(), theme::MUTED);
+        let label = self.label.map_or_else(Line::default, |label| {
+            Line::styled(format!("{LABEL_GAP}{label}"), theme::MUTED)
+        });
+
+        let label_room = usize::from(row.width)
+            .saturating_sub(AGE_WIDTH + 1 + gutter.width() + self.kept_call_width());
+        let label_width = if label_room > LABEL_GAP.len() {
+            label.width().min(label_room)
+        } else {
+            0
+        };
+        let [age_area, gutter_area, call_area, label_area] = Layout::horizontal([
+            Constraint::Length(saturate(AGE_WIDTH + 1)),
+            Constraint::Length(saturate(gutter.width())),
+            Constraint::Fill(1),
+            Constraint::Length(saturate(label_width)),
+        ])
+        .areas(row);
+
+        age.render(age_area, buf);
+        gutter.render(gutter_area, buf);
+        self.call_line(usize::from(call_area.width))
+            .render(call_area, buf);
+        label.render(label_area, buf);
+    }
+}
+
+impl ShownLine<'_> {
+    /// The columns the call keeps before the label gets any: all of its reason, when it has one.
+    fn kept_call_width(&self) -> usize {
+        self.reason
+            .as_deref()
+            .map_or(LABELLED_CALL_WIDTH, |reason| {
+                let more_paths_width = self.more_paths().map_or(0, |more_paths| more_paths.len());
+                CALL_PREFIX_WIDTH + MIN_TARGET + more_paths_width + Span::raw(reason).width()
+            })
+    }
+
+    /// ` +2`: how many paths the call names beyond the one shown.
+    fn more_paths(&self) -> Option<String> {
+        let shown_count = shown_paths(self.line, self.context.root).count();
+
+        (!names_command(self.line) && shown_count > 1).then(|| format!(" +{}", shown_count - 1))
+    }
+
+    /// One feed line's call, its target fitted to `width` columns: kind glyph, verb, target and
+    /// reason. A long reason runs past `width`, for the drawing area to cut.
+    fn call_line(&self, width: usize) -> Line<'_> {
+        let LineContext { root, glyphs, .. } = self.context;
+        let style = verb_style(&self.line.outcome);
+        let mut spans = vec![
+            Span::styled(glyphs.kind(self.line.kind), glyph_style(self.line)),
+            Span::raw(" "),
+            Span::styled(format!("{:<VERB_WIDTH$}", verb(self.line)), style),
+        ];
+
+        let more_paths = self.more_paths();
+        let reason = self.reason.as_deref();
+        let room =
+            width.saturating_sub(CALL_PREFIX_WIDTH + more_paths.as_deref().map_or(0, str::len));
+        let reason_width = reason.map_or(0, |reason| Span::raw(reason).width());
+        let target_width = room.saturating_sub(reason_width).max(MIN_TARGET).min(room);
+
+        spans.push(Span::raw(fit(
+            &target(self.line, root),
+            target_width,
+            glyphs.ellipsis,
+        )));
+        if let Some(more_paths) = more_paths {
+            spans.push(Span::styled(more_paths, theme::MUTED));
+        }
+        if let Some(reason) = reason {
+            spans.push(Span::styled(reason, style));
+        }
+
+        Line::from(spans)
+    }
+}
+
+/// How long ago the call started, or the pending glyph while it runs. At most three cells,
+/// which leaves a space before the gutter: ten months up to a year reads `1y`.
+fn age_text(line: &FeedLine, context: LineContext) -> String {
+    if line.outcome == Outcome::InProgress {
+        return context.glyphs.pending.to_owned();
+    }
+
+    let started_at = UNIX_EPOCH + Duration::from_millis(line.started_at);
+    let age = format_age(started_at, context.now);
+    if age.len() > AGE_WIDTH {
+        "1y".to_owned()
+    } else {
+        age
     }
 }
 
@@ -136,10 +286,13 @@ fn summary_spans(subagents: &[SubagentCalls]) -> Vec<Span<'static>> {
     if subagents.is_empty() {
         return Vec::new();
     }
-    let active = subagents.iter().filter(|subagent| subagent.active).count();
+    let active = subagents
+        .iter()
+        .filter(|subagent| subagent.rail.active)
+        .count();
     let mut spans = vec![Span::styled(format!(" {active} active"), theme::MUTED)];
     spans.extend(subagents.iter().map(|subagent| {
-        let style = if subagent.active {
+        let style = if subagent.rail.active {
             Style::new().fg(theme::ACCENT)
         } else {
             theme::MUTED
@@ -274,113 +427,63 @@ fn reason(outcome: &Outcome) -> Option<String> {
     )))
 }
 
-/// The label of a subagent's line: its type, else `subagent`; `None` on the root agent's own.
-fn subagent_label(line: &FeedLine) -> Option<String> {
-    line.subagent.as_ref()?;
-
-    Some(line.agent_type.as_deref().map_or_else(
+/// The label of a subagent's line: its type, else `subagent`.
+fn subagent_label(line: &FeedLine) -> String {
+    line.agent_type.as_deref().map_or_else(
         || "subagent".to_owned(),
         |agent_type| printable(OsStr::new(agent_type)),
-    ))
+    )
 }
 
-/// One feed line `width` columns wide: age, kind glyph, verb, target and reason, then the
-/// subagent tag right-aligned, dropped first when the line is narrow.
-fn feed_line(line: &FeedLine, context: LineContext, width: usize) -> Line<'static> {
-    let LineContext { root, glyphs, now } = context;
-    let age = if line.outcome == Outcome::InProgress {
-        glyphs.pending.to_owned()
-    } else {
-        format_age(UNIX_EPOCH + Duration::from_millis(line.at), now)
-    };
-    let style = verb_style(&line.outcome);
-    let mut spans = vec![
-        Span::styled(format!("{age:>3} "), theme::MUTED),
-        Span::styled(glyphs.kind(line.kind), glyph_style(line)),
-        Span::raw(" "),
-        Span::styled(format!("{:<VERB_WIDTH$}", verb(line)), style),
-    ];
-
-    let shown_count = shown_paths(line, root).count();
-    let more_paths =
-        (!names_command(line) && shown_count > 1).then(|| format!(" +{}", shown_count - 1));
-    let reason = reason(&line.outcome).map(|reason| format!(": {reason}"));
-    let tag = subagent_label(line);
-    let target = target(line, root);
-    let prefix: usize = spans.iter().map(Span::width).sum();
-    let suffix = more_paths.as_deref().map_or(0, str::len)
-        + reason.as_deref().map_or(0, |r| Span::raw(r).width());
-    let tag_room = tag.as_deref().map_or(0, |tag| Span::raw(tag).width() + 2);
-    let tag = tag.filter(|_| width >= prefix + suffix + tag_room + MIN_TARGET);
-    // The target keeps its floor; a reason too long for the rest is cut on the right.
-    let target_floor = MIN_TARGET.min(Span::raw(target.as_str()).width());
-    let target_width = width
-        .saturating_sub(prefix + suffix)
-        .saturating_sub(if tag.is_some() { tag_room } else { 0 })
-        .max(target_floor);
-
-    spans.push(Span::raw(fit(&target, target_width, glyphs.ellipsis)));
-    if let Some(more_paths) = more_paths {
-        spans.push(Span::styled(more_paths, theme::MUTED));
-    }
-    if let Some(reason) = reason {
-        spans.push(Span::styled(reason, style));
-    }
-    if let Some(tag) = tag {
-        let used: usize = spans.iter().map(Span::width).sum();
-        let pad = width.saturating_sub(used + Span::raw(tag.as_str()).width());
-        spans.push(Span::raw(" ".repeat(pad)));
-        spans.push(Span::styled(tag, theme::MUTED));
-    }
-
-    Line::from(spans)
-}
-
-/// One subagent's calls in the feed: its label, how many, and whether it looks active.
+/// One subagent's calls in the feed: its id, its label, how many, and the rail they sit on.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct SubagentCalls {
+struct SubagentCalls<'a> {
+    id: &'a str,
     label: String,
     calls: usize,
-    active: bool,
+    rail: Rail,
 }
 
 /// How long after its newest call a subagent still counts as active.
 const ACTIVE_FOR: Duration = Duration::from_secs(60);
 
-/// The feed's subagents in the order they first called, each with its call count; active
-/// while it has a call in progress or called within the last minute.
+/// The feed's subagents in the order they first called, each with its call count and rail;
+/// active while it has a call in progress or called within the last minute.
 // ponytail: counts only calls still in the feed (500); per-family counters in core::Family
 // if exact totals matter.
 // ponytail: "active" is a 60 s heuristic, as no child-session lifecycle event reaches the
 // store, and like every age it refreshes only when something redraws, since no timer ticks
 // while idle; use a lifecycle event once the adapter reports one.
-fn subagents(feed: &VecDeque<FeedLine>, now: SystemTime) -> Vec<SubagentCalls> {
-    let mut by_subagent: Vec<(&str, SubagentCalls)> = Vec::new();
-    for line in feed {
-        let (Some(id), Some(label)) = (line.subagent.as_deref(), subagent_label(line)) else {
+fn subagents(feed: &VecDeque<FeedLine>, now: SystemTime) -> Vec<SubagentCalls<'_>> {
+    let mut subagents: Vec<SubagentCalls> = Vec::new();
+    for (index, line) in feed.iter().enumerate() {
+        let Some(id) = line.subagent.as_deref() else {
             continue;
         };
         let active = line.outcome == Outcome::InProgress
             || now
                 .duration_since(UNIX_EPOCH + Duration::from_millis(line.at))
                 .is_ok_and(|age| age < ACTIVE_FOR);
-        match by_subagent.iter_mut().find(|(seen, _)| *seen == id) {
-            Some((_, entry)) => {
-                entry.calls += 1;
-                entry.active |= active;
+        match subagents.iter_mut().find(|subagent| subagent.id == id) {
+            Some(subagent) => {
+                subagent.calls += 1;
+                subagent.rail.last = index;
+                subagent.rail.active |= active;
             }
-            None => by_subagent.push((
+            None => subagents.push(SubagentCalls {
                 id,
-                SubagentCalls {
-                    label,
-                    calls: 1,
+                label: subagent_label(line),
+                calls: 1,
+                rail: Rail {
+                    first: index,
+                    last: index,
                     active,
                 },
-            )),
+            }),
         }
     }
 
-    by_subagent.into_iter().map(|(_, entry)| entry).collect()
+    subagents
 }
 
 /// The newest git or gh call as the branch row's last segment, such as ` · committed 16m ago`:
@@ -413,7 +516,7 @@ pub(super) fn last_git_call(
     ]))
 }
 
-/// The fewest target columns a line keeps before it drops its subagent tag.
+/// The fewest target columns a line keeps before its reason is cut.
 const MIN_TARGET: usize = 16;
 
 #[cfg(test)]
@@ -421,13 +524,14 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use agent_filetree::theme::{self, GlyphSet};
-    use agent_filetree_core::{Activity, Badge, GitAction, Kind, Phase, Store, WriteKind};
+    use agent_filetree_core::{Activity, Agent, Badge, GitAction, Kind, Phase, Store, WriteKind};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::style::{Color, Modifier, Style};
 
     use super::{
-        FeedCursor, FeedView, LineContext, SubagentCalls, last_git_call, subagents, target, verb,
+        FeedCursor, FeedView, LineContext, Rail, SubagentCalls, last_git_call, subagents, target,
+        verb,
     };
     use crate::test_fs::{self, ROOT};
 
@@ -456,19 +560,20 @@ mod tests {
         store
     }
 
-    fn context() -> LineContext<'static> {
-        LineContext {
-            root: Path::new(ROOT),
-            glyphs: GlyphSet::Text.glyphs(),
-            now: test_fs::now(),
-        }
-    }
-
     fn draw(
         store: &Store,
         cursor: Option<FeedCursor>,
         width: u16,
         height: u16,
+    ) -> Terminal<TestBackend> {
+        draw_in(GlyphSet::Text, store, cursor, (width, height))
+    }
+
+    fn draw_in(
+        set: GlyphSet,
+        store: &Store,
+        cursor: Option<FeedCursor>,
+        (width, height): (u16, u16),
     ) -> Terminal<TestBackend> {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal
@@ -476,7 +581,11 @@ mod tests {
                 frame.render_widget(
                     FeedView {
                         family: store.family("ses_a"),
-                        context: context(),
+                        context: LineContext {
+                            root: Path::new(ROOT),
+                            glyphs: set.glyphs(),
+                            now: test_fs::now(),
+                        },
                         cursor,
                     },
                     frame.area(),
@@ -733,14 +842,24 @@ mod tests {
             counted,
             [
                 SubagentCalls {
+                    id: "ses_explore",
                     label: "explore".into(),
                     calls: 3,
-                    active: true,
+                    rail: Rail {
+                        first: 0,
+                        last: 2,
+                        active: true,
+                    },
                 },
                 SubagentCalls {
+                    id: "ses_general",
                     label: "subagent".into(),
                     calls: 2,
-                    active: false,
+                    rail: Rail {
+                        first: 3,
+                        last: 4,
+                        active: false,
+                    },
                 },
             ]
         );
@@ -757,7 +876,7 @@ mod tests {
 
         let counted = subagents(&store.family("ses_a").unwrap().feed, test_fs::now());
 
-        assert!(counted[0].active);
+        assert!(counted[0].rail.active);
     }
 
     #[test]
@@ -768,6 +887,266 @@ mod tests {
         let terminal = render(&calls, 64, 3);
 
         insta::assert_snapshot!(terminal.backend());
+    }
+
+    /// A read of `path` by the `OpenCode` session `session`, `secs` before the tests' `now`.
+    fn opencode_read(session: &str, path: &str, secs: u64) -> Activity {
+        Activity {
+            session_id: session.into(),
+            paths: at(path),
+            at: ago(secs),
+            ..call(path, Kind::Read, Phase::Succeeded)
+        }
+    }
+
+    /// A read of `path` by the Claude Code subagent `id`, an `explore`.
+    fn claude_read(id: &str, path: &str, secs: u64) -> Activity {
+        Activity {
+            agent: Agent::ClaudeCode,
+            agent_id: Some(id.into()),
+            agent_type: Some("explore".into()),
+            ..opencode_read(&format!("ses_a/{id}"), path, secs)
+        }
+    }
+
+    /// The feed's lines as drawn in Text glyphs, without the title rule.
+    fn drawn(
+        calls: &[Activity],
+        cursor: Option<FeedCursor>,
+        (width, height): (u16, u16),
+    ) -> Vec<String> {
+        let terminal = draw(&folded(calls), cursor, width, height);
+        let buffer = terminal.backend().buffer();
+        (1..height)
+            .map(|y| (0..width).map(|x| buffer[(x, y)].symbol()).collect())
+            .collect()
+    }
+
+    #[test]
+    fn draws_two_claude_code_subagents_at_once() {
+        let store = folded(&[
+            Activity {
+                agent: Agent::ClaudeCode,
+                ..opencode_read("ses_a", "README.md", 900)
+            },
+            claude_read("a1", "src/app.rs", 600),
+            claude_read("b2", "src/ui.rs", 540),
+            claude_read("a1", "src/tree.rs", 480),
+            claude_read("b2", "src/theme.rs", 420),
+            claude_read("b2", "src/main.rs", 360),
+            Activity {
+                agent: Agent::ClaudeCode,
+                ..opencode_read("ses_a", "Cargo.toml", 300)
+            },
+        ]);
+
+        let terminal = draw_in(GlyphSet::Plain, &store, None, (64, 8));
+
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn draws_two_opencode_subagents_at_once() {
+        let terminal = render(
+            &[
+                opencode_read("ses_a", "README.md", 900),
+                opencode_read("ses_b", "src/app.rs", 600),
+                opencode_read("ses_c", "src/ui.rs", 540),
+                opencode_read("ses_b", "src/tree.rs", 480),
+                opencode_read("ses_c", "src/theme.rs", 30),
+                opencode_read("ses_a", "Cargo.toml", 10),
+            ],
+            64,
+            7,
+        );
+
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn every_glyph_set_draws_its_own_rail() {
+        let store = folded(&[
+            opencode_read("ses_b", "a.rs", 600),
+            opencode_read("ses_a", "b.rs", 540),
+            opencode_read("ses_b", "c.rs", 480),
+            opencode_read("ses_a", "d.rs", 420),
+        ]);
+
+        for set in [GlyphSet::Nerd, GlyphSet::Plain, GlyphSet::Text] {
+            let terminal = draw_in(set, &store, None, (64, 5));
+
+            let buffer = terminal.backend().buffer();
+            let glyphs = set.glyphs();
+            assert_eq!(
+                [1, 2, 3, 4].map(|y| buffer[(4, y)].symbol()),
+                [
+                    glyphs.rail_start,
+                    glyphs.rail_through,
+                    glyphs.rail_call,
+                    glyphs.rail_end
+                ],
+                "{set:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_rail_runs_on_until_its_subagents_last_call_is_a_minute_old() {
+        let rail_below = |secs| {
+            let calls = [
+                opencode_read("ses_b", "a.rs", secs),
+                opencode_read("ses_a", "b.rs", 5),
+                opencode_read("ses_a", "c.rs", 5),
+            ];
+            let rows = drawn(&calls, None, (64, 4));
+            [1, 2].map(|row: usize| rows[row].chars().nth(4).unwrap())
+        };
+
+        assert_eq!(rail_below(59), ['|', '|']);
+        assert_eq!(rail_below(60), ['`', ' ']);
+    }
+
+    #[test]
+    fn a_label_shows_once_on_its_subagents_first_line_on_screen() {
+        let calls = [
+            claude_read("a1", "a.rs", 600),
+            opencode_read("ses_a", "b.rs", 540),
+            claude_read("a1", "c.rs", 480),
+            claude_read("a1", "d.rs", 420),
+        ];
+        let labelled = |cursor, height| -> Vec<bool> {
+            drawn(&calls, cursor, (64, height))
+                .iter()
+                .map(|row| row.ends_with("  explore"))
+                .collect()
+        };
+        let scrolled = FeedCursor {
+            offset: 1,
+            cursor: 3,
+        };
+
+        assert_eq!(labelled(None, 5), [true, false, false, false]);
+        assert_eq!(labelled(Some(scrolled), 4), [false, true, false]);
+        assert_eq!(labelled(None, 3), [true, false]);
+    }
+
+    #[test]
+    fn a_fourth_subagent_shares_the_third_lane_and_keeps_its_label() {
+        let calls: Vec<Activity> = ["w", "x", "y", "z", "w", "x", "y", "z"]
+            .iter()
+            .zip(0u64..)
+            .map(|(id, n)| Activity {
+                agent_type: Some(format!("type-{id}")),
+                ..claude_read(id, &format!("{n}.rs"), 600 - n)
+            })
+            .collect();
+
+        let rows = drawn(&calls, None, (64, 9));
+
+        assert_eq!(rows[2].get(4..10), Some("| | , "));
+        assert_eq!(rows[3].get(4..10), Some("| | , "));
+        assert!(rows[2].ends_with("  type-y"), "{}", rows[2]);
+        assert!(rows[3].ends_with("  type-z"), "{}", rows[3]);
+    }
+
+    #[test]
+    fn a_narrow_pane_cuts_the_label_and_keeps_the_end_of_the_target() {
+        let read = Activity {
+            agent_type: Some("general-purpose".into()),
+            ..claude_read("a1", "src/a/long/way/down/lib.rs", 600)
+        };
+
+        assert_eq!(
+            drawn(&[read], None, (42, 2)),
+            ["10m , < read      ~/lib.rs  general-purpos"]
+        );
+    }
+
+    #[test]
+    fn a_pane_with_no_room_for_a_label_gives_its_columns_to_the_target() {
+        let read = claude_read("a1", "src/a/long/way/down/lib.rs", 600);
+
+        assert_eq!(
+            drawn(&[read], None, (28, 2)),
+            ["10m , < read      ~wn/lib.rs"]
+        );
+    }
+
+    #[test]
+    fn a_denied_calls_reason_comes_before_its_subagents_label() {
+        let denied = Activity {
+            phase: Phase::Denied,
+            reason: Some("guarded path".into()),
+            ..claude_read("a1", "src/secret/key.pem", 600)
+        };
+        let row = |width| drawn(std::slice::from_ref(&denied), None, (width, 2)).remove(0);
+
+        let narrow = row(42);
+        assert!(narrow.ends_with("key.pem: guarde"), "{narrow}");
+
+        let wide = row(64);
+        assert!(wide.contains("key.pem: guarded path"), "{wide}");
+        assert!(wide.ends_with("  explore"), "{wide}");
+    }
+
+    #[test]
+    fn a_call_cut_off_by_its_turns_end_stays_on_its_rail() {
+        let mut cut_off = claude_read("a1", "a.rs", 600);
+        cut_off.phase = Phase::Started;
+        let mut store = folded(&[claude_read("a1", "b.rs", 660), cut_off]);
+        store.turn_ended("ses_a", ago(540));
+
+        let text = draw(&store, None, 64, 3).backend().to_string();
+
+        assert!(text.contains("10m + < read      a.rs"), "{text}");
+    }
+
+    #[test]
+    fn ages_count_from_each_calls_start_and_run_in_order() {
+        let mut started = call("long", Kind::Shell, Phase::Started);
+        started.at = ago(960);
+        let mut ended = call("long", Kind::Shell, Phase::Succeeded);
+        ended.at = ago(120);
+
+        let rows = drawn(
+            &[started, opencode_read("ses_a", "a.rs", 600), ended],
+            None,
+            (64, 3),
+        );
+
+        assert!(rows[0].starts_with("16m "), "{}", rows[0]);
+        assert!(rows[1].starts_with("10m "), "{}", rows[1]);
+    }
+
+    #[test]
+    fn every_age_takes_three_cells() {
+        const DAY: u64 = 24 * 60 * 60;
+
+        for (secs, age) in [
+            (0, "now"),
+            (299 * DAY, "9mo"),
+            (300 * DAY, " 1y"),
+            (330 * DAY, " 1y"),
+            (364 * DAY, " 1y"),
+            (365 * DAY, " 1y"),
+        ] {
+            let rows = drawn(&[opencode_read("ses_b", "a.rs", secs)], None, (64, 2));
+
+            assert_eq!(rows[0].get(..6), Some(format!("{age} , ").as_str()));
+        }
+    }
+
+    #[test]
+    fn a_git_calls_age_on_the_branch_row_counts_from_its_end() {
+        let mut started = push("1", Phase::Started);
+        started.at = ago(960);
+        let mut ended = push("1", Phase::Succeeded);
+        ended.at = ago(120);
+
+        assert_eq!(
+            last_git_call_text(&[started, ended]).as_deref(),
+            Some(" - pushed 2m ago")
+        );
     }
 
     fn git(id: &str, phase: Phase, commands: &[&str]) -> Activity {

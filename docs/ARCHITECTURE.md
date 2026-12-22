@@ -545,17 +545,19 @@ change goes through `App::re_root` in `app/navigate.rs`, which `-` and the picke
 and `app/follow.rs` calls on a session switch.
 
 Activity feed: `ui/feed.rs` draws a title rule, then one line per call, newest at the
-bottom, each with its age, kind glyph, verb, target, the reason a call was denied or
-failed, and its subagent tag; the target and its `+N` count skip the tree's root and its
-ancestors. Every drawn string is stripped of control characters. The rule counts the
-subagents in the feed and their calls; one is active while it has a call in progress or
-one under 60 s old. `feed::last_git_call` words the newest git or gh call for the branch
-row: its outcome or git action, else `ran`, in the feed's outcome style. `app/feed.rs`
-holds the feed's runtime state, its keys and its `[feed]` config section: the feed can be
-shown, hidden, resized, and given the keys with `enter_feed` (`<C-w>j`). While it holds
-the keys it is the active region, and a key reveals the selected line's first path other
-than the root and its ancestors; the feed hands the keys back when the shown family
-changes.
+bottom, each with the age of its start, its gutter, kind glyph, verb, target, the reason a
+call was denied or failed, and its subagent's label on that subagent's first line on
+screen; the target and its `+N` count skip the tree's root and its ancestors.
+`ui/lanes.rs` gives each subagent's rail one of the gutter's lanes, worked out from the
+whole feed each frame. Every drawn string is stripped of control characters. The rule
+counts the subagents in the feed and their calls; one is active while it has a call in
+progress or one under 60 s old. `feed::last_git_call` words the newest git or gh call for
+the branch row: its outcome or git action, else `ran`, in the feed's outcome style.
+`app/feed.rs` holds the feed's runtime state, its keys and its `[feed]` config section:
+the feed can be shown, hidden, resized, and given the keys with `enter_feed` (`<C-w>j`).
+While it holds the keys it is the active region, and a key reveals the selected line's
+first path other than the root and its ancestors; the feed hands the keys back when the
+shown family changes.
 
 ## Internal CLI: `crates/xtask`
 

@@ -15,7 +15,10 @@ Claude Code sessions; Claude Code needs its plugin.
   and your text colour for committed and pushed.
 - Shows an activity feed of the agent's recent work. Each call's glyph is cyan while it
   runs, then takes the colour of the badge it left, or your text colour when it left none,
-  as a search does. A call that failed or was denied shows in red, with the reason.
+  as a search does. A call that failed or was denied shows in red, with the reason. Each
+  line starts with how long ago its call started, or `…` while it runs. Each subagent's
+  calls sit on a rail, labelled once with its type, in up to three lanes; more subagents
+  at once share the third.
 - Shows each file's git status, and a row for the current branch that ends with the
   agent's last git call, `gh` included, such as `committed 16m ago`.
 - Searches file names and file contents.

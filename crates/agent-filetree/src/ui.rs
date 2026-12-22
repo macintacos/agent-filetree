@@ -4,6 +4,7 @@ mod feed;
 mod grep;
 mod help;
 mod jump;
+mod lanes;
 mod preview_view;
 mod search;
 mod tree_view;

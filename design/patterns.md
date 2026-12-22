@@ -51,17 +51,27 @@ leaves out the whole git call.
 
 ## Feed
 
-`ui/feed.rs` titles the feed with a `── Activity ──` rule. Each line holds the age, or the
-pending glyph while the call runs, then the kind's glyph, the verb, and the path or
-command. The kind's glyph says which kind of call it was, and its colour what the call
-did: cyan while it runs, red when it failed or was denied, and otherwise the colour of the
-badge it left, or the default text colour when it left none. The verb takes its call's
-outcome style: the default text colour when the call succeeded, red when it failed or was
-denied, and muted while it runs or when its outcome is unknown. A failed or denied call's
-reason takes the verb's red.
+`ui/feed.rs` titles the feed with a `── Activity ──` rule. Each line holds the age, a
+gutter, the kind's glyph, the verb, and the path or command. The age counts from the
+call's start, and the pending glyph takes its place while the call runs. The age is at
+most three cells wide, so ten months up to a year reads `1y`. The kind's glyph says which
+kind of call it was, and its colour what the call did: cyan while it runs, red when it
+failed or was denied, and otherwise the colour of the badge it left, or the default text
+colour when it left none. The verb takes its call's outcome style: the default text colour
+when the call succeeded, red when it failed or was denied, and muted while it runs or when
+its outcome is unknown. A failed or denied call's reason takes the verb's red.
 
-Direction: a gutter of up to three lanes, one rail per subagent (EXC-2615), and `<Space>`
-to inspect a line's call in the preview's place (EXC-2616).
+The gutter, worked out in `ui/lanes.rs`, gives each subagent a muted rail: `╭` on its
+first line, `├` on each later one, `│` on the lines between that are not its own, and `╰`
+on the line after its last. While the subagent looks active, by the title rule's 60-second
+guess, its rail runs on to the newest line instead. Each lane is two cells wide, and the
+gutter has as many as the whole feed uses, up to three. A finished lane frees for the next
+subagent, and a fourth subagent at once shares the third lane. A subagent's label, its
+type or `subagent`, shows once, muted, at the right of its first line on screen; a narrow
+pane cuts it short, and one under about 30 columns leaves it out. A denied or failed
+call's reason comes first, and the label takes only the room it leaves.
+
+Direction: `<Space>` to inspect a line's call in the preview's place (EXC-2616).
 
 ## Preview
 
