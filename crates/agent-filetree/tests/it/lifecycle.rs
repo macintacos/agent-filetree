@@ -537,6 +537,7 @@ fn a_ctrl_click_on_a_tree_row_marks_it() {
 
 #[test]
 fn a_toggles_tip_shows_under_the_pointer_and_clears_on_focus_loss() {
+    // This terminal never answers the colour query, so both reports also pass the late-reply filter.
     let mut companion = Companion::start(&[], &[]);
     companion.wait_for(ROOT_FILE);
 

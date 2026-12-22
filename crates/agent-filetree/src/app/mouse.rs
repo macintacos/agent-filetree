@@ -42,29 +42,26 @@ impl Mouse {
         }
     }
 
-    /// The title-row toggle drawn at `at`, if any.
-    fn toggle_at(&self, at: Position) -> Option<Toggle> {
+    /// The title-row toggle drawn at `at`, if any, and the cells it was drawn in.
+    fn toggle_at(&self, at: Position) -> Option<(Toggle, Rect)> {
         if !self.toggles.contains(at) {
             return None;
         }
         let index = (at.x - self.toggles.x) / Toggle::CELLS;
-
-        Toggle::ALL.get(usize::from(index)).copied()
-    }
-
-    /// The title-row toggle the pointer rests on, if any, and the cells it was drawn in.
-    fn hovered(&self) -> Option<(Toggle, Rect)> {
-        let at = self.pointer?;
-        let toggle = self.toggle_at(at)?;
-        let into_toggle = (at.x - self.toggles.x) % Toggle::CELLS;
+        let toggle = *Toggle::ALL.get(usize::from(index))?;
         let cells = Rect {
-            x: at.x - into_toggle,
+            x: self.toggles.x + index * Toggle::CELLS,
             width: Toggle::CELLS,
             ..self.toggles
         };
 
         // A narrow pane clips the strip.
         Some((toggle, cells.intersection(self.toggles)))
+    }
+
+    /// The title-row toggle the pointer rests on, if any, and the cells it was drawn in.
+    fn hovered(&self) -> Option<(Toggle, Rect)> {
+        self.toggle_at(self.pointer?)
     }
 }
 
@@ -73,20 +70,21 @@ const DOUBLE_CLICK: Duration = Duration::from_millis(500);
 /// How many rows one turn of the wheel scrolls.
 const WHEEL_ROWS: usize = 3;
 
-/// A move hovers the title-row toggle under the pointer, and a left click on one does what its
-/// key does, whatever is open over the tree. A left click on a tree row moves the cursor there
-/// (Ctrl toggles its mark, Shift extends the range to it, and a second click within
-/// `DOUBLE_CLICK` opens it); the wheel scrolls the region under the pointer. Anything else, and
-/// everything but a move or a toggle click while a search prompt or a palette is open, is
-/// ignored. A click or a wheel turn also clears the notice; `now` times double-clicks.
+/// A move, with or without a button held, hovers the title-row toggle under the pointer, and a
+/// left click on one does what its key does, whatever is open over the tree. A left click on a
+/// tree row moves the cursor there (Ctrl toggles its mark, Shift extends the range to it, and a
+/// second click within `DOUBLE_CLICK` opens it); the wheel scrolls the region under the pointer.
+/// Anything else, and everything but a move or a toggle click while a search prompt or a palette
+/// is open, is ignored. A click or a wheel turn also clears the notice; `now` times
+/// double-clicks.
 pub fn flow_for_mouse(app: &mut App, event: MouseEvent, fs: &impl Fs, now: Instant) -> Flow {
     let at = Position::new(event.column, event.row);
-    if event.kind == MouseEventKind::Moved {
+    if let MouseEventKind::Moved | MouseEventKind::Drag(_) = event.kind {
         return app.move_pointer(Some(at));
     }
 
     if event.kind == MouseEventKind::Down(MouseButton::Left)
-        && let Some(toggle) = app.mouse.toggle_at(at)
+        && let Some((toggle, _)) = app.mouse.toggle_at(at)
     {
         let fired = Fired {
             action: toggle.action(app),
@@ -205,13 +203,14 @@ mod tests {
 
     use agent_filetree::preview::{Content, Outcome, PreviewDone, PreviewKind};
     use agent_filetree::tree::Kind;
+    use crossterm::event::Event;
     use ratatui::text::Line;
 
     use super::*;
     use agent_filetree::tree::{SortOrder, Tree};
 
-    use crate::app::Notice;
     use crate::app::tests::{app, app_with_tree, feed, marked, summary};
+    use crate::app::{Notice, flow_for_input};
     use crate::test_fs;
 
     const TREE: Rect = Rect::new(0, 1, 40, 5);
@@ -414,6 +413,20 @@ mod tests {
     }
 
     #[test]
+    fn a_move_and_a_focus_loss_keep_the_notice() {
+        let fs = test_fs::flat_fs(101);
+        let mut app = flat_mouse_app(&fs);
+        feed(&mut app, "V100J", &fs);
+
+        let moved = mouse(MouseEventKind::Moved, 2, 2, KeyModifiers::NONE);
+        flow_for_mouse(&mut app, moved, &fs, Instant::now());
+        assert_eq!(app.notice(), Some(Notice::MarkLimit), "after a move");
+
+        flow_for_input(&mut app, &Event::FocusLost, &fs);
+        assert_eq!(app.notice(), Some(Notice::MarkLimit), "after a focus loss");
+    }
+
+    #[test]
     fn ctrl_click_returns_the_keys_to_the_tree() {
         let fs = test_fs::fixture_fs();
         let mut app = mouse_app();
@@ -526,6 +539,28 @@ mod tests {
     }
 
     #[test]
+    fn a_move_with_a_button_held_moves_the_hover() {
+        let fs = test_fs::fixture_fs();
+        let mut app = mouse_app();
+        app.set_toggle_area(STRIP);
+        let onto_sort = mouse(MouseEventKind::Moved, 16, 0, KeyModifiers::NONE);
+        flow_for_mouse(&mut app, onto_sort, &fs, Instant::now());
+
+        for (column, row, hovered) in [
+            (18, 0, Some((Toggle::Folds, Rect::new(18, 0, 2, 1)))),
+            (18, 1, None),
+        ] {
+            let drag = MouseEventKind::Drag(MouseButton::Left);
+            let event = mouse(drag, column, row, KeyModifiers::NONE);
+
+            let flow = flow_for_mouse(&mut app, event, &fs, Instant::now());
+
+            assert_eq!(flow, Flow::Redraw, "at {column}, {row}");
+            assert_eq!(app.hovered_toggle(), hovered, "at {column}, {row}");
+        }
+    }
+
+    #[test]
     fn the_hovered_toggle_follows_the_strip_under_a_resting_pointer() {
         let fs = test_fs::fixture_fs();
         let mut app = mouse_app();
@@ -562,7 +597,6 @@ mod tests {
         let presses_beside_strip = [STRIP.x - 1, STRIP.right()].map(|column| (left, column));
         let other_events_on_strip = STRIP.columns().flat_map(|cell| {
             [
-                MouseEventKind::Drag(MouseButton::Left),
                 MouseEventKind::Up(MouseButton::Left),
                 MouseEventKind::Down(MouseButton::Right),
                 MouseEventKind::ScrollDown,

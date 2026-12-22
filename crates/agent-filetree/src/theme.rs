@@ -421,7 +421,8 @@ pub const GHOST_ICON: Style = Style::new().fg(Color::Red);
 pub const GHOST: Style = GHOST_ICON.add_modifier(Modifier::CROSSED_OUT);
 /// Patched over a marked row, and the footer's mark count.
 pub const MARKED: Style = Style::new().fg(Color::Black).bg(ACCENT);
-/// The cursor row's fallback when the terminal's colours, and so its [`CursorBand`], are unknown.
+/// The fallback for a cursor row and the hovered toggle when the terminal's colours, and so its
+/// [`CursorBand`], are unknown.
 pub const CURSOR_ROW: Style = Style::new().add_modifier(Modifier::REVERSED);
 /// The border of the region the Move keys act on.
 pub const ACTIVE_BORDER: Style = Style::new().fg(ACCENT);
@@ -485,7 +486,7 @@ pub struct TerminalColours {
     pub slots: [Rgb; 16],
 }
 
-/// Every cursor row's colours, derived once from the terminal's own.
+/// The colours of every cursor row and of the hovered toggle, derived once from the terminal's own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CursorBand {
     band: Rgb,

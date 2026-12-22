@@ -361,10 +361,11 @@ lines.
 The theme tokens live in the library's `src/theme.rs`: the palette, the glyph sets, a
 glyph per activity kind, the badge glyphs, a colour per badge, the touched glyph and the
 ghost row's styles. Every view draws its colours and glyphs from them. `CursorBand`, also
-there, works out a cursor row's background and text colours from the terminal's own; `App`
-holds it, and `draw_cursor_row` in `src/ui/cursor_row.rs` draws every view's cursor row
-with it, or in reverse video when there is none. The tree view, `src/ui/tree_view.rs`,
-draws only the rows on screen, so a large tree scrolls at the same cost as a small one.
+there, works out the background and text colours of a cursor row and the title row's
+hovered toggle from the terminal's own; `App` holds it, and `draw_cursor_row` in
+`src/ui/cursor_row.rs` draws every view's cursor row and the hovered toggle with it, or in
+reverse video when there is none. The tree view, `src/ui/tree_view.rs`, draws only the
+rows on screen, so a large tree scrolls at the same cost as a small one.
 
 `ui::draw` hands the tree view the shown family's badges (`App::shown_family`), and the
 view adds a rightmost Badge column and draws a badged row's icon and name in its badge's
@@ -468,10 +469,10 @@ background and ANSI slots 0–15, and `src/terminal_colours.rs` reads the replie
 200 ms. The request ends with DA1 (Primary Device Attributes), a query every terminal
 answers, so its reply ends the read early. `main.rs` doesn't ask when stdin or stdout
 isn't a terminal, or when `NO_COLOR` is set. Without an answer for every colour there is
-no cursor band, and cursor rows draw in reverse video. `main.rs` asks before the image
-query for two reasons. If it asked after, a late DA1 reply to the image query could end
-the colour read early. Asking first also lets the image query drop colour replies that
-arrive just after the colour read stops.
+no cursor band, and cursor rows and the hovered toggle draw in reverse video. `main.rs`
+asks before the image query for two reasons. If it asked after, a late DA1 reply to the
+image query could end the colour read early. Asking first also lets the image query drop
+colour replies that arrive just after the colour read stops.
 
 Diffs: a node the tree's git status marks changed opens in its git diff against HEAD.
 `PreviewKind::opening` decides from that status alone, with no git call of its own. The

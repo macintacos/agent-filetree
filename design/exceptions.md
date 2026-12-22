@@ -34,14 +34,14 @@ reviewer read the departure as intended.
 - **The cursor band: the first colours not taken from an ANSI slot.** The default stays
   within the terminal's ANSI slots, but on Alucard, the maintainer's light theme, no slot
   is a shade off the background: slot 0 is the background itself. So the companion works
-  out the band under a cursor row from the colours the terminal reports. A text colour
-  with less than 4.5:1 contrast on the band steps toward the terminal's text colour until
-  it reaches that ratio. These are the first such colours the companion picks itself,
-  since a diff pager's are the user's. They follow the terminal's theme, so they are no
-  palette of agent-filetree's own. On the cursor row a diff pager's background gives way
-  to the band, and its text colours step too. The pager's 256-colour text (indexes 16–255)
-  keeps its colour, because the companion doesn't ask the terminal for those colours, so
-  that text can fall under 4.5:1 on the band.
+  out the band under a cursor row and the title row's hovered toggle from the colours the
+  terminal reports. A text colour with less than 4.5:1 contrast on the band steps toward
+  the terminal's text colour until it reaches that ratio. These are the first such colours
+  the companion picks itself, since a diff pager's are the user's. They follow the
+  terminal's theme, so they are no palette of agent-filetree's own. On the cursor row a
+  diff pager's background gives way to the band, and its text colours step too. The
+  pager's 256-colour text (indexes 16–255) keeps its colour, because the companion doesn't
+  ask the terminal for those colours, so that text can fall under 4.5:1 on the band.
 
 ## Refused
 

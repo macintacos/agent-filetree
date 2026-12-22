@@ -33,8 +33,8 @@ but recedes.
 - **Keep rows compact, with one-cell gutters.**
 - **Frame only a separate pane.** The preview, and inspect in its place, take box-drawing
   frames, and the feed takes a rule above it. The tree and the palettes have no frame.
-- **Spend bold on two elements: the lit row and the cursor row.** The band under the
-  cursor row tells them apart.
+- **Spend bold on three elements: the lit row, the cursor row and the title row's hovered
+  toggle.** The band under the last two tells them from the lit row.
 - **Join meta strings with middle dots**, as in `main ⇡1 · 2 changed` and
   `following · Claude Code`.
 - **Never let colour be the only signal.** Every badge and every activity kind has a glyph

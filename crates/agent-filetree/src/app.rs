@@ -248,7 +248,7 @@ impl App {
         self.time_zone = time_zone;
     }
 
-    /// What every cursor row draws on; `None` draws it in reverse video.
+    /// What every cursor row and the hovered toggle draw on; `None` draws them in reverse video.
     pub fn cursor_band(&self) -> Option<&CursorBand> {
         self.cursor_band.as_ref()
     }

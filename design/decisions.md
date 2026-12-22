@@ -28,7 +28,8 @@ Add new entries at the top, dated.
   - **Wording:** what a click does, such as `expand every folder (zR)`,
     `close folders the agent opened (zA)` and `hide the preview (P)`.
   - **Outside a git repository:** the tip covers the row, even when that row is an open
-    palette's filter line or the top border of a preview beside the tree.
+    palette's filter line, where the filter's text cursor still shows, or the top border
+    of a preview beside the tree.
   - **Against the right edge:** the tip's start moves, by at most the change in its
     length: one cell for auto-collapse at 48 columns.
   - **After a key:** the next move brings the tip back, even within the same toggle.
@@ -37,12 +38,12 @@ Add new entries at the top, dated.
     does has one.
   - **Wording:** the 2026-12-09 entry asks for what a click does from the toggle's state
     now.
-  - **Outside a git repository:** the cover is brief, and any key clears it, so typing
-    always uncovers the filter line.
+  - **Outside a git repository:** the cover lasts only while the pointer rests on a
+    toggle, and any key clears it, so typing always uncovers the filter line.
   - **Against the right edge:** "never moves" in the 2026-12-09 entry is about following
     the pointer and animating, and the tip does neither.
-  - **After a key:** the companion keeps only the pointer's last position and forgets it
-    on a key, so the next move counts as a new hover.
+  - **After a key:** bringing the tip back only after the pointer leaves the toggle would
+    need the companion to remember which toggle a key dismissed.
 
 ## 2026-12-22: The cursor band
 

@@ -231,7 +231,8 @@ fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
     );
 
     // Kitty sends a picture once, into its first cell; an overlay drawn over that cell would
-    // swallow it, so the picture waits until no overlay is open.
+    // swallow it, so the picture waits until no overlay is open. The hovered toggle's tip covers
+    // only the frame's top border.
     if !app.is_palette_open()
         && let Some(image) = app.preview_image()
     {
