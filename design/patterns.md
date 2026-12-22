@@ -60,6 +60,9 @@ outcome style: the default text colour when the call succeeded, red when it fail
 denied, and muted while it runs or when its outcome is unknown. A failed or denied call's
 reason takes the verb's red.
 
+Direction: a gutter of up to three lanes, one rail per subagent (EXC-2615), and `<Space>`
+to inspect a line's call in the preview's place (EXC-2616).
+
 ## Preview
 
 `ui/preview_view.rs` draws a rounded frame titled with the file's name, with `diff` at the

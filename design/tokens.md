@@ -48,4 +48,5 @@ ASCII. `GlyphSet::detect` picks one from the terminal's environment.
 
 ## Pending
 
-Nothing is pending.
+- **The lane rail.** The feed's gutter draws a rail per subagent with `╭ ├ │ ╰`. The
+  `Glyphs` sets have no rail glyphs yet; EXC-2615 adds them.

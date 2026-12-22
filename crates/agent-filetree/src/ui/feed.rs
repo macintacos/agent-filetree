@@ -251,7 +251,7 @@ fn verb_style(outcome: &Outcome) -> Style {
 }
 
 /// The kind glyph's style: working while the call runs, error when denied or failed, else
-/// the colour of the badge the call left.
+/// the colour of its line's badge, which a call cut off by a Gap keeps.
 fn glyph_style(line: &FeedLine) -> Style {
     match line.outcome {
         Outcome::InProgress => Style::new().fg(theme::WORKING),
@@ -424,7 +424,7 @@ mod tests {
     use agent_filetree_core::{Activity, Badge, GitAction, Kind, Phase, Store, WriteKind};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
-    use ratatui::style::{Modifier, Style};
+    use ratatui::style::{Color, Modifier, Style};
 
     use super::{
         FeedCursor, FeedView, LineContext, SubagentCalls, last_git_call, subagents, target, verb,
@@ -553,6 +553,18 @@ mod tests {
         denied
     }
 
+    /// `rm foo`: a shell call's start, then the write it turned out to make.
+    fn shell_deletion() -> [Activity; 2] {
+        let mut ran = call("1", Kind::Shell, Phase::Started);
+        ran.commands = vec!["rm foo".into()];
+
+        let mut effect = call("1", Kind::Write, Phase::Succeeded);
+        effect.write_kind = Some(WriteKind::Deleted);
+        effect.paths = at("foo");
+
+        [ran, effect]
+    }
+
     #[test]
     fn draws_every_verb() {
         let terminal = render(&every_verb(), 64, 11);
@@ -577,14 +589,23 @@ mod tests {
     }
 
     #[test]
-    fn a_shell_writes_glyph_takes_its_badges_colour() {
-        let mut ran = call("1", Kind::Shell, Phase::Started);
-        ran.commands = vec!["rm foo".into()];
-        let mut effect = call("1", Kind::Write, Phase::Succeeded);
-        effect.write_kind = Some(WriteKind::Deleted);
-        effect.paths = at("foo");
+    fn a_cut_off_calls_glyph_takes_the_badge_its_line_kept() {
+        let mut edit = call("1", Kind::Write, Phase::Started);
+        edit.paths = at("src/app.rs");
+        let mut events_lost = folded(&[edit.clone()]);
+        events_lost.events_lost(edit.agent);
+        let mut turn_ended = folded(&[edit]);
+        turn_ended.turn_ended("ses_a", AT);
 
-        let terminal = render(&[ran, effect], 64, 2);
+        let glyph = |store| draw(store, None, 64, 2).backend().buffer()[(4, 1)].fg;
+
+        assert_eq!(glyph(&events_lost), theme::badge_color(Badge::Edited));
+        assert_eq!(glyph(&turn_ended), Color::Reset);
+    }
+
+    #[test]
+    fn a_shell_writes_glyph_takes_its_badges_colour() {
+        let terminal = render(&shell_deletion(), 64, 2);
 
         let glyph = &terminal.backend().buffer()[(4, 1)];
         assert_eq!(glyph.symbol(), GlyphSet::Text.glyphs().kind(Kind::Shell));
@@ -593,12 +614,7 @@ mod tests {
 
     #[test]
     fn a_shell_write_names_its_write() {
-        let mut ran = call("1", Kind::Shell, Phase::Started);
-        ran.commands = vec!["rm foo".into()];
-        let mut effect = call("1", Kind::Write, Phase::Succeeded);
-        effect.write_kind = Some(WriteKind::Deleted);
-        effect.paths = at("foo");
-        let store = folded(&[ran, effect]);
+        let store = folded(&shell_deletion());
         let line = &store.family("ses_a").unwrap().feed[0];
 
         assert_eq!(verb(line), "deleted");

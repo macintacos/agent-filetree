@@ -45,7 +45,7 @@ support is post-MVP ([EXC-2501](https://linear.app/macintacos/issue/EXC-2501)) (
 | **done** | F4 | Symlink arrows | **same** | EXC-2472, EXC-2473 |
 | **adapted** | F5 | Brain icon | **adapted** | EXC-2473 |
 | **adapted** | F6 | Glyph sets | Own renderer / **adapted** | EXC-2473 |
-| **adapted** | F7 | Colours and accent | Terminal palette as today / **adapted** | EXC-2473; post-MVP ([EXC-2604](https://linear.app/macintacos/issue/EXC-2604)), [EXC-2614](https://linear.app/macintacos/issue/EXC-2614) |
+| **adapted** | F7 | Colours and accent | Terminal palette as today / **adapted** | EXC-2473, [EXC-2614](https://linear.app/macintacos/issue/EXC-2614); post-MVP ([EXC-2604](https://linear.app/macintacos/issue/EXC-2604)) |
 | **adapted** | F8 | Live outside changes | **adapted** | EXC-2477 |
 | **done** | F9 | Name search | **same** | EXC-2483 |
 | **done** | F10 | Content search | **same** | EXC-2484 |
