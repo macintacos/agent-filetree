@@ -177,7 +177,7 @@ mod tests {
                 .count()
         };
 
-        // The folders start under the header and the filter line.
+        // The folders start under the title row and the filter line.
         assert_eq!([2, 3, 4].map(highlighted_columns), [0, 60, 0]);
     }
 
@@ -210,7 +210,7 @@ mod tests {
 
         let cursor = terminal.backend_mut().get_cursor_position().unwrap();
 
-        // Under the header; the fixture is in no repo, so there is no branch row.
+        // Under the title row; the fixture is in no repo, so there is no branch row.
         assert_eq!((cursor.x, cursor.y), (5, 1));
     }
 }

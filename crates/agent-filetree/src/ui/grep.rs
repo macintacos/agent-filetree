@@ -86,8 +86,8 @@ fn notice(grep: &Grep, glyphs: &Glyphs) -> Option<Line<'static>> {
     Some(Line::styled(text, theme::MUTED))
 }
 
-/// The query line's status: the prompt's flags, then the hit count so far, joined once the
-/// search is done by the tool that found them.
+/// The query line's status: the prompt's flags, then the hit count so far and, once the search
+/// is done, the tool that found them.
 fn status(grep: &Grep, glyphs: &Glyphs) -> Vec<Span<'static>> {
     let mut parts = flags(grep.prompt());
     let Some(list) = grep.list() else {
@@ -270,7 +270,7 @@ mod tests {
 
         let cursor = terminal.backend_mut().get_cursor_position().unwrap();
 
-        // Under the header; the fixture is in no repo, so there is no branch row.
+        // Under the title row; the fixture is in no repo, so there is no branch row.
         assert_eq!((cursor.x, cursor.y), (4, 1));
     }
 }

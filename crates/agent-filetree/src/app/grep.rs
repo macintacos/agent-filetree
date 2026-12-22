@@ -104,8 +104,7 @@ pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
     Some(Flow::Redraw)
 }
 
-/// Takes `key` while the palette is open: it goes to the query while the prompt is open, else to
-/// the hits.
+/// Takes `key` while the palette is open.
 pub(super) fn type_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     if app.grep.prompt.is_open() {
         type_in_query(app, key)
