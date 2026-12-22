@@ -153,11 +153,11 @@ docs: `README.md`, `docs/keys.md` and `docs/config.md`. A change needs a user do
 changes a key binding, a palette (`?`, `g/` or `zi`), the title row's toggles, a config
 key or default, a CLI flag, either OpenCode plugin (`/filetree`, its keybind, plugin
 options or the guard file format), the Claude Code plugin (`/filetree`, its options, its
-hooks, its mod, its marketplace entry), what the badges and the feed show, or the
-preview's diff (which pager draws it, its timeout, what of its output shows, and the
-notices the preview draws for it). Update that doc in the same change. A file that starts
-drawing, keying or configuring something a user doc describes joins the `USER_VISIBLE`
-table in `crates/xtask/src/commands/docs_gate.rs` in the same change.
+hooks, its mod, its marketplace entry), what the badges, the feed and the cursor row show,
+or the preview's diff (which pager draws it, its timeout, what of its output shows, and
+the notices the preview draws for it). Update that doc in the same change. A file that
+starts drawing, keying or configuring something a user doc describes joins the
+`USER_VISIBLE` table in `crates/xtask/src/commands/docs_gate.rs` in the same change.
 
 Apply `docs-not-needed` only when the change leaves every user doc accurate (a refactor, a
 test-only edit inside a gated file, a typo no doc quotes), with

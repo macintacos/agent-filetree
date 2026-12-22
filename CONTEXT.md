@@ -91,6 +91,11 @@ the subagent's type. _Avoid_: Thread, track
 the call, where a rail is drawn. Rails share the third when more subagents work at once.
 _Avoid_: Column, swimlane
 
+**Cursor band**: The background a cursor row draws on, a tenth of the way from the
+terminal's background to its text colour, worked out from the colours the terminal reports
+at start-up. Without them the row draws in reverse video. _Avoid_: Highlight, selection,
+cursor bar
+
 **Inspect**: The view, in the preview's place, that shows the details of the call under
 the feed's cursor, then the current git diff of its first file or folder. _Avoid_: Details
 pane (Pane is already a term), popup

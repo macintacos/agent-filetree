@@ -6,6 +6,37 @@ people who maintain its design direction.*
 Each entry records one design pick: what was asked, what was compared, what won, and why.
 Add new entries at the top, dated.
 
+## 2026-12-22: The cursor band
+
+- **Asked:** what "Toggles in the title row, one palette for keys, grep and jump", below,
+  leaves open about the cursor row's band (EXC-2623). These were picked while planning the
+  change, with no mockup.
+- **Compared:**
+  - **A diff pager's background on the cursor line:** it stays, or it gives way to the
+    band.
+  - **Dimmed text**, such as an ignored row's: it stays dim on the band, or it doesn't.
+  - **Step size**, for a text colour with less than 4.5:1 contrast on the band: 1% or 2%
+    of the way to the foreground at a time.
+  - **A marked cursor row:** the mark's fill over the band, or the band over the mark.
+- **Won:**
+  - **A diff pager's background:** gives way, and the pager's text colours step as a
+    slot's do, except 256-colour text (indexes 16–255).
+  - **Dimmed text:** not dim on the band.
+  - **Step size:** each step is 2% of the distance from the original colour to the
+    foreground.
+  - **A marked cursor row:** keeps the mark's fill, so bold alone tells it from other
+    marked rows.
+- **Why:**
+  - **A diff pager's background:** delta fills whole added and removed lines, so keeping
+    its fill would hide the cursor. The pager's text colours were picked for the
+    background they lost, so they step to stay readable. The companion doesn't ask the
+    terminal for the 256-colour indexes, so it can't step those.
+  - **Dimmed text:** dimming would take an ignored row's text back under 4.5:1.
+  - **Step size:** EXC-2623 lists the stepped colours it expects, and only 2% steps
+    reproduce them.
+  - **A marked cursor row:** the 2026-12-09 entry "Toggles in the title row, one palette
+    for keys, grep and jump" says a mark keeps its fill.
+
 ## 2026-12-22: The `g/` and `zi` palettes
 
 - **Asked:** what "Toggles in the title row, one palette for keys, grep and jump", below,

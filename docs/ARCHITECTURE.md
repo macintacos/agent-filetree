@@ -316,13 +316,16 @@ with ratatui. `src/main.rs` wires a single tokio `select!` loop in `src/event_lo
 over terminal input, an `AppEvent` channel and a frame tick that runs only while something
 animates. SIGTERM, SIGHUP and the `--parent-pid` watch quit through that channel. Terminal
 input comes from a thread of its own (`event_loop::spawn_input`), because crossterm's read
-spins once the terminal hangs up and would starve that channel.
-`opencode::follow_session`, following `--service-file` or the default service file,
-reports what it hears through it as `AppEvent::Followed`, wrapping a `follow::Followed`
-from `src/follow.rs`, connection changes included. A new event source adds an `AppEvent`
-variant, spawns its producer into the loop's `JoinSet` holding a `Sender` clone, and maps
-the variant in `flow_for_event`; a producer that fails ends the loop with an error. The
-log goes to `${XDG_STATE_HOME:-~/.local/state}/agent-filetree/logs/`.
+spins once the terminal hangs up and would starve that channel. crossterm reads a colour
+reply that arrives late as key presses, so when the terminal's colours are unknown, that
+thread also passes each event through `terminal_colours::LateReplies`, which drops those
+keys (see Terminal colours below). `opencode::follow_session`, following `--service-file`
+or the default service file, reports what it hears through it as `AppEvent::Followed`,
+wrapping a `follow::Followed` from `src/follow.rs`, connection changes included. A new
+event source adds an `AppEvent` variant, spawns its producer into the loop's `JoinSet`
+holding a `Sender` clone, and maps the variant in `flow_for_event`; a producer that fails
+ends the loop with an error. The log goes to
+`${XDG_STATE_HOME:-~/.local/state}/agent-filetree/logs/`.
 
 With `--pane`, `focus::follow_pane` (`src/focus.rs`) reads the pane's Focus from the
 reporter's socket, reconnecting every 300 ms, and between connections falls back to the
@@ -357,9 +360,11 @@ lines.
 
 The theme tokens live in the library's `src/theme.rs`: the palette, the glyph sets, a
 glyph per activity kind, the badge glyphs, a colour per badge, the touched glyph and the
-ghost row's styles. Every view draws its colours and glyphs from them. The tree view,
-`src/ui/tree_view.rs`, draws only the rows on screen, so a large tree scrolls at the same
-cost as a small one.
+ghost row's styles. Every view draws its colours and glyphs from them. `CursorBand`, also
+there, works out a cursor row's background and text colours from the terminal's own; `App`
+holds it, and `draw_cursor_row` in `src/ui/cursor_row.rs` draws every view's cursor row
+with it, or in reverse video when there is none. The tree view, `src/ui/tree_view.rs`,
+draws only the rows on screen, so a large tree scrolls at the same cost as a small one.
 
 `ui::draw` hands the tree view the shown family's badges (`App::shown_family`), and the
 view adds a rightmost Badge column and draws a badged row's icon and name in its badge's
@@ -454,6 +459,16 @@ without decoding it; otherwise the `Previewer` thread decodes it and scales it d
 (kitty in Rex), falling back to half-blocks. `src/app/preview.rs` turns a loaded picture
 into ratatui-image's `StatefulProtocol`, and `ui::draw_preview` draws it into the
 preview's body, resizing and encoding it when the area changes.
+
+Terminal colours: once the terminal is raw, `main.rs` asks it for its foreground, its
+background and ANSI slots 0–15, and `src/terminal_colours.rs` reads the replies for up to
+200 ms. The request ends with DA1 (Primary Device Attributes), a query every terminal
+answers, so its reply ends the read early. `main.rs` doesn't ask when stdin or stdout
+isn't a terminal, or when `NO_COLOR` is set. Without an answer for every colour there is
+no cursor band, and cursor rows draw in reverse video. `main.rs` asks before the image
+query for two reasons. If it asked after, a late DA1 reply to the image query could end
+the colour read early. Asking first also lets the image query drop colour replies that
+arrive just after the colour read stops.
 
 Diffs: a node the tree's git status marks changed opens in its git diff against HEAD.
 `PreviewKind::opening` decides from that status alone, with no git call of its own. The

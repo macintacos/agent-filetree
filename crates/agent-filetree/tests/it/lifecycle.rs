@@ -80,6 +80,7 @@ impl Companion {
             .env("XDG_CONFIG_HOME", sandbox.path().join("config"))
             // Inside Rex, an inherited block would let `e` split the developer's own session.
             .env_remove("REX_BLOCK")
+            .env_remove("NO_COLOR")
             .envs(env.iter().copied())
             .stdin(Stdio::from(pty.slave.try_clone().unwrap()))
             .stdout(Stdio::from(pty.slave.try_clone().unwrap()))
@@ -285,6 +286,85 @@ fn falls_back_to_halfblocks_when_the_terminal_does_not_answer() {
         c.wait_for_log("protocol=Halfblocks", Duration::from_secs(5));
         c.press(b"q");
     });
+}
+
+/// Van Helsing's foreground, background and slots 0–15, as a terminal reports them.
+fn van_helsing_replies() -> String {
+    let slots = [
+        "22/21/2c", "ff/95/80", "8a/ff/80", "ff/ff/80", "95/80/ff", "ff/80/bf", "80/ff/ea",
+        "f8/f8/f2", "70/8c/a9", "ff/aa/99", "a2/ff/99", "ff/ff/99", "aa/99/ff", "ff/99/cc",
+        "99/ff/ee", "ff/ff/ff",
+    ];
+    let slots = slots
+        .iter()
+        .enumerate()
+        .map(|(slot, colour)| format!("\x1b]4;{slot};rgb:{colour}\x07"));
+
+    let mut replies = "\x1b]10;rgb:f8/f8/f2\x07\x1b]11;rgb:0b/0d/0f\x07".to_owned();
+    replies.extend(slots);
+    replies
+}
+
+#[test]
+fn draws_the_cursor_band_from_the_terminals_colours() {
+    let mut companion = Companion::start(&[], &[]);
+
+    // Sent before the companion asks: a busy machine could miss its 200 ms limit otherwise.
+    companion.press(van_helsing_replies().as_bytes());
+    companion.press(b"\x1b[?62;22c");
+    companion.wait_for("\x1b[5n");
+    companion.press(b"\x1b[0n");
+
+    companion.wait_for("48;2;35;36;38");
+}
+
+#[test]
+fn a_late_colour_reply_presses_no_key() {
+    let mut companion = Companion::start(&[], &[]);
+    companion.wait_for_first_frame();
+
+    companion.press(b"\x1b]11;rgb:0b0b/0d0d/0f0f\x1b\\");
+    companion.press(b"\x1b]11;rgb:0b0b/0d0d/0f0f\x07");
+    // Read as keys, the reply's `/` would open the search, which would take the `q`.
+    companion.press(b"q");
+
+    let status = companion.wait_for_exit(Duration::from_secs(2));
+    assert!(status.success(), "{status:?}");
+}
+
+#[test]
+fn escape_still_works_while_late_replies_are_filtered() {
+    let mut companion = Companion::start(&[], &[]);
+    companion.wait_for_first_frame();
+
+    companion.press(b"/");
+    companion.press(b"\x1b");
+    // Sent at once, crossterm would read the two as Alt+q.
+    thread::sleep(Duration::from_millis(100));
+    companion.press(b"q");
+
+    let status = companion.wait_for_exit(Duration::from_secs(2));
+    assert!(status.success(), "{status:?}");
+}
+
+#[test]
+fn a_silent_terminal_gets_a_reverse_video_cursor_row() {
+    let mut companion = Companion::start(&[], &[]);
+
+    companion.wait_for("\x1b[7m");
+
+    let text = companion.text();
+    assert!(!text.contains("48;2;"), "{text:?}");
+}
+
+#[test]
+fn no_color_leaves_the_terminal_unasked() {
+    let mut companion = Companion::start(&[], &[("NO_COLOR", "1")]);
+
+    companion.wait_for_first_frame();
+
+    let text = companion.text();
+    assert!(!text.contains("\x1b]11;?"), "{text:?}");
 }
 
 #[test]

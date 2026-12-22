@@ -6,7 +6,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use agent_filetree::theme::{self, Glyphs};
+use agent_filetree::theme::{self, CursorBand, Glyphs};
 use agent_filetree_core::{Family, FeedLine, GitAction, Kind, Outcome, WriteKind};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -14,6 +14,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Widget;
 
+use super::cursor_row::draw_cursor_row;
 use super::jump::fit;
 use super::lanes::{Lanes, Rail};
 use super::tree_view::format_age;
@@ -52,6 +53,8 @@ pub(super) struct FeedView<'a> {
     pub context: LineContext<'a>,
     /// Some while the feed holds the keys.
     pub cursor: Option<FeedCursor>,
+    /// What the cursor row draws on; `None` draws it in reverse video.
+    pub band: Option<&'a CursorBand>,
 }
 
 /// The active feed's first shown line and cursor, as indices into the family's feed.
@@ -125,7 +128,7 @@ impl Widget for FeedView<'_> {
             shown.render(row, buf);
 
             if self.cursor.is_some_and(|cursor| cursor.cursor == index) {
-                buf.set_style(row, theme::CURSOR_ROW);
+                draw_cursor_row(buf, row, self.band);
             }
         }
     }
@@ -540,6 +543,7 @@ mod tests {
         verb,
     };
     use crate::test_fs::{self, ROOT};
+    use crate::ui::tests::van_helsing_band;
 
     const AT: u64 = 1_699_999_000_000;
 
@@ -579,24 +583,34 @@ mod tests {
         set: GlyphSet,
         store: &Store,
         cursor: Option<FeedCursor>,
-        (width, height): (u16, u16),
+        size: (u16, u16),
     ) -> Terminal<TestBackend> {
+        draw_view(
+            FeedView {
+                cursor,
+                ..view(set, store)
+            },
+            size,
+        )
+    }
+
+    fn view(set: GlyphSet, store: &Store) -> FeedView<'_> {
+        FeedView {
+            family: store.family("ses_a"),
+            context: LineContext {
+                root: Path::new(ROOT),
+                glyphs: set.glyphs(),
+                now: test_fs::now(),
+            },
+            cursor: None,
+            band: None,
+        }
+    }
+
+    fn draw_view(view: FeedView<'_>, (width, height): (u16, u16)) -> Terminal<TestBackend> {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal
-            .draw(|frame| {
-                frame.render_widget(
-                    FeedView {
-                        family: store.family("ses_a"),
-                        context: LineContext {
-                            root: Path::new(ROOT),
-                            glyphs: set.glyphs(),
-                            now: test_fs::now(),
-                        },
-                        cursor,
-                    },
-                    frame.area(),
-                );
-            })
+            .draw(|frame| frame.render_widget(view, frame.area()))
             .unwrap();
         terminal
     }
@@ -793,6 +807,28 @@ mod tests {
             [false, true, false]
         );
         insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn the_feed_cursor_is_bold_on_the_band() {
+        let mut edit = call("1", Kind::Write, Phase::Succeeded);
+        edit.paths = at("src/main.rs");
+        let store = folded(&[edit, denied()]);
+        let band = van_helsing_band();
+
+        let terminal = draw_view(
+            FeedView {
+                cursor: Some(FeedCursor {
+                    offset: 0,
+                    cursor: 0,
+                }),
+                band: Some(&band),
+                ..view(GlyphSet::Text, &store)
+            },
+            (48, 3),
+        );
+
+        insta::assert_debug_snapshot!(terminal.backend().buffer());
     }
 
     #[test]

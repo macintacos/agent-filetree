@@ -12,7 +12,7 @@ const UNBOUND: &str = "unbound";
 
 /// The `?` palette, showing up to `rows` of the matching entries from `help`'s offset on. The keys
 /// column fits every entry, so filtering never shifts it.
-pub(super) fn palette<'a>(app: &App, help: &'a Help, rows: usize) -> Palette<'a> {
+pub(super) fn palette<'a>(app: &'a App, help: &'a Help, rows: usize) -> Palette<'a> {
     let key_width = help
         .entries()
         .iter()
@@ -47,6 +47,7 @@ pub(super) fn palette<'a>(app: &App, help: &'a Help, rows: usize) -> Palette<'a>
             .then(|| Line::styled("no matches", theme::MUTED)),
         cursor: help.cursor().checked_sub(help.offset()),
         rows,
+        band: app.cursor_band(),
     }
 }
 
@@ -77,7 +78,7 @@ mod tests {
     use super::*;
     use crate::app::actions;
     use crate::test_fs;
-    use crate::ui::tests::{app_with_config, press, render_sized, typed};
+    use crate::ui::tests::{app_with_config, press, render_sized, typed, van_helsing_band};
 
     /// Just tall enough to show every entry, with the title row, the filter and the footer.
     fn tall() -> u16 {
@@ -138,6 +139,16 @@ mod tests {
         assert_eq!(colour(description_x, regex_row), theme::MUTED.fg);
         let (next_match_row, _) = line_with(&terminal, "next match");
         assert_eq!(colour(1, next_match_row), theme::HELP_KEY.fg);
+    }
+
+    #[test]
+    fn the_palette_cursor_is_bold_on_the_band() {
+        let mut app = typed("?j");
+        app.set_cursor_band(Some(van_helsing_band()));
+
+        let terminal = render_sized(&mut app, 60, 6);
+
+        insta::assert_debug_snapshot!(terminal.backend().buffer());
     }
 
     #[test]

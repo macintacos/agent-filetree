@@ -16,11 +16,12 @@ use agent_filetree::opencode::{self, ContextJob};
 use agent_filetree::preview::Previewer;
 use agent_filetree::recent::Recent;
 use agent_filetree::search::Searcher;
+use agent_filetree::terminal_colours::LateReplies;
 use agent_filetree::tree::{RealFs, ScanDone, Scanner};
 use agent_filetree::watch::Watcher;
 use agent_filetree_core::Agent;
 use anyhow::Context;
-use crossterm::event::Event;
+use crossterm::event::{self, Event};
 use futures_util::{Stream, StreamExt};
 use nix::errno::Errno;
 use nix::unistd::Pid;
@@ -222,14 +223,51 @@ pub async fn run(
 
 /// Reads terminal input on a thread of its own, never joined: once the terminal hangs up,
 /// crossterm's read spins without returning, which on the loop's thread would starve the
-/// SIGHUP and parent-exit events that end it.
+/// SIGHUP and parent-exit events that end it. `late_replies`, given when the terminal's
+/// colours are unknown, drops the replies that may still come.
 // ponytail: that thread spins a core from a hang-up until the process exits; read the tty
 // without crossterm if a companion outlives its terminal for long.
-pub fn spawn_input() -> impl Stream<Item = io::Result<Event>> + Unpin {
+pub fn spawn_input(
+    late_replies: Option<LateReplies>,
+) -> impl Stream<Item = io::Result<Event>> + Unpin {
     let (sender, mut input) = mpsc::channel(16);
-    std::thread::spawn(move || while sender.blocking_send(crossterm::event::read()).is_ok() {});
+    std::thread::spawn(move || match late_replies {
+        None => while sender.blocking_send(event::read()).is_ok() {},
+        Some(late_replies) => send_filtered(&sender, late_replies),
+    });
 
     futures_util::stream::poll_fn(move |cx| input.poll_recv(cx))
+}
+
+/// Sends the input `late_replies` lets through until the receiver is gone.
+fn send_filtered(sender: &mpsc::Sender<io::Result<Event>>, mut late_replies: LateReplies) {
+    loop {
+        let sent = match next_events(&mut late_replies, event::poll, event::read) {
+            Ok(events) => events
+                .into_iter()
+                .try_for_each(|event| sender.blocking_send(Ok(event))),
+            Err(error) => sender.blocking_send(Err(error)),
+        };
+        if sent.is_err() {
+            return;
+        }
+    }
+}
+
+/// The events `late_replies` lets through once `read` returns the next one, or once `poll`
+/// says its patience ran out.
+fn next_events(
+    late_replies: &mut LateReplies,
+    poll: impl FnOnce(Duration) -> io::Result<bool>,
+    read: impl FnOnce() -> io::Result<Event>,
+) -> io::Result<Vec<Event>> {
+    if let Some(wait) = late_replies.patience()
+        && !poll(wait)?
+    {
+        return Ok(late_replies.give_up());
+    }
+
+    Ok(late_replies.filter(read()?))
 }
 
 /// Registers SIGTERM and SIGHUP handlers now, then sends `Terminated` when either arrives.
@@ -418,7 +456,9 @@ mod tests {
 
     use agent_filetree::preview::{Content, Outcome, PreviewDone, PreviewKind};
     use agent_filetree::search::Found;
+    use agent_filetree::terminal_colours::LateReplies;
     use agent_filetree::tree::ScanDone;
+    use crossterm::event::{Event, KeyCode, KeyEvent};
     use nix::pty::openpty;
     use tokio::sync::mpsc;
     use tokio::task::JoinSet;
@@ -427,7 +467,7 @@ mod tests {
     use agent_filetree_core::Agent;
     use tokio::sync::watch;
 
-    use super::{ContextSinks, forward, hung_up, spawn_scan_results};
+    use super::{ContextSinks, forward, hung_up, next_events, spawn_scan_results};
     use crate::app::AppEvent;
 
     struct Rig {
@@ -490,6 +530,26 @@ mod tests {
 
         rig.sinks.show(Some("a"));
         assert!(!rig.shown.has_changed().unwrap());
+    }
+
+    #[test]
+    fn a_held_escape_comes_back_when_no_key_follows() {
+        let escape = Event::Key(KeyEvent::from(KeyCode::Esc));
+        let mut late_replies = LateReplies::default();
+
+        let held = next_events(
+            &mut late_replies,
+            |_| panic!("nothing is held yet, so there is nothing to wait for"),
+            || Ok(escape.clone()),
+        );
+        assert_eq!(held.unwrap(), []);
+
+        let given_back = next_events(
+            &mut late_replies,
+            |_| Ok(false),
+            || panic!("a read would block until the next key"),
+        );
+        assert_eq!(given_back.unwrap(), [escape]);
     }
 
     #[tokio::test]

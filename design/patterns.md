@@ -15,8 +15,9 @@ text (size, lines and age while details are on, and the `+n -n` diff count), the
 status letter, and the badges at the row's right end. A badged row's icon and name, an
 instruction file's brain included, rest in its badge's colour, never dimmed, and a ghost
 row's name rests red and struck through; `resting` picks both, and `name_line` draws them.
-Folders take the default text colour, indent guides are muted, ignored rows are dimmed
-(one that rests in a colour dims only past its name), and a guarded row carries a lock.
+Folders take the default text colour, indent guides are muted, ignored rows are dimmed,
+except on the cursor band (one that rests in a colour dims only past its name), and a
+guarded row carries a lock.
 
 A touched row's icon and name ripple ([Touch motion](#touch-motion)).
 
@@ -29,8 +30,11 @@ name's letters, white over the icon and the space after it, with a bright-varian
 then a bold colour cell either side. The name is bold while the call runs. One more pass
 hands the name back when the ripple's colour differs from the resting colour. A row two
 calls touch at once ripples until the last ends. Nothing ripples `RIPPLE_CAP` after its
-start. On the cursor row the cursor inverts the ripple cell by cell, so the head draws
-un-reversed, a gap in the reversed bar.
+start. On the cursor row the head stays a block of its colour on the cursor band, and any
+ripple colour with too little contrast there steps toward the text colour
+([`tokens.md`](tokens.md#colour)). On a terminal that doesn't report its colours, the
+cursor inverts the ripple cell by cell instead, so the head draws un-reversed, a gap in
+the reversed bar.
 
 ## Badges
 
@@ -134,8 +138,9 @@ body names it, muted and still, such as `delta…`.
 has no frame or title. It covers the whole area between the branch row and the footer,
 however few rows match the filter. In a pane at least 60 columns wide, a row can carry a
 label at its right edge, and the row's text is cut to leave two blank cells before the
-label. A narrower pane drops the labels. The cursor row is reversed across its whole
-width.
+label. A narrower pane drops the labels. The cursor row is bold on the cursor band across
+its whole width, or reversed on a terminal that doesn't report its colours;
+`draw_cursor_row` in `ui/cursor_row.rs` draws it, as it does every view's.
 
 `ui/help.rs` builds the `?` palette's rows from the keymap: the keys in the accent, what
 the action does in the default text colour, and its group as a muted label. The keys
@@ -165,8 +170,10 @@ its right end reads `recent folders`, muted. With no row to show, a muted notice
 `ui/search.rs` draws the name search's prompt in the footer, and the line every palette
 starts with: a sigil and the typed text, then a status at the right end, which drops when
 the text leaves it no room. `name_spans` in `ui/tree_view.rs` draws a name search's match:
-reverse video over the name's own colours, which stays while the row ripples. On the
-cursor row the cursor inverts it, so it draws un-reversed, a gap in the reversed bar.
+reverse video over the name's own colours, which stays while the row ripples. It stays on
+the cursor band too, in the name's colour as the band draws it. On a terminal that doesn't
+report its colours, the cursor inverts the match, so it draws un-reversed, a gap in the
+reversed bar.
 
 ## Footer
 

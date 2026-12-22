@@ -421,6 +421,7 @@ pub const GHOST_ICON: Style = Style::new().fg(Color::Red);
 pub const GHOST: Style = GHOST_ICON.add_modifier(Modifier::CROSSED_OUT);
 /// Patched over a marked row, and the footer's mark count.
 pub const MARKED: Style = Style::new().fg(Color::Black).bg(ACCENT);
+/// The cursor row's fallback when the terminal's colours, and so its [`CursorBand`], are unknown.
 pub const CURSOR_ROW: Style = Style::new().add_modifier(Modifier::REVERSED);
 /// The border of the region the Move keys act on.
 pub const ACTIVE_BORDER: Style = Style::new().fg(ACCENT);
@@ -471,6 +472,136 @@ pub fn palette(index: u8) -> Color {
         7 => Color::Gray,
         _ => Color::Indexed(index),
     }
+}
+
+/// Red, green and blue, 8 bits each.
+pub type Rgb = [u8; 3];
+
+/// What the terminal draws default text, its background and ANSI slots 0–15 in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TerminalColours {
+    pub foreground: Rgb,
+    pub background: Rgb,
+    pub slots: [Rgb; 16],
+}
+
+/// Every cursor row's colours, derived once from the terminal's own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CursorBand {
+    band: Rgb,
+    text: Rgb,
+    slots: [Rgb; 16],
+}
+
+/// How far the band lies from the terminal's background toward its text colour, in percent.
+const BAND_PERCENT: u16 = 10;
+/// How far each step moves a colour toward the text colour, in percent.
+const STEP_PERCENT: usize = 2;
+/// The WCAG 2 AA contrast ratio for body text.
+const MIN_CONTRAST: f64 = 4.5;
+
+impl CursorBand {
+    /// The band is a tenth of the way from the terminal's background to its text colour, and
+    /// each slot is stepped until it reads on it.
+    #[must_use]
+    pub fn new(terminal: &TerminalColours) -> Self {
+        let text = terminal.foreground;
+        let band = mix(terminal.background, text, BAND_PERCENT);
+
+        Self {
+            band,
+            text,
+            slots: terminal.slots.map(|slot| readable(slot, text, band)),
+        }
+    }
+
+    /// How text of `colour` draws on the band: bold, and never dim, which would take a stepped
+    /// colour back under 4.5:1.
+    #[must_use]
+    pub fn style(&self, colour: Color) -> Style {
+        Style::new()
+            .fg(self.text(colour))
+            .bg(self.background())
+            .add_modifier(Modifier::BOLD)
+            .remove_modifier(Modifier::DIM)
+    }
+
+    /// The band itself, as a background.
+    fn background(&self) -> Color {
+        Color::from(self.band)
+    }
+
+    /// What text of `colour` draws in on the band. Indexed colours past 15 come back
+    /// unchanged, because the terminal can redefine them and was not asked for them.
+    fn text(&self, colour: Color) -> Color {
+        let slot = match colour {
+            Color::Reset => return Color::from(self.text),
+            Color::Rgb(red, green, blue) => {
+                return Color::from(readable([red, green, blue], self.text, self.band));
+            }
+            Color::Indexed(16..) => return colour,
+            Color::Indexed(index) => usize::from(index),
+            Color::Black => 0,
+            Color::Red => 1,
+            Color::Green => 2,
+            Color::Yellow => 3,
+            Color::Blue => 4,
+            Color::Magenta => 5,
+            Color::Cyan => 6,
+            Color::Gray => 7,
+            Color::DarkGray => 8,
+            Color::LightRed => 9,
+            Color::LightGreen => 10,
+            Color::LightYellow => 11,
+            Color::LightBlue => 12,
+            Color::LightMagenta => 13,
+            Color::LightCyan => 14,
+            Color::White => 15,
+        };
+
+        Color::from(self.slots[slot])
+    }
+}
+
+/// `colour`, moved toward `foreground` in 2% steps until it reads at 4.5:1 on `band`;
+/// `foreground` itself when no step does.
+fn readable(colour: Rgb, foreground: Rgb, band: Rgb) -> Rgb {
+    (0..=100)
+        .step_by(STEP_PERCENT)
+        .map(|percent| mix(colour, foreground, percent))
+        .find(|&step| contrast(step, band) >= MIN_CONTRAST)
+        .unwrap_or(foreground)
+}
+
+/// The colour `percent` of the way from `from` to `to`.
+fn mix(from: Rgb, to: Rgb, percent: u16) -> Rgb {
+    std::array::from_fn(|channel| {
+        let total = (100 - percent) * u16::from(from[channel]) + percent * u16::from(to[channel]);
+        let (whole, rest) = (total / 100, total % 100);
+        // Half to even, to match the colours EXC-2623 lists.
+        let round_up = rest > 50 || (rest == 50 && whole % 2 == 1);
+
+        u8::try_from(whole + u16::from(round_up)).expect("a mix of two bytes should fit in a byte")
+    })
+}
+
+/// The WCAG 2 contrast ratio of two colours, from 1 to 21.
+fn contrast(one: Rgb, other: Rgb) -> f64 {
+    let (one, other) = (luminance(one), luminance(other));
+    (one.max(other) + 0.05) / (one.min(other) + 0.05)
+}
+
+/// WCAG 2 relative luminance, from 0 to 1.
+fn luminance(colour: Rgb) -> f64 {
+    let [red, green, blue] = colour.map(|channel| {
+        let channel = f64::from(channel) / 255.0;
+        if channel <= 0.04045 {
+            channel / 12.92
+        } else {
+            ((channel + 0.055) / 1.055).powf(2.4)
+        }
+    });
+    0.2126 * red + 0.7152 * green + 0.0722 * blue
 }
 
 /// The colour a badge draws in, and a badged row's icon and name rest in. Committed and
@@ -812,6 +943,131 @@ mod tests {
         assert_eq!(palette(1), Color::Red);
         assert_eq!(palette(7), Color::Gray);
         assert_eq!(palette(9), Color::Indexed(9));
+    }
+
+    fn rgb(hex: u32) -> Rgb {
+        let [_, red, green, blue] = hex.to_be_bytes();
+        [red, green, blue]
+    }
+
+    fn van_helsing() -> TerminalColours {
+        TerminalColours {
+            foreground: rgb(0xf8_f8f2),
+            background: rgb(0x0b_0d0f),
+            slots: [
+                0x22_212c, 0xff_9580, 0x8a_ff80, 0xff_ff80, 0x95_80ff, 0xff_80bf, 0x80_ffea,
+                0xf8_f8f2, 0x70_8ca9, 0xff_aa99, 0xa2_ff99, 0xff_ff99, 0xaa_99ff, 0xff_99cc,
+                0x99_ffee, 0xff_ffff,
+            ]
+            .map(rgb),
+        }
+    }
+
+    fn alucard() -> TerminalColours {
+        TerminalColours {
+            foreground: rgb(0x1f_1f1f),
+            background: rgb(0xf7_f5f2),
+            slots: [
+                0xf7_f5f2, 0xde_121d, 0x14_710a, 0xc0_25ba, 0x77_4cfb, 0xc7_0f6f, 0x0c_77a7,
+                0x1f_1f1f, 0x63_5d97, 0xf8_1622, 0x19_8d0c, 0xdb_44d3, 0x86_6efc, 0xe4_1380,
+                0x11_8dc5, 0x2c_2b31,
+            ]
+            .map(rgb),
+        }
+    }
+
+    #[test]
+    fn the_band_is_a_tenth_of_the_way_to_the_foreground() {
+        for (terminal, band) in [(van_helsing(), 0x23_2426), (alucard(), 0xe1_e0dd)] {
+            assert_eq!(
+                CursorBand::new(&terminal).background(),
+                Color::from(rgb(band))
+            );
+        }
+    }
+
+    #[test]
+    fn each_slot_steps_until_it_reads_on_the_band() {
+        let on_van_helsing = [
+            0x8d_8c8f, 0xff_9580, 0x8a_ff80, 0xff_ff80, 0x95_80ff, 0xff_80bf, 0x80_ffea, 0xf8_f8f2,
+            0x73_8eaa, 0xff_aa99, 0xa2_ff99, 0xff_ff99, 0xaa_99ff, 0xff_99cc, 0x99_ffee, 0xff_ffff,
+        ];
+        let on_alucard = [
+            0x64_6363, 0xc3_141d, 0x14_710a, 0xa9_24a4, 0x6b_46dc, 0xc0_106c, 0x0f_6991, 0x1f_1f1f,
+            0x62_5c95, 0xc4_1821, 0x1a_7311, 0x9f_3899, 0x65_55b5, 0xbd_156d, 0x15_6a90, 0x2c_2b31,
+        ];
+
+        for (terminal, stepped) in [(van_helsing(), on_van_helsing), (alucard(), on_alucard)] {
+            let band = CursorBand::new(&terminal);
+            for (slot, hex) in (0..).zip(stepped) {
+                assert_eq!(
+                    band.text(Color::Indexed(slot)),
+                    Color::from(rgb(hex)),
+                    "slot {slot}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn default_text_reads_on_the_band() {
+        for terminal in [van_helsing(), alucard()] {
+            let band = CursorBand::new(&terminal);
+            let Color::Rgb(red, green, blue) = band.text(Color::Reset) else {
+                panic!("default text should be an RGB colour on the band");
+            };
+            assert!(contrast([red, green, blue], band.band) >= MIN_CONTRAST);
+        }
+    }
+
+    #[test]
+    fn a_slot_that_never_reads_stops_at_the_foreground() {
+        let band = CursorBand::new(&TerminalColours {
+            foreground: rgb(0x70_7070),
+            background: rgb(0x20_2020),
+            slots: [rgb(0x30_3030); 16],
+        });
+
+        assert_eq!(band.background(), Color::from(rgb(0x28_2828)));
+        assert_eq!(band.text(Color::Indexed(4)), Color::from(rgb(0x70_7070)));
+    }
+
+    #[test]
+    fn every_form_of_a_colour_maps_onto_the_band() {
+        let named = [
+            Color::Black,
+            Color::Red,
+            Color::Green,
+            Color::Yellow,
+            Color::Blue,
+            Color::Magenta,
+            Color::Cyan,
+            Color::Gray,
+            Color::DarkGray,
+            Color::LightRed,
+            Color::LightGreen,
+            Color::LightYellow,
+            Color::LightBlue,
+            Color::LightMagenta,
+            Color::LightCyan,
+            Color::White,
+        ];
+        let band = CursorBand::new(&van_helsing());
+
+        for (slot, colour) in (0..).zip(named) {
+            assert_eq!(
+                band.text(colour),
+                band.text(Color::Indexed(slot)),
+                "{colour:?}"
+            );
+        }
+        assert_eq!(band.text(Color::Reset), Color::from(rgb(0xf8_f8f2)));
+        assert_eq!(
+            band.text(Color::Rgb(0x70, 0x8c, 0xa9)),
+            Color::from(rgb(0x73_8eaa))
+        );
+        assert_ne!(band.text(Color::Rgb(0, 0, 0)), Color::Rgb(0, 0, 0));
+        assert_eq!(band.text(Color::Indexed(208)), Color::Indexed(208));
     }
 
     #[test]

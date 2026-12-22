@@ -3,13 +3,14 @@
 use agent_filetree::preview::{
     Content, MAX_BYTES, MAX_PICTURE_BYTES, MAX_PICTURE_PIXELS, Oversize, PreviewKind,
 };
-use agent_filetree::theme::{self, Glyphs};
+use agent_filetree::theme::{self, CursorBand, Glyphs};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Widget};
 
+use crate::ui::cursor_row::draw_cursor_row;
 use crate::ui::tree_view::format_size;
 
 /// The fewest columns the line numbers take, so short files keep a steady gutter.
@@ -30,6 +31,8 @@ pub struct PreviewView<'a> {
     pub glyphs: &'static Glyphs,
     /// Marks the title ` diff ` in the diff view, even while it loads.
     pub kind: PreviewKind,
+    /// What the cursor line draws on; `None` draws it in reverse video.
+    pub band: Option<&'a CursorBand>,
 }
 
 /// Where [`PreviewView`] draws its lines, `ui::draw_preview` a picture and `InspectView` its
@@ -172,7 +175,7 @@ impl PreviewView<'_> {
             buf.set_line(area.x + gutter, y, line, text_width);
 
             if self.cursor == Some(index) {
-                buf.set_style(Rect::new(area.x, y, area.width, 1), theme::CURSOR_ROW);
+                draw_cursor_row(buf, Rect::new(area.x, y, area.width, 1), self.band);
             }
         }
     }
@@ -190,10 +193,11 @@ mod tests {
     use image::DynamicImage;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
-    use ratatui::style::Modifier;
+    use ratatui::style::{Color, Modifier, Style};
     use ratatui::text::Line;
 
     use super::PreviewView;
+    use crate::ui::tests::van_helsing_band;
 
     static HIGHLIGHTER: LazyLock<Highlighter> = LazyLock::new(Highlighter::load);
 
@@ -215,6 +219,7 @@ mod tests {
             cursor: None,
             glyphs: GlyphSet::Text.glyphs(),
             kind: PreviewKind::File,
+            band: None,
         }
     }
 
@@ -581,5 +586,54 @@ mod tests {
         assert!(!inactive[(10, 3)].modifier.contains(Modifier::REVERSED));
         assert_eq!(active[(0, 0)].fg, theme::ACTIVE_BORDER.fg.unwrap());
         assert_eq!(inactive[(0, 0)].fg, theme::MUTED.fg.unwrap());
+    }
+
+    #[test]
+    fn the_preview_cursor_is_bold_on_the_band() {
+        let content = text("main.rs", "// Greets.\nfn main() {}\n");
+        let band = van_helsing_band();
+
+        let terminal = render(
+            PreviewView {
+                cursor: Some(1),
+                band: Some(&band),
+                ..view("main.rs", Some(&content))
+            },
+            24,
+            4,
+        );
+
+        insta::assert_debug_snapshot!(terminal.backend().buffer());
+    }
+
+    #[test]
+    fn a_pagers_background_gives_way_to_the_band() {
+        let added = Style::new()
+            .fg(Color::Rgb(0x30, 0x50, 0x30))
+            .bg(Color::Rgb(0xd0, 0xff, 0xd0));
+        let content = Content::Diff {
+            lines: vec![Line::styled("added", added)],
+            truncated: false,
+            pager_failed: None,
+        };
+        let band = van_helsing_band();
+
+        let terminal = render(
+            PreviewView {
+                cursor: Some(0),
+                kind: PreviewKind::Diff,
+                band: Some(&band),
+                ..view("a.txt", Some(&content))
+            },
+            20,
+            3,
+        );
+
+        let buffer = terminal.backend().buffer();
+        for x in 1..19 {
+            assert_eq!(buffer[(x, 1)].bg, Color::Rgb(35, 36, 38), "x={x}");
+        }
+        // 38% of the way to the foreground, the first 2% step at 4.5:1 on the band.
+        assert_eq!(buffer[(1, 1)].fg, Color::Rgb(124, 144, 122));
     }
 }
