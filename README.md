@@ -338,8 +338,9 @@ does, and the action's name, which you use to remap it.
 | `?` | show the keys | `help` |
 | `q`, `<C-c>`, `<C-x>d` | quit | `quit` |
 
-`?` shows these keys in the companion. [docs/keys.md](docs/keys.md) adds the keys outside
-these tables: counts, prompts, the jump picker, the hits list, the feed and the mouse.
+In the companion, the `?` palette lists these keys, `/` filters them, and `<CR>` runs the
+one under the cursor. [docs/keys.md](docs/keys.md) adds the keys outside these tables:
+counts, prompts, the `?` palette, the jump picker, the hits list, the feed and the mouse.
 [Key actions](docs/config.md#key-actions) shows how to remap them.
 
 ## Configuration

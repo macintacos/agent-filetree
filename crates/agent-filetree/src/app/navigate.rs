@@ -7,7 +7,7 @@ use std::path::Path;
 use agent_filetree::keymap::Action;
 use agent_filetree::tree::{Fs, Kind, Tree};
 
-use super::view::Direction;
+use super::view::{Direction, View};
 use super::{App, Flow};
 
 pub(super) const DOWN: Action = Action {
@@ -100,14 +100,36 @@ pub(super) fn perform(
     count: Option<NonZeroUsize>,
     fs: &impl Fs,
 ) -> Option<Flow> {
-    let typed_count = count.map(NonZeroUsize::get);
-    let step = typed_count.unwrap_or(1);
     let scrolls = [&HALF_PAGE_DOWN, &HALF_PAGE_UP, &SCROLL_DOWN, &SCROLL_UP].contains(&action);
     let (view, len) = if scrolls && app.inspected().is_some() {
         app.inspect_view()
     } else {
         app.active_view()
     };
+    if move_view(view, len, action, count) {
+        return Some(Flow::Redraw);
+    }
+
+    match action {
+        a if a == &CLOSE_NODE => app.close_node(),
+        a if a == &OPEN => app.open(fs),
+        a if a == &NAVIGATE_UP => app.navigate_up(fs),
+        _ => return None,
+    }
+
+    Some(Flow::Redraw)
+}
+
+/// Moves or scrolls `view` over `len` rows when `action` is a Move action, and says whether
+/// it was one.
+pub(super) fn move_view(
+    view: &mut View,
+    len: usize,
+    action: &Action,
+    count: Option<NonZeroUsize>,
+) -> bool {
+    let typed_count = count.map(NonZeroUsize::get);
+    let step = typed_count.unwrap_or(1);
     let half_page = typed_count.unwrap_or((view.height().get() / 2).max(1));
     let cursor = view.cursor();
     match action {
@@ -122,13 +144,10 @@ pub(super) fn perform(
         a if a == &HALF_PAGE_UP => view.page(Direction::Up, half_page, len),
         a if a == &SCROLL_DOWN => view.scroll(Direction::Down, step, len),
         a if a == &SCROLL_UP => view.scroll(Direction::Up, step, len),
-        a if a == &CLOSE_NODE => app.close_node(),
-        a if a == &OPEN => app.open(fs),
-        a if a == &NAVIGATE_UP => app.navigate_up(fs),
-        _ => return None,
+        _ => return false,
     }
 
-    Some(Flow::Redraw)
+    true
 }
 
 impl App {

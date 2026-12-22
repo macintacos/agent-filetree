@@ -215,9 +215,9 @@ pub struct Action {
     pub name: &'static str,
     /// The keys bound to it when the config file doesn't remap it, in vim notation.
     pub default_keys: &'static [&'static str],
-    /// The help overlay's heading this action lists under, such as "Move".
+    /// The group the `?` palette lists it under, such as "Move".
     pub group: &'static str,
-    /// What it does, as the help overlay shows it, such as "move down".
+    /// What it does, as the `?` palette shows it, such as "move down".
     pub description: &'static str,
 }
 
@@ -338,7 +338,7 @@ impl Keymap {
     /// Matches a press against `layers` in turn: the first with a sequence the pending keys
     /// complete or continue takes it.
     fn press_in(&self, layers: &[Layer], pending: &mut Pending, event: &KeyEvent) -> Option<Fired> {
-        if event.code == KeyCode::Esc && (!pending.keys.is_empty() || pending.count.is_some()) {
+        if event.code == KeyCode::Esc && !pending.is_empty() {
             *pending = Pending::default();
             return None;
         }
@@ -417,6 +417,14 @@ impl Keymap {
 pub struct Pending {
     count: Option<NonZeroUsize>,
     keys: Vec<Key>,
+}
+
+impl Pending {
+    /// Whether no key and no count is waiting.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.count.is_none() && self.keys.is_empty()
+    }
 }
 
 /// An action a completed key sequence triggers, with the count typed before it.

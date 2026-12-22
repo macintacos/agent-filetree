@@ -1,4 +1,5 @@
-//! The footer's prompt line, shared by `/` and `g/`, and the name search's status.
+//! The prompt line shared by the footer's `/` and `g/` and the `?` palette's filter, and the
+//! name search's status.
 
 use std::ffi::OsStr;
 

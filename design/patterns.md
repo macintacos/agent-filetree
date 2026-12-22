@@ -114,10 +114,21 @@ lines red, the `@@` line cyan, and the file path bold. The frame's bottom border
 pager that failed, muted, such as `delta timed out`. While a slow pager draws, the empty
 body names it, muted and still, such as `delta…`.
 
-## The `?` overlay
+## Palette
 
-`ui/help.rs` draws a rounded frame titled `Help`, with keys grouped under bold headings.
-Each key is in the accent, and `any key closes` sits in the bottom border.
+`ui/palette.rs` draws a palette: a filter line, then one row per result, with a cursor. It
+has no frame or title. It covers the whole area between the branch row and the footer,
+however few rows match the filter. In a pane at least 60 columns wide, a row can carry a
+label at its right edge, and the row's text is cut to leave two blank cells before the
+label. A narrower pane drops the labels. The cursor row is reversed across its whole
+width.
+
+`ui/help.rs` builds the `?` palette's rows from the keymap: the keys in the accent, what
+the action does in the default text colour, and its group as a muted label. The keys
+column fits the widest keys of every action, so filtering never shifts it. An action with
+no keys shows a muted `unbound`, and one that can't run now is muted throughout. The
+filter line starts with `/`, drawn as the footer's search line is, and a filter that
+matches nothing leaves a muted `no matches` under it.
 
 ## Prompts
 
@@ -128,8 +139,5 @@ inverts it, so it draws un-reversed, a gap in the reversed bar.
 
 ## Footer
 
-`ui.rs` draws the footer: `? help  q quit` on the left, then marks, notices, the guard
-count, and the attached context.
-
-Direction: `?` alone, opening every key in a palette that filters and runs them
-(EXC-2618).
+`ui.rs` draws the footer: `?` alone on the left, then marks, the guard count, the attached
+context, and notices.

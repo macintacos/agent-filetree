@@ -47,7 +47,10 @@ const WHEEL_ROWS: usize = 3;
 /// `g/` prompt or its hits list, or the jump picker is open, is ignored. A click or a wheel turn
 /// also clears the notice; `now` times double-clicks.
 pub fn flow_for_mouse(app: &mut App, event: MouseEvent, fs: &impl Fs, now: Instant) -> Flow {
-    if app.help_open || app.search.prompt().is_open() || app.grep.is_active() || app.jump.is_some()
+    if app.is_help_open()
+        || app.search.prompt().is_open()
+        || app.grep.is_active()
+        || app.jump.is_some()
     {
         return Flow::Continue;
     }

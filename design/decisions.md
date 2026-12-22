@@ -6,6 +6,34 @@ people who maintain its design direction.*
 Each entry records one design pick: what was asked, what was compared, what won, and why.
 Add new entries at the top, dated.
 
+## 2026-12-22: The `?` palette
+
+- **Asked:** what "Toggles in the title row, one palette for keys, grep and jump", below,
+  leaves open about the `?` palette (EXC-2620). These were picked while planning the
+  change, with no mockup.
+- **Compared:**
+  - **Frame:** a frame, or none.
+  - **Height:** one that follows the filter, or the full height between the branch row and
+    the footer.
+  - **60 to about 74 columns**, where the longest description meets its group: dropping
+    the group, or cutting the description.
+  - **Feed-only keys**, such as `inspect`'s: always runnable, or grey unless the feed
+    holds the keys.
+  - **`<CR>` in the filter:** only leaving the filter, or running the entry under the
+    cursor.
+- **Won:**
+  - **Frame:** none.
+  - **Height:** the full height.
+  - **60 to about 74 columns:** the description is cut, and the group stays.
+  - **Feed-only keys:** dark grey, and `<CR>` does nothing on them, unless the feed holds
+    the keys.
+  - **`<CR>` in the filter:** runs the entry in one press.
+- **Why:** the palette isn't a separate pane, so it takes no frame, and a height that
+  followed the filter would jump at each letter. EXC-2620 drops the group only below 60
+  columns. Running an entry does what pressing its key does, except that `quit` always
+  quits, and `inspect`'s key opens inspect only in the feed. The maintainer asked for
+  `<CR>` to run an item, and typing already puts the cursor on the first match.
+
 ## 2026-12-21: The diff in inspect
 
 - **Asked:** how inspect's details and its diff share a short pane, and what inspect says

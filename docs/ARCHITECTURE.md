@@ -398,10 +398,12 @@ yet live in `src/settings.rs` until their features land. The keys are listed in
 `Keymap::press` matches each key against `App`'s pending keys and count, and fires an
 action once a sequence completes; `App::perform` hands the action to each feature module
 in turn. While the feed holds the keys, `Keymap::press_in_feed` matches the actions in
-`app::FEED_ONLY` first, so `inspect` can share `<Space>` with Quick Look. `src/ui/help.rs`
-draws the `?` help overlay from the keymap's bindings. Before each redraw, the event loop
-submits the tree's new scan requests, so folders a key or event expands get their sizes
-and line counts.
+`app::FEED_ONLY` first, so `inspect` can share `<Space>` with Quick Look.
+`src/app/help.rs` holds the `?` palette's state and runs the picked entry through the
+dispatch a key press takes, except `quit`, which always quits. `src/ui/help.rs` builds its
+rows from the keymap's bindings, and `src/ui/palette.rs` draws them. Before each redraw,
+the event loop submits the tree's new scan requests, so folders a key or event expands get
+their sizes and line counts.
 
 Marks, copying and the mouse: `src/app/marks.rs` holds `Marks`, the marked absolute paths,
 which `App::marks()` exposes to the tree view and the footer. `App::picked_paths()` gives

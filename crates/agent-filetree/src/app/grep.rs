@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use agent_filetree::grep::{GrepError, GrepJob, Grepped, Hit, Hits};
-use agent_filetree::keymap::Action;
+use agent_filetree::keymap::{Action, Fired};
 use agent_filetree::tree::{CancelToken, Fs};
 use crossterm::event::KeyEvent;
 
@@ -125,13 +125,10 @@ pub(super) fn type_key(app: &mut App, key: &KeyEvent) -> Flow {
     Flow::Redraw
 }
 
-/// Presses `key` through the keymap while the list shows: `open` reveals the hit, `quit`,
-/// `close_node` and `clear_marks` close the list, `switch_region` does nothing, and every other
-/// action performs as usual, the Move actions on the list.
-pub(super) fn list_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
-    let Some(fired) = app.sections.keymap.press(&mut app.pending, key) else {
-        return Flow::Continue;
-    };
+/// Performs `fired` while the list shows: `open` reveals the hit, `quit`, `close_node` and
+/// `clear_marks` close the list, `switch_region` does nothing, and every other action performs
+/// as usual, the Move actions on the list.
+pub(super) fn dispatch(app: &mut App, fired: &Fired, fs: &impl Fs) -> Flow {
     match fired.action {
         a if a == &OPEN => app.open_hit(fs),
         a if a == &QUIT || a == &CLOSE_NODE || a == &CLEAR_MARKS => {
@@ -238,9 +235,8 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::num::NonZeroUsize;
-    use std::path::PathBuf;
     use std::sync::Arc;
 
     use agent_filetree::grep::Tool;
@@ -250,7 +246,7 @@ mod tests {
 
     use super::*;
     use crate::app::preview::tests::launched_edit;
-    use crate::app::tests::{app, feed};
+    use crate::app::tests::{app, feed, relative_cursor_path};
     use crate::app::{AppEvent, Notice, Region, flow_for_event};
     use crate::test_fs::{self, ROOT};
 
@@ -272,11 +268,6 @@ mod tests {
             }),
         };
         flow_for_event(app, AppEvent::Grepped(grepped), &test_fs::fixture_fs())
-    }
-
-    fn cursor_path(app: &App) -> PathBuf {
-        let path = app.tree().path(app.rows()[app.cursor()].id);
-        path.strip_prefix(ROOT).unwrap().to_path_buf()
     }
 
     #[test]
@@ -379,7 +370,7 @@ mod tests {
 
         feed(&mut app, "j<CR>", &fs);
 
-        assert_eq!(cursor_path(&app), Path::new("docs/config.md"));
+        assert_eq!(relative_cursor_path(&app), Path::new("docs/config.md"));
         let request = app
             .take_preview_request()
             .expect("the preview loads the hit");
@@ -432,7 +423,7 @@ mod tests {
     }
 
     /// An app whose list shows `docs/config.md:50` after `g/config<CR>`.
-    fn app_with_config_hit(fs: &test_fs::MemFs) -> App {
+    pub(in crate::app) fn app_with_config_hit(fs: &test_fs::MemFs) -> App {
         let mut app = app();
         feed(&mut app, "g/config<CR>", fs);
         let job = app.take_grep_job().unwrap();

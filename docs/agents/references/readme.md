@@ -21,7 +21,7 @@ How to edit it:
 
 - Keep contributor setup in `CONTRIBUTING.md` and `docs/DEVELOPMENT.md`, and design in
   `docs/ARCHITECTURE.md`.
-- Keep `## Keys` the same rows as `docs/keys.md`, in the `?` overlay's groups and order.
+- Keep `## Keys` the same rows as `docs/keys.md`, in the `?` palette's groups and order.
   `main.rs`'s `the_readme_lists_the_keys_doc_rows_in_order` fails when the README's action
   rows differ from `docs/keys.md`'s, order included.
 - Start no other table row with a backticked cell: the test counts those rows as key

@@ -1,12 +1,12 @@
 # Keys
 
-The companion takes vim-style keys. Press `?` to list its key actions in the help overlay,
-grouped as the sections below are. You can remap every action in the config file: see
-[Key actions](config.md#key-actions) for how, and [key notation](config.md#key-notation)
-for how keys are written.
+The companion takes vim-style keys. Press `?` to list its key actions in
+[the `?` palette](#the--palette), grouped as the sections below are. You can remap every
+action in the config file: see [Key actions](config.md#key-actions) for how, and
+[key notation](config.md#key-notation) for how keys are written.
 
-Each table gives an action's default keys, what it does as the overlay words it, and the
-action's name, which is its key under `[keymap]`.
+Each table gives an action's default keys, what it does as the `?` palette words it, and
+the action's name, which is its key under `[keymap]`.
 
 ## Move
 
@@ -174,6 +174,46 @@ In the hits list that `g/` opens:
 - `<Tab>` and `<C-w>w` do nothing.
 - Every other key works as usual.
 
+## The `?` palette
+
+`?` opens the `?` palette over everything between the branch row and the footer: a filter
+line, then one row per key action with its keys and what it does. In a pane at least 60
+columns wide, each row also names its group at the right.
+
+The palette opens on the list. There:
+
+- The Move keys move the cursor and scroll the list. `<Down>` and `<Up>`, or `<C-n>` and
+  `<C-p>`, also move a row, unless you bind them to an action.
+- `/` starts typing in the filter line.
+- `<CR>` closes the palette and runs the action under the cursor, as its key would. It
+  takes no count: it always drops any digits or keys typed before it.
+- `?`, `q`, `<C-c>`, `<C-x>d` or `<Esc>` closes the palette. After typed keys or a count,
+  `<Esc>` only cancels them.
+- Every other key does nothing.
+
+In the filter line:
+
+- Type to keep only the actions whose keys or description contain the text. `q` and `?`
+  are text here too. The filter ignores case unless you type a capital letter, and it
+  doesn't search the group names.
+- `<Down>` and `<Up>`, or `<C-n>` and `<C-p>`, move the cursor a row. A Move action's
+  single key works too when it types no character, such as `<C-d>`.
+- `<CR>` runs the action under the cursor. Each change to the filter puts the cursor back
+  on the first match.
+- `<BS>` deletes a character. On an empty filter, it returns to the list.
+- `<Esc>` or `<C-c>` clears the filter and returns to the list. Press `<Esc>` again to
+  close the palette.
+
+Running `quit` from the palette always quits, even where `q` only leaves the feed or
+closes the hits list. An action you unbound shows `unbound` in place of its keys, and
+still runs.
+
+A row that is grey throughout can't run now, so `<CR>` does nothing on it:
+
+- `<C-r>` and `<C-f>`, the search prompts' toggles, work only in a search prompt.
+- The feed's `<Space>`, which opens inspect, runs only when you open the palette while the
+  feed holds the keys.
+
 ## Jump picker
 
 In the picker that `zi` opens:
@@ -237,7 +277,7 @@ file.
 - The wheel scrolls the tree, the preview or inspect, whichever is under the pointer,
   three rows a turn.
 
-The mouse does nothing while the help overlay, a search prompt, the hits list or the jump
+The mouse does nothing while the `?` palette, a search prompt, the hits list or the jump
 picker is open. To select text in the pane, hold Shift while you drag in most terminals,
 or Option in iTerm2.
 

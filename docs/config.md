@@ -111,7 +111,7 @@ for `git diff`, such as delta, as [keys.md](keys.md#the-preview) describes.
 ## Key actions
 
 A key action is something the companion does when its keys are pressed. Each action has
-default keys; [keys.md](keys.md) lists them under the help overlay's groups:
+default keys; [keys.md](keys.md) lists them under the `?` palette's groups:
 
 | Action | Default keys | Does |
 | --- | --- | --- |
@@ -164,7 +164,7 @@ default keys; [keys.md](keys.md) lists them under the help overlay's groups:
 | `send_context` | `a` | sends the marked paths, or else the cursor row's, to the focused session as context, relative to its directory: to OpenCode after a second's pause, to Claude Code from its next turn |
 | `clear_context` | `A` | removes the context sent to the focused session |
 | `toggle_guard` | `x` | guards the marked paths, or else the cursor row's, from agent edits by writing the worktree's guard file; unguards them when every one is already guarded |
-| `help` | `?` | opens the help overlay, which lists every key action by group; any key closes it and does nothing else |
+| `help` | `?` | opens the `?` palette, which lists every key action by group: `search` filters it, `<CR>` runs the action under the cursor, and `help`, `quit` or `<Esc>` closes it; see [keys.md](keys.md#the--palette) |
 | `quit` | `q`, `<C-c>`, `<C-x>d` | leaves the companion and focuses the pane it opened from |
 
 While the preview is the active region, the Move actions move its cursor and scroll it.
@@ -199,9 +199,9 @@ With the mouse, a click on a tree row moves the cursor there, a Ctrl-click marks
 unmarks the row, and a Shift-click extends the range to it, though the terminal may keep
 Shift-click for its own selection. A second click on the same row within 500 ms opens it,
 as `l` does. The wheel scrolls the tree, the preview or inspect, whichever is under the
-pointer, three rows a turn. The mouse does nothing while the help overlay, a search
-prompt, the content-search hits list or the jump picker is open. To select text in the
-pane anyway, hold Shift while dragging in most terminals, or Option in iTerm2.
+pointer, three rows a turn. The mouse does nothing while the `?` palette, a search prompt,
+the content-search hits list or the jump picker is open. To select text in the pane
+anyway, hold Shift while dragging in most terminals, or Option in iTerm2.
 
 `a` sends the marked paths, or else the cursor row's, to the focused session, OpenCode or
 Claude Code, as context the agent sees on its next turn, and `A` removes it. For Claude

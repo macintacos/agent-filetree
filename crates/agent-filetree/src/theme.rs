@@ -83,7 +83,7 @@ pub struct Glyphs {
     pub ellipsis: &'static str,
     /// Joins related words in a label.
     pub separator: &'static str,
-    /// The help overlay's frame.
+    /// Every frame's edges and corners, and the rules.
     pub border: border::Set<'static>,
     /// Leads the branch row's branch name.
     pub branch: &'static str,
@@ -346,9 +346,9 @@ pub const ACTIVE_BORDER: Style = Style::new().fg(ACCENT);
 /// Patched over the part of a name that matches the search. It sets no colour, so the
 /// name keeps its own and yellow keeps meaning edited.
 pub const SEARCH_MATCH: Style = Style::new().add_modifier(Modifier::REVERSED);
-/// A group's heading in the help overlay.
-pub const HELP_HEADING: Style = Style::new().add_modifier(Modifier::BOLD);
-/// An action's keys in the help overlay.
+/// The feed's title.
+pub const HEADING: Style = Style::new().add_modifier(Modifier::BOLD);
+/// An action's keys in the `?` palette.
 pub const HELP_KEY: Style = Style::new().fg(ACCENT);
 /// Text that reports a mistake, such as a regex that does not compile, and a call that
 /// failed or was denied.

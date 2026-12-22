@@ -113,7 +113,7 @@ fn fails_when_the_only_docs_changed_are_agent_or_contributor_docs() {
 fn passes_a_change_to_tests_only() {
     let changed = [
         "crates/agent-filetree/tests/it/config.rs",
-        "crates/agent-filetree/src/ui/snapshots/agent_filetree__ui__help__tests__lists_the_default_keymap_by_group.snap",
+        "crates/agent-filetree/src/ui/snapshots/agent_filetree__ui__help__tests__unfiltered_at_48.snap",
         "plugins/opencode/reporter/companion.test.ts",
         "plugins/claude/focus.test.ts",
     ];
@@ -171,7 +171,8 @@ fn each_surface_claims_its_paths() {
         (".claude-plugin/marketplace.json", "the Claude Code plugin"),
         ("crates/agent-filetree/src/ui/tree_view.rs", "the badges"),
         ("crates/agent-filetree/src/ui/feed.rs", "the feed"),
-        ("crates/agent-filetree/src/ui/help.rs", "the ? overlay"),
+        ("crates/agent-filetree/src/ui/help.rs", "the ? palette"),
+        ("crates/agent-filetree/src/ui/palette.rs", "the ? palette"),
         ("crates/agent-filetree/src/keymap.rs", "the keymap"),
         (
             "crates/agent-filetree/src/preview/pager.rs",

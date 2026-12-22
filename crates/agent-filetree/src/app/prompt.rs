@@ -1,4 +1,4 @@
-//! The vim-cmdline-style prompt the searches share.
+//! The vim-cmdline-style prompt the searches and the `?` palette's filter share.
 
 use std::path::{Path, PathBuf};
 
@@ -38,7 +38,7 @@ pub struct Prompt {
     syntax: Syntax,
     /// Absolute.
     folder: Option<PathBuf>,
-    /// Kept in step with `text` and `syntax` by [`edit`].
+    /// Kept in step with `text` and `syntax` by [`edit`] and [`type_text`].
     query: Query,
 }
 
@@ -109,48 +109,47 @@ pub(super) enum Edit {
     Ignored,
 }
 
-/// Applies `key` to `prompt`: the toggles first (through the keymap), then the fixed cmdline
-/// keys: a typed character or `<BS>` changes the text, `<BS>` on empty text, `<Esc>` and
-/// `<C-c>` clear, `<CR>` submits. Submitted and Cleared leave the prompt as it is; the caller
-/// decides what they mean.
+/// Applies `key` to `prompt`: the toggles first (through the keymap), then [`type_text`].
 pub(super) fn edit(prompt: &mut Prompt, key: &KeyEvent, keymap: &Keymap) -> Edit {
     if keymap.binds_key(&SEARCH_FOLDER, key) {
         return Edit::FolderToggled;
     }
-    let edit = edit_text(prompt, key, keymap);
-    if let Edit::Changed = edit {
-        prompt.query = Query::new(&prompt.text, prompt.syntax);
-    }
-    edit
-}
-
-fn edit_text(prompt: &mut Prompt, key: &KeyEvent, keymap: &Keymap) -> Edit {
     if keymap.binds_key(&SEARCH_REGEX, key) {
         prompt.syntax = match prompt.syntax {
             Syntax::Literal => Syntax::Regex,
             Syntax::Regex => Syntax::Literal,
         };
+        prompt.query = Query::new(&prompt.text, prompt.syntax);
         return Edit::Changed;
     }
 
+    type_text(prompt, key)
+}
+
+/// Applies `key` to `prompt` by the fixed cmdline keys alone, without the toggles: a typed
+/// character or `<BS>` changes the text, `<BS>` on empty text, `<Esc>` and `<C-c>` clear,
+/// `<CR>` submits. Submitted and Cleared leave the prompt as it is; the caller decides what
+/// they mean.
+pub(super) fn type_text(prompt: &mut Prompt, key: &KeyEvent) -> Edit {
     let typed = !key
         .modifiers
         .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
     match key.code {
-        KeyCode::Esc => Edit::Cleared,
-        KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => Edit::Cleared,
-        KeyCode::Backspace if prompt.text.is_empty() => Edit::Cleared,
+        KeyCode::Esc => return Edit::Cleared,
+        KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+            return Edit::Cleared;
+        }
+        KeyCode::Backspace if prompt.text.is_empty() => return Edit::Cleared,
         KeyCode::Backspace => {
             prompt.text.pop();
-            Edit::Changed
         }
-        KeyCode::Enter => Edit::Submitted,
-        KeyCode::Char(c) if typed => {
-            prompt.text.push(c);
-            Edit::Changed
-        }
-        _ => Edit::Ignored,
+        KeyCode::Enter => return Edit::Submitted,
+        KeyCode::Char(c) if typed => prompt.text.push(c),
+        _ => return Edit::Ignored,
     }
+    prompt.query = Query::new(&prompt.text, prompt.syntax);
+
+    Edit::Changed
 }
 
 impl App {

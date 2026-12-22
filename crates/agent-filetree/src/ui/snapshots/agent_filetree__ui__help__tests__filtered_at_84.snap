@@ -1,0 +1,16 @@
+---
+source: crates/agent-filetree/src/ui/help.rs
+expression: terminal.backend()
+---
+"agent-filetree                                                                      "
+"/fold                                                                               "
+" -               root one folder up                                             Tree"
+" zi              jump to a recent folder                                        Tree"
+" zc              close the fold                                                Folds"
+" zo              open the fold                                                 Folds"
+" za              toggle the fold                                               Folds"
+" <C-f>           in / and g/: only this folder                                Search"
+"                                                                                    "
+"                                                                                    "
+"                                                                                    "
+"?                                                                                   "

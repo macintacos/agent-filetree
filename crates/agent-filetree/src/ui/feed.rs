@@ -271,7 +271,7 @@ fn title_rule(
 
     let mut spans = vec![
         Span::styled(rule.repeat(2), rule_style),
-        Span::styled(title, theme::HELP_HEADING),
+        Span::styled(title, theme::HEADING),
         Span::styled(fill, rule_style),
         Span::styled(note, theme::MUTED),
     ];

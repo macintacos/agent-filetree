@@ -7,6 +7,7 @@ mod follow;
 mod git;
 mod grep;
 mod guard;
+mod help;
 mod inspect;
 mod jump;
 mod launch;
@@ -25,6 +26,7 @@ mod yank;
 pub use feed::{FEED_ONLY, Feed};
 pub use git::RepoView;
 pub use grep::{Grep, HitList};
+pub use help::{Entry, Help};
 pub use inspect::{DiffBody, InspectDiff};
 pub use jump::Jump;
 pub use marks::{MAX_MARKS, Marks};
@@ -45,7 +47,7 @@ use agent_filetree::follow::{ConnectionState, Followed};
 use agent_filetree::git_status::GitRead;
 use agent_filetree::grep::Grepped;
 use agent_filetree::guards::{Change, GuardError, GuardToggle, Guards};
-use agent_filetree::keymap::{Action, Keymap, Pending};
+use agent_filetree::keymap::{Action, Fired, Keymap, Pending};
 use agent_filetree::launch::Launch;
 use agent_filetree::opencode::{ContextDone, ContextError, ContextJob};
 use agent_filetree::preview::PreviewDone;
@@ -64,7 +66,7 @@ pub const QUIT: Action = Action {
     group: "General",
     description: "quit",
 };
-/// Opens the help overlay.
+/// Opens the `?` palette.
 pub const HELP: Action = Action {
     name: "help",
     default_keys: &["?"],
@@ -94,7 +96,8 @@ pub struct App {
     rows: Vec<Row>,
     view: view::View,
     pending: Pending,
-    help_open: bool,
+    /// Some while the `?` palette is open.
+    help: Option<Help>,
     preview: preview::PreviewState,
     inspect: inspect::InspectState,
     feed: feed::FeedState,
@@ -149,7 +152,7 @@ impl App {
             tree,
             view: view::View::new(),
             pending: Pending::default(),
-            help_open: false,
+            help: None,
             preview: preview::PreviewState::new(Arc::clone(&width)),
             inspect: inspect::InspectState::new(width),
             feed: feed::FeedState::new(sections.feed.height),
@@ -238,7 +241,7 @@ impl App {
     }
 
     pub fn is_help_open(&self) -> bool {
-        self.help_open
+        self.help.is_some()
     }
 
     pub fn keymap(&self) -> &Keymap {
@@ -281,7 +284,7 @@ impl App {
             return Flow::Quit;
         }
         if action == &HELP {
-            self.help_open = true;
+            self.help = Some(Help::new(&self.sections.keymap));
             return Flow::Redraw;
         }
         navigate::perform(self, action, count, fs)
@@ -469,13 +472,12 @@ pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
     }
 }
 
-/// A press while help is open only closes it; while a prompt is open it edits that prompt;
-/// while the jump picker is open, the picker takes it; while the feed holds the keys, the feed
-/// takes it; while the hits list shows, the list takes it; otherwise it goes through the keymap.
+/// While the `?` palette is open, it takes the press; while a prompt is open, the press edits
+/// that prompt; while the jump picker is open, the picker takes it; otherwise it goes through
+/// the keymap to [`dispatch`].
 fn flow_for_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
-    if app.help_open {
-        app.help_open = false;
-        return Flow::Redraw;
+    if app.is_help_open() {
+        return help::type_key(app, key, fs);
     }
     if app.search.prompt().is_open() {
         return search::type_key(app, key, fs);
@@ -486,15 +488,25 @@ fn flow_for_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     if app.jump.is_some() {
         return jump::type_key(app, key, fs);
     }
+
+    let fired = if app.is_feed_active() {
+        app.sections.keymap.press_in_feed(&mut app.pending, key)
+    } else {
+        app.sections.keymap.press(&mut app.pending, key)
+    };
+
+    fired.map_or(Flow::Continue, |fired| dispatch(app, &fired, fs))
+}
+
+/// Performs `fired` as whatever holds the keys does: the feed, then the hits list, then the
+/// tree and the preview.
+fn dispatch(app: &mut App, fired: &Fired, fs: &impl Fs) -> Flow {
     if app.is_feed_active() {
-        return feed::list_key(app, key, fs);
-    }
-    if app.grep.is_list_open() {
-        return grep::list_key(app, key, fs);
-    }
-    match app.sections.keymap.press(&mut app.pending, key) {
-        Some(fired) => app.perform(fired.action, fired.count, fs),
-        None => Flow::Continue,
+        feed::dispatch(app, fired, fs)
+    } else if app.grep.is_list_open() {
+        grep::dispatch(app, fired, fs)
+    } else {
+        app.perform(fired.action, fired.count, fs)
     }
 }
 
@@ -570,6 +582,7 @@ mod tests {
     use agent_filetree::tree::{ScanState, SortOrder, Totals};
 
     use super::*;
+    use crate::app::help::tests::run_entry;
     use crate::test_fs::{self, MemFs, ROOT};
 
     fn press(code: KeyCode, modifiers: KeyModifiers) -> Event {
@@ -611,6 +624,12 @@ mod tests {
         (0..app.rows().len())
             .filter(|&row| app.marks().contains(&app.tree().path(app.rows()[row].id)))
             .collect()
+    }
+
+    /// The path of the tree's cursor row, relative to the fixture's root.
+    pub(super) fn relative_cursor_path(app: &App) -> PathBuf {
+        let path = app.tree().path(app.rows()[app.cursor()].id);
+        path.strip_prefix(ROOT).unwrap().to_path_buf()
     }
 
     /// The state a case checks: the flow, the root's name, the cursor's index and
@@ -1033,7 +1052,7 @@ mod tests {
             "help",
             "?",
             "j",
-            "Redraw agent-filetree cursor=0 .git offset=0 rows=17",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 help",
         ),
         (
             "search",
@@ -1210,6 +1229,35 @@ mod tests {
         }
     }
 
+    /// `help`'s own tests cover what this skips: counts, which an entry never takes, `help`
+    /// itself, and the entries that run only in a prompt or the feed.
+    #[test]
+    fn running_an_entry_does_what_its_key_does() {
+        let fs = test_fs::fixture_fs();
+        for &case @ (name, setup, keys, expected) in CASES {
+            let mut app = app();
+            app.set_viewport(5);
+            if !setup.is_empty() {
+                feed(&mut app, setup, &fs);
+            }
+            let in_prompt = app.search().prompt().is_open() || app.grep().prompt().is_open();
+            if in_prompt
+                || keys.starts_with(|c: char| c.is_ascii_digit())
+                || ["help", "search_regex", "search_folder", "inspect"].contains(&name)
+            {
+                continue;
+            }
+
+            let flow = run_entry(&mut app, name, &fs);
+
+            // Closing the palette redraws even when the action changes nothing.
+            let expected = expected
+                .strip_prefix("Continue")
+                .map_or_else(|| expected.to_owned(), |state| format!("Redraw{state}"));
+            assert_eq!(summary(&app, &flow), expected, "{case:?}");
+        }
+    }
+
     #[test]
     fn every_action_has_a_case() {
         for action in actions() {
@@ -1348,7 +1396,7 @@ mod tests {
     }
 
     #[test]
-    fn a_resize_keeps_the_help_overlay_open() {
+    fn a_resize_keeps_the_palette_open() {
         let mut app = app();
         feed(&mut app, "?", &MemFs::default());
 

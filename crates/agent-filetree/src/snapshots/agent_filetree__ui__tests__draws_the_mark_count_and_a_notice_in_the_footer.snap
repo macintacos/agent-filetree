@@ -13,4 +13,4 @@ expression: terminal.backend()
 "                                                "
 "                                                "
 "                                                "
-"? help  q quit     100 marked  at most 100 marks"
+"?                  100 marked  at most 100 marks"

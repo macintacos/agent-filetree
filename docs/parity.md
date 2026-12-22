@@ -73,7 +73,7 @@ support is post-MVP ([EXC-2501](https://linear.app/macintacos/issue/EXC-2501)) (
 | **adapted** | F32 | Guards | Same server part; RPC from client / **adapted** | EXC-2465, EXC-2491; post-MVP ([EXC-2585](https://linear.app/macintacos/issue/EXC-2585)) |
 | **deferred** | F33 | Outside-repo writes | Own footer badge; toast via reporter / **adapted** | post-MVP ([EXC-2506](https://linear.app/macintacos/issue/EXC-2506), [EXC-2505](https://linear.app/macintacos/issue/EXC-2505)) |
 | **adapted** | F34 | Vim keys and sorting | Own handler / **adapted** | EXC-2474 |
-| **done** | F35 | `?` overlay | **same** | EXC-2474 |
+| **adapted**: a palette that filters and runs keys | F35 | `?` overlay | **same** | EXC-2474, [EXC-2620](https://linear.app/macintacos/issue/EXC-2620) |
 | **adapted**: Rex's pane-focus keys | F36 | alt+l / alt+h, `/filetree keys` | Multiplexer focus, or `rex block focus` via reporter / **adapted** | EXC-2464 |
 | **adapted** | F37 | `/filetree` commands | Reporter slash command spawns or focuses the split; the companion's `quit` closes it and focuses the OpenCode pane / **adapted** | EXC-2464, EXC-2531; post-MVP ([EXC-2587](https://linear.app/macintacos/issue/EXC-2587)) |
 | **done** | F38 | Placement and width | Own split, any ratio / **same**; check **dropped (obsolete)** | EXC-2464 |
@@ -114,11 +114,11 @@ values, so a **kept** decision is **done**.
 | **dropped** | 13 | clock | 24h, 12h | **same** | **dropped**: no setting; the one clock shown, inspect's start time, is always 24-hour ([EXC-2616](https://linear.app/macintacos/issue/EXC-2616)) | EXC-2469, [EXC-2616](https://linear.app/macintacos/issue/EXC-2616) |
 | **deferred** | 14 | long | 500, a count, off | **same** | **deferred**: no MVP issue flags long files; post-MVP | EXC-2469; post-MVP ([EXC-2519](https://linear.app/macintacos/issue/EXC-2519)) |
 | **deferred** | 15 | remote | off, on | **same** | **deferred**: EXC-2476's branch row shows ahead/behind; naming the upstream waits for post-MVP | EXC-2469; post-MVP ([EXC-2519](https://linear.app/macintacos/issue/EXC-2519)) |
-| **deferred** | 16 | hints | on, off | **same** | **deferred**: the footer shows its key hint, the agent's last git call shows on the branch row, and turning the hint off still waits for EXC-2519 | EXC-2469, [EXC-2613](https://linear.app/macintacos/issue/EXC-2613); post-MVP ([EXC-2519](https://linear.app/macintacos/issue/EXC-2519)) |
+| **deferred** | 16 | hints | on, off | **same** | **deferred**: the footer's key hint is `?` alone, the agent's last git call shows on the branch row, and turning the hint off still waits for EXC-2519 | EXC-2469, [EXC-2613](https://linear.app/macintacos/issue/EXC-2613), [EXC-2620](https://linear.app/macintacos/issue/EXC-2620); post-MVP ([EXC-2519](https://linear.app/macintacos/issue/EXC-2519)) |
 | **done** | 17 | collapse | off, on (button) | **same** | **kept**: `[auto_collapse] enabled` and `delay_seconds`, read by EXC-2479 | EXC-2469 |
 | **dropped** | 18 | headers | on, off | **same** | **dropped**: the `o` keys sort the tree (EXC-2474), so the columns carry no sortable headers | EXC-2469 |
 | **deferred** | 19 | spacing | on, off | **adapted** | **deferred**: no MVP issue covers search spacing; post-MVP | EXC-2469; post-MVP ([EXC-2519](https://linear.app/macintacos/issue/EXC-2519)) |
-| **dropped** | 20 | shortcuts | auto, always, off | **same** | **dropped**: `?` always opens the key overlay (EXC-2474), so there is nothing to switch | EXC-2469 |
+| **dropped** | 20 | shortcuts | auto, always, off | **same** | **dropped**: `?` always opens the `?` palette, so there is nothing to switch | EXC-2469, [EXC-2620](https://linear.app/macintacos/issue/EXC-2620) |
 | **dropped** | 21 | open | empty, editor, preview, command with `{path}` `{dir}` | **same** | **dropped**: Enter opens the preview (EXC-2474) and the editor key runs `[editor] command` (EXC-2493), one key each | EXC-2469 |
 | **dropped** | 22 | binaries | Open with, default app | **same** | **dropped**: EXC-2493's default-app key opens any file, binaries included | EXC-2469 |
 | **adapted** | 23 | edit | empty, command with `{path}` `{line}` | **same** | **adapted**: `[editor] command`, run by EXC-2493 as `<command> +<line> <file>` instead of a `{path}`/`{line}` template | EXC-2469 |
