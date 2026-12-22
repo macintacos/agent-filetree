@@ -361,9 +361,10 @@ fn draw_root_name(frame: &mut Frame, name: Span, glyphs: &Glyphs, area: Rect) {
     }
 
     // One cell short, so the ellipsis never covers half of a two-cell character.
-    let [cut, last] = Layout::horizontal([Constraint::Fill(1), Constraint::Length(1)]).areas(area);
-    frame.render_widget(name, cut);
-    frame.render_widget(glyphs.ellipsis, last);
+    let [cut_name_area, ellipsis_area] =
+        Layout::horizontal([Constraint::Fill(1), Constraint::Length(1)]).areas(area);
+    frame.render_widget(name, cut_name_area);
+    frame.render_widget(glyphs.ellipsis, ellipsis_area);
 }
 
 /// The session's short id (or `no session`) and the followed agent's connection state,
@@ -1270,14 +1271,14 @@ mod tests {
     #[test]
     fn i_hides_and_shows_the_details_columns() {
         let mut app = app(test_fs::fixture());
-        let details = |row: &str| ["5.1K", "2y"].map(|detail| row.contains(detail));
+        let shows_details = |row: &str| ["5.1K", "2y"].map(|detail| row.contains(detail));
 
         let shown = readme_row(&mut app);
-        assert_eq!(details(&shown), [true, true], "{shown:?}");
+        assert_eq!(shows_details(&shown), [true, true], "{shown:?}");
 
         press(&mut app, "I");
         let hidden = readme_row(&mut app);
-        assert_eq!(details(&hidden), [false, false], "{hidden:?}");
+        assert_eq!(shows_details(&hidden), [false, false], "{hidden:?}");
 
         press(&mut app, "I");
         assert_eq!(readme_row(&mut app), shown);
@@ -1609,17 +1610,17 @@ mod tests {
             (Toggle::Details, "I"),
         ];
 
-        for (open, is_open) in overlays {
+        for (opening_keys, is_open) in overlays {
             for (toggle, key) in toggles {
-                let mut clicked = typed(open);
+                let mut clicked = typed(opening_keys);
                 render_at(&mut clicked, 84);
                 click_toggle(&mut clicked, toggle);
 
-                assert!(is_open(&clicked), "{toggle:?} closed {open}");
+                assert!(is_open(&clicked), "{toggle:?} closed {opening_keys}");
                 assert_eq!(
                     title_row(&render_at(&mut clicked, 84)),
                     title_row(&render_at(&mut typed(key), 84)),
-                    "{toggle:?} under {open}"
+                    "{toggle:?} under {opening_keys}"
                 );
             }
         }
@@ -1629,8 +1630,8 @@ mod tests {
     fn the_folds_toggle_follows_an_auto_reveal_and_an_auto_collapse() {
         let fs = test_fs::fixture_fs();
         let mut app = typed("zMzA");
-        let folds = |app: &mut App| title_row(&render_at(app, 84)).chars().nth(18);
-        assert_eq!(folds(&mut app), Some('+'));
+        let folds_glyph = |app: &mut App| title_row(&render_at(app, 84)).chars().nth(18);
+        assert_eq!(folds_glyph(&mut app), Some('+'));
 
         let touch = Followed::Activity(vec![Activity {
             paths: vec![Path::new(test_fs::ROOT).join("docs/config.md")],
@@ -1641,10 +1642,10 @@ mod tests {
             flow_for_event(&mut app, AppEvent::Followed(followed), &fs);
         }
         app.advance(test_fs::now(), &fs);
-        assert_eq!(folds(&mut app), Some('-'));
+        assert_eq!(folds_glyph(&mut app), Some('-'));
 
         app.advance(test_fs::now() + Duration::from_secs(60), &fs);
-        assert_eq!(folds(&mut app), Some('+'));
+        assert_eq!(folds_glyph(&mut app), Some('+'));
     }
 
     #[test]

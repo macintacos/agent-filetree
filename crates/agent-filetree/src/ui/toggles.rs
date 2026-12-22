@@ -89,7 +89,7 @@ mod tests {
         ];
 
         for set in [GlyphSet::Nerd, GlyphSet::Plain, GlyphSet::Text] {
-            for (keys, expected) in cases {
+            for (keys, expected_glyphs) in cases {
                 let mut app = app_with_glyphs(test_fs::fixture(), set, "");
                 press(&mut app, keys);
 
@@ -100,7 +100,7 @@ mod tests {
                     .iter()
                     .map(|cell| (cell.symbol(), cell.fg))
                     .collect();
-                let expected: Vec<(&str, Color)> = expected(&set.glyphs().toggles)
+                let expected: Vec<(&str, Color)> = expected_glyphs(&set.glyphs().toggles)
                     .into_iter()
                     .flat_map(|(glyph, is_muted)| {
                         let colour = if is_muted {

@@ -465,8 +465,8 @@ mod tests {
         let before = state(&app);
         let left = MouseEventKind::Down(MouseButton::Left);
 
-        let elsewhere = [STRIP.x - 1, STRIP.right()].map(|column| (left, column));
-        let other_events = STRIP.columns().flat_map(|cell| {
+        let presses_beside_strip = [STRIP.x - 1, STRIP.right()].map(|column| (left, column));
+        let other_events_on_strip = STRIP.columns().flat_map(|cell| {
             [
                 MouseEventKind::Moved,
                 MouseEventKind::Drag(MouseButton::Left),
@@ -477,7 +477,10 @@ mod tests {
             ]
             .map(|kind| (kind, cell.x))
         });
-        for (kind, column) in elsewhere.into_iter().chain(other_events) {
+        for (kind, column) in presses_beside_strip
+            .into_iter()
+            .chain(other_events_on_strip)
+        {
             let event = mouse(kind, column, 0, KeyModifiers::NONE);
             let flow = flow_for_mouse(&mut app, event, &fs, t0);
             assert_eq!(flow, Flow::Continue, "{kind:?} at {column}");
