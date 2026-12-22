@@ -8,6 +8,7 @@ use agent_filetree::preview::{Content, PreviewKind};
 
 use super::App;
 use super::loader::Loader;
+use super::view::View;
 use crate::ui::shown_paths;
 
 /// Inspect's own state; whether it is open is the feed's mode.
@@ -17,6 +18,10 @@ pub(super) struct InspectState {
     call_id: Option<String>,
     /// Its first path's diff.
     pub(super) diff: Loader,
+    /// Where the column is scrolled to, which a diff landing leaves alone.
+    view: View,
+    /// The column's length as last drawn.
+    rows: usize,
 }
 
 impl InspectState {
@@ -24,6 +29,8 @@ impl InspectState {
         Self {
             call_id: None,
             diff: Loader::new(PreviewKind::Diff, width),
+            view: View::new(),
+            rows: 0,
         }
     }
 }
@@ -68,8 +75,31 @@ impl App {
         Some(InspectDiff { path, body })
     }
 
-    /// Points inspect's diff at the call under the feed's cursor and says whether inspect is
-    /// open. The `Previewer` runs only the newest job, so the preview's wait while it is.
+    /// The first row inspect shows of its column.
+    pub fn inspect_offset(&self) -> usize {
+        self.inspect.view.offset()
+    }
+
+    /// Records that inspect shows `height` of its column's `rows`, keeping its first row unless
+    /// the rows end sooner.
+    pub fn set_inspect_viewport(&mut self, height: usize, rows: usize) {
+        let inspect = &mut self.inspect;
+        inspect.rows = rows;
+
+        // The view keeps its cursor on screen, and a cursor below the first row, which nothing
+        // draws here, would scroll a shrinking pane.
+        inspect.view.move_to(inspect.view.offset(), rows);
+        inspect.view.set_height(height, rows);
+    }
+
+    /// Inspect's view and its column's length.
+    pub(super) fn inspect_view(&mut self) -> (&mut View, usize) {
+        (&mut self.inspect.view, self.inspect.rows)
+    }
+
+    /// Points inspect's diff at the call under the feed's cursor, a new call showing from the
+    /// top, and says whether inspect is open. The `Previewer` runs only the newest job, so the
+    /// preview's wait while it is.
     pub(super) fn follow_feed(&mut self) -> bool {
         let Some(line) = self.inspected() else {
             if self.inspect.call_id.take().is_some() {
@@ -84,6 +114,9 @@ impl App {
             .filter(|path| self.tree.reaches(path))
             .cloned();
 
+        if self.inspect.call_id.as_ref() != Some(&call_id) {
+            self.inspect.view.move_to(0, self.inspect.rows);
+        }
         if self.inspect.call_id.replace(call_id).is_none() {
             self.preview.loader.suspend();
         }
@@ -269,6 +302,104 @@ mod tests {
         app.apply_preview(diff_done(path, 5));
         assert_eq!(shown_lines(&app), Some(5));
         assert!(app.take_preview_request().is_none());
+    }
+
+    /// Follows the feed, then records a 10-row pane over a 50-row column, as a draw does.
+    fn draw(app: &mut App) {
+        app.take_preview_request();
+        app.set_inspect_viewport(10, 50);
+    }
+
+    #[test]
+    fn the_scroll_keys_scroll_inspect_and_leave_the_feeds_cursor() {
+        let mut app = inspecting(vec![call("1", &["AGENTS.md"]), call("2", &["README.md"])]);
+        draw(&mut app);
+        let cursor = app.feed_cursor();
+
+        for (keys, offset) in [
+            ("<C-e>", 1),
+            ("5<C-e>", 6),
+            ("<C-y>", 5),
+            ("<C-d>", 10),
+            ("<C-u>", 5),
+            ("7<C-d>", 12),
+            ("99<C-e>", 40),
+            ("99<C-y>", 0),
+        ] {
+            press(&mut app, keys);
+            draw(&mut app);
+
+            assert_eq!(app.inspect_offset(), offset, "{keys}");
+            assert_eq!(app.feed_cursor(), cursor, "{keys}");
+        }
+    }
+
+    #[test]
+    fn moving_the_cursor_shows_the_next_call_from_the_top() {
+        for other in ["AGENTS.md", "README.md"] {
+            let mut app = inspecting(vec![call("1", &[other]), call("2", &["README.md"])]);
+            draw(&mut app);
+            press(&mut app, "5<C-e>");
+            draw(&mut app);
+            assert_eq!(app.inspect_offset(), 5, "{other}");
+
+            press(&mut app, "k");
+            draw(&mut app);
+
+            assert_eq!(app.inspect_offset(), 0, "{other}");
+        }
+    }
+
+    #[test]
+    fn a_new_record_and_a_refresh_keep_inspects_scroll() {
+        let started = Activity {
+            phase: Phase::Started,
+            ..call("1", &["README.md"])
+        };
+        let mut app = inspecting(vec![started]);
+        let path = diff_request(&mut app);
+        app.apply_preview(diff_done(path.clone(), 3));
+        draw(&mut app);
+        press(&mut app, "5<C-e>");
+
+        follow(
+            &mut app,
+            Followed::Activity(vec![call("1", &["README.md"])]),
+        );
+        draw(&mut app);
+        assert_eq!(app.inspect_offset(), 5);
+
+        git_read(&mut app);
+        draw(&mut app);
+        app.apply_preview(diff_done(path, 5));
+        draw(&mut app);
+        assert_eq!(app.inspect_offset(), 5);
+    }
+
+    #[test]
+    fn a_shorter_pane_keeps_inspects_first_row() {
+        let mut app = inspecting(vec![call("1", &["README.md"])]);
+        draw(&mut app);
+        press(&mut app, "45<C-d>");
+        assert_eq!(app.inspect_offset(), 40);
+
+        app.set_inspect_viewport(4, 50);
+
+        assert_eq!(app.inspect_offset(), 40);
+    }
+
+    #[test]
+    fn the_scroll_keys_scroll_the_feed_once_inspect_closes() {
+        let calls = (1..=20).map(|n| call(&n.to_string(), &["README.md"]));
+        let mut app = inspecting(calls.collect());
+        app.set_feed_viewport(5);
+        draw(&mut app);
+
+        press(&mut app, "<C-y>");
+        assert_eq!(app.feed_offset(), 15);
+
+        press(&mut app, "<Esc><C-y>");
+        assert_eq!(app.feed_offset(), 14);
     }
 
     #[test]

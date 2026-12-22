@@ -1,5 +1,5 @@
-//! A scrolling region's cursor and scroll position: the tree's and the preview's, which keep
-//! the cursor on screen.
+//! A scrolling region's cursor and scroll position: the tree's, the preview's and inspect's,
+//! which keep the cursor on screen. Inspect never draws its cursor.
 
 use std::num::NonZeroUsize;
 

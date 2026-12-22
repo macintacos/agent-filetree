@@ -51,9 +51,10 @@ use crate::ui::tree_view::TreeView;
 ///   it is open.
 /// - The jump picker, then the help overlay, over them when open.
 ///
-/// Records the page sizes scrolling needs with `App::set_viewport`, `App::set_feed_viewport`
-/// and `App::set_preview_viewport`, and the tree area, less the list, and the preview's area
-/// with `App::set_areas`, so clicks and the wheel know what they hit.
+/// Records the page sizes scrolling needs with `App::set_viewport`, `App::set_feed_viewport`,
+/// `App::set_preview_viewport` and `App::set_inspect_viewport`, and the tree area, less the
+/// list, and the area of the preview, or of inspect in its place, with `App::set_areas`, so
+/// clicks and the wheel know what they hit.
 pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     let [header, branch, body, footer] = Layout::vertical([
         Constraint::Length(1),
@@ -82,8 +83,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     let (tree, preview) = if app.inspected().is_some() {
         let [tree, inspect] = split(tree, app.preview_position());
         draw_inspect(frame, app, inspect, now);
-        // Not the preview's area, so the wheel can't scroll the preview inspect hides.
-        (tree, None)
+        (tree, Some(inspect))
     } else if app.is_preview_visible() {
         let [tree, preview] = split(tree, app.preview_position());
         draw_preview(frame, app, preview);
@@ -264,20 +264,28 @@ fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
 }
 
 /// Draws inspect in `area`, when it is open, recording the width its diff is drawn to with
-/// `App::set_preview_width`.
+/// `App::set_preview_width` and the rows it scrolls over with `App::set_inspect_viewport`.
 fn draw_inspect(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
-    let width = preview_view::body(area).width;
-    app.set_preview_width(width);
+    let body = preview_view::body(area);
+    app.set_preview_width(body.width);
 
     let (Some(line), Some(diff)) = (app.inspected(), app.inspect_diff()) else {
         return;
     };
     let context = line_context(app, now);
+    let details = inspect::details(line, context, app.time_zone(), usize::from(body.width));
+    let rows = inspect::row_count(&details, &diff.body, context.glyphs);
+    app.set_inspect_viewport(usize::from(body.height), rows);
+
+    let (Some(line), Some(diff)) = (app.inspected(), app.inspect_diff()) else {
+        return;
+    };
     let view = InspectView {
         line,
-        context,
-        details: inspect::details(line, context, app.time_zone(), usize::from(width)),
+        context: line_context(app, now),
+        details,
         diff,
+        offset: app.inspect_offset(),
     };
     frame.render_widget(view, area);
 }
@@ -615,6 +623,7 @@ mod tests {
     use agent_filetree::preview::{Content, Outcome, Picture, PreviewDone, PreviewKind};
     use image::{DynamicImage, Rgb, RgbImage};
     use ratatui::style::Color;
+    use ratatui::text::Line;
     use ratatui_image::picker::{Picker, ProtocolType};
 
     use super::{
@@ -774,9 +783,48 @@ mod tests {
         assert_eq!(job.width.load(Ordering::Relaxed), 118);
     }
 
+    /// Lands a diff of `count` lines, `line 1` on, for the view that waits on one.
+    fn land_diff(app: &mut App, count: usize) {
+        let job = app.take_preview_request().expect("a request");
+        let lines = (1..=count).map(|n| Line::from(format!("line {n}")));
+        let done = PreviewDone {
+            path: job.path,
+            kind: job.kind,
+            outcome: Outcome::Loaded(Arc::new(Content::Diff {
+                lines: lines.collect(),
+                truncated: false,
+                pager_failed: None,
+            })),
+        };
+        flow_for_event(app, AppEvent::Previewed(done), &test_fs::fixture_fs());
+    }
+
     #[test]
-    fn the_wheel_over_inspect_leaves_the_preview_it_hides() {
-        let mut app = app_with_an_edit("P<C-w>j<Space>");
+    fn every_row_can_be_reached_in_a_short_pane() {
+        let mut app = app_with_an_edit("<C-w>j<Space>");
+        land_diff(&mut app, 30);
+
+        let mut screens = String::new();
+        for _ in 0..40 {
+            let terminal = render_sized(&mut app, 80, 24);
+            screens.push_str(&terminal.backend().to_string());
+            press(&mut app, "<C-e>");
+        }
+
+        for row in ["tool ", "agent ", "diff now", "line 1 ", "line 30 "] {
+            assert!(screens.contains(row), "{row}");
+        }
+        let end = render_sized(&mut app, 80, 24).backend().to_string();
+        assert!(end.contains("line 30 "), "{end}");
+        assert!(!end.contains("more row"), "{end}");
+    }
+
+    #[test]
+    fn the_wheel_over_inspect_scrolls_it_and_not_the_preview_it_hides() {
+        let mut app = app_with_an_edit("Pd");
+        land_diff(&mut app, 50);
+        press(&mut app, "<C-w>j<Space>");
+        land_diff(&mut app, 50);
         let wheel = MouseEvent {
             kind: MouseEventKind::ScrollDown,
             column: 80,
@@ -788,9 +836,12 @@ mod tests {
             flow_for_mouse(app, wheel, &test_fs::fixture_fs(), Instant::now())
         };
 
-        assert_eq!(turn_wheel(&mut app), Flow::Continue);
+        assert_eq!(turn_wheel(&mut app), Flow::Redraw);
+        assert_eq!((app.inspect_offset(), app.preview_offset()), (3, 0));
+
         press(&mut app, "<Esc>");
         assert_eq!(turn_wheel(&mut app), Flow::Redraw);
+        assert_eq!(app.preview_offset(), 3);
     }
 
     /// Shows a 40×40 picture, red over blue, in the preview of `app` and draws it.

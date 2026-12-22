@@ -1,11 +1,12 @@
 //! Inspect: the details of one call in the feed, in the preview's place.
 
+use std::borrow::Cow;
 use std::ffi::OsStr;
+use std::iter;
 use std::path::Path;
-use std::{iter, slice};
 
 use agent_filetree::preview::Content;
-use agent_filetree::theme;
+use agent_filetree::theme::{self, Glyphs};
 use agent_filetree_core::{FeedLine, Kind, Outcome};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -31,7 +32,7 @@ const MAX_PATHS: usize = 4;
 const MARK: &str = " inspect ";
 
 /// Draws `line`'s call as one column: its `details`, a rule, then its first path's diff or why
-/// there is none. Rows past the bottom are counted on the frame.
+/// there is none, from the row at `offset`. Rows past the bottom are counted on the frame.
 #[derive(Debug)]
 pub(super) struct InspectView<'a> {
     pub line: &'a FeedLine,
@@ -39,6 +40,8 @@ pub(super) struct InspectView<'a> {
     /// From [`details`], at the body's width.
     pub details: Vec<Line<'static>>,
     pub diff: InspectDiff<'a>,
+    /// The column's first row shown.
+    pub offset: usize,
 }
 
 impl Widget for InspectView<'_> {
@@ -46,10 +49,9 @@ impl Widget for InspectView<'_> {
         let inner = body(area);
         let width = usize::from(inner.width);
         let rule = self.rule(width);
-        let notice = self.notice();
-        let diff = notice.as_ref().map_or(self.diff_lines(), slice::from_ref);
-        let rows = self.details.len() + 1 + diff.len();
-        let below = rows.saturating_sub(usize::from(inner.height));
+        let diff = under_rule(&self.diff.body, self.context.glyphs);
+        let rows = row_count(&self.details, &self.diff.body, self.context.glyphs);
+        let below = rows.saturating_sub(self.offset + usize::from(inner.height));
 
         let mut block = Block::bordered()
             .border_set(self.context.glyphs.border)
@@ -61,8 +63,8 @@ impl Widget for InspectView<'_> {
         }
         block.render(area, buf);
 
-        let column = self.details.iter().chain([&rule]).chain(diff);
-        for (row, line) in inner.rows().zip(column) {
+        let column = self.details.iter().chain([&rule]).chain(diff.iter());
+        for (row, line) in inner.rows().zip(column.skip(self.offset)) {
             buf.set_line(row.x, row.y, line, row.width);
         }
     }
@@ -86,24 +88,6 @@ impl InspectView<'_> {
         };
 
         Line::styled(text, theme::MUTED)
-    }
-
-    /// Why no diff lines follow the rule; `None` when some do, or while a quick diff loads.
-    fn notice(&self) -> Option<Line<'static>> {
-        let glyphs = self.context.glyphs;
-        match self.diff.body {
-            DiffBody::NoPath => Some(Line::styled("the call named no file", theme::MUTED)),
-            DiffBody::OutsideTree => Some(Line::styled("outside the tree", theme::MUTED)),
-            DiffBody::Loading { drawing } => preview_view::notice(None, drawing, glyphs),
-            DiffBody::Loaded(content) => preview_view::notice(Some(content), None, glyphs),
-        }
-    }
-
-    fn diff_lines(&self) -> &[Line<'static>] {
-        match self.diff.body {
-            DiffBody::Loaded(Content::Diff { lines, .. }) => lines,
-            _ => &[],
-        }
     }
 
     /// ` delta timed out · 12 more rows `: the diff's notes, then the `below` rows past the
@@ -141,6 +125,27 @@ impl InspectView<'_> {
         title.push_span(format!("{} ", fit(&name, room, glyphs.ellipsis)));
 
         title
+    }
+}
+
+/// How many rows inspect's column has: its `details`, the rule, then what `body` puts under it.
+pub(super) fn row_count(details: &[Line<'static>], body: &DiffBody<'_>, glyphs: &Glyphs) -> usize {
+    details.len() + 1 + under_rule(body, glyphs).len()
+}
+
+/// The diff's lines, or the one that says why there are none; empty while a quick diff loads.
+fn under_rule<'a>(body: &DiffBody<'a>, glyphs: &Glyphs) -> Cow<'a, [Line<'static>]> {
+    let notice = match *body {
+        DiffBody::NoPath => Some(Line::styled("the call named no file", theme::MUTED)),
+        DiffBody::OutsideTree => Some(Line::styled("outside the tree", theme::MUTED)),
+        DiffBody::Loading { drawing } => preview_view::notice(None, drawing, glyphs),
+        DiffBody::Loaded(content) => preview_view::notice(Some(content), None, glyphs),
+    };
+
+    match (notice, body) {
+        (Some(notice), _) => Cow::Owned(vec![notice]),
+        (None, DiffBody::Loaded(Content::Diff { lines, .. })) => Cow::Borrowed(lines),
+        (None, _) => Cow::Borrowed(&[]),
     }
 }
 
@@ -433,13 +438,19 @@ mod tests {
         width: u16,
         height: u16,
     ) -> Terminal<TestBackend> {
+        draw_view(view(line, body, width), width, height)
+    }
+
+    /// Inspect on `line`, unscrolled, its details wrapped for a frame `width` columns wide.
+    fn view<'a>(line: &'a FeedLine, body: DiffBody<'a>, width: u16) -> InspectView<'a> {
         let context = LineContext {
             root: Path::new(ROOT),
             glyphs: GlyphSet::Text.glyphs(),
             now: test_fs::now(),
         };
         let time_zone = TimeZone::fixed(Offset::from_seconds(19_800).unwrap());
-        let view = InspectView {
+
+        InspectView {
             line,
             context,
             details: details(
@@ -452,8 +463,11 @@ mod tests {
                 path: shown_paths(line, context.root).next().map(PathBuf::as_path),
                 body,
             },
-        };
+            offset: 0,
+        }
+    }
 
+    fn draw_view(view: InspectView<'_>, width: u16, height: u16) -> Terminal<TestBackend> {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal
             .draw(|frame| frame.render_widget(view, frame.area()))
@@ -666,6 +680,20 @@ mod tests {
         let buffer = terminal.backend().buffer();
         assert_eq!(buffer[(1, 6)].fg, theme::MUTED.fg.unwrap());
         assert_eq!(buffer[(1, 10)].fg, Color::Green);
+    }
+
+    #[test]
+    fn draws_a_scrolled_diff() {
+        let content = edited_diff();
+        let line = folded(&[edit()]);
+
+        // Ten rows: five details, the rule and four of diff. Four are above, one is below.
+        let scrolled = InspectView {
+            offset: 4,
+            ..view(&line, DiffBody::Loaded(&content), 60)
+        };
+
+        insta::assert_snapshot!(draw_view(scrolled, 60, 7).backend());
     }
 
     #[test]

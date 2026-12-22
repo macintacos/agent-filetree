@@ -268,7 +268,8 @@ impl App {
     }
 
     /// The view the Move keys act on: the feed's while it holds the keys, else the hits list's
-    /// while it shows, else the active region's; with its row count.
+    /// while it shows, else the active region's; with its row count. While inspect is open, the
+    /// ones that scroll act on `inspect_view` instead.
     pub(super) fn active_view(&mut self) -> (&mut View, usize) {
         if self.is_feed_active() {
             return self.feed_view();
@@ -279,10 +280,11 @@ impl App {
         self.region_view(self.active_region())
     }
 
-    /// `region`'s view and its row count.
+    /// `region`'s view and its row count: inspect's, in the preview's place, while it is open.
     pub(super) fn region_view(&mut self, region: Region) -> (&mut View, usize) {
         match region {
             Region::Tree => (&mut self.view, self.rows.len()),
+            Region::Preview if self.inspected().is_some() => self.inspect_view(),
             Region::Preview => {
                 let len = self.preview_line_count();
                 (&mut self.preview.view, len)
