@@ -41,7 +41,7 @@ support is post-MVP ([EXC-2501](https://linear.app/macintacos/issue/EXC-2501)) (
 | --- | --- | --- | --- | --- |
 | **adapted** | F1 | Tree with columns | Same view in own pane; root from reporter's `directory` / **adapted** | EXC-2472, EXC-2473 |
 | **done** | F2 | Background folder scans | **same** | EXC-2472, EXC-2460 |
-| **adapted**: `zR` and `zM` keys, no header button | F3 | Collapse all / expand all | Header button + own key / **same** | EXC-2472, EXC-2474 |
+| **done** | F3 | Collapse all / expand all | Header button + own key / **same** | EXC-2472, EXC-2474, [EXC-2622](https://linear.app/macintacos/issue/EXC-2622) |
 | **done** | F4 | Symlink arrows | **same** | EXC-2472, EXC-2473 |
 | **adapted** | F5 | Brain icon | **adapted** | EXC-2473 |
 | **adapted** | F6 | Glyph sets | Own renderer / **adapted** | EXC-2473 |
@@ -59,7 +59,7 @@ support is post-MVP ([EXC-2501](https://linear.app/macintacos/issue/EXC-2501)) (
 | **deferred** | F18 | Follow work | Same via client / **adapted** | post-MVP ([EXC-2503](https://linear.app/macintacos/issue/EXC-2503)) |
 | **adapted** | F19 | Selection as context | OpenCode's instructions entry; Claude Code's context file and mod section / **adapted** | EXC-2492, EXC-2586 |
 | **deferred** | F20 | `@path` reveal | Same from SSE / **adapted** | post-MVP ([EXC-2507](https://linear.app/macintacos/issue/EXC-2507)) |
-| **adapted** | F21 | Mouse selection | **adapted** | EXC-2475 |
+| **adapted**: tree rows and the title row's toggles take clicks, and the wheel scrolls | F21 | Mouse selection | **adapted** | EXC-2475, [EXC-2622](https://linear.app/macintacos/issue/EXC-2622) |
 | **done** | F22 | Keyboard marking | Own key handling / **same** | EXC-2475 |
 | **done** | F23 | Clearing marks | **same** | EXC-2475 |
 | **done** | F24 | Shading and cursor mark | Same | EXC-2475 |
@@ -109,7 +109,7 @@ values, so a **kept** decision is **done**.
 | **deferred** | 8 | work | on, off | **adapted** | **deferred**: Follow work is F18, post-MVP ([EXC-2503](https://linear.app/macintacos/issue/EXC-2503)) | EXC-2469; post-MVP ([EXC-2503](https://linear.app/macintacos/issue/EXC-2503)) |
 | **adapted** | 9 | start | on, off | Reporter spawns the split on session route / **adapted** | **adapted**: the `autoOpen` option of the reporter (EXC-2464) and of the Claude Code plugin (EXC-2587) | EXC-2469; post-MVP ([EXC-2587](https://linear.app/macintacos/issue/EXC-2587)) |
 | **dropped** | 10 | focus | on, off | `rex split --focus` / tmux `-d` / **adapted** | **dropped**: no setting; the toggle opens the split focused and `autoOpen` opens it unfocused (EXC-2531), and F36's keys move focus | EXC-2469, EXC-2531 |
-| **deferred** | 11 | column | date, age, size, loc, files (button) | **same** | **deferred**: `[tree] columns` is accepted and checked, but nothing reads it yet, so the tree shows its default columns; there is no files column | EXC-2469; post-MVP ([EXC-2517](https://linear.app/macintacos/issue/EXC-2517)) |
+| **adapted**: `I` shows or hides the size, lines and modified columns together | 11 | column | date, age, size, loc, files (button) | **same** | **adapted**: `I` shows or hides the size, lines and modified columns together. Choosing columns is still deferred: `[tree] columns` is accepted and checked, but nothing reads it yet. There is no files column | EXC-2469, [EXC-2622](https://linear.app/macintacos/issue/EXC-2622); post-MVP ([EXC-2517](https://linear.app/macintacos/issue/EXC-2517)) |
 | **dropped** | 12 | dates | year-month-day, day-month, month-day | **same** | **dropped**: the modified column and the feed show ages, not dates (EXC-2473, EXC-2481); inspect adds a call's start time, with no date ([EXC-2616](https://linear.app/macintacos/issue/EXC-2616)) | EXC-2469, [EXC-2616](https://linear.app/macintacos/issue/EXC-2616) |
 | **dropped** | 13 | clock | 24h, 12h | **same** | **dropped**: no setting; the one clock shown, inspect's start time, is always 24-hour ([EXC-2616](https://linear.app/macintacos/issue/EXC-2616)) | EXC-2469, [EXC-2616](https://linear.app/macintacos/issue/EXC-2616) |
 | **deferred** | 14 | long | 500, a count, off | **same** | **deferred**: no MVP issue flags long files; post-MVP | EXC-2469; post-MVP ([EXC-2519](https://linear.app/macintacos/issue/EXC-2519)) |

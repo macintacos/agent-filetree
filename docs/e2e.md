@@ -44,9 +44,10 @@ git push -u origin HEAD
 ## Open: auto-open, /filetree and the keybind
 
 1. Run `opencode` in the `repo` folder the setup made. Look for: the companion opens one
-   split, to the right about 35% wide, without focus, rooted at the repo. Its header shows
-   `no session`, then the session's short id once you send your first prompt, beside the
-   connection and OpenCode's version.
+   split, to the right about 35% wide, without focus, rooted at the repo. Its title row
+   shows the repo's name and six toggles. Where the split is about 56 columns or wider,
+   the row also shows `no session`, then the session's short id once you send your first
+   prompt, beside the connection and OpenCode's version.
 2. Type `/filetree`. Look for: focus moves to the companion. Press `q` in the tree. Look
    for: the split closes and focus lands on OpenCode. Type `/filetree` again, and it
    opens, focused.

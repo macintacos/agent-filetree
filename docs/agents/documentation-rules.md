@@ -190,10 +190,10 @@ and a path is reported under the first entry it matches. It gates:
   `crates/agent-filetree/src/preview/ansi.rs`,
   `crates/agent-filetree/src/preview/diff.rs`,
   `crates/agent-filetree/src/ui/preview_view.rs`
-- the keymap, the `?` palette, and each feature's keys and config section:
-  `crates/agent-filetree/src/keymap.rs`, `crates/agent-filetree/src/ui/help.rs`,
-  `crates/agent-filetree/src/ui/palette.rs`, `crates/agent-filetree/src/app.rs`,
-  `crates/agent-filetree/src/app/**`
+- the keymap, the `?` palette, the title row's toggles, and each feature's keys and config
+  section: `crates/agent-filetree/src/keymap.rs`, `crates/agent-filetree/src/ui/help.rs`,
+  `crates/agent-filetree/src/ui/palette.rs`, `crates/agent-filetree/src/ui/toggles.rs`,
+  `crates/agent-filetree/src/app.rs`, `crates/agent-filetree/src/app/**`
 
 A file that starts drawing, keying or configuring something a user doc describes joins its
 surface's entry, or a new entry, in the same change.

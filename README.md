@@ -40,7 +40,7 @@ Claude Code sessions; Claude Code needs its plugin.
 You need:
 
 - Rex: the toggle opens the companion in a Rex split.
-- OpenCode 2.4.5. Other versions run, but the companion's header flags them `untested`.
+- OpenCode 2.4.5. Other versions run, but the companion's title row flags them `untested`.
 - [rustup](https://rustup.rs): `rust-toolchain.toml` pins the Rust version.
 - Optionally, [mise](https://mise.jdx.dev), for `mise run build` and `mise run try tui`.
 
@@ -221,11 +221,13 @@ command id `agent-filetree.toggle` in OpenCode's keybind config. If you rebind i
 OpenCode's leader, remap the companion's `quit` to match.
 
 The companion follows the session its pane shows, and re-roots at that session's folder.
-Its header shows the session's short id (or "no session"). For an OpenCode session it
-shows the connection to OpenCode and OpenCode's version, flagged `untested` when it isn't
-2.4.5. For a Claude Code session it shows `following · Claude Code` while it reads the
-session's file, and `waiting · Claude Code` while no session is open or its file doesn't
-exist yet. A run without `--pane` follows OpenCode only.
+Its title row, the top row, shows the root folder's name and six clickable toggles, then
+the session's short id (or "no session") and the connection. A narrow pane leaves the
+session and connection out. For an OpenCode session the row shows the connection to
+OpenCode and OpenCode's version, flagged `untested` when it isn't 2.4.5. For a Claude Code
+session it shows `following · Claude Code` while it reads the session's file, and
+`waiting · Claude Code` while no session is open or its file doesn't exist yet. A run
+without `--pane` follows OpenCode only.
 
 `agent-filetree hook` records Claude Code's tool calls. It reads one Claude Code hook
 payload on stdin and appends what the tool call did to
@@ -344,6 +346,10 @@ one under the cursor. [docs/keys.md](docs/keys.md) adds the keys outside these t
 counts, prompts, the `?` palette, the jump picker, the hits list, the feed and the mouse.
 [Key actions](docs/config.md#key-actions) shows how to remap them.
 
+A click on a toggle in the title row does the same as its key: `on`, `og` or `om` for
+sort, `zR` or `zM` for folds, `zA` for auto-collapse, `P` for the preview, `F` for the
+feed, or `I` for details.
+
 ## Configuration
 
 The companion reads `${XDG_CONFIG_HOME:-~/.config}/agent-filetree/config.toml`. Every key
@@ -387,10 +393,10 @@ position = "below"
   instead set the reporter's `command` option to the binary's absolute path. The Claude
   Code plugin's hooks also run `agent-filetree`, so it must be on Claude Code's `PATH`
   whatever its `command` option says.
-- **The header says `no OpenCode service`.** The companion finds OpenCode through
+- **The title row says `no OpenCode service`.** The companion finds OpenCode through
   `${XDG_STATE_HOME:-~/.local/state}/opencode/service.json`, and that file is missing or
   unreadable. Start OpenCode. The companion keeps retrying.
-- **The header says `reconnecting`.** The service file names a server that no longer
+- **The title row says `reconnecting`.** The service file names a server that no longer
   answers. Restart your OpenCode service. The companion rereads the file on every attempt.
 - **The companion closed when OpenCode was killed.** The companion quits with the TUI that
   opened it. Start OpenCode again and run `/filetree`. The killed TUI leaves a stale

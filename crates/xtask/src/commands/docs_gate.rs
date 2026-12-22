@@ -72,11 +72,12 @@ pub const USER_VISIBLE: &[Surface] = &[
         ],
     },
     Surface {
-        name: "the keymap, the ? palette, and each feature's keys and config section",
+        name: "the keymap, the ? palette, the title row's toggles, and each feature's keys and config section",
         globs: &[
             "crates/agent-filetree/src/keymap.rs",
             "crates/agent-filetree/src/ui/help.rs",
             "crates/agent-filetree/src/ui/palette.rs",
+            "crates/agent-filetree/src/ui/toggles.rs",
             "crates/agent-filetree/src/app.rs",
             "crates/agent-filetree/src/app/**",
         ],

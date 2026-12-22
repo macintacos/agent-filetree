@@ -278,9 +278,21 @@ file.
 - The wheel scrolls the tree, the preview or inspect, whichever is under the pointer,
   three rows a turn.
 
-The mouse does nothing while the `?` palette, a search prompt, the hits list or the jump
-picker is open. To select text in the pane, hold Shift while you drag in most terminals,
-or Option in iTerm2.
+The title row, the companion's top row, holds six toggles beside the root's name. A click
+on a toggle, or on the blank cell after it, runs its key's action. From left to right:
+
+| Toggle | Keys | Its icon shows |
+| --- | --- | --- |
+| Sort | `on`, `og`, `om` | the sort order; a click moves from name to git status to modified, then back to name |
+| Folds | `zM`, `zR` | what a click does: collapse all while a folder directly under the root is open, otherwise expand all |
+| Auto-collapse | `zA` | on, or off in dark grey |
+| Preview | `P` | on, or off in dark grey |
+| Feed | `F` | on, or off in dark grey |
+| Details | `I` | on, or off in dark grey |
+
+The toggles also work while the `?` palette, a search prompt, the hits list or the jump
+picker is open, and leave it open. The mouse does nothing else there. To select text in
+the pane, hold Shift while you drag in most terminals, or Option in iTerm2.
 
 ## Opening the companion from OpenCode
 

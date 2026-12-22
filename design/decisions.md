@@ -6,6 +6,34 @@ people who maintain its design direction.*
 Each entry records one design pick: what was asked, what was compared, what won, and why.
 Add new entries at the top, dated.
 
+## 2026-12-22: The title row's toggles
+
+- **Asked:** what "Toggles in the title row, one palette for keys, grep and jump", below,
+  leaves open about the toggles (EXC-2622). These were picked while planning the change,
+  with no mockup.
+- **Compared:**
+  - **Preview and feed glyphs:** pane icons, or an eye for the preview and an RSS icon for
+    the feed.
+  - **Click target:** the glyph alone, or the glyph and the blank cell after it.
+  - **Folds glyph:** what a click does, or whether folders are open now.
+  - **Folds, with a folder left open inside a closed one:** it counts as open, or it
+    doesn't.
+- **Won:**
+  - **Glyphs:** one for each of the 13 states, in each glyph set. With a Nerd Font, sort
+    is letters, a branch or a clock; folds is the collapse-all or expand-all icon;
+    auto-collapse is a timer; the preview is a right sidebar; the feed is a bottom panel;
+    and details is an information sign. Each on/off toggle uses its icon's off form when
+    off. In the Text set, sort is `N`, `G` or `M`, folds is `-` or `+`, and the four
+    on/off toggles are `A`, `P`, `F` and `I`, lower case when off.
+  - **Click target:** both cells.
+  - **Folds glyph:** what a click does, minus to collapse all and plus to expand all.
+  - **Folds, with a folder left open inside a closed one:** it doesn't count as open, so
+    the toggle offers expand all.
+- **Why:** the eye already means a read, and the pane icons show where each region sits.
+  One cell is a small target, and taking the blank one leaves no cell between toggles that
+  ignores a click. EXC-2622 says the folds toggle offers one action or the other. A folder
+  open inside a closed one shows nothing, so offering expand all matches the screen.
+
 ## 2026-12-22: The `?` palette
 
 - **Asked:** what "Toggles in the title row, one palette for keys, grep and jump", below,
