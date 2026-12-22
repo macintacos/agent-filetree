@@ -1365,10 +1365,10 @@ fn a_line_carries_the_badge_its_call_leaves_on_a_file() {
     for (records, expected) in cases {
         let store = fold(&records);
         let fam = family(&store);
-        let file = fam.badges.get(Path::new("/w/a")).map(|file| file.badge);
+        let file_badge = fam.badges.get(Path::new("/w/a")).map(|file| file.badge);
         assert_eq!(fam.feed.len(), 1);
         assert_eq!(
-            (fam.feed[0].badge, file),
+            (fam.feed[0].badge, file_badge),
             (expected, expected),
             "{records:#?}"
         );
