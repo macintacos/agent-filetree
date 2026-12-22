@@ -76,10 +76,10 @@ promotes the family's committed files to pushed. Records may arrive out of time 
 succeeded record older than one already folded refolds the family's badges in time order,
 within the newest `MARKS`, 64, succeeded records; badges of records that left that window
 stay as they were. A record older than the whole window folds alone, so a badge newer than
-that record keeps its own time. The feed keeps first-seen order. Folding a record again
-changes nothing, so a backfill can replay history the store already holds. The store keeps
-`FEED_LINES`, 500, feed lines per family and the `FAMILIES`, 20, most recently used
-families, and reads no clock.
+that record keeps its own time. The feed keeps first-seen order. Folding a call's records
+again, in order, changes nothing, so a backfill can replay history the store already
+holds. The store keeps `FEED_LINES`, 500, feed lines per family and the `FAMILIES`, 20,
+most recently used families, and reads no clock.
 
 A `FeedLine` takes its `agent_type` and `subagent` from the call's first record:
 `subagent` is the record's agent id, else its session id when the call ran in a child
@@ -87,11 +87,13 @@ session, and `None` for the root session's own calls. Its `write_kind` is the fi
 kind any phase reported, and its `git_actions` every git action the phases named, in the
 order first seen, so `git commit && git push` keeps both. Its `started_at` is the earliest
 time any of its records carries and its `at` the latest, and its `commit` is the first SHA
-one carries. Its `badge` is the badge the call leaves, by the rule the badges fold with
-and as if every path it names were one file, so a read is `Read` even on an edited file. A
-failed or denied call, or one still running when its turn ends, leaves none.
-`Family::truncated` records that the feed is missing older calls: the family's history was
-loaded without them, or the feed dropped them past `FEED_LINES`.
+one carries. Its `badge` is the badge the call leaves, folded by the file badges' rule in
+arrival order as if every path it names were one file: a patch that edits one file, then
+deletes another is `Deleted`, and a commit the same call pushes is `Pushed`. It is the
+call's own, so a read is `Read` even on an edited file. A failed or denied call, or one
+its turn's end cut off, leaves none; one a Gap or a switch cut off keeps the badge it
+would have left. `Family::truncated` records that the feed is missing older calls: the
+family's history was loaded without them, or the feed dropped them past `FEED_LINES`.
 
 Each row keeps one touch per call, in `Family::touches`: one touch at its newest start
 (the earliest held), and every older call's still running when the newest started, so a

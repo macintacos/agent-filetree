@@ -517,6 +517,8 @@ fn lost_events_end_every_running_touch() {
     assert_eq!(touch_of(&store, "a", "/w/a").ended_at(), 1);
     assert_eq!(touch_of(&store, "a", "/w/c").ended_at(), 4);
     assert!(touch_of(&store, "b", "/w/b").is_running(2));
+    let cut_off = &store.family("a").expect("family a").feed[0];
+    assert_eq!(cut_off.badge, Some(Badge::Read));
 
     store.apply(&Activity {
         phase: Phase::Succeeded,
@@ -1330,6 +1332,10 @@ fn a_line_carries_the_badge_its_call_leaves_on_a_file() {
         write_kind: Some(WriteKind::Created),
         ..ended(&started, 2)
     };
+    let deleted = Activity {
+        write_kind: Some(WriteKind::Deleted),
+        ..ended(&started, 2)
+    };
     let committed = Activity {
         git_action: Some(GitAction::Commit),
         ..ended(&started, 2)
@@ -1344,7 +1350,9 @@ fn a_line_carries_the_badge_its_call_leaves_on_a_file() {
         ),
         (vec![started.clone(), created.clone()], Some(Badge::Created)),
         (vec![created.clone(), started.clone()], Some(Badge::Created)),
+        (vec![deleted, started.clone()], Some(Badge::Deleted)),
         (vec![created, committed], Some(Badge::Committed)),
+        (commit_and_push_call(1).to_vec(), Some(Badge::Pushed)),
         (vec![started.clone(), end(Phase::Failed)], None),
         (vec![started.clone(), end(Phase::Denied)], None),
         (vec![end(Phase::Failed), started.clone()], None),
@@ -1369,11 +1377,17 @@ fn a_line_carries_the_badge_its_call_leaves_on_a_file() {
 
 #[test]
 fn a_line_keeps_its_own_calls_badge() {
+    let patched = |write_kind, path| Activity {
+        call_id: "patch".into(),
+        ..written(write_kind, &[path], 5)
+    };
     let store = fold(&[
         write("/w/a", 1),
         read("/w/a", 2),
         written(WriteKind::Moved, &["/w/a", "/w/b"], 3),
         started_write("r", "running", "/w/c", 4),
+        patched(WriteKind::Modified, "/w/d"),
+        patched(WriteKind::Deleted, "/w/e"),
     ]);
 
     let badges: Vec<Option<Badge>> = family(&store).feed.iter().map(|line| line.badge).collect();
@@ -1384,6 +1398,7 @@ fn a_line_keeps_its_own_calls_badge() {
             Some(Badge::Read),
             Some(Badge::Created),
             Some(Badge::Edited),
+            Some(Badge::Deleted),
         ]
     );
 }
