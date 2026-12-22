@@ -326,6 +326,7 @@ does, and the action's name, which you use to remap it.
 | `Y` | copy the absolute path | `yank_absolute` |
 | `a` | send to the agent as context | `send_context` |
 | `A` | clear the agent's context | `clear_context` |
+| `@` | add the path to the prompt | `insert_path` |
 | `x` | guard or unguard from edits | `toggle_guard` |
 
 ### Feed

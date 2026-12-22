@@ -25,6 +25,7 @@ use agent_filetree::git_status::{Branch, Head};
 use agent_filetree::guards::{Change, GuardError};
 use agent_filetree::keymap::Keymap;
 use agent_filetree::opencode::{ContextError, TESTED_VERSION};
+use agent_filetree::pane_paste::PasteError;
 use agent_filetree::preview::PreviewPosition;
 use agent_filetree::theme::{self, Glyphs};
 use ratatui::Frame;
@@ -508,6 +509,15 @@ fn status_line(counts: Counts, notice: Option<Notice>) -> Option<Line<'static>> 
         Some(Notice::ContextFailed(ContextError::Write)) => {
             spans.push(not_updated("can't write the context file"));
         }
+        Some(Notice::PasteFailed(error)) => {
+            let text = match error {
+                PasteError::NoPane => " path not added: no agent pane attached",
+                PasteError::NotInRex => " path not added: it needs Rex",
+                PasteError::UnsafeName => " path not added: unsafe character in a name",
+                PasteError::NotSent => " path not added: Rex couldn't send it",
+            };
+            spans.push(Span::styled(text, theme::ERROR));
+        }
         Some(Notice::MarkLimit) => spans.push(Span::styled(
             format!(" at most {MAX_MARKS} marks"),
             theme::ERROR,
@@ -629,6 +639,7 @@ mod tests {
     use agent_filetree::follow::{Followed, SessionIds, Target};
     use agent_filetree::guards::{Change, GuardError, Guards};
     use agent_filetree::opencode::{ContextDone, ContextError};
+    use agent_filetree::pane_paste::PasteError;
     use agent_filetree_core::GuardPath;
 
     use crate::app::{
@@ -1180,6 +1191,23 @@ mod tests {
             text(Notice::ContextFailed(ContextError::Write)).trim(),
             "context not updated: can't write the context file"
         );
+    }
+
+    #[test]
+    fn the_footer_says_why_no_path_reached_the_prompt() {
+        for (error, text) in [
+            (PasteError::NoPane, "path not added: no agent pane attached"),
+            (PasteError::NotInRex, "path not added: it needs Rex"),
+            (
+                PasteError::UnsafeName,
+                "path not added: unsafe character in a name",
+            ),
+            (PasteError::NotSent, "path not added: Rex couldn't send it"),
+        ] {
+            let line = status_line(Counts::default(), Some(Notice::PasteFailed(error))).unwrap();
+
+            assert_eq!(line.to_string().trim(), text);
+        }
     }
 
     #[test]

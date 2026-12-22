@@ -62,6 +62,7 @@ enter_feed = ["<C-w>j"]
 inspect = ["<Space>"]
 send_context = ["a"]
 clear_context = ["A"]
+insert_path = ["@"]
 toggle_guard = ["x"]
 help = ["?"]
 quit = ["q", "<C-c>", "<C-x>d"]
@@ -165,6 +166,7 @@ default keys; [keys.md](keys.md) lists them under the `?` palette's groups:
 | `inspect` | `<Space>` | works only while the feed holds the keys: opens or closes inspect, which takes the preview's place and shows the details of the cursor line's call, then the current git diff of its first file or folder; while it is open, `half_page_down`, `half_page_up`, `scroll_down` and `scroll_up` scroll inspect, not the feed |
 | `send_context` | `a` | sends the marked paths, or else the cursor row's, to the focused session as context, relative to its directory: to OpenCode after a second's pause, to Claude Code from its next turn |
 | `clear_context` | `A` | removes the context sent to the focused session |
+| `insert_path` | `@` | adds the marked paths, or else the cursor row's, to the prompt in the agent's pane without submitting it, each as `@<path>`: relative to the session's directory, or absolute when outside it or with no session open; needs `--pane` and Rex, and otherwise the footer says why |
 | `toggle_guard` | `x` | guards the marked paths, or else the cursor row's, from agent edits by writing the worktree's guard file; unguards them when every one is already guarded |
 | `help` | `?` | opens the `?` palette, which lists every key action by group: `search` filters it, `<CR>` runs the action under the cursor, and `help`, `quit` or `<Esc>` closes it; see [keys.md](keys.md#the--palette) |
 | `quit` | `q`, `<C-c>`, `<C-x>d` | leaves the companion and focuses the pane it opened from |

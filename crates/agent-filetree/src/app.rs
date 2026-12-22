@@ -8,6 +8,7 @@ mod git;
 mod grep;
 mod guard;
 mod help;
+mod insert_path;
 mod inspect;
 mod jump;
 mod launch;
@@ -53,6 +54,7 @@ use agent_filetree::guards::{Change, GuardError, GuardToggle, Guards};
 use agent_filetree::keymap::{Action, Fired, Keymap, Pending};
 use agent_filetree::launch::Launch;
 use agent_filetree::opencode::{ContextDone, ContextError, ContextJob};
+use agent_filetree::pane_paste::PasteError;
 use agent_filetree::preview::PreviewDone;
 use agent_filetree::recent::{Ranking, RecentJob};
 use agent_filetree::search::Found;
@@ -126,6 +128,8 @@ pub struct App {
     /// `Some` only while the root is in a repo.
     repo: Option<RepoView>,
     context_job: Option<ContextJob>,
+    /// The text to paste into the agent's prompt next.
+    paste: Option<String>,
     guards: Result<Guards, GuardError>,
     /// The tree root to open guards for next.
     guards_request: Option<PathBuf>,
@@ -182,6 +186,7 @@ impl App {
             git_requested: true,
             repo: None,
             context_job: None,
+            paste: None,
             guards: Err(GuardError::Unavailable),
             guard_toggle: None,
             attached_by_session: HashMap::new(),
@@ -329,6 +334,7 @@ impl App {
             .or_else(|| yank::perform(self, action))
             .or_else(|| feed::perform(self, action, count))
             .or_else(|| context::perform(self, action))
+            .or_else(|| insert_path::perform(self, action))
             .or_else(|| guard::perform(self, action))
             .unwrap_or(Flow::Continue)
     }
@@ -436,6 +442,8 @@ pub enum Notice {
     NoSession,
     /// A context send or clear failed.
     ContextFailed(ContextError),
+    /// A path was not added to the agent's prompt.
+    PasteFailed(PasteError),
     /// A toggle guarded or unguarded paths.
     GuardsChanged(Change),
     /// Nothing picked maps to a guard entry.
@@ -471,6 +479,8 @@ pub enum AppEvent {
     Ranked(Ranking),
     /// A context send or clear finished.
     Context(ContextDone),
+    /// A paste did not reach the agent's prompt.
+    PasteFailed(PasteError),
 }
 
 /// What the loop does after one input, event or frame tick.
@@ -568,6 +578,7 @@ pub fn actions() -> Vec<&'static Action> {
         yank::ACTIONS,
         feed::ACTIONS,
         context::ACTIONS,
+        insert_path::ACTIONS,
         guard::ACTIONS,
         ACTIONS,
     ]
@@ -579,8 +590,8 @@ pub fn actions() -> Vec<&'static Action> {
 /// palette; ranked recent folders fill the open jump picker; outside changes list again each
 /// changed folder that shows, redrawing only when a listing changed; the parent exiting or a
 /// signal quits; the followed session's news goes to `follow::followed`; a git read of the
-/// shown root stamps its statuses on the tree; a finished context send or clear updates the
-/// footer.
+/// shown root stamps its statuses on the tree; a finished context send or clear, or a failed
+/// paste, updates the footer.
 pub fn flow_for_event(app: &mut App, event: AppEvent, fs: &impl Fs) -> Flow {
     match event {
         AppEvent::Scanned(batch) => {
@@ -596,6 +607,7 @@ pub fn flow_for_event(app: &mut App, event: AppEvent, fs: &impl Fs) -> Flow {
         AppEvent::Followed(followed) => follow::followed(app, followed, fs),
         AppEvent::GitRead(read) => git::refreshed(app, read),
         AppEvent::Context(done) => context::done(app, done),
+        AppEvent::PasteFailed(error) => insert_path::failed(app, error),
     }
 }
 
@@ -667,8 +679,8 @@ mod tests {
     /// The state a case checks: the flow, the root's name, the cursor's index and
     /// root-relative path, the offset, the visible row count, whether help and the preview
     /// show, whether the diff view shows, and which region is active, the search, the launch
-    /// a key asked for, the mark count and notice when there are any, the feed's state when
-    /// it isn't the default, and whether the details are hidden.
+    /// a key asked for, the mark count, queued paste and notice when there are any, the feed's
+    /// state when it isn't the default, and whether the details are hidden.
     pub(super) fn summary(app: &App, flow: &Flow) -> String {
         let root = app.root().file_name().unwrap().to_string_lossy();
         let path = app.rows().get(app.cursor()).map_or_default(|row| {
@@ -697,6 +709,9 @@ mod tests {
         );
         if !app.marks().is_empty() {
             write!(out, " marked={}", app.marks().len()).unwrap();
+        }
+        if let Some(paste) = &app.paste {
+            write!(out, " paste={paste:?}").unwrap();
         }
         if let Some(notice) = app.notice() {
             write!(out, " notice={notice:?}").unwrap();
@@ -1246,6 +1261,12 @@ mod tests {
             "",
             "A",
             "Redraw agent-filetree cursor=0 .git offset=0 rows=17 notice=NoSession",
+        ),
+        (
+            "insert_path",
+            "",
+            "@",
+            r#"Redraw agent-filetree cursor=0 .git offset=0 rows=17 paste="\u{1b}[200~ @/work/agent-filetree/.git \u{1b}[201~""#,
         ),
         (
             "toggle_guard",

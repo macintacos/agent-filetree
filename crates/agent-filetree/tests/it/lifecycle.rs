@@ -624,6 +624,77 @@ fn e_opens_the_file_under_the_cursor_in_a_rex_split_below() {
 }
 
 #[test]
+fn at_pastes_each_path_into_the_origin_pane_in_order() {
+    let bin = tempfile::tempdir().unwrap();
+    let (mut companion, calls) = start_from_origin_pane(bin.path());
+    companion.wait_for(ROOT_FILE);
+
+    // Folders sort first, so the root file is the row below the cursor.
+    companion.press(b"@j@");
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while recorded(&calls).len() < 10 {
+        assert!(
+            Instant::now() < deadline,
+            "rex ran with only {:?}: {}",
+            recorded(&calls),
+            companion.log()
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+    let root = fs::canonicalize(companion.sandbox.path().join(ROOT_NAME)).unwrap();
+    let paste = |name: &str| format!("\x1b[200~ @{} \x1b[201~", root.join(name).display());
+    let (folder, file) = (paste("folder"), paste(ROOT_FILE));
+    assert_eq!(
+        recorded(&calls),
+        [
+            "send", "-b", "block:O", "--", &folder, "send", "-b", "block:O", "--", &file
+        ]
+    );
+}
+
+#[test]
+fn at_without_a_pane_runs_no_rex_and_says_why() {
+    assert_at_runs_no_rex(&[], &[("REX_BLOCK", "block:T")], "attached");
+}
+
+#[test]
+fn at_outside_rex_runs_no_rex_and_says_why() {
+    assert_at_runs_no_rex(&["--pane", "block:O"], &[], "needs");
+}
+
+/// Presses `@` in a companion started with `args` and `env` and checks the footer draws
+/// `word` and `rex` never ran.
+fn assert_at_runs_no_rex(args: &[&str], env: &[(&str, &str)], word: &str) {
+    let bin = tempfile::tempdir().unwrap();
+    let (search_path, calls) = recording_rex(bin.path());
+    let env = [&[("PATH", search_path.as_str())], env].concat();
+    let mut companion = Companion::start(args, &env);
+    companion.wait_for(ROOT_FILE);
+
+    companion.press(b"@");
+
+    companion.wait_for(word);
+    assert!(recorded(&calls).is_empty(), "{:?}", recorded(&calls));
+}
+
+#[test]
+fn a_failed_paste_shows_in_the_footer() {
+    let bin = tempfile::tempdir().unwrap();
+    let search_path = path_with_fake(bin.path(), "rex", "echo no such block >&2; exit 1");
+    let mut companion = Companion::start(
+        &["--pane", "block:O"],
+        &[("PATH", &search_path), ("REX_BLOCK", "block:T")],
+    );
+    companion.wait_for(ROOT_FILE);
+
+    companion.press(b"@");
+
+    companion.wait_for("couldn't");
+    companion.wait_for_log("no such block", Duration::from_secs(5));
+}
+
+#[test]
 fn quitting_hands_focus_back_to_the_pane_it_opened_from() {
     assert_quit_focuses_origin_pane(b"q");
 }

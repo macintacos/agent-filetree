@@ -1,9 +1,9 @@
 //! The agent-filetree companion's library: the models its terminal UI renders, the agent
 //! adapters that feed them, the theme tokens it draws with, the colours it asks the terminal
 //! for, the config and keymap it reads at startup, the watcher that reports outside changes,
-//! the launches that open a node outside it, the recent folders the jump picker offers, the
-//! git status and diffs it reads, the guard files that keep the agent from editing paths, and
-//! the Claude Code hook that records tool calls.
+//! the launches that open a node outside it, the pastes that put paths into the agent's prompt,
+//! the recent folders the jump picker offers, the git status and diffs it reads, the guard files
+//! that keep the agent from editing paths, and the Claude Code hook that records tool calls.
 
 use std::ffi::OsString;
 use std::fs;
@@ -26,6 +26,7 @@ pub mod guards;
 pub mod keymap;
 pub mod launch;
 pub mod opencode;
+pub mod pane_paste;
 pub mod preview;
 pub mod recent;
 pub mod search;

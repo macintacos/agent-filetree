@@ -24,6 +24,7 @@ use agent_filetree::grep::Grepper;
 use agent_filetree::keymap::Keymap;
 use agent_filetree::launch::Launcher;
 use agent_filetree::opencode::{Follow, StreamLimits};
+use agent_filetree::pane_paste::{AgentPane, PasteError, Paster};
 use agent_filetree::preview::{DiffConfig, DiffReader, PAGER_TIMEOUT, Previewer};
 use agent_filetree::recent::{self, Recent, RecentJob, Sources};
 use agent_filetree::search::{SearchLimits, Searcher};
@@ -339,6 +340,8 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, stores: Stores) -> anyhow
         AppEvent::Changed,
     ));
     let git = spawn_git_reader(&mut producers, events_tx.clone());
+    let agent_pane = AgentPane::new(cli.pane.clone(), env::var_os("REX_BLOCK").as_deref());
+    let paster = spawn_paster(&mut producers, agent_pane, events_tx.clone());
     // Lives until run_tui returns, after the terminal is restored; dropping it stops each
     // worker, which ends its forwarder.
     let mut workers = event_loop::Workers {
@@ -351,6 +354,7 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, stores: Stores) -> anyhow
         launcher: Launcher::new(env::var_os("REX_BLOCK")),
         git,
         context,
+        paster,
         state_home,
     };
 
@@ -428,6 +432,18 @@ fn spawn_git_reader(producers: &mut JoinSet<()>, events: mpsc::Sender<AppEvent>)
     producers.spawn_blocking(event_loop::forward(reads, events, AppEvent::GitRead));
 
     git
+}
+
+/// Starts the paste worker and forwards its failures into the loop's events.
+fn spawn_paster(
+    producers: &mut JoinSet<()>,
+    pane: Result<AgentPane, PasteError>,
+    events: mpsc::Sender<AppEvent>,
+) -> Paster {
+    let (paster, failures) = Paster::spawn(pane);
+    producers.spawn_blocking(event_loop::forward(failures, events, AppEvent::PasteFailed));
+
+    paster
 }
 
 /// The preview's diffs: read with the real git and clock, and drawn through `git_pager`, the
