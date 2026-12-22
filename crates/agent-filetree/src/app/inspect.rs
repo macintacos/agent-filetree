@@ -229,13 +229,16 @@ mod tests {
         app.take_preview_request().expect("a request");
 
         press(&mut app, "k");
-        let first = app.take_preview_request().expect("a request");
+        let superseded = app.take_preview_request().expect("a request");
         press(&mut app, "k");
         let last = app.take_preview_request().expect("a request");
 
-        assert_eq!(first.path, at("CLAUDE.md"));
-        assert!(first.cancel.is_cancelled());
-        assert_eq!(app.apply_preview(diff_done(first.path, 9)), Flow::Continue);
+        assert_eq!(superseded.path, at("CLAUDE.md"));
+        assert!(superseded.cancel.is_cancelled());
+        assert_eq!(
+            app.apply_preview(diff_done(superseded.path, 9)),
+            Flow::Continue
+        );
         assert_eq!(shown_lines(&app), None);
         assert!(!last.cancel.is_cancelled());
         assert_eq!(app.apply_preview(diff_done(last.path, 3)), Flow::Redraw);

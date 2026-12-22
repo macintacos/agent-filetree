@@ -49,8 +49,8 @@ impl Widget for InspectView<'_> {
         let inner = body(area);
         let width = usize::from(inner.width);
         let rule = self.rule(width);
-        let diff = under_rule(&self.diff, self.context.glyphs);
-        let rows = row_count(&self.details, &diff);
+        let diff_rows = under_rule(&self.diff, self.context.glyphs);
+        let rows = row_count(&self.details, &diff_rows);
         let below = rows.saturating_sub(self.offset + usize::from(inner.height));
 
         let mut block = Block::bordered()
@@ -63,7 +63,7 @@ impl Widget for InspectView<'_> {
         }
         block.render(area, buf);
 
-        let column = self.details.iter().chain([&rule]).chain(diff.iter());
+        let column = self.details.iter().chain([&rule]).chain(diff_rows.iter());
         for (row, line) in inner.rows().zip(column.skip(self.offset)) {
             buf.set_line(row.x, row.y, line, row.width);
         }
