@@ -49,7 +49,8 @@ pub struct Family {
     pub touches: BTreeMap<PathBuf, Vec<Touch>>,
     /// The newest calls, oldest first, at most [`FEED_LINES`].
     pub feed: VecDeque<FeedLine>,
-    /// Whether older activity was left out when the family's history was loaded.
+    /// Whether `feed` is missing older calls: left out when the family's history was loaded, or
+    /// dropped past [`FEED_LINES`].
     pub truncated: bool,
     /// The agent of the family's first record; lost events end calls only in its agent's
     /// families.
@@ -413,6 +414,7 @@ impl Family {
             });
             if self.feed.len() > FEED_LINES {
                 self.feed.pop_front();
+                self.truncated = true;
             }
             return;
         };

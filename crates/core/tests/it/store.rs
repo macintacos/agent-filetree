@@ -640,11 +640,13 @@ fn refolding_a_turn_end_and_its_call_changes_nothing() {
     let mut store = fold(std::slice::from_ref(&started));
     store.turn_ended("r", 5);
     let touches = family(&store).touches.clone();
+    let feed = family(&store).feed.clone();
 
     store.apply(&started);
     store.turn_ended("r", 5);
 
     assert_eq!(family(&store).touches, touches);
+    assert_eq!(family(&store).feed, feed);
 }
 
 #[test]
@@ -1410,6 +1412,25 @@ fn a_late_record_never_moves_its_line() {
         .map(|line| (line.call_id.as_str(), line.started_at))
         .collect();
     assert_eq!(lines, [("c1", 1), ("c2", 2), ("c3", 3)]);
+}
+
+#[test]
+fn dropping_a_line_past_the_window_marks_the_family_truncated() {
+    let calls: Vec<Activity> = (0..=FEED_LINES as u64)
+        .map(|i| started_on_a(&format!("c{i}"), i))
+        .collect();
+    let (last, held) = calls.split_last().expect("501 calls");
+
+    let mut store = fold(held);
+    store.apply(&ended(&held[0], 600));
+    assert_eq!(family(&store).feed.len(), FEED_LINES);
+    assert!(!family(&store).truncated);
+
+    store.apply(last);
+    let fam = family(&store);
+    assert_eq!(fam.feed.len(), FEED_LINES);
+    assert_eq!(fam.feed.front().expect("line").call_id, "c1");
+    assert!(fam.truncated);
 }
 
 #[test]

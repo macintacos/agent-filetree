@@ -90,7 +90,8 @@ time any of its records carries and its `at` the latest, and its `commit` is the
 one carries. Its `badge` is the badge the call leaves, by the rule the badges fold with
 and as if every path it names were one file, so a read is `Read` even on an edited file. A
 failed or denied call, or one still running when its turn ends, leaves none.
-`Family::truncated` records that the family's history was loaded without its older calls.
+`Family::truncated` records that the feed is missing older calls: the family's history was
+loaded without them, or the feed dropped them past `FEED_LINES`.
 
 Each row keeps one touch per call, in `Family::touches`: one touch at its newest start
 (the earliest held), and every older call's still running when the newest started, so a
