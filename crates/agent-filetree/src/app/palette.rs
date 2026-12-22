@@ -1,0 +1,82 @@
+//! The keys every palette shares: moving over its results, returning to its filter line and
+//! closing it.
+
+use agent_filetree::keymap::{Action, Fired, Keymap, Pending};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+use super::navigate::{DOWN, UP, move_view};
+use super::search::SEARCH;
+use super::view::View;
+use super::{HELP, QUIT};
+
+/// A palette's results: the view over them, and how many there are.
+#[derive(Debug)]
+pub(super) struct List<'a> {
+    pub view: &'a mut View,
+    pub len: usize,
+}
+
+/// What a key did while the results hold the keys.
+#[derive(Debug)]
+pub(super) enum Pressed {
+    Moved,
+    /// The filter line takes the keys.
+    Filter,
+    Close,
+    /// An action the palettes don't share.
+    Fired(&'static Action),
+    Ignored,
+}
+
+impl List<'_> {
+    /// Applies `key` through the keymap while the results hold the keys. `<Esc>` is fixed, and
+    /// `<Down>`, `<Up>`, `<C-n>` and `<C-p>` move where the keymap has no use for them.
+    pub(super) fn press(
+        &mut self,
+        keymap: &Keymap,
+        pending: &mut Pending,
+        key: &KeyEvent,
+    ) -> Pressed {
+        if key.code == KeyCode::Esc && pending.is_empty() {
+            return Pressed::Close;
+        }
+
+        match keymap.press(pending, key) {
+            Some(Fired { action, .. }) if action == &HELP || action == &QUIT => Pressed::Close,
+            Some(Fired { action, .. }) if action == &SEARCH => Pressed::Filter,
+            Some(Fired { action, count }) => {
+                if move_view(self.view, self.len, action, count) {
+                    Pressed::Moved
+                } else {
+                    Pressed::Fired(action)
+                }
+            }
+            None if pending.is_empty() && self.step_on_fixed_key(key) => Pressed::Moved,
+            None => Pressed::Ignored,
+        }
+    }
+
+    /// Moves the cursor on a key the focused filter has no use for, and says whether it did: a
+    /// single key a Move action binds, then the fixed `<Down>`, `<Up>`, `<C-n>` and `<C-p>`.
+    pub(super) fn step(&mut self, keymap: &Keymap, key: &KeyEvent) -> bool {
+        keymap
+            .press(&mut Pending::default(), key)
+            .is_some_and(|fired| move_view(self.view, self.len, fired.action, None))
+            || self.step_on_fixed_key(key)
+    }
+
+    /// Moves the cursor a row on `<Down>`, `<C-n>`, `<Up>` or `<C-p>`, and says whether `key`
+    /// was one of them.
+    fn step_on_fixed_key(&mut self, key: &KeyEvent) -> bool {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let action = match key.code {
+            KeyCode::Down => &DOWN,
+            KeyCode::Char('n') if ctrl => &DOWN,
+            KeyCode::Up => &UP,
+            KeyCode::Char('p') if ctrl => &UP,
+            _ => return false,
+        };
+
+        move_view(self.view, self.len, action, None)
+    }
+}

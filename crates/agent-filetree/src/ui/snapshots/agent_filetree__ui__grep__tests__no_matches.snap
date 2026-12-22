@@ -1,0 +1,16 @@
+---
+source: crates/agent-filetree/src/ui/grep.rs
+expression: draw(&mut app).backend()
+---
+"agent-filetree                                              "
+"g/zzz                                             0 hits  rg"
+"no matches                                                  "
+"                                                            "
+"                                                            "
+"                                                            "
+"                                                            "
+"                                                            "
+"                                                            "
+"                                                            "
+"                                                            "
+"?                                                           "

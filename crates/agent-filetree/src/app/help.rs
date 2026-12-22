@@ -2,11 +2,10 @@
 
 use agent_filetree::keymap::{Action, Fired, Keymap, Pending};
 use agent_filetree::tree::Fs;
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent};
 
-use super::navigate::{DOWN, UP, move_view};
+use super::palette::{List, Pressed};
 use super::prompt::{self, Edit, Prompt, Query};
-use super::search::SEARCH;
 use super::view::View;
 use super::{App, FEED_ONLY, Flow, HELP, QUIT, dispatch};
 
@@ -57,6 +56,14 @@ impl Help {
     /// The entries that match the filter, in the order the cursor indexes them.
     pub fn matching(&self) -> impl Iterator<Item = &Entry> {
         self.entries.iter().filter(|entry| self.matches(entry))
+    }
+
+    /// The matching entries, as the shared keys move over them.
+    fn list(&mut self) -> List<'_> {
+        List {
+            len: self.matching().count(),
+            view: &mut self.view,
+        }
     }
 
     /// Whether the filter is empty, or found in the entry's keys or its description.
@@ -111,76 +118,41 @@ pub(super) fn type_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     }
 }
 
-/// Edits the filter, or moves the cursor on a single key a Move action binds, then on the fixed
-/// `<Down>`, `<Up>`, `<C-n>` and `<C-p>`; clearing the filter drops its focus too.
+/// Edits the filter, or moves the cursor on a key the filter has no use for; clearing the filter
+/// drops its focus too.
 fn type_in_filter(help: &mut Help, keymap: &Keymap, key: &KeyEvent) -> Flow {
     match prompt::type_text(&mut help.filter, key) {
         Edit::Changed => {}
         Edit::Cleared => help.filter = Prompt::default(),
         Edit::FolderToggled | Edit::Submitted | Edit::Ignored => {
-            let len = help.matching().count();
-            let fired = keymap.press(&mut Pending::default(), key);
-            let moved = fired
-                .is_some_and(|fired| move_view(&mut help.view, len, fired.action, None))
-                || step_on_fixed_key(&mut help.view, len, key);
+            let moved = help.list().step(keymap, key);
             return if moved { Flow::Redraw } else { Flow::Continue };
         }
     }
-    let len = help.matching().count();
-    help.view.move_to(0, len);
+    let list = help.list();
+    list.view.move_to(0, list.len);
 
     Flow::Redraw
 }
 
-/// Moves the cursor, focuses the filter or closes the palette, through the keymap; every other
-/// action does nothing, because only `<CR>` runs an entry. `<Esc>` is fixed, and `<Down>`,
-/// `<Up>`, `<C-n>` and `<C-p>` move where the keymap has no use for them.
+/// Moves the cursor, focuses the filter or closes the palette; every other action does nothing,
+/// because only `<CR>` runs an entry.
 fn type_in_list(app: &mut App, key: &KeyEvent) -> Flow {
-    if key.code == KeyCode::Esc && app.pending.is_empty() {
-        app.help = None;
-        return Flow::Redraw;
-    }
-
-    let keymap = &app.sections.keymap;
     let Some(help) = &mut app.help else {
         return Flow::Continue;
     };
-    let fired = keymap.press(&mut app.pending, key);
-    let len = help.matching().count();
 
-    let changed = match fired {
-        Some(Fired { action, .. }) if action == &HELP || action == &QUIT => {
-            app.help = None;
-            true
-        }
-        Some(Fired { action, .. }) if action == &SEARCH => {
-            help.filter.open();
-            true
-        }
-        Some(Fired { action, count }) => move_view(&mut help.view, len, action, count),
-        None => app.pending.is_empty() && step_on_fixed_key(&mut help.view, len, key),
-    };
-
-    if changed {
-        Flow::Redraw
-    } else {
-        Flow::Continue
+    match help
+        .list()
+        .press(&app.sections.keymap, &mut app.pending, key)
+    {
+        Pressed::Moved => {}
+        Pressed::Filter => help.filter.open(),
+        Pressed::Close => app.help = None,
+        Pressed::Fired(_) | Pressed::Ignored => return Flow::Continue,
     }
-}
 
-/// Moves the cursor a row on `<Down>`, `<C-n>`, `<Up>` or `<C-p>`, and says whether `key` was
-/// one of them.
-fn step_on_fixed_key(view: &mut View, len: usize, key: &KeyEvent) -> bool {
-    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-    let action = match key.code {
-        KeyCode::Down => &DOWN,
-        KeyCode::Char('n') if ctrl => &DOWN,
-        KeyCode::Up => &UP,
-        KeyCode::Char('p') if ctrl => &UP,
-        _ => return false,
-    };
-
-    move_view(view, len, action, None)
+    Flow::Redraw
 }
 
 /// Closes the palette and performs the entry under its cursor as its key would, except that
@@ -224,8 +196,8 @@ impl App {
     /// Records how many entries the palette shows, scrolling so its cursor stays on screen.
     pub fn set_help_viewport(&mut self, rows: usize) {
         if let Some(help) = &mut self.help {
-            let len = help.matching().count();
-            help.view.set_height(rows, len);
+            let list = help.list();
+            list.view.set_height(rows, list.len);
         }
     }
 
@@ -251,7 +223,6 @@ pub(super) mod tests {
 
     use super::*;
     use crate::app::feed::tests::{app_with, call};
-    use crate::app::grep::tests::app_with_config_hit;
     use crate::app::tests::{app, app_with_config, feed, relative_cursor_path, summary};
     use crate::app::{FEED_ONLY, actions};
     use crate::test_fs;
@@ -476,28 +447,22 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn quit_run_over_the_feed_or_the_hits_list_quits() {
+    fn quit_run_over_the_feed_quits() {
         let fs = test_fs::fixture_fs();
-        for setup in ["<C-w>j", "g/a<CR>"] {
-            let mut app = app();
-            feed(&mut app, setup, &fs);
+        let mut app = app();
+        feed(&mut app, "<C-w>j", &fs);
 
-            assert_eq!(run_entry(&mut app, "quit", &fs), Flow::Quit, "{setup}");
-            assert!(app.quit_by_user(), "{setup}");
-        }
+        assert_eq!(run_entry(&mut app, "quit", &fs), Flow::Quit);
+        assert!(app.quit_by_user());
     }
 
     #[test]
-    fn an_entry_run_over_the_feed_or_the_hits_list_acts_there() {
+    fn an_entry_run_over_the_feed_acts_there() {
         let fs = test_fs::fixture_fs();
         let mut app = app_with(vec![call("1", &["crates/core/lib.rs"])]);
         feed(&mut app, "<C-w>j", &fs);
         run_entry(&mut app, "open", &fs);
         assert_eq!(relative_cursor_path(&app), Path::new("crates/core/lib.rs"));
-
-        let mut app = app_with_config_hit(&fs);
-        run_entry(&mut app, "open", &fs);
-        assert_eq!(relative_cursor_path(&app), Path::new("docs/config.md"));
     }
 
     #[test]

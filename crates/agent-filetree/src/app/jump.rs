@@ -138,10 +138,7 @@ pub(super) fn ranked(app: &mut App, ranking: Ranking) -> Flow {
 
 #[cfg(test)]
 mod tests {
-    use std::num::NonZeroUsize;
     use std::path::Path;
-
-    use agent_filetree::grep::{Grepped, Hit, Hits, Tool};
 
     use super::*;
     use crate::app::tests::{app, app_with_config, feed};
@@ -304,42 +301,6 @@ mod tests {
             app.take_recent_jobs(),
             [RecentJob::Record(PathBuf::from(CRATES))]
         );
-    }
-
-    #[test]
-    fn the_picker_opened_over_a_hits_list_takes_the_keys_and_its_pick_ends_the_search() {
-        let fs = test_fs::fixture_fs();
-        let mut app = app();
-        feed(&mut app, "g/a<CR>", &fs);
-        let job = app.take_grep_job().unwrap();
-        let hit = |relative: &str| Hit {
-            path: Path::new(ROOT).join(relative),
-            line: NonZeroUsize::MIN,
-            snippet: "a".to_owned(),
-        };
-        let grepped = Grepped {
-            generation: job.generation,
-            outcome: Ok(Hits {
-                tool: Tool::Rg,
-                hits: vec![hit("README.md"), hit("Cargo.toml")],
-                more: false,
-            }),
-            done: true,
-        };
-        flow_for_event(&mut app, AppEvent::Grepped(grepped), &fs);
-        feed(&mut app, "zi", &fs);
-        rank(&mut app, &[OTHER, CRATES]);
-
-        feed(&mut app, "j", &fs);
-
-        assert_eq!(app.jump().unwrap().cursor(), 1);
-        assert_eq!(app.grep().list().unwrap().cursor(), 0);
-
-        feed(&mut app, "<CR>", &fs);
-
-        assert_eq!(app.root(), Path::new(CRATES));
-        assert!(!app.grep().is_active());
-        assert!(job.cancel.is_cancelled());
     }
 
     #[test]

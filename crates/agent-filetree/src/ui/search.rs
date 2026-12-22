@@ -1,5 +1,5 @@
-//! The prompt line shared by the footer's `/` and `g/` and the `?` palette's filter, and the
-//! name search's status.
+//! The prompt line shared by the footer's `/` and the palettes' filter lines, and the name
+//! search's status.
 
 use std::ffi::OsStr;
 
@@ -94,9 +94,11 @@ impl Widget for PromptLine<'_> {
 #[cfg(test)]
 mod tests {
     use agent_filetree::search::Found;
+    use crossterm::event::{Event, KeyCode, KeyEvent};
     use ratatui::backend::Backend;
 
-    use crate::app::{App, AppEvent, flow_for_event};
+    use super::PromptLine;
+    use crate::app::{App, AppEvent, flow_for_event, flow_for_input};
     use crate::test_fs;
     use crate::ui::tests::{render, typed};
 
@@ -141,6 +143,22 @@ mod tests {
         let terminal = render(&mut app);
 
         insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn a_control_character_in_the_query_is_inert() {
+        let mut app = typed("/a");
+        let bell = Event::Key(KeyEvent::from(KeyCode::Char('\u{7}')));
+        flow_for_input(&mut app, &bell, &test_fs::fixture_fs());
+        assert_eq!(app.search().prompt().text(), "a\u{7}");
+
+        let line = PromptLine {
+            sigil: "/",
+            prompt: app.search().prompt(),
+            status: Vec::new(),
+        };
+
+        assert_eq!(line.query(), "/a");
     }
 
     #[test]

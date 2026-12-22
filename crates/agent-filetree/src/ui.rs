@@ -34,7 +34,6 @@ use ratatui_image::{FilterType, Resize, StatefulImage};
 
 use crate::app::{self, App, MAX_MARKS, Notice, Region};
 use crate::ui::feed::{FeedCursor, FeedView, LineContext};
-use crate::ui::grep::GrepList;
 use crate::ui::inspect::InspectView;
 use crate::ui::preview_view::PreviewView;
 use crate::ui::search::PromptLine;
@@ -45,19 +44,18 @@ use crate::ui::tree_view::TreeView;
 /// - The title row (the root's name, the toggles, then the session and connection), the branch row
 ///   while the root is in a repo (ending with the agent's last git call), the tree (with its git
 ///   columns only in a repo and its badge column while a family shows), the activity feed (the
-///   shown family's calls, while the feed shows) and the footer: the `g/` or `/` line while a
-///   search is active, with the terminal cursor in its open prompt, else the key hint.
-/// - The hits list below the tree while it shows, and the preview beside or below the tree
-///   while it shows, a loaded picture drawn into its body; inspect in the preview's place while
-///   it is open.
-/// - The jump picker over them when open. The `?` palette, when open, covers everything between
-///   the branch row and the footer.
+///   shown family's calls, while the feed shows) and the footer: the `/` line while a name search
+///   is active, with the terminal cursor in its open prompt, else the key hint.
+/// - The preview beside or below the tree while it shows, a loaded picture drawn into its body;
+///   inspect in the preview's place while it is open.
+/// - The jump picker over them when open. The `?` or `g/` palette, when open, covers everything
+///   between the branch row and the footer.
 ///
 /// Records the page sizes scrolling needs with `App::set_viewport`, `App::set_feed_viewport`,
-/// `App::set_preview_viewport`, `App::set_inspect_viewport` and `App::set_help_viewport`, and
-/// the tree area, less the list, and the area of the preview, or of inspect in its place, with
-/// `App::set_areas`, and the toggles' area with `App::set_toggle_area`, so clicks and the wheel
-/// know what they hit.
+/// `App::set_preview_viewport`, `App::set_inspect_viewport`, `App::set_help_viewport` and
+/// `App::set_grep_viewport`, and the tree area and the area of the preview, or of inspect in its
+/// place, with `App::set_areas`, and the toggles' area with `App::set_toggle_area`, so clicks and
+/// the wheel know what they hit.
 pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     let [title_row, branch, body, footer] = Layout::vertical([
         Constraint::Length(1),
@@ -75,14 +73,6 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     draw_title_row(frame, app, title_row);
     draw_branch_row(frame, app, branch, now);
 
-    let tree = if app.grep().is_list_open() {
-        let [tree, list] =
-            Layout::vertical([Constraint::Fill(1), Constraint::Percentage(40)]).areas(tree);
-        draw_grep_list(frame, app, list);
-        tree
-    } else {
-        tree
-    };
     let (tree, preview) = if app.inspected().is_some() {
         let [tree, inspect] = split(tree, app.preview_position());
         draw_inspect(frame, app, inspect, now);
@@ -110,18 +100,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
         }
         None => footer,
     };
-    let search_open = app.search().prompt().is_open();
-    if app.grep().is_active() && !search_open {
-        let line = PromptLine {
-            sigil: "g/",
-            prompt: app.grep().prompt(),
-            status: grep::grep_status(app.grep(), app.glyphs()),
-        };
-        if let Some(cursor) = line.cursor(footer) {
-            frame.set_cursor_position(cursor);
-        }
-        frame.render_widget(line, footer);
-    } else if search_open || app.search().is_active() {
+    if app.search().prompt().is_open() || app.search().is_active() {
         let line = PromptLine {
             sigil: "/",
             prompt: app.search().prompt(),
@@ -144,19 +123,25 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
             frame.area(),
         );
     }
-    draw_help(frame, app, body);
+    draw_palette(frame, app, body);
 }
 
-/// Draws the `?` palette over `area` while it is open, with the terminal cursor in its focused
-/// filter, recording how many entries it shows with `App::set_help_viewport`.
-fn draw_help(frame: &mut Frame, app: &mut App, area: Rect) {
-    let rows = palette::list_height(area);
-    app.set_help_viewport(rows);
+/// Draws the open palette over `area`, `?` or else `g/`, with the terminal cursor in its focused
+/// filter line, recording how many results each shows with `App::set_help_viewport` and
+/// `App::set_grep_viewport`.
+fn draw_palette(frame: &mut Frame, app: &mut App, area: Rect) {
+    let help_rows = palette::list_height(area);
+    app.set_help_viewport(help_rows);
+    app.set_grep_viewport(grep::hit_rows(app, area));
 
-    let Some(help) = app.help() else {
+    let palette = if let Some(help) = app.help() {
+        help::palette(app, help, help_rows)
+    } else if app.grep().is_active() {
+        grep::palette(app, app.grep(), area)
+    } else {
         return;
     };
-    let palette = help::palette(app, help, rows);
+
     if let Some(cursor) = palette.filter.cursor(area) {
         frame.set_cursor_position(cursor);
     }
@@ -212,26 +197,6 @@ fn draw_feed(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
     );
 }
 
-/// Draws the content search's hits list in `area`, recording how many hits it shows with
-/// `App::set_grep_viewport`.
-fn draw_grep_list(frame: &mut Frame, app: &mut App, area: Rect) {
-    let Some(list) = app.grep().list() else {
-        return;
-    };
-    let rows = grep::hit_rows(list, area);
-    app.set_grep_viewport(rows);
-
-    let Some(list) = app.grep().list() else {
-        return;
-    };
-    let widget = GrepList {
-        list,
-        root: app.root(),
-        glyphs: app.glyphs(),
-    };
-    frame.render_widget(widget, area);
-}
-
 /// How a picture fits the preview: shrunk to fit, never enlarged, smoothed.
 const PICTURE_RESIZE: Resize = Resize::Fit(Some(FilterType::Triangle));
 
@@ -262,6 +227,7 @@ fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
     // Kitty sends a picture once, into its first cell; an overlay drawn over that cell would
     // swallow it, so the picture waits until no overlay is open.
     if !app.is_help_open()
+        && !app.grep().is_active()
         && app.jump().is_none()
         && let Some(image) = app.preview_image()
     {
@@ -980,6 +946,11 @@ mod tests {
     #[test]
     fn sends_a_kitty_picture_that_landed_under_the_jump_picker_once_it_closes() {
         assert!(sends_kitty_picture_after_overlay("zi", "<Esc>"));
+    }
+
+    #[test]
+    fn sends_a_kitty_picture_that_landed_under_the_grep_palette_once_it_closes() {
+        assert!(sends_kitty_picture_after_overlay("g/", "<Esc>"));
     }
 
     #[test]
