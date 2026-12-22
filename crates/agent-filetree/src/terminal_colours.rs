@@ -54,15 +54,15 @@ pub fn read(
     let deadline = now() + timeout;
     let mut answer = Answer::default();
     let mut buffer = [0; MAX_ANSWER];
-    let mut room = MAX_ANSWER;
+    let mut bytes_left = MAX_ANSWER;
 
-    while room > 0 && !answer.replies.ended {
-        let left = deadline.saturating_duration_since(now());
-        if left.is_zero() {
+    while bytes_left > 0 && !answer.replies.da1_received {
+        let time_left = deadline.saturating_duration_since(now());
+        if time_left.is_zero() {
             break;
         }
 
-        let wait = PollTimeout::try_from(left).unwrap_or(PollTimeout::MAX);
+        let wait = PollTimeout::try_from(time_left).unwrap_or(PollTimeout::MAX);
         let mut polled = [PollFd::new(input, PollFlags::POLLIN)];
         match poll(&mut polled, wait) {
             Ok(0) | Err(Errno::EINTR) => continue,
@@ -80,13 +80,13 @@ pub fn read(
             return Err(io::Error::other("the terminal can't be polled"));
         }
 
-        match unistd::read(input, &mut buffer[..room]) {
+        match unistd::read(input, &mut buffer[..bytes_left]) {
             Err(Errno::EINTR) => {}
             Err(error) => return Err(error.into()),
             Ok(0) => break,
             Ok(count) => {
                 answer.feed(&buffer[..count]);
-                room -= count;
+                bytes_left -= count;
             }
         }
     }
@@ -139,7 +139,7 @@ struct Replies {
     /// way, so it counts only once that escape proves to be ST.
     pending: Option<(Target, Rgb)>,
     /// Whether the DA1 reply came.
-    ended: bool,
+    da1_received: bool,
 }
 
 impl Replies {
@@ -171,7 +171,7 @@ impl Perform for Replies {
 
     fn csi_dispatch(&mut self, _params: &Params, intermediates: &[u8], _ignore: bool, action: u8) {
         self.pending = None;
-        self.ended |= intermediates == b"?" && action == b'c';
+        self.da1_received |= intermediates == b"?" && action == b'c';
     }
 
     fn print(&mut self, _c: char) {
@@ -681,11 +681,11 @@ mod tests {
 
     #[test]
     fn the_users_own_keys_pass() {
-        let held = Some(Duration::from_millis(20));
+        let key_wait = Some(Duration::from_millis(20));
 
         let mut late = LateReplies::default();
         assert_eq!(filtered(&mut late, &["\x1b"]), []);
-        assert_eq!(late.patience(), held);
+        assert_eq!(late.patience(), key_wait);
         assert_eq!(
             filtered(&mut late, &["j"]),
             [vec![escape()], typed("j")].concat()
@@ -699,13 +699,13 @@ mod tests {
 
         let mut late = LateReplies::default();
         assert_eq!(filtered(&mut late, &["\x1b]"]), []);
-        assert_eq!(late.patience(), held);
+        assert_eq!(late.patience(), key_wait);
         assert_eq!(filtered(&mut late, &["x"]), keys("\x1b]x"));
         assert_eq!(late.patience(), None);
 
         let mut late = LateReplies::default();
         assert_eq!(filtered(&mut late, &["\x1b", "]"]), []);
-        assert_eq!(late.patience(), held);
+        assert_eq!(late.patience(), key_wait);
         assert_eq!(
             filtered(&mut late, &["x"]),
             [vec![escape()], typed("]x")].concat()
