@@ -517,6 +517,8 @@ fn lost_events_end_every_running_touch() {
     assert_eq!(touch_of(&store, "a", "/w/a").ended_at(), 1);
     assert_eq!(touch_of(&store, "a", "/w/c").ended_at(), 4);
     assert!(touch_of(&store, "b", "/w/b").is_running(2));
+    let cut_off = &store.family("a").expect("family a").feed[0];
+    assert_eq!(cut_off.badge, Some(Badge::Read));
 
     store.apply(&Activity {
         phase: Phase::Succeeded,
@@ -548,6 +550,7 @@ fn a_turn_end_ends_the_calls_still_running() {
     assert!(!touch.is_running(5));
     assert_eq!(touch.badge, None);
     assert_eq!(outcomes(&store, "r"), [Outcome::Unknown]);
+    assert_eq!(family(&store).feed[0].badge, None);
 }
 
 #[test]
@@ -596,6 +599,7 @@ fn a_late_end_record_still_wins_over_a_turn_end() {
     assert_eq!(outcomes(&store, "r"), [Outcome::Succeeded]);
     assert!(touch.badge.is_some());
     assert!(!touch.is_running(5));
+    assert_eq!(family(&store).feed[0].badge, Some(Badge::Edited));
 }
 
 #[test]
@@ -638,11 +642,13 @@ fn refolding_a_turn_end_and_its_call_changes_nothing() {
     let mut store = fold(std::slice::from_ref(&started));
     store.turn_ended("r", 5);
     let touches = family(&store).touches.clone();
+    let feed = family(&store).feed.clone();
 
     store.apply(&started);
     store.turn_ended("r", 5);
 
     assert_eq!(family(&store).touches, touches);
+    assert_eq!(family(&store).feed, feed);
 }
 
 #[test]
@@ -1026,6 +1032,7 @@ fn folding_history_again_changes_nothing() {
         at: 25,
         ..record("r", "rb", Phase::Started)
     };
+    let write_c = started_write("r", "wc", "/w/c", 26);
     let history = [
         write("/w/a", 5),
         commit(&["/w/a"], 10),
@@ -1036,11 +1043,11 @@ fn folding_history_again_changes_nothing() {
             at: 26,
             ..read_b
         },
+        write_c.clone(),
         Activity {
-            kind: Kind::Write,
-            paths: paths(&["/w/c"]),
+            phase: Phase::Failed,
             at: 27,
-            ..record("r", "wc", Phase::Failed)
+            ..write_c
         },
         Activity {
             paths: paths(&["/w/d"]),
@@ -1267,6 +1274,178 @@ fn refolding_a_call_changes_none_of_its_feed_fields() {
     let twice = fold(&[call.clone(), call].concat());
 
     assert_eq!(family(&twice).feed, family(&once).feed);
+}
+
+#[test]
+fn a_line_keeps_its_calls_earliest_start_and_latest_time() {
+    let started = started_write("r", "c1", "/w/a", 10);
+    let succeeded = ended(&started, 30);
+    let cases = [
+        (vec![started.clone(), succeeded.clone()], (10, 30)),
+        (vec![succeeded.clone(), started], (10, 30)),
+        (vec![succeeded], (30, 30)),
+    ];
+
+    for (records, expected) in cases {
+        let store = fold(&records);
+        let line = &family(&store).feed[0];
+        assert_eq!((line.started_at, line.at), expected, "{records:#?}");
+    }
+}
+
+#[test]
+fn a_commits_line_keeps_the_first_sha_it_printed() {
+    let started = Activity {
+        kind: Kind::Git,
+        ..record("r", "c1", Phase::Started)
+    };
+    let committed = |sha: &str| Activity {
+        git_action: Some(GitAction::Commit),
+        commit: Some(sha.into()),
+        ..ended(&started, 2)
+    };
+    let pushed = Activity {
+        git_action: Some(GitAction::Push),
+        ..ended(&started, 2)
+    };
+
+    let store = fold(&[
+        started.clone(),
+        committed("abc1234"),
+        pushed,
+        committed("def5678"),
+    ]);
+
+    let feed = &family(&store).feed;
+    assert_eq!(feed.len(), 1);
+    assert_eq!(feed[0].commit.as_deref(), Some("abc1234"));
+}
+
+#[test]
+fn a_line_carries_the_badge_its_call_leaves_on_a_file() {
+    let started = started_write("r", "c1", "/w/a", 1);
+    let end = |phase| Activity {
+        phase,
+        ..ended(&started, 2)
+    };
+    let created = Activity {
+        write_kind: Some(WriteKind::Created),
+        ..ended(&started, 2)
+    };
+    let deleted = Activity {
+        write_kind: Some(WriteKind::Deleted),
+        ..ended(&started, 2)
+    };
+    let committed = Activity {
+        git_action: Some(GitAction::Commit),
+        ..ended(&started, 2)
+    };
+    let shell = succeeded(Kind::Shell, &["/w/a"], 1);
+    let cases = [
+        (vec![read("/w/a", 1)], Some(Badge::Read)),
+        (vec![write("/w/a", 1)], Some(Badge::Edited)),
+        (
+            vec![written(WriteKind::Deleted, &["/w/a"], 1)],
+            Some(Badge::Deleted),
+        ),
+        (vec![started.clone(), created.clone()], Some(Badge::Created)),
+        (vec![created.clone(), started.clone()], Some(Badge::Created)),
+        (vec![deleted, started.clone()], Some(Badge::Deleted)),
+        (vec![created, committed], Some(Badge::Committed)),
+        (commit_and_push_call(1).to_vec(), Some(Badge::Pushed)),
+        (vec![started.clone(), end(Phase::Failed)], None),
+        (vec![started.clone(), end(Phase::Denied)], None),
+        (vec![end(Phase::Failed), started.clone()], None),
+        (vec![search(&["/w/a"], 1)], None),
+        (vec![git(&["/w/a"], 1)], None),
+        (vec![shell], None),
+        (vec![push(1)], None),
+    ];
+
+    for (records, expected) in cases {
+        let store = fold(&records);
+        let fam = family(&store);
+        let file_badge = fam.badges.get(Path::new("/w/a")).map(|file| file.badge);
+        assert_eq!(fam.feed.len(), 1);
+        assert_eq!(
+            (fam.feed[0].badge, file_badge),
+            (expected, expected),
+            "{records:#?}"
+        );
+    }
+}
+
+#[test]
+fn a_line_keeps_its_own_calls_badge() {
+    let patched = |write_kind, path| Activity {
+        call_id: "patch".into(),
+        ..written(write_kind, &[path], 5)
+    };
+    let store = fold(&[
+        write("/w/a", 1),
+        read("/w/a", 2),
+        written(WriteKind::Moved, &["/w/a", "/w/b"], 3),
+        started_write("r", "running", "/w/c", 4),
+        patched(WriteKind::Modified, "/w/d"),
+        patched(WriteKind::Deleted, "/w/e"),
+    ]);
+
+    let badges: Vec<Option<Badge>> = family(&store).feed.iter().map(|line| line.badge).collect();
+    assert_eq!(
+        badges,
+        [
+            Some(Badge::Edited),
+            Some(Badge::Read),
+            Some(Badge::Created),
+            Some(Badge::Edited),
+            Some(Badge::Deleted),
+        ]
+    );
+}
+
+#[test]
+fn a_late_record_never_moves_its_line() {
+    let [c1, c2, c3] = [("c1", 1), ("c2", 2), ("c3", 3)].map(|(call, at)| started_on_a(call, at));
+    let late_commit = Activity {
+        git_action: Some(GitAction::Commit),
+        commit: Some("abc1234".into()),
+        ..ended(&c1, 9)
+    };
+
+    let store = fold(&[
+        c1,
+        c2.clone(),
+        c3.clone(),
+        ended(&c3, 4),
+        ended(&c2, 5),
+        late_commit,
+    ]);
+
+    let lines: Vec<(&str, u64)> = family(&store)
+        .feed
+        .iter()
+        .map(|line| (line.call_id.as_str(), line.started_at))
+        .collect();
+    assert_eq!(lines, [("c1", 1), ("c2", 2), ("c3", 3)]);
+}
+
+#[test]
+fn dropping_a_line_past_the_window_marks_the_family_truncated() {
+    let calls: Vec<Activity> = (0..=FEED_LINES as u64)
+        .map(|i| started_on_a(&format!("c{i}"), i))
+        .collect();
+    let (last, held) = calls.split_last().expect("501 calls");
+
+    let mut store = fold(held);
+    store.apply(&ended(&held[0], 600));
+    assert_eq!(family(&store).feed.len(), FEED_LINES);
+    assert!(!family(&store).truncated);
+
+    store.apply(last);
+    let fam = family(&store);
+    assert_eq!(fam.feed.len(), FEED_LINES);
+    assert_eq!(fam.feed.front().expect("line").call_id, "c1");
+    assert!(fam.truncated);
 }
 
 #[test]

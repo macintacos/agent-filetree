@@ -49,7 +49,8 @@ pub struct Family {
     pub touches: BTreeMap<PathBuf, Vec<Touch>>,
     /// The newest calls, oldest first, at most [`FEED_LINES`].
     pub feed: VecDeque<FeedLine>,
-    /// Whether older activity was left out when the family's history was loaded.
+    /// Whether `feed` is missing older calls: left out when the family's history was loaded, or
+    /// dropped past [`FEED_LINES`].
     pub truncated: bool,
     /// The agent of the family's first record; lost events end calls only in its agent's
     /// families.
@@ -209,7 +210,19 @@ pub struct FeedLine {
     pub paths: Vec<PathBuf>,
     /// Every command the call's phases named, in the order first seen.
     pub commands: Vec<String>,
+    /// The first SHA the call's commits printed; `None` when it made none or the SHA is unknown.
+    pub commit: Option<String>,
+    /// The badge the call leaves, folded in arrival order as if every path it names were one
+    /// file: a patch that edits one file, then deletes another reads `Deleted`, and a commit the
+    /// same call pushes reads `Pushed`. While the call runs, the badge it would leave. `None` for
+    /// a call that badges nothing, fails, is denied, or is cut off by its turn's end; a Gap or a
+    /// switch to another family leaves it. It is the call's own, so a read is `Read` on a file
+    /// whose badge stays `Edited`.
+    pub badge: Option<Badge>,
     pub outcome: Outcome,
+    /// The earliest phase's time, in epoch milliseconds: when the call started, or when it ended
+    /// if no start was seen.
+    pub started_at: u64,
     /// The latest phase's time, in epoch milliseconds.
     pub at: u64,
 }
@@ -236,8 +249,8 @@ impl Store {
     /// Records may arrive out of time order: a succeeded record older than one already folded
     /// refolds its family's badges in time order, within the newest `MARKS` succeeded
     /// records. A new feed line still goes to the back, so the feed keeps the order calls are
-    /// first seen. Folding a record again changes nothing, so history the store already holds
-    /// can be replayed.
+    /// first seen. Folding a call's records again, in order, changes nothing, so history the
+    /// store already holds can be replayed.
     pub fn apply(&mut self, activity: &Activity) {
         let root = &activity.root_session_id;
         if !self.families.contains_key(root) && self.families.len() == FAMILIES {
@@ -350,9 +363,9 @@ impl Family {
         }
     }
 
-    /// Sets every call still in progress that started by `at` to `Unknown`, and ends each
-    /// touch with no recorded end that started by `at` and still runs at `at`, at `at`, with
-    /// no badge: a call with no end record by its turn's end is taken as refused or
+    /// Sets every call still in progress that started by `at` to `Unknown` with no badge, and
+    /// ends each touch with no recorded end that started by `at` and still runs at `at`, at
+    /// `at`, with no badge: a call with no end record by its turn's end is taken as refused or
     /// interrupted; a late end record still sets its outcome and badge.
     // ponytail: also ends a background subagent's call in flight at the boundary; scope it by
     // agent if that shows.
@@ -360,6 +373,7 @@ impl Family {
         for line in &mut self.feed {
             if line.outcome == Outcome::InProgress && line.at <= at {
                 line.outcome = Outcome::Unknown;
+                line.badge = None;
             }
         }
 
@@ -394,11 +408,15 @@ impl Family {
                 git_actions: activity.git_action.into_iter().collect(),
                 paths: activity.paths.clone(),
                 commands: activity.commands.clone(),
+                commit: activity.commit.clone(),
+                badge: call_badge(None, activity),
                 outcome: outcome(activity).unwrap_or(Outcome::InProgress),
+                started_at: activity.at,
                 at: activity.at,
             });
             if self.feed.len() > FEED_LINES {
                 self.feed.pop_front();
+                self.truncated = true;
             }
             return;
         };
@@ -407,8 +425,22 @@ impl Family {
         if let Some(outcome) = outcome(activity) {
             line.outcome = outcome;
         }
+
+        // A replayed start must not change the badge a finished call left.
+        let replayed_start =
+            activity.phase == Phase::Started && line.outcome != Outcome::InProgress;
+        if !replayed_start {
+            line.badge = call_badge(line.badge, activity);
+        }
+
+        line.started_at = line.started_at.min(activity.at);
         line.at = line.at.max(activity.at);
+
         line.write_kind = line.write_kind.or(activity.write_kind);
+        if line.commit.is_none() {
+            line.commit.clone_from(&activity.commit);
+        }
+
         append_missing(&mut line.git_actions, activity.git_action.as_slice());
         append_missing(&mut line.paths, &activity.paths);
         append_missing(&mut line.commands, &activity.commands);
@@ -513,7 +545,7 @@ impl Family {
 /// file for a push. A record older than a badge leaves it.
 fn apply_mark(badges: &mut BTreeMap<PathBuf, FileBadge>, activity: &Activity) {
     let at = activity.at;
-    if (activity.write_kind, activity.git_action) == (None, Some(GitAction::Push)) {
+    if is_push(activity) {
         for file in badges.values_mut() {
             if file.badge == Badge::Committed && file.at <= at {
                 *file = FileBadge {
@@ -532,8 +564,14 @@ fn apply_mark(badges: &mut BTreeMap<PathBuf, FileBadge>, activity: &Activity) {
     }
 }
 
+/// Whether the record is a push, which badges no path of its own but promotes what was committed.
+fn is_push(activity: &Activity) -> bool {
+    (activity.write_kind, activity.git_action) == (None, Some(GitAction::Push))
+}
+
 /// The badge `activity` leaves on its `index`th path when the file has none: what a succeeded
-/// record folds into the badges, and what the record's touch carries.
+/// record folds into the badges, what the record's touch carries, and what [`call_badge`] folds
+/// into its feed line.
 fn badge_on(activity: &Activity, index: usize) -> Option<Badge> {
     match (activity.write_kind, activity.git_action, activity.kind) {
         (Some(WriteKind::Moved), ..) => match (activity.paths.len(), index) {
@@ -559,6 +597,23 @@ fn badge_on(activity: &Activity, index: usize) -> Option<Badge> {
         )
         | (None, None, Kind::Search | Kind::Shell | Kind::Git | Kind::Other) => None,
     }
+}
+
+/// The badge a call holding `old` leaves once `activity` joins it, by [`kept`]'s precedence
+/// across every path the record names; a push promotes the call's own commit. `None` once it
+/// fails or is denied.
+fn call_badge(old: Option<Badge>, activity: &Activity) -> Option<Badge> {
+    if matches!(activity.phase, Phase::Failed | Phase::Denied) {
+        return None;
+    }
+
+    if is_push(activity) && old == Some(Badge::Committed) {
+        return Some(Badge::Pushed);
+    }
+
+    (0..activity.paths.len())
+        .filter_map(|index| badge_on(activity, index))
+        .fold(old, |old, new| Some(kept(old, new)))
 }
 
 /// The badge a file keeps when a record leaves `new` on it, by [`Badge`]'s precedence.

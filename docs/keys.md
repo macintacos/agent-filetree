@@ -186,8 +186,9 @@ Every other key does nothing.
 
 ## The feed
 
-The feed is the list of the agent's recent activity below the tree. While it holds the
-keys, after `<C-w>j`:
+The feed is the list of the agent's recent activity below the tree. It holds the newest
+500 calls, and its title rule shows "older activity not loaded" when the session made more
+or the companion didn't load them all. While the feed holds the keys, after `<C-w>j`:
 
 - The Move keys move its cursor.
 - `l` or `<CR>` reveals the line's first file or folder in the tree.
