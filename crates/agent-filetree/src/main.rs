@@ -27,6 +27,7 @@ use agent_filetree::opencode::{Follow, StreamLimits};
 use agent_filetree::pane_paste::{AgentPane, PasteError, Paster};
 use agent_filetree::preview::{DiffConfig, DiffReader, PAGER_TIMEOUT, Previewer};
 use agent_filetree::recent::{self, Recent, RecentJob, Sources};
+use agent_filetree::rex::OwnBlock;
 use agent_filetree::search::{SearchLimits, Searcher};
 use agent_filetree::terminal_colours::LateReplies;
 use agent_filetree::theme::{CursorBand, GlyphSet, TerminalColours};
@@ -340,8 +341,8 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, stores: Stores) -> anyhow
         AppEvent::Changed,
     ));
     let git = spawn_git_reader(&mut producers, events_tx.clone());
-    let own_block = env::var_os("REX_BLOCK");
-    let agent_pane = AgentPane::new(cli.pane.clone(), own_block.as_deref());
+    let own_block = OwnBlock::new(env::var_os("REX_BLOCK"));
+    let agent_pane = AgentPane::new(cli.pane.clone(), own_block.as_ref());
     // Lives until run_tui returns, after the terminal is restored; dropping it stops each
     // worker, which ends its forwarder.
     let mut workers = event_loop::Workers {

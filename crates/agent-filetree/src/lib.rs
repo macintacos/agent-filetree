@@ -29,6 +29,7 @@ pub mod opencode;
 pub mod pane_paste;
 pub mod preview;
 pub mod recent;
+pub mod rex;
 pub mod search;
 pub mod settings;
 pub mod shell;

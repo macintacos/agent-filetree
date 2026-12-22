@@ -2,18 +2,18 @@
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 
 use crate::relative_if_below;
+use crate::rex::{self, OwnBlock};
 
 /// Why no path reached the agent's prompt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PasteError {
     /// The companion started without `--pane`.
     NoPane,
-    /// `REX_BLOCK` is unset, so the companion is not in Rex.
+    /// `REX_BLOCK` is unset or empty, so the companion is not in Rex.
     NotInRex,
     /// A path is not UTF-8, or holds a control character or a double quote.
     UnsafeName,
@@ -27,17 +27,17 @@ pub enum PasteError {
 pub struct AgentPane(String);
 
 impl AgentPane {
-    /// The block `--pane` names, given the companion's own `REX_BLOCK`.
+    /// The block `--pane` names, given the companion's own block.
     ///
     /// # Errors
     ///
-    /// [`PasteError::NoPane`] without a pane, else [`PasteError::NotInRex`] without an own
-    /// block; an empty one counts as missing.
-    pub fn new(pane: Option<String>, own_block: Option<&OsStr>) -> Result<Self, PasteError> {
+    /// [`PasteError::NoPane`] without a pane or with an empty one, else
+    /// [`PasteError::NotInRex`] without an own block.
+    pub fn new(pane: Option<String>, own_block: Option<&OwnBlock>) -> Result<Self, PasteError> {
         let pane = pane
             .filter(|pane| !pane.is_empty())
             .ok_or(PasteError::NoPane)?;
-        if own_block.is_none_or(OsStr::is_empty) {
+        if own_block.is_none() {
             return Err(PasteError::NotInRex);
         }
 
@@ -85,26 +85,10 @@ fn argv<'a>(pane: &'a AgentPane, text: &'a str) -> [&'a str; 5] {
 
 /// Runs `rex` to paste `text` into `pane`, logging why when it fails.
 fn send(rex: &OsStr, pane: &AgentPane, text: &str) -> Result<(), PasteError> {
-    let output = Command::new(rex)
-        .args(argv(pane, text))
-        .stdin(Stdio::null())
-        .output();
-
-    match output {
-        Ok(output) if output.status.success() => Ok(()),
-        Ok(output) => {
-            tracing::warn!(
-                status = %output.status,
-                stderr = %String::from_utf8_lossy(&output.stderr).trim(),
-                "rex send failed"
-            );
-            Err(PasteError::NotSent)
-        }
-        Err(error) => {
-            tracing::warn!(%error, "rex send did not run");
-            Err(PasteError::NotSent)
-        }
-    }
+    rex::run(rex, &argv(pane, text)).map_err(|error| {
+        tracing::warn!(%error, "rex send failed");
+        PasteError::NotSent
+    })
 }
 
 /// One background thread that sends pastes in order. Dropping it joins the thread.
@@ -194,7 +178,8 @@ mod tests {
     }
 
     fn pane(pane: &str, own_block: Option<&str>) -> Result<AgentPane, PasteError> {
-        AgentPane::new(Some(pane.to_owned()), own_block.map(OsStr::new))
+        let own_block = OwnBlock::new(own_block.map(OsString::from));
+        AgentPane::new(Some(pane.to_owned()), own_block.as_ref())
     }
 
     fn text(path: &str, directory: Option<&str>) -> Result<String, PasteError> {
@@ -213,13 +198,15 @@ mod tests {
 
     #[test]
     fn a_pane_needs_a_block_and_rex() {
-        let own_block = Some(OsStr::new("block:T"));
+        let own_block = OwnBlock::new(Some("block:T".into()));
 
-        assert_eq!(AgentPane::new(None, own_block), Err(PasteError::NoPane));
+        assert_eq!(
+            AgentPane::new(None, own_block.as_ref()),
+            Err(PasteError::NoPane)
+        );
         assert_eq!(AgentPane::new(None, None), Err(PasteError::NoPane));
         assert_eq!(pane("", Some("block:T")), Err(PasteError::NoPane));
         assert_eq!(pane("block:O", None), Err(PasteError::NotInRex));
-        assert_eq!(pane("block:O", Some("")), Err(PasteError::NotInRex));
     }
 
     #[test]

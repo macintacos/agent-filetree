@@ -12,6 +12,7 @@ use std::process::{Command, Stdio};
 use serde::Deserialize;
 
 use crate::config::Section;
+use crate::rex::{self, OwnBlock};
 
 /// `[editor]`: the program the edit key runs in a Rex split, as `<command> [+<line>] <file>`.
 #[derive(Debug, Default, Deserialize, PartialEq, Eq)]
@@ -88,7 +89,7 @@ impl Os {
 /// Why a launch can't run here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unavailable {
-    /// No companion block to split below: `REX_BLOCK` was unset.
+    /// No companion block to split below: `REX_BLOCK` was unset or empty.
     NotInRex,
     /// Quick Look exists only on macOS.
     NeedsMacOs,
@@ -97,7 +98,7 @@ pub enum Unavailable {
 impl fmt::Display for Unavailable {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::NotInRex => "no Rex block to split below: REX_BLOCK is unset",
+            Self::NotInRex => "no Rex block to split below: REX_BLOCK is unset or empty",
             Self::NeedsMacOs => "Quick Look needs macOS",
         })
     }
@@ -187,18 +188,19 @@ pub fn argv(launch: &Launch, block: Option<&OsStr>, os: Os) -> Result<Argv, Unav
 /// logging any that can't run.
 #[derive(Debug)]
 pub struct Launcher {
-    block: Option<OsString>,
+    block: Option<OwnBlock>,
 }
 
 impl Launcher {
     #[must_use]
-    pub fn new(block: Option<OsString>) -> Self {
+    pub fn new(block: Option<OwnBlock>) -> Self {
         Self { block }
     }
 
     /// Starts `launch`, logging why when it can't.
     pub fn submit(&self, launch: &Launch) {
-        match argv(launch, self.block.as_deref(), Os::HOST) {
+        let block = self.block.as_ref().map(OwnBlock::as_os_str);
+        match argv(launch, block, Os::HOST) {
             Ok(argv) => {
                 if let Err(error) = spawn(argv) {
                     tracing::warn!(%error, ?launch, "launch failed to start");
@@ -214,14 +216,8 @@ impl Launcher {
         if self.block.is_none() {
             return;
         }
-        match Command::new("rex").args(["block", "focus", pane]).output() {
-            Ok(output) if output.status.success() => {}
-            Ok(output) => tracing::warn!(
-                status = %output.status,
-                stderr = %String::from_utf8_lossy(&output.stderr).trim(),
-                "rex block focus failed"
-            ),
-            Err(error) => tracing::warn!(%error, "rex block focus did not run"),
+        if let Err(error) = rex::run(OsStr::new("rex"), &["block", "focus", pane]) {
+            tracing::warn!(%error, "rex block focus failed");
         }
     }
 }

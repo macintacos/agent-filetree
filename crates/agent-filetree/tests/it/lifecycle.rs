@@ -626,7 +626,7 @@ fn e_opens_the_file_under_the_cursor_in_a_rex_split_below() {
 #[test]
 fn at_pastes_each_path_into_the_origin_pane_in_order() {
     let bin = tempfile::tempdir().unwrap();
-    let (mut companion, calls) = start_from_origin_pane(bin.path());
+    let (mut companion, calls) = start_from_origin_pane(bin.path(), "block:T");
     companion.wait_for(ROOT_FILE);
 
     // Folders sort first, so the root file is the row below the cursor.
@@ -715,7 +715,7 @@ fn ctrl_x_d_hands_focus_back_to_the_pane_it_opened_from() {
 /// `rex block focus block:O` on the way out.
 fn assert_quit_focuses_origin_pane(keys: &[u8]) {
     let bin = tempfile::tempdir().unwrap();
-    let (mut companion, calls) = start_from_origin_pane(bin.path());
+    let (mut companion, calls) = start_from_origin_pane(bin.path(), "block:T");
 
     companion.press(keys);
 
@@ -727,7 +727,7 @@ fn assert_quit_focuses_origin_pane(keys: &[u8]) {
 #[test]
 fn a_signal_quit_leaves_focus_where_it_is() {
     let bin = tempfile::tempdir().unwrap();
-    let (mut companion, calls) = start_from_origin_pane(bin.path());
+    let (mut companion, calls) = start_from_origin_pane(bin.path(), "block:T");
 
     companion.signal(Signal::SIGTERM);
 
@@ -735,13 +735,25 @@ fn a_signal_quit_leaves_focus_where_it_is() {
     assert!(recorded(&calls).is_empty(), "{:?}", recorded(&calls));
 }
 
-/// A companion in Rex block `block:T`, opened from `block:O`, with a recording `rex` in
-/// `bin`; returns it once drawn, with the file of rex's calls.
-fn start_from_origin_pane(bin: &Path) -> (Companion, PathBuf) {
+#[test]
+fn quitting_with_an_empty_rex_block_runs_no_rex() {
+    let bin = tempfile::tempdir().unwrap();
+    let (mut companion, calls) = start_from_origin_pane(bin.path(), "");
+
+    companion.press(b"q");
+
+    let status = companion.wait_for_exit(Duration::from_secs(5));
+    assert!(status.success(), "{status:?}");
+    assert!(recorded(&calls).is_empty(), "{:?}", recorded(&calls));
+}
+
+/// A companion whose `REX_BLOCK` is `own_block`, opened from `block:O`, with a recording
+/// `rex` in `bin`; returns it once drawn, with the file of rex's calls.
+fn start_from_origin_pane(bin: &Path, own_block: &str) -> (Companion, PathBuf) {
     let (search_path, calls) = recording_rex(bin);
     let mut companion = Companion::start(
         &["--pane", "block:O"],
-        &[("PATH", &search_path), ("REX_BLOCK", "block:T")],
+        &[("PATH", &search_path), ("REX_BLOCK", own_block)],
     );
     companion.wait_for_first_frame();
 
