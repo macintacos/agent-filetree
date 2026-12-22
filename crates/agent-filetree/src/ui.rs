@@ -38,11 +38,11 @@ use crate::ui::tree_view::TreeView;
 
 /// Draws every region of the companion; `now` dates the tree's and the feed's ages.
 ///
-/// - The header, the branch row while the root is in a repo, the tree (with its git columns
-///   only in a repo and its badge column while a family shows), the activity feed (the shown
-///   family's calls, while the feed shows) and the footer: the `g/` or `/` line while a search
-///   is active, with the terminal cursor in its open prompt, else the agent's last git
-///   command, else the key hint.
+/// - The header, the branch row while the root is in a repo (ending with the agent's last git
+///   call), the tree (with its git columns only in a repo and its badge column while a family
+///   shows), the activity feed (the shown family's calls, while the feed shows) and the
+///   footer: the `g/` or `/` line while a search is active, with the terminal cursor in its
+///   open prompt, else the key hint.
 /// - The hits list below the tree while it shows, and the preview beside or below the tree
 ///   while it shows, a loaded picture drawn into its body.
 /// - The jump picker, then the help overlay, over them when open.
@@ -65,9 +65,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     .areas(body);
 
     draw_header(frame, app, header);
-    if let Some(repo) = app.repo() {
-        frame.render_widget(branch_line(app.glyphs(), &repo.branch), branch);
-    }
+    draw_branch_row(frame, app, branch, now);
 
     let tree = if app.grep().is_list_open() {
         let [tree, list] =
@@ -122,7 +120,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
         }
         frame.render_widget(line, footer);
     } else {
-        frame.render_widget(Paragraph::new(idle_footer(app, now, footer.width)), footer);
+        frame.render_widget(Paragraph::new(key_hint(app.keymap())), footer);
     }
 
     if let Some(jump) = app.jump() {
@@ -143,16 +141,6 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
             frame.area(),
         );
     }
-}
-
-/// The footer's left side with no prompt open: the agent's last git command, else the key
-/// hint.
-fn idle_footer(app: &App, now: SystemTime, width: u16) -> Line<'static> {
-    let last_git_command = app.shown_family().and_then(|family| {
-        feed::git_status(&family.feed, line_context(app, now), usize::from(width))
-    });
-
-    last_git_command.unwrap_or_else(|| key_hint(app.keymap()).into())
 }
 
 fn line_context(app: &App, now: SystemTime) -> LineContext<'_> {
@@ -351,6 +339,26 @@ fn header_labels(
     }
 
     Line::from(spans)
+}
+
+/// Draws the root's branch, then the shown family's newest git call, left out whole when the
+/// row is too narrow for both; nothing outside a repo.
+fn draw_branch_row(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
+    let Some(repo) = app.repo() else {
+        return;
+    };
+    let mut row = branch_line(app.glyphs(), &repo.branch);
+
+    let git_call = app
+        .shown_family()
+        .and_then(|family| feed::last_git_call(&family.feed, app.glyphs(), now));
+    if let Some(git_call) = git_call
+        && row.width() + git_call.width() <= usize::from(area.width)
+    {
+        row.extend(git_call);
+    }
+
+    frame.render_widget(row, area);
 }
 
 /// The branch name, or the detached marker and short commit; then commits ahead and behind
@@ -1179,57 +1187,6 @@ mod tests {
         }])
     }
 
-    #[test]
-    fn the_footer_keeps_a_denied_push_beside_a_long_reason() {
-        let reason = "agent-filetree: command touches guarded \"/work/src/secret/key.pem\"";
-        let terminal = render_followed(vec![
-            session(Some("ses_a")),
-            git(Phase::Denied, Some(reason)),
-        ]);
-
-        let text = terminal.backend().to_string();
-        let footer = text.lines().last().unwrap();
-        assert!(footer.contains("origin main: agent-filetree"), "{footer}");
-    }
-
-    #[test]
-    fn footer_shows_the_last_git_command() {
-        let terminal = render_followed(vec![session(Some("ses_a")), git(Phase::Succeeded, None)]);
-
-        insta::assert_snapshot!(terminal.backend());
-    }
-
-    #[test]
-    fn footer_shows_a_denied_git_command_with_its_reason() {
-        let terminal = render_followed(vec![
-            session(Some("ses_a")),
-            git(Phase::Denied, Some("pushes need approval")),
-        ]);
-
-        insta::assert_snapshot!(terminal.backend());
-    }
-
-    #[test]
-    fn a_prompt_line_takes_the_footer_from_the_git_status() {
-        let mut app = app(test_fs::fixture());
-        let fs = test_fs::fixture_fs();
-        for followed in [session(Some("ses_a")), git(Phase::Succeeded, None)] {
-            flow_for_event(&mut app, AppEvent::Followed(followed), &fs);
-        }
-        flow_for_input(
-            &mut app,
-            &Event::Key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE)),
-            &fs,
-        );
-
-        let terminal = render_at(&mut app, 64);
-
-        let text = terminal.backend().to_string();
-        let footer = text.lines().last().unwrap();
-        assert!(footer.starts_with("\"/"), "{footer}");
-        assert!(!footer.contains("git push"), "{footer}");
-    }
-
     fn connected(version: &str) -> Followed {
         Followed::Connection(ConnectionState::Connected {
             version: version.into(),
@@ -1444,6 +1401,56 @@ mod tests {
         let mut app = in_repo(Head::Branch("feature/x\u{1b}[2J".into()), None, 0);
 
         insta::assert_snapshot!(render_at(&mut app, 60).backend());
+    }
+
+    /// The fixture app on a changed `main`, following a session whose only call is a push.
+    fn in_repo_after_a_push(phase: Phase, reason: Option<&str>) -> App {
+        let mut app = in_repo(Head::Branch("main".into()), Some((2, 1)), 3);
+        for followed in [session(Some("ses_a")), git(phase, reason)] {
+            flow_for_event(
+                &mut app,
+                AppEvent::Followed(followed),
+                &test_fs::fixture_fs(),
+            );
+        }
+        app
+    }
+
+    #[test]
+    fn the_branch_row_ends_with_the_newest_git_call() {
+        let mut app = in_repo_after_a_push(Phase::Succeeded, None);
+
+        insta::assert_snapshot!(render_at(&mut app, 60).backend());
+    }
+
+    #[test]
+    fn the_branch_row_shows_a_denied_push_in_red() {
+        let mut app = in_repo_after_a_push(Phase::Denied, Some("pushes need approval"));
+
+        let terminal = render_at(&mut app, 60);
+
+        let buffer = terminal.backend().buffer();
+        let branch_row = &buffer.content()[60..120];
+        let red: String = branch_row
+            .iter()
+            .filter(|cell| cell.style().fg == theme::ERROR.fg)
+            .map(ratatui::buffer::Cell::symbol)
+            .collect();
+        assert_eq!(red, "denied");
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn a_narrow_branch_row_drops_the_git_call_whole() {
+        let mut app = in_repo_after_a_push(Phase::Succeeded, None);
+        let mut branch_row = |width| {
+            let text = render_at(&mut app, width).backend().to_string();
+            let row = text.lines().nth(1).unwrap();
+            row.trim_matches('"').trim_end().to_owned()
+        };
+
+        assert_eq!(branch_row(42), "git main ^2 v1 - 3 changed - pushed 2m ago");
+        assert_eq!(branch_row(41), "git main ^2 v1 - 3 changed");
     }
 
     #[test]

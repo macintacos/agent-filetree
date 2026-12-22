@@ -236,14 +236,12 @@ fn command_summary(line: &FeedLine) -> Option<String> {
     (!summarized.is_empty()).then(|| printable(OsStr::new(&summarized.join(" && "))))
 }
 
-/// The verb's style: muted until the call ends well or badly, warning when denied, error when
-/// failed.
+/// The verb's style: muted until the call ends well or badly, error when denied or failed.
 fn verb_style(outcome: &Outcome) -> Style {
     match outcome {
         Outcome::Succeeded => Style::new(),
         Outcome::InProgress | Outcome::Unknown => theme::MUTED,
-        Outcome::Denied { .. } => theme::WARNING,
-        Outcome::Failed { .. } => theme::ERROR,
+        Outcome::Denied { .. } | Outcome::Failed { .. } => theme::ERROR,
     }
 }
 
@@ -371,16 +369,30 @@ fn subagents(feed: &VecDeque<FeedLine>, now: SystemTime) -> Vec<SubagentCalls> {
     by_subagent.into_iter().map(|(_, entry)| entry).collect()
 }
 
-/// The newest git or gh call drawn as a feed line `width` columns wide; `None` before the
-/// agent's first one.
-pub(super) fn git_status(
+/// The newest git or gh call as the branch row's last segment: a separator, its verb in its
+/// outcome's style and a muted age, such as ` · committed 16m ago`; `None` before the agent's
+/// first one.
+pub(super) fn last_git_call(
     feed: &VecDeque<FeedLine>,
-    context: LineContext,
-    width: usize,
+    glyphs: &Glyphs,
+    now: SystemTime,
 ) -> Option<Line<'static>> {
     let line = feed.iter().rev().find(|line| is_git(line))?;
 
-    Some(feed_line(line, context, width))
+    let age = if line.outcome == Outcome::InProgress {
+        format!(" {}", glyphs.pending)
+    } else {
+        match format_age(UNIX_EPOCH + Duration::from_millis(line.at), now).as_str() {
+            "now" => " now".to_owned(),
+            age => format!(" {age} ago"),
+        }
+    };
+
+    Some(Line::from(vec![
+        Span::styled(format!(" {} ", glyphs.separator), theme::MUTED),
+        Span::styled(verb(line), verb_style(&line.outcome)),
+        Span::styled(age, theme::MUTED),
+    ]))
 }
 
 /// The fewest target columns a line keeps before it drops its subagent tag.
@@ -394,10 +406,10 @@ mod tests {
     use agent_filetree_core::{Activity, GitAction, Kind, Phase, Store, WriteKind};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
-    use ratatui::style::Modifier;
+    use ratatui::style::{Modifier, Style};
 
     use super::{
-        FeedCursor, FeedView, LineContext, SubagentCalls, git_status, subagents, target, verb,
+        FeedCursor, FeedView, LineContext, SubagentCalls, last_git_call, subagents, target, verb,
     };
     use crate::test_fs::{self, ROOT};
 
@@ -699,46 +711,84 @@ mod tests {
         git
     }
 
-    fn git_status_text(calls: &[Activity]) -> Option<String> {
+    fn push(id: &str, phase: Phase) -> Activity {
+        Activity {
+            git_action: Some(GitAction::Push),
+            ..git(id, phase, &["git push"])
+        }
+    }
+
+    fn last_git_call_text(calls: &[Activity]) -> Option<String> {
         let store = folded(calls);
         let feed = &store.family("ses_a").unwrap().feed;
-        git_status(feed, context(), 64).map(|line| line.to_string())
+        last_git_call(feed, GlyphSet::Text.glyphs(), test_fs::now()).map(|line| line.to_string())
     }
 
     #[test]
-    fn the_git_status_line_shows_the_last_git_command() {
-        let mut ran = call("2", Kind::Shell, Phase::Succeeded);
+    fn the_last_git_call_is_the_newest_git_or_gh_one() {
+        let mut ran = call("3", Kind::Shell, Phase::Succeeded);
         ran.commands = vec!["cargo test".into()];
-        let mut push = git("3", Phase::Failed, &["git push"]);
-        push.git_action = Some(GitAction::Push);
-        push.error = Some("rejected".into());
-        let calls = [git("1", Phase::Succeeded, &["git status"]), ran, push];
+        let calls = [
+            git("1", Phase::Succeeded, &["git status"]),
+            push("2", Phase::Failed),
+            ran,
+        ];
 
-        let text = git_status_text(&calls).unwrap();
-
-        assert!(text.contains("failed    git push: rejected"), "{text}");
+        assert_eq!(
+            last_git_call_text(&calls).as_deref(),
+            Some(" - failed 16m ago")
+        );
     }
 
     #[test]
-    fn the_git_status_line_keeps_only_git_and_gh_sub_commands() {
-        let calls = [git(
+    fn a_git_call_takes_its_outcomes_style_and_age() {
+        let table = [
+            (Phase::Started, " - pushed .", theme::MUTED),
+            (Phase::Succeeded, " - pushed 16m ago", Style::new()),
+            (Phase::Failed, " - failed 16m ago", theme::ERROR),
+            (Phase::Denied, " - denied 16m ago", theme::ERROR),
+        ];
+
+        for (phase, text, verb_style) in table {
+            let store = folded(&[push("1", phase)]);
+            let feed = &store.family("ses_a").unwrap().feed;
+
+            let line = last_git_call(feed, GlyphSet::Text.glyphs(), test_fs::now()).unwrap();
+
+            assert_eq!(line.to_string(), text);
+            assert_eq!(line.spans[1].style, verb_style, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_git_call_under_a_minute_old_reads_now() {
+        let mut push = push("1", Phase::Succeeded);
+        push.at = test_fs::NOW_MS - 1_000;
+
+        assert_eq!(
+            last_git_call_text(&[push]).as_deref(),
+            Some(" - pushed now")
+        );
+    }
+
+    #[test]
+    fn a_git_calls_target_keeps_only_its_git_and_gh_sub_commands() {
+        let store = folded(&[git(
             "1",
             Phase::Succeeded,
             &["cd crates", "git add -A", "gh pr view"],
-        )];
+        )]);
+        let line = &store.family("ses_a").unwrap().feed[0];
 
-        let text = git_status_text(&calls).unwrap();
-
-        assert!(text.contains("git add -A && gh pr view"), "{text}");
-        assert!(!text.contains("cd crates"), "{text}");
+        assert_eq!(target(line, Path::new(ROOT)), "git add -A && gh pr view");
     }
 
     #[test]
-    fn there_is_no_git_status_line_before_a_git_command() {
+    fn there_is_no_last_git_call_before_a_git_command() {
         let mut ran = call("1", Kind::Shell, Phase::Succeeded);
         ran.commands = vec!["cargo test".into()];
 
-        assert_eq!(git_status_text(&[ran]), None);
+        assert_eq!(last_git_call_text(&[ran]), None);
     }
 
     #[test]
