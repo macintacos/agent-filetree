@@ -95,7 +95,7 @@ action's name, which is its key under `[keymap]`.
 | `<C-w>+` | grow the feed | `feed_taller` |
 | `<C-w>-` | shrink the feed | `feed_shorter` |
 | `<C-w>j` | enter or leave the feed | `enter_feed` |
-| `<Space>` | in the feed: inspect a call | `inspect` |
+| `<Space>` | in the feed: a call, its diff | `inspect` |
 
 ## General
 
@@ -191,7 +191,8 @@ The feed is the list of the agent's recent activity below the tree. It holds the
 500 calls, and its title rule shows "older activity not loaded" when the session made more
 or the companion didn't load them all. While the feed holds the keys, after `<C-w>j`:
 
-- The Move keys move its cursor.
+- The Move keys move its cursor. While inspect is open, `<C-d>`, `<C-u>`, `<C-e>` and
+  `<C-y>` scroll inspect instead.
 - `<Space>` opens inspect, a view of the line's call, and closes it again. Outside the
   feed, `<Space>` is Quick Look.
 - `l` or `<CR>` reveals the line's first file or folder in the tree.
@@ -204,8 +205,22 @@ Inspect opens where the preview goes, even when the preview is hidden, and follo
 feed's cursor. It shows the call's tool, its first four paths, its commands, its commit,
 its outcome with the whole reason, its start time in your system's time zone, how long it
 took, and the agent that made it. The duration is missing when the companion didn't see
-the call start or end. When the rows don't all fit, the frame's bottom border counts the
-rest. Inspect doesn't scroll, so enlarge the pane to see them.
+the call start or end.
+
+Under those details, a `── diff now · path ──` rule heads the current git diff of the
+call's first file or folder, drawn as the preview draws it. It is what `git diff HEAD`
+shows for that path now, untracked files included, not what the call changed, so an edit
+since committed shows `no changes`. When there is no diff, a notice says why:
+
+- `the call named no file`: the call has no path, or only the tree's root or a folder
+  above it.
+- `outside the tree`: the path isn't under the tree's root, or is behind a symlinked
+  folder.
+- Any other notice is the preview's own, such as `not in a git repository`.
+
+The details and the diff scroll together, and each call starts at the top. The frame's
+bottom border counts the rows below, after any note about the diff, such as
+`delta timed out`.
 
 Closing inspect brings the preview back as it was. Hiding or leaving the feed closes
 inspect, and so does switching sessions. `P` and `d` close inspect too, then do what they
@@ -219,8 +234,8 @@ file.
 - A Shift-click extends the marked range to the row, though your terminal may keep
   Shift-click for its own selection.
 - A second click on the same row within 500 ms opens it, as `l` does.
-- The wheel scrolls the tree or the preview, whichever is under the pointer, three rows a
-  turn. It does nothing over inspect.
+- The wheel scrolls the tree, the preview or inspect, whichever is under the pointer,
+  three rows a turn.
 
 The mouse does nothing while the help overlay, a search prompt, the hits list or the jump
 picker is open. To select text in the pane, hold Shift while you drag in most terminals,

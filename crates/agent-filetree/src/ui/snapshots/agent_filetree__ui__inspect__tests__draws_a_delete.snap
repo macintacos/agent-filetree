@@ -1,6 +1,6 @@
 ---
 source: crates/agent-filetree/src/ui/inspect.rs
-expression: "drawn(&[shell, effect], 60, 9)"
+expression: "drawn(&[shell, effect], 60, 10)"
 ---
 "+ $ deleted old.rs ------------------------------- inspect +"
 "|tool     Bash - shell                                     |"
@@ -9,5 +9,6 @@ expression: "drawn(&[shell, effect], 60, 9)"
 "|outcome  succeeded                                        |"
 "|started  03:26:40 - 16m ago - took <0.1s                  |"
 "|agent    main agent                                       |"
+"|-- diff now - src/old.rs --                               |"
 "|                                                          |"
 "+----------------------------------------------------------+"

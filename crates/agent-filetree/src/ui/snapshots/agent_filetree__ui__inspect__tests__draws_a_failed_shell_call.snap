@@ -1,6 +1,6 @@
 ---
 source: crates/agent-filetree/src/ui/inspect.rs
-expression: "drawn(&[shell, end], 40, 16)"
+expression: "drawn(&[shell, end], 40, 17)"
 ---
 "+ $ failed Bash -------------- inspect +"
 "|tool     Bash - shell                 |"
@@ -15,6 +15,7 @@ expression: "drawn(&[shell, end], 40, 16)"
 "|started  03:26:40 - 16m ago - took    |"
 "|         1m05s                        |"
 "|agent    main agent                   |"
-"|                                      |"
+"|-- diff now --                        |"
+"|the call named no file                |"
 "|                                      |"
 "+--------------------------------------+"

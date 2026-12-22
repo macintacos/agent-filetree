@@ -241,8 +241,8 @@ impl PatchColor {
 enum Listing<'a> {
     NotARepo,
     NoCommits,
-    /// `entries` are repo-relative and sorted; `dir` is the path, or its folder for a file,
-    /// and `prefix` is `dir`'s path from the work tree's root.
+    /// `entries` are repo-relative and sorted; `dir` is the path's [`folder`], and `prefix`
+    /// is `dir`'s path from the work tree's root.
     Changes {
         dir: &'a Path,
         prefix: PathBuf,
@@ -250,26 +250,34 @@ enum Listing<'a> {
     },
 }
 
-/// The folder git reads `path`'s diff in: `path` for a folder, else its parent.
+/// The folder git reads `path`'s diff in: `path` for a folder, else its nearest ancestor
+/// that is one, since a deleted file's own folder may be gone too.
 #[must_use]
 pub fn folder(path: &Path) -> &Path {
     let is_dir = fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir());
     if is_dir {
-        path
-    } else {
-        path.parent().unwrap_or(path)
+        return path;
     }
+
+    // Follows symlinks, so a repo opened through a symlinked root is still found.
+    path.ancestors()
+        .skip(1)
+        .find(|dir| dir.is_dir())
+        .unwrap_or(path)
 }
 
 /// The tracked and untracked files at or under `path` that differ from HEAD.
 fn list(path: &Path, git: GitRunner) -> anyhow::Result<Listing<'_>> {
     let dir = folder(path);
-    let name = (dir != path).then(|| path.file_name()).flatten();
+    let below = path
+        .strip_prefix(dir)
+        .ok()
+        .filter(|below| !below.as_os_str().is_empty());
 
     let Some(prefix) = show_prefix(dir, git) else {
         return Ok(Listing::NotARepo);
     };
-    let target = name.map_or_else(|| prefix.clone(), |name| prefix.join(name));
+    let target = below.map_or_else(|| prefix.clone(), |below| prefix.join(below));
 
     // ponytail: an unborn branch shows a notice; diff against the empty tree if wanted.
     if git(
@@ -288,7 +296,7 @@ fn list(path: &Path, git: GitRunner) -> anyhow::Result<Listing<'_>> {
     }
 
     let mut entries = tracked(dir, git, &target)?;
-    entries.extend(untracked(dir, git, &prefix, name)?);
+    entries.extend(untracked(dir, git, &prefix, below)?);
     entries.sort_by(|a, b| a.0.cmp(&b.0));
 
     Ok(Listing::Changes {
@@ -325,12 +333,13 @@ fn tracked(dir: &Path, git: GitRunner, target: &Path) -> anyhow::Result<Vec<(Pat
         .collect())
 }
 
-/// The untracked files at or under `dir`, or `name` alone inside it, repo-relative.
+/// The untracked files under `dir`, or only the one at `below`, a path relative to `dir`;
+/// repo-relative.
 fn untracked(
     dir: &Path,
     git: GitRunner,
     prefix: &Path,
-    name: Option<&std::ffi::OsStr>,
+    below: Option<&Path>,
 ) -> anyhow::Result<Vec<(PathBuf, Change)>> {
     // ls-files lists only under its working folder, relative to it, so a folder needs no
     // pathspec and a file's is filtered here, which also takes names that are not UTF-8.
@@ -350,7 +359,7 @@ fn untracked(
         // A trailing `/` marks a nested repo.
         .filter(|rel| !rel.is_empty() && !rel.ends_with(b"/"))
         .map(path_from)
-        .filter(|rel| name.is_none_or(|name| rel.as_os_str() == name))
+        .filter(|rel| below.is_none_or(|below| rel == below))
         .map(|rel| (prefix.join(rel), Change::Untracked))
         .collect())
 }

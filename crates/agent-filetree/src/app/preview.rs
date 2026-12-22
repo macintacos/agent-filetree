@@ -1,6 +1,7 @@
 //! Showing and hiding the preview, keeping it on the node under the tree cursor, opening
-//! each node in its diff or file view by its git status, `d` switching between them, and
-//! moving the keys between the tree and the preview.
+//! each node in its diff or file view by its git status, `d` switching between them, moving
+//! the keys between the tree and the preview, and deciding whether the preview or inspect may
+//! ask the `Previewer`.
 
 use std::fmt;
 use std::num::NonZeroUsize;
@@ -9,13 +10,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU16, Ordering};
 
 use agent_filetree::keymap::Action;
-use agent_filetree::preview::{
-    Content, Outcome, PreviewDone, PreviewJob, PreviewKind, PreviewPosition, Reading,
-};
-use agent_filetree::tree::{CancelToken, GitStatus, Kind, NodeId, SymlinkTarget};
+use agent_filetree::preview::{Content, PreviewDone, PreviewJob, PreviewKind, PreviewPosition};
+use agent_filetree::tree::{GitStatus, Kind, NodeId, SymlinkTarget};
 use ratatui_image::picker::Picker;
 use ratatui_image::protocol::StatefulProtocol;
 
+use super::loader::{Applied, Loader};
 use super::view::View;
 use super::{App, Flow};
 
@@ -55,38 +55,6 @@ enum Mode {
     Active,
 }
 
-/// What the preview names: the tree cursor's node, or `show_in_preview`'s file.
-#[derive(Debug)]
-enum Target {
-    /// A folder or a broken link: named, with nothing to load.
-    Named(PathBuf),
-    /// Waiting on the worker; the cursor goes to the 1-based `line` once it loads.
-    Loading {
-        path: PathBuf,
-        line: Option<NonZeroUsize>,
-        cancel: CancelToken,
-        /// The pager still drawing the diff, once it is slow; named until the diff lands.
-        drawing: Option<String>,
-    },
-    /// Loaded; `line` is the 1-based line a caller asked for, `None` when the preview only
-    /// followed the tree cursor.
-    Loaded {
-        path: PathBuf,
-        line: Option<NonZeroUsize>,
-        content: Arc<Content>,
-        /// The terminal image of a `Content::Picture`, which drawing resizes and encodes.
-        image: Option<Box<ImageState>>,
-    },
-}
-
-impl Target {
-    fn path(&self) -> &Path {
-        match self {
-            Self::Named(path) | Self::Loading { path, .. } | Self::Loaded { path, .. } => path,
-        }
-    }
-}
-
 /// A loaded picture's terminal image, resized and encoded as it draws. `StatefulProtocol` has
 /// no `Debug`, which `PreviewState` derives.
 struct ImageState(StatefulProtocol);
@@ -100,59 +68,43 @@ impl fmt::Debug for ImageState {
 #[derive(Debug)]
 pub(super) struct PreviewState {
     mode: Mode,
-    kind: PreviewKind,
-    target: Option<Target>,
-    /// The next job for the loop to submit.
-    request: Option<PreviewJob>,
-    /// The latest diff refresh asked for the loaded target, set until `clear()` cancels it;
-    /// while set, each refresh result for that target is shown, so the newest one wins.
-    refreshing: Option<CancelToken>,
+    /// Names the tree cursor's node, or `show_in_preview`'s file.
+    pub(super) loader: Loader,
     view: View,
-    /// The body's width as last drawn, shared with every job so a diff reads it when it is
-    /// drawn.
+    /// The body's width as last drawn, which `loader` shares.
     width: Arc<AtomicU16>,
     /// Draws pictures in the terminal's image protocol; half-blocks until main.rs asks.
     picker: Picker,
+    /// The terminal image of a loaded `Content::Picture`, which drawing resizes and encodes.
+    image: Option<Box<ImageState>>,
 }
 
 impl PreviewState {
-    pub(super) fn new() -> Self {
+    /// Records the body's width in `width`, which the caller may share with another view.
+    pub(super) fn new(width: Arc<AtomicU16>) -> Self {
         Self {
             mode: Mode::Hidden,
-            kind: PreviewKind::File,
-            target: None,
-            request: None,
-            refreshing: None,
+            loader: Loader::new(PreviewKind::File, Arc::clone(&width)),
             view: View::new(),
-            width: Arc::default(),
+            width,
             picker: Picker::halfblocks(),
+            image: None,
         }
     }
 
-    /// Forgets the file shown and stops any job in flight; the view keeps its height.
-    fn clear(&mut self) {
-        if let Some(Target::Loading { cancel, .. }) = self.target.take() {
-            cancel.cancel();
-        }
-        if let Some(cancel) = self.refreshing.take() {
-            cancel.cancel();
-        }
-        self.request = None;
+    /// Forgets the file shown, stops any job in flight, and shows `kind` from here on; the
+    /// view keeps its height.
+    fn clear(&mut self, kind: PreviewKind) {
+        self.loader.clear(kind);
+        self.image = None;
         self.view.move_to(0, 0);
-    }
-
-    fn content(&self) -> Option<&Content> {
-        match &self.target {
-            Some(Target::Loaded { content, .. }) => Some(content),
-            _ => None,
-        }
     }
 }
 
 /// Performs `action` when it is one of this module's.
 pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
     if action == &TOGGLE_DIFF {
-        let kind = match (app.preview.mode, app.preview.kind) {
+        let kind = match (app.preview.mode, app.preview.loader.kind()) {
             (Mode::Hidden, _) | (_, PreviewKind::File) => PreviewKind::Diff,
             (_, PreviewKind::Diff) => PreviewKind::File,
         };
@@ -162,8 +114,7 @@ pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
         if let Some(id) = app.cursor_node() {
             app.show_node(id, kind);
         } else {
-            app.preview.clear();
-            app.preview.kind = kind;
+            app.preview.clear(kind);
         }
         return Some(Flow::Redraw);
     }
@@ -173,7 +124,7 @@ pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
         if preview.mode == Mode::Hidden {
             preview.mode = Mode::Shown;
         } else {
-            preview.clear();
+            preview.clear(preview.loader.kind());
             preview.mode = Mode::Hidden;
         }
         return Some(Flow::Redraw);
@@ -196,7 +147,7 @@ impl App {
     }
 
     pub fn preview_path(&self) -> Option<&Path> {
-        self.preview.target.as_ref().map(Target::path)
+        self.preview.loader.path()
     }
 
     pub fn preview_position(&self) -> PreviewPosition {
@@ -211,22 +162,16 @@ impl App {
     }
 
     pub fn preview_kind(&self) -> PreviewKind {
-        self.preview.kind
+        self.preview.loader.kind()
     }
 
     pub fn preview_content(&self) -> Option<&Content> {
-        self.preview.content()
+        self.preview.loader.content()
     }
 
     /// The pager still drawing the diff the preview waits on, once it is slow.
     pub fn preview_drawing(&self) -> Option<&str> {
-        match &self.preview.target {
-            Some(Target::Loading {
-                drawing: Some(pager),
-                ..
-            }) => Some(pager),
-            _ => None,
-        }
+        self.preview.loader.drawing()
     }
 
     /// Draws pictures through `picker`'s protocol. main.rs can ask the terminal only once it
@@ -237,12 +182,7 @@ impl App {
 
     /// The loaded picture's terminal image, which drawing resizes and encodes.
     pub fn preview_image(&mut self) -> Option<&mut StatefulProtocol> {
-        match &mut self.preview.target {
-            Some(Target::Loaded {
-                image: Some(image), ..
-            }) => Some(&mut image.0),
-            _ => None,
-        }
+        self.preview.image.as_mut().map(|image| &mut image.0)
     }
 
     pub fn preview_cursor(&self) -> usize {
@@ -253,26 +193,17 @@ impl App {
     /// keys on it, otherwise the line a caller asked `show_in_preview` for; `None` while the
     /// preview is hidden, shows another file or a diff, or only followed the tree cursor.
     pub(super) fn preview_line(&self, path: &Path) -> Option<NonZeroUsize> {
-        if self.preview.kind == PreviewKind::Diff {
+        let loader = &self.preview.loader;
+        if loader.kind() == PreviewKind::Diff || loader.path() != Some(path) {
             return None;
         }
-        match (self.preview.mode, &self.preview.target) {
-            (Mode::Hidden, _) => None,
-            (Mode::Active, Some(Target::Loaded { path: shown, .. })) if shown == path => {
+
+        match self.preview.mode {
+            Mode::Hidden => None,
+            Mode::Active if loader.content().is_some() => {
                 NonZeroUsize::new(self.preview_cursor() + 1)
             }
-            (
-                _,
-                Some(
-                    Target::Loaded {
-                        path: shown, line, ..
-                    }
-                    | Target::Loading {
-                        path: shown, line, ..
-                    },
-                ),
-            ) if shown == path => *line,
-            _ => None,
+            Mode::Shown | Mode::Active => loader.line(),
         }
     }
 
@@ -286,16 +217,22 @@ impl App {
         self.preview.view.set_height(rows, len);
     }
 
-    /// Records how many columns the preview's body is wide, which its jobs draw a diff to.
+    /// Records how many columns wide the body of the preview, or of inspect in its place, is,
+    /// which the jobs of both draw a diff to.
     pub fn set_preview_width(&mut self, columns: u16) {
         self.preview.width.store(columns, Ordering::Relaxed);
     }
 
-    /// Points the preview at the tree cursor's node, then hands over the job it waits on,
-    /// once; the loop calls it before each draw and submits the job to the `Previewer`.
+    /// Points inspect at the feed cursor's call while it is open, or else the preview at the
+    /// tree cursor's node, then hands over the job that view waits on, once; the loop calls it
+    /// before each draw and submits the job to the `Previewer`.
     pub fn take_preview_request(&mut self) -> Option<PreviewJob> {
+        if self.follow_feed() {
+            return self.inspect.diff.take_request();
+        }
+
         self.follow_cursor();
-        self.preview.request.take()
+        self.preview.loader.take_request()
     }
 
     /// Shows `path` in the preview with its cursor on `line`, centred, once the file loads.
@@ -305,39 +242,17 @@ impl App {
         if self.preview.mode == Mode::Hidden {
             self.preview.mode = Mode::Shown;
         }
-        if self.preview.kind == PreviewKind::Diff {
-            self.preview.kind = PreviewKind::File;
-            self.preview.clear();
+
+        let preview = &mut self.preview;
+        if preview.loader.kind() == PreviewKind::File && preview.loader.set_line(&path, line) {
+            if let (Some(line), Some(content)) = (line, preview.loader.content()) {
+                center_on(&mut preview.view, line, content.line_count());
+            }
+            return;
         }
 
-        match &mut self.preview.target {
-            Some(Target::Loaded {
-                path: shown,
-                line: shown_line,
-                content,
-                ..
-            }) if *shown == path => {
-                if let Some(line) = line {
-                    center_on(&mut self.preview.view, line, content.line_count());
-                    *shown_line = Some(line);
-                }
-                return;
-            }
-            Some(Target::Loading {
-                path: shown,
-                line: pending_line,
-                ..
-            }) if *shown == path => {
-                if line.is_some() {
-                    *pending_line = line;
-                }
-                return;
-            }
-            _ => {}
-        }
-
-        self.preview.clear();
-        self.request(path, PreviewKind::File, line);
+        preview.clear(PreviewKind::File);
+        preview.loader.request(path, line);
     }
 
     /// Shows the preview and moves the keys into it.
@@ -366,10 +281,11 @@ impl App {
         self.region_view(self.active_region())
     }
 
-    /// `region`'s view and its row count.
+    /// `region`'s view and its row count: inspect's, in the preview's place, while it is open.
     pub(super) fn region_view(&mut self, region: Region) -> (&mut View, usize) {
         match region {
             Region::Tree => (&mut self.view, self.rows.len()),
+            Region::Preview if self.inspected().is_some() => self.inspect_view(),
             Region::Preview => {
                 let len = self.preview_line_count();
                 (&mut self.preview.view, len)
@@ -402,8 +318,7 @@ impl App {
     /// load.
     fn show_node(&mut self, id: NodeId, kind: PreviewKind) {
         let path = self.tree.path(id);
-        self.preview.clear();
-        self.preview.kind = kind;
+        self.preview.clear(kind);
 
         let loads = match self.tree.node(id).kind() {
             Kind::File
@@ -418,117 +333,59 @@ impl App {
             } => false,
         };
         if kind == PreviewKind::Diff || loads {
-            self.request(path, kind, None);
+            self.preview.loader.request(path, None);
         } else {
-            self.preview.target = Some(Target::Named(path));
+            self.preview.loader.name(path);
         }
     }
 
-    /// Queues a `kind` job for `path` and waits on it, to put the cursor on `line`.
-    fn request(&mut self, path: PathBuf, kind: PreviewKind, line: Option<NonZeroUsize>) {
-        let cancel = CancelToken::new();
-        self.preview.request = Some(PreviewJob {
-            path: path.clone(),
-            kind,
-            width: Arc::clone(&self.preview.width),
-            reading: Reading::Open,
-            cancel: cancel.clone(),
-        });
-        self.preview.target = Some(Target::Loading {
-            path,
-            line,
-            cancel,
-            drawing: None,
-        });
-    }
-
-    /// Asks again for the diff on screen, which stays shown until the new one lands; says
-    /// whether it queued a job.
+    /// Asks again for the diff on screen, inspect's while it is open, which stays shown until
+    /// the new one lands; says whether it queued a job.
     pub(super) fn refresh_diff(&mut self) -> bool {
-        if self.preview.kind != PreviewKind::Diff {
-            return false;
+        if self.inspected().is_some() {
+            self.inspect.diff.refresh()
+        } else {
+            self.preview.loader.refresh()
         }
-        let Some(Target::Loaded { path, .. }) = &self.preview.target else {
-            return false;
-        };
-
-        let cancel = CancelToken::new();
-        self.preview.request = Some(PreviewJob {
-            path: path.clone(),
-            kind: PreviewKind::Diff,
-            width: Arc::clone(&self.preview.width),
-            reading: Reading::Refresh,
-            cancel: cancel.clone(),
-        });
-        if let Some(older) = self.preview.refreshing.replace(cancel) {
-            older.cancel();
-        }
-
-        true
     }
 
-    /// Shows a loaded file or diff when it is still the one the preview waits on, or the
-    /// refresh of the diff it shows; a stale result is dropped. A diff's slow pager is named
-    /// only while nothing else shows.
+    /// Shows a loaded file or diff wherever it is still waited on, or is the refresh of the
+    /// diff shown, in the preview, inspect or both; a stale result is dropped. A diff's slow
+    /// pager is named only while nothing else shows.
     pub(super) fn apply_preview(&mut self, done: PreviewDone) -> Flow {
-        if done.kind != self.preview.kind {
-            return Flow::Continue;
+        let inspect_applied = self.inspect.diff.apply(done.clone());
+        let preview_applied = self.preview.loader.apply(done);
+        self.place_preview(preview_applied);
+
+        if (inspect_applied, preview_applied) == (Applied::Dropped, Applied::Dropped) {
+            Flow::Continue
+        } else {
+            Flow::Redraw
         }
-        let content = match done.outcome {
-            Outcome::Drawing { pager } => {
-                return match &mut self.preview.target {
-                    Some(Target::Loading { path, drawing, .. }) if *path == done.path => {
-                        *drawing = Some(pager);
-                        Flow::Redraw
-                    }
-                    _ => Flow::Continue,
-                };
-            }
-            Outcome::Loaded(content) => content,
-        };
-        let (path, line, is_refresh) = match &self.preview.target {
-            Some(Target::Loading { path, line, .. }) => (path, *line, false),
-            Some(Target::Loaded { path, line, .. })
-                if self.preview.refreshing.is_some() && done.kind == PreviewKind::Diff =>
-            {
-                (path, *line, true)
-            }
-            _ => return Flow::Continue,
-        };
-        if *path != done.path {
-            return Flow::Continue;
+    }
+
+    /// Puts the preview's cursor where the content that just landed wants it, and makes a
+    /// picture's terminal image.
+    fn place_preview(&mut self, applied: Applied) {
+        let len = self.preview_line_count();
+        let preview = &mut self.preview;
+        match applied {
+            Applied::Dropped | Applied::Drawing => return,
+            Applied::Opened { line: Some(line) } => center_on(&mut preview.view, line, len),
+            Applied::Opened { line: None } => preview.view.move_to(0, len),
+            Applied::Refreshed => preview.view.move_to(preview.view.cursor(), len),
         }
 
-        let len = content.line_count();
-        if is_refresh {
-            let cursor = self.preview.view.cursor();
-            self.preview.view.move_to(cursor, len);
-        } else {
-            match line {
-                Some(line) => center_on(&mut self.preview.view, line, len),
-                None => self.preview.view.move_to(0, len),
-            }
-        }
-        let image = match &*content {
-            Content::Picture(picture) => Some(Box::new(ImageState(
-                self.preview
-                    .picker
-                    .new_resize_protocol(picture.image.clone()),
+        preview.image = match preview.loader.content() {
+            Some(Content::Picture(picture)) => Some(Box::new(ImageState(
+                preview.picker.new_resize_protocol(picture.image.clone()),
             ))),
             _ => None,
         };
-        self.preview.target = Some(Target::Loaded {
-            path: done.path,
-            line,
-            content,
-            image,
-        });
-
-        Flow::Redraw
     }
 
     fn preview_line_count(&self) -> usize {
-        self.preview.content().map_or(0, Content::line_count)
+        self.preview_content().map_or(0, Content::line_count)
     }
 }
 
@@ -544,7 +401,7 @@ pub(super) mod tests {
 
     use agent_filetree::git_status::GitRead;
     use agent_filetree::launch::Launch;
-    use agent_filetree::preview::Picture;
+    use agent_filetree::preview::{Outcome, Picture, Reading};
     use crossterm::event::Event;
     use image::DynamicImage;
     use ratatui::text::Line;
@@ -561,7 +418,7 @@ pub(super) mod tests {
         })
     }
 
-    fn done(path: PathBuf, count: usize) -> PreviewDone {
+    pub(in crate::app) fn done(path: PathBuf, count: usize) -> PreviewDone {
         PreviewDone {
             path,
             kind: PreviewKind::File,
@@ -569,7 +426,7 @@ pub(super) mod tests {
         }
     }
 
-    fn cursor_path(app: &App) -> PathBuf {
+    pub(in crate::app) fn cursor_path(app: &App) -> PathBuf {
         app.tree().path(app.rows()[app.cursor()].id)
     }
 
@@ -768,14 +625,14 @@ pub(super) mod tests {
         assert_eq!(launched_edit(&mut app), (path, None));
     }
 
-    fn diff_done(path: PathBuf, count: usize) -> PreviewDone {
+    pub(in crate::app) fn diff_done(path: PathBuf, count: usize) -> PreviewDone {
         PreviewDone {
             kind: PreviewKind::Diff,
             ..done(path, count)
         }
     }
 
-    fn diff_request(app: &mut App) -> PathBuf {
+    pub(in crate::app) fn diff_request(app: &mut App) -> PathBuf {
         let job = app.take_preview_request().expect("a request");
         assert_eq!(job.kind, PreviewKind::Diff);
         job.path

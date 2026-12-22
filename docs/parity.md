@@ -67,7 +67,7 @@ support is post-MVP ([EXC-2501](https://linear.app/macintacos/issue/EXC-2501)) (
 | **adapted** | F26 | Code and Markdown preview | **adapted** | EXC-2487 |
 | **adapted**: PNG and JPEG only | F27 | Image, video, PDF, Word preview | `<image>` in own pane / **adapted** | EXC-2489; post-MVP ([EXC-2522](https://linear.app/macintacos/issue/EXC-2522)) |
 | **deferred** | F28 | Treemap | **adapted** | post-MVP ([EXC-2502](https://linear.app/macintacos/issue/EXC-2502)) |
-| **adapted** | F29 | Diff | **adapted** | EXC-2488; post-MVP ([EXC-2504](https://linear.app/macintacos/issue/EXC-2504)) |
+| **adapted** | F29 | Diff | **adapted** | EXC-2488, [EXC-2617](https://linear.app/macintacos/issue/EXC-2617); post-MVP ([EXC-2504](https://linear.app/macintacos/issue/EXC-2504)) |
 | **done** | F30 | Open files, `t` shell | **same** | EXC-2493 |
 | **done** | F31 | Quick Look | **same** | EXC-2493 |
 | **adapted** | F32 | Guards | Same server part; RPC from client / **adapted** | EXC-2465, EXC-2491; post-MVP ([EXC-2585](https://linear.app/macintacos/issue/EXC-2585)) |

@@ -1,6 +1,6 @@
 ---
 source: crates/agent-filetree/src/ui/inspect.rs
-expression: "drawn(&[commit, end], 60, 14)"
+expression: "drawn(&[commit, end], 60, 15)"
 ---
 "+ @ committed a.rs ------------------------------- inspect +"
 "|tool     Bash - git                                       |"
@@ -14,5 +14,6 @@ expression: "drawn(&[commit, end], 60, 14)"
 "|outcome  succeeded                                        |"
 "|started  03:26:40 - 16m ago - took 1.2s                   |"
 "|agent    general-purpose - e5f60718                       |"
+"|-- diff now - a.rs --                                     |"
 "|                                                          |"
 "+----------------------------------------------------------+"

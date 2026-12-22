@@ -86,14 +86,21 @@ The `edit` and `write` tools show as `edited`, even for a new file. A patch that
 a file shows as `created`, and a patch or shell `rm` that only removes one as `deleted`. A
 patch that touches several files draws one feed line, naming one of them.
 
-1. Ask the agent to change notes.txt and to create src/lib.rs with its write tool. Look
-   for: an `edited` line for each, and a badge on both files and both names resting
-   yellow.
-2. Ask: "Delete notes.txt with rm." Look for: a `deleted` line, and notes.txt left as a
+1. Ask the agent to change notes.txt and to create src/lib.rs, 60 lines long, with its
+   write tool. Look for: an `edited` line for each, and a badge on both files and both
+   names resting yellow.
+2. In the companion, press `<C-w>j`, move to the `edited` line for src/lib.rs with `j` and
+   `k`, and press `<Space>`. Look for: the call's details, then a
+   `── diff now · src/lib.rs ──` rule heading the file's current git diff.
+3. Press `<C-d>` until the diff ends, then scroll back up with the wheel over inspect.
+   Look for: the details and the diff scrolling together, the bottom border's count of the
+   rows below gone at the end, and the feed's cursor staying put. Press `<Esc>` twice to
+   return to the tree.
+4. Ask: "Delete notes.txt with rm." Look for: a `deleted` line, and notes.txt left as a
    ghost row, its name red and struck through, with the deleted badge.
-3. With a model whose tools include `patch`, ask for a patch that only adds src/util.rs.
+5. With a model whose tools include `patch`, ask for a patch that only adds src/util.rs.
    Look for: a `created` line, and src/util.rs badged.
-4. Ask for one patch that changes both README.md and src/lib.rs. Look for: one feed line
+6. Ask for one patch that changes both README.md and src/lib.rs. Look for: one feed line
    naming one of them with `+1`, and both files badged.
 
 ## A shell commit and push

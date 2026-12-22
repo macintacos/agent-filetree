@@ -1,4 +1,4 @@
-//! Clicks and the wheel: what a mouse event does to the tree and the preview.
+//! Clicks and the wheel: what a mouse event does to the tree, the preview and inspect.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -16,7 +16,7 @@ use super::{App, Flow, clearing_notice};
 pub(super) struct Mouse {
     /// The tree area the last frame drew, which clicks and the wheel hit-test.
     tree: Rect,
-    /// The preview area the last frame drew, when it showed.
+    /// The area the last frame drew the preview in, or inspect in its place, when either showed.
     preview: Option<Rect>,
     /// The last plain click's row path and time; a second click on it within
     /// `DOUBLE_CLICK` opens it.
@@ -78,7 +78,8 @@ fn row_at(area: Rect, offset: usize, len: usize, at: Position) -> Option<usize> 
 }
 
 impl App {
-    /// Records the areas the tree and the preview were drawn in, for hit-testing.
+    /// Records the areas the tree and the preview, or inspect in its place, were drawn in, for
+    /// hit-testing.
     pub fn set_areas(&mut self, tree: Rect, preview: Option<Rect>) {
         self.mouse.tree = tree;
         self.mouse.preview = preview;

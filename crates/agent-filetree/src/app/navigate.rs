@@ -92,7 +92,8 @@ pub(super) const ACTIONS: &[&Action] = &[
 ];
 
 /// Performs `action` when it is one of this module's; movement applies `count` as a row
-/// count, and the tree actions ignore it.
+/// count, and the tree actions ignore it. While inspect is open, the half-page and scroll
+/// actions scroll it, and the rest still move the feed's cursor.
 pub(super) fn perform(
     app: &mut App,
     action: &Action,
@@ -101,7 +102,12 @@ pub(super) fn perform(
 ) -> Option<Flow> {
     let typed_count = count.map(NonZeroUsize::get);
     let step = typed_count.unwrap_or(1);
-    let (view, len) = app.active_view();
+    let scrolls = [&HALF_PAGE_DOWN, &HALF_PAGE_UP, &SCROLL_DOWN, &SCROLL_UP].contains(&action);
+    let (view, len) = if scrolls && app.inspected().is_some() {
+        app.inspect_view()
+    } else {
+        app.active_view()
+    };
     let half_page = typed_count.unwrap_or((view.height().get() / 2).max(1));
     let cursor = view.cursor();
     match action {

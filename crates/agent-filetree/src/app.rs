@@ -7,8 +7,10 @@ mod follow;
 mod git;
 mod grep;
 mod guard;
+mod inspect;
 mod jump;
 mod launch;
+mod loader;
 mod marks;
 mod mouse;
 mod navigate;
@@ -23,6 +25,7 @@ mod yank;
 pub use feed::{FEED_ONLY, Feed};
 pub use git::RepoView;
 pub use grep::{Grep, HitList};
+pub use inspect::{DiffBody, InspectDiff};
 pub use jump::Jump;
 pub use marks::{MAX_MARKS, Marks};
 pub use mouse::flow_for_mouse;
@@ -35,6 +38,7 @@ use std::collections::HashMap;
 use std::io;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use agent_filetree::follow::{ConnectionState, Followed};
@@ -92,6 +96,7 @@ pub struct App {
     pending: Pending,
     help_open: bool,
     preview: preview::PreviewState,
+    inspect: inspect::InspectState,
     feed: feed::FeedState,
     search: Search,
     grep: Grep,
@@ -136,6 +141,8 @@ struct Focused {
 
 impl App {
     pub fn new(tree: Tree, glyphs: GlyphSet, sections: Sections) -> Self {
+        // The preview and inspect draw in one place, so their diffs share its width.
+        let width = Arc::default();
         Self {
             rows: tree.visible_rows(),
             guards_request: Some(tree.root().to_path_buf()),
@@ -143,7 +150,8 @@ impl App {
             view: view::View::new(),
             pending: Pending::default(),
             help_open: false,
-            preview: preview::PreviewState::new(),
+            preview: preview::PreviewState::new(Arc::clone(&width)),
+            inspect: inspect::InspectState::new(width),
             feed: feed::FeedState::new(sections.feed.height),
             search: Search::default(),
             grep: Grep::default(),
