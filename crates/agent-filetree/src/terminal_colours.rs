@@ -1,9 +1,9 @@
 //! The terminal's own colours, asked for once at start-up, and a filter for the replies that
 //! come too late to be read.
 
-use std::mem;
 use std::os::fd::AsFd;
 use std::time::{Duration, Instant};
+use std::{io, mem};
 
 use anstyle_parse::{Params, Parser, Perform};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
@@ -37,17 +37,21 @@ pub fn request() -> String {
     format!("\x1b]10;?\x1b\\\x1b]11;?\x1b\\{}\x1b[c", slots.concat())
 }
 
-/// Reads the terminal's answer from `input` until its DA1 reply, for `limit` at most. `None`
+/// Reads the terminal's answer from `input` until its DA1 reply, for `timeout` at most. `None`
 /// unless every colour came.
 ///
 /// It reads the descriptor itself, because `Stdin`'s buffer would keep bytes from crossterm.
+///
+/// # Errors
+///
+/// When `input` can't be polled or read.
 pub fn read(
     input: impl AsFd,
-    limit: Duration,
+    timeout: Duration,
     now: impl Fn() -> Instant,
-) -> Option<TerminalColours> {
+) -> io::Result<Option<TerminalColours>> {
     let input = input.as_fd();
-    let deadline = now() + limit;
+    let deadline = now() + timeout;
     let mut answer = Answer::default();
     let mut buffer = [0; MAX_ANSWER];
     let mut room = MAX_ANSWER;
@@ -58,16 +62,28 @@ pub fn read(
             break;
         }
 
-        let timeout = PollTimeout::try_from(left).unwrap_or(PollTimeout::MAX);
-        match poll(&mut [PollFd::new(input, PollFlags::POLLIN)], timeout) {
+        let wait = PollTimeout::try_from(left).unwrap_or(PollTimeout::MAX);
+        let mut polled = [PollFd::new(input, PollFlags::POLLIN)];
+        match poll(&mut polled, wait) {
             Ok(0) | Err(Errno::EINTR) => continue,
             Ok(_) => {}
-            Err(_) => break,
+            Err(error) => return Err(error.into()),
+        }
+
+        // macOS can't poll `/dev/tty` and says so at once; a read would then block past the
+        // deadline.
+        let readable = PollFlags::POLLIN | PollFlags::POLLHUP;
+        if !polled[0]
+            .revents()
+            .is_some_and(|events| events.intersects(readable))
+        {
+            return Err(io::Error::other("the terminal can't be polled"));
         }
 
         match unistd::read(input, &mut buffer[..room]) {
             Err(Errno::EINTR) => {}
-            Ok(0) | Err(_) => break,
+            Err(error) => return Err(error.into()),
+            Ok(0) => break,
             Ok(count) => {
                 answer.feed(&buffer[..count]);
                 room -= count;
@@ -75,7 +91,7 @@ pub fn read(
         }
     }
 
-    answer.colours()
+    Ok(answer.colours())
 }
 
 /// The terminal's answer so far.
@@ -176,6 +192,7 @@ fn colour_reply(params: &[&[u8]]) -> Option<(Target, Rgb)> {
         [b"10", colour] => (Target::Foreground, colour),
         [b"11", colour] => (Target::Background, colour),
         [b"4", slot, colour] => {
+            // Not `parse`, which takes a leading `+`.
             let slot = (0..16).find(|n: &usize| n.to_string().as_bytes() == *slot)?;
             (Target::Slot(slot), colour)
         }
@@ -232,15 +249,18 @@ impl LateReplies {
         };
 
         let mut passed = Vec::new();
-        let next = self.stage.after(key).or_else(|| {
+        let mut next = self.stage.after(key);
+        if next.is_none() {
+            // No reply has this key here, so the held keys were the user's.
             passed.append(&mut self.held);
-            Stage::Outside.after(key)
-        });
+            next = Stage::Outside.after(key);
+        }
 
         self.stage = next.unwrap_or_default();
         match next {
             None => passed.push(event),
             Some(stage) if stage.holds_its_key() => self.held.push(event),
+            // The held keys were the reply's.
             Some(_) => self.held.clear(),
         }
 
@@ -277,7 +297,9 @@ enum Stage {
     Outside,
     /// After an `Esc` that may open either reply.
     Escape,
+    /// After `Alt+]`, or `Esc` then `]`.
     ColourOpening,
+    /// After `Esc` then `[`.
     Da1Opening,
     /// Inside a colour reply, this many keys after its opening.
     Colour(u8),
@@ -302,6 +324,8 @@ impl Stage {
             Self::Outside if (key.code, modifiers) == (KeyCode::Char(']'), KeyModifiers::ALT) => {
                 Some(Self::ColourOpening)
             }
+            // No `Alt+[`: crossterm drops a whole DA1 reply itself, so only a split one
+            // arrives as keys.
             Self::Outside => None,
 
             Self::Escape => match plain? {
@@ -309,6 +333,7 @@ impl Stage {
                 '[' => Some(Self::Da1Opening),
                 _ => None,
             },
+            // OSC 10, 11 or 4, as `request` asks.
             Self::ColourOpening => matches!(plain?, '1' | '4').then_some(Self::Colour(0)),
             Self::Da1Opening => (plain? == '?').then_some(Self::Da1(0)),
 
@@ -349,6 +374,7 @@ impl Stage {
 
 #[cfg(test)]
 mod tests {
+    use std::assert_matches;
     use std::cell::Cell;
     use std::io::Write;
 
@@ -421,7 +447,7 @@ mod tests {
 
             // The writer stays open and the clock still, so only DA1 can end the read.
             let start = Instant::now();
-            let colours = read(reader, Duration::from_secs(60), || start);
+            let colours = read(reader, Duration::from_secs(60), || start).unwrap();
 
             assert_eq!(colours, Some(full_colours()), "{end:?}");
         }
@@ -519,13 +545,13 @@ mod tests {
         let limit = Duration::from_millis(20);
 
         let (silent, _writer) = std::io::pipe().unwrap();
-        assert_eq!(read(silent, limit, Instant::now), None);
+        assert_eq!(read(silent, limit, Instant::now).unwrap(), None);
 
         let (late, mut writer) = std::io::pipe().unwrap();
         writer.write_all(full_answer(ST).as_bytes()).unwrap();
         let clock = Cell::new(Instant::now());
         let now = || clock.replace(clock.get() + limit);
-        assert_eq!(read(late, limit, now), None);
+        assert_eq!(read(late, limit, now).unwrap(), None);
     }
 
     #[test]
@@ -535,7 +561,7 @@ mod tests {
         writer.write_all(full_answer(ST).as_bytes()).unwrap();
 
         let start = Instant::now();
-        assert_eq!(read(reader, Duration::from_secs(60), || start), None);
+        assert_matches!(read(reader, Duration::from_secs(60), || start), Ok(None));
     }
 
     #[test]
@@ -544,7 +570,18 @@ mod tests {
         drop(writer);
 
         let start = Instant::now();
-        assert_eq!(read(reader, Duration::from_secs(60), || start), None);
+        assert_matches!(read(reader, Duration::from_secs(60), || start), Ok(None));
+    }
+
+    #[test]
+    fn a_failed_read_is_an_error() {
+        // A pipe's write end can't be read, and with the reader gone, polling it returns at once.
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+
+        let failed = read(writer, Duration::from_secs(5), Instant::now);
+
+        assert!(failed.is_err(), "{failed:?}");
     }
 
     fn key(code: KeyCode, modifiers: KeyModifiers) -> Event {
@@ -618,17 +655,13 @@ mod tests {
         let mut late = LateReplies::default();
         assert_eq!(filtered(&mut late, &[cut, "j"]), typed("j"));
 
-        let mut late = LateReplies::default();
-        assert_eq!(filtered(&mut late, &[cut]), []);
-        assert_eq!(late.patience(), Some(Duration::from_secs(1)));
-        assert_eq!(late.give_up(), []);
-        assert_eq!(filtered(&mut late, &["a"]), typed("a"));
-
-        let mut late = LateReplies::default();
-        assert_eq!(filtered(&mut late, &[cut, "\x1b"]), []);
-        assert_eq!(late.patience(), Some(Duration::from_secs(1)));
-        assert_eq!(late.give_up(), []);
-        assert_eq!(filtered(&mut late, &["a"]), typed("a"));
+        for chunks in [&[cut][..], &[cut, "\x1b"]] {
+            let mut late = LateReplies::default();
+            assert_eq!(filtered(&mut late, chunks), [], "{chunks:?}");
+            assert_eq!(late.patience(), Some(Duration::from_secs(1)), "{chunks:?}");
+            assert_eq!(late.give_up(), [], "{chunks:?}");
+            assert_eq!(filtered(&mut late, &["a"]), typed("a"), "{chunks:?}");
+        }
     }
 
     #[test]

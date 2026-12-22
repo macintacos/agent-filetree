@@ -494,11 +494,20 @@ pub struct CursorBand {
     slots: [Rgb; 16],
 }
 
+/// How far the band lies from the terminal's background toward its text colour, in percent.
+const BAND_PERCENT: u16 = 10;
+/// How far each step moves a colour toward the text colour, in percent.
+const STEP_PERCENT: usize = 2;
+/// The WCAG 2 AA contrast ratio for body text.
+const MIN_CONTRAST: f64 = 4.5;
+
 impl CursorBand {
+    /// The band is a tenth of the way from the terminal's background to its text colour, and
+    /// each slot is stepped until it reads on it.
     #[must_use]
     pub fn new(terminal: &TerminalColours) -> Self {
         let text = terminal.foreground;
-        let band = mix(terminal.background, text, 10);
+        let band = mix(terminal.background, text, BAND_PERCENT);
 
         Self {
             band,
@@ -507,16 +516,25 @@ impl CursorBand {
         }
     }
 
-    /// The band itself, as a background.
+    /// How text of `colour` draws on the band: bold, and never dim, which would take a stepped
+    /// colour back under 4.5:1.
     #[must_use]
-    pub fn background(&self) -> Color {
+    pub fn style(&self, colour: Color) -> Style {
+        Style::new()
+            .fg(self.text(colour))
+            .bg(self.background())
+            .add_modifier(Modifier::BOLD)
+            .remove_modifier(Modifier::DIM)
+    }
+
+    /// The band itself, as a background.
+    fn background(&self) -> Color {
         Color::from(self.band)
     }
 
     /// What text of `colour` draws in on the band. Indexed colours past 15 come back
     /// unchanged, because the terminal can redefine them and was not asked for them.
-    #[must_use]
-    pub fn text(&self, colour: Color) -> Color {
+    fn text(&self, colour: Color) -> Color {
         let slot = match colour {
             Color::Reset => return Color::from(self.text),
             Color::Rgb(red, green, blue) => {
@@ -550,9 +568,9 @@ impl CursorBand {
 /// `foreground` itself when no step does.
 fn readable(colour: Rgb, foreground: Rgb, band: Rgb) -> Rgb {
     (0..=100)
-        .step_by(2)
+        .step_by(STEP_PERCENT)
         .map(|percent| mix(colour, foreground, percent))
-        .find(|&step| contrast(step, band) >= 4.5)
+        .find(|&step| contrast(step, band) >= MIN_CONTRAST)
         .unwrap_or(foreground)
 }
 
@@ -561,6 +579,7 @@ fn mix(from: Rgb, to: Rgb, percent: u16) -> Rgb {
     std::array::from_fn(|channel| {
         let total = (100 - percent) * u16::from(from[channel]) + percent * u16::from(to[channel]);
         let (whole, rest) = (total / 100, total % 100);
+        // Half to even, to match the colours EXC-2623 lists.
         let round_up = rest > 50 || (rest == 50 && whole % 2 == 1);
 
         u8::try_from(whole + u16::from(round_up)).expect("a mix of two bytes should fit in a byte")
@@ -998,7 +1017,7 @@ mod tests {
             let Color::Rgb(red, green, blue) = band.text(Color::Reset) else {
                 panic!("default text should be an RGB colour on the band");
             };
-            assert!(contrast([red, green, blue], band.band) >= 4.5);
+            assert!(contrast([red, green, blue], band.band) >= MIN_CONTRAST);
         }
     }
 

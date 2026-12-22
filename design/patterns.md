@@ -15,8 +15,9 @@ text (size, lines and age while details are on, and the `+n -n` diff count), the
 status letter, and the badges at the row's right end. A badged row's icon and name, an
 instruction file's brain included, rest in its badge's colour, never dimmed, and a ghost
 row's name rests red and struck through; `resting` picks both, and `name_line` draws them.
-Folders take the default text colour, indent guides are muted, ignored rows are dimmed
-(one that rests in a colour dims only past its name), and a guarded row carries a lock.
+Folders take the default text colour, indent guides are muted, ignored rows are dimmed,
+except on the cursor band (one that rests in a colour dims only past its name), and a
+guarded row carries a lock.
 
 A touched row's icon and name ripple ([Touch motion](#touch-motion)).
 
@@ -139,7 +140,7 @@ however few rows match the filter. In a pane at least 60 columns wide, a row can
 label at its right edge, and the row's text is cut to leave two blank cells before the
 label. A narrower pane drops the labels. The cursor row is bold on the cursor band across
 its whole width, or reversed on a terminal that doesn't report its colours;
-`draw_cursor_row` in `ui.rs` draws it, as it does every view's.
+`draw_cursor_row` in `ui/cursor_row.rs` draws it, as it does every view's.
 
 `ui/help.rs` builds the `?` palette's rows from the keymap: the keys in the accent, what
 the action does in the default text colour, and its group as a muted label. The keys

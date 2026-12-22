@@ -6,8 +6,9 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Widget};
 
+use crate::ui::cursor_row::draw_cursor_row;
+use crate::ui::saturate;
 use crate::ui::search::PromptLine;
-use crate::ui::{draw_cursor_row, saturate};
 
 /// The narrowest palette that shows its rows' labels.
 const LABEL_MIN_WIDTH: u16 = 60;

@@ -93,7 +93,7 @@ mod tests {
     use super::*;
     use crate::app::{AppEvent, flow_for_event};
     use crate::test_fs;
-    use crate::ui::tests::{press, render_sized, typed};
+    use crate::ui::tests::{band_rows, press, render_sized, typed, van_helsing_band};
 
     const LABELS: [&str; 3] = ["~/code/agent-filetree", "~/code/rex", "/tmp/scratch"];
 
@@ -181,6 +181,15 @@ mod tests {
 
         // The folders start under the title row and the filter line.
         assert_eq!([2, 3, 4].map(highlighted_columns), [0, 60, 0]);
+    }
+
+    #[test]
+    fn the_selected_row_is_on_the_band() {
+        let mut app = ranked(&LABELS);
+        app.set_cursor_band(Some(van_helsing_band()));
+        press(&mut app, "<Down>");
+
+        assert_eq!(band_rows(&render_sized(&mut app, 60, 12), 0), [3]);
     }
 
     #[test]

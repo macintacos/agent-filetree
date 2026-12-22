@@ -142,7 +142,10 @@ companion, and the border keeps naming it there. Other files and folders still g
 the pager. A pager that failed runs again when you next open that diff or it changes.
 
 The pager reads the preview's width from `COLUMNS`, and runs again when you resize the
-terminal. The companion keeps the pager's text, colours and styles, and drops every other
+terminal. The companion keeps the pager's text, colours and styles, except on the cursor's
+line. There a soft band replaces the pager's background, and most text colours that would
+be hard to read on the band change. On a terminal that doesn't report its colours, that
+line shows the pager's colours in reverse video instead. The companion drops every other
 escape sequence, such as a hyperlink. While a slow pager runs, the preview shows its name,
 such as `delta…`, until the diff appears. The preview shows the first 1 MiB of a diff and
 of the pager's output.

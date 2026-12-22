@@ -362,9 +362,9 @@ The theme tokens live in the library's `src/theme.rs`: the palette, the glyph se
 glyph per activity kind, the badge glyphs, a colour per badge, the touched glyph and the
 ghost row's styles. Every view draws its colours and glyphs from them. `CursorBand`, also
 there, works out a cursor row's background and text colours from the terminal's own; `App`
-holds it, and `ui::draw_cursor_row` draws every view's cursor row with it, or in reverse
-video when there is none. The tree view, `src/ui/tree_view.rs`, draws only the rows on
-screen, so a large tree scrolls at the same cost as a small one.
+holds it, and `draw_cursor_row` in `src/ui/cursor_row.rs` draws every view's cursor row
+with it, or in reverse video when there is none. The tree view, `src/ui/tree_view.rs`,
+draws only the rows on screen, so a large tree scrolls at the same cost as a small one.
 
 `ui::draw` hands the tree view the shown family's badges (`App::shown_family`), and the
 view adds a rightmost Badge column and draws a badged row's icon and name in its badge's

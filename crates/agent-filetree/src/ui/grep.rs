@@ -126,7 +126,7 @@ mod tests {
     use super::*;
     use crate::app::{AppEvent, flow_for_event};
     use crate::test_fs::{self, ROOT};
-    use crate::ui::tests::{press, render_sized, typed};
+    use crate::ui::tests::{band_rows, press, render_sized, typed, van_helsing_band};
 
     /// Text that sets the terminal's title when it is not drawn inert.
     const HOSTILE: &str = "evil\x1b]0;x\x07";
@@ -207,6 +207,10 @@ mod tests {
                 .collect()
         };
         assert_eq!(reversed_rows(&terminal), [3]);
+
+        app.set_cursor_band(Some(van_helsing_band()));
+        assert_eq!(band_rows(&draw(&mut app), 0), [3]);
+        app.set_cursor_band(None);
 
         press(&mut app, "/");
 

@@ -1,5 +1,6 @@
 //! Rendering the companion's regions.
 
+mod cursor_row;
 mod feed;
 mod grep;
 mod help;
@@ -25,11 +26,9 @@ use agent_filetree::guards::{Change, GuardError};
 use agent_filetree::keymap::Keymap;
 use agent_filetree::opencode::{ContextError, TESTED_VERSION};
 use agent_filetree::preview::PreviewPosition;
-use agent_filetree::theme::{self, CursorBand, Glyphs};
+use agent_filetree::theme::{self, Glyphs};
 use ratatui::Frame;
-use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui_image::{FilterType, Resize, StatefulImage};
@@ -40,24 +39,6 @@ use crate::ui::inspect::InspectView;
 use crate::ui::preview_view::PreviewView;
 use crate::ui::search::PromptLine;
 use crate::ui::tree_view::TreeView;
-
-/// Marks `area` as the cursor's row: bold on `band`, or in reverse video without one.
-fn draw_cursor_row(buf: &mut Buffer, area: Rect, band: Option<&CursorBand>) {
-    for position in area.positions() {
-        let cell = &mut buf[position];
-        let Some(band) = band else {
-            // Toggled, so text already in reverse video reads as a gap in the bar.
-            cell.modifier ^= theme::CURSOR_ROW.add_modifier;
-            continue;
-        };
-
-        cell.bg = band.background();
-        cell.fg = band.text(cell.fg);
-        cell.modifier.insert(Modifier::BOLD);
-        // Dimmed, a colour stepped to read on the band would stop reading.
-        cell.modifier.remove(Modifier::DIM);
-    }
-}
 
 /// Draws every region of the companion; `now` dates the ages they show.
 ///
@@ -706,6 +687,14 @@ mod tests {
         })
     }
 
+    /// The rows of `terminal` on [`van_helsing_band`] at column `x`.
+    pub(super) fn band_rows(terminal: &Terminal<TestBackend>, x: u16) -> Vec<u16> {
+        let buffer = terminal.backend().buffer();
+        (0..buffer.area.height)
+            .filter(|&y| buffer[(x, y)].bg == Color::Rgb(0x23, 0x24, 0x26))
+            .collect()
+    }
+
     pub(super) fn press(app: &mut App, keys: &str) {
         if keys.is_empty() {
             return;
@@ -834,6 +823,30 @@ mod tests {
             })),
         };
         flow_for_event(app, AppEvent::Previewed(done), &test_fs::fixture_fs());
+    }
+
+    #[test]
+    fn the_feeds_cursor_row_is_on_the_band() {
+        let mut app = app_with_an_edit("<C-w>j");
+        app.set_cursor_band(Some(van_helsing_band()));
+
+        let terminal = render_sized(&mut app, 60, 12);
+
+        // The tree's cursor row, then the feed's one line, under its title rule.
+        assert_eq!(band_rows(&terminal, 0), [1, 7]);
+    }
+
+    #[test]
+    fn the_previews_cursor_row_is_on_the_band() {
+        let mut app = app_with_an_edit("Pd");
+        land_diff(&mut app, 3);
+        press(&mut app, "<Tab>j");
+        app.set_cursor_band(Some(van_helsing_band()));
+
+        let terminal = render_sized(&mut app, 100, 16);
+
+        // A column of the preview, beside the tree: its second line, under the border.
+        assert_eq!(band_rows(&terminal, 60), [3]);
     }
 
     #[test]

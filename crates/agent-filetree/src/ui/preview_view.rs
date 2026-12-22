@@ -10,7 +10,7 @@ use ratatui::style::Style;
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Widget};
 
-use crate::ui::draw_cursor_row;
+use crate::ui::cursor_row::draw_cursor_row;
 use crate::ui::tree_view::format_size;
 
 /// The fewest columns the line numbers take, so short files keep a steady gutter.

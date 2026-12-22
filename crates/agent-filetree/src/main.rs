@@ -57,7 +57,7 @@ const GIT_POLL: Duration = Duration::from_secs(5);
 /// history item.
 const CONTEXT_DEBOUNCE: Duration = Duration::from_secs(1);
 /// How long the terminal has to report its colours.
-const COLOUR_QUERY_LIMIT: Duration = Duration::from_millis(200);
+const COLOUR_QUERY_TIMEOUT: Duration = Duration::from_millis(200);
 /// How long the terminal has to say which image protocol it speaks.
 const IMAGE_QUERY_TIMEOUT_MS: i32 = 500;
 
@@ -382,6 +382,7 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, stores: Stores) -> anyhow
     let result = runtime.block_on(event_loop::run(
         &mut terminal,
         app,
+        // Unasked terminals get the filter too; it only delays Esc and Alt+] by 20 ms.
         event_loop::spawn_input(colours.is_none().then(LateReplies::default)),
         &mut events,
         &mut producers,
@@ -425,9 +426,9 @@ fn diff_config(git_pager: Option<String>) -> DiffConfig {
     }
 }
 
-/// Asks the terminal for its colours. `None` when it doesn't give them all in
-/// [`COLOUR_QUERY_LIMIT`], and, without asking, when there is no terminal to ask or crossterm
-/// writes no colours.
+/// Asks the terminal for its colours. `None` when it doesn't give them all in time. It isn't
+/// asked when stdin or stdout isn't a terminal, or under `NO_COLOR`, when crossterm writes no
+/// colours.
 fn query_terminal_colours() -> Option<TerminalColours> {
     let mut stdout = io::stdout();
     if !io::stdin().is_terminal()
@@ -446,10 +447,16 @@ fn query_terminal_colours() -> Option<TerminalColours> {
         return None;
     }
 
-    let colours = terminal_colours::read(io::stdin(), COLOUR_QUERY_LIMIT, Instant::now);
-    tracing::info!(answered = colours.is_some(), "terminal colours");
-
-    colours
+    match terminal_colours::read(io::stdin(), COLOUR_QUERY_TIMEOUT, Instant::now) {
+        Ok(colours) => {
+            tracing::info!(answered = colours.is_some(), "terminal colours");
+            colours
+        }
+        Err(error) => {
+            tracing::warn!(%error, "terminal colours not read");
+            None
+        }
+    }
 }
 
 /// Asks the terminal which image protocol it speaks, falling back to half-blocks.

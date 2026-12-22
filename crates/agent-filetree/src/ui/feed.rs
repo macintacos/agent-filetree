@@ -14,10 +14,11 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Widget;
 
+use super::cursor_row::draw_cursor_row;
 use super::jump::fit;
 use super::lanes::{Lanes, Rail};
 use super::tree_view::format_age;
-use super::{draw_cursor_row, printable, saturate};
+use super::{printable, saturate};
 
 /// The widest age, such as `16m`.
 const AGE_WIDTH: usize = 3;

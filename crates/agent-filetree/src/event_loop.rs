@@ -233,31 +233,41 @@ pub fn spawn_input(
     let (sender, mut input) = mpsc::channel(16);
     std::thread::spawn(move || match late_replies {
         None => while sender.blocking_send(event::read()).is_ok() {},
-        Some(mut late_replies) => loop {
-            let sent = match read_filtered(&mut late_replies) {
-                Ok(events) => events
-                    .into_iter()
-                    .try_for_each(|event| sender.blocking_send(Ok(event))),
-                Err(error) => sender.blocking_send(Err(error)),
-            };
-            if sent.is_err() {
-                return;
-            }
-        },
+        Some(late_replies) => send_filtered(&sender, late_replies),
     });
 
     futures_util::stream::poll_fn(move |cx| input.poll_recv(cx))
 }
 
-/// The events `late_replies` lets through once the next one arrives, or its patience runs out.
-fn read_filtered(late_replies: &mut LateReplies) -> io::Result<Vec<Event>> {
+/// Sends the input `late_replies` lets through until the receiver is gone.
+fn send_filtered(sender: &mpsc::Sender<io::Result<Event>>, mut late_replies: LateReplies) {
+    loop {
+        let sent = match next_events(&mut late_replies, event::poll, event::read) {
+            Ok(events) => events
+                .into_iter()
+                .try_for_each(|event| sender.blocking_send(Ok(event))),
+            Err(error) => sender.blocking_send(Err(error)),
+        };
+        if sent.is_err() {
+            return;
+        }
+    }
+}
+
+/// The events `late_replies` lets through once `read` returns the next one, or once `poll`
+/// says its patience ran out.
+fn next_events(
+    late_replies: &mut LateReplies,
+    poll: impl FnOnce(Duration) -> io::Result<bool>,
+    read: impl FnOnce() -> io::Result<Event>,
+) -> io::Result<Vec<Event>> {
     if let Some(wait) = late_replies.patience()
-        && !event::poll(wait)?
+        && !poll(wait)?
     {
         return Ok(late_replies.give_up());
     }
 
-    Ok(late_replies.filter(event::read()?))
+    Ok(late_replies.filter(read()?))
 }
 
 /// Registers SIGTERM and SIGHUP handlers now, then sends `Terminated` when either arrives.
@@ -446,7 +456,9 @@ mod tests {
 
     use agent_filetree::preview::{Content, Outcome, PreviewDone, PreviewKind};
     use agent_filetree::search::Found;
+    use agent_filetree::terminal_colours::LateReplies;
     use agent_filetree::tree::ScanDone;
+    use crossterm::event::{Event, KeyCode, KeyEvent};
     use nix::pty::openpty;
     use tokio::sync::mpsc;
     use tokio::task::JoinSet;
@@ -455,7 +467,7 @@ mod tests {
     use agent_filetree_core::Agent;
     use tokio::sync::watch;
 
-    use super::{ContextSinks, forward, hung_up, spawn_scan_results};
+    use super::{ContextSinks, forward, hung_up, next_events, spawn_scan_results};
     use crate::app::AppEvent;
 
     struct Rig {
@@ -518,6 +530,26 @@ mod tests {
 
         rig.sinks.show(Some("a"));
         assert!(!rig.shown.has_changed().unwrap());
+    }
+
+    #[test]
+    fn a_held_escape_comes_back_when_no_key_follows() {
+        let escape = Event::Key(KeyEvent::from(KeyCode::Esc));
+        let mut late_replies = LateReplies::default();
+
+        let held = next_events(
+            &mut late_replies,
+            |_| panic!("nothing is held yet, so there is nothing to wait for"),
+            || Ok(escape.clone()),
+        );
+        assert_eq!(held.unwrap(), []);
+
+        let given_back = next_events(
+            &mut late_replies,
+            |_| Ok(false),
+            || panic!("a read would block until the next key"),
+        );
+        assert_eq!(given_back.unwrap(), [escape]);
     }
 
     #[tokio::test]

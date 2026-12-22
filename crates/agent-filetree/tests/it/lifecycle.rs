@@ -325,6 +325,7 @@ fn a_late_colour_reply_presses_no_key() {
 
     companion.press(b"\x1b]11;rgb:0b0b/0d0d/0f0f\x1b\\");
     companion.press(b"\x1b]11;rgb:0b0b/0d0d/0f0f\x07");
+    // Read as keys, the reply's `/` would open the search, which would take the `q`.
     companion.press(b"q");
 
     let status = companion.wait_for_exit(Duration::from_secs(2));

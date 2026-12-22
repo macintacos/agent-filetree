@@ -18,7 +18,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Widget;
 
 use crate::app::{Marks, RepoView, ripple_of};
-use crate::ui::{draw_cursor_row, printable};
+use crate::ui::cursor_row::draw_cursor_row;
+use crate::ui::printable;
 
 /// Draws `rows[offset..]` that fit the area, highlighting `cursor`.
 #[derive(Debug)]
@@ -1024,7 +1025,7 @@ mod tests {
     }
 
     /// The text of row `y` drawn in [`theme::SEARCH_MATCH`]'s reverse video. `y` must not be
-    /// the cursor's row, which draws reversed.
+    /// the cursor's row, which draws reversed without a band.
     fn highlighted(buffer: &Buffer, y: u16) -> String {
         (0..buffer.area.width)
             .map(|x| &buffer[(x, y)])
