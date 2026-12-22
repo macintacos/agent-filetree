@@ -186,7 +186,7 @@ The palette opens on the list. There:
   `<C-p>`, also move a row, unless you bind them to an action.
 - `/` starts typing in the filter line.
 - `<CR>` closes the palette and runs the action under the cursor, as its key would. It
-  takes no count: running an action drops any digits typed before it.
+  takes no count: it always drops any digits or keys typed before it.
 - `?`, `q`, `<C-c>`, `<C-x>d` or `<Esc>` closes the palette. After typed keys or a count,
   `<Esc>` only cancels them.
 - Every other key does nothing.

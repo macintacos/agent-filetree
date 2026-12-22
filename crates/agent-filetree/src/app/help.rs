@@ -136,7 +136,7 @@ fn type_in_filter(app: &mut App, key: &KeyEvent) -> Flow {
 /// `<Up>`, `<C-n>` and `<C-p>` move where the keymap has no use for them.
 fn type_in_list(app: &mut App, key: &KeyEvent) -> Flow {
     if key.code == KeyCode::Esc && app.pending.is_empty() {
-        app.close_help();
+        app.help = None;
         return Flow::Redraw;
     }
 
@@ -149,7 +149,7 @@ fn type_in_list(app: &mut App, key: &KeyEvent) -> Flow {
 
     let changed = match fired {
         Some(Fired { action, .. }) if action == &HELP || action == &QUIT => {
-            app.close_help();
+            app.help = None;
             true
         }
         Some(Fired { action, .. }) if action == &SEARCH => {
@@ -183,13 +183,16 @@ fn step(view: &mut View, len: usize, key: &KeyEvent) -> bool {
 }
 
 /// Closes the palette and performs the entry under its cursor as its key would, except that
-/// `quit` always quits; does nothing when no entry matches or the entry can't run here.
+/// `quit` always quits; when no entry matches or the entry can't run here, only drops a count or
+/// a half-typed chord.
 fn run_picked(app: &mut App, fs: &impl Fs) -> Flow {
+    app.pending = Pending::default();
+
     let Some(action) = app.picked().filter(|action| app.can_run(action)) else {
         return Flow::Continue;
     };
 
-    app.close_help();
+    app.help = None;
     let flow = match action {
         a if a == &HELP => Flow::Redraw,
         a if a == &QUIT => app.perform(action, None, fs),
@@ -241,12 +244,6 @@ impl App {
         let help = self.help.as_ref()?;
         let entries = help.matching(&self.sections.keymap);
         entries.get(help.cursor()).map(|entry| entry.action)
-    }
-
-    /// Closes the palette, dropping a count or a chord half typed in it.
-    fn close_help(&mut self) {
-        self.help = None;
-        self.pending = Pending::default();
     }
 }
 
@@ -447,6 +444,12 @@ mod tests {
             let mut app = app();
             assert_eq!(run_entry(&mut app, name, &fs), Flow::Continue, "{name}");
             assert!(app.is_help_open(), "{name}");
+
+            let row = position(&app).0;
+            feed(&mut app, "g<CR>g", &fs);
+            assert_eq!(position(&app).0, row, "{name}");
+            feed(&mut app, "5<CR>k", &fs);
+            assert_eq!(position(&app).0, row - 1, "{name}");
         }
 
         let mut app = app();
