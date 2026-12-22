@@ -592,15 +592,15 @@ mod tests {
     fn a_cut_off_calls_glyph_takes_the_badge_its_line_kept() {
         let mut edit = call("1", Kind::Write, Phase::Started);
         edit.paths = at("src/app.rs");
-        let mut events_lost = folded(&[edit.clone()]);
-        events_lost.events_lost(edit.agent);
-        let mut turn_ended = folded(&[edit]);
-        turn_ended.turn_ended("ses_a", AT);
+        let mut after_gap = folded(&[edit.clone()]);
+        after_gap.events_lost(edit.agent);
+        let mut after_turn_end = folded(&[edit]);
+        after_turn_end.turn_ended("ses_a", AT);
 
-        let glyph = |store| draw(store, None, 64, 2).backend().buffer()[(4, 1)].fg;
+        let glyph_color = |store| draw(store, None, 64, 2).backend().buffer()[(4, 1)].fg;
 
-        assert_eq!(glyph(&events_lost), theme::badge_color(Badge::Edited));
-        assert_eq!(glyph(&turn_ended), Color::Reset);
+        assert_eq!(glyph_color(&after_gap), theme::badge_color(Badge::Edited));
+        assert_eq!(glyph_color(&after_turn_end), Color::Reset);
     }
 
     #[test]
