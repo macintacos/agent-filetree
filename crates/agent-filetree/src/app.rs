@@ -484,9 +484,10 @@ pub enum Flow {
     Quit,
 }
 
-/// A key press clears the hovered toggle's tip and the notice, and goes to `flow_for_key`; a
-/// resize redraws, asking again for a shown diff its pager drew to the old width; anything else,
-/// mouse events included (the loop sends those to `flow_for_mouse`), is ignored.
+/// A key press clears the hovered toggle's tip and the notice, and goes to `flow_for_key`; losing
+/// focus clears the tip alone; a resize redraws, asking again for a shown diff its pager drew to
+/// the old width; anything else, mouse events included (the loop sends those to
+/// `flow_for_mouse`), is ignored.
 pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
     match input {
         Event::Key(key) if key.kind == KeyEventKind::Press => {
@@ -496,6 +497,7 @@ pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
                 flow => flow,
             }
         }
+        Event::FocusLost => app.move_pointer(None),
         Event::Resize(..) => {
             app.refresh_diff();
             Flow::Redraw

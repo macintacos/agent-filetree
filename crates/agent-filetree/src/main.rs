@@ -35,12 +35,15 @@ use agent_filetree::{claude, commits, follow, opencode, settings, terminal_colou
 use agent_filetree_core::Agent;
 use anyhow::Context;
 use clap::Parser;
-use crossterm::event::{DisableMouseCapture, EnableMouseCapture};
+use crossterm::event::{
+    DisableFocusChange, DisableMouseCapture, EnableFocusChange, EnableMouseCapture,
+};
 use crossterm::execute;
 use crossterm::style::Colored;
 use futures_util::future::FutureExt;
 use jiff::tz::TimeZone;
 use nix::unistd::Pid;
+use ratatui::DefaultTerminal;
 use ratatui_image::picker::Picker;
 use ratatui_image::picker::cap_parser::QueryStdioOptions;
 use tokio::sync::mpsc;
@@ -367,9 +370,12 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, stores: Stores) -> anyhow
     app.set_image_picker(query_image_picker());
 
     app.set_time_zone(system_time_zone());
-    // ponytail: crossterm turns on any-motion tracking, so every move wakes the loop; enable only ?1000h/?1006h by hand if that costs.
-    if let Err(error) = execute!(terminal.backend_mut(), EnableMouseCapture) {
-        tracing::warn!(%error, "mouse capture not enabled");
+    if let Err(error) = execute!(
+        terminal.backend_mut(),
+        EnableMouseCapture,
+        EnableFocusChange
+    ) {
+        tracing::warn!(%error, "mouse capture and focus reporting not enabled");
     }
 
     // Lets tests/it/lifecycle.rs force a panic while the terminal is raw.
@@ -389,14 +395,7 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, stores: Stores) -> anyhow
         &mut workers,
     ));
 
-    if let Err(error) = execute!(terminal.backend_mut(), DisableMouseCapture)
-        .and(terminal.show_cursor())
-        .and(ratatui::try_restore())
-    {
-        tracing::debug!(%error, "terminal not restored");
-    }
-    // Terminal's Drop re-shows a cursor it still thinks hidden and eprintln!s on failure, which panics on a dead tty.
-    std::mem::forget(terminal);
+    restore_terminal(terminal);
 
     if app.quit_by_user()
         && let Some(pane) = &cli.pane
@@ -405,6 +404,22 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, stores: Stores) -> anyhow
     }
 
     result
+}
+
+/// Gives the shell its terminal back on a normal exit; `logging::log_panics` does it on a panic.
+fn restore_terminal(mut terminal: DefaultTerminal) {
+    if let Err(error) = execute!(
+        terminal.backend_mut(),
+        DisableFocusChange,
+        DisableMouseCapture
+    )
+    .and(terminal.show_cursor())
+    .and(ratatui::try_restore())
+    {
+        tracing::debug!(%error, "terminal not restored");
+    }
+    // Terminal's Drop re-shows a cursor it still thinks hidden and eprintln!s on failure, which panics on a dead tty.
+    std::mem::forget(terminal);
 }
 
 /// Starts the git worker and forwards its reads into the loop's events.

@@ -1694,19 +1694,37 @@ mod tests {
         ];
 
         for (name, clear) in clears {
-            let mut app = in_repo(Head::Branch("main".into()), None, 0);
-            let branch_row = row_text(&render_at(&mut app, 84), 1);
-            hover_toggle(&mut app, Toggle::Folds);
-            assert_ne!(row_text(&render_at(&mut app, 84), 1), branch_row, "{name}");
-
-            assert_eq!(clear(&mut app), Flow::Redraw, "{name}");
-
-            assert_eq!(row_text(&render_at(&mut app, 84), 1), branch_row, "{name}");
+            assert_clears_tip(name, clear);
         }
 
         let mut app = typed("");
         render_at(&mut app, 84);
         assert_eq!(press_key(&mut app, KeyCode::F(12)), Flow::Continue);
+    }
+
+    #[test]
+    fn a_tip_clears_when_the_pane_loses_focus() {
+        let lose_focus =
+            |app: &mut App| flow_for_input(app, &Event::FocusLost, &test_fs::fixture_fs());
+
+        assert_clears_tip("focus loss", lose_focus);
+
+        let mut app = typed("");
+        render_at(&mut app, 84);
+        assert_eq!(lose_focus(&mut app), Flow::Continue);
+    }
+
+    /// Asserts that `clear` takes a shown tip away and brings back the branch row it covered.
+    #[track_caller]
+    fn assert_clears_tip(name: &str, clear: impl Fn(&mut App) -> Flow) {
+        let mut app = in_repo(Head::Branch("main".into()), None, 0);
+        let branch_row = row_text(&render_at(&mut app, 84), 1);
+        hover_toggle(&mut app, Toggle::Folds);
+        assert_ne!(row_text(&render_at(&mut app, 84), 1), branch_row, "{name}");
+
+        assert_eq!(clear(&mut app), Flow::Redraw, "{name}");
+
+        assert_eq!(row_text(&render_at(&mut app, 84), 1), branch_row, "{name}");
     }
 
     #[test]

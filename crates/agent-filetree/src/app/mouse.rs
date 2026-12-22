@@ -22,7 +22,8 @@ pub(super) struct Mouse {
     preview: Option<Rect>,
     /// The area the last frame drew the title row's toggles in.
     toggles: Rect,
-    /// Where the pointer last moved to; `None` until it moves again after a key press.
+    /// Where the pointer last moved to; `None` until it moves again after a key press or a focus
+    /// loss.
     pointer: Option<Position>,
     /// The last plain click's row path and time; a second click on it within
     /// `DOUBLE_CLICK` opens it.

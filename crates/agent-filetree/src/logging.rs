@@ -50,7 +50,11 @@ pub fn log_panics() {
             location = info.location().map(tracing::field::display),
             "panicked"
         );
-        let _ = crossterm::execute!(std::io::stdout(), crossterm::event::DisableMouseCapture);
+        let _ = crossterm::execute!(
+            std::io::stdout(),
+            crossterm::event::DisableFocusChange,
+            crossterm::event::DisableMouseCapture
+        );
         let _ = ratatui::try_restore();
         default_hook(info);
     }));
