@@ -250,6 +250,18 @@ fn verb_style(outcome: &Outcome) -> Style {
     }
 }
 
+/// The kind glyph's style: working while the call runs, error when denied or failed, else
+/// the colour of the badge the call left.
+fn glyph_style(line: &FeedLine) -> Style {
+    match line.outcome {
+        Outcome::InProgress => Style::new().fg(theme::WORKING),
+        Outcome::Denied { .. } | Outcome::Failed { .. } => theme::ERROR,
+        Outcome::Succeeded | Outcome::Unknown => line.badge.map_or(Style::new(), |badge| {
+            Style::new().fg(theme::badge_color(badge))
+        }),
+    }
+}
+
 /// A denied call's reason or a failed call's error, first line only.
 fn reason(outcome: &Outcome) -> Option<String> {
     let text = match outcome {
@@ -284,10 +296,7 @@ fn feed_line(line: &FeedLine, context: LineContext, width: usize) -> Line<'stati
     let style = verb_style(&line.outcome);
     let mut spans = vec![
         Span::styled(format!("{age:>3} "), theme::MUTED),
-        Span::styled(
-            glyphs.kind(line.kind),
-            Style::new().fg(theme::activity_color(line.kind)),
-        ),
+        Span::styled(glyphs.kind(line.kind), glyph_style(line)),
         Span::raw(" "),
         Span::styled(format!("{:<VERB_WIDTH$}", verb(line)), style),
     ];
@@ -412,7 +421,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use agent_filetree::theme::{self, GlyphSet};
-    use agent_filetree_core::{Activity, GitAction, Kind, Phase, Store, WriteKind};
+    use agent_filetree_core::{Activity, Badge, GitAction, Kind, Phase, Store, WriteKind};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::style::{Modifier, Style};
@@ -548,7 +557,38 @@ mod tests {
     fn draws_every_verb() {
         let terminal = render(&every_verb(), 64, 11);
 
-        insta::assert_snapshot!(terminal.backend());
+        insta::assert_snapshot!(format!("{:?}", terminal.backend().buffer()));
+    }
+
+    #[test]
+    fn a_running_lines_glyph_is_working_and_its_age_is_pending() {
+        let mut edit = call("1", Kind::Write, Phase::Started);
+        edit.write_kind = Some(WriteKind::Modified);
+        edit.paths = at("src/app.rs");
+        let search = call("2", Kind::Search, Phase::Started);
+
+        for running in [edit, search] {
+            let terminal = render(&[running], 64, 2);
+
+            let buffer = terminal.backend().buffer();
+            assert_eq!(buffer[(2, 1)].symbol(), GlyphSet::Text.glyphs().pending);
+            assert_eq!(buffer[(4, 1)].fg, theme::WORKING);
+        }
+    }
+
+    #[test]
+    fn a_shell_writes_glyph_takes_its_badges_colour() {
+        let mut ran = call("1", Kind::Shell, Phase::Started);
+        ran.commands = vec!["rm foo".into()];
+        let mut effect = call("1", Kind::Write, Phase::Succeeded);
+        effect.write_kind = Some(WriteKind::Deleted);
+        effect.paths = at("foo");
+
+        let terminal = render(&[ran, effect], 64, 2);
+
+        let glyph = &terminal.backend().buffer()[(4, 1)];
+        assert_eq!(glyph.symbol(), GlyphSet::Text.glyphs().kind(Kind::Shell));
+        assert_eq!(glyph.fg, theme::badge_color(Badge::Deleted));
     }
 
     #[test]
