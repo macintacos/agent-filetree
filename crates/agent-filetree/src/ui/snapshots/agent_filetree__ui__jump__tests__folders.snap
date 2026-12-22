@@ -1,0 +1,16 @@
+---
+source: crates/agent-filetree/src/ui/jump.rs
+expression: "draw_frame(&LABELS, 1, 60, 12).backend()"
+---
+"agent-filetree                                              "
+"zi                                            recent folders"
+" + ~/code/agent-filetree                                    "
+" + ~/code/rex                                               "
+" + /tmp/scratch                                             "
+"                                                            "
+"                                                            "
+"                                                            "
+"                                                            "
+"                                                            "
+"                                                            "
+"?                                                           "

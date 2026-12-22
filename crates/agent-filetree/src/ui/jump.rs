@@ -1,75 +1,52 @@
-//! The `zi` picker: recent folders in a bordered box, the selected one highlighted.
+//! The `zi` palette's rows: the recent folders its filter finds, or why there are none.
 
 use std::ffi::OsStr;
 
 use agent_filetree::theme::{self, Glyphs};
-use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Clear, Widget};
 
-use super::{overlay_area, overlay_block};
 use crate::app::Jump;
+use crate::ui::palette::{self, Palette, Row};
+use crate::ui::printable;
+use crate::ui::search::PromptLine;
 
-const TITLE: &str = " Recent folders ";
-const HINT: &str = " <CR> jump  <Esc> close ";
+/// The `zi` palette over `area`: the filter, then the matching folders from `jump`'s offset on.
+pub(super) fn palette<'a>(glyphs: &Glyphs, jump: &'a Jump, area: Rect) -> Palette<'a> {
+    let rows: Vec<Row> = jump
+        .matching()
+        .skip(jump.offset())
+        .take(palette::list_height(area))
+        .map(|folder| {
+            let label = printable(OsStr::new(&folder.label));
+            Row {
+                line: row_line(glyphs, &label, usize::from(area.width)),
+                label: Span::raw(""),
+            }
+        })
+        .collect();
 
-/// Draws `jump`'s folders in a bordered box centred over the area it draws on, sized to its
-/// content and clipped to the area.
-pub struct JumpPicker<'a> {
-    pub jump: &'a Jump,
-    pub glyphs: &'a Glyphs,
+    Palette {
+        filter: PromptLine {
+            sigil: "zi ",
+            prompt: jump.filter(),
+            status: vec![Span::styled("recent folders", theme::MUTED)],
+        },
+        notice: rows.is_empty().then(|| notice(glyphs, jump)),
+        cursor: jump.cursor().checked_sub(jump.offset()),
+        rows,
+    }
 }
 
-impl Widget for JumpPicker<'_> {
-    fn render(self, area: Rect, buf: &mut Buffer) {
-        let folders = self.jump.folders();
-        let labels: Vec<String> = folders
-            .unwrap_or_default()
-            .iter()
-            .map(|folder| super::printable(OsStr::new(&folder.label)))
-            .collect();
-        let lines: Vec<Line> = match folders {
-            None => vec![Line::styled(
-                format!("ranking{}", self.glyphs.ellipsis),
-                theme::MUTED,
-            )],
-            Some([]) => vec![Line::styled("no recent folders", theme::MUTED)],
-            Some(_) => labels
-                .iter()
-                .map(|label| row_line(self.glyphs, label, usize::MAX))
-                .collect(),
-        };
-        let width = lines
-            .iter()
-            .map(Line::width)
-            .chain([Line::from(TITLE).width(), Line::from(HINT).width()])
-            .max()
-            .unwrap_or_default();
+/// Why no folder shows.
+fn notice(glyphs: &Glyphs, jump: &Jump) -> Line<'static> {
+    let text = match jump.folders() {
+        None => format!("ranking{}", glyphs.ellipsis),
+        Some([]) => "no recent folders".to_owned(),
+        Some(_) => "no matches".to_owned(),
+    };
 
-        let area = overlay_area(area, width + 4, lines.len() + 2);
-
-        let block = overlay_block(self.glyphs, TITLE, HINT);
-        let inner = block.inner(area);
-        Clear.render(area, buf);
-        block.render(area, buf);
-
-        if labels.is_empty() {
-            buf.set_line(inner.x, inner.y, &lines[0], inner.width);
-            return;
-        }
-        let cursor = self.jump.cursor();
-        let first_shown = cursor.saturating_sub(usize::from(inner.height.saturating_sub(1)));
-        for (y, (row, label)) in
-            (inner.top()..inner.bottom()).zip(labels.iter().enumerate().skip(first_shown))
-        {
-            let line = row_line(self.glyphs, label, usize::from(inner.width));
-            buf.set_line(inner.x, y, &line, inner.width);
-            if row == cursor {
-                buf.set_style(Rect::new(inner.x, y, inner.width, 1), theme::CURSOR_ROW);
-            }
-        }
-    }
+    Line::styled(text, theme::MUTED)
 }
 
 /// ` <glyph> <parent/><name>` in at most `width` columns, the label cut from the left behind
@@ -108,113 +85,132 @@ mod tests {
     use std::path::PathBuf;
 
     use agent_filetree::recent::{Ranking, RecentFolder};
-    use agent_filetree::theme;
-    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     use ratatui::Terminal;
-    use ratatui::backend::TestBackend;
+    use ratatui::backend::{Backend, TestBackend};
 
-    use crate::app::{App, AppEvent, flow_for_event, flow_for_input};
-    use crate::test_fs::{self, MemFs};
-    use crate::ui::draw;
-    use crate::ui::tests::app_with_config;
-
-    fn key(code: KeyCode) -> Event {
-        Event::Key(KeyEvent::new(code, KeyModifiers::NONE))
-    }
-
-    fn render(labels: Option<&[&str]>, downs: usize, width: u16) -> String {
-        draw_frame(labels, downs, width, 12).backend().to_string()
-    }
-
-    /// Opens the picker, lands `labels` as its folders unless `None`, presses `j` `downs`
-    /// times, and draws a `width` by `height` frame.
-    fn draw_frame(
-        labels: Option<&[&str]>,
-        downs: usize,
-        width: u16,
-        height: u16,
-    ) -> Terminal<TestBackend> {
-        let mut app: App = app_with_config(test_fs::fixture(), "");
-        let fs = MemFs::default();
-        flow_for_input(&mut app, &key(KeyCode::Char('z')), &fs);
-        flow_for_input(&mut app, &key(KeyCode::Char('i')), &fs);
-        if let Some(labels) = labels {
-            let folders = labels
-                .iter()
-                .map(|label| RecentFolder {
-                    path: PathBuf::from(label.replace('~', "/home")),
-                    label: (*label).to_owned(),
-                })
-                .collect();
-            let ranking = Ranking {
-                root: app.root().to_path_buf(),
-                folders,
-            };
-            flow_for_event(&mut app, AppEvent::Ranked(ranking), &fs);
-        }
-        for _ in 0..downs {
-            flow_for_input(&mut app, &key(KeyCode::Char('j')), &fs);
-        }
-
-        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-        terminal
-            .draw(|frame| draw(frame, &mut app, test_fs::now()))
-            .unwrap();
-        terminal
-    }
+    use super::*;
+    use crate::app::{App, AppEvent, flow_for_event};
+    use crate::test_fs;
+    use crate::ui::tests::{press, render_sized, typed};
 
     const LABELS: [&str; 3] = ["~/code/agent-filetree", "~/code/rex", "/tmp/scratch"];
 
-    #[test]
-    fn lists_ranked_folders() {
-        insta::assert_snapshot!(render(Some(&LABELS), 1, 48));
-    }
-
-    #[test]
-    fn the_selected_row_is_highlighted() {
-        let terminal = draw_frame(Some(&LABELS), 1, 48, 12);
-        let buffer = terminal.backend().buffer();
-        let modifiers = theme::CURSOR_ROW.add_modifier;
-        let highlighted_columns = |y: u16| -> Vec<u16> {
-            (0..48)
-                .filter(|&x| buffer[(x, y)].modifier.contains(modifiers))
-                .collect()
+    /// The app with the palette open and `labels` ranked into it.
+    fn ranked(labels: &[&str]) -> App {
+        let mut app = typed("zi");
+        let folders = labels
+            .iter()
+            .map(|label| RecentFolder {
+                path: PathBuf::from(label.replace('~', "/home")),
+                label: (*label).to_owned(),
+            })
+            .collect();
+        let ranking = Ranking {
+            root: app.root().to_path_buf(),
+            folders,
         };
+        flow_for_event(&mut app, AppEvent::Ranked(ranking), &test_fs::fixture_fs());
+        app
+    }
 
-        // The 28 by 5 box over the tree pane: inner columns 12..36, rows 5..8.
-        assert_eq!(highlighted_columns(6), (12..36).collect::<Vec<_>>());
-        assert_eq!(highlighted_columns(5), Vec::<u16>::new());
-        assert_eq!(highlighted_columns(7), Vec::<u16>::new());
+    /// Ranks `labels` into the palette, presses `<Down>` `downs` times, and draws a `width` by
+    /// `height` frame.
+    fn draw_frame(labels: &[&str], downs: usize, width: u16, height: u16) -> Terminal<TestBackend> {
+        let mut app = ranked(labels);
+        for _ in 0..downs {
+            press(&mut app, "<Down>");
+        }
+
+        render_sized(&mut app, width, height)
     }
 
     #[test]
-    fn keeps_the_selection_drawn_in_a_short_frame() {
-        let terminal = draw_frame(Some(&LABELS), 2, 48, 4);
-
-        assert!(terminal.backend().to_string().contains("scratch"));
+    fn draws_the_ranked_folders() {
+        insta::assert_snapshot!("folders", draw_frame(&LABELS, 1, 60, 12).backend());
     }
 
     #[test]
-    fn cuts_a_label_of_wide_characters_from_the_left() {
-        let labels = ["~/写真/プロジェクト/とても長いフォルダの名前"];
+    fn draws_the_folders_the_filter_finds() {
+        for (state, filter) in [("filtered", "agent"), ("no_matches", "zzz")] {
+            let mut app = ranked(&LABELS);
+            press(&mut app, filter);
 
-        insta::assert_snapshot!(render(Some(&labels), 0, 30));
+            insta::assert_snapshot!(state, render_sized(&mut app, 60, 12).backend());
+        }
     }
 
     #[test]
     fn says_it_is_ranking() {
-        insta::assert_snapshot!(render(None, 0, 48));
+        let terminal = render_sized(&mut typed("zi"), 60, 12);
+
+        insta::assert_snapshot!("ranking", terminal.backend());
     }
 
     #[test]
     fn says_when_there_is_nothing_to_offer() {
-        insta::assert_snapshot!(render(Some(&[]), 0, 48));
+        insta::assert_snapshot!("no_folders", draw_frame(&[], 0, 60, 12).backend());
     }
 
     #[test]
     fn cuts_a_wide_label_from_the_left() {
         let labels = ["~/code/a/very/deeply/nested/path/to/a-folder-named-target"];
 
-        insta::assert_snapshot!(render(Some(&labels), 0, 40));
+        insta::assert_snapshot!("cut_label", draw_frame(&labels, 0, 40, 12).backend());
+    }
+
+    #[test]
+    fn cuts_a_label_of_wide_characters_from_the_left() {
+        let labels = ["~/写真/プロジェクト/とても長いフォルダの名前"];
+
+        let terminal = draw_frame(&labels, 0, 30, 12);
+
+        insta::assert_snapshot!("cut_wide_characters", terminal.backend());
+    }
+
+    #[test]
+    fn the_selected_row_is_highlighted() {
+        let terminal = draw_frame(&LABELS, 1, 60, 12);
+        let buffer = terminal.backend().buffer();
+        let highlighted_columns = |y: u16| {
+            (0..60)
+                .filter(|&x| buffer[(x, y)].modifier == theme::CURSOR_ROW.add_modifier)
+                .count()
+        };
+
+        // The folders start under the header and the filter line.
+        assert_eq!([2, 3, 4].map(highlighted_columns), [0, 60, 0]);
+    }
+
+    #[test]
+    fn keeps_the_selection_drawn_in_a_short_frame() {
+        let terminal = draw_frame(&LABELS, 2, 48, 4);
+
+        assert!(terminal.backend().to_string().contains("scratch"));
+    }
+
+    /// The drawn screen can't show this: ratatui drops control characters as it draws.
+    #[test]
+    fn folder_labels_are_inert() {
+        let app = ranked(&["/tmp/evil\x1b]0;x\x07/folder\x1b[2J"]);
+
+        let palette = palette(app.glyphs(), app.jump().unwrap(), Rect::new(0, 0, 60, 10));
+
+        let text: String = palette
+            .rows
+            .iter()
+            .map(|row| row.line.to_string())
+            .collect();
+        assert!(text.contains("evil") && text.contains("folder"), "{text:?}");
+        assert!(!text.contains(char::is_control), "{text:?}");
+    }
+
+    #[test]
+    fn the_terminal_cursor_sits_in_the_filter() {
+        let mut terminal = render_sized(&mut typed("ziab"), 60, 12);
+
+        let cursor = terminal.backend_mut().get_cursor_position().unwrap();
+
+        // Under the header; the fixture is in no repo, so there is no branch row.
+        assert_eq!((cursor.x, cursor.y), (5, 1));
     }
 }

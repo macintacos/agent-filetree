@@ -29,7 +29,7 @@ use agent_filetree::theme::{self, Glyphs};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Padding, Paragraph};
+use ratatui::widgets::Paragraph;
 use ratatui_image::{FilterType, Resize, StatefulImage};
 
 use crate::app::{self, App, MAX_MARKS, Notice, Region};
@@ -48,14 +48,14 @@ use crate::ui::tree_view::TreeView;
 ///   is active, with the terminal cursor in its open prompt, else the key hint.
 /// - The preview beside or below the tree while it shows, a loaded picture drawn into its body;
 ///   inspect in the preview's place while it is open.
-/// - The jump picker over them when open. The `?` or `g/` palette, when open, covers everything
-///   between the branch row and the footer.
+/// - The `?`, `g/` or `zi` palette, when open, over everything between the branch row and the
+///   footer.
 ///
 /// Records the page sizes scrolling needs with `App::set_viewport`, `App::set_feed_viewport`,
-/// `App::set_preview_viewport`, `App::set_inspect_viewport`, `App::set_help_viewport` and
-/// `App::set_grep_viewport`, and the tree area and the area of the preview, or of inspect in its
-/// place, with `App::set_areas`, and the toggles' area with `App::set_toggle_area`, so clicks and
-/// the wheel know what they hit.
+/// `App::set_preview_viewport`, `App::set_inspect_viewport`, `App::set_help_viewport`,
+/// `App::set_grep_viewport` and `App::set_jump_viewport`, and the tree area and the area of the
+/// preview, or of inspect in its place, with `App::set_areas`, and the toggles' area with
+/// `App::set_toggle_area`, so clicks and the wheel know what they hit.
 pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     let [title_row, branch, body, footer] = Layout::vertical([
         Constraint::Length(1),
@@ -114,30 +114,24 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
         frame.render_widget(Paragraph::new(key_hint(app.keymap())), footer);
     }
 
-    if let Some(jump) = app.jump() {
-        frame.render_widget(
-            jump::JumpPicker {
-                jump,
-                glyphs: app.glyphs(),
-            },
-            frame.area(),
-        );
-    }
     draw_palette(frame, app, body);
 }
 
-/// Draws the open palette over `area`, `?` or else `g/`, with the terminal cursor in its focused
-/// filter line, recording how many results each shows with `App::set_help_viewport` and
-/// `App::set_grep_viewport`.
+/// Draws the open palette over `area`, `?`, else `g/`, else `zi`, with the terminal cursor in
+/// its focused filter line, recording how many results each shows with `App::set_help_viewport`,
+/// `App::set_grep_viewport` and `App::set_jump_viewport`.
 fn draw_palette(frame: &mut Frame, app: &mut App, area: Rect) {
-    let help_rows = palette::list_height(area);
-    app.set_help_viewport(help_rows);
+    let list_rows = palette::list_height(area);
+    app.set_help_viewport(list_rows);
     app.set_grep_viewport(grep::hit_rows(app, area));
+    app.set_jump_viewport(list_rows);
 
     let palette = if let Some(help) = app.help() {
-        help::palette(app, help, help_rows)
+        help::palette(app, help, list_rows)
     } else if app.grep().is_active() {
         grep::palette(app, app.grep(), area)
+    } else if let Some(jump) = app.jump() {
+        jump::palette(app.glyphs(), jump, area)
     } else {
         return;
     };
@@ -576,24 +570,6 @@ pub(super) fn printable(text: &OsStr) -> String {
 
 fn saturate(n: usize) -> u16 {
     u16::try_from(n).unwrap_or(u16::MAX)
-}
-
-/// A `width` x `height` box centred in `area` and clipped to it.
-fn overlay_area(area: Rect, width: usize, height: usize) -> Rect {
-    area.centered(
-        Constraint::Length(saturate(width)),
-        Constraint::Length(saturate(height)),
-    )
-}
-
-/// The jump picker's bordered frame: `title` on top, `hint` right-aligned at the bottom.
-fn overlay_block<'a>(glyphs: &Glyphs, title: &'a str, hint: &'a str) -> Block<'a> {
-    Block::bordered()
-        .border_set(glyphs.border)
-        .border_style(theme::MUTED)
-        .padding(Padding::horizontal(1))
-        .title(title)
-        .title_bottom(Line::from(hint).right_aligned())
 }
 
 #[cfg(test)]

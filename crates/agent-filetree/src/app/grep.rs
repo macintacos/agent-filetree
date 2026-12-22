@@ -36,8 +36,8 @@ pub struct Grep {
     list: Option<HitList>,
 }
 
-/// The hits list: what the search has found so far, `None` until its first message, whether
-/// it has finished, and the list's cursor.
+/// The hits: what the search has found so far, `None` until its first message, whether it has
+/// finished, and the view over them.
 #[derive(Debug)]
 pub struct HitList {
     outcome: Option<Result<Hits, GrepError>>,
