@@ -13,4 +13,4 @@ expression: terminal.backend()
 "                                                "
 "                                                "
 "                                                "
-"? help  q quit               1 marked  2 guarded"
+"?                            1 marked  2 guarded"

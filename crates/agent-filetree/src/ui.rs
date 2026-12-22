@@ -548,16 +548,12 @@ fn paths(n: usize) -> String {
     }
 }
 
-/// The help and quit actions' first keys and names, leaving out one with no key.
+/// The help action's first key, or nothing when it has none.
 fn key_hint(keymap: &Keymap) -> String {
-    [&app::HELP, &app::QUIT]
-        .into_iter()
-        .filter_map(|action| {
-            let key = keymap.keys(action).first()?;
-            Some(format!("{key} {}", action.name))
-        })
-        .collect::<Vec<_>>()
-        .join("  ")
+    keymap
+        .keys(&app::HELP)
+        .first()
+        .map_or_default(ToString::to_string)
 }
 
 /// The root's final component (the whole path for `/`), printable.
@@ -1155,28 +1151,18 @@ mod tests {
     }
 
     #[test]
-    fn footer_shows_the_remapped_quit_key() {
-        let terminal = render(&mut app_with_config(
-            test_fs::fixture(),
-            "[keymap]\nquit = [\"x\"]\ntoggle_guard = []\n",
-        ));
+    fn the_footer_hints_only_the_help_key() {
+        for (config, hint) in [
+            ("", "?"),
+            ("[keymap]\nhelp = [\"H\"]\n", "H"),
+            ("[keymap]\nhelp = []\n", ""),
+        ] {
+            let terminal = render(&mut app_with_config(test_fs::fixture(), config));
 
-        let text = terminal.backend().to_string();
-        assert!(text.contains("x quit"), "{text}");
-        assert!(!text.contains("q quit"), "{text}");
-    }
-
-    #[test]
-    fn footer_leaves_out_an_unbound_help_key() {
-        let terminal = render(&mut app_with_config(
-            test_fs::fixture(),
-            "[keymap]\nhelp = []\n",
-        ));
-
-        let footer = terminal.backend().to_string();
-        let footer = footer.lines().last().unwrap();
-        assert!(footer.contains("q quit"), "{footer}");
-        assert!(!footer.contains("help"), "{footer}");
+            let screen = terminal.backend().to_string();
+            let footer = screen.lines().last().unwrap();
+            assert_eq!(footer.trim_matches(['"', ' ']), hint, "{config:?}");
+        }
     }
 
     #[test]
