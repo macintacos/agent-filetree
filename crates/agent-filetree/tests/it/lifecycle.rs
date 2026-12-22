@@ -634,9 +634,18 @@ fn at_pastes_each_path_into_the_origin_pane_in_order() {
 
     let root = fs::canonicalize(companion.sandbox.path().join(ROOT_NAME)).unwrap();
     let paste = |name: &str| format!("\x1b[200~ @{} \x1b[201~", root.join(name).display());
-    let (folder, file) = (paste("folder"), paste(ROOT_FILE));
+    let (folder_paste, file_paste) = (paste("folder"), paste(ROOT_FILE));
     let expected = [
-        "send", "-b", "block:O", "--", &folder, "send", "-b", "block:O", "--", &file,
+        "send",
+        "-b",
+        "block:O",
+        "--",
+        &folder_paste,
+        "send",
+        "-b",
+        "block:O",
+        "--",
+        &file_paste,
     ];
     let deadline = Instant::now() + Duration::from_secs(5);
     while recorded(&calls).len() < expected.len() {

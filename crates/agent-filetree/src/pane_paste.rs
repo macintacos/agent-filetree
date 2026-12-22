@@ -128,8 +128,8 @@ impl Paster {
 
         let worker = thread::spawn(move || {
             for text in queue {
-                let sent = pane.as_ref().map_err(|&error| error);
-                if let Err(error) = sent.and_then(|pane| send(&rex, pane, &text))
+                let attached_pane = pane.as_ref().map_err(|&error| error);
+                if let Err(error) = attached_pane.and_then(|pane| send(&rex, pane, &text))
                     && results.send(error).is_err()
                 {
                     return;
