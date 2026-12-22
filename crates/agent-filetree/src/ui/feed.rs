@@ -94,6 +94,18 @@ impl Widget for FeedView<'_> {
     }
 }
 
+/// How long ago the call started, or the pending glyph while it runs. At most three cells, so
+/// what follows starts in one column: ten months up to a year reads `1y`.
+fn age_text(line: &FeedLine, context: LineContext) -> String {
+    if line.outcome == Outcome::InProgress {
+        return context.glyphs.pending.to_owned();
+    }
+
+    let started_at = UNIX_EPOCH + Duration::from_millis(line.started_at);
+    let age = format_age(started_at, context.now);
+    if age.len() > 3 { "1y".to_owned() } else { age }
+}
+
 /// `── Activity ───` drawn in `rule_style`, with `note` on its right, then the subagents'
 /// calls, dropped from the right when they do not fit.
 fn title_rule(
@@ -287,15 +299,10 @@ fn subagent_label(line: &FeedLine) -> Option<String> {
 /// One feed line `width` columns wide: age, kind glyph, verb, target and reason, then the
 /// subagent tag right-aligned, dropped first when the line is narrow.
 fn feed_line(line: &FeedLine, context: LineContext, width: usize) -> Line<'static> {
-    let LineContext { root, glyphs, now } = context;
-    let age = if line.outcome == Outcome::InProgress {
-        glyphs.pending.to_owned()
-    } else {
-        format_age(UNIX_EPOCH + Duration::from_millis(line.at), now)
-    };
+    let LineContext { root, glyphs, .. } = context;
     let style = verb_style(&line.outcome);
     let mut spans = vec![
-        Span::styled(format!("{age:>3} "), theme::MUTED),
+        Span::styled(format!("{:>3} ", age_text(line, context)), theme::MUTED),
         Span::styled(glyphs.kind(line.kind), glyph_style(line)),
         Span::raw(" "),
         Span::styled(format!("{:<VERB_WIDTH$}", verb(line)), style),
@@ -768,6 +775,77 @@ mod tests {
         let terminal = render(&calls, 64, 3);
 
         insta::assert_snapshot!(terminal.backend());
+    }
+
+    /// A read of `path` by the `OpenCode` session `session`, `secs` before the tests' `now`.
+    fn opencode_read(session: &str, path: &str, secs: u64) -> Activity {
+        Activity {
+            session_id: session.into(),
+            paths: at(path),
+            at: ago(secs),
+            ..call(path, Kind::Read, Phase::Succeeded)
+        }
+    }
+
+    /// The feed's lines as drawn in Text glyphs, without the title rule.
+    fn drawn(
+        calls: &[Activity],
+        cursor: Option<FeedCursor>,
+        (width, height): (u16, u16),
+    ) -> Vec<String> {
+        let terminal = draw(&folded(calls), cursor, width, height);
+        let buffer = terminal.backend().buffer();
+        (1..height)
+            .map(|y| (0..width).map(|x| buffer[(x, y)].symbol()).collect())
+            .collect()
+    }
+
+    #[test]
+    fn ages_count_from_each_calls_start_and_run_in_order() {
+        let mut started = call("long", Kind::Shell, Phase::Started);
+        started.at = ago(960);
+        let mut ended = call("long", Kind::Shell, Phase::Succeeded);
+        ended.at = ago(120);
+
+        let rows = drawn(
+            &[started, opencode_read("ses_a", "a.rs", 600), ended],
+            None,
+            (64, 3),
+        );
+
+        assert!(rows[0].starts_with("16m "), "{}", rows[0]);
+        assert!(rows[1].starts_with("10m "), "{}", rows[1]);
+    }
+
+    #[test]
+    fn every_age_takes_three_cells() {
+        const DAY: u64 = 24 * 60 * 60;
+
+        for (secs, age) in [
+            (0, "now"),
+            (299 * DAY, "9mo"),
+            (300 * DAY, " 1y"),
+            (330 * DAY, " 1y"),
+            (364 * DAY, " 1y"),
+            (365 * DAY, " 1y"),
+        ] {
+            let rows = drawn(&[opencode_read("ses_a", "a.rs", secs)], None, (64, 2));
+
+            assert_eq!(rows[0].get(..6), Some(format!("{age} < ").as_str()));
+        }
+    }
+
+    #[test]
+    fn a_git_calls_age_on_the_branch_row_counts_from_its_end() {
+        let mut started = push("1", Phase::Started);
+        started.at = ago(960);
+        let mut ended = push("1", Phase::Succeeded);
+        ended.at = ago(120);
+
+        assert_eq!(
+            last_git_call_text(&[started, ended]).as_deref(),
+            Some(" - pushed 2m ago")
+        );
     }
 
     fn git(id: &str, phase: Phase, commands: &[&str]) -> Activity {
