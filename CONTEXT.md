@@ -153,7 +153,7 @@ changes. _Avoid_: Open folder, visible folder, watched folder
 cleared; yank copies the marked paths, and guards and the context send act on them.
 _Avoid_: Selection, bookmark
 
-**Recent folder**: A folder the `zi` picker offers to root the tree at, ranked by zoxide
+**Recent folder**: A folder the `zi` palette offers to root the tree at, ranked by zoxide
 when it is installed, otherwise by the root history. _Avoid_: Bookmark
 
 **Root history**: The companion's own file of the roots it showed, most recent first,
@@ -191,8 +191,9 @@ remap it. _Avoid_: Command, shortcut
 `5j` or `10G`. _Avoid_: Repeat, prefix
 
 **Palette**: A list under the branch row with a filter line and a cursor, which runs the
-row it picks. The `?` palette lists every key action. _Avoid_: Help overlay, cheat sheet,
-help screen
+row it picks. The `?` palette lists every key action, the `g/` palette a content search's
+hits, and the `zi` palette, the jump picker, recent folders. _Avoid_: Help overlay, cheat
+sheet, help screen
 
 **Launch**: Opening the node under the cursor outside the companion: in the editor or a
 shell in a Rex split below it, with the default app, or in Quick Look. _Avoid_: Open (the

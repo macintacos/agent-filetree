@@ -151,29 +151,43 @@ While the preview is the active region, the Move actions move its cursor and scr
 `h` returns to the tree, as `<Tab>` does. Even then, `n`, `N`, and `<CR>` in the `/`
 prompt move the tree cursor, and the preview follows it.
 
-## Search prompts
+## Search prompt
 
-`/` and `g/` open a prompt in the footer. In it:
+`/` opens the name search's prompt in the footer. In it:
 
 - Type to edit the query. `<BS>` deletes a character, and on an empty query closes the
   prompt.
 - `<C-r>` switches between literal text and a regex.
-- `<C-f>` limits the search to the folder under the tree cursor.
-- `<CR>` keeps a name search and moves to the next match, or runs a content search and
-  opens its hits list.
+- `<C-f>` limits the search to the folder under the tree cursor, or lifts the limit.
+- `<CR>` keeps the search and moves to the next match.
 - `<Esc>` or `<C-c>` clears the search.
 
-## Content-search hits
+## Content search
 
-In the hits list that `g/` opens:
+`g/` opens a palette over everything between the branch row and the footer: a query line,
+then one row per hit. The keys start in the query line. There:
 
-- The Move keys move between hits.
-- `l` or `<CR>` reveals the hit's file in the tree and opens the preview at its line,
-  leaving the list open.
-- `q`, `<C-c>`, `<C-x>d`, `h` or `<Esc>` closes the list.
-- The mark and copy keys act on the tree's cursor row.
-- `<Tab>` and `<C-w>w` do nothing.
-- Every other key works as usual.
+- Type to edit the query. `q` and `?` are text here. Typing doesn't filter the hits of an
+  earlier search.
+- `<C-r>` switches between literal text and a regex.
+- `<C-f>` limits the search to the folder under the tree cursor, or lifts the limit.
+- `<CR>` runs the search and moves the keys to its hits. On an invalid regex it does
+  nothing, and on an empty query it closes the palette.
+- `<BS>` deletes a character, and on an empty query closes the palette.
+- `<Esc>` or `<C-c>` clears the query and any hits, and turns the regex and the folder
+  limit off. On an empty query it closes the palette.
+
+As soon as a search starts, its hits have the keys, even while more arrive:
+
+- The Move keys move between hits. `<Down>` and `<Up>`, or `<C-n>` and `<C-p>`, also move
+  a row, unless you bind them to an action.
+- `<CR>` closes the palette, reveals the hit's file in the tree and opens the preview at
+  its line. It does nothing on a hit the tree can't show.
+- `/` returns to the query line, keeping the query and the hits.
+- `g/` starts over with an empty query.
+- `?`, `q`, `<C-c>`, `<C-x>d` or `<Esc>` closes the palette. After typed keys or a count,
+  `<Esc>` only cancels them.
+- Every other key does nothing.
 
 ## The `?` palette
 
@@ -205,24 +219,30 @@ In the filter line:
 - `<Esc>` or `<C-c>` clears the filter and returns to the list. Press `<Esc>` again to
   close the palette.
 
-Running `quit` from the palette always quits, even where `q` only leaves the feed or
-closes the hits list. An action you unbound shows `unbound` in place of its keys, and
-still runs.
+Running `quit` from the palette always quits, even where `q` only leaves the feed. An
+action you unbound shows `unbound` in place of its keys, and still runs.
 
 A row that is grey throughout can't run now, so `<CR>` does nothing on it:
 
-- `<C-r>` and `<C-f>`, the search prompts' toggles, work only in a search prompt.
+- `<C-r>` and `<C-f>` work only while you type a `/` or `g/` query.
 - The feed's `<Space>`, which opens inspect, runs only when you open the palette while the
   feed holds the keys.
 
 ## Jump picker
 
-In the picker that `zi` opens:
+`zi` opens the jump picker, a palette over everything between the branch row and the
+footer: a filter line, then one row per recent folder. The filter line always has the
+keys:
 
-- `<Down>` and `<Up>`, `<C-n>` and `<C-p>`, or a single-key binding of `down` or `up` move
-  the selection.
-- `<CR>` roots the tree at the selected folder.
-- `<Esc>`, `<C-c>` or `q` closes the picker without moving.
+- Type to keep only the folders whose path, with `~` for your home folder, contains the
+  text. Every letter is text, `j`, `k` and `q` included. The filter ignores case unless
+  you type a capital letter, and each change puts the cursor back on the first match.
+- `<Down>` and `<Up>`, or `<C-n>` and `<C-p>`, move the cursor a row. A Move action's
+  single key works too when it types no character, such as `<C-d>`.
+- `<CR>` closes the picker and roots the tree at the folder under the cursor.
+- `<BS>` deletes a character, and on an empty filter closes the picker.
+- `<Esc>` or `<C-c>` clears the filter. On an empty filter it closes the picker without
+  jumping.
 
 Every other key does nothing.
 
@@ -290,9 +310,9 @@ on a toggle, or on the blank cell after it, runs its key's action. From left to 
 | Feed | `F` | on, or off in dark grey |
 | Details | `I` | on, or off in dark grey |
 
-The toggles also work while the `?` palette, a search prompt, the hits list or the jump
-picker is open, and leave it open. The mouse does nothing else there. To select text in
-the pane, hold Shift while you drag in most terminals, or Option in iTerm2.
+The toggles also work while a search prompt or a palette is open, and leave it open. The
+mouse does nothing else there. To select text in the pane, hold Shift while you drag in
+most terminals, or Option in iTerm2.
 
 ## Opening the companion from OpenCode
 

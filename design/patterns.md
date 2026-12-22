@@ -144,12 +144,29 @@ no keys shows a muted `unbound`, and one that can't run now is muted throughout.
 filter line starts with `/`, drawn as the footer's search line is, and a filter that
 matches nothing leaves a muted `no matches` under it.
 
+`ui/grep.rs` builds the `g/` palette's rows, one per hit: a blank cell, then
+`path:line: snippet`, with `:line:` muted and no label. Its filter line is the search
+query and starts with `g/`. The line's right end shows, muted, `regex` and `in <folder>/`
+when they are on, then the pending glyph and the count so far while the search runs, and
+the count and the tool once it ends, such as `2 hits  rg`. No row is the cursor's while
+the query has the keys, so a cursor row always means `<CR>` acts on that hit, not on the
+query. One notice at a time takes the line after the last hit, and always keeps that line:
+`invalid regex` or the tool's error in red, or the pending glyph and `searching`,
+`no matches` or `only the first 200 hits are shown`, muted.
+
+`ui/jump.rs` builds the `zi` palette's rows, one per recent folder: the folder glyph, the
+parent path muted, and the folder's name in the folder colour. A path too long for its row
+is cut from the left, so the name stays. The filter line starts with `zi` and a space, and
+its right end reads `recent folders`, muted. With no row to show, a muted notice reads
+`ranking…`, `no recent folders` or `no matches`.
+
 ## Prompts
 
-`ui/search.rs`, `ui/grep.rs` and `ui/jump.rs` draw the search, grep and jump prompts.
-`name_spans` in `ui/tree_view.rs` draws a name search's match: reverse video over the
-name's own colours, which stays while the row ripples. On the cursor row the cursor
-inverts it, so it draws un-reversed, a gap in the reversed bar.
+`ui/search.rs` draws the name search's prompt in the footer, and the line every palette
+starts with: a sigil and the typed text, then a status at the right end, which drops when
+the text leaves it no room. `name_spans` in `ui/tree_view.rs` draws a name search's match:
+reverse video over the name's own colours, which stays while the row ripples. On the
+cursor row the cursor inverts it, so it draws un-reversed, a gap in the reversed bar.
 
 ## Footer
 

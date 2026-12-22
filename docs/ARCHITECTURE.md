@@ -403,9 +403,11 @@ in turn. While the feed holds the keys, `Keymap::press_in_feed` matches the acti
 `app::FEED_ONLY` first, so `inspect` can share `<Space>` with Quick Look.
 `src/app/help.rs` holds the `?` palette's state and runs the picked entry through the
 dispatch a key press takes, except `quit`, which always quits. `src/ui/help.rs` builds its
-rows from the keymap's bindings, and `src/ui/palette.rs` draws them. Before each redraw,
-the event loop submits the tree's new scan requests, so folders a key or event expands get
-their sizes and line counts.
+rows from the keymap's bindings, and `src/ui/palette.rs` draws them, as it draws the `g/`
+and `zi` palettes' rows. `src/app/palette.rs` holds the keys the palettes share: moving in
+all three, and returning to the filter line and closing from the results in `?` and `g/`.
+Before each redraw, the event loop submits the tree's new scan requests, so folders a key
+or event expands get their sizes and line counts.
 
 Marks, copying and the mouse: `src/app/marks.rs` holds `Marks`, the marked absolute paths,
 which `App::marks()` exposes to the tree view and the footer. `App::picked_paths()` gives
@@ -487,12 +489,14 @@ reach. Before each draw, the loop's `event_loop::Workers::submit` queues the wal
 with the scans and the preview's request, and `main.rs` keeps the workers until the
 terminal is restored.
 
-Content search: `app/grep.rs` owns the `g/` prompt, which shares `app/prompt.rs` with name
-search, and the list of hits. `<CR>` queues a `GrepJob` tagged with a new generation;
-`Grepper` (`src/grep.rs`) runs one tool per job on its own thread, `rg`, else `git grep`,
-else `grep`, found on the `PATH` it was given, and kills it on cancel or past 200 hits.
-`Grepped` comes back through `event_loop::forward`. Opening a hit reveals its file with
-`Tree::reveal` and calls `App::show_in_preview` at its line.
+Content search: `app/grep.rs` owns the `g/` palette: its query, which shares
+`app/prompt.rs` with name search, and its hits, whose rows `ui/grep.rs` builds. `<CR>`
+queues a `GrepJob` tagged with a new generation; `Grepper` (`src/grep.rs`) runs one tool
+per job on its own thread, `rg`, else `git grep`, else `grep`, found on the `PATH` it was
+given, and kills it on cancel or past 200 hits. `Grepped` messages come back through
+`event_loop::forward` while the search runs. Each carries every hit so far, and the last
+is `done`. Opening a hit reveals its file with `Tree::reveal`, calls
+`App::show_in_preview` at its line and closes the palette.
 
 Outside changes: the library's `watch` module (`src/watch.rs`) watches the folders whose
 listings show, plus the git dir's `HEAD` and `index`. On FSEvents it watches the root
@@ -545,14 +549,15 @@ restoring the terminal, `run_tui` calls `Launcher::focus`, which inside Rex runs
 `rex block focus <--pane>` and waits for it, so focus returns to the pane the companion
 opened from.
 
-Recent folders: `zi` opens the picker in `app/jump.rs`, drawn by `ui/jump.rs`, and queues
-a `recent::RecentJob::Rank` for the library's `recent` worker (`src/recent.rs`). The
-worker runs `zoxide query --list --exclude <root>` and, when zoxide lists none, ranks the
-root history, the file `roots` under the state folder (`recent::history_file`), then sends
-up to 10 folders back as `AppEvent::Ranked`. `main.rs` records the startup root, and a
-pick queues `RecentJob::Record`, which rewrites the file through a rename. Every root
-change goes through `App::re_root` in `app/navigate.rs`, which `-` and the picker share
-and `app/follow.rs` calls on a session switch.
+Recent folders: `zi` opens the jump picker and queues a `recent::RecentJob::Rank` for the
+library's `recent` worker (`src/recent.rs`). `app/jump.rs` holds the picker's palette and
+filters its folders, and `ui/jump.rs` builds its rows. The worker runs
+`zoxide query --list --exclude <root>` and, when zoxide lists none, ranks the root
+history, the file `roots` under the state folder (`recent::history_file`), then sends up
+to 10 folders back as `AppEvent::Ranked`. `main.rs` records the startup root, and a pick
+queues `RecentJob::Record`, which rewrites the file through a rename. Every root change
+goes through `App::re_root` in `app/navigate.rs`, which `-` and the picker share and
+`app/follow.rs` calls on a session switch.
 
 Activity feed: `ui/feed.rs` draws a title rule, then one line per call, newest at the
 bottom, each with the age of its start, its gutter, kind glyph, verb, target, the reason a

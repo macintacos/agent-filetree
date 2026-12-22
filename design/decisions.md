@@ -6,6 +6,32 @@ people who maintain its design direction.*
 Each entry records one design pick: what was asked, what was compared, what won, and why.
 Add new entries at the top, dated.
 
+## 2026-12-22: The `g/` and `zi` palettes
+
+- **Asked:** what "Toggles in the title row, one palette for keys, grep and jump", below,
+  leaves open about the `g/` and `zi` palettes (EXC-2621). These were picked while
+  planning the change, with no mockup.
+- **Compared:**
+  - **`<CR>` on a hit:** leaving the hits open, as the old list did, or closing the
+    palette.
+  - **Keys in `zi`:** a list that takes `j`, `k` and `q` until `/` starts the filter, as
+    in the `?` palette, or a filter that always has the keys.
+  - **The cursor row while the `g/` query has the keys:** drawn on a hit, or not drawn.
+  - **Notices**, such as `invalid regex`: at the right end of the query line, or on a line
+    of their own under the hits.
+- **Won:**
+  - **`<CR>` on a hit:** closes the palette, after revealing the file and opening the
+    preview at the hit's line.
+  - **Keys in `zi`:** the filter always has them, so `j`, `k` and `q` are text.
+  - **The cursor row:** not drawn while the query has the keys.
+  - **Notices:** on their own line, which the hits always leave free.
+- **Why:** an open palette would cover the tree and the preview that `<CR>` just moved.
+  The cost is that `j<CR>j<CR>` no longer steps through the hits. EXC-2621 asks for a jump
+  picker filtered by typing, and `/` has to be typable in a path. With no cursor row under
+  the query, a highlighted row always means `<CR>` acts on that hit, not on the query. The
+  query line drops its right end when the query is long, so a bad regex there could go
+  unseen.
+
 ## 2026-12-22: The title row's toggles
 
 - **Asked:** what "Toggles in the title row, one palette for keys, grep and jump", below,

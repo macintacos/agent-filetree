@@ -138,8 +138,9 @@ command." Look for:
 
 1. Press `/`, then `<C-r>`, type `\.rs$` and press Enter. Look for: the cursor on a `.rs`
    file. `n` and `N` move between the `.rs` files.
-2. Press `g/`, type `println`, then press Enter. Look for: the hits list. `l` on a hit
-   reveals its file and opens the preview at that line. Press `q` to close the list.
+2. Press `g/`, type `println`, then press Enter. Look for: the hits, one per row, in a
+   palette over the tree. Move to a hit with `j` and press Enter. Look for: the palette
+   closed, the cursor on the hit's file, and the preview open at that line.
 
 ## Preview and diff
 

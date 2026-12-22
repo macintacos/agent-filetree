@@ -3,15 +3,14 @@
 *Audience: coding agents and contributors.*
 
 `docs/keys.md` is the keymap reference for people using the companion: every key action
-under the `?` palette's groups, then the keys of counts, prompts, the `?` palette, the
-jump picker, the content-search hits list, the feed, the mouse and OpenCode's toggle.
+under the `?` palette's groups, then the keys of counts, the search prompt, the `?`, `g/`
+and `zi` palettes, the feed, the mouse and OpenCode's toggle.
 
 When to edit it:
 
 - A feature registers a key action, or changes an action's default keys, group or
   description.
-- A feature adds or changes the keys of a prompt, the `?` palette, a picker, list or mode,
-  or the mouse.
+- A feature adds or changes the keys of a prompt, a palette, a list or mode, or the mouse.
 
 How to edit it:
 

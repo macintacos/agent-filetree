@@ -30,7 +30,7 @@ but recedes.
   exception: they go without words, because six would crowd out the root's name.
 - **Keep rows compact, with one-cell gutters.**
 - **Frame only a separate pane.** The preview, and inspect in its place, take box-drawing
-  frames, and the feed takes a rule above it. The tree and the `?` palette have no frame.
+  frames, and the feed takes a rule above it. The tree and the palettes have no frame.
 - **Spend bold on one element: the lit row.**
 - **Join meta strings with middle dots**, as in `main ⇡1 · 2 changed` and
   `following · Claude Code`.
