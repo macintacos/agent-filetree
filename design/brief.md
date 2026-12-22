@@ -26,7 +26,8 @@ but recedes.
 - **Use vim keys everywhere.** `?` is the footer's only key hint. It opens the `?`
   palette, which lists every key action, filters them and runs one.
 - **Pair each Nerd Font glyph with a word.** The Plain and Text glyph sets stand in on a
-  terminal without a Nerd Font or without UTF-8.
+  terminal without a Nerd Font or without UTF-8. The title row's toggles are the
+  exception: they go without words, because six would crowd out the root's name.
 - **Keep rows compact, with one-cell gutters.**
 - **Frame only a separate pane.** The preview, and inspect in its place, take box-drawing
   frames, and the feed takes a rule above it. The tree and the `?` palette have no frame.

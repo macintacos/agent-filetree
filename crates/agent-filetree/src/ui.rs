@@ -9,6 +9,7 @@ mod lanes;
 mod palette;
 mod preview_view;
 mod search;
+mod toggles;
 mod tree_view;
 
 pub(crate) use feed::shown_paths;
@@ -41,11 +42,11 @@ use crate::ui::tree_view::TreeView;
 
 /// Draws every region of the companion; `now` dates the ages they show.
 ///
-/// - The header, the branch row while the root is in a repo (ending with the agent's last git
-///   call), the tree (with its git columns only in a repo and its badge column while a family
-///   shows), the activity feed (the shown family's calls, while the feed shows) and the
-///   footer: the `g/` or `/` line while a search is active, with the terminal cursor in its
-///   open prompt, else the key hint.
+/// - The title row (the root's name, the toggles, then the session and connection), the branch row
+///   while the root is in a repo (ending with the agent's last git call), the tree (with its git
+///   columns only in a repo and its badge column while a family shows), the activity feed (the
+///   shown family's calls, while the feed shows) and the footer: the `g/` or `/` line while a
+///   search is active, with the terminal cursor in its open prompt, else the key hint.
 /// - The hits list below the tree while it shows, and the preview beside or below the tree
 ///   while it shows, a loaded picture drawn into its body; inspect in the preview's place while
 ///   it is open.
@@ -55,9 +56,10 @@ use crate::ui::tree_view::TreeView;
 /// Records the page sizes scrolling needs with `App::set_viewport`, `App::set_feed_viewport`,
 /// `App::set_preview_viewport`, `App::set_inspect_viewport` and `App::set_help_viewport`, and
 /// the tree area, less the list, and the area of the preview, or of inspect in its place, with
-/// `App::set_areas`, so clicks and the wheel know what they hit.
+/// `App::set_areas`, and the toggles' area with `App::set_toggle_area`, so clicks and the wheel
+/// know what they hit.
 pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
-    let [header, branch, body, footer] = Layout::vertical([
+    let [title_row, branch, body, footer] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(u16::from(app.repo().is_some())),
         Constraint::Fill(1),
@@ -70,7 +72,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     ])
     .areas(body);
 
-    draw_header(frame, app, header);
+    draw_title_row(frame, app, title_row);
     draw_branch_row(frame, app, branch, now);
 
     let tree = if app.grep().is_list_open() {
@@ -184,6 +186,7 @@ fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
             marks: app.marks(),
             repo: app.repo(),
             badges: app.shown_family().map(|family| &family.badges),
+            details: app.are_details_shown(),
             guards: app.guards(),
             flash: app.flashed(now),
             touches: app.touches(),
@@ -319,29 +322,55 @@ fn split(area: Rect, position: PreviewPosition) -> [Rect; 2] {
     }
 }
 
-/// The root's name, then the session and connection right-aligned; those give way first when
-/// the line is too narrow for both.
-fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
-    // tests/it/lifecycle.rs waits for this name as its first-frame signal.
-    let name = root_name(app.root());
-    let labels = header_labels(app.glyphs(), app.session(), app.connection());
+/// The blank cells between the root's name and the toggles.
+const TOGGLE_GAP: u16 = 2;
 
-    let width = u16::try_from(labels.width()).unwrap_or(u16::MAX);
-    let fits = usize::from(area.width) > Span::raw(name.as_str()).width() + labels.width();
-    if fits && width > 0 {
-        let [left, right] =
-            Layout::horizontal([Constraint::Fill(1), Constraint::Length(width)]).areas(area);
-        frame.render_widget(labels.right_aligned(), right);
-        frame.render_widget(Paragraph::new(name), left);
-    } else {
-        frame.render_widget(Paragraph::new(name), area);
+/// The root's name, the toggles, then the session and connection right-aligned; those are left
+/// out whole when they don't fit, and then the name is cut to keep the toggles. Records the
+/// toggles' area with `App::set_toggle_area`.
+fn draw_title_row(frame: &mut Frame, app: &mut App, area: Rect) {
+    // tests/it/lifecycle.rs waits for this name as its first-frame signal.
+    let name = Span::raw(root_name(app.root()));
+    let strip = toggles::strip(app);
+    let strip_width = saturate(strip.width());
+    let name_room = area.width.saturating_sub(TOGGLE_GAP + strip_width);
+    let [name_area, _, strip_area, labels_area] = Layout::horizontal([
+        Constraint::Length(saturate(name.width()).min(name_room)),
+        Constraint::Length(TOGGLE_GAP),
+        Constraint::Length(strip_width),
+        Constraint::Fill(1),
+    ])
+    .areas(area);
+
+    draw_root_name(frame, name, app.glyphs(), name_area);
+
+    frame.render_widget(strip, strip_area);
+    app.set_toggle_area(strip_area);
+
+    let labels = title_row_labels(app.glyphs(), app.session(), app.connection());
+    if labels.width() <= usize::from(labels_area.width) {
+        frame.render_widget(labels.right_aligned(), labels_area);
     }
+}
+
+/// Draws `name` in `area`, its last cell the ellipsis when the name is too wide.
+fn draw_root_name(frame: &mut Frame, name: Span, glyphs: &Glyphs, area: Rect) {
+    if name.width() <= usize::from(area.width) {
+        frame.render_widget(name, area);
+        return;
+    }
+
+    // One cell short, so the ellipsis never covers half of a two-cell character.
+    let [cut_name_area, ellipsis_area] =
+        Layout::horizontal([Constraint::Fill(1), Constraint::Length(1)]).areas(area);
+    frame.render_widget(name, cut_name_area);
+    frame.render_widget(glyphs.ellipsis, ellipsis_area);
 }
 
 /// The session's short id (or `no session`) and the followed agent's connection state,
 /// muted; an untested `OpenCode` version draws in the warning colour with `untested` after
 /// it. Empty, session included, until the first connection state arrives.
-fn header_labels(
+fn title_row_labels(
     glyphs: &Glyphs,
     session: Option<&str>,
     connection: Option<&ConnectionState>,
@@ -616,14 +645,16 @@ mod tests {
     use agent_filetree::theme::GlyphSet;
     use agent_filetree::tree::{SortOrder, Tree};
     use agent_filetree_core::{Activity, GitAction, Kind, Phase};
-    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
+    use crossterm::event::{
+        Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+    };
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::layout::Rect;
 
     use std::sync::Arc;
     use std::sync::atomic::Ordering;
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     use agent_filetree::preview::{Content, Outcome, Picture, PreviewDone, PreviewKind};
     use image::{DynamicImage, Rgb, RgbImage};
@@ -632,8 +663,8 @@ mod tests {
     use ratatui_image::picker::{Picker, ProtocolType};
 
     use super::{
-        ConnectionState, Counts, TESTED_VERSION, draw, header_labels, root_name, split,
-        status_line, theme,
+        ConnectionState, Counts, TESTED_VERSION, draw, root_name, split, status_line, theme,
+        title_row_labels,
     };
     use agent_filetree::follow::{Followed, SessionIds, Target};
     use agent_filetree::guards::{Change, GuardError, Guards};
@@ -641,8 +672,8 @@ mod tests {
     use agent_filetree_core::GuardPath;
 
     use crate::app::{
-        App, AppEvent, AutoCollapse, FEED_ONLY, Feed, Flow, Notice, Sections, Shimmer, actions,
-        flow_for_event, flow_for_input, flow_for_mouse,
+        App, AppEvent, AutoCollapse, FEED_ONLY, Feed, Flow, Notice, Sections, Shimmer, Toggle,
+        actions, flow_for_event, flow_for_input, flow_for_mouse,
     };
     use crate::test_fs::{self, MemFs};
 
@@ -663,10 +694,14 @@ mod tests {
     }
 
     pub(super) fn app_with_config(tree: Tree, text: &str) -> App {
+        app_with_glyphs(tree, GlyphSet::Text, text)
+    }
+
+    pub(super) fn app_with_glyphs(tree: Tree, glyphs: GlyphSet, text: &str) -> App {
         let keymap = Keymap::load(&mut Config::new(text), &actions(), FEED_ONLY).unwrap();
         App::new(
             tree,
-            GlyphSet::Text,
+            glyphs,
             Sections {
                 keymap,
                 feed: Feed::default(),
@@ -679,6 +714,10 @@ mod tests {
     }
 
     pub(super) fn press(app: &mut App, keys: &str) {
+        if keys.is_empty() {
+            return;
+        }
+
         let sequence: KeySequence = keys.parse().unwrap();
         for key in sequence.events() {
             flow_for_input(app, &Event::Key(key), &test_fs::fixture_fs());
@@ -1155,7 +1194,7 @@ mod tests {
         render(&mut app);
         flow_for_input(&mut app, &go_to_bottom, &MemFs::default());
 
-        // 12 rows less the header, the default 5-row feed and the footer.
+        // 12 rows less the title row, the default 5-row feed and the footer.
         assert_eq!(app.offset(), app.rows().len() - 5);
     }
 
@@ -1188,6 +1227,11 @@ mod tests {
 
     /// The fixture app after `events`, drawn 64 columns wide.
     fn render_followed(events: Vec<Followed>) -> Terminal<TestBackend> {
+        render_followed_at(events, 64)
+    }
+
+    /// The fixture app after `events`, drawn `width` columns wide.
+    fn render_followed_at(events: Vec<Followed>, width: u16) -> Terminal<TestBackend> {
         let mut app = app(test_fs::fixture());
         for followed in events {
             flow_for_event(
@@ -1196,7 +1240,7 @@ mod tests {
                 &test_fs::fixture_fs(),
             );
         }
-        render_at(&mut app, 64)
+        render_at(&mut app, width)
     }
 
     /// Two minutes before the tests' `now`.
@@ -1222,6 +1266,22 @@ mod tests {
             .trim_matches('"')
             .trim_end()
             .to_owned()
+    }
+
+    #[test]
+    fn i_hides_and_shows_the_details_columns() {
+        let mut app = app(test_fs::fixture());
+        let shows_details = |row: &str| ["5.1K", "2y"].map(|detail| row.contains(detail));
+
+        let shown = readme_row(&mut app);
+        assert_eq!(shows_details(&shown), [true, true], "{shown:?}");
+
+        press(&mut app, "I");
+        let hidden = readme_row(&mut app);
+        assert_eq!(shows_details(&hidden), [false, false], "{hidden:?}");
+
+        press(&mut app, "I");
+        assert_eq!(readme_row(&mut app), shown);
     }
 
     #[test]
@@ -1358,7 +1418,8 @@ mod tests {
 
     #[test]
     fn header_warns_about_an_untested_version() {
-        let terminal = render_followed(vec![connected("2.5.0"), session(Some("ses_abc"))]);
+        let events = vec![connected("2.5.0"), session(Some("ses_abc"))];
+        let terminal = render_followed_at(events, 84);
 
         let warned = terminal
             .backend()
@@ -1381,7 +1442,7 @@ mod tests {
     }
 
     fn header_text(connection: &ConnectionState) -> String {
-        header_labels(GlyphSet::Plain.glyphs(), None, Some(connection))
+        title_row_labels(GlyphSet::Plain.glyphs(), None, Some(connection))
             .spans
             .iter()
             .map(|span| span.content.as_ref())
@@ -1421,19 +1482,170 @@ mod tests {
     }
 
     #[test]
-    fn a_narrow_header_keeps_only_the_root_name() {
+    fn the_title_row_at_each_width() {
         let mut app = app(test_fs::fixture());
-        flow_for_event(
-            &mut app,
-            AppEvent::Followed(connected(TESTED_VERSION)),
-            &test_fs::fixture_fs(),
+        for followed in [
+            connected(TESTED_VERSION),
+            session(Some("ses_0123456789abcdef")),
+        ] {
+            flow_for_event(
+                &mut app,
+                AppEvent::Followed(followed),
+                &test_fs::fixture_fs(),
+            );
+        }
+
+        for (name, width) in [
+            ("title_row_at_30", 30),
+            ("title_row_at_48", 48),
+            ("title_row_at_84", 84),
+        ] {
+            insta::assert_snapshot!(name, render_sized(&mut app, width, 4).backend());
+        }
+    }
+
+    #[test]
+    fn a_long_root_name_is_cut_and_the_toggles_stay() {
+        for (root, row) in [
+            (
+                "/work/a-root-name-that-is-forty-cells-long-xxx",
+                "a-root-name-tha~  N + a p F I ",
+            ),
+            (
+                "/work/日本語のプロジェクト名前です",
+                "日 本 語 の プ ロ ジ  ~  N + a p F I ",
+            ),
+        ] {
+            let tree = Tree::new(Path::new(root), SortOrder::default(), &MemFs::default()).unwrap();
+
+            let terminal = render_at(&mut app(tree), 30);
+
+            assert_eq!(title_row(&terminal), row);
+        }
+    }
+
+    /// The title row's cells, trailing blanks included.
+    fn title_row(terminal: &Terminal<TestBackend>) -> String {
+        let buffer = terminal.backend().buffer();
+        buffer.content()[..usize::from(buffer.area.width)]
+            .iter()
+            .map(ratatui::buffer::Cell::symbol)
+            .collect()
+    }
+
+    /// Clicks the cell the fixture app's title row draws `toggle`'s glyph in.
+    fn click_toggle(app: &mut App, toggle: Toggle) {
+        let index = Toggle::ALL.iter().position(|&t| t == toggle).unwrap();
+        let column = 16 + Toggle::CELLS * u16::try_from(index).unwrap();
+        let click = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column,
+            row: 0,
+            modifiers: KeyModifiers::NONE,
+        };
+        flow_for_mouse(app, click, &test_fs::fixture_fs(), Instant::now());
+    }
+
+    /// Asserts that a click on `toggle` and a press of `key` take two apps from `start` to
+    /// the same screen.
+    fn assert_click_matches_key(start: impl Fn() -> App, toggle: Toggle, key: &str) {
+        let [mut clicked, mut pressed] = [start(), start()];
+        render_at(&mut clicked, 84);
+        render_at(&mut pressed, 84);
+
+        click_toggle(&mut clicked, toggle);
+        press(&mut pressed, key);
+
+        assert_eq!(
+            render_at(&mut clicked, 84).backend().buffer(),
+            render_at(&mut pressed, 84).backend().buffer(),
+            "{toggle:?} against {key}"
         );
+    }
 
-        let terminal = render_at(&mut app, 40);
+    #[test]
+    fn a_click_on_a_toggle_does_what_its_key_does() {
+        let cases = [
+            ("", Toggle::Sort, "og"),
+            ("og", Toggle::Sort, "om"),
+            ("om", Toggle::Sort, "on"),
+            ("", Toggle::Folds, "zM"),
+            ("zM", Toggle::Folds, "zR"),
+            ("", Toggle::AutoCollapse, "zA"),
+            ("zA", Toggle::AutoCollapse, "zA"),
+            ("", Toggle::Preview, "P"),
+            ("P", Toggle::Preview, "P"),
+            ("", Toggle::Feed, "F"),
+            ("F", Toggle::Feed, "F"),
+            ("", Toggle::Details, "I"),
+            ("I", Toggle::Details, "I"),
+        ];
 
-        let text = terminal.backend().to_string();
-        let header = text.lines().next().unwrap();
-        assert_eq!(header.trim_matches('"').trim_end(), "agent-filetree");
+        for (setup, toggle, key) in cases {
+            assert_click_matches_key(|| typed(setup), toggle, key);
+        }
+    }
+
+    #[test]
+    fn a_preview_click_over_inspect_does_what_p_does() {
+        assert_click_matches_key(|| app_with_an_edit("<C-w>j<Space>"), Toggle::Preview, "P");
+    }
+
+    #[test]
+    fn a_toggle_click_works_under_every_prompt_and_list_and_leaves_it_open() {
+        type IsOpen = fn(&App) -> bool;
+        let overlays: [(&str, IsOpen); 5] = [
+            ("?", App::is_help_open),
+            ("/", |app| app.search().prompt().is_open()),
+            ("g/", |app| app.grep().prompt().is_open()),
+            ("g/x<CR>", |app| app.grep().is_list_open()),
+            ("zi", |app| app.jump().is_some()),
+        ];
+        let toggles = [
+            (Toggle::Sort, "og"),
+            (Toggle::Folds, "zM"),
+            (Toggle::AutoCollapse, "zA"),
+            (Toggle::Preview, "P"),
+            (Toggle::Feed, "F"),
+            (Toggle::Details, "I"),
+        ];
+
+        for (opening_keys, is_open) in overlays {
+            for (toggle, key) in toggles {
+                let mut clicked = typed(opening_keys);
+                render_at(&mut clicked, 84);
+                click_toggle(&mut clicked, toggle);
+
+                assert!(is_open(&clicked), "{toggle:?} closed {opening_keys}");
+                assert_eq!(
+                    title_row(&render_at(&mut clicked, 84)),
+                    title_row(&render_at(&mut typed(key), 84)),
+                    "{toggle:?} under {opening_keys}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_folds_toggle_follows_an_auto_reveal_and_an_auto_collapse() {
+        let fs = test_fs::fixture_fs();
+        let mut app = typed("zMzA");
+        let folds_glyph = |app: &mut App| title_row(&render_at(app, 84)).chars().nth(18);
+        assert_eq!(folds_glyph(&mut app), Some('+'));
+
+        let touch = Followed::Activity(vec![Activity {
+            paths: vec![Path::new(test_fs::ROOT).join("docs/config.md")],
+            at: test_fs::NOW_MS - 500,
+            ..test_fs::activity("call_1", Kind::Read, Phase::Succeeded)
+        }]);
+        for followed in [session(Some("ses_a")), touch] {
+            flow_for_event(&mut app, AppEvent::Followed(followed), &fs);
+        }
+        app.advance(test_fs::now(), &fs);
+        assert_eq!(folds_glyph(&mut app), Some('-'));
+
+        app.advance(test_fs::now() + Duration::from_secs(60), &fs);
+        assert_eq!(folds_glyph(&mut app), Some('+'));
     }
 
     #[test]
@@ -1461,7 +1673,7 @@ mod tests {
             version: TESTED_VERSION.into(),
         };
         let separator = |set: GlyphSet| {
-            header_labels(set.glyphs(), None, Some(&connection))
+            title_row_labels(set.glyphs(), None, Some(&connection))
                 .spans
                 .iter()
                 .map(|span| span.content.to_string())

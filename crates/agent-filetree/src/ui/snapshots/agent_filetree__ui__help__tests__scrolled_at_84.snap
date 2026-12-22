@@ -2,7 +2,7 @@
 source: crates/agent-filetree/src/ui/help.rs
 expression: terminal.backend()
 ---
-"agent-filetree                                                                      "
+"agent-filetree  N - a p F I                                                         "
 "/                                                                                   "
 " h               collapse, or go to parent                                      Tree"
 " l <CR>          expand, or preview the file                                    Tree"
@@ -12,5 +12,5 @@ expression: terminal.backend()
 " t               shell in a split below                                         Tree"
 " gx              open with the default app                                      Tree"
 " <Space>         Quick Look                                                     Tree"
-" zc              close the fold                                                Folds"
+" I               show or hide details: size, lines, age                         Tree"
 "?                                                                                   "

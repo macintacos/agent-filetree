@@ -35,7 +35,7 @@ impl Section for Feed {
     const NAME: &'static str = "feed";
 }
 
-const TOGGLE_FEED: Action = Action {
+pub(super) const TOGGLE_FEED: Action = Action {
     name: "toggle_feed",
     default_keys: &["F"],
     group: "Feed",

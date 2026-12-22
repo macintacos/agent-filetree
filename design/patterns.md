@@ -11,12 +11,12 @@ what a redesign changes.
 ## Tree rows
 
 `ui/tree_view.rs` builds each row: the file-type icon, the name, then the columns in muted
-text (size, lines or the `+n -n` diff count, and age), the git status letter, and the
-badges at the row's right end. A badged row's icon and name, an instruction file's brain
-included, rest in its badge's colour, never dimmed, and a ghost row's name rests red and
-struck through; `resting` picks both, and `name_line` draws them. Folders take the default
-text colour, indent guides are muted, ignored rows are dimmed (one that rests in a colour
-dims only past its name), and a guarded row carries a lock.
+text (size, lines and age while details are on, and the `+n -n` diff count), the git
+status letter, and the badges at the row's right end. A badged row's icon and name, an
+instruction file's brain included, rest in its badge's colour, never dimmed, and a ghost
+row's name rests red and struck through; `resting` picks both, and `name_line` draws them.
+Folders take the default text colour, indent guides are muted, ignored rows are dimmed
+(one that rests in a colour dims only past its name), and a guarded row carries a lock.
 
 A touched row's icon and name ripple ([Touch motion](#touch-motion)).
 
@@ -40,14 +40,28 @@ glyph. Committed and pushed share the default text colour, so their glyphs tell 
 apart. A badged row's icon and name take the badge's colour. A collapsed folder with a
 badge below it shows the touched dot.
 
-## Header and branch row
+## Title row
 
-`ui.rs` draws the header: the root's name, the session, and the connection as a middle-dot
-meta string, such as `following · Claude Code`. The branch row shows the branch glyph and
-name, the ahead and behind arrows, the dirty count, and the agent's last git call, such as
-`main ⇡1 · 4 changed · committed 16m ago`. `last_git_call` in `ui/feed.rs` words the call,
-its verb in the feed's outcome style and its age muted. A row too narrow for all of it
-leaves out the whole git call.
+`ui.rs` draws the title row, the companion's top row: the root's name, two blank cells,
+the toggles, and then, at the row's right end, the session and the connection as a
+middle-dot meta string, such as `following · Claude Code`. A row too narrow for all of it
+leaves out the session and the connection together. A root name still too long is cut with
+the ellipsis, so the toggles stay visible.
+
+`ui/toggles.rs` draws the toggles: sort, folds, auto-collapse, the preview, the feed and
+details, left to right. Each is two cells wide, its glyph and a blank one, and both take
+its clicks. Each state has its own glyph. Sort's shows the current order. Folds' shows
+what a click does: collapse all while a folder directly under the root is open, otherwise
+expand all. The other four show on or off, and an off one is dark grey. Every other glyph
+takes the default text colour.
+
+## Branch row
+
+`ui.rs` draws the branch row under the title row, in a git repository. It shows the branch
+glyph and name, the ahead and behind arrows, the dirty count, and the agent's last git
+call, such as `main ⇡1 · 4 changed · committed 16m ago`. `last_git_call` in `ui/feed.rs`
+words the call, its verb in the feed's outcome style and its age muted. A row too narrow
+for all of it leaves out the whole git call.
 
 ## Feed
 

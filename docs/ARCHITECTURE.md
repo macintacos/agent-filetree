@@ -337,9 +337,11 @@ through the gate, re-targeting on the Backfill's root when a manual run first sa
 subagent, and then forwards the family's live Activity. It reports everything as
 `AppEvent::Followed`: `app/follow.rs` re-roots the tree on the target's directory and
 shows the root's family (the home screen keeps the tree), folds Activity into the store
-and relists the folders it rescans, and on a Gap ends lost calls and rescans. The header
-shows the session's short id or "no session", the connection state, and the OpenCode
-version, in the warning colour with `untested` when it isn't `opencode::TESTED_VERSION`.
+and relists the folders it rescans, and on a Gap ends lost calls and rescans. After the
+root's name and the toggles, the title row shows the session's short id or "no session",
+the connection state, and the OpenCode version, in the warning colour with `untested` when
+it isn't `opencode::TESTED_VERSION`. A row too narrow for everything leaves out the
+session, connection and version together, and keeps the toggles.
 
 The `tree` module (`src/tree.rs` and `src/tree/`) holds the file tree model: it loads a
 folder's children as the folder expands, sorts them, expands and collapses all within
@@ -413,12 +415,16 @@ which the loop writes as OSC 52 through `src/clipboard.rs`. `main.rs` turns mous
 on, and every restore path, normal exit and the panic hook in `logging.rs`, turns it off.
 The loop routes `Event::Mouse` to `app::flow_for_mouse` with its clock and every other
 input to `flow_for_input`; `ui::draw` records the areas it hit-tests with
-`App::set_areas`. `src/app/context.rs` queues a `ContextJob` that
-`event_loop::spawn_context` starts both sinks and returns `ContextSinks`, which routes
-each job by the agent watch `main.rs::spawn_follower` sets whenever the pane's Focus
-changes agent. For OpenCode, `opencode::send_context` debounces the job and puts or
-removes the session's `agent-filetree` instructions entry. For Claude Code,
-`claude::context::write_context` writes
+`App::set_areas`, and the title row's toggles with `App::set_toggle_area`.
+`flow_for_mouse` tests the toggles' area before it ignores clicks under the `?` palette, a
+prompt, the hits list or the jump picker, and runs a clicked toggle's action through the
+dispatch a key press takes. `src/app/toggles.rs` holds what each toggle runs and the
+`toggle_details` action, and `src/ui/toggles.rs` draws the toggles. `src/app/context.rs`
+queues a `ContextJob` that `event_loop::spawn_context` starts both sinks and returns
+`ContextSinks`, which routes each job by the agent watch `main.rs::spawn_follower` sets
+whenever the pane's Focus changes agent. For OpenCode, `opencode::send_context` debounces
+the job and puts or removes the session's `agent-filetree` instructions entry. For Claude
+Code, `claude::context::write_context` writes
 `<state>/agent-filetree/claude/<session_id>.context`, atomically at mode 0600, holding the
 companion's pid on the first line and `context_entry`'s text after it. Its file I/O runs
 in `spawn_blocking`, off the UI loop's thread. A clear removes the held context whichever
@@ -521,7 +527,7 @@ come back as `AppEvent::GitRead` tagged with the root they read, and `app/git.rs
 one for another root and ignores one that matches what is already shown. Reads are asked
 for at startup, on a re-root, on outside changes, a `Gap` or a git rescan, and when a
 write, shell or git Activity ends; the event loop submits a raised request at the top of
-each turn. In a repo, `ui::draw` shows a branch row under the header (the branch or
+each turn. In a repo, `ui::draw` shows a branch row under the title row (the branch or
 detached short commit, `⇡N ⇣N` ahead and behind, `· N changed`, and the shown family's
 newest git or gh call, such as `· committed 16m ago`, left out whole when the row is too
 narrow) and the tree view adds a Git column and a Diff column of `+added -deleted`.
@@ -836,7 +842,7 @@ when there is at least one. The App folds each `at` through `Store::turn_ended`,
 ends the family's calls still running at `at`, and redraws once, since Claude Code sends
 no end record for a refused or interrupted call.
 
-The header's connection state is `ConnectionState::Tailing`, `following · Claude Code`,
+The title row's connection state is `ConnectionState::Tailing`, `following · Claude Code`,
 while the follower reads the session file, and `ConnectionState::NoSessionFile`,
 `waiting · Claude Code`, while no session is open or its file doesn't exist yet. Any other
 error reading the file leaves the state `Tailing` and is logged once per kind of error,

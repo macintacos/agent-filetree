@@ -427,10 +427,10 @@ impl Pending {
     }
 }
 
-/// An action a completed key sequence triggers, with the count typed before it.
+/// An action to perform, with the count typed before it.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Fired {
-    /// The action the sequence completed.
+    /// The action to perform.
     pub action: &'static Action,
     /// The count typed before it; `None` when none was.
     pub count: Option<NonZeroUsize>,

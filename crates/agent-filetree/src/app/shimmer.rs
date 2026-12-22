@@ -56,7 +56,7 @@ impl Section for AutoCollapse {
     const NAME: &'static str = "auto_collapse";
 }
 
-const TOGGLE_AUTO_COLLAPSE: Action = Action {
+pub(super) const TOGGLE_AUTO_COLLAPSE: Action = Action {
     name: "toggle_auto_collapse",
     default_keys: &["zA"],
     group: "Folds",
@@ -157,6 +157,10 @@ impl ShimmerState {
 }
 
 impl App {
+    pub fn is_auto_collapse_on(&self) -> bool {
+        self.shimmer.collapsing.is_some()
+    }
+
     /// A fold the user changed is theirs: auto-collapse forgets it.
     pub(super) fn claim_fold(&mut self, id: NodeId) {
         let path = self.tree.path(id);

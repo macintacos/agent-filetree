@@ -11,15 +11,15 @@ reviewer read the departure as intended.
 - **Key hints: `?` in the footer, not on each control.** The default shows each control's
   key on the control itself. A file tree's rows are its controls, so a key on each would
   crowd every row. The footer shows `?` alone, which opens every key in the `?` palette.
-  The direction (EXC-2618) adds title-row toggles, which show their key in a hover tip
-  rather than on the control.
+  The title row's toggles carry no key either, because six would crowd out the root's
+  name. EXC-2624 adds a hover tip, not built yet, that shows a toggle's key.
 - **Motion: the touch ripple outlasts `/taste`'s motion timings.** The default gives a
   routine state change 150–300 ms. A ripple runs as long as its call runs, one pass each
   `theme::RIPPLE_PASS`, up to `RIPPLE_CAP`, and a quick call still lights for a full pass,
   two when it hands back, because the user glances over from the agent's pane and would
   miss a short flash.
 - **Meta strings: middle dots earned back.** The default refuses `A · B · C` meta strings
-  as decorative chrome. The maintainer's own taste earns them back, and the header, the
+  as decorative chrome. The maintainer's own taste earns them back, and the title row, the
   branch row and inspect's `started` row use them.
 - **Themes: from the terminal, not the app.** The default is an app with a light and a
   dark theme. A TUI on ANSI slots gets both from the terminal's theme, so agent-filetree

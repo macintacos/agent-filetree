@@ -44,9 +44,10 @@ git push -u origin HEAD
 ## Open: auto-open, /filetree and the keybind
 
 1. Run `opencode` in the `repo` folder the setup made. Look for: the companion opens one
-   split, to the right about 35% wide, without focus, rooted at the repo. Its header shows
-   `no session`, then the session's short id once you send your first prompt, beside the
-   connection and OpenCode's version.
+   split, to the right about 35% wide, without focus, rooted at the repo. Its title row
+   shows the repo's name and six toggles. Where the split is about 56 columns or wider,
+   the row also shows `no session`, then the session's short id once you send your first
+   prompt, beside the connection and OpenCode's version.
 2. Type `/filetree`. Look for: focus moves to the companion. Press `q` in the tree. Look
    for: the split closes and focus lands on OpenCode. Type `/filetree` again, and it
    opens, focused.
@@ -143,7 +144,9 @@ command." Look for:
 ## Preview and diff
 
 1. On README.md, press `l`. Look for: the preview. Press `P` to hide it, and again to show
-   it.
+   it. Click the preview toggle, the fourth in the title row. Look for: the preview
+   hiding, and the toggle's glyph changing and going dark grey, still readable. Click it
+   again. Look for: the preview back, and the glyph as it was.
 2. Ask the agent to add a line to README.md without committing it, then press `d` on
    README.md. Look for: its git diff. `d` again returns to the file.
 3. Ask the agent to add a line to src/lib.rs without committing it, then press `d` on

@@ -19,7 +19,7 @@ use super::loader::{Applied, Loader};
 use super::view::View;
 use super::{App, Flow};
 
-const TOGGLE_PREVIEW: Action = Action {
+pub(super) const TOGGLE_PREVIEW: Action = Action {
     name: "toggle_preview",
     default_keys: &["P"],
     group: "Preview",

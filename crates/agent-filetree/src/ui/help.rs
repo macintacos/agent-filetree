@@ -79,7 +79,7 @@ mod tests {
     use crate::test_fs;
     use crate::ui::tests::{app_with_config, press, render_sized, typed};
 
-    /// Just tall enough to show every entry, with the header, the filter and the footer.
+    /// Just tall enough to show every entry, with the title row, the filter and the footer.
     fn tall() -> u16 {
         u16::try_from(actions().len() + 3).unwrap()
     }
@@ -168,7 +168,7 @@ mod tests {
 
         let cursor = terminal.backend_mut().get_cursor_position().unwrap();
 
-        // Under the header; the fixture is in no repo, so there is no branch row.
+        // Under the title row; the fixture is in no repo, so there is no branch row.
         assert_eq!((cursor.x, cursor.y), (3, 1));
     }
 

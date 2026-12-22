@@ -112,9 +112,18 @@ git setting)
 **Active region**: The tree, the preview or the entered feed, whichever the Move keys act
 on. _Avoid_: Focus (Focus is already a term), active pane, current window
 
+**Title row**: The companion's top row: the root's name, the toggles, then the session and
+the connection state. _Avoid_: Header, title bar
+
+**Toggle**: One of the six clickable glyphs in the title row, which runs a key action and
+shows its state. _Avoid_: Button
+
 **Branch row**: The row showing the root's branch or detached HEAD, its commits ahead of
 and behind its upstream, the count of changed entries, and the agent's newest `git` or
 `gh` call with its age. _Avoid_: Status line, git bar
+
+**Details**: The tree's Modified, Lines and Size columns, which `I` shows or hides
+together. _Avoid_: Metadata
 
 ### Tree
 

@@ -29,6 +29,7 @@ edit = ["e"]
 shell = ["t"]
 default_app = ["gx"]
 quick_look = ["<Space>"]
+toggle_details = ["I"]
 fold_close = ["zc"]
 fold_open = ["zo"]
 fold_toggle = ["za"]
@@ -131,6 +132,7 @@ default keys; [keys.md](keys.md) lists them under the `?` palette's groups:
 | `shell` | `t` | opens a shell in a Rex split below the companion, in the folder under the cursor; on a file or a link, in the folder holding it; outside Rex it does nothing and logs why |
 | `default_app` | `gx` | opens the node under the cursor with the system's default app: `open` on macOS, `xdg-open` on Linux |
 | `quick_look` | `<Space>` | shows the node under the cursor in Quick Look; macOS only |
+| `toggle_details` | `I` | shows or hides the tree's Size, Lines and Modified columns until the companion quits; they start shown, and a pane too narrow for them still leaves them out |
 | `fold_close` | `zc` | collapses the folder under the cursor, or its parent folder and moves there |
 | `fold_open` | `zo` | expands the folder under the cursor |
 | `fold_toggle` | `za` | expands or collapses the folder under the cursor; on a file, as `zc` |
@@ -199,9 +201,11 @@ With the mouse, a click on a tree row moves the cursor there, a Ctrl-click marks
 unmarks the row, and a Shift-click extends the range to it, though the terminal may keep
 Shift-click for its own selection. A second click on the same row within 500 ms opens it,
 as `l` does. The wheel scrolls the tree, the preview or inspect, whichever is under the
-pointer, three rows a turn. The mouse does nothing while the `?` palette, a search prompt,
-the content-search hits list or the jump picker is open. To select text in the pane
-anyway, hold Shift while dragging in most terminals, or Option in iTerm2.
+pointer, three rows a turn. A click on [a toggle](keys.md#the-mouse) in the title row, the
+companion's top row, runs its key's action. The toggles also work while the `?` palette, a
+search prompt, the content-search hits list or the jump picker is open, and leave it open;
+the mouse does nothing else there. To select text in the pane anyway, hold Shift while
+dragging in most terminals, or Option in iTerm2.
 
 `a` sends the marked paths, or else the cursor row's, to the focused session, OpenCode or
 Claude Code, as context the agent sees on its next turn, and `A` removes it. For Claude

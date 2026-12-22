@@ -11,7 +11,7 @@ draws:
 - the activity feed, and inspect, the view of one of its calls
 - the file preview
 - the `?` palette, and the search, grep and jump prompts
-- the header, the branch row and the footer
+- the title row and its toggles, the branch row and the footer
 
 [`CONTEXT.md`](../CONTEXT.md) defines the domain terms these files use, such as activity,
 kind and badge. The rules for rendering, keys and snapshots are in
@@ -28,7 +28,7 @@ file whose exit matches your change before you design or draw that part.
 decide: Load every file whose exit matches what the change decides
   anything a user sees, presses, or waits on > brief
   a colour, style, glyph, or motion timing > tokens
-  building or changing a row, badge, feed line, frame, prompt, header, or footer > patterns
+  building or changing a row, badge, feed line, frame, prompt, title row, toggle, or footer > patterns
   a choice that departs from the /taste defaults, or seems to > exceptions
   why a choice was made, or recording a new pick > decisions
 brief: Load design/brief.md

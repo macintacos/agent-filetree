@@ -23,7 +23,7 @@ use crate::support::{FakeOpenCode, FakeReporter, assert_secret_absent};
 
 const LEAVE_ALTERNATE_SCREEN: &str = "\x1b[?1049l";
 const DISABLE_MOUSE: &str = "\x1b[?1000l";
-/// The header shows the root directory's name once the first frame is drawn.
+/// The title row shows the root directory's name once the first frame is drawn.
 const ROOT_NAME: &str = "tree-root";
 /// A file in the root, which the tree lists.
 const ROOT_FILE: &str = "root-file.txt";

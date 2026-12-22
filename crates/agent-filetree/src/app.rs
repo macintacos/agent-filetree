@@ -20,6 +20,7 @@ mod prompt;
 mod search;
 mod shimmer;
 mod sort;
+mod toggles;
 mod view;
 mod yank;
 
@@ -35,6 +36,7 @@ pub use preview::Region;
 pub use prompt::{Prompt, Query};
 pub use search::Search;
 pub use shimmer::{AutoCollapse, Shimmer, ripple_of};
+pub use toggles::Toggle;
 
 use std::collections::HashMap;
 use std::io;
@@ -132,6 +134,7 @@ pub struct App {
     /// Rows denied edits flash, each until its own wall-clock end.
     flash: Vec<(PathBuf, SystemTime)>,
     shimmer: shimmer::ShimmerState,
+    details_shown: bool,
     quit_by_user: bool,
 }
 
@@ -179,6 +182,7 @@ impl App {
             guard_toggle: None,
             attached_by_session: HashMap::new(),
             flash: Vec::new(),
+            details_shown: true,
             quit_by_user: false,
         }
     }
@@ -240,6 +244,11 @@ impl App {
         self.time_zone = time_zone;
     }
 
+    /// Whether the tree offers its Modified, Lines and Size columns.
+    pub fn are_details_shown(&self) -> bool {
+        self.details_shown
+    }
+
     pub fn is_help_open(&self) -> bool {
         self.help.is_some()
     }
@@ -293,6 +302,7 @@ impl App {
             .or_else(|| folds::perform(self, action, fs))
             .or_else(|| shimmer::perform(self, action))
             .or_else(|| sort::perform(self, action))
+            .or_else(|| toggles::perform(self, action))
             .or_else(|| preview::perform(self, action))
             .or_else(|| search::perform(self, action, count, fs))
             .or_else(|| grep::perform(self, action))
@@ -528,6 +538,7 @@ pub fn actions() -> Vec<&'static Action> {
         folds::ACTIONS,
         shimmer::ACTIONS,
         sort::ACTIONS,
+        toggles::ACTIONS,
         preview::ACTIONS,
         search::ACTIONS,
         grep::ACTIONS,
@@ -635,7 +646,8 @@ mod tests {
     /// The state a case checks: the flow, the root's name, the cursor's index and
     /// root-relative path, the offset, the visible row count, whether help and the preview
     /// show, whether the diff view shows, and which region is active, the search, the launch
-    /// a key asked for, and the mark count and notice when there are any.
+    /// a key asked for, the mark count and notice when there are any, the feed's state when
+    /// it isn't the default, and whether the details are hidden.
     pub(super) fn summary(app: &App, flow: &Flow) -> String {
         let root = app.root().file_name().unwrap().to_string_lossy();
         let path = app.rows().get(app.cursor()).map_or_default(|row| {
@@ -675,6 +687,9 @@ mod tests {
         }
         if app.is_feed_active() {
             out.push_str(" feed-active");
+        }
+        if !app.are_details_shown() {
+            out.push_str(" details=hidden");
         }
 
         out
@@ -1107,6 +1122,12 @@ mod tests {
             "5j",
             "<Space>",
             "Redraw agent-filetree cursor=5 crates/Cargo.toml offset=1 rows=17 launch=quick-look crates/Cargo.toml",
+        ),
+        (
+            "toggle_details",
+            "",
+            "I",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 details=hidden",
         ),
         (
             "grep",

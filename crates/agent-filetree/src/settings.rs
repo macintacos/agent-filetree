@@ -28,8 +28,8 @@ pub enum Glyphs {
     Text,
 }
 
-/// `[tree]`: which columns the tree may show, before narrow panes drop some. Accepted and checked, but
-/// nothing reads it yet (EXC-2517).
+/// `[tree]`: which columns the tree may show, before `toggle_details` or a narrow pane hides
+/// some. Accepted and checked, but nothing reads it yet (EXC-2517).
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Tree {

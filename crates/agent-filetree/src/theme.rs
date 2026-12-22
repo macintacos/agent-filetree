@@ -95,10 +95,34 @@ pub struct Glyphs {
     pub behind: &'static str,
     /// A collapsed folder with a badge somewhere below it.
     pub touched: &'static str,
+    pub toggles: Toggles,
     badges: Badges,
     kinds: Kinds,
     /// File name or extension, then its icon.
     file_types: &'static [(&'static str, &'static str)],
+}
+
+/// The title row's toggle glyphs, one per state.
+#[derive(Debug)]
+pub struct Toggles {
+    pub sort_name: &'static str,
+    pub sort_git: &'static str,
+    pub sort_modified: &'static str,
+    /// Some folder is open, so a click collapses all.
+    pub collapse_all: &'static str,
+    /// No folder is open, so a click expands all.
+    pub expand_all: &'static str,
+    pub auto_collapse: Switch,
+    pub preview: Switch,
+    pub feed: Switch,
+    pub details: Switch,
+}
+
+/// An on/off toggle's glyphs.
+#[derive(Debug)]
+pub struct Switch {
+    pub on: &'static str,
+    pub off: &'static str,
 }
 
 #[derive(Debug)]
@@ -187,6 +211,29 @@ static NERD: Glyphs = Glyphs {
     ahead: "\u{21e1}",    // upwards dashed arrow
     behind: "\u{21e3}",   // downwards dashed arrow
     touched: "\u{f444}",  // nf-oct-dot_fill
+    toggles: Toggles {
+        sort_name: "\u{f15d}",     // nf-fa-sort_alpha_asc
+        sort_git: "\u{e725}",      // nf-dev-git_branch
+        sort_modified: "\u{f017}", // nf-fa-clock_o
+        collapse_all: "\u{eac5}",  // nf-cod-collapse_all
+        expand_all: "\u{eb95}",    // nf-cod-expand_all
+        auto_collapse: Switch {
+            on: "\u{f13ab}",  // nf-md-timer
+            off: "\u{f13ac}", // nf-md-timer_off
+        },
+        preview: Switch {
+            on: "\u{ebf4}",  // nf-cod-layout_sidebar_right
+            off: "\u{ec00}", // nf-cod-layout_sidebar_right_off
+        },
+        feed: Switch {
+            on: "\u{ebf2}",  // nf-cod-layout_panel
+            off: "\u{ec01}", // nf-cod-layout_panel_off
+        },
+        details: Switch {
+            on: "\u{f02fc}",  // nf-md-information
+            off: "\u{f178c}", // nf-md-information_off
+        },
+    },
     badges: Badges {
         read: "\u{f06e}",      // nf-fa-eye
         edited: "\u{f040}",    // nf-fa-pencil
@@ -253,6 +300,29 @@ static PLAIN: Glyphs = Glyphs {
     ahead: "\u{2191}",   // upwards arrow
     behind: "\u{2193}",  // downwards arrow
     touched: "\u{2022}", // bullet
+    toggles: Toggles {
+        sort_name: "\u{2261}",     // identical to
+        sort_git: "\u{2387}",      // alternative key symbol, a branch
+        sort_modified: "\u{25f7}", // white circle with upper right quadrant, a clock
+        collapse_all: "\u{229f}",  // squared minus
+        expand_all: "\u{229e}",    // squared plus
+        auto_collapse: Switch {
+            on: "\u{29d7}",  // black hourglass
+            off: "\u{29d6}", // white hourglass
+        },
+        preview: Switch {
+            on: "\u{25e8}",  // square with right half black
+            off: "\u{25eb}", // white square with vertical bisecting line
+        },
+        feed: Switch {
+            on: "\u{2b13}",  // square with bottom half black
+            off: "\u{25ad}", // white rectangle
+        },
+        details: Switch {
+            on: "\u{25a5}",  // square with vertical fill
+            off: "\u{25a1}", // white square
+        },
+    },
     badges: Badges {
         read: "\u{25cb}",      // white circle
         edited: "\u{270e}",    // lower right pencil
@@ -303,6 +373,17 @@ static TEXT: Glyphs = Glyphs {
     ahead: "^",
     behind: "v",
     touched: "*",
+    toggles: Toggles {
+        sort_name: "N",
+        sort_git: "G",
+        sort_modified: "M",
+        collapse_all: "-",
+        expand_all: "+",
+        auto_collapse: Switch { on: "A", off: "a" },
+        preview: Switch { on: "P", off: "p" },
+        feed: Switch { on: "F", off: "f" },
+        details: Switch { on: "I", off: "i" },
+    },
     badges: Badges {
         read: "R",
         edited: "E",
@@ -550,6 +631,8 @@ pub fn git_status_glyph(status: GitStatus) -> (&'static str, Style) {
 
 #[cfg(test)]
 mod tests {
+    use ratatui::text::Span;
+
     use super::*;
 
     const SETS: [GlyphSet; 3] = [GlyphSet::Nerd, GlyphSet::Plain, GlyphSet::Text];
@@ -661,6 +744,36 @@ mod tests {
         }
     }
 
+    fn toggle_glyphs(glyphs: &Glyphs) -> [&'static str; 13] {
+        let toggles = &glyphs.toggles;
+        [
+            toggles.sort_name,
+            toggles.sort_git,
+            toggles.sort_modified,
+            toggles.collapse_all,
+            toggles.expand_all,
+            toggles.auto_collapse.on,
+            toggles.auto_collapse.off,
+            toggles.preview.on,
+            toggles.preview.off,
+            toggles.feed.on,
+            toggles.feed.off,
+            toggles.details.on,
+            toggles.details.off,
+        ]
+    }
+
+    #[test]
+    fn every_toggle_state_has_its_own_one_cell_glyph() {
+        for set in SETS {
+            let glyphs = toggle_glyphs(set.glyphs());
+            assert_distinct(&glyphs, &format!("{set:?}"));
+            for glyph in glyphs {
+                assert_eq!(Span::raw(glyph).width(), 1, "{set:?} {glyph:?}");
+            }
+        }
+    }
+
     #[test]
     fn text_glyphs_are_ascii() {
         let glyphs = GlyphSet::Text.glyphs();
@@ -687,6 +800,7 @@ mod tests {
         ];
         all.extend(BADGES.iter().map(|&badge| glyphs.badge(badge)));
         all.extend(KINDS.iter().map(|&kind| glyphs.kind(kind)));
+        all.extend(toggle_glyphs(glyphs));
         all.extend(glyphs.file_types.iter().map(|(_, icon)| *icon));
         for glyph in all {
             assert!(glyph.is_ascii(), "{glyph:?}");

@@ -105,6 +105,29 @@ fn sort_reports_the_current_order() {
 }
 
 #[test]
+fn has_open_folder_says_whether_any_folder_shows_its_children() {
+    let (dir, mut tree, rec, src) = inner_tree();
+    assert!(tree.has_open_folder());
+
+    tree.collapse(src);
+    assert!(tree.node(id(&tree, "src/inner")).is_expanded());
+    assert!(!tree.has_open_folder());
+
+    tree.expand_all(&rec).unwrap();
+    assert!(tree.has_open_folder());
+
+    tree.collapse_all();
+    assert!(!tree.has_open_folder());
+
+    tree.reveal(Path::new("src/a.rs"), &rec).unwrap();
+    assert!(tree.has_open_folder());
+
+    fs::remove_dir_all(dir.path().join("src")).unwrap();
+    tree.relist(dir.path(), &rec).unwrap();
+    assert!(!tree.has_open_folder());
+}
+
+#[test]
 fn collapse_hides_children_and_reexpanding_lists_them_again() {
     let (_dir, mut tree, rec) = src_tree();
     let src = id(&tree, "src");
