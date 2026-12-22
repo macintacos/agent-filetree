@@ -150,7 +150,7 @@ When your change lands a piece a doc names as forthcoming, run
 
 The `docs gate` PR check fails a PR that changes a user-visible path but none of the user
 docs: `README.md`, `docs/keys.md` and `docs/config.md`. A change needs a user doc when it
-changes a key binding or the `?` overlay, a config key or default, a CLI flag, either
+changes a key binding or the `?` palette, a config key or default, a CLI flag, either
 OpenCode plugin (`/filetree`, its keybind, plugin options or the guard file format), the
 Claude Code plugin (`/filetree`, its options, its hooks, its mod, its marketplace entry),
 what the badges and the feed show, or the preview's diff (which pager draws it, its

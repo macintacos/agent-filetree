@@ -23,13 +23,13 @@ but recedes.
 - **Move only to show state.** While a call runs, a light ripples across the touched row's
   icon and name in the colour of the badge the call leaves, or the working colour, cyan,
   for a call that leaves none, with no bar crossing the row.
-- **Use vim keys everywhere.** `?` lists every key. The overlays redesign (EXC-2618) makes
-  it the footer's only hint, opening a palette that filters and runs keys.
+- **Use vim keys everywhere.** `?` is the footer's only key hint. It opens the `?`
+  palette, which lists every key action, filters them and runs one.
 - **Pair each Nerd Font glyph with a word.** The Plain and Text glyph sets stand in on a
   terminal without a Nerd Font or without UTF-8.
 - **Keep rows compact, with one-cell gutters.**
-- **Frame only a separate pane.** The preview, inspect in its place, and the `?` overlay
-  take box-drawing frames, the feed takes a rule above it, and the tree has no frame.
+- **Frame only a separate pane.** The preview, and inspect in its place, take box-drawing
+  frames, and the feed takes a rule above it. The tree and the `?` palette have no frame.
 - **Spend bold on one element: the lit row.**
 - **Join meta strings with middle dots**, as in `main ⇡1 · 2 changed` and
   `following · Claude Code`.

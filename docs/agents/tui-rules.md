@@ -21,7 +21,7 @@ These rules govern the companion's rendering, keymap, theme and view tests in
 ## Keys
 
 - **Route every key through the keymap.** Each binding is a keymap entry, and every entry
-  shows in the `?` help. The model follows neo-tree and nvim-tree (`j`/`k`, `h`/`l`,
+  shows in the `?` palette. The model follows neo-tree and nvim-tree (`j`/`k`, `h`/`l`,
   `gg`/`G`, folds with `z`), and every binding is remappable. A feature declares its key
   actions as `keymap::Action` constants in its own module, lists its `ACTIONS` in
   `app::actions()`, and adds its dispatch to `App::perform`. No default may start or equal
@@ -31,7 +31,9 @@ These rules govern the companion's rendering, keymap, theme and view tests in
   feed-only actions still conflict. A feature adds its config section in its own module
   too, as a `config::Section` that `main.rs` takes. Text-editing keys inside a prompt are
   fixed, as vim's cmdline's are; a prompt's toggles are keymap actions matched with
-  `Keymap::binds_key` and must be single keys.
+  `Keymap::binds_key` and must be single keys. In a picker or the `?` palette, `<CR>` and
+  `<Esc>` are fixed too, and so are `<Down>`, `<Up>`, `<C-n>` and `<C-p>`, except that in
+  the palette's list a binding of those four wins. `q` and `<C-c>` close a picker.
 
 ## Theme and design
 
