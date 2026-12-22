@@ -23,13 +23,13 @@ const FOLD_TOGGLE: Action = Action {
     group: "Folds",
     description: "toggle the fold",
 };
-const EXPAND_ALL: Action = Action {
+pub(super) const EXPAND_ALL: Action = Action {
     name: "expand_all",
     default_keys: &["zR"],
     group: "Folds",
     description: "expand all",
 };
-const COLLAPSE_ALL: Action = Action {
+pub(super) const COLLAPSE_ALL: Action = Action {
     name: "collapse_all",
     default_keys: &["zM"],
     group: "Folds",

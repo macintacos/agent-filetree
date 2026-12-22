@@ -2,7 +2,7 @@
 source: crates/agent-filetree/src/ui.rs
 expression: "render_at(&mut app, 60).backend()"
 ---
-"agent-filetree                                              "
+"agent-filetree  N - a p F I                                 "
 "git feature/x[2J                                            "
 "+ .git                                           5m         "
 "- crates                               .     .   2h         "

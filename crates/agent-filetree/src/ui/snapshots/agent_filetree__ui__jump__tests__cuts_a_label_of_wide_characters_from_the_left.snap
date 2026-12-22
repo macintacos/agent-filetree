@@ -2,7 +2,7 @@
 source: crates/agent-filetree/src/ui/jump.rs
 expression: "render(Some(&labels), 0, 30)"
 ---
-"agent-filetree                "
+"agent-filetree  N - a p F I   "
 "+ .git                      5m"
 "- crates                    2h"
 "| - core                    2h"

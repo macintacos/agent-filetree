@@ -2,7 +2,7 @@
 source: crates/agent-filetree/src/ui.rs
 expression: terminal.backend()
 ---
-"agent-filetree                                              "
+"agent-filetree  N - a p F I                                 "
 "git main ^2 v1 - 3 changed - denied 2m ago                  "
 "+ .git                                         5m           "
 "- crates                             .     .   2h           "

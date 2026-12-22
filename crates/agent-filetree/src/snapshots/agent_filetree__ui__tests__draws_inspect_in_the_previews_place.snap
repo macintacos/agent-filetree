@@ -2,7 +2,7 @@
 source: crates/agent-filetree/src/ui.rs
 expression: terminal.backend()
 ---
-"agent-filetree                                                                                      "
+"agent-filetree  N - a p F I                                                                         "
 "+ .git                              5m  + > edited README.md ----------------------------- inspect +"
 "- crates                  .     .   2h  |tool     edit - write                                     |"
 "| - core                41K  1.2k   2h  |path     README.md                                        |"

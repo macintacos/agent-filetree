@@ -36,6 +36,7 @@ pub use preview::Region;
 pub use prompt::{Prompt, Query};
 pub use search::Search;
 pub use shimmer::{AutoCollapse, Shimmer, ripple_of};
+pub use toggles::Toggle;
 
 use std::collections::HashMap;
 use std::io;

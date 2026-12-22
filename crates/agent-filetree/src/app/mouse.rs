@@ -1,15 +1,17 @@
-//! Clicks and the wheel: what a mouse event does to the tree, the preview and inspect.
+//! Clicks and the wheel: what a mouse event does to the title row's toggles, the tree, the
+//! preview and inspect.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use agent_filetree::keymap::Fired;
 use agent_filetree::tree::Fs;
 use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
 
 use super::preview::Region;
 use super::view::Direction;
-use super::{App, Flow, clearing_notice};
+use super::{App, Flow, Toggle, clearing_notice, dispatch};
 
 /// What clicks and the wheel need from earlier frames and clicks.
 #[derive(Debug, Default)]
@@ -18,6 +20,8 @@ pub(super) struct Mouse {
     tree: Rect,
     /// The area the last frame drew the preview in, or inspect in its place, when either showed.
     preview: Option<Rect>,
+    /// The area the last frame drew the title row's toggles in.
+    toggles: Rect,
     /// The last plain click's row path and time; a second click on it within
     /// `DOUBLE_CLICK` opens it.
     last_click: Option<(PathBuf, Instant)>,
@@ -34,6 +38,16 @@ impl Mouse {
             None
         }
     }
+
+    /// The title-row toggle drawn at `at`, if any.
+    fn toggle_at(&self, at: Position) -> Option<Toggle> {
+        if !self.toggles.contains(at) {
+            return None;
+        }
+        let index = (at.x - self.toggles.x) / Toggle::CELLS;
+
+        Toggle::ALL.get(usize::from(index)).copied()
+    }
 }
 
 /// The longest gap between two clicks on one row that opens it.
@@ -41,12 +55,24 @@ const DOUBLE_CLICK: Duration = Duration::from_millis(500);
 /// How many rows one turn of the wheel scrolls.
 const WHEEL_ROWS: usize = 3;
 
-/// A left click on a tree row moves the cursor there (Ctrl toggles its mark, Shift extends the
+/// A left click on a title-row toggle does what its key does, whatever is open over the tree. A
+/// left click on a tree row moves the cursor there (Ctrl toggles its mark, Shift extends the
 /// range to it, and a second click within `DOUBLE_CLICK` opens it); the wheel scrolls the
-/// region under the pointer. Anything else, and everything while help, the search prompt, the
-/// `g/` prompt or its hits list, or the jump picker is open, is ignored. A click or a wheel turn
-/// also clears the notice; `now` times double-clicks.
+/// region under the pointer. Anything else, and everything but a toggle click while help, the
+/// search prompt, the `g/` prompt or its hits list, or the jump picker is open, is ignored. A
+/// click or a wheel turn also clears the notice; `now` times double-clicks.
 pub fn flow_for_mouse(app: &mut App, event: MouseEvent, fs: &impl Fs, now: Instant) -> Flow {
+    let at = Position::new(event.column, event.row);
+    if event.kind == MouseEventKind::Down(MouseButton::Left)
+        && let Some(toggle) = app.mouse.toggle_at(at)
+    {
+        let fired = Fired {
+            action: toggle.action(app),
+            count: None,
+        };
+        return clearing_notice(app, |app| dispatch(app, &fired, fs));
+    }
+
     if app.is_help_open()
         || app.search.prompt().is_open()
         || app.grep.is_active()
@@ -55,7 +81,6 @@ pub fn flow_for_mouse(app: &mut App, event: MouseEvent, fs: &impl Fs, now: Insta
         return Flow::Continue;
     }
 
-    let at = Position::new(event.column, event.row);
     match event.kind {
         MouseEventKind::Down(MouseButton::Left) => clearing_notice(app, |app| {
             match row_at(app.mouse.tree, app.offset(), app.rows.len(), at) {
@@ -86,6 +111,11 @@ impl App {
     pub fn set_areas(&mut self, tree: Rect, preview: Option<Rect>) {
         self.mouse.tree = tree;
         self.mouse.preview = preview;
+    }
+
+    /// Records the area the title row's toggles were drawn in, for hit-testing.
+    pub fn set_toggle_area(&mut self, area: Rect) {
+        self.mouse.toggles = area;
     }
 
     fn click(&mut self, row: usize, modifiers: KeyModifiers, now: Instant, fs: &impl Fs) -> Flow {
@@ -413,6 +443,53 @@ mod tests {
             assert_eq!(flow_for_mouse(&mut app, event, &fs, t0), Flow::Continue);
         }
         assert_eq!(app.cursor(), 0);
+    }
+
+    #[test]
+    fn only_a_left_press_on_a_toggle_runs_it() {
+        const STRIP: Rect = Rect::new(16, 0, 12, 1);
+        let fs = test_fs::fixture_fs();
+        let t0 = Instant::now();
+        let mut app = mouse_app();
+        app.set_toggle_area(STRIP);
+        let state = |app: &App| {
+            (
+                app.tree().sort(),
+                app.tree().has_open_folder(),
+                app.is_auto_collapse_on(),
+                app.is_preview_visible(),
+                app.is_feed_shown(),
+                app.are_details_shown(),
+            )
+        };
+        let before = state(&app);
+        let left = MouseEventKind::Down(MouseButton::Left);
+
+        let elsewhere = [STRIP.x - 1, STRIP.right()].map(|column| (left, column));
+        let other_events = STRIP.columns().flat_map(|cell| {
+            [
+                MouseEventKind::Moved,
+                MouseEventKind::Drag(MouseButton::Left),
+                MouseEventKind::Up(MouseButton::Left),
+                MouseEventKind::Down(MouseButton::Right),
+                MouseEventKind::ScrollDown,
+                MouseEventKind::ScrollUp,
+            ]
+            .map(|kind| (kind, cell.x))
+        });
+        for (kind, column) in elsewhere.into_iter().chain(other_events) {
+            let event = mouse(kind, column, 0, KeyModifiers::NONE);
+            let flow = flow_for_mouse(&mut app, event, &fs, t0);
+            assert_eq!(flow, Flow::Continue, "{kind:?} at {column}");
+            assert_eq!(state(&app), before, "{kind:?} at {column}");
+        }
+
+        let blank_after_sort = mouse(left, STRIP.x + 1, 0, KeyModifiers::NONE);
+        assert_eq!(
+            flow_for_mouse(&mut app, blank_after_sort, &fs, t0),
+            Flow::Redraw
+        );
+        assert_eq!(app.tree().sort(), SortOrder::GitStatus);
     }
 
     #[test]

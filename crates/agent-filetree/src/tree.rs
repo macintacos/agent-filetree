@@ -201,6 +201,12 @@ impl Tree {
         self.sort
     }
 
+    /// Whether any folder below the root shows its children.
+    #[must_use]
+    pub fn has_open_folder(&self) -> bool {
+        self.children(ROOT).iter().any(|&id| self.node(id).expanded)
+    }
+
     /// The node's absolute path: `root()` joined with its root-relative path.
     #[must_use]
     pub fn path(&self, id: NodeId) -> PathBuf {
