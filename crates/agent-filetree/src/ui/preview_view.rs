@@ -55,17 +55,7 @@ impl Widget for PreviewView<'_> {
                 block.title(Line::styled(" diff ", Style::new().fg(theme::ACCENT)).right_aligned());
         }
         let footer = match self.content {
-            Some(Content::Diff {
-                truncated,
-                pager_failed,
-                ..
-            }) => {
-                let cut = truncated
-                    .then(|| format!("first {} MiB of the diff", MAX_BYTES / (1024 * 1024)));
-                let notes: Vec<_> = pager_failed.iter().cloned().chain(cut).collect();
-                (!notes.is_empty())
-                    .then(|| format!(" {} ", notes.join(&format!(" {} ", self.glyphs.separator))))
-            }
+            Some(content @ Content::Diff { .. }) => joined_notes(&diff_notes(content), self.glyphs),
             Some(Content::Text {
                 truncated: Some(len),
                 ..
@@ -85,44 +75,74 @@ impl Widget for PreviewView<'_> {
         let inner = body(area);
         block.render(area, buf);
 
-        let notice = match self.content {
-            None => match self.drawing {
-                Some(pager) => format!("{pager}{}", self.glyphs.ellipsis),
-                None => return,
-            },
-            // ui::draw_preview draws the picture into the body.
-            Some(Content::Picture(_)) => return,
+        if let Some(notice) = notice(self.content, self.drawing, self.glyphs) {
+            buf.set_line(inner.x, inner.y, &notice, inner.width);
+            return;
+        }
+        match self.content {
             Some(Content::Text { lines, .. }) => {
                 let number_width = lines.len().to_string().len().max(MIN_NUMBER_WIDTH);
-                return self.render_lines(lines, Some(number_width), inner, buf);
+                self.render_lines(lines, Some(number_width), inner, buf);
             }
-            Some(Content::Diff { lines, .. }) if lines.is_empty() => "no changes".to_owned(),
-            Some(Content::Diff { lines, .. }) => {
-                return self.render_lines(lines, None, inner, buf);
-            }
-            Some(Content::NotARepo) => "not in a git repository".to_owned(),
-            Some(Content::NoCommits) => "no commits yet".to_owned(),
-            Some(Content::DiffFailed) => "can't read the diff".to_owned(),
-            Some(Content::Binary { len }) => format!("binary file ({})", format_size(*len)),
-            Some(Content::Special) => "not a regular file".to_owned(),
-            Some(Content::Unreadable(kind)) => format!("can't read: {kind}"),
-            Some(Content::TooLarge(Oversize::Bytes(len))) => format!(
-                "image over {} MiB ({}), not shown",
-                MAX_PICTURE_BYTES / (1024 * 1024),
-                format_size(*len)
-            ),
-            Some(Content::TooLarge(Oversize::Pixels { width, height })) => format!(
-                "image over {} MP ({width}×{height}), not shown",
-                MAX_PICTURE_PIXELS / 1_000_000
-            ),
-        };
-        buf.set_line(
-            inner.x,
-            inner.y,
-            &Line::styled(notice, theme::MUTED),
-            inner.width,
-        );
+            Some(Content::Diff { lines, .. }) => self.render_lines(lines, None, inner, buf),
+            // ui::draw_preview draws a picture into the body.
+            _ => {}
+        }
     }
+}
+
+/// The muted line shown for `content` that has no lines to draw, or, while there is none, for
+/// the slow pager still `drawing` it; `None` when there are lines or a picture to draw, or
+/// nothing to say yet.
+pub(super) fn notice(
+    content: Option<&Content>,
+    drawing: Option<&str>,
+    glyphs: &Glyphs,
+) -> Option<Line<'static>> {
+    let text = match content {
+        None => format!("{}{}", drawing?, glyphs.ellipsis),
+        Some(Content::Diff { lines, .. }) if lines.is_empty() => "no changes".to_owned(),
+        Some(Content::Text { .. } | Content::Diff { .. } | Content::Picture(_)) => return None,
+        Some(Content::NotARepo) => "not in a git repository".to_owned(),
+        Some(Content::NoCommits) => "no commits yet".to_owned(),
+        Some(Content::DiffFailed) => "can't read the diff".to_owned(),
+        Some(Content::Binary { len }) => format!("binary file ({})", format_size(*len)),
+        Some(Content::Special) => "not a regular file".to_owned(),
+        Some(Content::Unreadable(kind)) => format!("can't read: {kind}"),
+        Some(Content::TooLarge(Oversize::Bytes(len))) => format!(
+            "image over {} MiB ({}), not shown",
+            MAX_PICTURE_BYTES / (1024 * 1024),
+            format_size(*len)
+        ),
+        Some(Content::TooLarge(Oversize::Pixels { width, height })) => format!(
+            "image over {} MP ({width}×{height}), not shown",
+            MAX_PICTURE_PIXELS / 1_000_000
+        ),
+    };
+
+    Some(Line::styled(text, theme::MUTED))
+}
+
+/// What the frame's bottom border says of a diff: the pager that failed, then that only its
+/// start shows. Empty for other content.
+pub(super) fn diff_notes(content: &Content) -> Vec<String> {
+    let Content::Diff {
+        truncated,
+        pager_failed,
+        ..
+    } = content
+    else {
+        return Vec::new();
+    };
+    let cut = truncated.then(|| format!("first {} MiB of the diff", MAX_BYTES / (1024 * 1024)));
+
+    pager_failed.iter().cloned().chain(cut).collect()
+}
+
+/// `notes` as one border title, ` a · b `; `None` when there are none.
+pub(super) fn joined_notes(notes: &[String], glyphs: &Glyphs) -> Option<String> {
+    let separator = format!(" {} ", glyphs.separator);
+    (!notes.is_empty()).then(|| format!(" {} ", notes.join(&separator)))
 }
 
 impl PreviewView<'_> {

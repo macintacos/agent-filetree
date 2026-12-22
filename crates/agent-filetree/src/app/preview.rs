@@ -68,7 +68,7 @@ impl fmt::Debug for ImageState {
 pub(super) struct PreviewState {
     mode: Mode,
     /// Names the tree cursor's node, or `show_in_preview`'s file.
-    loader: Loader,
+    pub(super) loader: Loader,
     view: View,
     /// The body's width as last drawn, which `loader` shares.
     width: Arc<AtomicU16>,
@@ -79,8 +79,8 @@ pub(super) struct PreviewState {
 }
 
 impl PreviewState {
-    pub(super) fn new() -> Self {
-        let width = Arc::default();
+    /// Records the body's width in `width`, which the caller may share with another view.
+    pub(super) fn new(width: Arc<AtomicU16>) -> Self {
         Self {
             mode: Mode::Hidden,
             loader: Loader::new(PreviewKind::File, Arc::clone(&width)),
@@ -221,9 +221,14 @@ impl App {
         self.preview.width.store(columns, Ordering::Relaxed);
     }
 
-    /// Points the preview at the tree cursor's node, then hands over the job it waits on,
-    /// once; the loop calls it before each draw and submits the job to the `Previewer`.
+    /// Points inspect at the feed cursor's call while it is open, or else the preview at the
+    /// tree cursor's node, then hands over the job that view waits on, once; the loop calls it
+    /// before each draw and submits the job to the `Previewer`.
     pub fn take_preview_request(&mut self) -> Option<PreviewJob> {
+        if self.follow_feed() {
+            return self.inspect.diff.take_request();
+        }
+
         self.follow_cursor();
         self.preview.loader.take_request()
     }
@@ -331,23 +336,38 @@ impl App {
         }
     }
 
-    /// Asks again for the diff on screen, which stays shown until the new one lands; says
-    /// whether it queued a job.
+    /// Asks again for the diff on screen, inspect's while it is open, which stays shown until
+    /// the new one lands; says whether it queued a job.
     pub(super) fn refresh_diff(&mut self) -> bool {
-        self.preview.loader.refresh()
+        if self.inspected().is_some() {
+            self.inspect.diff.refresh()
+        } else {
+            self.preview.loader.refresh()
+        }
     }
 
-    /// Shows a loaded file or diff when it is still the one the preview waits on, or the
-    /// refresh of the diff it shows; a stale result is dropped. A diff's slow pager is named
-    /// only while nothing else shows.
+    /// Shows a loaded file or diff wherever it is still waited on, or is the refresh of the
+    /// diff shown, in the preview, inspect or both; a stale result is dropped. A diff's slow
+    /// pager is named only while nothing else shows.
     pub(super) fn apply_preview(&mut self, done: PreviewDone) -> Flow {
-        let applied = self.preview.loader.apply(done);
+        let inspect_applied = self.inspect.diff.apply(done.clone());
+        let preview_applied = self.preview.loader.apply(done);
+        self.place_preview(preview_applied);
 
+        if (inspect_applied, preview_applied) == (Applied::Dropped, Applied::Dropped) {
+            Flow::Continue
+        } else {
+            Flow::Redraw
+        }
+    }
+
+    /// Puts the preview's cursor where the content that just landed wants it, and makes a
+    /// picture's terminal image.
+    fn place_preview(&mut self, applied: Applied) {
         let len = self.preview_line_count();
         let preview = &mut self.preview;
         match applied {
-            Applied::Dropped => return Flow::Continue,
-            Applied::Drawing => return Flow::Redraw,
+            Applied::Dropped | Applied::Drawing => return,
             Applied::Opened { line: Some(line) } => center_on(&mut preview.view, line, len),
             Applied::Opened { line: None } => preview.view.move_to(0, len),
             Applied::Refreshed => preview.view.move_to(preview.view.cursor(), len),
@@ -359,8 +379,6 @@ impl App {
             ))),
             _ => None,
         };
-
-        Flow::Redraw
     }
 
     fn preview_line_count(&self) -> usize {
@@ -397,7 +415,7 @@ pub(super) mod tests {
         })
     }
 
-    fn done(path: PathBuf, count: usize) -> PreviewDone {
+    pub(in crate::app) fn done(path: PathBuf, count: usize) -> PreviewDone {
         PreviewDone {
             path,
             kind: PreviewKind::File,
@@ -405,7 +423,7 @@ pub(super) mod tests {
         }
     }
 
-    fn cursor_path(app: &App) -> PathBuf {
+    pub(in crate::app) fn cursor_path(app: &App) -> PathBuf {
         app.tree().path(app.rows()[app.cursor()].id)
     }
 
@@ -604,14 +622,14 @@ pub(super) mod tests {
         assert_eq!(launched_edit(&mut app), (path, None));
     }
 
-    fn diff_done(path: PathBuf, count: usize) -> PreviewDone {
+    pub(in crate::app) fn diff_done(path: PathBuf, count: usize) -> PreviewDone {
         PreviewDone {
             kind: PreviewKind::Diff,
             ..done(path, count)
         }
     }
 
-    fn diff_request(app: &mut App) -> PathBuf {
+    pub(in crate::app) fn diff_request(app: &mut App) -> PathBuf {
         let job = app.take_preview_request().expect("a request");
         assert_eq!(job.kind, PreviewKind::Diff);
         job.path

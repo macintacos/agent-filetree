@@ -478,6 +478,28 @@ fn a_pager_that_timed_out_on_one_path_still_draws_another() {
     assert_eq!(run_count(&runs), 2);
 }
 
+#[test]
+fn quick_diff_jobs_run_the_pager_once() {
+    let (repo, readme, runs, command) = counted_pager("cat");
+    let main = repo.path().join("src/main.rs");
+    fs::write(&main, "fn main() {}\n// edited\n").unwrap();
+    let (previewer, done) = Previewer::spawn(Duration::from_millis(100), reader(Some(&command)));
+
+    for path in [&readme, &main, &readme, &main] {
+        previewer.submit(diff_job(path, Reading::Open));
+    }
+
+    let last = loop {
+        let result = next(&done);
+        if matches!(result.outcome, Outcome::Loaded(_)) {
+            break result;
+        }
+    };
+    assert_eq!(last.path, main);
+    assert!(done.recv_timeout(Duration::from_secs(1)).is_err());
+    assert_eq!(run_count(&runs), 1);
+}
+
 /// The fixture repo with `README.md` edited, a pager that starts each line with the word in
 /// `.git/flag`, and that file, holding `dark`.
 fn flag_pager() -> (tempfile::TempDir, PathBuf, PathBuf, String) {

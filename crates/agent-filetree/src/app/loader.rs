@@ -45,9 +45,12 @@ pub(super) struct Loader {
     target: Option<Target>,
     /// The next job for the loop to submit.
     request: Option<PreviewJob>,
-    /// The latest diff refresh asked for the loaded target, set until `clear()` cancels it;
+    /// The latest diff refresh asked for the loaded target, set until `suspend()` cancels it;
     /// while set, each refresh result for that target is shown, so the newest one wins.
     refreshing: Option<CancelToken>,
+    /// A refresh was asked for while the diff was loading; `apply` queues it once the diff lands,
+    /// since starting over would starve a pager slower than the asks.
+    stale: bool,
     /// The body's width as last drawn, shared with every job so a diff reads it when it is
     /// drawn.
     width: Arc<AtomicU16>,
@@ -73,6 +76,7 @@ impl Loader {
             target: None,
             request: None,
             refreshing: None,
+            stale: false,
             width,
         }
     }
@@ -110,14 +114,31 @@ impl Loader {
 
     /// Forgets the target, stops any job in flight, and loads `kind` from here on.
     pub(super) fn clear(&mut self, kind: PreviewKind) {
-        if let Some(Target::Loading { cancel, .. }) = self.target.take() {
+        self.suspend();
+        self.target = None;
+        self.stale = false;
+        self.kind = kind;
+    }
+
+    /// Stops the jobs in flight and keeps what is on screen, for [`Self::resume`].
+    pub(super) fn suspend(&mut self) {
+        if let Some(Target::Loading { cancel, .. }) = &self.target {
             cancel.cancel();
         }
         if let Some(cancel) = self.refreshing.take() {
             cancel.cancel();
         }
         self.request = None;
-        self.kind = kind;
+    }
+
+    /// Asks again for the path still loading, at the line it was asked for, or for the diff on
+    /// screen, which stays until the new one lands.
+    pub(super) fn resume(&mut self) {
+        if let Some(Target::Loading { path, line, .. }) = &self.target {
+            self.request(path.clone(), *line);
+        } else {
+            self.refresh();
+        }
     }
 
     /// Names `path` with nothing to load; call `clear` first.
@@ -127,6 +148,7 @@ impl Loader {
 
     /// Queues a job for `path` and waits on it, asked for at `line`; call `clear` first.
     pub(super) fn request(&mut self, path: PathBuf, line: Option<NonZeroUsize>) {
+        self.stale = false;
         let cancel = self.queue(path.clone(), Reading::Open);
         self.target = Some(Target::Loading {
             path,
@@ -166,14 +188,19 @@ impl Loader {
         }
     }
 
-    /// Asks again for the loaded diff, which stays until the new one lands; says whether it
-    /// queued a job.
+    /// Asks again for the loaded diff, which stays until the new one lands, or for one still
+    /// loading once it lands; says whether it queued a job.
     pub(super) fn refresh(&mut self) -> bool {
         if self.kind != PreviewKind::Diff {
             return false;
         }
-        let Some(Target::Loaded { path, .. }) = &self.target else {
-            return false;
+        let path = match &self.target {
+            Some(Target::Loaded { path, .. }) => path,
+            Some(Target::Loading { .. }) => {
+                self.stale = true;
+                return false;
+            }
+            Some(Target::Named(_)) | None => return false,
         };
 
         let cancel = self.queue(path.clone(), Reading::Refresh);
@@ -212,6 +239,9 @@ impl Loader {
             line: self.line(),
             content,
         });
+        if std::mem::take(&mut self.stale) {
+            self.refresh();
+        }
 
         applied
     }

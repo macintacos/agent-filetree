@@ -326,7 +326,7 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::path::{Path, PathBuf};
 
     use std::sync::Arc;
@@ -344,7 +344,7 @@ mod tests {
     use crate::app::{App, AppEvent, flow_for_event, flow_for_mouse};
     use crate::test_fs::{self, ROOT};
 
-    fn call(id: &str, paths: &[&str]) -> Activity {
+    pub(in crate::app) fn call(id: &str, paths: &[&str]) -> Activity {
         Activity {
             paths: paths
                 .iter()
@@ -354,7 +354,7 @@ mod tests {
         }
     }
 
-    fn follow(app: &mut App, followed: Followed) {
+    pub(in crate::app) fn follow(app: &mut App, followed: Followed) {
         flow_for_event(app, AppEvent::Followed(followed), &test_fs::fixture_fs());
     }
 
@@ -370,7 +370,7 @@ mod tests {
     }
 
     /// An app showing `ses_a`, whose feed holds `calls`.
-    fn app_with(calls: Vec<Activity>) -> App {
+    pub(in crate::app) fn app_with(calls: Vec<Activity>) -> App {
         let mut app = app();
         show(&mut app, "ses_a");
         follow(&mut app, Followed::Activity(calls));
@@ -670,6 +670,7 @@ mod tests {
             assert_eq!(inspected(&app), Some("1"), "{setup}");
             app.take_preview_request();
             press(&mut app, "<Esc>", &fs);
+            app.take_preview_request();
 
             assert_eq!(shown(&app), before, "{setup}");
         }

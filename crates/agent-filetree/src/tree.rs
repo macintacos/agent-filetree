@@ -217,6 +217,33 @@ impl Tree {
             .filter(|&id| id != ROOT)
     }
 
+    /// Whether `path` is below the root with only folders above it, as far as the listed ones
+    /// show. A path that no longer exists still counts, so a deleted file does.
+    // ponytail: a symlinked folder not listed yet passes; list the ancestors if one ever
+    // matters.
+    #[must_use]
+    pub fn reaches(&self, path: &Path) -> bool {
+        let Some(names) = self.relative_components(path) else {
+            return false;
+        };
+        let Some((_, folders)) = names.split_last() else {
+            return false;
+        };
+
+        let mut dir = ROOT;
+        for name in folders {
+            let Some(child) = self.child(dir, name) else {
+                return true;
+            };
+            if !self.node(child).is_dir() {
+                return false;
+            }
+            dir = child;
+        }
+
+        true
+    }
+
     /// Shows a collapsed folder's children, listing the folder, and on a re-expand every
     /// expanded folder below it that the expansion shows. Files, symlinks and expanded
     /// folders are left as they are.

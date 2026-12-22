@@ -79,16 +79,9 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     } else {
         tree
     };
-    let (tree, preview) = if let Some(line) = app.inspected() {
+    let (tree, preview) = if app.inspected().is_some() {
         let [tree, inspect] = split(tree, app.preview_position());
-        let view = InspectView {
-            line,
-            context: line_context(app, now),
-            time_zone: app.time_zone(),
-        };
-        frame.render_widget(view, inspect);
-        // Recorded here too, since a resize requests the hidden diff again.
-        app.set_preview_width(preview_view::body(inspect).width);
+        draw_inspect(frame, app, inspect, now);
         // Not the preview's area, so the wheel can't scroll the preview inspect hides.
         (tree, None)
     } else if app.is_preview_visible() {
@@ -268,6 +261,25 @@ fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
             image,
         );
     }
+}
+
+/// Draws inspect in `area`, when it is open, recording the width its diff is drawn to with
+/// `App::set_preview_width`.
+fn draw_inspect(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
+    let width = preview_view::body(area).width;
+    app.set_preview_width(width);
+
+    let (Some(line), Some(diff)) = (app.inspected(), app.inspect_diff()) else {
+        return;
+    };
+    let context = line_context(app, now);
+    let view = InspectView {
+        line,
+        context,
+        details: inspect::details(line, context, app.time_zone(), usize::from(width)),
+        diff,
+    };
+    frame.render_widget(view, area);
 }
 
 /// The narrowest tree region `Auto` puts the preview, or inspect in its place, beside rather
@@ -750,10 +762,10 @@ mod tests {
     }
 
     #[test]
-    fn a_diff_hidden_by_inspect_draws_at_the_resized_width() {
+    fn inspects_diff_draws_at_the_resized_width() {
         let mut app = app_with_an_edit("d<C-w>j<Space>");
         let job = app.take_preview_request().expect("a request");
-        assert_eq!(job.kind, PreviewKind::Diff);
+        assert_eq!(job.path, Path::new(test_fs::ROOT).join("README.md"));
 
         // Beside the tree, inspect gets 60 % of the columns, two of them its border.
         render_sized(&mut app, 100, 16);

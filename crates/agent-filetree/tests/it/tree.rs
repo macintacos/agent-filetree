@@ -553,6 +553,30 @@ fn reveal_and_find_accept_paths_under_the_canonical_root() {
 }
 
 #[test]
+fn reaches_only_paths_under_the_roots_folders() {
+    let (dir, _, _) = src_tree();
+    let outside = tempfile::tempdir().unwrap();
+    symlink(outside.path(), dir.path().join("link")).unwrap();
+    let tree = Tree::new(dir.path(), SortOrder::Name, &RealFs).unwrap();
+    let root = dir.path();
+
+    for (path, expected) in [
+        (root.join("top.txt"), true),
+        (root.join("missing.txt"), true),
+        (root.join("missing/deeper.txt"), true),
+        (root.join("src/a.rs"), true),
+        (root.join("link"), true),
+        (root.join("link/x"), false),
+        (root.join("top.txt/x"), false),
+        (root.to_path_buf(), false),
+        (outside.path().join("x"), false),
+        (root.join("../x"), false),
+    ] {
+        assert_eq!(tree.reaches(&path), expected, "{}", path.display());
+    }
+}
+
+#[test]
 fn collapse_all_cancels_scans_below_depth_0_only() {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir_all(dir.path().join("a/b")).unwrap();

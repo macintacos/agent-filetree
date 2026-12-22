@@ -9,7 +9,7 @@ expression: terminal.backend()
 "| | * CLAUDE.md        600B   100   1w  |outcome  succeeded                                        |"
 "| | . lib.rs            41K     .   2h  |started  21:56:40 - 16m ago                               |"
 "| . Cargo.toml         900B   100   5d  |agent    main agent                                       |"
-"+ docs                 2.8M  2.5M   3d  |                                                          |"
+"+ docs                 2.8M  2.5M   3d  |-- diff now - README.md --                                |"
 ". a-file-name-longer~   12B   100  40m  |                                                          |"
 "* AGENTS.md            2.3K   100   2w  +----------------------------------------------------------+"
 "-- Activity ----------------------------------------------------------------------------------------"
