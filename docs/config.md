@@ -220,6 +220,16 @@ or clear fails, the footer says why: "no session to send context to" on the home
 or "context not updated:" followed by "OpenCode isn't running", "can't reach OpenCode",
 "OpenCode answered" and the status code, or "can't write the context file".
 
+`@` adds the marked paths, or else the cursor row's, to the prompt in the agent's pane,
+the one `--pane` names, each as `@<path>` with a space on either side. It submits nothing,
+and the keys stay in the tree. A path is relative to the focused session's directory, or
+absolute when it is outside that directory or no session is open, and one that contains
+whitespace is quoted, as `@"a b.txt"`. It needs Rex and an attached pane. When adding
+fails, the footer says why: "path not added:" followed by "no agent pane attached", "it
+needs Rex", "unsafe character in a name" or "Rex couldn't send it". An unsafe character is
+a control character or one that isn't UTF-8, and one such path keeps every marked path
+from being added.
+
 `x` guards the marked paths, or else the cursor row's, so the agent's edits there are
 denied, by the guards plugin in OpenCode and by the Claude Code plugin in Claude Code;
 pressing it again when every one is guarded unguards them. A guarded row shows a lock

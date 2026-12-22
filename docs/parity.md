@@ -71,7 +71,7 @@ support is post-MVP ([EXC-2501](https://linear.app/macintacos/issue/EXC-2501)) (
 | **done** | F30 | Open files, `t` shell | **same** | EXC-2493 |
 | **done** | F31 | Quick Look | **same** | EXC-2493 |
 | **adapted** | F32 | Guards | Same server part; RPC from client / **adapted** | EXC-2465, EXC-2491; post-MVP ([EXC-2585](https://linear.app/macintacos/issue/EXC-2585)) |
-| **deferred** | F33 | Outside-repo writes | Own footer badge; toast via reporter / **adapted** | post-MVP ([EXC-2506](https://linear.app/macintacos/issue/EXC-2506), [EXC-2505](https://linear.app/macintacos/issue/EXC-2505)) |
+| **deferred** | F33 | Outside-repo writes | Own footer badge; toast via reporter / **adapted** | post-MVP ([EXC-2506](https://linear.app/macintacos/issue/EXC-2506)) |
 | **adapted** | F34 | Vim keys and sorting | Own handler / **adapted** | EXC-2474 |
 | **adapted**: a palette that filters and runs keys | F35 | `?` overlay | **same** | EXC-2474, [EXC-2620](https://linear.app/macintacos/issue/EXC-2620) |
 | **adapted**: Rex's pane-focus keys | F36 | alt+l / alt+h, `/filetree keys` | Multiplexer focus, or `rex block focus` via reporter / **adapted** | EXC-2464 |
@@ -87,6 +87,7 @@ support is post-MVP ([EXC-2501](https://linear.app/macintacos/issue/EXC-2501)) (
 | **done** | N4 | Multi-file `patch` | **new** | EXC-2459 |
 | **done** | N5 | Follow any session | Can follow a session open in another TUI / **new** | EXC-2468 |
 | **done** | N6 | Rex targets | **new** | EXC-2493 |
+| **done** | N7 | Add a path to the prompt | `@` pastes it into the agent's pane through `rex send` / **new** | [EXC-2505](https://linear.app/macintacos/issue/EXC-2505) |
 
 ## Settings
 
