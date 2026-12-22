@@ -66,8 +66,8 @@ impl Lanes {
         let mut lane_ends: Vec<usize> = Vec::new();
         let mut placed = Vec::new();
         for rail in rails {
-            let free = lane_ends.iter().position(|&end| end < rail.first);
-            let lane = free.unwrap_or(lane_ends.len().min(MAX_LANES - 1));
+            let free_lane = lane_ends.iter().position(|&end| end < rail.first);
+            let lane = free_lane.unwrap_or(lane_ends.len().min(MAX_LANES - 1));
 
             match lane_ends.get_mut(lane) {
                 Some(end) => *end = rail.end().max(*end),

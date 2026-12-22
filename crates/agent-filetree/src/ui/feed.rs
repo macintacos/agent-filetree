@@ -26,11 +26,11 @@ const AGE_WIDTH: usize = 3;
 const VERB_WIDTH: usize = 10;
 
 /// The kind glyph and its space, then the verb.
-const CALL_PREFIX: usize = 2 + VERB_WIDTH;
+const CALL_PREFIX_WIDTH: usize = 2 + VERB_WIDTH;
 
 /// The columns a call with no reason keeps beside its subagent's label: 8 of them for its
 /// target.
-const LABELLED_CALL: usize = CALL_PREFIX + 8;
+const LABELLED_CALL_WIDTH: usize = CALL_PREFIX_WIDTH + 8;
 
 /// The space between a call and its subagent's label.
 const LABEL_GAP: &str = "  ";
@@ -179,10 +179,12 @@ impl Widget for ShownLine<'_> {
 impl ShownLine<'_> {
     /// The columns the call keeps before the label gets any: all of its reason, when it has one.
     fn kept_call_width(&self) -> usize {
-        self.reason.as_deref().map_or(LABELLED_CALL, |reason| {
-            let more_paths = self.more_paths().map_or(0, |more_paths| more_paths.len());
-            CALL_PREFIX + MIN_TARGET + more_paths + Span::raw(reason).width()
-        })
+        self.reason
+            .as_deref()
+            .map_or(LABELLED_CALL_WIDTH, |reason| {
+                let more_paths_width = self.more_paths().map_or(0, |more_paths| more_paths.len());
+                CALL_PREFIX_WIDTH + MIN_TARGET + more_paths_width + Span::raw(reason).width()
+            })
     }
 
     /// ` +2`: how many paths the call names beyond the one shown.
@@ -205,7 +207,8 @@ impl ShownLine<'_> {
 
         let more_paths = self.more_paths();
         let reason = self.reason.as_deref();
-        let room = width.saturating_sub(CALL_PREFIX + more_paths.as_deref().map_or(0, str::len));
+        let room =
+            width.saturating_sub(CALL_PREFIX_WIDTH + more_paths.as_deref().map_or(0, str::len));
         let reason_width = reason.map_or(0, |reason| Span::raw(reason).width());
         let target_width = room.saturating_sub(reason_width).max(MIN_TARGET).min(room);
 
