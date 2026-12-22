@@ -25,7 +25,8 @@ terminal's default text colour.
   returns the whole style text of a given colour draws in there: the band as the
   background, the text's own colour, stepped toward the terminal's text colour when it has
   too little contrast on the band, and bold, never dim. `CURSOR_ROW`, reverse video, is
-  the fallback when the terminal's colours are unknown.
+  the fallback when the terminal's colours are unknown. The title row's hovered toggle
+  draws on the band too, with the same fallback.
 - **Feed glyphs:** a feed line's kind glyph takes `WORKING` while its call runs, `ERROR`
   when the call failed or was denied, and otherwise the `badge_color` of the badge the
   call left. A call that left no badge, such as a search, takes the default text colour.

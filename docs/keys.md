@@ -313,9 +313,15 @@ on a toggle, or on the blank cell after it, runs its key's action. From left to 
 | Feed | `F` | on, or off in dark grey |
 | Details | `I` | on, or off in dark grey |
 
-The toggles also work while a search prompt or a palette is open, and leave it open. The
-mouse does nothing else there. To select text in the pane, hold Shift while you drag in
-most terminals, or Option in iTerm2.
+Rest the pointer on a toggle to see a tip in the row under the title row: what a click
+does now, then the keys that do the same, such as `sort: name → git (og)`. The tip takes
+the branch row's place, or covers the row below the title row outside a git repository. A
+click rewords it. It clears when the pointer leaves the toggles, on any key, and when the
+pane loses focus.
+
+The toggles and their tips also work while a search prompt or a palette is open, and a
+click leaves it open. The mouse does nothing else there. To select text in the pane, hold
+Shift while you drag in most terminals, or Option in iTerm2.
 
 ## Opening the companion from OpenCode
 

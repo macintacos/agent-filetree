@@ -352,7 +352,8 @@ counts, the search prompt, the `?`, `g/` and `zi` palettes, the feed and the mou
 
 A click on a toggle in the title row does the same as its key: `on`, `og` or `om` for
 sort, `zR` or `zM` for folds, `zA` for auto-collapse, `P` for the preview, `F` for the
-feed, or `I` for details.
+feed, or `I` for details. Rest the pointer on a toggle to see what a click does and its
+key.
 
 ## Configuration
 

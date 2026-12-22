@@ -419,14 +419,17 @@ which `App::marks()` exposes to the tree view and the footer. `App::picked_paths
 the marked paths, or the cursor row's when nothing is marked, to `src/app/context.rs`,
 `src/app/guard.rs` and `src/app/yank.rs`. `src/app/yank.rs` fills `App::take_clipboard`,
 which the loop writes as OSC 52 through `src/clipboard.rs`. `main.rs` turns mouse capture
-on, and every restore path, normal exit and the panic hook in `logging.rs`, turns it off.
-The loop routes `Event::Mouse` to `app::flow_for_mouse` with its clock and every other
-input to `flow_for_input`; `ui::draw` records the areas it hit-tests with
-`App::set_areas`, and the title row's toggles with `App::set_toggle_area`.
+and focus reporting on, and every restore path, normal exit and the panic hook in
+`logging.rs`, turns both off. The loop routes `Event::Mouse` to `app::flow_for_mouse` with
+its clock and every other input to `flow_for_input`; `ui::draw` records the areas it
+hit-tests with `App::set_areas`, and the title row's toggles with `App::set_toggle_area`.
 `flow_for_mouse` tests the toggles' area before it ignores clicks under a prompt or a
 palette, and runs a clicked toggle's action through the dispatch a key press takes.
 `src/app/toggles.rs` holds what each toggle runs and the `toggle_details` action, and
-`src/ui/toggles.rs` draws the toggles. `src/app/context.rs` queues a `ContextJob` that
+`src/ui/toggles.rs` draws the toggles. `Mouse` in `src/app/mouse.rs` keeps the pointer's
+last position until a key press or until the terminal reports that the pane lost focus. A
+move redraws only when the hovered toggle changes. `draw_tip` in `src/ui/toggles.rs` words
+that toggle's tip at each draw. `src/app/context.rs` queues a `ContextJob` that
 `event_loop::spawn_context` starts both sinks and returns `ContextSinks`, which routes
 each job by the agent watch `main.rs::spawn_follower` sets whenever the pane's Focus
 changes agent. For OpenCode, `opencode::send_context` debounces the job and puts or
