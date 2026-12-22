@@ -1,6 +1,5 @@
 ---
 source: crates/agent-filetree/src/ui/inspect.rs
-assertion_line: 696
 expression: "draw_view(scrolled, 60, 7).backend()"
 ---
 "+ > edited app.rs -------------------------------- inspect +"

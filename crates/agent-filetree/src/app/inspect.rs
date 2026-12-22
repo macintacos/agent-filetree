@@ -37,16 +37,16 @@ impl InspectState {
 
 /// What inspect draws under its details.
 #[derive(Debug)]
-pub struct InspectDiff<'a> {
-    /// The path the rule names; `None` when the call named none.
-    pub path: Option<&'a Path>,
-    pub body: DiffBody<'a>,
+pub enum InspectDiff<'a> {
+    /// The call named no file or folder.
+    NoPath,
+    /// The diff of `path`, which the rule names.
+    Of { path: &'a Path, body: DiffBody<'a> },
 }
 
-/// The diff, or why there is none.
+/// A path's diff, or why there is none.
 #[derive(Debug)]
 pub enum DiffBody<'a> {
-    NoPath,
     /// The tree doesn't reach the path, so its diff is never asked for.
     OutsideTree,
     /// Waiting on the worker, and on this pager once it is slow.
@@ -59,20 +59,30 @@ pub enum DiffBody<'a> {
 impl App {
     /// The diff inspect shows; `None` while inspect is closed.
     pub fn inspect_diff(&self) -> Option<InspectDiff<'_>> {
-        let line = self.inspected()?;
-        let path = shown_paths(line, self.root()).next().map(PathBuf::as_path);
-
-        let loader = &self.inspect.diff;
-        let body = match (path, loader.content()) {
-            (None, _) => DiffBody::NoPath,
-            (Some(path), _) if !self.tree.reaches(path) => DiffBody::OutsideTree,
-            (Some(_), Some(content)) => DiffBody::Loaded(content),
-            (Some(_), None) => DiffBody::Loading {
-                drawing: loader.drawing(),
-            },
+        self.inspected()?;
+        let Some(path) = self.inspected_path() else {
+            return Some(InspectDiff::NoPath);
         };
 
-        Some(InspectDiff { path, body })
+        // The loader catches up with the feed's cursor only in `follow_feed`.
+        let loader = Some(&self.inspect.diff).filter(|diff| diff.path() == Some(path));
+        let body = if !self.tree.reaches(path) {
+            DiffBody::OutsideTree
+        } else if let Some(content) = loader.and_then(Loader::content) {
+            DiffBody::Loaded(content)
+        } else {
+            DiffBody::Loading {
+                drawing: loader.and_then(Loader::drawing),
+            }
+        };
+
+        Some(InspectDiff::Of { path, body })
+    }
+
+    /// The first file or folder the inspected call names.
+    fn inspected_path(&self) -> Option<&Path> {
+        let line = self.inspected()?;
+        shown_paths(line, self.root()).next().map(PathBuf::as_path)
     }
 
     /// The first row inspect shows of its column.
@@ -109,10 +119,10 @@ impl App {
             return false;
         };
         let call_id = line.call_id.clone();
-        let path = shown_paths(line, self.root())
-            .next()
+        let path = self
+            .inspected_path()
             .filter(|path| self.tree.reaches(path))
-            .cloned();
+            .map(Path::to_path_buf);
 
         if self.inspect.call_id.as_ref() != Some(&call_id) {
             self.inspect.view.move_to(0, self.inspect.rows);
@@ -123,9 +133,9 @@ impl App {
 
         let diff = &mut self.inspect.diff;
         if diff.path() != path.as_deref() {
-            diff.clear(PreviewKind::Diff);
-            if let Some(path) = path {
-                diff.request(path, None);
+            match path {
+                Some(path) => diff.request(path, None),
+                None => diff.clear(PreviewKind::Diff),
             }
         }
 
@@ -168,9 +178,20 @@ mod tests {
 
     /// How many lines the diff inspect shows has; `None` while it shows none.
     fn shown_lines(app: &App) -> Option<usize> {
-        match app.inspect_diff()?.body {
-            DiffBody::Loaded(content) => Some(content.line_count()),
+        match app.inspect_diff()? {
+            InspectDiff::Of {
+                body: DiffBody::Loaded(content),
+                ..
+            } => Some(content.line_count()),
             _ => None,
+        }
+    }
+
+    /// The path inspect diffs, and what it draws for it.
+    fn shown_diff(app: &App) -> (&Path, DiffBody<'_>) {
+        match app.inspect_diff() {
+            Some(InspectDiff::Of { path, body }) => (path, body),
+            other => panic!("the inspected call should name a path: {other:?}"),
         }
     }
 
@@ -195,8 +216,7 @@ mod tests {
 
         assert_eq!(diff_request(&mut app), at("crates/core/lib.rs"));
         assert!(app.take_preview_request().is_none());
-        let diff = app.inspect_diff().unwrap();
-        assert_eq!(diff.path, Some(at("crates/core/lib.rs").as_path()));
+        assert_eq!(shown_diff(&app).0, at("crates/core/lib.rs"));
     }
 
     #[test]
@@ -223,11 +243,24 @@ mod tests {
     }
 
     #[test]
+    fn a_diff_never_shows_under_another_calls_path() {
+        let mut app = inspecting(vec![call("1", &["AGENTS.md"]), call("2", &["README.md"])]);
+        let path = diff_request(&mut app);
+        app.apply_preview(diff_done(path, 3));
+
+        press(&mut app, "k");
+
+        let (path, body) = shown_diff(&app);
+        assert_eq!(path, at("AGENTS.md"));
+        assert_matches!(body, DiffBody::Loading { drawing: None });
+    }
+
+    #[test]
     fn a_call_that_named_no_file_asks_for_nothing() {
         let mut app = inspecting(vec![call("1", &["README.md"]), call("2", &[])]);
 
         assert!(app.take_preview_request().is_none());
-        assert_matches!(app.inspect_diff().unwrap().body, DiffBody::NoPath);
+        assert_matches!(app.inspect_diff(), Some(InspectDiff::NoPath));
 
         press(&mut app, "k");
         let job = app.take_preview_request().expect("a request");
@@ -242,9 +275,9 @@ mod tests {
             let mut app = inspecting(vec![call("1", &[path])]);
 
             assert!(app.take_preview_request().is_none(), "{path}");
-            let diff = app.inspect_diff().unwrap();
-            assert_eq!(diff.path, Some(at(path).as_path()));
-            assert_matches!(diff.body, DiffBody::OutsideTree, "{path}");
+            let (named, body) = shown_diff(&app);
+            assert_eq!(named, at(path));
+            assert_matches!(body, DiffBody::OutsideTree, "{path}");
         }
     }
 

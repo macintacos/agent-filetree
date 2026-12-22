@@ -209,8 +209,8 @@ the call start or end.
 
 Under those details, a `── diff now · path ──` rule heads the current git diff of the
 call's first file or folder, drawn as the preview draws it. It is what `git diff HEAD`
-shows for that path now, not what the call changed, so an edit since committed shows
-`no changes`. When there is no diff, a notice says why:
+shows for that path now, untracked files included, not what the call changed, so an edit
+since committed shows `no changes`. When there is no diff, a notice says why:
 
 - `the call named no file`: the call has no path, or only the tree's root or a folder
   above it.

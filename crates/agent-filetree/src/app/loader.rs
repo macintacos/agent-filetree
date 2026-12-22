@@ -116,7 +116,6 @@ impl Loader {
     pub(super) fn clear(&mut self, kind: PreviewKind) {
         self.suspend();
         self.target = None;
-        self.stale = false;
         self.kind = kind;
     }
 
@@ -129,6 +128,7 @@ impl Loader {
             cancel.cancel();
         }
         self.request = None;
+        self.stale = false;
     }
 
     /// Asks again for the path still loading, at the line it was asked for, or for the diff on
@@ -141,14 +141,15 @@ impl Loader {
         }
     }
 
-    /// Names `path` with nothing to load; call `clear` first.
+    /// Names `path` with nothing to load.
     pub(super) fn name(&mut self, path: PathBuf) {
+        self.suspend();
         self.target = Some(Target::Named(path));
     }
 
-    /// Queues a job for `path` and waits on it, asked for at `line`; call `clear` first.
+    /// Queues a job for `path` and waits on it, asked for at `line`.
     pub(super) fn request(&mut self, path: PathBuf, line: Option<NonZeroUsize>) {
-        self.stale = false;
+        self.suspend();
         let cancel = self.queue(path.clone(), Reading::Open);
         self.target = Some(Target::Loading {
             path,
@@ -256,6 +257,42 @@ impl Loader {
             reading,
             cancel: cancel.clone(),
         });
+
         cancel
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A loader waiting on `a.rs`'s diff, and the job it handed over.
+    fn loading() -> (Loader, PreviewJob) {
+        let mut loader = Loader::new(PreviewKind::Diff, Arc::default());
+        loader.request(PathBuf::from("a.rs"), None);
+        let job = loader.take_request().expect("a request");
+        (loader, job)
+    }
+
+    #[test]
+    fn asking_for_another_path_cancels_the_job_in_flight() {
+        let (mut loader, job) = loading();
+
+        loader.request(PathBuf::from("b.rs"), None);
+
+        assert!(job.cancel.is_cancelled());
+        let next = loader.take_request().expect("a request");
+        assert_eq!(next.path, Path::new("b.rs"));
+        assert!(!next.cancel.is_cancelled());
+    }
+
+    #[test]
+    fn naming_a_path_cancels_the_job_in_flight() {
+        let (mut loader, job) = loading();
+
+        loader.name(PathBuf::from("src"));
+
+        assert!(job.cancel.is_cancelled());
+        assert!(loader.take_request().is_none());
     }
 }

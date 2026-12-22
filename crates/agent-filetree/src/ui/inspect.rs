@@ -1,4 +1,4 @@
-//! Inspect: the details of one call in the feed, in the preview's place.
+//! Inspect: one feed call's details, then its first path's diff, in the preview's place.
 
 use std::borrow::Cow;
 use std::ffi::OsStr;
@@ -49,8 +49,8 @@ impl Widget for InspectView<'_> {
         let inner = body(area);
         let width = usize::from(inner.width);
         let rule = self.rule(width);
-        let diff = under_rule(&self.diff.body, self.context.glyphs);
-        let rows = row_count(&self.details, &self.diff.body, self.context.glyphs);
+        let diff = under_rule(&self.diff, self.context.glyphs);
+        let rows = row_count(&self.details, &diff);
         let below = rows.saturating_sub(self.offset + usize::from(inner.height));
 
         let mut block = Block::bordered()
@@ -76,15 +76,15 @@ impl InspectView<'_> {
     fn rule(&self, width: usize) -> Line<'static> {
         let glyphs = self.context.glyphs;
         let edge = glyphs.border.horizontal_top.repeat(2);
-        let text = match self.diff.path {
-            Some(path) => {
+        let text = match self.diff {
+            InspectDiff::Of { path, .. } => {
                 let start = format!("{edge} diff now {} ", glyphs.separator);
                 let end = format!(" {edge}");
                 let room = width.saturating_sub(Span::raw(format!("{start}{end}")).width());
                 let path = fit(&relative(path, self.context.root), room, glyphs.ellipsis);
                 format!("{start}{path}{end}")
             }
-            None => format!("{edge} diff now {edge}"),
+            InspectDiff::NoPath => format!("{edge} diff now {edge}"),
         };
 
         Line::styled(text, theme::MUTED)
@@ -93,8 +93,11 @@ impl InspectView<'_> {
     /// ` delta timed out · 12 more rows `: the diff's notes, then the `below` rows past the
     /// frame; `None` when there is neither.
     fn footer(&self, below: usize) -> Option<String> {
-        let mut notes = match self.diff.body {
-            DiffBody::Loaded(content) => diff_notes(content),
+        let mut notes = match self.diff {
+            InspectDiff::Of {
+                body: DiffBody::Loaded(content),
+                ..
+            } => diff_notes(content),
             _ => Vec::new(),
         };
         if below > 0 {
@@ -128,15 +131,23 @@ impl InspectView<'_> {
     }
 }
 
-/// How many rows inspect's column has: its `details`, the rule, then what `body` puts under it.
-pub(super) fn row_count(details: &[Line<'static>], body: &DiffBody<'_>, glyphs: &Glyphs) -> usize {
-    details.len() + 1 + under_rule(body, glyphs).len()
+/// How many rows inspect's column has: its `details`, the rule, then the rows [`under_rule`]
+/// gives.
+pub(super) fn row_count(details: &[Line<'static>], under_rule: &[Line<'static>]) -> usize {
+    details.len() + 1 + under_rule.len()
 }
 
 /// The diff's lines, or the one that says why there are none; empty while a quick diff loads.
-fn under_rule<'a>(body: &DiffBody<'a>, glyphs: &Glyphs) -> Cow<'a, [Line<'static>]> {
+pub(super) fn under_rule<'a>(diff: &InspectDiff<'a>, glyphs: &Glyphs) -> Cow<'a, [Line<'static>]> {
+    let body = match diff {
+        InspectDiff::NoPath => {
+            let notice = Line::styled("the call named no file", theme::MUTED);
+            return Cow::Owned(vec![notice]);
+        }
+        InspectDiff::Of { body, .. } => body,
+    };
+
     let notice = match *body {
-        DiffBody::NoPath => Some(Line::styled("the call named no file", theme::MUTED)),
         DiffBody::OutsideTree => Some(Line::styled("outside the tree", theme::MUTED)),
         DiffBody::Loading { drawing } => preview_view::notice(None, drawing, glyphs),
         DiffBody::Loaded(content) => preview_view::notice(Some(content), None, glyphs),
@@ -426,9 +437,18 @@ mod tests {
         draw_line(&folded(records), width, height)
     }
 
-    /// Inspect on `line`, five and a half hours east of UTC, its first path's diff loading.
+    /// Inspect on `line`, five and a half hours east of UTC, its first path's diff loading if it
+    /// names one.
     fn draw_line(line: &FeedLine, width: u16, height: u16) -> Terminal<TestBackend> {
-        draw_diff(line, DiffBody::Loading { drawing: None }, width, height)
+        let diff = match first_path(line) {
+            Some(path) => InspectDiff::Of {
+                path,
+                body: DiffBody::Loading { drawing: None },
+            },
+            None => InspectDiff::NoPath,
+        };
+
+        draw_view(view(line, diff, width), width, height)
     }
 
     /// Inspect on `line`, as [`draw_line`] draws it, with `body` for its first path's diff.
@@ -438,11 +458,23 @@ mod tests {
         width: u16,
         height: u16,
     ) -> Terminal<TestBackend> {
-        draw_view(view(line, body, width), width, height)
+        draw_view(view(line, diff_of(line, body), width), width, height)
+    }
+
+    fn first_path(line: &FeedLine) -> Option<&Path> {
+        shown_paths(line, Path::new(ROOT))
+            .next()
+            .map(PathBuf::as_path)
+    }
+
+    /// `body` for the first path of `line`, which must name one.
+    fn diff_of<'a>(line: &'a FeedLine, body: DiffBody<'a>) -> InspectDiff<'a> {
+        let path = first_path(line).expect("the call should name a path");
+        InspectDiff::Of { path, body }
     }
 
     /// Inspect on `line`, unscrolled, its details wrapped for a frame `width` columns wide.
-    fn view<'a>(line: &'a FeedLine, body: DiffBody<'a>, width: u16) -> InspectView<'a> {
+    fn view<'a>(line: &'a FeedLine, diff: InspectDiff<'a>, width: u16) -> InspectView<'a> {
         let context = LineContext {
             root: Path::new(ROOT),
             glyphs: GlyphSet::Text.glyphs(),
@@ -459,10 +491,7 @@ mod tests {
                 &time_zone,
                 usize::from(width.saturating_sub(2)),
             ),
-            diff: InspectDiff {
-                path: shown_paths(line, context.root).next().map(PathBuf::as_path),
-                body,
-            },
+            diff,
             offset: 0,
         }
     }
@@ -690,7 +719,7 @@ mod tests {
         // Ten rows: five details, the rule and four of diff. Four are above, one is below.
         let scrolled = InspectView {
             offset: 4,
-            ..view(&line, DiffBody::Loaded(&content), 60)
+            ..view(&line, diff_of(&line, DiffBody::Loaded(&content)), 60)
         };
 
         insta::assert_snapshot!(draw_view(scrolled, 60, 7).backend());
@@ -722,7 +751,7 @@ mod tests {
             ..started(Kind::Shell, "Bash")
         };
 
-        let terminal = draw_diff(&folded(&[shell]), DiffBody::NoPath, 60, 10);
+        let terminal = draw(&[shell], 60, 10);
 
         insta::assert_snapshot!(terminal.backend());
     }
@@ -824,10 +853,10 @@ mod tests {
             ..started(Kind::Shell, "Bash")
         };
 
-        let cut = drawn(std::slice::from_ref(&shell), 40, 11);
+        let cut = drawn(std::slice::from_ref(&shell), 40, 12);
         assert!(cut.contains(" 1 more row "), "{cut}");
-        assert!(drawn(std::slice::from_ref(&shell), 40, 10).contains(" 2 more rows "));
-        assert!(!drawn(&[shell], 40, 12).contains("more row"));
+        assert!(drawn(std::slice::from_ref(&shell), 40, 11).contains(" 2 more rows "));
+        assert!(!drawn(&[shell], 40, 13).contains("more row"));
     }
 
     #[test]

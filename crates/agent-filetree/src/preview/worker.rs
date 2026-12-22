@@ -26,9 +26,9 @@ const CACHE_SIZE: usize = 16;
 pub struct PreviewJob {
     pub path: PathBuf,
     pub kind: PreviewKind,
-    /// The preview body's width in columns, as last drawn. A diff reads it when its pager
-    /// runs, so a job queued before the frame that sizes the preview runs at that frame's
-    /// width.
+    /// The body's width in columns, as the preview or inspect last drew it. A diff reads it
+    /// when its pager runs, so a job queued before the frame that sizes the body runs at that
+    /// frame's width.
     pub width: Arc<AtomicU16>,
     /// Whether a diff job may reuse its last draw.
     pub reading: Reading,

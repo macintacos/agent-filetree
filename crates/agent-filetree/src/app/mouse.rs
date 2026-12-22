@@ -1,4 +1,4 @@
-//! Clicks and the wheel: what a mouse event does to the tree and the preview.
+//! Clicks and the wheel: what a mouse event does to the tree, the preview and inspect.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};

@@ -53,11 +53,11 @@ pub struct Workers {
 }
 
 impl Workers {
-    /// Queues what `app` asked for since the last call: the tree's new scans, the preview's
-    /// file, the name search's new walk, the content search's job and the recent-folder work,
-    /// points the watcher at the folders whose listings show, and queues the launch and the
-    /// context send or clear a key asked for, and tells the context sinks which session
-    /// shows.
+    /// Queues what `app` asked for since the last call: the tree's new scans, the file or diff
+    /// the preview or inspect waits on, the name search's new walk, the content search's job
+    /// and the recent-folder work, points the watcher at the folders whose listings show, and
+    /// queues the launch and the context send or clear a key asked for, and tells the context
+    /// sinks which session shows.
     fn submit(&mut self, app: &mut App) {
         // ponytail: walks every visible row per redraw; queue jobs where rows change if slow.
         for job in app.take_scan_requests() {

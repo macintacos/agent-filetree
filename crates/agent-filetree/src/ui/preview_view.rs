@@ -142,6 +142,7 @@ pub(super) fn diff_notes(content: &Content) -> Vec<String> {
 /// `notes` as one border title, ` a · b `; `None` when there are none.
 pub(super) fn joined_notes(notes: &[String], glyphs: &Glyphs) -> Option<String> {
     let separator = format!(" {} ", glyphs.separator);
+
     (!notes.is_empty()).then(|| format!(" {} ", notes.join(&separator)))
 }
 

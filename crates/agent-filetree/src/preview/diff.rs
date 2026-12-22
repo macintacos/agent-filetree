@@ -75,8 +75,8 @@ pub struct DiffConfig {
     pub now: fn() -> Instant,
 }
 
-/// Reads a path's diff for the preview, drawn by the pager `git diff` would run, or by the
-/// companion when there is none or it fails.
+/// Reads a path's diff for the preview or inspect, drawn by the pager `git diff` would run, or
+/// by the companion when there is none or it fails.
 #[derive(Debug)]
 pub struct DiffReader {
     config: DiffConfig,

@@ -1,6 +1,7 @@
 //! Showing and hiding the preview, keeping it on the node under the tree cursor, opening
-//! each node in its diff or file view by its git status, `d` switching between them, and
-//! moving the keys between the tree and the preview.
+//! each node in its diff or file view by its git status, `d` switching between them, moving
+//! the keys between the tree and the preview, and deciding whether the preview or inspect may
+//! ask the `Previewer`.
 
 use std::fmt;
 use std::num::NonZeroUsize;
@@ -216,7 +217,8 @@ impl App {
         self.preview.view.set_height(rows, len);
     }
 
-    /// Records how many columns the preview's body is wide, which its jobs draw a diff to.
+    /// Records how many columns wide the body of the preview, or of inspect in its place, is,
+    /// which the jobs of both draw a diff to.
     pub fn set_preview_width(&mut self, columns: u16) {
         self.preview.width.store(columns, Ordering::Relaxed);
     }
@@ -268,8 +270,7 @@ impl App {
     }
 
     /// The view the Move keys act on: the feed's while it holds the keys, else the hits list's
-    /// while it shows, else the active region's; with its row count. While inspect is open, the
-    /// ones that scroll act on `inspect_view` instead.
+    /// while it shows, else the active region's; with its row count.
     pub(super) fn active_view(&mut self) -> (&mut View, usize) {
         if self.is_feed_active() {
             return self.feed_view();

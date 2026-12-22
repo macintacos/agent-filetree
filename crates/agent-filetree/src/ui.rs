@@ -274,7 +274,7 @@ fn draw_inspect(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
     };
     let context = line_context(app, now);
     let details = inspect::details(line, context, app.time_zone(), usize::from(body.width));
-    let rows = inspect::row_count(&details, &diff.body, context.glyphs);
+    let rows = inspect::row_count(&details, &inspect::under_rule(&diff, context.glyphs));
     app.set_inspect_viewport(usize::from(body.height), rows);
 
     let (Some(line), Some(diff)) = (app.inspected(), app.inspect_diff()) else {
