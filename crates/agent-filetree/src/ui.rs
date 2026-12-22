@@ -36,7 +36,7 @@ use crate::ui::preview_view::PreviewView;
 use crate::ui::search::PromptLine;
 use crate::ui::tree_view::TreeView;
 
-/// Draws every region of the companion; `now` dates the tree's and the feed's ages.
+/// Draws every region of the companion; `now` dates the ages they show.
 ///
 /// - The header, the branch row while the root is in a repo (ending with the agent's last git
 ///   call), the tree (with its git columns only in a repo and its badge column while a family
