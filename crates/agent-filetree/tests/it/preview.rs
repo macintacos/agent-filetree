@@ -37,7 +37,7 @@ fn reader(git_pager: Option<&str>) -> DiffReader {
 }
 
 /// Reads diffs drawn through `git_pager` on a clock that never advances, so a slow draw is
-/// never named.
+/// never named and a hung pager never times out.
 fn frozen_reader(git_pager: &str) -> DiffReader {
     DiffReader::new(DiffConfig {
         now: frozen,
