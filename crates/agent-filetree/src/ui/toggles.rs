@@ -69,7 +69,7 @@ pub(super) fn draw_tip(frame: &mut Frame, app: &App, row: Rect) {
 /// What a click on `toggle` does now, then its keys in parentheses when it has any.
 fn tip(app: &App, toggle: Toggle) -> String {
     let arrow = app.glyphs().link_arrow;
-    let does = match toggle {
+    let click_effect = match toggle {
         Toggle::Sort => match app.tree().sort() {
             SortOrder::Name => format!("sort: name {arrow} git"),
             SortOrder::GitStatus => format!("sort: git {arrow} modified"),
@@ -93,9 +93,9 @@ fn tip(app: &App, toggle: Toggle) -> String {
         .map(ToString::to_string)
         .collect();
     if keys.is_empty() {
-        does
+        click_effect
     } else {
-        format!("{does} ({})", keys.join(" "))
+        format!("{click_effect} ({})", keys.join(" "))
     }
 }
 

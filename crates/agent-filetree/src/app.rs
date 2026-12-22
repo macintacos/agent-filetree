@@ -491,9 +491,9 @@ pub enum Flow {
 pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
     match input {
         Event::Key(key) if key.kind == KeyEventKind::Press => {
-            let tip_cleared = app.move_pointer(None);
+            let tip_flow = app.move_pointer(None);
             match clearing_notice(app, |app| flow_for_key(app, key, fs)) {
-                Flow::Continue => tip_cleared,
+                Flow::Continue => tip_flow,
                 flow => flow,
             }
         }

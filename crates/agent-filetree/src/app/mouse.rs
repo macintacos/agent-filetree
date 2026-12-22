@@ -519,7 +519,7 @@ mod tests {
         let folds = Some((Toggle::Folds, Rect::new(18, 0, 2, 1)));
         let details = Some((Toggle::Details, Rect::new(26, 0, 2, 1)));
 
-        for (column, row, flow, hovered) in [
+        for (column, row, expected_flow, hovered) in [
             (15, 0, Flow::Continue, None),
             (16, 0, Flow::Redraw, sort),
             (17, 0, Flow::Continue, sort),
@@ -532,7 +532,7 @@ mod tests {
 
             let actual = flow_for_mouse(&mut app, event, &fs, Instant::now());
 
-            assert_eq!(actual, flow, "at {column}, {row}");
+            assert_eq!(actual, expected_flow, "at {column}, {row}");
             assert_eq!(app.hovered_toggle(), hovered, "at {column}, {row}");
             assert_eq!(toggle_states(&app), before, "at {column}, {row}");
         }
