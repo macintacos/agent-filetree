@@ -327,7 +327,7 @@ does, and the action's name, which you use to remap it.
 | `<C-w>+` | grow the feed | `feed_taller` |
 | `<C-w>-` | shrink the feed | `feed_shorter` |
 | `<C-w>j` | enter or leave the feed | `enter_feed` |
-| `<Space>` | inspect a line's call | `inspect` |
+| `<Space>` | in the feed: inspect a call | `inspect` |
 
 ### General
 

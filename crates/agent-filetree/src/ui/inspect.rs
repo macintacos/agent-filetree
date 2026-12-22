@@ -1,4 +1,4 @@
-//! Inspect: everything the feed knows about one call, in the preview's place.
+//! Inspect: the details of one call in the feed, in the preview's place.
 
 use std::ffi::OsStr;
 use std::iter;
@@ -8,10 +8,10 @@ use agent_filetree::theme;
 use agent_filetree_core::{FeedLine, Kind, Outcome};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use ratatui::buffer::Buffer;
+use ratatui::buffer::{Buffer, CellWidth};
 use ratatui::layout::Rect;
 use ratatui::style::Style;
-use ratatui::text::{Line, Span};
+use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, Widget};
 
 use super::feed::{LineContext, glyph_style, shown_paths, subagent_label, time_ago, verb};
@@ -58,16 +58,7 @@ impl Widget for InspectView<'_> {
         }
         block.render(area, buf);
 
-        for (y, row) in (inner.y..inner.bottom()).zip(rows) {
-            row.render(
-                Rect {
-                    y,
-                    height: 1,
-                    ..inner
-                },
-                buf,
-            );
-        }
+        Text::from(rows).render(inner, buf);
     }
 }
 
@@ -83,14 +74,15 @@ impl InspectView<'_> {
             .and_then(|path| path.file_name())
             .map_or_else(|| printable(OsStr::new(&self.line.tool)), printable);
 
-        let used = Span::raw(glyph).width() + verb.len() + " ".len() * 4 + MARK.len();
-        let name = fit(&name, width.saturating_sub(used), glyphs.ellipsis);
-
-        Line::from(vec![
+        let mut title = Line::from(vec![
             Span::raw(" "),
             Span::styled(glyph, glyph_style(self.line)),
-            Span::raw(format!(" {verb} {name} ")),
-        ])
+            Span::raw(format!(" {verb} ")),
+        ]);
+        let room = width.saturating_sub(title.width() + 1 + MARK.len());
+        title.push_span(format!("{} ", fit(&name, room, glyphs.ellipsis)));
+
+        title
     }
 
     /// Every field's rows, `width` columns wide, its label on the first. A field the call has
@@ -188,13 +180,11 @@ impl InspectView<'_> {
     /// long it took; one whose start or end was never seen has neither.
     fn started(&self) -> String {
         let line = self.line;
-        let took = match line.outcome {
-            Outcome::InProgress => Some(self.context.glyphs.pending.to_owned()),
-            Outcome::Unknown => None,
+        let took = match (&line.outcome, line.at.saturating_sub(line.started_at)) {
+            (Outcome::InProgress, _) => Some(self.context.glyphs.pending.to_owned()),
             // A call seen only at its end starts when it ends.
-            Outcome::Succeeded | Outcome::Failed { .. } | Outcome::Denied { .. } => (line.at
-                > line.started_at)
-                .then(|| format!("took {}", duration(line.at - line.started_at))),
+            (Outcome::Unknown, _) | (_, 0) => None,
+            (_, ms) => Some(format!("took {}", duration(ms))),
         };
         let ago = time_ago(line.started_at, self.context.now);
 
@@ -220,28 +210,30 @@ impl InspectView<'_> {
     }
 }
 
-/// Each line of `text`, printable, a tab as four spaces.
+/// Each line of `text`, printable, a tab as four spaces. Tab stops are ignored on purpose: a
+/// wrapped value has no columns to line up.
 fn printable_lines(text: &str) -> impl Iterator<Item = String> {
     text.lines()
         .map(|line| printable(OsStr::new(&line.replace('\t', "    "))))
 }
 
 /// `text` in rows at most `width` columns wide, broken after the last space that fits, or
-/// inside a word longer than a row. A space at a break hangs past the row's end.
+/// inside a word longer than a row. A space at a break hangs past the row's end. Measured with
+/// `cell_width`, as ratatui places text: `Span::width` is less for half-width katakana marks.
 fn wrap(text: &str, width: usize) -> Vec<String> {
     let mut rows = Vec::new();
     let mut row = String::new();
     let mut used = 0;
     for grapheme in Span::raw(text).styled_graphemes(Style::new()) {
-        let columns = Span::raw(grapheme.symbol).width();
+        let columns = usize::from(grapheme.symbol.cell_width());
         if used + columns > width && grapheme.symbol != " " && !row.is_empty() {
             let rest = match row.rfind(' ') {
-                Some(space) if Span::raw(&row[space + 1..]).width() + columns <= width => {
+                Some(space) if usize::from(row[space + 1..].cell_width()) + columns <= width => {
                     row.split_off(space + 1)
                 }
                 _ => String::new(),
             };
-            used = Span::raw(rest.as_str()).width();
+            used = usize::from(rest.cell_width());
             rows.push(std::mem::replace(&mut row, rest));
         }
         row.push_str(grapheme.symbol);
@@ -277,13 +269,15 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use agent_filetree::theme::{self, GlyphSet};
-    use agent_filetree_core::{Activity, Agent, GitAction, Kind, Phase, Store, WriteKind};
+    use agent_filetree_core::{
+        Activity, Agent, FeedLine, GitAction, Kind, Phase, Store, WriteKind,
+    };
     use jiff::tz::{Offset, TimeZone};
     use proptest::prelude::*;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+    use ratatui::buffer::CellWidth;
     use ratatui::style::Color;
-    use ratatui::text::Span;
 
     use super::{InspectView, LineContext, clock, duration, wrap};
     use crate::test_fs::{self, ROOT};
@@ -312,14 +306,32 @@ mod tests {
         Path::new(ROOT).join(path)
     }
 
-    /// Inspect on the call `records` fold into, five and a half hours east of UTC.
-    fn draw(records: &[Activity], width: u16, height: u16) -> Terminal<TestBackend> {
+    /// The line `records` fold into.
+    fn folded(records: &[Activity]) -> FeedLine {
         let mut store = Store::default();
         for record in records {
             store.apply(record);
         }
+        store.family("ses_a").unwrap().feed[0].clone()
+    }
+
+    /// The line of `call`, whose turn ended before the call did.
+    fn cut_off(call: &Activity) -> FeedLine {
+        let mut store = Store::default();
+        store.apply(call);
+        store.turn_ended("ses_a", call.at + 300);
+        store.family("ses_a").unwrap().feed[0].clone()
+    }
+
+    /// Inspect on the call `records` fold into.
+    fn draw(records: &[Activity], width: u16, height: u16) -> Terminal<TestBackend> {
+        draw_line(&folded(records), width, height)
+    }
+
+    /// Inspect on `line`, five and a half hours east of UTC.
+    fn draw_line(line: &FeedLine, width: u16, height: u16) -> Terminal<TestBackend> {
         let view = InspectView {
-            line: &store.family("ses_a").unwrap().feed[0],
+            line,
             context: LineContext {
                 root: Path::new(ROOT),
                 glyphs: GlyphSet::Text.glyphs(),
@@ -402,9 +414,14 @@ mod tests {
             agent_id: Some("a1b2c3d4e5f60718".into()),
             agent_type: Some("general-purpose".into()),
             commands: vec!["git commit -m wip".into()],
-            paths: ["a.rs", "b.rs", "c.rs", "d.rs", "e.rs", "f.rs"]
-                .map(at)
-                .to_vec(),
+            paths: vec![
+                at("a.rs"),
+                PathBuf::from("/tmp/outside.rs"),
+                at("c.rs"),
+                at("d.rs"),
+                at("e.rs"),
+                at("f.rs"),
+            ],
             ..started(Kind::Git, "Bash")
         };
         let end = Activity {
@@ -420,18 +437,22 @@ mod tests {
     fn how_long_a_call_took_needs_its_start_and_its_end() {
         let start = edit();
         let cases = [
-            (vec![start.clone()], "03:26:40 - 16m ago - ."),
             (
-                vec![start.clone(), ended(&start, Phase::Denied, 300)],
+                folded(std::slice::from_ref(&start)),
+                "03:26:40 - 16m ago - .",
+            ),
+            (
+                folded(&[start.clone(), ended(&start, Phase::Denied, 300)]),
                 "03:26:40 - 16m ago - took 0.3s",
             ),
             (
-                vec![ended(&start, Phase::Succeeded, 0)],
+                folded(&[ended(&start, Phase::Succeeded, 0)]),
                 "03:26:40 - 16m ago",
             ),
+            (cut_off(&start), "03:26:40 - 16m ago"),
         ];
-        for (records, expected) in cases {
-            let text = drawn(&records, 60, 8);
+        for (line, expected) in cases {
+            let text = draw_line(&line, 60, 8).backend().to_string();
             let row = text.lines().find(|row| row.contains("started")).unwrap();
             let value = row.split("started").nth(1).unwrap();
             assert_eq!(value.trim_matches(['|', '"', ' ']), expected);
@@ -443,26 +464,27 @@ mod tests {
         let start = edit();
         let cases = [
             (
-                vec![start.clone()],
+                folded(std::slice::from_ref(&start)),
                 theme::WORKING,
                 "running",
                 theme::WORKING,
             ),
             (
-                vec![ended(&start, Phase::Succeeded, 0)],
+                folded(&[ended(&start, Phase::Succeeded, 0)]),
                 Color::Yellow,
                 "succeeded",
                 Color::Reset,
             ),
             (
-                vec![ended(&start, Phase::Denied, 0)],
+                folded(&[ended(&start, Phase::Denied, 0)]),
                 Color::Red,
                 "denied",
                 Color::Red,
             ),
+            (cut_off(&start), Color::DarkGray, "unknown", Color::DarkGray),
         ];
-        for (records, glyph, outcome, colour) in cases {
-            let terminal = draw(&records, 60, 8);
+        for (line, glyph, outcome, colour) in cases {
+            let terminal = draw_line(&line, 60, 8);
             let buffer = terminal.backend().buffer();
 
             assert_eq!(buffer[(2, 0)].fg, glyph, "{outcome}");
@@ -525,7 +547,7 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_with_no_room_draws_nothing_inside() {
+    fn a_tiny_frame_does_not_panic() {
         for (width, height) in [(0, 0), (1, 1), (2, 2), (12, 3)] {
             draw(&[edit()], width, height);
         }
@@ -547,13 +569,14 @@ mod tests {
     }
 
     proptest! {
+        // From 3 columns, the most ratatui gives one of these graphemes: `ﾊﾟ`.
         #[test]
-        fn wrapped_rows_fit_and_lose_nothing(text in "[ a漢]{0,30}", width in 2_usize..12) {
-            let rows = wrap(&text, width);
+        fn wrapped_rows_fit_and_lose_nothing(text in "([ a漢]|ﾊﾟ){0,30}", width in 3_u16..12) {
+            let rows = wrap(&text, usize::from(width));
 
             prop_assert_eq!(rows.concat(), text);
             for row in &rows {
-                prop_assert!(Span::raw(row.trim_end_matches(' ')).width() <= width, "{rows:?}");
+                prop_assert!(row.trim_end_matches(' ').cell_width() <= width, "{rows:?}");
             }
         }
     }

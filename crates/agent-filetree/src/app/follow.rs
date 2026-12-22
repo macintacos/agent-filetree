@@ -90,8 +90,8 @@ fn changes_git(activity: &Activity) -> bool {
 /// Re-roots on a session's directory and shows its family; the home screen keeps the tree. A
 /// switch to either closes inspect.
 fn show(app: &mut App, target: Target, fs: &impl Fs) {
-    let shown = app.session.as_ref().map(|session| &session.id);
-    if shown != target.session.as_ref().map(|session| &session.id) {
+    // A switch inside a family keeps the feed's cursor and keys, so nothing else closes inspect.
+    if app.session() != target.session.as_ref().map(|session| session.id.as_str()) {
         app.close_inspect();
     }
 

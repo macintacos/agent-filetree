@@ -32,7 +32,8 @@ pub struct PreviewView<'a> {
     pub kind: PreviewKind,
 }
 
-/// Where [`PreviewView`] draws its lines, and `ui::draw_preview` a picture, within `area`.
+/// Where [`PreviewView`] draws its lines, `ui::draw_preview` a picture and `InspectView` its
+/// rows, within `area`.
 #[must_use]
 pub fn body(area: Rect) -> Rect {
     Block::bordered().inner(area)

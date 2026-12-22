@@ -779,7 +779,10 @@ fn follows_the_panes_focus() {
 
 #[test]
 fn follows_a_claude_code_panes_session_file() {
-    let mut companion = Companion::start(&["--pane", "test-pane", "--log-level", "debug"], &[]);
+    let mut companion = Companion::start(
+        &["--pane", "test-pane", "--log-level", "debug"],
+        &[("TZ", "Asia/Kolkata")],
+    );
     let sandbox = companion.sandbox.path().to_path_buf();
     let followed = sandbox.join("followed-root");
     fs::create_dir(&followed).unwrap();
@@ -826,6 +829,10 @@ fn follows_a_claude_code_panes_session_file() {
     companion.wait_for("followed-root");
     companion.wait_for("Claude Code");
     companion.wait_for_log("folded activity", Duration::from_secs(5));
+
+    // `<C-w>j` enters the feed and `<Space>` inspects the call, made 1 ms after the epoch.
+    companion.press(b"\x17j ");
+    companion.wait_for("05:30:00");
 }
 
 #[test]

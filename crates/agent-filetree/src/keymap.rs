@@ -237,6 +237,15 @@ struct Binding {
     keys: Vec<KeySequence>,
 }
 
+/// How far typed keys match a bound sequence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Match {
+    /// They are the whole of this action's sequence.
+    Complete(&'static Action),
+    /// They start a longer sequence.
+    Partial,
+}
+
 /// Every registered action and the key sequences bound to it.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Keymap {
@@ -310,7 +319,8 @@ impl Keymap {
             .map(|binding| (binding.action, binding.keys.as_slice()))
     }
 
-    /// Feeds one key press into `pending`, returning the action whose sequence it completes.
+    /// Feeds one key press into `pending`, returning the action whose sequence it completes,
+    /// never a feed-only one; see [`Self::press_in_feed`].
     ///
     /// Digits typed while no key is pending build a count (`0` only continues one). A key that
     /// continues no bound sequence drops the pending keys and count, then is tried on its own.
@@ -344,41 +354,44 @@ impl Keymap {
         }
 
         pending.keys.push(key);
-        for &layer in layers {
-            let mut bindings = self
-                .bindings
-                .iter()
-                .filter(|binding| binding.layer == layer);
-            if let Some(binding) = bindings
-                .clone()
-                .find(|binding| binding.keys.iter().any(|keys| keys.0 == pending.keys))
-            {
+        let matched = layers
+            .iter()
+            .find_map(|&layer| self.match_in(layer, &pending.keys));
+        match matched {
+            Some(Match::Complete(action)) => {
                 let count = pending.count;
                 *pending = Pending::default();
-                return Some(Fired {
-                    action: binding.action,
-                    count,
-                });
+                Some(Fired { action, count })
             }
-
-            let continues = bindings.any(|binding| {
-                binding
-                    .keys
-                    .iter()
-                    .any(|keys| keys.0.starts_with(&pending.keys))
-            });
-            if continues {
-                return None;
+            Some(Match::Partial) => None,
+            None => {
+                let retry = pending.keys.len() > 1;
+                *pending = Pending::default();
+                if retry {
+                    self.press_in(layers, pending, event)
+                } else {
+                    None
+                }
             }
         }
+    }
 
-        let retry = pending.keys.len() > 1;
-        *pending = Pending::default();
-        if retry {
-            self.press_in(layers, pending, event)
-        } else {
-            None
+    /// What `typed` comes to among `layer`'s sequences; `None` when it starts none of them.
+    fn match_in(&self, layer: Layer, typed: &[Key]) -> Option<Match> {
+        let mut bindings = self
+            .bindings
+            .iter()
+            .filter(|binding| binding.layer == layer);
+        if let Some(binding) = bindings
+            .clone()
+            .find(|binding| binding.keys.iter().any(|keys| keys.0 == typed))
+        {
+            return Some(Match::Complete(binding.action));
         }
+
+        bindings
+            .any(|binding| binding.keys.iter().any(|keys| keys.0.starts_with(typed)))
+            .then_some(Match::Partial)
     }
 
     /// The keys bound to `action`; empty when it is unbound or unregistered.

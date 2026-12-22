@@ -64,7 +64,7 @@ const INSPECT: Action = Action {
     name: "inspect",
     default_keys: &["<Space>"],
     group: "Feed",
-    description: "inspect a line's call",
+    description: "in the feed: inspect a call",
 };
 /// The key actions this module performs.
 pub(super) const ACTIONS: &[&Action] = &[
@@ -128,6 +128,7 @@ pub(super) fn perform(app: &mut App, action: &Action, count: Option<NonZeroUsize
     match action {
         a if a == &TOGGLE_FEED => app.toggle_feed(),
         a if a == &ENTER_FEED => app.enter_feed(),
+        a if a == &INSPECT => return Some(app.toggle_inspect()),
         a if a == &FEED_TALLER && shown => app.feed.grow(count, tree_rows),
         a if a == &FEED_SHORTER && shown => app.feed.shrink(count),
         a if a == &FEED_TALLER || a == &FEED_SHORTER => return Some(Flow::Continue),
@@ -137,11 +138,11 @@ pub(super) fn perform(app: &mut App, action: &Action, count: Option<NonZeroUsize
     Some(Flow::Redraw)
 }
 
-/// Presses `key` through the keymap while the feed holds the keys: `inspect` opens and closes
-/// inspect, `open` reveals the line's first file or folder in the tree, `quit`, `close_node`,
-/// `clear_marks`, `switch_region` and `enter_feed` hand the keys back to the tree, and every
-/// other action performs as usual, the Move actions on the feed. While inspect is open,
-/// `clear_marks` only closes it, and a preview action closes it to act on the preview it hides.
+/// Presses `key` through the keymap while the feed holds the keys. `open` reveals the feed
+/// line's file rather than acting on the tree's cursor. Keys that would quit, close a node,
+/// clear marks, switch region or enter the feed hand the keys back to the tree. While inspect
+/// is open, `clear_marks` only closes it, and a preview action closes it first, because it
+/// hides the preview.
 pub(super) fn list_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     let Some(fired) = app.sections.keymap.press_in_feed(&mut app.pending, key) else {
         return Flow::Continue;
@@ -149,7 +150,6 @@ pub(super) fn list_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     let inspecting = app.feed.mode == Mode::Inspecting;
     match fired.action {
         a if a == &OPEN => app.open_feed_line(fs),
-        a if a == &INSPECT => app.toggle_inspect(),
         a if inspecting && a == &CLEAR_MARKS => {
             app.close_inspect();
             Flow::Redraw
@@ -220,11 +220,15 @@ impl App {
     /// Opens inspect on the feed cursor's line, or closes it, the feed keeping the keys; an
     /// empty feed has nothing to inspect.
     fn toggle_inspect(&mut self) -> Flow {
+        if self.feed_line().is_none() {
+            return Flow::Continue;
+        }
+
         self.feed.mode = match self.feed.mode {
             Mode::Inspecting => Mode::Active,
-            _ if self.feed_line().is_none() => return Flow::Continue,
-            _ => Mode::Inspecting,
+            Mode::Hidden | Mode::Shown | Mode::Active => Mode::Inspecting,
         };
+
         Flow::Redraw
     }
 
@@ -246,11 +250,13 @@ impl App {
         let (Some(call_id), Some(family)) = (call_id, self.store.shown()) else {
             return;
         };
+        let cursor = self.feed_cursor();
         let index = family.feed.iter().position(|line| line.call_id == call_id);
-        let dropped = self.feed_cursor().saturating_sub(index.unwrap_or(0));
+        // A line further back is a new one: the call's own dropped before a later record of it.
+        let kept = index.filter(|&index| index <= cursor).unwrap_or(0);
         self.feed
             .view
-            .page(Direction::Up, dropped, family.feed.len());
+            .page(Direction::Up, cursor - kept, family.feed.len());
     }
 
     /// Shows the feed and hands it the keys, its cursor on the newest line.
@@ -451,6 +457,16 @@ mod tests {
         }
     }
 
+    /// A click on the third row of a tree whose area starts at row 1.
+    fn tree_click() -> MouseEvent {
+        MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 2,
+            row: 3,
+            modifiers: KeyModifiers::NONE,
+        }
+    }
+
     #[test]
     fn clicking_the_tree_hands_it_the_keys() {
         let fs = test_fs::fixture_fs();
@@ -458,14 +474,8 @@ mod tests {
         app.set_viewport(5);
         app.set_areas(Rect::new(0, 1, 40, 5), None);
         press(&mut app, "<C-w>j", &fs);
-        let click = MouseEvent {
-            kind: MouseEventKind::Down(MouseButton::Left),
-            column: 2,
-            row: 3,
-            modifiers: KeyModifiers::NONE,
-        };
 
-        flow_for_mouse(&mut app, click, &fs, Instant::now());
+        flow_for_mouse(&mut app, tree_click(), &fs, Instant::now());
 
         assert!(!app.is_feed_active());
         press(&mut app, "j", &fs);
@@ -577,12 +587,6 @@ mod tests {
     #[test]
     fn hiding_or_leaving_the_feed_and_a_new_family_close_inspect() {
         let fs = test_fs::fixture_fs();
-        let click = MouseEvent {
-            kind: MouseEventKind::Down(MouseButton::Left),
-            column: 2,
-            row: 3,
-            modifiers: KeyModifiers::NONE,
-        };
         for key in ["F", "<C-w>j", "<Tab>", "h", "q", "a click", "a new family"] {
             let mut app = app_with(vec![call("1", &["README.md"])]);
             app.set_viewport(5);
@@ -592,7 +596,7 @@ mod tests {
 
             match key {
                 "a click" => {
-                    flow_for_mouse(&mut app, click, &fs, Instant::now());
+                    flow_for_mouse(&mut app, tree_click(), &fs, Instant::now());
                 }
                 "a new family" => show(&mut app, "ses_b"),
                 _ => {
@@ -755,6 +759,18 @@ mod tests {
         follow(&mut app, Followed::Activity(newer));
 
         assert_eq!(app.feed_line().unwrap().call_id, "3");
+        assert_eq!(app.feed_cursor(), 0);
+    }
+
+    #[test]
+    fn a_cursor_whose_dropped_call_returns_at_the_back_moves_to_the_oldest_line_left() {
+        let mut app = app_with_full_feed("4gg");
+
+        let newer = (0..5).map(|n| call(&format!("new {n}"), &[]));
+        let batch = newer.chain([call("3", &[])]).collect();
+        follow(&mut app, Followed::Activity(batch));
+
+        assert_eq!(app.feed_line().unwrap().call_id, "6");
         assert_eq!(app.feed_cursor(), 0);
     }
 

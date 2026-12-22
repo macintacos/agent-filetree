@@ -81,13 +81,14 @@ rule already carries the accent.
 
 Each field is a row: a muted label in a nine-cell column, then the value in the default
 text colour. The rows are `tool`, `path`, `command`, `commit`, `outcome`, `started` and
-`agent`, in that order, and a field the call has nothing for leaves its row out. A value
-too long for its row wraps under itself, after a space where it can. The outcome is in the
-default text colour when the call succeeded, cyan while it runs, red with its whole reason
-when it failed or was denied, and muted when its end never arrived. `started` is a
-middle-dot meta string, such as `14:02:09 · 2m ago · took 0.3s`, on a 24-hour clock in the
-system's time zone, and a running call's pending glyph takes the place of `took`. When the
-rows run past the frame, its bottom border counts the rest, muted, such as `3 more rows`.
+`agent`, in that order, and a field the call has nothing for leaves its row out. `path`
+lists the first four paths, then a count of the rest, such as `+2 more`. A value too long
+for its row wraps under itself, after a space where it can. The outcome is in the default
+text colour when the call succeeded, cyan while it runs, red with its whole reason when it
+failed or was denied, and muted when its end never arrived. `started` is a middle-dot meta
+string, such as `14:02:09 · 2m ago · took 0.3s`, on a 24-hour clock in the system's time
+zone, and a running call's pending glyph takes the place of `took`. When the rows run past
+the frame, its bottom border counts the rest, muted, such as `3 more rows`.
 
 ## Preview
 

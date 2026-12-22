@@ -357,6 +357,7 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, stores: Stores) -> anyhow
     // mode already has off and the exit restore turns back on. Before the input thread, which
     // would eat the replies.
     app.set_image_picker(query_image_picker());
+
     app.set_time_zone(system_time_zone());
     // ponytail: crossterm turns on any-motion tracking, so every move wakes the loop; enable only ?1000h/?1006h by hand if that costs.
     if let Err(error) = execute!(terminal.backend_mut(), EnableMouseCapture) {

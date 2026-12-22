@@ -91,8 +91,8 @@ the subagent's type. _Avoid_: Thread, track
 the call, where a rail is drawn. Rails share the third when more subagents work at once.
 _Avoid_: Column, swimlane
 
-**Inspect**: The view, in the preview's place, that shows everything the feed knows about
-the call under the feed's cursor. _Avoid_: Details pane (Pane is already a term), popup
+**Inspect**: The view, in the preview's place, that shows the details of the call under
+the feed's cursor. _Avoid_: Details pane (Pane is already a term), popup
 
 **Preview**: The region beside or below the tree that shows the node under the tree
 cursor: its file view, the file highlighted with line numbers, or its diff view. _Avoid_:

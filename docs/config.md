@@ -329,9 +329,11 @@ Keys are written in vim's notation, one string per key sequence:
   `<Esc>` instead only cancels the typed keys or count. A sequence that equals or starts
   another bound sequence is an error, since the longer one could never fire, and so is one
   that starts with `1` to `9`, which types a count, or has `<Esc>` after its first key,
-  which cancels it. `inspect` is the exception: its sequence may equal or start another
-  action's, as it equals `quick_look`'s. It takes those keys while the feed holds the
-  keys, and the other action has them elsewhere.
+  which cancels it. `inspect` is the exception: its sequence may equal another action's,
+  as it equals `quick_look`'s, start it, or be started by it. While the feed holds the
+  keys, `inspect` takes its sequence and the other action's keys don't fire, so
+  `inspect = ["qq"]` stops `q` leaving the feed. Elsewhere the other action's keys work as
+  usual.
 - A named key goes in angle brackets, case ignored: `<Esc>`, `<CR>` (or `<Enter>`,
   `<Return>`), `<Tab>`, `<BS>` (or `<Backspace>`), `<Space>`, `<Del>` (or `<Delete>`),
   `<Insert>`, `<Up>`, `<Down>`, `<Left>`, `<Right>`, `<Home>`, `<End>`, `<PageUp>`,

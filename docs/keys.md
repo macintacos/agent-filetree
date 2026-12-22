@@ -95,7 +95,7 @@ action's name, which is its key under `[keymap]`.
 | `<C-w>+` | grow the feed | `feed_taller` |
 | `<C-w>-` | shrink the feed | `feed_shorter` |
 | `<C-w>j` | enter or leave the feed | `enter_feed` |
-| `<Space>` | inspect a line's call | `inspect` |
+| `<Space>` | in the feed: inspect a call | `inspect` |
 
 ## General
 
@@ -204,8 +204,8 @@ Inspect opens where the preview goes, even when the preview is hidden, and follo
 feed's cursor. It shows the call's tool, its first four paths, its commands, its commit,
 its outcome with the whole reason, its start time in your system's time zone, how long it
 took, and the agent that made it. The duration is missing when the companion didn't see
-the call start. When the rows don't all fit, the frame's bottom border counts the rest.
-Inspect doesn't scroll, so enlarge the pane to see them.
+the call start or end. When the rows don't all fit, the frame's bottom border counts the
+rest. Inspect doesn't scroll, so enlarge the pane to see them.
 
 Closing inspect brings the preview back as it was. Hiding or leaving the feed closes
 inspect, and so does switching sessions. `P` and `d` close inspect too, then do what they
