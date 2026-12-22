@@ -3,7 +3,7 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use agent_filetree::commits;
-use agent_filetree::git_diff::{self, RepoDiff, RepoPatch};
+use agent_filetree::git_diff::{self, Body, Change, DiffLine, FileDiff, RepoDiff, RepoPatch};
 use agent_filetree::preview::MAX_BYTES;
 
 use crate::support::{fixture_repo, git, isolated_git};
@@ -48,6 +48,53 @@ fn reads_a_deleted_file() {
     fs::remove_file(dir.join("README.md")).unwrap();
 
     insta::assert_debug_snapshot!(diff(&dir.join("README.md")));
+}
+
+#[test]
+fn reads_a_deleted_file_whose_folder_is_gone() {
+    let repo = fixture_repo();
+    let dir = repo.path();
+    fs::remove_dir_all(dir.join("src")).unwrap();
+
+    assert_eq!(
+        diff(&dir.join("src/main.rs")),
+        RepoDiff::Files {
+            files: vec![FileDiff {
+                path: "src/main.rs".into(),
+                change: Change::Deleted,
+                body: Body::Lines(vec![
+                    DiffLine::Hunk("@@ -1 +0,0 @@".into()),
+                    DiffLine::Deleted("fn main() {}".into()),
+                ]),
+            }],
+            truncated: false,
+        }
+    );
+}
+
+#[test]
+fn reads_a_file_through_a_symlinked_folder() {
+    let repo = fixture_repo();
+    fs::write(repo.path().join("README.md"), "hello\nworld\n").unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let link = elsewhere.path().join("repo");
+    std::os::unix::fs::symlink(repo.path(), &link).unwrap();
+
+    assert_eq!(
+        diff(&link.join("README.md")),
+        RepoDiff::Files {
+            files: vec![FileDiff {
+                path: "README.md".into(),
+                change: Change::Modified,
+                body: Body::Lines(vec![
+                    DiffLine::Hunk("@@ -1 +1,2 @@".into()),
+                    DiffLine::Context("hello".into()),
+                    DiffLine::Added("world".into()),
+                ]),
+            }],
+            truncated: false,
+        }
+    );
 }
 
 #[test]
