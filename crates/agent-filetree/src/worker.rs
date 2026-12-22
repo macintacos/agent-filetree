@@ -44,7 +44,8 @@ impl<J: Send + 'static> Worker<J> {
 
 impl<J> Drop for Worker<J> {
     fn drop(&mut self) {
-        // Cancelled before the queue closes, so the thread skips the jobs still queued.
+        // Cancelled before the queue closes, so a run that checks the token skips the jobs still
+        // queued.
         self.shutdown.cancel();
         self.jobs.take();
         if let Some(thread) = self.thread.take() {

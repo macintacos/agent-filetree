@@ -1,8 +1,9 @@
 //! The companion's own Rex block, and running `rex` to completion.
 
 use std::ffi::{OsStr, OsString};
-use std::io;
 use std::process::{Command, Stdio};
+
+use anyhow::Context;
 
 /// The Rex block the companion runs in, never empty.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,7 +18,7 @@ impl OwnBlock {
     }
 
     #[must_use]
-    pub fn as_os_str(&self) -> &OsStr {
+    pub(crate) fn as_os_str(&self) -> &OsStr {
         &self.0
     }
 }
@@ -29,17 +30,18 @@ impl OwnBlock {
 ///
 /// When it can't start, or exits with a failure; the latter's text holds the exit status and
 /// rex's stderr.
-pub fn run(rex: &OsStr, args: &[&str]) -> io::Result<()> {
-    let output = Command::new(rex).args(args).stdin(Stdio::null()).output()?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(io::Error::other(format!(
-            "{}: {}",
-            output.status,
-            stderr.trim()
-        )));
-    }
+pub(crate) fn run(rex: &OsStr, args: &[&str]) -> anyhow::Result<()> {
+    let output = Command::new(rex)
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .with_context(|| format!("running {}", rex.display()))?;
+    anyhow::ensure!(
+        output.status.success(),
+        "{}: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr).trim()
+    );
 
     Ok(())
 }

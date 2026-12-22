@@ -366,6 +366,22 @@ mod tests {
     }
 
     #[test]
+    fn dropping_it_records_every_queued_root() {
+        let temp = tempfile::tempdir().unwrap();
+        let [a, b] = folders(temp.path(), &["a", "b"]).try_into().unwrap();
+        let history = temp.path().join("roots");
+        let missing = temp.path().join("missing").into();
+        let (recent, _ranked) = Recent::spawn(sources(missing, history.clone()));
+
+        recent.submit(RecentJob::Record(a.clone()));
+        recent.submit(RecentJob::Record(b.clone()));
+        drop(recent);
+
+        let recorded = paths_by_line(&fs::read(history).unwrap());
+        assert_eq!(recorded, [b, a].map(|dir| fs::canonicalize(dir).unwrap()));
+    }
+
+    #[test]
     fn record_puts_a_folder_first_once() {
         let temp = tempfile::tempdir().unwrap();
         let file = temp.path().join("roots");

@@ -565,15 +565,15 @@ Outside a repo the row and both columns hide.
 Launching: `app/launch.rs` binds `e`, `t`, `gx` and Space, which store a `Launch` for the
 node under the cursor. Before the next draw, `Workers::submit` hands it to the library's
 `launch::Launcher` (`src/launch.rs`), which resolves it with `launch::argv`: a Rex split
-below the companion's own block; `open` or `xdg-open`; or `qlmanage -p`. That block is a
-`rex::OwnBlock` (`src/rex.rs`), which `main.rs` builds from `REX_BLOCK`; unset or empty
-means the companion is not in Rex. `launch::spawn` starts the argv in its own process
-group with no terminal and reaps it on a detached thread. It keeps stderr only for `rex`,
-whose message names a bad block or flag, and discards it for the openers, whose apps would
-inherit the pipe. Every failure goes to the log. A user `quit` records its intent on
-`App`; after restoring the terminal, `run_tui` calls `Launcher::focus`, which inside Rex
-runs `rex block focus <--pane>` and waits for it, so focus returns to the pane the
-companion opened from.
+below the companion's own block; `open` or `xdg-open`; or `qlmanage -p`. The companion's
+own block is a `rex::OwnBlock` (`src/rex.rs`), which `main.rs` builds from `REX_BLOCK`;
+unset or empty means the companion is not in Rex. `launch::spawn` starts the argv in its
+own process group with no terminal and reaps it on a detached thread. It keeps stderr only
+for `rex`, whose message names a bad block or flag, and discards it for the openers, whose
+apps would inherit the pipe. Every failure goes to the log. A user `quit` records its
+intent on `App`; after restoring the terminal, `run_tui` calls `Launcher::focus`, which
+inside Rex runs `rex block focus <--pane>` and waits for it, so focus returns to the pane
+the companion opened from.
 
 Adding a path to the prompt: `app/insert_path.rs` binds `@` and stores the text
 `pane_paste::paste_text` builds, one paste per path, because OpenCode collapses a long
@@ -582,7 +582,7 @@ Before the next draw, `Workers::submit` queues it on the library's `pane_paste::
 (`src/pane_paste.rs`), one thread that runs `rex send -b <pane> -- <text>` for each paste
 in order. A failure comes back as `AppEvent::PasteFailed` for the footer. `rex send`
 without `-b` falls back to another pane, so the pane is a type, `AgentPane`, built only
-from a non-empty `--pane` and an `OwnBlock`, and nothing is sent without one. This and
+from a non-empty `--pane` and an `OwnBlock`, and nothing is sent without one. `Paster` and
 `Launcher::focus` both run rex through `rex::run`, which waits and returns why it failed.
 
 Recent folders: `zi` opens the jump picker and queues a `recent::RecentJob::Rank` for the

@@ -267,8 +267,8 @@ impl GitReader {
 
         // ponytail: reads the whole repo per burst and per poll; `--ignored` bypasses the
         // untracked cache, so read ignored entries less often if a large repo lags.
-        // Ignores the token: a root still queued on drop is read.
         let worker = Worker::spawn(move |queue: Receiver<PathBuf>, _shutdown| {
+            // Ignores the token: a root still queued on drop is read.
             let mut current_root: Option<PathBuf> = None;
             let mut last_sent: Option<Option<Repo>> = None;
             loop {

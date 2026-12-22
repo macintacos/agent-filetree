@@ -86,7 +86,7 @@ fn argv<'a>(pane: &'a AgentPane, text: &'a str) -> [&'a str; 5] {
 /// Runs `rex` to paste `text` into `pane`, logging why when it fails.
 fn send(rex: &OsStr, pane: &AgentPane, text: &str) -> Result<(), PasteError> {
     rex::run(rex, &argv(pane, text)).map_err(|error| {
-        tracing::warn!(%error, "rex send failed");
+        tracing::warn!(error = format!("{error:#}"), "rex send failed");
         PasteError::NotSent
     })
 }

@@ -138,13 +138,13 @@ fn path_arg(path: &Path) -> OsString {
 ///
 /// [`Unavailable::NotInRex`] for a Rex split with no block, and [`Unavailable::NeedsMacOs`] for
 /// Quick Look on Linux.
-pub fn argv(launch: &Launch, block: Option<&OsStr>, os: Os) -> Result<Argv, Unavailable> {
+pub fn argv(launch: &Launch, block: Option<&OwnBlock>, os: Os) -> Result<Argv, Unavailable> {
     let rex_split = |tail: Vec<OsString>| {
         let block = block.ok_or(Unavailable::NotInRex)?;
         let mut args: Vec<OsString> = vec![
             "split".into(),
             "-b".into(),
-            block.to_owned(),
+            block.as_os_str().to_owned(),
             "--split".into(),
             "below".into(),
         ];
@@ -199,8 +199,7 @@ impl Launcher {
 
     /// Starts `launch`, logging why when it can't.
     pub fn submit(&self, launch: &Launch) {
-        let block = self.block.as_ref().map(OwnBlock::as_os_str);
-        match argv(launch, block, Os::HOST) {
+        match argv(launch, self.block.as_ref(), Os::HOST) {
             Ok(argv) => {
                 if let Err(error) = spawn(argv) {
                     tracing::warn!(%error, ?launch, "launch failed to start");
@@ -217,7 +216,7 @@ impl Launcher {
             return;
         }
         if let Err(error) = rex::run(OsStr::new("rex"), &["block", "focus", pane]) {
-            tracing::warn!(%error, "rex block focus failed");
+            tracing::warn!(error = format!("{error:#}"), "rex block focus failed");
         }
     }
 }
@@ -272,8 +271,8 @@ mod tests {
     use super::*;
     use crate::config::Config;
 
-    fn block() -> &'static OsStr {
-        OsStr::new("block:X")
+    fn block() -> OwnBlock {
+        OwnBlock::new(Some("block:X".into())).unwrap()
     }
 
     fn args(words: &[&str]) -> Vec<OsString> {
@@ -301,7 +300,7 @@ mod tests {
 
     #[test]
     fn edit_splits_below_the_companion_at_the_line() {
-        let argv = argv(&edit("/r/src/main.rs", Some(12)), Some(block()), Os::MacOs).unwrap();
+        let argv = argv(&edit("/r/src/main.rs", Some(12)), Some(&block()), Os::MacOs).unwrap();
 
         assert_eq!(argv.program, "rex");
         assert_eq!(argv.stderr, Stderr::Log);
@@ -323,7 +322,7 @@ mod tests {
 
     #[test]
     fn edit_without_a_line_passes_only_the_file() {
-        let argv = argv(&edit("/r/src/main.rs", None), Some(block()), Os::MacOs).unwrap();
+        let argv = argv(&edit("/r/src/main.rs", None), Some(&block()), Os::MacOs).unwrap();
 
         assert_eq!(
             argv.args,
@@ -351,7 +350,7 @@ mod tests {
             line: NonZeroUsize::new(3),
         };
 
-        let argv = argv(&launch, Some(block()), Os::MacOs).unwrap();
+        let argv = argv(&launch, Some(&block()), Os::MacOs).unwrap();
 
         assert_eq!(
             argv.args,
@@ -380,7 +379,7 @@ mod tests {
         ];
 
         for launch in launches {
-            let argv = argv(&launch, Some(block()), Os::MacOs).unwrap();
+            let argv = argv(&launch, Some(&block()), Os::MacOs).unwrap();
             assert_eq!(
                 argv.args.last(),
                 Some(&path.clone().into_os_string()),
@@ -395,7 +394,7 @@ mod tests {
             &Launch::Shell {
                 dir: "/r/src".into(),
             },
-            Some(block()),
+            Some(&block()),
             Os::MacOs,
         )
         .unwrap();
