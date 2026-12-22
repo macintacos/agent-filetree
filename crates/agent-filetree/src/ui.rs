@@ -1177,7 +1177,7 @@ mod tests {
         );
     }
 
-    fn git(phase: Phase, reason: Option<&str>) -> Followed {
+    fn git_push(phase: Phase, reason: Option<&str>) -> Followed {
         Followed::Activity(vec![Activity {
             git_action: Some(GitAction::Push),
             commands: vec!["git push origin main".into()],
@@ -1406,7 +1406,7 @@ mod tests {
     /// The fixture app on a changed `main`, following a session whose only call is a push.
     fn in_repo_after_a_push(phase: Phase, reason: Option<&str>) -> App {
         let mut app = in_repo(Head::Branch("main".into()), Some((2, 1)), 3);
-        for followed in [session(Some("ses_a")), git(phase, reason)] {
+        for followed in [session(Some("ses_a")), git_push(phase, reason)] {
             flow_for_event(
                 &mut app,
                 AppEvent::Followed(followed),
