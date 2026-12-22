@@ -209,7 +209,17 @@ pub struct FeedLine {
     pub paths: Vec<PathBuf>,
     /// Every command the call's phases named, in the order first seen.
     pub commands: Vec<String>,
+    /// The first SHA any phase reported a commit printed.
+    pub commit: Option<String>,
+    /// The badge the call leaves, as if every path it names were one file: what it would leave
+    /// while it runs, and `None` once it fails, is denied, or is still running when its turn
+    /// ends, or for a call that badges nothing. It is the call's own, so a read is `Read` on a
+    /// file whose badge stays `Edited`.
+    pub badge: Option<Badge>,
     pub outcome: Outcome,
+    /// The earliest phase's time, in epoch milliseconds: when the call started, or when it ended
+    /// if no start was seen.
+    pub started_at: u64,
     /// The latest phase's time, in epoch milliseconds.
     pub at: u64,
 }
@@ -350,9 +360,9 @@ impl Family {
         }
     }
 
-    /// Sets every call still in progress that started by `at` to `Unknown`, and ends each
-    /// touch with no recorded end that started by `at` and still runs at `at`, at `at`, with
-    /// no badge: a call with no end record by its turn's end is taken as refused or
+    /// Sets every call still in progress that started by `at` to `Unknown` with no badge, and
+    /// ends each touch with no recorded end that started by `at` and still runs at `at`, at
+    /// `at`, with no badge: a call with no end record by its turn's end is taken as refused or
     /// interrupted; a late end record still sets its outcome and badge.
     // ponytail: also ends a background subagent's call in flight at the boundary; scope it by
     // agent if that shows.
@@ -360,6 +370,7 @@ impl Family {
         for line in &mut self.feed {
             if line.outcome == Outcome::InProgress && line.at <= at {
                 line.outcome = Outcome::Unknown;
+                line.badge = None;
             }
         }
 
@@ -394,7 +405,10 @@ impl Family {
                 git_actions: activity.git_action.into_iter().collect(),
                 paths: activity.paths.clone(),
                 commands: activity.commands.clone(),
+                commit: activity.commit.clone(),
+                badge: call_badge(None, activity),
                 outcome: outcome(activity).unwrap_or(Outcome::InProgress),
+                started_at: activity.at,
                 at: activity.at,
             });
             if self.feed.len() > FEED_LINES {
@@ -407,8 +421,16 @@ impl Family {
         if let Some(outcome) = outcome(activity) {
             line.outcome = outcome;
         }
+        // A replayed start must not badge a call that failed or that its turn's end cut off.
+        if activity.phase != Phase::Started || line.outcome == Outcome::InProgress {
+            line.badge = call_badge(line.badge, activity);
+        }
+        line.started_at = line.started_at.min(activity.at);
         line.at = line.at.max(activity.at);
         line.write_kind = line.write_kind.or(activity.write_kind);
+        if line.commit.is_none() {
+            line.commit.clone_from(&activity.commit);
+        }
         append_missing(&mut line.git_actions, activity.git_action.as_slice());
         append_missing(&mut line.paths, &activity.paths);
         append_missing(&mut line.commands, &activity.commands);
@@ -533,7 +555,7 @@ fn apply_mark(badges: &mut BTreeMap<PathBuf, FileBadge>, activity: &Activity) {
 }
 
 /// The badge `activity` leaves on its `index`th path when the file has none: what a succeeded
-/// record folds into the badges, and what the record's touch carries.
+/// record folds into the badges, and what the record's touch and feed line carry.
 fn badge_on(activity: &Activity, index: usize) -> Option<Badge> {
     match (activity.write_kind, activity.git_action, activity.kind) {
         (Some(WriteKind::Moved), ..) => match (activity.paths.len(), index) {
@@ -559,6 +581,18 @@ fn badge_on(activity: &Activity, index: usize) -> Option<Badge> {
         )
         | (None, None, Kind::Search | Kind::Shell | Kind::Git | Kind::Other) => None,
     }
+}
+
+/// The badge a call holding `old` leaves once `activity` joins it, by [`kept`]'s precedence
+/// across every path the record names; `None` once it fails or is denied.
+fn call_badge(old: Option<Badge>, activity: &Activity) -> Option<Badge> {
+    if matches!(activity.phase, Phase::Failed | Phase::Denied) {
+        return None;
+    }
+
+    (0..activity.paths.len())
+        .filter_map(|index| badge_on(activity, index))
+        .fold(old, |old, new| Some(kept(old, new)))
 }
 
 /// The badge a file keeps when a record leaves `new` on it, by [`Badge`]'s precedence.

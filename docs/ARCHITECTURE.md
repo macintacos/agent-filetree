@@ -85,8 +85,12 @@ A `FeedLine` takes its `agent_type` and `subagent` from the call's first record:
 `subagent` is the record's agent id, else its session id when the call ran in a child
 session, and `None` for the root session's own calls. Its `write_kind` is the first write
 kind any phase reported, and its `git_actions` every git action the phases named, in the
-order first seen, so `git commit && git push` keeps both. `Family::truncated` records that
-the family's history was loaded without its older calls.
+order first seen, so `git commit && git push` keeps both. Its `started_at` is the earliest
+time any of its records carries and its `at` the latest, and its `commit` is the first SHA
+one carries. Its `badge` is the badge the call leaves, by the rule the badges fold with
+and as if every path it names were one file, so a read is `Read` even on an edited file. A
+failed or denied call, or one still running when its turn ends, leaves none.
+`Family::truncated` records that the family's history was loaded without its older calls.
 
 Each row keeps one touch per call, in `Family::touches`: one touch at its newest start
 (the earliest held), and every older call's still running when the newest started, so a
