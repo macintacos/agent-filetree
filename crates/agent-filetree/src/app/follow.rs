@@ -21,9 +21,7 @@ pub(super) fn followed(app: &mut App, followed: Followed, fs: &impl Fs) -> Flow 
             Flow::Redraw
         }
         Followed::Activity(batch) => {
-            for activity in &batch {
-                app.store.apply(activity);
-            }
+            app.fold_activity(&batch);
             tracing::debug!(calls = batch.len(), "folded activity into the store");
             app.flash_denied(&batch);
 

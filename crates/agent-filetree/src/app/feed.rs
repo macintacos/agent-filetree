@@ -6,13 +6,14 @@ use std::num::{NonZeroU16, NonZeroUsize};
 use agent_filetree::config::Section;
 use agent_filetree::keymap::Action;
 use agent_filetree::tree::Fs;
+use agent_filetree_core::{Activity, FeedLine};
 use crossterm::event::KeyEvent;
 use serde::Deserialize;
 
 use super::marks::CLEAR_MARKS;
 use super::navigate::{CLOSE_NODE, OPEN};
 use super::preview::SWITCH_REGION;
-use super::view::View;
+use super::view::{Direction, View};
 use super::{App, Flow, QUIT};
 use crate::ui::shown_paths;
 
@@ -75,9 +76,7 @@ enum Mode {
 pub(super) struct FeedState {
     mode: Mode,
     height: NonZeroU16,
-    /// Indexes the shown family's feed, oldest first.
-    // ponytail: an index drifts one line per front pop once the feed holds 500 lines; key it
-    // by call_id if that bites.
+    /// Indexes the shown family's feed, oldest first; `App::fold_activity` keeps it on its call.
     view: View,
 }
 
@@ -158,6 +157,11 @@ impl App {
         self.feed.mode == Mode::Active
     }
 
+    /// The line under the feed's cursor; `None` when the shown family has none.
+    fn feed_line(&self) -> Option<&FeedLine> {
+        self.store.shown()?.feed.get(self.feed_cursor())
+    }
+
     /// The feed's rows, title rule included, as resized at runtime.
     pub fn feed_height(&self) -> NonZeroU16 {
         self.feed.height
@@ -178,6 +182,24 @@ impl App {
             Mode::Hidden => Mode::Shown,
             Mode::Shown | Mode::Active => Mode::Hidden,
         };
+    }
+
+    /// Folds `batch` into the store. Lines that drop off the front of a full feed leave its
+    /// cursor on the same call, or on the oldest line left once that call's own line drops.
+    pub(super) fn fold_activity(&mut self, batch: &[Activity]) {
+        let call_id = self.feed_line().map(|line| line.call_id.clone());
+        for activity in batch {
+            self.store.apply(activity);
+        }
+
+        let (Some(call_id), Some(family)) = (call_id, self.store.shown()) else {
+            return;
+        };
+        let index = family.feed.iter().position(|line| line.call_id == call_id);
+        let dropped = self.feed_cursor().saturating_sub(index.unwrap_or(0));
+        self.feed
+            .view
+            .page(Direction::Up, dropped, family.feed.len());
     }
 
     /// Shows the feed and hands it the keys, its cursor on the newest line.
@@ -226,9 +248,7 @@ impl App {
     /// nothing.
     fn open_feed_line(&mut self, fs: &impl Fs) -> Flow {
         let Some(path) = self
-            .store
-            .shown()
-            .and_then(|family| family.feed.get(self.feed.view.cursor()))
+            .feed_line()
             .and_then(|line| shown_paths(line, self.root()).next().cloned())
         else {
             return Flow::Continue;
@@ -255,7 +275,7 @@ mod tests {
     use std::time::Instant;
 
     use agent_filetree::follow::{Followed, SessionIds, Target};
-    use agent_filetree_core::{Activity, Kind, Phase};
+    use agent_filetree_core::{Activity, FEED_LINES, Kind, Phase};
     use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
     use ratatui::layout::Rect;
     use ratatui::{Terminal, backend::TestBackend};
@@ -472,6 +492,39 @@ mod tests {
 
         assert!(app.is_feed_active());
         assert_eq!(app.feed_cursor(), 1);
+    }
+
+    /// An app showing a feed as long as it gets, its calls named by their first index, after
+    /// `keys` in the feed.
+    fn app_with_full_feed(keys: &str) -> App {
+        let calls = (0..FEED_LINES).map(|n| call(&n.to_string(), &["README.md"]));
+        let mut app = app_with(calls.collect());
+        app.set_feed_viewport(10);
+        press(&mut app, &format!("<C-w>j{keys}"), &test_fs::fixture_fs());
+        app
+    }
+
+    #[test]
+    fn the_cursor_keeps_its_call_and_its_screen_row_as_older_lines_drop() {
+        let mut app = app_with_full_feed("5gg2j");
+        assert_eq!((app.feed_cursor(), app.feed_offset()), (6, 4));
+
+        let newer = vec![call("new 1", &[]), call("new 2", &[])];
+        follow(&mut app, Followed::Activity(newer));
+
+        assert_eq!(app.feed_line().unwrap().call_id, "6");
+        assert_eq!((app.feed_cursor(), app.feed_offset()), (4, 2));
+    }
+
+    #[test]
+    fn a_cursor_whose_own_line_drops_moves_to_the_oldest_line_left() {
+        let mut app = app_with_full_feed("2gg");
+
+        let newer = (0..3).map(|n| call(&format!("new {n}"), &[])).collect();
+        follow(&mut app, Followed::Activity(newer));
+
+        assert_eq!(app.feed_line().unwrap().call_id, "3");
+        assert_eq!(app.feed_cursor(), 0);
     }
 
     #[test]
