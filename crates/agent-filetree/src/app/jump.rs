@@ -324,6 +324,7 @@ mod tests {
                 hits: vec![hit("README.md"), hit("Cargo.toml")],
                 more: false,
             }),
+            done: true,
         };
         flow_for_event(&mut app, AppEvent::Grepped(grepped), &fs);
         feed(&mut app, "zi", &fs);

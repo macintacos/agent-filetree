@@ -445,7 +445,7 @@ pub enum AppEvent {
     Previewed(PreviewDone),
     /// A name search's walk found more matches.
     Found(Found),
-    /// A content search finished.
+    /// A content search found hits or finished.
     Grepped(Grepped),
     /// Files or folders changed outside the companion, batched by the watcher.
     Changed(Changes),

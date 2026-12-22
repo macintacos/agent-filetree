@@ -37,10 +37,12 @@ pub struct Grep {
     list: Option<HitList>,
 }
 
-/// The hits list: the search's outcome, `None` while it runs, and the list's cursor.
+/// The hits list: what the search has found so far, `None` until its first message, whether
+/// it has finished, and the list's cursor.
 #[derive(Debug)]
 pub struct HitList {
     outcome: Option<Result<Hits, GrepError>>,
+    done: bool,
     view: View,
 }
 
@@ -73,6 +75,11 @@ impl Grep {
 impl HitList {
     pub fn outcome(&self) -> Option<&Result<Hits, GrepError>> {
         self.outcome.as_ref()
+    }
+
+    /// Whether the search has finished.
+    pub fn is_done(&self) -> bool {
+        self.done
     }
 
     pub fn hits(&self) -> &[Hit] {
@@ -140,7 +147,8 @@ pub(super) fn dispatch(app: &mut App, fired: &Fired, fs: &impl Fs) -> Flow {
     }
 }
 
-/// Shows the current search's outcome in the open list; a stale one is dropped.
+/// Shows what the current search has found so far in the open list, leaving the cursor on its
+/// row; a stale search's message is dropped.
 pub(super) fn grepped(app: &mut App, grepped: Grepped) -> Flow {
     if grepped.generation != app.grep.generation {
         return Flow::Continue;
@@ -150,7 +158,8 @@ pub(super) fn grepped(app: &mut App, grepped: Grepped) -> Flow {
     };
 
     list.outcome = Some(grepped.outcome);
-    list.view.move_to(0, list.hits().len());
+    list.done = grepped.done;
+    list.view.move_to(list.cursor(), list.hits().len());
 
     Flow::Redraw
 }
@@ -201,6 +210,7 @@ impl App {
         });
         grep.list = Some(HitList {
             outcome: None,
+            done: false,
             view: View::new(),
         });
     }
@@ -258,7 +268,12 @@ pub(super) mod tests {
         }
     }
 
+    /// Delivers `job`'s only message.
     fn inject(app: &mut App, job: &GrepJob, hits: Vec<Hit>) -> Flow {
+        inject_batch(app, job, hits, true)
+    }
+
+    fn inject_batch(app: &mut App, job: &GrepJob, hits: Vec<Hit>, done: bool) -> Flow {
         let grepped = Grepped {
             generation: job.generation,
             outcome: Ok(Hits {
@@ -266,6 +281,7 @@ pub(super) mod tests {
                 hits,
                 more: false,
             }),
+            done,
         };
         flow_for_event(app, AppEvent::Grepped(grepped), &test_fs::fixture_fs())
     }
@@ -331,6 +347,24 @@ pub(super) mod tests {
         assert_eq!(flow, Flow::Continue);
         assert!(first.cancel.is_cancelled());
         assert!(app.grep().list().unwrap().outcome().is_none());
+    }
+
+    #[test]
+    fn a_later_batch_keeps_the_cursor() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        feed(&mut app, "g/a<CR>", &fs);
+        let job = app.take_grep_job().unwrap();
+        let hits = |count| (1..=count).map(|n| hit("README.md", n)).collect();
+        inject_batch(&mut app, &job, hits(3), false);
+        assert!(!app.grep().list().unwrap().is_done());
+        feed(&mut app, "jj", &fs);
+
+        inject_batch(&mut app, &job, hits(5), true);
+
+        let list = app.grep().list().unwrap();
+        assert_eq!((list.cursor(), list.hits().len()), (2, 5));
+        assert!(list.is_done());
     }
 
     #[test]

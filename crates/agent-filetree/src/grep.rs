@@ -87,7 +87,7 @@ pub struct Hit {
     pub snippet: String,
 }
 
-/// A finished search's hits; `more` is set when it stopped at [`LIMIT`].
+/// The hits a search has found so far; `more` is set when it stopped at [`LIMIT`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hits {
     pub tool: Tool,
@@ -95,15 +95,18 @@ pub struct Hits {
     pub more: bool,
 }
 
-/// One job's outcome, or the error that ended it.
+/// Every hit one job has found so far, or the error that ended it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Grepped {
     pub generation: u64,
     pub outcome: Result<Hits, GrepError>,
+    /// Set on the job's last message.
+    pub done: bool,
 }
 
 /// Searches `job.root` with the first tool found on `search_path`; `None` once `stop()` is
-/// true.
+/// true. While the search runs, `found` receives every hit so far whenever the tool pauses
+/// with new ones; a later call can hold fewer, from the next tool.
 ///
 /// # Errors
 ///
@@ -114,13 +117,14 @@ pub fn run(
     job: &GrepJob,
     search_path: &OsStr,
     stop: &dyn Fn() -> bool,
+    found: &mut dyn FnMut(Hits),
 ) -> Option<Result<Hits, GrepError>> {
     if !job.root.is_dir() {
         return Some(Err(GrepError::MissingFolder(job.root.clone())));
     }
 
     for tool in [Tool::Rg, Tool::GitGrep, Tool::Grep] {
-        match search(tool, job, search_path, stop) {
+        match search(tool, job, search_path, stop, found) {
             Attempt::Unavailable => {}
             Attempt::Stopped => return None,
             Attempt::Done(outcome) => return Some(outcome),
@@ -141,8 +145,14 @@ enum Attempt {
 }
 
 /// Runs `tool` over `job.root`, reading at most [`LIMIT`] hits and killing it once it has
-/// more or `stop()` is true.
-fn search(tool: Tool, job: &GrepJob, search_path: &OsStr, stop: &dyn Fn() -> bool) -> Attempt {
+/// more or `stop()` is true; `found` is [`run`]'s.
+fn search(
+    tool: Tool,
+    job: &GrepJob,
+    search_path: &OsStr,
+    stop: &dyn Fn() -> bool,
+    found: &mut dyn FnMut(Hits),
+) -> Attempt {
     let mut child = match command(tool, search_path)
         .args(argv(tool, &job.query, job.syntax))
         .current_dir(&job.root)
@@ -180,6 +190,7 @@ fn search(tool: Tool, job: &GrepJob, search_path: &OsStr, stop: &dyn Fn() -> boo
         });
 
         let mut hits = Vec::new();
+        let mut sent = 0;
         let more = loop {
             if stop() {
                 kill(&mut child);
@@ -196,7 +207,18 @@ fn search(tool: Tool, job: &GrepJob, search_path: &OsStr, stop: &dyn Fn() -> boo
                     }
                     hits.push(hit);
                 }
-                Err(RecvTimeoutError::Timeout) => {}
+                // ponytail: a tool that never pauses for POLL shows its hits only when it ends or
+                // reaches LIMIT; flush on a clock, as `search::walk` does, if that is ever slow.
+                Err(RecvTimeoutError::Timeout) => {
+                    if hits.len() > sent {
+                        sent = hits.len();
+                        found(Hits {
+                            tool,
+                            hits: hits.clone(),
+                            more: false,
+                        });
+                    }
+                }
                 Err(RecvTimeoutError::Disconnected) => break false,
             }
         };
@@ -308,6 +330,8 @@ fn argv(tool: Tool, query: &str, syntax: Syntax) -> Vec<String> {
         Tool::Grep => [
             "-r",
             "-I",
+            // Without it, grep holds back hits until its output buffer fills.
+            "--line-buffered",
             "--line-number",
             "--with-filename",
             "--null",
@@ -405,14 +429,20 @@ impl Grepper {
                         continue;
                     }
                     let stop = || shutdown.is_cancelled() || job.cancel.is_cancelled();
-                    let Some(outcome) = run(&job, &search_path, &stop) else {
-                        continue;
-                    };
-                    let grepped = Grepped {
+                    let grepped = |outcome, done| Grepped {
                         generation: job.generation,
                         outcome,
+                        done,
                     };
-                    if results.send(grepped).is_err() {
+                    let mut found = |hits| {
+                        // Fails only once the receiver is gone, which the last send reports.
+                        let _ = results.send(grepped(Ok(hits), false));
+                    };
+
+                    let Some(outcome) = run(&job, &search_path, &stop, &mut found) else {
+                        continue;
+                    };
+                    if results.send(grepped(outcome, true)).is_err() {
                         return;
                     }
                 }
@@ -428,8 +458,8 @@ impl Grepper {
         (grepper, outcomes)
     }
 
-    /// Queues a search; its result arrives on the receiver from [`Grepper::spawn`], unless
-    /// the job is cancelled first.
+    /// Queues a search; its results arrive on the receiver from [`Grepper::spawn`] until the
+    /// one marked done, or until the job is cancelled.
     pub fn submit(&self, job: GrepJob) {
         if let Some(jobs) = &self.jobs {
             // Fails only after the worker panicked, when nothing would run it.
@@ -570,6 +600,23 @@ mod tests {
                     assert!(!args.contains(&other), "{tool:?} {syntax:?} {args:?}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn only_grep_needs_line_buffering() {
+        for (tool, buffered) in [
+            (Tool::Rg, false),
+            (Tool::GitGrep, false),
+            (Tool::Grep, true),
+        ] {
+            let args = argv(tool, "q", Syntax::Literal);
+
+            assert_eq!(
+                strings(&args).contains(&"--line-buffered"),
+                buffered,
+                "{tool:?} {args:?}"
+            );
         }
     }
 

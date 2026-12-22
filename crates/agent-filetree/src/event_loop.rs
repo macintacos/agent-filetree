@@ -171,7 +171,8 @@ pub async fn run(
                     AppEvent::Grepped(grepped) => tracing::debug!(
                         generation = grepped.generation,
                         ok = grepped.outcome.is_ok(),
-                        "content search finished"
+                        done = grepped.done,
+                        "content search found"
                     ),
                     // ponytail: with the root at or above the log dir, each debug line about a
                     // batch is itself an outside change; ignore the log dir in `note` as the

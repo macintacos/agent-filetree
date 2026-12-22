@@ -74,7 +74,7 @@ impl Widget for GrepList<'_> {
 }
 
 /// The `g/` line's status: the prompt's flags, then an invalid regex while typing, or the
-/// list's hit count and the tool that found them.
+/// list's hit count so far, joined once the search is done by the tool that found them.
 pub(super) fn grep_status(grep: &Grep, glyphs: &Glyphs) -> Vec<Span<'static>> {
     let mut parts = flags(grep.prompt());
     if grep.prompt().is_open() {
@@ -83,8 +83,11 @@ pub(super) fn grep_status(grep: &Grep, glyphs: &Glyphs) -> Vec<Span<'static>> {
         }
     } else if let Some(list) = grep.list() {
         match list.outcome() {
-            None => parts.push(Span::styled(glyphs.pending, theme::MUTED)),
-            Some(Err(_)) => {}
+            _ if !list.is_done() => {
+                let count = format!("{} {}", glyphs.pending, list.hits().len());
+                parts.push(Span::styled(count, theme::MUTED));
+            }
+            None | Some(Err(_)) => {}
             Some(Ok(hits)) => {
                 let count = match (hits.hits.len(), hits.more) {
                     (n, true) => format!("{n}+ hits"),
@@ -124,6 +127,7 @@ mod tests {
         let grepped = Grepped {
             generation: job.generation,
             outcome,
+            done: true,
         };
         flow_for_event(app, AppEvent::Grepped(grepped), &test_fs::fixture_fs());
     }

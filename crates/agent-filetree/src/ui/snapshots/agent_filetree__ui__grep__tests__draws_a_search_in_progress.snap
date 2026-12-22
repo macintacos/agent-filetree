@@ -13,4 +13,4 @@ expression: terminal.backend()
 "                                        "
 "                                        "
 "                                        "
-"g/main                                 ."
+"g/main                               . 0"
