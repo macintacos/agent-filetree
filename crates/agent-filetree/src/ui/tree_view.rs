@@ -554,7 +554,8 @@ mod tests {
     use crate::app::{Marks, flow_for_input};
     use crate::test_fs::{self, MemFs, SyntheticFs};
 
-    /// A view of `rows` at the top, text glyphs, with no columns, search, guards or shimmer.
+    /// A view of `rows` at the top, text glyphs, with only the details columns and no search,
+    /// guards or shimmer.
     fn bare<'a>(tree: &'a Tree, rows: &'a [Row], marks: &'a Marks) -> TreeView<'a> {
         TreeView {
             tree,
