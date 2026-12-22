@@ -1164,7 +1164,7 @@ mod tests {
             ActivityKind::Write,
         )]);
         let (y, _, name) = name_cells(&tree, &rows, "modified.rs");
-        let matched_at = |ms, cursor| {
+        let match_cells_at = |ms, cursor| {
             let terminal = draw(
                 40,
                 20,
@@ -1184,11 +1184,11 @@ mod tests {
 
         let mut colours = Vec::new();
         for ms in (0..=1_000).step_by(50) {
-            let match_cells = matched_at(ms, usize::MAX);
+            let match_cells = match_cells_at(ms, usize::MAX);
             assert!(match_cells.iter().all(reversed), "{ms}ms: {match_cells:?}");
             colours.extend(match_cells.map(|cell| cell.fg));
 
-            let under_cursor = matched_at(ms, usize::from(y));
+            let under_cursor = match_cells_at(ms, usize::from(y));
             assert!(
                 !under_cursor.iter().any(reversed),
                 "{ms}ms under the cursor: {under_cursor:?}"
@@ -1222,14 +1222,14 @@ mod tests {
         );
         let buffer = terminal.backend().buffer();
 
-        let first_two = name.start..name.start + 2;
+        let matched_columns = name.start..name.start + 2;
         for x in 0..40 {
             let cell = &buffer[(x, y)];
             assert_eq!(Some(cell.fg), theme::GUARD_FLASH.fg, "x={x}");
             assert_eq!(Some(cell.bg), theme::GUARD_FLASH.bg, "x={x}");
             assert_eq!(
                 cell.modifier.contains(Modifier::REVERSED),
-                first_two.contains(&x),
+                matched_columns.contains(&x),
                 "x={x}"
             );
         }
