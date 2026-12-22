@@ -493,7 +493,7 @@ mod tests {
     }
 
     #[test]
-    fn the_mouse_does_nothing_while_help_the_prompt_or_the_jump_picker_is_open() {
+    fn the_tree_ignores_the_mouse_while_help_the_prompt_or_the_jump_picker_is_open() {
         let fs = test_fs::fixture_fs();
         let t0 = Instant::now();
 
@@ -508,7 +508,7 @@ mod tests {
     }
 
     #[test]
-    fn the_mouse_does_nothing_while_the_grep_prompt_or_list_shows() {
+    fn the_tree_ignores_the_mouse_while_the_grep_prompt_or_list_shows() {
         let fs = test_fs::fixture_fs();
         let t0 = Instant::now();
         let events = [

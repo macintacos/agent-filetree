@@ -6,12 +6,15 @@ use ratatui::text::{Line, Span};
 
 use crate::app::{App, Toggle};
 
-/// Each toggle's glyph and the blank cell after it, in the order of [`Toggle::ALL`]; a switch
-/// that is off is muted.
+/// Each toggle's glyph, blank-padded to [`Toggle::CELLS`], in the order of [`Toggle::ALL`]; a
+/// switch that is off is muted.
 pub(super) fn strip(app: &App) -> Line<'static> {
+    // Every glyph is one cell wide.
+    let gap = " ".repeat(usize::from(Toggle::CELLS) - 1);
+
     Toggle::ALL
         .into_iter()
-        .flat_map(|toggle| [glyph(app, toggle), Span::raw(" ")])
+        .flat_map(|toggle| [glyph(app, toggle), Span::raw(gap.clone())])
         .collect()
 }
 
@@ -88,9 +91,7 @@ mod tests {
         for set in [GlyphSet::Nerd, GlyphSet::Plain, GlyphSet::Text] {
             for (keys, expected) in cases {
                 let mut app = app_with_glyphs(test_fs::fixture(), set, "");
-                if !keys.is_empty() {
-                    press(&mut app, keys);
-                }
+                press(&mut app, keys);
 
                 let terminal = render_sized(&mut app, 84, 12);
 

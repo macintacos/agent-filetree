@@ -12,8 +12,7 @@ reviewer read the departure as intended.
   key on the control itself. A file tree's rows are its controls, so a key on each would
   crowd every row. The footer shows `?` alone, which opens every key in the `?` palette.
   The title row's toggles carry no key either, because six would crowd out the root's
-  name. The direction (EXC-2618) adds a hover tip, not built yet, that shows a toggle's
-  key.
+  name. EXC-2624 adds a hover tip, not built yet, that shows a toggle's key.
 - **Motion: the touch ripple outlasts `/taste`'s motion timings.** The default gives a
   routine state change 150–300 ms. A ripple runs as long as its call runs, one pass each
   `theme::RIPPLE_PASS`, up to `RIPPLE_CAP`, and a quick call still lights for a full pass,

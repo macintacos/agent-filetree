@@ -11,12 +11,12 @@ what a redesign changes.
 ## Tree rows
 
 `ui/tree_view.rs` builds each row: the file-type icon, the name, then the columns in muted
-text (size, lines or the `+n -n` diff count, and age), the git status letter, and the
-badges at the row's right end. A badged row's icon and name, an instruction file's brain
-included, rest in its badge's colour, never dimmed, and a ghost row's name rests red and
-struck through; `resting` picks both, and `name_line` draws them. Folders take the default
-text colour, indent guides are muted, ignored rows are dimmed (one that rests in a colour
-dims only past its name), and a guarded row carries a lock.
+text (size, lines and age while details are on, and the `+n -n` diff count), the git
+status letter, and the badges at the row's right end. A badged row's icon and name, an
+instruction file's brain included, rest in its badge's colour, never dimmed, and a ghost
+row's name rests red and struck through; `resting` picks both, and `name_line` draws them.
+Folders take the default text colour, indent guides are muted, ignored rows are dimmed
+(one that rests in a colour dims only past its name), and a guarded row carries a lock.
 
 A touched row's icon and name ripple ([Touch motion](#touch-motion)).
 

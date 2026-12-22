@@ -42,7 +42,7 @@ use crate::ui::tree_view::TreeView;
 
 /// Draws every region of the companion; `now` dates the ages they show.
 ///
-/// - The header (the root's name, the toggles, then the session and connection), the branch row
+/// - The title row (the root's name, the toggles, then the session and connection), the branch row
 ///   while the root is in a repo (ending with the agent's last git call), the tree (with its git
 ///   columns only in a repo and its badge column while a family shows), the activity feed (the
 ///   shown family's calls, while the feed shows) and the footer: the `g/` or `/` line while a
@@ -59,7 +59,7 @@ use crate::ui::tree_view::TreeView;
 /// `App::set_areas`, and the toggles' area with `App::set_toggle_area`, so clicks and the wheel
 /// know what they hit.
 pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
-    let [header, branch, body, footer] = Layout::vertical([
+    let [title_row, branch, body, footer] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(u16::from(app.repo().is_some())),
         Constraint::Fill(1),
@@ -72,7 +72,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     ])
     .areas(body);
 
-    draw_header(frame, app, header);
+    draw_title_row(frame, app, title_row);
     draw_branch_row(frame, app, branch, now);
 
     let tree = if app.grep().is_list_open() {
@@ -328,7 +328,7 @@ const TOGGLE_GAP: u16 = 2;
 /// The root's name, the toggles, then the session and connection right-aligned; those are left
 /// out whole when they don't fit, and then the name is cut to keep the toggles. Records the
 /// toggles' area with `App::set_toggle_area`.
-fn draw_header(frame: &mut Frame, app: &mut App, area: Rect) {
+fn draw_title_row(frame: &mut Frame, app: &mut App, area: Rect) {
     // tests/it/lifecycle.rs waits for this name as its first-frame signal.
     let name = Span::raw(root_name(app.root()));
     let strip = toggles::strip(app);
@@ -347,7 +347,7 @@ fn draw_header(frame: &mut Frame, app: &mut App, area: Rect) {
     frame.render_widget(strip, strip_area);
     app.set_toggle_area(strip_area);
 
-    let labels = header_labels(app.glyphs(), app.session(), app.connection());
+    let labels = title_row_labels(app.glyphs(), app.session(), app.connection());
     if labels.width() <= usize::from(labels_area.width) {
         frame.render_widget(labels.right_aligned(), labels_area);
     }
@@ -369,7 +369,7 @@ fn draw_root_name(frame: &mut Frame, name: Span, glyphs: &Glyphs, area: Rect) {
 /// The session's short id (or `no session`) and the followed agent's connection state,
 /// muted; an untested `OpenCode` version draws in the warning colour with `untested` after
 /// it. Empty, session included, until the first connection state arrives.
-fn header_labels(
+fn title_row_labels(
     glyphs: &Glyphs,
     session: Option<&str>,
     connection: Option<&ConnectionState>,
@@ -662,8 +662,8 @@ mod tests {
     use ratatui_image::picker::{Picker, ProtocolType};
 
     use super::{
-        ConnectionState, Counts, TESTED_VERSION, draw, header_labels, root_name, split,
-        status_line, theme,
+        ConnectionState, Counts, TESTED_VERSION, draw, root_name, split, status_line, theme,
+        title_row_labels,
     };
     use agent_filetree::follow::{Followed, SessionIds, Target};
     use agent_filetree::guards::{Change, GuardError, Guards};
@@ -713,6 +713,10 @@ mod tests {
     }
 
     pub(super) fn press(app: &mut App, keys: &str) {
+        if keys.is_empty() {
+            return;
+        }
+
         let sequence: KeySequence = keys.parse().unwrap();
         for key in sequence.events() {
             flow_for_input(app, &Event::Key(key), &test_fs::fixture_fs());
@@ -1189,7 +1193,7 @@ mod tests {
         render(&mut app);
         flow_for_input(&mut app, &go_to_bottom, &MemFs::default());
 
-        // 12 rows less the header, the default 5-row feed and the footer.
+        // 12 rows less the title row, the default 5-row feed and the footer.
         assert_eq!(app.offset(), app.rows().len() - 5);
     }
 
@@ -1437,7 +1441,7 @@ mod tests {
     }
 
     fn header_text(connection: &ConnectionState) -> String {
-        header_labels(GlyphSet::Plain.glyphs(), None, Some(connection))
+        title_row_labels(GlyphSet::Plain.glyphs(), None, Some(connection))
             .spans
             .iter()
             .map(|span| span.content.as_ref())
@@ -1501,12 +1505,22 @@ mod tests {
 
     #[test]
     fn a_long_root_name_is_cut_and_the_toggles_stay() {
-        let root = PathBuf::from("/work/a-root-name-that-is-forty-cells-long-xxx");
-        let tree = Tree::new(&root, SortOrder::default(), &MemFs::default()).unwrap();
+        for (root, row) in [
+            (
+                "/work/a-root-name-that-is-forty-cells-long-xxx",
+                "a-root-name-tha~  N + a p F I ",
+            ),
+            (
+                "/work/日本語のプロジェクト名前です",
+                "日 本 語 の プ ロ ジ  ~  N + a p F I ",
+            ),
+        ] {
+            let tree = Tree::new(Path::new(root), SortOrder::default(), &MemFs::default()).unwrap();
 
-        let terminal = render_at(&mut app(tree), 30);
+            let terminal = render_at(&mut app(tree), 30);
 
-        assert_eq!(title_row(&terminal), "a-root-name-tha~  N + a p F I ");
+            assert_eq!(title_row(&terminal), row);
+        }
     }
 
     /// The title row's cells, trailing blanks included.
@@ -1520,14 +1534,8 @@ mod tests {
 
     /// Clicks the cell the fixture app's title row draws `toggle`'s glyph in.
     fn click_toggle(app: &mut App, toggle: Toggle) {
-        let column = match toggle {
-            Toggle::Sort => 16,
-            Toggle::Folds => 18,
-            Toggle::AutoCollapse => 20,
-            Toggle::Preview => 22,
-            Toggle::Feed => 24,
-            Toggle::Details => 26,
-        };
+        let index = Toggle::ALL.iter().position(|&t| t == toggle).unwrap();
+        let column = 16 + Toggle::CELLS * u16::try_from(index).unwrap();
         let click = MouseEvent {
             kind: MouseEventKind::Down(MouseButton::Left),
             column,
@@ -1573,16 +1581,7 @@ mod tests {
         ];
 
         for (setup, toggle, key) in cases {
-            assert_click_matches_key(|| after(setup), toggle, key);
-        }
-    }
-
-    /// The fixture app after `keys`, which may be none.
-    fn after(keys: &str) -> App {
-        if keys.is_empty() {
-            app(test_fs::fixture())
-        } else {
-            typed(keys)
+            assert_click_matches_key(|| typed(setup), toggle, key);
         }
     }
 
@@ -1673,7 +1672,7 @@ mod tests {
             version: TESTED_VERSION.into(),
         };
         let separator = |set: GlyphSet| {
-            header_labels(set.glyphs(), None, Some(&connection))
+            title_row_labels(set.glyphs(), None, Some(&connection))
                 .spans
                 .iter()
                 .map(|span| span.content.to_string())

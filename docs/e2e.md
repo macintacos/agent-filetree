@@ -144,7 +144,9 @@ command." Look for:
 ## Preview and diff
 
 1. On README.md, press `l`. Look for: the preview. Press `P` to hide it, and again to show
-   it.
+   it. Click the preview toggle, the fourth in the title row. Look for: the preview
+   hiding, and the toggle's glyph changing and going dark grey, still readable. Click it
+   again. Look for: the preview back, and the glyph as it was.
 2. Ask the agent to add a line to README.md without committing it, then press `d` on
    README.md. Look for: its git diff. `d` again returns to the file.
 3. Ask the agent to add a line to src/lib.rs without committing it, then press `d` on

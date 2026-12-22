@@ -8,7 +8,7 @@
 //! loads a session family's earlier calls as a [`Backfill`], and a [`BackfillGate`] folds it
 //! before the live events that arrive meanwhile. [`follow_session`] runs them for the followed
 //! session family and sends each change as [`Followed`](crate::follow::Followed);
-//! [`TESTED_VERSION`] is the version the header doesn't warn about.
+//! [`TESTED_VERSION`] is the version the title row doesn't warn about.
 //! [`send_context`] puts or removes a session's instructions entry listing the user's picked files.
 
 mod adapter;
