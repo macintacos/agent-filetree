@@ -253,10 +253,10 @@ impl App {
         let cursor = self.feed_cursor();
         let index = family.feed.iter().position(|line| line.call_id == call_id);
         // A line further back is a new one: the call's own dropped before a later record of it.
-        let kept = index.filter(|&index| index <= cursor).unwrap_or(0);
+        let new_cursor = index.filter(|&index| index <= cursor).unwrap_or(0);
         self.feed
             .view
-            .page(Direction::Up, cursor - kept, family.feed.len());
+            .page(Direction::Up, cursor - new_cursor, family.feed.len());
     }
 
     /// Shows the feed and hands it the keys, its cursor on the newest line.
@@ -587,25 +587,25 @@ mod tests {
     #[test]
     fn hiding_or_leaving_the_feed_and_a_new_family_close_inspect() {
         let fs = test_fs::fixture_fs();
-        for key in ["F", "<C-w>j", "<Tab>", "h", "q", "a click", "a new family"] {
+        for trigger in ["F", "<C-w>j", "<Tab>", "h", "q", "a click", "a new family"] {
             let mut app = app_with(vec![call("1", &["README.md"])]);
             app.set_viewport(5);
             app.set_areas(Rect::new(0, 1, 40, 5), None);
             press(&mut app, "<C-w>j<Space>", &fs);
-            assert_eq!(inspected(&app), Some("1"), "{key}");
+            assert_eq!(inspected(&app), Some("1"), "{trigger}");
 
-            match key {
+            match trigger {
                 "a click" => {
                     flow_for_mouse(&mut app, tree_click(), &fs, Instant::now());
                 }
                 "a new family" => show(&mut app, "ses_b"),
                 _ => {
-                    press(&mut app, key, &fs);
+                    press(&mut app, trigger, &fs);
                 }
             }
 
-            assert_eq!(inspected(&app), None, "{key}");
-            assert!(!app.is_feed_active(), "{key}");
+            assert_eq!(inspected(&app), None, "{trigger}");
+            assert!(!app.is_feed_active(), "{trigger}");
         }
     }
 

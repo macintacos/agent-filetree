@@ -771,14 +771,14 @@ mod tests {
             row: 4,
             modifiers: KeyModifiers::NONE,
         };
-        let turn = |app: &mut App| {
+        let turn_wheel = |app: &mut App| {
             render_sized(app, 100, 16);
             flow_for_mouse(app, wheel, &test_fs::fixture_fs(), Instant::now())
         };
 
-        assert_eq!(turn(&mut app), Flow::Continue);
+        assert_eq!(turn_wheel(&mut app), Flow::Continue);
         press(&mut app, "<Esc>");
-        assert_eq!(turn(&mut app), Flow::Redraw);
+        assert_eq!(turn_wheel(&mut app), Flow::Redraw);
     }
 
     /// Shows a 40×40 picture, red over blue, in the preview of `app` and draws it.

@@ -483,13 +483,13 @@ mod tests {
             ),
             (cut_off(&start), Color::DarkGray, "unknown", Color::DarkGray),
         ];
-        for (line, glyph, outcome, colour) in cases {
+        for (line, glyph_colour, outcome, outcome_colour) in cases {
             let terminal = draw_line(&line, 60, 8);
             let buffer = terminal.backend().buffer();
 
-            assert_eq!(buffer[(2, 0)].fg, glyph, "{outcome}");
+            assert_eq!(buffer[(2, 0)].fg, glyph_colour, "{outcome}");
             assert_eq!(buffer[(10, 3)].symbol(), &outcome[..1]);
-            assert_eq!(buffer[(10, 3)].fg, colour, "{outcome}");
+            assert_eq!(buffer[(10, 3)].fg, outcome_colour, "{outcome}");
         }
     }
 
