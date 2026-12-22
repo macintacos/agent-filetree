@@ -80,7 +80,6 @@ fn paste(path: &Path, directory: Option<&Path>) -> Result<String, PasteError> {
     Ok(format!("\x1b[200~ @{quote}{shown}{quote} \x1b[201~"))
 }
 
-/// The argv that sends `text` to `pane`: `send -b <pane> -- <text>`.
 fn argv<'a>(pane: &'a AgentPane, text: &'a str) -> [&'a str; 5] {
     ["send", "-b", &pane.0, "--", text]
 }
