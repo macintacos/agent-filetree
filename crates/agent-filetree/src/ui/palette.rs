@@ -43,20 +43,21 @@ impl Widget for Palette<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
         Clear.render(area, buf);
 
-        let mut lines = area.rows();
-        if let Some(line) = lines.next() {
-            self.filter.render(line, buf);
+        let mut line_areas = area.rows();
+        if let Some(line_area) = line_areas.next() {
+            self.filter.render(line_area, buf);
         }
 
-        for (index, (row, line)) in self.rows.into_iter().zip(lines.by_ref()).enumerate() {
-            row.render(line, buf);
+        for (index, (row, line_area)) in self.rows.into_iter().zip(line_areas.by_ref()).enumerate()
+        {
+            row.render(line_area, buf);
             if Some(index) == self.cursor {
-                buf.set_style(line, theme::CURSOR_ROW);
+                buf.set_style(line_area, theme::CURSOR_ROW);
             }
         }
 
-        if let (Some(notice), Some(line)) = (self.notice, lines.next()) {
-            notice.render(line, buf);
+        if let (Some(notice), Some(line_area)) = (self.notice, line_areas.next()) {
+            notice.render(line_area, buf);
         }
     }
 }
@@ -68,11 +69,11 @@ impl Widget for Row {
             return self.line.render(area, buf);
         }
 
-        let [line, label] =
+        let [left_area, right_area] =
             Layout::horizontal([Constraint::Fill(1), Constraint::Length(label_width)])
                 .spacing(LABEL_GAP)
                 .areas(area);
-        self.line.render(line, buf);
-        self.label.render(label, buf);
+        self.line.render(left_area, buf);
+        self.label.render(right_area, buf);
     }
 }

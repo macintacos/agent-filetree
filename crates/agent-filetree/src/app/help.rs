@@ -122,7 +122,7 @@ fn type_in_filter(help: &mut Help, keymap: &Keymap, key: &KeyEvent) -> Flow {
             let fired = keymap.press(&mut Pending::default(), key);
             let moved = fired
                 .is_some_and(|fired| move_view(&mut help.view, len, fired.action, None))
-                || step(&mut help.view, len, key);
+                || step_on_fixed_key(&mut help.view, len, key);
             return if moved { Flow::Redraw } else { Flow::Continue };
         }
     }
@@ -158,7 +158,7 @@ fn type_in_list(app: &mut App, key: &KeyEvent) -> Flow {
             true
         }
         Some(Fired { action, count }) => move_view(&mut help.view, len, action, count),
-        None => app.pending.is_empty() && step(&mut help.view, len, key),
+        None => app.pending.is_empty() && step_on_fixed_key(&mut help.view, len, key),
     };
 
     if changed {
@@ -170,7 +170,7 @@ fn type_in_list(app: &mut App, key: &KeyEvent) -> Flow {
 
 /// Moves the cursor a row on `<Down>`, `<C-n>`, `<Up>` or `<C-p>`, and says whether `key` was
 /// one of them.
-fn step(view: &mut View, len: usize, key: &KeyEvent) -> bool {
+fn step_on_fixed_key(view: &mut View, len: usize, key: &KeyEvent) -> bool {
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     let action = match key.code {
         KeyCode::Down => &DOWN,
@@ -263,7 +263,7 @@ pub(super) mod tests {
     }
 
     /// The open palette's cursor and offset.
-    fn position(app: &App) -> (usize, usize) {
+    fn cursor_and_offset(app: &App) -> (usize, usize) {
         let help = app.help().unwrap();
         (help.cursor(), help.offset())
     }
@@ -316,12 +316,12 @@ pub(super) mod tests {
             ("gg", (0, 0)),
         ] {
             feed(&mut app, keys, &fs);
-            assert_eq!(position(&app), expected, "{keys}");
+            assert_eq!(cursor_and_offset(&app), expected, "{keys}");
         }
 
         let mut app = app_with_config("[keymap]\ndown = [\"<C-t>\"]\n");
         feed(&mut app, "?<C-t>j", &fs);
-        assert_eq!(position(&app).0, 1);
+        assert_eq!(cursor_and_offset(&app).0, 1);
     }
 
     #[test]
@@ -361,7 +361,7 @@ pub(super) mod tests {
             ("<Down>", 1),
         ] {
             feed(&mut app, key, &fs);
-            assert_eq!(position(&app).0, cursor, "{key}");
+            assert_eq!(cursor_and_offset(&app).0, cursor, "{key}");
         }
     }
 
@@ -375,7 +375,7 @@ pub(super) mod tests {
         ] {
             let mut app = app();
             feed(&mut app, typed, &fs);
-            assert_eq!(position(&app).0, 1, "{clear}");
+            assert_eq!(cursor_and_offset(&app).0, 1, "{clear}");
 
             feed(&mut app, clear, &fs);
 
@@ -396,7 +396,7 @@ pub(super) mod tests {
 
             feed(&mut app, &format!("?{pending}<Esc>j"), &fs);
 
-            assert_eq!(position(&app).0, 1, "{pending}");
+            assert_eq!(cursor_and_offset(&app).0, 1, "{pending}");
         }
     }
 
@@ -425,7 +425,7 @@ pub(super) mod tests {
             let flow = feed(&mut app, keys, &fs);
 
             assert_eq!(summary(&app, &flow), before, "{keys}");
-            assert_eq!(position(&app), (0, 0), "{keys}");
+            assert_eq!(cursor_and_offset(&app), (0, 0), "{keys}");
         }
     }
 
@@ -448,11 +448,11 @@ pub(super) mod tests {
             assert_eq!(run_entry(&mut app, name, &fs), Flow::Continue, "{name}");
             assert!(app.is_help_open(), "{name}");
 
-            let row = position(&app).0;
+            let row = cursor_and_offset(&app).0;
             feed(&mut app, "g<CR>g", &fs);
-            assert_eq!(position(&app).0, row, "{name}");
+            assert_eq!(cursor_and_offset(&app).0, row, "{name}");
             feed(&mut app, "5<CR>k", &fs);
-            assert_eq!(position(&app).0, row - 1, "{name}");
+            assert_eq!(cursor_and_offset(&app).0, row - 1, "{name}");
         }
 
         let mut app = app();

@@ -119,22 +119,25 @@ mod tests {
     fn marks_the_cursor_row_and_keys_that_cannot_run() {
         let terminal = render_sized(&mut typed("?j"), 84, tall());
         let buffer = terminal.backend().buffer();
-        let reversed = |y| {
+        let reversed_cells = |y| {
             (0..84)
                 .filter(|&x| buffer[(x, y)].modifier == theme::CURSOR_ROW.add_modifier)
                 .count()
         };
 
-        let (cursor, _) = line_with(&terminal, "move up");
-        assert_eq!((reversed(cursor - 1), reversed(cursor)), (0, 84));
+        let (cursor_row, _) = line_with(&terminal, "move up");
+        assert_eq!(
+            (reversed_cells(cursor_row - 1), reversed_cells(cursor_row)),
+            (0, 84)
+        );
 
-        let (regex, line) = line_with(&terminal, "toggle regex");
-        let description = u16::try_from(line.find("in / and").unwrap()).unwrap();
+        let (regex_row, line) = line_with(&terminal, "toggle regex");
+        let description_x = u16::try_from(line.find("in / and").unwrap()).unwrap();
         let colour = |x, y| Some(buffer[(x, y)].fg);
-        assert_eq!(colour(1, regex), theme::MUTED.fg);
-        assert_eq!(colour(description, regex), theme::MUTED.fg);
-        let (next, _) = line_with(&terminal, "next match");
-        assert_eq!(colour(1, next), theme::HELP_KEY.fg);
+        assert_eq!(colour(1, regex_row), theme::MUTED.fg);
+        assert_eq!(colour(description_x, regex_row), theme::MUTED.fg);
+        let (next_match_row, _) = line_with(&terminal, "next match");
+        assert_eq!(colour(1, next_match_row), theme::HELP_KEY.fg);
     }
 
     #[test]
