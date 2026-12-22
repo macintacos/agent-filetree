@@ -21,28 +21,20 @@ use crate::support::{fixture_repo, git, isolated_git};
 
 const WAIT: Duration = Duration::from_secs(10);
 
-/// Diffs with no user config, drawn through `git_pager` on the real clock.
+/// Diffs with no user config, drawn through `git_pager` on a clock that never advances, so
+/// a slow draw is never named and a hung pager never times out.
 fn config(git_pager: Option<&str>) -> DiffConfig {
     DiffConfig {
         git: isolated_git,
         git_pager: git_pager.map(str::to_owned),
         timeout: WAIT,
-        now: Instant::now,
+        now: frozen,
     }
 }
 
 /// Reads diffs with no user config, drawn through `git_pager`.
 fn reader(git_pager: Option<&str>) -> DiffReader {
     DiffReader::new(config(git_pager))
-}
-
-/// Reads diffs drawn through `git_pager` on a clock that never advances, so a slow draw is
-/// never named and a hung pager never times out.
-fn frozen_reader(git_pager: &str) -> DiffReader {
-    DiffReader::new(DiffConfig {
-        now: frozen,
-        ..config(Some(git_pager))
-    })
 }
 
 /// Reads diffs with no user config and no pager.
@@ -457,6 +449,7 @@ fn a_pager_that_timed_out_is_not_run_again() {
     let (_repo, readme, runs, command) = counted_pager("sleep 30; :");
     let mut reader = DiffReader::new(DiffConfig {
         timeout: Duration::from_millis(200),
+        now: Instant::now,
         ..config(Some(&command))
     });
 
@@ -478,6 +471,7 @@ fn a_pager_that_timed_out_on_one_path_still_draws_another() {
     fs::write(&main, "fn main() {}\n// edited\n").unwrap();
     let mut reader = DiffReader::new(DiffConfig {
         timeout: Duration::from_millis(200),
+        now: Instant::now,
         ..config(Some(&command))
     });
 
@@ -498,13 +492,9 @@ fn quick_diff_jobs_run_the_pager_once() {
         previewer.submit(diff_job(path, Reading::Open));
     }
 
-    let last = loop {
-        let result = next(&done);
-        if matches!(result.outcome, Outcome::Loaded(_)) {
-            break result;
-        }
-    };
+    let last = next(&done);
     assert_eq!(last.path, main);
+    assert_matches!(last.outcome, Outcome::Loaded(_));
     assert!(done.recv_timeout(Duration::from_secs(1)).is_err());
     assert_eq!(run_count(&runs), 1);
 }
@@ -530,7 +520,7 @@ fn diff_job(path: &Path, reading: Reading) -> PreviewJob {
 #[test]
 fn opening_a_diff_again_runs_its_pager_again() {
     let (_repo, readme, flag, command) = flag_pager();
-    let (previewer, done) = Previewer::spawn(Duration::from_millis(1), frozen_reader(&command));
+    let (previewer, done) = Previewer::spawn(Duration::from_millis(1), reader(Some(&command)));
     previewer.submit(diff_job(&readme, Reading::Open));
     loaded(&done);
 
@@ -547,7 +537,7 @@ fn opening_a_diff_again_runs_its_pager_again() {
 #[test]
 fn a_refresh_of_an_unchanged_diff_reuses_its_last_draw() {
     let (_repo, readme, flag, command) = flag_pager();
-    let (previewer, done) = Previewer::spawn(Duration::from_millis(1), frozen_reader(&command));
+    let (previewer, done) = Previewer::spawn(Duration::from_millis(1), reader(Some(&command)));
     previewer.submit(diff_job(&readme, Reading::Open));
     let opened = loaded(&done);
 
@@ -647,10 +637,7 @@ fn a_quick_pager_is_never_named() {
         width: 33,
         reading: Reading::Open,
     };
-    let mut quick = DiffReader::new(DiffConfig {
-        now: frozen,
-        ..config(Some("sed s/^//"))
-    });
+    let mut quick = reader(Some("sed s/^//"));
     quick.read(request, &watch);
 
     assert_eq!(named.take(), None);
