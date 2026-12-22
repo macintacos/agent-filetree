@@ -12,7 +12,7 @@ use crossterm::event::KeyEvent;
 use super::prompt::{self, Edit, Prompt, Query};
 use super::{App, Flow};
 
-const SEARCH: Action = Action {
+pub(super) const SEARCH: Action = Action {
     name: "search",
     default_keys: &["/"],
     group: "Search",

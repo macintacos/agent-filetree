@@ -235,7 +235,7 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::num::NonZeroUsize;
     use std::path::PathBuf;
     use std::sync::Arc;
@@ -271,7 +271,7 @@ mod tests {
         flow_for_event(app, AppEvent::Grepped(grepped), &test_fs::fixture_fs())
     }
 
-    fn cursor_path(app: &App) -> PathBuf {
+    pub(in crate::app) fn cursor_path(app: &App) -> PathBuf {
         let path = app.tree().path(app.rows()[app.cursor()].id);
         path.strip_prefix(ROOT).unwrap().to_path_buf()
     }
@@ -429,7 +429,7 @@ mod tests {
     }
 
     /// An app whose list shows `docs/config.md:50` after `g/config<CR>`.
-    fn app_with_config_hit(fs: &test_fs::MemFs) -> App {
+    pub(in crate::app) fn app_with_config_hit(fs: &test_fs::MemFs) -> App {
         let mut app = app();
         feed(&mut app, "g/config<CR>", fs);
         let job = app.take_grep_job().unwrap();

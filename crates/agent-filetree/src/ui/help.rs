@@ -1,144 +1,195 @@
-//! The `?` overlay: every key action, its keys and what it does, by group.
+//! The `?` palette's rows: each key action's keys and what it does, its group at the right.
 
-use agent_filetree::keymap::{Action, Keymap};
-use agent_filetree::theme::{self, Glyphs};
-use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
+use agent_filetree::theme;
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Clear, Paragraph, Widget};
 
-use super::{overlay_area, overlay_block};
+use crate::app::{App, Entry, Help};
+use crate::ui::palette::{Palette, Row};
+use crate::ui::search::PromptLine;
 
 /// Fills the keys column of an action with no keys.
 const UNBOUND: &str = "unbound";
 
-/// Lists `keymap`'s bindings in a bordered box centred over the area it draws on, sized to
-/// its content and clipped to the area.
-pub struct Help<'a> {
-    pub keymap: &'a Keymap,
-    pub glyphs: &'a Glyphs,
-}
-
-impl Widget for Help<'_> {
-    fn render(self, area: Rect, buf: &mut Buffer) {
-        let lines = lines(self.keymap);
-        let width = lines.iter().map(Line::width).max().unwrap_or_default() + 4;
-        let area = overlay_area(area, width, lines.len() + 2);
-
-        let block = overlay_block(self.glyphs, " Help ", " any key closes ");
-        Clear.render(area, buf);
-        Paragraph::new(lines).block(block).render(area, buf);
-    }
-}
-
-/// Each group's heading then its actions, groups in first-registration order, a blank line
-/// between groups.
-fn lines(keymap: &Keymap) -> Vec<Line<'static>> {
-    let bindings: Vec<(&Action, String)> = keymap
-        .bindings()
-        .map(|(action, keys)| {
-            let keys: Vec<String> = keys.iter().map(ToString::to_string).collect();
-            (action, keys.join(" "))
-        })
-        .collect();
-    let key_width = bindings
+/// The `rows` entries from `help`'s offset on that match its filter. The keys column fits every
+/// entry, so filtering never shifts it.
+pub(super) fn palette<'a>(app: &App, help: &'a Help, rows: usize) -> Palette<'a> {
+    let entries = app.help_entries();
+    let key_width = entries
         .iter()
-        .map(|(_, keys)| keys.chars().count())
+        .map(|entry| entry.keys.chars().count())
         .chain([UNBOUND.len()])
         .max()
         .unwrap_or_default();
 
-    let mut groups: Vec<&str> = Vec::new();
-    for (action, _) in &bindings {
-        if !groups.contains(&action.group) {
-            groups.push(action.group);
-        }
-    }
+    let rows: Vec<Row> = entries
+        .iter()
+        .filter(|entry| help.matches(entry))
+        .skip(help.offset())
+        .take(rows)
+        .map(|entry| row(entry, key_width, app.can_run(entry.action)))
+        .collect();
 
-    let mut lines = Vec::new();
-    for group in groups {
-        if !lines.is_empty() {
-            lines.push(Line::default());
-        }
-        lines.push(Line::styled(group, theme::HELP_HEADING));
-        lines.extend(
-            bindings
-                .iter()
-                .filter(|(action, _)| action.group == group)
-                .map(|(action, keys)| row(action, keys, key_width)),
-        );
+    Palette {
+        filter: PromptLine {
+            sigil: "/",
+            prompt: help.filter(),
+            status: Vec::new(),
+        },
+        notice: rows
+            .is_empty()
+            .then(|| Line::styled("no matches", theme::MUTED)),
+        cursor: help.cursor().checked_sub(help.offset()),
+        rows,
     }
-    lines
 }
 
-/// ` keys  description`, the keys padded to `key_width`.
-fn row(action: &Action, keys: &str, key_width: usize) -> Line<'static> {
-    let keys = if keys.is_empty() {
-        Span::styled(format!("{UNBOUND:<key_width$}"), theme::MUTED)
+/// ` keys  description`, the keys padded to `key_width`; muted throughout when the entry can't
+/// run.
+fn row(entry: &Entry, key_width: usize, can_run: bool) -> Row {
+    let (keys, key_style) = if entry.keys.is_empty() {
+        (UNBOUND, theme::MUTED)
     } else {
-        Span::styled(format!("{keys:<key_width$}"), theme::HELP_KEY)
+        (entry.keys.as_str(), theme::HELP_KEY)
     };
-    Line::from(vec![
-        Span::raw(" "),
-        keys,
-        Span::raw("  "),
-        Span::raw(action.description),
-    ])
+    let (key_style, text_style) = if can_run {
+        (key_style, Style::new())
+    } else {
+        (theme::MUTED, theme::MUTED)
+    };
+
+    Row {
+        line: Line::from(vec![
+            Span::raw(" "),
+            Span::styled(format!("{keys:<key_width$}"), key_style),
+            Span::raw("  "),
+            Span::styled(entry.action.description, text_style),
+        ]),
+        label: Span::styled(entry.action.group, theme::MUTED),
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     use ratatui::Terminal;
-    use ratatui::backend::TestBackend;
+    use ratatui::backend::{Backend, TestBackend};
 
-    use crate::app::{App, flow_for_input};
-    use crate::test_fs::{self, MemFs};
-    use crate::ui::draw;
-    use crate::ui::tests::app_with_config;
+    use super::*;
+    use crate::test_fs;
+    use crate::ui::tests::{app_with_config, press, render_sized, typed};
 
-    /// Draws the whole frame with the overlay open, exactly as tall as the overlay so no
-    /// group clips.
-    fn render_open(app: &mut App) -> String {
-        let question = Event::Key(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE));
-        flow_for_input(app, &question, &MemFs::default());
+    /// Tall enough to show every entry.
+    const TALL: u16 = 56;
 
-        let height = crate::ui::saturate(super::lines(app.keymap()).len() + 2);
-        let mut terminal = Terminal::new(TestBackend::new(50, height)).unwrap();
-        terminal
-            .draw(|frame| draw(frame, app, test_fs::now()))
-            .unwrap();
-        terminal.backend().to_string()
-    }
-
-    #[test]
-    fn lists_the_default_keymap_by_group() {
-        let text = render_open(&mut app_with_config(test_fs::fixture(), ""));
-
-        insta::assert_snapshot!(text);
-    }
-
-    #[test]
-    fn the_text_glyph_set_draws_the_overlay_in_ascii() {
-        let text = render_open(&mut app_with_config(test_fs::fixture(), ""));
-
-        assert!(text.is_ascii(), "{text}");
-    }
-
-    #[test]
-    fn a_remapped_key_shows_in_the_overlay() {
-        let text = render_open(&mut app_with_config(
-            test_fs::fixture(),
-            "[keymap]\ndown = [\"<C-n>\"]\n",
-        ));
-
-        let line = text
+    /// The line of `terminal` that holds `text`: its row, and what it shows.
+    fn line_with(terminal: &Terminal<TestBackend>, text: &str) -> (u16, String) {
+        let screen = terminal.backend().to_string();
+        let (y, line) = screen
             .lines()
-            .find(|line| line.contains("move down"))
-            .unwrap_or_else(|| panic!("no `move down` line in\n{text}"));
-        let row = &line[line.find(" move down").unwrap()..];
-        let keys = line[..line.len() - row.len()].rsplit('|').next().unwrap();
-        assert!(keys.contains("<C-n>"), "{line}");
-        assert!(!keys.contains('j'), "{line}");
+            .enumerate()
+            .find(|(_, line)| line.contains(text))
+            .unwrap_or_else(|| panic!("no `{text}` line in\n{screen}"));
+        (u16::try_from(y).unwrap(), line.trim_matches('"').to_owned())
+    }
+
+    #[test]
+    fn draws_the_palette_at_each_width() {
+        for width in [48, 84] {
+            for (state, keys, height) in [
+                ("unfiltered", "?", TALL),
+                ("filtered", "?/fold", 12),
+                ("no_matches", "?/zzz", 12),
+            ] {
+                let terminal = render_sized(&mut typed(keys), width, height);
+                insta::assert_snapshot!(format!("{state}_at_{width}"), terminal.backend());
+            }
+
+            let mut app = typed("?");
+            render_sized(&mut app, width, 12);
+            press(&mut app, "<C-d><C-d>");
+            let terminal = render_sized(&mut app, width, 12);
+            insta::assert_snapshot!(format!("scrolled_at_{width}"), terminal.backend());
+        }
+    }
+
+    #[test]
+    fn marks_the_cursor_row_and_keys_that_cannot_run() {
+        let terminal = render_sized(&mut typed("?j"), 84, TALL);
+        let buffer = terminal.backend().buffer();
+        let reversed = |y| {
+            (0..84)
+                .filter(|&x| buffer[(x, y)].modifier == theme::CURSOR_ROW.add_modifier)
+                .count()
+        };
+
+        let (cursor, _) = line_with(&terminal, "move up");
+        assert_eq!((reversed(cursor - 1), reversed(cursor)), (0, 84));
+
+        let (regex, line) = line_with(&terminal, "toggle regex");
+        let description = u16::try_from(line.find("in / and").unwrap()).unwrap();
+        let colour = |x, y| Some(buffer[(x, y)].fg);
+        assert_eq!(colour(1, regex), theme::MUTED.fg);
+        assert_eq!(colour(description, regex), theme::MUTED.fg);
+        let (next, _) = line_with(&terminal, "next match");
+        assert_eq!(colour(1, next), theme::HELP_KEY.fg);
+    }
+
+    #[test]
+    fn group_names_drop_below_sixty_columns() {
+        for (width, shown) in [(60, true), (59, false)] {
+            let terminal = render_sized(&mut typed("?"), width, 12);
+
+            let (_, line) = line_with(&terminal, "move down");
+
+            assert_eq!(line.ends_with("  Move"), shown, "{width}: {line}");
+        }
+    }
+
+    #[test]
+    fn a_long_description_gives_way_to_its_group() {
+        let terminal = render_sized(&mut typed("?"), 60, TALL);
+
+        let (_, line) = line_with(&terminal, "switch the preview between");
+
+        let cut = line.strip_suffix("  Preview").unwrap();
+        assert!(!cut.ends_with(' '), "{line}");
+        assert!(!cut.contains("the file"), "{line}");
+    }
+
+    #[test]
+    fn the_terminal_cursor_sits_in_the_focused_filter() {
+        let mut terminal = render_sized(&mut typed("?/ab"), 60, 12);
+
+        let cursor = terminal.backend_mut().get_cursor_position().unwrap();
+
+        // Under the header; the fixture is in no repo, so there is no branch row.
+        assert_eq!((cursor.x, cursor.y), (3, 1));
+    }
+
+    #[test]
+    fn a_pane_too_short_for_the_list_still_draws() {
+        for height in 1..=4 {
+            render_sized(&mut typed("?"), 60, height);
+        }
+    }
+
+    #[test]
+    fn the_text_glyph_set_draws_the_palette_in_ascii() {
+        let terminal = render_sized(&mut typed("?"), 84, TALL);
+
+        let text = terminal.backend().to_string();
+        assert!(text.contains("move down") && text.is_ascii(), "{text}");
+    }
+
+    #[test]
+    fn a_remapped_key_shows_in_the_palette() {
+        let config = "[keymap]\ndown = [\"<C-n>\"]\n";
+        let mut app = app_with_config(test_fs::fixture(), config);
+        press(&mut app, "?");
+
+        let terminal = render_sized(&mut app, 84, 12);
+
+        let (_, line) = line_with(&terminal, "move down");
+        assert_eq!(line.split_whitespace().next(), Some("<C-n>"), "{line}");
     }
 }

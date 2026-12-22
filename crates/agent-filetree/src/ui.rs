@@ -6,6 +6,7 @@ mod help;
 mod inspect;
 mod jump;
 mod lanes;
+mod palette;
 mod preview_view;
 mod search;
 mod tree_view;
@@ -33,7 +34,6 @@ use ratatui_image::{FilterType, Resize, StatefulImage};
 use crate::app::{self, App, MAX_MARKS, Notice, Region};
 use crate::ui::feed::{FeedCursor, FeedView, LineContext};
 use crate::ui::grep::GrepList;
-use crate::ui::help::Help;
 use crate::ui::inspect::InspectView;
 use crate::ui::preview_view::PreviewView;
 use crate::ui::search::PromptLine;
@@ -49,12 +49,13 @@ use crate::ui::tree_view::TreeView;
 /// - The hits list below the tree while it shows, and the preview beside or below the tree
 ///   while it shows, a loaded picture drawn into its body; inspect in the preview's place while
 ///   it is open.
-/// - The jump picker, then the help overlay, over them when open.
+/// - The jump picker over them when open, or the `?` palette over all between the branch row and
+///   the footer.
 ///
 /// Records the page sizes scrolling needs with `App::set_viewport`, `App::set_feed_viewport`,
-/// `App::set_preview_viewport` and `App::set_inspect_viewport`, and the tree area, less the
-/// list, and the area of the preview, or of inspect in its place, with `App::set_areas`, so
-/// clicks and the wheel know what they hit.
+/// `App::set_preview_viewport`, `App::set_inspect_viewport` and `App::set_help_viewport`, and
+/// the tree area, less the list, and the area of the preview, or of inspect in its place, with
+/// `App::set_areas`, so clicks and the wheel know what they hit.
 pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     let [header, branch, body, footer] = Layout::vertical([
         Constraint::Length(1),
@@ -141,15 +142,23 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
             frame.area(),
         );
     }
-    if app.is_help_open() {
-        frame.render_widget(
-            Help {
-                keymap: app.keymap(),
-                glyphs: app.glyphs(),
-            },
-            frame.area(),
-        );
+    draw_help(frame, app, body);
+}
+
+/// Draws the `?` palette over `area` while it is open, with the terminal cursor in its focused
+/// filter, recording how many entries it shows with `App::set_help_viewport`.
+fn draw_help(frame: &mut Frame, app: &mut App, area: Rect) {
+    let rows = palette::list_height(area);
+    app.set_help_viewport(rows);
+
+    let Some(help) = app.help() else {
+        return;
+    };
+    let palette = help::palette(app, help, rows);
+    if let Some(cursor) = palette.filter.cursor(area) {
+        frame.set_cursor_position(cursor);
     }
+    frame.render_widget(palette, area);
 }
 
 fn line_context(app: &App, now: SystemTime) -> LineContext<'_> {
@@ -645,7 +654,7 @@ mod tests {
         render_sized(app, width, 12)
     }
 
-    fn render_sized(app: &mut App, width: u16, height: u16) -> Terminal<TestBackend> {
+    pub(super) fn render_sized(app: &mut App, width: u16, height: u16) -> Terminal<TestBackend> {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal
             .draw(|frame| draw(frame, app, test_fs::now()))
