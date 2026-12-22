@@ -550,11 +550,12 @@ failed, and its subagent tag; the target and its `+N` count skip the tree's root
 ancestors. Every drawn string is stripped of control characters. The rule counts the
 subagents in the feed and their calls; one is active while it has a call in progress or
 one under 60 s old. `feed::last_git_call` words the newest git or gh call for the branch
-row, with the feed's verb and outcome style. `app/feed.rs` holds the feed's runtime state,
-its keys and its `[feed]` config section: the feed can be shown, hidden, resized, and
-given the keys with `enter_feed` (`<C-w>j`). While it holds the keys it is the active
-region, and a key reveals the selected line's first path other than the root and its
-ancestors; the feed hands the keys back when the shown family changes.
+row: its outcome or git action, else `ran`, in the feed's outcome style. `app/feed.rs`
+holds the feed's runtime state, its keys and its `[feed]` config section: the feed can be
+shown, hidden, resized, and given the keys with `enter_feed` (`<C-w>j`). While it holds
+the keys it is the active region, and a key reveals the selected line's first path other
+than the root and its ancestors; the feed hands the keys back when the shown family
+changes.
 
 ## Internal CLI: `crates/xtask`
 

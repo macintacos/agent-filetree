@@ -114,7 +114,7 @@ values, so a **kept** decision is **done**.
 | **dropped** | 13 | clock | 24h, 12h | **same** | **dropped**: with no dates shown there is no clock to format | EXC-2469 |
 | **deferred** | 14 | long | 500, a count, off | **same** | **deferred**: no MVP issue flags long files; post-MVP | EXC-2469; post-MVP ([EXC-2519](https://linear.app/macintacos/issue/EXC-2519)) |
 | **deferred** | 15 | remote | off, on | **same** | **deferred**: EXC-2476's branch row shows ahead/behind; naming the upstream waits for post-MVP | EXC-2469; post-MVP ([EXC-2519](https://linear.app/macintacos/issue/EXC-2519)) |
-| **deferred** | 16 | hints | on, off | **same** | **deferred**: the footer shows its key hint, the agent's last git call shows on the branch row, and turning the hint off still waits for EXC-2519 | EXC-2469; post-MVP ([EXC-2519](https://linear.app/macintacos/issue/EXC-2519)) |
+| **deferred** | 16 | hints | on, off | **same** | **deferred**: the footer shows its key hint, the agent's last git call shows on the branch row, and turning the hint off still waits for EXC-2519 | EXC-2469, [EXC-2613](https://linear.app/macintacos/issue/EXC-2613); post-MVP ([EXC-2519](https://linear.app/macintacos/issue/EXC-2519)) |
 | **done** | 17 | collapse | off, on (button) | **same** | **kept**: `[auto_collapse] enabled` and `delay_seconds`, read by EXC-2479 | EXC-2469 |
 | **dropped** | 18 | headers | on, off | **same** | **dropped**: the `o` keys sort the tree (EXC-2474), so the columns carry no sortable headers | EXC-2469 |
 | **deferred** | 19 | spacing | on, off | **adapted** | **deferred**: no MVP issue covers search spacing; post-MVP | EXC-2469; post-MVP ([EXC-2519](https://linear.app/macintacos/issue/EXC-2519)) |

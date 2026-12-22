@@ -25,7 +25,7 @@ pub struct Repo {
     pub line_counts: HashMap<PathBuf, LineCounts>,
 }
 
-/// What the branch row shows.
+/// The repo state the branch row shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Branch {
     pub head: Head,

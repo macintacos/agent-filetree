@@ -15,7 +15,7 @@ Claude Code sessions; Claude Code needs its plugin.
   and your text colour for committed and pushed.
 - Shows an activity feed of the agent's recent work.
 - Shows each file's git status, and a row for the current branch that ends with the
-  agent's last git call, such as `committed 16m ago`.
+  agent's last git call, `gh` included, such as `committed 16m ago`.
 - Searches file names and file contents.
 - Keeps a jump list of recent folders.
 - Previews the file under the cursor, including inline images.
