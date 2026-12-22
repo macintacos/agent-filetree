@@ -340,8 +340,8 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, stores: Stores) -> anyhow
         AppEvent::Changed,
     ));
     let git = spawn_git_reader(&mut producers, events_tx.clone());
-    let agent_pane = AgentPane::new(cli.pane.clone(), env::var_os("REX_BLOCK").as_deref());
-    let paster = spawn_paster(&mut producers, agent_pane, events_tx.clone());
+    let own_block = env::var_os("REX_BLOCK");
+    let agent_pane = AgentPane::new(cli.pane.clone(), own_block.as_deref());
     // Lives until run_tui returns, after the terminal is restored; dropping it stops each
     // worker, which ends its forwarder.
     let mut workers = event_loop::Workers {
@@ -351,10 +351,10 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, stores: Stores) -> anyhow
         grepper,
         recent,
         watcher,
-        launcher: Launcher::new(env::var_os("REX_BLOCK")),
+        launcher: Launcher::new(own_block),
         git,
         context,
-        paster,
+        paster: spawn_paster(&mut producers, agent_pane, events_tx.clone()),
         state_home,
     };
 
@@ -440,7 +440,7 @@ fn spawn_paster(
     pane: Result<AgentPane, PasteError>,
     events: mpsc::Sender<AppEvent>,
 ) -> Paster {
-    let (paster, failures) = Paster::spawn(pane);
+    let (paster, failures) = Paster::spawn("rex".into(), pane);
     producers.spawn_blocking(event_loop::forward(failures, events, AppEvent::PasteFailed));
 
     paster

@@ -570,13 +570,13 @@ restoring the terminal, `run_tui` calls `Launcher::focus`, which inside Rex runs
 opened from.
 
 Adding a path to the prompt: `app/insert_path.rs` binds `@` and stores the text
-`pane_paste::paste_text` builds, one bracketed paste per path, so no character in a path
-acts as a key press. Before the next draw, `Workers::submit` queues it on the library's
-`pane_paste::Paster` (`src/pane_paste.rs`), one thread that runs
-`rex send -b <pane> -- <text>` for each paste in order. A failure comes back as
-`AppEvent::PasteFailed` for the footer. `rex send` without `-b` falls back to another
-pane, so the pane is a type, `AgentPane`, built only from a non-empty `--pane` with
-`REX_BLOCK` set, and `pane_paste::argv` can't be called without one.
+`pane_paste::paste_text` builds, one paste per path, because OpenCode collapses a long
+paste into a chip, and each bracketed, so no character in a path acts as a key press.
+Before the next draw, `Workers::submit` queues it on the library's `pane_paste::Paster`
+(`src/pane_paste.rs`), one thread that runs `rex send -b <pane> -- <text>` for each paste
+in order. A failure comes back as `AppEvent::PasteFailed` for the footer. `rex send`
+without `-b` falls back to another pane, so the pane is a type, `AgentPane`, built only
+from a non-empty `--pane` with `REX_BLOCK` set, and nothing is sent without one.
 
 Recent folders: `zi` opens the jump picker and queues a `recent::RecentJob::Rank` for the
 library's `recent` worker (`src/recent.rs`). `app/jump.rs` holds the picker's palette and

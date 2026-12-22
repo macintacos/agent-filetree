@@ -13,13 +13,14 @@ pub enum PasteError {
     NoPane,
     /// `REX_BLOCK` is unset, so the companion is not in Rex.
     NotInRex,
-    /// A path is not UTF-8 or holds a control character.
+    /// A path is not UTF-8, or holds a control character or a double quote.
     UnsafeName,
     /// `rex send` failed or did not start.
     NotSent,
 }
 
-/// The Rex block the agent runs in: the only block a paste is sent to.
+/// The Rex block the agent runs in. A type, because `rex send` without `-b` falls back to
+/// another block.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentPane(String);
 
@@ -42,11 +43,14 @@ impl AgentPane {
     }
 }
 
-/// One bracketed paste per path, each ` @<path> `, relative to `directory` when under it.
+/// One bracketed paste per path, each ` @<path> `: relative to `directory` when below it,
+/// else absolute. Paths never share a paste, because `OpenCode` collapses one over
+/// 150 characters into a `[Pasted ~1 lines]` chip.
 ///
 /// # Errors
 ///
-/// [`PasteError::UnsafeName`] when any path is not UTF-8 or holds a control character.
+/// [`PasteError::UnsafeName`] when any path is not UTF-8, or holds a control character or a
+/// double quote.
 pub fn paste_text(paths: &[PathBuf], directory: Option<&Path>) -> Result<String, PasteError> {
     paths.iter().map(|path| paste(path, directory)).collect()
 }
@@ -57,30 +61,33 @@ fn paste(path: &Path, directory: Option<&Path>) -> Result<String, PasteError> {
         .and_then(|directory| path.strip_prefix(directory).ok())
         .filter(|relative| !relative.as_os_str().is_empty())
         .unwrap_or(path);
-    // An ESC in a name could end the paste early and turn the rest into key presses.
+    // An ESC in a name could end the paste early and turn the rest into key presses. A `"`
+    // could open or close a quoted mention, which would name another path.
     let shown = shown
         .to_str()
-        .filter(|shown| !shown.contains(char::is_control))
+        .filter(|shown| !shown.contains(|c: char| c.is_control() || c == '"'))
         .ok_or(PasteError::UnsafeName)?;
 
+    // Claude Code reads a path holding whitespace as one path only in quotes.
     let quote = if shown.contains(char::is_whitespace) {
         "\""
     } else {
         ""
     };
 
+    // The leading space starts a mention after typed text; the trailing one keeps the
+    // completion popup closed.
     Ok(format!("\x1b[200~ @{quote}{shown}{quote} \x1b[201~"))
 }
 
 /// The argv that sends `text` to `pane`: `send -b <pane> -- <text>`.
-#[must_use]
-pub fn argv(pane: &AgentPane, text: &str) -> [OsString; 5] {
-    ["send", "-b", &pane.0, "--", text].map(OsString::from)
+fn argv<'a>(pane: &'a AgentPane, text: &'a str) -> [&'a str; 5] {
+    ["send", "-b", &pane.0, "--", text]
 }
 
 /// Runs `rex` to paste `text` into `pane`, logging why when it fails.
-fn send(pane: &AgentPane, text: &str) -> Result<(), PasteError> {
-    let output = Command::new("rex")
+fn send(rex: &OsStr, pane: &AgentPane, text: &str) -> Result<(), PasteError> {
+    let output = Command::new(rex)
         .args(argv(pane, text))
         .stdin(Stdio::null())
         .output();
@@ -110,16 +117,20 @@ pub struct Paster {
 }
 
 impl Paster {
-    /// Starts the thread; each paste that fails sends its error on the returned receiver.
+    /// Starts the thread, which runs `rex`, a name looked up on `PATH` or a path; each paste
+    /// that fails sends its error on the returned receiver.
     #[must_use]
-    pub fn spawn(pane: Result<AgentPane, PasteError>) -> (Self, Receiver<PasteError>) {
+    pub fn spawn(
+        rex: OsString,
+        pane: Result<AgentPane, PasteError>,
+    ) -> (Self, Receiver<PasteError>) {
         let (jobs, queue) = mpsc::channel::<String>();
         let (results, failures) = mpsc::channel();
 
         let worker = thread::spawn(move || {
             for text in queue {
                 let sent = pane.as_ref().map_err(|&error| error);
-                if let Err(error) = sent.and_then(|pane| send(pane, &text))
+                if let Err(error) = sent.and_then(|pane| send(&rex, pane, &text))
                     && results.send(error).is_err()
                 {
                     return;
@@ -156,9 +167,33 @@ impl Drop for Paster {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::PermissionsExt;
 
     use super::*;
+
+    fn script(dir: &Path, body: &str) -> OsString {
+        let path = dir.join("rex");
+        fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        path.into()
+    }
+
+    /// What a worker running `rex` reports for `texts`, once it has run them all.
+    fn failures_of(
+        rex: OsString,
+        pane: Result<AgentPane, PasteError>,
+        texts: &[&str],
+    ) -> Vec<PasteError> {
+        let (paster, failures) = Paster::spawn(rex, pane);
+        for &text in texts {
+            paster.submit(text.to_owned());
+        }
+        drop(paster);
+
+        failures.iter().collect()
+    }
 
     fn pane(pane: &str, own_block: Option<&str>) -> Result<AgentPane, PasteError> {
         AgentPane::new(Some(pane.to_owned()), own_block.map(OsStr::new))
@@ -233,6 +268,8 @@ mod tests {
             b"/w/a\x1b[201~b",
             "/w/a\u{9b}b".as_bytes(),
             b"/w/a\xff",
+            b"/w/say \"hi\" now.txt",
+            b"/w/\"a\".txt",
         ] {
             let paths = [
                 PathBuf::from("/w/safe"),
@@ -249,13 +286,46 @@ mod tests {
 
     #[test]
     fn without_a_pane_each_paste_reports_why() {
-        let (paster, failures) = Paster::spawn(Err(PasteError::NoPane));
+        let failures = failures_of("rex".into(), Err(PasteError::NoPane), &["a", "b"]);
 
-        paster.submit("a".to_owned());
-        paster.submit("b".to_owned());
-        drop(paster);
-
-        let failures: Vec<_> = failures.iter().collect();
         assert_eq!(failures, [PasteError::NoPane, PasteError::NoPane]);
+    }
+
+    #[test]
+    fn pastes_reach_rex_in_order() {
+        let temp = tempfile::tempdir().unwrap();
+        let calls = temp.path().join("calls");
+        let rex = script(
+            temp.path(),
+            &format!("printf '%s\\n' \"$@\" >> '{}'", calls.display()),
+        );
+
+        let failures = failures_of(rex, pane("block:O", Some("block:T")), &["a", "b"]);
+
+        assert_eq!(failures, []);
+        assert_eq!(
+            fs::read_to_string(calls).unwrap(),
+            "send\n-b\nblock:O\n--\na\nsend\n-b\nblock:O\n--\nb\n"
+        );
+    }
+
+    #[test]
+    fn a_rex_that_fails_reports_not_sent() {
+        let temp = tempfile::tempdir().unwrap();
+        let rex = script(temp.path(), "exit 1");
+
+        let failures = failures_of(rex, pane("block:O", Some("block:T")), &["a"]);
+
+        assert_eq!(failures, [PasteError::NotSent]);
+    }
+
+    #[test]
+    fn a_missing_rex_reports_not_sent() {
+        let temp = tempfile::tempdir().unwrap();
+        let rex = temp.path().join("missing").into();
+
+        let failures = failures_of(rex, pane("block:O", Some("block:T")), &["a"]);
+
+        assert_eq!(failures, [PasteError::NotSent]);
     }
 }

@@ -226,9 +226,10 @@ and the keys stay in the tree. A path is relative to the focused session's direc
 absolute when it is outside that directory or no session is open, and one that contains
 whitespace is quoted, as `@"a b.txt"`. It needs Rex and an attached pane. When adding
 fails, the footer says why: "path not added:" followed by "no agent pane attached", "it
-needs Rex", "unsafe character in a name" or "Rex couldn't send it". An unsafe character is
-a control character or one that isn't UTF-8, and one such path keeps every marked path
-from being added.
+needs Rex", "unsafe character in a name" or "Rex couldn't send it". A name is unsafe when
+it holds a control character or a double quote, or isn't UTF-8, and one such path keeps
+every marked path from being added. OpenCode shows a path longer than about 150 characters
+as `[Pasted ~1 lines]`.
 
 `x` guards the marked paths, or else the cursor row's, so the agent's edits there are
 denied, by the guards plugin in OpenCode and by the Claude Code plugin in Claude Code;

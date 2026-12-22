@@ -632,8 +632,14 @@ fn at_pastes_each_path_into_the_origin_pane_in_order() {
     // Folders sort first, so the root file is the row below the cursor.
     companion.press(b"@j@");
 
+    let root = fs::canonicalize(companion.sandbox.path().join(ROOT_NAME)).unwrap();
+    let paste = |name: &str| format!("\x1b[200~ @{} \x1b[201~", root.join(name).display());
+    let (folder, file) = (paste("folder"), paste(ROOT_FILE));
+    let expected = [
+        "send", "-b", "block:O", "--", &folder, "send", "-b", "block:O", "--", &file,
+    ];
     let deadline = Instant::now() + Duration::from_secs(5);
-    while recorded(&calls).len() < 10 {
+    while recorded(&calls).len() < expected.len() {
         assert!(
             Instant::now() < deadline,
             "rex ran with only {:?}: {}",
@@ -642,15 +648,7 @@ fn at_pastes_each_path_into_the_origin_pane_in_order() {
         );
         thread::sleep(Duration::from_millis(50));
     }
-    let root = fs::canonicalize(companion.sandbox.path().join(ROOT_NAME)).unwrap();
-    let paste = |name: &str| format!("\x1b[200~ @{} \x1b[201~", root.join(name).display());
-    let (folder, file) = (paste("folder"), paste(ROOT_FILE));
-    assert_eq!(
-        recorded(&calls),
-        [
-            "send", "-b", "block:O", "--", &folder, "send", "-b", "block:O", "--", &file
-        ]
-    );
+    assert_eq!(recorded(&calls), expected);
 }
 
 #[test]
