@@ -69,6 +69,14 @@ pub struct Glyphs {
     pub lock: &'static str,
     /// One indent level.
     pub guide: &'static str,
+    /// A subagent's first line, on its rail in the feed's gutter.
+    pub rail_start: &'static str,
+    /// Each later line of the subagent's.
+    pub rail_call: &'static str,
+    /// A line that is not the subagent's, where its rail runs past.
+    pub rail_through: &'static str,
+    /// The line after the subagent's last.
+    pub rail_end: &'static str,
     /// A scan still running.
     pub pending: &'static str,
     /// A truncated name.
@@ -166,6 +174,10 @@ static NERD: Glyphs = Glyphs {
     instruction: "\u{f09d1}",  // nf-md-brain
     lock: "\u{f023}",          // nf-fa-lock
     guide: "\u{2502}",         // box drawings light vertical
+    rail_start: "\u{256d}",    // box drawings light arc down and right
+    rail_call: "\u{251c}",     // box drawings light vertical and right
+    rail_through: "\u{2502}",  // box drawings light vertical
+    rail_end: "\u{2570}",      // box drawings light arc up and right
     pending: "\u{2026}",       // horizontal ellipsis
     ellipsis: "\u{2026}",      // horizontal ellipsis
     separator: "\u{b7}",       // middle dot
@@ -228,6 +240,10 @@ static PLAIN: Glyphs = Glyphs {
     instruction: "\u{2726}",   // black four pointed star
     lock: "\u{26bf}",          // squared key
     guide: "\u{2502}",         // box drawings light vertical
+    rail_start: "\u{256d}",    // box drawings light arc down and right
+    rail_call: "\u{251c}",     // box drawings light vertical and right
+    rail_through: "\u{2502}",  // box drawings light vertical
+    rail_end: "\u{2570}",      // box drawings light arc up and right
     pending: "\u{2026}",       // horizontal ellipsis
     ellipsis: "\u{2026}",      // horizontal ellipsis
     separator: "\u{b7}",       // middle dot
@@ -265,6 +281,10 @@ static TEXT: Glyphs = Glyphs {
     instruction: "*",
     lock: "#",
     guide: "|",
+    rail_start: ",",
+    rail_call: "+",
+    rail_through: "|",
+    rail_end: "`",
     pending: ".",
     ellipsis: "~",
     separator: "-",
@@ -652,6 +672,10 @@ mod tests {
             glyphs.instruction,
             glyphs.lock,
             glyphs.guide,
+            glyphs.rail_start,
+            glyphs.rail_call,
+            glyphs.rail_through,
+            glyphs.rail_end,
             glyphs.pending,
             glyphs.ellipsis,
             glyphs.branch,

@@ -9,17 +9,25 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use agent_filetree::theme::{self, Glyphs};
 use agent_filetree_core::{Family, FeedLine, GitAction, Kind, Outcome, WriteKind};
 use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
+use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Widget;
 
 use super::jump::fit;
+use super::lanes::{Lanes, Rail};
 use super::printable;
 use super::tree_view::format_age;
 
+/// The age and the space after it.
+const AGE_WIDTH: u16 = 4;
+
 /// The widest verb, `committed`, and the space after it.
 const VERB_WIDTH: usize = 10;
+
+/// The columns a line's call keeps beside its subagent's label: the kind glyph and its space,
+/// the verb, and 8 of its target.
+const LABELLED_CALL: u16 = 20;
 
 /// What every feed line is drawn against: the root its paths are shown relative to, the
 /// glyphs, and the instant its age counts back from.
@@ -79,6 +87,7 @@ impl Widget for FeedView<'_> {
             Some(cursor) => cursor.offset,
             None => lines.len().saturating_sub(usize::from(body.height)),
         };
+        let rails = Lanes::new(subagents.iter().map(|subagent| subagent.rail));
         let rows = lines.iter().enumerate().skip(first_shown);
         for (y, (index, line)) in (body.y..body.bottom()).zip(rows) {
             let row = Rect {
@@ -86,7 +95,20 @@ impl Widget for FeedView<'_> {
                 height: 1,
                 ..body
             };
-            feed_line(line, self.context, width).render(row, buf);
+            let caller = subagents
+                .iter()
+                .position(|subagent| line.subagent.as_deref() == Some(subagent.id));
+            let labelled_above = lines
+                .range(first_shown..index)
+                .any(|above| above.subagent == line.subagent);
+            let shown = ShownLine {
+                line,
+                gutter: rails.gutter(index, caller, self.context.glyphs),
+                label: caller
+                    .filter(|_| !labelled_above)
+                    .map(|caller| subagents[caller].label.as_str()),
+            };
+            shown.render(self.context, row, buf);
             if self.cursor.is_some_and(|cursor| cursor.cursor == index) {
                 buf.set_style(row, theme::CURSOR_ROW);
             }
@@ -94,8 +116,49 @@ impl Widget for FeedView<'_> {
     }
 }
 
+/// A feed line on screen, with the rails that cross it.
+struct ShownLine<'a> {
+    line: &'a FeedLine,
+    gutter: String,
+    /// Its subagent's label, on that subagent's first line on screen.
+    label: Option<&'a str>,
+}
+
+impl ShownLine<'_> {
+    /// The age, the gutter and the call, then the label at the row's right edge, cut on its
+    /// right in a narrow pane.
+    fn render(&self, context: LineContext, row: Rect, buf: &mut Buffer) {
+        let gutter_width = cells(&self.gutter);
+        let label_room = row
+            .width
+            .saturating_sub(AGE_WIDTH + gutter_width + LABELLED_CALL);
+        let label_width = self
+            .label
+            .map_or(0, |label| (cells(label) + 2).min(label_room));
+        let [age, gutter, call, label] = Layout::horizontal([
+            Constraint::Length(AGE_WIDTH),
+            Constraint::Length(gutter_width),
+            Constraint::Fill(1),
+            Constraint::Length(label_width),
+        ])
+        .areas(row);
+
+        Line::styled(format!("{:>3}", age_text(self.line, context)), theme::MUTED).render(age, buf);
+        Line::styled(self.gutter.as_str(), theme::MUTED).render(gutter, buf);
+        call_line(self.line, context, usize::from(call.width)).render(call, buf);
+        if let Some(text) = self.label {
+            Line::styled(format!("  {text}"), theme::MUTED).render(label, buf);
+        }
+    }
+}
+
+/// How many columns `text` takes.
+fn cells(text: &str) -> u16 {
+    u16::try_from(Span::raw(text).width()).unwrap_or(u16::MAX)
+}
+
 /// How long ago the call started, or the pending glyph while it runs. At most three cells, so
-/// what follows starts in one column: ten months up to a year reads `1y`.
+/// the gutter starts in one column: ten months up to a year reads `1y`.
 fn age_text(line: &FeedLine, context: LineContext) -> String {
     if line.outcome == Outcome::InProgress {
         return context.glyphs.pending.to_owned();
@@ -148,10 +211,13 @@ fn summary_spans(subagents: &[SubagentCalls]) -> Vec<Span<'static>> {
     if subagents.is_empty() {
         return Vec::new();
     }
-    let active = subagents.iter().filter(|subagent| subagent.active).count();
+    let active = subagents
+        .iter()
+        .filter(|subagent| subagent.rail.active)
+        .count();
     let mut spans = vec![Span::styled(format!(" {active} active"), theme::MUTED)];
     spans.extend(subagents.iter().map(|subagent| {
-        let style = if subagent.active {
+        let style = if subagent.rail.active {
             Style::new().fg(theme::ACCENT)
         } else {
             theme::MUTED
@@ -296,13 +362,12 @@ fn subagent_label(line: &FeedLine) -> Option<String> {
     ))
 }
 
-/// One feed line `width` columns wide: age, kind glyph, verb, target and reason, then the
-/// subagent tag right-aligned, dropped first when the line is narrow.
-fn feed_line(line: &FeedLine, context: LineContext, width: usize) -> Line<'static> {
+/// One feed line's call, `width` columns wide: kind glyph, verb, target and reason, which is
+/// cut on the right when too long.
+fn call_line(line: &FeedLine, context: LineContext, width: usize) -> Line<'static> {
     let LineContext { root, glyphs, .. } = context;
     let style = verb_style(&line.outcome);
     let mut spans = vec![
-        Span::styled(format!("{:>3} ", age_text(line, context)), theme::MUTED),
         Span::styled(glyphs.kind(line.kind), glyph_style(line)),
         Span::raw(" "),
         Span::styled(format!("{:<VERB_WIDTH$}", verb(line)), style),
@@ -312,19 +377,11 @@ fn feed_line(line: &FeedLine, context: LineContext, width: usize) -> Line<'stati
     let more_paths =
         (!names_command(line) && shown_count > 1).then(|| format!(" +{}", shown_count - 1));
     let reason = reason(&line.outcome).map(|reason| format!(": {reason}"));
-    let tag = subagent_label(line);
     let target = target(line, root);
     let prefix: usize = spans.iter().map(Span::width).sum();
-    let suffix = more_paths.as_deref().map_or(0, str::len)
-        + reason.as_deref().map_or(0, |r| Span::raw(r).width());
-    let tag_room = tag.as_deref().map_or(0, |tag| Span::raw(tag).width() + 2);
-    let tag = tag.filter(|_| width >= prefix + suffix + tag_room + MIN_TARGET);
-    // The target keeps its floor; a reason too long for the rest is cut on the right.
-    let target_floor = MIN_TARGET.min(Span::raw(target.as_str()).width());
-    let target_width = width
-        .saturating_sub(prefix + suffix)
-        .saturating_sub(if tag.is_some() { tag_room } else { 0 })
-        .max(target_floor);
+    let room = width.saturating_sub(prefix + more_paths.as_deref().map_or(0, str::len));
+    let reason_width = reason.as_deref().map_or(0, |r| Span::raw(r).width());
+    let target_width = room.saturating_sub(reason_width).max(MIN_TARGET).min(room);
 
     spans.push(Span::raw(fit(&target, target_width, glyphs.ellipsis)));
     if let Some(more_paths) = more_paths {
@@ -333,37 +390,32 @@ fn feed_line(line: &FeedLine, context: LineContext, width: usize) -> Line<'stati
     if let Some(reason) = reason {
         spans.push(Span::styled(reason, style));
     }
-    if let Some(tag) = tag {
-        let used: usize = spans.iter().map(Span::width).sum();
-        let pad = width.saturating_sub(used + Span::raw(tag.as_str()).width());
-        spans.push(Span::raw(" ".repeat(pad)));
-        spans.push(Span::styled(tag, theme::MUTED));
-    }
 
     Line::from(spans)
 }
 
-/// One subagent's calls in the feed: its label, how many, and whether it looks active.
+/// One subagent's calls in the feed: its id, its label, how many, and the rail they sit on.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct SubagentCalls {
+struct SubagentCalls<'a> {
+    id: &'a str,
     label: String,
     calls: usize,
-    active: bool,
+    rail: Rail,
 }
 
 /// How long after its newest call a subagent still counts as active.
 const ACTIVE_FOR: Duration = Duration::from_secs(60);
 
-/// The feed's subagents in the order they first called, each with its call count; active
-/// while it has a call in progress or called within the last minute.
+/// The feed's subagents in the order they first called; active while one has a call in
+/// progress or called within the last minute.
 // ponytail: counts only calls still in the feed (500); per-family counters in core::Family
 // if exact totals matter.
 // ponytail: "active" is a 60 s heuristic, as no child-session lifecycle event reaches the
 // store, and like every age it refreshes only when something redraws, since no timer ticks
 // while idle; use a lifecycle event once the adapter reports one.
-fn subagents(feed: &VecDeque<FeedLine>, now: SystemTime) -> Vec<SubagentCalls> {
-    let mut by_subagent: Vec<(&str, SubagentCalls)> = Vec::new();
-    for line in feed {
+fn subagents(feed: &VecDeque<FeedLine>, now: SystemTime) -> Vec<SubagentCalls<'_>> {
+    let mut subagents: Vec<SubagentCalls> = Vec::new();
+    for (index, line) in feed.iter().enumerate() {
         let (Some(id), Some(label)) = (line.subagent.as_deref(), subagent_label(line)) else {
             continue;
         };
@@ -371,23 +423,26 @@ fn subagents(feed: &VecDeque<FeedLine>, now: SystemTime) -> Vec<SubagentCalls> {
             || now
                 .duration_since(UNIX_EPOCH + Duration::from_millis(line.at))
                 .is_ok_and(|age| age < ACTIVE_FOR);
-        match by_subagent.iter_mut().find(|(seen, _)| *seen == id) {
-            Some((_, entry)) => {
-                entry.calls += 1;
-                entry.active |= active;
+        match subagents.iter_mut().find(|subagent| subagent.id == id) {
+            Some(subagent) => {
+                subagent.calls += 1;
+                subagent.rail.last = index;
+                subagent.rail.active |= active;
             }
-            None => by_subagent.push((
+            None => subagents.push(SubagentCalls {
                 id,
-                SubagentCalls {
-                    label,
-                    calls: 1,
+                label,
+                calls: 1,
+                rail: Rail {
+                    first: index,
+                    last: index,
                     active,
                 },
-            )),
+            }),
         }
     }
 
-    by_subagent.into_iter().map(|(_, entry)| entry).collect()
+    subagents
 }
 
 /// The newest git or gh call as the branch row's last segment, such as ` · committed 16m ago`:
@@ -420,7 +475,7 @@ pub(super) fn last_git_call(
     ]))
 }
 
-/// The fewest target columns a line keeps before it drops its subagent tag.
+/// The fewest target columns a line keeps before its reason is cut.
 const MIN_TARGET: usize = 16;
 
 #[cfg(test)]
@@ -428,13 +483,14 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use agent_filetree::theme::{self, GlyphSet};
-    use agent_filetree_core::{Activity, Badge, GitAction, Kind, Phase, Store, WriteKind};
+    use agent_filetree_core::{Activity, Agent, Badge, GitAction, Kind, Phase, Store, WriteKind};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::style::{Color, Modifier, Style};
 
     use super::{
-        FeedCursor, FeedView, LineContext, SubagentCalls, last_git_call, subagents, target, verb,
+        FeedCursor, FeedView, LineContext, Rail, SubagentCalls, last_git_call, subagents, target,
+        verb,
     };
     use crate::test_fs::{self, ROOT};
 
@@ -463,19 +519,20 @@ mod tests {
         store
     }
 
-    fn context() -> LineContext<'static> {
-        LineContext {
-            root: Path::new(ROOT),
-            glyphs: GlyphSet::Text.glyphs(),
-            now: test_fs::now(),
-        }
-    }
-
     fn draw(
         store: &Store,
         cursor: Option<FeedCursor>,
         width: u16,
         height: u16,
+    ) -> Terminal<TestBackend> {
+        draw_in(GlyphSet::Text, store, cursor, (width, height))
+    }
+
+    fn draw_in(
+        set: GlyphSet,
+        store: &Store,
+        cursor: Option<FeedCursor>,
+        (width, height): (u16, u16),
     ) -> Terminal<TestBackend> {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal
@@ -483,7 +540,11 @@ mod tests {
                 frame.render_widget(
                     FeedView {
                         family: store.family("ses_a"),
-                        context: context(),
+                        context: LineContext {
+                            root: Path::new(ROOT),
+                            glyphs: set.glyphs(),
+                            now: test_fs::now(),
+                        },
                         cursor,
                     },
                     frame.area(),
@@ -740,14 +801,24 @@ mod tests {
             counted,
             [
                 SubagentCalls {
+                    id: "ses_explore",
                     label: "explore".into(),
                     calls: 3,
-                    active: true,
+                    rail: Rail {
+                        first: 0,
+                        last: 2,
+                        active: true,
+                    },
                 },
                 SubagentCalls {
+                    id: "ses_general",
                     label: "subagent".into(),
                     calls: 2,
-                    active: false,
+                    rail: Rail {
+                        first: 3,
+                        last: 4,
+                        active: false,
+                    },
                 },
             ]
         );
@@ -764,7 +835,7 @@ mod tests {
 
         let counted = subagents(&store.family("ses_a").unwrap().feed, test_fs::now());
 
-        assert!(counted[0].active);
+        assert!(counted[0].rail.active);
     }
 
     #[test]
@@ -787,6 +858,16 @@ mod tests {
         }
     }
 
+    /// A read of `path` by the Claude Code subagent `id`, an `explore`.
+    fn claude_read(id: &str, path: &str, secs: u64) -> Activity {
+        Activity {
+            agent: Agent::ClaudeCode,
+            agent_id: Some(id.into()),
+            agent_type: Some("explore".into()),
+            ..opencode_read(&format!("ses_a/{id}"), path, secs)
+        }
+    }
+
     /// The feed's lines as drawn in Text glyphs, without the title rule.
     fn drawn(
         calls: &[Activity],
@@ -798,6 +879,158 @@ mod tests {
         (1..height)
             .map(|y| (0..width).map(|x| buffer[(x, y)].symbol()).collect())
             .collect()
+    }
+
+    #[test]
+    fn draws_two_claude_code_subagents_at_once() {
+        let store = folded(&[
+            Activity {
+                agent: Agent::ClaudeCode,
+                ..opencode_read("ses_a", "README.md", 900)
+            },
+            claude_read("a1", "src/app.rs", 600),
+            claude_read("b2", "src/ui.rs", 540),
+            claude_read("a1", "src/tree.rs", 480),
+            claude_read("b2", "src/theme.rs", 420),
+            claude_read("b2", "src/main.rs", 360),
+            Activity {
+                agent: Agent::ClaudeCode,
+                ..opencode_read("ses_a", "Cargo.toml", 300)
+            },
+        ]);
+
+        let terminal = draw_in(GlyphSet::Plain, &store, None, (64, 8));
+
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn draws_two_opencode_subagents_at_once() {
+        let terminal = render(
+            &[
+                opencode_read("ses_a", "README.md", 900),
+                opencode_read("ses_b", "src/app.rs", 600),
+                opencode_read("ses_c", "src/ui.rs", 540),
+                opencode_read("ses_b", "src/tree.rs", 480),
+                opencode_read("ses_c", "src/theme.rs", 30),
+                opencode_read("ses_a", "Cargo.toml", 10),
+            ],
+            64,
+            7,
+        );
+
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn every_glyph_set_draws_its_own_rail() {
+        let store = folded(&[
+            opencode_read("ses_b", "a.rs", 600),
+            opencode_read("ses_a", "b.rs", 540),
+            opencode_read("ses_b", "c.rs", 480),
+            opencode_read("ses_a", "d.rs", 420),
+        ]);
+
+        for set in [GlyphSet::Nerd, GlyphSet::Plain, GlyphSet::Text] {
+            let terminal = draw_in(set, &store, None, (64, 5));
+
+            let buffer = terminal.backend().buffer();
+            let glyphs = set.glyphs();
+            assert_eq!(
+                [1, 2, 3, 4].map(|y| buffer[(4, y)].symbol()),
+                [
+                    glyphs.rail_start,
+                    glyphs.rail_through,
+                    glyphs.rail_call,
+                    glyphs.rail_end
+                ],
+                "{set:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_rail_runs_on_until_its_subagents_last_call_is_a_minute_old() {
+        let rail_below = |secs| {
+            let calls = [
+                opencode_read("ses_b", "a.rs", secs),
+                opencode_read("ses_a", "b.rs", 5),
+                opencode_read("ses_a", "c.rs", 5),
+            ];
+            let rows = drawn(&calls, None, (64, 4));
+            [1, 2].map(|row: usize| rows[row].chars().nth(4).unwrap())
+        };
+
+        assert_eq!(rail_below(59), ['|', '|']);
+        assert_eq!(rail_below(60), ['`', ' ']);
+    }
+
+    #[test]
+    fn a_label_shows_once_on_its_subagents_first_line_on_screen() {
+        let calls = [
+            claude_read("a1", "a.rs", 600),
+            opencode_read("ses_a", "b.rs", 540),
+            claude_read("a1", "c.rs", 480),
+            claude_read("a1", "d.rs", 420),
+        ];
+        let labelled = |cursor, height| -> Vec<bool> {
+            drawn(&calls, cursor, (64, height))
+                .iter()
+                .map(|row| row.ends_with("  explore"))
+                .collect()
+        };
+        let scrolled = FeedCursor {
+            offset: 1,
+            cursor: 3,
+        };
+
+        assert_eq!(labelled(None, 5), [true, false, false, false]);
+        assert_eq!(labelled(Some(scrolled), 4), [false, true, false]);
+        assert_eq!(labelled(None, 3), [true, false]);
+    }
+
+    #[test]
+    fn a_fourth_subagent_shares_the_third_rail_and_keeps_its_label() {
+        let calls: Vec<Activity> = ["w", "x", "y", "z", "w", "x", "y", "z"]
+            .iter()
+            .zip(0u64..)
+            .map(|(id, n)| Activity {
+                agent_type: Some(format!("type-{id}")),
+                ..claude_read(id, &format!("{n}.rs"), 600 - n)
+            })
+            .collect();
+
+        let rows = drawn(&calls, None, (64, 9));
+
+        assert_eq!(rows[2].get(4..10), Some("| | , "));
+        assert_eq!(rows[3].get(4..10), Some("| | , "));
+        assert!(rows[2].ends_with("  type-y"), "{}", rows[2]);
+        assert!(rows[3].ends_with("  type-z"), "{}", rows[3]);
+    }
+
+    #[test]
+    fn a_narrow_pane_cuts_the_label_and_keeps_the_end_of_the_target() {
+        let read = Activity {
+            agent_type: Some("general-purpose".into()),
+            ..claude_read("a1", "src/a/long/way/down/lib.rs", 600)
+        };
+
+        assert_eq!(
+            drawn(&[read], None, (42, 2)),
+            ["10m , < read      ~/lib.rs  general-purpos"]
+        );
+    }
+
+    #[test]
+    fn a_call_cut_off_by_its_turns_end_stays_on_its_rail() {
+        let mut cut_off = claude_read("a1", "a.rs", 600);
+        cut_off.phase = Phase::Started;
+        let mut store = folded(&[claude_read("a1", "b.rs", 660), cut_off]);
+        store.turn_ended("ses_a", ago(540));
+
+        let text = draw(&store, None, 64, 3).backend().to_string();
+
+        assert!(text.contains("10m + < read      a.rs"), "{text}");
     }
 
     #[test]
@@ -829,9 +1062,9 @@ mod tests {
             (364 * DAY, " 1y"),
             (365 * DAY, " 1y"),
         ] {
-            let rows = drawn(&[opencode_read("ses_a", "a.rs", secs)], None, (64, 2));
+            let rows = drawn(&[opencode_read("ses_b", "a.rs", secs)], None, (64, 2));
 
-            assert_eq!(rows[0].get(..6), Some(format!("{age} < ").as_str()));
+            assert_eq!(rows[0].get(..6), Some(format!("{age} , ").as_str()));
         }
     }
 
