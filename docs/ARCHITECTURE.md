@@ -518,9 +518,10 @@ one for another root and ignores one that matches what is already shown. Reads a
 for at startup, on a re-root, on outside changes, a `Gap` or a git rescan, and when a
 write, shell or git Activity ends; the event loop submits a raised request at the top of
 each turn. In a repo, `ui::draw` shows a branch row under the header (the branch or
-detached short commit, `⇡N ⇣N` ahead and behind, and `· N changed`) and the tree view adds
-a Git column and a Diff column of `+added -deleted`. Outside a repo the row and both
-columns hide.
+detached short commit, `⇡N ⇣N` ahead and behind, `· N changed`, and the shown family's
+newest git or gh call, such as `· committed 16m ago`, left out whole when the row is too
+narrow) and the tree view adds a Git column and a Diff column of `+added -deleted`.
+Outside a repo the row and both columns hide.
 
 Launching: `app/launch.rs` binds `e`, `t`, `gx` and Space, which store a `Launch` for the
 node under the cursor. Before the next draw, `Workers::submit` hands it to the library's
@@ -548,12 +549,13 @@ bottom, each with its age, kind glyph, verb, target, the reason a call was denie
 failed, and its subagent tag; the target and its `+N` count skip the tree's root and its
 ancestors. Every drawn string is stripped of control characters. The rule counts the
 subagents in the feed and their calls; one is active while it has a call in progress or
-one under 60 s old. The footer's git status line draws the newest git call the same way.
-`app/feed.rs` holds the feed's runtime state, its keys and its `[feed]` config section:
-the feed can be shown, hidden, resized, and given the keys with `enter_feed` (`<C-w>j`).
-While it holds the keys it is the active region, and a key reveals the selected line's
-first path other than the root and its ancestors; the feed hands the keys back when the
-shown family changes.
+one under 60 s old. `feed::last_git_call` words the newest git or gh call for the branch
+row: its outcome or git action, else `ran`, in the feed's outcome style. `app/feed.rs`
+holds the feed's runtime state, its keys and its `[feed]` config section: the feed can be
+shown, hidden, resized, and given the keys with `enter_feed` (`<C-w>j`). While it holds
+the keys it is the active region, and a key reveals the selected line's first path other
+than the root and its ancestors; the feed hands the keys back when the shown family
+changes.
 
 ## Internal CLI: `crates/xtask`
 

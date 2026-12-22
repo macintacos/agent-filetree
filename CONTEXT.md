@@ -83,9 +83,6 @@ crossing the row's icon and name once each pass. _Avoid_: Highlight, flash, glow
 **Feed**: The list of the agent's recent tool calls, one line each, updated in place as
 each call finishes, at the bottom of the companion. _Avoid_: Log, history, timeline
 
-**Git status line**: The footer's report of the agent's last `git` or `gh` command and its
-result. _Avoid_: Git bar, status bar
-
 **Preview**: The region beside or below the tree that shows the node under the tree
 cursor: its file view, the file highlighted with line numbers, or its diff view. _Avoid_:
 Preview pane (Pane is already a term), viewer, peek
@@ -104,8 +101,8 @@ git setting)
 on. _Avoid_: Focus (Focus is already a term), active pane, current window
 
 **Branch row**: The row showing the root's branch or detached HEAD, its commits ahead of
-and behind its upstream, and the count of changed entries. _Avoid_: Status line (the
-Git/GitHub status line, a different row)
+and behind its upstream, the count of changed entries, and the agent's newest `git` or
+`gh` call with its age. _Avoid_: Status line, git bar
 
 ### Tree
 

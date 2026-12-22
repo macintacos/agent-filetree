@@ -101,7 +101,8 @@ Ask: "Commit everything with the message 'Scratch changes', then push in a separ
 command." Look for:
 
 - a `committed` line, then a `pushed` line;
-- the footer showing the agent's last git command and its result;
+- the branch row ending with the agent's last git call and its age, such as `pushed now`;
+- the footer, under the feed, showing no git call;
 - the ahead count leaving the branch row after the push;
 - the git status letters clearing.
 

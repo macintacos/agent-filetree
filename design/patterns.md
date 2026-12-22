@@ -44,12 +44,17 @@ badge below it shows the touched dot.
 
 `ui.rs` draws the header: the root's name, the session, and the connection as a middle-dot
 meta string, such as `following · Claude Code`. The branch row shows the branch glyph and
-name, the ahead and behind arrows, and the dirty count, such as `main ⇡1 · 2 changed`.
+name, the ahead and behind arrows, the dirty count, and the agent's last git call, such as
+`main ⇡1 · 4 changed · committed 16m ago`. `last_git_call` in `ui/feed.rs` words the call,
+its verb in the feed's outcome style and its age muted. A row too narrow for all of it
+leaves out the whole git call.
 
 ## Feed
 
 `ui/feed.rs` titles the feed with a `── Activity ──` rule. Each line holds the age, the
-kind's glyph in the kind's colour, the verb, then the path or command.
+kind's glyph in the kind's colour, the verb, then the path or command. The verb takes its
+call's outcome style: the default text colour when the call succeeded, red when it failed
+or was denied, and muted while it runs or when its outcome is unknown.
 
 ## Preview
 
@@ -77,7 +82,7 @@ Today a name search's match is black on yellow.
 ## Footer
 
 `ui.rs` draws the footer: `? help  q quit` on the left, then marks, notices, the guard
-count, the attached context, and the last git command.
+count, and the attached context.
 
 Direction: `?` alone, opening every key in a palette that filters and runs them
 (EXC-2618).
