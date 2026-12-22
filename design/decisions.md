@@ -42,6 +42,52 @@ Add new entries at the top, dated.
   only thing on its line that says what went wrong, while the title rule also names each
   subagent's type where it fits.
 
+## 2026-12-09: Toggles in the title row, one palette for keys, grep and jump
+
+- **Asked:** What replaces the footer's key hints, how the `?` overlay lets a user find
+  and run a key, where clickable toggles for common behaviour live and how a user learns
+  what one does, how the cursor row draws, and what colour a search match takes. This
+  supersedes § Key hints (footer hints that follow focus).
+- **Compared:** Three captured builds. A put `?` and six glyph toggles in the footer and
+  flowed the `?` list into columns. B put the toggles in the title row and opened `?`,
+  `g/` and `zi` in one palette at the top. C put labelled switches in the footer and
+  raised every list from it as a sheet, filtered in the footer. On B, the cursor row drawn
+  as reverse video against a soft band.
+- **Won:** B.
+  - **Title row:** the root's name, then sort, folds, auto-collapse, preview, feed and
+    details as glyph click targets that stay visible with a prompt open; the session
+    labels give way first. Details is a new toggle on `I`.
+  - **Hover:** when the pointer rests on an icon, the row under the title row shows what a
+    click does from its state now and its key, such as `sort: name → git (og)`. The tip
+    starts under the icon, never moves, and clears when the pointer leaves.
+  - **Footer and palette:** the footer's hint is `?` alone. `?`, `g/` and `zi` open one
+    palette under the branch row: a filter line, then one row per result with a cursor.
+    For `?`, each key names its group at the right. `<CR>` runs, and `<Esc>` clears the
+    filter, then closes. The name search keeps its footer prompt.
+  - **Cursor row:** every cursor row is bold on a band a tenth of the way from the
+    terminal's background to its foreground, both read from the terminal at start-up. A
+    colour that falls under 4.5:1 on the band steps toward the foreground. A mark, a flash
+    or a match keeps its fill. Reverse video is the fallback when the terminal doesn't
+    answer.
+  - **Match colour:** a match is reverse video.
+- **Why:**
+  - "I would rather just show "?" as a shortcut for showing the shortcuts, allowing users
+    to search through shortcuts, and provide icons that a user can click on (with the
+    mouse) to enable / disable common functionality (changing behavior, sorting, expanding
+    / collapsing folders, showing details, stuff like that)." and ""/" to search within
+    the overlay, and pressing "enter" on an item executes it".
+  - "I think I like the titlebar the most, but when hovering with the mouse, it would be
+    nice if there was some kind of auxiliary text that would describe what clicking on it
+    would do."
+  - On the cursor row: "it should look relatively subtle - right now in van helsing for
+    example, the current selection is white, which just looks garrish. it should be closer
+    to the background color, and then compensate the other colors for the background and
+    foreground to match".
+  - No ANSI slot sits near Alucard's ground, so the band is the first colour not taken
+    from a slot. Default text reads at 14.6:1 on it in Van Helsing and 12.5:1 in Alucard.
+  - Reverse video leaves yellow meaning edited; on the Ripple tree, black on yellow
+    vanished on an edited name.
+
 ## 2026-12-09: Activity feed
 
 - **Asked:** how dense a feed line is, how a call is inspected, and where the last git
@@ -162,9 +208,8 @@ Add new entries at the top, dated.
   region's frame".
 - **Won:** footer hints that follow focus, on the tree, the feed, the preview or a prompt;
   `?` still lists every key.
-- **Superseded:** the overlays redesign (EXC-2618) replaces this decision. `?` becomes the
-  footer's only hint and opens a palette of every key; EXC-2619 records that decision
-  here.
+- **Superseded:** by "Toggles in the title row, one palette for keys, grep and jump",
+  above (EXC-2618). `?` becomes the footer's only hint and opens a palette of every key.
 
 ## 2026-12-09: Palette
 
