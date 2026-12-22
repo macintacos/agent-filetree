@@ -16,18 +16,24 @@ use ratatui::widgets::Widget;
 
 use super::jump::fit;
 use super::lanes::{Lanes, Rail};
-use super::printable;
 use super::tree_view::format_age;
+use super::{printable, saturate};
 
-/// The age and the space after it.
-const AGE_WIDTH: u16 = 4;
+/// The widest age, such as `16m`.
+const AGE_WIDTH: usize = 3;
 
 /// The widest verb, `committed`, and the space after it.
 const VERB_WIDTH: usize = 10;
 
-/// The columns a line's call keeps beside its subagent's label: the kind glyph and its space,
-/// the verb, and 8 of its target.
-const LABELLED_CALL: u16 = 20;
+/// The kind glyph and its space, then the verb.
+const CALL_PREFIX: usize = 2 + VERB_WIDTH;
+
+/// The columns a call with no reason keeps beside its subagent's label: 8 of them for its
+/// target.
+const LABELLED_CALL: usize = CALL_PREFIX + 8;
+
+/// The space between a call and its subagent's label.
+const LABEL_GAP: &str = "  ";
 
 /// What every feed line is drawn against: the root its paths are shown relative to, the
 /// glyphs, and the instant its age counts back from.
@@ -87,7 +93,7 @@ impl Widget for FeedView<'_> {
             Some(cursor) => cursor.offset,
             None => lines.len().saturating_sub(usize::from(body.height)),
         };
-        let rails = Lanes::new(subagents.iter().map(|subagent| subagent.rail));
+        let feed_lanes = Lanes::new(subagents.iter().map(|subagent| subagent.rail));
         let rows = lines.iter().enumerate().skip(first_shown);
         for (y, (index, line)) in (body.y..body.bottom()).zip(rows) {
             let row = Rect {
@@ -95,20 +101,29 @@ impl Widget for FeedView<'_> {
                 height: 1,
                 ..body
             };
+
             let caller = subagents
                 .iter()
-                .position(|subagent| line.subagent.as_deref() == Some(subagent.id));
+                .find(|subagent| line.subagent.as_deref() == Some(subagent.id));
             let labelled_above = lines
                 .range(first_shown..index)
                 .any(|above| above.subagent == line.subagent);
+
             let shown = ShownLine {
                 line,
-                gutter: rails.gutter(index, caller, self.context.glyphs),
+                context: self.context,
+                gutter: feed_lanes.gutter(
+                    index,
+                    caller.map(|subagent| subagent.rail),
+                    self.context.glyphs,
+                ),
                 label: caller
                     .filter(|_| !labelled_above)
-                    .map(|caller| subagents[caller].label.as_str()),
+                    .map(|subagent| subagent.label.as_str()),
+                reason: reason(&line.outcome).map(|reason| format!(": {reason}")),
             };
-            shown.render(self.context, row, buf);
+            shown.render(row, buf);
+
             if self.cursor.is_some_and(|cursor| cursor.cursor == index) {
                 buf.set_style(row, theme::CURSOR_ROW);
             }
@@ -116,49 +131,102 @@ impl Widget for FeedView<'_> {
     }
 }
 
-/// A feed line on screen, with the rails that cross it.
+/// A feed line on screen, with the rails that cross it: the age, the gutter and the call, then
+/// the label at the row's right edge, cut on its right to the room the call leaves.
+#[derive(Debug)]
 struct ShownLine<'a> {
     line: &'a FeedLine,
+    context: LineContext<'a>,
     gutter: String,
     /// Its subagent's label, on that subagent's first line on screen.
     label: Option<&'a str>,
+    /// Its call's reason, with the colon before it.
+    reason: Option<String>,
 }
 
-impl ShownLine<'_> {
-    /// The age, the gutter and the call, then the label at the row's right edge, cut on its
-    /// right in a narrow pane.
-    fn render(&self, context: LineContext, row: Rect, buf: &mut Buffer) {
-        let gutter_width = cells(&self.gutter);
-        let label_room = row
-            .width
-            .saturating_sub(AGE_WIDTH + gutter_width + LABELLED_CALL);
-        let label_width = self
-            .label
-            .map_or(0, |label| (cells(label) + 2).min(label_room));
-        let [age, gutter, call, label] = Layout::horizontal([
-            Constraint::Length(AGE_WIDTH),
-            Constraint::Length(gutter_width),
+impl Widget for ShownLine<'_> {
+    fn render(self, row: Rect, buf: &mut Buffer) {
+        let age = age_text(self.line, self.context);
+        let age = Line::styled(format!("{age:>AGE_WIDTH$}"), theme::MUTED);
+        let gutter = Line::styled(self.gutter.as_str(), theme::MUTED);
+        let label = self.label.map_or_else(Line::default, |label| {
+            Line::styled(format!("{LABEL_GAP}{label}"), theme::MUTED)
+        });
+
+        let label_room = usize::from(row.width)
+            .saturating_sub(AGE_WIDTH + 1 + gutter.width() + self.kept_call_width());
+        let label_width = if label_room > LABEL_GAP.len() {
+            label.width().min(label_room)
+        } else {
+            0
+        };
+        let [age_area, gutter_area, call_area, label_area] = Layout::horizontal([
+            Constraint::Length(saturate(AGE_WIDTH + 1)),
+            Constraint::Length(saturate(gutter.width())),
             Constraint::Fill(1),
-            Constraint::Length(label_width),
+            Constraint::Length(saturate(label_width)),
         ])
         .areas(row);
 
-        Line::styled(format!("{:>3}", age_text(self.line, context)), theme::MUTED).render(age, buf);
-        Line::styled(self.gutter.as_str(), theme::MUTED).render(gutter, buf);
-        call_line(self.line, context, usize::from(call.width)).render(call, buf);
-        if let Some(text) = self.label {
-            Line::styled(format!("  {text}"), theme::MUTED).render(label, buf);
-        }
+        age.render(age_area, buf);
+        gutter.render(gutter_area, buf);
+        self.call_line(usize::from(call_area.width))
+            .render(call_area, buf);
+        label.render(label_area, buf);
     }
 }
 
-/// How many columns `text` takes.
-fn cells(text: &str) -> u16 {
-    u16::try_from(Span::raw(text).width()).unwrap_or(u16::MAX)
+impl ShownLine<'_> {
+    /// The columns the call keeps before the label gets any: all of its reason, when it has one.
+    fn kept_call_width(&self) -> usize {
+        self.reason.as_deref().map_or(LABELLED_CALL, |reason| {
+            let more_paths = self.more_paths().map_or(0, |more_paths| more_paths.len());
+            CALL_PREFIX + MIN_TARGET + more_paths + Span::raw(reason).width()
+        })
+    }
+
+    /// ` +2`: how many paths the call names beyond the one shown.
+    fn more_paths(&self) -> Option<String> {
+        let shown_count = shown_paths(self.line, self.context.root).count();
+
+        (!names_command(self.line) && shown_count > 1).then(|| format!(" +{}", shown_count - 1))
+    }
+
+    /// One feed line's call, its target fitted to `width` columns: kind glyph, verb, target and
+    /// reason. A long reason runs past `width`, for the drawing area to cut.
+    fn call_line(&self, width: usize) -> Line<'_> {
+        let LineContext { root, glyphs, .. } = self.context;
+        let style = verb_style(&self.line.outcome);
+        let mut spans = vec![
+            Span::styled(glyphs.kind(self.line.kind), glyph_style(self.line)),
+            Span::raw(" "),
+            Span::styled(format!("{:<VERB_WIDTH$}", verb(self.line)), style),
+        ];
+
+        let more_paths = self.more_paths();
+        let reason = self.reason.as_deref();
+        let room = width.saturating_sub(CALL_PREFIX + more_paths.as_deref().map_or(0, str::len));
+        let reason_width = reason.map_or(0, |reason| Span::raw(reason).width());
+        let target_width = room.saturating_sub(reason_width).max(MIN_TARGET).min(room);
+
+        spans.push(Span::raw(fit(
+            &target(self.line, root),
+            target_width,
+            glyphs.ellipsis,
+        )));
+        if let Some(more_paths) = more_paths {
+            spans.push(Span::styled(more_paths, theme::MUTED));
+        }
+        if let Some(reason) = reason {
+            spans.push(Span::styled(reason, style));
+        }
+
+        Line::from(spans)
+    }
 }
 
-/// How long ago the call started, or the pending glyph while it runs. At most three cells, so
-/// the gutter starts in one column: ten months up to a year reads `1y`.
+/// How long ago the call started, or the pending glyph while it runs. At most three cells,
+/// which leaves a space before the gutter: ten months up to a year reads `1y`.
 fn age_text(line: &FeedLine, context: LineContext) -> String {
     if line.outcome == Outcome::InProgress {
         return context.glyphs.pending.to_owned();
@@ -166,7 +234,11 @@ fn age_text(line: &FeedLine, context: LineContext) -> String {
 
     let started_at = UNIX_EPOCH + Duration::from_millis(line.started_at);
     let age = format_age(started_at, context.now);
-    if age.len() > 3 { "1y".to_owned() } else { age }
+    if age.len() > AGE_WIDTH {
+        "1y".to_owned()
+    } else {
+        age
+    }
 }
 
 /// `── Activity ───` drawn in `rule_style`, with `note` on its right, then the subagents'
@@ -352,46 +424,12 @@ fn reason(outcome: &Outcome) -> Option<String> {
     )))
 }
 
-/// The label of a subagent's line: its type, else `subagent`; `None` on the root agent's own.
-fn subagent_label(line: &FeedLine) -> Option<String> {
-    line.subagent.as_ref()?;
-
-    Some(line.agent_type.as_deref().map_or_else(
+/// The label of a subagent's line: its type, else `subagent`.
+fn subagent_label(line: &FeedLine) -> String {
+    line.agent_type.as_deref().map_or_else(
         || "subagent".to_owned(),
         |agent_type| printable(OsStr::new(agent_type)),
-    ))
-}
-
-/// One feed line's call, `width` columns wide: kind glyph, verb, target and reason, which is
-/// cut on the right when too long.
-fn call_line(line: &FeedLine, context: LineContext, width: usize) -> Line<'static> {
-    let LineContext { root, glyphs, .. } = context;
-    let style = verb_style(&line.outcome);
-    let mut spans = vec![
-        Span::styled(glyphs.kind(line.kind), glyph_style(line)),
-        Span::raw(" "),
-        Span::styled(format!("{:<VERB_WIDTH$}", verb(line)), style),
-    ];
-
-    let shown_count = shown_paths(line, root).count();
-    let more_paths =
-        (!names_command(line) && shown_count > 1).then(|| format!(" +{}", shown_count - 1));
-    let reason = reason(&line.outcome).map(|reason| format!(": {reason}"));
-    let target = target(line, root);
-    let prefix: usize = spans.iter().map(Span::width).sum();
-    let room = width.saturating_sub(prefix + more_paths.as_deref().map_or(0, str::len));
-    let reason_width = reason.as_deref().map_or(0, |r| Span::raw(r).width());
-    let target_width = room.saturating_sub(reason_width).max(MIN_TARGET).min(room);
-
-    spans.push(Span::raw(fit(&target, target_width, glyphs.ellipsis)));
-    if let Some(more_paths) = more_paths {
-        spans.push(Span::styled(more_paths, theme::MUTED));
-    }
-    if let Some(reason) = reason {
-        spans.push(Span::styled(reason, style));
-    }
-
-    Line::from(spans)
+    )
 }
 
 /// One subagent's calls in the feed: its id, its label, how many, and the rail they sit on.
@@ -406,8 +444,8 @@ struct SubagentCalls<'a> {
 /// How long after its newest call a subagent still counts as active.
 const ACTIVE_FOR: Duration = Duration::from_secs(60);
 
-/// The feed's subagents in the order they first called; active while one has a call in
-/// progress or called within the last minute.
+/// The feed's subagents in the order they first called, each with its call count and rail;
+/// active while it has a call in progress or called within the last minute.
 // ponytail: counts only calls still in the feed (500); per-family counters in core::Family
 // if exact totals matter.
 // ponytail: "active" is a 60 s heuristic, as no child-session lifecycle event reaches the
@@ -416,7 +454,7 @@ const ACTIVE_FOR: Duration = Duration::from_secs(60);
 fn subagents(feed: &VecDeque<FeedLine>, now: SystemTime) -> Vec<SubagentCalls<'_>> {
     let mut subagents: Vec<SubagentCalls> = Vec::new();
     for (index, line) in feed.iter().enumerate() {
-        let (Some(id), Some(label)) = (line.subagent.as_deref(), subagent_label(line)) else {
+        let Some(id) = line.subagent.as_deref() else {
             continue;
         };
         let active = line.outcome == Outcome::InProgress
@@ -431,7 +469,7 @@ fn subagents(feed: &VecDeque<FeedLine>, now: SystemTime) -> Vec<SubagentCalls<'_
             }
             None => subagents.push(SubagentCalls {
                 id,
-                label,
+                label: subagent_label(line),
                 calls: 1,
                 rail: Rail {
                     first: index,
@@ -990,7 +1028,7 @@ mod tests {
     }
 
     #[test]
-    fn a_fourth_subagent_shares_the_third_rail_and_keeps_its_label() {
+    fn a_fourth_subagent_shares_the_third_lane_and_keeps_its_label() {
         let calls: Vec<Activity> = ["w", "x", "y", "z", "w", "x", "y", "z"]
             .iter()
             .zip(0u64..)
@@ -1019,6 +1057,33 @@ mod tests {
             drawn(&[read], None, (42, 2)),
             ["10m , < read      ~/lib.rs  general-purpos"]
         );
+    }
+
+    #[test]
+    fn a_pane_with_no_room_for_a_label_gives_its_columns_to_the_target() {
+        let read = claude_read("a1", "src/a/long/way/down/lib.rs", 600);
+
+        assert_eq!(
+            drawn(&[read], None, (28, 2)),
+            ["10m , < read      ~wn/lib.rs"]
+        );
+    }
+
+    #[test]
+    fn a_denied_calls_reason_comes_before_its_subagents_label() {
+        let denied = Activity {
+            phase: Phase::Denied,
+            reason: Some("guarded path".into()),
+            ..claude_read("a1", "src/secret/key.pem", 600)
+        };
+        let row = |width| drawn(std::slice::from_ref(&denied), None, (width, 2)).remove(0);
+
+        let narrow = row(42);
+        assert!(narrow.ends_with("key.pem: guarde"), "{narrow}");
+
+        let wide = row(64);
+        assert!(wide.contains("key.pem: guarded path"), "{wide}");
+        assert!(wide.ends_with("  explore"), "{wide}");
     }
 
     #[test]

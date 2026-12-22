@@ -6,6 +6,26 @@ people who maintain its design direction.*
 Each entry records one design pick: what was asked, what was compared, what won, and why.
 Add new entries at the top, dated.
 
+## 2026-12-21: Feed rails and labels
+
+- **Asked:** how rails and labels behave where "Activity feed", below, leaves room
+  (EXC-2615). These were picked while planning and reviewing the change, with no mockup.
+- **Compared:** a label dropped whole in a narrow pane, as the old tag was, or cut; a
+  label on the first line its rail crosses, or on the subagent's own first line; a lane
+  that frees at a subagent's last line, or only once the subagent also stops looking
+  active; and which comes first, the label or a denied call's reason.
+- **Won:** the label sits on the subagent's own first line on screen, and a narrow pane
+  cuts it. A denied or failed call's reason comes before the label. A lane frees once its
+  subagent's last line is above the next one's first and it no longer looks active. `╰`
+  goes on the line after the last call. Where rails share a lane, `╭` shows over `├`, then
+  `│`, then `╰`.
+- **Why:** the companion takes 35% of the window by default, where the old rule would hide
+  `general-purpose` on every line, and the label now has only one line to show on. A label
+  on another agent's line would credit it with the wrong call. Two subagents that have
+  each made one call would share a lane if only the last line counted. A reason is the
+  only thing on its line that says what went wrong, while the title rule also names each
+  subagent's type where it fits.
+
 ## 2026-12-09: Activity feed
 
 - **Asked:** how dense a feed line is, how a call is inspected, and where the last git

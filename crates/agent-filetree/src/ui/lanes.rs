@@ -15,15 +15,21 @@ pub(super) struct Rail {
 }
 
 impl Rail {
-    /// What line `index` draws for this rail; `calls` when the rail's subagent made its call.
-    fn segment(self, index: usize, calls: bool) -> Segment {
+    /// The last line the rail reaches: every later one while its subagent looks active.
+    fn end(self) -> usize {
+        if self.active { usize::MAX } else { self.last }
+    }
+
+    /// What line `index` draws for this rail; `caller` is the rail of the subagent that made
+    /// the line's call.
+    fn segment(self, index: usize, caller: Option<Rail>) -> Segment {
         if index == self.first {
             Segment::Start
-        } else if calls {
+        } else if caller == Some(self) {
             Segment::Call
         } else if index < self.first {
             Segment::Blank
-        } else if self.active || index < self.last {
+        } else if index < self.end() {
             Segment::Through
         } else if index == self.last + 1 {
             Segment::End
@@ -57,42 +63,38 @@ impl Lanes {
     // stops looking active, and right again if that one resumes; keep the assignment between
     // frames if the jumps distract.
     pub(super) fn new(rails: impl IntoIterator<Item = Rail>) -> Self {
-        let mut taken_to: Vec<usize> = Vec::new();
-        let rails = rails
-            .into_iter()
-            .map(|rail| {
-                let end = if rail.active { usize::MAX } else { rail.last };
-                let lane = taken_to
-                    .iter()
-                    .position(|&taken_to| taken_to < rail.first)
-                    .unwrap_or(taken_to.len().min(MAX_LANES - 1));
-                match taken_to.get_mut(lane) {
-                    Some(taken_to) => *taken_to = end.max(*taken_to),
-                    None => taken_to.push(end),
-                }
-                (rail, lane)
-            })
-            .collect();
+        let mut lane_ends: Vec<usize> = Vec::new();
+        let mut placed = Vec::new();
+        for rail in rails {
+            let free = lane_ends.iter().position(|&end| end < rail.first);
+            let lane = free.unwrap_or(lane_ends.len().min(MAX_LANES - 1));
+
+            match lane_ends.get_mut(lane) {
+                Some(end) => *end = rail.end().max(*end),
+                None => lane_ends.push(rail.end()),
+            }
+            placed.push((rail, lane));
+        }
 
         Self {
-            rails,
-            count: taken_to.len(),
+            rails: placed,
+            count: lane_ends.len(),
         }
     }
 
-    /// Line `index`'s gutter, two cells a lane; `caller` is the position in the rails of the
-    /// subagent that made the line's call.
-    pub(super) fn gutter(&self, index: usize, caller: Option<usize>, glyphs: &Glyphs) -> String {
+    /// Line `index`'s gutter, two cells a lane; `caller` is the rail of the subagent that made
+    /// the line's call.
+    pub(super) fn gutter(&self, index: usize, caller: Option<Rail>, glyphs: &Glyphs) -> String {
         self.segments(index, caller)
             .into_iter()
             .flat_map(|segment| [glyph(segment, glyphs), " "])
             .collect()
     }
 
-    fn segments(&self, index: usize, caller: Option<usize>) -> Vec<Segment> {
+    fn segments(&self, index: usize, caller: Option<Rail>) -> Vec<Segment> {
         let mut segments = vec![Segment::Blank; self.count];
-        for (position, &(rail, lane)) in self.rails.iter().enumerate() {
-            let segment = rail.segment(index, caller == Some(position));
+        for &(rail, lane) in &self.rails {
+            let segment = rail.segment(index, caller);
             segments[lane] = segments[lane].max(segment);
         }
 
@@ -126,17 +128,18 @@ mod tests {
                 ids.push(id);
             }
         }
-        let lanes = Lanes::new(ids.iter().map(|&id| Rail {
+        let rail = |id| Rail {
             first: callers.find(id).unwrap(),
             last: callers.rfind(id).unwrap(),
             active: active.contains(id),
-        }));
+        };
+        let lanes = Lanes::new(ids.iter().map(|&id| rail(id)));
 
         callers
             .chars()
             .enumerate()
             .map(|(index, id)| {
-                let caller = ids.iter().position(|&seen| seen == id);
+                let caller = (id != '.').then(|| rail(id));
                 lanes.gutter(index, caller, GlyphSet::Plain.glyphs())
             })
             .collect()
