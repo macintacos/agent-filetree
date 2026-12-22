@@ -2,7 +2,7 @@
 source: crates/agent-filetree/src/ui/grep.rs
 expression: "draw(&mut typed(\"g/<C-r>(\")).backend()"
 ---
-"agent-filetree                                              "
+"agent-filetree  N - a p F I                                 "
 "g/(                                                    regex"
 "invalid regex                                               "
 "                                                            "

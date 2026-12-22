@@ -1,5 +1,4 @@
-//! The vim-cmdline-style prompt the searches, the `?` palette's filter and the jump picker's
-//! share.
+//! The vim-cmdline-style prompt that the searches and the `?` and `zi` palettes' filters share.
 
 use std::path::{Path, PathBuf};
 
@@ -59,6 +58,15 @@ impl Query {
             return Query::Empty;
         }
         Matcher::new(text, syntax).map_or(Query::Invalid, Query::Valid)
+    }
+
+    /// Whether `text` passes: all text passes an empty query, none an invalid one.
+    pub fn admits(&self, text: &str) -> bool {
+        match self {
+            Query::Empty => true,
+            Query::Invalid => false,
+            Query::Valid(matcher) => matcher.is_match(text),
+        }
     }
 }
 

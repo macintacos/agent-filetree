@@ -9,7 +9,7 @@ use agent_filetree::claude::{self, context::ContextFile};
 use agent_filetree::commits;
 use agent_filetree::follow::Followed;
 use agent_filetree::git_status::GitReader;
-use agent_filetree::grep::Grepper;
+use agent_filetree::grep::{Grepper, Progress};
 use agent_filetree::guards;
 use agent_filetree::launch::Launcher;
 use agent_filetree::opencode::{self, ContextJob};
@@ -170,8 +170,8 @@ pub async fn run(
                     ),
                     AppEvent::Grepped(grepped) => tracing::debug!(
                         generation = grepped.generation,
-                        ok = grepped.outcome.is_ok(),
-                        done = grepped.done,
+                        ok = !matches!(grepped.progress, Progress::Done(Err(_))),
+                        done = matches!(grepped.progress, Progress::Done(_)),
                         "content search found"
                     ),
                     // ponytail: with the root at or above the log dir, each debug line about a

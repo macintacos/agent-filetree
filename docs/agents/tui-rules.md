@@ -36,10 +36,11 @@ These rules govern the companion's rendering, keymap, theme and view tests in
   four wins: any binding while the results have the keys, and a Move action's while a
   filter line has them. The `g/` query line moves no cursor.
 - **Take a palette's shared keys from `List` in `app/palette.rs`.** Then every palette
-  moves the same way. `List::press` applies a key while the results have the keys, and
-  also returns to the filter line and closes; `List::step` moves the cursor while a filter
-  line has them. Each palette handles `<CR>`, and `<Esc>` in its filter line, in its own
-  module.
+  moves the same way. `List::press` moves the cursor while the results have the keys, and
+  returns `Pressed::Filter` or `Pressed::Close` when the palette must focus its filter
+  line or close. `List::step` moves the cursor while a filter line has them. Each palette
+  acts on those two results, and handles `<CR>`, and `<Esc>` in its filter line, in its
+  own module.
 
 ## Theme and design
 

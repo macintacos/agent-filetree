@@ -5,7 +5,7 @@ use agent_filetree::tree::Fs;
 use crossterm::event::{KeyCode, KeyEvent};
 
 use super::palette::{List, Pressed};
-use super::prompt::{self, Edit, Prompt, Query};
+use super::prompt::{self, Edit, Prompt};
 use super::view::View;
 use super::{App, FEED_ONLY, Flow, HELP, QUIT, dispatch};
 
@@ -60,21 +60,14 @@ impl Help {
 
     /// The matching entries, as the shared keys move over them.
     fn list(&mut self) -> List<'_> {
-        List {
-            len: self.matching().count(),
-            view: &mut self.view,
-        }
+        let len = self.matching().count();
+        List::new(&mut self.view, len)
     }
 
     /// Whether the filter is empty, or found in the entry's keys or its description.
     fn matches(&self, entry: &Entry) -> bool {
-        match self.filter.query() {
-            Query::Empty => true,
-            Query::Invalid => false,
-            Query::Valid(matcher) => {
-                matcher.is_match(&entry.keys) || matcher.is_match(entry.action.description)
-            }
-        }
+        let query = self.filter.query();
+        query.admits(&entry.keys) || query.admits(entry.action.description)
     }
 }
 
@@ -129,8 +122,7 @@ fn type_in_filter(help: &mut Help, keymap: &Keymap, key: &KeyEvent) -> Flow {
             return if moved { Flow::Redraw } else { Flow::Continue };
         }
     }
-    let list = help.list();
-    list.view.move_to(0, list.len);
+    help.list().move_to_first();
 
     Flow::Redraw
 }
@@ -196,8 +188,7 @@ impl App {
     /// Records how many entries the palette shows, scrolling so its cursor stays on screen.
     pub fn set_help_viewport(&mut self, rows: usize) {
         if let Some(help) = &mut self.help {
-            let list = help.list();
-            list.view.set_height(rows, list.len);
+            help.list().set_height(rows);
         }
     }
 

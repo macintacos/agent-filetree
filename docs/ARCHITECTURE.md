@@ -418,15 +418,15 @@ on, and every restore path, normal exit and the panic hook in `logging.rs`, turn
 The loop routes `Event::Mouse` to `app::flow_for_mouse` with its clock and every other
 input to `flow_for_input`; `ui::draw` records the areas it hit-tests with
 `App::set_areas`, and the title row's toggles with `App::set_toggle_area`.
-`flow_for_mouse` tests the toggles' area before it ignores clicks under the `?` palette, a
-prompt, the hits list or the jump picker, and runs a clicked toggle's action through the
-dispatch a key press takes. `src/app/toggles.rs` holds what each toggle runs and the
-`toggle_details` action, and `src/ui/toggles.rs` draws the toggles. `src/app/context.rs`
-queues a `ContextJob` that `event_loop::spawn_context` starts both sinks and returns
-`ContextSinks`, which routes each job by the agent watch `main.rs::spawn_follower` sets
-whenever the pane's Focus changes agent. For OpenCode, `opencode::send_context` debounces
-the job and puts or removes the session's `agent-filetree` instructions entry. For Claude
-Code, `claude::context::write_context` writes
+`flow_for_mouse` tests the toggles' area before it ignores clicks under a prompt or a
+palette, and runs a clicked toggle's action through the dispatch a key press takes.
+`src/app/toggles.rs` holds what each toggle runs and the `toggle_details` action, and
+`src/ui/toggles.rs` draws the toggles. `src/app/context.rs` queues a `ContextJob` that
+`event_loop::spawn_context` starts both sinks and returns `ContextSinks`, which routes
+each job by the agent watch `main.rs::spawn_follower` sets whenever the pane's Focus
+changes agent. For OpenCode, `opencode::send_context` debounces the job and puts or
+removes the session's `agent-filetree` instructions entry. For Claude Code,
+`claude::context::write_context` writes
 `<state>/agent-filetree/claude/<session_id>.context`, atomically at mode 0600, holding the
 companion's pid on the first line and `context_entry`'s text after it. Its file I/O runs
 in `spawn_blocking`, off the UI loop's thread. A clear removes the held context whichever
@@ -494,9 +494,10 @@ Content search: `app/grep.rs` owns the `g/` palette: its query, which shares
 queues a `GrepJob` tagged with a new generation; `Grepper` (`src/grep.rs`) runs one tool
 per job on its own thread, `rg`, else `git grep`, else `grep`, found on the `PATH` it was
 given, and kills it on cancel or past 200 hits. `Grepped` messages come back through
-`event_loop::forward` while the search runs. Each carries every hit so far, and the last
-is `done`. Opening a hit reveals its file with `Tree::reveal`, calls
-`App::show_in_preview` at its line and closes the palette.
+`event_loop::forward` while the search runs. Each is `Progress::Searching` with every hit
+so far, and the last is `Progress::Done` with the search's result. Opening a hit reveals
+its file with `Tree::reveal`, calls `App::show_in_preview` at its line and closes the
+palette.
 
 Outside changes: the library's `watch` module (`src/watch.rs`) watches the folders whose
 listings show, plus the git dir's `HEAD` and `index`. On FSEvents it watches the root

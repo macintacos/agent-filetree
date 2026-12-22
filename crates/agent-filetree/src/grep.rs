@@ -21,7 +21,8 @@ pub const LIMIT: usize = 200;
 /// The most characters a snippet keeps.
 const SNIPPET_CHARS: usize = 240;
 
-/// How often a running search checks whether it should stop.
+/// How often a running search checks whether it should stop, and how long its tool must pause
+/// before the hits so far are sent.
 const POLL: Duration = Duration::from_millis(20);
 
 /// The program that ran a search.
@@ -70,7 +71,7 @@ pub enum GrepError {
 /// A request to search the files under `root` for `query`.
 #[derive(Clone, Debug)]
 pub struct GrepJob {
-    /// Tags the [`Grepped`] this job sends.
+    /// Tags every [`Grepped`] this job sends.
     pub generation: u64,
     pub root: PathBuf,
     pub query: String,
@@ -87,7 +88,7 @@ pub struct Hit {
     pub snippet: String,
 }
 
-/// The hits a search has found so far; `more` is set when it stopped at [`LIMIT`].
+/// The hits a finished search found; `more` is set when it stopped at [`LIMIT`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hits {
     pub tool: Tool,
@@ -95,13 +96,19 @@ pub struct Hits {
     pub more: bool,
 }
 
-/// Every hit one job has found so far, or the error that ended it.
+/// How far a search has got.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Progress {
+    /// Every hit so far; a later message can hold fewer, from the next tool.
+    Searching(Vec<Hit>),
+    Done(Result<Hits, GrepError>),
+}
+
+/// How far one job has got; its last message is [`Progress::Done`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Grepped {
     pub generation: u64,
-    pub outcome: Result<Hits, GrepError>,
-    /// Set on the job's last message.
-    pub done: bool,
+    pub progress: Progress,
 }
 
 /// Searches `job.root` with the first tool found on `search_path`; `None` once `stop()` is
@@ -117,7 +124,7 @@ pub fn run(
     job: &GrepJob,
     search_path: &OsStr,
     stop: &dyn Fn() -> bool,
-    found: &mut dyn FnMut(Hits),
+    found: &mut dyn FnMut(Vec<Hit>),
 ) -> Option<Result<Hits, GrepError>> {
     if !job.root.is_dir() {
         return Some(Err(GrepError::MissingFolder(job.root.clone())));
@@ -151,7 +158,7 @@ fn search(
     job: &GrepJob,
     search_path: &OsStr,
     stop: &dyn Fn() -> bool,
-    found: &mut dyn FnMut(Hits),
+    found: &mut dyn FnMut(Vec<Hit>),
 ) -> Attempt {
     let mut child = match command(tool, search_path)
         .args(argv(tool, &job.query, job.syntax))
@@ -212,11 +219,7 @@ fn search(
                 Err(RecvTimeoutError::Timeout) => {
                     if hits.len() > sent {
                         sent = hits.len();
-                        found(Hits {
-                            tool,
-                            hits: hits.clone(),
-                            more: false,
-                        });
+                        found(hits.clone());
                     }
                 }
                 Err(RecvTimeoutError::Disconnected) => break false,
@@ -429,20 +432,19 @@ impl Grepper {
                         continue;
                     }
                     let stop = || shutdown.is_cancelled() || job.cancel.is_cancelled();
-                    let grepped = |outcome, done| Grepped {
+                    let grepped = |progress| Grepped {
                         generation: job.generation,
-                        outcome,
-                        done,
+                        progress,
                     };
                     let mut found = |hits| {
                         // Fails only once the receiver is gone, which the last send reports.
-                        let _ = results.send(grepped(Ok(hits), false));
+                        let _ = results.send(grepped(Progress::Searching(hits)));
                     };
 
                     let Some(outcome) = run(&job, &search_path, &stop, &mut found) else {
                         continue;
                     };
-                    if results.send(grepped(outcome, true)).is_err() {
+                    if results.send(grepped(Progress::Done(outcome))).is_err() {
                         return;
                     }
                 }
@@ -458,8 +460,8 @@ impl Grepper {
         (grepper, outcomes)
     }
 
-    /// Queues a search; its results arrive on the receiver from [`Grepper::spawn`] until the
-    /// one marked done, or until the job is cancelled.
+    /// Queues a search; its results arrive on the receiver from [`Grepper::spawn`] until its
+    /// [`Progress::Done`], or until the job is cancelled.
     pub fn submit(&self, job: GrepJob) {
         if let Some(jobs) = &self.jobs {
             // Fails only after the worker panicked, when nothing would run it.

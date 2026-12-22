@@ -58,9 +58,9 @@ const WHEEL_ROWS: usize = 3;
 /// A left click on a title-row toggle does what its key does, whatever is open over the tree. A
 /// left click on a tree row moves the cursor there (Ctrl toggles its mark, Shift extends the
 /// range to it, and a second click within `DOUBLE_CLICK` opens it); the wheel scrolls the
-/// region under the pointer. Anything else, and everything but a toggle click while help, the
-/// search prompt, the `g/` prompt or its hits list, or the jump picker is open, is ignored. A
-/// click or a wheel turn also clears the notice; `now` times double-clicks.
+/// region under the pointer. Anything else, and everything but a toggle click while a search
+/// prompt or a palette is open, is ignored. A click or a wheel turn also clears the notice;
+/// `now` times double-clicks.
 pub fn flow_for_mouse(app: &mut App, event: MouseEvent, fs: &impl Fs, now: Instant) -> Flow {
     let at = Position::new(event.column, event.row);
     if event.kind == MouseEventKind::Down(MouseButton::Left)
@@ -73,11 +73,7 @@ pub fn flow_for_mouse(app: &mut App, event: MouseEvent, fs: &impl Fs, now: Insta
         return clearing_notice(app, |app| dispatch(app, &fired, fs));
     }
 
-    if app.is_help_open()
-        || app.search.prompt().is_open()
-        || app.grep.is_active()
-        || app.jump.is_some()
-    {
+    if app.search.prompt().is_open() || app.is_palette_open() {
         return Flow::Continue;
     }
 

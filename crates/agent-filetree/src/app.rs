@@ -254,6 +254,11 @@ impl App {
         self.help.is_some()
     }
 
+    /// Whether the `?`, `g/` or `zi` palette is open.
+    pub fn is_palette_open(&self) -> bool {
+        self.is_help_open() || self.grep.is_active() || self.jump.is_some()
+    }
+
     pub fn keymap(&self) -> &Keymap {
         &self.sections.keymap
     }

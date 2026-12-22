@@ -191,9 +191,9 @@ remap it. _Avoid_: Command, shortcut
 `5j` or `10G`. _Avoid_: Repeat, prefix
 
 **Palette**: A list under the branch row with a filter line and a cursor, which runs the
-row it picks. The `?` palette lists every key action, the `g/` palette a content search's
-hits, and the `zi` palette, the jump picker, recent folders. _Avoid_: Help overlay, cheat
-sheet, help screen
+row it picks. The `?` palette lists every key action, the `g/` palette lists a content
+search's hits, and the `zi` palette, also called the jump picker, lists recent folders.
+_Avoid_: Help overlay, cheat sheet, help screen
 
 **Launch**: Opening the node under the cursor outside the companion: in the editor or a
 shell in a Rex split below it, with the default app, or in Quick Look. _Avoid_: Open (the

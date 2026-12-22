@@ -3,7 +3,7 @@
 use std::ffi::OsStr;
 use std::path::Path;
 
-use agent_filetree::grep::{Hit, LIMIT};
+use agent_filetree::grep::{Hit, LIMIT, Progress};
 use agent_filetree::theme::{self, Glyphs};
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
@@ -19,9 +19,10 @@ pub(super) fn hit_rows(app: &App, area: Rect) -> usize {
     palette::list_height(area).saturating_sub(usize::from(notice.is_some()))
 }
 
-/// The `g/` palette over `area`: the query, then the hits from the list's offset on. No row is
-/// the cursor's while the query has the keys, so a marked row always means `<CR>` opens it.
-pub(super) fn palette<'a>(app: &App, grep: &'a Grep, area: Rect) -> Palette<'a> {
+/// The `g/` palette: the query, then `rows` hits from the list's offset on. No row is the
+/// cursor's while the query has the keys, so a marked row always means `<CR>` acts on it.
+pub(super) fn palette(app: &App, rows: usize) -> Palette<'_> {
+    let grep = app.grep();
     let (hits, offset, cursor) = grep.list().map_or((&[][..], 0, 0), |list| {
         (list.hits(), list.offset(), list.cursor())
     });
@@ -35,7 +36,7 @@ pub(super) fn palette<'a>(app: &App, grep: &'a Grep, area: Rect) -> Palette<'a> 
         rows: hits
             .iter()
             .skip(offset)
-            .take(hit_rows(app, area))
+            .take(rows)
             .map(|hit| row(hit, app.root()))
             .collect(),
         cursor: if grep.prompt().is_open() {
@@ -71,16 +72,15 @@ fn notice(grep: &Grep, glyphs: &Glyphs) -> Option<Line<'static>> {
         return Some(Line::styled("invalid regex", theme::ERROR));
     }
 
-    let list = grep.list()?;
-    let text = match list.outcome() {
-        Some(Err(error)) => {
+    let text = match grep.list()?.progress() {
+        Progress::Searching(_) => format!("{} searching", glyphs.pending),
+        Progress::Done(Err(error)) => {
             let error = printable(OsStr::new(&error.to_string()));
             return Some(Line::styled(error, theme::ERROR));
         }
-        _ if !list.is_done() => format!("{} searching", glyphs.pending),
-        Some(Ok(hits)) if hits.hits.is_empty() => "no matches".to_owned(),
-        Some(Ok(hits)) if hits.more => format!("only the first {LIMIT} hits are shown"),
-        _ => return None,
+        Progress::Done(Ok(hits)) if hits.hits.is_empty() => "no matches".to_owned(),
+        Progress::Done(Ok(hits)) if hits.more => format!("only the first {LIMIT} hits are shown"),
+        Progress::Done(Ok(_)) => return None,
     };
 
     Some(Line::styled(text, theme::MUTED))
@@ -94,13 +94,13 @@ fn status(grep: &Grep, glyphs: &Glyphs) -> Vec<Span<'static>> {
         return parts;
     };
 
-    match list.outcome() {
-        _ if !list.is_done() => {
-            let count = format!("{} {}", glyphs.pending, list.hits().len());
+    match list.progress() {
+        Progress::Searching(hits) => {
+            let count = format!("{} {}", glyphs.pending, hits.len());
             parts.push(Span::styled(count, theme::MUTED));
         }
-        None | Some(Err(_)) => {}
-        Some(Ok(hits)) => {
+        Progress::Done(Err(_)) => {}
+        Progress::Done(Ok(hits)) => {
             let count = match (hits.hits.len(), hits.more) {
                 (n, true) => format!("{n}+ hits"),
                 (1, false) => "1 hit".to_owned(),
@@ -156,16 +156,15 @@ mod tests {
     /// The app after `keys` ran a search that ended with `outcome`.
     fn searched(keys: &str, outcome: Result<Hits, GrepError>) -> App {
         let mut app = typed(keys);
-        grepped(&mut app, outcome, true);
+        grepped(&mut app, Progress::Done(outcome));
         app
     }
 
-    fn grepped(app: &mut App, outcome: Result<Hits, GrepError>, done: bool) {
+    fn grepped(app: &mut App, progress: Progress) {
         let job = app.take_grep_job().unwrap();
         let grepped = Grepped {
             generation: job.generation,
-            outcome,
-            done,
+            progress,
         };
         flow_for_event(app, AppEvent::Grepped(grepped), &test_fs::fixture_fs());
     }
@@ -178,7 +177,7 @@ mod tests {
     fn draws_a_search_in_progress() {
         let mut app = typed("g/main<CR>");
         let found = vec![hit("crates/core/lib.rs", 12, "fn main() {")];
-        grepped(&mut app, Ok(hits(found)), false);
+        grepped(&mut app, Progress::Searching(found));
 
         insta::assert_snapshot!("searching", draw(&mut app).backend());
     }
@@ -246,14 +245,14 @@ mod tests {
         insta::assert_snapshot!("hostile", draw(&mut app).backend());
     }
 
+    /// The drawn screen can't show this: ratatui drops control characters as it draws.
     #[test]
     fn hit_text_is_inert() {
-        let area = Rect::new(0, 0, 60, 10);
         let found = vec![hit(&format!("{HOSTILE}.rs"), 1, HOSTILE)];
         for outcome in [Ok(hits(found)), Err(failed(HOSTILE))] {
             let app = searched("g/x<CR>", outcome);
 
-            let palette = palette(&app, app.grep(), area);
+            let palette = palette(&app, 10);
 
             let lines = palette.rows.iter().map(|row| &row.line);
             let text: String = lines

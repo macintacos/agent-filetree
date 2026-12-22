@@ -100,7 +100,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
         }
         None => footer,
     };
-    if app.search().prompt().is_open() || app.search().is_active() {
+    if app.search().is_active() {
         let line = PromptLine {
             sigil: "/",
             prompt: app.search().prompt(),
@@ -122,14 +122,15 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
 /// `App::set_grep_viewport` and `App::set_jump_viewport`.
 fn draw_palette(frame: &mut Frame, app: &mut App, area: Rect) {
     let list_rows = palette::list_height(area);
+    let hit_rows = grep::hit_rows(app, area);
     app.set_help_viewport(list_rows);
-    app.set_grep_viewport(grep::hit_rows(app, area));
+    app.set_grep_viewport(hit_rows);
     app.set_jump_viewport(list_rows);
 
     let palette = if let Some(help) = app.help() {
         help::palette(app, help, list_rows)
     } else if app.grep().is_active() {
-        grep::palette(app, app.grep(), area)
+        grep::palette(app, hit_rows)
     } else if let Some(jump) = app.jump() {
         jump::palette(app.glyphs(), jump, area)
     } else {
@@ -220,9 +221,7 @@ fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
 
     // Kitty sends a picture once, into its first cell; an overlay drawn over that cell would
     // swallow it, so the picture waits until no overlay is open.
-    if !app.is_help_open()
-        && !app.grep().is_active()
-        && app.jump().is_none()
+    if !app.is_palette_open()
         && let Some(image) = app.preview_image()
     {
         // ponytail: resize and encode run here, on the loop, over at most 1024×1024 pixels;
@@ -575,15 +574,18 @@ fn saturate(n: usize) -> u16 {
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
+    use std::num::NonZeroUsize;
     use std::path::{Path, PathBuf};
 
     use agent_filetree::git_status::{Branch, GitRead, Head, LineCounts, Repo};
     use agent_filetree::tree::GitStatus;
 
     use agent_filetree::config::Config;
+    use agent_filetree::grep::{Grepped, Hit, Hits, LIMIT, Progress, Tool};
     use agent_filetree::keymap::{KeySequence, Keymap};
     use agent_filetree::launch::Editor;
     use agent_filetree::preview::{Preview, PreviewPosition};
+    use agent_filetree::recent::{Ranking, RecentFolder};
     use agent_filetree::theme::GlyphSet;
     use agent_filetree::tree::{SortOrder, Tree};
     use agent_filetree_core::{Activity, GitAction, Kind, Phase};
@@ -1482,15 +1484,20 @@ mod tests {
 
     /// Clicks the cell the fixture app's title row draws `toggle`'s glyph in.
     fn click_toggle(app: &mut App, toggle: Toggle) {
+        click_under_toggle(app, toggle, 0);
+    }
+
+    /// Clicks `row` in the column the fixture app's title row draws `toggle`'s glyph in.
+    fn click_under_toggle(app: &mut App, toggle: Toggle, row: u16) -> Flow {
         let index = Toggle::ALL.iter().position(|&t| t == toggle).unwrap();
         let column = 16 + Toggle::CELLS * u16::try_from(index).unwrap();
         let click = MouseEvent {
             kind: MouseEventKind::Down(MouseButton::Left),
             column,
-            row: 0,
+            row,
             modifiers: KeyModifiers::NONE,
         };
-        flow_for_mouse(app, click, &test_fs::fixture_fs(), Instant::now());
+        flow_for_mouse(app, click, &test_fs::fixture_fs(), Instant::now())
     }
 
     /// Asserts that a click on `toggle` and a press of `key` take two apps from `start` to
@@ -1569,6 +1576,71 @@ mod tests {
                     title_row(&render_at(&mut typed(key), 84)),
                     "{toggle:?} under {opening_keys}"
                 );
+            }
+        }
+    }
+
+    /// The app with the `g/` palette full of hits.
+    fn app_with_full_hits() -> App {
+        let mut app = typed("g/x<CR>");
+        let hit = Hit {
+            path: Path::new(test_fs::ROOT).join("README.md"),
+            line: NonZeroUsize::MIN,
+            snippet: "x".to_owned(),
+        };
+        let grepped = Grepped {
+            generation: app.take_grep_job().unwrap().generation,
+            progress: Progress::Done(Ok(Hits {
+                tool: Tool::Rg,
+                hits: vec![hit; LIMIT],
+                more: true,
+            })),
+        };
+        flow_for_event(&mut app, AppEvent::Grepped(grepped), &test_fs::fixture_fs());
+        app
+    }
+
+    /// The app with ten folders in the `zi` palette.
+    fn app_with_ten_folders() -> App {
+        let mut app = typed("zi");
+        let ranking = Ranking {
+            root: app.root().to_path_buf(),
+            folders: (0..10)
+                .map(|n| RecentFolder {
+                    path: PathBuf::from(format!("/work/{n}")),
+                    label: format!("/work/{n}"),
+                })
+                .collect(),
+        };
+        flow_for_event(&mut app, AppEvent::Ranked(ranking), &test_fs::fixture_fs());
+        app
+    }
+
+    #[test]
+    fn a_palette_in_a_short_pane_leaves_the_title_row_and_takes_the_clicks_under_it() {
+        type Open = fn() -> App;
+        let palettes: [(&str, Open); 3] = [
+            ("?", || typed("?")),
+            ("g/", app_with_full_hits),
+            ("zi", app_with_ten_folders),
+        ];
+
+        for (name, open) in palettes {
+            for height in 1..=12 {
+                let mut app = open();
+                let bare = title_row(&render_sized(&mut typed(""), 60, height));
+
+                let drawn = title_row(&render_sized(&mut app, 60, height));
+
+                assert_eq!(drawn, bare, "{name} at {height}");
+                // The title row and the footer leave a palette nothing in a shorter pane.
+                if height < 3 {
+                    continue;
+                }
+                for toggle in Toggle::ALL {
+                    let flow = click_under_toggle(&mut app, toggle, 1);
+                    assert_eq!(flow, Flow::Continue, "{name} at {height}, {toggle:?}");
+                }
             }
         }
     }

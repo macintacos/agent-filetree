@@ -5,7 +5,7 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use agent_filetree::grep::{GrepError, GrepJob, Grepper, Hits, LIMIT, Tool, run};
+use agent_filetree::grep::{GrepError, GrepJob, Grepper, Hits, LIMIT, Progress, Tool, run};
 use agent_filetree::search::Syntax;
 use agent_filetree::tree::CancelToken;
 use tempfile::TempDir;
@@ -201,24 +201,30 @@ printf './a.txt\0002:second\n'
     fs::write(&program, script).unwrap();
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
     let root = tempfile::tempdir().unwrap();
-    let mut counts = Vec::new();
+    let (grepper, messages) = Grepper::spawn(path.path().as_os_str().to_owned());
+    let next = || {
+        let message = messages.recv_timeout(Duration::from_secs(10)).unwrap();
+        message.progress
+    };
 
-    let outcome = run(
-        &job(root.path(), "x", Syntax::Literal),
-        path.path().as_os_str(),
-        &|| false,
-        &mut |hits| {
-            counts.push(hits.hits.len());
-            fs::write(root.path().join("seen"), "").unwrap();
-        },
+    grepper.submit(job(root.path(), "x", Syntax::Literal));
+
+    let first = next();
+    assert!(
+        matches!(&first, Progress::Searching(hits) if hits.len() == 1),
+        "{first:?}"
     );
-
-    assert_eq!(counts.first(), Some(&1));
+    fs::write(root.path().join("seen"), "").unwrap();
+    // A slow machine can pause between the second hit and the tool's exit, sending both hits
+    // as another batch.
+    let last = loop {
+        match next() {
+            Progress::Searching(hits) => assert_eq!(hits.len(), 2),
+            Progress::Done(outcome) => break outcome.unwrap(),
+        }
+    };
     let file = root.path().join("a.txt");
-    assert_eq!(
-        lines(&outcome.unwrap().unwrap()),
-        [(file.clone(), 1), (file, 2)]
-    );
+    assert_eq!(lines(&last), [(file.clone(), 1), (file, 2)]);
 }
 
 #[test]

@@ -9,7 +9,7 @@ use agent_filetree::tree::Fs;
 use crossterm::event::KeyEvent;
 
 use super::palette::List;
-use super::prompt::{self, Edit, Prompt, Query};
+use super::prompt::{self, Edit, Prompt};
 use super::view::View;
 use super::{App, Flow};
 
@@ -64,19 +64,13 @@ impl Jump {
         self.folders
             .iter()
             .flatten()
-            .filter(|folder| match self.filter.query() {
-                Query::Empty => true,
-                Query::Invalid => false,
-                Query::Valid(matcher) => matcher.is_match(&folder.label),
-            })
+            .filter(|folder| self.filter.query().admits(&folder.label))
     }
 
     /// The matching folders, as the shared keys move over them.
     fn list(&mut self) -> List<'_> {
-        List {
-            len: self.matching().count(),
-            view: &mut self.view,
-        }
+        let len = self.matching().count();
+        List::new(&mut self.view, len)
     }
 }
 
@@ -96,8 +90,7 @@ impl App {
     /// Records how many folders the palette shows, scrolling so its cursor stays on screen.
     pub fn set_jump_viewport(&mut self, rows: usize) {
         if let Some(jump) = &mut self.jump {
-            let list = jump.list();
-            list.view.set_height(rows, list.len);
+            jump.list().set_height(rows);
         }
     }
 
@@ -150,8 +143,7 @@ pub(super) fn type_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
             return if moved { Flow::Redraw } else { Flow::Continue };
         }
     }
-    let list = jump.list();
-    list.view.move_to(0, list.len);
+    jump.list().move_to_first();
 
     Flow::Redraw
 }

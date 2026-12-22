@@ -1,5 +1,5 @@
-//! The keys every palette shares: moving over its results, returning to its filter line and
-//! closing it.
+//! The keys the palettes share: moving over the results in all three, and returning to the
+//! filter line and closing from the results in `?` and `g/`.
 
 use agent_filetree::keymap::{Action, Fired, Keymap, Pending};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -12,8 +12,8 @@ use super::{HELP, QUIT};
 /// A palette's results: the view over them, and how many there are.
 #[derive(Debug)]
 pub(super) struct List<'a> {
-    pub view: &'a mut View,
-    pub len: usize,
+    view: &'a mut View,
+    len: usize,
 }
 
 /// What a key did while the results hold the keys.
@@ -28,7 +28,20 @@ pub(super) enum Pressed {
     Ignored,
 }
 
-impl List<'_> {
+impl<'a> List<'a> {
+    pub(super) fn new(view: &'a mut View, len: usize) -> Self {
+        Self { view, len }
+    }
+
+    /// Records how many rows show, scrolling so the cursor stays on screen.
+    pub(super) fn set_height(&mut self, rows: usize) {
+        self.view.set_height(rows, self.len);
+    }
+
+    pub(super) fn move_to_first(&mut self) {
+        self.view.move_to(0, self.len);
+    }
+
     /// Applies `key` through the keymap while the results hold the keys. `<Esc>` is fixed, and
     /// `<Down>`, `<Up>`, `<C-n>` and `<C-p>` move where the keymap has no use for them.
     pub(super) fn press(
