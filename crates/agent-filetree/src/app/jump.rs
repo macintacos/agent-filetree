@@ -68,7 +68,7 @@ impl Jump {
     }
 
     /// The matching folders, as the shared keys move over them.
-    fn list(&mut self) -> List<'_> {
+    fn palette_list(&mut self) -> List<'_> {
         let len = self.matching().count();
         List::new(&mut self.view, len)
     }
@@ -90,7 +90,7 @@ impl App {
     /// Records how many folders the palette shows, scrolling so its cursor stays on screen.
     pub fn set_jump_viewport(&mut self, rows: usize) {
         if let Some(jump) = &mut self.jump {
-            jump.list().set_height(rows);
+            jump.palette_list().set_height(rows);
         }
     }
 
@@ -139,11 +139,11 @@ pub(super) fn type_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
             return Flow::Redraw;
         }
         Edit::FolderToggled | Edit::Ignored => {
-            let moved = jump.list().step(&app.sections.keymap, key);
+            let moved = jump.palette_list().step(&app.sections.keymap, key);
             return if moved { Flow::Redraw } else { Flow::Continue };
         }
     }
-    jump.list().move_to_first();
+    jump.palette_list().move_to_first();
 
     Flow::Redraw
 }

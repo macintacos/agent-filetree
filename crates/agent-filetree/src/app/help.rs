@@ -59,7 +59,7 @@ impl Help {
     }
 
     /// The matching entries, as the shared keys move over them.
-    fn list(&mut self) -> List<'_> {
+    fn palette_list(&mut self) -> List<'_> {
         let len = self.matching().count();
         List::new(&mut self.view, len)
     }
@@ -118,11 +118,11 @@ fn type_in_filter(help: &mut Help, keymap: &Keymap, key: &KeyEvent) -> Flow {
         Edit::Changed => {}
         Edit::Cleared => help.filter = Prompt::default(),
         Edit::FolderToggled | Edit::Submitted | Edit::Ignored => {
-            let moved = help.list().step(keymap, key);
+            let moved = help.palette_list().step(keymap, key);
             return if moved { Flow::Redraw } else { Flow::Continue };
         }
     }
-    help.list().move_to_first();
+    help.palette_list().move_to_first();
 
     Flow::Redraw
 }
@@ -135,7 +135,7 @@ fn type_in_list(app: &mut App, key: &KeyEvent) -> Flow {
     };
 
     match help
-        .list()
+        .palette_list()
         .press(&app.sections.keymap, &mut app.pending, key)
     {
         Pressed::Moved => {}
@@ -188,7 +188,7 @@ impl App {
     /// Records how many entries the palette shows, scrolling so its cursor stays on screen.
     pub fn set_help_viewport(&mut self, rows: usize) {
         if let Some(help) = &mut self.help {
-            help.list().set_height(rows);
+            help.palette_list().set_height(rows);
         }
     }
 

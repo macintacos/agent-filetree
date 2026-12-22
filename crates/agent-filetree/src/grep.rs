@@ -197,7 +197,7 @@ fn search(
         });
 
         let mut hits = Vec::new();
-        let mut sent = 0;
+        let mut sent_count = 0;
         let more = loop {
             if stop() {
                 kill(&mut child);
@@ -217,8 +217,8 @@ fn search(
                 // ponytail: a tool that never pauses for POLL shows its hits only when it ends or
                 // reaches LIMIT; flush on a clock, as `search::walk` does, if that is ever slow.
                 Err(RecvTimeoutError::Timeout) => {
-                    if hits.len() > sent {
-                        sent = hits.len();
+                    if hits.len() > sent_count {
+                        sent_count = hits.len();
                         found(hits.clone());
                     }
                 }

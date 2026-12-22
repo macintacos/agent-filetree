@@ -76,7 +76,7 @@ impl HitList {
     }
 
     /// The hits, as the shared keys move over them.
-    fn list(&mut self) -> List<'_> {
+    fn palette_list(&mut self) -> List<'_> {
         let len = self.hits().len();
         List::new(&mut self.view, len)
     }
@@ -150,7 +150,7 @@ fn type_over_hits(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
         return Flow::Continue;
     };
     match list
-        .list()
+        .palette_list()
         .press(&app.sections.keymap, &mut app.pending, key)
     {
         Pressed::Moved => {}
@@ -187,7 +187,7 @@ impl App {
     /// Records how many rows the list shows, scrolling so its cursor stays on screen.
     pub fn set_grep_viewport(&mut self, rows: usize) {
         if let Some(list) = &mut self.grep.list {
-            list.list().set_height(rows);
+            list.palette_list().set_height(rows);
         }
     }
 
@@ -369,12 +369,12 @@ mod tests {
         for keys in ["g/b<CR>", "/b<CR>"] {
             let mut app = app();
             feed(&mut app, "g/a<CR>", &fs);
-            let first = app.take_grep_job().unwrap();
+            let first_job = app.take_grep_job().unwrap();
 
             feed(&mut app, keys, &fs);
 
-            assert!(first.cancel.is_cancelled(), "{keys}");
-            let flow = inject(&mut app, &first, vec![hit("README.md", 1)]);
+            assert!(first_job.cancel.is_cancelled(), "{keys}");
+            let flow = inject(&mut app, &first_job, vec![hit("README.md", 1)]);
             assert_eq!(flow, Flow::Continue, "{keys}");
             assert_eq!(
                 app.grep().list().unwrap().progress(),
@@ -590,10 +590,10 @@ mod tests {
         let mut app = app_with_config_hit(&fs);
 
         feed(&mut app, "3<CR>", &fs);
-        let opened = app.cursor();
+        let opened_row = app.cursor();
         feed(&mut app, "k", &fs);
 
-        assert_eq!(app.cursor(), opened - 1);
+        assert_eq!(app.cursor(), opened_row - 1);
     }
 
     #[test]

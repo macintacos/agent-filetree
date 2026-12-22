@@ -1628,11 +1628,14 @@ mod tests {
         for (name, open) in palettes {
             for height in 1..=12 {
                 let mut app = open();
-                let bare = title_row(&render_sized(&mut typed(""), 60, height));
+                let title_without_palette = title_row(&render_sized(&mut typed(""), 60, height));
 
-                let drawn = title_row(&render_sized(&mut app, 60, height));
+                let title_with_palette = title_row(&render_sized(&mut app, 60, height));
 
-                assert_eq!(drawn, bare, "{name} at {height}");
+                assert_eq!(
+                    title_with_palette, title_without_palette,
+                    "{name} at {height}"
+                );
                 // The title row and the footer leave a palette nothing in a shorter pane.
                 if height < 3 {
                     continue;
