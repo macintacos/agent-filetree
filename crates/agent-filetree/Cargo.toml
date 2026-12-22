@@ -28,7 +28,7 @@ jiff = { version = "1.1.1", default-features = false, features = [
   "tz-system",
   "tzdb-zoneinfo",
 ] }
-nix = { version = "0.32.0", features = ["signal"] }
+nix = { version = "0.32.0", features = ["poll", "signal"] }
 notify = "9.0.0"
 ratatui = "0.30.2"
 # Default features off: chafa-dyn needs the system chafa library. Keep `image` on the version
