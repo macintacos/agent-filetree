@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime};
 
 use super::{
@@ -17,6 +16,7 @@ use super::{
     read_start,
 };
 use crate::tree::CancelToken;
+use crate::worker::Worker;
 
 /// How many recent previews the worker keeps.
 const CACHE_SIZE: usize = 16;
@@ -55,9 +55,7 @@ pub enum Outcome {
 /// The preview worker's job queue.
 #[derive(Debug)]
 pub struct Previewer {
-    jobs: Option<Sender<PreviewJob>>,
-    shutdown: CancelToken,
-    worker: Option<JoinHandle<()>>,
+    worker: Worker<PreviewJob>,
 }
 
 impl Previewer {
@@ -68,42 +66,19 @@ impl Previewer {
     /// Dropping the `Previewer` stops and joins it.
     #[must_use]
     pub fn spawn(debounce: Duration, mut diffs: DiffReader) -> (Previewer, Receiver<PreviewDone>) {
-        let (jobs, queue) = mpsc::channel();
         let (results, done) = mpsc::channel();
-        let shutdown = CancelToken::new();
 
-        let worker = {
-            let shutdown = shutdown.clone();
-            thread::spawn(move || run_worker(&queue, &results, debounce, &mut diffs, &shutdown))
-        };
+        let worker = Worker::spawn(move |queue, shutdown| {
+            run_worker(&queue, &results, debounce, &mut diffs, &shutdown);
+        });
 
-        let previewer = Previewer {
-            jobs: Some(jobs),
-            shutdown,
-            worker: Some(worker),
-        };
-
-        (previewer, done)
+        (Previewer { worker }, done)
     }
 
     /// Queues a preview; its result arrives on the receiver from [`Previewer::spawn`], unless
     /// a newer job or its cancellation comes first.
     pub fn submit(&self, job: PreviewJob) {
-        if let Some(jobs) = &self.jobs {
-            // Fails only after the worker panicked, when nothing would preview it.
-            let _ = jobs.send(job);
-        }
-    }
-}
-
-impl Drop for Previewer {
-    fn drop(&mut self) {
-        self.shutdown.cancel();
-        self.jobs.take();
-        if let Some(worker) = self.worker.take() {
-            // A worker panic was already reported by the panic hook.
-            let _ = worker.join();
-        }
+        self.worker.submit(job);
     }
 }
 

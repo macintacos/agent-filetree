@@ -3,13 +3,13 @@
 
 use std::ops::Range;
 use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::thread::{self, JoinHandle};
+use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 use regex::{Regex, RegexBuilder};
 
 use crate::tree::{self, CancelToken};
+use crate::worker::Worker;
 
 /// How a query's text is read.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -123,9 +123,7 @@ impl SearchLimits {
 /// joins the thread.
 #[derive(Debug)]
 pub struct Searcher {
-    jobs: Option<Sender<SearchJob>>,
-    shutdown: CancelToken,
-    worker: Option<JoinHandle<()>>,
+    worker: Worker<SearchJob>,
 }
 
 impl Searcher {
@@ -135,55 +133,30 @@ impl Searcher {
         limits: SearchLimits,
         clock: impl Fn() -> Instant + Send + 'static,
     ) -> (Searcher, Receiver<Found>) {
-        let (jobs, queue) = mpsc::channel::<SearchJob>();
         let (results, found) = mpsc::channel();
-        let shutdown = CancelToken::new();
 
-        let worker = {
-            let shutdown = shutdown.clone();
-            thread::spawn(move || {
-                for job in queue {
-                    if job.cancel.is_cancelled() || shutdown.is_cancelled() {
-                        continue;
-                    }
-                    walk(
-                        &job,
-                        limits,
-                        &|| shutdown.is_cancelled() || job.cancel.is_cancelled(),
-                        &clock,
-                        &mut |batch| results.send(batch).is_ok(),
-                    );
+        let worker = Worker::spawn(move |queue: Receiver<SearchJob>, shutdown| {
+            for job in queue {
+                if job.cancel.is_cancelled() || shutdown.is_cancelled() {
+                    continue;
                 }
-            })
-        };
+                walk(
+                    &job,
+                    limits,
+                    &|| shutdown.is_cancelled() || job.cancel.is_cancelled(),
+                    &clock,
+                    &mut |batch| results.send(batch).is_ok(),
+                );
+            }
+        });
 
-        let searcher = Searcher {
-            jobs: Some(jobs),
-            shutdown,
-            worker: Some(worker),
-        };
-
-        (searcher, found)
+        (Searcher { worker }, found)
     }
 
     /// Queues a walk; its batches arrive on the receiver from [`Searcher::spawn`], unless
     /// the job is cancelled first.
     pub fn submit(&self, job: SearchJob) {
-        if let Some(jobs) = &self.jobs {
-            // Fails only after the worker panicked, when nothing would walk it.
-            let _ = jobs.send(job);
-        }
-    }
-}
-
-impl Drop for Searcher {
-    fn drop(&mut self) {
-        self.shutdown.cancel();
-        self.jobs.take();
-        if let Some(worker) = self.worker.take() {
-            // A worker panic was already reported by the panic hook.
-            let _ = worker.join();
-        }
+        self.worker.submit(job);
     }
 }
 

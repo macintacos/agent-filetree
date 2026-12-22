@@ -8,12 +8,13 @@ use std::num::NonZeroUsize;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::thread::{self, JoinHandle};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::thread;
 use std::time::Duration;
 
 use crate::search::{Syntax, ignores_case};
 use crate::tree::{CancelToken, HEAVY_DIRS};
+use crate::worker::Worker;
 
 /// The most hits one search keeps.
 pub const LIMIT: usize = 200;
@@ -410,9 +411,7 @@ fn snippet(text: &[u8]) -> String {
 /// the thread.
 #[derive(Debug)]
 pub struct Grepper {
-    jobs: Option<Sender<GrepJob>>,
-    shutdown: CancelToken,
-    worker: Option<JoinHandle<()>>,
+    worker: Worker<GrepJob>,
 }
 
 impl Grepper {
@@ -420,63 +419,39 @@ impl Grepper {
     /// returned receiver.
     #[must_use]
     pub fn spawn(search_path: OsString) -> (Grepper, Receiver<Grepped>) {
-        let (jobs, queue) = mpsc::channel::<GrepJob>();
         let (results, outcomes) = mpsc::channel();
-        let shutdown = CancelToken::new();
 
-        let worker = {
-            let shutdown = shutdown.clone();
-            thread::spawn(move || {
-                for job in queue {
-                    if job.cancel.is_cancelled() || shutdown.is_cancelled() {
-                        continue;
-                    }
-                    let stop = || shutdown.is_cancelled() || job.cancel.is_cancelled();
-                    let grepped = |progress| Grepped {
-                        generation: job.generation,
-                        progress,
-                    };
-                    let mut found = |hits| {
-                        // Fails only once the receiver is gone, which the last send reports.
-                        let _ = results.send(grepped(Progress::Searching(hits)));
-                    };
-
-                    let Some(outcome) = run(&job, &search_path, &stop, &mut found) else {
-                        continue;
-                    };
-                    if results.send(grepped(Progress::Done(outcome))).is_err() {
-                        return;
-                    }
+        let worker = Worker::spawn(move |queue: Receiver<GrepJob>, shutdown| {
+            for job in queue {
+                if job.cancel.is_cancelled() || shutdown.is_cancelled() {
+                    continue;
                 }
-            })
-        };
+                let stop = || shutdown.is_cancelled() || job.cancel.is_cancelled();
+                let grepped = |progress| Grepped {
+                    generation: job.generation,
+                    progress,
+                };
+                let mut found = |hits| {
+                    // Fails only once the receiver is gone, which the last send reports.
+                    let _ = results.send(grepped(Progress::Searching(hits)));
+                };
 
-        let grepper = Grepper {
-            jobs: Some(jobs),
-            shutdown,
-            worker: Some(worker),
-        };
+                let Some(outcome) = run(&job, &search_path, &stop, &mut found) else {
+                    continue;
+                };
+                if results.send(grepped(Progress::Done(outcome))).is_err() {
+                    return;
+                }
+            }
+        });
 
-        (grepper, outcomes)
+        (Grepper { worker }, outcomes)
     }
 
     /// Queues a search; its results arrive on the receiver from [`Grepper::spawn`] until its
     /// [`Progress::Done`], or until the job is cancelled.
     pub fn submit(&self, job: GrepJob) {
-        if let Some(jobs) = &self.jobs {
-            // Fails only after the worker panicked, when nothing would run it.
-            let _ = jobs.send(job);
-        }
-    }
-}
-
-impl Drop for Grepper {
-    fn drop(&mut self) {
-        self.shutdown.cancel();
-        self.jobs.take();
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
-        }
+        self.worker.submit(job);
     }
 }
 

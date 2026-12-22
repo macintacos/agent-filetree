@@ -7,8 +7,9 @@ use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::thread::{self, JoinHandle};
+use std::sync::mpsc::{self, Receiver};
+
+use crate::worker::Worker;
 
 /// How many folders the picker offers.
 const SHOWN: usize = 10;
@@ -57,18 +58,17 @@ pub fn history_file(state_home: &Path) -> PathBuf {
 /// One background thread that runs [`RecentJob`]s in order. Dropping it joins the thread.
 #[derive(Debug)]
 pub struct Recent {
-    jobs: Option<Sender<RecentJob>>,
-    worker: Option<JoinHandle<()>>,
+    worker: Worker<RecentJob>,
 }
 
 impl Recent {
     /// Starts the thread; each [`RecentJob::Rank`]'s folders arrive on the returned receiver.
     #[must_use]
     pub fn spawn(sources: Sources) -> (Recent, Receiver<Ranking>) {
-        let (jobs, queue) = mpsc::channel::<RecentJob>();
         let (results, ranked) = mpsc::channel();
 
-        let worker = thread::spawn(move || {
+        // Ignores the token: every root still queued on drop is recorded.
+        let worker = Worker::spawn(move |queue: Receiver<RecentJob>, _shutdown| {
             for job in queue {
                 match job {
                     RecentJob::Rank { root } => {
@@ -90,30 +90,12 @@ impl Recent {
             }
         });
 
-        let recent = Recent {
-            jobs: Some(jobs),
-            worker: Some(worker),
-        };
-
-        (recent, ranked)
+        (Recent { worker }, ranked)
     }
 
     /// Queues `job` behind the ones already sent.
     pub fn submit(&self, job: RecentJob) {
-        if let Some(jobs) = &self.jobs {
-            // Fails only after the worker panicked, when nothing would run it.
-            let _ = jobs.send(job);
-        }
-    }
-}
-
-impl Drop for Recent {
-    fn drop(&mut self) {
-        self.jobs.take();
-        if let Some(worker) = self.worker.take() {
-            // A worker panic was already reported by the panic hook.
-            let _ = worker.join();
-        }
+        self.worker.submit(job);
     }
 }
 

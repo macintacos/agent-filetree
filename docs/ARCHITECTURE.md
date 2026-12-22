@@ -327,6 +327,11 @@ holding a `Sender` clone, and maps the variant in `flow_for_event`; a producer t
 ends the loop with an error. The log goes to
 `${XDG_STATE_HOME:-~/.local/state}/agent-filetree/logs/`.
 
+`Previewer`, `Searcher`, `Grepper`, `GitReader`, `Recent` and `Paster`, described below,
+each own a `Worker` (`src/worker.rs`), one background thread and its job queue. Dropping
+one cancels its token, closes the queue and joins the thread: the first three stop their
+running job, and the other three ignore the token and finish what is queued.
+
 With `--pane`, `focus::follow_pane` (`src/focus.rs`) reads the pane's Focus from the
 reporter's socket, reconnecting every 300 ms, and between connections falls back to the
 state file while its `pid` runs, or once it records an ended session. It logs and drops a

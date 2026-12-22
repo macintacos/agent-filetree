@@ -2,11 +2,11 @@
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::thread::{self, JoinHandle};
+use std::sync::mpsc::{self, Receiver};
 
 use crate::relative_if_below;
 use crate::rex::{self, OwnBlock};
+use crate::worker::Worker;
 
 /// Why no path reached the agent's prompt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,8 +94,7 @@ fn send(rex: &OsStr, pane: &AgentPane, text: &str) -> Result<(), PasteError> {
 /// One background thread that sends pastes in order. Dropping it joins the thread.
 #[derive(Debug)]
 pub struct Paster {
-    jobs: Option<Sender<String>>,
-    worker: Option<JoinHandle<()>>,
+    worker: Worker<String>,
 }
 
 impl Paster {
@@ -106,10 +105,10 @@ impl Paster {
         rex: OsString,
         pane: Result<AgentPane, PasteError>,
     ) -> (Self, Receiver<PasteError>) {
-        let (jobs, queue) = mpsc::channel::<String>();
         let (results, failures) = mpsc::channel();
 
-        let worker = thread::spawn(move || {
+        // Ignores the token: every paste still queued on drop is sent.
+        let worker = Worker::spawn(move |queue: Receiver<String>, _shutdown| {
             for text in queue {
                 let attached_pane = pane.as_ref().map_err(|&error| error);
                 if let Err(error) = attached_pane.and_then(|pane| send(&rex, pane, &text))
@@ -120,30 +119,12 @@ impl Paster {
             }
         });
 
-        let paster = Self {
-            jobs: Some(jobs),
-            worker: Some(worker),
-        };
-
-        (paster, failures)
+        (Self { worker }, failures)
     }
 
     /// Queues `text` behind the pastes already queued.
     pub fn submit(&self, text: String) {
-        if let Some(jobs) = &self.jobs {
-            // Fails only after the worker panicked, when nothing would run it.
-            let _ = jobs.send(text);
-        }
-    }
-}
-
-impl Drop for Paster {
-    fn drop(&mut self) {
-        self.jobs.take();
-        if let Some(worker) = self.worker.take() {
-            // A worker panic was already reported by the panic hook.
-            let _ = worker.join();
-        }
+        self.worker.submit(text);
     }
 }
 

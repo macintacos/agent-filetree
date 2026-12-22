@@ -37,6 +37,7 @@ pub mod terminal_colours;
 pub mod theme;
 pub mod tree;
 pub mod watch;
+mod worker;
 
 /// Whether process `pid` exists. Only `ESRCH` means gone; `EPERM` is another user's process.
 #[must_use]
