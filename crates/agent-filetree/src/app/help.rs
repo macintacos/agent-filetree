@@ -8,12 +8,13 @@ use super::navigate::{DOWN, UP, move_view};
 use super::prompt::{self, Edit, Prompt, Query};
 use super::search::SEARCH;
 use super::view::View;
-use super::{App, FEED_ONLY, Flow, HELP, QUIT, run};
+use super::{App, FEED_ONLY, Flow, HELP, QUIT, dispatch};
 
-/// The open `?` palette: its filter line, which has focus while the prompt is open, and the
-/// view over the entries that match it.
+/// The open `?` palette: every entry, its filter line, which has focus while the prompt is open,
+/// and the view over the entries that match it.
 #[derive(Debug)]
 pub struct Help {
+    entries: Vec<Entry>,
     filter: Prompt,
     view: View,
 }
@@ -27,8 +28,9 @@ pub struct Entry {
 }
 
 impl Help {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(keymap: &Keymap) -> Self {
         Self {
+            entries: entries(keymap),
             filter: Prompt::default(),
             view: View::new(),
         }
@@ -47,8 +49,18 @@ impl Help {
         self.view.offset()
     }
 
+    /// Every entry, before the filter.
+    pub fn entries(&self) -> &[Entry] {
+        &self.entries
+    }
+
+    /// The entries that match the filter, in the order the cursor indexes them.
+    pub fn matching(&self) -> impl Iterator<Item = &Entry> {
+        self.entries.iter().filter(|entry| self.matches(entry))
+    }
+
     /// Whether the filter is empty, or found in the entry's keys or its description.
-    pub fn matches(&self, entry: &Entry) -> bool {
+    fn matches(&self, entry: &Entry) -> bool {
         match self.filter.query() {
             Query::Empty => true,
             Query::Invalid => false,
@@ -56,13 +68,6 @@ impl Help {
                 matcher.is_match(&entry.keys) || matcher.is_match(entry.action.description)
             }
         }
-    }
-
-    /// The entries that match the filter, which the cursor moves over.
-    fn matching(&self, keymap: &Keymap) -> Vec<Entry> {
-        let mut entries = entries(keymap);
-        entries.retain(|entry| self.matches(entry));
-        entries
     }
 }
 
@@ -93,14 +98,14 @@ fn entries(keymap: &Keymap) -> Vec<Entry> {
 /// Takes `key` while the palette is open. `<CR>` runs the entry under the cursor; any other key
 /// goes to the filter while it has focus, and to the list otherwise.
 pub(super) fn type_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
-    let Some(help) = &app.help else {
+    let Some(help) = &mut app.help else {
         return Flow::Continue;
     };
 
     if key.code == KeyCode::Enter {
         run_picked(app, fs)
     } else if help.filter.is_open() {
-        type_in_filter(app, key)
+        type_in_filter(help, &app.sections.keymap, key)
     } else {
         type_in_list(app, key)
     }
@@ -108,24 +113,20 @@ pub(super) fn type_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
 
 /// Edits the filter, or moves the cursor on a single key a Move action binds, then on the fixed
 /// `<Down>`, `<Up>`, `<C-n>` and `<C-p>`; clearing the filter drops its focus too.
-fn type_in_filter(app: &mut App, key: &KeyEvent) -> Flow {
-    let keymap = &app.sections.keymap;
-    let Some(help) = &mut app.help else {
-        return Flow::Continue;
-    };
-
+fn type_in_filter(help: &mut Help, keymap: &Keymap, key: &KeyEvent) -> Flow {
     match prompt::type_text(&mut help.filter, key) {
         Edit::Changed => {}
         Edit::Cleared => help.filter = Prompt::default(),
         Edit::FolderToggled | Edit::Submitted | Edit::Ignored => {
-            let len = help.matching(keymap).len();
-            let moved = keymap.bindings().any(|(action, _)| {
-                keymap.binds_key(action, key) && move_view(&mut help.view, len, action, None)
-            }) || step(&mut help.view, len, key);
+            let len = help.matching().count();
+            let fired = keymap.press(&mut Pending::default(), key);
+            let moved = fired
+                .is_some_and(|fired| move_view(&mut help.view, len, fired.action, None))
+                || step(&mut help.view, len, key);
             return if moved { Flow::Redraw } else { Flow::Continue };
         }
     }
-    let len = help.matching(keymap).len();
+    let len = help.matching().count();
     help.view.move_to(0, len);
 
     Flow::Redraw
@@ -145,7 +146,7 @@ fn type_in_list(app: &mut App, key: &KeyEvent) -> Flow {
         return Flow::Continue;
     };
     let fired = keymap.press(&mut app.pending, key);
-    let len = help.matching(keymap).len();
+    let len = help.matching().count();
 
     let changed = match fired {
         Some(Fired { action, .. }) if action == &HELP || action == &QUIT => {
@@ -183,8 +184,9 @@ fn step(view: &mut View, len: usize, key: &KeyEvent) -> bool {
 }
 
 /// Closes the palette and performs the entry under its cursor as its key would, except that
-/// `quit` always quits; when no entry matches or the entry can't run here, only drops a count or
-/// a half-typed chord.
+/// `quit` always quits and `help` only closes the palette, because performing it would open a new
+/// one; when no entry matches or the entry can't run here, only drops a count or a half-typed
+/// chord.
 fn run_picked(app: &mut App, fs: &impl Fs) -> Flow {
     app.pending = Pending::default();
 
@@ -201,7 +203,7 @@ fn run_picked(app: &mut App, fs: &impl Fs) -> Flow {
                 action,
                 count: None,
             };
-            run(app, &fired, fs)
+            dispatch(app, &fired, fs)
         }
     };
 
@@ -219,21 +221,16 @@ impl App {
         self.help.as_ref()
     }
 
-    /// Every entry the palette can list, before its filter.
-    pub fn help_entries(&self) -> Vec<Entry> {
-        entries(&self.sections.keymap)
-    }
-
     /// Records how many entries the palette shows, scrolling so its cursor stays on screen.
     pub fn set_help_viewport(&mut self, rows: usize) {
         if let Some(help) = &mut self.help {
-            let len = help.matching(&self.sections.keymap).len();
+            let len = help.matching().count();
             help.view.set_height(rows, len);
         }
     }
 
-    /// Whether running `action` from the palette would do anything now: a prompt's toggles need
-    /// their prompt, and a feed-only action needs the feed to hold the keys.
+    /// Whether the palette may run `action` now: a prompt's toggles need their prompt, and a
+    /// feed-only action needs the feed to hold the keys.
     pub fn can_run(&self, action: &Action) -> bool {
         !prompt::ACTIONS.contains(&action)
             && (self.is_feed_active() || !FEED_ONLY.contains(&action))
@@ -242,32 +239,27 @@ impl App {
     /// The action under the palette's cursor; `None` when no entry matches.
     fn picked(&self) -> Option<&'static Action> {
         let help = self.help.as_ref()?;
-        let entries = help.matching(&self.sections.keymap);
-        entries.get(help.cursor()).map(|entry| entry.action)
+        help.matching().nth(help.cursor()).map(|entry| entry.action)
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::path::Path;
 
     use agent_filetree::config::Config;
 
     use super::*;
     use crate::app::feed::tests::{app_with, call};
-    use crate::app::grep::tests::{app_with_config_hit, cursor_path};
-    use crate::app::tests::{app, app_with_config, feed, summary};
+    use crate::app::grep::tests::app_with_config_hit;
+    use crate::app::tests::{app, app_with_config, feed, relative_cursor_path, summary};
     use crate::app::{FEED_ONLY, actions};
     use crate::test_fs;
 
     /// The names of the entries that match the open palette's filter, in order.
     fn listed(app: &App) -> Vec<&'static str> {
         let help = app.help().unwrap();
-        app.help_entries()
-            .iter()
-            .filter(|entry| help.matches(entry))
-            .map(|entry| entry.action.name)
-            .collect()
+        help.matching().map(|entry| entry.action.name).collect()
     }
 
     /// The open palette's cursor and offset.
@@ -277,7 +269,7 @@ mod tests {
     }
 
     /// Opens the palette, puts its cursor on `name`'s entry and presses `<CR>`.
-    fn run_entry(app: &mut App, name: &str, fs: &impl Fs) -> Flow {
+    pub(in crate::app) fn run_entry(app: &mut App, name: &str, fs: &impl Fs) -> Flow {
         feed(app, "?", fs);
         let row = listed(app).iter().position(|&n| n == name).unwrap() + 1;
         feed(app, &format!("{row}G<CR>"), fs)
@@ -438,6 +430,17 @@ mod tests {
     }
 
     #[test]
+    fn enter_runs_the_match_under_the_cursor() {
+        let fs = test_fs::fixture_fs();
+
+        assert_eq!(feed(&mut app(), "?/quit<CR>", &fs), Flow::Quit);
+
+        let mut app = app();
+        feed(&mut app, "?/fold<Down><CR>", &fs);
+        assert!(app.jump().is_some());
+    }
+
+    #[test]
     fn a_prompt_only_entry_and_an_empty_list_cannot_run() {
         let fs = test_fs::fixture_fs();
         for name in ["search_regex", "search_folder"] {
@@ -490,11 +493,11 @@ mod tests {
         let mut app = app_with(vec![call("1", &["crates/core/lib.rs"])]);
         feed(&mut app, "<C-w>j", &fs);
         run_entry(&mut app, "open", &fs);
-        assert_eq!(cursor_path(&app), Path::new("crates/core/lib.rs"));
+        assert_eq!(relative_cursor_path(&app), Path::new("crates/core/lib.rs"));
 
         let mut app = app_with_config_hit(&fs);
         run_entry(&mut app, "open", &fs);
-        assert_eq!(cursor_path(&app), Path::new("docs/config.md"));
+        assert_eq!(relative_cursor_path(&app), Path::new("docs/config.md"));
     }
 
     #[test]

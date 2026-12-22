@@ -141,7 +141,7 @@ pub(super) fn perform(app: &mut App, action: &Action, count: Option<NonZeroUsize
 /// than acting on the tree's cursor. Actions that would quit, close a node, clear marks, switch
 /// region or enter the feed hand the keys back to the tree. While inspect is open, `clear_marks`
 /// only closes it, and a preview action closes it first, because it hides the preview.
-pub(super) fn run(app: &mut App, fired: &Fired, fs: &impl Fs) -> Flow {
+pub(super) fn dispatch(app: &mut App, fired: &Fired, fs: &impl Fs) -> Flow {
     let inspecting = app.feed.mode == Mode::Inspecting;
     match fired.action {
         a if a == &OPEN => app.open_feed_line(fs),
@@ -335,7 +335,7 @@ pub(super) mod tests {
     use ratatui::text::Line;
     use ratatui::{Terminal, backend::TestBackend};
 
-    use crate::app::tests::{app, feed as press};
+    use crate::app::tests::{app, feed as press, relative_cursor_path};
     use crate::app::{App, AppEvent, flow_for_event, flow_for_mouse};
     use crate::test_fs::{self, ROOT};
 
@@ -372,11 +372,6 @@ pub(super) mod tests {
         app
     }
 
-    fn cursor_path(app: &App) -> PathBuf {
-        let path = app.tree().path(app.rows()[app.cursor()].id);
-        path.strip_prefix(ROOT).unwrap().to_path_buf()
-    }
-
     #[test]
     fn enter_on_a_feed_line_reveals_its_file() {
         let fs = test_fs::fixture_fs();
@@ -384,7 +379,7 @@ pub(super) mod tests {
 
         press(&mut app, "<C-w>j<CR>", &fs);
 
-        assert_eq!(cursor_path(&app), Path::new("crates/core/lib.rs"));
+        assert_eq!(relative_cursor_path(&app), Path::new("crates/core/lib.rs"));
         let core = app
             .tree()
             .find(&Path::new(ROOT).join("crates/core"))
@@ -406,23 +401,20 @@ pub(super) mod tests {
 
         press(&mut app, "<C-w>j<CR>", &fs);
 
-        assert_eq!(cursor_path(&app), Path::new("crates/core/lib.rs"));
+        assert_eq!(relative_cursor_path(&app), Path::new("crates/core/lib.rs"));
     }
 
     #[test]
     fn enter_on_a_scoped_search_reveals_its_folder() {
         let fs = test_fs::fixture_fs();
         let mut app = app_with(vec![Activity {
-            paths: vec![
-                Path::new(ROOT).join("crates/core"),
-                Path::new(ROOT).join("crates/core/lib.rs"),
-            ],
-            ..test_fs::activity("1", Kind::Search, Phase::Succeeded)
+            kind: Kind::Search,
+            ..call("1", &["crates/core", "crates/core/lib.rs"])
         }]);
 
         press(&mut app, "<C-w>j<CR>", &fs);
 
-        assert_eq!(cursor_path(&app), Path::new("crates/core"));
+        assert_eq!(relative_cursor_path(&app), Path::new("crates/core"));
     }
 
     #[test]
@@ -695,7 +687,7 @@ pub(super) mod tests {
 
         press(&mut app, "<C-w>j<Space>l", &fs);
 
-        assert_eq!(cursor_path(&app), Path::new("crates/core/lib.rs"));
+        assert_eq!(relative_cursor_path(&app), Path::new("crates/core/lib.rs"));
         assert_eq!(inspected(&app), Some("1"));
     }
 

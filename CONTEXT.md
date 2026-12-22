@@ -181,9 +181,9 @@ remap it. _Avoid_: Command, shortcut
 **Count**: Digits typed before a key action's keys, which repeat it or target a row, as in
 `5j` or `10G`. _Avoid_: Repeat, prefix
 
-**Palette**: The list of every key action that `?` opens under the branch row, with a
-filter line and a cursor, to find an action and run it. _Avoid_: Help overlay, cheat
-sheet, help screen
+**Palette**: A list under the branch row with a filter line and a cursor, which runs the
+row it picks. The `?` palette lists every key action. _Avoid_: Help overlay, cheat sheet,
+help screen
 
 **Launch**: Opening the node under the cursor outside the companion: in the editor or a
 shell in a Rex split below it, with the default app, or in Quick Look. _Avoid_: Open (the

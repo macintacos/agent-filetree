@@ -49,8 +49,8 @@ use crate::ui::tree_view::TreeView;
 /// - The hits list below the tree while it shows, and the preview beside or below the tree
 ///   while it shows, a loaded picture drawn into its body; inspect in the preview's place while
 ///   it is open.
-/// - The jump picker over them when open, or the `?` palette over all between the branch row and
-///   the footer.
+/// - The jump picker over them when open. The `?` palette, when open, covers everything between
+///   the branch row and the footer.
 ///
 /// Records the page sizes scrolling needs with `App::set_viewport`, `App::set_feed_viewport`,
 /// `App::set_preview_viewport`, `App::set_inspect_viewport` and `App::set_help_viewport`, and
@@ -591,7 +591,7 @@ fn overlay_area(area: Rect, width: usize, height: usize) -> Rect {
     )
 }
 
-/// The overlays' bordered frame: `title` on top, `hint` right-aligned at the bottom.
+/// The jump picker's bordered frame: `title` on top, `hint` right-aligned at the bottom.
 fn overlay_block<'a>(glyphs: &Glyphs, title: &'a str, hint: &'a str) -> Block<'a> {
     Block::bordered()
         .border_set(glyphs.border)
@@ -1518,11 +1518,25 @@ mod tests {
         app.set_viewport(28);
         press(&mut app, "20<C-w>+");
 
-        let text = render(&mut app).backend().to_string();
+        assert_branch_row_then(&mut app, ".git");
+    }
+
+    #[test]
+    fn in_a_repo_the_help_palette_sits_under_the_branch_row() {
+        let mut app = in_repo(Head::Branch("main".into()), None, 0);
+        press(&mut app, "?/fold");
+
+        assert_branch_row_then(&mut app, "/fold");
+    }
+
+    /// Asserts that `main`'s branch row shows, with `below` on the row under it.
+    #[track_caller]
+    fn assert_branch_row_then(app: &mut App, below: &str) {
+        let text = render(app).backend().to_string();
 
         let rows: Vec<&str> = text.lines().collect();
         assert!(rows[1].contains("main"), "{text}");
-        assert!(rows[2].contains(".git"), "{text}");
+        assert!(rows[2].contains(below), "{text}");
     }
 
     #[test]

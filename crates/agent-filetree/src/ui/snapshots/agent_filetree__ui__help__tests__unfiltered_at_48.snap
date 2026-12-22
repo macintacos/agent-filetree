@@ -55,6 +55,4 @@ expression: terminal.backend()
 " <Space>         in the feed: a call, its diff  "
 " ?               show the keys                  "
 " q <C-c> <C-x>d  quit                           "
-"                                                "
-"                                                "
 "?                                               "

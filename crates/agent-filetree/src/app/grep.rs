@@ -128,7 +128,7 @@ pub(super) fn type_key(app: &mut App, key: &KeyEvent) -> Flow {
 /// Performs `fired` while the list shows: `open` reveals the hit, `quit`, `close_node` and
 /// `clear_marks` close the list, `switch_region` does nothing, and every other action performs
 /// as usual, the Move actions on the list.
-pub(super) fn run(app: &mut App, fired: &Fired, fs: &impl Fs) -> Flow {
+pub(super) fn dispatch(app: &mut App, fired: &Fired, fs: &impl Fs) -> Flow {
     match fired.action {
         a if a == &OPEN => app.open_hit(fs),
         a if a == &QUIT || a == &CLOSE_NODE || a == &CLEAR_MARKS => {
@@ -237,7 +237,6 @@ impl App {
 #[cfg(test)]
 pub(super) mod tests {
     use std::num::NonZeroUsize;
-    use std::path::PathBuf;
     use std::sync::Arc;
 
     use agent_filetree::grep::Tool;
@@ -247,7 +246,7 @@ pub(super) mod tests {
 
     use super::*;
     use crate::app::preview::tests::launched_edit;
-    use crate::app::tests::{app, feed};
+    use crate::app::tests::{app, feed, relative_cursor_path};
     use crate::app::{AppEvent, Notice, Region, flow_for_event};
     use crate::test_fs::{self, ROOT};
 
@@ -269,11 +268,6 @@ pub(super) mod tests {
             }),
         };
         flow_for_event(app, AppEvent::Grepped(grepped), &test_fs::fixture_fs())
-    }
-
-    pub(in crate::app) fn cursor_path(app: &App) -> PathBuf {
-        let path = app.tree().path(app.rows()[app.cursor()].id);
-        path.strip_prefix(ROOT).unwrap().to_path_buf()
     }
 
     #[test]
@@ -376,7 +370,7 @@ pub(super) mod tests {
 
         feed(&mut app, "j<CR>", &fs);
 
-        assert_eq!(cursor_path(&app), Path::new("docs/config.md"));
+        assert_eq!(relative_cursor_path(&app), Path::new("docs/config.md"));
         let request = app
             .take_preview_request()
             .expect("the preview loads the hit");

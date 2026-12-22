@@ -33,7 +33,8 @@ These rules govern the companion's rendering, keymap, theme and view tests in
   fixed, as vim's cmdline's are; a prompt's toggles are keymap actions matched with
   `Keymap::binds_key` and must be single keys. In a picker or the `?` palette, `<CR>` and
   `<Esc>` are fixed too, and so are `<Down>`, `<Up>`, `<C-n>` and `<C-p>`, except that in
-  the palette's list a binding of those four wins. `q` and `<C-c>` close a picker.
+  the palette a binding of those four wins: any binding in its list, and a Move action's
+  in its filter. `q` and `<C-c>` close a picker.
 
 ## Theme and design
 

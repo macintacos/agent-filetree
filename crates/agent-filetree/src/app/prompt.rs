@@ -1,4 +1,4 @@
-//! The vim-cmdline-style prompt the searches share.
+//! The vim-cmdline-style prompt the searches and the `?` palette's filter share.
 
 use std::path::{Path, PathBuf};
 

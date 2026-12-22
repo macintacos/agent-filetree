@@ -26,7 +26,8 @@ pub(super) struct Palette<'a> {
     pub notice: Option<Line<'static>>,
 }
 
-/// One result, and the label at its right end, which drops below 60 columns.
+/// One result, and the label at its right end, which drops in a palette narrower than
+/// [`LABEL_MIN_WIDTH`].
 #[derive(Debug)]
 pub(super) struct Row {
     pub line: Line<'static>,

@@ -1,7 +1,6 @@
 //! The `?` palette's rows: each key action's keys and what it does, its group at the right.
 
 use agent_filetree::theme;
-use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use crate::app::{App, Entry, Help};
@@ -11,23 +10,30 @@ use crate::ui::search::PromptLine;
 /// Fills the keys column of an action with no keys.
 const UNBOUND: &str = "unbound";
 
-/// The `rows` entries from `help`'s offset on that match its filter. The keys column fits every
-/// entry, so filtering never shifts it.
+/// The `?` palette, showing up to `rows` of the matching entries from `help`'s offset on. The keys
+/// column fits every entry, so filtering never shifts it.
 pub(super) fn palette<'a>(app: &App, help: &'a Help, rows: usize) -> Palette<'a> {
-    let entries = app.help_entries();
-    let key_width = entries
+    let key_width = help
+        .entries()
         .iter()
         .map(|entry| entry.keys.chars().count())
         .chain([UNBOUND.len()])
         .max()
         .unwrap_or_default();
 
-    let rows: Vec<Row> = entries
-        .iter()
-        .filter(|entry| help.matches(entry))
+    let rows: Vec<Row> = help
+        .matching()
         .skip(help.offset())
         .take(rows)
-        .map(|entry| row(entry, key_width, app.can_run(entry.action)))
+        .map(|entry| {
+            let mut row = row(entry, key_width);
+            if !app.can_run(entry.action) {
+                for span in &mut row.line.spans {
+                    span.style = theme::MUTED;
+                }
+            }
+            row
+        })
         .collect();
 
     Palette {
@@ -44,18 +50,12 @@ pub(super) fn palette<'a>(app: &App, help: &'a Help, rows: usize) -> Palette<'a>
     }
 }
 
-/// ` keys  description`, the keys padded to `key_width`; muted throughout when the entry can't
-/// run.
-fn row(entry: &Entry, key_width: usize, can_run: bool) -> Row {
+/// ` keys  description`, the keys padded to `key_width`.
+fn row(entry: &Entry, key_width: usize) -> Row {
     let (keys, key_style) = if entry.keys.is_empty() {
         (UNBOUND, theme::MUTED)
     } else {
         (entry.keys.as_str(), theme::HELP_KEY)
-    };
-    let (key_style, text_style) = if can_run {
-        (key_style, Style::new())
-    } else {
-        (theme::MUTED, theme::MUTED)
     };
 
     Row {
@@ -63,7 +63,7 @@ fn row(entry: &Entry, key_width: usize, can_run: bool) -> Row {
             Span::raw(" "),
             Span::styled(format!("{keys:<key_width$}"), key_style),
             Span::raw("  "),
-            Span::styled(entry.action.description, text_style),
+            Span::raw(entry.action.description),
         ]),
         label: Span::styled(entry.action.group, theme::MUTED),
     }
@@ -75,11 +75,14 @@ mod tests {
     use ratatui::backend::{Backend, TestBackend};
 
     use super::*;
+    use crate::app::actions;
     use crate::test_fs;
     use crate::ui::tests::{app_with_config, press, render_sized, typed};
 
-    /// Tall enough to show every entry.
-    const TALL: u16 = 56;
+    /// Just tall enough to show every entry, with the header, the filter and the footer.
+    fn tall() -> u16 {
+        u16::try_from(actions().len() + 3).unwrap()
+    }
 
     /// The line of `terminal` that holds `text`: its row, and what it shows.
     fn line_with(terminal: &Terminal<TestBackend>, text: &str) -> (u16, String) {
@@ -96,7 +99,7 @@ mod tests {
     fn draws_the_palette_at_each_width() {
         for width in [48, 84] {
             for (state, keys, height) in [
-                ("unfiltered", "?", TALL),
+                ("unfiltered", "?", tall()),
                 ("filtered", "?/fold", 12),
                 ("no_matches", "?/zzz", 12),
             ] {
@@ -114,7 +117,7 @@ mod tests {
 
     #[test]
     fn marks_the_cursor_row_and_keys_that_cannot_run() {
-        let terminal = render_sized(&mut typed("?j"), 84, TALL);
+        let terminal = render_sized(&mut typed("?j"), 84, tall());
         let buffer = terminal.backend().buffer();
         let reversed = |y| {
             (0..84)
@@ -147,7 +150,7 @@ mod tests {
 
     #[test]
     fn a_long_description_gives_way_to_its_group() {
-        let terminal = render_sized(&mut typed("?"), 60, TALL);
+        let terminal = render_sized(&mut typed("?"), 60, tall());
 
         let (_, line) = line_with(&terminal, "switch the preview between");
 
@@ -175,7 +178,7 @@ mod tests {
 
     #[test]
     fn the_text_glyph_set_draws_the_palette_in_ascii() {
-        let terminal = render_sized(&mut typed("?"), 84, TALL);
+        let terminal = render_sized(&mut typed("?"), 84, tall());
 
         let text = terminal.backend().to_string();
         assert!(text.contains("move down") && text.is_ascii(), "{text}");
@@ -183,13 +186,33 @@ mod tests {
 
     #[test]
     fn a_remapped_key_shows_in_the_palette() {
-        let config = "[keymap]\ndown = [\"<C-n>\"]\n";
-        let mut app = app_with_config(test_fs::fixture(), config);
+        let mut app = palette_with_down_on(r#"["<C-n>"]"#);
+
+        assert_eq!(keys_of_down(&mut app), "<C-n>");
+    }
+
+    #[test]
+    fn an_unbound_action_is_listed_as_unbound_and_still_runs() {
+        let mut app = palette_with_down_on("[]");
+
+        assert_eq!(keys_of_down(&mut app), "unbound");
+
+        press(&mut app, "<CR>");
+        assert_eq!(app.cursor(), 1);
+    }
+
+    /// The open palette with `keys`, a TOML array, bound to `down`, its first entry.
+    fn palette_with_down_on(keys: &str) -> App {
+        let config = format!("[keymap]\ndown = {keys}\n");
+        let mut app = app_with_config(test_fs::fixture(), &config);
         press(&mut app, "?");
+        app
+    }
 
-        let terminal = render_sized(&mut app, 84, 12);
-
+    /// What the keys column shows for `down`.
+    fn keys_of_down(app: &mut App) -> String {
+        let terminal = render_sized(app, 84, 12);
         let (_, line) = line_with(&terminal, "move down");
-        assert_eq!(line.split_whitespace().next(), Some("<C-n>"), "{line}");
+        line.split_whitespace().next().unwrap().to_owned()
     }
 }

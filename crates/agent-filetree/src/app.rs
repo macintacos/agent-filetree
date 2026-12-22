@@ -284,7 +284,7 @@ impl App {
             return Flow::Quit;
         }
         if action == &HELP {
-            self.help = Some(Help::new());
+            self.help = Some(Help::new(&self.sections.keymap));
             return Flow::Redraw;
         }
         navigate::perform(self, action, count, fs)
@@ -496,16 +496,16 @@ fn flow_for_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
         app.sections.keymap.press(&mut app.pending, key)
     };
 
-    fired.map_or(Flow::Continue, |fired| run(app, &fired, fs))
+    fired.map_or(Flow::Continue, |fired| dispatch(app, &fired, fs))
 }
 
 /// Performs `fired` as whatever holds the keys does: the feed, then the hits list, then the
 /// tree and the preview.
-fn run(app: &mut App, fired: &Fired, fs: &impl Fs) -> Flow {
+fn dispatch(app: &mut App, fired: &Fired, fs: &impl Fs) -> Flow {
     if app.is_feed_active() {
-        feed::run(app, fired, fs)
+        feed::dispatch(app, fired, fs)
     } else if app.grep.is_list_open() {
-        grep::run(app, fired, fs)
+        grep::dispatch(app, fired, fs)
     } else {
         app.perform(fired.action, fired.count, fs)
     }
@@ -583,6 +583,7 @@ mod tests {
     use agent_filetree::tree::{ScanState, SortOrder, Totals};
 
     use super::*;
+    use crate::app::help::tests::run_entry;
     use crate::test_fs::{self, MemFs, ROOT};
 
     fn press(code: KeyCode, modifiers: KeyModifiers) -> Event {
@@ -624,6 +625,12 @@ mod tests {
         (0..app.rows().len())
             .filter(|&row| app.marks().contains(&app.tree().path(app.rows()[row].id)))
             .collect()
+    }
+
+    /// The path of the tree's cursor row, relative to the fixture's root.
+    pub(super) fn relative_cursor_path(app: &App) -> PathBuf {
+        let path = app.tree().path(app.rows()[app.cursor()].id);
+        path.strip_prefix(ROOT).unwrap().to_path_buf()
     }
 
     /// The state a case checks: the flow, the root's name, the cursor's index and
@@ -1242,10 +1249,7 @@ mod tests {
                 continue;
             }
 
-            feed(&mut app, "?", &fs);
-            let entries = app.help_entries();
-            let row = entries.iter().position(|e| e.action.name == name).unwrap() + 1;
-            let flow = feed(&mut app, &format!("{row}G<CR>"), &fs);
+            let flow = run_entry(&mut app, name, &fs);
 
             // Closing the palette redraws even when the action changes nothing.
             let expected = expected
