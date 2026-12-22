@@ -344,7 +344,7 @@ pub const CURSOR_ROW: Style = Style::new().add_modifier(Modifier::REVERSED);
 /// The border of the region the Move keys act on.
 pub const ACTIVE_BORDER: Style = Style::new().fg(ACCENT);
 /// The part of a name that matches the search.
-pub const SEARCH_MATCH: Style = Style::new().fg(Color::Black).bg(Color::Yellow);
+pub const SEARCH_MATCH: Style = Style::new().add_modifier(Modifier::REVERSED);
 /// A group's heading in the help overlay.
 pub const HELP_HEADING: Style = Style::new().add_modifier(Modifier::BOLD);
 /// An action's keys in the help overlay.
