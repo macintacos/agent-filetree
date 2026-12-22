@@ -62,7 +62,7 @@ support is post-MVP ([EXC-2501](https://linear.app/macintacos/issue/EXC-2501)) (
 | **adapted**: tree rows and the title row's toggles take clicks, and the wheel scrolls | F21 | Mouse selection | **adapted** | EXC-2475, [EXC-2622](https://linear.app/macintacos/issue/EXC-2622) |
 | **done** | F22 | Keyboard marking | Own key handling / **same** | EXC-2475 |
 | **done** | F23 | Clearing marks | **same** | EXC-2475 |
-| **done** | F24 | Shading and cursor mark | Same | EXC-2475 |
+| **adapted** | F24 | Shading and cursor mark | Cursor row bold on a soft band from the terminal's own colours, or in reverse video when it doesn't report them / **adapted** | EXC-2475, [EXC-2623](https://linear.app/macintacos/issue/EXC-2623) |
 | **adapted** | F25 | Copy paths | **adapted** | EXC-2475 |
 | **adapted** | F26 | Code and Markdown preview | **adapted** | EXC-2487 |
 | **adapted**: PNG and JPEG only | F27 | Image, video, PDF, Word preview | `<image>` in own pane / **adapted** | EXC-2489; post-MVP ([EXC-2522](https://linear.app/macintacos/issue/EXC-2522)) |

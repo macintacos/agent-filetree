@@ -19,7 +19,9 @@ but recedes.
 - **Take every colour from the terminal's ANSI slots.** The terminal's theme then supplies
   every colour, in dark and light, and agent-filetree ships no theme of its own. Each
   redesign gives every slot one meaning on its own surface; `decisions.md` lists the
-  collisions still open. The tokens stay in `crates/agent-filetree/src/theme.rs`.
+  collisions still open. The tokens stay in `crates/agent-filetree/src/theme.rs`. The
+  cursor band is an exception: no slot fits it, so it is worked out from the colours the
+  terminal reports ([`exceptions.md`](exceptions.md)).
 - **Move only to show state.** While a call runs, a light ripples across the touched row's
   icon and name in the colour of the badge the call leaves, or the working colour, cyan,
   for a call that leaves none, with no bar crossing the row.
@@ -31,7 +33,8 @@ but recedes.
 - **Keep rows compact, with one-cell gutters.**
 - **Frame only a separate pane.** The preview, and inspect in its place, take box-drawing
   frames, and the feed takes a rule above it. The tree and the palettes have no frame.
-- **Spend bold on one element: the lit row.**
+- **Spend bold on two elements: the lit row and the cursor row.** The band under the
+  cursor row tells them apart.
 - **Join meta strings with middle dots**, as in `main ⇡1 · 2 changed` and
   `following · Claude Code`.
 - **Never let colour be the only signal.** Every badge and every activity kind has a glyph

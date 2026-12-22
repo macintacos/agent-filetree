@@ -10,14 +10,21 @@ picked but not yet in code is listed under [Pending](#pending) until it lands.
 
 ## Colour
 
-Every colour is an ANSI slot, such as `Color::Cyan`, so the terminal's theme draws it.
-`theme.rs` defines no hex value. `Color::Reset` is the terminal's default text colour.
+Every colour is an ANSI slot, such as `Color::Cyan`, so the terminal's theme draws it. A
+cursor row's colours are an exception, worked out from the ones the terminal reports
+([`exceptions.md`](exceptions.md)). `theme.rs` defines no hex value. `Color::Reset` is the
+terminal's default text colour.
 
 - **Styles:** `ACCENT`, the one accent `Color`, and the `Style` consts that follow it
   through `BRANCH_DIRTY`. Each style names its role, such as `FOLDER`, `GHOST`, `MUTED`,
   `SEARCH_MATCH`, `DIFF_HUNK` and `GUARDED`.
 - **Search match:** `SEARCH_MATCH` is patched over the name's own style, so a match keeps
   its name's colours.
+- **Cursor band:** `CursorBand` holds a cursor row's background and text colours, worked
+  out from `TerminalColours`, the colours the terminal reports at start-up. Its `text`
+  returns the colour to draw text in on the band: the text's own, stepped toward the
+  terminal's text colour when it has too little contrast there. `CURSOR_ROW`, reverse
+  video, is the fallback when the terminal's colours are unknown.
 - **Feed glyphs:** a feed line's kind glyph takes `WORKING` while its call runs, `ERROR`
   when the call failed or was denied, and otherwise the `badge_color` of the badge the
   call left. A call that left no badge, such as a search, takes the default text colour.

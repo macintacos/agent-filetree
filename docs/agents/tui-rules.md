@@ -46,8 +46,12 @@ These rules govern the companion's rendering, keymap, theme and view tests in
 
 - **Take colours and glyphs from the theme tokens.** They live in
   `crates/agent-filetree/src/theme.rs`. Never pick a colour or glyph ad hoc in a view. The
-  exception is a diff drawn by the user's diff pager, which keeps its own colours
-  (`design/exceptions.md`).
+  exception is a diff drawn by the user's diff pager, which keeps its own colours except
+  on the cursor row (`design/exceptions.md`).
+- **Draw a cursor row with `ui::draw_cursor_row`.** Then every view's cursor looks the
+  same, and all fall back to reverse video when the terminal's colours are unknown. Call
+  it after the row's own styles, because it recolours what is already drawn, and before
+  any fill that must stay on the cursor row, such as a mark or the flash of a denied edit.
 
 ## Snapshots
 
