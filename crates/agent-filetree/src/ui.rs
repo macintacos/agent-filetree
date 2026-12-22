@@ -25,9 +25,11 @@ use agent_filetree::guards::{Change, GuardError};
 use agent_filetree::keymap::Keymap;
 use agent_filetree::opencode::{ContextError, TESTED_VERSION};
 use agent_filetree::preview::PreviewPosition;
-use agent_filetree::theme::{self, Glyphs};
+use agent_filetree::theme::{self, CursorBand, Glyphs};
 use ratatui::Frame;
+use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui_image::{FilterType, Resize, StatefulImage};
@@ -38,6 +40,24 @@ use crate::ui::inspect::InspectView;
 use crate::ui::preview_view::PreviewView;
 use crate::ui::search::PromptLine;
 use crate::ui::tree_view::TreeView;
+
+/// Marks `area` as the cursor's row: bold on `band`, or in reverse video without one.
+fn draw_cursor_row(buf: &mut Buffer, area: Rect, band: Option<&CursorBand>) {
+    for position in area.positions() {
+        let cell = &mut buf[position];
+        let Some(band) = band else {
+            // Toggled, so text already in reverse video reads as a gap in the bar.
+            cell.modifier ^= theme::CURSOR_ROW.add_modifier;
+            continue;
+        };
+
+        cell.bg = band.background();
+        cell.fg = band.text(cell.fg);
+        cell.modifier.insert(Modifier::BOLD);
+        // Dimmed, a colour stepped to read on the band would stop reading.
+        cell.modifier.remove(Modifier::DIM);
+    }
+}
 
 /// Draws every region of the companion; `now` dates the ages they show.
 ///
@@ -132,7 +152,7 @@ fn draw_palette(frame: &mut Frame, app: &mut App, area: Rect) {
     } else if app.grep().is_active() {
         grep::palette(app, hit_rows)
     } else if let Some(jump) = app.jump() {
-        jump::palette(app.glyphs(), jump, area)
+        jump::palette(app, jump, area)
     } else {
         return;
     };
@@ -170,6 +190,7 @@ fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
             guards: app.guards(),
             flash: app.flashed(now),
             touches: app.touches(),
+            band: app.cursor_band(),
         },
         area,
     );
@@ -187,6 +208,7 @@ fn draw_feed(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
                 offset: app.feed_offset(),
                 cursor: app.feed_cursor(),
             }),
+            band: app.cursor_band(),
         },
         area,
     );
@@ -215,6 +237,7 @@ fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
             cursor: active.then(|| app.preview_cursor()),
             glyphs: app.glyphs(),
             kind: app.preview_kind(),
+            band: app.cursor_band(),
         },
         area,
     );
@@ -586,7 +609,7 @@ mod tests {
     use agent_filetree::launch::Editor;
     use agent_filetree::preview::{Preview, PreviewPosition};
     use agent_filetree::recent::{Ranking, RecentFolder};
-    use agent_filetree::theme::GlyphSet;
+    use agent_filetree::theme::{CursorBand, GlyphSet, TerminalColours};
     use agent_filetree::tree::{SortOrder, Tree};
     use agent_filetree_core::{Activity, GitAction, Kind, Phase};
     use crossterm::event::{
@@ -655,6 +678,32 @@ mod tests {
                 auto_collapse: AutoCollapse::default(),
             },
         )
+    }
+
+    /// The cursor band on Van Helsing, a dark theme.
+    pub(super) fn van_helsing_band() -> CursorBand {
+        CursorBand::new(&TerminalColours {
+            foreground: [0xf8, 0xf8, 0xf2],
+            background: [0x0b, 0x0d, 0x0f],
+            slots: [
+                [0x22, 0x21, 0x2c],
+                [0xff, 0x95, 0x80],
+                [0x8a, 0xff, 0x80],
+                [0xff, 0xff, 0x80],
+                [0x95, 0x80, 0xff],
+                [0xff, 0x80, 0xbf],
+                [0x80, 0xff, 0xea],
+                [0xf8, 0xf8, 0xf2],
+                [0x70, 0x8c, 0xa9],
+                [0xff, 0xaa, 0x99],
+                [0xa2, 0xff, 0x99],
+                [0xff, 0xff, 0x99],
+                [0xaa, 0x99, 0xff],
+                [0xff, 0x99, 0xcc],
+                [0x99, 0xff, 0xee],
+                [0xff, 0xff, 0xff],
+            ],
+        })
     }
 
     pub(super) fn press(app: &mut App, keys: &str) {

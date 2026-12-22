@@ -56,7 +56,7 @@ use agent_filetree::opencode::{ContextDone, ContextError, ContextJob};
 use agent_filetree::preview::PreviewDone;
 use agent_filetree::recent::{Ranking, RecentJob};
 use agent_filetree::search::Found;
-use agent_filetree::theme::{GlyphSet, Glyphs};
+use agent_filetree::theme::{CursorBand, GlyphSet, Glyphs};
 use agent_filetree::tree::{Fs, NodeId, Row, ScanDone, ScanJob, Tree};
 use agent_filetree::watch::Changes;
 use crossterm::event::{Event, KeyEvent, KeyEventKind};
@@ -115,6 +115,8 @@ pub struct App {
     glyphs: GlyphSet,
     /// The zone inspect's clock shows; UTC until main.rs reads the system's.
     time_zone: TimeZone,
+    /// `None` until main.rs reads the terminal's colours, and on a terminal that gives none.
+    cursor_band: Option<CursorBand>,
     sections: Sections,
     launch: Option<Launch>,
     store: agent_filetree_core::Store,
@@ -170,6 +172,7 @@ impl App {
             mouse: mouse::Mouse::default(),
             glyphs,
             time_zone: TimeZone::UTC,
+            cursor_band: None,
             shimmer: shimmer::ShimmerState::new(sections.auto_collapse.enabled),
             sections,
             launch: None,
@@ -243,6 +246,15 @@ impl App {
 
     pub fn set_time_zone(&mut self, time_zone: TimeZone) {
         self.time_zone = time_zone;
+    }
+
+    /// What every cursor row draws on; `None` draws it in reverse video.
+    pub fn cursor_band(&self) -> Option<&CursorBand> {
+        self.cursor_band.as_ref()
+    }
+
+    pub fn set_cursor_band(&mut self, cursor_band: Option<CursorBand>) {
+        self.cursor_band = cursor_band;
     }
 
     /// Whether the tree offers its Modified, Lines and Size columns.

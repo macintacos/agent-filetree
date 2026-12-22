@@ -6,13 +6,14 @@ use agent_filetree::theme::{self, Glyphs};
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 
-use crate::app::Jump;
+use crate::app::{App, Jump};
 use crate::ui::palette::{self, Palette, Row};
 use crate::ui::printable;
 use crate::ui::search::PromptLine;
 
 /// The `zi` palette over `area`: the filter, then the matching folders from `jump`'s offset on.
-pub(super) fn palette<'a>(glyphs: &Glyphs, jump: &'a Jump, area: Rect) -> Palette<'a> {
+pub(super) fn palette<'a>(app: &'a App, jump: &'a Jump, area: Rect) -> Palette<'a> {
+    let glyphs = app.glyphs();
     let rows: Vec<Row> = jump
         .matching()
         .skip(jump.offset())
@@ -35,6 +36,7 @@ pub(super) fn palette<'a>(glyphs: &Glyphs, jump: &'a Jump, area: Rect) -> Palett
         notice: rows.is_empty().then(|| notice(glyphs, jump)),
         cursor: jump.cursor().checked_sub(jump.offset()),
         rows,
+        band: app.cursor_band(),
     }
 }
 
@@ -89,7 +91,7 @@ mod tests {
     use ratatui::backend::{Backend, TestBackend};
 
     use super::*;
-    use crate::app::{App, AppEvent, flow_for_event};
+    use crate::app::{AppEvent, flow_for_event};
     use crate::test_fs;
     use crate::ui::tests::{press, render_sized, typed};
 
@@ -193,7 +195,7 @@ mod tests {
     fn folder_labels_are_inert() {
         let app = ranked(&["/tmp/evil\x1b]0;x\x07/folder\x1b[2J"]);
 
-        let palette = palette(app.glyphs(), app.jump().unwrap(), Rect::new(0, 0, 60, 10));
+        let palette = palette(&app, app.jump().unwrap(), Rect::new(0, 0, 60, 10));
 
         let text: String = palette
             .rows

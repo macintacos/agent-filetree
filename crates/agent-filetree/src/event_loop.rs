@@ -16,11 +16,12 @@ use agent_filetree::opencode::{self, ContextJob};
 use agent_filetree::preview::Previewer;
 use agent_filetree::recent::Recent;
 use agent_filetree::search::Searcher;
+use agent_filetree::terminal_colours::LateReplies;
 use agent_filetree::tree::{RealFs, ScanDone, Scanner};
 use agent_filetree::watch::Watcher;
 use agent_filetree_core::Agent;
 use anyhow::Context;
-use crossterm::event::Event;
+use crossterm::event::{self, Event};
 use futures_util::{Stream, StreamExt};
 use nix::errno::Errno;
 use nix::unistd::Pid;
@@ -222,14 +223,41 @@ pub async fn run(
 
 /// Reads terminal input on a thread of its own, never joined: once the terminal hangs up,
 /// crossterm's read spins without returning, which on the loop's thread would starve the
-/// SIGHUP and parent-exit events that end it.
+/// SIGHUP and parent-exit events that end it. `late_replies`, given when the terminal's
+/// colours are unknown, drops the replies that may still come.
 // ponytail: that thread spins a core from a hang-up until the process exits; read the tty
 // without crossterm if a companion outlives its terminal for long.
-pub fn spawn_input() -> impl Stream<Item = io::Result<Event>> + Unpin {
+pub fn spawn_input(
+    late_replies: Option<LateReplies>,
+) -> impl Stream<Item = io::Result<Event>> + Unpin {
     let (sender, mut input) = mpsc::channel(16);
-    std::thread::spawn(move || while sender.blocking_send(crossterm::event::read()).is_ok() {});
+    std::thread::spawn(move || match late_replies {
+        None => while sender.blocking_send(event::read()).is_ok() {},
+        Some(mut late_replies) => loop {
+            let sent = match read_filtered(&mut late_replies) {
+                Ok(events) => events
+                    .into_iter()
+                    .try_for_each(|event| sender.blocking_send(Ok(event))),
+                Err(error) => sender.blocking_send(Err(error)),
+            };
+            if sent.is_err() {
+                return;
+            }
+        },
+    });
 
     futures_util::stream::poll_fn(move |cx| input.poll_recv(cx))
+}
+
+/// The events `late_replies` lets through once the next one arrives, or its patience runs out.
+fn read_filtered(late_replies: &mut LateReplies) -> io::Result<Vec<Event>> {
+    if let Some(wait) = late_replies.patience()
+        && !event::poll(wait)?
+    {
+        return Ok(late_replies.give_up());
+    }
+
+    Ok(late_replies.filter(event::read()?))
 }
 
 /// Registers SIGTERM and SIGHUP handlers now, then sends `Terminated` when either arrives.

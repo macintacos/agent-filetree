@@ -8,7 +8,7 @@ use std::time::SystemTime;
 use agent_filetree::git_status::LineCounts;
 use agent_filetree::guards::{Coverage, Guards};
 use agent_filetree::search::Matcher;
-use agent_filetree::theme::{self, Glyphs};
+use agent_filetree::theme::{self, CursorBand, Glyphs};
 use agent_filetree::tree::{Kind, NodeId, Row, ScanState, Totals, Tree};
 use agent_filetree_core::{Badge, FileBadge, Touch};
 use ratatui::buffer::Buffer;
@@ -18,7 +18,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Widget;
 
 use crate::app::{Marks, RepoView, ripple_of};
-use crate::ui::printable;
+use crate::ui::{draw_cursor_row, printable};
 
 /// Draws `rows[offset..]` that fit the area, highlighting `cursor`.
 #[derive(Debug)]
@@ -49,6 +49,8 @@ pub struct TreeView<'a> {
     /// The shown family's touches by absolute path; `None` while the shimmer is off or no
     /// family shows.
     pub touches: Option<&'a BTreeMap<PathBuf, Vec<Touch>>>,
+    /// What the cursor row draws on; `None` draws it in reverse video.
+    pub band: Option<&'a CursorBand>,
 }
 
 impl Widget for TreeView<'_> {
@@ -102,24 +104,17 @@ impl Widget for TreeView<'_> {
                     &ripple,
                 );
             }
+            // Before the mark and the flash, whose fills stay on the cursor row.
+            if index == self.cursor {
+                draw_cursor_row(buf, row_area, self.band);
+            }
             if self.marks.contains(&path) {
                 buf.set_style(row_area, theme::MARKED);
             }
             if self.is_flashed(row.id) {
                 buf.set_style(row_area, theme::GUARD_FLASH);
             }
-            if index == self.cursor {
-                invert(buf, row_area);
-            }
         }
-    }
-}
-
-/// Toggles [`theme::CURSOR_ROW`]'s modifiers on each cell of `area`, so a search match and a
-/// ripple's block head read as gaps in the cursor's bar rather than vanishing into it.
-fn invert(buf: &mut Buffer, area: Rect) {
-    for position in area.positions() {
-        buf[position].modifier ^= theme::CURSOR_ROW.add_modifier;
     }
 }
 
@@ -553,6 +548,7 @@ mod tests {
     use super::*;
     use crate::app::{Marks, flow_for_input};
     use crate::test_fs::{self, MemFs, SyntheticFs};
+    use crate::ui::tests::{typed, van_helsing_band};
 
     /// A view of `rows` at the top, text glyphs, with only the details columns and no search,
     /// guards or shimmer.
@@ -572,6 +568,7 @@ mod tests {
             guards: None,
             flash: Vec::new(),
             touches: None,
+            band: None,
         }
     }
 
@@ -1344,6 +1341,112 @@ mod tests {
             );
         }
         assert_ne!(buffer[(0, 4)].bg, theme::MARKED.bg.unwrap());
+    }
+
+    #[test]
+    fn the_tree_cursor_is_bold_on_the_band() {
+        let (tree, rows, badges) = badged_fixture();
+        let marks = Marks::default();
+        let matcher = Matcher::new("mod", Syntax::Literal).unwrap();
+        let band = van_helsing_band();
+        let y = usize::from(row_y(&tree, &rows, "modified.rs"));
+
+        let terminal = draw(
+            40,
+            3,
+            TreeView {
+                offset: y - 1,
+                cursor: y,
+                badges: Some(&badges),
+                matcher: Some(&matcher),
+                band: Some(&band),
+                ..bare(&tree, &rows, &marks)
+            },
+        );
+
+        insta::assert_debug_snapshot!(terminal.backend().buffer());
+    }
+
+    #[test]
+    fn a_mark_a_flash_and_a_match_keep_their_fills_on_the_band() {
+        let app = typed("V");
+        let (tree, rows, no_marks) = (app.tree(), app.rows(), Marks::default());
+        let band = van_helsing_band();
+        let cursor_row = |view: TreeView<'_>| {
+            let y = u16::try_from(view.cursor).unwrap();
+            let terminal = draw(
+                40,
+                20,
+                TreeView {
+                    band: Some(&band),
+                    ..view
+                },
+            );
+            let buffer = terminal.backend().buffer();
+            (0..40).map(|x| buffer[(x, y)].clone()).collect::<Vec<_>>()
+        };
+
+        let marked = cursor_row(bare(tree, rows, app.marks()));
+        for cell in &marked {
+            assert_eq!((cell.fg, cell.bg), (Color::Black, Color::Cyan));
+            assert!(!cell.modifier.contains(Modifier::REVERSED));
+        }
+
+        let first_row = tree.path(rows[0].id);
+        let flashed = cursor_row(TreeView {
+            flash: vec![&first_row],
+            ..bare(tree, rows, &no_marks)
+        });
+        for cell in &flashed {
+            assert_eq!((cell.fg, cell.bg), (Color::Black, Color::Red));
+            assert!(!cell.modifier.contains(Modifier::REVERSED));
+        }
+
+        let (y, _, name) = name_cells(tree, rows, "ignored.log");
+        let matcher = Matcher::new("ignored", Syntax::Literal).unwrap();
+        let searched = cursor_row(TreeView {
+            cursor: usize::from(y),
+            matcher: Some(&matcher),
+            ..bare(tree, rows, &no_marks)
+        });
+        let matched_columns = name.start..name.start + 7;
+        for (x, cell) in (0..).zip(&searched) {
+            assert_eq!(cell.bg, Color::Rgb(35, 36, 38), "x={x}");
+            assert_eq!(
+                cell.modifier.contains(Modifier::REVERSED),
+                matched_columns.contains(&x),
+                "x={x}"
+            );
+        }
+        // Dark grey, stepped until it reads on the band.
+        assert_eq!(
+            searched[usize::from(name.start)].fg,
+            Color::Rgb(0x73, 0x8e, 0xaa)
+        );
+    }
+
+    #[test]
+    fn an_ignored_row_is_not_dim_on_the_band() {
+        let tree = test_fs::fixture();
+        let rows = tree.visible_rows();
+        let marks = Marks::default();
+        let band = van_helsing_band();
+        let y = row_y(&tree, &rows, "ignored.log");
+
+        let terminal = draw(
+            40,
+            20,
+            TreeView {
+                cursor: usize::from(y),
+                band: Some(&band),
+                ..bare(&tree, &rows, &marks)
+            },
+        );
+
+        let buffer = terminal.backend().buffer();
+        for x in 0..40 {
+            assert!(!buffer[(x, y)].modifier.contains(Modifier::DIM), "x={x}");
+        }
     }
 
     #[test]

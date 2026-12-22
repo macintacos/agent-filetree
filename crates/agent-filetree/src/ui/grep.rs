@@ -45,6 +45,7 @@ pub(super) fn palette(app: &App, rows: usize) -> Palette<'_> {
             cursor.checked_sub(offset)
         },
         notice: notice(grep, app.glyphs()),
+        band: app.cursor_band(),
     }
 }
 

@@ -11,7 +11,7 @@ mod ui;
 
 use std::env;
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant, SystemTime};
@@ -27,15 +27,17 @@ use agent_filetree::opencode::{Follow, StreamLimits};
 use agent_filetree::preview::{DiffConfig, DiffReader, PAGER_TIMEOUT, Previewer};
 use agent_filetree::recent::{self, Recent, RecentJob, Sources};
 use agent_filetree::search::{SearchLimits, Searcher};
-use agent_filetree::theme::GlyphSet;
+use agent_filetree::terminal_colours::LateReplies;
+use agent_filetree::theme::{CursorBand, GlyphSet, TerminalColours};
 use agent_filetree::tree::{RealFs, ScanLimits, Scanner, SortOrder, Tree};
 use agent_filetree::watch::{self, Backend, Watcher};
-use agent_filetree::{claude, commits, follow, opencode, settings};
+use agent_filetree::{claude, commits, follow, opencode, settings, terminal_colours};
 use agent_filetree_core::Agent;
 use anyhow::Context;
 use clap::Parser;
 use crossterm::event::{DisableMouseCapture, EnableMouseCapture};
 use crossterm::execute;
+use crossterm::style::Colored;
 use futures_util::future::FutureExt;
 use jiff::tz::TimeZone;
 use nix::unistd::Pid;
@@ -54,6 +56,8 @@ const GIT_POLL: Duration = Duration::from_secs(5);
 /// How long `OpenCode` context sends rest before the latest goes out; each one adds a session
 /// history item.
 const CONTEXT_DEBOUNCE: Duration = Duration::from_secs(1);
+/// How long the terminal has to report its colours.
+const COLOUR_QUERY_LIMIT: Duration = Duration::from_millis(200);
 /// How long the terminal has to say which image protocol it speaks.
 const IMAGE_QUERY_TIMEOUT_MS: i32 = 500;
 
@@ -353,6 +357,10 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, stores: Stores) -> anyhow
 
     let mut terminal = ratatui::try_init().context("setting up the terminal")?;
     logging::log_panics();
+    // Before the image query, whose own late DA1 reply would end this read early, and which
+    // drops the colour replies that come just after this read stops.
+    let colours = query_terminal_colours();
+    app.set_cursor_band(colours.as_ref().map(CursorBand::new));
     // After try_init: on a timeout ratatui-image's query leaves ICANON and ECHO off, which raw
     // mode already has off and the exit restore turns back on. Before the input thread, which
     // would eat the replies.
@@ -374,7 +382,7 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, stores: Stores) -> anyhow
     let result = runtime.block_on(event_loop::run(
         &mut terminal,
         app,
-        event_loop::spawn_input(),
+        event_loop::spawn_input(colours.is_none().then(LateReplies::default)),
         &mut events,
         &mut producers,
         &mut workers,
@@ -415,6 +423,33 @@ fn diff_config(git_pager: Option<String>) -> DiffConfig {
         timeout: PAGER_TIMEOUT,
         now: Instant::now,
     }
+}
+
+/// Asks the terminal for its colours. `None` when it doesn't give them all in
+/// [`COLOUR_QUERY_LIMIT`], and, without asking, when there is no terminal to ask or crossterm
+/// writes no colours.
+fn query_terminal_colours() -> Option<TerminalColours> {
+    let mut stdout = io::stdout();
+    if !io::stdin().is_terminal()
+        || !stdout.is_terminal()
+        || Colored::ansi_color_disabled_memoized()
+    {
+        return None;
+    }
+
+    let request = terminal_colours::request();
+    if let Err(error) = stdout
+        .write_all(request.as_bytes())
+        .and_then(|()| stdout.flush())
+    {
+        tracing::warn!(%error, "terminal colours not asked for");
+        return None;
+    }
+
+    let colours = terminal_colours::read(io::stdin(), COLOUR_QUERY_LIMIT, Instant::now);
+    tracing::info!(answered = colours.is_some(), "terminal colours");
+
+    colours
 }
 
 /// Asks the terminal which image protocol it speaks, falling back to half-blocks.
