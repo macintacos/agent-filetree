@@ -1,0 +1,231 @@
+//! Asking the `Previewer` for one path's file or diff, and deciding which of its results to
+//! keep.
+
+use std::num::NonZeroUsize;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::AtomicU16;
+
+use agent_filetree::preview::{Content, Outcome, PreviewDone, PreviewJob, PreviewKind, Reading};
+use agent_filetree::tree::CancelToken;
+
+/// What a [`Loader`] names.
+#[derive(Debug)]
+enum Target {
+    /// A folder or a broken link: named, with nothing to load.
+    Named(PathBuf),
+    /// Waiting on the worker for `path`, asked for at the 1-based `line`.
+    Loading {
+        path: PathBuf,
+        line: Option<NonZeroUsize>,
+        cancel: CancelToken,
+        /// The pager still drawing the diff, once it is slow; named until the diff lands.
+        drawing: Option<String>,
+    },
+    /// Loaded; `line` is the 1-based line a caller asked for, `None` when none was.
+    Loaded {
+        path: PathBuf,
+        line: Option<NonZeroUsize>,
+        content: Arc<Content>,
+    },
+}
+
+impl Target {
+    fn path(&self) -> &Path {
+        match self {
+            Self::Named(path) | Self::Loading { path, .. } | Self::Loaded { path, .. } => path,
+        }
+    }
+}
+
+/// Asks the `Previewer` for one path's file or diff, and keeps the newest result.
+#[derive(Debug)]
+pub(super) struct Loader {
+    kind: PreviewKind,
+    target: Option<Target>,
+    /// The next job for the loop to submit.
+    request: Option<PreviewJob>,
+    /// The latest diff refresh asked for the loaded target, set until `clear()` cancels it;
+    /// while set, each refresh result for that target is shown, so the newest one wins.
+    refreshing: Option<CancelToken>,
+    /// The body's width as last drawn, shared with every job so a diff reads it when it is
+    /// drawn.
+    width: Arc<AtomicU16>,
+}
+
+/// What a result did to a [`Loader`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Applied {
+    /// Stale, or for another path or kind.
+    Dropped,
+    /// Named the slow pager still drawing.
+    Drawing,
+    /// Loaded what the loader waited on, asked for at `line`.
+    Opened { line: Option<NonZeroUsize> },
+    /// Replaced the diff on screen with a newer one.
+    Refreshed,
+}
+
+impl Loader {
+    pub(super) fn new(kind: PreviewKind, width: Arc<AtomicU16>) -> Self {
+        Self {
+            kind,
+            target: None,
+            request: None,
+            refreshing: None,
+            width,
+        }
+    }
+
+    pub(super) fn kind(&self) -> PreviewKind {
+        self.kind
+    }
+
+    pub(super) fn path(&self) -> Option<&Path> {
+        self.target.as_ref().map(Target::path)
+    }
+
+    /// The 1-based line the target was asked for at.
+    pub(super) fn line(&self) -> Option<NonZeroUsize> {
+        match &self.target {
+            Some(Target::Loading { line, .. } | Target::Loaded { line, .. }) => *line,
+            Some(Target::Named(_)) | None => None,
+        }
+    }
+
+    pub(super) fn content(&self) -> Option<&Content> {
+        match &self.target {
+            Some(Target::Loaded { content, .. }) => Some(content),
+            _ => None,
+        }
+    }
+
+    /// The pager still drawing the diff the loader waits on, once it is slow.
+    pub(super) fn drawing(&self) -> Option<&str> {
+        match &self.target {
+            Some(Target::Loading { drawing, .. }) => drawing.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// Forgets the target, stops any job in flight, and loads `kind` from here on.
+    pub(super) fn clear(&mut self, kind: PreviewKind) {
+        if let Some(Target::Loading { cancel, .. }) = self.target.take() {
+            cancel.cancel();
+        }
+        if let Some(cancel) = self.refreshing.take() {
+            cancel.cancel();
+        }
+        self.request = None;
+        self.kind = kind;
+    }
+
+    /// Names `path` with nothing to load; call `clear` first.
+    pub(super) fn name(&mut self, path: PathBuf) {
+        self.target = Some(Target::Named(path));
+    }
+
+    /// Queues a job for `path` and waits on it, asked for at `line`; call `clear` first.
+    pub(super) fn request(&mut self, path: PathBuf, line: Option<NonZeroUsize>) {
+        let cancel = self.queue(path.clone(), Reading::Open);
+        self.target = Some(Target::Loading {
+            path,
+            line,
+            cancel,
+            drawing: None,
+        });
+    }
+
+    /// Hands over the queued job, once.
+    pub(super) fn take_request(&mut self) -> Option<PreviewJob> {
+        self.request.take()
+    }
+
+    /// Moves the target to `line`, when given, if it already is `path`, loading or loaded;
+    /// says whether it is.
+    pub(super) fn set_line(&mut self, path: &Path, line: Option<NonZeroUsize>) -> bool {
+        match &mut self.target {
+            Some(
+                Target::Loading {
+                    path: current,
+                    line: current_line,
+                    ..
+                }
+                | Target::Loaded {
+                    path: current,
+                    line: current_line,
+                    ..
+                },
+            ) if current == path => {
+                if line.is_some() {
+                    *current_line = line;
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Asks again for the loaded diff, which stays until the new one lands; says whether it
+    /// queued a job.
+    pub(super) fn refresh(&mut self) -> bool {
+        if self.kind != PreviewKind::Diff {
+            return false;
+        }
+        let Some(Target::Loaded { path, .. }) = &self.target else {
+            return false;
+        };
+
+        let cancel = self.queue(path.clone(), Reading::Refresh);
+        if let Some(older) = self.refreshing.replace(cancel) {
+            older.cancel();
+        }
+
+        true
+    }
+
+    /// Keeps a result when it is for the path the loader waits on, or refreshes the diff it
+    /// holds. A diff's slow pager is named only while nothing is loaded.
+    pub(super) fn apply(&mut self, done: PreviewDone) -> Applied {
+        if done.kind != self.kind || self.path() != Some(done.path.as_path()) {
+            return Applied::Dropped;
+        }
+
+        let content = match done.outcome {
+            Outcome::Drawing { pager } => {
+                let Some(Target::Loading { drawing, .. }) = &mut self.target else {
+                    return Applied::Dropped;
+                };
+                *drawing = Some(pager);
+                return Applied::Drawing;
+            }
+            Outcome::Loaded(content) => content,
+        };
+
+        let applied = match &self.target {
+            Some(Target::Loading { line, .. }) => Applied::Opened { line: *line },
+            Some(Target::Loaded { .. }) if self.refreshing.is_some() => Applied::Refreshed,
+            _ => return Applied::Dropped,
+        };
+        self.target = Some(Target::Loaded {
+            path: done.path,
+            line: self.line(),
+            content,
+        });
+
+        applied
+    }
+
+    /// Queues a job for `path` in place of any not yet taken, and returns its cancel token.
+    fn queue(&mut self, path: PathBuf, reading: Reading) -> CancelToken {
+        let cancel = CancelToken::new();
+        self.request = Some(PreviewJob {
+            path,
+            kind: self.kind,
+            width: Arc::clone(&self.width),
+            reading,
+            cancel: cancel.clone(),
+        });
+        cancel
+    }
+}

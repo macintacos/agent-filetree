@@ -9,6 +9,7 @@ mod grep;
 mod guard;
 mod jump;
 mod launch;
+mod loader;
 mod marks;
 mod mouse;
 mod navigate;
