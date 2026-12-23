@@ -93,7 +93,7 @@ its key under `[keymap]`.
 | `V` | start a marked range | `mark_range` |
 | `J` | extend the range down | `extend_down` |
 | `K` | extend the range up | `extend_up` |
-| `<Esc>` | clear every mark | `clear_marks` |
+| `<Esc>` | clear the marks, or end the search | `clear_marks` |
 | `y` | copy the relative path | `yank_relative` |
 | `Y` | copy the absolute path | `yank_absolute` |
 | `a` | send to the agent as context | `send_context` |
@@ -302,7 +302,8 @@ The preview opens inside the pane instead, as `P` shows it, when:
 - `<C-f>` limits the search to the folder the cursor was in when you pressed `/`, or lifts
   the limit.
 - `<CR>` keeps the search and the cursor on its match. `n` and `N` then step through the
-  rest.
+  rest, and the footer's left end shows the search and how many names match, as in
+  `/ses 4`. `<Esc>` in the tree ends it.
 - `<Esc>` or `<C-c>` clears the search and puts the cursor, the scroll and the folders
   back as they were.
 
@@ -607,7 +608,8 @@ iTerm2.
 
 The footer is the companion's last row. From left to right:
 
-- `?`, which opens [the keys sheet](#the-keys-sheet) on a click.
+- `?`, which opens [the keys sheet](#the-keys-sheet) on a click, or in its place a
+  [search you kept](#search-prompt).
 - How many files are `marked`, `in context`, written `outside` the project and `guarded`,
   each only when there are any. A narrow pane drops whole counts from the right.
 - The corner.

@@ -13,10 +13,16 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Widget;
 
 use crate::app::{App, Prompt, Query, SEARCH_FOLDER, SEARCH_REGEX, Target};
-use crate::ui::{printable, saturate};
+use crate::ui::{cut_end, printable, saturate};
 
 /// The blank columns between two parts of a prompt line's status.
 const PART_GAP: u16 = 2;
+
+/// The fewest cells a kept search's query is cut to, its sigil and the ellipsis included.
+const LEAST_QUERY: usize = 6;
+
+/// The name search's sigil.
+pub(super) const SIGIL: &str = "/";
 
 /// A prompt's sigil and text on the left; its status parts right-aligned. Too narrow a line drops
 /// the offers of options that are off first, then the other parts from the left.
@@ -156,26 +162,46 @@ pub(super) fn options(app: &App, prompt: &Prompt) -> Vec<Part> {
 
 /// The name search's options and match status.
 pub(super) fn search_status(app: &App) -> Vec<Part> {
-    let search = app.search();
-    let quiet = app.shades().ink(Ink::Quiet);
-
-    let mut parts = options(app, search.prompt());
-    let match_status = match search.prompt().query() {
-        Query::Empty => None,
-        Query::Invalid => Some(Span::styled("invalid regex", theme::ERROR)),
-        Query::Valid(_) => Some(Span::styled(
-            match search.match_count() {
-                n if !search.is_done() => format!("{} {n}", app.glyphs().pending),
-                0 => "no matches".to_owned(),
-                1 => "1 match".to_owned(),
-                n => format!("{n} matches"),
-            },
-            quiet,
-        )),
-    };
-    parts.extend(match_status.map(Part::from));
+    let mut parts = options(app, app.search().prompt());
+    let status = match_status(app, |count| match count {
+        0 => "no matches".to_owned(),
+        1 => "1 match".to_owned(),
+        n => format!("{n} matches"),
+    });
+    parts.extend(status.map(Part::from));
 
     parts
+}
+
+/// The kept search, such as `/ses 4`, its query cut so the whole takes about `width` cells; `None`
+/// when there is none or its prompt is open.
+pub(super) fn kept(app: &App, width: usize) -> Option<Line<'static>> {
+    let prompt = app.search().prompt();
+    if prompt.is_open() {
+        return None;
+    }
+    let status = match_status(app, |count| count.to_string())?;
+
+    let query = format!("{SIGIL}{}", printable(OsStr::new(prompt.text())));
+    let room = width.saturating_sub(1 + status.width()).max(LEAST_QUERY);
+    let query = cut_end(&query, room, app.glyphs().ellipsis);
+
+    Some(Line::from(vec![query.into(), Span::raw(" "), status]))
+}
+
+/// How many names match, as `word` says it once every name is checked, or why none can; `None`
+/// before a query.
+fn match_status(app: &App, word: impl Fn(usize) -> String) -> Option<Span<'static>> {
+    let search = app.search();
+    let count = search.match_count();
+    let text = match search.prompt().query() {
+        Query::Empty => return None,
+        Query::Invalid => return Some(Span::styled("invalid regex", theme::ERROR)),
+        Query::Valid(_) if search.is_done() => word(count),
+        Query::Valid(_) => format!("{} {count}", app.glyphs().pending),
+    };
+
+    Some(Span::styled(text, app.shades().ink(Ink::Quiet)))
 }
 
 impl Widget for PromptLine<'_> {

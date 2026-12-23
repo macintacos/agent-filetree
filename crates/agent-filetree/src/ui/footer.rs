@@ -1,5 +1,5 @@
-//! The footer: the help key and the counts, or the notice or the search in their place, and the
-//! corner.
+//! The footer: the help key or the kept search, and the counts, or a notice in their place, and
+//! the corner.
 
 use std::time::SystemTime;
 
@@ -34,9 +34,6 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, row: Rect, now: SystemTime)
     let used = if let Some(notice) = app.notice() {
         frame.render_widget(notice_line(app, notice, beside_icon.width), beside_icon);
         row.width.saturating_sub(1)
-    } else if app.search().is_active() {
-        draw_search(frame, app, beside_icon);
-        row.width.saturating_sub(1)
     } else {
         draw_resting(frame, app, row)
     };
@@ -52,7 +49,7 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, row: Rect, now: SystemTime)
 /// Draws the search and places a target on each of its options that a click turns on or off.
 fn draw_search(frame: &mut Frame, app: &mut App, area: Rect) {
     let line = PromptLine {
-        sigil: "/",
+        sigil: search::SIGIL,
         hint: Span::raw(""),
         prompt: app.search().prompt(),
         status: search::search_status(app),
@@ -68,16 +65,20 @@ fn draw_search(frame: &mut Frame, app: &mut App, area: Rect) {
     }
 }
 
-/// Draws the help key and as many whole counts as fit, and returns the cells they take, the blank
-/// ones after them included.
+/// Draws the kept search, or the help key without one, and as many whole counts as fit, and returns
+/// the cells they take, the blank ones after them included.
 fn draw_resting(frame: &mut Frame, app: &mut App, row: Rect) -> u16 {
     let quiet = Style::new().fg(app.shades().ink(Ink::Quiet));
     let room = usize::from(row.width.saturating_sub(1 + GAP));
-    let key = help_key(app).filter(|key| Span::raw(key.as_str()).width() <= room);
-    let key_width = key.as_deref().map_or(0, |key| Span::raw(key).width());
+    let search = search::kept(app, usize::from(row.width / 2));
+    let is_help_key = search.is_none();
+    let lead = search
+        .or_else(|| Some(Line::styled(help_key(app)?, quiet)))
+        .filter(|lead| lead.width() <= room);
+    let lead_width = lead.as_ref().map_or(0, Line::width);
 
-    let counts_start = if key.is_some() {
-        key_width + usize::from(GAP)
+    let counts_start = if lead.is_some() {
+        lead_width + usize::from(GAP)
     } else {
         0
     };
@@ -94,19 +95,19 @@ fn draw_resting(frame: &mut Frame, app: &mut App, row: Rect) -> u16 {
         }
     };
 
-    if let Some(key) = key {
+    if let Some(lead) = lead {
         let area = Rect {
-            width: saturate(key_width),
+            width: saturate(lead_width),
             ..row
         };
-        frame.render_widget(Span::styled(key, quiet), area);
+        frame.render_widget(lead, area);
         // A palette's own rows take the clicks while it is open.
-        if !app.is_palette_open() {
+        if is_help_key && !app.is_palette_open() {
             app.place_target(area, Target::Key(&HELP));
         }
     }
     if counts.width() == 0 {
-        return saturate(key_width) + u16::from(key_width > 0);
+        return saturate(lead_width) + u16::from(lead_width > 0);
     }
 
     let counts_end = saturate(counts_start + counts.width());
@@ -436,7 +437,7 @@ mod tests {
     }
 
     #[test]
-    fn an_open_search_prompt_has_the_whole_footer_and_a_kept_one_leaves_the_icon() {
+    fn an_open_search_prompt_has_the_whole_footer_and_a_kept_one_the_help_keys_place() {
         let mut app = counting();
 
         press(&mut app, "/docs");
@@ -446,7 +447,24 @@ mod tests {
         );
 
         press(&mut app, "<CR>");
-        assert_eq!(footer(&mut app, 28), "/docs                  . 0 ^");
+        assert_eq!(footer(&mut app, 28), "/docs . 0  2 marked        ^");
+    }
+
+    #[test]
+    fn a_kept_search_cuts_its_query_to_leave_the_corner_half_the_row() {
+        for (keys, width, expected) in [
+            ("/use-session<CR>", 34, "/use-session . 0"),
+            ("/use-session-refresh<CR>", 34, "/use-session~ . 0"),
+            ("/use-session-refresh<CR>", 28, "/use-sess~ . 0"),
+            ("/use-session-refresh<CR>", 13, "/use-~ . 0"),
+            ("/use-session-refresh<CR>", 12, ""),
+            ("/<C-r>(<CR>", 34, "/( invalid regex"),
+        ] {
+            let row = footer(&mut typed(keys), width);
+
+            let row = row.trim_end_matches('^').trim_end();
+            assert_eq!(row, expected, "{keys} at {width}");
+        }
     }
 
     #[test]

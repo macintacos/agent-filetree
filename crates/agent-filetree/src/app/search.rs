@@ -66,7 +66,7 @@ struct Walk {
 }
 
 impl Search {
-    /// Whether the footer shows the search: the prompt is open, or a query is kept.
+    /// Whether the prompt is open or a query is kept.
     pub fn is_active(&self) -> bool {
         self.prompt.is_open() || !self.prompt.text().is_empty()
     }

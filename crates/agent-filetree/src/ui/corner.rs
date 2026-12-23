@@ -394,6 +394,17 @@ mod tests {
     }
 
     #[test]
+    fn a_kept_search_leaves_the_words_the_rest_of_the_row() {
+        let mut app = after([command("cargo nextest run", Phase::Started)]);
+        press(&mut app, "/ses<CR>");
+
+        assert_eq!(
+            footer(&mut app, 34, 14),
+            "/ses . 0    cargo nextest - 14s  *"
+        );
+    }
+
+    #[test]
     fn a_working_agent_shows_its_icon_alone() {
         let mut app = after([command("cargo test", Phase::Started)]);
 
