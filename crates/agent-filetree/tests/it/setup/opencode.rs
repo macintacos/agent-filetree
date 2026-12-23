@@ -202,22 +202,49 @@ fn a_symlink_to_a_missing_file_is_left_alone() {
 }
 
 #[test]
-fn a_private_config_stays_private() {
+fn a_config_keeps_its_mode() {
+    for expected in [0o600, 0o664] {
+        let machine = machine();
+        machine.write_config("cli.json", "{}");
+        fs::set_permissions(
+            machine.config("cli.json"),
+            fs::Permissions::from_mode(expected),
+        )
+        .unwrap();
+
+        machine.setup("\n\n\n").result.unwrap();
+
+        let mode = fs::metadata(machine.config("cli.json"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, expected, "{mode:o}, not {expected:o}");
+    }
+}
+
+#[test]
+fn guards_are_registered_when_the_reporters_file_cannot_be_written() {
     let machine = machine();
-    machine.write_config("cli.json", "{}");
-    fs::set_permissions(
-        machine.config("cli.json"),
-        fs::Permissions::from_mode(0o600),
-    )
-    .unwrap();
+    let folder = machine.path("read-only");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("cli.json"), "{}").unwrap();
+    fs::create_dir_all(machine.path("config")).unwrap();
+    symlink(folder.join("cli.json"), machine.config("cli.json")).unwrap();
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
 
-    machine.setup("\n\n\n").result.unwrap();
+    let ran = machine.setup("\n\n\n");
+    // The temp folder can't be deleted while this one is read-only.
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
 
-    let mode = fs::metadata(machine.config("cli.json"))
-        .unwrap()
-        .permissions()
-        .mode();
-    assert_eq!(mode & 0o777, 0o600);
+    let error = ran.error();
+    assert!(error.contains("cli.json"), "{error}");
+    assert_eq!(
+        parsed(&machine, "opencode.json"),
+        json!({ "plugins": [GUARDS] })
+    );
+    let screen = &ran.screen;
+    assert!(screen.contains("Restart the OpenCode service"), "{screen}");
+    assert!(!screen.contains("Start a new OpenCode TUI"), "{screen}");
 }
 
 #[test]

@@ -16,7 +16,11 @@ mod claude;
 mod opencode;
 
 const REPO: &str = "macintacos/agent-filetree";
-const REPO_URL: &str = "https://github.com/macintacos/agent-filetree";
+
+/// The Git tag of `version`'s release, which every plugin installs from.
+fn tag(version: &str) -> String {
+    format!("v{version}")
+}
 
 /// What `setup` reads from its surroundings.
 #[derive(Debug)]
@@ -98,6 +102,13 @@ enum DefaultAnswer {
     No,
 }
 
+/// Whether the file tree opens when an agent starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AutoOpen {
+    On,
+    Off,
+}
+
 impl Terminal<'_> {
     /// Asks `question` until the answer is yes or no.
     fn ask(&mut self, question: &str, default: DefaultAnswer) -> anyhow::Result<bool> {
@@ -129,7 +140,7 @@ impl Terminal<'_> {
 /// # Errors
 ///
 /// When a check fails, no agent is on `PATH`, the input ends early, or an agent couldn't be set
-/// up. Only the last can follow a change, since one agent failing doesn't stop the other.
+/// up. Only the last can leave changes behind, because the other agent is still set up.
 pub fn run(env: &Env, command: RunCommand, terminal: &mut Terminal) -> anyhow::Result<()> {
     let version = &env.version;
     writeln!(terminal.output, "agent-filetree {version}\n")?;
@@ -142,20 +153,16 @@ pub fn run(env: &Env, command: RunCommand, terminal: &mut Terminal) -> anyhow::R
     check_release(version, command)?;
     let agents = report_programs(env, terminal.output)?;
 
-    let mut failures = Vec::new();
+    let mut failures = Failures::default();
     let mut opencode = None;
     if agents.opencode {
-        match opencode::read(env.opencode_config.as_deref(), version) {
-            Ok(plugins) => opencode = Some(plugins),
-            Err(e) => failures.push(e.context("OpenCode")),
-        }
+        let read = opencode::read(env.opencode_config.as_deref(), version);
+        opencode = failures.keep_skipped(OPENCODE, read, terminal.output)?;
     }
     let mut claude = None;
     if agents.claude {
-        match claude::read(env.claude_config.as_deref(), command) {
-            Ok(plugin) => claude = Some(plugin),
-            Err(e) => failures.push(e.context("Claude Code")),
-        }
+        let read = claude::read(env.claude_config.as_deref(), command);
+        claude = failures.keep_skipped(CLAUDE_CODE, read, terminal.output)?;
     }
 
     let opencode = match opencode {
@@ -168,37 +175,65 @@ pub fn run(env: &Env, command: RunCommand, terminal: &mut Terminal) -> anyhow::R
     };
     let takes_auto_open = opencode.iter().any(opencode::Plugin::takes_auto_open)
         || claude.as_ref().is_some_and(claude::Plugin::takes_auto_open);
-    let auto_open = takes_auto_open
+    let auto_open = if takes_auto_open
         && terminal.ask(
             "Open the file tree when an agent starts?",
             DefaultAnswer::No,
-        )?;
+        )? {
+        AutoOpen::On
+    } else {
+        AutoOpen::Off
+    };
 
     writeln!(terminal.output)?;
     let mut next = Vec::new();
-    if let Err(e) = opencode::apply(&opencode, auto_open, &mut next, terminal.output) {
-        failures.push(e.context("OpenCode"));
+    for plugin in &opencode {
+        next.extend(failures.keep(OPENCODE, plugin.apply(auto_open, terminal.output)));
     }
     if let Some(plugin) = claude {
-        let install = claude::Install {
-            version,
-            auto_open: auto_open && plugin.takes_auto_open(),
-        };
-        if let Err(e) = plugin.apply(install, command, &mut next, terminal.output) {
-            failures.push(e.context("Claude Code"));
-        }
-    }
-
-    if failures.is_empty() {
-        return Ok(report_next(&next, terminal.output)?);
+        let install = claude::Install { version, auto_open };
+        let applied = plugin.apply(install, command, terminal.output);
+        next.extend(failures.keep(CLAUDE_CODE, applied));
     }
 
     // A failed half may have changed something, so only its error can say what.
-    if !next.is_empty() {
+    if failures.0.is_empty() || !next.is_empty() {
         report_next(&next, terminal.output)?;
     }
-    let failures: Vec<_> = failures.iter().map(|e| format!("{e:#}")).collect();
-    anyhow::bail!(failures.join("\n"))
+    anyhow::ensure!(failures.0.is_empty(), failures.0.join("\n"));
+
+    Ok(())
+}
+
+const OPENCODE: &str = "OpenCode";
+const CLAUDE_CODE: &str = "Claude Code";
+
+/// What went wrong for each agent, since one agent failing doesn't stop the other.
+#[derive(Debug, Default)]
+struct Failures(Vec<String>);
+
+impl Failures {
+    /// `result`'s value, or `None` with its error kept under `agent`'s name.
+    fn keep<T>(&mut self, agent: &'static str, result: anyhow::Result<T>) -> Option<T> {
+        result
+            .map_err(|e| self.0.push(format!("{:#}", e.context(agent))))
+            .ok()
+    }
+
+    /// [`Self::keep`] for an agent that can't be set up at all, which `output` says at once,
+    /// because a question left unanswered ends `setup` before it reports what it kept.
+    fn keep_skipped<T>(
+        &mut self,
+        agent: &'static str,
+        read: anyhow::Result<T>,
+        output: &mut dyn Write,
+    ) -> io::Result<Option<T>> {
+        if let Err(e) = &read {
+            writeln!(output, "Skipping {agent}: {e:#}\n")?;
+        }
+
+        Ok(self.keep(agent, read))
+    }
 }
 
 /// Checks that agents will run this version of `agent-filetree`: the first one on `PATH`.
@@ -255,9 +290,13 @@ fn folder_for_path(exe: &Path) -> PathBuf {
     let folder = exe.parent().unwrap_or(exe);
     let latest = folder.with_file_name("latest");
 
-    let is_exe = fs::canonicalize(latest.join("agent-filetree"))
+    let latest_holds_exe = fs::canonicalize(latest.join("agent-filetree"))
         .is_ok_and(|real| fs::canonicalize(exe).is_ok_and(|exe| exe == real));
-    if is_exe { latest } else { folder.to_owned() }
+    if latest_holds_exe {
+        latest
+    } else {
+        folder.to_owned()
+    }
 }
 
 /// Checks that GitHub has the tag the plugins install from.
@@ -267,8 +306,8 @@ fn check_release(version: &str, command: RunCommand) -> anyhow::Result<()> {
         &[
             "ls-remote",
             "--exit-code",
-            &format!("{REPO_URL}.git"),
-            &format!("refs/tags/v{version}"),
+            &format!("https://github.com/{REPO}.git"),
+            &format!("refs/tags/{}", tag(version)),
         ],
     )
     .context("running git to look for the release")?;
@@ -278,7 +317,8 @@ fn check_release(version: &str, command: RunCommand) -> anyhow::Result<()> {
         Some(0) => Ok(()),
         Some(2) => anyhow::bail!(
             "v{version} isn't released, so there is no tag to install the plugins from.\n\
-             To register them from a clone instead, see\n  {REPO_URL}#register-the-plugins"
+             To register them from a clone instead, see\n  \
+             https://github.com/{REPO}#register-the-plugins"
         ),
         _ => anyhow::bail!(
             "couldn't reach GitHub to look for v{version}. git said:\n{}",
@@ -288,6 +328,7 @@ fn check_release(version: &str, command: RunCommand) -> anyhow::Result<()> {
 }
 
 /// Which agents are on `PATH`.
+#[derive(Debug)]
 struct Agents {
     opencode: bool,
     claude: bool,

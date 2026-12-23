@@ -767,7 +767,9 @@ can't move an entry to another version or set its options. It edits through
 `claude plugin` instead, because those commands can install from a tag and set options.
 They have no way to move a plugin to another tag except removing the marketplace, which
 deletes the plugin's options, so it reads them from `settings.json` first, passes them
-back to the install, and checks afterwards that Claude Code stored them.
+back to the install, and checks afterwards that Claude Code stored them. Before it moves a
+plugin that has saved options or is disabled, it prints the `claude plugin` commands that
+finish the move by hand, because an interrupted run would otherwise lose the options.
 
 ## Internal CLI: `crates/xtask`
 

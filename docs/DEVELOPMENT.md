@@ -270,8 +270,9 @@ plugin describes. The companion reads both through `focus::follow_pane`, and
 TypeScript sides.
 
 The guards plugin is a server plugin. To install it at user level, add its directory to
-the `plugins` list in `${XDG_CONFIG_HOME:-~/.config}/opencode/opencode.jsonc`. The private
-server loads it from its own `opencode.jsonc` the same way.
+the `plugins` list in the global `opencode.json` or `opencode.jsonc`, under
+`${XDG_CONFIG_HOME:-~/.config}/opencode/`. The private server loads it from its own
+`opencode.jsonc` the same way.
 
 To check the Claude Code plugin by hand without touching your Claude Code configuration,
 run `try tui -t claude` (§ Try it) in a Rex pane with a throwaway config directory, seeded

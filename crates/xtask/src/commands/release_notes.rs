@@ -6,7 +6,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use anyhow::{Context, bail, ensure};
-use pulldown_cmark::{Event, HeadingLevel, Parser, Tag, TagEnd};
+use pulldown_cmark::{Event, HeadingLevel, Parser, Tag};
 use serde_json::Value;
 
 /// The workspace's version, which every crate inherits.
@@ -60,34 +60,20 @@ fn check_plugin(version: &str, manifest: &str) -> anyhow::Result<()> {
 
 /// The Markdown under `changelog`'s `## <version>` heading, up to the next `#` or `##` heading.
 fn section<'a>(changelog: &'a str, version: &str) -> anyhow::Result<&'a str> {
-    let mut heading = String::new();
-    let mut in_heading = false;
-    let mut start = None;
-    let mut end = changelog.len();
+    let mut headings = Parser::new(changelog)
+        .into_offset_iter()
+        .filter_map(|(event, range)| match event {
+            Event::Start(Tag::Heading { level, .. }) if level <= HeadingLevel::H2 => Some(range),
+            _ => None,
+        });
 
-    for (event, range) in Parser::new(changelog).into_offset_iter() {
-        match event {
-            Event::Start(Tag::Heading { level, .. }) => {
-                if start.is_some() && level <= HeadingLevel::H2 {
-                    end = range.start;
-                    break;
-                }
-                heading.clear();
-                in_heading = true;
-            }
-            Event::Text(text) if in_heading => heading.push_str(&text),
-            Event::End(TagEnd::Heading(level)) => {
-                in_heading = false;
-                if start.is_none() && level == HeadingLevel::H2 && heading == version {
-                    start = Some(range.end);
-                }
-            }
-            _ => {}
-        }
-    }
+    let wanted = format!("## {version}");
+    let start = headings
+        .find(|heading| changelog[heading.clone()].trim_end() == wanted)
+        .with_context(|| format!("{CHANGELOG} has no `{wanted}` section; add one"))?
+        .end;
+    let end = headings.next().map_or(changelog.len(), |next| next.start);
 
-    let start =
-        start.with_context(|| format!("{CHANGELOG} has no `## {version}` section; add one"))?;
     let notes = changelog[start..end].trim();
     ensure!(
         !notes.is_empty(),

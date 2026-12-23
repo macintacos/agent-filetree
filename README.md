@@ -223,7 +223,9 @@ hand, run these inside Claude Code:
 
 To move an installed plugin to another version, use `agent-filetree setup`: Claude Code
 needs the old marketplace removed first, which deletes the plugin's options, and `setup`
-restores them.
+restores them. Before it moves a plugin that has saved options or is disabled, `setup`
+prints the `claude plugin` commands that finish the move by hand, in case it is
+interrupted.
 
 Its hooks run `agent-filetree hook`, so `agent-filetree` must be on the `PATH` Claude Code
 starts with.

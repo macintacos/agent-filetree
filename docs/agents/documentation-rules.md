@@ -113,7 +113,7 @@ change with it. Its pointer file says when and how to edit it.
   runs. A change to `.github/workflows/release.yml` or `xtask release-notes` changes it. A
   new or renamed mise task changes it, the `## Verifying changes` list in `AGENTS.md`,
   `CONTRIBUTING.md` § Everyday tasks when the task is one, and `README.md` when it is
-  `build` or `try`. See [development](references/development.md).
+  `try`. See [development](references/development.md).
 - **`docs/config.md`**: the config file reference, read by users tuning the companion and
   by agents adding a setting or key action. It holds every section, key and default, and
   the key notation, and the Claude Code plugin's options. A feature that adds a config key

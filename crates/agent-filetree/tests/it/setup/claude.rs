@@ -358,6 +358,78 @@ fn a_failed_add_after_a_removal_gives_the_commands_to_finish_with() {
 }
 
 #[test]
+fn a_failed_removal_gives_the_commands_to_finish_with() {
+    let machine = installed("v0.0.9", "0.0.9");
+    machine.claude.borrow_mut().failing = Some("marketplace remove");
+    store(&machine.path("claude"), Some(all_options()));
+
+    let error = machine.setup("\n").error();
+
+    assert!(error.contains("Claude Code's own reason"), "{error}");
+    for command in [REMOVE, ADD_BY_HAND, ALL_OPTIONS_BY_HAND] {
+        assert!(error.contains(&format!("\n  {command}")), "{error}");
+    }
+}
+
+/// The removal fails here, so all that is on screen was printed before anything changed.
+#[test]
+fn a_move_shows_the_commands_to_finish_with_before_the_first_change() {
+    let with_options = installed("v0.0.9", "0.0.9");
+    store(&with_options.path("claude"), Some(all_options()));
+    let disabled = installed("v0.0.9", "0.0.9");
+    disabled.claude.borrow_mut().plugin.as_mut().unwrap()["enabled"] = false.into();
+
+    for (machine, last) in [(with_options, ALL_OPTIONS_BY_HAND), (disabled, DISABLE)] {
+        machine.claude.borrow_mut().failing = Some("marketplace remove");
+
+        let screen = machine.setup("\n").screen;
+
+        for command in [REMOVE, ADD_BY_HAND, last] {
+            assert!(screen.contains(&format!("\n  {command}\n")), "{screen}");
+        }
+    }
+}
+
+#[test]
+fn a_first_install_shows_no_commands_to_finish_with() {
+    let ran = machine().setup("\ny\n");
+
+    ran.result.as_ref().unwrap();
+    assert!(!ran.screen.contains(ADD_BY_HAND), "{}", ran.screen);
+}
+
+#[test]
+fn a_no_to_opening_the_tree_replaces_a_saved_yes() {
+    let machine = machine();
+    store(&machine.path("claude"), Some(json!({ "autoOpen": true })));
+
+    let ran = machine.setup("y\nn\n");
+
+    ran.result.as_ref().unwrap();
+    assert_eq!(stored(&machine), json!({ "autoOpen": false }));
+}
+
+#[test]
+fn a_listing_that_does_not_say_if_the_plugin_is_enabled_changes_nothing() {
+    let machine = installed("v0.0.9", "0.0.9");
+    machine
+        .claude
+        .borrow_mut()
+        .plugin
+        .as_mut()
+        .and_then(Value::as_object_mut)
+        .unwrap()
+        .remove("enabled");
+
+    let ran = machine.setup("\n");
+
+    let error = ran.error();
+    assert!(error.contains("claude plugin list --json"), "{error}");
+    assert!(error.contains("enabled"), "{error}");
+    assert_only_read(&ran.commands);
+}
+
+#[test]
 fn a_plugin_that_was_disabled_is_disabled_again_by_hand_too() {
     let machine = installed("v0.0.9", "0.0.9");
     {
@@ -423,6 +495,20 @@ fn opencode_failing_does_not_stop_claude_code() {
     let error = ran.error();
     assert!(error.contains("OpenCode: "), "{error}");
     assert_eq!(changes(&ran.commands), [ADD, INSTALL]);
+}
+
+#[test]
+fn a_skipped_agent_is_named_before_the_first_question() {
+    let machine = Machine::with(&["rex", "opencode", "claude"]);
+    machine.write_config("cli.json", "{ \"plugins\": [");
+
+    let ran = machine.setup("");
+
+    assert!(ran.error().contains("nothing changed"));
+    let (before, _) = ran.screen.split_once("[Y/n]").unwrap();
+    let file = machine.config("cli.json");
+    assert!(before.contains("OpenCode: "), "{before}");
+    assert!(before.contains(file.to_str().unwrap()), "{before}");
 }
 
 #[test]

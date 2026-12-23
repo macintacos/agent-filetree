@@ -6,10 +6,10 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
-use jsonc_parser::cst::{CstArray, CstInputValue, CstNode, CstRootNode};
+use jsonc_parser::cst::{CstArray, CstInputValue, CstNode, CstRootNode, CstStringLit};
 use jsonc_parser::{ParseOptions, json};
 
-use super::{DefaultAnswer, REPO, Terminal};
+use super::{AutoOpen, DefaultAnswer, REPO, Terminal, tag};
 
 /// What sets one `OpenCode` plugin apart from the other.
 #[derive(Debug)]
@@ -51,7 +51,7 @@ pub struct Plugin {
 impl Plugin {
     fn at_tag(kind: Kind, version: &str, (file, package): (PathBuf, Option<String>)) -> Self {
         Self {
-            spec: format!("github:{REPO}#v{version}::path:{}", kind.dir),
+            spec: format!("github:{REPO}#{}::path:{}", tag(version), kind.dir),
             kind,
             file,
             package,
@@ -84,12 +84,32 @@ impl Plugin {
         terminal.ask(&question, DefaultAnswer::Yes)
     }
 
-    fn register(&self, auto_open: bool) -> anyhow::Result<()> {
+    /// Registers this plugin, and returns what the user does to load it.
+    pub fn apply(
+        &self,
+        auto_open: AutoOpen,
+        output: &mut dyn Write,
+    ) -> anyhow::Result<&'static str> {
+        let auto_open = if self.takes_auto_open() {
+            auto_open
+        } else {
+            AutoOpen::Off
+        };
+        let (name, file) = (self.kind.name, self.file.display());
+
         // Read again, so an edit made while setup was asking isn't lost.
         read_text(&self.file)
             .and_then(|text| register(&text, self.kind.dir, &self.spec, auto_open))
             .and_then(|text| Ok(replace(&self.file, &text)?))
-            .with_context(|| format!("changing {}", self.file.display()))
+            .with_context(|| format!("changing {file}"))?;
+
+        if self.package.is_some() {
+            writeln!(output, "Moved {name} to {} in {file}", self.spec)?;
+        } else {
+            writeln!(output, "Added {name} to {file}")?;
+        }
+
+        Ok(self.kind.next_step)
     }
 }
 
@@ -129,28 +149,6 @@ impl Plugins {
 
         Ok(accepted)
     }
-}
-
-/// Registers each of `plugins`, adding to `next` what the user does to load it.
-pub fn apply(
-    plugins: &[Plugin],
-    auto_open: bool,
-    next: &mut Vec<&'static str>,
-    output: &mut dyn Write,
-) -> anyhow::Result<()> {
-    for plugin in plugins {
-        plugin.register(auto_open && plugin.takes_auto_open())?;
-        next.push(plugin.kind.next_step);
-
-        let (name, file) = (plugin.kind.name, plugin.file.display());
-        if plugin.package.is_some() {
-            writeln!(output, "Moved {name} to {} in {file}", plugin.spec)?;
-        } else {
-            writeln!(output, "Added {name} to {file}")?;
-        }
-    }
-
-    Ok(())
 }
 
 /// The file that lists the guards plugin and the package it names, or the file to add it to.
@@ -193,35 +191,32 @@ fn replace(file: &Path, text: &str) -> io::Result<()> {
     }
 
     let target = fs::canonicalize(file)?;
-    let mode = fs::metadata(&target)?.permissions().mode() & 0o777;
+    let permissions = fs::metadata(&target)?.permissions();
+    crate::write_atomic_mode(&target, text.as_bytes(), permissions.mode() & 0o777)?;
 
-    crate::write_atomic_mode(&target, text.as_bytes(), mode)
+    // The umask can take bits off the mode a file is created with.
+    fs::set_permissions(&target, permissions)
 }
 
 /// The package that `text`'s `plugins` loads the plugin at `dir` from, or `None` when it isn't
 /// listed.
-pub fn registered(text: &str, dir: &str) -> anyhow::Result<Option<String>> {
+fn registered(text: &str, dir: &str) -> anyhow::Result<Option<String>> {
     let root = CstRootNode::parse(text, &ParseOptions::default())?;
     Ok(find(&plugins(&root)?, dir)?.map(|(_, package)| package))
 }
 
 /// `text` with the plugin at `dir` loaded from `spec`: its entry's package replaced, keeping
 /// the entry's options, or a new entry appended.
-pub fn register(text: &str, dir: &str, spec: &str, auto_open: bool) -> anyhow::Result<String> {
+fn register(text: &str, dir: &str, spec: &str, auto_open: AutoOpen) -> anyhow::Result<String> {
     let root = CstRootNode::parse(text, &ParseOptions::default())?;
     let plugins = plugins(&root)?;
     let spec_value = CstInputValue::from(spec);
 
     match find(&plugins, dir)? {
-        Some((entry, _)) => match entry.as_object().and_then(|object| object.get("package")) {
-            Some(package) => package.set_value(spec_value),
-            None => {
-                if let Some(string) = entry.as_string_lit() {
-                    string.replace_with(spec_value);
-                }
-            }
-        },
-        None if auto_open => {
+        Some((name, _)) => {
+            name.replace_with(spec_value);
+        }
+        None if auto_open == AutoOpen::On => {
             plugins.append(json!({ "package": spec, "options": { "autoOpen": true } }));
         }
         None => {
@@ -239,12 +234,13 @@ fn plugins(root: &CstRootNode) -> anyhow::Result<CstArray> {
         .context("`plugins` isn't a list")
 }
 
-/// The one entry that loads the plugin at `dir`, with the package it names.
-fn find(plugins: &CstArray, dir: &str) -> anyhow::Result<Option<(CstNode, String)>> {
-    let mut found = plugins.elements().into_iter().filter_map(|entry| {
-        let package = package(&entry)?;
-        loads(&package, dir).then_some((entry, package))
-    });
+/// The [`package`] of the one entry that loads the plugin at `dir`.
+fn find(plugins: &CstArray, dir: &str) -> anyhow::Result<Option<(CstStringLit, String)>> {
+    let mut found = plugins
+        .elements()
+        .into_iter()
+        .filter_map(package)
+        .filter(|(_, package)| loads(package, dir));
     let first = found.next();
     anyhow::ensure!(
         found.next().is_none(),
@@ -254,13 +250,17 @@ fn find(plugins: &CstArray, dir: &str) -> anyhow::Result<Option<(CstNode, String
     Ok(first)
 }
 
-/// The package an entry of `plugins` names, whether it is a string or an object.
-fn package(entry: &CstNode) -> Option<String> {
+/// The package an entry of `plugins` names, as the file holds it and decoded. The entry is a
+/// string or an object.
+fn package(entry: CstNode) -> Option<(CstStringLit, String)> {
     let name = match entry.as_object() {
         Some(object) => object.get("package")?.value()?,
-        None => entry.clone(),
-    };
-    name.as_string_lit()?.decoded_value().ok()
+        None => entry,
+    }
+    .as_string_lit()?;
+    let decoded = name.decoded_value().ok()?;
+
+    Some((name, decoded))
 }
 
 /// Whether `package` loads this repo's plugin at `dir`, from Git at any ref or from a clone.
@@ -278,7 +278,6 @@ fn loads(package: &str, dir: &str) -> bool {
 mod tests {
     use super::*;
 
-    const REPORTER: &str = "plugins/opencode/reporter";
     const TAGGED: &str = "github:macintacos/agent-filetree#v0.1.0::path:plugins/opencode/reporter";
 
     fn listing(package: &str) -> String {
@@ -296,7 +295,9 @@ mod tests {
             "/srv/clone/plugins/opencode/reporter/",
         ] {
             assert_eq!(
-                registered(&listing(package), REPORTER).unwrap().as_deref(),
+                registered(&listing(package), REPORTER.dir)
+                    .unwrap()
+                    .as_deref(),
                 Some(package)
             );
         }
@@ -310,7 +311,7 @@ mod tests {
             "/srv/clone/plugins/opencode/guards",
             "some-npm-package",
         ] {
-            assert_eq!(registered(&listing(package), REPORTER).unwrap(), None);
+            assert_eq!(registered(&listing(package), REPORTER.dir).unwrap(), None);
         }
     }
 
@@ -319,7 +320,7 @@ mod tests {
         let text = format!(r#"{{ "plugins": [{{ "package": "{TAGGED}", "options": {{}} }}] }}"#);
 
         assert_eq!(
-            registered(&text, REPORTER).unwrap().as_deref(),
+            registered(&text, REPORTER.dir).unwrap().as_deref(),
             Some(TAGGED)
         );
     }
@@ -329,14 +330,23 @@ mod tests {
         let twice = format!(r#"{{ "plugins": ["{TAGGED}", "/srv/plugins/opencode/reporter"] }}"#);
 
         for text in ["{ \"plugins\": [", "[]", r#"{ "plugins": {} }"#, &twice] {
-            assert!(registered(text, REPORTER).is_err(), "{text}");
-            assert!(register(text, REPORTER, TAGGED, false).is_err(), "{text}");
+            assert!(registered(text, REPORTER.dir).is_err(), "{text}");
+            assert!(
+                register(text, REPORTER.dir, TAGGED, AutoOpen::Off).is_err(),
+                "{text}"
+            );
         }
     }
 
     #[test]
     fn a_new_entry_joins_the_ones_already_there() {
-        let text = register(&listing("some-npm-package"), REPORTER, TAGGED, false).unwrap();
+        let text = register(
+            &listing("some-npm-package"),
+            REPORTER.dir,
+            TAGGED,
+            AutoOpen::Off,
+        )
+        .unwrap();
 
         let value: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(

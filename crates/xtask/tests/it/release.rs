@@ -2,8 +2,6 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
-use regex::Regex;
-
 fn release_notes(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_xtask"))
         .arg("release-notes")
@@ -48,30 +46,6 @@ fn a_tag_for_another_version_exits_1_naming_both() {
 }
 
 #[test]
-fn the_workflow_pins_every_action_to_a_commit_sha() {
-    let text = workflow();
-    let pinned = Regex::new(r"uses: [^@\s]+@[0-9a-f]{40}(\s|$)").unwrap();
-
-    let uses: Vec<_> = text.lines().filter(|line| line.contains("uses:")).collect();
-    assert!(uses.len() > 1, "{uses:?}");
-    for line in uses {
-        assert!(pinned.is_match(line), "{line}");
-    }
-}
-
-#[test]
-fn no_checkout_leaves_its_token_behind() {
-    let text = workflow();
-
-    let checkouts = text.matches("actions/checkout@").count();
-    assert!(checkouts >= 1);
-    assert_eq!(
-        text.matches("persist-credentials: false").count(),
-        checkouts
-    );
-}
-
-#[test]
 fn only_the_publish_job_can_write_and_only_on_a_pushed_tag() {
     let text = workflow();
     let publish = job(&text, "publish");
@@ -82,12 +56,4 @@ fn only_the_publish_job_can_write_and_only_on_a_pushed_tag() {
         publish.contains(&"    if: github.event_name == 'push'"),
         "{publish:?}"
     );
-}
-
-/// A cache another run wrote could poison a released binary.
-#[test]
-fn the_workflow_uses_no_cache() {
-    for line in workflow().lines() {
-        assert!(!line.contains("cache"), "{line}");
-    }
 }

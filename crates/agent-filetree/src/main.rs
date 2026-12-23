@@ -109,6 +109,9 @@ fn setup() -> anyhow::Result<()> {
                 .args(args)
                 // git asks for a login on the terminal itself, not stdin.
                 .env("GIT_TERMINAL_PROMPT", "0")
+                // Without a limit, git waits forever on a server that stops answering.
+                .env("GIT_HTTP_LOW_SPEED_LIMIT", "1")
+                .env("GIT_HTTP_LOW_SPEED_TIME", "30")
                 .stdin(Stdio::null())
                 .output()
         },

@@ -3,9 +3,9 @@
 `agent-filetree setup` registers each plugin from the Git tag of the binary that runs it,
 so `setup` always leaves them at the binary's version. The Claude Code plugin runs
 `agent-filetree hook` before every tool call and blocks the call when that fails, so a
-plugin newer than its binary can block every call. Upgrading therefore takes two steps:
-upgrade the binary, then run `setup` again to move the plugins to its tag. Between them
-the plugins are older than the binary, never newer.
+plugin newer than its binary can block every call. Upgrading therefore takes two steps,
+the binary first and then `setup`, so between them the plugins are older than the binary,
+never newer.
 
 ## Considered Options
 

@@ -11,9 +11,10 @@ the companion without `--service-file`, so it always follows your own service, a
 ## Before you start
 
 - From a checkout of the branch you're checking, run `mise run build`, and point both
-  plugin entries (`cli.json`'s reporter, `opencode.jsonc`'s guards plugin) at that
-  checkout's `plugins/opencode/` directories, as the README's From a clone section shows.
-  Restart your OpenCode service so it loads that guards plugin.
+  plugin entries (the reporter in `cli.json`, the guards plugin in `opencode.json` or
+  `opencode.jsonc`) at that checkout's `plugins/opencode/` directories, as the README's
+  From a clone section shows. Restart your OpenCode service so it loads that guards
+  plugin.
 - Set the reporter's `autoOpen` option to `true`, as the README shows.
 - Leave `[editor] command` at its default, `nvim`.
 - Work in a Rex pane, because the companion opens in a Rex split. Outside Rex, `/filetree`
