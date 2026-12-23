@@ -133,7 +133,7 @@ mod tests {
     use crate::app::preview::tests::{answer, diff_of};
     use crate::app::shimmer::tests::{hear, touch};
     use crate::app::tests::{app, app_with_tree, feed};
-    use crate::test_fs::{self, MemFs, NOW_MS, ROOT};
+    use crate::test_fs::{self, Folders, MemFs, NOW_MS, ROOT};
 
     const CALL: &str = "call_commit";
 
@@ -338,6 +338,22 @@ mod tests {
 
         feed(&mut app, "G", &fs);
         assert!(app.is_animating(at(0)));
+    }
+
+    #[test]
+    fn a_pane_where_nothing_was_touched_for_a_while_looks_at_no_row_for_a_light() {
+        let mut app = app();
+        app.set_viewport(20);
+        touch(&mut app, commit(vec![Path::new(ROOT).join("README.md")]));
+        app.advance(at(0), &test_fs::fixture_fs());
+        // Of a node that only a larger tree has, so looking at one of these panics.
+        let unknown = *test_fs::synthetic_tree(Folders::Open)
+            .visible_rows()
+            .last()
+            .unwrap();
+        app.rows = vec![unknown; 20];
+
+        assert!(!app.is_animating(at(120_000)));
     }
 
     #[test]

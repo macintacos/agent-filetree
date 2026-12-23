@@ -317,8 +317,6 @@ impl App {
 
     // ponytail: scans the shown family's touches under the root each turn of the loop; keep a
     // newest-touch time in the store if a family's touched files ever make that slow.
-    // ponytail: a quick call's frames run on for as long as the longest name on its path would
-    // take, past the shorter or cut one a row shows; time the drawn row if those matter.
     /// Those of `touches` under the root, other than on the root itself, that still light a row at
     /// `now`.
     pub(super) fn lit_touches<'a>(
@@ -326,13 +324,7 @@ impl App {
         touches: &'a ShownTouches<'a>,
         now: SystemTime,
     ) -> impl Iterator<Item = &'a Touch> {
-        // Told apart by their ends alone, a long session's thousands of old touches cost a frame
-        // next to nothing.
-        let oldest = epoch_millis(now).saturating_sub(LONGEST_LIGHT_MS);
-
-        in_root(touches.rows, self.root())
-            .flat_map(|(path, row)| row.iter().map(move |touch| (path, touch)))
-            .filter(move |(_, touch)| touch.ended_at() >= oldest)
+        late_touches(touches, self.root(), now)
             // The root has no row to light.
             .filter(|(path, _)| path.as_path() != self.root())
             .filter(move |&(path, touch)| {
@@ -343,6 +335,8 @@ impl App {
             .filter(|touch| touches.shows(touch) && !touches.is_denied(touch))
     }
 
+    // ponytail: the frames for a cut name run on for as long as the whole one would take; time the
+    // drawn row if those matter.
     /// Whether a touch lights a row on screen at `now`, or is about to.
     pub(super) fn any_lit(&self, now: SystemTime) -> bool {
         if !self.is_shimmer_on() || self.is_page_covering() {
@@ -351,6 +345,9 @@ impl App {
         let Some(touches) = self.shown_touches() else {
             return false;
         };
+        if late_touches(&touches, self.root(), now).next().is_none() {
+            return false;
+        }
 
         self.rows_on_screen().any(|row| {
             let (node, path) = (self.tree.node(row.id), self.tree.path(row.id));
@@ -476,6 +473,20 @@ impl App {
 /// Whether `path` is below `folder`.
 fn is_inside(path: Option<&Path>, folder: &Path) -> bool {
     path.is_some_and(|path| path != folder && path.starts_with(folder))
+}
+
+/// Those of `touches` under `root` late enough that their light can still be on at `now`. Told by
+/// their ends alone, so the thousands of old ones in a long session cost a frame next to nothing.
+fn late_touches<'a>(
+    touches: &'a ShownTouches<'a>,
+    root: &'a Path,
+    now: SystemTime,
+) -> impl Iterator<Item = (&'a PathBuf, &'a Touch)> {
+    let oldest = epoch_millis(now).saturating_sub(LONGEST_LIGHT_MS);
+
+    in_root(touches.rows, root)
+        .flat_map(|(path, row)| row.iter().map(move |touch| (path, touch)))
+        .filter(move |(_, touch)| touch.ended_at() >= oldest)
 }
 
 /// The `touches` under `root`, which sort together.
