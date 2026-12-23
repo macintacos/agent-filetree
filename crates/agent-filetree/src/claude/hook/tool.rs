@@ -134,7 +134,7 @@ impl<'a> Call<'a> {
             Tool::Read | Tool::Edit | Tool::Write | Tool::NotebookEdit => input["file_path"]
                 .as_str()
                 .or_else(|| input["notebook_path"].as_str())
-                .map(|path| self.payload.cwd.join(path))
+                .map(|path| shell::join_normalized(&self.payload.cwd, path))
                 .into_iter()
                 .collect(),
             Tool::Glob | Tool::Grep => vec![self.search_root()],
@@ -145,12 +145,8 @@ impl<'a> Call<'a> {
     /// The folder a Glob or Grep searches: its `path` input against `cwd`, else `cwd`, with `.`
     /// and `..` folded without touching the filesystem.
     fn search_root(&self) -> PathBuf {
-        let cwd = &self.payload.cwd;
-        let root = self.payload.tool_input["path"]
-            .as_str()
-            .map_or_else(|| cwd.clone(), |path| cwd.join(path));
-
-        shell::normalize(&root)
+        let path = self.payload.tool_input["path"].as_str();
+        shell::join_normalized(&self.payload.cwd, path.unwrap_or_default())
     }
 
     fn found_paths(&self) -> Vec<PathBuf> {
@@ -168,7 +164,7 @@ impl<'a> Call<'a> {
 
         found
             .into_iter()
-            .map(|file| search_root.join(file))
+            .map(|file| shell::join_normalized(&search_root, file))
             .collect()
     }
 }

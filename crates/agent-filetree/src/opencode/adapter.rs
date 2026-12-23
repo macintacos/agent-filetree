@@ -389,25 +389,24 @@ fn kind(tool: Tool, subs: &[SubCommand]) -> Kind {
     }
 }
 
+/// The paths a call's input names, folded because the tree and the feed compare paths by
+/// component.
 fn input_paths(call: &Call, dir: &Path) -> Vec<PathBuf> {
     match call.tool {
         Tool::Read | Tool::Write | Tool::Edit => call.input["path"]
             .as_str()
-            .map(|path| dir.join(path))
+            .map(|path| shell::join_normalized(dir, path))
             .into_iter()
             .collect(),
         Tool::Patch => patch_text(&call.input)
             .lines()
             .filter_map(patch_header)
-            .map(|(_, path)| dir.join(path))
+            .map(|(_, path)| shell::join_normalized(dir, path))
             .collect(),
-        // Folded: `in_root` compares components, so an unfolded `<dir>/../x` would count as
-        // under the root.
-        Tool::Grep | Tool::Glob => {
-            vec![shell::normalize(
-                &dir.join(call.input["path"].as_str().unwrap_or_default()),
-            )]
-        }
+        Tool::Grep | Tool::Glob => vec![shell::join_normalized(
+            dir,
+            call.input["path"].as_str().unwrap_or_default(),
+        )],
         Tool::Shell | Tool::Subagent | Tool::Todowrite | Tool::Other => Vec::new(),
     }
 }
@@ -453,9 +452,10 @@ fn patch_writes(event: &CallEvent, files: &[Value]) -> Vec<Activity> {
     let moves: Vec<(PathBuf, PathBuf)> = headers
         .array_windows()
         .filter_map(|pair| match pair {
-            [Some((Header::Update, from)), Some((Header::MoveTo, to))] => {
-                Some((event.dir.join(from), event.dir.join(to)))
-            }
+            [Some((Header::Update, from)), Some((Header::MoveTo, to))] => Some((
+                shell::join_normalized(event.dir, from),
+                shell::join_normalized(event.dir, to),
+            )),
             _ => None,
         })
         .collect();
@@ -463,7 +463,7 @@ fn patch_writes(event: &CallEvent, files: &[Value]) -> Vec<Activity> {
     files
         .iter()
         .filter_map(|entry| {
-            let file = event.dir.join(entry["file"].as_str()?);
+            let file = shell::join_normalized(event.dir, entry["file"].as_str()?);
             let (paths, write_kind) = match moves.iter().find(|(_, to)| *to == file) {
                 Some((from, to)) => (vec![from.clone(), to.clone()], Some(WriteKind::Moved)),
                 None => (vec![file], write_kind(&entry["status"])),
@@ -517,11 +517,11 @@ fn found_paths(tool: Tool, data: &Value) -> Option<Vec<PathBuf>> {
             .filter(|line| line.starts_with(|c: char| !c.is_whitespace()))
             .filter_map(|line| line.strip_suffix(':'))
             .filter(|path| path.starts_with('/'))
-            .map(PathBuf::from)
+            .map(|path| shell::normalize(Path::new(path)))
             .collect(),
         Tool::Glob => lines
             .filter(|line| line.starts_with('/'))
-            .map(PathBuf::from)
+            .map(|path| shell::normalize(Path::new(path)))
             .collect(),
         Tool::Read
         | Tool::Write

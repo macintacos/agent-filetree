@@ -201,6 +201,12 @@ pub fn normalize(path: &Path) -> PathBuf {
     folded
 }
 
+/// `path` against `dir`, folded as [`normalize`] folds it. An absolute `path` ignores `dir`.
+#[must_use]
+pub fn join_normalized(dir: &Path, path: &str) -> PathBuf {
+    normalize(&dir.join(path))
+}
+
 #[derive(Debug)]
 struct Word {
     text: String,
@@ -596,7 +602,7 @@ fn resolve(dir: Option<&Path>, word: &Word) -> Option<PathBuf> {
     if path.is_absolute() {
         Some(normalize(path))
     } else {
-        dir.map(|dir| normalize(&dir.join(path)))
+        dir.map(|dir| join_normalized(dir, &word.text))
     }
 }
 

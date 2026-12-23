@@ -1,7 +1,9 @@
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use agent_filetree::opencode::Adapter;
-use agent_filetree_core::{Activity, Agent, Gap, GitAction, Kind, Phase, WriteKind};
+use agent_filetree::tree::{RealFs, SortOrder, Tree};
+use agent_filetree_core::{Activity, Agent, Badge, Gap, GitAction, Kind, Phase, Store, WriteKind};
 use serde_json::{Value, json};
 
 use crate::support::{lines, shell_call};
@@ -489,21 +491,31 @@ fn shell_activity_resolves_against_workdir() {
     );
 }
 
-/// Replays one `tool` call with `input` in a session at [`SANDBOX`], ending with `end`'s type and
-/// data when given.
-fn search_call(tool: &str, input: &Value, end: Option<(&str, Value)>) -> Vec<Activity> {
-    let location = json!({ "directory": SANDBOX });
+/// [`tool_call_in`] a session at [`SANDBOX`].
+fn tool_call(tool: &str, input: &Value, end: Option<(&str, Value)>) -> Vec<Activity> {
+    tool_call_in(Path::new(SANDBOX), tool, input, end)
+}
+
+/// Replays one `tool` call with `input` in a session at `dir`, ending with `end`'s type and data
+/// when given.
+fn tool_call_in(
+    dir: &Path,
+    tool: &str,
+    input: &Value,
+    end: Option<(&str, Value)>,
+) -> Vec<Activity> {
+    let location = json!({ "directory": dir });
     let mut events = vec![
         json!({"created": 1, "type": "session.created", "location": location,
-               "data": {"sessionID": "ses_search", "location": location}}),
+               "data": {"sessionID": "ses_tool", "location": location}}),
         json!({"created": 2, "type": "session.tool.input.started", "location": location,
-               "data": {"sessionID": "ses_search", "id": "call_search", "name": tool}}),
+               "data": {"sessionID": "ses_tool", "id": "call_tool", "name": tool}}),
         json!({"created": 3, "type": "session.tool.called", "location": location,
-               "data": {"sessionID": "ses_search", "id": "call_search", "input": input}}),
+               "data": {"sessionID": "ses_tool", "id": "call_tool", "input": input}}),
     ];
     if let Some((end_type, mut data)) = end {
-        data["sessionID"] = json!("ses_search");
-        data["id"] = json!("call_search");
+        data["sessionID"] = json!("ses_tool");
+        data["id"] = json!("call_tool");
         events.push(json!({"created": 4, "type": end_type, "location": location, "data": data}));
     }
 
@@ -554,7 +566,7 @@ fn a_search_start_names_its_root() {
 
     for tool in ["grep", "glob"] {
         for (input, root) in &cases {
-            let activity = search_call(tool, input, None);
+            let activity = tool_call(tool, input, None);
 
             assert_eq!(
                 phases_and_path_strings(&activity),
@@ -573,7 +585,7 @@ fn a_search_success_still_names_the_found_files() {
         json!({"content": [{"type": "text", "text": "/work/control/sandbox/src/a.rs"}]});
 
     for (tool, data) in [("grep", grep_found), ("glob", glob_found)] {
-        let activity = search_call(
+        let activity = tool_call(
             tool,
             &json!({"pattern": "x", "path": "src"}),
             Some(("session.tool.success", data)),
@@ -596,7 +608,7 @@ fn a_search_failure_names_its_root() {
         ("unknown", "boom", Phase::Failed),
         ("permission.rejected", "no", Phase::Denied),
     ] {
-        let activity = search_call(
+        let activity = tool_call(
             "grep",
             &json!({"pattern": "x", "path": "src"}),
             Some((
@@ -611,4 +623,109 @@ fn a_search_failure_names_its_root() {
             "{error_type}"
         );
     }
+}
+
+#[test]
+fn a_call_names_its_files_with_dots_folded() {
+    let file = "/work/control/sandbox/lib.rs";
+    let moved_from = "/work/control/sandbox/old.rs";
+    let patch = |body: &str| json!({"patchText": format!("*** Begin Patch\n{body}\n@@\n-1\n+2\n*** End Patch\n")});
+    let files = |file: &str| json!({"metadata": {"files": [{"file": file, "status": "modified"}]}});
+    let found = |text: &str| json!({"content": [{"type": "text", "text": text}]});
+    let move_text = "*** Update File: src/../old.rs\n*** Move to: src/../lib.rs";
+
+    let cases = [
+        (
+            "read",
+            json!({"path": "src/../lib.rs"}),
+            json!({}),
+            vec![file],
+        ),
+        (
+            "edit",
+            json!({"path": "/work/control/sandbox/src/../lib.rs"}),
+            json!({}),
+            vec![file],
+        ),
+        (
+            "write",
+            json!({"path": "src/../lib.rs"}),
+            json!({}),
+            vec![file],
+        ),
+        (
+            "patch",
+            patch("*** Update File: src/../lib.rs"),
+            files("src/../lib.rs"),
+            vec![file],
+        ),
+        (
+            "patch",
+            patch(move_text),
+            files("lib.rs"),
+            vec![moved_from, file],
+        ),
+        (
+            "patch",
+            patch("*** Update File: old.rs\n*** Move to: lib.rs"),
+            files("src/../lib.rs"),
+            vec![moved_from, file],
+        ),
+    ];
+    for (tool, input, end, paths) in cases {
+        let activity = tool_call(tool, &input, Some(("session.tool.success", end)));
+
+        assert_eq!(
+            phases_and_path_strings(&activity),
+            [(Phase::Started, paths.clone()), (Phase::Succeeded, paths)],
+            "{tool} {input}"
+        );
+    }
+
+    for (tool, text) in [
+        ("grep", "/work/control/sandbox/src/../lib.rs:\n  Line 1: x"),
+        ("glob", "/work/control/sandbox/src/../lib.rs"),
+    ] {
+        let activity = tool_call(
+            tool,
+            &json!({"pattern": "x"}),
+            Some(("session.tool.success", found(text))),
+        );
+
+        assert_eq!(
+            phases_and_path_strings(&activity).last(),
+            Some(&(Phase::Succeeded, vec![file])),
+            "{tool}"
+        );
+    }
+}
+
+/// The badge `activity` leaves on `file`'s row in a tree of `root`, looked up as the tree view
+/// looks it up.
+pub(crate) fn row_badge(root: &Path, file: &str, activity: &[Activity]) -> Option<Badge> {
+    let mut store = Store::default();
+    for activity in activity {
+        store.apply(activity);
+    }
+    let tree = Tree::new(root, SortOrder::Name, &RealFs).unwrap();
+    let row = tree.path(tree.find(Path::new(file)).unwrap());
+
+    let family = store.family(&activity[0].root_session_id)?;
+    family.badges.get(&row).map(|file| file.badge)
+}
+
+#[test]
+fn an_edit_through_a_dotted_path_badges_its_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    fs::write(root.join("lib.rs"), "").unwrap();
+
+    let activity = tool_call_in(
+        &root,
+        "edit",
+        &json!({"path": "src/../lib.rs"}),
+        Some(("session.tool.success", json!({}))),
+    );
+
+    assert_eq!(row_badge(&root, "lib.rs", &activity), Some(Badge::Edited));
 }
