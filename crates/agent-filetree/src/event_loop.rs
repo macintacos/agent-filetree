@@ -17,7 +17,7 @@ use agent_filetree::pane_paste::Paster;
 use agent_filetree::preview::Previewer;
 use agent_filetree::recent::Recent;
 use agent_filetree::search::Searcher;
-use agent_filetree::terminal_colours::LateReplies;
+use agent_filetree::terminal_colours::{self, ReplyFilter};
 use agent_filetree::tree::{RealFs, ScanDone, Scanner};
 use agent_filetree::watch::Watcher;
 use agent_filetree_core::Agent;
@@ -118,8 +118,8 @@ impl Workers {
 /// fails, or the terminal hangs up mid-draw. Before each draw, `App::advance` brings reveal,
 /// follow and auto-collapse up to the frame's time, then the app's new requests, a reveal's
 /// included, are queued on `workers`; a git read request goes out, and guards are opened
-/// and toggled, at the top of every turn. A yank goes to the terminal as OSC 52 as soon as
-/// the input that made it.
+/// and toggled, at the top of every turn. A yank goes to the terminal as OSC 52, and a
+/// request for its colours as queries, as soon as the input that made it.
 pub async fn run(
     terminal: &mut DefaultTerminal,
     app: &mut App,
@@ -203,6 +203,7 @@ pub async fn run(
                     AppEvent::Followed(Followed::TurnEnds { ats, .. }) => {
                         tracing::debug!(turn_ends = ats.len(), "followed turn ends");
                     }
+                    AppEvent::TerminalColours(_) => tracing::debug!("terminal colours reported"),
                     _ => tracing::info!(?event, "app event"),
                 }
                 flow_for_event(app, event, &RealFs)
@@ -218,6 +219,9 @@ pub async fn run(
         if let Some(text) = app.take_clipboard() {
             clipboard::copy(terminal.backend_mut(), &text);
         }
+        if app.take_colour_request() {
+            terminal_colours::ask_again(terminal.backend_mut());
+        }
         match flow {
             Flow::Quit => return Ok(()),
             Flow::Redraw => needs_redraw = true,
@@ -228,51 +232,55 @@ pub async fn run(
 
 /// Reads terminal input on a thread of its own, never joined: once the terminal hangs up,
 /// crossterm's read spins without returning, which on the loop's thread would starve the
-/// SIGHUP and parent-exit events that end it. `late_replies`, given when the terminal's
-/// colours are unknown, drops the replies that may still come.
+/// SIGHUP and parent-exit events that end it. The terminal's colour replies stay out of the
+/// input, and the colours they carry go to `events`.
 // ponytail: that thread spins a core from a hang-up until the process exits; read the tty
 // without crossterm if a companion outlives its terminal for long.
 pub fn spawn_input(
-    late_replies: Option<LateReplies>,
+    events: mpsc::Sender<AppEvent>,
 ) -> impl Stream<Item = io::Result<Event>> + Unpin {
-    let (sender, mut input) = mpsc::channel(16);
-    std::thread::spawn(move || match late_replies {
-        None => while sender.blocking_send(event::read()).is_ok() {},
-        Some(late_replies) => send_filtered(&sender, late_replies),
-    });
+    let (input_tx, mut input) = mpsc::channel(16);
+    std::thread::spawn(move || send_filtered(&input_tx, &events));
 
     futures_util::stream::poll_fn(move |cx| input.poll_recv(cx))
 }
 
-/// Sends the input `late_replies` lets through until the receiver is gone.
-fn send_filtered(sender: &mpsc::Sender<io::Result<Event>>, mut late_replies: LateReplies) {
+/// Sends the input a [`ReplyFilter`] lets through, and the colours it reads to `events`, until
+/// the input's receiver is gone.
+fn send_filtered(input_tx: &mpsc::Sender<io::Result<Event>>, events: &mpsc::Sender<AppEvent>) {
+    let mut reply_filter = ReplyFilter::default();
     loop {
-        let sent = match next_events(&mut late_replies, event::poll, event::read) {
-            Ok(events) => events
+        let sent = match next_events(&mut reply_filter, event::poll, event::read) {
+            Ok(input) => input
                 .into_iter()
-                .try_for_each(|event| sender.blocking_send(Ok(event))),
-            Err(error) => sender.blocking_send(Err(error)),
+                .try_for_each(|event| input_tx.blocking_send(Ok(event))),
+            Err(error) => input_tx.blocking_send(Err(error)),
         };
         if sent.is_err() {
             return;
         }
+
+        if let Some(colours) = reply_filter.take_colours() {
+            // Once the loop is gone, the next input send ends the thread.
+            let _ = events.blocking_send(AppEvent::TerminalColours(colours));
+        }
     }
 }
 
-/// The events `late_replies` lets through once `read` returns the next one, or once `poll`
+/// The events `reply_filter` lets through once `read` returns the next one, or once `poll`
 /// says its patience ran out.
 fn next_events(
-    late_replies: &mut LateReplies,
+    reply_filter: &mut ReplyFilter,
     poll: impl FnOnce(Duration) -> io::Result<bool>,
     read: impl FnOnce() -> io::Result<Event>,
 ) -> io::Result<Vec<Event>> {
-    if let Some(wait) = late_replies.patience()
+    if let Some(wait) = reply_filter.patience()
         && !poll(wait)?
     {
-        return Ok(late_replies.give_up());
+        return Ok(reply_filter.give_up());
     }
 
-    Ok(late_replies.filter(read()?))
+    Ok(reply_filter.filter(read()?))
 }
 
 /// Registers SIGTERM and SIGHUP handlers now, then sends `Terminated` when either arrives.
@@ -465,7 +473,7 @@ mod tests {
 
     use agent_filetree::preview::{Content, Outcome, PreviewDone, PreviewKind};
     use agent_filetree::search::Found;
-    use agent_filetree::terminal_colours::LateReplies;
+    use agent_filetree::terminal_colours::ReplyFilter;
     use agent_filetree::tree::ScanDone;
     use crossterm::event::{Event, KeyCode, KeyEvent};
     use nix::pty::openpty;
@@ -549,17 +557,17 @@ mod tests {
     #[test]
     fn a_held_escape_comes_back_when_no_key_follows() {
         let escape = Event::Key(KeyEvent::from(KeyCode::Esc));
-        let mut late_replies = LateReplies::default();
+        let mut reply_filter = ReplyFilter::default();
 
         let held = next_events(
-            &mut late_replies,
+            &mut reply_filter,
             |_| panic!("nothing is held yet, so there is nothing to wait for"),
             || Ok(escape.clone()),
         );
         assert_eq!(held.unwrap(), []);
 
         let given_back = next_events(
-            &mut late_replies,
+            &mut reply_filter,
             |_| Ok(false),
             || panic!("a read would block until the next key"),
         );

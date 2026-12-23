@@ -30,9 +30,10 @@ Claude Code sessions; Claude Code needs its plugin.
 - Searches file names and file contents. In the tree, the part of a name that matches
   shows in reverse video, in the name's own colour.
 - Draws the row under the cursor bold on a soft band, a shade off your terminal's
-  background toward its text colour. The companion reads those colours when it starts, so
-  restart it after you switch themes. On a terminal that doesn't report its colours, or
-  with `NO_COLOR` set, the row shows in reverse video.
+  background toward its text colour. The companion reads those colours when it starts and
+  each time its pane gains focus, so after you switch themes the band changes when you
+  next move to the pane. On a terminal that doesn't report its colours, or with `NO_COLOR`
+  set, the row shows in reverse video.
 - Keeps a jump list of recent folders.
 - Previews the file under the cursor, including inline images.
 - Opens a changed file or folder at its git diff, drawn by your own diff pager, such as

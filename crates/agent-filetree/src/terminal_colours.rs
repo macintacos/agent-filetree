@@ -1,6 +1,7 @@
-//! The terminal's own colours, asked for once at start-up, and a filter for the replies that
-//! come too late to be read.
+//! The terminal's own colours, asked for at start-up and again on focus, and a filter that
+//! reads the replies crossterm turns into keys.
 
+use std::io::Write;
 use std::os::fd::AsFd;
 use std::time::{Duration, Instant};
 use std::{io, mem};
@@ -16,11 +17,12 @@ use crate::theme::{Rgb, TerminalColours};
 /// The most bytes [`read`] takes; a full answer is about 500.
 const MAX_ANSWER: usize = 4096;
 
-/// The most keys [`LateReplies`] drops inside one reply; a colour's has about 20.
+/// The most keys [`ReplyFilter`] takes inside one reply; a colour's has about 20.
 const MAX_REPLY_KEYS: u8 = 32;
 
 /// Longer than crossterm takes to read the rest of a split sequence, and shorter than a
-/// person takes to press the next key.
+/// person takes to press the next key. Each `Esc` and `Alt+]` the user presses waits up to
+/// this long.
 const HELD_KEY_WAIT: Duration = Duration::from_millis(20);
 
 /// Long enough for a slow link to finish a reply it began.
@@ -30,11 +32,30 @@ const REPLY_WAIT: Duration = Duration::from_secs(1);
 /// answers.
 #[must_use]
 pub fn request() -> String {
+    colour_queries() + "\x1b[c"
+}
+
+/// Asks for the colours again while crossterm reads the input, logging a write error; a
+/// [`ReplyFilter`] reads the answer.
+pub fn ask_again(out: &mut impl Write) {
+    // Without DA1: crossterm never hands its reply over, and keeps every one it reads in its
+    // queue, so one more would pile up on each focus.
+    if let Err(error) = out
+        .write_all(colour_queries().as_bytes())
+        .and_then(|()| out.flush())
+    {
+        tracing::warn!(%error, "terminal colours not asked for again");
+    }
+}
+
+/// The queries for the foreground, the background and slots 0–15. Slot 15 stays last: its reply
+/// tells [`ReplyFilter`] that an answer is over.
+fn colour_queries() -> String {
     // One request per slot: a single one for all 16 has more parameters than some terminals'
     // parsers keep.
     let slots: [String; 16] = std::array::from_fn(|slot| format!("\x1b]4;{slot};?\x1b\\"));
 
-    format!("\x1b]10;?\x1b\\\x1b]11;?\x1b\\{}\x1b[c", slots.concat())
+    format!("\x1b]10;?\x1b\\\x1b]11;?\x1b\\{}", slots.concat())
 }
 
 /// Reads the terminal's answer from `input` until its DA1 reply, for `timeout` at most. `None`
@@ -227,15 +248,29 @@ fn channel(digits: &[u8]) -> Option<u8> {
     u8::try_from((value * 255 + max / 2) / max).ok()
 }
 
-/// Drops the keys crossterm makes of a reply that arrives after [`read`] stopped.
-#[derive(Debug, Default)]
-pub struct LateReplies {
-    stage: Stage,
-    /// Keys that may open a reply, or end one, until the next key tells.
-    held: Vec<Event>,
+/// What the terminal sent for crossterm to make `key` of it. Only for a key [`Stage::after`]
+/// took as a reply's; any other gives the wrong text.
+fn source_text(key: KeyEvent) -> String {
+    match key.code {
+        KeyCode::Esc => "\x1b".to_owned(),
+        KeyCode::Char('g') if key.modifiers == KeyModifiers::CONTROL => "\x07".to_owned(),
+        KeyCode::Char(c) if key.modifiers.contains(KeyModifiers::ALT) => format!("\x1b{c}"),
+        KeyCode::Char(c) => c.to_string(),
+        _ => String::new(),
+    }
 }
 
-impl LateReplies {
+/// Takes the keys crossterm makes of a reply out of the input, and reads the colours they
+/// carry.
+#[derive(Debug, Default)]
+pub struct ReplyFilter {
+    answer: Answer,
+    stage: Stage,
+    /// Keys that may open a reply, or end one, until the next key tells.
+    held: Vec<KeyEvent>,
+}
+
+impl ReplyFilter {
     /// The events to pass on now that `event` has arrived, in order.
     pub fn filter(&mut self, event: Event) -> Vec<Event> {
         let Event::Key(key) = event else {
@@ -252,19 +287,31 @@ impl LateReplies {
         let mut next = self.stage.after(key);
         if next.is_none() {
             // No reply has this key here, so the held keys were the user's.
-            passed.append(&mut self.held);
+            passed.extend(self.held.drain(..).map(Event::Key));
             next = Stage::Outside.after(key);
         }
 
         self.stage = next.unwrap_or_default();
         match next {
             None => passed.push(event),
-            Some(stage) if stage.holds_its_key() => self.held.push(event),
+            Some(stage) if stage.holds_its_key() => self.held.push(key),
             // The held keys were the reply's.
-            Some(_) => self.held.clear(),
+            Some(_) => {
+                self.held.push(key);
+                for key in self.held.drain(..) {
+                    self.answer.feed(source_text(key).as_bytes());
+                }
+            }
         }
 
         passed
+    }
+
+    /// The colours of an answer whose last reply is in, once; `None` when a colour is missing.
+    pub fn take_colours(&mut self) -> Option<TerminalColours> {
+        // Slot 15 is asked for last, so its reply ends an answer, whole or not.
+        self.answer.replies.slots[15]?;
+        mem::take(&mut self.answer).colours()
     }
 
     /// How long to wait for the next event before [`give_up`](Self::give_up); `None` outside
@@ -285,7 +332,7 @@ impl LateReplies {
         if mem::take(&mut self.stage).in_reply() {
             Vec::new()
         } else {
-            held
+            held.into_iter().map(Event::Key).collect()
         }
     }
 }
@@ -376,7 +423,6 @@ impl Stage {
 mod tests {
     use std::assert_matches;
     use std::cell::Cell;
-    use std::io::Write;
 
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use proptest::prelude::*;
@@ -437,6 +483,16 @@ mod tests {
             request.ends_with("\x1b]4;14;?\x1b\\\x1b]4;15;?\x1b\\\x1b[c"),
             "{request:?}"
         );
+    }
+
+    #[test]
+    fn asking_again_leaves_out_da1() {
+        let mut out = Vec::new();
+
+        ask_again(&mut out);
+
+        let asked = String::from_utf8(out).unwrap();
+        assert_eq!(format!("{asked}\x1b[c"), request());
     }
 
     #[test]
@@ -616,12 +672,12 @@ mod tests {
         keys
     }
 
-    /// What `late` passes on of `chunks`, each one read.
-    fn filtered(late: &mut LateReplies, chunks: &[&str]) -> Vec<Event> {
+    /// What `filter` passes on of `chunks`, each one read.
+    fn filtered(filter: &mut ReplyFilter, chunks: &[&str]) -> Vec<Event> {
         chunks
             .iter()
             .flat_map(|chunk| keys(chunk))
-            .flat_map(|event| late.filter(event))
+            .flat_map(|event| filter.filter(event))
             .collect()
     }
 
@@ -638,13 +694,13 @@ mod tests {
             // The first reply is cut short, and the second split after its escape.
             &["\x1b]11;rgb:0c0c/0d\x1b", "]11;rgb:0c0c/0d0d/0e0e\x07"],
         ] {
-            let mut late = LateReplies::default();
+            let mut filter = ReplyFilter::default();
 
-            let mut passed = filtered(&mut late, chunks);
-            passed.extend(filtered(&mut late, &["j"]));
+            let mut passed = filtered(&mut filter, chunks);
+            passed.extend(filtered(&mut filter, &["j"]));
 
             assert_eq!(passed, typed("j"), "{chunks:?}");
-            assert_eq!(late.patience(), None, "{chunks:?}");
+            assert_eq!(filter.patience(), None, "{chunks:?}");
         }
     }
 
@@ -652,29 +708,33 @@ mod tests {
     fn a_truncated_late_reply_lets_the_next_key_through() {
         let cut = "\x1b]11;rgb:0c0c/0d";
 
-        let mut late = LateReplies::default();
-        assert_eq!(filtered(&mut late, &[cut, "j"]), typed("j"));
+        let mut filter = ReplyFilter::default();
+        assert_eq!(filtered(&mut filter, &[cut, "j"]), typed("j"));
 
         for chunks in [&[cut][..], &[cut, "\x1b"]] {
-            let mut late = LateReplies::default();
-            assert_eq!(filtered(&mut late, chunks), [], "{chunks:?}");
-            assert_eq!(late.patience(), Some(Duration::from_secs(1)), "{chunks:?}");
-            assert_eq!(late.give_up(), [], "{chunks:?}");
-            assert_eq!(filtered(&mut late, &["a"]), typed("a"), "{chunks:?}");
+            let mut filter = ReplyFilter::default();
+            assert_eq!(filtered(&mut filter, chunks), [], "{chunks:?}");
+            assert_eq!(
+                filter.patience(),
+                Some(Duration::from_secs(1)),
+                "{chunks:?}"
+            );
+            assert_eq!(filter.give_up(), [], "{chunks:?}");
+            assert_eq!(filtered(&mut filter, &["a"]), typed("a"), "{chunks:?}");
         }
     }
 
     #[test]
     fn a_late_reply_swallows_at_most_32_keys() {
-        let mut late = LateReplies::default();
+        let mut filter = ReplyFilter::default();
         assert_eq!(
-            filtered(&mut late, &["\x1b]1", &"a".repeat(32), "aj"]),
+            filtered(&mut filter, &["\x1b]1", &"a".repeat(32), "aj"]),
             typed("aj")
         );
 
-        let mut late = LateReplies::default();
+        let mut filter = ReplyFilter::default();
         assert_eq!(
-            filtered(&mut late, &["\x1b", "[?", &"6".repeat(32), "6j"]),
+            filtered(&mut filter, &["\x1b", "[?", &"6".repeat(32), "6j"]),
             typed("6j")
         );
     }
@@ -683,48 +743,124 @@ mod tests {
     fn the_users_own_keys_pass() {
         let key_wait = Some(Duration::from_millis(20));
 
-        let mut late = LateReplies::default();
-        assert_eq!(filtered(&mut late, &["\x1b"]), []);
-        assert_eq!(late.patience(), key_wait);
+        let mut filter = ReplyFilter::default();
+        assert_eq!(filtered(&mut filter, &["\x1b"]), []);
+        assert_eq!(filter.patience(), key_wait);
         assert_eq!(
-            filtered(&mut late, &["j"]),
+            filtered(&mut filter, &["j"]),
             [vec![escape()], typed("j")].concat()
         );
-        assert_eq!(late.patience(), None);
+        assert_eq!(filter.patience(), None);
 
-        let mut late = LateReplies::default();
-        assert_eq!(filtered(&mut late, &["\x1b"]), []);
-        assert_eq!(late.give_up(), [escape()]);
-        assert_eq!(late.patience(), None);
+        let mut filter = ReplyFilter::default();
+        assert_eq!(filtered(&mut filter, &["\x1b"]), []);
+        assert_eq!(filter.give_up(), [escape()]);
+        assert_eq!(filter.patience(), None);
 
-        let mut late = LateReplies::default();
-        assert_eq!(filtered(&mut late, &["\x1b]"]), []);
-        assert_eq!(late.patience(), key_wait);
-        assert_eq!(filtered(&mut late, &["x"]), keys("\x1b]x"));
-        assert_eq!(late.patience(), None);
+        let mut filter = ReplyFilter::default();
+        assert_eq!(filtered(&mut filter, &["\x1b]"]), []);
+        assert_eq!(filter.patience(), key_wait);
+        assert_eq!(filtered(&mut filter, &["x"]), keys("\x1b]x"));
+        assert_eq!(filter.patience(), None);
 
-        let mut late = LateReplies::default();
-        assert_eq!(filtered(&mut late, &["\x1b", "]"]), []);
-        assert_eq!(late.patience(), key_wait);
+        let mut filter = ReplyFilter::default();
+        assert_eq!(filtered(&mut filter, &["\x1b", "]"]), []);
+        assert_eq!(filter.patience(), key_wait);
         assert_eq!(
-            filtered(&mut late, &["x"]),
+            filtered(&mut filter, &["x"]),
             [vec![escape()], typed("]x")].concat()
         );
-        assert_eq!(late.patience(), None);
+        assert_eq!(filter.patience(), None);
     }
 
     #[test]
     fn a_resize_passes_after_the_held_keys_and_leaves_a_reply_open() {
         let resize = Event::Resize(80, 24);
 
-        let mut late = LateReplies::default();
-        assert_eq!(filtered(&mut late, &["\x1b"]), []);
-        assert_eq!(late.filter(resize.clone()), [escape(), resize.clone()]);
-        assert_eq!(late.patience(), None);
+        let mut filter = ReplyFilter::default();
+        assert_eq!(filtered(&mut filter, &["\x1b"]), []);
+        assert_eq!(filter.filter(resize.clone()), [escape(), resize.clone()]);
+        assert_eq!(filter.patience(), None);
 
-        let mut late = LateReplies::default();
-        assert_eq!(filtered(&mut late, &["\x1b]11;rgb:0c0c/0d0d/0e0e\x1b"]), []);
-        assert_eq!(late.filter(resize.clone()), [resize]);
-        assert_eq!(filtered(&mut late, &["\\j"]), typed("j"));
+        let mut filter = ReplyFilter::default();
+        assert_eq!(
+            filtered(&mut filter, &["\x1b]11;rgb:0c0c/0d0d/0e0e\x1b"]),
+            []
+        );
+        assert_eq!(filter.filter(resize.clone()), [resize]);
+        assert_eq!(filtered(&mut filter, &["\\j"]), typed("j"));
+    }
+
+    #[test]
+    fn reads_the_colours_from_a_replys_keys() {
+        for end in [ST, BEL] {
+            // Without DA1, a whole one of which crossterm never makes keys.
+            let answer = replies(end).concat();
+            for at in 0..=answer.len() {
+                let (first, second) = answer.split_at(at);
+                let mut filter = ReplyFilter::default();
+
+                assert_eq!(filtered(&mut filter, &[first, second]), [], "{end:?} {at}");
+                assert_eq!(filter.take_colours(), Some(full_colours()), "{end:?} {at}");
+                assert_eq!(filter.take_colours(), None, "{end:?} {at}");
+            }
+        }
+    }
+
+    /// Replies in colours that share none with [`replies`], and those colours.
+    fn other_answer() -> (Vec<String>, TerminalColours) {
+        let mut replies = vec![
+            format!("\x1b]10;rgb:1f/1f/1f{ST}"),
+            format!("\x1b]11;rgb:f7/f5/f2{ST}"),
+        ];
+        replies.extend((0..16).map(|n| format!("\x1b]4;{n};rgb:ee/dd/c{n:x}{ST}")));
+
+        let colours = TerminalColours {
+            foreground: [0x1f; 3],
+            background: [0xf7, 0xf5, 0xf2],
+            slots: std::array::from_fn(|n| [0xee, 0xdd, 0xc0 + u8::try_from(n).unwrap()]),
+        };
+
+        (replies, colours)
+    }
+
+    /// Checks that `filter` gives the other answer's colours at its last reply and no sooner.
+    #[track_caller]
+    fn assert_reads_the_other_answer(filter: &mut ReplyFilter) {
+        let (replies, colours) = other_answer();
+        let (last, earlier) = replies.split_last().unwrap();
+
+        for reply in earlier {
+            assert_eq!(filtered(filter, &[reply]), []);
+            assert_eq!(filter.take_colours(), None, "{reply:?}");
+        }
+        assert_eq!(filtered(filter, &[last]), []);
+        assert_eq!(filter.take_colours(), Some(colours));
+    }
+
+    #[test]
+    fn a_second_answer_replaces_the_first() {
+        let mut filter = ReplyFilter::default();
+        filtered(&mut filter, &[&replies(ST).concat()]);
+        assert_eq!(filter.take_colours(), Some(full_colours()));
+
+        assert_reads_the_other_answer(&mut filter);
+    }
+
+    #[test]
+    fn a_reply_cut_short_leaves_the_colours_to_the_next_answer() {
+        for slot in [5, 15] {
+            let mut replies = replies(ST);
+            replies[2 + slot] = format!("\x1b]4;{slot};rgb:0505/45");
+            let mut filter = ReplyFilter::default();
+
+            assert_eq!(filtered(&mut filter, &[&replies.concat()]), [], "{slot}");
+            assert_eq!(filter.take_colours(), None, "{slot}");
+            if slot == 15 {
+                assert_eq!(filter.give_up(), []);
+            }
+
+            assert_reads_the_other_answer(&mut filter);
+        }
     }
 }

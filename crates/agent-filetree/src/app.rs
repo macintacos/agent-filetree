@@ -60,7 +60,7 @@ use agent_filetree::pane_paste::PasteError;
 use agent_filetree::preview::PreviewDone;
 use agent_filetree::recent::{Ranking, RecentJob};
 use agent_filetree::search::Found;
-use agent_filetree::theme::{CursorBand, GlyphSet, Glyphs};
+use agent_filetree::theme::{CursorBand, GlyphSet, Glyphs, TerminalColours};
 use agent_filetree::tree::{Fs, NodeId, Row, ScanDone, ScanJob, Tree};
 use agent_filetree::watch::Changes;
 use crossterm::event::{Event, KeyEvent, KeyEventKind};
@@ -119,8 +119,9 @@ pub struct App {
     glyphs: GlyphSet,
     /// The zone inspect's clock shows; UTC until main.rs reads the system's.
     time_zone: TimeZone,
-    /// `None` until main.rs reads the terminal's colours, and on a terminal that gives none.
+    /// `None` until the terminal reports its colours.
     cursor_band: Option<CursorBand>,
+    colour_reread: ColourReread,
     sections: Sections,
     launch: Option<Launch>,
     store: agent_filetree_core::Store,
@@ -146,6 +147,18 @@ pub struct App {
     shimmer: shimmer::ShimmerState,
     details_shown: bool,
     quit_by_user: bool,
+}
+
+/// Whether gaining focus asks the terminal for its colours again.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum ColourReread {
+    /// Start-up didn't ask either: there is no terminal, or `NO_COLOR` is set.
+    #[default]
+    Never,
+    /// The next focus gain asks.
+    OnFocus,
+    /// The pane gained focus, and the loop has yet to ask.
+    Requested,
 }
 
 /// The focused session and the directory its relative paths resolve against.
@@ -180,6 +193,7 @@ impl App {
             glyphs,
             time_zone: TimeZone::UTC,
             cursor_band: None,
+            colour_reread: ColourReread::default(),
             shimmer: shimmer::ShimmerState::new(sections.auto_collapse.enabled),
             sections,
             launch: None,
@@ -264,6 +278,39 @@ impl App {
 
     pub fn set_cursor_band(&mut self, cursor_band: Option<CursorBand>) {
         self.cursor_band = cursor_band;
+    }
+
+    /// Moves the cursor band to `colours`, redrawing only when that changes it.
+    fn recolour(&mut self, colours: &TerminalColours) -> Flow {
+        let band = Some(CursorBand::new(colours));
+        if self.cursor_band == band {
+            return Flow::Continue;
+        }
+
+        self.cursor_band = band;
+        Flow::Redraw
+    }
+
+    /// Turns on asking for the terminal's colours each time the pane gains focus.
+    pub fn reread_colours_on_focus(&mut self) {
+        self.colour_reread = ColourReread::OnFocus;
+    }
+
+    /// Whether to ask the terminal for its colours now, once per request.
+    pub fn take_colour_request(&mut self) -> bool {
+        let requested = self.colour_reread == ColourReread::Requested;
+        if requested {
+            self.colour_reread = ColourReread::OnFocus;
+        }
+
+        requested
+    }
+
+    /// Queues a request for the terminal's colours, unless re-reading is off.
+    fn request_colours(&mut self) {
+        if self.colour_reread == ColourReread::OnFocus {
+            self.colour_reread = ColourReread::Requested;
+        }
     }
 
     /// Whether the tree offers its Modified, Lines and Size columns.
@@ -489,6 +536,8 @@ pub enum AppEvent {
     Context(ContextDone),
     /// A paste did not reach the agent's prompt.
     PasteFailed(PasteError),
+    /// The terminal reported its colours.
+    TerminalColours(TerminalColours),
 }
 
 /// What the loop does after one input, event or frame tick.
@@ -503,9 +552,10 @@ pub enum Flow {
 }
 
 /// A key press clears the hovered toggle's tip and the notice, and goes to `flow_for_key`; losing
-/// focus clears the tip alone; a resize redraws, asking again for a shown diff its pager drew to
-/// the old width; anything else, mouse events included (the loop sends those to
-/// `flow_for_mouse`), is ignored.
+/// focus clears the tip alone; gaining it requests the terminal's colours, once
+/// `App::reread_colours_on_focus` turned that on; a resize redraws, asking again for a shown diff
+/// its pager drew to the old width; anything else, mouse events included (the loop sends those
+/// to `flow_for_mouse`), is ignored.
 pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
     match input {
         Event::Key(key) if key.kind == KeyEventKind::Press => {
@@ -516,6 +566,10 @@ pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
             }
         }
         Event::FocusLost => app.move_pointer(None),
+        Event::FocusGained => {
+            app.request_colours();
+            Flow::Continue
+        }
         Event::Resize(..) => {
             app.refresh_diff();
             Flow::Redraw
@@ -599,7 +653,8 @@ pub fn actions() -> Vec<&'static Action> {
 /// changed folder that shows, redrawing only when a listing changed; the parent exiting or a
 /// signal quits; the followed session's news goes to `follow::followed`; a git read of the
 /// shown root stamps its statuses on the tree; a finished context send or clear, or a failed
-/// paste, updates the footer.
+/// paste, updates the footer; the terminal's colours move the cursor band, redrawing only when
+/// it changed.
 pub fn flow_for_event(app: &mut App, event: AppEvent, fs: &impl Fs) -> Flow {
     match event {
         AppEvent::Scanned(batch) => {
@@ -616,6 +671,7 @@ pub fn flow_for_event(app: &mut App, event: AppEvent, fs: &impl Fs) -> Flow {
         AppEvent::GitRead(read) => git::refreshed(app, read),
         AppEvent::Context(done) => context::done(app, done),
         AppEvent::PasteFailed(error) => insert_path::failed(app, error),
+        AppEvent::TerminalColours(colours) => app.recolour(&colours),
     }
 }
 
@@ -1752,6 +1808,44 @@ mod tests {
         assert!(rows.contains(&Path::new(ROOT).join("new-root.txt")));
         assert!(rows.contains(&Path::new(&crates).join("new-crate.txt")));
         assert_eq!(app.take_git_request(), Some(PathBuf::from(ROOT)));
+    }
+
+    #[test]
+    fn gaining_focus_asks_for_the_colours_once() {
+        let fs = MemFs::default();
+        let mut app = app();
+
+        let unasked = flow_for_input(&mut app, &Event::FocusGained, &fs);
+        assert_eq!(unasked, Flow::Continue);
+        assert!(!app.take_colour_request());
+
+        app.reread_colours_on_focus();
+        assert!(!app.take_colour_request());
+
+        for _ in 0..2 {
+            let asked = flow_for_input(&mut app, &Event::FocusGained, &fs);
+            assert_eq!(asked, Flow::Continue);
+            assert!(app.take_colour_request());
+            assert!(!app.take_colour_request());
+        }
+    }
+
+    #[test]
+    fn new_colours_move_the_band_and_redraw_once() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        let colours = TerminalColours {
+            foreground: [0xf8, 0xf8, 0xf2],
+            background: [0x0b, 0x0d, 0x0f],
+            slots: [[0x80; 3]; 16],
+        };
+
+        let first = flow_for_event(&mut app, AppEvent::TerminalColours(colours), &fs);
+        assert_eq!(first, Flow::Redraw);
+        assert_eq!(app.cursor_band(), Some(&CursorBand::new(&colours)));
+
+        let again = flow_for_event(&mut app, AppEvent::TerminalColours(colours), &fs);
+        assert_eq!(again, Flow::Continue);
     }
 
     #[test]

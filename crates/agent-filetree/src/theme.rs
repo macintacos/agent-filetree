@@ -491,7 +491,7 @@ pub struct TerminalColours {
     pub slots: [Rgb; 16],
 }
 
-/// The colours of every cursor row and of the hovered toggle, derived once from the terminal's own.
+/// The colours of every cursor row and of the hovered toggle, derived from the terminal's own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CursorBand {
     band: Rgb,

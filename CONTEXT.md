@@ -99,8 +99,8 @@ _Avoid_: Column, swimlane
 
 **Cursor band**: The background a cursor row and the title row's hovered toggle draw on, a
 tenth of the way from the terminal's background to its text colour, worked out from the
-colours the terminal reports at start-up. Without them both draw in reverse video.
-_Avoid_: Highlight, selection, cursor bar
+colours the terminal last reported. Without them both draw in reverse video. _Avoid_:
+Highlight, selection, cursor bar
 
 **Inspect**: The view, in the preview's place, that shows the details of the call under
 the feed's cursor, then the current git diff of its first file or folder. _Avoid_: Details
