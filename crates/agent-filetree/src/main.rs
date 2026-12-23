@@ -546,7 +546,7 @@ fn start_reading_colours(app: &mut App) {
     }
 
     if let Some(colours) = query_terminal_colours() {
-        app.set_shades(app.shades_for(&colours));
+        app.set_shades(&app.shades_for(&colours));
     }
     app.reread_colours_on_focus();
 }

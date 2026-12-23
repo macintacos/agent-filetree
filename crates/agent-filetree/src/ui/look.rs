@@ -289,7 +289,7 @@ mod tests {
     #[test]
     fn an_agent_that_waits_stands_out_in_bold() {
         let mut app = looking_app();
-        app.set_shades(van_helsing_shades());
+        app.set_shades(&van_helsing_shades());
         says(&mut app, AgentState::NeedsPermission, Some("Edit?"));
 
         let terminal = render_sized(&mut app, 113, 16);

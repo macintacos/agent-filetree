@@ -1,0 +1,43 @@
+---
+source: crates/agent-filetree/src/preview/highlight.rs
+expression: "lines(\"README.md\",\n\"# Title\\n\\nSome **bold**, *italic* and `code`.\\n\\n```rust\\nfn main() {}\\n```\\n\",)"
+---
+[
+    Line::from_iter([
+        Span::from("#").blue().bold(),
+        Span::from(" ").blue().bold(),
+        Span::from("Title").blue().bold(),
+    ]),
+    Line::default(),
+    Line::from_iter([
+        Span::from("Some "),
+        Span::from("**").yellow().bold(),
+        Span::from("bold").yellow().bold(),
+        Span::from("**").yellow().bold(),
+        Span::from(", "),
+        Span::from("*").magenta().italic(),
+        Span::from("italic").magenta().italic(),
+        Span::from("*").magenta().italic(),
+        Span::from(" and "),
+        Span::from("`").green(),
+        Span::from("code").green(),
+        Span::from("`").green(),
+        Span::from("."),
+    ]),
+    Line::default(),
+    Line::from_iter([
+        Span::from("```"),
+        Span::from("rust").yellow(),
+    ]),
+    Line::from_iter([
+        Span::from("fn").magenta(),
+        Span::from(" "),
+        Span::from("main").blue(),
+        Span::from("("),
+        Span::from(")"),
+        Span::from(" "),
+        Span::from("{"),
+        Span::from("}"),
+    ]),
+    Line::from("```"),
+]

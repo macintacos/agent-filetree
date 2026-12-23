@@ -27,12 +27,15 @@ its key under `[keymap]`.
 
 | Keys | Does | Action |
 | --- | --- | --- |
-| `h` | collapse, or go to parent | `close_node` |
-| `l`, `<CR>` | expand, or preview the file | `open` |
+| `h` | go back, collapse, or go to parent | `close_node` |
+| `l` | expand, or peek at the file, then its page | `open` |
+| `<CR>` | the file's page, or open and close a folder | `open_page` |
 | `-` | root one folder up | `navigate_up` |
 | `f` | follow the agent | `go_to_agent_file` |
 | `w` | next file the agent changed | `next_changed` |
 | `b` | previous file the agent changed | `prev_changed` |
+| `]c` | next change, then the next changed file | `next_change` |
+| `[c` | previous change, then the file before | `prev_change` |
 | `m` | menu for this row | `menu` |
 | `_` | follow the agent's directory, or stop | `follow_agent` |
 | `zi` | jump to a recent folder | `jump` |
@@ -65,14 +68,14 @@ its key under `[keymap]`.
 | `og` | sort by git status | `sort_by_git_status` |
 | `om` | sort by modified | `sort_by_modified` |
 
-## Preview
+## Peek and page
 
 | Keys | Does | Action |
 | --- | --- | --- |
 | `<Space>` | show the file across the window, or go back | `look` |
-| `P` | show or hide the preview | `toggle_preview` |
-| `d` | switch the preview between the diff and the file | `toggle_diff` |
-| `<Tab>`, `<C-w>w` | switch tree and preview | `switch_region` |
+| `P` | keep a peek open under the cursor | `toggle_preview` |
+| `d` | switch between the diff and the file | `toggle_diff` |
+| `<Tab>`, `<C-w>w` | switch tree and page, or activity | `switch_region` |
 
 ## Search
 
@@ -109,7 +112,7 @@ its key under `[keymap]`.
 | `<C-w>+` | grow the feed | `feed_taller` |
 | `<C-w>-` | shrink the feed | `feed_shorter` |
 | `<C-w>j` | enter or leave the feed | `enter_feed` |
-| `<Space>` | in the feed: a call, its diff | `inspect` |
+| `<Space>` | in the feed: the call's page | `inspect` |
 | `O` | in the feed: hide outside edits | `hide_outside` |
 
 ## General
@@ -141,9 +144,9 @@ nothing, because it names no one file.
   on a row, opening `?`, clicking a folder's icon, and showing, hiding or resizing the
   feed. Moving inside the feed with a key, or clicking one of its lines, takes the cursor.
 - **You hand it back** with `f`, which also goes to the agent's file, or by leaving the
-  pane. When you leave with the preview, the feed, a list, marks or a search still up, the
-  cursor stays yours, so you can read a file while you talk to the agent. The cursor goes
-  back at once when a call is running on a file, and otherwise at the next file it
+  pane. When you leave with a peek, a page, the feed, a list, marks or a search still up,
+  the cursor stays yours, so you can read a file while you talk to the agent. The cursor
+  goes back at once when a call is running on a file, and otherwise at the next file it
   touches.
 - In a terminal that doesn't report when a pane loses focus, the cursor goes back after 30
   seconds without input.
@@ -158,7 +161,7 @@ moves over the tree.
 
 `w` and `b` step through the files the agent changed, in the tree's order and round again
 from the last to the first, opening the folders above each. They step through the files it
-read when it has changed none. An open preview follows along.
+read when it has changed none. An open page follows along.
 
 ## The menu for a row
 
@@ -174,10 +177,10 @@ click elsewhere closes the menu.
 ## Naming a file in a prompt
 
 Name a file with `@` in a prompt you send to the agent, such as `fix @src/main.rs`, and
-the tree reveals the file and puts its cursor on it. A preview that shows moves to it too.
-When the prompt names several, the tree reveals each and the cursor goes to the first. It
-stays there for five seconds before it [follows the agent](#following-the-agents-files)
-again.
+the tree reveals the file and puts its cursor on it. A peek that `P` keeps open moves to
+it too. When the prompt names several, the tree reveals each and the cursor goes to the
+first. It stays there for five seconds before it
+[follows the agent](#following-the-agents-files) again.
 
 - It works with paths you type, paths the `@` key adds, and OpenCode's own `@` completion.
 - A relative path starts from the session's directory. In Claude Code it starts from the
@@ -191,7 +194,7 @@ The tree stays where it is when:
 - The file doesn't exist, or is outside the tree's root.
 - The tree [hides the file by its name](config.md#config-keys). The footer says nothing.
 - You pressed a key or used the mouse in the companion in the last 5 seconds.
-- A palette or the search prompt is open, or the feed or the preview has the keys.
+- A palette or the search prompt is open, or the feed or a page has the keys.
 - You sent the prompt more than 10 seconds ago, as when the companion opens later.
 - A subagent got the prompt, because the agent wrote it.
 
@@ -219,40 +222,87 @@ long for the pane loses its middle, and what doesn't fit beside a whole name goe
 first. A thin line runs beside the rows in the cursor's folder while the companion has the
 keys.
 
-## The preview
+## A file's peek and page
 
-The preview opens each node in the view that fits it. A file or folder git reports changed
-opens in the diff view, and any other node in the file view. `d` switches the node on
-screen to the other view. The next node the cursor lands on picks its own view again.
+A file opens the way a folder does. `l` unfolds a peek under its row, and `l` again gives
+the file the whole pane. `h` goes back a step each time.
 
-The diff view shows what `git diff HEAD` shows for the node, untracked files included. It
-runs that diff through the pager `git diff` would use, such as delta, so the diff looks as
-it does in your terminal. The pager is the first of these that is set:
+### The peek
+
+The peek takes a third of the tree's height, 4 to 12 rows, and fewer when it has less to
+show. The cursor passes over it. Its rows are, from the top:
+
+- The calls the agent made on the file, oldest first, each as its badge and how long ago.
+  The oldest leave when the pane is narrow, and the whole row in a pane of few rows. When
+  the last call was denied or failed, the next row says why in red.
+- The lines around a change, starting with the first, or the start of a file with no
+  changes. A long line is cut.
+- Where that is, as in `line 41 · 1 of 2 changes`, or how many lines follow.
+
+One peek is open at a time, so opening another closes the first. `]c` and `[c` step it
+through the file's changes. `P` keeps one open under the cursor as it moves, and `P` again
+stops that. While the cursor follows the agent, the kept peek shows each edit as it lands.
+
+### The page
+
+The page covers everything but the footer. Its header takes the place of the project's:
+the file's name, the lines added and deleted, and the file's place among those `w` visits.
+Its folder and the calls on it come next. A pane of 16 rows or fewer shows only the
+header.
+
+- The Move keys move the page's cursor and scroll it. The footer gives the line it is on,
+  and `e` edits the file there.
+- `]c` and `[c` go to the next and previous change, then on to the next and previous
+  changed file. In a diff the pager draws they go from file to file.
+- `w` and `b` go to the next and previous changed file. The page's last row names the next
+  one, and a click on it goes there.
+- `h`, `<Esc>`, `q` or `<Tab>` goes back to the tree, which has kept its scroll, or to the
+  peek the page came from.
+
+From 100 columns the page sits in a frame beside the tree, or below it when
+[`preview.position`](config.md#config-keys) is `"below"`. `<CR>` on a folder opens and
+closes it; `d` on a folder opens the page of its whole diff.
+
+### The diff and the file
+
+A file git reports changed, or the agent changed since its last commit, opens on its diff,
+and any other file on its own lines. `d` switches the one on screen. The next file the
+cursor lands on picks its own view again.
+
+The diff is what `git diff HEAD` shows, untracked files included. In a peek, and on a page
+narrower than 60 columns, the companion draws it itself: added and deleted lines lie on a
+green and a red ground, a grey line above each group of changes gives its line number, and
+long lines wrap. Where the terminal doesn't report its colours, the lines' text is green
+and red instead.
+
+On a page of 60 columns or more, the diff runs through the pager `git diff` would use,
+such as delta, so it looks as it does in your terminal. The pager is the first of these
+that is set:
 
 1. `GIT_PAGER`, as set when the companion started.
 2. Your git config's `pager.diff`, when it holds a command.
 3. Your git config's `core.pager`, then `PAGER`.
 
-The companion draws the diff itself instead when:
+The companion draws a wide diff too when:
 
 - Your git config sets `pager.diff` to `false`. This wins even over `GIT_PAGER`.
 - No pager is set, or it is `less`, `more` or `cat`.
-- The pager fails or runs for over 5 seconds. The frame's bottom border then names the
-  pager, such as `delta timed out`.
+- The pager fails or runs for over 5 seconds. The page then names the pager, such as
+  `delta timed out`.
 
 A pager that timed out on a file or folder doesn't run on it again until you restart the
-companion, and the border keeps naming it there. Other files and folders still go through
+companion, and the page keeps naming it there. Other files and folders still go through
 the pager. A pager that failed runs again when you next open that diff or it changes.
 
-The pager reads the preview's width from `COLUMNS`, and runs again when you resize the
+The pager reads the page's width from `COLUMNS`, and runs again when you resize the
 terminal. The companion keeps the pager's text, colours and styles, except on the cursor's
 line. There a soft band replaces the pager's background, and most text colours that would
 be hard to read on the band change. On a terminal that doesn't report its colours, that
 line shows the pager's colours in reverse video instead. Where the pager uses the
 terminal's 16 ANSI colours, your [palette overrides](config.md#palette-overrides) replace
 them on every line. The companion drops every other escape sequence, such as a hyperlink.
-While a slow pager runs, the preview shows its name, such as `delta…`, until the diff
-appears. The preview shows the first 1 MiB of a diff and of the pager's output.
+While a slow pager runs, the page shows its name, such as `delta…`, until the diff
+appears. The page shows the first 1 MiB of a diff and of the pager's output.
 
 A folder's diff lists its changed files in path order. Set
 [`preview.diff_groups`](config.md#config-keys) to `"kind"` to put tests, builds and
@@ -267,29 +317,29 @@ that go last are:
 - Files with `.min.`, `.test.` or `_test.` in their name, such as `app.min.js`,
   `app.test.ts` and `store_test.go`.
 
-While the preview is the active region, the Move actions move its cursor and scroll it.
-`h` returns to the tree, as `<Tab>` does. Even then, `n`, `N`, and `<CR>` in the `/`
-prompt move the tree cursor, and the preview follows it.
+On a page, `n`, `N`, and `<CR>` in the `/` prompt still move the tree's cursor, and the
+page follows it.
 
 ## The look
 
-In a narrow pane a line of code doesn't fit, so `<Space>` lends the preview the whole Rex
-window. The tree keeps its width, its side and its scroll, and the preview fills the rest.
-The keys stay in the tree, so moving the cursor changes the file you see.
+In a narrow pane a line of code doesn't fit, so `<Space>` lends the file the whole Rex
+window. The tree keeps its width, its side and its scroll, and the file fills the rest.
+The keys stay in the tree, so moving the cursor changes the file you see. `<CR>` or
+`<Tab>` moves them to the file.
 
-- `<Space>`, `<Esc>` or `q` goes back to the panes as they were. So does `P`, which also
-  hides the preview if it showed before.
-- The line under the preview says what the agent in the covered pane is doing, or what it
+- `<Space>`, `<Esc>` or `q` goes back to the panes as they were. So does `P`, which then
+  keeps a peek open or stops.
+- The line under the file says what the agent in the covered pane is doing, or what it
   needs from you. `ga` goes to its pane, which ends the look.
 - A click on a key in that line presses it.
 - If you had zoomed the companion's pane yourself, it stays zoomed when you go back.
 - Anything that makes the pane narrow again, such as zooming out in Rex, ends the look.
 
-The preview opens inside the pane instead, as `P` shows it, when:
+The file's page opens in the pane instead when:
 
 - The companion isn't running in Rex, or its pane floats.
 - The pane is the only one in its window.
-- The window would leave the preview fewer than 60 columns.
+- The window would leave the file fewer than 60 columns.
 
 ## Search prompt
 
@@ -336,11 +386,10 @@ As soon as a search starts, its hits have the keys, even while more arrive:
 
 - The Move keys move between hits, passing over the file names. `<Down>` and `<Up>`, or
   `<C-n>` and `<C-p>`, also move a row, unless you bind them to an action.
-- `<CR>` closes the palette, reveals the hit's file in the tree and opens the preview at
-  its line. On a hit the tree can't show, such as a file deleted since the search, the
-  palette stays open and the cursor and the preview stay where they are, though the
-  folders above the file may open. When the tree
-  [hides the file by its name](config.md#config-keys), the footer says so.
+- `<CR>` closes the palette, reveals the hit's file in the tree and opens its page at the
+  line. On a hit the tree can't show, such as a file deleted since the search, the palette
+  stays open and the cursor stays where it is, though the folders above the file may open.
+  When the tree [hides the file by its name](config.md#config-keys), the footer says so.
 - `/` returns to the query line, keeping the query and the hits.
 - `g/` starts over with an empty query.
 - `?`, `q`, `<C-c>`, `<C-x>d` or `<Esc>` closes the palette. After typed keys or a count,
@@ -388,8 +437,8 @@ you unbound shows `unbound` in place of its keys, and still runs.
 A row that is grey throughout can't run now, so `<CR>` and a click do nothing on it:
 
 - `<C-r>` and `<C-f>` work only while you type a `/` or `g/` query.
-- The feed's `<Space>`, which opens inspect, and `O`, which hides outside edits, run only
-  when you open the sheet while the feed holds the keys.
+- The feed's `<Space>`, which opens a call's page, and `O`, which hides outside edits, run
+  only when you open the sheet while the feed holds the keys.
 
 ## Jump picker
 
@@ -417,15 +466,14 @@ The filter line always has the keys:
   - Under `go`, it roots the tree at the file's folder, with the tree's cursor on the
     file. When the tree hides the file by its name, the cursor goes to the first row and
     the footer says why.
-  - Under `gr`, it puts the tree's cursor on the file and opens the preview at the line.
-    The keys stay in the tree. For a file outside the tree's root, it first roots the tree
-    at the file's folder, and the tree
-    [stops following the agent](config.md#following-the-agents-directory). When the file
-    has since been deleted, `<CR>` under the root leaves the cursor and the preview where
-    they are, though the folders above the file may open. Outside the root, it still roots
-    the tree at the folder. When the tree hides the file by its name, the footer says so
-    and the preview doesn't open. Under the root, the cursor stays where it is. Outside
-    the root, the tree still roots at the folder, with the cursor on the first row.
+  - Under `gr`, it puts the tree's cursor on the file and opens its page at the line. For
+    a file outside the tree's root, it first roots the tree at the file's folder, and the
+    tree [stops following the agent](config.md#following-the-agents-directory). When the
+    file has since been deleted, `<CR>` under the root leaves the cursor where it is,
+    though the folders above the file may open. Outside the root, it still roots the tree
+    at the folder. When the tree hides the file by its name, the footer says so and no
+    page opens. Under the root, the cursor stays where it is. Outside the root, the tree
+    still roots at the folder, with the cursor on the first row.
 - `<BS>` deletes a character, and on an empty filter closes the picker.
 - `<Esc>` or `<C-c>` clears the filter. On an empty filter it closes the picker without
   jumping.
@@ -480,16 +528,15 @@ companion didn't load them all.
 
 While the feed holds the keys, after `<C-w>j`:
 
-- The Move keys move its cursor. While inspect is open, `<C-d>`, `<C-u>`, `<C-e>` and
-  `<C-y>` scroll inspect instead.
-- `<Space>` opens inspect, a view of the line's call, and closes it again. Outside the
-  feed, `<Space>` opens [the look](#the-look).
+- The Move keys move its cursor.
+- `<Space>` or `<CR>` opens [the call's page](#a-calls-page). Outside the feed, `<Space>`
+  opens [the look](#the-look).
 - `O` hides the lines of edits that name only files outside the project, or shows them
   again.
-- `l` or `<CR>` reveals the line's first file or folder in the tree. When the tree
+- `l` reveals the line's first file or folder in the tree. When the tree
   [hides it by its name](config.md#config-keys), the footer says so instead.
 - `h`, `<Esc>`, `<Tab>`, `<C-w>w`, `<C-w>j`, `q`, `<C-c>` or `<C-x>d` hands the keys back
-  to the tree, rather than quitting. While inspect is open, `<Esc>` only closes inspect.
+  to the tree, rather than quitting.
 
 Every other key works as usual.
 
@@ -507,39 +554,36 @@ The hiding applies to every session until you press `O` again or quit the compan
 [`activity.kinds`](config.md#activity-kinds) picks which kinds of call the feed lists. The
 rule's count of outside edits leaves out calls of an unlisted kind.
 
-Inspect opens where the preview goes, even when the preview is hidden, and follows the
-feed's cursor. It shows the call's tool, its first four paths, its commands, its commit,
-its outcome with the whole reason, its start time in your system's time zone, how long it
-took, and the agent that made it. The duration is missing when the companion didn't see
-the call start or end.
+### A call's page
 
-Under those details, a `── diff now · path ──` rule heads the current git diff of the
-call's first file or folder, drawn as the preview draws it. It is what `git diff HEAD`
-shows for that path now, untracked files included, not what the call changed, so an edit
-since committed shows `no changes`. When there is no diff, a notice says why:
+`<Space>` or `<CR>` on a line opens the page of its call, laid out as
+[a file's](#the-page). It shows the call's tool, its first four paths, its commands, its
+commit, its outcome with the whole reason, its start time in your system's time zone, how
+long it took, and the agent that made it. The duration is missing when the companion
+didn't see the call start or end.
 
-- `the call named no file`: the call has no path, or only the tree's root or a folder
-  above it.
-- `outside the tree`: the path isn't under the tree's root, or is behind a symlinked
-  folder.
-- Any other notice is the preview's own, such as `not in a git repository`.
+Under `diff now` comes the current git diff of the call's first file or folder. It is what
+`git diff HEAD` shows for that path now, untracked files included, not what the call
+changed, so an edit since committed shows `no changes`. When the call named no file, or
+only the tree's root or a folder above it, there is no diff. `outside the tree` means the
+path isn't under the tree's root, or is behind a symlinked folder.
 
-The details and the diff scroll together, and each call starts at the top. The frame's
-bottom border counts the rows below, after any note about the diff, such as
-`delta timed out`.
-
-Closing inspect brings the preview back as it was. Hiding or leaving the feed closes
-inspect, and so does switching sessions. `P` and `d` close inspect too, then do what they
-always do: `P` shows or hides the preview, and `d` switches it between the diff and the
-file.
+The Move keys move the page's cursor, and `]c` and `[c` go between the changes. `h`,
+`<Esc>`, `q` or `<Space>` goes back to the feed, and `l` to the file in the tree. Hiding
+or leaving the feed closes the page, and so does switching sessions. `P` and `d` close it
+too, then do what they always do.
 
 ## The mouse
 
 A click acts when you let the button go over what you pressed, which stays lit until then.
 To call a click off, let go somewhere else.
 
-- A click on a file moves the cursor there. A second click within 500 ms opens it, as `l`
-  does.
+- A click on a file moves the cursor there and opens or folds its peek. A second click
+  within 500 ms opens its page.
+- A click on a peek opens the file's page, and the peek's last row turns bold under the
+  pointer to say so.
+- On a page, a click on the header goes back, one on a line moves the cursor there, and a
+  second click within 500 ms edits the file at that line.
 - A click on a folder's name moves the cursor there and opens or closes the folder. A
   double-click counts as one click.
 - A click on a folder's icon, or left of it, opens or closes the folder and leaves the
@@ -550,13 +594,14 @@ To call a click off, let go somewhere else.
   Shift-click for its own selection.
 - A click on the empty space below the rows clears the marks.
 - A click on [an activity line](#the-feed) moves the feed's cursor there and gives the
-  feed the keys. A second click on it within 500 ms reveals the call's file, as `l` does.
+  feed the keys. A second click on it within 500 ms opens the call's page.
 - A drag of the rule above the activity resizes it, as `<C-w>+` and `<C-w>-` do. The rule
   brightens under the pointer.
-- The wheel scrolls the tree, the preview, inspect or the activity, whichever is under the
-  pointer, three rows a turn. In the tree the cursor stays on its row, even off screen,
-  and the next key that moves it scrolls back to it. Activity scrolled back stays there as
-  new calls arrive, until you scroll to its newest line again or close it.
+- The wheel scrolls the tree, a page or the activity, whichever is under the pointer,
+  three rows a turn. Over a peek it scrolls the tree. In the tree the cursor stays on its
+  row, even off screen, and the next key that moves it scrolls back to it. Activity
+  scrolled back stays there as new calls arrive, until you scroll to its newest line again
+  or close it.
 - In the keys sheet, the `g/` palette and the jump picker, a click on a row does what
   `<CR>` does there, and the wheel scrolls the list.
 - A click on the footer's `?` opens the keys sheet, and one on [its corner](#the-corner)
@@ -587,7 +632,7 @@ right:
 | Sort | `on`, `og`, `om` | the sort order; a click moves from name to git status to modified, then back to name |
 | Folds | `zM`, `zR` | what a click does: collapse all while a folder shown directly under the root is open, otherwise expand all |
 | Auto-collapse | `zA` | on, or off in a faint grey |
-| Preview | `P` | on, or off in a faint grey |
+| Peek | `P` | on, or off in a faint grey |
 | Details | `I` | on, or off in a faint grey; always off, and `I` shows nothing, when [`tree.columns`](config.md#config-keys) lists none of `size`, `lines` and `modified` |
 
 The row under the header then says what a click on the toggle under the pointer does, and

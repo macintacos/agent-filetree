@@ -26,9 +26,9 @@ const CACHE_SIZE: usize = 16;
 pub struct PreviewJob {
     pub path: PathBuf,
     pub kind: PreviewKind,
-    /// The body's width in columns, as the preview or inspect last drew it. A diff reads it
-    /// when its pager runs, so a job queued before the frame that sizes the body runs at that
-    /// frame's width.
+    /// The width in columns of the view the last frame drew the file or call in, 0 when it drew
+    /// none. A diff reads it when its pager runs, so a job queued before the frame that sizes the
+    /// view runs at that frame's width.
     pub width: Arc<AtomicU16>,
     /// Whether a diff job may reuse its last draw.
     pub reading: Reading,
@@ -99,7 +99,7 @@ fn run_worker(
 
         let content = match job.kind {
             PreviewKind::File => preview(&job, &highlighter, &mut cache, shutdown),
-            PreviewKind::Diff => diff(&job, diffs, results, shutdown),
+            PreviewKind::Diff => diff(&job, diffs, &highlighter, results, shutdown),
         };
         let Some(content) = content else {
             continue;
@@ -174,6 +174,7 @@ fn preview(
 fn diff(
     job: &PreviewJob,
     diffs: &mut DiffReader,
+    highlighter: &Highlighter,
     results: &Sender<PreviewDone>,
     shutdown: &CancelToken,
 ) -> Option<Arc<Content>> {
@@ -195,6 +196,7 @@ fn diff(
             width,
             reading: job.reading,
         },
+        highlighter,
         &Watch {
             stop: &stop,
             slow: &slow,
@@ -302,6 +304,7 @@ impl Cache {
 
 #[cfg(test)]
 mod tests {
+    use std::assert_matches;
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;
@@ -384,6 +387,6 @@ mod tests {
         );
 
         fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
-        assert_eq!(preview().line_count(), 1);
+        assert_matches!(&*preview(), Content::Text { lines, .. } if lines.len() == 1);
     }
 }

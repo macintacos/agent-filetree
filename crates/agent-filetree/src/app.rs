@@ -26,11 +26,14 @@ mod menu;
 pub(crate) mod mouse;
 mod navigate;
 mod outside;
+mod page;
 mod palette;
+mod peek;
 mod preview;
 mod prompt;
 mod prompted;
 mod references;
+mod row_lines;
 mod search;
 mod shimmer;
 mod sort;
@@ -40,6 +43,7 @@ mod view;
 mod yank;
 
 pub use activity::{ActivitySection, ShownTouches};
+pub use changed::{ChangedFile, NEXT_CHANGED};
 pub use columns::{ColumnChoice, TreeSection};
 pub use corner::AgentState;
 pub use feed::{FEED_ONLY, Feed, TOGGLE_FEED};
@@ -48,15 +52,18 @@ pub use grep::{Grep, HitLine, HitList};
 pub use guard::FLASH;
 pub use hands::GO_TO_AGENT_FILE;
 pub use help::{FooterSection, Help, SheetKey, SheetLine, SheetRow};
-pub use inspect::{DiffBody, InspectDiff};
+pub use inspect::DiffBody;
 pub use jump::{Jump, Offer};
 pub use look::{GO_TO_AGENT, LOOK};
 pub use marks::{MAX_MARKS, Marks};
 pub use mouse::{Target, flow_for_mouse};
 pub use outside::FeedFilter;
+pub use page::{Body, PageRow, Part};
 pub use palette::PaletteSection;
+pub use peek::{PeekRow, Place};
 pub use preview::Region;
 pub use prompt::{Prompt, Query, SEARCH_FOLDER, SEARCH_REGEX};
+pub use row_lines::{LineAt, RowLines};
 pub use search::Search;
 pub use shimmer::{AutoCollapse, Shimmer, ripple_of};
 pub use toggles::Toggle;
@@ -348,9 +355,10 @@ impl App {
         self.view.offset()
     }
 
-    /// Records how many rows the tree view shows, scrolling so the cursor stays on screen.
-    pub fn set_viewport(&mut self, rows: usize) {
-        self.view.set_height(rows, self.rows.len());
+    /// Records how many lines the tree view shows, scrolling so the cursor stays on screen.
+    pub fn set_viewport(&mut self, height: usize) {
+        self.view.set_height(height, self.tree_lines());
+        self.lay_out_peek();
     }
 
     pub fn glyphs(&self) -> &'static Glyphs {
@@ -375,8 +383,8 @@ impl App {
         self.os = os;
     }
 
-    pub fn set_shades(&mut self, shades: Shades) {
-        self.shades = shades;
+    pub fn set_shades(&mut self, shades: &Shades) {
+        self.shades = *shades;
     }
 
     pub fn colour_output(&self) -> ColourOutput {
@@ -528,10 +536,21 @@ impl App {
     }
 
     fn perform(&mut self, action: &Action, count: Option<NonZeroUsize>, fs: &impl Fs) -> Flow {
-        // Before the rest, because an open look takes the keys that would close or quit.
+        // Before the rest, because an open look or page takes the keys that would close or quit.
         if let Some(flow) = look::perform(self, action) {
             return flow;
         }
+        if self.active_region() == Region::Page
+            && [&navigate::CLOSE_NODE, &marks::CLEAR_MARKS, &QUIT].contains(&action)
+        {
+            self.leave_page();
+            return Flow::Redraw;
+        }
+        if self.is_page_covering() && shows_in_tree(action) {
+            self.close_inspect();
+            self.leave_page();
+        }
+
         if action == &QUIT {
             self.quit_by_user = true;
             return Flow::Quit;
@@ -589,9 +608,10 @@ impl App {
     /// wheel scrolled stays where it is.
     fn refresh_rows(&mut self, keep: Option<NodeId>) {
         let moves_cursor = keep.is_some() && keep != self.cursor_node();
+        let lines = self.tree_lines();
         let pointed = self
             .row_under_pointer()
-            .map(|row| (self.rows[row].id, row - self.offset()));
+            .map(|row| (self.rows[row].id, lines.line_of(row) - self.offset()));
 
         let deleted = self.store.shown().into_iter().flat_map(|family| {
             family
@@ -611,14 +631,15 @@ impl App {
         let row = std::iter::successors(keep, |&id| self.tree.parent(id))
             .find_map(|id| self.rows.iter().position(|row| row.id == id))
             .unwrap_or(self.view.cursor());
+        let lines = self.tree_lines();
         if moves_cursor {
-            self.view.move_to(row, self.rows.len());
+            self.view.move_to(row, lines);
         } else {
-            self.view.keep(row, self.rows.len());
+            self.view.keep(row, lines);
             if let Some((id, line)) = pointed
                 && let Some(row) = self.rows.iter().position(|row| row.id == id)
             {
-                self.view.hold(row, line, self.rows.len());
+                self.view.hold(row, line, lines);
             }
         }
         self.close_stale_menu();
@@ -821,15 +842,34 @@ fn flow_for_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
 
 /// The actions that leave the cursor with whoever has it: giving it away, and ways to look that
 /// move nothing.
-const KEEP_HOLDER: [&Action; 5] = [
+const KEEP_HOLDER: [&Action; 6] = [
     &HELP,
     &hands::GO_TO_AGENT_FILE,
+    &preview::TOGGLE_PREVIEW,
     &TOGGLE_FEED,
     &feed::FEED_TALLER,
     &feed::FEED_SHORTER,
 ];
 
-/// Performs `fired` as whatever holds the keys does: the feed, else the tree and the preview. Every
+/// Whether only the tree or the feed shows what `action` does, so a page over them gives way to it.
+fn shows_in_tree(action: &Action) -> bool {
+    [
+        folds::ACTIONS,
+        shimmer::ACTIONS,
+        sort::ACTIONS,
+        toggles::ACTIONS,
+        hidden::ACTIONS,
+        menu::ACTIONS,
+        marks::ACTIONS,
+        feed::ACTIONS,
+        &[&search::SEARCH, &navigate::NAVIGATE_UP],
+    ]
+    .into_iter()
+    .flatten()
+    .any(|shown| *shown == action)
+}
+
+/// Performs `fired` as whatever holds the keys does: the feed, else the tree and the page. Every
 /// action but `KEEP_HOLDER`'s makes the cursor the user's.
 fn dispatch(app: &mut App, fired: &Fired, fs: &impl Fs) -> Flow {
     if !KEEP_HOLDER.contains(&fired.action) {
@@ -969,9 +1009,8 @@ mod tests {
     }
 
     /// The state a case checks: the flow, the root's name, the cursor's index and
-    /// root-relative path, the offset, the visible row count, whether help and the preview
-    /// show, whether a look is open, whether the diff view shows, and which region is active,
-    /// the search, the launch or the last thing asked of Rex, the mark count, queued paste and
+    /// root-relative path, the offset, the visible row count, whether help shows and a look is
+    /// open, where a file shows, whether that is its diff, whether a peek stays open, the search, the launch or the last thing asked of Rex, the mark count, queued paste and
     /// notice when there are any, the feed's state when it shows, with its height once resized,
     /// and whether the details show.
     pub(super) fn summary(app: &App, flow: &Flow) -> String {
@@ -983,21 +1022,20 @@ mod tests {
         let help = if app.is_help_open() { " help" } else { "" };
         let jump = if app.jump().is_some() { " jump" } else { "" };
         let menu = if app.menu().is_some() { " menu" } else { "" };
-        let preview = match (app.is_preview_visible(), app.preview_kind()) {
-            (false, _) => "",
-            (true, PreviewKind::File) => " preview",
-            (true, PreviewKind::Diff) => " preview diff",
+        let place = match app.preview.mode {
+            preview::Mode::Hidden => "",
+            preview::Mode::Peek => " peek",
+            preview::Mode::Beside => " beside",
+            preview::Mode::Page { .. } => " page",
         };
+        let is_diff = app.preview_path().is_some() && app.preview_kind() == PreviewKind::Diff;
+        let kind = if is_diff { " diff" } else { "" };
+        let keeps = if app.keeps_peek() { " keeps-peek" } else { "" };
         let look = if app.is_look_open() { " look" } else { "" };
-        let active = if app.active_region() == preview::Region::Preview {
-            " active"
-        } else {
-            ""
-        };
         let search = search_summary(app);
         let launch = launch_summary(app);
         let mut out = format!(
-            "{flow:?} {root} cursor={} {path} offset={} rows={}{help}{jump}{menu}{look}{preview}{active}{search}{launch}",
+            "{flow:?} {root} cursor={} {path} offset={} rows={}{help}{jump}{menu}{look}{place}{kind}{keeps}{search}{launch}",
             app.cursor(),
             app.offset(),
             app.rows().len(),
@@ -1256,7 +1294,7 @@ mod tests {
             "Redraw agent-filetree cursor=6 docs offset=2 rows=18",
         ),
         (
-            "open",
+            "open_page",
             "6j",
             "<CR>",
             "Redraw agent-filetree cursor=6 docs offset=2 rows=18",
@@ -1265,19 +1303,37 @@ mod tests {
             "open",
             "7j",
             "l",
-            "Redraw agent-filetree cursor=7 a-file-name-longer-than-thirty-cells.txt offset=3 rows=17 preview active",
+            "Redraw agent-filetree cursor=7 a-file-name-longer-than-thirty-cells.txt offset=3 rows=17 peek",
+        ),
+        (
+            "open",
+            "7jl",
+            "l",
+            "Redraw agent-filetree cursor=7 a-file-name-longer-than-thirty-cells.txt offset=3 rows=17 page",
+        ),
+        (
+            "open_page",
+            "7j",
+            "<CR>",
+            "Redraw agent-filetree cursor=7 a-file-name-longer-than-thirty-cells.txt offset=3 rows=17 page",
         ),
         (
             "close_node",
             "7jl",
             "h",
-            "Redraw agent-filetree cursor=7 a-file-name-longer-than-thirty-cells.txt offset=3 rows=17 preview",
+            "Redraw agent-filetree cursor=7 a-file-name-longer-than-thirty-cells.txt offset=3 rows=17",
+        ),
+        (
+            "close_node",
+            "7jll",
+            "h",
+            "Redraw agent-filetree cursor=7 a-file-name-longer-than-thirty-cells.txt offset=3 rows=17 peek",
         ),
         (
             "down",
-            "7jl",
+            "7jll",
             "j",
-            "Redraw agent-filetree cursor=7 a-file-name-longer-than-thirty-cells.txt offset=3 rows=17 preview active",
+            "Redraw agent-filetree cursor=7 a-file-name-longer-than-thirty-cells.txt offset=3 rows=17 page",
         ),
         (
             "navigate_up",
@@ -1344,7 +1400,19 @@ mod tests {
             "go_to_agent_file",
             "Gl",
             "f",
-            "Redraw agent-filetree cursor=16 README.md offset=12 rows=17 preview notice=NoAgentFile",
+            "Redraw agent-filetree cursor=16 README.md offset=12 rows=17 notice=NoAgentFile",
+        ),
+        (
+            "next_change",
+            "",
+            "]c",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 notice=NoAgentFile",
+        ),
+        (
+            "prev_change",
+            "",
+            "[c",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 notice=NoAgentFile",
         ),
         (
             "jump",
@@ -1428,7 +1496,7 @@ mod tests {
             "toggle_preview",
             "",
             "P",
-            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 preview",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 keeps-peek",
         ),
         (
             "toggle_preview",
@@ -1440,25 +1508,25 @@ mod tests {
             "toggle_preview",
             "7j",
             "P",
-            "Redraw agent-filetree cursor=7 a-file-name-longer-than-thirty-cells.txt offset=3 rows=17 preview",
+            "Redraw agent-filetree cursor=7 a-file-name-longer-than-thirty-cells.txt offset=3 rows=17 keeps-peek",
         ),
         (
             "toggle_diff",
             "7j",
             "d",
-            "Redraw agent-filetree cursor=7 a-file-name-longer-than-thirty-cells.txt offset=3 rows=17 preview diff",
+            "Redraw agent-filetree cursor=7 a-file-name-longer-than-thirty-cells.txt offset=3 rows=17 page diff",
         ),
         (
             "switch_region",
-            "P",
+            "7j<CR>",
             "<Tab>",
-            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 preview active",
+            "Redraw agent-filetree cursor=7 a-file-name-longer-than-thirty-cells.txt offset=3 rows=17",
         ),
         (
             "switch_region",
-            "P",
+            "7j<CR>",
             "<C-w>w",
-            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 preview active",
+            "Redraw agent-filetree cursor=7 a-file-name-longer-than-thirty-cells.txt offset=3 rows=17",
         ),
         (
             "switch_region",

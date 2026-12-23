@@ -73,9 +73,7 @@ impl Workers {
         for job in app.take_scan_requests() {
             self.scanner.submit(job);
         }
-        if let Some(job) = app.take_preview_request() {
-            self.previewer.submit(job);
-        }
+        self.submit_preview(app);
         if let Some(job) = app.take_search_job() {
             self.searcher.submit(job);
         }
@@ -98,6 +96,13 @@ impl Workers {
         }
         self.submit_rex(app);
         self.context.show(app.session());
+    }
+
+    /// Queues the file or diff the peek or the page waits on.
+    fn submit_preview(&self, app: &mut App) {
+        if let Some(job) = app.take_preview_request() {
+            self.previewer.submit(job);
+        }
     }
 
     /// Queues what `app` asks of Rex.
@@ -179,6 +184,8 @@ pub async fn run(
                 }
                 Err(error) => return Err(error).context("drawing the frame"),
             }
+            // A page drawn wide enough for the pager only now asks for its diff.
+            workers.submit_preview(app);
             needs_redraw = false;
             show_title(terminal.backend_mut(), &mut title, app.root());
         }

@@ -18,7 +18,8 @@ const PADDING: u16 = 2;
 /// it fits, and places a target on each item.
 pub(super) fn draw(frame: &mut Frame, app: &mut App, tree: Rect, body: Rect) {
     let Some(menu) = app.menu() else { return };
-    let row = tree.y + saturate(app.cursor().saturating_sub(app.offset()));
+    let line = app.tree_lines().line_of(app.cursor());
+    let row = tree.y + saturate(line.saturating_sub(app.offset()));
     let area = place(
         Rect {
             x: tree.x,

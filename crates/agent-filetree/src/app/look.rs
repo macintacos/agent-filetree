@@ -1,14 +1,14 @@
 //! The look: `<Space>` fills the Rex window with the companion's pane, so the file under the
 //! cursor shows at a readable width beside a tree that keeps its width, side and scroll. Where
-//! there is no room for that, the preview opens in the pane itself. Also the key that goes to
-//! the agent's pane, which a look covers.
+//! there is no room for that, the file shows beside the tree in a wide pane, or on its page in a
+//! narrow one. Also the key that goes to the agent's pane, which a look covers.
 
 use agent_filetree::keymap::Action;
 use agent_filetree::rex::{AgentStatus, Focus, News, Place, Request, Side};
 use ratatui::layout::{Constraint, Layout, Rect};
 
 use super::marks::CLEAR_MARKS;
-use super::preview::{Mode, TOGGLE_PREVIEW};
+use super::preview::{BESIDE_MIN_WIDTH, Back, Mode};
 use super::{App, Flow, FocusSource, Notice, PaneFocus, QUIT};
 
 /// Opens the look, or closes it.
@@ -90,7 +90,7 @@ enum Stage {
     Widening(Column),
     Open {
         spot: Spot,
-        /// The preview's mode before the look, which closing it puts back.
+        /// How the file showed before the look, which closing it puts back.
         before: Mode,
     },
     /// Waits for the pane to narrow, with the tree still in its column so it never jumps.
@@ -102,7 +102,7 @@ enum Stage {
 enum Spot {
     /// Beside the tree, in a pane that fills the window.
     Window { tree: Column, zoom: Zoom },
-    /// In the pane itself, where `P` shows it.
+    /// Beside the tree in the pane as it is.
     Pane,
 }
 
@@ -131,10 +131,6 @@ pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
         a if a == &LOOK => app.toggle_look(),
         a if a == &GO_TO_AGENT => app.rex_requests.push(Request::GoToAgent),
         a if app.is_look_open() && [&CLEAR_MARKS, &QUIT].contains(&a) => app.close_look(),
-        a if app.is_look_open() && a == &TOGGLE_PREVIEW => {
-            app.close_look();
-            app.preview.hide();
-        }
         _ => return None,
     }
 
@@ -173,7 +169,7 @@ impl App {
         matches!(self.look.stage, Stage::Open { .. })
     }
 
-    /// Whether the look's preview has a place of its own beside the pane's usual contents.
+    /// Whether the look fills the window, its file beside the pane's usual contents.
     pub fn is_look_across_window(&self) -> bool {
         matches!(
             self.look.stage,
@@ -196,11 +192,7 @@ impl App {
             Stage::Closed | Stage::Locating => {}
             Stage::Widening(tree) => self.narrow(tree),
             Stage::Open { spot, before } => {
-                if before == Mode::Hidden {
-                    self.preview.hide();
-                } else {
-                    self.preview.mode = before;
-                }
+                self.show_as_before(before);
                 if let Spot::Window { tree, zoom } = spot {
                     self.look.agent = None;
                     self.rex_requests.push(Request::UnwatchAgent);
@@ -283,21 +275,33 @@ impl App {
         }
     }
 
-    /// Opens the preview in the pane, or hides it when it already shows there.
+    /// Goes back from an open page, or shows the file beside the tree in a pane with room for both,
+    /// or else on its page.
     fn look_in_pane(&mut self) {
-        if self.is_preview_visible() {
-            self.preview.hide();
-            self.look.stage = Stage::Closed;
-        } else {
-            self.open_look(Spot::Pane);
+        self.look.stage = Stage::Closed;
+        if self.leave_page() {
+            return;
         }
+
+        if self.has_room_beside() {
+            self.open_look(Spot::Pane);
+        } else {
+            self.enter_page();
+        }
+    }
+
+    /// Whether the pane has room for a page beside the tree.
+    pub(super) fn has_room_beside(&self) -> bool {
+        self.look.tree_columns >= BESIDE_MIN_WIDTH
     }
 
     fn open_look(&mut self, spot: Spot) {
         let before = self.preview.mode;
-        if before == Mode::Hidden {
-            self.preview.mode = Mode::Shown;
-        }
+        let mode = match before {
+            Mode::Hidden | Mode::Peek | Mode::Beside => Mode::Beside,
+            Mode::Page { .. } => Mode::Page { back: Back::Beside },
+        };
+        self.show_in(mode);
         if matches!(spot, Spot::Window { .. }) {
             self.rex_requests.push(Request::WatchAgent);
         }
@@ -343,6 +347,9 @@ impl App {
                 self.close_look();
                 self.look.stage = Stage::Closed;
             }
+            Stage::Open {
+                spot: Spot::Pane, ..
+            } if columns < BESIDE_MIN_WIDTH => self.close_look(),
             _ => {}
         }
     }
@@ -427,10 +434,7 @@ mod tests {
 
         hear(&mut app, News::Place(Some(place(RIGHT))));
         assert_eq!(app.take_rex_requests(), [Request::Zoom(window())]);
-        assert!(
-            !app.is_preview_visible(),
-            "nothing shows until the pane widens"
-        );
+        assert!(!app.is_page_shown(), "nothing shows until the pane widens");
         assert_eq!(app.look_areas(NARROW), None);
 
         assert_eq!(
@@ -441,7 +445,7 @@ mod tests {
                 line: Rect::new(0, 40, 82, 1),
             })
         );
-        assert!(app.is_look_open() && app.is_preview_visible());
+        assert!(app.is_look_open() && app.is_page_shown());
         assert_eq!(app.active_region(), Region::Tree);
         assert_eq!(app.take_rex_requests(), [Request::WatchAgent]);
     }
@@ -470,7 +474,7 @@ mod tests {
 
             assert_eq!(press(&mut app, key), Flow::Redraw, "{key}");
 
-            assert!(!app.is_look_open() && !app.is_preview_visible(), "{key}");
+            assert!(!app.is_look_open() && !app.is_page_shown(), "{key}");
             assert_eq!(
                 app.take_rex_requests(),
                 [Request::UnwatchAgent, Request::Unzoom],
@@ -489,32 +493,33 @@ mod tests {
     }
 
     #[test]
-    fn closing_puts_back_a_preview_that_showed_before() {
-        for (before, keys) in [(Region::Tree, "P"), (Region::Preview, "P<Tab>")] {
+    fn closing_puts_back_what_showed_before() {
+        for (keys, region, has_peek) in [("l", Region::Tree, true), ("<CR>", Region::Page, false)] {
             let mut app = narrow_app();
             press(&mut app, keys);
             press(&mut app, "<Space>");
             hear(&mut app, News::Place(Some(place(RIGHT))));
             resize(&mut app, WIDE);
-            assert!(app.is_look_across_window());
+            assert!(app.is_look_across_window() && app.is_page_shown(), "{keys}");
 
             press(&mut app, "<Space>");
 
-            assert!(app.is_preview_visible(), "{keys}");
-            assert_eq!(app.active_region(), before, "{keys}");
+            assert_eq!(app.active_region(), region, "{keys}");
+            assert_eq!(app.is_peek_on_cursor(), has_peek, "{keys}");
         }
     }
 
     #[test]
-    fn hiding_the_preview_in_a_look_hides_one_that_showed_before() {
-        let mut app = narrow_app();
-        press(&mut app, "P<Space>");
-        hear(&mut app, News::Place(Some(place(RIGHT))));
-        resize(&mut app, WIDE);
+    fn a_page_in_a_look_goes_back_to_the_tree_beside_it() {
+        let mut app = looking_app();
 
-        press(&mut app, "P");
+        press(&mut app, "l");
+        assert_eq!(app.active_region(), Region::Page);
+        assert!(!app.is_page_covering());
 
-        assert!(!app.is_look_open() && !app.is_preview_visible());
+        press(&mut app, "h");
+        assert_eq!(app.active_region(), Region::Tree);
+        assert!(app.is_look_open() && app.is_page_shown());
     }
 
     #[test]
@@ -532,7 +537,7 @@ mod tests {
 
     /// Cases where the window has no room for a look.
     #[test]
-    fn without_room_the_preview_opens_in_the_pane() {
+    fn without_room_the_file_opens_on_its_page_until_the_key_goes_back() {
         let alone = Share {
             left: 0.0,
             width: 1.0,
@@ -565,37 +570,39 @@ mod tests {
             assert!(app.take_rex_requests().is_empty(), "{found:?}");
             assert_eq!(
                 summary(&app, &flow),
-                "Redraw agent-filetree cursor=7 a-file-name-longer-than-thirty-cells.txt offset=7 rows=17 look preview",
+                "Redraw agent-filetree cursor=7 a-file-name-longer-than-thirty-cells.txt offset=7 rows=17 page",
                 "{found:?}"
             );
             press(&mut app, "<Space>");
-            assert!(
-                !app.is_look_open() && !app.is_preview_visible(),
-                "{found:?}"
-            );
+            hear(&mut app, News::Place(found.clone()));
+            assert!(!app.is_page_shown(), "{found:?}");
         }
     }
 
     #[test]
-    fn a_zoom_that_fails_opens_the_preview_in_the_pane() {
+    fn a_zoom_that_fails_opens_the_page_in_the_pane() {
         let mut app = narrow_app();
         press(&mut app, "<Space>");
         hear(&mut app, News::Place(Some(place(RIGHT))));
 
         assert_eq!(hear(&mut app, News::ZoomFailed), Flow::Redraw);
 
-        assert!(app.is_look_open() && app.is_preview_visible());
-        assert!(!app.is_look_across_window());
+        assert!(app.is_page_covering());
+        assert!(!app.is_look_open());
     }
 
     #[test]
-    fn without_room_a_preview_that_already_shows_hides() {
+    fn a_wide_pane_without_a_window_to_fill_shows_the_file_beside_its_tree() {
         let mut app = narrow_app();
-        press(&mut app, "P<Space>");
+        app.look_areas(WIDE);
+        press(&mut app, "<Space>");
 
         hear(&mut app, News::Place(None));
+        assert!(app.is_look_open() && app.is_page_shown());
+        assert_eq!(app.active_region(), Region::Tree);
 
-        assert!(!app.is_look_open() && !app.is_preview_visible());
+        resize(&mut app, NARROW);
+        assert!(!app.is_look_open() && !app.is_page_shown());
     }
 
     #[test]
@@ -628,7 +635,7 @@ mod tests {
 
         assert_eq!(resize(&mut app, NARROW), None);
 
-        assert!(!app.is_look_open() && !app.is_preview_visible());
+        assert!(!app.is_look_open() && !app.is_page_shown());
         // Harmless when the zoom is gone, and needed when the window itself narrowed.
         assert_eq!(
             app.take_rex_requests(),

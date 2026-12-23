@@ -527,7 +527,7 @@ mod tests {
             (failed, 20, [("exit 101", Color::Red), ("x", Color::Red)]),
         ] {
             let mut app = after([call]);
-            app.set_shades(van_helsing_shades());
+            app.set_shades(&van_helsing_shades());
 
             let terminal = drawn(&mut app, 34, secs);
 
@@ -591,7 +591,7 @@ mod tests {
     #[test]
     fn the_corner_is_bold_on_the_hover_ground_and_on_the_band_while_pressed() {
         let mut app = after([]);
-        app.set_shades(van_helsing_shades());
+        app.set_shades(&van_helsing_shades());
         drawn(&mut app, 34, 0);
         let (hover, band) = (Color::Rgb(0x17, 0x19, 0x1a), Color::Rgb(0x23, 0x24, 0x26));
 

@@ -1,0 +1,388 @@
+//! A file's peek: a block under its row, over the guides, on the pointer's ground.
+
+use std::ops::Range;
+use std::time::SystemTime;
+
+use agent_filetree::preview::{Content, LineKind, PatchLine};
+use agent_filetree::theme::{Glyphs, Ground, Ink};
+use agent_filetree_core::FeedLine;
+use ratatui::Frame;
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
+
+use super::trail::{reason, trail};
+use super::{code, cut_end, page, saturate};
+use crate::app::{App, LineAt, PeekRow, Place, Target};
+
+/// The blank cell before everything but code.
+const MARGIN: u16 = 1;
+/// The column code starts at: a blank, the sign and a blank.
+const CODE_X: u16 = 3;
+
+/// Draws the rows of the open peek that show in `tree`, the tree's area.
+pub(super) fn draw(frame: &mut Frame, app: &App, tree: Rect, now: SystemTime) {
+    let (Some(peek), Some(content), Some(path)) =
+        (app.peek(), app.preview_content(), app.preview_path())
+    else {
+        return;
+    };
+    let calls: Vec<&FeedLine> = app.calls_on(path).collect();
+    let view = PeekView {
+        app,
+        content,
+        calls,
+        indent: shared_indent(content, app.peek_hunk()),
+        now,
+    };
+
+    let rows: Vec<PeekRow> = peek.rows().collect();
+    let lines = app.tree_lines();
+    for (line, area) in (app.offset()..lines.len()).zip(tree.rows()) {
+        if let Some(LineAt::Block(index)) = lines.at(line)
+            && let Some(&row) = rows.get(index)
+        {
+            view.draw_row(row, area, frame.buffer_mut());
+            if index + 1 == rows.len() && app.is_hovered(Target::Peek) {
+                frame.buffer_mut().set_style(area, Modifier::BOLD);
+            }
+        }
+    }
+}
+
+struct PeekView<'a> {
+    app: &'a App,
+    content: &'a Content,
+    calls: Vec<&'a FeedLine>,
+    /// The blank cells every line of the change starts with, left out.
+    indent: usize,
+    now: SystemTime,
+}
+
+impl PeekView<'_> {
+    fn draw_row(&self, row: PeekRow, area: Rect, buf: &mut Buffer) {
+        let shades = self.app.shades();
+        let glyphs = self.app.glyphs();
+        let quiet = Style::new().fg(shades.ink(Ink::Quiet));
+        let text = Rect {
+            x: area.x + MARGIN.min(area.width),
+            width: area.width.saturating_sub(MARGIN),
+            ..area
+        };
+        let room = usize::from(text.width);
+        let mut kind = LineKind::Context;
+
+        match row {
+            PeekRow::Trail => {
+                let line = trail(&self.calls, room, glyphs, quiet, self.now);
+                buf.set_line(text.x, text.y, &line, text.width);
+            }
+            PeekRow::Trouble => {
+                let last = self.calls.last();
+                if let Some(reason) = last.and_then(|call| reason(call, room, glyphs)) {
+                    buf.set_span(text.x, text.y, &reason, text.width);
+                }
+            }
+            PeekRow::Line(index) => kind = self.draw_code(index, area, buf),
+            PeekRow::Notice => {
+                if let Some(notice) = page::notice(Some(self.content), None, glyphs) {
+                    let notice = Line::styled(notice, quiet);
+                    buf.set_line(text.x, text.y, &notice, text.width);
+                }
+            }
+            PeekRow::Place(place) => draw_place(place, glyphs, quiet, text, buf),
+        }
+
+        code::lay_kind(buf, area, &shades, kind, Ground::Hover);
+    }
+
+    /// Draws the content's line at `index`, cut at the right edge, and says what kind it is.
+    fn draw_code(&self, index: usize, area: Rect, buf: &mut Buffer) -> LineKind {
+        let (kind, line) = match self.content {
+            Content::Diff { patch, .. } => match patch.lines.get(index) {
+                Some(PatchLine { kind, text, .. }) => (*kind, text),
+                None => return LineKind::Context,
+            },
+            Content::Text { lines, .. } => match lines.get(index) {
+                Some(line) => (LineKind::Context, line),
+                None => return LineKind::Context,
+            },
+            _ => return LineKind::Context,
+        };
+        let sign = Rect {
+            x: area.x + MARGIN.min(area.width),
+            width: area.width.saturating_sub(MARGIN),
+            ..area
+        };
+        code::draw_sign(buf, sign, kind);
+
+        let len: usize = line.spans.iter().map(|span| span.content.len()).sum();
+        let shown = code::slice(line, &(self.indent.min(len)..len));
+        let width = area.width.saturating_sub(CODE_X);
+        let x = area.x + CODE_X.min(area.width);
+        buf.set_line(x, area.y, &shown, width);
+        if shown.width() > usize::from(width) && width > 0 {
+            let ellipsis = self.app.glyphs().ellipsis;
+            let cells = saturate(Span::raw(ellipsis).width()).min(width);
+            let quiet = Style::new().fg(self.app.shades().ink(Ink::Quiet));
+            buf.set_stringn(
+                area.right() - cells,
+                area.y,
+                ellipsis,
+                usize::from(cells),
+                quiet,
+            );
+        }
+
+        kind
+    }
+}
+
+/// Draws where the peek is in its file, and the enter key's glyph one cell from the right.
+fn draw_place(place: Place, glyphs: &Glyphs, quiet: Style, area: Rect, buf: &mut Buffer) {
+    let enter = Span::styled(glyphs.enter, quiet);
+    let enter_width = saturate(enter.width());
+    let room = usize::from(area.width.saturating_sub(enter_width + 2));
+
+    let words = place_forms(place, glyphs);
+    let text = words
+        .iter()
+        .find(|words| Span::raw(words.as_str()).width() <= room)
+        .cloned()
+        .unwrap_or_else(|| cut_end(&words[words.len() - 1], room, glyphs.ellipsis));
+    buf.set_span(area.x, area.y, &Span::styled(text, quiet), area.width);
+    if area.width > enter_width {
+        let x = area.right() - enter_width - 1;
+        buf.set_span(x, area.y, &enter, enter_width);
+    }
+}
+
+/// What the last row says, longest first.
+fn place_forms(place: Place, glyphs: &Glyphs) -> Vec<String> {
+    let lines = |count| if count == 1 { "line" } else { "lines" };
+    match place {
+        Place::Change { line, nth, of } => {
+            let line = line.map_or_default(|line| format!("line {line} {} ", glyphs.separator));
+            if of == 1 {
+                vec![format!("{line}1 change")]
+            } else {
+                vec![
+                    format!("{line}{nth} of {of} changes"),
+                    format!("{line}{nth} of {of}"),
+                ]
+            }
+        }
+        Place::Above(count) => vec![format!("{count} more {}", lines(count))],
+        Place::Whole(count) => vec![format!("{count} {}", lines(count))],
+    }
+}
+
+/// The blank cells that every line of the diff's `hunk` starts with.
+fn shared_indent(content: &Content, hunk: Option<Range<usize>>) -> usize {
+    let (Content::Diff { patch, .. }, Some(hunk)) = (content, hunk) else {
+        return 0;
+    };
+
+    patch.lines[hunk]
+        .iter()
+        .filter(|line| line.kind != LineKind::Note)
+        .map(|line| line.text.to_string())
+        .filter(|text| !text.trim().is_empty())
+        .map(|text| text.len() - text.trim_start_matches(' ').len())
+        .min()
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::num::NonZeroUsize;
+    use std::sync::Arc;
+
+    use agent_filetree::preview::{Outcome, Patch, PreviewDone};
+    use agent_filetree::theme::{GlyphSet, Shades};
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    use ratatui::style::Color;
+
+    use super::*;
+    use crate::app::mouse::tests::move_to;
+    use crate::app::{AppEvent, flow_for_event};
+    use crate::test_fs;
+    use crate::ui::tests::{
+        app_with_an_edit, press, render_sized, row_text, typed, van_helsing_shades,
+    };
+
+    fn line(kind: LineKind, number: usize, text: &str) -> PatchLine {
+        PatchLine {
+            kind,
+            number: NonZeroUsize::new(number),
+            text: Line::from(text.to_owned()),
+        }
+    }
+
+    /// Two changes, the first inside a function.
+    fn edited() -> Content {
+        Content::Diff {
+            patch: Patch {
+                lines: vec![
+                    line(LineKind::Hunk, 41, "impl SessionStore"),
+                    line(LineKind::Context, 41, "    pub fn load(&self) {"),
+                    line(LineKind::Removed, 42, "        let s = self.get(id)?;"),
+                    line(
+                        LineKind::Added,
+                        42,
+                        "        let s = self.store.get(id).await?;",
+                    ),
+                    line(LineKind::Context, 43, "    }"),
+                    line(LineKind::Hunk, 90, ""),
+                    line(LineKind::Added, 90, "// end"),
+                ],
+            },
+            paged: None,
+            truncated: false,
+            pager_failed: None,
+        }
+    }
+
+    /// An app with the peek of README.md, which the agent edited, open over `content`.
+    fn peeking(content: Content) -> App {
+        let mut app = app_with_an_edit("Gl");
+        let job = app.take_preview_request().expect("a request");
+        let done = PreviewDone {
+            path: job.path,
+            kind: job.kind,
+            outcome: Outcome::Loaded(Arc::new(content)),
+        };
+        flow_for_event(&mut app, AppEvent::Previewed(done), &test_fs::fixture_fs());
+        app
+    }
+
+    /// The rows of the peek, from the one under its file's.
+    fn peek_rows(app: &mut App, terminal: &Terminal<TestBackend>) -> Vec<(u16, String)> {
+        let height = app.peek().expect("an open peek").height();
+        let file = (0..terminal.backend().buffer().area.height)
+            .find(|&y| row_text(terminal, y).starts_with("- README.md"))
+            .expect("the file's row");
+
+        (file + 1..)
+            .take(height)
+            .map(|y| (y, row_text(terminal, y)))
+            .collect()
+    }
+
+    #[test]
+    fn draws_an_edited_files_peek() {
+        let mut app = peeking(edited());
+
+        insta::assert_snapshot!(render_sized(&mut app, 34, 30).backend());
+    }
+
+    #[test]
+    fn a_peek_lies_on_the_hover_ground_and_its_changes_on_theirs() {
+        let mut app = peeking(edited());
+        let shades = van_helsing_shades();
+        app.set_shades(&shades);
+        press(&mut app, "k");
+
+        let terminal = render_sized(&mut app, 34, 30);
+
+        let ground = |ground| shades.on(ground, Color::Reset).unwrap().bg.unwrap();
+        let grounds: Vec<Color> = peek_rows(&mut app, &terminal)
+            .iter()
+            .map(|&(y, _)| terminal.backend().buffer()[(33, y)].bg)
+            .collect();
+        let expected = [
+            Ground::Hover,
+            Ground::Hover,
+            Ground::Removed,
+            Ground::Added,
+            Ground::Hover,
+            Ground::Hover,
+        ];
+        assert_eq!(grounds, expected.map(ground));
+    }
+
+    #[test]
+    fn the_last_row_says_more_as_it_gets_wider() {
+        for (width, expected) in [
+            (34, " line 42 - 1 of 2 changes"),
+            (28, " line 42 - 1 of 2  "),
+        ] {
+            let mut app = peeking(edited());
+
+            let terminal = render_sized(&mut app, width, 30);
+
+            let rows = peek_rows(&mut app, &terminal);
+            let (_, last) = rows.last().unwrap();
+            assert!(last.starts_with(expected), "{last}");
+        }
+    }
+
+    #[test]
+    fn the_last_row_is_bold_while_the_pointer_is_on_the_peek() {
+        let mut app = peeking(edited());
+        let terminal = render_sized(&mut app, 34, 30);
+        let rows = peek_rows(&mut app, &terminal);
+
+        move_to(&mut app, (5, rows[0].0));
+        let terminal = render_sized(&mut app, 34, 30);
+
+        let is_bold = |y| {
+            let cell = &terminal.backend().buffer()[(1, y)];
+            cell.modifier.contains(Modifier::BOLD)
+        };
+        let bold: Vec<bool> = rows.iter().map(|&(y, _)| is_bold(y)).collect();
+        assert_eq!(bold, [false, false, false, false, false, true]);
+    }
+
+    #[test]
+    fn a_file_without_lines_says_what_it_is() {
+        let mut app = peeking(Content::Binary { len: 2_300_000 });
+
+        let terminal = render_sized(&mut app, 34, 30);
+
+        let rows = peek_rows(&mut app, &terminal);
+        assert!(
+            rows.iter()
+                .any(|(_, row)| row.starts_with(" binary file (2.1M)")),
+            "{rows:?}"
+        );
+    }
+
+    #[test]
+    fn each_place_has_its_words() {
+        let place = |line, nth, of| Place::Change {
+            line: NonZeroUsize::new(line),
+            nth,
+            of,
+        };
+        for (place, expected) in [
+            (place(41, 1, 2), "line 41 - 1 of 2 changes"),
+            (place(41, 1, 1), "line 41 - 1 change"),
+            (place(0, 1, 1), "1 change"),
+            (Place::Above(81), "81 more lines"),
+            (Place::Above(1), "1 more line"),
+            (Place::Whole(3), "3 lines"),
+        ] {
+            assert_eq!(place_forms(place, GlyphSet::Text.glyphs())[0], expected);
+        }
+    }
+
+    #[test]
+    fn without_reported_colours_a_peek_has_no_ground() {
+        let mut app = typed("7jl");
+        app.set_shades(&Shades::default());
+
+        let terminal = render_sized(&mut app, 34, 20);
+
+        assert!(
+            terminal
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .all(|cell| cell.bg == Color::Reset)
+        );
+    }
+}

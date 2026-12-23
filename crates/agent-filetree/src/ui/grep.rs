@@ -247,9 +247,9 @@ mod tests {
         };
         assert_eq!(reversed_rows(&terminal), [5]);
 
-        app.set_shades(van_helsing_shades());
+        app.set_shades(&van_helsing_shades());
         assert_eq!(band_rows(&draw(&mut app), 0), [5]);
-        app.set_shades(Shades::default());
+        app.set_shades(&Shades::default());
 
         press(&mut app, "/");
 

@@ -47,7 +47,8 @@ pub struct Search {
 #[derive(Debug)]
 struct Start {
     cursor: PathBuf,
-    offset: usize,
+    /// The first row shown.
+    top: usize,
     /// The folders opened since to show a match.
     opened: Vec<PathBuf>,
 }
@@ -117,7 +118,7 @@ pub(super) fn perform(
             app.search.prompt.open();
             app.search.start = app.row_path(app.cursor()).map(|cursor| Start {
                 cursor,
-                offset: app.offset(),
+                top: app.tree_lines().row_from(app.offset()),
                 opened: Vec::new(),
             });
             Some(Flow::Redraw)
@@ -267,7 +268,7 @@ impl App {
             return;
         };
         let opened = mem::take(&mut start.opened);
-        let (cursor, offset) = (start.cursor.clone(), start.offset);
+        let (cursor, top) = (start.cursor.clone(), start.top);
 
         if !opened.is_empty() {
             for folder in opened {
@@ -278,8 +279,9 @@ impl App {
             self.refresh_rows(self.cursor_node());
         }
         if let Some(row) = self.row_of(&cursor) {
-            self.view.move_to(row, self.rows.len());
-            self.view.hold(offset, 0, self.rows.len());
+            let lines = self.tree_lines();
+            self.view.move_to(row, lines);
+            self.view.hold(top, 0, lines);
         }
     }
 
@@ -327,6 +329,7 @@ mod tests {
     use agent_filetree::search::Syntax;
     use agent_filetree::tree::SortOrder;
     use crossterm::event::{Event, KeyCode, KeyModifiers};
+    use ratatui::layout::Rect;
 
     use super::*;
     use crate::app::tests::{app, app_with_config, app_with_tree, feed};
@@ -742,11 +745,13 @@ mod tests {
     }
 
     #[test]
-    fn a_match_moves_the_tree_cursor_and_the_active_preview_follows() {
+    fn a_match_moves_the_tree_cursor_and_a_page_beside_the_tree_follows() {
         let fs = test_fs::fixture_fs();
         let mut app = app();
-        feed(&mut app, "7jl", &fs);
-        assert_eq!(app.active_region(), Region::Preview);
+        // A pane with room for a page beside the tree.
+        app.look_areas(Rect::new(0, 0, 120, 40));
+        feed(&mut app, "7j<CR>", &fs);
+        assert_eq!(app.active_region(), Region::Page);
         app.take_preview_request();
         feed(&mut app, "/config", &fs);
         let job = app.take_search_job().unwrap();
@@ -755,10 +760,10 @@ mod tests {
         feed(&mut app, "<CR>", &fs);
 
         assert_eq!(cursor_path(&app), Path::new("docs/config.md"));
-        assert_eq!(app.active_region(), Region::Preview);
+        assert_eq!(app.active_region(), Region::Page);
         let preview_job = app
             .take_preview_request()
-            .expect("the preview follows the match");
+            .expect("the page follows the match");
         assert_eq!(preview_job.path, Path::new(ROOT).join("docs/config.md"));
     }
 }

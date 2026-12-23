@@ -424,8 +424,8 @@ the last one that counted changes nothing, and nor does one older than the Focus
 `at` the `follow::Target` carries, because a resumed session starts in the Focus's
 directory. A manual run's own targets carry 0. A new directory goes to
 `OutsideWrites::follow` at once, and makes a move of the tree due. The move waits until
-`App::agent_turn_in` lets the agent move the tree, and while the preview shows, the feed
-holds the keys, a palette is open or a name search is active. `event_loop::run` calls
+`App::agent_turn_in` lets the agent move the tree, and while the user has a file open, the
+feed holds the keys, a palette is open or a name search is active. `event_loop::run` calls
 `App::make_agent_move` at the start of a turn, ahead of the git read and the guards,
 because a re-root asks for both; inside `App::advance` they would wait for the next event.
 `follow.rs`'s `show` re-roots only on a new family or a new session directory, so a
@@ -562,8 +562,8 @@ that existed. `App::note_prompts` keeps the shown root's newest prompt, and `App
 takes it before the live activity: it reveals each path and puts the cursor on the first,
 silently passing over a path the tree hides. It drops the prompt instead when it is over
 10 s old, since a Claude Code attach reads every prompt in the file, when the last input
-is within `BUSY_FOR`, or while a palette, the search prompt, the feed or the preview has
-the keys. `App::hold_cursor` then keeps the agent from moving the tree for `HOLD_FOR`. It
+is within `BUSY_FOR`, or while a palette, the search prompt, the feed or a page has the
+keys. `App::hold_cursor` then keeps the agent from moving the tree for `HOLD_FOR`. It
 never re-roots.
 
 `src/app/references.rs` keeps, for each session family, the lines its root session's
@@ -672,22 +672,43 @@ The preview's core is the library's `preview` module (`src/preview.rs` and
 `src/preview/`). It reads at most the first 1 MiB of a file, spots binaries by a NUL in
 the first 8 KiB, highlights with syntect and two-face's `ansi` theme, and renders control
 characters inert in caret notation. One `Previewer` thread debounces requests, previewing
-only the latest, and caches file results by path, length and modified time. While the
-preview shows and inspect is closed, the app requests the file under the tree cursor; a
-folder or a broken symlink names nothing to load unless the preview shows diffs (see Diffs
-below). The loop submits the request before drawing, and results come back as
-`AppEvent::Previewed`. `src/ui/preview_view.rs` draws it beside or below the tree.
-`src/app/preview.rs` holds the active region and `App::show_in_preview(path, line)`, which
-`App::open_at` calls after moving the tree cursor onto the file, for content search and
-`gr`, and `gr` calls after re-rooting at the folder of a file outside the root.
+only the latest, and caches file results by path, length and modified time. The app
+requests a file as its peek or page opens; a folder or a broken symlink names nothing to
+load unless its diff shows (see Diffs below). The loop submits the request before drawing,
+and once more after a draw that changed the page's width, and results come back as
+`AppEvent::Previewed`.
+
+A file's peek and page: `src/app/preview.rs` holds which of them shows (`Mode`), what
+going back from a page returns to (`Back`), and the one `Loader` both read, so opening a
+second file closes the first. `App::show_on_page(path, line)` is what `App::open_at` calls
+after moving the tree cursor onto the file, for content search and `gr`, and `gr` calls
+after re-rooting at the folder of a file outside the root. With `P` on,
+`App::follow_cursor` moves the peek under the cursor once before each draw, so a held key
+asks for one file a frame and the `Previewer` keeps only the last.
+
+A peek puts lines under a tree row that are no row, so the tree's scroll counts lines and
+its cursor counts rows. `src/app/row_lines.rs` alone turns one into the other: `RowLines`
+holds the row count and the one block under a row, and answers which line a row is on and
+what a line holds. `View` scrolls by it, and `App::row_at`, following and
+`ui/tree_view.rs` ask it. `App::reflow` runs every change to the block and keeps the
+cursor's row on its line of the screen.
+
+`src/app/peek.rs` picks which lines a peek shows in its height, and `src/app/page.rs` lays
+a page out: `Rows` wraps a file's lines or a `Patch` to a width as `PageRow`s, remembers
+where each change starts, and `Page` keeps the cursor on its line when the width or the
+content changes. `ui/peek.rs` and `ui/page.rs` draw them, `ui/trail.rs` draws the calls on
+the file, and `ui/code.rs` slices a styled line and puts a changed line on its ground.
+While a page covers the pane, `ui::draw` draws neither the tree nor the header, and leaves
+the tree's height alone, so going back finds its scroll. From `BESIDE_MIN_WIDTH`, 100
+columns, the page draws in a frame that `ui::split` puts beside or below the tree.
 
 Pictures: PNG and JPEG files, spotted by their magic bytes, become pictures instead of
 text. `src/preview/picture.rs` refuses one over 50 MiB, or over 50 MP by its header,
 without decoding it; otherwise the `Previewer` thread decodes it and scales it down to fit
 1024×1024. `main.rs` asks the terminal which image protocol it speaks once it is raw
 (kitty in Rex), falling back to half-blocks. `src/app/preview.rs` turns a loaded picture
-into ratatui-image's `StatefulProtocol`, and `ui::draw_preview` draws it into the
-preview's body, resizing and encoding it when the area changes.
+into ratatui-image's `StatefulProtocol`, and `ui/page.rs` draws it into the page's body,
+resizing and encoding it when the area changes. A peek names a picture's size instead.
 
 Terminal colours: once the terminal is raw, `main.rs` asks it for its foreground, its
 background and ANSI slots 0–15, and `src/terminal_colours.rs` reads the replies for up to
@@ -725,20 +746,24 @@ diff and its file. `src/git_diff.rs` reads the diff with plumbing only, `diff-in
 `ls-files --others`, through `commits::run_git`; it never runs porcelain `git diff`, which
 rewrites the index and would set the watcher off. The `Previewer` thread runs diff jobs
 beside file jobs but reads each diff again, since a diff changes when the index or HEAD
-moves. `src/preview/diff.rs` styles the result, and a git read of the root reloads a shown
-diff. `git_diff::list` sets the file order for both the built-in diff and the pager's
-patch, and `DiffConfig` carries `[preview] diff_groups` to the `Previewer` thread.
+moves. `src/preview/diff.rs` styles the result into a `Patch` (`src/preview/patch.rs`),
+whose lines each know their kind and their number in the new file, and a git read of the
+root reloads a shown diff. `git_diff::list` sets the file order for both the built-in diff
+and the pager's patch, and `DiffConfig` carries `[preview] diff_groups` to the `Previewer`
+thread.
 
-Diff pager: `preview::DiffReader` is the one way to read a diff for the screen, for the
-preview and for the feed's inspect view. It runs `pager::find` (`src/preview/pager.rs`),
-which finds the pager `git diff` would run, in the order `docs/keys.md` § The preview
-gives; `git_diff::read_patch`, which builds the patch with plumbing; `Pager::draw`; and
-`ansi::lines` (`src/preview/ansi.rs`), which keeps only SGR (Select Graphic Rendition)
-colours and styles and drops every other escape. With no pager, or one that fails or times
-out, it falls back to `git_diff::read`'s built-in diff. Each job says whether it opens a
-node or refreshes the diff on screen: only a refresh reuses the last draw, while its path,
-command, width and patch bytes all match, so a git read doesn't rerun the pager. A path
-the pager timed out on is remembered, and that pager never runs on it again.
+Diff pager: `preview::DiffReader` is the one way to read a diff for the screen, for a file
+and for the page of a feed line. It always builds the `Patch`, and runs a pager over the
+same bytes only for a page of `PAGER_MIN_WIDTH`, 60 columns, or more. It runs
+`pager::find` (`src/preview/pager.rs`), which finds the pager `git diff` would run, in the
+order `docs/keys.md` § The diff and the file gives; `git_diff::read_patch`, which builds
+the patch with plumbing; `Pager::draw`; and `ansi::lines` (`src/preview/ansi.rs`), which
+keeps only SGR (Select Graphic Rendition) colours and styles and drops every other escape.
+With no pager, or one that fails or times out, the page draws the `Patch`. Each job says
+whether it opens a node or refreshes the diff on screen: only a refresh reuses the last
+draw, while its path, command, width and patch bytes all match, so a git read doesn't
+rerun the pager. A path the pager timed out on is remembered, and that pager never runs on
+it again.
 
 Name search: `app/search.rs` owns the `/` prompt and its matches. Each query change
 cancels the last walk and queues a `SearchJob` tagged with a new generation; `Searcher`
@@ -762,7 +787,7 @@ thread, `rg`, else `git grep`, else `grep`, found on the `PATH` it was given, an
 on cancel or past 200 hits. `Grepped` messages come back through `event_loop::forward`
 while the search runs. Each is `Progress::Searching` with every hit so far, and the last
 is `Progress::Done` with the search's result. Opening a hit calls `App::open_at`, which
-reveals its file and shows it in the preview at its line, and closes the palette.
+reveals its file and opens its page at the line, and closes the palette.
 
 Outside changes: the library's `watch` module (`src/watch.rs`) watches the folders whose
 listings show, plus the git dir's `HEAD` and `index`. On FSEvents it watches the root
@@ -859,7 +884,7 @@ The look: `src/app/look.rs` binds Space and `ga` and holds the look's stage. Spa
 where the pane sits, then asks for the zoom, and the look opens on the `Event::Resize`
 that widens the pane; closing asks for the zoom's end and keeps the tree in its column
 until the pane narrows, so no frame shows the tree elsewhere. `App::look_areas` gives
-`ui::draw` the tree's column, the preview's place beside it and the row `src/ui/look.rs`
+`ui::draw` the tree's column, the file's place beside it and the row `src/ui/look.rs`
 draws the agent's status in. A pane that narrows by itself, as when Rex focuses another
 pane, closes the look. `run_tui` closes it on the way out, before the focus goes back.
 
@@ -883,10 +908,10 @@ file, or on the first row when the tree hides it. The root history doesn't recor
 pick.
 
 Under `gr` it is `References`, a copy of `app/references.rs`'s list. A pick goes through
-`App::open_at`, which content search's hits share: it reveals the file and shows it in the
-preview at the line. For a file under the root that the tree can't show, the cursor and
-the preview stay, but the folders above it may open. A file outside the root re-roots as a
-`go` pick does, then shows at the line unless the tree hides it.
+`App::open_at`, which content search's hits share: it reveals the file and opens its page
+at the line. For a file under the root that the tree can't show, the cursor stays, but the
+folders above it may open. A file outside the root re-roots as a `go` pick does, then
+shows at the line unless the tree hides it.
 
 Activity feed: `ui/feed.rs` draws a rule, then one line per call, newest at the bottom.
 `CallText` works out what a line names: a path's last part and its folder, skipping the
@@ -929,21 +954,20 @@ session's project. `FeedFilter`, in the same file, decides which lines the feed 
 cursor in `app/feed.rs` and `ui/feed.rs`'s `FeedView` share it, so the cursor always
 indexes the lines on screen.
 
-Inspect: a mode of the feed, `Mode::Inspecting` in `app/feed.rs`, so whatever hides or
-leaves the feed closes it; any other session switch closes it in `follow.rs`'s `show`.
-`App::inspected` gives the line under the feed's cursor, and while there is one `ui::draw`
-puts `ui/inspect.rs`'s `InspectView` where the preview goes: the call's details, a rule,
-then the current git diff of its first path other than the root and its ancestors, as one
-scrolling column. Inspect also takes the preview's recorded area, so the wheel scrolls
-inspect and never the preview behind it, and the preview's recorded width, which its diff
-is drawn to.
+Inspect, the page of a feed line: a mode of the feed, `Mode::Inspecting` in `app/feed.rs`,
+so whatever hides or leaves the feed closes it; any other session switch closes it in
+`follow.rs`'s `show`. `App::inspected` gives the line under the feed's cursor, and while
+there is one `ui::draw` draws it with `ui/page.rs` in place of a file's page: the details
+`ui/inspect.rs` builds, as the page's first rows, then the current git diff of the call's
+first path other than the root and its ancestors. Both share one recorded width, which the
+diff is drawn to.
 
-`app/inspect.rs` holds inspect's scroll and its diff, and `app/preview.rs` the preview's.
+`app/inspect.rs` holds inspect's `Page` and its diff, and `app/preview.rs` the file's.
 Each loads through a `Loader` of its own (`app/loader.rs`), which asks for one path's file
 or diff and keeps only the results it still waits on. Both feed the one `Previewer`, which
 runs only the newest job and sends no result for one it drops, so only one of them asks at
 a time. Before each draw, `App::take_preview_request` calls `App::follow_feed`, which
-points inspect's loader at the feed cursor's call. Opening inspect suspends the preview's
+points inspect's loader at the feed cursor's call. Opening inspect suspends the file's
 loader: its jobs stop, and what it shows stays. Closing inspect resumes it, which asks
 again for a file or diff still loading, or for a fresh copy of a shown diff.
 `Tree::reaches` refuses a path outside the tree, so inspect doesn't ask for its diff. A

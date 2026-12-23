@@ -6,7 +6,7 @@ Buffer {
     area: Rect { x: 0, y: 0, width: 34, height: 8 },
     content: [
         "agent-filetree                    ",
-        "/ find a key             42 more v",
+        "/ find a key             44 more v",
         " l h      open, back out          ",
         " f        follow the agent        ",
         " w b      files it changed        ",

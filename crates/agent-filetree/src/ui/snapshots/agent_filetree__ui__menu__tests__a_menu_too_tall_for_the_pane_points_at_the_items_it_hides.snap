@@ -3,7 +3,7 @@ source: crates/agent-filetree/src/ui/menu.rs
 expression: "[screen(\"\"), screen(\"3j\"), screen(\"G\")].join(\"\\n\")"
 ---
 "agent-filetree              "
-"  open                   l  "
+"  open the page      enter  "
 "  edit                   e  "
 "  the whole window   space  "
 "  Quick Look            gq  "

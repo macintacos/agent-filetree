@@ -193,23 +193,39 @@ fn each_surface_claims_its_paths() {
         ("crates/agent-filetree/src/keymap.rs", "the keymap"),
         (
             "crates/agent-filetree/src/preview/pager.rs",
-            "the preview's diff",
+            "a file's peek and page",
         ),
         (
             "crates/agent-filetree/src/preview/ansi.rs",
-            "the preview's diff",
+            "a file's peek and page",
         ),
         (
             "crates/agent-filetree/src/preview/diff.rs",
-            "the preview's diff",
+            "a file's peek and page",
         ),
         (
-            "crates/agent-filetree/src/ui/preview_view.rs",
-            "the preview's diff",
+            "crates/agent-filetree/src/preview/patch.rs",
+            "a file's peek and page",
+        ),
+        (
+            "crates/agent-filetree/src/ui/code.rs",
+            "a file's peek and page",
+        ),
+        (
+            "crates/agent-filetree/src/ui/page.rs",
+            "a file's peek and page",
+        ),
+        (
+            "crates/agent-filetree/src/ui/peek.rs",
+            "a file's peek and page",
+        ),
+        (
+            "crates/agent-filetree/src/ui/trail.rs",
+            "a file's peek and page",
         ),
         (
             "crates/agent-filetree/src/git_diff.rs",
-            "the preview's diff",
+            "a file's peek and page",
         ),
     ];
 

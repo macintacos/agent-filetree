@@ -384,7 +384,7 @@ mod tests {
     #[test]
     fn the_selected_row_is_on_the_band() {
         let mut app = ranked(&LABELS);
-        app.set_shades(van_helsing_shades());
+        app.set_shades(&van_helsing_shades());
         press(&mut app, "<Down>");
 
         assert_eq!(band_rows(&render_sized(&mut app, 60, 12), 0), [3]);

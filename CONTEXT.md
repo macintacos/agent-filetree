@@ -127,26 +127,32 @@ tenth of the way from the terminal's background to its text colour, worked out f
 colours the terminal last reported. Without them both draw in reverse video. _Avoid_:
 Highlight, selection, cursor bar
 
-**Inspect**: The view, in the preview's place, that shows the details of the call under
-the feed's cursor, then the current git diff of its first file or folder. _Avoid_: Details
-pane (Pane is already a term), popup
+**Inspect**: The page of the call under the feed's cursor: its details, then the current
+git diff of its first file or folder. _Avoid_: Details pane (Pane is already a term),
+popup
 
-**Preview**: The region beside or below the tree that shows the node under the tree
-cursor: its file view, the file highlighted with line numbers, or its diff view. _Avoid_:
-Preview pane (Pane is already a term), viewer, peek
+**Peek**: The block that unfolds under a file's row: the calls on the file, the lines
+around one change, or its first lines, and where they are. The tree cursor passes over it,
+and one is open at a time. _Avoid_: Preview, tooltip, expansion
 
-**Diff view**: The preview showing the git diff against HEAD of the node under the tree
-cursor — a file's, or every changed file's under a folder — in place of its contents. A
-node git reports changed opens in it, and any other node in the file view. `d` switches
-the node on screen between the two. _Avoid_: Diff mode, diff pane (Pane is already a
-term), git view
+**Page**: The view that gives one file, or one call of the feed, everything but the
+footer, or from 100 columns a frame beside the tree. It has its own header and holds the
+keys. _Avoid_: Preview, viewer, detail view
 
-**Diff pager**: The pager `git diff` would run, which draws the diff view; `less`, `more`
-and `cat` count as none. _Avoid_: diff tool, external diff (`diff.external` is a different
-git setting)
+**Trail**: The calls the agent made on one file, oldest first, each as a glyph and an age,
+on the first row of its peek and in its page's header. _Avoid_: History, log
 
-**Active region**: The tree, the preview or the entered feed, whichever the Move keys act
-on. _Avoid_: Focus (Focus is already a term), active pane, current window
+**Diff view**: A peek or a page showing the git diff against HEAD of its node — a file's,
+or every changed file's under a folder — in place of its contents. A node git reports
+changed opens in it, and any other node in the file view. `d` switches the node on screen
+between the two. _Avoid_: Diff mode, diff pane (Pane is already a term), git view
+
+**Diff pager**: The pager `git diff` would run, which draws the diff view of a page 60
+columns wide or wider; `less`, `more` and `cat` count as none. _Avoid_: diff tool,
+external diff (`diff.external` is a different git setting)
+
+**Active region**: The tree, a page or the entered feed, whichever the Move keys act on.
+_Avoid_: Focus (Focus is already a term), active pane, current window
 
 **Header**: The companion's top row: the project's name, the branch or detached HEAD, its
 commits ahead of and behind its upstream, and the count of changed entries. While the

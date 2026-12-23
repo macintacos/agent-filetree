@@ -182,8 +182,10 @@ pub struct Glyphs {
     pub folder_closed: &'static str,
     /// A closed folder in the tree.
     pub chevron_closed: &'static str,
-    /// An open folder in the tree.
+    /// An open folder in the tree, or a file whose peek is.
     pub chevron_open: &'static str,
+    /// Goes back from a page.
+    pub back: &'static str,
     /// The generic file icon, and the fallback for unknown file types.
     pub file: &'static str,
     pub symlink: &'static str,
@@ -351,6 +353,7 @@ static NERD: Glyphs = Glyphs {
     folder_closed: "\u{e5ff}",  // nf-custom-folder
     chevron_closed: "\u{eab6}", // nf-cod-chevron_right
     chevron_open: "\u{eab4}",   // nf-cod-chevron_down
+    back: "\u{eab5}",           // nf-cod-chevron_left
     file: "\u{f016}",           // nf-fa-file_o
     symlink: "\u{eaee}",        // nf-cod-file_symlink_file
     link_arrow: "\u{2192}",     // rightwards arrow
@@ -452,6 +455,7 @@ static PLAIN: Glyphs = Glyphs {
     folder_closed: "\u{25b8}",  // black right-pointing small triangle
     chevron_closed: "\u{25b8}", // black right-pointing small triangle
     chevron_open: "\u{25be}",   // black down-pointing small triangle
+    back: "\u{25c2}",           // black left-pointing small triangle
     file: "\u{b7}",             // middle dot
     symlink: "\u{21aa}",        // rightwards arrow with hook
     link_arrow: "\u{2192}",     // rightwards arrow
@@ -528,6 +532,7 @@ static TEXT: Glyphs = Glyphs {
     folder_closed: "+",
     chevron_closed: "+",
     chevron_open: "-",
+    back: "<",
     file: ".",
     symlink: "@",
     link_arrow: "->",
@@ -668,17 +673,29 @@ pub enum Ground {
     Hover,
     /// The cursor's row while the pane has the focus.
     Band,
+    /// A line a diff adds.
+    Added,
+    /// A line a diff removes.
+    Removed,
 }
 
 impl Ground {
-    const ALL: [Self; 3] = [Self::Plain, Self::Hover, Self::Band];
+    const ALL: [Self; 5] = [
+        Self::Plain,
+        Self::Hover,
+        Self::Band,
+        Self::Added,
+        Self::Removed,
+    ];
 
-    /// How far the ground lies from the terminal's background toward its text colour.
-    const fn percent(self) -> u16 {
+    /// The colour it lies toward from the terminal's background, and how far, in percent.
+    fn mixed_with(self, terminal: &TerminalColours) -> (Rgb, u16) {
         match self {
-            Self::Plain => 0,
-            Self::Hover => 5,
-            Self::Band => 10,
+            Self::Plain => (terminal.foreground, 0),
+            Self::Hover => (terminal.foreground, 5),
+            Self::Band => (terminal.foreground, 10),
+            Self::Added => (terminal.slots[2], 10),
+            Self::Removed => (terminal.slots[1], 10),
         }
     }
 }
@@ -711,7 +728,7 @@ impl Ink {
 /// each [`Ground`], and what every [`Ink`] and slot draws in on it. The default knows no
 /// colours, and falls back to the slots alone.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct Shades(Option<[Shade; 3]>);
+pub struct Shades(Option<[Shade; 5]>);
 
 /// The WCAG 2 AA contrast ratio for body text.
 const MIN_CONTRAST: f64 = 4.5;
@@ -719,9 +736,7 @@ const MIN_CONTRAST: f64 = 4.5;
 impl Shades {
     #[must_use]
     pub fn new(terminal: &TerminalColours) -> Self {
-        Self(Some(
-            Ground::ALL.map(|ground| Shade::new(terminal, ground.percent())),
-        ))
+        Self(Some(Ground::ALL.map(|ground| Shade::new(terminal, ground))))
     }
 
     /// What `ink` draws in on the terminal's own background.
@@ -754,8 +769,9 @@ impl Shades {
     /// `None` while the terminal's colours are unknown.
     #[must_use]
     pub fn matched(&self, ground: Ground, colour: Color) -> Option<Style> {
-        let plain = &self.0.as_ref()?[Ground::Plain as usize];
-        let patch = mix(plain.ground, plain.text, ground.percent() + MATCH_PERCENT);
+        let shades = self.0.as_ref()?;
+        let plain = &shades[Ground::Plain as usize];
+        let patch = shades[ground as usize].match_patch;
         let text = match plain.text(colour, plain) {
             Color::Rgb(red, green, blue) => {
                 Color::from(readable([red, green, blue], plain.text, patch))
@@ -779,18 +795,22 @@ const MATCH_PERCENT: u16 = 18;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Shade {
     ground: Rgb,
+    /// What a search match on it lies on.
+    match_patch: Rgb,
     text: Rgb,
     inks: [Rgb; 3],
     slots: [Rgb; 16],
 }
 
 impl Shade {
-    fn new(terminal: &TerminalColours, percent: u16) -> Self {
+    fn new(terminal: &TerminalColours, ground: Ground) -> Self {
         let text = terminal.foreground;
-        let ground = mix(terminal.background, text, percent);
+        let (towards, percent) = ground.mixed_with(terminal);
+        let ground = mix(terminal.background, towards, percent);
 
         Self {
             ground,
+            match_patch: mix(terminal.background, towards, percent + MATCH_PERCENT),
             text,
             inks: Ink::ALL.map(|ink| {
                 let steps = (0..=100).map(|percent| mix(terminal.background, text, percent));
@@ -1463,6 +1483,27 @@ mod tests {
                         on(&shades, ground, shades.ink(ink)),
                         (Color::from(rgb(hex)), Color::from(rgb(background))),
                         "{ink:?} on {ground:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_changed_line_lies_near_its_colour_and_every_slot_reads_on_it() {
+        for (terminal, added, removed) in [
+            (van_helsing(), 0x18_251a, 0x23_1b1a),
+            (alucard(), 0xe0_e8db, 0xf4_dedd),
+        ] {
+            let shades = Shades::new(&terminal);
+            for (ground, background) in [(Ground::Added, added), (Ground::Removed, removed)] {
+                for slot in 0..16 {
+                    let (text, behind) = on(&shades, ground, Color::Indexed(slot));
+
+                    assert_eq!(behind, Color::from(rgb(background)), "{ground:?}");
+                    assert!(
+                        contrast(channels(text), channels(behind)) >= MIN_CONTRAST,
+                        "slot {slot} on {ground:?}"
                     );
                 }
             }

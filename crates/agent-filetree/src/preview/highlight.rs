@@ -354,4 +354,44 @@ mod tests {
             at += span.content.len();
         }
     }
+
+    #[test]
+    fn highlights_rust() {
+        insta::assert_debug_snapshot!(lines(
+            "main.rs",
+            "// Greets the world.\nfn main() {\n    let name = \"world\";\n    println!(\"hello {name}\");\n}\n",
+        ));
+    }
+
+    #[test]
+    fn highlights_typescript() {
+        insta::assert_debug_snapshot!(lines(
+            "index.ts",
+            "// Greets someone.\nexport function greet(name: string): string {\n  return `hello ${name}`;\n}\n",
+        ));
+    }
+
+    #[test]
+    fn highlights_markdown() {
+        insta::assert_debug_snapshot!(lines(
+            "README.md",
+            "# Title\n\nSome **bold**, *italic* and `code`.\n\n```rust\nfn main() {}\n```\n",
+        ));
+    }
+
+    #[test]
+    fn highlights_json() {
+        insta::assert_debug_snapshot!(lines(
+            "package.json",
+            "{\n  \"name\": \"demo\",\n  \"version\": 2,\n  \"private\": true\n}\n",
+        ));
+    }
+
+    #[test]
+    fn highlights_toml() {
+        insta::assert_debug_snapshot!(lines(
+            "Cargo.toml",
+            "# The package.\n[package]\nname = \"demo\"\nserde = { version = \"1\" }\n",
+        ));
+    }
 }

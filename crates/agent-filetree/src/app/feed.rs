@@ -1,5 +1,5 @@
 //! Showing, hiding and resizing the activity feed, handing it the keys, hiding its outside edits,
-//! inspecting a line's call, revealing its first file or folder in the tree, and what the pointer
+//! opening a line's page, revealing its first file or folder in the tree, and what the pointer
 //! does to it.
 
 use std::mem;
@@ -16,7 +16,7 @@ use serde::Deserialize;
 
 use super::marks::CLEAR_MARKS;
 use super::mouse::{DOUBLE_CLICK, Target};
-use super::navigate::{CLOSE_NODE, OPEN};
+use super::navigate::{CLOSE_NODE, OPEN, OPEN_PAGE};
 use super::preview::{self, SWITCH_REGION};
 use super::view::{Direction, View};
 use super::{App, Flow, Notice, QUIT};
@@ -67,7 +67,7 @@ const ENTER_FEED: Action = Action {
 const INSPECT: Action = Action {
     name: "inspect",
     default_keys: &["<Space>"],
-    description: "in the feed: a call, its diff",
+    description: "in the feed: the call's page",
 };
 const HIDE_OUTSIDE: Action = Action {
     name: "hide_outside",
@@ -95,7 +95,7 @@ enum Mode {
     Scrolled,
     /// Shown and holding the keys.
     Active,
-    /// `Active`, with the cursor's call shown in the preview's place.
+    /// `Active`, with the page of the cursor's call open.
     Inspecting,
 }
 
@@ -207,7 +207,6 @@ pub(super) fn perform(app: &mut App, action: &Action, count: Option<NonZeroUsize
     match action {
         a if a == &TOGGLE_FEED => app.toggle_feed(),
         a if a == &ENTER_FEED => app.enter_feed(),
-        a if a == &INSPECT => return Some(app.toggle_inspect()),
         a if a == &HIDE_OUTSIDE => app.toggle_outside_edits(),
         a if a == &FEED_TALLER && shown => {
             app.feed.resize(drawn_rows.saturating_add(count), tree_rows);
@@ -223,17 +222,21 @@ pub(super) fn perform(app: &mut App, action: &Action, count: Option<NonZeroUsize
 }
 
 /// Performs `fired` while the feed holds the keys. `open` reveals the feed line's file rather
-/// than acting on the tree's cursor. Actions that would quit, close a node, clear marks, switch
-/// region or enter the feed hand the keys back to the tree. While inspect is open, `clear_marks`
-/// only closes it, and a preview action closes it first, because it hides the preview.
+/// than acting on the tree's cursor, and `open_page` and `inspect` open the line's page. On that
+/// page the actions that go back or quit only close it. In the feed, those that would quit, close a
+/// node, clear marks, switch region or enter the feed hand the keys back to the tree.
 pub(super) fn dispatch(app: &mut App, fired: &Fired, fs: &impl Fs) -> Flow {
     let inspecting = app.feed.mode == Mode::Inspecting;
     match fired.action {
-        a if a == &OPEN => app.open_feed_line(fs),
-        a if inspecting && a == &CLEAR_MARKS => {
+        a if a == &OPEN => {
+            app.close_inspect();
+            app.open_feed_line(fs)
+        }
+        a if inspecting && [&QUIT, &CLOSE_NODE, &CLEAR_MARKS, &INSPECT].contains(&a) => {
             app.close_inspect();
             Flow::Redraw
         }
+        a if a == &OPEN_PAGE || a == &INSPECT => app.open_inspect(),
         a if [
             &QUIT,
             &CLOSE_NODE,
@@ -264,7 +267,7 @@ impl App {
         matches!(self.feed.mode, Mode::Active | Mode::Inspecting)
     }
 
-    /// The line inspect shows, the one under the feed's cursor; `None` while inspect is closed.
+    /// The line whose page is open, the one under the feed's cursor; `None` while none is.
     pub fn inspected(&self) -> Option<&FeedLine> {
         self.feed_line()
             .filter(|_| self.feed.mode == Mode::Inspecting)
@@ -373,22 +376,17 @@ impl App {
         };
     }
 
-    /// Opens inspect on the feed cursor's line, or closes it, the feed keeping the keys; an
-    /// empty feed has nothing to inspect.
-    fn toggle_inspect(&mut self) -> Flow {
+    /// Opens the page of the feed cursor's line; an empty feed has none.
+    fn open_inspect(&mut self) -> Flow {
         if self.feed_line().is_none() {
             return Flow::Continue;
         }
-
-        self.feed.mode = match self.feed.mode {
-            Mode::Inspecting => Mode::Active,
-            Mode::Hidden | Mode::Shown | Mode::Scrolled | Mode::Active => Mode::Inspecting,
-        };
+        self.feed.mode = Mode::Inspecting;
 
         Flow::Redraw
     }
 
-    /// Closes inspect if it is open, the feed keeping the keys.
+    /// Closes the line's page if it is open, the feed keeping the keys.
     pub(super) fn close_inspect(&mut self) {
         if self.feed.mode == Mode::Inspecting {
             self.feed.mode = Mode::Active;
@@ -523,9 +521,9 @@ impl App {
     }
 
     /// Puts the feed's cursor on the line at `index` and hands the feed the keys; the second click
-    /// on a line within `DOUBLE_CLICK` reveals its file.
-    pub(super) fn click_feed_line(&mut self, index: usize, now: SystemTime, fs: &impl Fs) -> Flow {
-        self.leave_preview();
+    /// on a line within `DOUBLE_CLICK` opens its page.
+    pub(super) fn click_feed_line(&mut self, index: usize, now: SystemTime) -> Flow {
+        self.leave_page();
         if !self.is_feed_active() {
             self.feed.mode = Mode::Active;
         }
@@ -539,7 +537,7 @@ impl App {
             last == call && now.duration_since(at).is_ok_and(|gap| gap <= DOUBLE_CLICK)
         });
         if is_second {
-            return self.open_feed_line(fs);
+            return self.open_inspect();
         }
         self.feed.last_click = Some((call, now));
 
@@ -714,11 +712,11 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn enter_on_a_feed_line_reveals_its_file() {
+    fn l_on_a_feed_line_reveals_its_file() {
         let fs = test_fs::fixture_fs();
         let mut app = app_with(vec![call("1", &["crates/core/lib.rs"])]);
 
-        press(&mut app, "<C-w>j<CR>", &fs);
+        press(&mut app, "<C-w>jl", &fs);
 
         assert_eq!(relative_cursor_path(&app), Path::new("crates/core/lib.rs"));
         let core = app
@@ -730,7 +728,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn enter_on_a_search_of_the_root_reveals_its_first_found_file() {
+    fn l_on_a_search_of_the_root_reveals_its_first_found_file() {
         let fs = test_fs::fixture_fs();
         let mut app = app_with(vec![Activity {
             paths: vec![
@@ -740,30 +738,30 @@ pub(super) mod tests {
             ..test_fs::activity("1", Kind::Search, Phase::Succeeded)
         }]);
 
-        press(&mut app, "<C-w>j<CR>", &fs);
+        press(&mut app, "<C-w>jl", &fs);
 
         assert_eq!(relative_cursor_path(&app), Path::new("crates/core/lib.rs"));
     }
 
     #[test]
-    fn enter_on_a_scoped_search_reveals_its_folder() {
+    fn l_on_a_scoped_search_reveals_its_folder() {
         let fs = test_fs::fixture_fs();
         let mut app = app_with(vec![Activity {
             kind: Kind::Search,
             ..call("1", &["crates/core", "crates/core/lib.rs"])
         }]);
 
-        press(&mut app, "<C-w>j<CR>", &fs);
+        press(&mut app, "<C-w>jl", &fs);
 
         assert_eq!(relative_cursor_path(&app), Path::new("crates/core"));
     }
 
     #[test]
-    fn enter_on_a_line_for_a_hidden_file_says_why_nothing_opens() {
+    fn l_on_a_line_for_a_hidden_file_says_why_nothing_opens() {
         let fs = test_fs::fixture_fs();
         let mut app = app_with(vec![call("1", &[".git/config"])]);
 
-        let flow = press(&mut app, "H<C-w>j<CR>", &fs);
+        let flow = press(&mut app, "H<C-w>jl", &fs);
 
         assert_eq!(flow, Flow::Redraw);
         assert_eq!(app.notice(), Some(Notice::HiddenName));
@@ -771,11 +769,11 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn enter_on_a_line_without_a_path_changes_nothing() {
+    fn l_on_a_line_without_a_path_changes_nothing() {
         let fs = test_fs::fixture_fs();
         let mut app = app_with(vec![call("1", &[])]);
 
-        press(&mut app, "<C-w>j<CR>", &fs);
+        press(&mut app, "<C-w>jl", &fs);
 
         assert_eq!(app.cursor(), 0);
         assert_eq!(app.rows().len(), app.tree().visible_rows().len());
@@ -898,30 +896,31 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn inspect_follows_the_cursor_until_its_key_or_esc_closes_it() {
+    fn enter_or_space_opens_the_lines_page_and_every_back_key_returns_to_the_line() {
         let fs = test_fs::fixture_fs();
-        for close in ["<Space>", "<Esc>"] {
-            let calls = (1..=3).map(|n| call(&n.to_string(), &["README.md"]));
-            let mut app = app_with(calls.collect());
+        for open in ["<CR>", "<Space>"] {
+            for close in ["<Space>", "<Esc>", "h", "q"] {
+                let calls = (1..=3).map(|n| call(&n.to_string(), &["README.md"]));
+                let mut app = app_with(calls.collect());
 
-            press(&mut app, "<C-w>j", &fs);
-            assert_eq!(inspected(&app), None);
-            press(&mut app, "<Space>", &fs);
-            assert_eq!(inspected(&app), Some("3"));
-            press(&mut app, "k", &fs);
-            assert_eq!(inspected(&app), Some("2"));
+                press(&mut app, "<C-w>jk", &fs);
+                assert_eq!(inspected(&app), None);
+                press(&mut app, open, &fs);
+                assert_eq!(inspected(&app), Some("2"));
+                assert!(app.is_page_covering());
 
-            press(&mut app, close, &fs);
-            assert_eq!(inspected(&app), None, "{close}");
-            assert!(app.is_feed_active(), "{close}");
-            assert_eq!(app.feed_cursor(), 1, "{close}");
+                press(&mut app, close, &fs);
+                assert_eq!(inspected(&app), None, "{close}");
+                assert!(app.is_feed_active(), "{close}");
+                assert_eq!(app.feed_cursor(), 1, "{close}");
+            }
         }
     }
 
     #[test]
     fn hiding_or_leaving_the_feed_and_a_new_family_close_inspect() {
         let fs = test_fs::fixture_fs();
-        for trigger in ["A", "<C-w>j", "<Tab>", "h", "q", "a click", "a new family"] {
+        for trigger in ["A", "<C-w>j", "<Tab>", "a click", "a new family"] {
             let mut app = app_with(vec![call("1", &["README.md"])]);
             app.set_viewport(5);
             app.set_areas(Rect::new(0, 1, 40, 5), None);
@@ -971,35 +970,28 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn closing_inspect_leaves_the_preview_as_it_was() {
+    fn closing_inspect_leaves_an_open_peek_as_it_was() {
         let fs = test_fs::fixture_fs();
-        let shown = |app: &App| {
-            (
-                app.is_preview_visible(),
-                app.preview_kind(),
-                app.preview_path().map(Path::to_path_buf),
-                app.preview_cursor(),
-                app.preview_offset(),
-            )
-        };
-        for (setup, visible, cursor) in [("", false, 0), ("P", true, 30), ("d", true, 30)] {
+        for (setup, kind) in [("l", PreviewKind::File), ("ld", PreviewKind::Diff)] {
             let mut app = app_with(vec![call("1", &["README.md"])]);
-            press(&mut app, &format!("5j{setup}"), &fs);
-            if let Some(job) = app.take_preview_request() {
-                let lines = (0..50).map(|n| Line::from(n.to_string())).collect();
-                app.apply_preview(PreviewDone {
-                    path: job.path,
-                    kind: job.kind,
-                    outcome: preview::Outcome::Loaded(Arc::new(Content::Text {
-                        lines,
-                        truncated: None,
-                    })),
-                });
-                app.set_preview_viewport(10);
-                press(&mut app, "<Tab>30j<Tab>", &fs);
-            }
+            app.set_viewport(20);
+            press(&mut app, &format!("7j{setup}"), &fs);
+            let job = app.take_preview_request().expect("a request");
+            assert_eq!(job.kind, kind);
+            app.apply_preview(PreviewDone {
+                path: job.path,
+                kind,
+                outcome: preview::Outcome::Loaded(Arc::new(Content::Text {
+                    lines: vec![Line::from("one")],
+                    truncated: None,
+                })),
+            });
+            let shown = |app: &App| {
+                let path = app.preview_path().map(Path::to_path_buf);
+                (path, app.preview_kind(), app.tree_lines(), app.offset())
+            };
             let before = shown(&app);
-            assert_eq!((before.0, before.3), (visible, cursor), "{setup}");
+            assert!(before.2.len() > app.rows().len(), "{setup}");
 
             press(&mut app, "<C-w>j<Space>", &fs);
             assert_eq!(inspected(&app), Some("1"), "{setup}");
@@ -1012,9 +1004,9 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_preview_key_closes_inspect_to_act_on_the_preview() {
+    fn a_files_key_closes_inspect_to_act_on_the_file() {
         let fs = test_fs::fixture_fs();
-        for (key, kind) in [("P", PreviewKind::File), ("d", PreviewKind::Diff)] {
+        for (key, keeps_peek, has_page) in [("P", true, false), ("d", false, true)] {
             let mut app = app_with(vec![call("1", &["README.md"])]);
             press(&mut app, "<C-w>j<Space>", &fs);
             assert_eq!(inspected(&app), Some("1"), "{key}");
@@ -1022,21 +1014,20 @@ pub(super) mod tests {
             press(&mut app, key, &fs);
 
             assert_eq!(inspected(&app), None, "{key}");
-            assert!(app.is_feed_active(), "{key}");
-            assert!(app.is_preview_visible(), "{key}");
-            assert_eq!(app.preview_kind(), kind, "{key}");
+            assert_eq!(app.keeps_peek(), keeps_peek, "{key}");
+            assert_eq!(app.is_page_shown(), has_page, "{key}");
         }
     }
 
     #[test]
-    fn revealing_a_lines_file_keeps_inspect_open() {
+    fn l_on_a_calls_page_goes_back_and_reveals_its_file() {
         let fs = test_fs::fixture_fs();
         let mut app = app_with(vec![call("1", &["crates/core/lib.rs"])]);
 
         press(&mut app, "<C-w>j<Space>l", &fs);
 
         assert_eq!(relative_cursor_path(&app), Path::new("crates/core/lib.rs"));
-        assert_eq!(inspected(&app), Some("1"));
+        assert_eq!(inspected(&app), None);
     }
 
     #[test]
@@ -1450,7 +1441,7 @@ pub(super) mod tests {
     fn app_with_open_feed(count: usize) -> App {
         let calls = (0..count).map(|n| call(&n.to_string(), &["crates/core/lib.rs"]));
         let mut app = app_with(calls.collect());
-        app.set_shades(van_helsing_shades());
+        app.set_shades(&van_helsing_shades());
         press(&mut app, "A", &test_fs::fixture_fs());
         drawn(&mut app);
         app
@@ -1490,8 +1481,8 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_second_click_on_a_feed_line_within_half_a_second_reveals_its_file() {
-        for (second_row, gap, is_revealed) in [
+    fn a_second_click_on_a_feed_line_within_half_a_second_opens_its_page() {
+        for (second_row, gap, is_opened) in [
             (FIRST_LINE, 500, true),
             (FIRST_LINE, 501, false),
             (FIRST_LINE + 1, 100, false),
@@ -1502,8 +1493,8 @@ pub(super) mod tests {
             click(&mut app, FIRST_LINE, start);
             click(&mut app, second_row, start + Duration::from_millis(gap));
 
-            let is_on_file = relative_cursor_path(&app) == Path::new("crates/core/lib.rs");
-            assert_eq!(is_on_file, is_revealed, "row {second_row} after {gap} ms");
+            let is_inspecting = app.inspected().is_some();
+            assert_eq!(is_inspecting, is_opened, "row {second_row} after {gap} ms");
             assert!(app.is_feed_active());
         }
     }

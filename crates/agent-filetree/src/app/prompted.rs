@@ -59,14 +59,14 @@ impl App {
         }
     }
 
-    /// Whether a palette, the search prompt, the feed or the preview has the keys. Unlike
-    /// `is_tree_held`, which guards a re-root, it lets a reveal through while the preview only
-    /// shows or a submitted search is active, because a reveal loses neither.
+    /// Whether a palette, the search prompt, the feed or a page has the keys. Unlike
+    /// `is_tree_held`, which guards a re-root, it lets a reveal through while a peek shows
+    /// or a submitted search is active, because a reveal loses neither.
     fn is_tree_without_keys(&self) -> bool {
         self.is_palette_open()
             || self.search.prompt().is_open()
             || self.is_feed_active()
-            || self.active_region() == Region::Preview
+            || self.active_region() == Region::Page
     }
 }
 
@@ -276,7 +276,7 @@ mod tests {
             ("the jump picker", "zi"),
             ("the search prompt", "/lib"),
             ("the feed", "<C-w>j"),
-            ("the preview", "P<Tab>"),
+            ("a page", "7j<CR>"),
         ] {
             let mut app = following();
             press(&mut app, keys, &test_fs::fixture_fs());
@@ -289,7 +289,7 @@ mod tests {
     }
 
     #[test]
-    fn a_preview_that_only_shows_goes_to_the_file() {
+    fn a_kept_peek_goes_to_the_file() {
         let mut app = following();
         press(&mut app, "P", &test_fs::fixture_fs());
 

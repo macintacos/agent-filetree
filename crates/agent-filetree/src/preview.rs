@@ -6,6 +6,7 @@ mod ansi;
 mod diff;
 mod highlight;
 mod pager;
+mod patch;
 mod picture;
 mod worker;
 
@@ -17,6 +18,7 @@ use serde::Deserialize;
 pub use diff::{DiffConfig, DiffReader, DiffRequest, Reading, Watch};
 pub use highlight::Highlighter;
 pub use pager::PAGER_TIMEOUT;
+pub use patch::{LineKind, Patch, PatchLine};
 pub use picture::{MAX_PICTURE_BYTES, MAX_PICTURE_PIXELS, Oversize, Picture};
 pub use worker::{Outcome, PreviewDone, PreviewJob, Previewer, load};
 
@@ -25,6 +27,10 @@ use crate::tree::{GitStatus, looks_binary};
 
 /// The most of a file the preview reads: 1 MiB.
 pub const MAX_BYTES: usize = 1024 * 1024;
+
+/// The narrowest view, in columns, that shows a diff as the user's pager draws it: pagers spend
+/// this much on a line of code beside its numbers. A narrower one shows the companion's own.
+pub const PAGER_MIN_WIDTH: u16 = 60;
 
 /// `[preview]`: where the preview opens, and the order of a folder's diff.
 #[derive(Debug, Default, Deserialize, PartialEq, Eq)]
@@ -78,14 +84,15 @@ pub enum Content {
     Picture(Picture),
     /// A PNG or JPEG over the decoder's limits, never decoded.
     TooLarge(Oversize),
-    /// A path's git diff against HEAD, as the user's diff pager drew it, else each changed
-    /// file's header, then its hunks; styled and inert, and empty when nothing changed.
-    /// `truncated` when only the first [`MAX_BYTES`] show.
+    /// A path's git diff against HEAD, empty when nothing changed. `truncated` when only the
+    /// first [`MAX_BYTES`] show.
     Diff {
-        lines: Vec<Line<'static>>,
+        patch: Patch,
+        /// The same diff as the user's pager drew it, styled and inert, for a view at least
+        /// [`PAGER_MIN_WIDTH`] wide.
+        paged: Option<Vec<Line<'static>>>,
         truncated: bool,
-        /// Why the user's pager drew nothing, naming it, such as `delta timed out`; the
-        /// built-in diff shows instead.
+        /// Why the user's pager drew nothing, naming it, such as `delta timed out`.
         pager_failed: Option<String>,
     },
     /// A diff asked of a path in no git work tree.
@@ -113,24 +120,6 @@ impl PreviewKind {
         match status {
             None | Some(GitStatus::Ignored) => PreviewKind::File,
             Some(_) => PreviewKind::Diff,
-        }
-    }
-}
-
-impl Content {
-    /// The number of text or diff lines; 0 for anything else.
-    #[must_use]
-    pub fn line_count(&self) -> usize {
-        match self {
-            Content::Text { lines, .. } | Content::Diff { lines, .. } => lines.len(),
-            Content::Binary { .. }
-            | Content::NotARepo
-            | Content::NoCommits
-            | Content::DiffFailed
-            | Content::Special
-            | Content::Unreadable(_)
-            | Content::Picture(_)
-            | Content::TooLarge(_) => 0,
         }
     }
 }

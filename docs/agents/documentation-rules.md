@@ -203,12 +203,14 @@ and a path is reported under the first entry it matches. It gates:
   `crates/agent-filetree/src/ui/footer.rs`, `crates/agent-filetree/src/ui/header.rs`,
   `crates/agent-filetree/src/ui/pointer.rs`, `crates/agent-filetree/src/ui/search.rs`
 - the look's line, under its preview: `crates/agent-filetree/src/ui/look.rs`
-- the preview's diff, which pager draws it, its timeout, what of its output shows, the
-  order of a folder's files, and the notices the preview draws for it:
+- a file's peek and page, and its diff, which pager draws it, its timeout, what of its
+  output shows, the order of a folder's files, and the notices drawn for it:
   `crates/agent-filetree/src/git_diff.rs`, `crates/agent-filetree/src/preview/pager.rs`,
   `crates/agent-filetree/src/preview/ansi.rs`,
   `crates/agent-filetree/src/preview/diff.rs`,
-  `crates/agent-filetree/src/ui/preview_view.rs`
+  `crates/agent-filetree/src/preview/patch.rs`, `crates/agent-filetree/src/ui/code.rs`,
+  `crates/agent-filetree/src/ui/page.rs`, `crates/agent-filetree/src/ui/peek.rs`,
+  `crates/agent-filetree/src/ui/trail.rs`
 - the keymap, the palettes, the row's menu, the header's toggles, and each feature's keys
   and config section: `crates/agent-filetree/src/keymap.rs`,
   `crates/agent-filetree/src/ui/help.rs`, `crates/agent-filetree/src/ui/grep.rs`,

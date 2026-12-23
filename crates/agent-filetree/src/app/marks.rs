@@ -217,7 +217,7 @@ impl App {
 
     /// Moves the cursor to `row` and shows the notice when the cap refused a mark.
     fn after_marking(&mut self, row: usize, result: Result<(), Capped>) {
-        self.view.move_to(row, self.rows.len());
+        self.view.move_to(row, self.tree_lines());
         if result == Err(Capped) {
             self.notice = Some(Notice::MarkLimit);
         }

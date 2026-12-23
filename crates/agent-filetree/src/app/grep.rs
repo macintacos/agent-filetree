@@ -172,15 +172,12 @@ fn hits_of(progress: &Progress) -> &[Hit] {
     }
 }
 
-/// Performs `action` when it is this module's: drops any search and opens an empty prompt,
-/// taking the keys from the preview so closing the palette returns them to the tree, where
-/// `<CR>` revealed the hit.
+/// Performs `action` when it is this module's: drops any search and opens an empty prompt.
 pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
     if action != &GREP {
         return None;
     }
     app.clear_grep();
-    app.leave_preview();
     app.grep.prompt.open();
 
     Some(Flow::Redraw)
@@ -322,8 +319,8 @@ impl App {
         grep.list = Some(HitList::new(matcher));
     }
 
-    /// Reveals the hit on the list's line at `index` in the tree, shows it in the preview and closes
-    /// the palette. For a hit the tree cannot reveal, the palette, the cursor and the preview stay,
+    /// Reveals the hit on the list's line at `index` in the tree, opens its page there and closes
+    /// the palette. For a hit the tree cannot reveal, the palette, the cursor and what shows stay,
     /// but the folders above the file may open. The footer explains one the tree hides.
     pub(super) fn open_hit_at(&mut self, index: usize, fs: &impl Fs) -> Flow {
         let list = self.grep.list.as_ref();
@@ -627,11 +624,8 @@ mod tests {
         feed(&mut app, "j<CR>", &fs);
 
         assert_eq!(relative_cursor_path(&app), Path::new("docs/config.md"));
-        let request = app
-            .take_preview_request()
-            .expect("the preview loads the hit");
+        let request = app.take_preview_request().expect("the page loads the hit");
         assert_eq!(request.path, Path::new(ROOT).join("docs/config.md"));
-        app.set_preview_viewport(10);
         let content = Arc::new(Content::Text {
             lines: (1..=100).map(|n| Line::from(n.to_string())).collect(),
             truncated: None,
@@ -642,7 +636,9 @@ mod tests {
             outcome: Outcome::Loaded(content),
         };
         flow_for_event(&mut app, AppEvent::Previewed(done), &fs);
-        assert_eq!(app.preview_cursor(), 49);
+        app.lay_out_page(34, 10);
+        assert!(app.is_page_covering());
+        assert_eq!(app.page_cursor(), 49);
         assert!(!app.grep().is_active());
     }
 
@@ -655,7 +651,7 @@ mod tests {
 
         assert_eq!(flow, Flow::Redraw);
         assert!(app.grep().is_list_open());
-        assert!(!app.is_preview_visible());
+        assert!(!app.is_page_shown());
     }
 
     #[test]
@@ -688,7 +684,7 @@ mod tests {
                 "{path}"
             );
             assert_eq!(relative_cursor_path(&app), cursor, "{path}");
-            assert!(!app.is_preview_visible(), "{path}");
+            assert!(!app.is_page_shown(), "{path}");
         }
     }
 
@@ -705,7 +701,7 @@ mod tests {
         assert_eq!(flow, Flow::Redraw);
         assert_eq!(app.notice(), Some(Notice::HiddenName));
         assert!(app.grep().is_list_open());
-        assert!(!app.is_preview_visible());
+        assert!(!app.is_page_shown());
     }
 
     #[test]
@@ -759,7 +755,7 @@ mod tests {
         let fs = test_fs::fixture_fs();
         let mut app = app_with_config_hit(&fs);
 
-        feed(&mut app, "3<CR>", &fs);
+        feed(&mut app, "3<CR><Esc>", &fs);
         let opened_row = app.cursor();
         feed(&mut app, "k", &fs);
 
