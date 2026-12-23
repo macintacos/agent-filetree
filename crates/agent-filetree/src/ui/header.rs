@@ -162,6 +162,22 @@ fn commits_apart(branch: &Branch, glyphs: &Glyphs) -> String {
     counts.join(" ")
 }
 
+/// Draws in `air`, the blank row under the header, the path from the root of the cursor's folder
+/// once that folder's row has scrolled away.
+pub(super) fn draw_folder(frame: &mut Frame, app: &App, air: Rect) {
+    let Some(folder) = app.folder_above().filter(|_| !air.is_empty()) else {
+        return;
+    };
+    let folder = folder.strip_prefix(app.root()).unwrap_or(&folder);
+    let folder = printable(folder.as_os_str());
+
+    let ellipsis = app.glyphs().ellipsis;
+    if let Some(path) = feed::fit_folder(&folder, usize::from(air.width), ellipsis) {
+        let quiet = app.shades().ink(Ink::Quiet);
+        frame.render_widget(Span::styled(path, quiet), air);
+    }
+}
+
 /// While the pointer is on the header, draws its hint in `below`: what a click on the hovered
 /// toggle does, at the right, or what the toggles cover, at the left.
 pub(super) fn draw_hint(frame: &mut Frame, app: &App, below: Rect, now: SystemTime) {
@@ -408,6 +424,84 @@ mod tests {
 
         assert_eq!(first_rows(23), [true, false]);
         assert_eq!(first_rows(24), [false, true]);
+    }
+
+    /// An app over `crates/api/src`, which holds 40 files, with every folder open and 40 files
+    /// below them in the root.
+    fn deep() -> App {
+        let files = |letter: char| {
+            (0..40)
+                .map(|i| test_fs::file(&format!("{letter}{i:02}.rs"), 1, 1))
+                .collect::<Vec<_>>()
+        };
+        let mut root = files('z');
+        root.insert(0, test_fs::dir("crates", 1));
+        let fs = MemFs {
+            dirs: HashMap::from([
+                (PathBuf::from("/w"), root),
+                (PathBuf::from("/w/crates"), vec![test_fs::dir("api", 1)]),
+                (PathBuf::from("/w/crates/api"), vec![test_fs::dir("src", 1)]),
+                (PathBuf::from("/w/crates/api/src"), files('a')),
+            ]),
+            ..MemFs::default()
+        };
+        let tree = Tree::new(Path::new("/w"), SortOrder::default(), &fs).unwrap();
+        let mut app = app_with_config(tree, "");
+        for key in "zR".chars() {
+            let key = Event::Key(KeyEvent::from(KeyCode::Char(key)));
+            flow_for_input(&mut app, &key, &fs);
+        }
+        app
+    }
+
+    #[test]
+    fn the_row_under_the_header_shows_the_cursors_folder_once_its_row_is_off_the_top() {
+        for (keys, width, expected) in [
+            ("gg", 40, ""),
+            // The folder's own row is still the first on screen, then it is not.
+            ("22j", 40, ""),
+            ("23j", 40, "crates/api/src"),
+            ("30j", 40, "crates/api/src"),
+            ("30j", 14, "crates/api/src"),
+            ("30j", 13, "~/api/src"),
+            ("30j", 8, "~/src"),
+            ("30j", 4, ""),
+            // In the root.
+            ("G", 40, ""),
+        ] {
+            let mut app = deep();
+            render_sized(&mut app, width, 24);
+            press(&mut app, keys);
+            app.set_shades(van_helsing_shades());
+
+            let terminal = render_sized(&mut app, width, 24);
+
+            assert_eq!(
+                row_text(&terminal, 1).trim_end(),
+                expected,
+                "{keys} {width}"
+            );
+            let colour = terminal.backend().buffer()[(0, 1)].fg;
+            let quiet = app.shades().ink(Ink::Quiet);
+            assert_eq!(colour == quiet, !expected.is_empty(), "{keys} {width}");
+        }
+    }
+
+    #[test]
+    fn the_cursors_folder_leaves_with_the_cursor_and_gives_way_to_the_headers_hint() {
+        let mut app = deep();
+        render_sized(&mut app, 40, 24);
+        press(&mut app, "30j");
+        assert_eq!(hint(&mut app, 40).trim_end(), "crates/api/src");
+
+        hover(&mut app, 40, column_of(Toggle::Folds, 40));
+        assert!(!hint(&mut app, 40).contains("crates/api/src"));
+
+        mouse_at(&mut app, MouseEventKind::Moved, 4, 5);
+        for _ in 0..10 {
+            mouse_at(&mut app, MouseEventKind::ScrollDown, 4, 5);
+        }
+        assert_eq!(hint(&mut app, 40).trim_end(), "");
     }
 
     /// Moves the pointer to `column` of the header of `app`, drawn `width` columns and 24 rows.

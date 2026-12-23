@@ -11,7 +11,7 @@ const MIDDLE_CUT_MIN: u16 = 4;
 
 /// A name as a row shows it.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct ShownName {
+pub(in crate::ui) struct ShownName {
     pub text: String,
     cut: Option<Cut>,
 }

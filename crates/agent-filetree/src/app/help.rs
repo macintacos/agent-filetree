@@ -237,7 +237,7 @@ const SHEET: &[Group] = &[
                     ("extend_up", "grow range up"),
                 ],
             ),
-            One("clear_marks", "clear marks"),
+            One("clear_marks", "unmark, end search"),
         ],
     },
     Group {

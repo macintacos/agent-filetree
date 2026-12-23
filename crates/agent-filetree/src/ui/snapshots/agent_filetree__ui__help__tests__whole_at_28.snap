@@ -68,7 +68,7 @@ expression: terminal.backend()
 " Mark                       "
 " v V      one, start a range"
 " J K      grow the range    "
-" esc      clear marks       "
+" esc      unmark, end search"
 "                            "
 " ? q      these keys, quit  "
 "                            "

@@ -258,7 +258,7 @@ default keys; [keys.md](keys.md) lists them in groups:
 | `mark_range` | `V` | starts a marked range at the cursor row, keeping the marks already made |
 | `extend_down` | `J` | moves down and marks every row from the range's anchor to the cursor |
 | `extend_up` | `K` | moves up and marks every row from the range's anchor to the cursor |
-| `clear_marks` | `<Esc>` | clears every mark; after typed keys or a count it only cancels them |
+| `clear_marks` | `<Esc>` | clears every mark, or ends a kept name search when nothing is marked; after typed keys or a count it only cancels them |
 | `yank_relative` | `y` | copies the marked paths, one per line, or else the cursor row's, relative to the root, through OSC 52 |
 | `yank_absolute` | `Y` | copies the marked paths, one per line, or else the cursor row's, as absolute paths, through OSC 52 |
 | `toggle_feed` | `A` | shows or hides the activity feed, as a click on the footer's corner does |
@@ -300,7 +300,8 @@ footer says "at most 100 marks".
 `V` starts a new range at the cursor row, keeping the marks already made. `J` and `K` move
 the cursor down or up, a count's worth of rows, and mark every row from the anchor to the
 cursor; moving back toward the anchor shrinks the range again. `<Esc>` clears every mark,
-but after typed keys or a count it only cancels them.
+but after typed keys or a count it only cancels them, and with nothing marked it ends a
+kept name search.
 
 `y` copies the marked paths relative to the root, one per line, and `Y` copies them as
 absolute paths; with nothing marked, both copy the cursor row's path. The copy goes
@@ -512,8 +513,8 @@ search to the folder the cursor was in when the prompt opened. A click on `.*` o
 folder at the line's right end does the same. Bind each of these two to a single key: a
 longer sequence never fires, and a printable key can no longer be typed in the prompt.
 `<BS>` deletes a character, and on an empty query closes the prompt. `<CR>` keeps the
-search with the cursor on its match; `<Esc>` or `<C-c>` clears it and puts the cursor back
-where it was.
+search with the cursor on its match, until `<Esc>` in the tree ends it; in the prompt,
+`<Esc>` or `<C-c>` clears it and puts the cursor back where it was.
 
 `n` and `N` reveal the next and previous match below or above the tree cursor, opening the
 folders on the way and wrapping around at the ends. `n`, `N` and `<CR>` move the tree

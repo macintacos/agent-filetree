@@ -108,6 +108,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
 
     app.set_viewport(usize::from(tree.height));
     app.set_areas(tree, preview);
+    header::draw_folder(frame, app, air);
     draw_tree(frame, app, tree, now);
     draw_feed(frame, app, feed, now);
     if let Some(look) = look.filter(|_| app.is_look_open()) {

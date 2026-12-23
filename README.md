@@ -18,7 +18,8 @@ Claude Code sessions; Claude Code needs its plugin.
 - Keeps the tree's cursor on the file the agent is working on until you press a key, click
   or scroll. `f` gives it back to the agent, and so does moving to another pane.
 - Shows what the agent is doing in the bottom right corner: a running command and its
-  time, a denied edit, or a failure it stopped on.
+  time, a denied edit, or a failed call. When its turn ends, how many files it changed,
+  until your next key or click.
 - Shows an activity feed of the agent's recent work when you press `A` or click that
   corner. Each line shows what a call did, to which file, and how long ago. A call that
   failed or was denied says so in red, and a running one counts its seconds. Each
@@ -443,7 +444,7 @@ does, and the action's name, which you use to remap it.
 | `V` | start a marked range | `mark_range` |
 | `J` | extend the range down | `extend_down` |
 | `K` | extend the range up | `extend_up` |
-| `<Esc>` | clear every mark | `clear_marks` |
+| `<Esc>` | clear the marks, or end the search | `clear_marks` |
 | `y` | copy the relative path | `yank_relative` |
 | `Y` | copy the absolute path | `yank_absolute` |
 | `a` | send to the agent as context | `send_context` |

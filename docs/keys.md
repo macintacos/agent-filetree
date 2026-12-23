@@ -93,7 +93,7 @@ its key under `[keymap]`.
 | `V` | start a marked range | `mark_range` |
 | `J` | extend the range down | `extend_down` |
 | `K` | extend the range up | `extend_up` |
-| `<Esc>` | clear every mark | `clear_marks` |
+| `<Esc>` | clear the marks, or end the search | `clear_marks` |
 | `y` | copy the relative path | `yank_relative` |
 | `Y` | copy the absolute path | `yank_absolute` |
 | `a` | send to the agent as context | `send_context` |
@@ -309,7 +309,8 @@ The preview opens inside the pane instead, as `P` shows it, when:
 - `<C-f>` limits the search to the folder the cursor was in when you pressed `/`, or lifts
   the limit.
 - `<CR>` keeps the search and the cursor on its match. `n` and `N` then step through the
-  rest.
+  rest, and the footer's left end shows the search and how many names match, as in
+  `/ses 4`. `<Esc>` in the tree ends it.
 - `<Esc>` or `<C-c>` clears the search and puts the cursor, the scroll and the folders
   back as they were.
 
@@ -477,21 +478,25 @@ Each line is one call. From left to right it shows:
 
 - **What happened**, as a glyph: an edit, a new file, a deletion, a read, a search, a
   command, a commit, a push, a failure or a denial.
-- **What it happened to**: the file's name, the command, or a commit's subject. `+2` after
-  a name means the call named two more files.
+- **What it happened to**: the file's name, the command, or a commit's subject. A long
+  name or command loses its middle, a subject its end. `+2` after a name means the call
+  named two more files.
 - **What went wrong**, in red, such as `exit 101`, `guarded` or `denied`. When nothing
   did, the file's folder, cut from the left to fit, or on a subagent's first line on
   screen, the subagent's type.
-- **When it started**, or in the working colour, how long it has run so far.
+- **When it started**, such as `16m` ago, or `<1m` for under a minute. While it runs, how
+  long it has run so far, in the working colour.
 
 While a subagent's line is on screen, a rail to the left of the lines joins the calls of
 each subagent. A pane under 40 columns has room for one rail, and one under 60 for two, so
 subagents working at the same time share the last one.
 
-The rule above the lines is bare until it has something to say: how many subagents are at
+The rule above the lines is bare until it has something to say: which subagents are at
 work, how many edits `O` hides, and, once you scroll to the oldest line,
 `older activity not loaded` when the session made more calls than the feed holds or the
-companion didn't load them all.
+companion didn't load them all. With one subagent at work the rule gives its type, such as
+`general-purpose`, and that subagent's lines all show their folders. With more, it counts
+them, as in `3 subagents`.
 
 While the feed holds the keys, after `<C-w>j`:
 
@@ -575,7 +580,7 @@ To call a click off, let go somewhere else.
 - In the keys sheet, the `g/` palette and the jump picker, a click on a row does what
   `<CR>` does there, and the wheel scrolls the list.
 - A click on the footer's `?` opens the keys sheet, and one on [its corner](#the-corner)
-  opens and closes the activity.
+  opens and closes the activity, or opens it at the call the corner names.
 
 What the pointer rests on lies on a faint ground, and on the cursor's brighter band while
 you press it. The name on a row or an activity line brightens, and a control is bold. It
@@ -615,6 +620,10 @@ focus, and after 3 seconds without a mouse event, because a pointer that leaves 
 says nothing. They also work while the `/` prompt is open, and a click leaves it open.
 While a palette, the keys sheet or a row's menu is open, the header stays as it is.
 
+In a pane of 24 rows or more, the row under the header is blank until the row of the
+cursor's folder scrolls off the top. Then it shows that folder's path from the root, cut
+from the left to fit, and a click on it does nothing.
+
 To select text in the pane, hold Shift while you drag in most terminals, or Option in
 iTerm2.
 
@@ -622,7 +631,8 @@ iTerm2.
 
 The footer is the companion's last row. From left to right:
 
-- `?`, which opens [the keys sheet](#the-keys-sheet) on a click.
+- `?`, which opens [the keys sheet](#the-keys-sheet) on a click, or in its place a
+  [search you kept](#search-prompt).
 - How many files are `marked`, `in context`, written `outside` the project and `guarded`,
   each only when there are any. A narrow pane drops whole counts from the right.
 - The corner.
@@ -644,15 +654,20 @@ the agent is doing:
 | OpenCode's service is not running | `OpenCode isn't running` |
 | the connection to OpenCode's service broke | `reconnecting to OpenCode` |
 | a guard denied an edit in the agent's current turn | `Cargo.lock · guarded` |
+| a call failed in the last 5 seconds, or the agent's last call did | `cargo test · exit 101` |
 | the cursor is yours and a call runs on a file off screen; a click on the words, or `f`, [goes there](#following-the-agents-files) | `↑ ✎ session.rs  f` |
-| a command has run for 2 seconds or longer; `2 agents` counts the subagents at work | `cargo nextest run · 14s · 2 agents` |
+| a command has run for 2 seconds or longer; `2 subagents` counts those at work | `cargo nextest run · 14s · 2 subagents` |
 | the agent made a call in the last 10 seconds | the icon alone, in cyan |
-| the agent's last call failed | `cargo test · exit 101` |
-| the companion follows the agent, which has made no call yet | `Claude Code` or `OpenCode` |
+| the agent's turn has ended and it changed files, until your next key or click or its next call; a click on the words, or `w`, goes to the next of them | `4 files changed  w` |
+| the companion follows the agent, which has made no call yet | `Claude Code ready` or `OpenCode ready` |
 | the same, for an OpenCode version the companion was not tested with | `OpenCode 1.2.3 untested` |
 
+- A click on the words for a denial, a failure or a command opens the feed, gives it the
+  keys and puts its cursor on that call. The icon only opens and closes the feed.
 - The first row that applies wins, and a narrow pane shortens the words, then leaves them
   out.
+- A failure gives way early to a command that reaches its 2 seconds after it. The words
+  for a command or a failure stay for at least 1.5 seconds.
 - While the keys sheet is open, the words say how to run a key instead.
 - Opening the feed settles a denial or a failure: the corner doesn't repeat it once you
   close the feed.

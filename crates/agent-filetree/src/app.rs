@@ -42,6 +42,7 @@ mod yank;
 
 pub use activity::{ActivitySection, ShownTouches};
 pub use cascade::Cascades;
+pub use changed::NEXT_CHANGED;
 pub use columns::{ColumnChoice, TreeSection};
 pub use corner::AgentState;
 pub use feed::{FEED_ONLY, Feed, TOGGLE_FEED};
@@ -170,6 +171,8 @@ pub struct App {
     connection: Option<ConnectionState>,
     /// The agent that has exited, until another session shows.
     exited: Option<Agent>,
+    /// The call the corner last named, if any.
+    named: Option<corner::Named>,
     session: Option<Focused>,
     /// `None` while no session shows.
     agent_directory: Option<agent_directory::AgentDirectory>,
@@ -294,6 +297,7 @@ impl App {
             outside: outside::OutsideWrites::default(),
             connection: None,
             exited: None,
+            named: None,
             session: None,
             agent_directory: None,
             prompted: None,
@@ -579,6 +583,23 @@ impl App {
 
     fn row_path(&self, row: usize) -> Option<PathBuf> {
         self.rows.get(row).map(|r| self.tree.path(r.id))
+    }
+
+    /// The folder that holds the cursor's row, while that row is on screen and the folder's own has
+    /// scrolled off the top; `None` in the root, which has no row.
+    pub fn folder_above(&self) -> Option<PathBuf> {
+        let top = self.offset();
+        let cursor = self.cursor();
+        if !(top..top + self.view.height().get()).contains(&cursor) {
+            return None;
+        }
+
+        let depth = self.rows.get(cursor)?.depth;
+        let folder = self.rows[..cursor]
+            .iter()
+            .rposition(|row| row.depth < depth)?;
+
+        (folder < top).then(|| self.tree.path(self.rows[folder].id))
     }
 
     /// The marked paths, or the cursor row's when nothing is marked.

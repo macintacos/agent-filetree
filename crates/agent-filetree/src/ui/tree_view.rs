@@ -29,7 +29,8 @@ use crate::app::{
     Cascades, ColumnChoice, FLASH, Marks, RepoView, ShownTouches, epoch_millis, ripple_of,
 };
 use crate::ui::feed::elapsed;
-use crate::ui::tree_view::name::{ShownName, width};
+pub(super) use crate::ui::tree_view::name::ShownName;
+use crate::ui::tree_view::name::width;
 use crate::ui::tree_view::right_end::{Fact, RightEnd};
 use crate::ui::{ground, printable, saturate};
 

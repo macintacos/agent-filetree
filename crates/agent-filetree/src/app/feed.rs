@@ -331,7 +331,7 @@ impl App {
     }
 
     /// The index of the line for the call `id`, if the feed shows one.
-    pub(super) fn feed_line_of(&self, id: &str) -> Option<usize> {
+    pub fn feed_line_of(&self, id: &str) -> Option<usize> {
         self.feed_lines().position(|line| line.call_id == id)
     }
 
@@ -522,8 +522,8 @@ impl App {
         }
     }
 
-    /// Puts the feed's cursor on the line at `index` and hands the feed the keys; the second click
-    /// on a line within `DOUBLE_CLICK` reveals its file.
+    /// Puts the feed's cursor on the line at `index` and hands the feed the keys, opening it when
+    /// it is closed; the second click on a line within `DOUBLE_CLICK` reveals its file.
     pub(super) fn click_feed_line(&mut self, index: usize, now: SystemTime, fs: &impl Fs) -> Flow {
         self.leave_preview();
         if !self.is_feed_active() {

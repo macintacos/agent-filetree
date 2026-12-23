@@ -123,19 +123,30 @@ mod tests {
     }
 
     #[test]
-    fn a_denied_edit_has_the_corner_before_the_agents_file() {
-        let mut app = working_below("README.md", GlyphSet::Text);
+    fn a_denied_edit_or_a_failure_has_the_corner_before_the_agents_file() {
         let denied = Activity {
             paths: vec![Path::new(test_fs::ROOT).join("Cargo.lock")],
             reason: Some("Cargo.lock is guarded".into()),
             at: test_fs::NOW_MS,
             ..test_fs::activity("denied", Kind::Write, Phase::Denied)
         };
+        let failed = Activity {
+            commands: vec!["cargo test".into()],
+            error: Some("exit code 101".into()),
+            at: test_fs::NOW_MS,
+            ..test_fs::activity("failed", Kind::Shell, Phase::Failed)
+        };
+        for (trouble, expected) in [
+            (denied, "?          Cargo.lock - guarded  !"),
+            (failed, "?         cargo test - exit 101  x"),
+        ] {
+            let mut app = working_below("README.md", GlyphSet::Text);
 
-        let heard = AppEvent::Followed(Followed::Activity(vec![denied]));
-        flow_for_event(&mut app, heard, &test_fs::fixture_fs());
+            let heard = AppEvent::Followed(Followed::Activity(vec![trouble]));
+            flow_for_event(&mut app, heard, &test_fs::fixture_fs());
 
-        assert_eq!(footer(&mut app, 34), "?          Cargo.lock - guarded  !");
+            assert_eq!(footer(&mut app, 34), expected);
+        }
     }
 
     #[test]

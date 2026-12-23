@@ -620,15 +620,18 @@ new scan requests, so folders a key or event expands get their sizes and line co
 
 The header, the footer and the corner: `ui/header.rs` draws the project and its branch, or
 the toggles of `ui/toggles.rs` while the pointer is on it, then its hint over the row
-below. `ui/footer.rs` draws the help key and the counts, or the notice or the search in
-their place, and words every `Notice`. `ui/corner.rs` draws the icon at the footer's right
-end and what the agent is doing beside it, which `App::agent_state` in `app/corner.rs`
-works out from the connection and the shown family's feed, or the pointer to its file off
-screen, or the keys sheet's own line; `ui/command.rs` shortens the command it names. Each
-control draws within cells that do not depend on what it says, so nothing moves under the
-pointer. `App::next_agent_change` and the 3 s limit on a pointer resting on the header
-join `App::next_wake`, so the loop redraws when a running command's seconds or a line's
-age change and nothing else would wake it.
+below, where a tall pane otherwise shows `App::folder_above`, the cursor's folder once its
+row has scrolled off. `ui/footer.rs` draws the help key or the kept search, and the
+counts, or a notice in their place, and words every `Notice`. `ui/corner.rs` draws the
+icon at the footer's right end and what the agent is doing beside it, which
+`App::agent_state` in `app/corner.rs` works out from the connection and the shown family's
+feed, or the pointer to its file off screen, or the keys sheet's own line; `ui/command.rs`
+shortens the command it names. `App::advance` notes which call the corner names, so that a
+name stays for 1.5 seconds, and `App::note_input` ends its word on the files the last turn
+changed. Each control draws within cells that do not depend on what it says, so nothing
+moves under the pointer. `App::next_agent_change` and the 3 s limit on a pointer resting
+on the header join `App::next_wake`, so the loop redraws when a running command's seconds
+or a line's age change and nothing else would wake it.
 
 Marks, copying and the mouse: `src/app/marks.rs` holds `Marks`, the marked absolute paths,
 which `App::marks()` exposes to the tree view and the footer. `App::picked_paths()` gives
@@ -654,8 +657,9 @@ another row or feed line there. A press within `SHIFT_GRACE` of that goes to the
 was there before. The wheel scrolls the tree with `View::wheel`, which leaves the cursor
 behind until something moves it. `App::reachable_at` leaves out the targets a palette or
 the menu covers, for a press and for a hover alike, so nothing lights that a click cannot
-use. `Mouse::spent` remembers the last clicked key or list item until the pointer moves,
-so what its click uncovers neither lights nor takes the second click of a double-click.
+use. `Mouse::spent` remembers the last clicked key, list item or corner's words for a call
+until the pointer moves, so what its click uncovers neither lights nor takes the second
+click of a double-click.
 
 What a click, a drag of the rule and the wheel do to the feed is in `src/app/feed.rs`. The
 rule is the one control that acts on the press. A feed that doesn't hold the keys stays on
@@ -909,23 +913,25 @@ Activity feed: `ui/feed.rs` draws a rule, then one line per call, newest at the 
 `CallText` works out what a line names: a path's last part and its folder, skipping the
 tree's root and its ancestors, a command shortened by `ui/command.rs`, or a commit's
 subject. `LineView::fit` gives the row out in order: the gutter, glyph, outside mark, `+N`
-and age keep their cells, trouble shortens the name, and a subagent's label, on its first
-line on screen, or the folder gets what the name leaves. `ui/lanes.rs` gives each
-subagent's rail one of the gutter's lanes, worked out each frame from every line the feed
-shows, on screen or not; the pane's width sets how many lanes there are, and the gutter is
-drawn only while a subagent's line is on screen. Every drawn string is stripped of control
-characters. The rule counts the subagents at work: those with a call in progress or one
-under 60 s old. `feed::last_git_call` words the newest git or gh call for the header's
-hint: its outcome or git action, else `ran`, in the feed's outcome style. `app/feed.rs`
-holds the feed's runtime state, its keys and its `[feed]` config section: the feed starts
-closed, and can be shown, hidden, resized, and given the keys with `enter_feed`
-(`<C-w>j`). Until a resize it takes a third of the rows it shares with the tree,
-`feed.height` at most. While it holds the keys it is the active region, and a key reveals
-the selected line's first path other than the root and its ancestors; the feed hands the
-keys back when the shown family changes. `App::keep_feed_cursor` keeps the feed's cursor
-on the same call when a full feed drops its oldest lines or `O` hides or shows lines. When
-that call's own line is hidden, the cursor goes to the nearest shown line before it; when
-there is none, or the call's line dropped, to the oldest line shown.
+and age keep their cells, trouble shortens the name, in its middle as `ShownName` does in
+the tree unless it is a commit's subject, and a subagent's label, on its first line on
+screen, or the folder gets what the name leaves. `ui/lanes.rs` gives each subagent's rail
+one of the gutter's lanes, worked out each frame from every line the feed shows, on screen
+or not; the pane's width sets how many lanes there are, and the gutter is drawn only while
+a subagent's line is on screen. Every drawn string is stripped of control characters. The
+rule gives the type of the one subagent at work, whose lines then go without it, or counts
+several: those with a call in progress or one under 60 s old. `feed::last_git_call` words
+the newest git or gh call for the header's hint: its outcome or git action, else `ran`, in
+the feed's outcome style. `app/feed.rs` holds the feed's runtime state, its keys and its
+`[feed]` config section: the feed starts closed, and can be shown, hidden, resized, and
+given the keys with `enter_feed` (`<C-w>j`). Until a resize it takes a third of the rows
+it shares with the tree, `feed.height` at most. While it holds the keys it is the active
+region, and a key reveals the selected line's first path other than the root and its
+ancestors; the feed hands the keys back when the shown family changes.
+`App::keep_feed_cursor` keeps the feed's cursor on the same call when a full feed drops
+its oldest lines or `O` hides or shows lines. When that call's own line is hidden, the
+cursor goes to the nearest shown line before it; when there is none, or the call's line
+dropped, to the oldest line shown.
 
 Outside edits: `app/outside.rs` records, per session family, each path an edit tool named
 outside the family's project, as its feed line holds it, and the realpath of each file an

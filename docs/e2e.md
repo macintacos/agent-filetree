@@ -47,8 +47,9 @@ git push -u origin HEAD
 
 1. Run `opencode` in the `repo` folder the setup made. Look for: the companion opens one
    split, to the right about 35% wide, without focus, rooted at the repo. Its top row
-   shows the repo's name and the branch, and the bottom right corner says `OpenCode`, with
-   the version and `untested` when it isn't 2.4.5. No activity shows.
+   shows the repo's name and the branch, and the bottom right corner says
+   `OpenCode ready`, or `OpenCode`, the version and `untested` when it isn't 2.4.5. No
+   activity shows.
 2. Type `/filetree`. Look for: focus moves to the companion. Press `q` in the tree. Look
    for: the split closes and focus lands on OpenCode. Type `/filetree` again, and it
    opens, focused.
@@ -67,7 +68,11 @@ git push -u origin HEAD
 
 1. Ask: "Run `sleep 8` with your shell tool." Look for: after about two seconds, `sleep 8`
    and its running time in the bottom right corner, beside a cyan icon, and both gone soon
-   after the command ends.
+   after the command ends. Then ask: "Run `false` with your shell tool, then read
+   README.md." Look for: `false · exit 1`, its end in red, in the corner for five seconds.
+   Then ask for a one-line edit to two files and touch no key. Look for:
+   `2 files changed  w` in the corner once the turn ends, and a click on it taking the
+   cursor to one of them.
 2. In the companion, press `A`. Look for: the activity open below the tree, in no more
    than a third of the pane, with a line for the command. Press `A` again, and it closes.
    Click the icon in the corner, and it opens. Leave it open for the steps below.
@@ -76,9 +81,8 @@ git push -u origin HEAD
 
 Ask: "Use a subagent to read README.md and src/main.rs and summarise them." Look for:
 
-- the subagent's feed lines on one rail, with the subagent's type on the first of them on
-  screen;
-- the rule above the feed showing `1 agent`;
+- the subagent's feed lines on one rail, the one for src/main.rs with its folder;
+- the rule above the feed showing the subagent's type;
 - the files it reads shimmering.
 
 ## An agent search

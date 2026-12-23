@@ -1,7 +1,7 @@
 //! Stepping through the files the agent changed.
 
 use std::num::NonZeroUsize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use agent_filetree::keymap::Action;
 use agent_filetree::tree::Fs;
@@ -10,7 +10,7 @@ use agent_filetree_core::Badge;
 use super::step::Direction;
 use super::{App, Flow, Notice};
 
-pub(super) const NEXT_CHANGED: Action = Action {
+pub const NEXT_CHANGED: Action = Action {
     name: "next_changed",
     default_keys: &["w"],
     description: "next file the agent changed",
@@ -58,11 +58,37 @@ impl App {
         let badges = self.shown_badges().unwrap_or_default();
         let (read, changed): (Vec<_>, Vec<_>) = badges
             .iter()
-            .filter(|(path, _)| path.starts_with(self.root()) && !self.tree.hides(path))
+            .filter(|(path, _)| self.has_place_for(path))
             .partition(|(_, file)| file.badge == Badge::Read);
         let files = if changed.is_empty() { read } else { changed };
 
         files.into_iter().map(|(path, _)| path.clone()).collect()
+    }
+
+    /// How many files under the root the agent changed in its last turn; `None` when it changed
+    /// none, while the turn goes on, and once the user has acted since its end.
+    pub(super) fn changed_last_turn(&self) -> Option<usize> {
+        let family = self.shown_family()?;
+        let turn_end = family.last_turn_end()?;
+        let turn_start = family.turn_start();
+        if turn_start == Some(turn_end) || self.has_acted_since(turn_end) {
+            return None;
+        }
+
+        let changed = self
+            .shown_badges()?
+            .iter()
+            .filter(|(path, _)| self.has_place_for(path))
+            .filter_map(|(_, file)| file.changed_at)
+            .filter(|&at| turn_start.is_none_or(|start| at > start))
+            .count();
+
+        (changed > 0).then_some(changed)
+    }
+
+    /// Whether the tree can show `path`.
+    fn has_place_for(&self, path: &Path) -> bool {
+        path.starts_with(self.root()) && !self.tree.hides(path)
     }
 }
 

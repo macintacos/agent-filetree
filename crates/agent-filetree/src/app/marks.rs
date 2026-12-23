@@ -31,7 +31,7 @@ const EXTEND_UP: Action = Action {
 pub(super) const CLEAR_MARKS: Action = Action {
     name: "clear_marks",
     default_keys: &["<Esc>"],
-    description: "clear every mark",
+    description: "clear the marks, or end the search",
 };
 /// The key actions this module performs.
 pub(super) const ACTIONS: &[&Action] =
@@ -49,6 +49,7 @@ pub(super) fn perform(app: &mut App, action: &Action, count: Option<NonZeroUsize
         a if a == &MARK_RANGE => app.start_range_at(cursor),
         a if a == &EXTEND_DOWN => app.extend_marks_to(cursor.saturating_add(step)),
         a if a == &EXTEND_UP => app.extend_marks_to(cursor.saturating_sub(step)),
+        a if a == &CLEAR_MARKS && app.marks.is_empty() => app.clear_search(),
         a if a == &CLEAR_MARKS => app.clear_marks(),
         _ => return None,
     }
@@ -250,6 +251,20 @@ mod tests {
 
         feed(&mut app, "v", &fs);
         assert!(app.marks().is_empty());
+    }
+
+    #[test]
+    fn each_esc_cancels_a_count_or_clears_the_marks_or_ends_the_search() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        feed(&mut app, "/crates<CR>v5", &fs);
+
+        let after_each = [(); 3].map(|()| {
+            feed(&mut app, "<Esc>", &fs);
+            (app.marks().len(), app.search().is_active())
+        });
+
+        assert_eq!(after_each, [(1, true), (0, true), (0, false)]);
     }
 
     #[test]
