@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use agent_filetree::keymap::Action;
 use agent_filetree::search::{Found, Matcher, SearchJob};
-use agent_filetree::tree::{CancelToken, Fs};
+use agent_filetree::tree::{CancelToken, Fs, Tree};
 use crossterm::event::KeyEvent;
 
 use super::prompt::{self, Edit, Prompt, Query};
@@ -81,6 +81,11 @@ impl Search {
     pub fn is_done(&self) -> bool {
         self.walk.done
     }
+
+    /// Drops the matches `tree` hides.
+    pub(super) fn drop_hidden(&mut self, tree: &Tree) {
+        self.walk.matches.retain(|path| !tree.hides(path));
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -141,14 +146,15 @@ pub(super) fn type_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     Flow::Redraw
 }
 
-/// Records a batch from the current walk, moving to the first match when `<CR>` asked for it
-/// before any arrived; a batch from an older walk is dropped.
+/// Records a batch from the current walk, less the paths the tree hides, moving to the first match
+/// when `<CR>` asked for it before any arrived; a batch from an older walk is dropped.
 pub(super) fn found(app: &mut App, found: Found, fs: &impl Fs) -> Flow {
     if found.generation != app.search.generation {
         return Flow::Continue;
     }
 
-    app.search.walk.matches.extend(found.paths);
+    let shown = found.paths.into_iter().filter(|path| !app.tree.hides(path));
+    app.search.walk.matches.extend(shown);
     app.search.walk.done = found.done;
 
     if app.search.walk.reveal_on_first && !app.search.walk.matches.is_empty() {
@@ -211,6 +217,16 @@ impl App {
             job,
             ..Walk::default()
         };
+    }
+
+    /// Searches again for the same query, still moving to the first match when `<CR>` asked for it
+    /// and the walk this replaces was running.
+    pub(super) fn repeat_search(&mut self) {
+        let walk = &self.search.walk;
+        let reveal_on_first = walk.reveal_on_first && !walk.done;
+
+        self.restart_search();
+        self.search.walk.reveal_on_first = reveal_on_first;
     }
 
     /// Closes the prompt and drops the query, its options and its matches.
@@ -291,7 +307,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use agent_filetree::search::Syntax;
-    use agent_filetree::tree::{SortOrder, Tree};
+    use agent_filetree::tree::SortOrder;
     use crossterm::event::{Event, KeyCode, KeyModifiers};
 
     use super::*;
@@ -425,6 +441,49 @@ mod tests {
 
         assert_eq!(cursor_path(&app), Path::new("README.md"));
         assert_eq!(app.search().match_count(), 1);
+    }
+
+    #[test]
+    fn hidden_names_never_match() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        feed(&mut app, "H/e", &fs);
+        let job = app.take_search_job().unwrap();
+
+        inject(&mut app, &job, &[".git/HEAD", "README.md"], true);
+
+        assert_eq!(app.search().match_count(), 1);
+    }
+
+    #[test]
+    fn a_kept_search_drops_the_matches_a_new_root_hides() {
+        let fs = MemFs {
+            dirs: HashMap::from([
+                (
+                    "/w".into(),
+                    vec![test_fs::dir(".config", 0), test_fs::file("b.txt", 1, 0)],
+                ),
+                ("/w/.config".into(), vec![test_fs::dir("x", 0)]),
+                ("/w/.config/x".into(), vec![test_fs::file("a.txt", 1, 0)]),
+            ]),
+            ..MemFs::default()
+        };
+        let tree = Tree::new(Path::new("/w/.config/x"), SortOrder::default(), &fs).unwrap();
+        let mut app = app_with_tree(tree);
+        feed(&mut app, "H/a<CR>", &fs);
+        let found = Found {
+            generation: app.take_search_job().unwrap().generation,
+            paths: vec!["/w/.config/x/a.txt".into()],
+            done: true,
+        };
+        flow_for_event(&mut app, AppEvent::Found(found), &fs);
+
+        feed(&mut app, "-", &fs);
+        assert_eq!(app.search().match_count(), 1);
+        feed(&mut app, "-", &fs);
+
+        assert_eq!(app.root(), Path::new("/w"));
+        assert_eq!(app.search().match_count(), 0);
     }
 
     #[test]

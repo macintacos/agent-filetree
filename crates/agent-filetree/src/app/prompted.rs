@@ -24,7 +24,7 @@ impl App {
         Flow::Redraw
     }
 
-    /// Reveals the files the newest prompt named, with the cursor on the first the tree holds,
+    /// Reveals the files the newest prompt named, with the cursor on the first the tree shows,
     /// as if the user had moved it there. Drops the prompt instead when it is stale or the user
     /// is busy in the companion, because a late jump is worse than none.
     pub(super) fn reveal_prompted(&mut self, now: SystemTime, fs: &impl Fs) {
@@ -208,6 +208,30 @@ mod tests {
 
         assert_eq!(app.root(), Path::new(ROOT));
         assert_eq!(cursor_path(&app), under_root(".git"));
+    }
+
+    #[test]
+    fn a_hidden_file_is_passed_over_in_silence() {
+        let hidden = under_root("docs/config.md");
+        let visible = under_root("crates/Cargo.toml");
+        let start = under_root("crates");
+        for (paths, cursor) in [
+            (vec![hidden.clone()], &start),
+            (vec![hidden, visible.clone()], &visible),
+        ] {
+            let mut app = following();
+            press(&mut app, "jzc", &test_fs::fixture_fs());
+            let mut filter = app.tree.name_filter().clone();
+            filter.hidden_names = vec!["config.md".into()];
+            app.tree.set_name_filter(filter);
+
+            prompt(&mut app, "ses_a", NOW_MS, &paths);
+            advance(&mut app);
+
+            assert_eq!(cursor_path(&app), *cursor);
+            assert!(!is_open(&app, "docs"));
+            assert_eq!(app.notice(), None);
+        }
     }
 
     #[test]

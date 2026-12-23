@@ -67,8 +67,8 @@ impl App {
     }
 
     /// Flashes, for `FLASH` after each denial, the nearest loaded or shown ghost row of every
-    /// denied path under the root, so an old Backfilled denial ends before it is drawn. Flashes
-    /// that had ended by the batch's newest denial are dropped.
+    /// denied path under the root, skipping hidden names, so an old Backfilled denial ends before
+    /// it is drawn. Flashes that had ended by the batch's newest denial are dropped.
     pub(super) fn flash_denied(&mut self, batch: &[Activity]) {
         let denied: Vec<&Activity> = batch.iter().filter(|a| a.phase == Phase::Denied).collect();
         let Some(newest_ms) = denied.iter().map(|a| a.at).max() else {
@@ -81,7 +81,8 @@ impl App {
         let tree = &self.tree;
         let shown = &self.rows;
         let is_row = |p: &Path| {
-            tree.find(p).is_some() || shown.iter().any(|r| r.ghost && tree.path(r.id) == p)
+            !tree.hides(p)
+                && (tree.find(p).is_some() || shown.iter().any(|r| r.ghost && tree.path(r.id) == p))
         };
         let denied_rows = denied.iter().flat_map(|a| {
             a.paths.iter().filter_map(move |path| {
@@ -130,9 +131,14 @@ fn ends(at: u64) -> SystemTime {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
+    use agent_filetree::tree::{SortOrder, Tree};
+
     use super::*;
-    use crate::app::tests::{app, feed};
-    use crate::test_fs::{self, ROOT};
+    use crate::app::outside::tests::{edit, fold};
+    use crate::app::tests::{app, app_with_tree, feed};
+    use crate::test_fs::{self, MemFs, ROOT};
 
     fn guard_path(path: &str) -> GuardPath {
         GuardPath::try_from(path.to_owned()).unwrap()
@@ -155,6 +161,38 @@ mod tests {
             assert_eq!(job.file, Path::new("/state/g.json"));
             job.entries
         })
+    }
+
+    #[test]
+    fn a_denied_edit_to_a_hidden_file_flashes_its_nearest_shown_folder() {
+        let fs = MemFs {
+            dirs: HashMap::from([
+                (
+                    "/w".into(),
+                    vec![test_fs::dir("src", 0), test_fs::file(".env", 1, 0)],
+                ),
+                ("/w/src".into(), vec![test_fs::file(".env", 1, 0)]),
+            ]),
+            ..MemFs::default()
+        };
+
+        // The root has no row to flash.
+        for (denied, flashed) in [
+            ("/w/src/.env", vec![Path::new("/w/src")]),
+            ("/w/.env", vec![]),
+        ] {
+            let tree = Tree::new(Path::new("/w"), SortOrder::default(), &fs).unwrap();
+            let mut app = app_with_tree(tree);
+            feed(&mut app, "jlH", &fs);
+            let denied_edit = Activity {
+                at: test_fs::NOW_MS,
+                ..edit("1", denied, Phase::Denied)
+            };
+
+            fold(&mut app, denied_edit, &fs);
+
+            assert_eq!(app.flashed(test_fs::now()), flashed, "{denied}");
+        }
     }
 
     #[test]

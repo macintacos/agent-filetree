@@ -11,14 +11,14 @@ use agent_filetree::guards::{Coverage, Guards};
 use agent_filetree::search::Matcher;
 use agent_filetree::theme::{self, CursorBand, Glyphs};
 use agent_filetree::tree::{Kind, NodeId, Row, ScanState, Totals, Tree};
-use agent_filetree_core::{Badge, FileBadge, Touch};
+use agent_filetree_core::{Badge, FileBadge};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Widget;
 
-use crate::app::{ColumnChoice, Marks, RepoView, ripple_of};
+use crate::app::{ColumnChoice, Marks, RepoView, ShownTouches, ripple_of};
 use crate::ui::cursor_row::draw_cursor_row;
 use crate::ui::printable;
 
@@ -39,8 +39,8 @@ pub struct TreeView<'a> {
     pub marks: &'a Marks,
     /// The last read of the root; `None` outside a repo, which hides the Git and Diff columns.
     pub repo: Option<&'a RepoView>,
-    /// The shown family's badges by absolute path; `None` while no family shows, which hides
-    /// the Badge column.
+    /// The shown family's badges that `[activity] kinds` shows, by absolute path; `None` while no
+    /// family shows, which hides the Badge column.
     pub badges: Option<&'a BTreeMap<PathBuf, FileBadge>>,
     /// The columns to offer beside Badge, in any order; `Git` stands for Git and Diff.
     pub columns: Vec<ColumnChoice>,
@@ -50,9 +50,9 @@ pub struct TreeView<'a> {
     pub guards: Option<&'a Guards>,
     /// Rows a denied edit flashes; a collapsed folder flashes for a path inside it.
     pub flash: Vec<&'a Path>,
-    /// The shown family's touches by absolute path; `None` while the shimmer is off or no
-    /// family shows.
-    pub touches: Option<&'a BTreeMap<PathBuf, Vec<Touch>>>,
+    /// The shown family's touches by absolute path, less those of calls `[activity] kinds` hides;
+    /// `None` while the shimmer is off or no family shows.
+    pub touches: Option<ShownTouches<'a>>,
     /// What the cursor row draws on; `None` draws it in reverse video.
     pub band: Option<&'a CursorBand>,
 }
@@ -206,9 +206,9 @@ impl TreeView<'_> {
     /// The newest of `path`'s touches whose ripple still lights at `now`, handing back to
     /// `rest`.
     fn ripple(&self, path: &Path, rest: Color) -> Option<theme::Ripple> {
-        self.touches?
-            .get(path)?
-            .iter()
+        self.touches
+            .as_ref()?
+            .on(path)
             .filter_map(|touch| {
                 let ripple = ripple_of(touch, self.now, Some(rest));
                 ripple.is_lit().then_some((touch.at, ripple))
@@ -557,7 +557,7 @@ fn is_instruction_file(tree: &Tree, id: NodeId) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
     use std::path::{Path, PathBuf};
     use std::time::{Duration, Instant};
 
@@ -568,7 +568,7 @@ mod tests {
     use agent_filetree::tree::{Kind, SortOrder};
     use agent_filetree_core::Badge;
     use agent_filetree_core::Kind as ActivityKind;
-    use agent_filetree_core::{Activity, GitAction, Phase, Store, WriteKind};
+    use agent_filetree_core::{Activity, GitAction, Phase, Store, Touch, WriteKind};
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
@@ -822,7 +822,7 @@ mod tests {
                 20,
                 TreeView {
                     badges: Some(&badges),
-                    touches: Some(&lit),
+                    touches: Some(all_shown(&lit)),
                     now: test_fs::now() + Duration::from_millis(ms),
                     cursor: usize::MAX,
                     ..bare(&tree, &rows, &marks)
@@ -1218,7 +1218,7 @@ mod tests {
                 TreeView {
                     badges: Some(&badges),
                     matcher: Some(&matcher),
-                    touches: Some(&touches),
+                    touches: Some(all_shown(&touches)),
                     now: test_fs::now() + Duration::from_millis(ms),
                     cursor,
                     ..bare(&tree, &rows, &marks)
@@ -1807,6 +1807,14 @@ mod tests {
             .collect()
     }
 
+    /// `rows` with no call hidden.
+    fn all_shown(rows: &BTreeMap<PathBuf, Vec<Touch>>) -> ShownTouches<'_> {
+        ShownTouches {
+            rows,
+            hidden_calls: HashSet::new(),
+        }
+    }
+
     /// The fixture's rows that `touches` lights, in tree order.
     fn lit_rows(tree: &Tree, touches: &BTreeMap<PathBuf, Vec<Touch>>) -> Vec<Row> {
         tree.visible_rows()
@@ -1831,7 +1839,7 @@ mod tests {
             TreeView {
                 cursor: usize::MAX,
                 now,
-                touches: Some(touches),
+                touches: Some(all_shown(touches)),
                 ..bare(&tree, &rows, &marks)
             },
         )
@@ -1907,7 +1915,7 @@ mod tests {
             20,
             TreeView {
                 flash: vec![readme.as_path()],
-                touches: Some(&lit),
+                touches: Some(all_shown(&lit)),
                 now: test_fs::now() + Duration::from_millis(500),
                 cursor: usize::MAX,
                 ..bare(&tree, &rows, &marks)
@@ -1934,7 +1942,7 @@ mod tests {
             draw(40, 20, view).backend().buffer().clone()
         };
 
-        assert_eq!(render(Some(&empty)), render(None));
+        assert_eq!(render(Some(all_shown(&empty))), render(None));
     }
 
     /// A record of call `call_id` on `path`, relative to the fixture root, at `at`.
@@ -1973,7 +1981,7 @@ mod tests {
             20,
             TreeView {
                 badges,
-                touches,
+                touches: touches.map(all_shown),
                 now: test_fs::now() + Duration::from_millis(ms),
                 cursor: usize::MAX,
                 ..bare(tree, rows, &marks)
@@ -2078,7 +2086,7 @@ mod tests {
         };
 
         for ms in [200, 550, 1_500, 2_500] {
-            let rippling = render(Some(&touches), ms);
+            let rippling = render(Some(all_shown(&touches)), ms);
             let resting = render(None, ms);
             for (y, row) in (0..).zip(shown) {
                 let path = tree.path(row.id);
@@ -2325,7 +2333,7 @@ mod tests {
             40,
             20,
             TreeView {
-                touches: Some(&touches),
+                touches: Some(all_shown(&touches)),
                 now: test_fs::now() + Duration::from_millis(550),
                 cursor: usize::from(y),
                 ..bare(&tree, &rows, &marks)
@@ -2362,7 +2370,7 @@ mod tests {
                     20,
                     TreeView {
                         glyphs: GlyphSet::Nerd.glyphs(),
-                        touches: Some(&touches),
+                        touches: Some(all_shown(&touches)),
                         now: test_fs::now() + Duration::from_millis(ms),
                         cursor: usize::MAX,
                         ..bare(&tree, &rows, &marks)

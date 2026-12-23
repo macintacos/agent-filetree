@@ -181,6 +181,8 @@ fn line_context(app: &App, now: SystemTime) -> LineContext<'_> {
 /// Draws the tree in `area`, with the shown family's badges and shimmer, the root's guard locks and
 /// any denied edit's flash.
 fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
+    let badges = app.shown_badges();
+
     frame.render_widget(
         TreeView {
             tree: app.tree(),
@@ -192,7 +194,7 @@ fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
             matcher: app.search().matcher(),
             marks: app.marks(),
             repo: app.repo(),
-            badges: app.shown_family().map(|family| &family.badges),
+            badges: badges.as_deref(),
             columns: app.columns(),
             long_file_lines: app.long_file_lines(),
             guards: app.guards(),
@@ -204,14 +206,14 @@ fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
     );
 }
 
-/// Draws the shown family's feed in `area`, or its empty state before any activity, recording
-/// how many lines it shows with `App::set_feed_viewport`.
+/// Draws the shown family's feed in `area`, or its empty state when no line shows, recording how
+/// many lines it shows with `App::set_feed_viewport`.
 fn draw_feed(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
     app.set_feed_viewport(usize::from(area.height.saturating_sub(1)));
     frame.render_widget(
         FeedView {
             family: app.shown_family(),
-            outside: app.outside_filter(),
+            filter: app.feed_filter(),
             context: line_context(app, now),
             cursor: app.is_feed_active().then(|| FeedCursor {
                 offset: app.feed_offset(),
@@ -507,10 +509,9 @@ impl Counts {
     }
 }
 
-/// The footer's right-hand status: the mark count, shaded like marked rows, the guard count,
-/// the files written outside the project, the files attached as context, then the notice; `None`
-/// when there is none of them.
-fn status_line(counts: Counts, notice: Option<Notice>) -> Option<Line<'static>> {
+/// The mark count, shaded like marked rows, the guard count, the files written outside the
+/// project, then the files attached as context, leaving out those with nothing to count.
+fn count_spans(counts: Counts) -> Vec<Span<'static>> {
     let Counts {
         marked,
         guarded,
@@ -532,6 +533,13 @@ fn status_line(counts: Counts, notice: Option<Notice>) -> Option<Line<'static>> 
         Some(n) => spans.push(Span::styled(format!(" context: {n} files"), theme::MUTED)),
         None => {}
     }
+
+    spans
+}
+
+/// The footer's right-hand status: the counts, then the notice; `None` when there is none of them.
+fn status_line(counts: Counts, notice: Option<Notice>) -> Option<Line<'static>> {
+    let mut spans = count_spans(counts);
     let not_updated =
         |why: &str| Span::styled(format!(" context not updated: {why}"), theme::ERROR);
     match notice {
@@ -604,6 +612,16 @@ fn status_line(counts: Counts, notice: Option<Notice>) -> Option<Line<'static>> 
             spans.push(Span::styled(" not following the agent", theme::MUTED));
         }
         Some(Notice::WroteOutside) => spans.push(Span::raw(" wrote outside the project")),
+        Some(Notice::Dotfiles(true)) => {
+            spans.push(Span::styled(" dotfiles shown", theme::MUTED));
+        }
+        Some(Notice::Dotfiles(false)) => {
+            spans.push(Span::styled(" dotfiles hidden", theme::MUTED));
+        }
+        Some(Notice::HiddenName) => spans.push(Span::styled(
+            " not in the tree: its name is hidden",
+            theme::ERROR,
+        )),
         None => {}
     }
 
@@ -1236,6 +1254,19 @@ mod tests {
     }
 
     #[test]
+    fn the_footer_says_what_the_tree_hides() {
+        for (notice, text) in [
+            (Notice::Dotfiles(true), "dotfiles shown"),
+            (Notice::Dotfiles(false), "dotfiles hidden"),
+            (Notice::HiddenName, "not in the tree: its name is hidden"),
+        ] {
+            let line = status_line(Counts::default(), Some(notice)).unwrap_or_default();
+
+            assert_eq!(line.to_string().trim(), text);
+        }
+    }
+
+    #[test]
     fn the_footer_counts_the_files_attached_as_context() {
         let text = |n| {
             status_line(
@@ -1344,7 +1375,7 @@ mod tests {
     fn the_footer_hints_only_the_help_key() {
         for (config, hint) in [
             ("", "?"),
-            ("[keymap]\nhelp = [\"H\"]\n", "H"),
+            ("[keymap]\nhelp = [\"W\"]\n", "W"),
             ("[keymap]\nhelp = []\n", ""),
         ] {
             let mut app = app_with_config(test_fs::fixture(), config);
@@ -1525,6 +1556,39 @@ mod tests {
 
         follow(&mut app, session(Some("ses_a")));
         assert!(readme_row(&mut app).ends_with('E'));
+    }
+
+    #[test]
+    fn an_unlisted_kinds_badges_and_ghost_rows_stay_off_the_tree() {
+        let write = |id: &str, name: &str, write_kind| Activity {
+            paths: vec![Path::new(test_fs::ROOT).join(name)],
+            write_kind: Some(write_kind),
+            at: AT,
+            ..test_fs::activity(id, Kind::Write, Phase::Succeeded)
+        };
+
+        for (config, shown) in [("", true), ("[activity]\nkinds = [\"read\"]\n", false)] {
+            let mut app = app_with_config(test_fs::fixture(), config);
+            let calls = Followed::Activity(vec![
+                write("1", "README.md", agent_filetree_core::WriteKind::Modified),
+                write("2", "gone.rs", agent_filetree_core::WriteKind::Deleted),
+            ]);
+            for followed in [session(Some("ses_a")), calls] {
+                flow_for_event(
+                    &mut app,
+                    AppEvent::Followed(followed),
+                    &test_fs::fixture_fs(),
+                );
+            }
+
+            let row = readme_row(&mut app);
+            assert_eq!(row.ends_with('E'), shown, "{config:?}: {row:?}");
+            let has_ghost = app
+                .rows()
+                .iter()
+                .any(|row| app.tree().path(row.id).ends_with("gone.rs"));
+            assert_eq!(has_ghost, shown, "{config:?}");
+        }
     }
 
     #[test]

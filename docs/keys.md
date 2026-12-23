@@ -37,6 +37,7 @@ the action's name, which is its key under `[keymap]`.
 | `gx` | open with the default app | `default_app` |
 | `<Space>` | Quick Look | `quick_look` |
 | `I` | show or hide details: size, lines, age | `toggle_details` |
+| `H` | show or hide dotfiles | `toggle_dotfiles` |
 
 ## Folds
 
@@ -137,6 +138,7 @@ When the prompt names several, the tree reveals each and the cursor goes to the 
 The tree stays where it is when:
 
 - The file doesn't exist, or is outside the tree's root.
+- The tree [hides the file by its name](config.md#config-keys). The footer says nothing.
 - You pressed a key or used the mouse in the companion in the last 5 seconds, or the tree
   revealed another prompt's file in that time.
 - A palette or the search prompt is open, or the feed or the preview has the keys.
@@ -228,7 +230,8 @@ As soon as a search starts, its hits have the keys, even while more arrive:
 - `<CR>` closes the palette, reveals the hit's file in the tree and opens the preview at
   its line. On a hit the tree can't show, such as a file deleted since the search, the
   palette stays open and the cursor and the preview stay where they are, though the
-  folders above the file may open.
+  folders above the file may open. When the tree
+  [hides the file by its name](config.md#config-keys), the footer says so.
 - `/` returns to the query line, keeping the query and the hits.
 - `g/` starts over with an empty query.
 - `?`, `q`, `<C-c>`, `<C-x>d` or `<Esc>` closes the palette. After typed keys or a count,
@@ -297,14 +300,17 @@ The filter line always has the keys:
 - `<CR>` closes the picker and goes to the row under the cursor:
   - Under `zi`, it roots the tree at the folder.
   - Under `go`, it roots the tree at the file's folder, with the tree's cursor on the
-    file.
+    file. When the tree hides the file by its name, the cursor goes to the first row and
+    the footer says why.
   - Under `gr`, it puts the tree's cursor on the file and opens the preview at the line.
     The keys stay in the tree. For a file outside the tree's root, it first roots the tree
     at the file's folder, and the tree
     [stops following the agent](config.md#following-the-agents-directory). When the file
     has since been deleted, `<CR>` under the root leaves the cursor and the preview where
     they are, though the folders above the file may open. Outside the root, it still roots
-    the tree at the folder.
+    the tree at the folder. When the tree hides the file by its name, the footer says so
+    and the preview doesn't open. Under the root, the cursor stays where it is. Outside
+    the root, the tree still roots at the folder, with the cursor on the first row.
 - `<BS>` deletes a character, and on an empty filter closes the picker.
 - `<Esc>` or `<C-c>` clears the filter. On an empty filter it closes the picker without
   jumping.
@@ -340,7 +346,8 @@ or the companion didn't load them all. While the feed holds the keys, after `<C-
   feed, `<Space>` is Quick Look.
 - `O` hides the lines of edits that name only files outside the project, or shows them
   again.
-- `l` or `<CR>` reveals the line's first file or folder in the tree.
+- `l` or `<CR>` reveals the line's first file or folder in the tree. When the tree
+  [hides it by its name](config.md#config-keys), the footer says so instead.
 - `h`, `<Esc>`, `<Tab>`, `<C-w>w`, `<C-w>j`, `q`, `<C-c>` or `<C-x>d` hands the keys back
   to the tree, rather than quitting. While inspect is open, `<Esc>` only closes inspect.
 
@@ -356,6 +363,9 @@ line never shows it.
 While `O` hides lines, the feed's title rule counts them, such as
 `2 outside edits hidden`. An edit that also names a file in the project stays on screen.
 The hiding applies to every session until you press `O` again or quit the companion.
+
+[`activity.kinds`](config.md#activity-kinds) picks which kinds of call the feed lists. The
+title rule's count of outside edits leaves out calls of an unlisted kind.
 
 Inspect opens where the preview goes, even when the preview is hidden, and follows the
 feed's cursor. It shows the call's tool, its first four paths, its commands, its commit,
@@ -399,7 +409,7 @@ on a toggle, or on the blank cell after it, runs its key's action. From left to 
 | Toggle | Keys | Its icon shows |
 | --- | --- | --- |
 | Sort | `on`, `og`, `om` | the sort order; a click moves from name to git status to modified, then back to name |
-| Folds | `zM`, `zR` | what a click does: collapse all while a folder directly under the root is open, otherwise expand all |
+| Folds | `zM`, `zR` | what a click does: collapse all while a folder shown directly under the root is open, otherwise expand all |
 | Auto-collapse | `zA` | on, or off in dark grey |
 | Preview | `P` | on, or off in dark grey |
 | Feed | `F` | on, or off in dark grey |

@@ -1,5 +1,6 @@
 //! The companion's state and how inputs and events change the loop's course.
 
+mod activity;
 mod agent_directory;
 mod columns;
 mod context;
@@ -10,6 +11,7 @@ mod git;
 mod grep;
 mod guard;
 mod help;
+mod hidden;
 mod insert_path;
 mod inspect;
 mod jump;
@@ -31,6 +33,7 @@ mod toggles;
 mod view;
 mod yank;
 
+pub use activity::{ActivitySection, ShownTouches};
 pub use columns::{ColumnChoice, TreeSection};
 pub use feed::{FEED_ONLY, Feed};
 pub use git::{BranchRowSection, RepoView};
@@ -40,7 +43,7 @@ pub use inspect::{DiffBody, InspectDiff};
 pub use jump::{Jump, Offer};
 pub use marks::{MAX_MARKS, Marks};
 pub use mouse::flow_for_mouse;
-pub use outside::OutsideFilter;
+pub use outside::FeedFilter;
 pub use palette::PaletteSection;
 pub use preview::Region;
 pub use prompt::{Prompt, Query};
@@ -96,6 +99,7 @@ pub struct Sections {
     pub keymap: Keymap,
     pub theme: Theme,
     pub tree: TreeSection,
+    pub activity: ActivitySection,
     pub feed: Feed,
     pub preview: agent_filetree::preview::Preview,
     pub editor: agent_filetree::launch::Editor,
@@ -109,9 +113,10 @@ pub struct Sections {
 /// The state views read.
 pub struct App {
     tree: Tree,
-    /// `tree.rows_with_ghosts(…)` over the shown family's deleted files; refresh with
-    /// `refresh_rows` after anything that changes which nodes show, their order, depth or
-    /// git status (`Row::dimmed`), or which family shows and what it deleted.
+    /// `tree.rows_with_ghosts(…)` over the shown family's deleted files whose badges
+    /// `[activity] kinds` shows; refresh with `refresh_rows` after anything that changes which
+    /// nodes show, their order, depth or git status (`Row::dimmed`), or which family shows and
+    /// what it deleted.
     rows: Vec<Row>,
     view: view::View,
     pending: Pending,
@@ -187,7 +192,9 @@ struct Focused {
 }
 
 impl App {
-    pub fn new(tree: Tree, glyphs: GlyphSet, sections: Sections) -> Self {
+    pub fn new(mut tree: Tree, glyphs: GlyphSet, sections: Sections) -> Self {
+        tree.set_name_filter(sections.tree.name_filter());
+
         // The preview and inspect draw in one place, so their diffs share its width.
         let width = Arc::default();
         Self {
@@ -418,6 +425,7 @@ impl App {
             .or_else(|| shimmer::perform(self, action))
             .or_else(|| sort::perform(self, action))
             .or_else(|| toggles::perform(self, action))
+            .or_else(|| hidden::perform(self, action))
             .or_else(|| preview::perform(self, action))
             .or_else(|| search::perform(self, action, count, fs))
             .or_else(|| grep::perform(self, action))
@@ -448,9 +456,9 @@ impl App {
         }
     }
 
-    /// Refreshes `rows` from the tree and the shown family's deleted files, puts the cursor on
-    /// `keep` or its nearest visible ancestor, and scrolls it into view; otherwise the cursor
-    /// keeps its index, clamped to the rows.
+    /// Refreshes `rows` from the tree and the shown family's deleted files whose badges
+    /// `[activity] kinds` shows, puts the cursor on `keep` or its nearest visible ancestor, and
+    /// scrolls it into view; otherwise the cursor keeps its index, clamped to the rows.
     fn refresh_rows(&mut self, keep: Option<NodeId>) {
         let deleted = self.store.shown().into_iter().flat_map(|family| {
             family
@@ -461,7 +469,7 @@ impl App {
                     matches!(
                         file.badge,
                         Badge::Deleted | Badge::Committed | Badge::Pushed
-                    )
+                    ) && self.sections.activity.shows_badge(file.badge)
                 })
                 .map(|(path, _)| path.as_path())
         });
@@ -548,6 +556,10 @@ pub enum Notice {
     AutoCollapse(bool),
     /// The tree started following the agent's directory (`true`) or stopped.
     FollowAgent(bool),
+    /// Dotfiles were shown (`true`) or hidden.
+    Dotfiles(bool),
+    /// A key asked for a path the tree hides by its name.
+    HiddenName,
     /// The shown family wrote its first file outside its project.
     WroteOutside,
 }
@@ -676,6 +688,7 @@ pub fn actions() -> Vec<&'static Action> {
         shimmer::ACTIONS,
         sort::ACTIONS,
         toggles::ACTIONS,
+        hidden::ACTIONS,
         preview::ACTIONS,
         search::ACTIONS,
         grep::ACTIONS,
@@ -827,7 +840,7 @@ mod tests {
         if app.is_feed_active() {
             out.push_str(" feed-active");
         }
-        if app.outside_filter().hidden {
+        if app.feed_filter().hides_outside {
             out.push_str(" outside=hidden");
         }
         if !app.are_details_shown() {
@@ -1289,6 +1302,18 @@ mod tests {
             "",
             "I",
             "Redraw agent-filetree cursor=0 .git offset=0 rows=17 details=hidden",
+        ),
+        (
+            "toggle_dotfiles",
+            "",
+            "H",
+            "Redraw agent-filetree cursor=0 crates offset=0 rows=16 notice=Dotfiles(false)",
+        ),
+        (
+            "toggle_dotfiles",
+            "H",
+            "H",
+            "Redraw agent-filetree cursor=1 crates offset=0 rows=17 notice=Dotfiles(true)",
         ),
         (
             "grep",

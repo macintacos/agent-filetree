@@ -240,7 +240,8 @@ fn pick_folder(app: &mut App, dir: PathBuf, fs: &impl Fs) {
 }
 
 /// Re-roots at `file`'s folder with the cursor on `file`; says whether it did. On success stops
-/// following the agent, drops the old root's searches and returns the keys to the tree.
+/// following the agent, drops the old root's searches and returns the keys to the tree. The
+/// footer explains a `file` the tree hides.
 fn pick_file(app: &mut App, file: &Path, fs: &impl Fs) -> bool {
     let Some(parent) = file.parent() else {
         return false;
@@ -251,13 +252,16 @@ fn pick_file(app: &mut App, file: &Path, fs: &impl Fs) -> bool {
 
     app.claim_root();
     app.clear_root_views();
+    // Last, so it replaces the notice `claim_root` sets.
+    app.note_hidden(file);
 
     true
 }
 
 /// Shows `file` in the preview at `line` with the tree's cursor on it and the keys in the tree,
 /// re-rooting at its folder when it is outside the root. For a file under the root that is gone,
-/// the cursor and the preview stay, but the folders above it may open.
+/// the cursor and the preview stay, but the folders above it may open. The footer explains a
+/// `file` the tree hides, which never opens the preview.
 fn pick_reference(app: &mut App, file: PathBuf, line: NonZeroUsize, fs: &impl Fs) {
     match app.open_at(&file, line, fs) {
         Ok(true) => {
@@ -265,9 +269,13 @@ fn pick_reference(app: &mut App, file: PathBuf, line: NonZeroUsize, fs: &impl Fs
             app.leave_preview();
         }
         Ok(false) if app.tree.relative(&file).is_none() => {
-            if pick_file(app, &file, fs) {
+            // The preview follows the cursor, which can't be on a hidden file.
+            if pick_file(app, &file, fs) && !app.tree.hides(&file) {
                 app.show_in_preview(file, Some(line));
             }
+        }
+        Ok(false) if app.tree.hides(&file) => {
+            app.note_hidden(&file);
         }
         Ok(false) => {
             tracing::warn!(path = %file.display(), "a referenced file is not in the tree");
@@ -685,6 +693,20 @@ mod tests {
     }
 
     #[test]
+    fn enter_on_a_hidden_outside_file_says_why_the_cursor_is_not_on_it() {
+        let mut fs = elsewhere_fs();
+        let files = fs.dirs.get_mut(Path::new("/elsewhere")).unwrap();
+        files.push(test_fs::file(".env", 1, 1));
+        let mut app = app_that_wrote(&["/elsewhere/.env"], &fs);
+
+        feed(&mut app, "Hjgo<CR>", &fs);
+
+        assert_eq!(app.root(), Path::new("/elsewhere"));
+        assert_eq!(app.cursor(), 0);
+        assert_eq!(app.notice(), Some(Notice::HiddenName));
+    }
+
+    #[test]
     fn enter_on_a_deleted_outside_file_puts_the_cursor_on_the_first_row() {
         let fs = elsewhere_fs();
         let mut app = app_that_wrote(&["/elsewhere/deleted.md"], &fs);
@@ -831,6 +853,44 @@ mod tests {
                 .any(|row| app.tree().path(row.id) == config)
         );
         assert_eq!(cursor_path(&app), cursor);
+        assert!(!app.is_preview_visible());
+    }
+
+    #[test]
+    fn enter_on_a_reference_to_a_hidden_file_under_the_root_says_why_nothing_opened() {
+        let mut fs = test_fs::fixture_fs();
+        let docs = Path::new(ROOT).join("docs");
+        let files = fs.dirs.get_mut(&docs).unwrap();
+        files.push(test_fs::file(".env", 1, 1));
+        let hidden = format!("{ROOT}/docs/.env");
+        let mut app = app_with_named_lines(&[(&hidden, 3)], &fs);
+        feed(&mut app, "H3j", &fs);
+        let cursor = cursor_path(&app);
+
+        feed(&mut app, "gr<CR>", &fs);
+
+        assert_eq!(app.notice(), Some(Notice::HiddenName));
+        assert_eq!(app.root(), Path::new(ROOT));
+        assert_eq!(cursor_path(&app), cursor);
+        assert!(!app.is_preview_visible());
+        let docs = app.tree().find(&docs).unwrap();
+        assert!(!app.tree().node(docs).is_expanded());
+    }
+
+    #[test]
+    fn enter_on_a_reference_to_a_hidden_file_outside_the_root_re_roots_without_a_preview() {
+        let mut fs = elsewhere_fs();
+        let files = fs.dirs.get_mut(Path::new("/elsewhere")).unwrap();
+        files.push(test_fs::file(".env", 1, 1));
+        let mut app = app_with_named_lines(&[("/elsewhere/.env", 3)], &fs);
+
+        feed(&mut app, "Hgr<CR>", &fs);
+        app.take_preview_request();
+
+        assert_eq!(app.root(), Path::new("/elsewhere"));
+        assert_eq!(app.cursor(), 0);
+        assert_eq!(app.notice(), Some(Notice::HiddenName));
+        assert_eq!(app.preview_path(), None);
         assert!(!app.is_preview_visible());
     }
 

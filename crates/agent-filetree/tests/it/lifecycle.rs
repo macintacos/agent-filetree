@@ -559,6 +559,34 @@ fn auto_glyphs_follow_the_locale() {
 }
 
 #[test]
+fn the_configured_name_filter_reaches_the_tree() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join(".env"), "").unwrap();
+    fs::create_dir(root.path().join("vendor")).unwrap();
+    fs::write(root.path().join("zzz.txt"), "").unwrap();
+    let config_home = config_home("[tree]\nshow_dotfiles = false\nignore = [\"vendor\"]\n");
+    let mut companion = Companion::start_at(
+        Some(root.path()),
+        &[],
+        &[("XDG_CONFIG_HOME", config_home.path().to_str().unwrap())],
+    );
+
+    // It sorts last, so any row above it is already drawn.
+    companion.wait_for("zzz.txt");
+    let text = companion.text();
+    assert!(
+        !text.contains(".env") && !text.contains("vendor"),
+        "{text:?}"
+    );
+
+    companion.press(b"H");
+
+    companion.wait_for(".env");
+    let text = companion.text();
+    assert!(!text.contains("vendor"), "{text:?}");
+}
+
+#[test]
 fn the_configured_diff_groups_reach_the_diff() {
     let repo = fixture_repo();
     let src = repo.path().join("src");

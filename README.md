@@ -381,6 +381,7 @@ does, and the action's name, which you use to remap it.
 | `gx` | open with the default app | `default_app` |
 | `<Space>` | Quick Look | `quick_look` |
 | `I` | show or hide details: size, lines, age | `toggle_details` |
+| `H` | show or hide dotfiles | `toggle_dotfiles` |
 
 ### Folds
 
@@ -491,6 +492,10 @@ position = "below"
   columns you list, and never adds one you left out.
 - [`tree.long_file_lines`](docs/config.md#config-keys) (default `500`): show a file's line
   count in red when it has more lines than this. Set `"off"` to flag none.
+- [`tree.show_dotfiles`](docs/config.md#config-keys) (default `true`): start with dotfiles
+  shown. `H` shows or hides them until the companion quits.
+- [`tree.ignore`](docs/config.md#config-keys) (default `[]`): exact file and folder names
+  to hide at any depth, such as `["node_modules"]`.
 - [`feed.height`](docs/config.md#config-keys) (default `5`): the feed's height in rows.
 - [`shimmer.enabled`](docs/config.md#config-keys) (default `true`): ripple the rows the
   agent is working on.
@@ -498,6 +503,8 @@ position = "below"
   folders the agent's activity opened, once it stops touching them.
 - [`auto_collapse.delay_seconds`](docs/config.md#config-keys) (default `10`): the seconds
   after the agent's last call below a folder ends before auto-collapse closes it.
+- [`activity.kinds`](docs/config.md#activity-kinds) (default all six): the kinds of call
+  the feed and the tree show, such as `["write"]` for only what the agent changes.
 - [`footer.key_hint`](docs/config.md#config-keys) (default `true`): show the key that
   opens the `?` palette in the footer.
 - [`branch_row.upstream`](docs/config.md#config-keys) (default `false`): name the branch's

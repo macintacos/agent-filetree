@@ -10,6 +10,10 @@ shows what the agent reads, edits and runs. These are the terms its code and doc
 **Activity**: A normalized event saying an agent touched files or ran a command, such as a
 read, write, search or commit, with its paths and phase. _Avoid_: Tool event, action
 
+**Activity kind**: Which of six sorts of call an Activity reports: `read`, `write`,
+`search`, `shell`, `git` or `other`. `[activity] kinds` lists the ones the feed and the
+tree show. _Avoid_: Activity type, category
+
 **Focus**: A normalized event saying which session an agent's UI pane shows, with that
 session's root. _Avoid_: Selection, current session
 
@@ -169,16 +173,23 @@ for its own bytes and lines. _Avoid_: Folder walk, du
 **Reveal**: Expanding every folder above a path so its row shows, as activity, search and
 Mentions do. _Avoid_: Jump, focus (Focus is already a term)
 
+**Hidden name**: A file or folder name the tree leaves out of its rows, with everything
+below it. A name is hidden when `[tree] ignore` lists it, or when it starts with a dot and
+`H` or `[tree] show_dotfiles` has turned dotfiles off. _Avoid_: Ignored file (that means
+git-ignored, which the tree dims)
+
 **Name search**: The `/` prompt's search over every file and folder name under the root,
-folders not yet opened included; `n` and `N` reveal its matches. _Avoid_: Find, filter
+folders not yet opened included and hidden names left out; `n` and `N` reveal its matches.
+_Avoid_: Find, filter
 
 **Outside change**: A change to a file or folder under the root that the companion learns
 of from the filesystem rather than from an agent's activity, such as an edit in another
 shell, a build's output or a git checkout. _Avoid_: External change, file event
 
 **Shown folder**: The root, or an expanded folder whose ancestors are all expanded: a
-folder whose listing shows as rows, and the only folders the companion watches for outside
-changes. _Avoid_: Open folder, visible folder, watched folder
+folder whose listing shows as rows, unless its name or an ancestor's is hidden, and the
+only folders the companion watches for outside changes. _Avoid_: Open folder, visible
+folder, watched folder
 
 **Mark**: A path the user picked in the tree with the mark keys or the mouse, kept until
 cleared; yank copies the marked paths, and guards, the context send and the prompt paste

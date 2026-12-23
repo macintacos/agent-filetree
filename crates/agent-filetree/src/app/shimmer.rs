@@ -16,7 +16,7 @@ use crossterm::event::{Event, KeyEventKind, MouseEventKind};
 use ratatui::style::Color;
 use serde::Deserialize;
 
-use super::{App, Flow, Notice};
+use super::{App, Flow, Notice, ShownTouches};
 
 /// `[shimmer]`: whether rows the agent touches shimmer.
 #[derive(Debug, Deserialize, PartialEq, Eq)]
@@ -306,14 +306,15 @@ impl App {
     }
 
     /// The shown family's touches under the root that started within `FOLLOW_FOR` of `now`,
-    /// oldest first, whether or not the shimmer draws.
+    /// oldest first, whether or not the shimmer draws, less those `[activity] kinds` hides.
     fn recent(&self, now: SystemTime) -> Vec<(PathBuf, u64)> {
-        let mut recent: Vec<_> = self
-            .shown_family()
-            .into_iter()
-            .flat_map(|family| in_root(&family.touches, self.root()))
+        let Some(touches) = self.shown_touches() else {
+            return Vec::new();
+        };
+        let mut recent: Vec<_> = in_root(touches.rows, self.root())
             .filter_map(|(path, row)| {
-                let at = row.iter().map(|touch| touch.at).max()?;
+                let shown = row.iter().filter(|touch| touches.shows(touch));
+                let at = shown.map(|touch| touch.at).max()?;
                 is_followed(at, now).then(|| (path.clone(), at))
             })
             .collect();
@@ -331,11 +332,11 @@ impl App {
     /// `now`.
     pub(super) fn any_lit(&self, now: SystemTime) -> bool {
         self.touches().is_some_and(|touches| {
-            in_root(touches, self.root())
+            in_root(touches.rows, self.root())
                 // The root has no row to ripple.
                 .filter(|(path, _)| path.as_path() != self.root())
                 .flat_map(|(_, row)| row)
-                .any(|touch| ripple_of(touch, now, None).is_lit())
+                .any(|touch| touches.shows(touch) && ripple_of(touch, now, None).is_lit())
         })
     }
 
@@ -420,12 +421,12 @@ impl App {
         self.shimmer.cursor_followed |= self.view.cursor() != cursor_before;
     }
 
-    /// The shown family's touches by absolute path, while the shimmer is on.
-    pub fn touches(&self) -> Option<&BTreeMap<PathBuf, Vec<Touch>>> {
+    /// The touches [`App::shown_touches`] gives, while the shimmer is on.
+    pub fn touches(&self) -> Option<ShownTouches<'_>> {
         if !self.sections.shimmer.enabled {
             return None;
         }
-        self.shown_family().map(|family| &family.touches)
+        self.shown_touches()
     }
 }
 
@@ -985,6 +986,46 @@ pub(super) mod tests {
         Activity {
             phase: Phase::Succeeded,
             ..started_edit_of(file, at)
+        }
+    }
+
+    #[test]
+    fn only_a_call_of_a_listed_kind_opens_folders_scrolls_and_animates() {
+        let now = test_fs::now();
+        let writes = "[activity]\nkinds = [\"write\"]\n";
+        let writes_without_shimmer = format!("{writes}[shimmer]\nenabled = false\n");
+
+        for (config, activity, moves, animates) in [
+            (writes, read_of("docs/config.md", NOW_MS), false, false),
+            (
+                &writes_without_shimmer,
+                read_of("docs/config.md", NOW_MS),
+                false,
+                false,
+            ),
+            (
+                writes,
+                started_edit_of("docs/config.md", NOW_MS),
+                true,
+                true,
+            ),
+            (
+                &writes_without_shimmer,
+                started_edit_of("docs/config.md", NOW_MS),
+                true,
+                false,
+            ),
+        ] {
+            let case = format!("{:?} under {config:?}", activity.kind);
+            let mut app = app_with_config(config);
+            app.set_viewport(5);
+            touch(&mut app, activity);
+
+            app.advance(now, &test_fs::fixture_fs());
+
+            assert_eq!(docs_expanded(&app), moves, "{case}");
+            assert_eq!(app.offset() > 0, moves, "{case}");
+            assert_eq!(app.is_animating(now), animates, "{case}");
         }
     }
 

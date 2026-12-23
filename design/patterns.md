@@ -104,8 +104,16 @@ space before its path, in the default text colour whatever the edit's outcome. T
 cells come out of the path's room. While `O` hides the edits that name only files outside
 the project, the title rule counts them at its right, such as `2 outside edits hidden`, or
 `0 outside edits hidden` when there are none. A narrow title drops the subagents' counts
-first, then `older activity not loaded`, and keeps the hidden count. With every line
-hidden, the body reads `Only outside edits, hidden`, muted.
+first, then `older activity not loaded`, and keeps the hidden count.
+
+`[activity] kinds` picks which kinds of call have a line. A call also has one when it
+leaves a badge the setting shows, as a shell command that writes a file does under
+`write`. The hidden count leaves out edits of a kind the setting doesn't list. With no
+line to draw, the body reads one muted text:
+
+- `Only outside edits, hidden` when the hidden count is above zero
+- `Only other kinds, hidden` when the agent has made calls, but the setting shows none
+- `No activity yet` when it has made none
 
 The gutter, worked out in `ui/lanes.rs`, gives each subagent a muted rail: `╭` on its
 first line, `├` on each later one, `│` on the lines between that are not its own, and `╰`

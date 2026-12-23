@@ -211,12 +211,12 @@ impl App {
 
     /// The shown family's lines that the feed shows, oldest first.
     fn feed_lines(&self) -> impl Iterator<Item = &FeedLine> {
-        let outside = self.outside_filter();
+        let filter = self.feed_filter();
 
         self.store
             .shown()
             .into_iter()
-            .flat_map(move |family| outside.shown_lines(&family.feed))
+            .flat_map(move |family| filter.shown_lines(&family.feed))
             .map(|(_, line)| line)
     }
 
@@ -324,7 +324,7 @@ impl App {
     fn cursor_call(&self) -> Option<CursorCall> {
         let family = self.store.shown()?;
         let (index, line) = self
-            .outside_filter()
+            .feed_filter()
             .shown_lines(&family.feed)
             .nth(self.feed_cursor())?;
 
@@ -341,7 +341,7 @@ impl App {
         let Some(family) = self.store.shown() else {
             return;
         };
-        let outside = self.outside_filter();
+        let filter = self.feed_filter();
 
         // A line further back is a new one: the call's own dropped before a later record of it.
         let index = family
@@ -350,7 +350,7 @@ impl App {
             .take(call.index + 1)
             .position(|line| line.call_id == call.id);
         let new_cursor = index.map_or(0, |call_index| {
-            outside
+            filter
                 .shown_lines(&family.feed)
                 .take_while(|&(shown_index, _)| shown_index <= call_index)
                 .count()
@@ -415,7 +415,7 @@ impl App {
 
     /// Reveals in the tree the first path the line under the feed's cursor names other than the
     /// root and its ancestors; a line with no such path, or one the tree cannot reveal, changes
-    /// nothing.
+    /// nothing, though the footer explains a path the tree hides.
     fn open_feed_line(&mut self, fs: &impl Fs) -> Flow {
         let Some(path) = self
             .feed_line()
@@ -426,7 +426,7 @@ impl App {
 
         match self.tree.reveal(&path, fs) {
             Ok(Some(_)) => {}
-            Ok(None) => return Flow::Continue,
+            Ok(None) => return self.note_hidden(&path),
             Err(error) => {
                 tracing::warn!(path = %path.display(), %error, "listing a folder failed");
                 return Flow::Continue;
@@ -453,8 +453,8 @@ pub(super) mod tests {
     use ratatui::text::Line;
     use ratatui::{Terminal, backend::TestBackend};
 
-    use crate::app::tests::{app, feed as press, relative_cursor_path};
-    use crate::app::{App, AppEvent, flow_for_event, flow_for_mouse};
+    use crate::app::tests::{app, app_with_config, feed as press, relative_cursor_path};
+    use crate::app::{App, AppEvent, Flow, Notice, flow_for_event, flow_for_mouse};
     use crate::test_fs::{self, ROOT};
 
     pub(in crate::app) fn call(id: &str, paths: &[&str]) -> Activity {
@@ -534,6 +534,18 @@ pub(super) mod tests {
         press(&mut app, "<C-w>j<CR>", &fs);
 
         assert_eq!(relative_cursor_path(&app), Path::new("crates/core"));
+    }
+
+    #[test]
+    fn enter_on_a_line_for_a_hidden_file_says_why_nothing_opens() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app_with(vec![call("1", &[".git/config"])]);
+
+        let flow = press(&mut app, "H<C-w>j<CR>", &fs);
+
+        assert_eq!(flow, Flow::Redraw);
+        assert_eq!(app.notice(), Some(Notice::HiddenName));
+        assert_eq!(relative_cursor_path(&app), Path::new("crates"));
     }
 
     #[test]
@@ -920,6 +932,36 @@ pub(super) mod tests {
 
         press(&mut app, "O", &fs);
         assert_eq!(shown_calls(&app), ["0", "1", "2", "3", "4"]);
+    }
+
+    #[test]
+    fn an_unlisted_shell_call_shows_in_call_order_once_it_wrote_a_file() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app_with_config("[activity]\nkinds = [\"write\"]\n");
+        show(&mut app, "ses_a");
+        let edit = |id: &str| Activity {
+            kind: Kind::Write,
+            ..call(id, &["README.md"])
+        };
+        let redirect = |kind, phase, paths: &[&str]| Activity {
+            kind,
+            phase,
+            commands: vec!["echo x > a.rs".into()],
+            ..call("shell", paths)
+        };
+
+        let started = redirect(Kind::Shell, Phase::Started, &[]);
+        let batch = vec![edit("before"), started, edit("after")];
+        follow(&mut app, Followed::Activity(batch));
+        press(&mut app, "<C-w>j", &fs);
+        assert_eq!(shown_calls(&app), ["before", "after"]);
+        assert_eq!(cursor_call_id(&app), Some("after"));
+
+        let ended = redirect(Kind::Write, Phase::Succeeded, &["a.rs"]);
+        follow(&mut app, Followed::Activity(vec![ended]));
+
+        assert_eq!(shown_calls(&app), ["before", "shell", "after"]);
+        assert_eq!(cursor_call_id(&app), Some("after"));
     }
 
     #[test]

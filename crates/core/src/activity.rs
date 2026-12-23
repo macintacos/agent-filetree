@@ -99,6 +99,18 @@ pub enum Kind {
     Other,
 }
 
+impl Kind {
+    /// Every kind, in declaration order.
+    pub const ALL: [Self; 6] = [
+        Self::Read,
+        Self::Write,
+        Self::Search,
+        Self::Shell,
+        Self::Git,
+        Self::Other,
+    ];
+}
+
 /// How a write changed its paths.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -214,5 +226,30 @@ impl From<Prompted> for SessionLine {
 impl From<Replied> for SessionLine {
     fn from(replied: Replied) -> Self {
         Self::Replied(replied)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The kind declared after `kind`. A new variant stops this compiling until it is placed.
+    fn next(kind: Kind) -> Option<Kind> {
+        match kind {
+            Kind::Read => Some(Kind::Write),
+            Kind::Write => Some(Kind::Search),
+            Kind::Search => Some(Kind::Shell),
+            Kind::Shell => Some(Kind::Git),
+            Kind::Git => Some(Kind::Other),
+            Kind::Other => None,
+        }
+    }
+
+    #[test]
+    fn all_lists_every_kind() {
+        let declared: Vec<Kind> =
+            std::iter::successors(Some(Kind::Read), |&kind| next(kind)).collect();
+
+        assert_eq!(Kind::ALL.as_slice(), declared);
     }
 }

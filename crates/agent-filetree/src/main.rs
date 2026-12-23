@@ -574,6 +574,7 @@ fn load_config(text: &str) -> Result<Sections, toml::de::Error> {
         keymap: Keymap::load(&mut config, &app::actions(), app::FEED_ONLY)?,
         theme: config.section()?,
         tree: config.section()?,
+        activity: config.section()?,
         feed: config.section()?,
         preview: config.section()?,
         editor: config.section()?,
@@ -648,6 +649,7 @@ mod tests {
             app::Feed::NAME,
             theme::Theme::NAME,
             app::TreeSection::NAME,
+            app::ActivitySection::NAME,
             app::Shimmer::NAME,
             app::AutoCollapse::NAME,
             app::FooterSection::NAME,
@@ -662,6 +664,7 @@ mod tests {
         assert_eq!(load_config(defaults).unwrap(), load_config("").unwrap());
         assert_default::<theme::Theme>(defaults);
         assert_default::<app::TreeSection>(defaults);
+        assert_default::<app::ActivitySection>(defaults);
         assert_default::<app::Shimmer>(defaults);
         assert_default::<app::AutoCollapse>(defaults);
         assert_default::<app::FooterSection>(defaults);
