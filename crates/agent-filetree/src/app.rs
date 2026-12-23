@@ -60,7 +60,7 @@ use agent_filetree::pane_paste::PasteError;
 use agent_filetree::preview::PreviewDone;
 use agent_filetree::recent::{Ranking, RecentJob};
 use agent_filetree::search::Found;
-use agent_filetree::theme::{CursorBand, GlyphSet, Glyphs};
+use agent_filetree::theme::{CursorBand, GlyphSet, Glyphs, TerminalColours};
 use agent_filetree::tree::{Fs, NodeId, Row, ScanDone, ScanJob, Tree};
 use agent_filetree::watch::Changes;
 use crossterm::event::{Event, KeyEvent, KeyEventKind};
@@ -119,7 +119,7 @@ pub struct App {
     glyphs: GlyphSet,
     /// The zone inspect's clock shows; UTC until main.rs reads the system's.
     time_zone: TimeZone,
-    /// `None` until main.rs reads the terminal's colours, and on a terminal that gives none.
+    /// `None` until the terminal reports its colours.
     cursor_band: Option<CursorBand>,
     sections: Sections,
     launch: Option<Launch>,
@@ -489,6 +489,8 @@ pub enum AppEvent {
     Context(ContextDone),
     /// A paste did not reach the agent's prompt.
     PasteFailed(PasteError),
+    /// The terminal reported its colours.
+    TerminalColours(TerminalColours),
 }
 
 /// What the loop does after one input, event or frame tick.
@@ -599,7 +601,8 @@ pub fn actions() -> Vec<&'static Action> {
 /// changed folder that shows, redrawing only when a listing changed; the parent exiting or a
 /// signal quits; the followed session's news goes to `follow::followed`; a git read of the
 /// shown root stamps its statuses on the tree; a finished context send or clear, or a failed
-/// paste, updates the footer.
+/// paste, updates the footer; the terminal's colours move the cursor band, redrawing only when
+/// it changed.
 pub fn flow_for_event(app: &mut App, event: AppEvent, fs: &impl Fs) -> Flow {
     match event {
         AppEvent::Scanned(batch) => {
@@ -616,6 +619,15 @@ pub fn flow_for_event(app: &mut App, event: AppEvent, fs: &impl Fs) -> Flow {
         AppEvent::GitRead(read) => git::refreshed(app, read),
         AppEvent::Context(done) => context::done(app, done),
         AppEvent::PasteFailed(error) => insert_path::failed(app, error),
+        AppEvent::TerminalColours(colours) => {
+            let band = CursorBand::new(&colours);
+            if app.cursor_band() == Some(&band) {
+                return Flow::Continue;
+            }
+
+            app.set_cursor_band(Some(band));
+            Flow::Redraw
+        }
     }
 }
 
@@ -1752,6 +1764,24 @@ mod tests {
         assert!(rows.contains(&Path::new(ROOT).join("new-root.txt")));
         assert!(rows.contains(&Path::new(&crates).join("new-crate.txt")));
         assert_eq!(app.take_git_request(), Some(PathBuf::from(ROOT)));
+    }
+
+    #[test]
+    fn new_colours_move_the_band_and_redraw_once() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        let colours = TerminalColours {
+            foreground: [0xf8, 0xf8, 0xf2],
+            background: [0x0b, 0x0d, 0x0f],
+            slots: [[0x80; 3]; 16],
+        };
+
+        let first = flow_for_event(&mut app, AppEvent::TerminalColours(colours), &fs);
+        assert_eq!(first, Flow::Redraw);
+        assert_eq!(app.cursor_band(), Some(&CursorBand::new(&colours)));
+
+        let again = flow_for_event(&mut app, AppEvent::TerminalColours(colours), &fs);
+        assert_eq!(again, Flow::Continue);
     }
 
     #[test]

@@ -29,7 +29,6 @@ use agent_filetree::preview::{DiffConfig, DiffReader, PAGER_TIMEOUT, Previewer};
 use agent_filetree::recent::{self, Recent, RecentJob, Sources};
 use agent_filetree::rex::OwnBlock;
 use agent_filetree::search::{SearchLimits, Searcher};
-use agent_filetree::terminal_colours::LateReplies;
 use agent_filetree::theme::{CursorBand, GlyphSet, TerminalColours};
 use agent_filetree::tree::{RealFs, ScanLimits, Scanner, SortOrder, Tree};
 use agent_filetree::watch::{self, Backend, Watcher};
@@ -360,15 +359,14 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, stores: Stores) -> anyhow
     };
 
     if let Some(pid) = cli.parent_pid {
-        event_loop::spawn_parent_watch(&mut producers, Pid::from_raw(pid), events_tx);
+        event_loop::spawn_parent_watch(&mut producers, Pid::from_raw(pid), events_tx.clone());
     }
 
     let mut terminal = ratatui::try_init().context("setting up the terminal")?;
     logging::log_panics();
     // Before the image query, whose own late DA1 reply would end this read early, and which
     // drops the colour replies that come just after this read stops.
-    let colours = query_terminal_colours();
-    app.set_cursor_band(colours.as_ref().map(CursorBand::new));
+    app.set_cursor_band(query_terminal_colours().as_ref().map(CursorBand::new));
     // After try_init: on a timeout ratatui-image's query leaves ICANON and ECHO off, which raw
     // mode already has off and the exit restore turns back on. Before the input thread, which
     // would eat the replies.
@@ -393,8 +391,7 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, stores: Stores) -> anyhow
     let result = runtime.block_on(event_loop::run(
         &mut terminal,
         app,
-        // Unasked terminals get the filter too; it only delays Esc and Alt+] by 20 ms.
-        event_loop::spawn_input(colours.is_none().then(LateReplies::default)),
+        event_loop::spawn_input(events_tx),
         &mut events,
         &mut producers,
         &mut workers,

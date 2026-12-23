@@ -339,6 +339,19 @@ fn a_late_colour_reply_presses_no_key() {
 }
 
 #[test]
+fn a_late_answer_draws_the_cursor_band() {
+    let mut companion = Companion::start(&[], &[]);
+    companion.wait_for("\x1b[7m");
+
+    companion.press(van_helsing_replies().as_bytes());
+    companion.wait_for("48;2;35;36;38");
+
+    companion.press(b"q");
+    let status = companion.wait_for_exit(LIMIT);
+    assert!(status.success(), "{status:?}");
+}
+
+#[test]
 fn escape_still_works_while_late_replies_are_filtered() {
     let mut companion = Companion::start(&[], &[]);
     companion.wait_for_first_frame();
@@ -539,7 +552,6 @@ fn a_ctrl_click_on_a_tree_row_marks_it() {
 
 #[test]
 fn a_toggles_tip_shows_under_the_pointer_and_clears_on_focus_loss() {
-    // This terminal never answers the colour query, so both reports also pass the late-reply filter.
     let mut companion = Companion::start(&[], &[]);
     companion.wait_for(ROOT_FILE);
 
