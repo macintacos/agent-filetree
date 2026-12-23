@@ -233,6 +233,7 @@ fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
             flash: app.flashed(now),
             touches: app.shown_touches(),
             ripples: app.is_shimmer_on(),
+            cascades: app.cascades(),
             shades: app.shades(),
             cursor_ground: app.tree_cursor_ground(),
         },
@@ -1045,6 +1046,45 @@ pub(crate) mod tests {
         let rows: Vec<String> = (0..12).map(|y| row_text(&terminal, y)).collect();
         let readme = rows.iter().find(|row| row.contains(". README.md"));
         assert!(readme.is_some_and(|row| row.contains(" 14s")), "{rows:?}");
+    }
+
+    /// How the icon and name of `file` look `ms` after a commit of AGENTS.md and README.md.
+    fn look_after_commit(file: &str, ms: u64) -> Vec<(Color, Modifier)> {
+        let fs = test_fs::fixture_fs();
+        let mut app = app(test_fs::fixture());
+        let files = ["AGENTS.md", "README.md"];
+        let commit = Followed::Activity(vec![Activity {
+            git_action: Some(GitAction::Commit),
+            paths: files.map(|file| Path::new(test_fs::ROOT).join(file)).into(),
+            at: test_fs::NOW_MS - ms,
+            ..test_fs::activity("call_1", Kind::Git, Phase::Succeeded)
+        }]);
+        for followed in [session(Some("ses_a")), commit] {
+            flow_for_event(&mut app, AppEvent::Followed(followed), &fs);
+        }
+        app.set_viewport(20);
+        app.advance(test_fs::now(), &fs);
+
+        let terminal = render_sized(&mut app, 40, 24);
+        let row = (0..24).find(|&y| row_text(&terminal, y).starts_with(&format!("C {file}")));
+        let buffer = terminal.backend().buffer();
+        let width = u16::try_from(file.len() + 2).unwrap();
+        (0..width)
+            .map(|x| &buffer[(x, row.unwrap())])
+            .map(|cell| (cell.fg, cell.modifier))
+            .collect()
+    }
+
+    #[test]
+    fn a_commits_light_crosses_each_name_120_ms_after_the_one_above() {
+        let resting = look_after_commit("README.md", 10_000);
+
+        assert_eq!(look_after_commit("README.md", 119), resting);
+        for ms in [150, 500, 900] {
+            let above = look_after_commit("AGENTS.md", ms);
+            assert_ne!(above, resting, "{ms} ms");
+            assert_eq!(look_after_commit("README.md", ms + 120), above, "{ms} ms");
+        }
     }
 
     fn git_push(phase: Phase, reason: Option<&str>) -> Followed {

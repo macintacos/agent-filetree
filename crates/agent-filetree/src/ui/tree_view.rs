@@ -25,7 +25,9 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
 use ratatui::widgets::Widget;
 
-use crate::app::{ColumnChoice, FLASH, Marks, RepoView, ShownTouches, epoch_millis, ripple_of};
+use crate::app::{
+    Cascades, ColumnChoice, FLASH, Marks, RepoView, ShownTouches, epoch_millis, ripple_of,
+};
 use crate::ui::feed::elapsed;
 use crate::ui::tree_view::name::{ShownName, width};
 use crate::ui::tree_view::right_end::{Fact, RightEnd};
@@ -85,6 +87,8 @@ pub struct TreeView<'a> {
     pub touches: Option<ShownTouches<'a>>,
     /// Whether a touched row ripples.
     pub ripples: bool,
+    /// How long each row of a commit waits for its light.
+    pub cascades: &'a Cascades,
     pub shades: Shades,
     /// What the cursor's row lies on: the band while the pane has the focus.
     pub cursor_ground: Ground,
@@ -450,8 +454,11 @@ impl<'a> TreeView<'a> {
 
         self.touches_on(subject)
             .filter(|_| self.ripples)
-            .map(|touch| (touch, ripple_of(touch, self.now, Some(rest))))
-            .filter(|(_, ripple)| ripple.is_lit())
+            .filter_map(|touch| {
+                let delay = self.cascades.delay(&touch.call_id, &subject.path);
+                let ripple = ripple_of(touch, self.now, Some(rest)).after(delay)?;
+                ripple.is_lit().then_some((touch, ripple))
+            })
             .max_by_key(|(touch, _)| touch.at)
             .map(|(touch, ripple)| Lit {
                 ripple,
@@ -459,21 +466,10 @@ impl<'a> TreeView<'a> {
             })
     }
 
-    /// The touches on the row's path, and on everything inside it while it is a closed folder.
     fn touches_on(&self, subject: &Subject<'_>) -> impl Iterator<Item = &Touch> {
-        let touches = self.touches.as_ref();
-        let (closed, own) = if subject.is_closed_folder() {
-            (touches, None)
-        } else {
-            (None, touches)
-        };
-
-        let inside = closed.map(|touches| touches.within(&subject.path));
-        let on_it = own.map(|touches| touches.on(&subject.path));
-        inside
-            .into_iter()
-            .flatten()
-            .chain(on_it.into_iter().flatten())
+        self.touches
+            .iter()
+            .flat_map(|touches| touches.on_row(subject.node, &subject.path))
     }
 
     /// Lit in its badge's colour by a change of this turn, else grey.
@@ -960,6 +956,7 @@ mod tests {
         repo: RepoView,
         guards: Guards,
         marks: Marks,
+        cascades: Cascades,
     }
 
     impl Scene {
@@ -999,6 +996,7 @@ mod tests {
                     case: PathCase::Sensitive,
                 },
                 marks: Marks::default(),
+                cascades: Cascades::default(),
                 tree,
             }
         }
@@ -1104,6 +1102,7 @@ mod tests {
                     hidden_calls: HashSet::new(),
                 }),
                 ripples: true,
+                cascades: &self.cascades,
                 shades: Shades::default(),
                 cursor_ground: Ground::Band,
             }

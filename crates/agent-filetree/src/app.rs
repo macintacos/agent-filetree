@@ -2,6 +2,7 @@
 
 mod activity;
 mod agent_directory;
+mod cascade;
 mod changed;
 mod columns;
 mod context;
@@ -40,6 +41,7 @@ mod view;
 mod yank;
 
 pub use activity::{ActivitySection, ShownTouches};
+pub use cascade::Cascades;
 pub use columns::{ColumnChoice, TreeSection};
 pub use corner::AgentState;
 pub use feed::{FEED_ONLY, Feed, TOGGLE_FEED};
@@ -193,6 +195,7 @@ pub struct App {
     /// Rows denied edits flash, each until its own wall-clock end.
     flash: Vec<(PathBuf, SystemTime)>,
     shimmer: shimmer::ShimmerState,
+    cascades: Cascades,
     hands: hands::Hands,
     /// What `I` flips; `App::columns` says which details show.
     details_shown: bool,
@@ -283,6 +286,7 @@ impl App {
             colour_reread: ColourReread::default(),
             colour_output: ColourOutput::default(),
             shimmer: shimmer::ShimmerState::new(sections.auto_collapse.enabled),
+            cascades: Cascades::default(),
             hands: hands::Hands::default(),
             sections,
             launch: None,

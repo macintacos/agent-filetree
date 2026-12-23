@@ -267,6 +267,7 @@ impl App {
         self.reveal_prompted(now, fs);
         self.follow_agent(now, fs);
         self.collapse_due(now);
+        self.note_cascades(now);
         self.note_shift(now);
     }
 
@@ -313,7 +314,7 @@ impl App {
                 // The root has no row to ripple.
                 .filter(|(path, _)| path.as_path() != self.root())
                 .flat_map(|(_, row)| row)
-                .any(|touch| touches.shows(touch) && ripple_of(touch, now, None).is_lit())
+                .any(|touch| touches.shows(touch) && self.cascades().is_lit(touch, now))
         })
     }
 

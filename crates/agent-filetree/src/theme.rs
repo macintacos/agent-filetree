@@ -908,6 +908,21 @@ pub const RIPPLE_PASS: Duration = Duration::from_secs(1);
 /// The agent is working here now.
 pub const WORKING: Color = Color::Cyan;
 
+/// How long after the row above it a row of one commit starts to ripple, at most.
+const CASCADE_STEP: Duration = Duration::from_millis(120);
+
+/// How long after the first row of one commit the last starts to ripple, at most.
+const CASCADE_SPREAD: Duration = Duration::from_millis(1_200);
+
+/// How long after the row above it each of `rows` rows starts to ripple when one commit lights
+/// them all.
+#[must_use]
+pub fn cascade_step(rows: usize) -> Duration {
+    let gaps = u32::try_from(rows.saturating_sub(1)).unwrap_or(u32::MAX);
+
+    CASCADE_STEP.min(CASCADE_SPREAD / gaps.max(1))
+}
+
 /// The colour a call's ripple runs in: its badge's colour, and [`WORKING`] for a call that
 /// leaves none, such as a search, a shell command, or an edit that failed or was denied.
 #[must_use]
@@ -933,6 +948,13 @@ pub struct Ripple {
 }
 
 impl Ripple {
+    /// The ripple on a row its light reaches `delay` after the call's touch; `None` until then.
+    #[must_use]
+    pub fn after(self, delay: Duration) -> Option<Self> {
+        let age = self.age.checked_sub(delay)?;
+        Some(Self { age, ..self })
+    }
+
     /// Whether any cell still lights at this moment.
     #[must_use]
     pub fn is_lit(&self) -> bool {

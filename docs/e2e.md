@@ -127,6 +127,7 @@ Ask: "Commit everything with the message 'Scratch changes', then push in a separ
 command." Look for:
 
 - a feed line reading `Scratch changes` after the commit glyph, then one for the push;
+- the committed files' names rippling one after another from the top of the tree down;
 - in the companion, `<C-w>j`, `k` up to the commit's line, then `<Space>` on it, opening
   inspect with the commit's SHA, when it started on your clock and how long it took,
   `<Esc>` closing it, and a second `<Esc>` handing the keys back to the tree;

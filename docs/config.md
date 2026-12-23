@@ -449,10 +449,12 @@ root, or of a folder above it, ripples nothing until its found files light, and 
 its feed line names the tool. A search opens no folder: what it found inside a closed one
 ripples that folder. The name is bold while the call runs, and one more pass hands it back
 to its resting colour when the colours differ. A closed folder ripples for a call on
-anything inside it. A row two calls touch at once ripples until the last ends. A call
-whose end never arrives stops after two minutes. A subagent's touches ripple too. The
-companion draws about 30 frames a second while a row ripples, and none otherwise.
-`[shimmer] enabled = false` stops the ripple; a row's running seconds still count.
+anything inside it. The files of one commit ripple from the top of the tree down, each 120
+ms after the one above, or sooner when that would take the last past 1.2 s. A row two
+calls touch at once ripples until the last ends. A call whose end never arrives stops
+after two minutes. A subagent's touches ripple too. The companion draws about 30 frames a
+second while a row ripples, and none otherwise. `[shimmer] enabled = false` stops the
+ripple; a row's running seconds still count.
 
 While [the cursor is the agent's](keys.md#following-the-agents-files), it goes to each
 file the agent reads or changes, and one touched in the last three seconds inside a closed

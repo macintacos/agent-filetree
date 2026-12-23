@@ -541,6 +541,12 @@ row counts for a running call while the shimmer is off, a due move to the agent'
 directory and a file waiting for the cursor, so nothing runs while nothing is lit,
 flashing or waiting.
 
+`src/app/cascade.rs` runs a commit's light down the tree. The first `advance` that finds a
+commit's touches lit gives each row on screen that they light a delay, in row order and by
+`theme::cascade_step`, and `Cascades` keeps those delays until the light is out. The tree
+view starts a row's ripple once its delay has passed. A row that scrolls in later has no
+delay, so it joins the pass under way. A push names no files, so it lights none.
+
 `src/app/activity.rs` owns the `[activity]` section, whose `kinds` picks which kinds of
 call the feed and the tree show. `ActivitySection::shows` decides for one feed line: it
 shows when the badge its call leaves is shown, or when the kind of the call's first record
