@@ -17,6 +17,7 @@ use std::process::{ExitCode, Stdio};
 use std::time::{Duration, Instant, SystemTime};
 
 use agent_filetree::config::{self, Config};
+use agent_filetree::corners::Corners;
 use agent_filetree::focus::{self, PaneChannel};
 use agent_filetree::follow::BACKFILL_CAP;
 use agent_filetree::git_status::GitReader;
@@ -29,7 +30,7 @@ use agent_filetree::preview::{DiffConfig, DiffGroups, DiffReader, PAGER_TIMEOUT,
 use agent_filetree::recent::{self, Recent, RecentJob, Sources};
 use agent_filetree::rex::{self, OwnBlock};
 use agent_filetree::search::{SearchLimits, Searcher};
-use agent_filetree::theme::TerminalColours;
+use agent_filetree::theme::{Glyphs, TerminalColours};
 use agent_filetree::tree::{RealFs, ScanLimits, Scanner, SortOrder, Tree};
 use agent_filetree::watch::{self, Backend, Watcher};
 use agent_filetree::{claude, commits, follow, opencode, setup, terminal_colours};
@@ -40,14 +41,14 @@ use crossterm::event::{
     DisableFocusChange, DisableMouseCapture, EnableFocusChange, EnableMouseCapture,
 };
 use crossterm::execute;
-use crossterm::style::Colored;
+use crossterm::style::{Colored, Print};
 use crossterm::terminal::SetTitle;
 use futures_util::future::FutureExt;
 use jiff::tz::TimeZone;
 use nix::unistd::Pid;
 use ratatui::DefaultTerminal;
-use ratatui_image::picker::Picker;
 use ratatui_image::picker::cap_parser::QueryStdioOptions;
+use ratatui_image::picker::{Picker, ProtocolType};
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 
@@ -413,7 +414,9 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, stores: Stores) -> anyhow
     // After try_init: on a timeout ratatui-image's query leaves ICANON and ECHO off, which raw
     // mode already has off and the exit restore turns back on. Before the input thread, which
     // would eat the replies.
-    app.set_image_picker(query_image_picker());
+    let picker = query_image_picker();
+    let mut corners = can_round(&picker, app.glyphs()).then(Corners::default);
+    app.set_image_picker(picker);
 
     app.set_time_zone(system_time_zone());
     enable_reports(&mut terminal);
@@ -434,9 +437,10 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, stores: Stores) -> anyhow
         &mut events,
         &mut producers,
         &mut workers,
+        corners.as_mut(),
     ));
 
-    restore_terminal(terminal);
+    restore_terminal(terminal, corners);
     hand_back_rex(app, &workers, cli.pane.as_deref());
 
     result
@@ -466,10 +470,13 @@ fn enable_reports(terminal: &mut DefaultTerminal) {
     }
 }
 
-/// Gives the shell its terminal back on a normal exit; `logging::log_panics` does it on a panic.
-fn restore_terminal(mut terminal: DefaultTerminal) {
+/// Gives the shell its terminal back on a normal exit, without the pictures of `corners`;
+/// `logging::log_panics` does it on a panic.
+fn restore_terminal(mut terminal: DefaultTerminal, corners: Option<Corners>) {
+    let pictures = corners.map(|mut corners| corners.clear());
     if let Err(error) = execute!(
         terminal.backend_mut(),
+        Print(pictures.unwrap_or_default()),
         DisableFocusChange,
         DisableMouseCapture,
         SetTitle("")
@@ -588,6 +595,14 @@ fn query_image_picker() -> Picker {
     tracing::info!(protocol = ?picker.protocol_type(), "image protocol");
 
     picker
+}
+
+/// Whether corners can be pictures over the ends of the grounds that `glyphs` draw: the terminal
+/// takes Kitty's, and not through tmux, which passes on only what is wrapped for it.
+fn can_round(picker: &Picker, glyphs: &Glyphs) -> bool {
+    picker.protocol_type() == ProtocolType::Kitty
+        && !picker.tmux_detected()
+        && !glyphs.ground_start.is_empty()
 }
 
 /// The system's time zone, or UTC when it can't be read.

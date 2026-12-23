@@ -7,6 +7,7 @@ use std::time::{Duration, SystemTime};
 
 use agent_filetree::claude::{self, context::ContextFile};
 use agent_filetree::commits;
+use agent_filetree::corners::Corners;
 use agent_filetree::follow::Followed;
 use agent_filetree::git_status::GitReader;
 use agent_filetree::grep::{Grepper, Progress};
@@ -19,13 +20,15 @@ use agent_filetree::recent::Recent;
 use agent_filetree::rex::{Link, News};
 use agent_filetree::search::Searcher;
 use agent_filetree::terminal_colours::{self, ReplyFilter};
+use agent_filetree::theme::Ground;
 use agent_filetree::tree::{RealFs, ScanDone, Scanner};
 use agent_filetree::watch::Watcher;
 use agent_filetree_core::Agent;
 use anyhow::Context;
 use crossterm::event::{self, Event};
-use crossterm::execute;
-use crossterm::terminal::SetTitle;
+use crossterm::style::Print;
+use crossterm::terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate, SetTitle, window_size};
+use crossterm::{execute, queue};
 use futures_util::{Stream, StreamExt};
 use nix::errno::Errno;
 use nix::unistd::Pid;
@@ -152,7 +155,7 @@ impl Workers {
 /// toggled. A yank goes to the terminal as OSC 52, and a request for its colours as queries, as
 /// soon as the input that made it; the colours are also asked for every `COLOUR_POLL` while the
 /// pane is out of focus. The pane's title is the root's name, set after the frame that first shows
-/// it.
+/// it. `corners` is `None` where the terminal can't round them.
 pub async fn run(
     terminal: &mut DefaultTerminal,
     app: &mut App,
@@ -160,6 +163,7 @@ pub async fn run(
     events: &mut mpsc::Receiver<AppEvent>,
     producers: &mut JoinSet<()>,
     workers: &mut Workers,
+    mut corners: Option<&mut Corners>,
 ) -> anyhow::Result<()> {
     let mut frame_tick = interval(FRAME);
     frame_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
@@ -176,8 +180,8 @@ pub async fn run(
             drawn_at = SystemTime::now();
             app.advance(drawn_at, &RealFs);
             workers.submit(app);
-            match terminal.draw(|frame| ui::draw(frame, app, drawn_at)) {
-                Ok(_) => {}
+            match draw(terminal, app, corners.as_deref_mut(), drawn_at) {
+                Ok(()) => {}
                 Err(error) if hung_up(io::stdout()) => {
                     tracing::info!(%error, "terminal gone");
                     return Ok(());
@@ -238,6 +242,32 @@ pub async fn run(
             Flow::Continue => {}
         }
     }
+}
+
+/// Draws `app`, and its round corners in the same update, so neither shows without the other. They
+/// stay square while the terminal's colours are unknown.
+fn draw(
+    terminal: &mut DefaultTerminal,
+    app: &mut App,
+    corners: Option<&mut Corners>,
+    now: SystemTime,
+) -> io::Result<()> {
+    let knows_colours = app.shades().colour_of(Ground::Plain).is_some();
+    let Some(corners) = corners.filter(|_| knows_colours) else {
+        terminal.draw(|frame| ui::draw(frame, app, now))?;
+        return Ok(());
+    };
+
+    queue!(terminal.backend_mut(), BeginSynchronizedUpdate)?;
+    terminal.draw(|frame| ui::draw(frame, app, now))?;
+    let pictures =
+        window_size().map_or_default(|window| corners.show(app.rounded(), &app.shades(), &window));
+
+    execute!(
+        terminal.backend_mut(),
+        Print(pictures),
+        EndSynchronizedUpdate
+    )
 }
 
 /// Titles the pane with the name of `root`, when that is not the title `shown`.

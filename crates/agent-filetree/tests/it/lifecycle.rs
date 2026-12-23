@@ -79,8 +79,8 @@ impl Companion {
         let size = Winsize {
             ws_row: 24,
             ws_col: 80,
-            ws_xpixel: 0,
-            ws_ypixel: 0,
+            ws_xpixel: 80 * 19,
+            ws_ypixel: 24 * 38,
         };
         let pty = openpty(Some(&size), None).unwrap();
         // openpty leaves the master inheritable; a companion holding it could never see a hangup.
@@ -394,6 +394,74 @@ fn start_in_van_helsing(env: &[(&str, &str)]) -> Companion {
 
     companion.wait_for("48;2;35;36;38");
     companion
+}
+
+/// Everything a companion started with `env` writes until it quits, in a terminal that shows
+/// pictures and reports the colours in `colours`.
+fn output_with_pictures(colours: &str, env: &[(&str, &str)]) -> String {
+    let mut companion = Companion::start(&[], env);
+    companion.press(colours.as_bytes());
+    companion.press(b"\x1b[?62;22c");
+    companion.wait_for("\x1b[5n");
+    companion.press(b"\x1b_Gi=31;OK\x1b\\\x1b[6;38;19t\x1b[0n");
+    companion.wait_for_first_frame();
+
+    companion.press(b"jq");
+    let status = companion.wait_for_exit(LIMIT);
+    assert!(status.success(), "{status:?}");
+
+    companion.text()
+}
+
+const BEGIN_UPDATE: &str = "\x1b[?2026h";
+const END_UPDATE: &str = "\x1b[?2026l";
+
+#[test]
+fn round_corners_show_with_their_frame_and_go_when_it_quits() {
+    let output = output_with_pictures(&van_helsing_replies(), &[]);
+
+    let mut updates = output.split(BEGIN_UPDATE);
+    let before = updates.next().unwrap();
+    assert!(!before.contains("\x1b_Ga="), "{before:?}");
+    let first = updates.next().unwrap();
+    let (frame, _) = first.split_once(END_UPDATE).unwrap();
+    assert!(frame.contains("48;2;35;36;38"), "the band: {frame:?}");
+    assert_eq!(frame.matches("\x1b_Ga=p").count(), 4, "{frame:?}");
+
+    let (shown, after) = output.rsplit_once(END_UPDATE).unwrap();
+    let (cleared, _) = after.split_once("\x1b[?1049l").unwrap();
+    assert_eq!(
+        cleared.matches("\x1b_Ga=d,d=I").count(),
+        shown.matches("\x1b_Ga=t").count(),
+        "{cleared:?}"
+    );
+}
+
+#[test]
+fn nothing_is_sent_for_corners_that_cannot_be_round() {
+    let text_glyphs = config_home("[theme]\nglyphs = \"text\"\n");
+    let text_glyphs = text_glyphs.path().to_str().unwrap();
+    let colours = van_helsing_replies();
+
+    for (colours, env) in [
+        (colours.as_str(), ("XDG_CONFIG_HOME", text_glyphs)),
+        ("", ("NO_COLOR", "1")),
+        ("", ("LANG", "C.UTF-8")),
+        (colours.as_str(), ("TERM_PROGRAM", "tmux")),
+    ] {
+        let output = output_with_pictures(colours, &[env]);
+        for sent in [BEGIN_UPDATE, END_UPDATE, "\x1b_Ga="] {
+            assert!(!output.contains(sent), "{sent:?} with {env:?}: {output:?}");
+        }
+    }
+
+    let mut without_pictures = start_in_van_helsing(&[]);
+    without_pictures.press(b"jq");
+    without_pictures.wait_for_exit(LIMIT);
+    let output = without_pictures.text();
+    for sent in [BEGIN_UPDATE, END_UPDATE, "\x1b_Ga="] {
+        assert!(!output.contains(sent), "{sent:?}: {output:?}");
+    }
 }
 
 /// Clears `output`, reports a focus gain, and waits for the last colour query it brings.

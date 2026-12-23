@@ -73,7 +73,7 @@ const TALL: u16 = 24;
 /// `App::lay_out_page`, `App::lay_out_inspect`, `App::set_help_viewport`,
 /// `App::set_grep_viewport` and `App::set_jump_viewport`, the areas the wheel scrolls with
 /// `App::set_areas`, and every row and control drawn with `App::place_target`, so a click and the
-/// pointer know what they hit.
+/// pointer know what they hit. Records each ground with round corners with `App::round`.
 pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     let look = app.look_areas(frame.area());
     let pane = look.map_or(frame.area(), |look| look.tree);
@@ -94,6 +94,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
 
     app.set_text_area(text);
     app.clear_targets();
+    app.clear_rounded();
     if app.is_page_covering() {
         let over = Rect {
             height: text.height - footer.height - feed.height,
@@ -225,7 +226,7 @@ fn draw_palette(frame: &mut Frame, app: &mut App, area: Rect) {
         None => areas.whole,
     };
     palette.render(areas, frame.buffer_mut());
-    ground::draw_ends(frame.buffer_mut(), covered, &app.shades(), app.glyphs());
+    ground::draw_ends(frame, app, covered);
     for (cells, target) in targets {
         app.place_target(cells, target);
     }
@@ -242,7 +243,7 @@ fn line_context(app: &App, now: SystemTime) -> LineContext<'_> {
 
 /// Draws the tree in `area`, with the shown family's badges, shimmer and denied edits, the root's
 /// guard locks, and the open peek.
-fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
+fn draw_tree(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
     let family = app.shown_family();
     let badges = app.shown_badges();
     let cursor = app.shown_cursor();
@@ -284,7 +285,10 @@ fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
     if let Some(cells) = app.pressed_icon() {
         ground::lay(frame.buffer_mut(), cells, &app.shades(), Ground::Band);
     }
-    ground::draw_ends(frame.buffer_mut(), area, &app.shades(), app.glyphs());
+    ground::draw_ends(frame, app, area);
+    if let Some(card) = peek::card(app, area) {
+        ground::round_card(app, card);
+    }
 }
 
 /// Draws the shown family's feed in `area` while it is open, or its empty state when no line
@@ -318,7 +322,7 @@ fn draw_feed(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
         },
         area,
     );
-    ground::draw_ends(frame.buffer_mut(), area, &app.shades(), app.glyphs());
+    ground::draw_ends(frame, app, area);
 }
 
 /// Splits the tree's region in a wide pane into the tree and the page's place, beside or below per
@@ -433,6 +437,7 @@ pub(crate) mod tests {
     use ratatui_image::picker::{Picker, ProtocolType};
 
     use super::{MARGIN, draw, split};
+    use agent_filetree::corners::Rounded;
     use agent_filetree::follow::{Followed, SessionIds, Target};
 
     use crate::app::{App, AppEvent, Flow, flow_for_event, flow_for_input, flow_for_mouse, mouse};
@@ -1335,6 +1340,92 @@ pub(crate) mod tests {
             "the tree's right margin"
         );
         assert_eq!(buffer[(99, y)].symbol(), app.glyphs().border.vertical_right);
+    }
+
+    /// A round ground from row `first` to row `last` of a pane 34 columns wide.
+    fn round(first: u16, last: u16) -> Rounded {
+        Rounded::rows(Rect::new(1, first, 32, last + 1 - first), Ground::Plain)
+    }
+
+    /// The fixture app in a pane 34 columns wide, drawn before `keys` and after.
+    fn drawn(keys: &str) -> App {
+        let mut app = typed("");
+        app.set_shades(&van_helsing_shades());
+        render_pane(&mut app, 34, 16);
+        press(&mut app, keys);
+        render_pane(&mut app, 34, 16);
+        app
+    }
+
+    #[test]
+    fn the_cursors_row_and_the_pointers_beside_it_are_round_each_on_its_own() {
+        let mut app = drawn("");
+        assert_eq!(app.rounded(), [round(1, 1)]);
+
+        pane_mouse_at(&mut app, MouseEventKind::Moved, 20, 2);
+        render_pane(&mut app, 34, 16);
+
+        assert_eq!(app.rounded(), [round(1, 1), round(2, 2)]);
+    }
+
+    #[test]
+    fn marks_in_a_row_are_one_ground() {
+        let app = drawn("vjvjvj");
+
+        assert_eq!(app.rounded(), [round(1, 3), round(4, 4)]);
+    }
+
+    #[test]
+    fn a_menu_over_marks_leaves_what_shows_of_them_round() {
+        let app = drawn("vjvjvj2km");
+
+        assert_eq!(app.rounded(), [round(1, 1), round(2, 9)]);
+    }
+
+    #[test]
+    fn a_row_and_what_opened_from_it_are_one_card() {
+        for (keys, card) in [("jm", round(2, 9)), ("7jl", round(8, 10))] {
+            let mut app = drawn(keys);
+            if let Some(job) = app.take_preview_request() {
+                let lines = vec![Line::raw("one")];
+                let done = PreviewDone {
+                    path: job.path,
+                    kind: job.kind,
+                    outcome: Outcome::Loaded(Arc::new(Content::Text {
+                        lines,
+                        truncated: None,
+                    })),
+                };
+                flow_for_event(&mut app, AppEvent::Previewed(done), &test_fs::fixture_fs());
+            }
+
+            render_pane(&mut app, 34, 16);
+
+            assert_eq!(app.rounded(), [card], "{keys}");
+        }
+    }
+
+    #[test]
+    fn a_pages_cursor_is_cut_from_its_own_lines_tint() {
+        let mut app = app_with_an_edit("d");
+        land_diff(&mut app, 3);
+        app.set_shades(&van_helsing_shades());
+        render_pane(&mut app, 34, 16);
+        press(&mut app, "j");
+
+        render_pane(&mut app, 34, 16);
+
+        let [cursor] = app.rounded() else {
+            panic!("{:?}", app.rounded())
+        };
+        assert_eq!((cursor.cells.height, cursor.outside), (1, Ground::Added));
+    }
+
+    #[test]
+    fn a_palette_covers_the_round_grounds_under_it() {
+        let app = drawn("?");
+
+        assert_eq!(app.rounded(), [round(2, 2)], "the sheet's own cursor");
     }
 
     /// The app on `config` with the `g/` palette full of hits.

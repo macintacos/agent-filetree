@@ -679,7 +679,7 @@ pub struct TerminalColours {
 }
 
 /// What a row lies on.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Ground {
     /// The terminal's own background.
     #[default]
@@ -819,20 +819,41 @@ impl Shades {
             .unwrap_or_default()
     }
 
+    /// The step toward the text colour and the diff's tint that `background` shows, or the ground a
+    /// search match in it lies on, each [`Ground::Plain`] where it has none.
+    #[must_use]
+    pub fn layers_of(&self, background: Color) -> (Ground, Ground) {
+        let shows = |&(step, tint): &(Ground, Ground)| {
+            self.shade(step, tint).is_some_and(|shade| {
+                [shade.ground, shade.match_patch]
+                    .map(Color::from)
+                    .contains(&background)
+            })
+        };
+
+        [Ground::Plain, Ground::Hover, Ground::Band]
+            .into_iter()
+            .flat_map(|step| {
+                [Ground::Plain, Ground::Added, Ground::Removed].map(|tint| (step, tint))
+            })
+            .find(shows)
+            .unwrap_or_default()
+    }
+
+    /// What `ground` draws in. `None` while the terminal's colours are unknown.
+    #[must_use]
+    pub fn colour_of(&self, ground: Ground) -> Option<Rgb> {
+        Some(self.shade(Ground::Plain, ground)?.ground)
+    }
+
     /// The ground that `background` is, or that a search match in `background` lies on; `None` on
     /// the terminal's own background.
     #[must_use]
     pub fn ground_under(&self, background: Color) -> Option<Color> {
-        let Color::Rgb(red, green, blue) = background else {
-            return None;
-        };
-        let plain = self.shade(Ground::Plain, Ground::Plain)?;
-
-        let shades = self.0.as_ref()?.as_flattened().iter();
-        shades
-            .filter(|shade| shade.ground != plain.ground)
-            .find(|shade| [shade.ground, shade.match_patch].contains(&[red, green, blue]))
-            .map(|shade| Color::from(shade.ground))
+        match self.layers_of(background) {
+            (Ground::Plain, Ground::Plain) => None,
+            (step, tint) => Some(Color::from(self.shade(step, tint)?.ground)),
+        }
     }
 
     fn shade(&self, under: Ground, ground: Ground) -> Option<&Shade> {
