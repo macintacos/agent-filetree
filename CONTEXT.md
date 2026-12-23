@@ -82,15 +82,20 @@ no session is open or its file doesn't exist yet. _Avoid_: Status, online
 ### Display
 
 **Badge**: The persistent per-file mark that records what the session family did to that
-file, such as read, edited, created, deleted, committed or pushed. A collapsed folder with
-a badge below it shows the touched glyph instead. _Avoid_: Tag, status icon
+file, such as read, edited, created, deleted, committed or pushed, drawn in the place of
+the file's icon. A closed folder ends its row with the badge that sums up those below it.
+_Avoid_: Tag, status icon
 
-**Ghost row**: A row whose name rests red and struck through, standing in for a file the
-session family deleted, with its badge, until the file is back on disk. _Avoid_:
-Tombstone, phantom row
+**Ghost row**: A row whose name is struck through, standing in for a file the session
+family deleted, with its badge, until the file is back on disk. _Avoid_: Tombstone,
+phantom row
 
-**Resting colour**: The colour a row's icon and name keep while no shimmer lights them:
-its badge's colour, or a ghost's red. _Avoid_: Idle colour, base colour
+**This turn**: Everything since the agent's latest turn began, until its next one does.
+Only a file changed this turn keeps its badge's colour in its name. _Avoid_: Current turn,
+recent
+
+**Resting colour**: The colour a row's icon and name keep while no shimmer lights them: a
+grey, or its badge's colour. _Avoid_: Idle colour, base colour
 
 **Shimmer**: The transient animation on a row while activity on it is live, coloured by
 the badge its call leaves, or cyan for a call that leaves none, drawn as a ripple: a light
