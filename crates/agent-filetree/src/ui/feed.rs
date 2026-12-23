@@ -11,7 +11,7 @@ use agent_filetree::theme::{self, Glyphs, Ground, Ink, Shades};
 use agent_filetree_core::{Badge, Family, FeedLine, GitAction, Kind, Outcome, WriteKind};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Widget;
 
@@ -284,7 +284,7 @@ impl LineView<'_> {
         );
         let spare = room.saturating_sub(Span::raw(name.as_str()).width() + GAP);
         let name_style = if self.line.outcome == Outcome::InProgress {
-            Style::new().add_modifier(Modifier::BOLD)
+            Style::new().fg(Color::Reset).add_modifier(Modifier::BOLD)
         } else {
             Style::new()
         };
@@ -307,7 +307,7 @@ impl LineView<'_> {
         }
 
         Fitted {
-            line: Line::from(spans),
+            line: Line::from(spans).style(self.context.ink(Ink::Rest)),
             shows_label,
         }
     }
@@ -944,6 +944,34 @@ mod tests {
                 assert_eq!(colour(x), expected, "{y}");
             }
         }
+    }
+
+    #[test]
+    fn a_finished_calls_name_and_plain_glyph_rest_while_a_running_ones_stands_out() {
+        let shell = |id, phase| Activity {
+            commands: vec!["cargo test".into()],
+            at: ago(7),
+            ..call(id, Kind::Shell, phase)
+        };
+        let store = folded(&[shell("1", Phase::Succeeded), shell("2", Phase::Started)]);
+        let view = view(GlyphSet::Text, &store);
+        let shades = van_helsing_shades();
+
+        let terminal = draw_view(
+            FeedView {
+                context: LineContext {
+                    shades,
+                    ..view.context
+                },
+                ..view
+            },
+            (34, 3),
+        );
+
+        let buffer = terminal.backend().buffer();
+        let rest = shades.ink(Ink::Rest);
+        assert_eq!([0, 2].map(|x| buffer[(x, 1)].fg), [rest; 2]);
+        assert_eq!(buffer[(2, 2)].fg, Color::Reset);
     }
 
     #[test]
