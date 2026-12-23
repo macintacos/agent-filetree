@@ -828,9 +828,9 @@ mod tests {
     #[track_caller]
     fn assert_reads_the_other_answer(filter: &mut ReplyFilter) {
         let (replies, colours) = other_answer();
-        let (last, first) = replies.split_last().unwrap();
+        let (last, earlier) = replies.split_last().unwrap();
 
-        for reply in first {
+        for reply in earlier {
             assert_eq!(filtered(filter, &[reply]), []);
             assert_eq!(filter.take_colours(), None, "{reply:?}");
         }

@@ -239,22 +239,22 @@ pub async fn run(
 pub fn spawn_input(
     events: mpsc::Sender<AppEvent>,
 ) -> impl Stream<Item = io::Result<Event>> + Unpin {
-    let (sender, mut input) = mpsc::channel(16);
-    std::thread::spawn(move || send_filtered(&sender, &events));
+    let (input_tx, mut input) = mpsc::channel(16);
+    std::thread::spawn(move || send_filtered(&input_tx, &events));
 
     futures_util::stream::poll_fn(move |cx| input.poll_recv(cx))
 }
 
 /// Sends the input a [`ReplyFilter`] lets through, and the colours it reads to `events`, until
 /// the input's receiver is gone.
-fn send_filtered(sender: &mpsc::Sender<io::Result<Event>>, events: &mpsc::Sender<AppEvent>) {
+fn send_filtered(input_tx: &mpsc::Sender<io::Result<Event>>, events: &mpsc::Sender<AppEvent>) {
     let mut reply_filter = ReplyFilter::default();
     loop {
         let sent = match next_events(&mut reply_filter, event::poll, event::read) {
             Ok(input) => input
                 .into_iter()
-                .try_for_each(|event| sender.blocking_send(Ok(event))),
-            Err(error) => sender.blocking_send(Err(error)),
+                .try_for_each(|event| input_tx.blocking_send(Ok(event))),
+            Err(error) => input_tx.blocking_send(Err(error)),
         };
         if sent.is_err() {
             return;
