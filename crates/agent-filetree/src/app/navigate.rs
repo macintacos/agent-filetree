@@ -180,14 +180,17 @@ impl App {
         self.refresh_rows(Some(id));
     }
 
-    /// Re-roots the tree one folder up with the cursor on the old root.
+    /// Re-roots the tree one folder up with the cursor on the old root, and stops following the
+    /// agent.
     fn navigate_up(&mut self, fs: &impl Fs) {
         let old_root = self.tree.root().to_path_buf();
         let Some(parent) = old_root.parent() else {
             return;
         };
 
-        self.re_root(parent, Some(&old_root), fs);
+        if self.re_root(parent, Some(&old_root), fs) {
+            self.claim_root();
+        }
     }
 
     /// Re-roots the tree at `dir`, with the cursor on `keep` when the new tree holds it, else on

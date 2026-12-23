@@ -190,25 +190,27 @@ pub(super) fn type_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     Flow::Redraw
 }
 
-/// Re-roots at `dir`; on success drops the old root's searches, returns the keys to the tree
-/// and records `dir` in the history.
+/// Re-roots at `dir`; on success stops following the agent, drops the old root's searches,
+/// returns the keys to the tree and records `dir` in the history.
 fn pick_folder(app: &mut App, dir: PathBuf, fs: &impl Fs) {
     if !app.re_root(&dir, None, fs) {
         return;
     }
 
+    app.claim_root();
     app.clear_root_views();
     app.recent_jobs.push(RecentJob::Record(dir));
 }
 
-/// Re-roots at `file`'s folder with the cursor on `file`; on success drops the old root's
-/// searches and returns the keys to the tree.
+/// Re-roots at `file`'s folder with the cursor on `file`; on success stops following the agent,
+/// drops the old root's searches and returns the keys to the tree.
 fn pick_file(app: &mut App, file: &Path, fs: &impl Fs) {
     let Some(parent) = file.parent() else {
         return;
     };
 
     if app.re_root(parent, Some(file), fs) {
+        app.claim_root();
         app.clear_root_views();
     }
 }

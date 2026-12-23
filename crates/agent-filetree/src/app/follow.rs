@@ -88,8 +88,9 @@ fn changes_git(activity: &Activity) -> bool {
         && matches!(activity.kind, Kind::Write | Kind::Shell | Kind::Git)
 }
 
-/// Shows a session's family, re-rooting on its directory when the family or the directory is new;
-/// the home screen keeps the tree. A switch to either closes inspect.
+/// Shows a session's family, re-rooting on its directory when the family is new, or when the
+/// directory is and the tree follows the agent; the home screen keeps the tree. A switch to
+/// either closes inspect.
 fn show(app: &mut App, target: Target, fs: &impl Fs) {
     // A switch inside a family keeps the feed's cursor and keys, so nothing else closes inspect.
     if app.session() != target.session.as_ref().map(|session| session.id.as_str()) {
@@ -110,8 +111,8 @@ fn show(app: &mut App, target: Target, fs: &impl Fs) {
     }
 
     // A repeated Focus leaves the tree where the agent took it.
-    let is_new = app.show_agent(&session.root, &target.directory);
-    if is_new && target.directory != app.root() && app.re_root(&target.directory, None, fs) {
+    let goes_there = app.show_agent(&session.root, &target.directory);
+    if goes_there && target.directory != app.root() && app.re_root(&target.directory, None, fs) {
         app.clear_root_views();
     }
     app.store.show(&session.root);

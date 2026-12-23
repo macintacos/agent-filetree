@@ -5,10 +5,41 @@ use std::collections::hash_map::Entry;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use agent_filetree::keymap::Action;
 use agent_filetree::tree::Fs;
 use agent_filetree_core::{Activity, Phase};
 
-use super::App;
+use super::{App, Flow, Notice};
+
+const FOLLOW_AGENT: Action = Action {
+    name: "follow_agent",
+    default_keys: &["_"],
+    group: "Tree",
+    description: "follow the agent's directory, or stop",
+};
+/// The key actions this module performs.
+pub(super) const ACTIONS: &[&Action] = &[&FOLLOW_AGENT];
+
+/// Performs `action` when it is this module's: takes the tree to the agent's directory and
+/// follows it from there, or stops following and leaves the tree. Does nothing until a session
+/// has shown.
+pub(super) fn perform(app: &mut App, action: &Action, fs: &impl Fs) -> Option<Flow> {
+    if action != &FOLLOW_AGENT {
+        return None;
+    }
+    let Some(agent) = &mut app.agent_directory else {
+        return Some(Flow::Continue);
+    };
+    agent.is_followed = !agent.is_followed;
+    let is_followed = agent.is_followed;
+
+    if is_followed {
+        app.root_at_agent(fs);
+    }
+    app.notice = Some(Notice::FollowAgent(is_followed));
+
+    Some(Flow::Redraw)
+}
 
 /// Where the shown family's root session works.
 #[derive(Debug)]
@@ -26,6 +57,8 @@ pub(super) struct AgentDirectory {
     calls: HashMap<String, Call>,
     /// Whether the tree has yet to go to `current`.
     is_due: bool,
+    /// Whether the tree goes where the agent goes, until the user picks a root of their own.
+    is_followed: bool,
 }
 
 /// A call of the root session.
@@ -45,6 +78,7 @@ impl AgentDirectory {
             shown_at: 0,
             calls: HashMap::new(),
             is_due: false,
+            is_followed: true,
         }
     }
 
@@ -85,7 +119,7 @@ impl AgentDirectory {
 
 impl App {
     /// Records that the family of `root`, whose session runs in `directory`, shows. Returns
-    /// whether the family or its directory is new, so the agent works there now.
+    /// whether the tree goes there: the family is new, or its directory is and the tree follows.
     pub(super) fn show_agent(&mut self, root: &str, directory: &Path) -> bool {
         match &mut self.agent_directory {
             Some(agent) if agent.root == root => {
@@ -95,11 +129,15 @@ impl App {
                 agent.session_directory = directory.to_path_buf();
                 agent.current = directory.to_path_buf();
                 agent.is_due = false;
-            }
-            agent => *agent = Some(AgentDirectory::new(root, directory)),
-        }
 
-        true
+                agent.is_followed
+            }
+            agent => {
+                *agent = Some(AgentDirectory::new(root, directory));
+
+                true
+            }
+        }
     }
 
     /// Notes where `activity` shows the agent working: a new directory joins the project when it
@@ -134,12 +172,12 @@ impl App {
     }
 
     /// How long until the tree goes to the agent's directory, zero once the user's hands are off;
-    /// `None` while no move is due or something the user opened holds the tree.
+    /// `None` while no move is due, the user keeps a root, or something they opened holds the tree.
     pub(super) fn next_agent_move(&self, now: SystemTime) -> Option<Duration> {
         let is_due = self
             .agent_directory
             .as_ref()
-            .is_some_and(|agent| agent.is_due);
+            .is_some_and(|agent| agent.is_followed && agent.is_due);
 
         (is_due && !self.is_tree_held()).then(|| self.hands_off_in(now))
     }
@@ -165,6 +203,16 @@ impl App {
         true
     }
 
+    /// A root the user picked is theirs: the tree stops following the agent.
+    pub(super) fn claim_root(&mut self) {
+        if let Some(agent) = &mut self.agent_directory
+            && agent.is_followed
+        {
+            agent.is_followed = false;
+            self.notice = Some(Notice::FollowAgent(false));
+        }
+    }
+
     /// Whether something the user opened would be lost or moved by a re-root. Only input closes
     /// each of these, and input always turns the loop, so none needs a timer.
     fn is_tree_held(&self) -> bool {
@@ -178,6 +226,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use agent_filetree::follow::Followed;
+    use agent_filetree::recent::{Place, Ranking};
     use agent_filetree_core::{GitAction, Kind};
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 
@@ -368,7 +417,6 @@ mod tests {
         let mut fs = test_fs::fixture_fs();
         fs.links.insert("/alias".into(), Some(ROOT.into()));
         let mut app = app_in(ROOT, &fs);
-        press(&mut app, "-", &fs);
 
         work_in(&mut app, "/alias", &fs);
 
@@ -493,6 +541,114 @@ mod tests {
             // The move the agent made before the Focus is stale.
             assert_eq!(app.next_agent_move(test_fs::now()), None, "{session}");
         }
+    }
+
+    #[test]
+    fn a_root_the_user_picks_stops_the_following() {
+        let fs = test_fs::fixture_fs();
+
+        for (keys, picked) in [("-", "/work"), ("zi", "/work/other"), ("go", "/elsewhere")] {
+            let mut app = app_in(ROOT, &fs);
+            let write = edit("1", "/elsewhere/notes.md", Phase::Succeeded);
+            follow(&mut app, Followed::Activity(vec![write]), &fs);
+
+            press(&mut app, keys, &fs);
+            if keys == "zi" {
+                let ranking = Ranking {
+                    root: ROOT.into(),
+                    folders: vec![Place {
+                        path: picked.into(),
+                        label: picked.into(),
+                    }],
+                };
+                flow_for_event(&mut app, AppEvent::Ranked(ranking), &fs);
+            }
+            if app.jump().is_some() {
+                press(&mut app, "<CR>", &fs);
+            }
+
+            assert_eq!(app.root(), Path::new(picked), "{keys}");
+            assert_eq!(app.notice, Some(Notice::FollowAgent(false)), "{keys}");
+
+            work_in(&mut app, under_root("crates"), &fs);
+            assert_eq!(app.next_agent_move(test_fs::now()), None, "{keys}");
+            assert!(!app.follow_agent(test_fs::now(), &fs), "{keys}");
+        }
+    }
+
+    #[test]
+    fn a_pick_that_fails_to_list_keeps_the_following() {
+        let fs = test_fs::fixture_fs();
+        let failing = FailingFs {
+            fs: &fs,
+            failing: Path::new("/work"),
+            error: std::io::ErrorKind::PermissionDenied,
+        };
+        let mut app = app_in(ROOT, &fs);
+
+        press(&mut app, "-", &failing);
+
+        assert_eq!(app.notice, None);
+        work_in(&mut app, under_root("crates"), &fs);
+        assert!(app.follow_agent(test_fs::now(), &fs));
+    }
+
+    #[test]
+    fn the_key_takes_the_tree_to_the_agent_and_a_second_press_stops_it() {
+        let fs = test_fs::fixture_fs();
+        let now = test_fs::now();
+        let mut app = app_in(ROOT, &fs);
+        press(&mut app, "-", &fs);
+        work_in(&mut app, under_root("crates"), &fs);
+        press_key_at(&mut app, now);
+
+        press(&mut app, "_", &fs);
+
+        assert_eq!(app.root(), under_root("crates"));
+        assert_eq!(app.notice, Some(Notice::FollowAgent(true)));
+
+        work_in(&mut app, under_root("docs"), &fs);
+        assert_eq!(app.next_agent_move(now), Some(5 * SECOND));
+
+        press(&mut app, "_", &fs);
+
+        assert_eq!(app.root(), under_root("crates"));
+        assert_eq!(app.notice, Some(Notice::FollowAgent(false)));
+        assert_eq!(app.next_agent_move(now), None);
+    }
+
+    #[test]
+    fn another_session_resumes_the_following() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app_in(ROOT, &fs);
+        press(&mut app, "-", &fs);
+        work_in(&mut app, under_root("crates"), &fs);
+        assert_eq!(app.next_agent_move(test_fs::now()), None);
+
+        follow(&mut app, test_fs::shows("ses_b", ROOT), &fs);
+        assert_eq!(app.root(), Path::new(ROOT));
+
+        let call = Activity {
+            session_id: "ses_b".into(),
+            root_session_id: "ses_b".into(),
+            ..shell("1", Phase::Started, under_root("docs"))
+        };
+        follow(&mut app, Followed::Activity(vec![call]), &fs);
+        assert!(app.follow_agent(test_fs::now(), &fs));
+        assert_eq!(app.root(), under_root("docs"));
+    }
+
+    #[test]
+    fn a_root_the_user_picked_stays_when_the_same_session_moves() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app_in(ROOT, &fs);
+        press(&mut app, "-", &fs);
+
+        follow(&mut app, test_fs::shows("ses_a", under_root("docs")), &fs);
+        assert_eq!(app.root(), Path::new("/work"));
+
+        press(&mut app, "_", &fs);
+        assert_eq!(app.root(), under_root("docs"));
     }
 
     #[test]

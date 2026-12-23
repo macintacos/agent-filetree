@@ -368,7 +368,11 @@ active. `event_loop::run` calls `App::follow_agent` at the start of a turn, ahea
 git read and the guards, because a re-root asks for both; inside `App::advance` they would
 wait for the next event. `follow.rs`'s `show` re-roots only on a new family or a new
 session directory, so a repeated Focus leaves the tree with the agent, and
-`Focused.directory` stays the session's, which `@` and context sends resolve against.
+`Focused.directory` stays the session's, which `@` and context sends resolve against. When
+the user picks a root, `navigate_up` and the jump picker call `App::claim_root`. It stops
+every move, including the one to a new session directory, until `_` or another family
+resumes them. The agent's directory is still recorded meanwhile, so `_` goes to where the
+agent works now.
 
 The `tree` module (`src/tree.rs` and `src/tree/`) holds the file tree model: it loads a
 folder's children as the folder expands, sorts them, expands and collapses all within

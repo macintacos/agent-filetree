@@ -565,6 +565,12 @@ fn status_line(counts: Counts, notice: Option<Notice>) -> Option<Line<'static>> 
         Some(Notice::AutoCollapse(false)) => {
             spans.push(Span::styled(" auto-collapse off", theme::MUTED));
         }
+        Some(Notice::FollowAgent(true)) => {
+            spans.push(Span::styled(" following the agent", theme::MUTED));
+        }
+        Some(Notice::FollowAgent(false)) => {
+            spans.push(Span::styled(" not following the agent", theme::MUTED));
+        }
         Some(Notice::WroteOutside) => spans.push(Span::raw(" wrote outside the project")),
         None => {}
     }
@@ -1195,6 +1201,18 @@ mod tests {
 
         assert_eq!(text(true).trim(), "auto-collapse on");
         assert_eq!(text(false).trim(), "auto-collapse off");
+    }
+
+    #[test]
+    fn the_footer_says_whether_the_tree_follows_the_agent() {
+        let text = |on| {
+            status_line(Counts::default(), Some(Notice::FollowAgent(on)))
+                .unwrap()
+                .to_string()
+        };
+
+        assert_eq!(text(true).trim(), "following the agent");
+        assert_eq!(text(false).trim(), "not following the agent");
     }
 
     #[test]

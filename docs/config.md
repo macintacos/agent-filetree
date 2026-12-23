@@ -24,6 +24,7 @@ scroll_up = ["<C-y>"]
 close_node = ["h"]
 open = ["l", "<CR>"]
 navigate_up = ["-"]
+follow_agent = ["_"]
 jump = ["zi"]
 jump_outside = ["go"]
 edit = ["e"]
@@ -132,6 +133,7 @@ default keys; [keys.md](keys.md) lists them under the `?` palette's groups:
 | `close_node` | `h` | collapses the folder under the cursor, or moves to its parent folder; in the preview, returns to the tree |
 | `open` | `l`, `<CR>` | expands the folder under the cursor; on a file or a symlink, shows the preview and moves the keys into it |
 | `navigate_up` | `-` | roots the tree one folder up; does nothing at `/` |
+| `follow_agent` | `_` | roots the tree at the agent's directory and follows it from there, or stops following it; the footer says which; does nothing until the companion has shown a session; see [Following the agent's directory](#following-the-agents-directory) |
 | `jump` | `zi` | opens the jump picker, a palette that lists up to 10 recent folders and filters them as you type; `<CR>` roots the tree at the one under the cursor; see [Jumping to a recent folder](#jumping-to-a-recent-folder) |
 | `jump_outside` | `go` | opens the jump picker on the files the session's edits wrote outside its project, newest first, and filters them as you type; `<CR>` roots the tree at the folder of the one under the cursor, with the cursor on the file; see [Edits outside the project](#edits-outside-the-project) |
 | `edit` | `e` | opens the node under the cursor in `editor.command`, in a Rex split below the companion, at the preview cursor's line while the preview holds the keys on that file, or at the line of the content-search hit `<CR>` just showed; outside Rex it does nothing and logs why |
@@ -285,6 +287,13 @@ turn. It also waits while the preview shows, the feed holds the keys, a palette 
 or a name search is open or kept. When the agent moves several times meanwhile, the tree
 goes only to the last directory.
 
+When you pick a root yourself, with `-`, `zi` or `go`, the tree stops following the agent
+and stays at your root. Press `_` to take the tree to the agent's directory at once and
+follow the agent again. While the tree follows the agent, `_` stops it and leaves the tree
+where it is. The footer says `not following the agent` when you stop it, and
+`following the agent` when `_` resumes it. Switching to another session, other than one of
+its subagents', also makes the tree follow again, without a footer message.
+
 Moving the tree doesn't change which edits count as
 [outside the project](#edits-outside-the-project), except that another worktree of the
 same repository joins the project once the agent works there.
@@ -296,8 +305,10 @@ Three limits:
   without one.
 - While the tree shows another worktree, `x` guards that worktree's files, but Claude Code
   enforces only the guards of the worktree its session started in.
-- The companion watches the git folder of the repository it started in. In another
-  repository, a commit can take up to five seconds to show.
+- While the tree shows a worktree other than the one the companion started in, of the same
+  repository or of another, a commit made outside the agent can take up to five seconds to
+  show, because the companion watches the git folder of only its starting worktree. A
+  commit the agent makes shows at once.
 
 ## Jumping to a recent folder
 

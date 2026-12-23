@@ -384,6 +384,7 @@ impl App {
             return Flow::Redraw;
         }
         navigate::perform(self, action, count, fs)
+            .or_else(|| agent_directory::perform(self, action, fs))
             .or_else(|| launch::perform(self, action))
             .or_else(|| jump::perform(self, action))
             .or_else(|| folds::perform(self, action, fs))
@@ -518,6 +519,8 @@ pub enum Notice {
     GuardFailed(GuardError),
     /// Auto-collapse was turned on (`true`) or off.
     AutoCollapse(bool),
+    /// The tree started following the agent's directory (`true`) or stopped.
+    FollowAgent(bool),
     /// The shown family wrote its first file outside its project.
     WroteOutside,
 }
@@ -639,6 +642,7 @@ fn clearing_notice(app: &mut App, act: impl FnOnce(&mut App) -> Flow) -> Flow {
 pub fn actions() -> Vec<&'static Action> {
     [
         navigate::ACTIONS,
+        agent_directory::ACTIONS,
         jump::ACTIONS,
         launch::ACTIONS,
         folds::ACTIONS,
@@ -1052,6 +1056,13 @@ mod tests {
             "",
             "-",
             "Redraw work cursor=1 agent-filetree offset=0 rows=3",
+        ),
+        // No session shows in this app, so there is no agent to follow.
+        (
+            "follow_agent",
+            "",
+            "_",
+            "Continue agent-filetree cursor=0 .git offset=0 rows=17",
         ),
         (
             "jump",

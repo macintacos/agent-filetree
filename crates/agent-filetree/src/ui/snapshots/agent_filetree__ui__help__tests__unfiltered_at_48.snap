@@ -15,6 +15,7 @@ expression: terminal.backend()
 " h               collapse, or go to parent      "
 " l <CR>          expand, or preview the file    "
 " -               root one folder up             "
+" _               follow the agent's directory, o"
 " zi              jump to a recent folder        "
 " go              jump to a file edited outside  "
 " e               edit in a split below          "
