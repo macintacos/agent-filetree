@@ -354,6 +354,22 @@ the connection state, and the OpenCode version, in the warning colour with `unte
 it isn't `opencode::TESTED_VERSION`. A row too narrow for everything leaves out the
 session, connection and version together, and keeps the toggles.
 
+`app/agent_directory.rs` follows the agent's directory from the `location` of the root
+session's own Activity, never a subagent's, by one rule for both agents. The first record
+of a shell call shows where the agent works. A later record of any call shows it only when
+its location differs from the call's first one, as after a `cd`. A call that ran in
+parallel with a `cd` can end after it and still name the old directory, so an end that
+names the call's own start is ignored. A git action names where git ran, so it counts only
+as the first record of its call's end, and a record older than the last one that counted
+changes nothing. A new directory goes to `OutsideWrites::follow` at once, and makes a move
+of the tree due. The move waits until `HANDS_OFF` has passed since the last input, and
+while the preview shows, the feed holds the keys, a palette is open or a name search is
+active. `event_loop::run` calls `App::follow_agent` at the start of a turn, ahead of the
+git read and the guards, because a re-root asks for both; inside `App::advance` they would
+wait for the next event. `follow.rs`'s `show` re-roots only on a new family or a new
+session directory, so a repeated Focus leaves the tree with the agent, and
+`Focused.directory` stays the session's, which `@` and context sends resolve against.
+
 The `tree` module (`src/tree.rs` and `src/tree/`) holds the file tree model: it loads a
 folder's children as the folder expands, sorts them, expands and collapses all within
 limits, reveals a path, and flattens the visible rows. Two background threads scan file
@@ -399,8 +415,9 @@ row's newest lit touch from `App::touches()` as a `theme::Ripple` (built by
 `app::ripple_of`, which the frame tick shares) over its icon and name. The frame tick runs
 only while `App::is_animating(drawn_at)` finds a touch under the root, other than on the
 root itself, that ripples or a denied edit's flash in the frame on screen, so the frame
-that clears them is always drawn, and one sleep wakes the loop at
-`App::next_collapse(now)`, so nothing runs while nothing is lit, flashing or waiting.
+that clears them is always drawn, and one sleep wakes the loop at `App::next_wake(now)`,
+the sooner of the next auto-collapse and a due move to the agent's directory, so nothing
+runs while nothing is lit, flashing or waiting.
 
 At startup `main.rs` reads `${XDG_CONFIG_HOME:-~/.config}/agent-filetree/config.toml`.
 Before logging or the terminal starts, it takes each feature's section from
@@ -642,7 +659,7 @@ Outside edits: `app/outside.rs` records, per session family, each path an edit t
 outside the family's project, as its feed line holds it, and the realpath of each file an
 edit wrote there, with when one last did. The project is the record's `projects`: the git
 worktree holding the session's directory when the companion first follows the family, or
-that directory outside git, then each other worktree of the same `repository` the session
+that directory outside git, then each other worktree of the same `repository` the agent
 moves to. `repository` is the git folder those worktrees share, which `watch::common_dir`
 finds. A worktree that joins drops the edits recorded under it, so a session followed live
 and the same session replayed from its history count the same files. A path's `..`s are

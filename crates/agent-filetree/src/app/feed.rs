@@ -269,14 +269,17 @@ impl App {
         }
     }
 
-    /// Folds `batch` into the store and records its edits outside the project, with a notice for
-    /// the shown family's first. The feed's cursor stays on its call.
+    /// Folds `batch` into the store, notes where it shows the agent working, and records its edits
+    /// outside the project, with a notice for the shown family's first. The feed's cursor stays on
+    /// its call.
     pub(super) fn fold_activity(&mut self, batch: &[Activity], fs: &impl Fs) {
         let cursor_call = self.cursor_call();
         for activity in batch {
             self.store.apply(activity);
+            self.note_agent_directory(activity, fs);
         }
 
+        // After the notes above, so an edit in a worktree the agent just entered is inside.
         self.outside.record(batch, fs);
         if let Some(root) = self.store.shown_root()
             && self.outside.announce(root)

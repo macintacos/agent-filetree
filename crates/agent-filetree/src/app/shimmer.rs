@@ -371,9 +371,15 @@ impl App {
     }
 
     fn hands_on(&self, now: SystemTime) -> bool {
+        !self.hands_off_in(now).is_zero()
+    }
+
+    /// How long from `now` until `HANDS_OFF` has passed since the last input; zero once it has.
+    pub(super) fn hands_off_in(&self, now: SystemTime) -> Duration {
         self.shimmer
             .last_input
-            .is_some_and(|input| now.duration_since(input).is_ok_and(|age| age < HANDS_OFF))
+            .and_then(|input| now.duration_since(input).ok())
+            .map_or(Duration::ZERO, |age| HANDS_OFF.saturating_sub(age))
     }
 
     /// Scrolls the newest recent path that has a row into view, unless the preview shows the

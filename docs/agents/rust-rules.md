@@ -46,9 +46,10 @@ and draws each frame.
   path an edit names, up to 2,000 calls each time a session's history loads, and `follow`
   looks for a `.git` in each folder above a new session's directory. When a session starts
   or reaches a new worktree, `follow` also reads a `.git` file and a `commondir` file, and
-  a worktree that joins the project resolves the recorded paths again. The `ponytail:`
-  note on `record` names the move into `follow::forward`'s `spawn_blocking` if it ever
-  stalls the UI.
+  a worktree that joins the project resolves the recorded paths again.
+  `App::note_agent_directory` canonicalizes a call's directory when it differs from the
+  last one, up to once per call of a history that loads. The `ponytail:` note on `record`
+  names the move into `follow::forward`'s `spawn_blocking` if it ever stalls the UI.
 - **Always restore the terminal.** Every exit path, including errors and panics, calls
   `ratatui::try_restore()` so the user's shell gets its normal mode back. Never
   `restore()`, which panics once the pane is gone.

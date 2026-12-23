@@ -1,5 +1,6 @@
 //! The companion's state and how inputs and events change the loop's course.
 
+mod agent_directory;
 mod context;
 mod feed;
 mod folds;
@@ -47,7 +48,7 @@ use std::io;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use agent_filetree::follow::{ConnectionState, Followed};
 use agent_filetree::git_status::GitRead;
@@ -128,6 +129,8 @@ pub struct App {
     outside: outside::OutsideWrites,
     connection: Option<ConnectionState>,
     session: Option<Focused>,
+    /// `None` until a session shows.
+    agent_directory: Option<agent_directory::AgentDirectory>,
     git_requested: bool,
     /// `Some` only while the root is in a repo.
     repo: Option<RepoView>,
@@ -201,6 +204,7 @@ impl App {
             outside: outside::OutsideWrites::default(),
             connection: None,
             session: None,
+            agent_directory: None,
             git_requested: true,
             repo: None,
             context_job: None,
@@ -359,6 +363,15 @@ impl App {
     /// tick.
     pub fn is_animating(&self, now: SystemTime) -> bool {
         self.any_lit(now) || !self.flashed(now).is_empty()
+    }
+
+    /// How long until the loop must turn without being asked: for the next folder due to close,
+    /// or for the tree's due move to the agent's directory; `None` while neither waits.
+    pub fn next_wake(&self, now: SystemTime) -> Option<Duration> {
+        [self.next_collapse(now), self.next_agent_move(now)]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     fn perform(&mut self, action: &Action, count: Option<NonZeroUsize>, fs: &impl Fs) -> Flow {
@@ -1630,10 +1643,10 @@ mod tests {
     }
 
     /// Fails to list `failing` with `error`; lists everything else from `fs`.
-    struct FailingFs<'a> {
-        fs: &'a MemFs,
-        failing: &'a Path,
-        error: io::ErrorKind,
+    pub(super) struct FailingFs<'a> {
+        pub(super) fs: &'a MemFs,
+        pub(super) failing: &'a Path,
+        pub(super) error: io::ErrorKind,
     }
 
     impl Fs for FailingFs<'_> {

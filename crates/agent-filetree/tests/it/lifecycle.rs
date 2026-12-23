@@ -1161,6 +1161,80 @@ fn follows_a_claude_code_panes_session_file() {
 }
 
 #[test]
+fn follows_the_agent_into_the_folder_a_cd_left_it_in() {
+    let mut companion = Companion::start(&["--pane", "test-pane"], &[]);
+    let sandbox = companion.sandbox.path().to_path_buf();
+    let followed = sandbox.join("followed-root");
+    let api = followed.join("services/api");
+    fs::create_dir_all(&api).unwrap();
+    fs::write(followed.join("ROOT_MARK.txt"), "").unwrap();
+    fs::write(api.join("API_MARK.txt"), "").unwrap();
+    let state = sandbox.join("state/agent-filetree");
+    let paths = channel_paths(&state, "test-pane").unwrap();
+    let session = "0123abcd-5678-4ef0-9abc-def012345678";
+    let append = |record: serde_json::Value| {
+        let mut activity = serde_json::json!({
+            "agent": "claude-code",
+            "sessionId": session,
+            "rootSessionId": session,
+        });
+        activity
+            .as_object_mut()
+            .unwrap()
+            .extend(record.as_object().unwrap().clone());
+        let activity: Activity = serde_json::from_value(activity).unwrap();
+        claude::append(
+            &state.join("claude"),
+            &SessionId::try_from(session.to_owned()).unwrap(),
+            &[activity.into()],
+        )
+        .unwrap();
+    };
+    append(serde_json::json!({
+        "callId": "toolu_1",
+        "tool": "Read",
+        "kind": "read",
+        "paths": [followed.join("ROOT_MARK.txt")],
+        "location": followed,
+        "phase": "succeeded",
+        "at": 1,
+    }));
+    fs::create_dir_all(paths.state_file.parent().unwrap()).unwrap();
+    fs::write(
+        &paths.state_file,
+        serde_json::json!({
+            "agent": "claude-code",
+            "pane": "test-pane",
+            "sessionId": session,
+            "rootSessionId": session,
+            "directory": followed,
+            "pid": std::process::id(),
+            "at": 1,
+            "multiplexer": "rex",
+        })
+        .to_string(),
+    )
+    .unwrap();
+    companion.wait_for("ROOT_MARK.txt");
+
+    for (phase, location, at) in [("started", &followed, 2), ("succeeded", &api, 3)] {
+        append(serde_json::json!({
+            "callId": "toolu_2",
+            "tool": "Bash",
+            "kind": "shell",
+            "paths": [],
+            "location": location,
+            "commands": ["cd services/api"],
+            "phase": phase,
+            "at": at,
+        }));
+    }
+
+    // No record names this file, so only a tree rooted at its folder shows it.
+    companion.wait_for("API_MARK.txt");
+}
+
+#[test]
 fn sends_context_to_a_claude_code_panes_session() {
     let mut companion = Companion::start(&["--pane", "test-pane"], &[]);
     let sandbox = companion.sandbox.path().to_path_buf();

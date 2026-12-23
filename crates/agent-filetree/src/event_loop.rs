@@ -92,6 +92,16 @@ impl Workers {
         self.context.show(app.session());
     }
 
+    /// Starts a turn of the loop: takes the tree to the agent's directory when that is due, then
+    /// queues the git read and opens the guards a re-root asked for. Returns whether the tree moved.
+    fn start_turn(&self, app: &mut App) -> bool {
+        let has_moved = app.follow_agent(SystemTime::now(), &RealFs);
+        self.submit_git(app);
+        self.submit_guards(app);
+
+        has_moved
+    }
+
     /// Queues the git read `app` asked for. Outside `submit`, which runs only before a draw,
     /// because a request changes nothing on screen until its read arrives.
     fn submit_git(&self, app: &mut App) {
@@ -113,13 +123,14 @@ impl Workers {
     }
 }
 
-/// Draws `app`, then redraws only when input, an event, an animation frame or a due
-/// auto-collapse asks for it, until one of them asks to quit, a producer in `producers`
-/// fails, or the terminal hangs up mid-draw. Before each draw, `App::advance` brings reveal,
-/// follow and auto-collapse up to the frame's time, then the app's new requests, a reveal's
-/// included, are queued on `workers`; a git read request goes out, and guards are opened
-/// and toggled, at the top of every turn. A yank goes to the terminal as OSC 52, and a
-/// request for its colours as queries, as soon as the input that made it.
+/// Draws `app`, then redraws only when input, an event, an animation frame, a due
+/// auto-collapse or a due move to the agent's directory asks for it, until one of them asks to
+/// quit, a producer in `producers` fails, or the terminal hangs up mid-draw. Before each draw,
+/// `App::advance` brings reveal, follow and auto-collapse up to the frame's time, then the
+/// app's new requests, a reveal's included, are queued on `workers`; at the top of every turn
+/// a due move re-roots the tree, then a git read request goes out, and guards are opened and
+/// toggled. A yank goes to the terminal as OSC 52, and a request for its colours as queries, as
+/// soon as the input that made it.
 pub async fn run(
     terminal: &mut DefaultTerminal,
     app: &mut App,
@@ -135,8 +146,7 @@ pub async fn run(
     // flash or a lit row always gets one more tick to clear it.
     let mut drawn_at = SystemTime::now();
     loop {
-        workers.submit_git(app);
-        workers.submit_guards(app);
+        needs_redraw |= workers.start_turn(app);
         if needs_redraw {
             drawn_at = SystemTime::now();
             app.advance(drawn_at, &RealFs);
@@ -151,7 +161,7 @@ pub async fn run(
             }
             needs_redraw = false;
         }
-        let collapse_in = app.next_collapse(SystemTime::now());
+        let wake_in = app.next_wake(SystemTime::now());
         let flow = tokio::select! {
             input = input.next() => match input {
                 Some(input) => {
@@ -212,7 +222,7 @@ pub async fn run(
                 return Err(failed).context("an event producer failed");
             }
             _ = frame_tick.tick(), if app.is_animating(drawn_at) => Flow::Redraw,
-            () = tokio::time::sleep(collapse_in.unwrap_or_default()), if collapse_in.is_some() => {
+            () = tokio::time::sleep(wake_in.unwrap_or_default()), if wake_in.is_some() => {
                 Flow::Redraw
             }
         };

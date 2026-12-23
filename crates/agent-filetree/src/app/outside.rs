@@ -508,7 +508,7 @@ pub(super) mod tests {
     }
 
     /// The fixture's listings, with `/work/other` a linked worktree of the repository at `ROOT`.
-    fn worktrees_fs() -> MemFs {
+    pub(in crate::app) fn worktrees_fs() -> MemFs {
         let repository = Path::new(ROOT).join(".git");
         let git_dir = repository.join("worktrees/other");
         let mut fs = linked_fs([

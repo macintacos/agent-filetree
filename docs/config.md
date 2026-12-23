@@ -253,10 +253,10 @@ restart.
 ## Edits outside the project
 
 The project is the git worktree that holds the session's directory, or that directory
-itself when it isn't in a git repository. When the session moves to another worktree of
-the same repository, that worktree joins the project, and earlier edits there stop
-counting as outside. The project stays the same when you root the tree elsewhere, and when
-the session moves to another repository.
+itself when it isn't in a git repository. When the agent moves to another worktree of the
+same repository, that worktree joins the project, and earlier edits there stop counting as
+outside. The project stays the same when you root the tree elsewhere, and when the agent
+moves to another repository.
 
 The footer shows "N outside" once the agent's edit tools, such as edit and write, have
 written files outside the project: N is how many files, a subagent's included. An edit
@@ -270,6 +270,34 @@ runs, even when the write happened before the companion opened.
 
 `go` lists the files, and `O` in the feed hides the edits: see
 [keys.md § Jump picker](keys.md#jump-picker) and [keys.md § The feed](keys.md#the-feed).
+
+## Following the agent's directory
+
+The tree starts at the session's folder, then roots itself at each directory the agent
+moves to. Only the session's own agent moves it, never a subagent.
+
+- With Claude Code, the tree follows the working directory: a `cd`, or entering or leaving
+  a worktree, moves it.
+- With OpenCode, the tree follows the working directory of each shell call.
+
+A move waits until five seconds have passed since your last key press, click or wheel
+turn. It also waits while the preview shows, the feed holds the keys, a palette is open,
+or a name search is open or kept. When the agent moves several times meanwhile, the tree
+goes only to the last directory.
+
+Moving the tree doesn't change which edits count as
+[outside the project](#edits-outside-the-project), except that another worktree of the
+same repository joins the project once the agent works there.
+
+Three limits:
+
+- OpenCode has no working directory that a `cd` changes. The tree follows the `workdir`
+  the agent gives a shell call, and returns to the session's folder on a shell call
+  without one.
+- While the tree shows another worktree, `x` guards that worktree's files, but Claude Code
+  enforces only the guards of the worktree its session started in.
+- The companion watches the git folder of the repository it started in. In another
+  repository, a commit can take up to five seconds to show.
 
 ## Jumping to a recent folder
 
@@ -288,8 +316,8 @@ companion ranks its root history, most recent first, kept in
 root history holds the startup root and each folder picked in the picker; `-` does not add
 to it.
 
-A jump moves only the tree, never the agent. Switching OpenCode sessions resets the root
-to that session's folder.
+A jump moves only the tree, never the agent. Switching sessions resets the root to that
+session's folder.
 
 ## Shimmer and auto-collapse
 
