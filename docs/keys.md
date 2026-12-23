@@ -232,8 +232,13 @@ and a broken link. Everything else is grey.
 `I` adds the age of every row, its lines from 44 columns and its size from 52. While a
 call runs on a file, or inside a closed folder, the row that would show an age shows how
 long the call has run instead, as in `14s`, in cyan. A name too long for the pane loses
-its middle, and what doesn't fit beside a whole name goes, counts first. A thin line runs
-beside the rows in the cursor's folder while the companion has the keys.
+its middle, and what doesn't fit beside a whole name goes, counts first.
+
+A faint line runs down from every open folder, beside everything inside it. The line of
+the cursor's folder is stronger while the tree has the keys. While a call runs on a file,
+or inside a closed folder, the line beside that row takes the call's colour. With
+[`theme.glyphs`](config.md#config-keys) set to `text`, or when the terminal doesn't report
+its colours, only the cursor's folder has a line, and it stays grey.
 
 ## A file's peek and page
 

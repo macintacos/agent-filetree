@@ -207,6 +207,9 @@ pub struct Glyphs {
     pub asks: &'static str,
     /// Runs down beside the children of the cursor's folder.
     pub guide: &'static str,
+    /// Runs down beside the children of every other open folder; empty where it could not be
+    /// fainter than `guide`.
+    pub line: &'static str,
     /// A subagent's first line, on its rail in the feed's gutter.
     pub rail_start: &'static str,
     /// Each later line of the subagent's.
@@ -365,6 +368,7 @@ static NERD: Glyphs = Glyphs {
     outside: "\u{f08e}",      // nf-fa-external_link
     asks: "\u{f0f3}",         // nf-fa-bell
     guide: "\u{2502}",        // box drawings light vertical
+    line: "\u{2502}",         // box drawings light vertical
     rail_start: "\u{256d}",   // box drawings light arc down and right
     rail_call: "\u{251c}",    // box drawings light vertical and right
     rail_through: "\u{2502}", // box drawings light vertical
@@ -467,6 +471,7 @@ static PLAIN: Glyphs = Glyphs {
     outside: "\u{2197}",      // north east arrow
     asks: "!",                // exclamation mark
     guide: "\u{2502}",        // box drawings light vertical
+    line: "\u{2502}",         // box drawings light vertical
     rail_start: "\u{256d}",   // box drawings light arc down and right
     rail_call: "\u{251c}",    // box drawings light vertical and right
     rail_through: "\u{2502}", // box drawings light vertical
@@ -544,6 +549,7 @@ static TEXT: Glyphs = Glyphs {
     outside: "!",
     asks: "!",
     guide: "|",
+    line: "",
     rail_start: ",",
     rail_call: "+",
     rail_through: "|",
@@ -716,12 +722,14 @@ pub enum Ink {
     Rest,
     /// Counts, ages and other facts to read only when looked for.
     Quiet,
-    /// Shapes that carry no text, such as a type icon or a guide.
+    /// Shapes that carry no text, such as a type icon or the guide of the cursor's folder.
     Faint,
+    /// The lines beside what the open folders hold. Under 3:1, because the indent says the same.
+    Line,
 }
 
 impl Ink {
-    const ALL: [Self; 3] = [Self::Rest, Self::Quiet, Self::Faint];
+    const ALL: [Self; 4] = [Self::Rest, Self::Quiet, Self::Faint, Self::Line];
 
     /// The least contrast the ink keeps with the ground under it.
     const fn contrast(self) -> f64 {
@@ -729,6 +737,7 @@ impl Ink {
             Self::Rest => 8.0,
             Self::Quiet => MIN_CONTRAST,
             Self::Faint => 3.0,
+            Self::Line => 1.8,
         }
     }
 }
@@ -756,7 +765,7 @@ impl Shades {
         match (self.0, ink) {
             (Some([[plain, ..], ..]), _) => Color::from(plain.inks[ink as usize]),
             (None, Ink::Rest) => Color::Reset,
-            (None, Ink::Quiet | Ink::Faint) => Color::DarkGray,
+            (None, Ink::Quiet | Ink::Faint | Ink::Line) => Color::DarkGray,
         }
     }
 
@@ -837,7 +846,7 @@ struct Shade {
     /// What a search match on it lies on.
     match_patch: Rgb,
     text: Rgb,
-    inks: [Rgb; 3],
+    inks: [Rgb; Ink::ALL.len()],
     slots: [Rgb; 16],
 }
 
@@ -1532,14 +1541,38 @@ mod tests {
     #[test]
     fn each_ground_and_ink_steps_from_the_background_to_the_text() {
         let van_helsing_steps = [
-            (Ground::Plain, 0x0b_0d0f, [0xa7_a8a5, 0x7a_7b7a, 0x5e_5f5e]),
-            (Ground::Hover, 0x1c_1d1f, [0xb3_b4b0, 0x84_8583, 0x67_6968]),
-            (Ground::Band, 0x23_2426, [0xba_bbb7, 0x8b_8c8a, 0x6f_706e]),
+            (
+                Ground::Plain,
+                0x0b_0d0f,
+                [0xa7_a8a5, 0x7a_7b7a, 0x5e_5f5e, 0x3d_3e3f],
+            ),
+            (
+                Ground::Hover,
+                0x1c_1d1f,
+                [0xb3_b4b0, 0x84_8583, 0x67_6968, 0x46_4848],
+            ),
+            (
+                Ground::Band,
+                0x23_2426,
+                [0xba_bbb7, 0x8b_8c8a, 0x6f_706e, 0x4b_4c4c],
+            ),
         ];
         let alucard_steps = [
-            (Ground::Plain, 0xf7_f5f2, [0x4a_4a49, 0x71_706f, 0x8f_8e8d]),
-            (Ground::Hover, 0xe8_e6e3, [0x42_4141, 0x66_6665, 0x82_8180]),
-            (Ground::Band, 0xe1_e0dd, [0x3d_3d3d, 0x64_6363, 0x80_7f7e]),
+            (
+                Ground::Plain,
+                0xf7_f5f2,
+                [0x4a_4a49, 0x71_706f, 0x8f_8e8d, 0xb8_b7b5],
+            ),
+            (
+                Ground::Hover,
+                0xe8_e6e3,
+                [0x42_4141, 0x66_6665, 0x82_8180, 0xae_acaa],
+            ),
+            (
+                Ground::Band,
+                0xe1_e0dd,
+                [0x3d_3d3d, 0x64_6363, 0x80_7f7e, 0xa7_a6a4],
+            ),
         ];
 
         for (terminal, steps) in [
