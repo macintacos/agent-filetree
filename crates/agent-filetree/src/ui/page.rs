@@ -510,6 +510,7 @@ mod tests {
     use ratatui::style::Color;
 
     use super::*;
+    use crate::app::mouse::tests::{click_at, move_to};
     use crate::app::{AppEvent, flow_for_event};
     use crate::test_fs::{self, ROOT};
     use crate::ui::tests::{
@@ -824,9 +825,22 @@ mod tests {
     }
 
     #[test]
-    fn the_pages_header_and_next_file_light_up_under_the_pointer() {
-        use crate::app::mouse::tests::{click_at, move_to};
+    fn a_quick_second_click_leaves_alone_what_the_first_one_uncovered() {
+        let mut app = on_readme(edited());
+        let auto_collapse = app.is_auto_collapse_on();
+        render_sized(&mut app, 34, 30);
 
+        for millis in [0, 100] {
+            click_at(&mut app, (27, 0), millis);
+            let terminal = render_sized(&mut app, 34, 30);
+            assert_eq!(row_text(&terminal, 0).trim_end(), "agent-filetree");
+        }
+
+        assert_eq!(app.is_auto_collapse_on(), auto_collapse);
+    }
+
+    #[test]
+    fn the_pages_header_and_next_file_light_up_under_the_pointer() {
         let mut app = on_readme(edited());
         read_git(&mut app);
         let other = Activity {

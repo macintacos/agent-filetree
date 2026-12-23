@@ -266,8 +266,8 @@ closes it; `d` on a folder opens the page of its whole diff.
 ### The diff and the file
 
 A file git reports changed, or the agent changed since its last commit, opens on its diff,
-and any other file on its own lines. `d` switches the one on screen. The next file the
-cursor lands on picks its own view again.
+and any other file on its own lines. `d` switches the one on screen, and a page stays on
+its line. The next file the cursor lands on picks its own view again.
 
 The diff is what `git diff HEAD` shows, untracked files included. In a peek, and on a page
 narrower than 60 columns, the companion draws it itself: added and deleted lines lie on a

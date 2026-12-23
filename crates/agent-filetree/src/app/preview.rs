@@ -498,8 +498,8 @@ impl App {
         }
     }
 
-    /// Switches the open file between its diff and its lines, or opens the page of the cursor's
-    /// diff when nothing on it is open.
+    /// Switches the open file between its diff and its lines, its page staying on its line, or opens
+    /// the page of the cursor's diff when nothing on it is open.
     fn toggle_diff(&mut self) {
         let is_open = match self.preview.mode {
             Mode::Hidden => false,
@@ -510,6 +510,7 @@ impl App {
             PreviewKind::Diff if is_open => PreviewKind::File,
             PreviewKind::Diff | PreviewKind::File => PreviewKind::Diff,
         };
+        let line = self.page().line_number().filter(|_| self.is_page_shown());
         if !is_open {
             self.enter_page();
         }
@@ -518,6 +519,9 @@ impl App {
             self.show_node(id, Some(kind));
         } else {
             self.preview.clear(kind);
+        }
+        if let Some(line) = line {
+            self.preview.page.land(Landing::Line(line));
         }
     }
 
@@ -1300,6 +1304,25 @@ pub(super) mod tests {
         assert_eq!(diff_request(&mut app), cursor_path(&app));
         press(&mut app, "j");
         assert_eq!(file_request(&mut app), cursor_path(&app));
+    }
+
+    #[test]
+    fn d_keeps_the_pages_line() {
+        let mut app = on_first_file("<CR>d");
+        answer(&mut app, diff_of(&["one", "two", "three"]));
+        app.lay_out_page(34, 10);
+        press(&mut app, "]c");
+        assert_eq!(app.page_line(), NonZeroUsize::new(11));
+
+        press(&mut app, "d");
+        answer(&mut app, lines(100));
+        app.lay_out_page(34, 10);
+        assert_eq!(app.page_line(), NonZeroUsize::new(11));
+
+        press(&mut app, "10jd");
+        answer(&mut app, diff_of(&["one", "two", "three"]));
+        app.lay_out_page(34, 10);
+        assert_eq!(app.page_line(), NonZeroUsize::new(21));
     }
 
     /// Marks the root-relative `names` modified, as a git read would; a git read marks a

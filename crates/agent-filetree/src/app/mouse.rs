@@ -135,7 +135,7 @@ struct LastClick {
     at: SystemTime,
 }
 
-/// A clicked key or item, whose click can take it away and leave something else in its cells.
+/// A clicked control, whose click can take it away and leave something else in its cells.
 #[derive(Debug)]
 struct Spent {
     target: Target,
@@ -612,7 +612,10 @@ impl App {
         };
 
         if let Some((target, cells)) = pressed {
-            if matches!(target, Target::Key(_) | Target::Item(_)) {
+            if matches!(
+                target,
+                Target::Key(_) | Target::Item(_) | Target::Peek | Target::PageHeader
+            ) {
                 self.mouse.spent = Some(Spent {
                     target,
                     cells,
