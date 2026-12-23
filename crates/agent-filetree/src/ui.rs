@@ -762,7 +762,7 @@ mod tests {
         }
     }
 
-    pub(super) const SPACED: &str = "[palette]\nspacing = true\n";
+    pub(super) const SPACING_ON: &str = "[palette]\nspacing = true\n";
 
     /// The fixture app after `keys`.
     pub(super) fn typed(keys: &str) -> App {
@@ -2097,9 +2097,9 @@ mod tests {
 
     #[test]
     fn a_spaced_palette_scrolls_its_last_result_into_view() {
-        let mut help = app_with_config(test_fs::fixture(), SPACED);
+        let mut help = app_with_config(test_fs::fixture(), SPACING_ON);
         press(&mut help, "?G");
-        let mut jump = app_with_ten_folders(SPACED);
+        let mut jump = app_with_ten_folders(SPACING_ON);
         press(&mut jump, &"<Down>".repeat(9));
 
         for (mut app, last) in [(help, " quit "), (jump, "/work/9")] {
@@ -2112,7 +2112,7 @@ mod tests {
 
     #[test]
     fn a_spaced_grep_palette_scrolls_its_last_hit_to_above_the_notice() {
-        let mut app = app_with_full_hits(SPACED);
+        let mut app = app_with_full_hits(SPACING_ON);
         app.set_cursor_band(Some(van_helsing_band()));
         press(&mut app, "G");
 
@@ -2125,7 +2125,7 @@ mod tests {
 
     #[test]
     fn a_spaced_grep_palette_four_rows_tall_shows_hits_above_its_notice() {
-        let mut app = app_with_full_hits(SPACED);
+        let mut app = app_with_full_hits(SPACING_ON);
 
         // The title row and the footer take the other two rows.
         let terminal = render_sized(&mut app, 60, 6);
@@ -2139,8 +2139,8 @@ mod tests {
     #[test]
     fn a_spaced_palettes_results_start_under_its_second_blank_row() {
         for (mut app, first) in [
-            (app_with_full_hits(SPACED), "README.md:1: x"),
-            (app_with_ten_folders(SPACED), "/work/0"),
+            (app_with_full_hits(SPACING_ON), "README.md:1: x"),
+            (app_with_ten_folders(SPACING_ON), "/work/0"),
         ] {
             let terminal = render_sized(&mut app, 60, 12);
 

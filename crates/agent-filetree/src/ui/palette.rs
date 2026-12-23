@@ -108,11 +108,11 @@ mod tests {
 
     use super::*;
     use crate::test_fs;
-    use crate::ui::tests::{SPACED, app_with_config, press, render_sized};
+    use crate::ui::tests::{SPACING_ON, app_with_config, press, render_sized};
 
     #[test]
     fn spacing_puts_a_blank_row_above_and_below_the_filter() {
-        let mut app = app_with_config(test_fs::fixture(), SPACED);
+        let mut app = app_with_config(test_fs::fixture(), SPACING_ON);
         press(&mut app, "?/fold");
 
         let mut terminal = render_sized(&mut app, 60, 12);

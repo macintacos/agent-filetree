@@ -56,7 +56,7 @@ pub struct LineCounts {
 /// `git status --porcelain=v2 -z --branch` output: the branch and each entry, repo-relative.
 #[must_use]
 pub fn parse_status(porcelain: &[u8]) -> (Branch, Vec<(PathBuf, GitStatus)>) {
-    let (mut oid, mut name) = (String::new(), None);
+    let (mut oid, mut branch_name) = (String::new(), None);
     let (mut upstream, mut ahead_behind) = (None, None);
     let mut entries = Vec::new();
     let mut dirty = 0;
@@ -68,7 +68,7 @@ pub fn parse_status(porcelain: &[u8]) -> (Branch, Vec<(PathBuf, GitStatus)>) {
             if let Some(value) = header.strip_prefix("branch.oid ") {
                 oid = value.chars().take(7).collect();
             } else if let Some(value) = header.strip_prefix("branch.head ") {
-                name = Some(value.to_owned());
+                branch_name = Some(value.to_owned());
             } else if let Some(value) = header.strip_prefix("branch.upstream ") {
                 upstream = Some(value.to_owned());
             } else if let Some(value) = header.strip_prefix("branch.ab +")
@@ -100,8 +100,8 @@ pub fn parse_status(porcelain: &[u8]) -> (Branch, Vec<(PathBuf, GitStatus)>) {
         entries.push((path_from(path), status));
     }
 
-    let head = match name {
-        Some(name) if name != "(detached)" => Head::Branch(name),
+    let head = match branch_name {
+        Some(branch_name) if branch_name != "(detached)" => Head::Branch(branch_name),
         _ => Head::Detached(oid),
     };
 
