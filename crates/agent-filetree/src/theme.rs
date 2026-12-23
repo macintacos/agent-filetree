@@ -706,7 +706,7 @@ impl TerminalColours {
 }
 
 /// What a row lies on.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Ground {
     /// The terminal's own background.
     #[default]
@@ -850,36 +850,39 @@ impl Shades {
         )
     }
 
-    /// The diff's tint in `background`, whatever it lies on, else [`Ground::Plain`].
+    /// The step toward the text colour and the diff's tint that `background` shows, or the ground a
+    /// search match in it lies on, each [`Ground::Plain`] where it has none. `None` for any other
+    /// colour, such as a light's.
     #[must_use]
-    pub fn tint_of(&self, background: Color) -> Ground {
-        let has = |tint: &Ground| {
-            [Ground::Plain, Ground::Hover, Ground::Band]
-                .into_iter()
-                .filter_map(|under| self.shade(under, *tint))
-                .any(|shade| Color::from(shade.ground) == background)
+    pub fn layers_of(&self, background: Color) -> Option<(Ground, Ground)> {
+        if background == Color::Reset {
+            return Some((Ground::Plain, Ground::Plain));
+        }
+        let shows = |&(step, tint): &(Ground, Ground)| {
+            self.shade(step, tint).is_some_and(|shade| {
+                [shade.ground, shade.match_patch]
+                    .map(Color::from)
+                    .contains(&background)
+            })
         };
 
-        [Ground::Added, Ground::Removed]
-            .into_iter()
-            .find(has)
-            .unwrap_or_default()
+        [
+            Ground::Plain,
+            Ground::Hover,
+            Ground::Band,
+            Ground::Open,
+            Ground::Menu,
+            Ground::Picked,
+        ]
+        .into_iter()
+        .flat_map(|step| [Ground::Plain, Ground::Added, Ground::Removed].map(|tint| (step, tint)))
+        .find(shows)
     }
 
-    /// The ground that `background` is, or that a search match in `background` lies on; `None` on
-    /// the terminal's own background.
+    /// What `ground` draws in over `under`. `None` while the terminal's colours are unknown.
     #[must_use]
-    pub fn ground_under(&self, background: Color) -> Option<Color> {
-        let Color::Rgb(red, green, blue) = background else {
-            return None;
-        };
-        let plain = self.shade(Ground::Plain, Ground::Plain)?;
-
-        let shades = self.0.as_ref()?.as_flattened().iter();
-        shades
-            .filter(|shade| shade.ground != plain.ground)
-            .find(|shade| [shade.ground, shade.match_patch].contains(&[red, green, blue]))
-            .map(|shade| Color::from(shade.ground))
+    pub fn colour(&self, under: Ground, ground: Ground) -> Option<Rgb> {
+        Some(self.shade(under, ground)?.ground)
     }
 
     fn shade(&self, under: Ground, ground: Ground) -> Option<&Shade> {
@@ -1705,17 +1708,29 @@ mod tests {
     }
 
     #[test]
-    fn a_ground_is_known_by_its_tint_under_any_step() {
-        let shades = Shades::new(&van_helsing());
+    fn a_ground_is_known_by_its_step_and_its_tint() {
+        let tints = [Ground::Plain, Ground::Added, Ground::Removed];
+        let plain = Some((Ground::Plain, Ground::Plain));
 
-        for tint in [Ground::Added, Ground::Removed, Ground::Plain] {
-            for step in [Ground::Plain, Ground::Hover, Ground::Band] {
-                let background = Color::from(laid(&shades, tint, step));
-                assert_eq!(shades.tint_of(background), tint, "{step:?} on {tint:?}");
+        for shades in [van_helsing(), alucard()].map(|terminal| Shades::new(&terminal)) {
+            for tint in tints {
+                for step in Ground::ALL
+                    .into_iter()
+                    .filter(|step| !tints[1..].contains(step))
+                {
+                    let background = laid(&shades, tint, step);
+                    let (known, on) = shades.layers_of(Color::from(background)).unwrap();
+                    // Two steps draw alike on a dark background.
+                    assert_eq!(
+                        (laid(&shades, on, known), on),
+                        (background, tint),
+                        "{step:?}"
+                    );
+                }
             }
+            assert_eq!(shades.layers_of(Color::Reset), plain);
         }
-        assert_eq!(shades.tint_of(Color::Reset), Ground::Plain);
-        assert_eq!(Shades::default().tint_of(Color::Reset), Ground::Plain);
+        assert_eq!(Shades::default().layers_of(Color::Reset), plain);
     }
 
     #[test]

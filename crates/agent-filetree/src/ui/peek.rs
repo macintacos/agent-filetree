@@ -63,6 +63,20 @@ pub(super) fn draw(frame: &mut Frame, app: &App, tree: Rect, now: SystemTime) {
     }
 }
 
+/// The cells of `tree`, the tree's area, that the open peek and its row show in.
+pub(super) fn card(app: &App, tree: Rect) -> Option<Rect> {
+    let (row, lines) = (app.peek_row()?, app.tree_lines());
+    let [top, bottom] = [row, row + 1]
+        .map(|row| saturate(lines.line_of(row).saturating_sub(app.offset())))
+        .map(|line| tree.y.saturating_add(line).min(tree.bottom()));
+
+    Some(Rect {
+        y: top,
+        height: bottom - top,
+        ..tree
+    })
+}
+
 struct PeekView<'a> {
     app: &'a App,
     content: &'a Content,

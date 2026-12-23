@@ -4,6 +4,7 @@
 //! narrow one. A look is also the rung above an open file, where the window has the room. Also the
 //! key that goes to the agent's pane, which a look covers.
 
+use agent_filetree::corners::Rounded;
 use agent_filetree::keymap::Action;
 use agent_filetree::rex::{AgentStatus, Focus, News, Place, Request, Share, Side};
 use ratatui::buffer::Buffer;
@@ -82,13 +83,19 @@ pub(super) struct LookState {
     /// How many columns the last frame had.
     frame_columns: u16,
     /// What the last frame of a look across the window held beside the tree.
-    beside: Option<Buffer>,
+    beside: Option<Beside>,
     /// Where Rex last said the pane sits without a look; `None` outside Rex.
     place: Option<Place>,
     /// The pane's width when it last changed and Rex was asked again, until Rex answers.
     asked_at: Option<u16>,
     /// What the covered agent last reported.
     agent: Option<AgentStatus>,
+}
+
+#[derive(Debug)]
+struct Beside {
+    cells: Buffer,
+    rounded: Vec<Rounded>,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -513,18 +520,26 @@ impl App {
         Some(tree.areas(frame))
     }
 
-    /// Keeps `beside`, what a look across the window shows beside the tree, for the frames between its
-    /// end and the pane's narrowing.
-    pub fn keep_look(&mut self, beside: Buffer) {
-        self.look.beside = Some(beside);
+    /// Keeps `cells`, what a look across the window shows beside the tree, and its round grounds, for
+    /// the frames between its end and the pane's narrowing.
+    pub fn keep_look(&mut self, cells: Buffer) {
+        let shapes = self.rounded.iter().copied();
+        let rounded = shapes
+            .filter(|shape| shape.cells.intersects(cells.area))
+            .collect();
+        self.look.beside = Some(Beside { cells, rounded });
     }
 
-    /// What to show in `area`, beside the tree of a pane that has yet to narrow from its look.
-    pub fn kept_look(&self, area: Rect) -> Option<&Buffer> {
-        self.look
-            .beside
-            .as_ref()
-            .filter(|beside| !self.is_look_open() && beside.area == area)
+    /// Draws what the last look kept into `area` of `buf`, beside the tree of a pane that has yet to
+    /// narrow from it.
+    pub fn show_kept_look(&mut self, area: Rect, buf: &mut Buffer) {
+        if let Some(beside) = &self.look.beside
+            && !self.is_look_open()
+            && beside.cells.area == area
+        {
+            buf.merge(&beside.cells);
+            self.rounded.extend(&beside.rounded);
+        }
     }
 
     /// Moves the look on once the pane is `columns` wide.

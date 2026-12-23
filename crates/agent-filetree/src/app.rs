@@ -81,6 +81,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use agent_filetree::corners::Rounded;
 use agent_filetree::follow::{ConnectionState, Followed};
 use agent_filetree::git_status::GitRead;
 use agent_filetree::grep::Grepped;
@@ -101,6 +102,7 @@ use agent_filetree::watch::Changes;
 use agent_filetree_core::{Agent, Prompted};
 use crossterm::event::{Event, KeyEvent, KeyEventKind};
 use jiff::tz::TimeZone;
+use ratatui::layout::Rect;
 
 /// Leaves the companion.
 pub const QUIT: Action = Action {
@@ -174,6 +176,7 @@ pub struct App {
     focus_source: FocusSource,
     colour_reread: ColourReread,
     colour_output: ColourOutput,
+    rounded: Vec<Rounded>,
     sections: Sections,
     launch: Option<Launch>,
     store: agent_filetree_core::Store,
@@ -299,6 +302,7 @@ impl App {
             focus_source: FocusSource::default(),
             colour_reread: ColourReread::default(),
             colour_output: ColourOutput::default(),
+            rounded: Vec::new(),
             shimmer: shimmer::ShimmerState::new(sections.auto_collapse.enabled),
             cascades: Cascades::default(),
             hands: hands::Hands::default(),
@@ -397,6 +401,38 @@ impl App {
 
     pub fn set_shades(&mut self, shades: &Shades) {
         self.shades = *shades;
+    }
+
+    /// The grounds the last frame drew that have round corners.
+    pub fn rounded(&self) -> &[Rounded] {
+        &self.rounded
+    }
+
+    /// Forgets the last frame's round grounds, for the next frame to record its own.
+    pub fn clear_rounded(&mut self) {
+        self.rounded.clear();
+    }
+
+    pub fn round(&mut self, ground: Rounded) {
+        self.rounded.push(ground);
+    }
+
+    /// Leaves of each round ground that something was just drawn over in `area` what shows above
+    /// and below it.
+    pub fn cover_rounded(&mut self, area: Rect) {
+        for ground in std::mem::take(&mut self.rounded) {
+            let cells = ground.cells;
+            let shown = if cells.intersects(area) {
+                [(cells.y, area.y), (area.bottom(), cells.bottom())]
+            } else {
+                [(cells.y, cells.bottom()), (0, 0)]
+            };
+            for (y, bottom) in shown.into_iter().filter(|(y, bottom)| y < bottom) {
+                let height = bottom - y;
+                let cells = Rect { y, height, ..cells };
+                self.rounded.push(Rounded { cells, ..ground });
+            }
+        }
     }
 
     pub fn colour_output(&self) -> ColourOutput {
