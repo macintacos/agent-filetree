@@ -463,8 +463,9 @@ Each line is one call. From left to right it shows:
 
 - **What happened**, as a glyph: an edit, a new file, a deletion, a read, a search, a
   command, a commit, a push, a failure or a denial.
-- **What it happened to**: the file's name, the command, or a commit's subject. `+2` after
-  a name means the call named two more files.
+- **What it happened to**: the file's name, the command, or a commit's subject. A long
+  name or command loses its middle, a subject its end. `+2` after a name means the call
+  named two more files.
 - **What went wrong**, in red, such as `exit 101`, `guarded` or `denied`. When nothing
   did, the file's folder, cut from the left to fit, or on a subagent's first line on
   screen, the subagent's type.

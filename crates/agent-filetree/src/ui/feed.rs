@@ -17,8 +17,8 @@ use ratatui::widgets::Widget;
 
 use super::command::{CommandName, commit_subject};
 use super::lanes::{Lanes, Rail, most_lanes};
-use super::tree_view::format_age;
-use super::{cut_end, ground, printable};
+use super::tree_view::{ShownName, format_age};
+use super::{cut_end, ground, printable, saturate};
 use crate::app::FeedFilter;
 
 /// The widest age, such as `16m`.
@@ -291,11 +291,12 @@ impl LineView<'_> {
         let trouble_width = trouble
             .as_deref()
             .map_or(0, |trouble| GAP + Span::raw(trouble).width());
-        let name = cut_end(
-            &text.name,
-            room.saturating_sub(trouble_width),
-            glyphs.ellipsis,
-        );
+        let name_room = room.saturating_sub(trouble_width);
+        let name = if text.is_subject {
+            cut_end(&text.name, name_room, glyphs.ellipsis)
+        } else {
+            ShownName::new(&text.name, saturate(name_room), glyphs.ellipsis).text
+        };
         let spare = room.saturating_sub(Span::raw(name.as_str()).width() + GAP);
         let name_style = if self.line.outcome == Outcome::InProgress {
             Style::new().fg(Color::Reset).add_modifier(Modifier::BOLD)
@@ -366,6 +367,8 @@ fn fit_folder(folder: &str, room: usize, ellipsis: &str) -> Option<String> {
 struct CallText {
     /// The path's last part, the command, a commit's subject, or the tool.
     name: String,
+    /// Whether `name` is a commit's subject, prose that reads from its start.
+    is_subject: bool,
     /// The folder of the path `name` comes from, relative to the root when under it; `None` for
     /// the root itself.
     folder: Option<String>,
@@ -377,14 +380,21 @@ impl CallText {
     fn of(line: &FeedLine, root: &Path) -> Self {
         let alone = |name| Self {
             name,
+            is_subject: false,
             folder: None,
             more: 0,
         };
-        let command = if commits(line) && trouble(&line.outcome).is_none() {
-            commit_name(line).or_else(|| command_name(line))
-        } else {
-            command_name(line)
-        };
+        if commits(line)
+            && trouble(&line.outcome).is_none()
+            && let Some(name) = commit_name(line)
+        {
+            return Self {
+                is_subject: true,
+                ..alone(name)
+            };
+        }
+
+        let command = command_name(line);
         let path = shown_paths(line, root)
             .next()
             .map(|path| path.strip_prefix(root).unwrap_or(path));
@@ -393,6 +403,7 @@ impl CallText {
             (Some(command), _) if names_command(line) => alone(command),
             (_, Some(path)) => Self {
                 name: printable(path.file_name().unwrap_or(path.as_os_str())),
+                is_subject: false,
                 folder: path
                     .parent()
                     .filter(|folder| !folder.as_os_str().is_empty())
@@ -1093,20 +1104,20 @@ mod tests {
             (
                 failed("exit code 101"),
                 34,
-                "x cargo test -p orb~  exit 101",
+                "x cargo tes~est auth  exit 101",
             ),
-            (failed("exit code 101"), 28, "x cargo test ~  exit 101"),
+            (failed("exit code 101"), 28, "x cargo ~ auth  exit 101"),
             (
                 failed("No such file or directory"),
                 34,
-                "x cargo test~  No such file or",
+                "x cargo~ auth  No such file or",
             ),
             (
                 failed("No such file or directory"),
                 28,
-                "x cargo t~  No such fil~",
+                "x carg~uth  No such fil~",
             ),
-            (failed(""), 34, "x cargo test -p orbit~  failed"),
+            (failed(""), 34, "x cargo test~test auth  failed"),
         ] {
             let rows = drawn(&[activity], None, (width, 2));
 
@@ -1128,7 +1139,7 @@ mod tests {
             (24, "E session.rs  ~/auth"),
             (23, "E session.rs"),
             (16, "E session.rs"),
-            (15, "E session.~"),
+            (15, "E sess~n.rs"),
         ] {
             let rows = drawn(std::slice::from_ref(&edit), None, (width, 2));
 
@@ -1155,6 +1166,24 @@ mod tests {
         assert_eq!(
             rows[0].trim_end_matches(" 1m").trim_end(),
             "E config.toml  /home/me/.config/tool"
+        );
+    }
+
+    #[test]
+    fn a_long_commit_subject_keeps_its_start() {
+        let commit = Activity {
+            git_action: Some(GitAction::Commit),
+            at: ago(60),
+            ..git(
+                "1",
+                Phase::Succeeded,
+                &["git commit -m 'Document the refresh window'"],
+            )
+        };
+
+        assert_eq!(
+            drawn(&[commit], None, (28, 2)),
+            [format!("{:<25}{:>3}", "C Document the refresh ~", "1m")]
         );
     }
 
@@ -1975,7 +2004,7 @@ mod tests {
         };
 
         assert_eq!(row(16), "E ! notes.md  1m");
-        assert_eq!(row(15), "E ! notes.~  1m");
+        assert_eq!(row(15), "E ! not~.md  1m");
     }
 
     #[test]

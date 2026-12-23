@@ -26,7 +26,8 @@ use ratatui::text::Span;
 use ratatui::widgets::Widget;
 
 use crate::app::{ColumnChoice, FLASH, Marks, RepoView, ShownTouches, ripple_of};
-use crate::ui::tree_view::name::{ShownName, width};
+pub(super) use crate::ui::tree_view::name::ShownName;
+use crate::ui::tree_view::name::width;
 use crate::ui::tree_view::right_end::{Fact, RightEnd};
 use crate::ui::{ground, printable, saturate};
 
