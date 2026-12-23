@@ -1,5 +1,5 @@
 //! The footer: the help key or the kept search, what a page over the pane says of itself, and the
-//! counts, or a notice in their place, and the corner.
+//! counts, or a notice or a hint in their place, and the corner.
 
 use std::time::SystemTime;
 
@@ -14,7 +14,7 @@ use ratatui::text::{Line, Span};
 
 use super::search::{self, PromptLine};
 use super::{corner, cut_end, join, page, saturate};
-use crate::app::{App, HELP, MAX_MARKS, Notice, Target};
+use crate::app::{App, HELP, MAX_MARKS, MENU, Notice, Target};
 
 /// The blank cells after the help key and before the corner's words.
 const GAP: u16 = 2;
@@ -31,8 +31,12 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, row: Rect, now: SystemTime)
         width: row.width.saturating_sub(2),
         ..row
     };
-    let used = if let Some(notice) = app.notice() {
-        frame.render_widget(notice_line(app, notice, beside_icon.width), beside_icon);
+    let news = app
+        .notice()
+        .map(|notice| notice_line(app, notice, beside_icon.width))
+        .or_else(|| menu_hint(app, beside_icon.width));
+    let used = if let Some(news) = news {
+        frame.render_widget(news, beside_icon);
         row.width.saturating_sub(1)
     } else {
         draw_resting(frame, app, row, now)
@@ -171,6 +175,26 @@ fn counts(app: &App, quiet: Style) -> Vec<Span<'static>> {
         .collect()
 }
 
+/// The quicker ways to open the menu that its button opened, without the key where there is none
+/// or no room to name it.
+fn menu_hint(app: &App, width: u16) -> Option<Line<'static>> {
+    if !app.hints_at_menu_shortcuts() {
+        return None;
+    }
+
+    let key = app.keymap().keys(&MENU).first();
+    let text = key
+        .map(|key| {
+            let key = key.label(app.glyphs().enter);
+            format!("right-click or {key} opens it")
+        })
+        .filter(|text| Span::raw(text).width() <= usize::from(width))
+        .unwrap_or_else(|| "right-click opens it too".to_owned());
+    let text = cut_end(&text, usize::from(width), app.glyphs().ellipsis);
+
+    Some(Line::styled(text, app.shades().ink(Ink::Quiet)))
+}
+
 fn notice_line(app: &App, notice: Notice, width: u16) -> Line<'static> {
     let (text, style) = match say(notice) {
         Said::News(text) => (text, Style::new().fg(app.shades().ink(Ink::Quiet))),
@@ -255,14 +279,14 @@ mod tests {
     use agent_filetree::pane_paste::PasteError;
     use agent_filetree::theme::Ink;
     use agent_filetree_core::{Activity, GuardPath, Kind, Phase};
-    use crossterm::event::MouseEventKind;
+    use crossterm::event::{MouseButton, MouseEventKind};
     use ratatui::style::Color;
 
     use super::{Said, say};
     use crate::app::{App, AppEvent, Flow, Notice, flow_for_event};
     use crate::test_fs;
     use crate::ui::tests::{
-        app_with_config, click_at, mouse_at, press, render_sized, row_text, typed,
+        app_with_config, click_at, mouse_at, move_to, press, render_sized, row_text, typed,
         van_helsing_shades,
     };
 
@@ -378,6 +402,57 @@ mod tests {
 
         assert_eq!(footer(&mut app, 28), "copied 2 paths             ^");
         assert_eq!(footer(&mut app, 12), "copied 2 ~ ^");
+    }
+
+    /// The footer once the button of the row the pointer is on has opened its menu.
+    fn after_the_button(app: &mut App, width: u16) -> String {
+        let button = (width - 1, 2);
+        render_sized(app, width, 12);
+        move_to(app, button);
+        render_sized(app, width, 12);
+        click_at(app, button, 0);
+        assert!(app.menu().is_some());
+        footer(app, width)
+    }
+
+    #[test]
+    fn a_menu_its_button_opened_names_the_quicker_ways() {
+        for (config, expected) in [
+            ("", "right-click or m opens it  ^"),
+            (
+                "[keymap]\nmenu = [\"<C-g>\"]\n",
+                "right-click or ^g opens it ^",
+            ),
+            (
+                "[keymap]\nmenu = [\"<C-g>m\"]\n",
+                "right-click opens it too   ^",
+            ),
+            ("[keymap]\nmenu = []\n", "right-click opens it too   ^"),
+        ] {
+            let mut app = app_with_config(test_fs::fixture(), config);
+
+            assert_eq!(after_the_button(&mut app, 28), expected, "{config:?}");
+        }
+    }
+
+    #[test]
+    fn the_hint_stays_as_long_as_the_menu_and_goes_for_good_once_a_quicker_way_was_used() {
+        let mut app = typed("");
+        let hint = after_the_button(&mut app, 28);
+
+        press(&mut app, "jj");
+        assert_eq!(footer(&mut app, 28), hint);
+        press(&mut app, "<Esc>");
+        assert_eq!(footer(&mut app, 28), "?                          ^");
+
+        press(&mut app, "m<Esc>");
+        assert_ne!(after_the_button(&mut app, 28), hint, "after the key");
+
+        let mut app = typed("");
+        render_sized(&mut app, 28, 12);
+        mouse_at(&mut app, MouseEventKind::Down(MouseButton::Right), 3, 4);
+        press(&mut app, "<Esc>");
+        assert_ne!(after_the_button(&mut app, 28), hint, "after a right-click");
     }
 
     #[test]

@@ -24,8 +24,8 @@ use agent_filetree::watch::Watcher;
 use agent_filetree_core::Agent;
 use anyhow::Context;
 use crossterm::event::{self, Event};
-use crossterm::execute;
-use crossterm::terminal::SetTitle;
+use crossterm::terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate, SetTitle};
+use crossterm::{execute, queue};
 use futures_util::{Stream, StreamExt};
 use nix::errno::Errno;
 use nix::unistd::Pid;
@@ -176,8 +176,8 @@ pub async fn run(
             drawn_at = SystemTime::now();
             app.advance(drawn_at, &RealFs);
             workers.submit(app);
-            match terminal.draw(|frame| ui::draw(frame, app, drawn_at)) {
-                Ok(_) => {}
+            match draw(terminal, app, drawn_at) {
+                Ok(()) => {}
                 Err(error) if hung_up(io::stdout()) => {
                     tracing::info!(%error, "terminal gone");
                     return Ok(());
@@ -238,6 +238,16 @@ pub async fn run(
             Flow::Continue => {}
         }
     }
+}
+
+/// Draws a frame that the terminal shows only once it is whole, because a new size wipes the screen
+/// before the frame is laid out.
+fn draw(terminal: &mut DefaultTerminal, app: &mut App, now: SystemTime) -> io::Result<()> {
+    queue!(terminal.backend_mut(), BeginSynchronizedUpdate)?;
+    let drawn = terminal.draw(|frame| ui::draw(frame, app, now)).map(drop);
+    execute!(terminal.backend_mut(), EndSynchronizedUpdate)?;
+
+    drawn
 }
 
 /// Titles the pane with the name of `root`, when that is not the title `shown`.

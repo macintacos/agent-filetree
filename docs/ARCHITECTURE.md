@@ -374,19 +374,21 @@ The binary the user runs in a split beside the OpenCode pane. It connects to the
 reporter's pane socket and to the OpenCode service, feeds the core, and renders the tree
 with ratatui. `src/main.rs` wires a single tokio `select!` loop in `src/event_loop.rs`
 over terminal input, an `AppEvent` channel and a frame tick that runs only while something
-animates. SIGTERM, SIGHUP and the `--parent-pid` watch quit through that channel. Terminal
-input comes from a thread of its own (`event_loop::spawn_input`), because crossterm's read
-spins once the terminal hangs up and would starve that channel. crossterm reads a colour
-reply as key presses, so that thread also passes every event through
-`terminal_colours::ReplyFilter`, which takes those keys out of the input and gives the
-colours they carry, sent on as `AppEvent::TerminalColours` (see Terminal colours below).
-`opencode::follow_session`, following `--service-file` or the default service file,
-reports what it hears through it as `AppEvent::Followed`, wrapping a `follow::Followed`
-from `src/follow.rs`, connection changes included. A new event source adds an `AppEvent`
-variant, spawns its producer into the loop's `JoinSet` holding a `Sender` clone, and maps
-the variant in `flow_for_event`; a producer that fails ends the loop with an error. The
-input thread is the exception: it can't be joined, so it sends to the channel directly.
-The log goes to `${XDG_STATE_HOME:-~/.local/state}/agent-filetree/logs/`.
+animates. The terminal holds its picture while a frame is drawn, because a new size wipes
+the screen before the frame is laid out. SIGTERM, SIGHUP and the `--parent-pid` watch quit
+through that channel. Terminal input comes from a thread of its own
+(`event_loop::spawn_input`), because crossterm's read spins once the terminal hangs up and
+would starve that channel. crossterm reads a colour reply as key presses, so that thread
+also passes every event through `terminal_colours::ReplyFilter`, which takes those keys
+out of the input and gives the colours they carry, sent on as `AppEvent::TerminalColours`
+(see Terminal colours below). `opencode::follow_session`, following `--service-file` or
+the default service file, reports what it hears through it as `AppEvent::Followed`,
+wrapping a `follow::Followed` from `src/follow.rs`, connection changes included. A new
+event source adds an `AppEvent` variant, spawns its producer into the loop's `JoinSet`
+holding a `Sender` clone, and maps the variant in `flow_for_event`; a producer that fails
+ends the loop with an error. The input thread is the exception: it can't be joined, so it
+sends to the channel directly. The log goes to
+`${XDG_STATE_HOME:-~/.local/state}/agent-filetree/logs/`.
 
 `Previewer`, `Searcher`, `Grepper`, `GitReader`, `Recent`, `Paster` and `rex::Link`,
 described below, each own a `Worker` (`src/worker.rs`), one background thread and its job
@@ -485,9 +487,11 @@ cell in a glyph set that has none. `Mouse::text_cell` gives a pointer in a margi
 of text beside it. `Ground::Band` means the cursor or a press and `Ground::Hover` the
 pointer: `App::control_ground` picks one for a control, which `ground::lay_control` also
 makes bold. The cursor's ground is the fainter one while the pane is out of focus, and in
-the tree while another region, a palette or the row's menu has the keys
-(`App::tree_cursor_ground`). The tree view, `src/ui/tree_view.rs`, draws only the rows on
-screen, so a large tree scrolls at the same cost as a small one.
+the tree while another region or a palette has the keys (`App::tree_cursor_ground`). A row
+with its menu open lies on `Ground::Open`, the menu on `Ground::Menu` and the item under
+its cursor on `Ground::Picked`, each a step above the last. Their steps are smaller on a
+light background. The tree view, `src/ui/tree_view.rs`, draws only the rows on screen, so
+a large tree scrolls at the same cost as a small one.
 
 The tree view draws a hue only for what the agent did, and an `Ink` for the rest. For each
 row on screen it gathers a `Subject`, the row with its badge, guard coverage, denial and
@@ -529,7 +533,9 @@ folders above each, for `n` and `N` in `src/app/search.rs` and for `w` and `b` i
 `src/app/changed.rs`. `src/app/menu.rs` holds the row's menu: its items name the actions
 of other modules, and picking one runs it through `app::dispatch`, as its key does.
 `src/ui/menu.rs` draws it beside the row and `App::refresh_rows` closes it when the row
-goes.
+goes. The menu's first frame starts its clock (`App::time_menu`), and `theme::menu_opened`
+says how much of it shows by then. Every item has its target from that first frame.
+`App::menu_button` says which row shows the button for its menu.
 
 `src/app/shimmer.rs` owns the live activity. The event loop calls `App::advance(now)`
 before every frame. While the agent may move the tree, `App::follow_agent` reveals each
@@ -936,19 +942,28 @@ its share of the window's width, whether it is zoomed and whether it has the foc
 loop asks once at start, after focus reporting is on, so a companion opened beside the
 agent draws out of focus at once; a focus change the terminal reports outranks the answer.
 Zooming goes by window, because `rex zoom -b` also focuses the pane and shows its window.
-`Unzoom` first checks that the companion's pane is the one zoomed. `Float` wraps its
-program in a shell that focuses the companion's pane once the program is done, because Rex
-picks the next pane by its place in the layout. While a look is open, the thread reads the
-agent's `program_status` every second (`STATUS_POLL`), and `src/rex/status.rs` picks the
-record to show.
+`Unzoom` first checks that the companion's pane is the one zoomed, and answers with the
+place the pane has after it. `Float` wraps its program in a shell that focuses the
+companion's pane once the program is done, because Rex picks the next pane by its place in
+the layout. While a look is open, the thread reads the agent's `program_status` every
+second (`STATUS_POLL`), and `src/rex/status.rs` picks the record to show.
 
 The look: `src/app/look.rs` binds Space and `ga` and holds the look's stage. Space asks
 where the pane sits, then asks for the zoom, and the look opens on the `Event::Resize`
 that widens the pane; closing asks for the zoom's end and keeps the tree in its column
-until the pane narrows, so no frame shows the tree elsewhere. `App::look_areas` gives
-`ui::draw` the tree's column, the file's place beside it and the row `src/ui/look.rs`
-draws the agent's status in. A pane that narrows by itself, as when Rex focuses another
-pane, closes the look. `run_tui` closes it on the way out, before the focus goes back.
+until the pane narrows, so no frame shows the tree elsewhere. The file stays drawn beside
+it for as long: `App::keep_look` holds the cells of the look's last frame, which
+`src/ui/look.rs` draws again. No resize comes when Rex refuses or has nothing to undo, so
+the place that answers `Unzoom` also ends the wait, unless it says the pane is now only
+part of the window. `App::look_areas` gives `ui::draw` the tree's column, the file's place
+beside it and the row `src/ui/look.rs` draws the agent's status in. A pane that narrows by
+itself, as when Rex focuses another pane, closes the look. `Asked` says who asked: Space
+leaves the keys where they are and falls back to the pane, while the rung above a page
+(`App::climb`) gives the page the keys and does nothing without room. Such a page's
+`Back::BeforeLook` makes going back from it close the look. `App::expander` says what the
+control on an open file does, from the last place Rex gave, which a new width of the pane
+asks for again, and `src/ui/expander.rs` draws that control on a page's header, its frame
+and a peek's last row. `run_tui` closes a look on the way out, before the focus goes back.
 
 Recent folders: `zi` opens the jump picker and queues a `recent::RecentJob::Rank` for the
 library's `recent` worker (`src/recent.rs`). `app/jump.rs` holds the picker's palette and

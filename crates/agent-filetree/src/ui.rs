@@ -4,6 +4,7 @@ mod code;
 mod command;
 mod corner;
 mod excerpt;
+mod expander;
 mod feed;
 mod footer;
 mod grep;
@@ -24,8 +25,9 @@ mod toggles;
 mod trail;
 mod tree_view;
 
+pub(crate) use expander::target as expander_target;
 pub(crate) use feed::shown_paths;
-pub(crate) use tree_view::{ICON_WIDTH, indent};
+pub(crate) use tree_view::{ICON_WIDTH, indent, menu_button_target};
 
 use std::ffi::OsStr;
 use std::path::Path;
@@ -125,8 +127,8 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
         draw_tree(frame, app, rows, now);
     }
     draw_feed(frame, app, feed, now);
-    if let Some(look) = look.filter(|_| app.is_look_open()) {
-        look::draw_line(frame, app, look.line);
+    if let Some(look) = look {
+        look::draw_beside(frame, app, look);
     }
 
     footer::draw(frame, app, footer, now);
@@ -137,7 +139,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
         let line = app.tree_lines().line_of(app.cursor());
         (tree.y + saturate(line.saturating_sub(app.offset())), body)
     };
-    menu::draw(frame, app, row, below);
+    menu::draw(frame, app, row, below, now);
 
     if let Some((cells, ground)) = app.lit_key() {
         ground::lay_control(frame.buffer_mut(), cells, &app.shades(), ground);
@@ -253,9 +255,9 @@ fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
             rows: app.rows(),
             offset: app.offset(),
             lines: app.tree_lines(),
-            peeked: app.peek_row(),
             cursor,
             hovered: app.hovered_row(),
+            menu_button: app.menu_button(),
             glyphs: app.glyphs(),
             now,
             matcher: app.search().matcher(),
@@ -411,6 +413,7 @@ pub(crate) mod tests {
     use agent_filetree::keymap::KeySequence;
     use agent_filetree::preview::PreviewPosition;
     use agent_filetree::recent::{Place, PlaceKind, Ranking};
+    use agent_filetree::rex;
     use agent_filetree::theme::{self, GlyphSet, Ground, Shades, TerminalColours};
     use agent_filetree::tree::Tree;
     use agent_filetree_core::{Activity, GitAction, Kind, Phase};
@@ -451,6 +454,31 @@ pub(crate) mod tests {
         render_after(app, (width, height), Duration::ZERO)
     }
 
+    /// Tells `app` that its pane is at the right of a window with room for more, as Rex does.
+    pub(super) fn locate(app: &mut App) {
+        let share = rex::Share {
+            left: 0.7,
+            width: 0.3,
+        };
+        locate_at(app, share);
+    }
+
+    /// Tells `app` that its pane takes `share` of its window, as Rex does.
+    pub(super) fn locate_at(app: &mut App, share: rex::Share) {
+        let place = rex::Place {
+            window: rex::Window {
+                session: "session:s".into(),
+                id: "window:w".into(),
+            },
+            focus: rex::Focus::Own,
+            has_window_focus: true,
+            is_zoomed: false,
+            share: Some(share),
+        };
+        let news = AppEvent::Rex(rex::News::Place(Some(place)));
+        flow_for_event(app, news, &test_fs::fixture_fs());
+    }
+
     /// As [`render_sized`] at `size`, once `waited` has passed.
     pub(crate) fn render_after(
         app: &mut App,
@@ -479,7 +507,7 @@ pub(crate) mod tests {
         render_pane_after(app, (width, height), Duration::ZERO)
     }
 
-    fn render_pane_after(
+    pub(super) fn render_pane_after(
         app: &mut App,
         size: (u16, u16),
         waited: Duration,
@@ -1299,6 +1327,26 @@ pub(crate) mod tests {
         let coloured = render_pane(&mut app, 34, 12);
         let band = Color::Rgb(0x23, 0x24, 0x26);
         assert_eq!(margins(&coloured, 1), [(); 2].map(|()| whole(band, false)));
+    }
+
+    #[test]
+    fn a_lit_button_reaches_the_edge_of_its_row() {
+        let menu = van_helsing_shades().on(Ground::Menu, Color::Reset);
+        let menu = menu.unwrap().bg.unwrap();
+        for (keys, row) in [("", 3), ("G<CR>", 0)] {
+            let mut app = app_with_glyphs(test_fs::fixture(), GlyphSet::Plain, "");
+            app.set_shades(&van_helsing_shades());
+            press(&mut app, keys);
+            render_pane(&mut app, 34, 12);
+            locate(&mut app);
+            render_pane(&mut app, 34, 12);
+
+            pane_mouse_at(&mut app, MouseEventKind::Moved, 33, row);
+            let terminal = render_pane(&mut app, 34, 12);
+
+            let edge = ("▌".to_owned(), menu, Color::Reset, false);
+            assert_eq!(margins(&terminal, row)[1], edge, "{keys}");
+        }
     }
 
     #[test]

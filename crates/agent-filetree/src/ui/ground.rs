@@ -3,28 +3,32 @@
 use agent_filetree::theme::{self, Glyphs, Ground, Shades};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Modifier};
+use ratatui::style::{Color, Modifier, Style};
 
-/// Lays `ground` under what `area` already holds, in bold on the band, keeping the tint of a
-/// diff's changed line. While the terminal's colours are unknown, the band is reverse video and
-/// the hover ground underlines the text.
+/// Lays `ground` under what `area` already holds, in bold on the band and on a picked item, keeping
+/// the tint of a diff's changed line. While the terminal's colours are unknown, those two are
+/// reverse video, the hover ground underlines the text, and a row with its menu open is bold on a
+/// rule from edge to edge.
 pub(super) fn lay(buf: &mut Buffer, area: Rect, shades: &Shades, ground: Ground) {
     for position in area.positions() {
         let cell = &mut buf[position];
         let under = shades.tint_of(cell.bg);
         match (shades.over(under, ground, cell.fg), ground) {
             (_, Ground::Plain) => return,
-            (Some(style), Ground::Hover | Ground::Added | Ground::Removed) => {
-                cell.set_style(style);
-            }
-            (Some(style), Ground::Band) => {
+            (Some(style), Ground::Band | Ground::Picked) => {
                 cell.set_style(style.add_modifier(Modifier::BOLD));
             }
-            (None, Ground::Added | Ground::Removed) => {}
+            (Some(style), _) => {
+                cell.set_style(style);
+            }
+            (None, Ground::Added | Ground::Removed | Ground::Menu) => {}
+            (None, Ground::Open) => cell.modifier |= Modifier::BOLD | Modifier::UNDERLINED,
             (None, Ground::Hover) if cell.symbol() == " " => {}
             (None, Ground::Hover) => cell.modifier |= Modifier::UNDERLINED,
             // Toggled, so text already in reverse video reads as a gap in the bar.
-            (None, Ground::Band) => cell.modifier ^= theme::CURSOR_ROW.add_modifier,
+            (None, Ground::Band | Ground::Picked) => {
+                cell.modifier ^= theme::CURSOR_ROW.add_modifier;
+            }
         }
     }
 }
@@ -63,6 +67,17 @@ pub(super) fn draw_ends(buf: &mut Buffer, text: Rect, shades: &Shades, glyphs: &
 pub(super) fn lay_control(buf: &mut Buffer, area: Rect, shades: &Shades, ground: Ground) {
     lay(buf, area, shades, ground);
     buf.set_style(area, Modifier::BOLD);
+}
+
+/// Lights a button in `area`, whatever that lies on.
+pub(super) fn light_button(buf: &mut Buffer, area: Rect, shades: &Shades) {
+    let ground = if shades.on(Ground::Plain, Color::Reset).is_some() {
+        Ground::Menu
+    } else {
+        Ground::Picked
+    };
+    buf.set_style(area, Style::new().fg(Color::Reset));
+    lay_control(buf, area, shades, ground);
 }
 
 /// Lays `ground` under what `area` already holds and steps its colours until they read there,

@@ -474,9 +474,10 @@ When your terminal doesn't report its colours, or `NO_COLOR` is set, nothing can
 name turns bold instead, and an underline three letters wide moves along it. A denied
 edit's name is then reversed for its 0.7 seconds.
 
-The companion draws about 30 frames a second while a row is lit, and none otherwise.
-`[shimmer] enabled = false` stops the shimmer, and a denied edit's flash then holds still
-for its 0.7 seconds. A row's running seconds still count.
+The companion draws about 30 frames a second while a row is lit or
+[a row's menu](keys.md#the-menu-for-a-row) opens, and none otherwise.
+`[shimmer] enabled = false` stops the shimmer and shows a menu whole at once, and a denied
+edit's flash then holds still for its 0.7 seconds. A row's running seconds still count.
 
 While [the cursor is the agent's](keys.md#following-the-agents-files), it goes to each
 file the agent reads or changes. A file inside a closed folder is revealed while its call

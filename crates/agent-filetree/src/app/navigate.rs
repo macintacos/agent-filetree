@@ -63,7 +63,7 @@ pub(super) const CLOSE_NODE: Action = Action {
 pub(super) const OPEN: Action = Action {
     name: "open",
     default_keys: &["l"],
-    description: "expand, or peek at the file, then its page",
+    description: "expand, or peek, then page, then window",
 };
 pub(super) const OPEN_PAGE: Action = Action {
     name: "open_page",
@@ -253,10 +253,10 @@ impl App {
     }
 
     /// Expands the folder under the cursor; opens a peek under a file or a symlink, or its page
-    /// when it already has a peek or shows beside the tree. Does nothing on a page.
+    /// when it already has a peek or shows beside the tree. On a page, shows it across the window.
     pub(super) fn open(&mut self, fs: &impl Fs) {
         if self.active_region() == Region::Page {
-            return;
+            return self.climb();
         }
         let Some(id) = self.cursor_node() else { return };
         if self.tree.node(id).kind() == &Kind::Dir {

@@ -18,7 +18,8 @@ pub enum Request {
     Locate,
     /// Fill `Window` with its focused pane, which must be the companion's.
     Zoom(Window),
-    /// Put the window's layout back, if the companion's pane still fills the window.
+    /// Put the window's layout back, if the companion's pane still fills the window; answered with
+    /// [`News::Place`], where that leaves it.
     Unzoom,
     /// Give the agent's pane the focus.
     GoToAgent,
@@ -154,9 +155,13 @@ impl Desk {
                 }
             }
             Request::Unzoom => {
-                if let Err(error) = self.unzoom() {
-                    tracing::warn!(error = format!("{error:#}"), "unzooming the pane failed");
-                }
+                let place = self
+                    .unzoom()
+                    .inspect_err(|error| {
+                        tracing::warn!(error = format!("{error:#}"), "unzooming the pane failed");
+                    })
+                    .ok();
+                self.tell(News::Place(place));
             }
             Request::GoToAgent => {
                 if let Err(error) = self.go_to_agent() {
@@ -217,13 +222,14 @@ impl Desk {
         )
     }
 
-    fn unzoom(&self) -> anyhow::Result<()> {
+    fn unzoom(&self) -> anyhow::Result<Place> {
         let place = self.locate()?;
-        if place.is_zoomed && place.has_window_focus {
-            self.zoom(&place.window, false)?;
+        if !place.is_zoomed || !place.has_window_focus {
+            return Ok(place);
         }
+        self.zoom(&place.window, false)?;
 
-        Ok(())
+        self.locate()
     }
 
     fn go_to_agent(&self) -> anyhow::Result<()> {
@@ -294,7 +300,7 @@ mod tests {
 
     /// A folder holding a fake `rex` that answers `session.view` and `program_status` with the
     /// files `view` and `status` in it, fails when there is no such file, and otherwise adds a
-    /// line with its arguments to `calls`.
+    /// line with its arguments to `calls` and takes `next` for its `view`, if there is one.
     struct FakeRex(tempfile::TempDir);
 
     impl FakeRex {
@@ -302,7 +308,7 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let script = format!(
                 "#!/bin/sh\ncd '{}'\ncase \"$*\" in\n*session.view*) cat view;;\n\
-                 *program_status*) cat status;;\n*) echo \"$*\" >> calls;;\nesac\n",
+                 *program_status*) cat status;;\n*) echo \"$*\" >> calls\n[ ! -e next ] || mv next view;;\nesac\n",
                 dir.path().display()
             );
             fs::write(dir.path().join("rex"), script).unwrap();
@@ -395,6 +401,7 @@ mod tests {
             [
                 News::Place(None),
                 News::ZoomFailed,
+                News::Place(None),
                 News::NoAgentPane,
                 News::Agent(None)
             ]
@@ -437,6 +444,23 @@ mod tests {
                     .iter()
                     .all(|call| call.contains(r#""zoom":false"#))
             );
+        }
+    }
+
+    #[test]
+    fn unzooming_answers_with_where_that_leaves_the_pane() {
+        for (left, is_zoomed) in [(None, false), (Some("block:tree"), true)] {
+            let rex = FakeRex::new();
+            rex.shows_the_tree("block:tree", Some("block:tree"));
+            let window = window_of("window:w", "block:tree", left);
+            rex.answers("next", view("window:w", &[window]));
+
+            let news = rex.run([Request::Unzoom]);
+
+            let [News::Place(Some(place))] = &news[..] else {
+                panic!("{news:?}");
+            };
+            assert_eq!(place.is_zoomed, is_zoomed);
         }
     }
 
