@@ -27,7 +27,7 @@ pub(super) fn followed(app: &mut App, followed: Followed, fs: &impl Fs) -> Flow 
             app.flash_denied(&batch);
 
             if batch.iter().any(changes_git) {
-                app.request_git();
+                app.expect_git_change();
             }
 
             let folders = batch
@@ -288,11 +288,11 @@ mod tests {
     }
 
     #[test]
-    fn a_write_or_a_commit_asks_for_git_and_a_read_does_not() {
+    fn a_write_or_a_commit_may_change_git_and_a_read_does_not() {
         let mut app = app();
         app.take_git_request();
 
-        for (kind, phase, asks) in [
+        for (kind, phase, changes) in [
             (Kind::Read, Phase::Succeeded, false),
             (Kind::Write, Phase::Started, false),
             (Kind::Write, Phase::Succeeded, true),
@@ -301,7 +301,11 @@ mod tests {
         ] {
             follow(&mut app, Followed::Activity(vec![activity(kind, phase)]));
 
-            assert_eq!(app.take_git_request().is_some(), asks, "{kind:?} {phase:?}");
+            assert_eq!(
+                app.take_expected_git_change(),
+                changes,
+                "{kind:?} {phase:?}"
+            );
         }
     }
 

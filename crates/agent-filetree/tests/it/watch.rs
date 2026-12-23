@@ -341,6 +341,33 @@ fn a_native_watcher_asks_for_a_rescan_with_no_file_changed() {
 }
 
 #[test]
+fn a_whole_work_tree_is_seen_only_from_its_top_and_on_fsevents() {
+    let (_dir, holder) = canonical_tempdir();
+    let repo = holder.join("repo");
+    fs::create_dir_all(repo.join("src")).unwrap();
+    two_commits(&repo);
+    let worktree = add_worktree(&repo, &holder);
+    let plain = holder.join("plain");
+    fs::create_dir(&plain).unwrap();
+
+    let sees = |backend, root: &Path| {
+        let (mut watcher, _changes) = Watcher::spawn(backend, Instant::now);
+        watcher.set_folders(root, BTreeSet::new());
+        watcher.sees_work_tree()
+    };
+    for (root, is_whole) in [
+        (&repo, true),
+        (&worktree, true),
+        (&plain, true),
+        (&repo.join("src"), false),
+    ] {
+        let expected = is_whole && cfg!(target_os = "macos");
+        assert_eq!(sees(Backend::Native, root), expected, "{}", root.display());
+        assert!(!sees(Backend::Polling, root), "{}", root.display());
+    }
+}
+
+#[test]
 fn git_dir_finds_dot_git_above_the_root() {
     let repo = fixture_repo();
     let root = fs::canonicalize(repo.path()).unwrap();

@@ -413,17 +413,13 @@ Moving the tree doesn't change which edits count as
 [outside the project](#edits-outside-the-project), except that another worktree of the
 same repository joins the project once the agent works there.
 
-Three limits:
+Two limits:
 
 - OpenCode has no working directory that a `cd` changes. The tree follows the `workdir`
   the agent gives a shell call, and returns to the session's folder on a shell call
   without one.
 - While the tree shows another worktree, `x` guards that worktree's files, but Claude Code
   enforces only the guards of the worktree its session started in.
-- While the tree shows a worktree other than the one the companion started in, of the same
-  repository or of another, a commit made outside the agent can take up to five seconds to
-  show, because the companion watches the git folder of only its starting worktree. A
-  commit the agent makes shows at once.
 
 ## Jumping to a recent folder
 

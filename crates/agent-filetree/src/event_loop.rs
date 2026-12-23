@@ -9,7 +9,7 @@ use agent_filetree::claude::{self, context::ContextFile};
 use agent_filetree::commits;
 use agent_filetree::corners::Corners;
 use agent_filetree::follow::Followed;
-use agent_filetree::git_status::GitReader;
+use agent_filetree::git_status::{Attention, GitReader};
 use agent_filetree::grep::{Grepper, Progress};
 use agent_filetree::guards;
 use agent_filetree::launch::Launcher;
@@ -117,7 +117,7 @@ impl Workers {
 
     /// Starts a turn of the loop: takes the tree to the agent's directory when that is due, then
     /// queues the git read and opens the guards a re-root asked for. Returns whether the tree moved.
-    fn start_turn(&self, app: &mut App) -> bool {
+    fn start_turn(&mut self, app: &mut App) -> bool {
         let has_moved = app.make_agent_move(SystemTime::now(), &RealFs);
         self.submit_git(app);
         self.submit_guards(app);
@@ -125,11 +125,23 @@ impl Workers {
         has_moved
     }
 
-    /// Queues the git read `app` asked for. Outside `submit`, which runs only before a draw,
-    /// because a request changes nothing on screen until its read arrives.
-    fn submit_git(&self, app: &mut App) {
+    /// Queues the git read `app` asked for, or, after an agent's call, only makes sure of a poll
+    /// when the watcher reports each file the call changed. Outside `submit`, which runs only
+    /// before a draw, because a request changes nothing on screen until its read arrives.
+    fn submit_git(&mut self, app: &mut App) {
+        let is_watched = self.watcher.sees_work_tree();
+        self.git.attend(Attention {
+            is_focused: !app.is_focus_elsewhere(),
+            is_watched,
+        });
+
+        let is_change_expected = app.take_expected_git_change();
         if let Some(root) = app.take_git_request() {
             self.git.submit(root);
+        } else if is_change_expected && is_watched {
+            self.git.expect_change();
+        } else if is_change_expected {
+            self.git.submit(app.root().to_path_buf());
         }
     }
 

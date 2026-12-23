@@ -192,7 +192,7 @@ pub struct App {
     /// The shown session's newest prompt that named files, until the next `App::advance`.
     prompted: Option<Prompted>,
     references: references::References,
-    git_requested: bool,
+    git_need: GitNeed,
     /// `Some` only while the root is in a repo.
     repo: Option<RepoView>,
     /// What `App::main_checkout` returns while `repo` is `Some`.
@@ -247,6 +247,29 @@ enum FocusSource {
     Start,
     /// The terminal, which reports every change.
     Terminal,
+}
+
+/// Why git may have to be read again, the weaker reason first.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum GitNeed {
+    #[default]
+    None,
+    /// A call ended that may have changed what git reports.
+    CallEnded,
+    /// Something git reports changed, or the root did.
+    Read,
+}
+
+impl GitNeed {
+    /// Clears this and returns whether it was `need`.
+    fn take_if(&mut self, need: Self) -> bool {
+        let is_it = *self == need;
+        if is_it {
+            *self = Self::None;
+        }
+
+        is_it
+    }
 }
 
 /// Whether keys reach the companion's pane or another one, such as the agent's.
@@ -317,7 +340,7 @@ impl App {
             agent_directory: None,
             prompted: None,
             references: references::References::default(),
-            git_requested: true,
+            git_need: GitNeed::Read,
             repo: None,
             main_checkout: None,
             context_job: None,
@@ -343,11 +366,23 @@ impl App {
 
     /// The root to read git status for, once per request.
     pub fn take_git_request(&mut self) -> Option<PathBuf> {
-        std::mem::take(&mut self.git_requested).then(|| self.root().to_path_buf())
+        self.git_need
+            .take_if(GitNeed::Read)
+            .then(|| self.root().to_path_buf())
     }
 
     fn request_git(&mut self) {
-        self.git_requested = true;
+        self.git_need = GitNeed::Read;
+    }
+
+    /// Notes that a call ended that may have changed what git reports.
+    fn expect_git_change(&mut self) {
+        self.git_need = self.git_need.max(GitNeed::CallEnded);
+    }
+
+    /// Whether such a call ended since the last read was asked for, once per call.
+    pub fn take_expected_git_change(&mut self) -> bool {
+        self.git_need.take_if(GitNeed::CallEnded)
     }
 
     /// The root's branch and line counts; `None` outside a repo or before the first read.
@@ -539,7 +574,12 @@ impl App {
     /// Whether to keep asking for the colours: no focus gain will, and no key can cross the
     /// replies.
     pub fn polls_colours(&self) -> bool {
-        self.colour_reread != ColourReread::Never && self.pane_focus == PaneFocus::Unfocused
+        self.colour_reread != ColourReread::Never && self.is_focus_elsewhere()
+    }
+
+    /// Whether the terminal said that another pane has the keys.
+    pub fn is_focus_elsewhere(&self) -> bool {
+        self.pane_focus == PaneFocus::Unfocused
     }
 
     /// Queues a request for the terminal's colours, unless re-reading is off.

@@ -911,18 +911,25 @@ keeps the entries under the root and gives each folder its strongest entry's sta
 `status_rank`; ignored entries don't roll up, and nothing is pushed down into a wholly
 untracked folder. A folder whose contents are all ignored, but which no pattern names,
 isn't marked as a whole; each file in it is. `GitReader` is one thread: it coalesces a
-burst of requests into one read of the newest root, and polls every 5 s (`GIT_POLL` in
-`main.rs`), sending a polled read only when it changed. Results come back as
-`AppEvent::GitRead` tagged with the root they read, and `app/git.rs` drops one for another
-root and ignores one that matches what is already shown. Reads are asked for at startup,
-on a re-root, on outside changes, a `Gap` or a git rescan, and when a write, shell or git
-Activity ends; the event loop submits a raised request at the top of each turn. In a repo,
-the header shows the branch or detached short commit, `⇡N ⇣N` ahead and behind and
-`N changed`, its hint adds the shown family's newest git or gh call, such as
-`committed 16m ago`, and, when `[tree] columns` lists `git`, the tree view ends a changed
-file's row, and a closed folder's, with its line counts. Outside a repo all of these hide.
-`App::main_checkout` names the project by its main checkout's folder when the root is in a
-linked worktree.
+burst of requests into one read of the newest root, and sends a polled read only when it
+changed. `src/git_status/pace.rs` says when it reads. A change after a quiet time is read
+at once. In a burst, reading rests until it has taken no more than a fifth of the time, or
+a twentieth while the pane is out of focus. The poll is for changes no event tells of. It
+starts at 5 s (`GIT_POLL` in `main.rs`) and doubles each time it finds nothing, up to 30 s
+with the focus and 5 minutes without, and getting the focus catches up at once. While the
+focused pane's root is a folder inside its work tree, or the watcher is not FSEvents, the
+poll stays at 5 s, because `Watcher::sees_work_tree` says that a change can go unseen.
+Results come back as `AppEvent::GitRead` tagged with the root they read, and `app/git.rs`
+drops one for another root and ignores one that matches what is already shown. Reads are
+asked for at startup, on a re-root, on outside changes, a `Gap` or a git rescan; the event
+loop submits a raised request at the top of each turn. When a write, shell or git Activity
+ends, it brings the next poll forward to 5 s, in case an event was lost, or reads at once
+when the watcher does not see the whole work tree. In a repo, the header shows the branch
+or detached short commit, `⇡N ⇣N` ahead and behind and `N changed`, its hint adds the
+shown family's newest git or gh call, such as `committed 16m ago`, and, when
+`[tree] columns` lists `git`, the tree view ends a changed file's row, and a closed
+folder's, with its line counts. Outside a repo all of these hide. `App::main_checkout`
+names the project by its main checkout's folder when the root is in a linked worktree.
 
 `src/app/git.rs` also owns the `[branch_row]` section. `App::shown_upstream` returns the
 upstream's name when the `upstream` key is on, and the header's hint draws it after the

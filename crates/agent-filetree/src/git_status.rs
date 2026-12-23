@@ -5,11 +5,16 @@ use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::time::Duration;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::time::{Duration, Instant};
 
 use crate::tree::{GitStatus, looks_binary, status_rank};
 use crate::worker::Worker;
+
+mod pace;
+
+pub use pace::Attention;
+use pace::Pace;
 
 /// The most untracked files a read counts the lines of; past it none is counted, since part of
 /// a folder's sum would read as the whole.
@@ -390,64 +395,136 @@ pub struct GitRead {
     pub repo: Option<Repo>,
 }
 
-/// One background thread that reads the newest submitted root, and again every `poll`.
-/// Dropping it joins the thread.
+/// What the reader is told.
+#[derive(Debug)]
+enum Told {
+    /// Read this root.
+    Read(PathBuf),
+    /// Something may have changed that no event told of.
+    ExpectChange,
+    Attend(Attention),
+}
+
+/// One background thread that reads the newest submitted root, as soon as [`Pace`] allows, and
+/// polls it. Dropping it joins the thread.
 #[derive(Debug)]
 pub struct GitReader {
-    worker: Worker<PathBuf>,
+    worker: Worker<Told>,
+    attention: Attention,
 }
 
 impl GitReader {
-    /// Starts the thread; each read it sends arrives on the returned receiver.
+    /// Starts the thread, which polls every `poll` until it hears that it may poll less; each read
+    /// it sends arrives on the returned receiver.
     #[must_use]
-    pub fn spawn(poll: Duration, git: GitRunner) -> (GitReader, Receiver<GitRead>) {
+    pub fn spawn(
+        poll: Duration,
+        git: GitRunner,
+        clock: impl Fn() -> Instant + Send + 'static,
+    ) -> (GitReader, Receiver<GitRead>) {
         let (results, reads) = mpsc::channel();
+        let attention = Attention {
+            is_focused: true,
+            is_watched: false,
+        };
+        let pace = Pace::new(poll, attention, clock());
 
-        // ponytail: reads the whole repo per burst and per poll; `--ignored` bypasses the
-        // untracked cache, so read ignored entries less often if a large repo lags.
-        let worker = Worker::spawn(move |queue: Receiver<PathBuf>, _shutdown| {
-            // Ignores the token: a root still queued on drop is read.
-            let mut current_root: Option<PathBuf> = None;
-            let mut last_sent: Option<Option<Repo>> = None;
-            loop {
-                let requested = match queue.recv_timeout(poll) {
-                    Ok(root) => {
-                        current_root = Some(queue.try_iter().last().unwrap_or(root));
-                        true
-                    }
-                    Err(RecvTimeoutError::Timeout) => false,
-                    Err(RecvTimeoutError::Disconnected) => return,
-                };
-                let Some(root) = &current_root else {
-                    continue;
-                };
-                let repo = match read(root, git) {
-                    Ok(repo) => repo,
-                    Err(error) => {
-                        tracing::warn!(%error, root = %root.display(), "reading git status");
-                        continue;
-                    }
-                };
-                if !requested && last_sent.as_ref() == Some(&repo) {
-                    continue;
-                }
-                last_sent = Some(repo.clone());
-                let read = GitRead {
-                    root: root.clone(),
-                    repo,
-                };
-                if results.send(read).is_err() {
-                    return;
-                }
-            }
+        // The token is ignored: the queue closes right after it is cancelled.
+        let worker = Worker::spawn(move |queue, _shutdown| {
+            read_when_due(&queue, &results, git, pace, clock);
         });
 
-        (GitReader { worker }, reads)
+        (GitReader { worker, attention }, reads)
     }
 
     /// Asks for a read of `root`; a burst of requests coalesces into one read.
     pub fn submit(&self, root: PathBuf) {
-        self.worker.submit(root);
+        self.worker.submit(Told::Read(root));
+    }
+
+    /// Polls soon, because something may have changed without an event.
+    pub fn expect_change(&self) {
+        self.worker.submit(Told::ExpectChange);
+    }
+
+    /// Paces the reads for `attention`; cheap to call when it is unchanged.
+    pub fn attend(&mut self, attention: Attention) {
+        if self.attention != attention {
+            self.attention = attention;
+            self.worker.submit(Told::Attend(attention));
+        }
+    }
+}
+
+/// Reads the newest root in `queue` each time `pace` says so and sends what it finds, a poll's only
+/// when it changed, until `queue` closes.
+// ponytail: `--ignored` bypasses git's untracked cache, so read ignored entries less often if a
+// large repo lags.
+fn read_when_due(
+    queue: &Receiver<Told>,
+    results: &Sender<GitRead>,
+    git: GitRunner,
+    mut pace: Pace,
+    clock: impl Fn() -> Instant,
+) {
+    let mut root: Option<PathBuf> = None;
+    let mut is_asked = false;
+    let mut last_sent: Option<Option<Repo>> = None;
+    loop {
+        let told = if root.is_some() {
+            let due = pace.next_read(is_asked);
+            queue.recv_timeout(due.saturating_duration_since(clock()))
+        } else {
+            queue.recv().map_err(RecvTimeoutError::from)
+        };
+        match told {
+            Ok(Told::Read(asked)) => {
+                if root.as_ref() != Some(&asked) {
+                    pace.start_over();
+                    root = Some(asked);
+                }
+                is_asked = true;
+                continue;
+            }
+            Ok(Told::ExpectChange) => {
+                pace.expect_change(clock());
+                continue;
+            }
+            Ok(Told::Attend(attention)) => {
+                pace.attend(attention);
+                continue;
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
+        let Some(root) = &root else {
+            continue;
+        };
+
+        let started = clock();
+        let found = read(root, git);
+        let is_news = is_asked || found.as_ref().ok() != last_sent.as_ref();
+        pace.note_read(started, clock(), is_news);
+        is_asked = false;
+
+        let repo = match found {
+            Ok(repo) => repo,
+            Err(error) => {
+                tracing::warn!(%error, root = %root.display(), "reading git status");
+                continue;
+            }
+        };
+        if !is_news {
+            continue;
+        }
+        last_sent = Some(repo.clone());
+        let read = GitRead {
+            root: root.clone(),
+            repo,
+        };
+        if results.send(read).is_err() {
+            return;
+        }
     }
 }
 

@@ -58,7 +58,8 @@ use crate::cli::{Cli, Command};
 /// How long after one file is read another waits for the cursor to rest, so a held key reads only
 /// the first and the last.
 const PREVIEW_PAUSE: Duration = Duration::from_millis(100);
-/// How often git status is read again with no request; the backstop for missed changes.
+/// How often git status is read again with no request, at the most; the backstop for missed
+/// changes.
 const GIT_POLL: Duration = Duration::from_secs(5);
 /// How long `OpenCode` context sends rest before the latest goes out; each one adds a session
 /// history item.
@@ -485,7 +486,7 @@ fn restore_terminal(mut terminal: DefaultTerminal, corners: Option<Corners>) {
 
 /// Starts the git worker and forwards its reads into the loop's events.
 fn spawn_git_reader(producers: &mut JoinSet<()>, events: mpsc::Sender<AppEvent>) -> GitReader {
-    let (git, reads) = GitReader::spawn(GIT_POLL, commits::run_git);
+    let (git, reads) = GitReader::spawn(GIT_POLL, commits::run_git, Instant::now);
     producers.spawn_blocking(event_loop::forward(reads, events, AppEvent::GitRead));
 
     git

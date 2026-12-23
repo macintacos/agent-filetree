@@ -171,6 +171,8 @@ pub struct Watcher {
     batcher: Option<JoinHandle<()>>,
     /// The root's, shared with the batcher.
     git_dirs: Arc<Mutex<Option<GitDirs>>>,
+    /// The root is the top of its work tree, or in none.
+    is_root_whole: bool,
     root: Option<PathBuf>,
     folders: BTreeSet<PathBuf>,
 }
@@ -205,6 +207,7 @@ impl Watcher {
             running: Some(Running { source, raw }),
             batcher: Some(batcher),
             git_dirs,
+            is_root_whole: false,
             root: None,
             folders: BTreeSet::new(),
         };
@@ -270,6 +273,7 @@ impl Watcher {
     /// Moves the watch from the git dirs of the last root to those of `root`.
     fn watch_git_dirs(&mut self, root: &Path) {
         let git_dirs = GitDirs::of(root, &RealFs);
+        self.is_root_whole = git_dirs.is_none() || RealFs.canonicalize(&root.join(".git")).is_ok();
         let old = std::mem::replace(&mut *lock(&self.git_dirs), git_dirs.clone());
         if old == git_dirs {
             return;
@@ -291,6 +295,13 @@ impl Watcher {
                 return;
             }
         }
+    }
+
+    /// Whether every file of the root's work tree is watched, not only the folders that show, and
+    /// not only those below a root inside it.
+    #[must_use]
+    pub fn sees_work_tree(&self) -> bool {
+        self.is_root_whole && self.is_recursive()
     }
 
     /// Whether one watch on the root covers every folder below it.
