@@ -63,7 +63,8 @@ pub struct Family {
 /// A family's newest succeeded records, and the badges of those that left them.
 #[derive(Debug, Default)]
 struct Marks {
-    /// At most [`MARKS`] records in `at` order, ties in arrival order.
+    /// At most [`MARKS`] records in `at` order, ties in the order last delivered, none held
+    /// twice.
     window: VecDeque<Activity>,
     /// The badges folded from every record that left `window` or arrived before it.
     settled: BTreeMap<PathBuf, FileBadge>,
@@ -72,24 +73,33 @@ struct Marks {
 /// Where [`Marks::place`] put a record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Placed {
-    /// Already in the window; nothing changed.
+    /// Already in the window, last among the records of its time; nothing changed.
     Repeat,
     /// After every record in the window.
     Newest,
-    /// Inside the window, before a newer record.
+    /// Inside the window before a newer record, or moved within it; the badges need a refold.
     Late,
     /// Older than a full window, so folded straight into `settled`.
     BeforeWindow,
 }
 
 impl Marks {
-    /// Inserts `activity` in `at` order unless it is a repeat, moving the oldest record into
-    /// `settled` past [`MARKS`].
+    /// Inserts `activity` in `at` order, moving the oldest record into `settled` past
+    /// [`MARKS`]. A record already held moves last among those of its time instead, so a step
+    /// its call ran again counts where it last ran, and replaying every record of that time
+    /// restores the same order.
     fn place(&mut self, activity: &Activity) -> Placed {
         let same_at = self.window.partition_point(|mark| mark.at < activity.at);
         let end = self.window.partition_point(|mark| mark.at <= activity.at);
-        if self.window.range(same_at..end).any(|mark| mark == activity) {
-            return Placed::Repeat;
+        if let Some(held_index) =
+            (same_at..end).find(|&index| redelivers(&self.window[index], activity))
+        {
+            if held_index + 1 == end {
+                return Placed::Repeat;
+            }
+
+            self.window.make_contiguous()[held_index..end].rotate_left(1);
+            return Placed::Late;
         }
 
         if end == 0 && self.window.len() == MARKS {
@@ -121,6 +131,20 @@ impl Marks {
 
         badges
     }
+}
+
+/// Whether `again` delivers `held` again. A commit's files are looked up on each delivery, so
+/// one whose lookup failed this time still matches.
+fn redelivers(held: &Activity, again: &Activity) -> bool {
+    let unread_commit = again.git_action == Some(GitAction::Commit) && again.paths.is_empty();
+
+    held == again
+        || unread_commit
+            && *held
+                == Activity {
+                    paths: held.paths.clone(),
+                    ..again.clone()
+                }
 }
 
 /// The one mark a file keeps for what the family did to it. A read never replaces another
@@ -249,7 +273,7 @@ impl Store {
     /// Records may arrive out of time order: a succeeded record older than one already folded
     /// refolds its family's badges in time order, within the newest `MARKS` succeeded
     /// records. A new feed line still goes to the back, so the feed keeps the order calls are
-    /// first seen. Folding a call's records again, in order, changes nothing, so history the
+    /// first seen. Folding a family's records again, in order, changes nothing, so history the
     /// store already holds can be replayed.
     pub fn apply(&mut self, activity: &Activity) {
         let root = &activity.root_session_id;
@@ -524,8 +548,9 @@ impl Family {
         }
     }
 
-    /// Folds a succeeded record into the badges. A record older than the newest mark refolds
-    /// every mark in time order; a record already marked changes nothing.
+    /// Folds a succeeded record into the badges. A record older than the newest mark, or one
+    /// that moves a mark already held, refolds every mark in time order; one already marked
+    /// last among its time's records changes nothing.
     fn mark(&mut self, activity: &Activity) {
         if activity.phase != Phase::Succeeded {
             return;

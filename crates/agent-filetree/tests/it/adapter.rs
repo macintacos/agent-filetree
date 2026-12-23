@@ -444,6 +444,19 @@ fn a_zero_exit_proves_only_the_trailing_and_chain() {
 }
 
 #[test]
+fn a_shell_call_that_repeats_a_step_badges_its_file_by_the_last_one() {
+    let activity = shell_call("rm a && touch a && rm a", SANDBOX, "", Some(0));
+
+    let mut store = Store::default();
+    for activity in &activity {
+        store.apply(activity);
+    }
+
+    let family = store.family("ses_shell").unwrap();
+    assert_eq!(family.badges[&sandbox("a")].badge, Badge::Deleted);
+}
+
+#[test]
 fn a_failed_exit_keeps_only_proven_commits() {
     let table: [(&str, &str, Option<i64>, Vec<Outcome>); 5] = [
         (

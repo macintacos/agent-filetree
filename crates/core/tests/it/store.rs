@@ -1033,6 +1033,10 @@ fn folding_history_again_changes_nothing() {
         ..record("r", "rb", Phase::Started)
     };
     let write_c = started_write("r", "wc", "/w/c", 26);
+    let step_on_e = |write_kind| Activity {
+        call_id: "steps".into(),
+        ..written(write_kind, &["/w/e"], 28)
+    };
     let history = [
         write("/w/a", 5),
         commit(&["/w/a"], 10),
@@ -1049,6 +1053,9 @@ fn folding_history_again_changes_nothing() {
             at: 27,
             ..write_c
         },
+        step_on_e(WriteKind::Deleted),
+        step_on_e(WriteKind::Created),
+        step_on_e(WriteKind::Deleted),
         Activity {
             paths: paths(&["/w/d"]),
             at: 30,
@@ -1350,7 +1357,11 @@ fn a_line_carries_the_badge_its_call_leaves_on_a_file() {
         ),
         (vec![started.clone(), created.clone()], Some(Badge::Created)),
         (vec![created.clone(), started.clone()], Some(Badge::Created)),
-        (vec![deleted, started.clone()], Some(Badge::Deleted)),
+        (vec![deleted.clone(), started.clone()], Some(Badge::Deleted)),
+        (
+            vec![deleted.clone(), created.clone(), deleted],
+            Some(Badge::Deleted),
+        ),
         (vec![created, committed], Some(Badge::Committed)),
         (commit_and_push_call(1).to_vec(), Some(Badge::Pushed)),
         (vec![started.clone(), end(Phase::Failed)], None),
@@ -1536,5 +1547,61 @@ fn badges_from_interleaved_records_match_the_in_order_fold() {
     assert_eq!(
         family(&fold(&interleaved)).badges,
         family(&fold(&in_order)).badges
+    );
+}
+
+#[test]
+fn a_late_call_that_repeats_a_step_folds_before_newer_records() {
+    let edited = Activity {
+        call_id: commit(&["/w/a"], 10).call_id,
+        ..write("/w/a", 10)
+    };
+
+    let store = fold(&[
+        push(20),
+        commit(&["/w/a"], 10),
+        edited,
+        commit(&["/w/a"], 10),
+    ]);
+
+    assert_eq!(
+        family(&store).badges[&PathBuf::from("/w/a")],
+        badge(Badge::Pushed, 20)
+    );
+}
+
+#[test]
+fn a_replayed_commit_whose_files_are_unreadable_keeps_its_badge() {
+    let committed = commit(&["/w/a"], 10);
+    let edited = Activity {
+        call_id: committed.call_id.clone(),
+        ..write("/w/a", 10)
+    };
+    let unreadable = Activity {
+        paths: Vec::new(),
+        ..committed.clone()
+    };
+
+    let store = fold(&[edited.clone(), committed, edited, unreadable]);
+
+    assert_eq!(
+        family(&store).badges[&PathBuf::from("/w/a")],
+        badge(Badge::Committed, 10)
+    );
+}
+
+#[test]
+fn replayed_records_leave_room_for_a_late_one() {
+    let history = [push(20), write("/w/b", 20)];
+    let mut store = Store::default();
+    for activity in std::iter::repeat_n(&history, MARKS).flatten() {
+        store.apply(activity);
+    }
+
+    store.apply(&commit(&["/w/a"], 10));
+
+    assert_eq!(
+        family(&store).badges[&PathBuf::from("/w/a")],
+        badge(Badge::Pushed, 20)
     );
 }
