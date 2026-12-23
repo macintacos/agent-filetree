@@ -711,29 +711,34 @@ for a rescan every 10 s (`RESCAN_INTERVAL`), alone or on the batch it is sending
 rescan leaves `Changes::git` unset, so one that finds nothing new neither redraws nor
 reads git.
 
-Git status: the library's `git_status` module (`src/git_status.rs`) runs three git calls
-through `commits::run_git`, which strips inherited `GIT_*` variables.
+Git status: the library's `git_status` module (`src/git_status.rs`) runs up to four git
+calls through `commits::run_git`, which strips inherited `GIT_*` variables.
 `rev-parse --show-prefix` finds the root's place in the repo, and failing means no work
 tree. `status --porcelain=v2 -z --branch`, with flags that override the user's `status.*`
 config, gives each entry and the branch. Plumbing `diff-index --numstat -z -M HEAD` gives
-line counts, skipped on an unborn branch. Every call passes `--no-optional-locks`, and
-line counts use plumbing because porcelain `diff` rewrites the index anyway: a rewritten
-index would reach the watcher as a git change and ask for another read, a loop. Paths are
-parsed as bytes. `root_statuses` keeps the entries under the root and gives each folder
-its strongest entry's status by `status_rank`; ignored entries don't roll up, and nothing
-is pushed down into a wholly untracked folder. A folder whose contents are all ignored,
-but which no pattern names, isn't marked as a whole; each file in it is. `GitReader` is
-one thread: it coalesces a burst of requests into one read of the newest root, and polls
-every 5 s (`GIT_POLL` in `main.rs`), sending a polled read only when it changed. Results
-come back as `AppEvent::GitRead` tagged with the root they read, and `app/git.rs` drops
-one for another root and ignores one that matches what is already shown. Reads are asked
-for at startup, on a re-root, on outside changes, a `Gap` or a git rescan, and when a
-write, shell or git Activity ends; the event loop submits a raised request at the top of
-each turn. In a repo, `ui::draw` shows a branch row under the title row (the branch or
-detached short commit, `⇡N ⇣N` ahead and behind, `· N changed`, and the shown family's
-newest git or gh call, such as `· committed 16m ago`, left out whole when the row is too
-narrow) and, when `[tree] columns` lists `git`, the tree view adds a Git column and a Diff
-column of `+added -deleted`. Outside a repo the row and both columns hide.
+line counts, skipped on an unborn branch. When an entry is untracked,
+`ls-files --others --exclude-standard -z` names each untracked file, and the thread counts
+its lines as added: up to `MAX_COUNTED_FILES`, 1,000, files of 1 MiB each, and past that
+many it counts none. `with_folder_sums` then gives each folder the sum of the files below
+it, so a row looks its counts up by path, closed folder or file. Every call passes
+`--no-optional-locks`, and line counts use plumbing because porcelain `diff` rewrites the
+index anyway: a rewritten index would reach the watcher as a git change and ask for
+another read, a loop. Paths are parsed as bytes. `root_statuses` keeps the entries under
+the root and gives each folder its strongest entry's status by `status_rank`; ignored
+entries don't roll up, and nothing is pushed down into a wholly untracked folder. A folder
+whose contents are all ignored, but which no pattern names, isn't marked as a whole; each
+file in it is. `GitReader` is one thread: it coalesces a burst of requests into one read
+of the newest root, and polls every 5 s (`GIT_POLL` in `main.rs`), sending a polled read
+only when it changed. Results come back as `AppEvent::GitRead` tagged with the root they
+read, and `app/git.rs` drops one for another root and ignores one that matches what is
+already shown. Reads are asked for at startup, on a re-root, on outside changes, a `Gap`
+or a git rescan, and when a write, shell or git Activity ends; the event loop submits a
+raised request at the top of each turn. In a repo, `ui::draw` shows a branch row under the
+title row (the branch or detached short commit, `⇡N ⇣N` ahead and behind, `· N changed`,
+and the shown family's newest git or gh call, such as `· committed 16m ago`, left out
+whole when the row is too narrow) and, when `[tree] columns` lists `git`, the tree view
+adds a Git column and a Diff column of `+added -deleted`. Outside a repo the row and both
+columns hide.
 
 `src/app/git.rs` also owns the `[branch_row]` section. `App::shown_upstream` returns the
 upstream's name when the `upstream` key is on, and `ui::draw` draws it after the branch.
