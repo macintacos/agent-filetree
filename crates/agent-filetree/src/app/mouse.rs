@@ -915,11 +915,13 @@ impl App {
     pub(super) fn row_of(&self, path: &Path) -> Option<usize> {
         match self.tree.find(path) {
             Some(id) => self.rows.iter().position(|row| row.id == id),
-            // A deleted file's row stands outside its folder's listing.
-            None => self
-                .rows
-                .iter()
-                .position(|row| row.ghost && self.tree.path(row.id) == path),
+            // A deleted file's row stands outside its folder's listing. Names are compared first,
+            // because a commit can hold thousands of deleted files, each looked up here.
+            None => self.rows.iter().position(|row| {
+                row.ghost
+                    && path.file_name() == Some(self.tree.node(row.id).name())
+                    && self.tree.path(row.id) == path
+            }),
         }
     }
 }

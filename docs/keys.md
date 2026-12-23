@@ -137,8 +137,9 @@ instead. On `<C-d>` or `<C-u>`, a count scrolls that many rows for that press on
 ## Following the agent's files
 
 The cursor starts on the file the agent is working on, or the last one it touched, and
-goes to each file it reads or changes, opening the folders above it. A search moves
-nothing and opens nothing, because it names no one file.
+goes to each file it reads or changes, opening the folders above it. It goes to a file the
+agent creates as soon as the file has a row, usually a quarter of a second later. A search
+moves nothing and opens nothing, because it names no one file.
 
 When the tree jumps to a file, for the agent or for you, its folder's row shows too,
 whenever the pane is tall enough for both. `f`, `w`, `b`, `n`, `N`, a name search, a hit

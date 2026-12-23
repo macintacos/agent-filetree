@@ -276,6 +276,28 @@ impl Tree {
         true
     }
 
+    /// Whether an open folder on the way to `path` does not list the next name, so `path` shows
+    /// only once that folder is listed again. `path` takes the forms [`Tree::find`] takes.
+    #[must_use]
+    pub fn lacks(&self, path: &Path) -> bool {
+        let Some(names) = self.relative_components(path) else {
+            return false;
+        };
+
+        let mut dir = ROOT;
+        for name in names {
+            if !self.node(dir).expanded {
+                return false;
+            }
+            let Some(child) = self.child(dir, name) else {
+                return true;
+            };
+            dir = child;
+        }
+
+        false
+    }
+
     /// Shows a collapsed folder's children, listing the folder, and on a re-expand every
     /// expanded folder below it that the expansion shows. Files, symlinks and expanded
     /// folders are left as they are.
