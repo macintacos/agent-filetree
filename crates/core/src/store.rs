@@ -5,7 +5,8 @@
 //! none arrives behind more than `MARKS` newer ones; the feed keeps the order calls are first
 //! seen.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::hash::Hash;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -733,10 +734,55 @@ fn outcome(activity: &Activity) -> Option<Outcome> {
     }
 }
 
-fn append_missing<T: PartialEq + Clone>(into: &mut Vec<T>, from: &[T]) {
-    for item in from {
-        if !into.contains(item) {
-            into.push(item.clone());
+fn append_missing<T: Clone + Eq + Hash>(into: &mut Vec<T>, from: &[T]) {
+    // A set, because a commit can name thousands of files.
+    let mut seen: HashSet<&T> = into.iter().collect();
+    let missing: Vec<T> = from
+        .iter()
+        .filter(|&item| seen.insert(item))
+        .cloned()
+        .collect();
+
+    into.extend(missing);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::hash::Hasher;
+
+    use super::*;
+
+    /// A path that counts how often one is compared with another.
+    #[derive(Debug, Clone)]
+    struct Counted<'a>(usize, &'a Cell<usize>);
+
+    impl PartialEq for Counted<'_> {
+        fn eq(&self, other: &Self) -> bool {
+            self.1.set(self.1.get() + 1);
+            self.0 == other.0
         }
+    }
+
+    impl Eq for Counted<'_> {}
+
+    impl Hash for Counted<'_> {
+        fn hash<H: Hasher>(&self, state: &mut H) {
+            self.0.hash(state);
+        }
+    }
+
+    #[test]
+    fn a_call_that_names_thousands_of_files_compares_each_a_few_times() {
+        const FILES: usize = 3_000;
+        let compared = Cell::new(0);
+        let files: Vec<_> = (0..FILES).map(|file| Counted(file, &compared)).collect();
+        let mut line = Vec::new();
+
+        append_missing(&mut line, &files);
+        append_missing(&mut line, &files);
+
+        assert!(line.iter().map(|file| file.0).eq(0..FILES));
+        assert!(compared.get() < 10 * FILES, "{}", compared.get());
     }
 }
