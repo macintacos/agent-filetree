@@ -214,11 +214,15 @@ focus fails, taking the block as already gone. `autoOpen` opens it once per TUI,
 unfocused. Cleanup never closes it, because the companion exits with the TUI through
 `--parent-pid`.
 
+OpenCode installs the reporter from a release's Git tag, through the entry
+`agent-filetree setup` writes in the global `cli.json` (§ Companion, Setup).
+
 ## Guards plugin: `plugins/opencode/guards`
 
 An OpenCode server plugin. On every permission check it reads the worktree's guard file,
 denies edits to guarded paths and asks before shell commands that name one. It installs at
-user level, in the global `opencode.jsonc`.
+user level, in the global `opencode.json` or `opencode.jsonc`, where
+`agent-filetree setup` registers it from a release's Git tag (§ Companion, Setup).
 
 - `index.ts` computes the worktree root once per plugin instance and registers
   `permission.hook("evaluate")`.
@@ -249,8 +253,10 @@ except on a guarded symlink's target. The plugin is the specification:
 
 A Claude Code plugin, written against Claude Code 2.1.340, installed from the repo-root
 marketplace, `.claude-plugin/marketplace.json`, whose one entry points at
-`./plugins/claude`. One `hooks/hooks.json` holds both halves: five command hooks that run
-`agent-filetree hook` (§ Claude Code hook), and the `register.ts` mod module.
+`./plugins/claude`. `agent-filetree setup` adds that marketplace at the binary's own Git
+tag, so it never installs a plugin newer than the binary (§ Companion, Setup). One
+`hooks/hooks.json` holds both halves: five command hooks that run `agent-filetree hook` (§
+Claude Code hook), and the `register.ts` mod module.
 
 `PreToolUse` runs `agent-filetree hook` synchronously, with `onFailure: "block"` and a
 5-second `timeout`, so its `started` line is on disk before the tool runs and before the
@@ -740,6 +746,29 @@ path behind a symlinked folder the tree hasn't listed yet still passes.
 `main.rs` reads the system's time zone with `jiff` and hands it to `App::set_time_zone`;
 `ui/inspect.rs`'s `details` takes it as a parameter, so its tests pin one.
 
+Setup: `agent-filetree setup` registers the plugins at the Git tag of the binary that runs
+it, because a Claude Code plugin newer than its binary can block every tool call (ADR
+0007). `setup::run` (`src/setup.rs`) takes its surroundings as three parameters: an `Env`
+(the version, the running binary, `PATH`, both agents' config folders, and whether a mise
+shim, the stand-in that starts a tool through mise, started it), a `RunCommand` that runs
+a program, and a `Terminal` to ask on. `main.rs` builds all three, and refuses when stdin
+or stdout isn't a terminal. `run` first checks that the first `agent-filetree` on `PATH`
+is this version and not a shim, which fails in a folder whose mise config isn't trusted.
+That isn't enough when a shim started `setup`: mise puts the real binary's folder first on
+the `PATH` it passes on, even where an agent would find the shim. mise sets `__MISE_SHIM`
+for a program started through a shim, so when it is set, `run` also stops if any
+`agent-filetree` on `PATH` is a shim. Then `run` checks that GitHub has the version's tag.
+It asks every question before it changes anything, and one agent failing doesn't stop the
+other.
+
+`setup/opencode.rs` edits OpenCode's config files itself, because `opencode plugin add`
+can't move an entry to another version or set its options. It edits through
+`jsonc-parser`'s syntax tree, which keeps the user's comments. `setup/claude.rs` drives
+`claude plugin` instead, because those commands can install from a tag and set options.
+They have no way to move a plugin to another tag except removing the marketplace, which
+deletes the plugin's options, so it reads them from `settings.json` first, passes them
+back to the install, and checks afterwards that Claude Code stored them.
+
 ## Internal CLI: `crates/xtask`
 
 `xtask` holds the logic behind the repo's mise tasks as subcommands of one `clap` CLI. It
@@ -801,6 +830,12 @@ and it exits 2 on an error where a match exits 1.
 needs no repository and has no mise task: the `docs gate` workflow and the branch check in
 `AGENTS.md` pipe paths into `cargo run -q --locked -p xtask -- docs-gate`. Its
 `USER_VISIBLE` table and `USER_DOCS` list live in `src/commands/docs_gate.rs`.
+
+`release-notes` checks that the Claude Code plugin's `version`, and the tag when it is
+given one, match the workspace's version, then prints that version's `CHANGELOG.md`
+section, and fails when the section is missing or blank. It has no mise task either: the
+`Release` workflow runs it before it builds, and `docs/DEVELOPMENT.md` § Cutting a release
+runs it by hand.
 
 `test` is the single test entry point behind `mise run test`. With no arguments it runs
 `rust` (`cargo nextest run --workspace --locked`) then `plugins` (each plugin's

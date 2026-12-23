@@ -48,38 +48,32 @@ Claude Code sessions; Claude Code needs its plugin.
 You need:
 
 - Rex: the toggle opens the companion in a Rex split.
-- OpenCode 2.4.5. Other versions run, but the companion's title row flags them `untested`.
-- [rustup](https://rustup.rs): `rust-toolchain.toml` pins the Rust version.
-- Optionally, [mise](https://mise.jdx.dev), for `mise run build` and `mise run try tui`.
+- OpenCode 2.4.5, Claude Code, or both. Other OpenCode versions run, but the companion's
+  title row flags them `untested`.
+- macOS or Linux, on arm64 or x86_64. Linux needs glibc 2.39 or later, as in Ubuntu 24.04.
+- A [Nerd Font](https://www.nerdfonts.com) in your terminal, for the icons. Without one,
+  set `glyphs = "plain"` under `[theme]` in the [config file](#configuration).
+- git, which `agent-filetree setup` uses to look for your version's release.
 
 Then:
 
-1. Clone the repo, and keep the clone where it is, because OpenCode loads the plugins from
-   it:
+1. Install the companion with [mise](https://mise.jdx.dev):
 
    ```bash
-   git clone https://github.com/macintacos/agent-filetree.git
-   cd agent-filetree
+   mise use -g github:macintacos/agent-filetree
    ```
 
-2. Install the companion with mise, which also prints both plugin directories. Trust the
-   clone's mise config first, because mise won't run a cloned repo's tasks until you do:
+   Or [install it without mise](#without-mise).
+
+2. Register the plugins with OpenCode and Claude Code. `setup` asks before it changes
+   anything, and ends by listing what to restart. If it stops because of a mise shim, see
+   [Your `PATH`](#your-path).
 
    ```bash
-   mise trust
-   mise run build
+   agent-filetree setup
    ```
 
-   Or, without mise:
-
-   ```bash
-   cargo install --locked --path crates/agent-filetree
-   ```
-
-3. Put cargo's bin directory, `~/.cargo/bin` or `$CARGO_INSTALL_ROOT/bin`, on your `PATH`,
-   including the `PATH` OpenCode starts with.
-
-4. Check the install:
+3. Check the install:
 
    ```bash
    agent-filetree --version
@@ -87,26 +81,90 @@ Then:
 
    It prints its version, such as `agent-filetree 0.1.0`.
 
+### Without mise
+
+Download the binary with `curl` into a folder on your `PATH`:
+
+```bash
+curl -L https://github.com/macintacos/agent-filetree/releases/latest/download/agent-filetree-<target>.tar.gz | tar -xz -C <folder> agent-filetree
+```
+
+Use `curl` rather than your browser, because macOS quarantines what a browser downloads
+and the binary isn't notarised. `<target>` is one of:
+
+- `aarch64-apple-darwin`: macOS on Apple silicon
+- `x86_64-apple-darwin`: macOS on Intel
+- `aarch64-unknown-linux-gnu`: Linux on arm64
+- `x86_64-unknown-linux-gnu`: Linux on x86_64
+
+### Your `PATH`
+
+`agent-filetree` must be on the `PATH` that OpenCode and Claude Code start with.
+`mise activate` in your shell's startup file puts the binary's own folder there.
+
+mise can instead put a shim on your `PATH`: a stand-in, in mise's `shims` folder, that
+finds and starts the real binary. The agents must not run the shim, because it fails in
+any folder whose mise config isn't trusted. If you start `agent-filetree setup` through
+the shim, or your `PATH` finds the shim first, it stops and prints the folder to put first
+on your `PATH`. Put it there, then run `setup` again.
+
+### Upgrade
+
+1. Upgrade the binary first, because a Claude Code plugin newer than its binary can block
+   every tool call:
+
+   ```bash
+   mise upgrade github:macintacos/agent-filetree
+   ```
+
+   Without mise, run the `curl` line again.
+
+2. Move the plugins to the same version:
+
+   ```bash
+   agent-filetree setup
+   ```
+
+3. Restart your OpenCode service, your OpenCode TUIs and Claude Code. Their `PATH` can
+   still name the old version's folder.
+
 ## Register the plugins
 
-agent-filetree has two OpenCode plugins and a Claude Code plugin in the clone. The
-reporter is a TUI plugin, which the OpenCode terminal UI (TUI) loads from `cli.json`. The
-guards plugin is a server plugin, which your OpenCode service, the long-running OpenCode
-server your TUIs attach to, loads from `opencode.jsonc`. `opencode plugin add` installs
-only npm and Git packages, so add each OpenCode plugin's directory to its file by hand.
-The Claude Code plugin installs from the clone's marketplace.
+agent-filetree has two OpenCode plugins and a Claude Code plugin. `agent-filetree setup`
+registers them for the agents it finds on your `PATH`, at the version of the binary you
+run. It asks up to four questions:
+
+- whether to add the reporter, which opens the file tree from OpenCode
+- if you have or add the reporter, whether to add the guards plugin, which denies the
+  agent's edits to paths you guard with `x`
+- whether to install the Claude Code plugin
+- whether to open the file tree when an agent starts, asked once for the plugins it adds
+  for the first time
+
+It edits OpenCode's global `cli.json` and `opencode.json` or `opencode.jsonc`, and runs
+`claude plugin` commands for Claude Code. When a plugin is already registered at another
+version or from a clone, `setup` offers to move it and keeps its options.
+
+The sections below describe each plugin and how to register it by hand. In them,
+`<version>` is the number `agent-filetree --version` prints. Use that version, so the
+plugins match the binary. A package specifier is the string that tells OpenCode where to
+download a plugin.
 
 ### The reporter
 
-The reporter is required: it gives you `/filetree`. Add the clone's absolute
-`plugins/opencode/reporter` directory to `plugins` in your global `cli.json`,
+The reporter is an OpenCode TUI plugin, which the OpenCode terminal UI (TUI) loads. It is
+required with OpenCode: it gives you `/filetree`. To register it by hand, add its package
+specifier to `plugins` in your global `cli.json`,
 `${XDG_CONFIG_HOME:-~/.config}/opencode/cli.json`:
 
 ```json
 {
-  "plugins": ["/path/to/agent-filetree/plugins/opencode/reporter"]
+  "plugins": ["github:macintacos/agent-filetree#v<version>::path:plugins/opencode/reporter"]
 }
 ```
+
+`opencode plugin add "<specifier>"` takes the same string. Use it only for a first
+install, because on an upgrade it adds a second entry instead of moving the first.
 
 OpenCode ignores a project's `cli.json`, so use the global one. Start a new OpenCode TUI
 to load the plugin.
@@ -117,7 +175,7 @@ To set options, write the entry as an object:
 {
   "plugins": [
     {
-      "package": "/path/to/agent-filetree/plugins/opencode/reporter",
+      "package": "github:macintacos/agent-filetree#v<version>::path:plugins/opencode/reporter",
       "options": { "autoOpen": true }
     }
   ]
@@ -135,14 +193,17 @@ The reporter takes three options. An invalid value falls back to its default.
 ### The guards plugin
 
 The guards plugin is optional: it denies the agent's edits to the paths you guard with
-`x`. Add the clone's absolute `plugins/opencode/guards` directory to `plugins` in
-`${XDG_CONFIG_HOME:-~/.config}/opencode/opencode.jsonc`:
+`x`. Your OpenCode service, the long-running server your TUIs attach to, loads it. To
+register it by hand, add its package specifier to `plugins` in `opencode.json` or
+`opencode.jsonc`, whichever you have, in `${XDG_CONFIG_HOME:-~/.config}/opencode/`:
 
 ```json
 {
-  "plugins": ["/path/to/agent-filetree/plugins/opencode/guards"]
+  "plugins": ["github:macintacos/agent-filetree#v<version>::path:plugins/opencode/guards"]
 }
 ```
+
+List it once across the two files, because OpenCode runs only the first entry it finds.
 
 Use the global file, not a project's, because OpenCode gives each directory its own plugin
 instance, and a project's plugins see only sessions there. Restart your OpenCode service
@@ -152,13 +213,17 @@ to load it.
 
 The Claude Code plugin records each tool call Claude Code makes, and which session each
 Rex pane shows, for the companion to read. A companion started with `--pane` naming a
-Claude Code pane (its `$REX_BLOCK`) follows the session that pane shows. Install it from
-the clone's marketplace inside Claude Code:
+Claude Code pane (its `$REX_BLOCK`) follows the session that pane shows. To install it by
+hand, run these inside Claude Code:
 
 ```text
-/plugin marketplace add /path/to/agent-filetree
+/plugin marketplace add macintacos/agent-filetree#v<version>
 /plugin install agent-filetree@agent-filetree
 ```
+
+To move an installed plugin to another version, use `agent-filetree setup`: Claude Code
+needs the old marketplace removed first, which deletes the plugin's options, and `setup`
+restores them.
 
 Its hooks run `agent-filetree hook`, so `agent-filetree` must be on the `PATH` Claude Code
 starts with.
@@ -166,11 +231,11 @@ starts with.
 The plugin also enforces the guards you set with `x`: it denies Claude Code's Edit, Write
 and NotebookEdit calls under a guarded path or in the guard directory, and asks before a
 Bash command that names one. If the guard hook can't run, because `agent-filetree` is
-missing, crashes, takes over 5 seconds or is too old to know `hook`, Claude Code blocks
-the call and shows the hook's error. The hook runs before every tool, so that blocks every
-call, reads included. Update `agent-filetree` before you install or update the plugin.
-Guards don't catch a Bash command that builds a path at run time (a variable, a glob, or
-`cd` then a relative path), or MCP tools that write files.
+missing, crashes, takes over 5 seconds, is too old to know `hook`, or is a mise shim that
+fails, Claude Code blocks the call and shows the hook's error. The hook runs before every
+tool, so that blocks every call, reads included. Update `agent-filetree` before you
+install or update the plugin. Guards don't catch a Bash command that builds a path at run
+time (a variable, a glob, or `cd` then a relative path), or MCP tools that write files.
 
 The plugin gives you `/filetree`. It opens the companion to the right of the Claude Code
 pane, focused, at 35% of its width, in Claude Code's folder, or focuses the companion when
@@ -191,11 +256,27 @@ lists them in `/config`. An invalid value falls back to its default.
 - `command` (default `agent-filetree`): the companion program, an absolute path or a name
   on the `PATH` Claude Code starts with.
 
+### From a clone
+
+`setup` registers only released versions. To run an unreleased one, clone the repo and
+[build the companion from source](docs/DEVELOPMENT.md#building-from-source). Then follow
+the steps for registering by hand, with the clone's absolute path in place of the GitHub
+specifier. Keep the clone where it is, because OpenCode loads its plugins from there:
+
+- the reporter: `/path/to/agent-filetree/plugins/opencode/reporter`
+- the guards plugin: `/path/to/agent-filetree/plugins/opencode/guards`
+- the Claude Code marketplace: `/plugin marketplace add /path/to/agent-filetree`
+
+`opencode plugin add` doesn't take a folder, so edit OpenCode's files yourself.
+
 ## Try it without registering
 
-In a Rex pane, from the clone, run:
+With [mise](https://mise.jdx.dev) and [rustup](https://rustup.rs) installed, clone the
+repo. In a Rex pane, from the clone, run these; mise won't run a cloned repo's tasks until
+you trust it:
 
 ```bash
+mise trust
 mise run try tui
 ```
 
@@ -205,7 +286,8 @@ first on its `PATH`. It installs nothing and writes no config. The TUI starts in
 clone, because mise runs tasks there. It refuses when your `opencode` CLI's version
 differs from your service's.
 
-Without mise, run the same thing by hand, with your clone's path:
+Without mise, install `agent-filetree` first, because this builds nothing. Then load the
+reporter by hand, with your clone's path:
 
 ```bash
 OPENCODE_CLI_CONFIG_CONTENT='{"plugins":["/path/to/agent-filetree/plugins/opencode/reporter"]}' opencode
@@ -416,18 +498,44 @@ position = "below"
 
 - **"The file tree needs Rex for now: run OpenCode in a Rex pane."** OpenCode isn't
   running in a Rex pane. Start it in one. The companion's `e`, `t` and `@` also need Rex.
+
 - **"The file tree needs Rex for now: run Claude Code in a Rex pane."** Claude Code isn't
   running in a Rex pane. Start it in one.
-- **"Couldn't open the file tree: agent-filetree isn't on PATH."** Add cargo's bin
-  directory to the `PATH` OpenCode or Claude Code starts with. With OpenCode you can
-  instead set the reporter's `command` option to the binary's absolute path. The Claude
-  Code plugin's hooks also run `agent-filetree`, so it must be on Claude Code's `PATH`
-  whatever its `command` option says.
+
+- **"Couldn't open the file tree: agent-filetree isn't on PATH."** Start
+  `agent-filetree setup` by the binary's full path, which with mise is
+  `"$(mise which agent-filetree)" setup`. It prints the folder to put first on the `PATH`
+  OpenCode or Claude Code starts with. With OpenCode you can instead set the reporter's
+  `command` option to the binary's absolute path. The Claude Code plugin's hooks also run
+  `agent-filetree`, so it must be on Claude Code's `PATH` whatever its `command` option
+  says.
+
+- **Claude Code blocks every tool call.** The plugin's hook couldn't run `agent-filetree`,
+  usually for one of these reasons:
+
+  - The binary is missing from the `PATH` Claude Code starts with.
+  - The binary is older than the plugin.
+  - `PATH` finds mise's shim, in a folder whose mise config isn't trusted.
+
+  To fix it:
+
+  1. In the shell you start Claude Code from, start `setup` by the binary's full path,
+     which with mise is `"$(mise which agent-filetree)" setup`.
+  2. If it names a missing binary, a shim or another version on your `PATH`, put the
+     folder it prints first on your `PATH`, then run it again.
+  3. Accept its offer to move the plugin to the binary's version, if it makes one.
+  4. Restart Claude Code.
+
+  If the calls are still blocked, the hook crashed or took over 5 seconds. The error
+  Claude Code shows says which.
+
 - **The title row says `no OpenCode service`.** The companion finds OpenCode through
   `${XDG_STATE_HOME:-~/.local/state}/opencode/service.json`, and that file is missing or
   unreadable. Start OpenCode. The companion keeps retrying.
+
 - **The title row says `reconnecting`.** The service file names a server that no longer
   answers. Restart your OpenCode service. The companion rereads the file on every attempt.
+
 - **The companion closed when OpenCode was killed.** The companion quits with the TUI that
   opened it. Start OpenCode again and run `/filetree`. The killed TUI leaves a stale
   socket, `${XDG_STATE_HOME:-~/.local/state}/agent-filetree/block_<uuid>.sock`, behind,

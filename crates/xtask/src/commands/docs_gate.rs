@@ -51,6 +51,13 @@ pub const USER_VISIBLE: &[Surface] = &[
         ],
     },
     Surface {
+        name: "the installer: what agent-filetree setup checks, asks and writes",
+        globs: &[
+            "crates/agent-filetree/src/setup.rs",
+            "crates/agent-filetree/src/setup/*.rs",
+        ],
+    },
+    Surface {
         name: "what the badges, the feed and the cursor row show",
         globs: &[
             "crates/agent-filetree/src/ui/tree_view.rs",

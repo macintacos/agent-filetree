@@ -505,7 +505,9 @@ Keys are written in vim's notation, one string per key sequence:
 ## Plugin options
 
 The plugins take their options in each agent's own config, not in `config.toml`. For
-OpenCode, see [the reporter's options](../README.md#the-reporter).
+OpenCode, see [the reporter's options](../README.md#the-reporter). `agent-filetree setup`
+asks whether to turn on `autoOpen` when it first adds the reporter or the Claude Code
+plugin. When it moves either one to another version, it keeps the options you already set.
 
 The Claude Code plugin takes three. Claude Code asks for them when you install the plugin
 and lists them in `/config`. An invalid value falls back to its default.

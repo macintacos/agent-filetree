@@ -12,8 +12,8 @@ the companion without `--service-file`, so it always follows your own service, a
 
 - From a checkout of the branch you're checking, run `mise run build`, and point both
   plugin entries (`cli.json`'s reporter, `opencode.jsonc`'s guards plugin) at that
-  checkout's `plugins/opencode/` directories, as the README's Register the plugins section
-  shows. Restart your OpenCode service so it loads that guards plugin.
+  checkout's `plugins/opencode/` directories, as the README's From a clone section shows.
+  Restart your OpenCode service so it loads that guards plugin.
 - Set the reporter's `autoOpen` option to `true`, as the README shows.
 - Leave `[editor] command` at its default, `nvim`.
 - Work in a Rex pane, because the companion opens in a Rex split. Outside Rex, `/filetree`
@@ -199,11 +199,35 @@ command." Look for:
 3. Quit nvim. Press `<Tab>` to return to the tree, then on src/main.rs press `t`. Look
    for: a shell in a split below, in the file's folder.
 
+## The installer
+
+Skip this section until the version `agent-filetree --version` prints is released, because
+`setup` stops at a version with no tag. It needs a machine with both OpenCode and Claude
+Code. It changes your own config, and moves any plugin entry that points at a checkout to
+the release.
+
+1. In a Rex pane, run `agent-filetree setup`. Answer `y` to each question about a plugin,
+   and `n` to "Open the file tree when an agent starts?" if it asks. Look for: `rex`,
+   `opencode` and `claude` each listed with a path, each question saying what it would add
+   or replace, and a `Next:` list at the end.
+2. Do what the `Next:` list says. If the companion opens by itself, because `autoOpen` was
+   already on, close it with `q`. Type `/filetree` in OpenCode. Look for: the companion
+   opening beside it. Close it, and do the same in Claude Code.
+3. Run `agent-filetree setup` again. Look for: every plugin reported as already at this
+   version, no questions, and `Nothing changed.`
+
 ## Clean up
 
-Quit OpenCode, close the nvim and shell splits, set `autoOpen` back if you changed it, and
-remove the directory the setup's `pwd` printed:
+1. Quit OpenCode, and close the nvim and shell splits.
 
-```bash
-rm -rf /path/that/pwd/printed
-```
+2. Set `autoOpen` back if you changed it.
+
+3. If you ran the installer, point the plugin entries back at your checkout if you want
+   them there. To remove the Claude Code plugin, run
+   `claude plugin marketplace remove agent-filetree`.
+
+4. Remove the directory the setup's `pwd` printed:
+
+   ```bash
+   rm -rf /path/that/pwd/printed
+   ```

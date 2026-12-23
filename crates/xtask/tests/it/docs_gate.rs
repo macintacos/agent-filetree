@@ -169,6 +169,8 @@ fn each_surface_claims_its_paths() {
         ("crates/core/src/guard.rs", "the OpenCode plugins"),
         ("plugins/claude/hooks/hooks.json", "the Claude Code plugin"),
         (".claude-plugin/marketplace.json", "the Claude Code plugin"),
+        ("crates/agent-filetree/src/setup.rs", "the installer"),
+        ("crates/agent-filetree/src/setup/claude.rs", "the installer"),
         ("crates/agent-filetree/src/ui/tree_view.rs", "the badges"),
         ("crates/agent-filetree/src/ui/feed.rs", "the feed"),
         (

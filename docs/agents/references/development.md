@@ -3,12 +3,13 @@
 *Audience: coding agents and contributors.*
 
 `docs/DEVELOPMENT.md` is the contributor guide: setup, the mise tasks, running against a
-private OpenCode server, loading the plugins, and fixtures.
+private OpenCode server, loading the plugins, fixtures, and cutting a release.
 
 When to edit it:
 
 - A mise task is added, removed, renamed or changes what it runs.
 - A flag, environment variable or harness a contributor uses changes.
+- `.github/workflows/release.yml` or `xtask release-notes` changes what a release needs.
 - A piece the guide names as forthcoming lands: describe it as it now works.
 
 How to edit it:

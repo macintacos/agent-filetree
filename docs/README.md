@@ -6,6 +6,7 @@ Find the row for what you came to do.
 | --- | --- |
 | understand how the pieces fit together | [ARCHITECTURE.md](ARCHITECTURE.md) |
 | set up the repo, run checks, try the companion on your own sessions, or test against a private OpenCode server | [DEVELOPMENT.md](DEVELOPMENT.md) |
+| cut a release | [DEVELOPMENT.md § Cutting a release](DEVELOPMENT.md#cutting-a-release) |
 | change the companion's settings or remap its keys | [config.md](config.md) |
 | look up every key and what it does | [keys.md](keys.md) |
 | check how the companion should look, move and read | [design/](../design/README.md) |

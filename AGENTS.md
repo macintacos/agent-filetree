@@ -105,6 +105,10 @@ seeded past onboarding, never on the user's own Claude Code config: write
 Without `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` that session has no login, so it
 can open `/filetree` but cannot run a turn.
 
+Never run `agent-filetree setup` against the user's own config, because it registers
+plugins there. Run it with a scratch `HOME`, and with `XDG_CONFIG_HOME`,
+`OPENCODE_CONFIG_DIR` and `CLAUDE_CONFIG_DIR` unset, because each one overrides `HOME`.
+
 ## Routing
 
 Walk the `router` fence from `@changing` as a checklist, not a single path: load every
@@ -153,13 +157,13 @@ docs: `README.md`, `docs/keys.md` and `docs/config.md`. A change needs a user do
 changes a key binding, a palette (`?`, `g/`, or the jump picker's `zi` and `go`), the
 title row's toggles, a config key or default, a CLI flag, either OpenCode plugin
 (`/filetree`, its keybind, plugin options or the guard file format), the Claude Code
-plugin (`/filetree`, its options, its hooks, its mod, its marketplace entry), what the
-badges, the feed and the cursor row show, the title row, the branch row or the footer, or
-the preview's diff (which pager draws it, its timeout, what of its output shows, the order
-of a folder's files, and the notices the preview draws for it). Update that doc in the
-same change. A file that starts drawing, keying or configuring something a user doc
-describes joins the `USER_VISIBLE` table in `crates/xtask/src/commands/docs_gate.rs` in
-the same change.
+plugin (`/filetree`, its options, its hooks, its mod, its marketplace entry), the
+installer (what `agent-filetree setup` checks, asks and writes), what the badges, the feed
+and the cursor row show, the title row, the branch row or the footer, or the preview's
+diff (which pager draws it, its timeout, what of its output shows, the order of a folder's
+files, and the notices the preview draws for it). Update that doc in the same change. A
+file that starts drawing, keying or configuring something a user doc describes joins the
+`USER_VISIBLE` table in `crates/xtask/src/commands/docs_gate.rs` in the same change.
 
 Apply `docs-not-needed` only when the change leaves every user doc accurate (a refactor, a
 test-only edit inside a gated file, a typo no doc quotes), with
