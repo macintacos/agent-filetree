@@ -233,8 +233,9 @@ command." Look for:
    next file, past the peek.
 2. Move back up and press `l` again. Look for: the file over the whole pane but the
    footer, with its name, its line counts and its folder at the top. Press `d`. Look for:
-   the whole file. Press `d` again for the diff, then `h` twice. Look for: the peek, then
-   the tree where you left it.
+   the whole file. Press `d` again for the diff. Press `m`, then `<Esc>`. Look for: a menu
+   under the page's header, then the page on the same line. Press `h` twice. Look for: the
+   peek, then the tree where you left it.
 3. Press `<CR>` on README.md, move down a few lines and press `A`. Look for: the activity
    below the page, which stays on its line, as the footer's left end says. Press `<C-w>j`,
    then `<Space>`. Look for: the call's page in its place. Press `h` twice. Look for:
@@ -252,7 +253,8 @@ command." Look for:
 7. Widen the pane to 110 columns and press `<CR>` on README.md. Look for: the page in a
    frame beside the tree, drawn by your git pager if you have one. Press `<Tab>`, then
    `j`. Look for: the frame's accent leaving with the keys, and the page following the
-   tree's cursor. Press `<Esc>` and make the pane narrow again.
+   tree's cursor. Press `<Tab>`. Look for: the keys back on the page. Press `<Esc>` and
+   make the pane narrow again.
 
 ## Open in nvim
 
