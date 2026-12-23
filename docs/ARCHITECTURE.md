@@ -897,18 +897,19 @@ line on screen, or the folder gets what the name leaves. `ui/lanes.rs` gives eac
 subagent's rail one of the gutter's lanes, worked out each frame from every line the feed
 shows, on screen or not; the pane's width sets how many lanes there are, and the gutter is
 drawn only while a subagent's line is on screen. Every drawn string is stripped of control
-characters. The rule counts the subagents at work: those with a call in progress or one
-under 60 s old. `feed::last_git_call` words the newest git or gh call for the header's
-hint: its outcome or git action, else `ran`, in the feed's outcome style. `app/feed.rs`
-holds the feed's runtime state, its keys and its `[feed]` config section: the feed starts
-closed, and can be shown, hidden, resized, and given the keys with `enter_feed`
-(`<C-w>j`). Until a resize it takes a third of the rows it shares with the tree,
-`feed.height` at most. While it holds the keys it is the active region, and a key reveals
-the selected line's first path other than the root and its ancestors; the feed hands the
-keys back when the shown family changes. `App::keep_feed_cursor` keeps the feed's cursor
-on the same call when a full feed drops its oldest lines or `O` hides or shows lines. When
-that call's own line is hidden, the cursor goes to the nearest shown line before it; when
-there is none, or the call's line dropped, to the oldest line shown.
+characters. The rule gives the type of the one subagent at work, whose lines then go
+without it, or counts several: those with a call in progress or one under 60 s old.
+`feed::last_git_call` words the newest git or gh call for the header's hint: its outcome
+or git action, else `ran`, in the feed's outcome style. `app/feed.rs` holds the feed's
+runtime state, its keys and its `[feed]` config section: the feed starts closed, and can
+be shown, hidden, resized, and given the keys with `enter_feed` (`<C-w>j`). Until a resize
+it takes a third of the rows it shares with the tree, `feed.height` at most. While it
+holds the keys it is the active region, and a key reveals the selected line's first path
+other than the root and its ancestors; the feed hands the keys back when the shown family
+changes. `App::keep_feed_cursor` keeps the feed's cursor on the same call when a full feed
+drops its oldest lines or `O` hides or shows lines. When that call's own line is hidden,
+the cursor goes to the nearest shown line before it; when there is none, or the call's
+line dropped, to the oldest line shown.
 
 Outside edits: `app/outside.rs` records, per session family, each path an edit tool named
 outside the family's project, as its feed line holds it, and the realpath of each file an

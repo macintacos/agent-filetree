@@ -468,16 +468,19 @@ Each line is one call. From left to right it shows:
 - **What went wrong**, in red, such as `exit 101`, `guarded` or `denied`. When nothing
   did, the file's folder, cut from the left to fit, or on a subagent's first line on
   screen, the subagent's type.
-- **When it started**, or in the working colour, how long it has run so far.
+- **When it started**, such as `16m` ago, or `<1m` for under a minute. While it runs, how
+  long it has run so far, in the working colour.
 
 While a subagent's line is on screen, a rail to the left of the lines joins the calls of
 each subagent. A pane under 40 columns has room for one rail, and one under 60 for two, so
 subagents working at the same time share the last one.
 
-The rule above the lines is bare until it has something to say: how many subagents are at
+The rule above the lines is bare until it has something to say: which subagents are at
 work, how many edits `O` hides, and, once you scroll to the oldest line,
 `older activity not loaded` when the session made more calls than the feed holds or the
-companion didn't load them all.
+companion didn't load them all. With one subagent at work the rule gives its type, such as
+`general-purpose`, and that subagent's lines all show their folders. With more, it counts
+them, as in `3 subagents`.
 
 While the feed holds the keys, after `<C-w>j`:
 
@@ -632,10 +635,10 @@ the agent is doing:
 | the connection to OpenCode's service broke | `reconnecting to OpenCode` |
 | a guard denied an edit in the agent's current turn | `Cargo.lock · guarded` |
 | the cursor is yours and a call runs on a file off screen; a click on the words, or `f`, [goes there](#following-the-agents-files) | `↑ ✎ session.rs  f` |
-| a command has run for 2 seconds or longer; `2 agents` counts the subagents at work | `cargo nextest run · 14s · 2 agents` |
+| a command has run for 2 seconds or longer; `2 subagents` counts those at work | `cargo nextest run · 14s · 2 subagents` |
 | the agent made a call in the last 10 seconds | the icon alone, in cyan |
 | the agent's last call failed | `cargo test · exit 101` |
-| the companion follows the agent, which has made no call yet | `Claude Code` or `OpenCode` |
+| the companion follows the agent, which has made no call yet | `Claude Code ready` or `OpenCode ready` |
 | the same, for an OpenCode version the companion was not tested with | `OpenCode 1.2.3 untested` |
 
 - The first row that applies wins, and a narrow pane shortens the words, then leaves them

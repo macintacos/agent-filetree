@@ -2,10 +2,10 @@
 source: crates/agent-filetree/src/ui/feed.rs
 expression: terminal.backend()
 ---
-"------------------------------------------------------ 1 agent -"
+"--------------------------------------------------- 1 subagent -"
 "    R README.md                                              15m"
 ",   R app.rs  subagent                                       10m"
-"| , R ui.rs  subagent                                         9m"
+"| , R ui.rs  src                                              9m"
 "` | R tree.rs  src                                            8m"
-"  + R theme.rs  src                                          now"
-"  | R Cargo.toml                                             now"
+"  + R theme.rs  src                                          <1m"
+"  | R Cargo.toml                                             <1m"

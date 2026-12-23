@@ -203,7 +203,9 @@ impl Corner {
                         ),
                         "untested".to_owned(),
                     ]),
-                    None => wording.plain([name(agent)]),
+                    None => {
+                        wording.plain([format!("{} ready", name(agent)), name(agent).to_owned()])
+                    }
                 },
                 Span::styled(icons.closed, quiet),
             ),
@@ -233,7 +235,7 @@ impl Wording<'_> {
             .collect()
     }
 
-    /// `cargo test · 9s · 2 agents`: the program is named even where the agents have no room.
+    /// `cargo test · 9s · 2 subagents`: the program is named even where the agents have no room.
     fn running(self, line: &FeedLine, agents: usize, now: SystemTime) -> Vec<Line<'static>> {
         let names = subjects(line);
         let time = feed::elapsed(line.started_at, now);
@@ -426,12 +428,12 @@ mod tests {
             by("3", "y"),
         ]);
 
-        assert_eq!(words(&mut one, 34, 1).0, "1 agent");
+        assert_eq!(words(&mut one, 34, 1).0, "1 subagent");
         for (width, expected) in [
-            (38, "cargo nextest run - 9s - 2 agents"),
-            (37, "cargo nextest - 9s - 2 agents"),
-            (28, "cargo - 9s - 2 agents"),
-            (25, "cargo nextest - 9s"),
+            (41, "cargo nextest run - 9s - 2 subagents"),
+            (40, "cargo nextest - 9s - 2 subagents"),
+            (31, "cargo - 9s - 2 subagents"),
+            (28, "cargo nextest run - 9s"),
         ] {
             assert_eq!(words(&mut two, width, 9).0, expected, "{width}");
         }
@@ -485,11 +487,11 @@ mod tests {
         for (event, wide, narrow, icon) in [
             (
                 Followed::Connection(ConnectionState::Tailing),
+                "Claude Code ready",
                 "Claude Code",
-                "",
                 "^",
             ),
-            (connected(TESTED_VERSION), "OpenCode", "OpenCode", "^"),
+            (connected(TESTED_VERSION), "OpenCode ready", "OpenCode", "^"),
             (
                 connected("0.0.1"),
                 "OpenCode 0.0.1 untested",
@@ -499,13 +501,13 @@ mod tests {
             (
                 Followed::Connection(ConnectionState::NoService),
                 "OpenCode isn't running",
-                "",
+                "not running",
                 "-",
             ),
             (
                 Followed::Connection(ConnectionState::Reconnecting),
                 "reconnecting to OpenCode",
-                "",
+                "reconnecting",
                 "-",
             ),
             (
@@ -520,7 +522,7 @@ mod tests {
 
             let icon = icon.to_owned();
             assert_eq!(words(&mut app, 34, 0), (wide.to_owned(), icon.clone()));
-            assert_eq!(words(&mut app, 15, 0), (narrow.to_owned(), icon));
+            assert_eq!(words(&mut app, 17, 0), (narrow.to_owned(), icon));
         }
     }
 

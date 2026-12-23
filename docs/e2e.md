@@ -47,8 +47,9 @@ git push -u origin HEAD
 
 1. Run `opencode` in the `repo` folder the setup made. Look for: the companion opens one
    split, to the right about 35% wide, without focus, rooted at the repo. Its top row
-   shows the repo's name and the branch, and the bottom right corner says `OpenCode`, with
-   the version and `untested` when it isn't 2.4.5. No activity shows.
+   shows the repo's name and the branch, and the bottom right corner says
+   `OpenCode ready`, or `OpenCode`, the version and `untested` when it isn't 2.4.5. No
+   activity shows.
 2. Type `/filetree`. Look for: focus moves to the companion. Press `q` in the tree. Look
    for: the split closes and focus lands on OpenCode. Type `/filetree` again, and it
    opens, focused.
@@ -76,9 +77,8 @@ git push -u origin HEAD
 
 Ask: "Use a subagent to read README.md and src/main.rs and summarise them." Look for:
 
-- the subagent's feed lines on one rail, with the subagent's type on the first of them on
-  screen;
-- the rule above the feed showing `1 agent`;
+- the subagent's feed lines on one rail, the one for src/main.rs with its folder;
+- the rule above the feed showing the subagent's type;
 - the files it reads shimmering.
 
 ## An agent search

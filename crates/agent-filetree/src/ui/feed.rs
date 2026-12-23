@@ -33,6 +33,9 @@ const LEAST_NAME: usize = 8;
 /// The fewest cells worth giving a subagent's label.
 const LEAST_LABEL: usize = 6;
 
+/// What a subagent of unknown type is called.
+const UNTYPED: &str = "subagent";
+
 /// What every feed line is drawn against: the root its paths are shown relative to, the
 /// glyphs, the greys, and the instant its age counts back from.
 #[derive(Debug, Clone, Copy)]
@@ -94,8 +97,8 @@ impl Widget for FeedView<'_> {
         let body = lines_area(area);
         let subagents = subagents(lines.iter().copied(), self.context.now);
 
-        let notes = self.notes(&subagents);
-        self.rule(notes, usize::from(area.width))
+        let width = usize::from(area.width);
+        self.rule(self.notes(&subagents, width), width)
             .render(Rect { height: 1, ..area }, buf);
 
         if lines.is_empty() {
@@ -123,12 +126,22 @@ impl FeedView<'_> {
         }
     }
 
-    /// What the rule has to say, the most wanted last: that calls older than the first line were
-    /// not loaded, how many subagents are at work, and how many outside edits are hidden.
-    fn notes(&self, subagents: &[Subagent]) -> Vec<String> {
+    /// What a rule `width` columns wide has to say, the most wanted last: that calls older than the
+    /// first line were not loaded, which subagent is at work or how many are, and how many outside
+    /// edits are hidden.
+    fn notes(&self, subagents: &[Subagent], width: usize) -> Vec<String> {
         let is_truncated = self.family.is_some_and(|family| family.truncated);
         let older =
             (is_truncated && self.offset == 0).then(|| "older activity not loaded".to_owned());
+
+        // Beside the type the rule draws a blank and at least one cell of itself on either side.
+        let at_work = only_at_work(subagents)
+            .and_then(|subagent| subagent.agent_type.as_deref())
+            .map(|agent_type| {
+                let room = width.saturating_sub(4);
+                cut_end(agent_type, room, self.context.glyphs.ellipsis)
+            })
+            .or_else(|| agent_count(count_active(subagents)));
 
         let hidden = self
             .filter
@@ -138,10 +151,7 @@ impl FeedView<'_> {
                 count => format!("{count} outside edits hidden"),
             });
 
-        [older, agent_count(count_active(subagents)), hidden]
-            .into_iter()
-            .flatten()
-            .collect()
+        [older, at_work, hidden].into_iter().flatten().collect()
     }
 
     /// A bare rule `width` columns wide, with as many of the last `notes` as fit near its right
@@ -192,6 +202,7 @@ impl FeedView<'_> {
             most_lanes(usize::from(body.width)),
         );
         let has_gutter = shown.clone().any(|(_, line)| line.subagent.is_some());
+        let named_by_the_rule = only_at_work(subagents).map(|subagent| subagent.id);
 
         let mut labelled: Vec<&str> = Vec::new();
         for (row, (index, line)) in body.rows().zip(shown) {
@@ -206,8 +217,9 @@ impl FeedView<'_> {
                 context: self.context,
                 gutter: gutter.unwrap_or_default(),
                 label: caller
+                    .filter(|subagent| named_by_the_rule != Some(subagent.id))
                     .filter(|subagent| !labelled.contains(&subagent.id))
-                    .map(|subagent| subagent.label.as_str()),
+                    .map(|subagent| subagent.agent_type.as_deref().unwrap_or(UNTYPED)),
                 is_outside: self.filter.marks(line),
             };
             let fitted = view.fit(usize::from(row.width));
@@ -323,11 +335,10 @@ impl LineView<'_> {
         }
 
         let started_at = UNIX_EPOCH + Duration::from_millis(self.line.started_at);
-        let age = format_age(started_at, self.context.now);
-        let age = if age.len() > AGE_WIDTH {
-            "1y".to_owned()
-        } else {
-            age
+        let age = match format_age(started_at, self.context.now) {
+            age if age == "now" => "<1m".to_owned(),
+            age if age.len() > AGE_WIDTH => "1y".to_owned(),
+            age => age,
         };
 
         Line::from(Span::styled(age, self.context.ink(Ink::Quiet)))
@@ -600,28 +611,38 @@ fn count_active(subagents: &[Subagent]) -> usize {
         .count()
 }
 
-/// `2 agents`; `None` for none.
+/// The one subagent at work; `None` when none is, or several.
+fn only_at_work<'a, 'b>(subagents: &'b [Subagent<'a>]) -> Option<&'b Subagent<'a>> {
+    let mut at_work = subagents.iter().filter(|subagent| subagent.rail.active);
+
+    at_work.next().filter(|_| at_work.next().is_none())
+}
+
+/// `3 subagents`; `None` for none.
 pub(super) fn agent_count(agents: usize) -> Option<String> {
     match agents {
         0 => None,
-        1 => Some("1 agent".to_owned()),
-        _ => Some(format!("{agents} agents")),
+        1 => Some("1 subagent".to_owned()),
+        _ => Some(format!("{agents} subagents")),
     }
 }
 
 /// The label of a subagent's line: its type, else `subagent`.
 pub(super) fn subagent_label(line: &FeedLine) -> String {
-    line.agent_type.as_deref().map_or_else(
-        || "subagent".to_owned(),
-        |agent_type| printable(OsStr::new(agent_type)),
-    )
+    agent_type(line).unwrap_or_else(|| UNTYPED.to_owned())
+}
+
+fn agent_type(line: &FeedLine) -> Option<String> {
+    let agent_type = line.agent_type.as_deref()?;
+    Some(printable(OsStr::new(agent_type)))
 }
 
 /// A subagent with calls in the feed, and the rail they sit on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Subagent<'a> {
     id: &'a str,
-    label: String,
+    /// Printable; `None` when it is unknown.
+    agent_type: Option<String>,
     rail: Rail,
 }
 
@@ -653,7 +674,7 @@ fn subagents<'a>(
             }
             None => subagents.push(Subagent {
                 id,
-                label: subagent_label(line),
+                agent_type: agent_type(line),
                 rail: Rail {
                     first: index,
                     last: index,
@@ -1271,7 +1292,7 @@ mod tests {
     }
 
     #[test]
-    fn a_subagent_is_labelled_by_its_type_and_active_for_a_minute() {
+    fn a_subagent_has_the_type_its_calls_name_and_is_active_for_a_minute() {
         let mut calls = reads_by("ses_explore", Some("explore"), 3, ago(10));
         calls.extend(reads_by("ses_general", None, 2, ago(120)));
         let mut own = call("own", Kind::Read, Phase::Succeeded);
@@ -1286,7 +1307,7 @@ mod tests {
             [
                 Subagent {
                     id: "ses_explore",
-                    label: "explore".into(),
+                    agent_type: Some("explore".into()),
                     rail: Rail {
                         first: 0,
                         last: 2,
@@ -1295,7 +1316,7 @@ mod tests {
                 },
                 Subagent {
                     id: "ses_general",
-                    label: "subagent".into(),
+                    agent_type: None,
                     rail: Rail {
                         first: 3,
                         last: 4,
@@ -1321,7 +1342,7 @@ mod tests {
     }
 
     #[test]
-    fn the_rule_counts_only_the_subagents_at_work() {
+    fn the_rule_tells_only_of_the_subagents_at_work() {
         let rule = |ages: &[(&str, u64)]| {
             let calls: Vec<Activity> = ages
                 .iter()
@@ -1333,12 +1354,53 @@ mod tests {
         assert_eq!(rule(&[("a1", 300)]), "-".repeat(34));
         assert_eq!(
             rule(&[("a1", 5), ("b2", 300)]),
-            format!("{} 1 agent -", "-".repeat(24))
+            format!("{} explore -", "-".repeat(24))
         );
         assert_eq!(
             rule(&[("a1", 5), ("b2", 6)]),
-            format!("{} 2 agents -", "-".repeat(23))
+            format!("{} 2 subagents -", "-".repeat(20))
         );
+    }
+
+    #[test]
+    fn the_only_subagent_at_work_gives_the_rule_its_type_and_its_lines_their_folders() {
+        let read = |id: &str, agent_type: Option<&str>, secs| Activity {
+            call_id: id.into(),
+            agent_type: agent_type.map(Into::into),
+            ..claude_read(id, "src/a.rs", secs)
+        };
+        let long = "a-reviewer-of-every-line-in-a-change";
+        for (calls, expected) in [
+            (
+                vec![read("a1", Some("general-purpose"), 5)],
+                ["---------------- general-purpose -", ", R a.rs  src"],
+            ),
+            (
+                vec![read("a1", Some(long), 5)],
+                ["- a-reviewer-of-every-line-in-a~ -", ", R a.rs  src"],
+            ),
+            (
+                vec![read("a1", None, 5)],
+                ["--------------------- 1 subagent -", ", R a.rs  src"],
+            ),
+            (
+                vec![read("a1", Some("explore"), 5), read("b2", Some("plan"), 5)],
+                ["-------------------- 2 subagents -", ", R a.rs  explore"],
+            ),
+            (
+                vec![
+                    read("b2", Some("plan"), 300),
+                    read("a1", Some("explore"), 5),
+                ],
+                ["------------------------ explore -", ", R a.rs  plan"],
+            ),
+        ] {
+            let terminal = render(&calls, 34, 3);
+
+            let line = row_text(&terminal, 1);
+            let line = line[..line.len() - 3].trim_end();
+            assert_eq!([row_text(&terminal, 0).as_str(), line], expected);
+        }
     }
 
     /// A read of `path` by the `OpenCode` session `session`, `secs` before the tests' `now`.
@@ -1585,7 +1647,9 @@ mod tests {
         const DAY: u64 = 24 * 60 * 60;
 
         for (secs, age) in [
-            (0, "now"),
+            (0, "<1m"),
+            (59, "<1m"),
+            (60, " 1m"),
             (299 * DAY, "9mo"),
             (300 * DAY, " 1y"),
             (330 * DAY, " 1y"),
@@ -1989,13 +2053,13 @@ mod tests {
 
         assert_eq!(
             rule(64),
-            "-- older activity not loaded - 1 agent - 1 outside edit hidden -"
+            "-- older activity not loaded - explore - 1 outside edit hidden -"
         );
         assert_eq!(
             rule(60),
-            format!("{} 1 agent - 1 outside edit hidden -", "-".repeat(26))
+            format!("{} explore - 1 outside edit hidden -", "-".repeat(26))
         );
-        assert_eq!(rule(35), "- 1 agent - 1 outside edit hidden -");
+        assert_eq!(rule(35), "- explore - 1 outside edit hidden -");
         assert_eq!(rule(34), "---------- 1 outside edit hidden -");
         assert_eq!(rule(20), "-".repeat(20));
     }
