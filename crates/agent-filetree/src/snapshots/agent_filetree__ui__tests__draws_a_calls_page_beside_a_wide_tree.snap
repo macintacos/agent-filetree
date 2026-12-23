@@ -3,12 +3,12 @@ source: crates/agent-filetree/src/ui.rs
 expression: terminal.backend()
 ---
 "agent-filetree                                                                                      "
-"+ .git                                5m+ E edited README.md --------------------------------------+"
-"- crates                                |  tool     edit - write                                   |"
+"+ .git                                5m+ E README.md ---------------------------------------------+"
+"- crates                                |  outcome  succeeded                                      |"
 " - core                                 |  path     README.md                                      |"
-"  * CLAUDE.md                           |  outcome  succeeded                                      |"
-"  . lib.rs                              |  started  21:56:40 - 16m ago                             |"
-" . Cargo.toml                           |  agent    main agent                                     |"
+"  * CLAUDE.md                           |  started  21:56:40 - 16m ago                             |"
+"  . lib.rs                              |  agent    main agent                                     |"
+" . Cargo.toml                           |  tool     edit - write                                   |"
 "+ docs                                  |                                                          |"
 ". a-file-name-longer-~n-thirty-cells.txt|                                                          |"
 "* AGENTS.md                             +----------------------------------------------------------+"

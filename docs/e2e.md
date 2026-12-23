@@ -105,13 +105,13 @@ naming one of them.
    write tool. Look for: a feed line with a yellow pencil for each, the same pencil in
    place of both files' icons, and both names resting yellow, with the lines added and
    deleted at the right.
-2. In the companion, press `<C-w>j`, move to the `edited` line for src/lib.rs with `j` and
-   `k`, and press `<Space>`. Look for: a page over the whole pane with the call's details,
-   then `diff now` above the file's current git diff.
-3. Press `<C-d>` until the diff ends, then scroll back up with the wheel. Look for: the
-   details and the diff scrolling together, and the footer naming the line the cursor is
-   on. Press `<Esc>`. Look for: the feed again, its cursor where it was. Press `<Esc>`
-   again to return to the tree.
+2. In the companion, press `<C-w>j`, move to the line for src/lib.rs with `j` and `k`, and
+   press `<Space>`. Look for: a page over the whole pane with the call's details, no
+   cursor on them, then `changes since the last commit` above the file's current git diff.
+3. Press `j`. Look for: the cursor on the diff's first row. Press `<C-d>` until the diff
+   ends, then scroll back up with the wheel. Look for: the details and the diff scrolling
+   together, and the footer naming the line the cursor is on. Press `<Esc>`. Look for: the
+   feed again, its cursor where it was. Press `<Esc>` again to return to the tree.
 4. Ask: "Delete notes.txt with rm." Look for: a feed line with the deleted glyph, and
    notes.txt left as a ghost row, its name red and struck through, with the deleted badge.
    Look for the names from step 1 too: no longer yellow, though their pencils still are.

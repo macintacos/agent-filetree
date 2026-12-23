@@ -993,7 +993,9 @@ a time. Before each draw, `App::take_preview_request` calls `App::follow_feed`, 
 points inspect's loader at the feed cursor's call. Opening inspect suspends the file's
 loader: its jobs stop, and what it shows stays. Closing inspect resumes it, which asks
 again for a file or diff still loading, or for a fresh copy of a shown diff.
-`Tree::reaches` refuses a path outside the tree, so inspect doesn't ask for its diff. A
+`Tree::reaches` refuses a path outside the tree, so inspect doesn't ask for its diff, nor
+for a denied call's. `App::move_by_fields` scrolls the page's fields under `j` and `k` and
+hands the cursor to the diff, since `App::is_page_cursor_shown` hides it above that. A
 path behind a symlinked folder the tree hasn't listed yet still passes.
 
 `main.rs` reads the system's time zone with `jiff` and hands it to `App::set_time_zone`;

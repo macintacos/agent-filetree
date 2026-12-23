@@ -5,10 +5,12 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU16;
 
 use agent_filetree::preview::{Content, PreviewKind};
+use agent_filetree_core::Outcome;
 
 use super::App;
 use super::loader::Loader;
-use super::page::{Body, Page, Shape};
+use super::page::{Body, Page, PageRow, Shape};
+use super::view::Direction;
 use crate::ui::shown_paths;
 
 /// Inspect's own state; whether it is open is the feed's mode.
@@ -36,8 +38,8 @@ impl InspectState {
 /// there is none.
 #[derive(Debug)]
 pub enum DiffBody<'a> {
-    /// The call named no file or folder.
-    NoPath,
+    /// The call named no file or folder, or was denied and never touched the one it named.
+    Absent,
     /// The tree doesn't reach the path, so its diff is never asked for.
     OutsideTree,
     /// Waiting on the worker, and on this pager once it is slow.
@@ -52,7 +54,7 @@ impl App {
     pub fn inspect_diff(&self) -> Option<DiffBody<'_>> {
         self.inspected()?;
         let Some(path) = self.inspected_path() else {
-            return Some(DiffBody::NoPath);
+            return Some(DiffBody::Absent);
         };
 
         // The loader catches up with the feed's cursor only in `follow_feed`.
@@ -70,9 +72,11 @@ impl App {
         Some(body)
     }
 
-    /// The first file or folder the inspected call names.
+    /// The first file or folder the inspected call names; `None` for a denied call's.
     fn inspected_path(&self) -> Option<&Path> {
-        let line = self.inspected()?;
+        let line = self
+            .inspected()
+            .filter(|line| !matches!(line.outcome, Outcome::Denied { .. }))?;
         shown_paths(line, self.root()).next().map(PathBuf::as_path)
     }
 
@@ -85,7 +89,7 @@ impl App {
             has_next: false,
         };
         let shows_diff = match self.inspect_diff() {
-            Some(DiffBody::NoPath) | None => None,
+            Some(DiffBody::Absent) | None => None,
             Some(body) => Some(matches!(body, DiffBody::Loaded(_))),
         };
 
@@ -97,6 +101,50 @@ impl App {
             None => Body::Empty,
         };
         inspect.page.lay_out(body, shape, height);
+    }
+
+    /// Whether the page's cursor shows: anywhere on a file's page, and on the diff alone on a call's,
+    /// because no key acts on a field.
+    pub fn is_page_cursor_shown(&self) -> bool {
+        self.inspected().is_none() || self.page_cursor() >= self.first_diff_row()
+    }
+
+    /// The row of a call's page its diff starts on; past every row while it has none.
+    fn first_diff_row(&self) -> usize {
+        let rows = self.inspect.page.rows();
+        let first = rows.iter().position(|row| matches!(row, PageRow::Line(_)));
+
+        first.unwrap_or(usize::MAX)
+    }
+
+    /// Moves `count` rows from or onto the fields of a call's page: they scroll by until the diff's
+    /// first row shows, which takes the cursor. Says whether the move was one of those.
+    pub(super) fn move_by_fields(&mut self, direction: Direction, count: usize) -> bool {
+        if self.inspected().is_none() {
+            return false;
+        }
+
+        let first = self.first_diff_row();
+        let (view, len) = self.inspect.page.view_mut();
+        let into_diff = view.cursor().checked_sub(first);
+        match (direction, into_diff) {
+            (Direction::Down, None) => {
+                let end = view.offset() + view.height().get();
+                let hidden = first.saturating_add(1).saturating_sub(end);
+                view.scroll(Direction::Down, count.min(hidden), len);
+                if let Some(left) = count.checked_sub(hidden + 1) {
+                    view.move_to(first + left, len);
+                }
+            }
+            (Direction::Up, None) => view.scroll(Direction::Up, count, len),
+            (Direction::Up, Some(rows)) if count > rows => {
+                view.move_to(first.saturating_sub(1), len);
+                view.scroll(Direction::Up, count - rows - 1, len);
+            }
+            (Direction::Down | Direction::Up, Some(_)) => return false,
+        }
+
+        true
     }
 
     /// Points inspect's diff at the call under the feed's cursor, a new call showing from the
@@ -243,13 +291,24 @@ mod tests {
         let mut app = inspecting(vec![call("1", &["README.md"]), call("2", &[])]);
 
         assert!(app.take_preview_request().is_none());
-        assert_matches!(app.inspect_diff(), Some(DiffBody::NoPath));
+        assert_matches!(app.inspect_diff(), Some(DiffBody::Absent));
 
         press(&mut app, "hk<Space>");
         let job = app.take_preview_request().expect("a request");
         press(&mut app, "hj<Space>");
         assert!(app.take_preview_request().is_none());
         assert!(job.cancel.is_cancelled());
+    }
+
+    #[test]
+    fn a_denied_call_asks_for_nothing() {
+        let mut app = inspecting(vec![Activity {
+            phase: Phase::Denied,
+            ..call("1", &["README.md"])
+        }]);
+
+        assert!(app.take_preview_request().is_none());
+        assert_matches!(app.inspect_diff(), Some(DiffBody::Absent));
     }
 
     #[test]
@@ -334,19 +393,69 @@ mod tests {
         app
     }
 
+    /// The page's cursor where it shows.
+    fn shown_cursor(app: &App) -> Option<usize> {
+        app.is_page_cursor_shown().then(|| app.page_cursor())
+    }
+
     #[test]
-    fn the_move_keys_move_over_the_fields_and_the_diff_and_leave_the_feeds_cursor() {
+    fn the_cursor_shows_on_the_diff_alone_and_leaves_the_feeds_cursor() {
         let mut app = inspecting_changes(20);
         let cursor = app.feed_cursor();
-        assert_eq!(app.page_cursor(), 0);
+        assert_eq!(shown_cursor(&app), None);
 
-        for (keys, page_cursor) in [("5j", 5), ("k", 4), ("<C-d>", 9), ("gg", 0)] {
+        // The diff starts on row 7, under 5 fields, a blank row and its heading.
+        for (keys, page_cursor) in [
+            ("j", Some(7)),
+            ("4j", Some(11)),
+            ("4k", Some(7)),
+            ("k", None),
+            ("2j", Some(8)),
+            ("5k", None),
+            ("<C-d><C-d>", Some(16)),
+            ("gg", None),
+            ("G", Some(app.page_rows().len() - 1)),
+        ] {
             press(&mut app, keys);
-            assert_eq!(app.page_cursor(), page_cursor, "{keys}");
+            assert_eq!(shown_cursor(&app), page_cursor, "{keys}");
             assert_eq!(app.feed_cursor(), cursor, "{keys}");
         }
-        press(&mut app, "G");
-        assert_eq!(app.page_cursor(), app.page_rows().len() - 1);
+    }
+
+    #[test]
+    fn the_move_keys_scroll_fields_longer_than_the_page_from_the_top() {
+        let mut app = inspecting_changes(20);
+        // The diff starts on row 17, 8 rows under the last one that shows.
+        app.lay_out_inspect(34, 10, 15);
+
+        for (keys, offset, page_cursor) in [
+            ("j", 1, None),
+            ("k", 0, None),
+            ("8j", 8, None),
+            ("j", 8, Some(17)),
+            ("2k", 7, None),
+            ("gg", 0, None),
+            ("10j", 9, Some(18)),
+        ] {
+            press(&mut app, keys);
+            assert_eq!(
+                (app.page_offset(), shown_cursor(&app)),
+                (offset, page_cursor),
+                "{keys}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_page_without_a_diff_scrolls_and_shows_no_cursor() {
+        let mut app = inspecting(vec![call("1", &[])]);
+        app.take_preview_request();
+        app.lay_out_inspect(34, 10, 15);
+
+        for (keys, offset) in [("3j", 3), ("9j", 5), ("k", 4), ("G", 5)] {
+            press(&mut app, keys);
+            assert_eq!((app.page_offset(), shown_cursor(&app)), (offset, None));
+        }
     }
 
     #[test]
@@ -373,13 +482,13 @@ mod tests {
             Followed::Activity(vec![call("3", &["CLAUDE.md"])]),
         );
         draw(&mut app);
-        assert_eq!(app.page_cursor(), 4);
+        assert_eq!(app.page_cursor(), 10);
 
         git_read(&mut app);
         draw(&mut app);
         app.apply_preview(diff_done(at("README.md"), 5));
         draw(&mut app);
-        assert_eq!(app.page_cursor(), 4);
+        assert_eq!(app.page_cursor(), 10);
         assert_eq!(shown_changes(&app), Some(5));
     }
 

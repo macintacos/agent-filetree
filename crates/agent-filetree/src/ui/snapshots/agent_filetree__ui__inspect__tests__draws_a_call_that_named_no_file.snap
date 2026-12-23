@@ -2,9 +2,9 @@
 source: crates/agent-filetree/src/ui/inspect.rs
 expression: "drawn(&[shell], 58, 6)"
 ---
-"$ ran Bash                                                "
-"tool     Bash - shell                                     "
-"command  cargo test                                       "
+"$ running cargo test                                      "
 "outcome  running                                          "
-"started  03:26:40 - 16m ago - .                           "
+"command  cargo test                                       "
+"started  03:26:40 - 16m ago                               "
 "agent    main agent                                       "
+"tool     Bash - shell                                     "

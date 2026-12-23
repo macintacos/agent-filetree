@@ -279,7 +279,7 @@ fn draw_rows(frame: &mut Frame, app: &mut App, body: Rect, fields: &[Line<'stati
         .skip(app.page_offset())
         .take(usize::from(body.height))
         .collect();
-    let has_keys = app.is_page_open();
+    let shows_cursor = app.is_page_open() && app.is_page_cursor_shown();
     let is_file = app.inspected().is_none();
 
     for ((index, row), area) in drawn.into_iter().zip(body.rows()) {
@@ -288,7 +288,7 @@ fn draw_rows(frame: &mut Frame, app: &mut App, body: Rect, fields: &[Line<'stati
             _ => Target::PageRow(index),
         };
         draw_row(frame, app, &row, area, fields);
-        if has_keys && index == app.page_cursor() {
+        if shows_cursor && index == app.page_cursor() {
             ground::lay(frame.buffer_mut(), area, &app.shades(), app.cursor_ground());
         }
         app.place_target(area, target);
@@ -304,10 +304,18 @@ fn draw_row(frame: &mut Frame, app: &App, row: &PageRow, area: Rect, fields: &[L
                 frame.render_widget(field, past_chevron(area));
             }
         }
-        PageRow::DiffNow => frame.render_widget(Span::styled("diff now", quiet), area),
+        PageRow::DiffNow => {
+            let heading = inspect::diff_heading(area.width);
+            frame.render_widget(Span::styled(heading, quiet), area);
+        }
         PageRow::Notice => {
-            if let Some(notice) = page_notice(app) {
-                frame.render_widget(Span::styled(notice, quiet), past_chevron(area));
+            if let Some(notice) = page_notice(app, area.width) {
+                let area = if app.inspected().is_some() {
+                    area
+                } else {
+                    past_chevron(area)
+                };
+                frame.render_widget(Span::styled(notice, quiet), area);
             }
         }
         PageRow::Line(part) => draw_line(frame, app, part, area),
@@ -424,13 +432,16 @@ fn draw_picture(frame: &mut Frame, app: &mut App, body: Rect) {
 }
 
 /// Why the page that shows has no lines.
-fn page_notice(app: &App) -> Option<String> {
+fn page_notice(app: &App, width: u16) -> Option<String> {
     let glyphs = app.glyphs();
     match app.inspect_diff() {
         None => notice(app.preview_content(), app.preview_drawing(), glyphs),
-        Some(DiffBody::NoPath) => None,
+        Some(DiffBody::Absent) => None,
         Some(DiffBody::OutsideTree) => Some("outside the tree".to_owned()),
         Some(DiffBody::Loading { drawing }) => notice(None, drawing, glyphs),
+        Some(DiffBody::Loaded(Content::Diff { patch, .. })) if patch.lines.is_empty() => {
+            Some(inspect::unchanged(width).to_owned())
+        }
         Some(DiffBody::Loaded(content)) => notice(Some(content), None, glyphs),
     }
 }
@@ -796,12 +807,55 @@ mod tests {
 
     #[test]
     fn a_calls_page_says_why_it_has_no_diff() {
+        for (content, width, reason) in [
+            (Content::NotARepo, 48, "not in a git repository"),
+            (diff(Vec::new()), 34, "unchanged since the last commit"),
+            (diff(Vec::new()), 28, "unchanged since last commit"),
+        ] {
+            let mut app = app_with_an_edit("<C-w>j<Space>");
+            land(&mut app, content);
+
+            let terminal = render_sized(&mut app, width, 20);
+
+            let row = row_text(&terminal, cell_row(&terminal, "tool") + 2);
+            assert_eq!(row.trim_end(), reason);
+        }
+    }
+
+    #[test]
+    fn a_calls_page_heads_its_diff_with_what_it_is() {
+        for (width, heading) in [
+            (34, "changes since the last commit"),
+            (28, "changes since last commit"),
+        ] {
+            let mut app = app_with_an_edit("<C-w>j<Space>");
+            land(&mut app, edited());
+
+            let terminal = render_sized(&mut app, width, 30);
+
+            let row = row_text(&terminal, cell_row(&terminal, "tool") + 2);
+            assert_eq!(row.trim_end(), heading);
+        }
+    }
+
+    #[test]
+    fn a_calls_page_shows_its_cursor_only_on_the_diff() {
         let mut app = app_with_an_edit("<C-w>j<Space>");
-        land(&mut app, Content::NotARepo);
+        land(&mut app, edited());
+        app.set_shades(&van_helsing_shades());
+        let band = app.shades().on(Ground::Band, Color::Reset).unwrap().bg;
+        let mut banded_rows = |keys| {
+            press(&mut app, keys);
+            let terminal = render_sized(&mut app, 34, 30);
+            let buffer = terminal.backend().buffer();
+            let rows = (0..30).filter(|&y| buffer[(33, y)].style().bg == band);
+            rows.map(|y| row_text(&terminal, y).trim_end().to_owned())
+                .collect::<Vec<String>>()
+        };
 
-        let screen = render_sized(&mut app, 48, 20).backend().to_string();
-
-        assert!(screen.contains("not in a git repository"), "{screen}");
+        assert_eq!(banded_rows(""), [""; 0]);
+        assert_eq!(banded_rows("j"), ["41 impl SessionStore"]);
+        assert_eq!(banded_rows("k"), [""; 0]);
     }
 
     #[test]

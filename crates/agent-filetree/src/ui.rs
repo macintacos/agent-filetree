@@ -622,7 +622,7 @@ pub(crate) mod tests {
             press(&mut app, "<C-e>");
         }
 
-        for row in ["tool ", "agent ", "diff now", "line 1 ", "line 30 "] {
+        for row in ["tool ", "agent ", "changes since", "line 1 ", "line 30 "] {
             assert!(screens.contains(row), "{row}");
         }
     }

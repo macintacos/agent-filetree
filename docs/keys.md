@@ -241,7 +241,8 @@ show. The cursor passes over it. Its rows are, from the top:
 
 - The calls the agent made on the file, oldest first, each as its badge and how long ago.
   The oldest leave when the pane is narrow, and the whole row in a pane of few rows. When
-  the last call was denied or failed, the next row says why in red.
+  the last call was denied or failed, the next row says why in red, as in
+  `edit denied · guarded`.
 - The lines around a change, starting with the first, or the start of a file with no
   changes. A long line is cut.
 - Where that is, as in `line 41 · 1 of 2 changes`, or how many lines follow.
@@ -577,21 +578,27 @@ rule's count of outside edits leaves out calls of an unlisted kind.
 ### A call's page
 
 `<Space>` or `<CR>` on a line opens the page of its call, laid out as
-[a file's](#the-page). It shows the call's tool, its first four paths, its commands, its
-commit, its outcome with the whole reason, its start time in your system's time zone, how
-long it took, and the agent that made it. The duration is missing when the companion
-didn't see the call start or end.
+[a file's](#the-page). Its first row names the call as its line in the feed does, after
+what it is doing while it runs, as in `editing session.rs`. The rows below give:
 
-Under `diff now` comes the current git diff of the call's first file or folder. It is what
-`git diff HEAD` shows for that path now, untracked files included, not what the call
-changed, so an edit since committed shows `no changes`. When the call named no file, or
-only the tree's root or a folder above it, there is no diff. `outside the tree` means the
-path isn't under the tree's root, or is behind a symlinked folder.
+- How it ended, with the whole reason when it was denied or failed.
+- Its commands, its first four paths and its commit.
+- When it started, in your system's time zone, and how long it took. That is missing when
+  the companion didn't see the call start or end.
+- The agent that made it, and its tool.
 
-The Move keys move the page's cursor, and `]c` and `[c` go between the changes. `h`,
-`<Esc>`, `q` or `<Space>` goes back to the feed, and `l` to the file in the tree. Hiding
-or leaving the feed closes the page, and so does switching sessions. `P` and `d` close it
-too, then do what they always do.
+Under `changes since the last commit` comes the current git diff of the call's first file
+or folder. It is what `git diff HEAD` shows for that path now, untracked files included,
+not what the call changed, so an edit since committed shows
+`unchanged since the last commit`. When the call was denied, or named no file, or only the
+tree's root or a folder above it, there is no diff. `outside the tree` means the path
+isn't under the tree's root, or is behind a symlinked folder.
+
+The cursor shows only on the diff. `j` scrolls the call's rows until the diff is in view,
+then puts the cursor on it, and `]c` and `[c` go between the changes. `h`, `<Esc>`, `q` or
+`<Space>` goes back to the feed, and `l` to the file in the tree. Hiding or leaving the
+feed closes the page, and so does switching sessions. `P` and `d` close it too, then do
+what they always do.
 
 ## The mouse
 
