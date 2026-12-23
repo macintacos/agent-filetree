@@ -160,7 +160,8 @@ scroll a row at a time.
 
 While the cursor is yours, the feed is closed and the agent works on a file off screen,
 [the footer's corner](#the-corner) points at it, as in `↑ ✎ session.rs  f`. Click it, or
-press `f`, to go there. When the agent has touched no file in the tree, `f` says
+press `f`, to go there. When the last file the agent touched has no row, because it is
+gone or hidden, `f` goes to the newest one that has. When none has, `f` says
 `no agent file here`.
 
 The agent also waits while a mouse button is down, and for two seconds after the pointer

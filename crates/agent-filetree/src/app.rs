@@ -764,7 +764,7 @@ pub enum Notice {
     PasteFailed(PasteError),
     /// A toggle guarded or unguarded paths.
     GuardsChanged(Change),
-    /// The agent touched no file under the root to go to.
+    /// The agent touched no file the tree has a row for.
     NoAgentFile,
     /// Nothing picked maps to a guard entry.
     NothingToGuard,
@@ -1456,7 +1456,7 @@ mod tests {
             "go_to_agent_file",
             "Gl",
             "f",
-            "Redraw agent-filetree cursor=16 README.md offset=12 rows=17 notice=NoAgentFile",
+            "Redraw agent-filetree cursor=16 README.md offset=12 rows=17",
         ),
         (
             "next_change",

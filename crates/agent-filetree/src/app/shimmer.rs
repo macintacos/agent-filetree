@@ -254,7 +254,7 @@ impl App {
 
     /// The folders between the root and `path`, as absolute paths, that are collapsed or not
     /// loaded.
-    fn closed_ancestors(&self, path: &Path) -> Vec<PathBuf> {
+    pub(super) fn closed_ancestors(&self, path: &Path) -> Vec<PathBuf> {
         let Ok(relative) = path.strip_prefix(self.root()) else {
             return Vec::new();
         };

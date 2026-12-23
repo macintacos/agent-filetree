@@ -225,7 +225,7 @@ default keys; [keys.md](keys.md) lists them in groups:
 | `open` | `l` | expands the folder under the cursor; on a file or a symlink, unfolds [a peek](keys.md#the-peek) under its row, or opens its page when the peek is open |
 | `open_page` | `<CR>` | opens [the page](keys.md#the-page) of the file under the cursor; on a folder, expands or collapses it; in the feed, opens the page of the line's call |
 | `navigate_up` | `-` | roots the tree one folder up; does nothing at `/` |
-| `go_to_agent_file` | `f` | puts the cursor on the file the agent is working on, or the last one it touched, and lets it follow the agent from there; see [Following the agent's files](keys.md#following-the-agents-files) |
+| `go_to_agent_file` | `f` | puts the cursor on the file the agent is working on, or the last one it touched that still has a row, and lets it follow the agent from there; see [Following the agent's files](keys.md#following-the-agents-files) |
 | `next_changed` | `w` | goes to the next file the agent changed, opening the folders above it, and from the last to the first; steps through the files it read when it changed none; takes a count |
 | `prev_changed` | `b` | goes to the previous one |
 | `next_change` | `]c` | goes to the next change in the open peek or page, then to the first change of the next file the agent changed; with neither open, starts at the cursor's file when it has changes, as a peek; ignores a count |
