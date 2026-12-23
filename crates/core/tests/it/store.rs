@@ -1571,6 +1571,26 @@ fn a_late_call_that_repeats_a_step_folds_before_newer_records() {
 }
 
 #[test]
+fn a_replayed_commit_whose_files_are_unreadable_keeps_its_badge() {
+    let committed = commit(&["/w/a"], 10);
+    let edited = Activity {
+        call_id: committed.call_id.clone(),
+        ..write("/w/a", 10)
+    };
+    let unreadable = Activity {
+        paths: Vec::new(),
+        ..committed.clone()
+    };
+
+    let store = fold(&[edited.clone(), committed, edited, unreadable]);
+
+    assert_eq!(
+        family(&store).badges[&PathBuf::from("/w/a")],
+        badge(Badge::Committed, 10)
+    );
+}
+
+#[test]
 fn replayed_records_leave_room_for_a_late_one() {
     let history = [push(20), write("/w/b", 20)];
     let mut store = Store::default();

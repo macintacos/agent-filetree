@@ -76,12 +76,13 @@ promotes the family's committed files to pushed. Records may arrive out of time 
 succeeded record older than one already folded refolds the family's badges in time order,
 within the newest `MARKS`, 64, succeeded records; badges of records that left that window
 stay as they were. A record older than the whole window folds alone, so a badge newer than
-that record keeps its own time. The feed keeps first-seen order. Folding a call's records
-again, in order, changes nothing, so a backfill can replay history the store already
+that record keeps its own time. The feed keeps first-seen order. Folding a family's
+records again, in order, changes nothing, so a backfill can replay history the store
 holds. A step a call repeats, as in `rm a && touch a && rm a`, counts where it last ran,
-so whatever delivers a call again must repeat all its succeeded records in order. The
-store keeps `FEED_LINES`, 500, feed lines per family and the `FAMILIES`, 20, most recently
-used families, and reads no clock.
+so whatever delivers history again must repeat every succeeded record of each time it
+covers, in order. Two calls that end in one millisecond take the order they were last
+delivered in. The store keeps `FEED_LINES`, 500, feed lines per family and the `FAMILIES`,
+20, most recently used families, and reads no clock.
 
 A `FeedLine` takes its `agent_type` and `subagent` from the call's first record:
 `subagent` is the record's agent id, else its session id when the call ran in a child
@@ -133,8 +134,8 @@ before any of that family's live Activity, so the feed reads oldest first and th
 Backfill, longer than the store's refold window, `MARKS`, folds its badges in time order;
 its touches keep their recorded times, so only a call still running, or ended within its
 last pass, ripples. The gate de-duplicates only the live events it holds or sees after its
-release, so the store tolerates a repeated `(callId, phase)`: folding it again changes
-nothing. When `Released.truncated` is set, `follow_session` sends
+release, so the store tolerates a repeated `(callId, phase)`: folding the family's records
+again, in order, changes nothing. When `Released.truncated` is set, `follow_session` sends
 `follow::Followed::Truncated` with the family's root after the batch, `app/follow.rs`
 calls `Store::mark_truncated`, and the feed's title rule shows "older activity not loaded"
 while `Family::truncated` is set.
