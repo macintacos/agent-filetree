@@ -640,16 +640,20 @@ line before it; when there is none, or the call's line dropped, to the oldest li
 
 Outside edits: `app/outside.rs` records, per session family, each path an edit tool named
 outside the family's project, as its feed line holds it, and the realpath of each file an
-edit wrote there, with when one last did. The project is the git worktree holding the
-session's directory, or that directory outside git, fixed when the companion first follows
-the family. A path's `..`s are folded, then its symlinks resolved, before it is compared
-with the project. `App::fold_activity` fills the record from every batch. The footer's
-count and `go`'s list read the realpaths, so a file spelled two ways counts once, and the
-feed's lines are matched by the paths they hold. The record is apart from the feed because
-the feed drops its oldest lines, and apart from the core's `Store` because the core
-doesn't know a session's project. `OutsideFilter`, in the same file, decides which feed
-lines get the outside glyph and which `O` hides. The feed's cursor in `app/feed.rs` and
-`ui/feed.rs`'s `FeedView` share it, so the cursor always indexes the lines on screen.
+edit wrote there, with when one last did. The project is the record's `projects`: the git
+worktree holding the session's directory when the companion first follows the family, or
+that directory outside git, then each other worktree of the same `repository` the session
+moves to. `repository` is the git folder those worktrees share, which `watch::common_dir`
+finds. A worktree that joins drops the edits recorded under it, so a session followed live
+and the same session replayed from its history count the same files. A path's `..`s are
+folded, then its symlinks resolved, before it is compared with `projects`.
+`App::fold_activity` fills the record from every batch. The footer's count and `go`'s list
+read the realpaths, so a file spelled two ways counts once, and the feed's lines are
+matched by the paths they hold. The record is apart from the feed because the feed drops
+its oldest lines, and apart from the core's `Store` because the core doesn't know a
+session's project. `OutsideFilter`, in the same file, decides which feed lines get the
+outside glyph and which `O` hides. The feed's cursor in `app/feed.rs` and `ui/feed.rs`'s
+`FeedView` share it, so the cursor always indexes the lines on screen.
 
 Inspect: a mode of the feed, `Mode::Inspecting` in `app/feed.rs`, so whatever hides or
 leaves the feed closes it; any other session switch closes it in `follow.rs`'s `show`.

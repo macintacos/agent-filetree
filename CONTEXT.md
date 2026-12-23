@@ -85,9 +85,9 @@ each call finishes, at the bottom of the companion. _Avoid_: Log, history, timel
 
 **Outside write**: An edit tool's write, by the root session or a subagent, to a path
 outside the session's project, which is the git worktree holding the session's directory,
-or that directory when it is in no git repository. An outside edit is the call itself,
-whatever its outcome. _Avoid_: External edit, outside change (Outside change is already a
-term)
+plus any other worktree of the same repository the session moves to, or that directory
+when it is in no git repository. An outside edit is the call itself, whatever its outcome.
+_Avoid_: External edit, outside change (Outside change is already a term)
 
 **Rail**: The line through the feed that one subagent's calls sit on, from its first call
 to its last, or on to the newest line while the subagent looks active, labelled once with

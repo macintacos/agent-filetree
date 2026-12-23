@@ -2,13 +2,15 @@
 //! `index`, and batches what changed.
 
 use std::collections::BTreeSet;
-use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use notify::{EventKind, RecursiveMode, Watcher as _};
+
+use crate::tree::Fs;
 
 /// How long a batch collects events after its first.
 pub const WINDOW: Duration = Duration::from_millis(200);
@@ -386,23 +388,34 @@ impl<C: Fn() -> Instant> Batcher<C> {
 /// folder a `.git` file's `gitdir:` line names, canonicalized.
 // ponytail: found once at startup; re-find it on re-root if a re-root above the repo matters.
 #[must_use]
-pub fn git_dir(root: &Path) -> Option<PathBuf> {
-    let (folder, dot_git) = root
-        .ancestors()
-        .map(|folder| (folder, folder.join(".git")))
-        .find(|(_, dot_git)| dot_git.exists())?;
+pub fn git_dir(root: &Path, fs: &impl Fs) -> Option<PathBuf> {
+    let (folder, dot_git) = root.ancestors().find_map(|folder| {
+        let dot_git = fs.canonicalize(&folder.join(".git")).ok()?;
+        Some((folder, dot_git))
+    })?;
 
-    if dot_git.is_dir() {
-        return fs::canonicalize(dot_git).ok();
-    }
-
-    let text = fs::read_to_string(&dot_git).ok()?;
+    let text = match fs.read_to_string(&dot_git) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::IsADirectory => return Some(dot_git),
+        Err(_) => return None,
+    };
     let target = text
         .lines()
         .find_map(|line| line.strip_prefix("gitdir:"))?
         .trim();
 
-    fs::canonicalize(folder.join(target)).ok()
+    fs.canonicalize(&folder.join(target)).ok()
+}
+
+/// The git folder that every worktree of a repository shares: the one `git_dir`'s `commondir`
+/// file names, or `git_dir` itself, since the main worktree's has no such file.
+#[must_use]
+pub fn common_dir(git_dir: &Path, fs: &impl Fs) -> Option<PathBuf> {
+    let Ok(common) = fs.read_to_string(&git_dir.join("commondir")) else {
+        return Some(git_dir.to_path_buf());
+    };
+
+    fs.canonicalize(&git_dir.join(common.trim())).ok()
 }
 
 #[cfg(test)]

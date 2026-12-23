@@ -2,6 +2,7 @@
 //! inspecting a line's call, and revealing its first file or folder in the tree.
 
 use std::num::{NonZeroU16, NonZeroUsize};
+use std::path::Path;
 
 use agent_filetree::config::Section;
 use agent_filetree::keymap::{Action, Fired};
@@ -276,11 +277,23 @@ impl App {
             self.store.apply(activity);
         }
 
-        let had_written_outside = self.outside_writes() > 0;
         self.outside.record(batch, fs);
-        if !had_written_outside && self.outside_writes() > 0 {
+        if let Some(root) = self.store.shown_root()
+            && self.outside.announce(root)
+        {
             self.notice = Some(Notice::WroteOutside);
         }
+
+        if let Some(cursor_call) = cursor_call {
+            self.keep_feed_cursor(&cursor_call);
+        }
+    }
+
+    /// Records that the shown family of `root` runs in `directory`. A worktree that joins its
+    /// project can bring back lines `O` hid; the feed's cursor stays on its call.
+    pub(super) fn follow_project(&mut self, root: &str, directory: &Path, fs: &impl Fs) {
+        let cursor_call = self.cursor_call();
+        self.outside.follow(root, directory, fs);
 
         if let Some(cursor_call) = cursor_call {
             self.keep_feed_cursor(&cursor_call);

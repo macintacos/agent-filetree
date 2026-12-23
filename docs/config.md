@@ -253,8 +253,10 @@ restart.
 ## Edits outside the project
 
 The project is the git worktree that holds the session's directory, or that directory
-itself when it isn't in a git repository. It stays the same when you root the tree
-elsewhere, and when the session changes directory.
+itself when it isn't in a git repository. When the session moves to another worktree of
+the same repository, that worktree joins the project, and earlier edits there stop
+counting as outside. The project stays the same when you root the tree elsewhere, and when
+the session moves to another repository.
 
 The footer shows "N outside" once the agent's edit tools, such as edit and write, have
 written files outside the project: N is how many files, a subagent's included. An edit

@@ -10,12 +10,14 @@ use agent_filetree::follow::{Followed, SessionIds, Target};
 use agent_filetree::tree::{DirEntry, EntryKind, Fs, GitStatus, ScanDone, SortOrder, Totals, Tree};
 use agent_filetree_core::{Activity, Agent, Kind, Phase};
 
-/// Folders mapped to their listings, and symlinks to their resolved target (`None` when broken).
-/// Unlisted folders list empty; any other path canonicalizes to itself.
+/// Folders mapped to their listings, symlinks to their resolved target (`None` when broken), and
+/// files to their text. Unlisted folders list empty; any other path canonicalizes to itself and
+/// reads as a folder.
 #[derive(Debug, Default)]
 pub struct MemFs {
     pub dirs: HashMap<PathBuf, Vec<DirEntry>>,
     pub links: HashMap<PathBuf, Option<PathBuf>>,
+    pub files: HashMap<PathBuf, String>,
 }
 
 impl Fs for MemFs {
@@ -29,6 +31,13 @@ impl Fs for MemFs {
             Some(None) => Err(io::ErrorKind::NotFound.into()),
             None => Ok(path.to_path_buf()),
         }
+    }
+
+    fn read_to_string(&self, path: &Path) -> io::Result<String> {
+        self.files
+            .get(path)
+            .cloned()
+            .ok_or_else(|| io::ErrorKind::IsADirectory.into())
     }
 }
 
@@ -51,6 +60,10 @@ impl Fs for SyntheticFs {
 
     fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
         Ok(path.to_path_buf())
+    }
+
+    fn read_to_string(&self, _path: &Path) -> io::Result<String> {
+        Err(io::ErrorKind::IsADirectory.into())
     }
 }
 
@@ -196,6 +209,7 @@ pub fn fixture_fs() -> MemFs {
             (root.join("link-out"), Some(PathBuf::from("/etc/hosts"))),
             (root.join("link-broken"), None),
         ]),
+        ..MemFs::default()
     }
 }
 

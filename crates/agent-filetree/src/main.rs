@@ -332,8 +332,8 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, stores: Stores) -> anyhow
         AppEvent::Ranked,
     ));
     recent.submit(RecentJob::Record(app.root().to_path_buf()));
-    let (watcher, changes) =
-        Watcher::spawn(Backend::Native, watch::git_dir(app.root()), Instant::now);
+    let git_dir = watch::git_dir(app.root(), &RealFs);
+    let (watcher, changes) = Watcher::spawn(Backend::Native, git_dir, Instant::now);
     producers.spawn_blocking(event_loop::forward(
         changes,
         events_tx.clone(),

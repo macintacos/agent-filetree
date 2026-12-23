@@ -112,7 +112,7 @@ fn show(app: &mut App, target: Target, fs: &impl Fs) {
         app.clear_root_views();
     }
     app.store.show(&session.root);
-    app.outside.follow(&session.root, &target.directory, fs);
+    app.follow_project(&session.root, &target.directory, fs);
     // Ghost rows belong to the shown family.
     app.refresh_rows(app.cursor_node());
 }

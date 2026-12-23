@@ -1647,6 +1647,10 @@ mod tests {
         fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
             self.fs.canonicalize(path)
         }
+
+        fn read_to_string(&self, path: &Path) -> io::Result<String> {
+            self.fs.read_to_string(path)
+        }
     }
 
     fn changed(folders: &[&str]) -> AppEvent {

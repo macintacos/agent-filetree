@@ -21,6 +21,13 @@ pub trait Fs {
     ///
     /// Returns an error when `path`, or a symlink along it, does not resolve.
     fn canonicalize(&self, path: &Path) -> io::Result<PathBuf>;
+
+    /// Reads the file at `path` as UTF-8.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error from reading `path`, of kind `IsADirectory` when it is a folder.
+    fn read_to_string(&self, path: &Path) -> io::Result<String>;
 }
 
 /// One entry of a directory listing.
@@ -65,6 +72,10 @@ impl Fs for RealFs {
 
     fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
         std::fs::canonicalize(path)
+    }
+
+    fn read_to_string(&self, path: &Path) -> io::Result<String> {
+        std::fs::read_to_string(path)
     }
 }
 
