@@ -15,6 +15,8 @@ pub struct Block {
 pub struct RowLines {
     rows: usize,
     block: Option<Block>,
+    /// Lines below the last row that hold nothing.
+    blanks: usize,
 }
 
 /// What a line holds.
@@ -37,7 +39,12 @@ impl RowLines {
         Self {
             rows,
             block: block.filter(|block| block.row < rows),
+            blanks: 0,
         }
+    }
+
+    pub(super) fn with_blanks(self, blanks: usize) -> Self {
+        Self { blanks, ..self }
     }
 
     pub(super) fn rows(self) -> usize {
@@ -46,6 +53,11 @@ impl RowLines {
 
     /// How many lines there are.
     pub fn len(self) -> usize {
+        self.end() + self.blanks
+    }
+
+    /// The line after the last row and any block under it.
+    fn end(self) -> usize {
         self.rows + self.block.map_or(0, |block| block.height)
     }
 
@@ -62,7 +74,7 @@ impl RowLines {
         self.line_of(row + 1)
     }
 
-    /// What `line` holds; `None` past the last one.
+    /// What `line` holds; `None` when it holds nothing.
     pub fn at(self, line: usize) -> Option<LineAt> {
         let at = match self.block {
             Some(block) if line > block.row + block.height => LineAt::Row(line - block.height),
@@ -70,7 +82,7 @@ impl RowLines {
             _ => LineAt::Row(line),
         };
 
-        (line < self.len()).then_some(at)
+        (line < self.end()).then_some(at)
     }
 
     /// The first row on `line` or after it, or the last row when there is none.

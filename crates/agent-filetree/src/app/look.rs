@@ -279,7 +279,7 @@ impl App {
     /// or else on its page.
     fn look_in_pane(&mut self) {
         self.look.stage = Stage::Closed;
-        if self.leave_page() {
+        if self.leave_page() || self.close_beside() {
             return;
         }
 
@@ -297,9 +297,10 @@ impl App {
 
     fn open_look(&mut self, spot: Spot) {
         let before = self.preview.mode;
+        let back = Back::Look;
         let mode = match before {
-            Mode::Hidden | Mode::Peek | Mode::Beside => Mode::Beside,
-            Mode::Page { .. } => Mode::Page { back: Back::Beside },
+            Mode::Hidden | Mode::Peek | Mode::Beside { .. } => Mode::Beside { back },
+            Mode::Page { .. } => Mode::Page { back },
         };
         self.show_in(mode);
         if matches!(spot, Spot::Window { .. }) {
@@ -351,6 +352,10 @@ impl App {
                 spot: Spot::Pane, ..
             } if columns < BESIDE_MIN_WIDTH => self.close_look(),
             _ => {}
+        }
+
+        if columns < BESIDE_MIN_WIDTH {
+            self.close_beside();
         }
     }
 }

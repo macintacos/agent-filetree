@@ -13,7 +13,7 @@ use ratatui::text::{Line, Span};
 
 use super::trail::{reason, trail};
 use super::{code, cut_end, page, saturate};
-use crate::app::{App, LineAt, PeekRow, Place, Target, shared_indent};
+use crate::app::{App, Indent, LineAt, PeekRow, Place, Target};
 
 /// The blank cell before everything but code.
 const MARGIN: u16 = 1;
@@ -32,20 +32,23 @@ pub(super) fn draw(frame: &mut Frame, app: &App, tree: Rect, now: SystemTime) {
         app,
         content,
         calls,
-        indent: match (content, app.peek_hunk()) {
-            (Content::Diff { patch, .. }, Some(hunk)) => shared_indent(&patch.lines[hunk]),
-            _ => 0,
-        },
         now,
     };
 
-    let rows: Vec<PeekRow> = peek.rows().collect();
+    let mut indents = app.peek_indents().into_iter();
+    let rows: Vec<(PeekRow, Indent)> = peek
+        .rows()
+        .map(|row| match row {
+            PeekRow::Line(_) => (row, indents.next().unwrap_or_default()),
+            _ => (row, Indent::default()),
+        })
+        .collect();
     let lines = app.tree_lines();
     for (line, area) in (app.offset()..lines.len()).zip(tree.rows()) {
         if let Some(LineAt::Block(index)) = lines.at(line)
-            && let Some(&row) = rows.get(index)
+            && let Some(&(row, indent)) = rows.get(index)
         {
-            view.draw_row(row, area, frame.buffer_mut());
+            view.draw_row(row, indent, area, frame.buffer_mut());
             if index + 1 == rows.len() && app.is_hovered(Target::Peek) {
                 frame.buffer_mut().set_style(area, Modifier::BOLD);
             }
@@ -57,13 +60,11 @@ struct PeekView<'a> {
     app: &'a App,
     content: &'a Content,
     calls: Vec<&'a FeedLine>,
-    /// The blank cells every line of the change starts with, left out.
-    indent: usize,
     now: SystemTime,
 }
 
 impl PeekView<'_> {
-    fn draw_row(&self, row: PeekRow, area: Rect, buf: &mut Buffer) {
+    fn draw_row(&self, row: PeekRow, indent: Indent, area: Rect, buf: &mut Buffer) {
         let shades = self.app.shades();
         let glyphs = self.app.glyphs();
         let quiet = Style::new().fg(shades.ink(Ink::Quiet));
@@ -86,7 +87,7 @@ impl PeekView<'_> {
                     buf.set_span(text.x, text.y, &reason, text.width);
                 }
             }
-            PeekRow::Line(index) => kind = self.draw_code(index, area, buf),
+            PeekRow::Line(index) => kind = self.draw_code(index, indent, area, buf),
             PeekRow::Notice => {
                 if let Some(notice) = page::notice(Some(self.content), None, glyphs) {
                     let notice = Line::styled(notice, quiet);
@@ -100,7 +101,7 @@ impl PeekView<'_> {
     }
 
     /// Draws the content's line at `index`, cut at the right edge, and says what kind it is.
-    fn draw_code(&self, index: usize, area: Rect, buf: &mut Buffer) -> LineKind {
+    fn draw_code(&self, index: usize, indent: Indent, area: Rect, buf: &mut Buffer) -> LineKind {
         let (kind, line) = match self.content {
             Content::Diff { patch, .. } => match patch.lines.get(index) {
                 Some(PatchLine { kind, text, .. }) => (*kind, text),
@@ -120,10 +121,12 @@ impl PeekView<'_> {
         code::draw_sign(buf, sign, kind);
 
         let len: usize = line.spans.iter().map(|span| span.content.len()).sum();
-        let shown = code::slice(line, &(self.indent.min(len)..len));
-        let width = area.width.saturating_sub(CODE_X);
-        let x = area.x + CODE_X.min(area.width);
-        buf.set_line(x, area.y, &shown, width);
+        let shown = code::slice(line, &(indent.in_file..len));
+        let code_x = CODE_X
+            .saturating_add(saturate(indent.drawn))
+            .min(area.width);
+        let width = area.width - code_x;
+        buf.set_line(area.x + code_x, area.y, &shown, width);
         if shown.width() > usize::from(width) && width > 0 {
             let ellipsis = self.app.glyphs().ellipsis;
             let cells = saturate(Span::raw(ellipsis).width()).min(width);
@@ -212,6 +215,7 @@ mod tests {
         Content::Diff {
             patch: Patch {
                 lines: vec![
+                    line(LineKind::File, 0, "M README.md"),
                     line(LineKind::Hunk, 41, "impl SessionStore"),
                     line(LineKind::Context, 41, "    pub fn load(&self) {"),
                     line(LineKind::Removed, 42, "        let s = self.get(id)?;"),
@@ -262,6 +266,45 @@ mod tests {
         let mut app = peeking(edited());
 
         insta::assert_snapshot!(render_sized(&mut app, 34, 30).backend());
+    }
+
+    #[test]
+    fn a_line_is_as_deep_in_its_peek_as_on_its_page() {
+        let method = [
+            "impl Store {",
+            "    fn load() {",
+            "        get()",
+            "    }",
+            "}",
+        ];
+        let whole = Content::Text {
+            lines: method.map(Line::raw).into(),
+            truncated: None,
+        };
+        for (content, starts) in [
+            (edited(), ["pub fn", "let s", "}"]),
+            (whole, ["impl", "fn load", "get()"]),
+        ] {
+            let mut app = peeking(content);
+            let columns = |app: &mut App| {
+                let terminal = render_sized(app, 34, 30);
+                starts.map(|start| {
+                    (0..30)
+                        .find_map(|y| {
+                            let row = row_text(&terminal, y);
+                            row.find(start)
+                                .filter(|&at| row[..at].trim_matches([' ', '-', '+']).is_empty())
+                        })
+                        .unwrap_or_else(|| panic!("no {start}:\n{}", terminal.backend()))
+                })
+            };
+
+            let peek = columns(&mut app).map(|column| column - usize::from(CODE_X));
+            press(&mut app, "l");
+            let page = columns(&mut app).map(|column| column - 2);
+
+            assert_eq!(peek, page);
+        }
     }
 
     #[test]
@@ -331,7 +374,7 @@ mod tests {
         let rows = peek_rows(&mut app, &terminal);
         assert!(
             rows.iter()
-                .any(|(_, row)| row.starts_with(" binary file (2.1M)")),
+                .any(|(_, row)| row.starts_with(" binary - 2.1 MB")),
             "{rows:?}"
         );
     }

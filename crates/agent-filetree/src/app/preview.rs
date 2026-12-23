@@ -8,19 +8,21 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicU16;
+use std::time::{Duration, SystemTime};
 
 use agent_filetree::keymap::Action;
 use agent_filetree::preview::{
     Content, DiffGroups, Patch, PreviewDone, PreviewJob, PreviewKind, PreviewPosition,
 };
 use agent_filetree::tree::{Fs, GitStatus, Kind, NodeId, SymlinkTarget};
-use agent_filetree_core::{Badge, FeedLine, Outcome};
+use agent_filetree_core::{Badge, FeedLine, FileBadge, Outcome};
 use ratatui_image::picker::Picker;
 use ratatui_image::protocol::StatefulProtocol;
 
+use super::indent::{Depths, Indent, Unit};
 use super::loader::{Applied, Loader};
 use super::page::{Body, Landing, Page, PageRow, Shape};
-use super::peek::{self, Calls, Peek};
+use super::peek::{self, Calls, Peek, PeekBody};
 use super::row_lines::{Block, RowLines};
 use super::step::Direction;
 use super::view::View;
@@ -62,9 +64,12 @@ pub(super) enum Mode {
     Hidden,
     /// In a block under its row.
     Peek,
-    /// In a look's frame beside the tree, which has the keys and which it follows.
-    Beside,
-    /// Holding the keys, over the pane or in a frame beside the tree.
+    /// On a page in a frame beside the tree, which has the keys and which it follows.
+    Beside {
+        /// What closing it shows.
+        back: Back,
+    },
+    /// On a page that has the keys, over the pane or in a frame beside the tree.
     Page {
         /// What going back shows.
         back: Back,
@@ -76,7 +81,8 @@ pub(super) enum Mode {
 pub(super) enum Back {
     Tree,
     Peek,
-    Beside,
+    /// A look, which keeps the page beside the tree until it closes.
+    Look,
 }
 
 /// What picked the view, diff or lines, the open file shows.
@@ -89,7 +95,7 @@ enum PickedBy {
 }
 
 impl Mode {
-    /// Whether the file has a block under its row, seen or behind its page.
+    /// Whether the file has a block under its row, shown or folded.
     fn has_peek(self) -> bool {
         matches!(self, Self::Peek | Self::Page { back: Back::Peek })
     }
@@ -103,6 +109,26 @@ impl fmt::Debug for ImageState {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("ImageState(..)")
     }
+}
+
+/// How long a page may take to load before it says so.
+const SLOW: Duration = Duration::from_millis(200);
+
+/// A page as it is on screen.
+#[derive(Debug, Clone)]
+struct Shown {
+    path: PathBuf,
+    kind: PreviewKind,
+    content: Arc<Content>,
+    page: Page,
+}
+
+/// The page that had the keys before the user went to the tree for a while.
+#[derive(Debug)]
+pub(super) struct PageAside {
+    back: Back,
+    /// `None` when it had not loaded.
+    shown: Option<Shown>,
 }
 
 #[derive(Debug)]
@@ -119,6 +145,10 @@ pub(super) struct PreviewState {
     /// The peek's parts, once its content is loaded.
     peek: Option<Peek>,
     page: Page,
+    /// The page before, which stays on screen with its `image` until this one loads or is slow to.
+    held: Option<Shown>,
+    /// When the page first drew without the content it waits on.
+    waits_since: Option<SystemTime>,
     /// Draws pictures in the terminal's image protocol; half-blocks until main.rs asks.
     picker: Picker,
     /// The terminal image of a loaded `Content::Picture`, which drawing resizes and encodes.
@@ -138,6 +168,8 @@ impl PreviewState {
             change: 0,
             peek: None,
             page: Page::new(),
+            held: None,
+            waits_since: None,
             picker: Picker::halfblocks(),
             image: None,
         }
@@ -158,8 +190,66 @@ impl PreviewState {
         self.change = 0;
         self.peek = None;
         self.image = None;
+        self.held = None;
+        self.waits_since = None;
         self.page = Page::new();
         self.page.land(Landing::Change(0));
+    }
+
+    /// Clears the page for the next one, which shows `kind`, and holds it on screen until that has
+    /// loaded.
+    fn clear_for_next(&mut self, kind: PreviewKind) {
+        let held = self.shown();
+        let image = self.image.take().filter(|_| held.is_some());
+        let waits_since = self.waits_since;
+
+        self.clear(kind);
+
+        self.held = held;
+        self.image = image;
+        self.waits_since = waits_since;
+    }
+
+    /// The page on screen; `None` until its content has drawn.
+    fn shown(&self) -> Option<Shown> {
+        if self.held.is_some() {
+            return self.held.clone();
+        }
+        if !self.page.is_laid_out() {
+            return None;
+        }
+
+        Some(Shown {
+            path: self.loader.path()?.to_path_buf(),
+            kind: self.loader.kind(),
+            content: self.loader.shared_content()?,
+            page: self.page.clone(),
+        })
+    }
+
+    fn drop_held(&mut self) {
+        if self.held.take().is_some() {
+            self.image = None;
+        }
+    }
+
+    /// Puts `shown` back on screen.
+    fn restore(&mut self, shown: Shown) {
+        self.clear(shown.kind);
+        self.loader.restore(shown.path, shown.content);
+        self.page = shown.page;
+        self.take_in_content();
+    }
+
+    /// Finds the changes of the content that loaded, and makes a picture's terminal image.
+    fn take_in_content(&mut self) {
+        self.hunks = self.patch().map_or_default(|patch| patch.hunks().collect());
+        self.image = match self.loader.content() {
+            Some(Content::Picture(picture)) => Some(Box::new(ImageState(
+                self.picker.new_resize_protocol(picture.image.clone()),
+            ))),
+            _ => None,
+        };
     }
 
     fn patch(&self) -> Option<&Patch> {
@@ -176,10 +266,8 @@ pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
         a if a == &TOGGLE_DIFF => app.toggle_diff(),
         a if a == &TOGGLE_PREVIEW => app.toggle_kept_peek(),
         a if a == &SWITCH_REGION => match app.preview.mode {
-            Mode::Beside => app.enter_page(),
-            Mode::Page { .. } => {
-                app.leave_page();
-            }
+            Mode::Beside { .. } => app.enter_page(),
+            Mode::Page { .. } => app.release_page(),
             Mode::Hidden | Mode::Peek if app.is_feed_shown() => app.enter_feed(),
             Mode::Hidden | Mode::Peek => return Some(Flow::Continue),
         },
@@ -195,7 +283,7 @@ impl App {
         match self.preview.mode {
             Mode::Hidden => false,
             Mode::Peek => !self.preview.keeps_peek,
-            Mode::Beside | Mode::Page { .. } => true,
+            Mode::Beside { .. } | Mode::Page { .. } => true,
         }
     }
 
@@ -233,7 +321,7 @@ impl App {
     pub fn active_region(&self) -> Region {
         match self.preview.mode {
             Mode::Page { .. } => Region::Page,
-            Mode::Hidden | Mode::Peek | Mode::Beside => Region::Tree,
+            Mode::Hidden | Mode::Peek | Mode::Beside { .. } => Region::Tree,
         }
     }
 
@@ -249,7 +337,7 @@ impl App {
 
     /// Whether a file shows on a page, with the keys or beside the tree.
     pub fn is_page_shown(&self) -> bool {
-        matches!(self.preview.mode, Mode::Beside | Mode::Page { .. })
+        matches!(self.preview.mode, Mode::Beside { .. } | Mode::Page { .. })
     }
 
     pub fn preview_kind(&self) -> PreviewKind {
@@ -265,6 +353,61 @@ impl App {
         self.preview.loader.drawing()
     }
 
+    /// The path of the page on screen, which stays the one before while the next loads.
+    pub fn page_path(&self) -> Option<&Path> {
+        match &self.preview.held {
+            Some(held) => Some(&held.path),
+            None => self.preview_path(),
+        }
+    }
+
+    /// The view of the page on screen.
+    pub fn page_kind(&self) -> PreviewKind {
+        match &self.preview.held {
+            Some(held) => held.kind,
+            None => self.preview_kind(),
+        }
+    }
+
+    /// The content of the page on screen.
+    pub fn page_content(&self) -> Option<&Content> {
+        match &self.preview.held {
+            Some(held) => Some(&held.content),
+            None => self.preview_content(),
+        }
+    }
+
+    /// Times how long the page has waited for its content, and gives up the page held in its place
+    /// once that is slow. A frame that draws a file's page calls it first.
+    pub fn time_page(&mut self, now: SystemTime) {
+        if !self.is_file_loading() {
+            self.preview.waits_since = None;
+            return;
+        }
+
+        self.preview.waits_since.get_or_insert(now);
+        if self.is_page_slow(now) {
+            self.preview.drop_held();
+        }
+    }
+
+    /// Whether the page has waited so long for its content that it says so.
+    pub fn is_page_slow(&self, now: SystemTime) -> bool {
+        self.preview
+            .waits_since
+            .is_some_and(|since| since + SLOW <= now)
+    }
+
+    /// How long until the page has waited long enough to say so.
+    pub(super) fn next_slow_page(&self, now: SystemTime) -> Option<Duration> {
+        let slow_at = self.preview.waits_since? + SLOW;
+
+        slow_at
+            .duration_since(now)
+            .ok()
+            .filter(|left| !left.is_zero())
+    }
+
     /// Draws pictures through `picker`'s protocol. main.rs can ask the terminal only once it
     /// is raw, after the app exists; until then pictures draw in half-blocks.
     pub fn set_image_picker(&mut self, picker: Picker) {
@@ -276,13 +419,28 @@ impl App {
         self.preview.image.as_mut().map(|image| &mut image.0)
     }
 
-    /// The page that shows: inspect's while it is open, else the file's.
+    /// The page on screen: inspect's while it is open, else the file's.
     fn page(&self) -> &Page {
         if self.inspected().is_some() {
             &self.inspect.page
+        } else if let Some(held) = &self.preview.held {
+            &held.page
         } else {
             &self.preview.page
         }
+    }
+
+    /// The badge that the commit of the page's file or its push left; `None` while git sees changes
+    /// in it.
+    pub fn committed(&self) -> Option<FileBadge> {
+        let path = self.page_path()?;
+        let file = *self.store.shown()?.badges.get(path)?;
+        let is_clean = self
+            .tree
+            .find(path)
+            .is_some_and(|id| PreviewKind::opening(self.git_status_of(id)) == PreviewKind::File);
+
+        (is_clean && matches!(file.badge, Badge::Committed | Badge::Pushed)).then_some(file)
     }
 
     /// The rows of the page that shows, as last laid out.
@@ -290,8 +448,9 @@ impl App {
         self.page().rows()
     }
 
-    pub fn page_cursor(&self) -> usize {
-        self.page().view.cursor()
+    /// The rows of the line under the page's cursor.
+    pub fn page_cursor_rows(&self) -> Range<usize> {
+        self.page().cursor_rows()
     }
 
     pub fn page_offset(&self) -> usize {
@@ -315,7 +474,7 @@ impl App {
         match preview.mode {
             Mode::Hidden => None,
             Mode::Peek => self.peek_line(),
-            Mode::Beside => preview.loader.line(),
+            Mode::Beside { .. } => preview.loader.line(),
             Mode::Page { .. } => preview.page.line_number().or(preview.loader.line()),
         }
     }
@@ -334,13 +493,17 @@ impl App {
         let shape = Shape {
             width,
             fields: 0,
+            is_committed: self.committed().is_some(),
             has_next: self.next_changed_file().is_some(),
         };
         let preview = &mut self.preview;
         preview.loader.set_width(width);
 
-        let body = Body::of(preview.loader.content(), width);
-        preview.page.lay_out(body, shape, height);
+        let (page, content) = match &mut preview.held {
+            Some(held) => (&mut held.page, Some(&*held.content)),
+            None => (&mut preview.page, preview.loader.content()),
+        };
+        page.lay_out(Body::of(content, width), shape, height);
     }
 
     /// Points inspect at the feed cursor's call while it is open, or else the peek or the page at
@@ -359,12 +522,11 @@ impl App {
         self.preview.loader.take_request()
     }
 
-    /// Shows `path` on its page, or beside the tree during a look, with the cursor on `line`,
-    /// centred, once the file loads. The page follows the tree cursor at the next
+    /// Shows `path` on its page, or on the one beside the tree, with the cursor on `line`, centred, once the file loads. The page follows the tree cursor at the next
     /// `take_preview_request`, so a caller such as `open_at` moves that onto `path` first
     /// (`Tree::reveal` gives its row).
     pub fn show_on_page(&mut self, path: PathBuf, line: Option<NonZeroUsize>) {
-        if self.preview.mode != Mode::Beside {
+        if !self.is_page_shown() {
             self.enter_page();
         }
 
@@ -372,7 +534,7 @@ impl App {
         let is_shown =
             preview.loader.kind() == PreviewKind::File && preview.loader.set_line(&path, line);
         if !is_shown {
-            preview.clear(PreviewKind::File);
+            preview.clear_for_next(PreviewKind::File);
             preview.loader.request(path, line);
         }
         if let Some(line) = line {
@@ -414,19 +576,19 @@ impl App {
         self.show_node(id, None);
     }
 
-    /// Opens the page of the cursor's node, which a peek on it goes behind.
+    /// Opens the page of the cursor's node, or gives the keys to the one beside the tree.
     pub(super) fn enter_page(&mut self) {
-        let back = match self.preview.mode {
+        let (back, is_new) = match self.preview.mode {
             Mode::Page { .. } => return,
-            Mode::Beside => Back::Beside,
-            Mode::Peek if self.is_peek_on_cursor() => Back::Peek,
-            Mode::Peek | Mode::Hidden => Back::Tree,
+            Mode::Beside { back } => (back, false),
+            Mode::Peek if self.is_peek_on_cursor() => (Back::Peek, true),
+            Mode::Peek | Mode::Hidden => (Back::Tree, true),
         };
 
         self.leave_feed();
 
-        self.reflow(|app| app.preview.mode = Mode::Page { back });
-        if back != Back::Beside {
+        self.show_in(Mode::Page { back });
+        if is_new {
             let preview = &mut self.preview;
             preview.page.land(Landing::Change(preview.change));
         }
@@ -437,8 +599,8 @@ impl App {
         self.reflow(|app| app.preview.mode = mode);
     }
 
-    /// Shows the file as it did `before` a look, on the cursor's node, which has moved since; a
-    /// folder has no peek.
+    /// Shows the file as it did `before`, on the cursor's node, which may have moved since; a folder
+    /// has no peek.
     pub(super) fn show_as_before(&mut self, before: Mode) {
         let is_on_folder = self
             .cursor_node()
@@ -446,6 +608,10 @@ impl App {
         match before {
             Mode::Hidden => self.preview.hide(),
             Mode::Peek if is_on_folder => self.preview.hide(),
+            Mode::Peek => {
+                self.preview.drop_held();
+                self.show_in(Mode::Peek);
+            }
             mode => self.show_in(mode),
         }
     }
@@ -456,27 +622,116 @@ impl App {
             return false;
         };
 
-        match back {
-            Back::Tree => self.preview.hide(),
-            Back::Peek => self.preview.mode = Mode::Peek,
-            Back::Beside => self.preview.mode = Mode::Beside,
-        }
+        self.go_back(back);
         true
     }
 
-    /// Closes the page or the peek that shows, or takes the keys back from the page beside the tree
-    /// during a look.
+    fn go_back(&mut self, back: Back) {
+        let line = self.shown_line();
+
+        self.show_as_before(match back {
+            Back::Tree => Mode::Hidden,
+            Back::Peek => Mode::Peek,
+            Back::Look => Mode::Beside { back },
+        });
+
+        if self.preview.mode == Mode::Peek {
+            self.peek_near(line);
+        }
+    }
+
+    /// The line under the cursor of the page on screen, when the page is of the open file.
+    fn shown_line(&self) -> Option<NonZeroUsize> {
+        self.page()
+            .line_number()
+            .filter(|_| self.is_page_shown() && self.page_path() == self.preview_path())
+    }
+
+    /// Puts the peek in the view its file opens in, whichever a key picked on the page, and at the
+    /// change nearest `line`.
+    fn peek_near(&mut self, line: Option<NonZeroUsize>) {
+        let node = self.peeked_row().map(|row| self.rows[row].id);
+        let picked = self.preview.picked_by == PickedBy::Key;
+        if let Some(id) = node.filter(|&id| picked && self.opening_kind(id) != self.preview_kind())
+        {
+            self.show_node(id, None);
+            if let Some(line) = line {
+                self.preview.page.land(Landing::Line(line));
+            }
+            return;
+        }
+
+        let nearest = line.and_then(|line| self.preview.patch()?.nearest_hunk(line));
+        if let Some(change) = nearest {
+            self.preview.change = change;
+            self.lay_out_peek();
+        }
+    }
+
+    /// Goes from a page over the pane to the tree, and returns the page that had the keys, for
+    /// [`Self::return_to_page`]; `None` when none did, or a call's page.
+    pub(super) fn set_page_aside(&mut self) -> Option<PageAside> {
+        let is_covering = self.is_page_covering();
+        if is_covering {
+            self.close_inspect();
+        }
+        let Mode::Page { back } = self.preview.mode else {
+            return None;
+        };
+
+        let shown = self.preview.shown();
+        if is_covering {
+            self.leave_page();
+        }
+
+        Some(PageAside { back, shown })
+    }
+
+    /// Opens the page that was set aside, at the line it was on.
+    pub(super) fn return_to_page(&mut self, aside: PageAside) {
+        self.show_in(Mode::Page { back: aside.back });
+        if let Some(shown) = aside.shown {
+            self.preview.restore(shown);
+        }
+    }
+
+    /// Gives the page's keys to the tree: one beside it stays, and one over the pane goes back.
+    pub(super) fn release_page(&mut self) {
+        match self.preview.mode {
+            Mode::Page { back } if !self.is_page_covering() => {
+                self.preview.mode = Mode::Beside { back };
+            }
+            _ => {
+                self.leave_page();
+            }
+        }
+    }
+
+    /// Closes a page beside the tree that no look opened; says whether there was one.
+    pub(super) fn close_beside(&mut self) -> bool {
+        match self.preview.mode {
+            Mode::Beside {
+                back: back @ (Back::Tree | Back::Peek),
+            } => {
+                self.go_back(back);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Closes the page or the peek that shows, or takes the keys back from the page of a look.
     pub(super) fn close_file(&mut self) {
         match self.preview.mode {
-            Mode::Hidden | Mode::Beside => {}
-            Mode::Page { back: Back::Beside } => self.preview.mode = Mode::Beside,
+            Mode::Hidden | Mode::Beside { .. } => {}
+            Mode::Page { back: Back::Look } => self.release_page(),
             Mode::Peek | Mode::Page { .. } => self.reflow(|app| app.preview.hide()),
         }
     }
 
     /// Whether the cursor is on the row the peek is under.
     pub(super) fn is_peek_on_cursor(&self) -> bool {
-        self.preview.mode == Mode::Peek && self.peek_row() == Some(self.cursor())
+        self.preview.mode == Mode::Peek && self.peeked_row() == Some(self.cursor())
     }
 
     /// Folds a peek the user opened; says whether there was one.
@@ -505,13 +760,13 @@ impl App {
         let is_open = match self.preview.mode {
             Mode::Hidden => false,
             Mode::Peek => self.is_peek_on_cursor(),
-            Mode::Beside | Mode::Page { .. } => true,
+            Mode::Beside { .. } | Mode::Page { .. } => true,
         };
         let kind = match self.preview.loader.kind() {
             PreviewKind::Diff if is_open => PreviewKind::File,
             PreviewKind::Diff | PreviewKind::File => PreviewKind::Diff,
         };
-        let line = self.page().line_number().filter(|_| self.is_page_shown());
+        let line = self.shown_line();
         if !is_open {
             self.enter_page();
         }
@@ -526,12 +781,30 @@ impl App {
         }
     }
 
-    /// The row the peek is under, which the tree can fold away.
-    pub fn peek_row(&self) -> Option<usize> {
+    /// The row of the peek's file, which the tree can fold away.
+    pub(super) fn peeked_row(&self) -> Option<usize> {
         let path = self
             .preview_path()
             .filter(|_| self.preview.mode.has_peek())?;
         self.row_of(path)
+    }
+
+    /// The row the peek shows under; `None` while its file's page beside the tree or its row's menu
+    /// folds it.
+    pub fn peek_row(&self) -> Option<usize> {
+        self.peeked_row()
+            .filter(|_| !self.is_page_framed() && !self.is_peek_under_menu())
+    }
+
+    /// Whether the page that has the keys shows beside the tree.
+    fn is_page_framed(&self) -> bool {
+        self.active_region() == Region::Page && !self.is_page_covering()
+    }
+
+    fn is_peek_under_menu(&self) -> bool {
+        self.menu
+            .as_ref()
+            .is_some_and(|menu| Some(menu.path()) == self.preview_path())
     }
 
     /// The peek's parts, once its file is loaded.
@@ -539,21 +812,47 @@ impl App {
         self.preview.peek.as_ref()
     }
 
-    /// The lines of the diff the peek's change is in.
-    pub fn peek_hunk(&self) -> Option<Range<usize>> {
-        self.preview.hunks.get(self.preview.change).cloned()
+    /// The indent of each line the peek shows, drawn as deep as a narrow page draws it.
+    pub fn peek_indents(&self) -> Vec<Indent> {
+        let Some(Peek {
+            body: PeekBody::Lines(shown),
+            ..
+        }) = &self.preview.peek
+        else {
+            return Vec::new();
+        };
+
+        match self.preview.loader.content() {
+            Some(Content::Text { lines, .. }) => {
+                Depths::of_file(Unit::of_file(lines)).indents(&lines[shown.clone()])
+            }
+            Some(Content::Diff { patch, .. }) => {
+                let Some(hunk) = self.preview.hunks.get(self.preview.change) else {
+                    return Vec::new();
+                };
+                let depths =
+                    Depths::of_hunk(Unit::of_diff(&patch.lines), &patch.lines[hunk.clone()]);
+                let to_last = patch.lines[hunk.start..shown.end].iter();
+                depths
+                    .indents(to_last.map(|line| &line.text))
+                    .split_off(shown.start - hunk.start)
+            }
+            _ => Vec::new(),
+        }
     }
 
-    /// The lines the tree's rows take, with the peek's under its own.
+    /// The lines the tree's rows take, with the peek's under its own. While a menu folds the peek its
+    /// lines are blank ones below the last row, so that no row has to move down to fill the tree.
     pub fn tree_lines(&self) -> RowLines {
-        let block = self.preview.peek.as_ref().and_then(|peek| {
-            Some(Block {
-                row: self.peek_row()?,
-                height: peek.height(),
-            })
-        });
+        let height = self.preview.peek.as_ref().map_or(0, Peek::height);
+        let block = self.peek_row().map(|row| Block { row, height });
+        let blanks = if self.peeked_row().is_some() && self.is_peek_under_menu() {
+            height
+        } else {
+            0
+        };
 
-        RowLines::new(self.rows.len(), block)
+        RowLines::new(self.rows.len(), block.filter(|_| height > 0)).with_blanks(blanks)
     }
 
     /// The calls on `path` in the shown family, oldest first.
@@ -643,10 +942,14 @@ impl App {
 
     /// The view of the page that shows, inspect's while it is open, and its row count.
     pub(super) fn page_view(&mut self) -> (&mut View, usize) {
+        self.page_mut().view_mut()
+    }
+
+    pub(super) fn page_mut(&mut self) -> &mut Page {
         if self.inspected().is_some() {
-            self.inspect.page.view_mut()
+            &mut self.inspect.page
         } else {
-            self.preview.page.view_mut()
+            &mut self.preview.page
         }
     }
 
@@ -657,9 +960,9 @@ impl App {
         match self.preview.mode {
             Mode::Hidden | Mode::Peek if self.preview.keeps_peek => self.follow_with_peek(),
             Mode::Hidden => return,
-            Mode::Peek if self.peek_row().is_none() => self.reflow(|app| app.preview.hide()),
+            Mode::Peek if self.peeked_row().is_none() => self.reflow(|app| app.preview.hide()),
             Mode::Peek => {}
-            Mode::Beside | Mode::Page { .. } => {
+            Mode::Beside { .. } | Mode::Page { .. } => {
                 let Some(id) = self.cursor_node() else { return };
                 if self.preview_path() != Some(self.tree.path(id).as_path()) {
                     self.show_node(id, None);
@@ -688,7 +991,7 @@ impl App {
     /// picked by its status.
     fn review_peek(&mut self) {
         let Some(id) = self
-            .peek_row()
+            .peeked_row()
             .and_then(|row| self.rows.get(row))
             .map(|row| row.id)
         else {
@@ -715,24 +1018,35 @@ impl App {
         })
     }
 
-    /// Shows node `id` in `picked`, or else in the view its git status opens it in; a file the
-    /// agent changed since the last git read, and a folder on a page, open in the diff. Any node's
-    /// diff is requested; for the file, a file or a resolving symlink is requested, and a folder or
-    /// a broken link is named with nothing to load.
-    fn show_node(&mut self, id: NodeId, picked: Option<PreviewKind>) {
-        let path = self.tree.path(id);
-        let status = self.git_status_of(id);
+    /// The view node `id` opens in: the one for its git status, but the diff for a file the agent
+    /// changed since the last git read, and for a folder on a page.
+    fn opening_kind(&self, id: NodeId) -> PreviewKind {
         let is_page_of_folder =
             self.active_region() == Region::Page && self.tree.node(id).kind() == &Kind::Dir;
-        let kind = picked.unwrap_or_else(|| {
-            if is_page_of_folder || self.is_changed_by_agent(&path) {
-                PreviewKind::Diff
+
+        if is_page_of_folder || self.is_changed_by_agent(&self.tree.path(id)) {
+            PreviewKind::Diff
+        } else {
+            PreviewKind::opening(self.git_status_of(id))
+        }
+    }
+
+    /// Shows node `id` in `picked`, or else in the view it opens in. Any node's diff is requested;
+    /// for the file, a file or a resolving symlink is requested, and a folder or a broken link is
+    /// named with nothing to load.
+    /// The page on screen stays until that has loaded.
+    fn show_node(&mut self, id: NodeId, picked: Option<PreviewKind>) {
+        let path = self.tree.path(id);
+        let kind = picked.unwrap_or_else(|| self.opening_kind(id));
+
+        self.reflow(|app| {
+            if app.is_page_shown() {
+                app.preview.clear_for_next(kind);
             } else {
-                PreviewKind::opening(status)
+                app.preview.clear(kind);
             }
         });
-
-        self.reflow(|app| app.preview.clear(kind));
+        let status = self.git_status_of(id);
         self.preview.picked_by = picked.map_or(PickedBy::Status(status), |_| PickedBy::Key);
 
         let loads = match self.tree.node(id).kind() {
@@ -802,10 +1116,10 @@ impl App {
         }
     }
 
-    /// Takes in the content that just opened: finds its changes, lays the peek out and makes a
-    /// picture's terminal image. A file whose diff turned out empty shows its lines instead, unless
-    /// a key asked for the diff.
+    /// Takes in the content that just opened, in place of the page held for it. A file whose diff
+    /// turned out empty shows its lines instead, unless a key asked for the diff.
     fn place_opened(&mut self) {
+        self.preview.page.change(None);
         let is_unchanged = self
             .preview
             .patch()
@@ -823,19 +1137,16 @@ impl App {
         }
 
         let preview = &mut self.preview;
-        preview.hunks = preview
-            .patch()
-            .map_or_default(|patch| patch.hunks().collect());
+        preview.held = None;
+        preview.waits_since = None;
+        preview.take_in_content();
         preview.change = match preview.page.landing() {
             Some(Landing::LastChange) => preview.hunks.len().saturating_sub(1),
-            Some(Landing::Change(_) | Landing::Line(_)) | None => 0,
-        };
-        preview.page.change(None);
-        preview.image = match preview.loader.content() {
-            Some(Content::Picture(picture)) => Some(Box::new(ImageState(
-                preview.picker.new_resize_protocol(picture.image.clone()),
-            ))),
-            _ => None,
+            Some(Landing::Line(line)) => preview
+                .patch()
+                .and_then(|patch| patch.nearest_hunk(line))
+                .unwrap_or(0),
+            Some(Landing::Change(_)) | None => 0,
         };
         self.lay_out_peek();
     }
@@ -909,15 +1220,16 @@ pub(super) mod tests {
 
     use agent_filetree::git_status::GitRead;
     use agent_filetree::preview::{LineKind, Outcome, PatchLine, Picture, Reading};
-    use agent_filetree::rex::Request;
+    use agent_filetree::rex::{News, Request};
     use crossterm::event::Event;
     use image::DynamicImage;
+    use ratatui::layout::Rect;
     use ratatui::text::Line;
 
     use super::*;
     use crate::app::shimmer::tests::{ended_edit_of, hear, touch};
     use crate::app::tests::{app, edited, feed};
-    use crate::app::{AppEvent, flow_for_event, flow_for_input};
+    use crate::app::{AppEvent, LineAt, flow_for_event, flow_for_input};
     use crate::test_fs::{self, NOW_MS};
 
     fn lines(count: usize) -> Content {
@@ -1009,7 +1321,9 @@ pub(super) mod tests {
     }
 
     fn press(app: &mut App, keys: &str) {
-        feed(app, keys, &test_fs::fixture_fs());
+        if !keys.is_empty() {
+            feed(app, keys, &test_fs::fixture_fs());
+        }
     }
 
     /// Where the first file shows after `keys`, once its 100 lines have loaded.
@@ -1046,6 +1360,105 @@ pub(super) mod tests {
 
             assert_eq!(app.preview.mode, Mode::Hidden, "{key}");
             assert_eq!(app.cursor(), 7, "{key}");
+        }
+    }
+
+    /// An app 110 columns wide with the cursor on its first file, after `keys`.
+    fn wide(keys: &str) -> App {
+        let mut app = on_first_file("");
+        app.look_areas(Rect::new(0, 0, 110, 41));
+        press(&mut app, keys);
+        app
+    }
+
+    #[test]
+    fn tab_hands_the_keys_of_a_page_beside_the_tree_back_and_forth() {
+        for (keys, back) in [("<CR>", Back::Tree), ("l<CR>", Back::Peek)] {
+            let mut app = wide(keys);
+            assert_eq!(app.preview.mode, Mode::Page { back }, "{keys}");
+
+            press(&mut app, "<Tab>j");
+            assert_eq!(app.preview.mode, Mode::Beside { back }, "{keys}");
+            assert_eq!(app.cursor(), 8, "{keys}");
+            let followed = app.take_preview_request().map(|job| job.path);
+            assert_eq!(followed, Some(cursor_path(&app)), "{keys}");
+
+            press(&mut app, "<Tab>");
+            assert_eq!(app.preview.mode, Mode::Page { back }, "{keys}");
+        }
+    }
+
+    #[test]
+    fn a_page_beside_the_tree_closes_to_what_was_open_before_it() {
+        for (open, shown) in [("<CR>", Mode::Hidden), ("l<CR>", Mode::Peek)] {
+            for close in ["h", "<Esc>", "<Tab><Esc>", "<Tab><Tab>h"] {
+                let mut app = wide(&format!("{open}{close}"));
+
+                assert_eq!(app.preview.mode, shown, "{open}{close}");
+                assert_eq!(app.peek_row(), (shown == Mode::Peek).then_some(7));
+
+                app = wide(&format!("{open}<Tab>gg<Tab>h"));
+                assert_eq!(app.preview.mode, Mode::Hidden, "a folder has no peek");
+            }
+        }
+    }
+
+    #[test]
+    fn a_pane_that_narrows_closes_the_page_beside_its_tree() {
+        let mut app = wide("<CR><Tab>");
+
+        let narrower = Event::Resize(80, 41);
+        flow_for_input(&mut app, &narrower, &test_fs::fixture_fs());
+
+        assert_eq!(app.preview.mode, Mode::Hidden);
+    }
+
+    #[test]
+    fn space_closes_the_page_beside_the_tree_when_no_window_has_more_room() {
+        let mut app = wide("<CR><Tab><Space>");
+
+        let nowhere = AppEvent::Rex(News::Place(None));
+        flow_for_event(&mut app, nowhere, &test_fs::fixture_fs());
+
+        assert_eq!(app.preview.mode, Mode::Hidden);
+    }
+
+    #[test]
+    fn a_page_beside_the_tree_folds_its_peek() {
+        let mut app = wide("l");
+        answer(&mut app, lines(100));
+        let peeked = app.tree_lines();
+        assert_eq!(app.peek_row(), Some(7));
+
+        press(&mut app, "l");
+        assert_eq!(
+            (app.peek_row(), app.tree_lines()),
+            (None, app.rows().len().into())
+        );
+
+        press(&mut app, "h");
+        assert_eq!((app.peek_row(), app.tree_lines()), (Some(7), peeked));
+    }
+
+    #[test]
+    fn a_rows_menu_folds_its_peek_and_no_row_above_moves() {
+        for keys in ["", "G"] {
+            let mut app = on_first_file(keys);
+            app.set_viewport(10);
+            press(&mut app, "l");
+            answer(&mut app, lines(100));
+            let before = (app.peek_row(), app.tree_lines(), app.offset());
+
+            press(&mut app, "m");
+            app.set_viewport(10);
+            assert_eq!((app.peek_row(), app.offset()), (None, before.2), "{keys}");
+            let below = app.tree_lines().at(app.cursor() + 1);
+            assert!(!matches!(below, Some(LineAt::Block(_))), "{keys}");
+
+            press(&mut app, "<Esc>");
+            app.set_viewport(10);
+            let after = (app.peek_row(), app.tree_lines(), app.offset());
+            assert_eq!(after, before, "{keys}");
         }
     }
 
@@ -1205,7 +1618,7 @@ pub(super) mod tests {
         let mut seen = Vec::new();
         for keys in ["5j", "G", "<C-u>"] {
             press(&mut app, keys);
-            seen.push((app.page_cursor(), app.page_offset()));
+            seen.push((app.page_cursor_rows().start, app.page_offset()));
         }
 
         assert_eq!(seen, [(5, 0), (99, 90), (94, 85)]);
@@ -1220,12 +1633,12 @@ pub(super) mod tests {
         app.show_on_page(path.clone(), NonZeroUsize::new(50));
         answer(&mut app, lines(100));
         app.lay_out_page(34, 10);
-        assert_eq!((app.page_cursor(), app.page_offset()), (49, 44));
+        assert_eq!((app.page_cursor_rows().start, app.page_offset()), (49, 44));
 
         app.show_on_page(path, NonZeroUsize::new(80));
         assert!(app.take_preview_request().is_none());
         app.lay_out_page(34, 10);
-        assert_eq!((app.page_cursor(), app.page_offset()), (79, 74));
+        assert_eq!((app.page_cursor_rows().start, app.page_offset()), (79, 74));
     }
 
     pub(in crate::app) fn launched_edit(app: &mut App) -> (PathBuf, Option<NonZeroUsize>) {
@@ -1324,6 +1737,91 @@ pub(super) mod tests {
         answer(&mut app, diff_of(&["one", "two", "three"]));
         app.lay_out_page(34, 10);
         assert_eq!(app.page_line(), NonZeroUsize::new(21));
+    }
+
+    #[test]
+    fn going_back_to_a_changed_files_peek_shows_the_change_nearest_the_pages_line() {
+        let three = || diff_of(&["one", "two", "three"]);
+        for (keys, change) in [("5j", 1), ("6j", 2), ("19j", 3)] {
+            let mut app = on_first_file("");
+            changed(&mut app, &["a-file-name-longer-than-thirty-cells.txt"]);
+            press(&mut app, "l");
+            answer(&mut app, three());
+            press(&mut app, "<CR>d");
+            answer(&mut app, lines(100));
+            app.lay_out_page(34, 10);
+
+            press(&mut app, keys);
+            press(&mut app, "h");
+            answer(&mut app, three());
+
+            assert_eq!(app.preview.mode, Mode::Peek, "{keys}");
+            assert_eq!(peeked_change(&app), (change, 3), "{keys}");
+        }
+    }
+
+    #[test]
+    fn going_back_from_a_diffs_page_keeps_its_change() {
+        let mut app = on_first_file("");
+        changed(&mut app, &["a-file-name-longer-than-thirty-cells.txt"]);
+        press(&mut app, "l");
+        answer(&mut app, diff_of(&["one", "two", "three"]));
+        press(&mut app, "<CR>");
+        app.lay_out_page(34, 10);
+
+        press(&mut app, "]ch");
+
+        assert!(app.take_preview_request().is_none());
+        assert_eq!(peeked_change(&app), (2, 3));
+    }
+
+    #[test]
+    fn a_page_keeps_its_place_while_a_palette_or_the_name_search_is_open() {
+        for (open, close) in [
+            ("m", "<Esc>"),
+            ("m", "m"),
+            ("?", "<Esc>"),
+            ("g/", "<Esc>"),
+            ("zi", "<Esc>"),
+            ("/", "<Esc>"),
+            ("/mod", "<C-c>"),
+        ] {
+            for (back, width) in [("", 34), ("l", 34), ("", 110)] {
+                let mut app = on_first_file("");
+                app.look_areas(Rect::new(0, 0, width, 41));
+                press(&mut app, back);
+                press(&mut app, "<CR>");
+                answer(&mut app, lines(100));
+                app.lay_out_page(34, 10);
+                press(&mut app, "30j3k");
+                let place = |app: &App| {
+                    let path = app.preview_path().map(Path::to_path_buf);
+                    let rows = (app.page_cursor_rows(), app.page_offset());
+                    (app.preview.mode, path, app.preview_kind(), rows)
+                };
+                let before = place(&app);
+
+                press(&mut app, open);
+                app.take_preview_request();
+                press(&mut app, close);
+                app.take_preview_request();
+                app.lay_out_page(34, 10);
+
+                assert_eq!(place(&app), before, "{back}{open}{close} at {width}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_name_search_from_a_page_shows_the_tree_and_keeping_it_stays_there() {
+        let mut app = on_first_file("<CR>");
+        answer(&mut app, lines(100));
+
+        press(&mut app, "/mod");
+        assert_eq!(app.active_region(), Region::Tree);
+
+        press(&mut app, "<CR><Esc>");
+        assert_eq!(app.active_region(), Region::Tree);
     }
 
     /// Marks the root-relative `names` modified, as a git read would; a git read marks a
@@ -1579,12 +2077,12 @@ pub(super) mod tests {
     #[test]
     fn a_landed_refresh_keeps_the_pages_cursor() {
         let (mut app, path, _) = refreshing_diff();
-        let before = app.page_cursor();
+        let before = app.page_cursor_rows().start;
 
         assert_eq!(app.apply_preview(diff_done(path, 50)), Flow::Redraw);
         app.lay_out_page(34, 10);
 
-        assert_eq!(app.page_cursor(), before);
+        assert_eq!(app.page_cursor_rows().start, before);
         assert_eq!(app.preview_content().map(size), Some(50));
     }
 

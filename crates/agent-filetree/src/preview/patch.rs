@@ -8,6 +8,7 @@ use std::path::Path;
 use ratatui::text::{Line, Span};
 
 use super::highlight::{Highlighter, inert};
+use super::scope;
 use crate::git_diff::{Body, Change, DiffLine, FileDiff};
 use crate::theme;
 use crate::tree::GitStatus;
@@ -25,7 +26,7 @@ pub struct PatchLine {
     /// The line's number in the file as it is now; for a removed line, that of the line after
     /// it, or in a deleted file the number it had. `None` on a file's header and a note.
     pub number: Option<NonZeroUsize>,
-    /// Without its sign. A hunk's is what git names it after, such as the function it is in.
+    /// Without its sign. A hunk's is the function, type or module git says it is in, if any.
     pub text: Line<'static>,
 }
 
@@ -65,6 +66,12 @@ impl Patch {
         Some(Patch { lines })
     }
 
+    /// Whether it says no more than that one file is new or gone, as for a file with no lines.
+    #[must_use]
+    pub fn is_of_empty_file(&self) -> bool {
+        matches!(&self.lines[..], [line] if line.kind == LineKind::File)
+    }
+
     /// Each hunk's lines, its header left out, as indexes into `lines`.
     pub fn hunks(&self) -> impl Iterator<Item = Range<usize>> {
         let is_edge = |line: &PatchLine| matches!(line.kind, LineKind::File | LineKind::Hunk);
@@ -84,6 +91,24 @@ impl Patch {
             .iter()
             .position(|line| line.kind.is_change())
             .map_or(hunk.start, |at| hunk.start + at)
+    }
+
+    /// The index of the hunk that has line `number` of the file now, or that is nearest it.
+    #[must_use]
+    pub fn nearest_hunk(&self, number: NonZeroUsize) -> Option<usize> {
+        let distance = |hunk: Range<usize>| {
+            let header_and_lines = &self.lines[hunk.start - 1..hunk.end];
+            let numbers = header_and_lines
+                .iter()
+                .filter(|line| line.kind != LineKind::Removed)
+                .filter_map(|line| line.number);
+            numbers.map(|it| it.get().abs_diff(number.get())).min()
+        };
+
+        self.hunks()
+            .enumerate()
+            .min_by_key(|(_, hunk)| distance(hunk.clone()).unwrap_or(usize::MAX))
+            .map(|(index, _)| index)
     }
 
     /// The index of the first hunk that `older` does not have, comparing what their lines say.
@@ -267,7 +292,7 @@ impl<'a> HunkHeader<'a> {
         Self {
             old: start('-'),
             new: start('+'),
-            scope: scope.trim_start_matches('@').trim(),
+            scope: scope::opened_by(scope.trim_start_matches('@')).unwrap_or_default(),
         }
     }
 }
@@ -375,7 +400,8 @@ pub(super) mod tests {
         for (header, old, new, scope) in [
             ("@@ -40,3 +41,4 @@ fn load()", 40, 41, "fn load()"),
             ("@@ -1 +1 @@", 1, 1, ""),
-            ("@@@ -1,3 -2,3 +5,9 @@@ mod x", 1, 5, "mod x"),
+            ("@@@ -1,3 -2,3 +5,9 @@@ mod x {", 1, 5, "mod x"),
+            ("@@ -8 +9 @@ use std::io;", 8, 9, ""),
             ("@@", 0, 0, ""),
         ] {
             let expected = HunkHeader { old, new, scope };
@@ -431,6 +457,27 @@ pub(super) mod tests {
         let hunks: Vec<_> = patch.hunks().collect();
         assert_eq!(hunks, [2..7, 8..9]);
         assert_eq!(patch.first_change(&hunks[0]), 3);
+    }
+
+    #[test]
+    fn the_nearest_hunk_has_the_line_or_is_the_fewest_lines_away() {
+        let patch = two_hunks("x");
+        let numbers = |hunk: Range<usize>| {
+            let lines = patch.lines[hunk].iter();
+            lines.map(|line| (line.kind, line.number.map(NonZeroUsize::get)))
+        };
+        let last_of_first = numbers(2..7)
+            .filter(|(kind, _)| *kind != LineKind::Removed)
+            .filter_map(|(_, number)| number)
+            .max()
+            .unwrap();
+        let nearest = |line| patch.nearest_hunk(NonZeroUsize::new(line).unwrap());
+
+        assert_eq!(nearest(1), Some(0));
+        assert_eq!(nearest(last_of_first), Some(0));
+        assert_eq!(nearest(90), Some(1));
+        assert_eq!(nearest(999), Some(1));
+        assert_eq!(Patch::default().nearest_hunk(NonZeroUsize::MIN), None);
     }
 
     #[test]

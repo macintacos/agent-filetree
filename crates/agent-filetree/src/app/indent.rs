@@ -1,16 +1,16 @@
-//! How deep a narrow page draws a file's lines: a hunk without the indent its lines share, and each
-//! level at two columns whatever the file spends on one.
+//! How deep a peek and a narrow page draw a file's lines: a hunk without the indent its lines share,
+//! and each level at two columns whatever the file spends on one.
 
 use agent_filetree::preview::{LineKind, PatchLine};
 use ratatui::text::Line;
 
-/// The columns a level takes on a narrow page.
+/// The columns a level takes.
 const LEVEL: usize = 2;
 /// The columns a file may indent a level by. A step of any other size lines something up.
 const UNITS: [usize; 3] = [2, 4, 8];
 
 /// The indent that every line of code in `hunk` has.
-pub fn shared_indent(hunk: &[PatchLine]) -> usize {
+fn shared_indent(hunk: &[PatchLine]) -> usize {
     code_indents(hunk).min().unwrap_or(0)
 }
 
@@ -39,6 +39,15 @@ fn indent(line: &Line<'_>) -> Option<usize> {
     }
 
     None
+}
+
+/// A line's indent, 0 on a blank line.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Indent {
+    /// The columns it takes in its file.
+    pub in_file: usize,
+    /// The columns to draw it at.
+    pub drawn: usize,
 }
 
 /// The columns a file indents a level by.
@@ -89,12 +98,37 @@ pub(super) struct Depths {
 }
 
 impl Depths {
-    /// For lines that all start at `from` or deeper, which draws at the page's edge.
-    pub(super) fn new(unit: Unit, from: usize) -> Self {
+    /// For the lines of a file, or of one that keeps its indents.
+    pub(super) fn of_file(unit: Unit) -> Self {
+        Self::from(unit, 0)
+    }
+
+    /// For the lines of `hunk`, whose shared indent draws at the edge.
+    pub(super) fn of_hunk(unit: Unit, hunk: &[PatchLine]) -> Self {
+        Self::from(unit, shared_indent(hunk))
+    }
+
+    fn from(unit: Unit, edge: usize) -> Self {
         Self {
             unit,
-            around: vec![(from, 0)],
+            around: vec![(edge, 0)],
         }
+    }
+
+    /// The indents of `lines`.
+    pub(super) fn indents<'a>(
+        mut self,
+        lines: impl IntoIterator<Item = &'a Line<'static>>,
+    ) -> Vec<Indent> {
+        lines
+            .into_iter()
+            .map(|line| {
+                indent(line).map_or_default(|in_file| Indent {
+                    in_file,
+                    drawn: self.draw(in_file),
+                })
+            })
+            .collect()
     }
 
     /// The columns to draw a line at that is indented by `indent`: two for each level it is in, and

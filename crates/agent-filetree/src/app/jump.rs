@@ -338,7 +338,7 @@ mod tests {
 
     use super::*;
     use crate::app::outside::tests::{app_in, edit, fold};
-    use crate::app::preview::tests::cursor_path;
+    use crate::app::preview::tests::{cursor_path, done};
     use crate::app::references::tests::reference;
     use crate::app::tests::{app, app_with_config, feed};
     use crate::app::{AppEvent, Region, flow_for_event};
@@ -942,6 +942,29 @@ mod tests {
         assert_eq!(app.notice(), Some(Notice::HiddenName));
         assert_eq!(app.preview_path(), None);
         assert!(!app.is_page_shown());
+    }
+
+    #[test]
+    fn a_picker_that_closes_leaves_a_page_on_its_line() {
+        let fs = elsewhere_fs();
+        for (keys, mut app) in [
+            ("gr", app_with_named_lines(&[(LIB, 3)], &fs)),
+            ("go", app_that_wrote(&[NOTES], &fs)),
+        ] {
+            app.set_viewport(20);
+            feed(&mut app, "G<CR>", &fs);
+            let job = app.take_preview_request().unwrap();
+            app.apply_preview(done(job.path, 100));
+            app.lay_out_page(34, 10);
+            feed(&mut app, "20j", &fs);
+
+            feed(&mut app, keys, &fs);
+            assert!(app.jump().is_some(), "{keys}");
+            feed(&mut app, "<Esc>", &fs);
+
+            assert!(app.is_page_covering(), "{keys}");
+            assert_eq!(app.page_line(), NonZeroUsize::new(21), "{keys}");
+        }
     }
 
     #[test]

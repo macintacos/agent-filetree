@@ -56,7 +56,7 @@ pub use grep::{Grep, HitLine, HitList};
 pub use guard::FLASH;
 pub use hands::{GO_TO_AGENT_FILE, epoch_millis};
 pub use help::{FooterSection, Help, SheetKey, SheetLine, SheetRow};
-pub use indent::shared_indent;
+pub use indent::Indent;
 pub use inspect::DiffBody;
 pub use jump::{Jump, Offer};
 pub use look::{GO_TO_AGENT, LOOK};
@@ -533,8 +533,8 @@ impl App {
 
     /// How long until the loop must turn without being asked: for the next folder due to close,
     /// the tree's due move to the agent's directory, the agent's next file, the end of a
-    /// resting pointer's hover, or a change in what the corner or a running call's row says;
-    /// `None` while none waits.
+    /// resting pointer's hover, a change in what the corner or a running call's row says, or a page
+    /// saying that it is loading; `None` while none waits.
     pub fn next_wake(&self, now: SystemTime) -> Option<Duration> {
         [
             self.next_collapse(now),
@@ -543,6 +543,7 @@ impl App {
             self.next_hover_end(now),
             self.next_agent_change(now),
             self.next_running_count(now),
+            self.next_slow_page(now),
         ]
         .into_iter()
         .flatten()
@@ -897,10 +898,9 @@ fn shows_in_tree(action: &Action) -> bool {
         sort::ACTIONS,
         toggles::ACTIONS,
         hidden::ACTIONS,
-        menu::ACTIONS,
         marks::ACTIONS,
         feed::ACTIONS,
-        &[&search::SEARCH, &navigate::NAVIGATE_UP],
+        &[&navigate::NAVIGATE_UP],
     ]
     .into_iter()
     .flatten()
@@ -1063,7 +1063,7 @@ mod tests {
         let place = match app.preview.mode {
             preview::Mode::Hidden => "",
             preview::Mode::Peek => " peek",
-            preview::Mode::Beside => " beside",
+            preview::Mode::Beside { .. } => " beside",
             preview::Mode::Page { .. } => " page",
         };
         let is_diff = app.preview_path().is_some() && app.preview_kind() == PreviewKind::Diff;

@@ -7,9 +7,9 @@ use std::ops::Range;
 use agent_filetree::preview::{Content, LineKind, PAGER_MIN_WIDTH, PatchLine};
 use ratatui::text::{Line, Span};
 
-use super::indent::{Depths, Unit, shared_indent};
+use super::indent::{Depths, Unit};
 use super::step::Direction;
-use super::view::View;
+use super::view::{self, View};
 use super::wrap::wrap;
 
 /// The fewest columns the line numbers take, so short files keep a steady gutter.
@@ -34,6 +34,8 @@ pub enum Body<'a> {
     Empty,
     /// Nothing but a line that says why.
     Notice,
+    /// Nothing yet.
+    Loading,
 }
 
 impl<'a> Body<'a> {
@@ -41,6 +43,7 @@ impl<'a> Body<'a> {
     pub fn of(content: Option<&'a Content>, width: u16) -> Self {
         match content {
             Some(Content::Text { lines, .. }) if !lines.is_empty() => Self::Text(lines),
+            Some(Content::Diff { patch, .. }) if patch.is_of_empty_file() => Self::Notice,
             Some(Content::Diff {
                 paged: Some(lines), ..
             }) if width >= PAGER_MIN_WIDTH && !lines.is_empty() => Self::Paged(lines),
@@ -48,20 +51,30 @@ impl<'a> Body<'a> {
                 Self::Patch(&patch.lines)
             }
             Some(Content::Picture(_)) => Self::Empty,
-            _ => Self::Notice,
+            Some(_) => Self::Notice,
+            None => Self::Loading,
         }
     }
 
     /// The columns its line numbers take on a page `width` columns wide; 0 under
-    /// [`PAGER_MIN_WIDTH`], where the footer says the number of the cursor's line alone.
+    /// [`PAGER_MIN_WIDTH`], where the footer says the number of the cursor's line alone, and in the
+    /// diff of a file that is gone.
     pub fn number_width(self, width: u16) -> usize {
         let largest = match self {
             Self::Text(lines) => lines.len(),
             Self::Patch(lines) => {
-                let numbers = lines.iter().filter_map(|line| line.number);
-                numbers.max().map_or(0, NonZeroUsize::get)
+                let has_number =
+                    |line: &&PatchLine| matches!(line.kind, LineKind::Added | LineKind::Context);
+                let numbers = lines
+                    .iter()
+                    .filter(has_number)
+                    .filter_map(|line| line.number);
+                match numbers.max() {
+                    Some(largest) => largest.get(),
+                    None => return 0,
+                }
             }
-            Self::Paged(_) | Self::Empty | Self::Notice => return 0,
+            Self::Paged(_) | Self::Empty | Self::Notice | Self::Loading => return 0,
         };
 
         if width < PAGER_MIN_WIDTH {
@@ -81,7 +94,7 @@ impl<'a> Body<'a> {
         match self {
             Self::Text(_) if numbers > 0 => numbers,
             Self::Text(_) | Self::Patch(_) => numbers.saturating_add(SIGN_WIDTH),
-            Self::Paged(_) | Self::Empty | Self::Notice => 0,
+            Self::Paged(_) | Self::Empty | Self::Notice | Self::Loading => 0,
         }
     }
 }
@@ -96,6 +109,8 @@ pub enum PageRow {
     DiffNow,
     /// Why there is no body.
     Notice,
+    /// Says when the agent committed the file, which is why its lines show and not a diff.
+    Committed,
     Line(Part),
     /// The next changed file, which a click goes to.
     Next,
@@ -122,6 +137,8 @@ pub(super) struct Shape {
     pub(super) width: u16,
     /// How many rows a call's fields take above the body.
     pub(super) fields: usize,
+    /// Whether the agent's changes to the file are committed.
+    pub(super) is_committed: bool,
     /// Whether the last row offers the next changed file.
     pub(super) has_next: bool,
 }
@@ -132,6 +149,8 @@ struct Setting {
     width: usize,
     /// Whether the page has no columns to spare for the file's own indents.
     is_narrow: bool,
+    /// Whether each line has its number beside it.
+    is_numbered: bool,
     depths: Depths,
 }
 
@@ -141,13 +160,14 @@ impl Setting {
         Self {
             width: usize::from(width.saturating_sub(body.code_x(width))),
             is_narrow: width < PAGER_MIN_WIDTH,
-            depths: Depths::new(Unit::KEPT, 0),
+            is_numbered: body.number_width(width) > 0,
+            depths: Depths::of_file(Unit::KEPT),
         }
     }
 }
 
 /// A page's rows, and which of them start a change.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Rows {
     rows: Vec<PageRow>,
     changes: Vec<usize>,
@@ -167,6 +187,9 @@ impl Rows {
         if shape.fields > 0 && matches!(body, Body::Patch(_) | Body::Paged(_)) {
             rows.rows.push(PageRow::DiffNow);
         }
+        if shape.is_committed && matches!(body, Body::Text(_)) {
+            rows.rows.extend([PageRow::Committed, PageRow::Blank]);
+        }
 
         match body {
             Body::Text(lines) => rows.push_file(lines, Setting::of(body, shape.width)),
@@ -177,10 +200,10 @@ impl Rows {
                 }
             }
             Body::Notice => rows.rows.push(PageRow::Notice),
-            Body::Empty => {}
+            Body::Empty | Body::Loading => {}
         }
 
-        if shape.has_next && !matches!(body, Body::Empty) {
+        if shape.has_next && !matches!(body, Body::Empty | Body::Loading) {
             rows.rows.extend([PageRow::Blank, PageRow::Next]);
         }
 
@@ -189,7 +212,7 @@ impl Rows {
 
     fn push_file(&mut self, lines: &[Line<'_>], mut setting: Setting) {
         if setting.is_narrow {
-            setting.depths = Depths::new(Unit::of_file(lines), 0);
+            setting.depths = Depths::of_file(Unit::of_file(lines));
         }
 
         for (line, text) in lines.iter().enumerate() {
@@ -198,7 +221,8 @@ impl Rows {
     }
 
     /// Pushes a diff's lines, with a blank row above each hunk and file but the first. A lone file
-    /// has no header, because the page names it, and a hunk at the file's start none either.
+    /// has no header, because the page names it, and a hunk at the file's start none either, nor one
+    /// that could say only the number beside its first line.
     fn push_patch(&mut self, lines: &[PatchLine], mut setting: Setting) {
         let files = lines.iter().filter(|line| line.kind == LineKind::File);
         let has_one_file = files.count() == 1;
@@ -214,7 +238,7 @@ impl Rows {
                 let hunk = run(lines, index, |kind| {
                     matches!(kind, LineKind::File | LineKind::Hunk)
                 });
-                setting.depths = Depths::new(unit, shared_indent(hunk));
+                setting.depths = Depths::of_hunk(unit, hunk);
             }
 
             match line.kind {
@@ -228,7 +252,12 @@ impl Rows {
                         self.rows.push(PageRow::Blank);
                     }
                     waits_for_change = line.kind == LineKind::Hunk;
-                    self.push_whole(index, &line.text, line.number);
+                    let says_nothing = line.kind == LineKind::Hunk
+                        && setting.is_numbered
+                        && line.text.spans.is_empty();
+                    if !says_nothing {
+                        self.push_whole(index, &line.text, line.number);
+                    }
                 }
                 LineKind::Note => self.push_whole(index, &line.text, None),
                 LineKind::Context | LineKind::Added | LineKind::Removed => {
@@ -288,6 +317,22 @@ impl Rows {
         }
     }
 
+    /// The rows of the line that `row` shows a part of, or `row` alone when it shows none.
+    fn line_around(&self, row: usize) -> Range<usize> {
+        let line_at = |row: &PageRow| match row {
+            PageRow::Line(part) => Some(part.line),
+            _ => None,
+        };
+        let Some(line) = self.rows.get(row).and_then(line_at) else {
+            return row..row + 1;
+        };
+
+        let is_same = |row: &&PageRow| line_at(row) == Some(line);
+        let above = self.rows[..row].iter().rev().take_while(is_same).count();
+        let from_row = self.rows[row..].iter().take_while(is_same).count();
+        row - above..row + from_row
+    }
+
     /// The number of the line at `row`, or of the nearest one above it that has one.
     fn number_at(&self, row: usize) -> Option<NonZeroUsize> {
         let above = self.rows.iter().take(row + 1).rev();
@@ -332,7 +377,7 @@ pub(super) enum Landing {
 }
 
 /// A page's rows, and the view over them.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) struct Page {
     pub(super) view: View,
     rows: Rows,
@@ -368,6 +413,11 @@ impl Page {
         self.landing = landing.or(self.landing);
     }
 
+    /// Whether its rows are those of its content.
+    pub(super) fn is_laid_out(&self) -> bool {
+        self.laid_for.is_some()
+    }
+
     /// Where the page opens, until it does.
     pub(super) fn landing(&self) -> Option<Landing> {
         self.landing
@@ -396,7 +446,7 @@ impl Page {
         self.view.set_height(height, len);
 
         // A page still loading keeps where it lands.
-        let is_loaded = !matches!(body, Body::Notice);
+        let is_loaded = !matches!(body, Body::Notice | Body::Loading);
         if let Some(landing) = self.landing.take_if(|_| is_loaded) {
             self.go_to(landing);
         } else if let Some(row) = number.and_then(|number| self.rows.row_numbered(number)) {
@@ -420,7 +470,9 @@ impl Page {
             }
         };
 
-        let row = change.copied().unwrap_or(0);
+        let is_above = |row: &PageRow| matches!(row, PageRow::Committed | PageRow::Blank);
+        let top = self.rows.rows.iter().position(|row| !is_above(row));
+        let row = change.copied().or(top).unwrap_or(0);
         self.view.move_to(0, len);
         self.view.move_near(row, LEAD, len);
     }
@@ -428,6 +480,45 @@ impl Page {
     /// The number of the cursor's line in the file, or of the nearest one above it that has one.
     pub(super) fn line_number(&self) -> Option<NonZeroUsize> {
         self.rows.number_at(self.view.cursor())
+    }
+
+    /// The rows of the line under the cursor.
+    pub(super) fn cursor_rows(&self) -> Range<usize> {
+        self.rows.line_around(self.view.cursor())
+    }
+
+    /// Moves the cursor `count` lines, showing all of the one it gets to; a line taller than the
+    /// view first scrolls by a row until its end shows.
+    pub(super) fn step_lines(&mut self, direction: Direction, count: usize) {
+        let len = self.rows.rows.len();
+        for _ in 0..count.min(len) {
+            let height = self.view.height().get();
+            let shown = self.view.offset()..self.view.offset() + height;
+            let line = self.cursor_rows();
+            let is_taller = line.len() > height;
+
+            match direction {
+                Direction::Next if is_taller && line.end > shown.end => {
+                    self.view.scroll(view::Direction::Down, 1, len);
+                }
+                Direction::Prev if is_taller && line.start < shown.start => {
+                    self.view.scroll(view::Direction::Up, 1, len);
+                }
+                Direction::Next if line.end < len => {
+                    let next = self.rows.line_around(line.end);
+                    self.view.move_to(next.end - 1, len);
+                    self.view.move_to(next.start, len);
+                }
+                Direction::Prev if line.start > 0 => {
+                    let before = self.rows.line_around(line.start - 1);
+                    self.view.move_to(before.end - 1, len);
+                    if before.len() <= height {
+                        self.view.move_to(before.start, len);
+                    }
+                }
+                Direction::Next | Direction::Prev => self.view.move_to(line.start, len),
+            }
+        }
     }
 
     /// Moves the cursor to the next change after it, or the last one before it; says whether there
@@ -480,6 +571,7 @@ mod tests {
         Shape {
             width,
             fields: 0,
+            is_committed: false,
             has_next: false,
         }
     }
@@ -774,6 +866,39 @@ impl Sessions {
     }
 
     #[test]
+    fn a_numbered_page_has_a_hunk_line_only_for_its_scope() {
+        let mut lines = patch();
+        lines[6].text = Line::default();
+
+        let rows = Rows::new(Body::Patch(&lines), shape(60));
+
+        let headers = |rows: &Rows| -> Vec<usize> {
+            let lines_of = rows.rows.iter().filter_map(|row| match row {
+                PageRow::Line(part) => Some(part.line),
+                _ => None,
+            });
+            lines_of
+                .filter(|&line| lines[line].kind == LineKind::Hunk)
+                .collect()
+        };
+        assert_eq!(headers(&rows), [1]);
+        assert_eq!(rows.rows[5], PageRow::Blank);
+        assert_eq!(headers(&Rows::new(Body::Patch(&lines), shape(34))), [1, 6]);
+    }
+
+    #[test]
+    fn a_deleted_line_has_no_number_and_a_deleted_file_no_room_for_them() {
+        let gone = [
+            line(LineKind::Hunk, 1, ""),
+            line(LineKind::Removed, 1, "a"),
+            line(LineKind::Removed, 2, "b"),
+        ];
+
+        assert_eq!(Body::Patch(&gone).number_width(80), 0);
+        assert_eq!(Body::Patch(&patch()).number_width(80), 3);
+    }
+
+    #[test]
     fn a_new_files_only_hunk_needs_no_header() {
         let lines = [
             line(LineKind::File, 0, "A a.rs"),
@@ -842,6 +967,47 @@ impl Sessions {
 
         assert_eq!(page.line_number(), NonZeroUsize::new(2));
         assert_eq!(page.view.cursor(), 2);
+    }
+
+    #[test]
+    fn a_step_goes_from_line_to_line_and_shows_all_of_each() {
+        let text = [
+            "one two three four five six",
+            "seven",
+            "eight nine ten eleven twelve",
+        ];
+        let mut page = Page::new();
+        page.lay_out(Body::Text(&text.map(Line::raw)), shape(14), 3);
+        assert_eq!(page.rows().len(), 7);
+        assert_eq!(page.cursor_rows(), 0..3);
+
+        let mut steps = |direction, count| {
+            page.step_lines(direction, count);
+            (page.cursor_rows(), page.view.offset())
+        };
+
+        assert_eq!(steps(Direction::Next, 1), (3..4, 1));
+        assert_eq!(steps(Direction::Next, 1), (4..7, 4));
+        assert_eq!(steps(Direction::Next, 1), (4..7, 4));
+        assert_eq!(steps(Direction::Prev, 2), (0..3, 0));
+    }
+
+    #[test]
+    fn a_line_taller_than_the_page_scrolls_by_a_row_until_its_end_shows() {
+        let text = ["one two three four five six", "seven"];
+        let mut page = Page::new();
+        page.lay_out(Body::Text(&text.map(Line::raw)), shape(14), 2);
+
+        let mut steps = |direction| {
+            page.step_lines(direction, 1);
+            (page.cursor_rows(), page.view.offset())
+        };
+
+        assert_eq!(steps(Direction::Next), (0..3, 1));
+        assert_eq!(steps(Direction::Next), (3..4, 2));
+        assert_eq!(steps(Direction::Prev), (0..3, 2));
+        assert_eq!(steps(Direction::Prev), (0..3, 1));
+        assert_eq!(steps(Direction::Prev), (0..3, 0));
     }
 
     #[test]

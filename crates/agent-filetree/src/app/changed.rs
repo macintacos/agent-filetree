@@ -129,7 +129,7 @@ impl App {
 
     /// The file `w` goes to from the page's; `None` when it would stay.
     pub fn next_changed_file(&self) -> Option<ChangedFile> {
-        let from = self.preview_path()?;
+        let from = self.page_path()?;
         let files = self.changed_files();
         let next = step(&files, from, Direction::Next, |a, b| {
             self.tree.row_order(a, b)
@@ -322,6 +322,18 @@ mod tests {
                 expected.map(|(file, line)| (file.to_owned(), line)),
                 "{open}"
             );
+        }
+    }
+
+    #[test]
+    fn a_change_key_waits_for_the_file_it_went_to() {
+        for open in ["Gl", "G<CR>"] {
+            let mut app = on_a_diff(open);
+
+            feed(&mut app, "]c]c]c]c", &test_fs::fixture_fs());
+            load(&mut app);
+
+            assert_eq!(place(&app), ("docs/config.md".to_owned(), 1), "{open}");
         }
     }
 

@@ -14,21 +14,15 @@ const MAX_WIDTH: u16 = 60;
 /// The blank cells at each end of an item.
 const PADDING: u16 = 2;
 
-/// Draws the open menu under the cursor's row in `tree`, or above it, wherever in `body` more of
-/// it fits, and places a target on each item.
-pub(super) fn draw(frame: &mut Frame, app: &mut App, tree: Rect, body: Rect) {
+/// Draws the open menu under the screen's `row`, or above it, wherever in `within` more of it fits,
+/// and places a target on each item.
+pub(super) fn draw(frame: &mut Frame, app: &mut App, row: u16, within: Rect) {
     let Some(menu) = app.menu() else { return };
-    let line = app.tree_lines().line_of(app.cursor());
-    let row = tree.y + saturate(line.saturating_sub(app.offset()));
-    let area = place(
-        Rect {
-            x: tree.x,
-            width: tree.width.min(MAX_WIDTH),
-            ..body
-        },
-        row,
-        saturate(menu.items().len()),
-    );
+    let within = Rect {
+        width: within.width.min(MAX_WIDTH),
+        ..within
+    };
+    let area = place(within, row, saturate(menu.items().len()));
     app.set_menu_viewport(usize::from(area.height));
 
     let Some(menu) = app.menu() else { return };
@@ -104,10 +98,15 @@ fn place(within: Rect, row: u16, len: u16) -> Rect {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use agent_filetree::launch::Os;
+    use agent_filetree::preview::{Content, Outcome, PreviewDone};
     use ratatui::style::Color;
+    use ratatui::text::Line;
 
     use super::*;
+    use crate::app::{AppEvent, flow_for_event};
     use crate::test_fs;
     use crate::ui::tests::{
         app_with_config, band_rows, press, render_sized, typed, van_helsing_shades,
@@ -135,6 +134,47 @@ mod tests {
         press(&mut app, "3jm");
 
         insta::assert_snapshot!(render_sized(&mut app, 34, 24).backend());
+    }
+
+    #[test]
+    fn a_pages_menu_lies_under_its_header() {
+        let mut app = app_with_config(test_fs::fixture(), "");
+        app.set_os(Os::MacOs);
+        press(&mut app, "G<CR>m");
+        app.take_preview_request();
+
+        insta::assert_snapshot!(render_sized(&mut app, 34, 24).backend());
+    }
+
+    #[test]
+    fn a_pages_header_and_its_menu_are_one_card_with_the_band_under_one_item() {
+        let mut app = typed("G<CR>");
+        let job = app.take_preview_request().expect("a request");
+        let lines = (0..40).map(|n| Line::raw(format!("line {n}"))).collect();
+        let done = PreviewDone {
+            path: job.path,
+            kind: job.kind,
+            outcome: Outcome::Loaded(Arc::new(Content::Text {
+                lines,
+                truncated: None,
+            })),
+        };
+        flow_for_event(&mut app, AppEvent::Previewed(done), &test_fs::fixture_fs());
+        app.set_shades(&van_helsing_shades());
+        render_sized(&mut app, 34, 24);
+        press(&mut app, "20jmj");
+        let hover = app.shades().on(Ground::Hover, Color::Reset).unwrap().bg;
+        let items = saturate(app.menu().unwrap().items().len());
+
+        let terminal = render_sized(&mut app, 34, 24);
+
+        let picked = 2;
+        assert_eq!(band_rows(&terminal, 0), [picked]);
+        let buffer = terminal.backend().buffer();
+        let card: Vec<u16> = (0..24)
+            .filter(|&y| y == picked || Some(buffer[(0, y)].bg) == hover)
+            .collect();
+        assert_eq!(card, Vec::from_iter(0..=items));
     }
 
     #[test]

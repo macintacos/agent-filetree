@@ -8,14 +8,15 @@ use agent_filetree::preview::{
     Content, LineKind, MAX_BYTES, MAX_PICTURE_BYTES, MAX_PICTURE_PIXELS, Oversize, PreviewKind,
 };
 use agent_filetree::theme::{self, Glyphs, Ground, Ink};
-use agent_filetree_core::FeedLine;
+use agent_filetree_core::{Badge, FeedLine};
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::layout::{Constraint, Layout, Offset, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Block;
 use ratatui_image::{FilterType, Resize, StatefulImage};
 
+use super::feed::time_ago;
 use super::trail::{reason, trail};
 use super::tree_view::{counts_text, format_size};
 use super::{code, cut_end, ground, inspect, line_context, printable, root_name, saturate};
@@ -44,6 +45,7 @@ pub(super) enum Spot {
 /// its body with `App::lay_out_inspect` or `App::lay_out_page`, and places a target on the row that
 /// goes back and on each row of the body.
 pub(super) fn draw(frame: &mut Frame, app: &mut App, area: Rect, spot: Spot, now: SystemTime) {
+    app.time_page(now);
     let body = match spot {
         Spot::Cover => draw_header(frame, app, area, now),
         Spot::Frame => Block::bordered().inner(area),
@@ -59,7 +61,10 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, area: Rect, spot: Spot, now
     if spot == Spot::Frame {
         draw_frame(frame, app, area, now);
     }
-    draw_rows(frame, app, body, &fields);
+    draw_rows(frame, app, body, &fields, now);
+    if app.inspected().is_none() && app.page_content().is_none() && app.is_page_slow(now) {
+        draw_loading(frame, app, body);
+    }
     draw_picture(frame, app, body);
 }
 
@@ -87,7 +92,9 @@ fn draw_header(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) ->
     }
 
     app.place_target(name, Target::PageHeader);
-    if app.is_hovered(Target::PageHeader) {
+    if app.menu().is_some() {
+        ground::lay(frame.buffer_mut(), name, &app.shades(), Ground::Hover);
+    } else if app.is_hovered(Target::PageHeader) {
         let ground = app.control_ground(Target::PageHeader);
         ground::lay(frame.buffer_mut(), name, &app.shades(), ground);
     }
@@ -120,22 +127,31 @@ fn draw_name(frame: &mut Frame, app: &App, row: Rect, now: SystemTime) {
     }
 
     let name = shown_name(app);
-    let place = app.preview_path().and_then(|path| app.changed_place(path));
-    let counts = app.preview_path().and_then(|path| counts(app, path));
-    let forms = [
-        end_words(counts.as_deref(), place.as_ref()),
-        end_words(counts.as_deref(), None),
-        String::new(),
-    ];
-    let end = forms
-        .into_iter()
-        .find(|end| cells(&name) + GAP + cells(end) <= width)
-        .unwrap_or_default();
+    let end = standing(app, width.saturating_sub(cells(&name) + GAP));
     frame.render_widget(
         Span::styled(cut_end(&name, width, glyphs.ellipsis), Modifier::BOLD),
         text,
     );
     draw_end(frame, end, quiet, text);
+}
+
+/// The line counts of the page's file and its place among the files the agent changed, as much of
+/// them as fits `room` columns.
+fn standing(app: &App, room: usize) -> String {
+    let Some(path) = app.page_path() else {
+        return String::new();
+    };
+    let place = app.changed_place(path);
+    let counts = counts(app, path);
+    let forms = [
+        end_words(counts.as_deref(), place.as_ref()),
+        end_words(counts.as_deref(), None),
+    ];
+
+    forms
+        .into_iter()
+        .find(|end| cells(end) <= room)
+        .unwrap_or_default()
 }
 
 /// Draws `words` at the right end of `row`. A line's own style would colour the rest of the row too.
@@ -166,7 +182,7 @@ fn counts(app: &App, path: &Path) -> Option<String> {
 
 /// The folder of the page's file, the calls on it, and why the last of them failed.
 fn file_rows(app: &App, width: usize, now: SystemTime) -> Vec<Line<'static>> {
-    let Some(path) = app.preview_path() else {
+    let Some(path) = app.page_path() else {
         return Vec::new();
     };
     let glyphs = app.glyphs();
@@ -203,7 +219,7 @@ fn fields(app: &App, width: u16, now: SystemTime) -> Vec<Line<'static>> {
 }
 
 fn shown_name(app: &App) -> String {
-    app.preview_path()
+    app.page_path()
         .and_then(Path::file_name)
         .map_or_default(printable)
 }
@@ -218,14 +234,25 @@ fn draw_frame(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
         (ink(Ink::Faint), ink(Ink::Rest))
     };
 
+    // The corners, and a blank at each end of the title.
+    let room = usize::from(area.width).saturating_sub(4);
     let (title, mark) = if let Some(line) = app.inspected() {
-        let room = usize::from(area.width).saturating_sub(4);
         let title = inspect::title(line, &line_context(app, now), room);
         (title, None)
     } else {
-        let mark = (app.preview_kind() == PreviewKind::Diff)
-            .then(|| Line::styled(" diff ", Style::new().fg(theme::ACCENT)));
-        (Line::styled(shown_name(app), name), mark)
+        let mark = if app.page_kind() == PreviewKind::Diff {
+            " diff "
+        } else {
+            ""
+        };
+        let file = shown_name(app);
+        let standing = standing(app, room.saturating_sub(cells(&file) + GAP + cells(mark)));
+        let mut title = Line::from(Span::styled(file, name));
+        if !standing.is_empty() {
+            let standing = format!("{}{standing}", " ".repeat(GAP));
+            title.push_span(Span::styled(standing, ink(Ink::Quiet)));
+        }
+        (title, Some(Line::styled(mark, ink(Ink::Quiet))))
     };
     let mut padded = Line::from(" ").style(title.style);
     padded.extend(title.spans);
@@ -235,7 +262,7 @@ fn draw_frame(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
         .border_set(glyphs.border)
         .border_style(border)
         .title(padded);
-    if let Some(mark) = mark {
+    if let Some(mark) = mark.filter(|mark| mark.width() > 0) {
         block = block.title(mark.right_aligned());
     }
     if let Some(status) = status(app).into_iter().next() {
@@ -251,7 +278,7 @@ pub(super) fn status(app: &App) -> Vec<String> {
     let content = match app.inspect_diff() {
         Some(DiffBody::Loaded(content)) => Some(content),
         Some(_) => None,
-        None => app.preview_content(),
+        None => app.page_content(),
     };
     let line = app
         .page_line()
@@ -268,9 +295,27 @@ pub(super) fn status(app: &App) -> Vec<String> {
         .collect()
 }
 
-/// Draws the rows of the page in `body` from its first shown, with the cursor's row on its ground,
-/// and places a target on each.
-fn draw_rows(frame: &mut Frame, app: &mut App, body: Rect, fields: &[Line<'static>]) {
+/// Says that the page's file is still loading, or which pager is still drawing its diff.
+fn draw_loading(frame: &mut Frame, app: &App, body: Rect) {
+    let Some(row) = body.rows().next() else {
+        return;
+    };
+    let what = app.preview_drawing().unwrap_or("loading");
+    let text = format!("{what}{}", app.glyphs().ellipsis);
+
+    let quiet = app.shades().ink(Ink::Quiet);
+    frame.render_widget(Span::styled(text, quiet), past_chevron(row));
+}
+
+/// Draws the rows of the page in `body` from its first shown, with the cursor's row on its ground
+/// unless a menu has the keys, and places a target on each.
+fn draw_rows(
+    frame: &mut Frame,
+    app: &mut App,
+    body: Rect,
+    fields: &[Line<'static>],
+    now: SystemTime,
+) {
     let drawn: Vec<(usize, PageRow)> = app
         .page_rows()
         .iter()
@@ -279,7 +324,8 @@ fn draw_rows(frame: &mut Frame, app: &mut App, body: Rect, fields: &[Line<'stati
         .skip(app.page_offset())
         .take(usize::from(body.height))
         .collect();
-    let has_keys = app.is_page_open();
+    let has_keys = app.is_page_open() && app.menu().is_none();
+    let lit = app.page_cursor_rows();
     let is_file = app.inspected().is_none();
 
     for ((index, row), area) in drawn.into_iter().zip(body.rows()) {
@@ -287,15 +333,22 @@ fn draw_rows(frame: &mut Frame, app: &mut App, body: Rect, fields: &[Line<'stati
             PageRow::Next if is_file => Target::Key(&NEXT_CHANGED),
             _ => Target::PageRow(index),
         };
-        draw_row(frame, app, &row, area, fields);
-        if has_keys && index == app.page_cursor() {
+        draw_row(frame, app, &row, area, fields, now);
+        if has_keys && lit.contains(&index) {
             ground::lay(frame.buffer_mut(), area, &app.shades(), app.cursor_ground());
         }
         app.place_target(area, target);
     }
 }
 
-fn draw_row(frame: &mut Frame, app: &App, row: &PageRow, area: Rect, fields: &[Line<'static>]) {
+fn draw_row(
+    frame: &mut Frame,
+    app: &App,
+    row: &PageRow,
+    area: Rect,
+    fields: &[Line<'static>],
+    now: SystemTime,
+) {
     let quiet = Style::new().fg(app.shades().ink(Ink::Quiet));
     match row {
         PageRow::Blank => {}
@@ -306,9 +359,18 @@ fn draw_row(frame: &mut Frame, app: &App, row: &PageRow, area: Rect, fields: &[L
         }
         PageRow::DiffNow => frame.render_widget(Span::styled("diff now", quiet), area),
         PageRow::Notice => {
-            if let Some(notice) = page_notice(app) {
+            if let Some(notice) = page_notice(app, now) {
                 frame.render_widget(Span::styled(notice, quiet), past_chevron(area));
             }
+        }
+        PageRow::Committed => {
+            let x = shown_body(app, area.width).code_x(area.width);
+            let words = committed(app, now).unwrap_or_default();
+            let words = Span::styled(words, quiet);
+            frame.render_widget(
+                words,
+                area.offset(Offset::new(i32::from(x), 0)).intersection(area),
+            );
         }
         PageRow::Line(part) => draw_line(frame, app, part, area),
         PageRow::Next => draw_next(frame, app, area),
@@ -328,19 +390,36 @@ fn draw_line(frame: &mut Frame, app: &App, part: &Part, area: Rect) {
             Some(line) => (line.kind, Some(&line.text)),
             None => return,
         },
-        Body::Empty | Body::Notice => return,
+        Body::Empty | Body::Notice | Body::Loading => return,
     };
     let Some(line) = line else { return };
 
     let shown = code::slice(line, &part.text);
+    let numbers = body.number_width(area.width);
     if kind == LineKind::Hunk {
         let number = part
             .number
-            .map(|number| Span::styled(format!("{number} "), quiet));
-        let scope = shown.spans.into_iter();
-        let mut line: Line = number.into_iter().chain(scope).collect();
-        line = line.patch_style(quiet);
-        buf.set_line(area.x, area.y, &line, area.width);
+            .filter(|_| numbers == 0)
+            .map(|number| format!("line {number}"));
+        let scope = Some(line.to_string()).filter(|scope| !scope.is_empty());
+        let words: Vec<String> = number.into_iter().chain(scope).collect();
+        let words = words.join(&format!(" {} ", app.glyphs().separator));
+
+        let x = if numbers == 0 {
+            0
+        } else {
+            body.code_x(area.width)
+        }
+        .min(area.width);
+        let room = area.width - x;
+        let words = cut_end(&words, usize::from(room), app.glyphs().ellipsis);
+        buf.set_span(area.x + x, area.y, &Span::styled(words, quiet), room);
+        return;
+    }
+    if kind == LineKind::Note && !matches!(body, Body::Paged(_)) {
+        let x = body.code_x(area.width).min(area.width);
+        let shown = shown.patch_style(quiet);
+        buf.set_line(area.x + x, area.y, &shown, area.width - x);
         return;
     }
     if matches!(kind, LineKind::File | LineKind::Note) {
@@ -348,9 +427,9 @@ fn draw_line(frame: &mut Frame, app: &App, part: &Part, area: Rect) {
         return;
     }
 
-    let numbers = body.number_width(area.width);
     if numbers > 0
         && part.is_first
+        && kind != LineKind::Removed
         && let Some(number) = part.number
     {
         let number = format!("{number:>numbers$}");
@@ -383,7 +462,7 @@ fn shown_body(app: &App, width: u16) -> Body<'_> {
     match app.inspect_diff() {
         Some(DiffBody::Loaded(content)) => Body::of(Some(content), width),
         Some(_) => Body::Empty,
-        None => Body::of(app.preview_content(), width),
+        None => Body::of(app.page_content(), width),
     }
 }
 
@@ -422,11 +501,28 @@ fn draw_picture(frame: &mut Frame, app: &mut App, body: Rect) {
     }
 }
 
+/// When the agent committed or pushed the page's file, if it did last.
+fn committed(app: &App, now: SystemTime) -> Option<String> {
+    let file = app.committed()?;
+    let verb = if file.badge == Badge::Pushed {
+        "pushed"
+    } else {
+        "committed"
+    };
+
+    Some(format!("{verb} {}", time_ago(file.at, now)))
+}
+
 /// Why the page that shows has no lines.
-fn page_notice(app: &App) -> Option<String> {
+fn page_notice(app: &App, now: SystemTime) -> Option<String> {
     let glyphs = app.glyphs();
     match app.inspect_diff() {
-        None => notice(app.preview_content(), app.preview_drawing(), glyphs),
+        None => match app.page_content() {
+            Some(Content::Diff { patch, .. }) if patch.lines.is_empty() => {
+                Some(committed(app, now).unwrap_or_else(|| "no changes".to_owned()))
+            }
+            content => notice(content, app.preview_drawing(), glyphs),
+        },
         Some(DiffBody::NoPath) => None,
         Some(DiffBody::OutsideTree) => Some("outside the tree".to_owned()),
         Some(DiffBody::Loading { drawing }) => notice(None, drawing, glyphs),
@@ -444,6 +540,7 @@ pub(super) fn notice(
     let text = match content {
         None => format!("{}{}", drawing?, glyphs.ellipsis),
         Some(Content::Diff { patch, .. }) if patch.lines.is_empty() => "no changes".to_owned(),
+        Some(Content::Diff { patch, .. }) if patch.is_of_empty_file() => "empty file".to_owned(),
         Some(Content::Text { lines, .. }) if lines.is_empty() => "empty file".to_owned(),
         Some(Content::Diff { .. } | Content::Text { .. }) => return None,
         Some(Content::Picture(picture)) => {
@@ -452,7 +549,12 @@ pub(super) fn notice(
         Some(Content::NotARepo) => "not in a git repository".to_owned(),
         Some(Content::NoCommits) => "no commits yet".to_owned(),
         Some(Content::DiffFailed) => "can't read the diff".to_owned(),
-        Some(Content::Binary { len }) => format!("binary file ({})", format_size(*len)),
+        Some(Content::Binary { len }) => {
+            let size = format_size(*len);
+            let digits = size.trim_end_matches(char::is_alphabetic);
+            let unit = size[digits.len()..].trim_end_matches('B');
+            format!("binary {} {digits} {unit}B", glyphs.separator)
+        }
         Some(Content::Special) => "not a regular file".to_owned(),
         Some(Content::Unreadable(kind)) => format!("can't read: {kind}"),
         Some(Content::TooLarge(Oversize::Bytes(len))) => format!(
@@ -497,12 +599,15 @@ mod tests {
     use std::num::NonZeroUsize;
     use std::path::PathBuf;
     use std::sync::Arc;
+    use std::time::Duration;
 
     use agent_filetree::follow::Followed;
     use agent_filetree::git_status::{Branch, GitRead, Head, LineCounts, Repo};
-    use agent_filetree::preview::{Highlighter, Outcome, Patch, PatchLine, Picture, PreviewDone};
+    use agent_filetree::preview::{
+        Highlighter, Outcome, Patch, PatchLine, Picture, PreviewDone, PreviewJob,
+    };
     use agent_filetree::tree::GitStatus;
-    use agent_filetree_core::{Activity, Kind, Phase, WriteKind};
+    use agent_filetree_core::{Activity, GitAction, Kind, Phase, WriteKind};
     use image::DynamicImage;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
@@ -513,7 +618,8 @@ mod tests {
     use crate::app::{AppEvent, flow_for_event};
     use crate::test_fs::{self, ROOT};
     use crate::ui::tests::{
-        app_with_an_edit, press, render_sized, row_text, typed, van_helsing_shades,
+        app_with_an_edit, band_rows, press, render_after, render_sized, row_text, typed,
+        van_helsing_shades,
     };
 
     fn line(kind: LineKind, number: usize, text: &str) -> PatchLine {
@@ -554,6 +660,11 @@ mod tests {
     /// Lands `content` for the peek or the page that waits on it.
     fn land(app: &mut App, content: Content) {
         let job = app.take_preview_request().expect("a request");
+        finish(app, job, content);
+    }
+
+    /// Lands `content` for `job`.
+    fn finish(app: &mut App, job: PreviewJob, content: Content) {
         let done = PreviewDone {
             path: job.path,
             kind: job.kind,
@@ -594,6 +705,118 @@ mod tests {
         flow_for_event(app, read, &test_fs::fixture_fs());
     }
 
+    /// As `on_readme`, for an agent that edited docs/config.md too.
+    fn on_readme_of_two(content: Content) -> App {
+        let mut app = app_with_an_edit("");
+        let edit = Activity {
+            paths: vec![Path::new(ROOT).join("docs/config.md")],
+            ..test_fs::activity("2", Kind::Write, Phase::Succeeded)
+        };
+        let edited = AppEvent::Followed(Followed::Activity(vec![edit]));
+        flow_for_event(&mut app, edited, &test_fs::fixture_fs());
+
+        press(&mut app, "G<CR>");
+        land(&mut app, content);
+        app
+    }
+
+    fn whole_file() -> Content {
+        Content::Text {
+            lines: vec![Line::raw("the whole file")],
+            truncated: None,
+        }
+    }
+
+    #[test]
+    fn a_step_keeps_the_page_on_screen_until_the_next_one_is_ready() {
+        for (key, name) in [
+            ("w", "config.md"),
+            ("b", "config.md"),
+            ("]c", "config.md"),
+            ("d", "README.md"),
+        ] {
+            let mut app = on_readme_of_two(diff(vec![
+                line(LineKind::File, 0, "M README.md"),
+                line(LineKind::Hunk, 1, ""),
+                line(LineKind::Added, 1, "new"),
+            ]));
+            let before = render_sized(&mut app, 34, 20).backend().clone();
+
+            press(&mut app, key);
+            let mut job = app.take_preview_request().expect("a request");
+            assert_eq!(render_sized(&mut app, 34, 20).backend(), &before, "{key}");
+
+            // A file whose diff turns out empty loads its lines next.
+            if name == "config.md" {
+                finish(&mut app, job, diff(Vec::new()));
+                job = app.take_preview_request().expect("a request");
+                assert_eq!(render_sized(&mut app, 34, 20).backend(), &before, "{key}");
+            }
+            finish(&mut app, job, whole_file());
+            let after = render_sized(&mut app, 34, 20);
+            assert!(row_text(&after, 0).contains(name), "{key}");
+            assert!(
+                after.backend().to_string().contains("the whole file"),
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_page_slow_to_load_says_so_under_its_own_name() {
+        let mut app = on_readme_of_two(edited());
+        app.set_shades(&van_helsing_shades());
+        render_sized(&mut app, 34, 20);
+
+        press(&mut app, "w");
+        app.take_preview_request();
+        render_sized(&mut app, 34, 20);
+        let slow = Duration::from_millis(200);
+        assert_eq!(app.next_wake(test_fs::now()), Some(slow));
+        // Another step does not start the wait again.
+        for _ in 0..2 {
+            press(&mut app, "w");
+            app.take_preview_request();
+        }
+        let terminal = render_after(&mut app, (34, 20), slow);
+
+        assert!(row_text(&terminal, 0).contains("config.md"));
+        let screen = terminal.backend().to_string();
+        assert!(screen.contains("  loading~"), "{screen}");
+        assert!(!screen.contains("w README.md"), "{screen}");
+        assert_eq!(band_rows(&terminal, 20), [0; 0]);
+        assert_eq!(app.next_wake(test_fs::now() + slow), None);
+    }
+
+    #[test]
+    fn a_page_opened_from_the_tree_says_nothing_until_it_is_slow() {
+        let mut app = typed("7j<CR>");
+        app.set_shades(&van_helsing_shades());
+        app.take_preview_request();
+
+        let at_once = render_sized(&mut app, 34, 20);
+        let slow = render_after(&mut app, (34, 20), Duration::from_millis(200));
+
+        assert_eq!(band_rows(&at_once, 20), [0; 0]);
+        assert!(!at_once.backend().to_string().contains("loading"));
+        assert!(slow.backend().to_string().contains("  loading~"));
+    }
+
+    #[test]
+    fn a_page_closed_before_its_step_landed_opens_on_the_new_file() {
+        let mut app = on_readme_of_two(edited());
+        render_sized(&mut app, 34, 20);
+
+        press(&mut app, "w");
+        app.take_preview_request();
+        render_sized(&mut app, 34, 20);
+        press(&mut app, "h<CR>");
+        app.take_preview_request();
+        let terminal = render_sized(&mut app, 34, 20);
+
+        assert!(row_text(&terminal, 0).contains("config.md"));
+    }
+
     #[test]
     fn draws_an_edited_files_page() {
         let mut app = on_readme(edited());
@@ -609,7 +832,44 @@ mod tests {
         let terminal = render_sized(&mut app, 34, 16);
 
         assert!(row_text(&terminal, 0).contains("README.md"));
-        assert!(row_text(&terminal, 1).starts_with("41 impl SessionStore"));
+        assert!(row_text(&terminal, 1).starts_with("line 41 - impl SessionStore"));
+    }
+
+    #[test]
+    fn the_line_above_a_hunk_is_one_quiet_grey_cut_where_the_page_ends() {
+        let mut hunk = line(LineKind::Hunk, 48, "pub fn session_for(id: SessionId)");
+        hunk.text = hunk.text.patch_style(Color::Blue);
+        let mut app = on_readme(diff(vec![
+            line(LineKind::File, 0, "M README.md"),
+            hunk,
+            line(LineKind::Added, 48, "new"),
+        ]));
+        app.set_shades(&van_helsing_shades());
+
+        let terminal = render_sized(&mut app, 28, 16);
+
+        assert_eq!(row_text(&terminal, 1), "line 48 - pub fn session_fo~");
+        let quiet = app.shades().ink(Ink::Quiet);
+        let buffer = terminal.backend().buffer();
+        assert!((0..28).all(|x| buffer[(x, 1)].fg == quiet));
+    }
+
+    #[test]
+    fn the_band_covers_every_row_of_a_wrapped_line() {
+        let long = "one two three four five six seven eight nine ten";
+        let mut app = on_readme(Content::Text {
+            lines: vec![Line::raw("short"), Line::raw(long), Line::raw("end")],
+            truncated: None,
+        });
+        app.set_shades(&van_helsing_shades());
+        render_sized(&mut app, 28, 20);
+
+        press(&mut app, "j");
+        let on_long = band_rows(&render_sized(&mut app, 28, 20), 20);
+        press(&mut app, "j");
+        let on_end = band_rows(&render_sized(&mut app, 28, 20), 20);
+
+        assert_eq!((on_long, on_end), (vec![5, 6], vec![7]));
     }
 
     #[test]
@@ -662,7 +922,9 @@ mod tests {
         for (content, expected) in [
             (diff(Vec::new()), "no changes"),
             (empty, "empty file"),
-            (Content::Binary { len: 2_300_000 }, "binary file (2.1M)"),
+            (diff(vec![line(LineKind::File, 0, "A a.rs")]), "empty file"),
+            (Content::Binary { len: 2_300_000 }, "binary - 2.1 MB"),
+            (Content::Binary { len: 12 }, "binary - 12 B"),
             (Content::Special, "not a regular file"),
             (
                 Content::Unreadable(io::ErrorKind::PermissionDenied),
@@ -687,6 +949,58 @@ mod tests {
     }
 
     #[test]
+    fn what_git_says_of_a_file_is_quiet_and_starts_where_its_code_does() {
+        for (width, column) in [(34, 2), (72, 6)] {
+            let mut app = on_readme(diff(vec![
+                line(LineKind::File, 0, "R README.md"),
+                line(LineKind::Note, 0, "renamed from old.md"),
+                line(LineKind::Hunk, 8, ""),
+                line(LineKind::Added, 8, "new"),
+            ]));
+            app.set_shades(&van_helsing_shades());
+
+            let terminal = render_sized(&mut app, width, 20);
+
+            let row = row_text(&terminal, 4);
+            assert_eq!(row.find("renamed from old.md"), Some(column), "{row}");
+            let cell = &terminal.backend().buffer()[(6, 4)];
+            assert_eq!(cell.fg, app.shades().ink(Ink::Quiet));
+        }
+    }
+
+    #[test]
+    fn a_page_says_when_the_agent_committed_the_file_it_shows() {
+        let commit = Activity {
+            git_action: Some(GitAction::Commit),
+            paths: vec![Path::new(ROOT).join("README.md")],
+            at: 1_699_999_880_000,
+            ..test_fs::activity("2", Kind::Git, Phase::Succeeded)
+        };
+        let whole = || Content::Text {
+            lines: vec![Line::raw("# Readme")],
+            truncated: None,
+        };
+        let committed = |keys: &str, content| {
+            let mut app = app_with_an_edit("G");
+            let batch = AppEvent::Followed(Followed::Activity(vec![commit.clone()]));
+            flow_for_event(&mut app, batch, &test_fs::fixture_fs());
+            press(&mut app, keys);
+            land(&mut app, content);
+            let terminal = render_sized(&mut app, 34, 20);
+            [4, 5, 6].map(|y| row_text(&terminal, y).trim().to_owned())
+        };
+
+        assert_eq!(
+            committed("<CR>", whole()),
+            ["committed 2m ago", "", "# Readme"]
+        );
+        assert_eq!(
+            committed("d", diff(Vec::new())),
+            ["committed 2m ago", "", ""]
+        );
+    }
+
+    #[test]
     fn a_page_names_the_pager_still_drawing_its_diff() {
         let mut app = typed("7jd");
         let job = app.take_preview_request().expect("a request");
@@ -699,7 +1013,8 @@ mod tests {
         });
         flow_for_event(&mut app, drawing, &test_fs::fixture_fs());
 
-        let terminal = render_sized(&mut app, 72, 20);
+        render_sized(&mut app, 72, 20);
+        let terminal = render_after(&mut app, (72, 20), Duration::from_millis(200));
 
         assert_eq!(row_text(&terminal, 3).trim(), "delta~");
     }
@@ -729,6 +1044,33 @@ mod tests {
 
             let footer = row_text(&terminal, 19);
             assert!(footer.ends_with(expected), "{footer}");
+        }
+    }
+
+    #[test]
+    fn a_frames_title_says_what_a_covering_pages_header_does() {
+        let mut app = on_readme(edited());
+        read_git(&mut app);
+        app.set_shades(&van_helsing_shades());
+        let mut title = |width| {
+            let terminal = render_sized(&mut app, width, 20);
+            let y = (0..4)
+                .find(|&y| row_text(&terminal, y).ends_with('+'))
+                .unwrap();
+            (terminal, y)
+        };
+
+        let (terminal, y) = title(110);
+        let row = row_text(&terminal, y);
+        let frame = &row[row.find("+ README").unwrap()..];
+        assert!(frame.starts_with("+ README.md  +2 -1  1/1 --"), "{frame}");
+        assert!(frame.ends_with("-- diff +"), "{frame}");
+
+        let buffer = terminal.backend().buffer();
+        let quiet = app.shades().ink(Ink::Quiet);
+        for text in ["+2 -1", "1/1", " diff"] {
+            let x = u16::try_from(row.find(text).unwrap()).unwrap() + 1;
+            assert_eq!(buffer[(x, y)].fg, quiet, "{text}");
         }
     }
 

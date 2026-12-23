@@ -251,9 +251,13 @@ impl App {
 
         let lines = self.tree_lines();
         for (line, area) in (self.offset()..lines.len()).zip(tree.rows()) {
-            let Some(LineAt::Row(index)) = lines.at(line) else {
-                self.place_target(area, Target::Peek);
-                continue;
+            let index = match lines.at(line) {
+                Some(LineAt::Row(index)) => index,
+                Some(LineAt::Block(_)) => {
+                    self.place_target(area, Target::Peek);
+                    continue;
+                }
+                None => break,
             };
             self.place_target(area, Target::Row(index));
             let row = self.rows[index];
@@ -660,7 +664,7 @@ impl App {
             }
             Target::Peek => {
                 self.give_to_user();
-                if let Some(row) = self.peek_row() {
+                if let Some(row) = self.peeked_row() {
                     self.view.move_to(row, self.tree_lines());
                     self.enter_page();
                 }
@@ -712,12 +716,16 @@ impl App {
 
     fn take_keys_to_tree(&mut self) {
         self.keep_search();
-        self.leave_page();
+        self.release_page();
         self.leave_feed();
     }
 
-    /// Moves the page's cursor to `row`; the second click on a file's line edits it there.
+    /// Gives the page the keys and moves its cursor to `row`; the second click on a file's line edits
+    /// it there.
     fn click_page_row(&mut self, row: usize, now: SystemTime, fs: &impl Fs) -> Flow {
+        if self.inspected().is_none() && self.is_page_shown() {
+            self.enter_page();
+        }
         let (view, len) = self.page_view();
         view.move_to(row, len);
 
@@ -792,7 +800,8 @@ impl App {
         }
         let clicked = last
             .filter(|last| {
-                let has_peek = self.peek_row().is_some() && self.preview_path() == Some(&last.path);
+                let has_peek =
+                    self.peeked_row().is_some() && self.preview_path() == Some(&last.path);
                 last.path == path || (last.y == y && has_peek)
             })
             .and_then(|last| self.row_of(&last.path));
@@ -1271,7 +1280,7 @@ pub(crate) mod tests {
         app.place_target(Rect::new(0, 5, 40, 1), Target::PageRow(4));
 
         click_at(&mut app, (3, 5), 0);
-        assert_eq!(app.page_cursor(), 4);
+        assert_eq!(app.page_cursor_rows().start, 4);
         assert_eq!(app.take_rex_requests(), [] as [Request; 0]);
 
         click_at(&mut app, (3, 5), 300);
@@ -1302,6 +1311,26 @@ pub(crate) mod tests {
             assert_eq!(app.active_region(), Region::Page, "{first_peek:?} {loads}");
             assert_eq!(cursor_path(&app), path, "{first_peek:?} {loads}");
         }
+    }
+
+    #[test]
+    fn a_click_gives_the_keys_to_the_tree_or_to_the_page_beside_it() {
+        let mut app = tall_app();
+        app.look_areas(Rect::new(0, 0, 110, 40));
+        feed(&mut app, "7j<CR>", &test_fs::fixture_fs());
+        load_and_draw(&mut app);
+        app.lay_out_page(58, 18);
+        let page = Rect::new(40, 1, 60, 20);
+        app.set_areas(TALL, Some(page));
+        app.place_target(page, Target::PageRow(2));
+
+        click_at(&mut app, (NAME, 8), 1_000);
+        assert_eq!(app.active_region(), Region::Tree);
+        assert!(app.is_page_shown());
+
+        click_at(&mut app, (page.x + 4, 5), 2_000);
+        assert_eq!(app.active_region(), Region::Page);
+        assert_eq!(app.page_cursor_rows(), 2..3);
     }
 
     #[test]

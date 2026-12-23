@@ -127,7 +127,13 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
 
     footer::draw(frame, app, footer, now);
     draw_palette(frame, app, air.union(body));
-    menu::draw(frame, app, tree, body);
+    let (row, below) = if app.is_page_covering() {
+        (pane.y, air.union(body))
+    } else {
+        let line = app.tree_lines().line_of(app.cursor());
+        (tree.y + saturate(line.saturating_sub(app.offset())), body)
+    };
+    menu::draw(frame, app, row, below);
 
     if let Some((cells, ground)) = app.lit_key() {
         ground::lay_control(frame.buffer_mut(), cells, &app.shades(), ground);
@@ -384,6 +390,7 @@ pub(crate) mod tests {
     use std::collections::HashMap;
     use std::num::NonZeroUsize;
     use std::path::{Path, PathBuf};
+    use std::time::Duration;
 
     use agent_filetree::git_status::{Branch, GitRead, Head, LineCounts, Repo};
     use agent_filetree::tree::GitStatus;
@@ -428,9 +435,18 @@ pub(crate) mod tests {
     }
 
     pub(super) fn render_sized(app: &mut App, width: u16, height: u16) -> Terminal<TestBackend> {
-        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        render_after(app, (width, height), Duration::ZERO)
+    }
+
+    /// Draws `app` at `size` once `waited` has passed.
+    pub(super) fn render_after(
+        app: &mut App,
+        size: (u16, u16),
+        waited: Duration,
+    ) -> Terminal<TestBackend> {
+        let mut terminal = Terminal::new(TestBackend::new(size.0, size.1)).unwrap();
         terminal
-            .draw(|frame| draw(frame, app, test_fs::now()))
+            .draw(|frame| draw(frame, app, test_fs::now() + waited))
             .unwrap();
         terminal
     }

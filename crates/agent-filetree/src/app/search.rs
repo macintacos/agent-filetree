@@ -9,6 +9,7 @@ use agent_filetree::search::{Found, Matcher, SearchJob};
 use agent_filetree::tree::{CancelToken, Fs, Tree};
 use crossterm::event::KeyEvent;
 
+use super::preview::PageAside;
 use super::prompt::{self, Edit, Prompt, Query};
 use super::step::Direction;
 use super::{App, Flow};
@@ -51,6 +52,8 @@ struct Start {
     top: usize,
     /// The folders opened since to show a match.
     opened: Vec<PathBuf>,
+    /// The page that had the keys.
+    page: Option<PageAside>,
 }
 
 /// What the current query's walk has found; replaced whole on every restart.
@@ -114,12 +117,14 @@ pub(super) fn perform(
     let count = count.map_or(1, NonZeroUsize::get);
     match action {
         a if a == &SEARCH => {
+            let page = app.set_page_aside();
             app.clear_search();
             app.search.prompt.open();
             app.search.start = app.row_path(app.cursor()).map(|cursor| Start {
                 cursor,
                 top: app.tree_lines().row_from(app.offset()),
                 opened: Vec::new(),
+                page,
             });
             Some(Flow::Redraw)
         }
@@ -131,7 +136,7 @@ pub(super) fn perform(
 
 /// Edits the open prompt: characters type, `<BS>` deletes (closing an empty prompt), `<CR>`
 /// keeps the search and the cursor's match (or moves to the first to arrive, before any has),
-/// `<Esc>` and `<C-c>` clear it and put the cursor back; the regex and folder keys toggle.
+/// `<Esc>` and `<C-c>` clear it and put the cursor and the page back; the regex and folder keys toggle.
 ///
 /// The editing keys are fixed, as in vim's cmdline; only the two toggles go through the keymap.
 pub(super) fn type_key(app: &mut App, key: &KeyEvent) -> Flow {
@@ -155,7 +160,11 @@ fn apply(app: &mut App, edit: &Edit) -> Flow {
         }
         Edit::Cleared => {
             app.return_to_start();
+            let page = app.search.start.take().and_then(|start| start.page);
             app.clear_search();
+            if let Some(page) = page {
+                app.return_to_page(page);
+            }
         }
         Edit::Submitted => {
             app.keep_search();

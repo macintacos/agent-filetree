@@ -8,6 +8,7 @@ mod highlight;
 mod pager;
 mod patch;
 mod picture;
+mod scope;
 mod worker;
 
 use std::io::{self, Read};

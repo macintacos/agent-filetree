@@ -10,6 +10,7 @@ use agent_filetree::tree::{Fs, Kind, Row, Tree};
 
 use super::preview::Region;
 use super::row_lines::RowLines;
+use super::step;
 use super::view::{Direction, View};
 use super::{App, Flow};
 
@@ -121,6 +122,16 @@ pub(super) fn perform(
     count: Option<NonZeroUsize>,
     fs: &impl Fs,
 ) -> Option<Flow> {
+    let direction = match action {
+        a if a == &DOWN => Some(step::Direction::Next),
+        a if a == &UP => Some(step::Direction::Prev),
+        _ => None,
+    };
+    if let Some(direction) = direction.filter(|_| app.is_page_open()) {
+        let count = count.map_or(1, NonZeroUsize::get);
+        app.page_mut().step_lines(direction, count);
+        return Some(Flow::Redraw);
+    }
     let (view, lines) = app.active_view();
     if move_view(view, lines, action, count) {
         return Some(Flow::Redraw);

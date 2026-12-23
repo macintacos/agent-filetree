@@ -305,6 +305,28 @@ mod tests {
     }
 
     #[test]
+    fn a_lines_rows_fit_their_room_and_join_back_to_the_line() {
+        let wide = "let 名前 = 読み込む(セッション, \"有効期限\")?.更新する(今); // 期限が切れたら";
+        let hang = 2;
+        for line in include_str!("mouse.rs").lines().chain([wide]) {
+            for width in 8..=80 {
+                let rows = wrap(line, width, width - hang);
+
+                let mut end = 0;
+                for (index, row) in rows.iter().enumerate() {
+                    let room = if index == 0 { width } else { width - hang };
+                    let text = &line[row.clone()];
+                    assert!(Span::raw(text).width() <= room, "{width}: {text:?}");
+                    let left_out = &line[end..row.start];
+                    assert_eq!(left_out.trim_matches(' '), "", "{width}: {line}");
+                    end = row.end;
+                }
+                assert_eq!(line[end..].trim_matches(' '), "", "{width}: {line}");
+            }
+        }
+    }
+
+    #[test]
     fn no_name_in_real_code_breaks_where_a_row_could_hold_it() {
         for line in include_str!("mouse.rs").lines().map(str::trim) {
             for width in 8..70 {

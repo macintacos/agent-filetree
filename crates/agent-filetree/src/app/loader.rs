@@ -106,6 +106,13 @@ impl Loader {
         }
     }
 
+    pub(super) fn shared_content(&self) -> Option<Arc<Content>> {
+        match &self.target {
+            Some(Target::Loaded { content, .. }) => Some(Arc::clone(content)),
+            _ => None,
+        }
+    }
+
     pub(super) fn is_loading(&self) -> bool {
         matches!(self.target, Some(Target::Loading { .. }))
     }
@@ -177,6 +184,17 @@ impl Loader {
             cancel,
             drawing: None,
         });
+    }
+
+    /// Shows `path`'s `content` from earlier, and asks again for a diff, which may have changed.
+    pub(super) fn restore(&mut self, path: PathBuf, content: Arc<Content>) {
+        self.suspend();
+        self.target = Some(Target::Loaded {
+            path,
+            line: None,
+            content,
+        });
+        self.refresh();
     }
 
     /// Hands over the queued job, once.

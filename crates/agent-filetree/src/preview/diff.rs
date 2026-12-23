@@ -4,6 +4,7 @@
 use std::cell::Cell;
 use std::collections::HashSet;
 use std::fmt;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -15,7 +16,7 @@ use super::highlight::Highlighter;
 use super::pager::{self, Pager, PagerError};
 use super::patch::Patch;
 use super::{Content, DiffGroups, PAGER_MIN_WIDTH};
-use crate::git_diff::{self, DiffScope, RepoDiff, RepoPatch};
+use crate::git_diff::{self, Body, Change, DiffScope, FileDiff, RepoDiff, RepoPatch};
 use crate::git_status::GitRunner;
 
 /// How long a diff reads before its caller hears which pager it waits on.
@@ -258,13 +259,27 @@ fn own_diff(
     Some(match diff {
         RepoDiff::NotARepo => Content::NotARepo,
         RepoDiff::NoCommits => Content::NoCommits,
-        RepoDiff::Files { files, truncated } => Content::Diff {
-            patch: Patch::new(&files, highlighter, stop)?,
-            paged: None,
-            truncated,
-            pager_failed,
+        RepoDiff::Files { files, truncated } => match binary_len(scope.path, &files) {
+            Some(len) => Content::Binary { len },
+            None => Content::Diff {
+                patch: Patch::new(&files, highlighter, stop)?,
+                paged: None,
+                truncated,
+                pager_failed,
+            },
         },
     })
+}
+
+/// The length of the file at `path` when its diff is only that it is binary.
+fn binary_len(path: &Path, files: &[FileDiff]) -> Option<u64> {
+    let [file] = files else { return None };
+    if file.body != Body::Binary || matches!(file.change, Change::Renamed { .. }) {
+        return None;
+    }
+
+    let meta = fs::metadata(path).ok()?;
+    meta.is_file().then_some(meta.len())
 }
 
 fn diff_failed(path: &Path, error: &anyhow::Error) -> Content {

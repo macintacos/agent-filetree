@@ -82,6 +82,7 @@ impl App {
         let shape = Shape {
             width,
             fields,
+            is_committed: false,
             has_next: false,
         };
         let shows_diff = match self.inspect_diff() {
@@ -338,15 +339,15 @@ mod tests {
     fn the_move_keys_move_over_the_fields_and_the_diff_and_leave_the_feeds_cursor() {
         let mut app = inspecting_changes(20);
         let cursor = app.feed_cursor();
-        assert_eq!(app.page_cursor(), 0);
+        assert_eq!(app.page_cursor_rows().start, 0);
 
         for (keys, page_cursor) in [("5j", 5), ("k", 4), ("<C-d>", 9), ("gg", 0)] {
             press(&mut app, keys);
-            assert_eq!(app.page_cursor(), page_cursor, "{keys}");
+            assert_eq!(app.page_cursor_rows().start, page_cursor, "{keys}");
             assert_eq!(app.feed_cursor(), cursor, "{keys}");
         }
         press(&mut app, "G");
-        assert_eq!(app.page_cursor(), app.page_rows().len() - 1);
+        assert_eq!(app.page_cursor_rows().start, app.page_rows().len() - 1);
     }
 
     #[test]
@@ -359,7 +360,7 @@ mod tests {
             press(&mut app, "hk<Space>");
             draw(&mut app);
 
-            assert_eq!(app.page_cursor(), 0, "{other}");
+            assert_eq!(app.page_cursor_rows().start, 0, "{other}");
         }
     }
 
@@ -373,13 +374,13 @@ mod tests {
             Followed::Activity(vec![call("3", &["CLAUDE.md"])]),
         );
         draw(&mut app);
-        assert_eq!(app.page_cursor(), 4);
+        assert_eq!(app.page_cursor_rows().start, 4);
 
         git_read(&mut app);
         draw(&mut app);
         app.apply_preview(diff_done(at("README.md"), 5));
         draw(&mut app);
-        assert_eq!(app.page_cursor(), 4);
+        assert_eq!(app.page_cursor_rows().start, 4);
         assert_eq!(shown_changes(&app), Some(5));
     }
 

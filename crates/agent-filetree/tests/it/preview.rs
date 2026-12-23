@@ -311,6 +311,21 @@ fn diff_lines(content: &Content) -> Vec<String> {
     }
 }
 
+#[test]
+fn a_changed_binarys_diff_is_its_length() {
+    let repo = fixture_repo();
+    let data = repo.path().join("data.bin");
+    fs::write(&data, b"a\0b").unwrap();
+
+    for width in [34, 72] {
+        let content = read_at(&mut built_in(), &data, width, Reading::Open);
+        assert_eq!(*content, Content::Binary { len: 3 }, "{width}");
+    }
+
+    let folder = read_at(&mut built_in(), repo.path(), 34, Reading::Open);
+    assert_matches!(*folder, Content::Diff { .. });
+}
+
 /// The fixture repo with `README.md` edited.
 fn edited_repo() -> (tempfile::TempDir, PathBuf) {
     let repo = fixture_repo();

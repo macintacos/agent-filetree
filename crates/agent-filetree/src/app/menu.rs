@@ -1,6 +1,6 @@
 //! The menu of what can be done with the row under the cursor.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use agent_filetree::guards::Coverage;
 use agent_filetree::keymap::{Action, Fired};
@@ -17,7 +17,7 @@ use super::navigate::{CLOSE_NODE, OPEN, OPEN_PAGE};
 use super::palette::{Lines, List, Pressed};
 use super::view::View;
 use super::yank::YANK_RELATIVE;
-use super::{App, Flow, dispatch};
+use super::{App, Flow, Region, dispatch};
 
 pub(super) const MENU: Action = Action {
     name: "menu",
@@ -30,7 +30,6 @@ pub(super) const ACTIONS: &[&Action] = &[&MENU];
 /// The open menu, and the view over its items.
 #[derive(Debug)]
 pub struct Menu {
-    /// The path of the row it is for.
     path: PathBuf,
     items: Vec<MenuItem>,
     view: View,
@@ -85,6 +84,11 @@ pub(super) fn type_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
 }
 
 impl Menu {
+    /// The path of the row it is for.
+    pub(super) fn path(&self) -> &Path {
+        &self.path
+    }
+
     pub fn items(&self) -> &[MenuItem] {
         &self.items
     }
@@ -162,6 +166,7 @@ impl App {
         };
         let node = self.tree.node(row.id);
         let (open, open_label) = match node.kind() {
+            _ if self.active_region() == Region::Page => (&CLOSE_NODE, "close the page"),
             Kind::Dir if node.is_expanded() => (&CLOSE_NODE, "close"),
             Kind::Dir => (&OPEN, "open"),
             Kind::File | Kind::Symlink { .. } => (&OPEN_PAGE, "open the page"),
@@ -236,6 +241,19 @@ mod tests {
                 format!("{mark}{}", item.label)
             })
             .collect()
+    }
+
+    #[test]
+    fn a_pages_menu_offers_to_close_it() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+
+        feed(&mut app, "G<CR>m", &fs);
+        assert_eq!(labels(&app)[0], "> close the page");
+        assert!(app.is_page_covering());
+
+        feed(&mut app, "<CR>", &fs);
+        assert!(!app.is_page_shown());
     }
 
     #[test]

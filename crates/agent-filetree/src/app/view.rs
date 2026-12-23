@@ -15,7 +15,7 @@ pub enum Direction {
 /// The cursor's row, the first line shown, and how many lines show; every mutator takes the
 /// rows' [`RowLines`] and leaves the cursor on a row, and all but `wheel` and `keep` leave it on
 /// screen, with the block under it.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) struct View {
     cursor: usize,
     offset: usize,

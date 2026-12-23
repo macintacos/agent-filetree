@@ -49,7 +49,13 @@ pub(super) fn perform(app: &mut App, action: &Action, count: Option<NonZeroUsize
         a if a == &MARK_RANGE => app.start_range_at(cursor),
         a if a == &EXTEND_DOWN => app.extend_marks_to(cursor.saturating_add(step)),
         a if a == &EXTEND_UP => app.extend_marks_to(cursor.saturating_sub(step)),
-        a if a == &CLEAR_MARKS && app.marks.is_empty() => app.clear_search(),
+        a if a == &CLEAR_MARKS && app.marks.is_empty() => {
+            if app.search.is_active() {
+                app.clear_search();
+            } else {
+                app.close_beside();
+            }
+        }
         a if a == &CLEAR_MARKS => app.clear_marks(),
         _ => return None,
     }

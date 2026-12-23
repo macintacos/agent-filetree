@@ -793,7 +793,7 @@ mod tests {
         flow_for_event(&mut app, AppEvent::Previewed(done), &fs);
         app.lay_out_page(34, 10);
         assert!(app.is_page_covering());
-        assert_eq!(app.page_cursor(), 49);
+        assert_eq!(app.page_cursor_rows().start, 49);
         assert!(!app.grep().is_active());
     }
 
