@@ -5,6 +5,7 @@
 //! [`Scanner`]: submit each job from [`Tree::take_scan_requests`] and feed each
 //! [`ScanDone`] to [`Tree::apply_scan`].
 
+mod filter;
 mod fs;
 mod scan;
 mod sort;
@@ -17,6 +18,7 @@ use std::iter;
 use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 
+pub use filter::NameFilter;
 pub use fs::{DirEntry, EntryKind, Fs, RealFs};
 pub use scan::{
     CancelToken, SCAN_WORKERS, ScanDone, ScanJob, ScanLimits, ScanState, Scanner, Totals,
@@ -140,6 +142,7 @@ pub struct Tree {
     root: PathBuf,
     canonical_root: PathBuf,
     sort: SortOrder,
+    filter: NameFilter,
     statuses: HashMap<PathBuf, GitStatus>,
     nodes: Vec<Node>,
     /// Ghost nodes by root-relative path. They hang off their folder but are never among
@@ -159,6 +162,7 @@ impl Tree {
             root: std::path::absolute(root)?,
             canonical_root: fs.canonicalize(root)?,
             sort,
+            filter: NameFilter::default(),
             statuses: HashMap::new(),
             nodes: vec![Node {
                 parent: None,
@@ -201,11 +205,32 @@ impl Tree {
         self.sort
     }
 
+    #[must_use]
+    pub fn name_filter(&self) -> &NameFilter {
+        &self.filter
+    }
+
+    /// Replaces the name filter. Hidden nodes stay loaded, so they come back with their folds.
+    pub fn set_name_filter(&mut self, filter: NameFilter) {
+        self.filter = filter;
+    }
+
+    /// Whether the name filter hides any name along `path` below the root. `path` takes the
+    /// forms [`Tree::find`] takes; one outside the root is never hidden.
+    #[must_use]
+    pub fn hides(&self, path: &Path) -> bool {
+        self.relative_components(path)
+            .is_some_and(|names| names.iter().any(|name| self.filter.hides(name)))
+    }
+
     /// Whether any folder besides the root is shown open. The root's children decide it: a
     /// deeper folder shows only through an expanded one of them.
     #[must_use]
     pub fn has_open_folder(&self) -> bool {
-        self.children(ROOT).iter().any(|&id| self.node(id).expanded)
+        self.children(ROOT).iter().any(|&id| {
+            let node = self.node(id);
+            node.expanded && !self.filter.hides(&node.name)
+        })
     }
 
     /// The node's absolute path: `root()` joined with its root-relative path.
@@ -285,8 +310,8 @@ impl Tree {
         self.cancel_scans(self.children(id).to_vec());
     }
 
-    /// Expands folders breadth-first down to [`EXPAND_ALL_MAX_DEPTH`], skipping `.git`,
-    /// and stops after expanding [`EXPAND_ALL_MAX_FOLDERS`].
+    /// Expands folders breadth-first down to [`EXPAND_ALL_MAX_DEPTH`], skipping `.git`
+    /// and hidden folders, and stops after expanding [`EXPAND_ALL_MAX_FOLDERS`].
     ///
     /// # Errors
     ///
@@ -300,7 +325,7 @@ impl Tree {
 
         while let Some((id, depth)) = queue.pop_front() {
             let node = self.node(id);
-            if !node.is_dir() || node.name == ".git" {
+            if !node.is_dir() || node.name == ".git" || self.filter.hides(&node.name) {
                 continue;
             }
 
@@ -382,7 +407,8 @@ impl Tree {
     /// `path` is root-relative, or absolute under the root or the canonical root.
     ///
     /// Returns `Ok(None)` when the path is outside the root, a component is missing, or
-    /// a component before the last is a file or symlink. Ancestors expanded before a
+    /// a component before the last is a file or symlink. A path the name filter hides also
+    /// returns `Ok(None)`, before any folder is expanded. Ancestors expanded before a
     /// missing component stay expanded. A folder already expanded is not listed again
     /// here, so a path created since its last listing reads as missing.
     ///
@@ -390,6 +416,10 @@ impl Tree {
     ///
     /// Returns the error from listing an ancestor folder.
     pub fn reveal(&mut self, path: &Path, fs: &impl Fs) -> io::Result<Option<usize>> {
+        if self.hides(path) {
+            return Ok(None);
+        }
+
         let Some(names) = self.relative_components(path) else {
             return Ok(None);
         };
@@ -484,7 +514,7 @@ impl Tree {
         folders
     }
 
-    /// The listed rows, in order: a pre-order walk of the expanded folders.
+    /// The listed rows the name filter shows, in order: a pre-order walk of the expanded folders.
     #[must_use]
     pub fn visible_rows(&self) -> Vec<Row> {
         self.rows(&HashMap::new())
@@ -514,7 +544,7 @@ impl Tree {
     }
 
     /// A pre-order walk of the expanded folders, each folder's `ghosts_by_folder` after its listed
-    /// rows.
+    /// rows, leaving out hidden names and everything below them.
     fn rows(&self, ghosts_by_folder: &HashMap<NodeId, Vec<NodeId>>) -> Vec<Row> {
         // Reversed onto the stack, so the listed rows and their subtrees pop before ghosts.
         let listing = |dir, depth, dimmed| {
@@ -527,7 +557,10 @@ impl Tree {
                 .into_iter()
                 .flatten()
                 .map(move |&id| (id, depth, dimmed, true));
-            listed.chain(gone).rev()
+            listed
+                .chain(gone)
+                .filter(|&(id, ..)| !self.filter.hides(&self.node(id).name))
+                .rev()
         };
         let mut rows = Vec::new();
         let mut stack: Vec<_> = listing(ROOT, 0, false).collect();

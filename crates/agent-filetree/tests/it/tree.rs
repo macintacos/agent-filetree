@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use agent_filetree::tree::{
-    DirEntry, EXPAND_ALL_MAX_FOLDERS, EntryKind, Fs, GitStatus, Kind, NodeId, RealFs, Row,
-    ScanDone, SortOrder, SymlinkTarget, Totals, Tree,
+    DirEntry, EXPAND_ALL_MAX_FOLDERS, EntryKind, Fs, GitStatus, Kind, NameFilter, NodeId, RealFs,
+    Row, ScanDone, SortOrder, SymlinkTarget, Totals, Tree,
 };
 
 use crate::support::fixture_repo;
@@ -914,4 +914,199 @@ fn a_ghost_follows_its_folder_when_the_folder_is_listed_anew() {
     tree.rows_with_ghosts([deleted.as_path()]);
 
     assert_eq!(tree.parent(ghost), Some(folder));
+}
+
+fn hide_dotfiles() -> NameFilter {
+    NameFilter {
+        dotfiles: true,
+        names: Vec::new(),
+    }
+}
+
+fn hide_names(names: &[&str]) -> NameFilter {
+    NameFilter {
+        dotfiles: false,
+        names: names.iter().map(|&name| name.to_owned()).collect(),
+    }
+}
+
+/// `.config/a/b`, `src/.env`, `src/lib.rs`, `src/vendor/x` and `top.txt`, every folder closed.
+fn dotfile_tree() -> (tempfile::TempDir, Tree) {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join(".config/a")).unwrap();
+    fs::create_dir_all(dir.path().join("src/vendor")).unwrap();
+    for file in [
+        ".config/a/b",
+        "src/.env",
+        "src/lib.rs",
+        "src/vendor/x",
+        "top.txt",
+    ] {
+        fs::write(dir.path().join(file), "").unwrap();
+    }
+    let tree = Tree::new(dir.path(), SortOrder::Name, &RealFs).unwrap();
+    (dir, tree)
+}
+
+#[test]
+fn hidden_names_leave_the_rows_at_any_depth_and_come_back_with_their_folds() {
+    let (_dir, mut tree) = dotfile_tree();
+    tree.expand_all(&RealFs).unwrap();
+    let all = tree.visible_rows();
+    assert_eq!(all.len(), 9);
+
+    tree.set_name_filter(NameFilter {
+        dotfiles: true,
+        names: vec!["vendor".to_owned()],
+    });
+    assert_eq!(names(&tree), ["src", "lib.rs", "top.txt"]);
+
+    tree.set_name_filter(NameFilter::default());
+    assert_eq!(tree.visible_rows(), all);
+}
+
+#[test]
+fn a_listed_name_hides_only_its_exact_match() {
+    let dir = tempfile::tempdir().unwrap();
+    // `target` and `Target` are one entry on a case-insensitive file system, so they sit apart.
+    for folder in ["target", "targets", "sub/Target"] {
+        fs::create_dir_all(dir.path().join(folder)).unwrap();
+    }
+    let mut tree = Tree::new(dir.path(), SortOrder::Name, &RealFs).unwrap();
+    tree.expand(id(&tree, "sub"), &RealFs).unwrap();
+
+    tree.set_name_filter(hide_names(&["target"]));
+
+    assert_eq!(names(&tree), ["sub", "Target", "targets"]);
+}
+
+#[test]
+fn a_root_inside_a_dot_folder_lists_its_files_with_dotfiles_hidden() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join(".config/app");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("settings.toml"), "").unwrap();
+    let mut tree = Tree::new(&root, SortOrder::Name, &RealFs).unwrap();
+
+    tree.set_name_filter(hide_dotfiles());
+
+    assert_eq!(names(&tree), ["settings.toml"]);
+    let revealed = tree.reveal(&root.join("settings.toml"), &RealFs).unwrap();
+    assert_eq!(revealed, Some(0));
+}
+
+#[test]
+fn hides_judges_only_the_names_below_the_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join(".dots");
+    fs::create_dir(&root).unwrap();
+    let mut tree = Tree::new(&root, SortOrder::Name, &RealFs).unwrap();
+    tree.set_name_filter(hide_dotfiles());
+
+    for (path, expected) in [
+        (root.join(".env"), true),
+        (root.join(".git/config"), true),
+        (root.join("src/.env"), true),
+        (PathBuf::from("src/.env"), true),
+        (root.join("src/a.rs"), false),
+        (root.clone(), false),
+        (dir.path().join(".env"), false),
+        (root.join("../.env"), false),
+    ] {
+        assert_eq!(tree.hides(&path), expected, "{}", path.display());
+    }
+}
+
+#[test]
+fn a_hidden_name_gets_a_ghost_row_only_when_shown_and_deleted() {
+    let (dir, mut tree) = dotfile_tree();
+    tree.expand(id(&tree, "src"), &RealFs).unwrap();
+    let given = [dir.path().join("src/.gone"), dir.path().join("src/.env")];
+    let ghosts = |tree: &mut Tree| {
+        let rows = tree.rows_with_ghosts(given.iter().map(PathBuf::as_path));
+        row_names(tree, &rows)
+            .into_iter()
+            .filter_map(|(name, _, ghost)| ghost.then_some(name))
+            .collect::<Vec<_>>()
+    };
+
+    tree.set_name_filter(hide_dotfiles());
+    assert_eq!(ghosts(&mut tree), Vec::<String>::new());
+
+    tree.set_name_filter(NameFilter::default());
+    assert_eq!(ghosts(&mut tree), [".gone"]);
+}
+
+#[test]
+fn reveal_of_a_hidden_path_is_none_and_opens_no_folder() {
+    let (_dir, mut tree) = dotfile_tree();
+    tree.set_name_filter(hide_dotfiles());
+
+    for path in ["src/.env", ".config/a/b"] {
+        let revealed = tree.reveal(Path::new(path), &RealFs).unwrap();
+
+        assert_eq!(revealed, None, "{path}");
+        assert_eq!(
+            tree.shown_folders(),
+            BTreeSet::from([tree.root().to_path_buf()]),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn expand_all_opens_every_shown_folder_beside_hidden_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    for i in 0..10 {
+        fs::create_dir(dir.path().join(format!(".h{i}"))).unwrap();
+    }
+    for i in 0..EXPAND_ALL_MAX_FOLDERS {
+        fs::create_dir(dir.path().join(format!("f{i:03}"))).unwrap();
+    }
+    let mut tree = Tree::new(dir.path(), SortOrder::Name, &RealFs).unwrap();
+    tree.set_name_filter(hide_dotfiles());
+
+    tree.expand_all(&RealFs).unwrap();
+
+    tree.set_name_filter(NameFilter::default());
+    let rows = tree.visible_rows();
+    assert_eq!(rows.len(), 160);
+    for row in rows {
+        let node = tree.node(row.id);
+        let hidden = node.name().to_string_lossy().starts_with('.');
+        assert_eq!(node.is_expanded(), !hidden, "{}", node.name().display());
+    }
+}
+
+#[test]
+fn has_open_folder_ignores_a_hidden_open_folder() {
+    let (_dir, mut tree) = dotfile_tree();
+    tree.expand(id(&tree, ".config"), &RealFs).unwrap();
+    assert!(tree.has_open_folder());
+
+    tree.set_name_filter(hide_dotfiles());
+
+    assert!(!tree.has_open_folder());
+}
+
+#[test]
+fn hidden_files_and_folders_are_not_scanned() {
+    let (dir, mut tree) = dotfile_tree();
+    tree.expand_all(&RealFs).unwrap();
+    tree.set_name_filter(NameFilter {
+        dotfiles: true,
+        names: vec!["vendor".to_owned()],
+    });
+
+    let mut paths: Vec<PathBuf> = tree
+        .take_scan_requests()
+        .into_iter()
+        .map(|job| job.path)
+        .collect();
+
+    paths.sort();
+    assert_eq!(
+        paths,
+        ["src", "src/lib.rs", "top.txt"].map(|path| dir.path().join(path))
+    );
 }
