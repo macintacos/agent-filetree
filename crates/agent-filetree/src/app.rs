@@ -41,7 +41,7 @@ pub use activity::{ActivitySection, ShownTouches};
 pub use columns::{ColumnChoice, TreeSection};
 pub use feed::{FEED_ONLY, Feed};
 pub use git::{BranchRowSection, RepoView};
-pub use grep::Grep;
+pub use grep::{Grep, HitLine, HitList};
 pub use hands::GO_TO_AGENT_FILE;
 pub use help::{FooterSection, Help, SheetKey, SheetLine, SheetRow};
 pub use inspect::{DiffBody, InspectDiff};
@@ -51,7 +51,7 @@ pub use mouse::{Target, flow_for_mouse};
 pub use outside::FeedFilter;
 pub use palette::PaletteSection;
 pub use preview::Region;
-pub use prompt::{Prompt, Query};
+pub use prompt::{Prompt, Query, SEARCH_FOLDER, SEARCH_REGEX};
 pub use search::Search;
 pub use shimmer::{AutoCollapse, Shimmer, ripple_of};
 pub use toggles::Toggle;
@@ -483,7 +483,7 @@ impl App {
             .or_else(|| preview::perform(self, action))
             .or_else(|| search::perform(self, action, count, fs))
             .or_else(|| grep::perform(self, action))
-            .or_else(|| prompt::perform(action))
+            .or_else(|| prompt::perform(self, action))
             .or_else(|| marks::perform(self, action, count))
             .or_else(|| yank::perform(self, action))
             .or_else(|| feed::perform(self, action, count))
@@ -718,7 +718,7 @@ fn flow_for_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
         return help::type_key(app, key, fs);
     }
     if app.search.prompt().is_open() {
-        return search::type_key(app, key, fs);
+        return search::type_key(app, key);
     }
     if app.grep.is_active() {
         return grep::type_key(app, key, fs);

@@ -74,6 +74,7 @@ impl App {
     /// Opens the folders above `path` and puts the cursor on its row, a deleted file's too, and
     /// says whether it has one.
     fn go_to_path(&mut self, path: &Path, fs: &impl Fs) -> bool {
+        self.note_opening(path);
         if let Err(error) = self.tree.reveal(path, fs) {
             tracing::warn!(path = %path.display(), %error, "listing a folder failed");
             return false;

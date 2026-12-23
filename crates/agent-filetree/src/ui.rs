@@ -1,5 +1,6 @@
 //! Rendering the companion's regions.
 
+mod excerpt;
 mod feed;
 mod grep;
 mod ground;
@@ -122,12 +123,16 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
             sigil: "/",
             hint: Span::raw(""),
             prompt: app.search().prompt(),
-            status: search::search_status(app.search(), app.glyphs()),
+            status: search::search_status(app),
         };
         if let Some(cursor) = line.cursor(footer) {
             frame.set_cursor_position(cursor);
         }
+        let targets = line.targets(footer);
         frame.render_widget(line, footer);
+        for (cells, target) in targets {
+            app.place_target(cells, target);
+        }
     } else if app.is_key_hint_shown() {
         frame.render_widget(Paragraph::new(key_hint(app.keymap())), footer);
     }
@@ -171,9 +176,8 @@ fn override_slots(buf: &mut Buffer, overrides: &SlotOverrides) {
 fn draw_palette(frame: &mut Frame, app: &mut App, area: Rect) {
     let areas = palette::areas(area, app.palette_gap());
     let list_rows = usize::from(areas.list.height);
-    let hit_rows = grep::hit_rows(app, areas.list);
     app.set_help_viewport(list_rows);
-    app.set_grep_viewport(hit_rows);
+    app.set_grep_viewport(grep::hit_rows(app, areas.list));
     app.set_jump_viewport(list_rows);
 
     let items = app.palette_items();
@@ -190,7 +194,7 @@ fn draw_palette(frame: &mut Frame, app: &mut App, area: Rect) {
     let palette = if let Some(help) = app.help() {
         help::palette(app, help, list_rows)
     } else if app.grep().is_active() {
-        grep::palette(app, hit_rows)
+        grep::palette(app, areas.list)
     } else if let Some(jump) = app.jump() {
         jump::palette(app, jump, areas.list)
     } else {
@@ -200,7 +204,11 @@ fn draw_palette(frame: &mut Frame, app: &mut App, area: Rect) {
     if let Some(cursor) = palette.filter.cursor(areas.filter) {
         frame.set_cursor_position(cursor);
     }
+    let targets = palette.filter.targets(areas.filter);
     palette.render(areas, frame.buffer_mut());
+    for (cells, target) in targets {
+        app.place_target(cells, target);
+    }
 }
 
 fn line_context(app: &App, now: SystemTime) -> LineContext<'_> {
@@ -1435,7 +1443,7 @@ mod tests {
         assert_eq!(footer_text(&mut app), "");
 
         press(&mut app, "/");
-        assert_eq!(footer_text(&mut app), "/");
+        assert!(footer_text(&mut app).starts_with('/'));
 
         press(&mut app, "<Esc>?");
         assert!(app.is_help_open());
@@ -2250,7 +2258,7 @@ mod tests {
         let mut jump = app_with_ten_folders(SPACING_ON);
         press(&mut jump, &"<Down>".repeat(9));
 
-        for (mut app, last) in [(help, " quit "), (jump, "/work/9")] {
+        for (mut app, last) in [(help, " quit "), (jump, " 9  /work ")] {
             let terminal = render_sized(&mut app, 60, 12);
 
             let bottom_row = row_text(&terminal, 10);
@@ -2279,16 +2287,38 @@ mod tests {
         let terminal = render_sized(&mut app, 60, 6);
 
         let rows = [2, 3, 4].map(|y| row_text(&terminal, y));
-        assert!(rows[0].contains("README.md:1: x"), "{rows:?}");
-        assert!(rows[1].contains("README.md:1: x"), "{rows:?}");
+        assert!(rows[0].contains("README.md"), "{rows:?}");
+        assert!(rows[1].starts_with("  1  x"), "{rows:?}");
         assert!(rows[2].contains("only the first"), "{rows:?}");
+    }
+
+    #[test]
+    fn every_list_draws_in_a_pane_of_any_size() {
+        let typed = |keys: &str| {
+            let mut app = app_with_config(test_fs::fixture(), "");
+            press(&mut app, keys);
+            app
+        };
+        let draw_at_every_size = |mut app: App| {
+            for width in [1, 2, 3, 5, 8, 13, 21, 34] {
+                for height in 1..=8 {
+                    render_sized(&mut app, width, height);
+                }
+            }
+        };
+
+        for keys in ["?", "/readme", "g/readme"] {
+            draw_at_every_size(typed(keys));
+        }
+        draw_at_every_size(app_with_full_hits(""));
+        draw_at_every_size(app_with_ten_folders(""));
     }
 
     #[test]
     fn a_spaced_palettes_results_start_under_its_second_blank_row() {
         for (mut app, first) in [
-            (app_with_full_hits(SPACING_ON), "README.md:1: x"),
-            (app_with_ten_folders(SPACING_ON), "/work/0"),
+            (app_with_full_hits(SPACING_ON), "README.md"),
+            (app_with_ten_folders(SPACING_ON), " 0  /work "),
         ] {
             let terminal = render_sized(&mut app, 60, 12);
 

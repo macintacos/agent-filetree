@@ -2,25 +2,51 @@
 //! search's status.
 
 use std::ffi::OsStr;
+use std::path::Path;
 
+use agent_filetree::keymap::Action;
 use agent_filetree::search::Syntax;
-use agent_filetree::theme::{self, Glyphs};
+use agent_filetree::theme::{self, Ink};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Widget;
 
-use crate::app::{Prompt, Query, Search};
-use crate::ui::printable;
+use crate::app::{App, Prompt, Query, SEARCH_FOLDER, SEARCH_REGEX, Target};
+use crate::ui::{printable, saturate};
 
-/// A prompt's sigil and text on the left; its status parts right-aligned, two spaces apart.
+/// The blank columns between two parts of a prompt line's status.
+const PART_GAP: u16 = 2;
+
+/// A prompt's sigil and text on the left; its status parts right-aligned. Too narrow a line drops
+/// the offers of options that are off first, then the other parts from the left.
 #[derive(Debug)]
 pub(super) struct PromptLine<'a> {
     pub sigil: &'static str,
     /// Shows after the sigil until the user types.
     pub hint: Span<'static>,
     pub prompt: &'a Prompt,
-    pub status: Vec<Span<'static>>,
+    pub status: Vec<Part>,
+}
+
+/// A part of a prompt line's status.
+#[derive(Debug)]
+pub(super) struct Part {
+    text: Span<'static>,
+    /// What a click on it does.
+    action: Option<&'static Action>,
+    /// It only offers an option that is off, so it gives way before the other parts.
+    is_offer: bool,
+}
+
+impl From<Span<'static>> for Part {
+    fn from(text: Span<'static>) -> Self {
+        Self {
+            text,
+            action: None,
+            is_offer: false,
+        }
+    }
 }
 
 impl PromptLine<'_> {
@@ -29,9 +55,19 @@ impl PromptLine<'_> {
         if !self.prompt.is_open() || area.is_empty() {
             return None;
         }
-        let width = u16::try_from(Line::from(self.query()).width()).unwrap_or(u16::MAX);
-        let x = area.x.saturating_add(width).min(area.right() - 1);
+        let x = area
+            .x
+            .saturating_add(saturate(Line::from(self.query()).width()))
+            .min(area.right() - 1);
         Some(Position::new(x, area.y))
+    }
+
+    /// The cells in `area` of each part that a click acts on.
+    pub fn targets(&self, area: Rect) -> Vec<(Rect, Target)> {
+        self.placed(area)
+            .into_iter()
+            .filter_map(|(cells, part)| Some((cells, Target::Key(part.action?))))
+            .collect()
     }
 
     fn query(&self) -> String {
@@ -41,57 +77,112 @@ impl PromptLine<'_> {
             printable(OsStr::new(self.prompt.text()))
         )
     }
+
+    /// The query, or the hint after its sigil while there is none.
+    fn text(&self) -> Line<'static> {
+        let mut text = Line::from(self.query());
+        if self.prompt.text().is_empty() {
+            text.push_span(self.hint.clone());
+        }
+        text
+    }
+
+    /// The status parts that fit in `area` beside the text, each with its cells.
+    fn placed(&self, area: Rect) -> Vec<(Rect, &Part)> {
+        let room = usize::from(area.width).saturating_sub(self.text().width() + 1);
+        let mut parts: Vec<&Part> = self.status.iter().collect();
+        while !parts.is_empty() && width_apart(&parts) > room {
+            let first_to_go = parts.iter().position(|part| part.is_offer).unwrap_or(0);
+            parts.remove(first_to_go);
+        }
+
+        let mut x = area.right() - saturate(width_apart(&parts));
+        parts
+            .into_iter()
+            .map(|part| {
+                let width = saturate(part.text.width());
+                let cells = Rect { x, width, ..area };
+                x += width + PART_GAP;
+                (cells, part)
+            })
+            .collect()
+    }
 }
 
-/// The prompt's flags: `regex` and `in <folder>/`, muted.
-pub(super) fn flags(prompt: &Prompt) -> Vec<Span<'static>> {
-    let mut parts = Vec::new();
-    if prompt.syntax() == Syntax::Regex {
-        parts.push(Span::styled("regex", theme::MUTED));
-    }
-    if let Some(name) = prompt.folder().and_then(|folder| folder.file_name()) {
-        let folder = format!("in {}/", printable(name));
-        parts.push(Span::styled(folder, theme::MUTED));
-    }
-    parts
+/// The columns `parts` take, [`PART_GAP`] apart.
+fn width_apart(parts: &[&Part]) -> usize {
+    let gaps = usize::from(PART_GAP) * parts.len().saturating_sub(1);
+    let texts: usize = parts.iter().map(|part| part.text.width()).sum();
+
+    texts + gaps
 }
 
-/// The name search's flags and match status.
-pub(super) fn search_status(search: &Search, glyphs: &Glyphs) -> Vec<Span<'static>> {
-    let mut parts = flags(search.prompt());
+/// The options of `prompt`: `regex` and `in <folder>/` while they are on. While the prompt is open
+/// an option that is off shows too, and a click turns either on or off.
+pub(super) fn options(app: &App, prompt: &Prompt) -> Vec<Part> {
+    let quiet = app.shades().ink(Ink::Quiet);
+    let folder = prompt.folder().and_then(Path::file_name);
+    let options = [
+        (
+            &SEARCH_REGEX,
+            (prompt.syntax() == Syntax::Regex).then(|| "regex".to_owned()),
+            Some(".*"),
+        ),
+        (
+            &SEARCH_FOLDER,
+            folder.map(|name| format!("in {}/", printable(name))),
+            app.folder_to_search().map(|_| app.glyphs().one_folder),
+        ),
+    ];
+
+    options
+        .into_iter()
+        .filter_map(|(action, on, off)| {
+            let is_open = prompt.is_open();
+            let is_offer = on.is_none();
+            let text = match on {
+                Some(on) => Span::styled(on, theme::OPTION_ON),
+                None => Span::styled(off.filter(|_| is_open)?, quiet),
+            };
+
+            Some(Part {
+                text,
+                action: is_open.then_some(action),
+                is_offer,
+            })
+        })
+        .collect()
+}
+
+/// The name search's options and match status.
+pub(super) fn search_status(app: &App) -> Vec<Part> {
+    let search = app.search();
+    let quiet = app.shades().ink(Ink::Quiet);
+
+    let mut parts = options(app, search.prompt());
     let match_status = match search.prompt().query() {
         Query::Empty => None,
         Query::Invalid => Some(Span::styled("invalid regex", theme::ERROR)),
-        Query::Valid(_) => Some(match search.match_count() {
-            n if !search.is_done() => Span::styled(format!("{} {n}", glyphs.pending), theme::MUTED),
-            0 => Span::styled("no matches", theme::MUTED),
-            1 => Span::styled("1 match", theme::MUTED),
-            n => Span::styled(format!("{n} matches"), theme::MUTED),
-        }),
+        Query::Valid(_) => Some(Span::styled(
+            match search.match_count() {
+                n if !search.is_done() => format!("{} {n}", app.glyphs().pending),
+                0 => "no matches".to_owned(),
+                1 => "1 match".to_owned(),
+                n => format!("{n} matches"),
+            },
+            quiet,
+        )),
     };
-    parts.extend(match_status);
+    parts.extend(match_status.map(Part::from));
+
     parts
 }
 
 impl Widget for PromptLine<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
-        let mut query = Line::from(self.query());
-        if self.prompt.text().is_empty() {
-            query.push_span(self.hint);
-        }
-        let mut status = Line::default();
-        for (i, part) in self.status.into_iter().enumerate() {
-            if i > 0 {
-                status.push_span("  ");
-            }
-            status.push_span(part);
-        }
-        let query_width = query.width();
-        query.render(area, buf);
-
-        let status_width = status.width();
-        if query_width + 1 + status_width <= usize::from(area.width) {
-            status.right_aligned().render(area, buf);
+        self.text().render(area, buf);
+        for (cells, part) in self.placed(area) {
+            (&part.text).render(cells, buf);
         }
     }
 }
@@ -105,7 +196,7 @@ mod tests {
     use super::PromptLine;
     use crate::app::{App, AppEvent, flow_for_event, flow_for_input};
     use crate::test_fs;
-    use crate::ui::tests::{render, typed};
+    use crate::ui::tests::{render, render_sized, row_text, typed};
 
     fn found(app: &mut App, relative: &[&str], done: bool) {
         let job = app.take_search_job().unwrap();
@@ -148,6 +239,28 @@ mod tests {
         let terminal = render(&mut app);
 
         insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn an_option_that_is_on_outlasts_the_offer_of_one_that_is_off() {
+        let mut app = typed("j/<C-r>co.e");
+        found(&mut app, &["crates/core"], true);
+
+        let widths_and_ends = [
+            (25, "regex  dir  1 match"),
+            (24, "regex  1 match"),
+            (19, "1 match"),
+        ];
+
+        for (width, end) in widths_and_ends {
+            let terminal = render_sized(&mut app, width, 12);
+            let line = row_text(&terminal, 11);
+            assert_eq!(
+                line.trim_start_matches("/co.e").trim_start(),
+                end,
+                "{width}"
+            );
+        }
     }
 
     #[test]

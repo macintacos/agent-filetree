@@ -246,17 +246,31 @@ prompt move the tree cursor, and the preview follows it.
 
 `/` opens the name search's prompt in the footer. In it:
 
-- Type to edit the query. `<BS>` deletes a character, and on an empty query closes the
-  prompt.
+- Type to edit the query. The cursor goes to the first match at or below where it was when
+  you pressed `/`, opening the folders above the match. `<BS>` deletes a character, and on
+  an empty query closes the prompt.
 - `<C-r>` switches between literal text and a regex.
-- `<C-f>` limits the search to the folder under the tree cursor, or lifts the limit.
-- `<CR>` keeps the search and moves to the next match.
-- `<Esc>` or `<C-c>` clears the search.
+- `<C-f>` limits the search to the folder the cursor was in when you pressed `/`, or lifts
+  the limit.
+- `<CR>` keeps the search and the cursor on its match. `n` and `N` then step through the
+  rest.
+- `<Esc>` or `<C-c>` clears the search and puts the cursor, the scroll and the folders
+  back as they were.
+
+The right end of the line shows both options, then how many names match. While you type, a
+grey `.*` stands for the regex and a grey folder for the folder limit. An option that is
+on shows as `regex` or `in src/`, in colour. Click either to turn it on or off. In a
+narrow pane the grey ones go first, and the count stays longest.
+
+A click on a row, or a drag, keeps the search and acts on the tree as usual.
 
 ## Content search
 
 `g/` opens a palette over everything between the branch row and the footer: a query line,
-then one row per hit. The keys start in the query line. There:
+then the hits under the name of each file. A hit shows its line number and the line, with
+what matched underlined. When the match is too far right to fit, the line starts later,
+after a `…`. The query line's right end shows the same two options as the `/` prompt, then
+the count, such as `7 in 3 files`. The keys start in the query line. There:
 
 - Type to edit the query. `q` and `?` are text here. Typing doesn't filter the hits of an
   earlier search.
@@ -270,8 +284,8 @@ then one row per hit. The keys start in the query line. There:
 
 As soon as a search starts, its hits have the keys, even while more arrive:
 
-- The Move keys move between hits. `<Down>` and `<Up>`, or `<C-n>` and `<C-p>`, also move
-  a row, unless you bind them to an action.
+- The Move keys move between hits, passing over the file names. `<Down>` and `<Up>`, or
+  `<C-n>` and `<C-p>`, also move a row, unless you bind them to an action.
 - `<CR>` closes the palette, reveals the hit's file in the tree and opens the preview at
   its line. On a hit the tree can't show, such as a file deleted since the search, the
   palette stays open and the cursor and the preview stay where they are, though the
@@ -330,21 +344,22 @@ A row that is grey throughout can't run now, so `<CR>` and a click do nothing on
 ## Jump picker
 
 The jump picker is a palette over everything between the branch row and the footer: a
-filter line, then one row per place to jump to. Three keys open it:
+filter line, then one row per place to jump to. A row shows the place's name, then the
+folder it is in, which loses its start when the pane is narrow. Three keys open it:
 
 - `zi` lists recent folders, with `~` for your home folder.
 - `go` lists the files the agent's edits wrote
-  [outside the project](config.md#edits-outside-the-project), newest first, by their
-  absolute paths with symlinks resolved.
+  [outside the project](config.md#edits-outside-the-project), newest first, in their
+  absolute folders with symlinks resolved.
 - `gr` lists the lines the agent named in its replies as `file:line`, such as
   `src/main.rs:12`. The newest reply comes first, and each reply keeps its own order.
   [Lines named in replies](#lines-named-in-replies) says which ones it leaves out.
 
 The filter line always has the keys:
 
-- Type to keep only the rows whose text contains what you typed. Every letter is text,
-  `j`, `k` and `q` included. The filter ignores case unless you type a capital letter, and
-  each change puts the cursor back on the first match.
+- Type to keep only the rows whose path contains what you typed, which is underlined.
+  Every letter is text, `j`, `k` and `q` included. The filter ignores case unless you type
+  a capital letter, and each change puts the cursor back on the first match.
 - `<Down>` and `<Up>`, or `<C-n>` and `<C-p>`, move the cursor a row. A Move action's
   single key works too when it types no character, such as `<C-d>`.
 - `<CR>` closes the picker and goes to the row under the cursor:
@@ -370,7 +385,8 @@ Every other key does nothing.
 ### Lines named in replies
 
 `gr` lists the newest 200 lines the shown session's replies named, each once. A row shows
-the file's path from the tree's root, or its absolute path when it is outside the root.
+the file's name and line, then its folder from the tree's root, or its absolute folder
+when it is outside the root.
 
 - A relative path starts from the session's directory. In Claude Code it starts from the
   agent's current directory, then the project's.
@@ -488,8 +504,8 @@ click rewords it. It clears when the pointer moves elsewhere in the pane, on any
 when the pane loses focus.
 
 The toggles and their tips also work while a search prompt or a palette is open, and a
-click leaves it open. The mouse does nothing else there. To select text in the pane, hold
-Shift while you drag in most terminals, or Option in iTerm2.
+click leaves it open. To select text in the pane, hold Shift while you drag in most
+terminals, or Option in iTerm2.
 
 ## Opening the companion from OpenCode
 

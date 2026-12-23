@@ -242,11 +242,11 @@ default keys; [keys.md](keys.md) lists them in groups:
 | `toggle_preview` | `P` | shows the preview of the node under the cursor beside or below the tree, or hides it |
 | `toggle_diff` | `d` | switches the preview of the node under the cursor between its git diff against HEAD (staged and unstaged changes together; on a folder, the diffs of every changed file under it) and its file; when the preview is hidden, shows it at the diff |
 | `switch_region` | `<Tab>`, `<C-w>w` | moves the keys between the tree and the shown preview; does nothing while it is hidden |
-| `search` | `/` | opens the name search prompt in the footer |
+| `search` | `/` | opens the name search prompt in the footer; the cursor goes to the first match as you type; see [Name search](#name-search) |
 | `search_next` | `n` | reveals the next match below the tree cursor, wrapping around |
 | `search_prev` | `N` | reveals the previous match above the tree cursor, wrapping around |
 | `search_regex` | `<C-r>` | while you type a `/` or `g/` query, switches between literal text and a regex |
-| `search_folder` | `<C-f>` | while you type a `/` or `g/` query, limits the search to the folder under the tree cursor, or lifts the limit |
+| `search_folder` | `<C-f>` | while you type a `/` or `g/` query, limits the search to the folder the tree cursor was in when you pressed the key, or lifts the limit |
 | `grep` | `g/` | opens the content search palette; see [Content search](#content-search) |
 | `mark` | `v` | marks or unmarks the cursor row, and makes it the range's anchor |
 | `mark_range` | `V` | starts a marked range at the cursor row, keeping the marks already made |
@@ -493,15 +493,18 @@ When the feed has calls but none of a listed kind, it reads `Only other kinds, h
 ## Name search
 
 `/` opens a search prompt in the footer. Typing searches every file and folder name under
-the root, folders not yet opened included, and highlights the matching names on screen. A
-query with no uppercase letter ignores case; in a regex, a letter after a backslash, as in
-`\S`, doesn't count.
+the root, folders not yet opened included, highlights the matching names on screen and
+moves the tree cursor to the first match at or below where it was. A query with no
+uppercase letter ignores case; in a regex, a letter after a backslash, as in `\S`, doesn't
+count.
 
 In the prompt, `<C-r>` switches between literal text and a regex, and `<C-f>` limits the
-search to the folder under the tree cursor. Bind each of these two to a single key: a
+search to the folder the cursor was in when the prompt opened. A click on `.*` or the
+folder at the line's right end does the same. Bind each of these two to a single key: a
 longer sequence never fires, and a printable key can no longer be typed in the prompt.
 `<BS>` deletes a character, and on an empty query closes the prompt. `<CR>` keeps the
-search and moves to the next match; `<Esc>` or `<C-c>` clears it.
+search with the cursor on its match; `<Esc>` or `<C-c>` clears it and puts the cursor back
+where it was.
 
 `n` and `N` reveal the next and previous match below or above the tree cursor, opening the
 folders on the way and wrapping around at the ends. `n`, `N` and `<CR>` move the tree
@@ -516,7 +519,8 @@ and never enters `.git`, `node_modules` or `target`.
 `g/` opens a palette whose first line is the query. It takes the editing keys and the
 `<C-r>` and `<C-f>` toggles of the `/` prompt, and ignores case as `/` does. Typing only
 checks the query, so an invalid regex shows at once. `<CR>` runs the search, and its hits
-fill in under the query while it runs, each shown as `file:line: snippet`.
+fill in under the query while it runs, grouped under each file's name, each with its line
+number and the line's text.
 
 The search runs the first tool installed, in this order:
 

@@ -213,6 +213,8 @@ pub struct Glyphs {
     pub below: &'static str,
     /// The enter key.
     pub enter: &'static str,
+    /// Offers to limit a search to one folder.
+    pub one_folder: &'static str,
     /// Every frame's edges and corners, and the rules.
     pub border: border::Set<'static>,
     /// Leads the branch row's branch name.
@@ -339,6 +341,7 @@ static NERD: Glyphs = Glyphs {
     above: "\u{2191}",         // upwards arrow
     below: "\u{2193}",         // downwards arrow
     enter: "\u{21b5}",         // downwards arrow with corner leftwards
+    one_folder: "\u{e5ff}",    // nf-custom-folder
     border: border::ROUNDED,
     branch: "\u{e0a0}",   // powerline branch
     detached: "\u{f417}", // nf-oct-git_commit
@@ -432,6 +435,7 @@ static PLAIN: Glyphs = Glyphs {
     above: "\u{2191}",         // upwards arrow
     below: "\u{2193}",         // downwards arrow
     enter: "\u{21b5}",         // downwards arrow with corner leftwards
+    one_folder: "dir",
     border: border::ROUNDED,
     branch: "\u{2387}",  // alternative key symbol
     detached: "@",       // commercial at
@@ -500,6 +504,7 @@ static TEXT: Glyphs = Glyphs {
     above: "^",
     below: "v",
     enter: "enter",
+    one_folder: "dir",
     border: border::Set {
         top_left: "+",
         top_right: "+",
@@ -572,6 +577,10 @@ pub const ACTIVE_BORDER: Style = Style::new().fg(ACCENT);
 pub const SEARCH_MATCH: Style = Style::new().add_modifier(Modifier::REVERSED);
 /// The feed's title.
 pub const HEADING: Style = Style::new().add_modifier(Modifier::BOLD);
+/// The part of a list's text that its query matches.
+pub const LIST_MATCH: Style = Style::new().fg(ACCENT).add_modifier(Modifier::UNDERLINED);
+/// A search option that is on.
+pub const OPTION_ON: Style = Style::new().fg(ACCENT);
 /// An action's keys on the keys sheet.
 pub const HELP_KEY: Style = Style::new().fg(ACCENT);
 /// Text that reports a mistake, such as a regex that does not compile, and a call that

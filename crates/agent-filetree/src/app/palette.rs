@@ -172,6 +172,16 @@ impl<'a> List<'a> {
         self.show_heading();
     }
 
+    /// Keeps the cursor on its line after more lines came, or on the last when there are fewer.
+    pub(super) fn settle(&mut self) {
+        let cursor = self.view.cursor();
+        if cursor < self.lines.len() && self.lines.has_stop(cursor) {
+            self.view.keep(cursor, self.lines.len());
+        } else {
+            self.move_to_stop(self.lines.stops_before(cursor));
+        }
+    }
+
     pub(super) fn move_to_first(&mut self) {
         self.move_to_stop(0);
     }

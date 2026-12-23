@@ -2,13 +2,15 @@
 //! its filter finds, or why there are none.
 
 use std::ffi::OsStr;
+use std::ops::Range;
 
-use agent_filetree::theme::{self, Glyphs};
+use agent_filetree::theme::{self, Glyphs, Ink};
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
-use crate::app::{App, Jump, Offer};
+use crate::app::{App, Jump, Offer, Query};
+use crate::ui::excerpt::Excerpt;
 use crate::ui::palette::Palette;
 use crate::ui::printable;
 use crate::ui::search::PromptLine;
@@ -17,7 +19,8 @@ use crate::ui::search::PromptLine;
 /// `list_area` fits.
 pub(super) fn palette<'a>(app: &'a App, jump: &'a Jump, list_area: Rect) -> Palette<'a> {
     let glyphs = app.glyphs();
-    let (sigil, status) = match jump.offer() {
+    let quiet = app.shades().ink(Ink::Quiet);
+    let (sigil, title) = match jump.offer() {
         Offer::Ranking | Offer::RecentFolders(_) => ("zi ", "recent folders"),
         Offer::OutsideFiles(_) => ("go ", "edited outside"),
         Offer::References(_) => ("gr ", "named in replies"),
@@ -28,30 +31,34 @@ pub(super) fn palette<'a>(app: &'a App, jump: &'a Jump, list_area: Rect) -> Pale
         .take(usize::from(list_area.height))
         .map(|place| {
             let label = printable(OsStr::new(&place.label));
-            let (icon, style) = match jump.offer() {
-                Offer::Ranking | Offer::RecentFolders(_) => (glyphs.folder_closed, theme::FOLDER),
+            let icon = match jump.offer() {
+                Offer::Ranking | Offer::RecentFolders(_) => {
+                    Span::styled(glyphs.folder_closed, theme::FOLDER)
+                }
                 Offer::OutsideFiles(_) | Offer::References(_) => {
                     let name = printable(place.path.file_name().unwrap_or_default());
-                    (glyphs.file_icon(&name), Style::new())
+                    Span::raw(glyphs.file_icon(&name))
                 }
             };
-            row_line(
-                &Span::styled(icon, style),
-                &label,
-                glyphs.ellipsis,
-                usize::from(list_area.width),
-            )
+            let matches: Vec<_> = match jump.filter().query() {
+                Query::Valid(matcher) => matcher.ranges(&label).collect(),
+                Query::Empty | Query::Invalid => Vec::new(),
+            };
+
+            named_line(app, icon, &label, &matches, usize::from(list_area.width))
         })
         .collect();
 
     Palette {
         filter: PromptLine {
             sigil,
-            hint: Span::raw(""),
+            hint: Span::styled(title, quiet),
             prompt: jump.filter(),
-            status: vec![Span::styled(status, theme::MUTED)],
+            status: Vec::new(),
         },
-        notice: lines.is_empty().then(|| notice(glyphs, jump)),
+        notice: lines
+            .is_empty()
+            .then(|| Line::styled(notice(glyphs, jump), quiet)),
         cursor: jump.cursor().checked_sub(jump.offset()),
         lit: app.lit_item(jump.offset()),
         lines,
@@ -61,8 +68,8 @@ pub(super) fn palette<'a>(app: &'a App, jump: &'a Jump, list_area: Rect) -> Pale
 }
 
 /// Why no place shows.
-fn notice(glyphs: &Glyphs, jump: &Jump) -> Line<'static> {
-    let text = match jump.offer() {
+fn notice(glyphs: &Glyphs, jump: &Jump) -> String {
+    match jump.offer() {
         Offer::Ranking => format!("ranking{}", glyphs.ellipsis),
         Offer::RecentFolders(places) if places.is_empty() => "no recent folders".to_owned(),
         Offer::OutsideFiles(places) if places.is_empty() => "no files edited outside".to_owned(),
@@ -70,57 +77,60 @@ fn notice(glyphs: &Glyphs, jump: &Jump) -> Line<'static> {
         Offer::RecentFolders(_) | Offer::OutsideFiles(_) | Offer::References(_) => {
             "no matches".to_owned()
         }
-    };
-
-    Line::styled(text, theme::MUTED)
+    }
 }
 
-/// ` <icon> <parent/><name>` in at most `width` columns, the name in the icon's style, and the
-/// label cut from the left behind `ellipsis` when it does not fit so the name stays.
-fn row_line(icon: &Span, label: &str, ellipsis: &str, width: usize) -> Line<'static> {
+/// `<icon> <name>  <folder>` in at most `width` columns, from the path `label` with its parts at
+/// `matches` marked. The name is in the icon's style. The folder loses its start first, so the
+/// name stays whole while it can.
+pub(super) fn named_line(
+    app: &App,
+    icon: Span<'static>,
+    label: &str,
+    matches: &[Range<usize>],
+    width: usize,
+) -> Line<'static> {
+    let ellipsis = app.glyphs().ellipsis;
     let style = icon.style;
-    let prefix = format!(" {} ", icon.content);
-    let room = width.saturating_sub(Span::raw(&prefix).width());
-    let label = fit(label, room, ellipsis);
-    let name_start = label.rfind('/').map_or(0, |i| i + 1);
-    let (parent, name) = label.split_at(name_start);
+    // A path that ends in its only `/` is all name.
+    let name_start = label
+        .rfind('/')
+        .map(|slash| slash + 1)
+        .filter(|&start| start < label.len())
+        .unwrap_or(0);
+    let folder = match name_start {
+        0 => "",
+        1 => "/",
+        start => &label[..start - 1],
+    };
+    let in_name: Vec<_> = matches
+        .iter()
+        .map(|range| range.start.saturating_sub(name_start)..range.end.saturating_sub(name_start))
+        .collect();
 
-    Line::from(vec![
-        Span::styled(prefix, style),
-        Span::styled(parent.to_owned(), theme::MUTED),
-        Span::styled(name.to_owned(), style),
-    ])
+    let mut line = Line::from(vec![icon, Span::raw(" ")]);
+    let room = width.saturating_sub(line.width());
+    line.extend(Excerpt::to_end(&label[name_start..], room, ellipsis).spans(style, &in_name));
+
+    let room = width.saturating_sub(line.width() + 2);
+    let folder = Excerpt::to_end(folder, room, ellipsis);
+    if !folder.is_blank() {
+        line.push_span("  ");
+        let quiet = Style::from(app.shades().ink(Ink::Quiet));
+        line.extend(folder.spans(quiet, matches));
+    }
+
+    line
 }
 
 /// `label`, or its longest tail behind `ellipsis` that fits `room` columns when it is wider.
 pub(super) fn fit(label: &str, room: usize, ellipsis: &str) -> String {
-    if Span::raw(label).width() <= room {
-        return label.to_owned();
-    }
-    let room = room.saturating_sub(Span::raw(ellipsis).width());
-    let start = label
-        .char_indices()
-        .map(|(i, _)| i)
-        .find(|&i| Span::raw(&label[i..]).width() <= room)
-        .unwrap_or(label.len());
-
-    format!("{ellipsis}{}", &label[start..])
+    Excerpt::to_end(label, room, ellipsis).to_string()
 }
 
 /// `text`, or its longest start before `ellipsis` that fits `room` columns when it is wider.
 pub(super) fn cut_end(text: &str, room: usize, ellipsis: &str) -> String {
-    if Span::raw(text).width() <= room {
-        return text.to_owned();
-    }
-    let room = room.saturating_sub(Span::raw(ellipsis).width());
-    let end = text
-        .char_indices()
-        .map(|(i, _)| i)
-        .take_while(|&i| Span::raw(&text[..i]).width() <= room)
-        .last()
-        .unwrap_or(0);
-
-    format!("{}{ellipsis}", &text[..end])
+    Excerpt::from_start(text, room, ellipsis).to_string()
 }
 
 #[cfg(test)]
@@ -134,8 +144,10 @@ mod tests {
     use agent_filetree_core::{Activity, Kind, Phase, Reference, Replied};
     use ratatui::Terminal;
     use ratatui::backend::{Backend, TestBackend};
+    use ratatui::style::Modifier;
 
     use super::*;
+    use crate::app::mouse::tests::click_at;
     use crate::app::{AppEvent, flow_for_event};
     use crate::test_fs;
     use crate::ui::tests::{
@@ -253,7 +265,7 @@ mod tests {
         let icon = app.glyphs().file_icon("main.rs");
         assert_eq!(
             palette.lines[0].to_string(),
-            format!(" {icon} /tmp/main.rs")
+            format!("{icon} main.rs  /tmp")
         );
     }
 
@@ -317,19 +329,47 @@ mod tests {
     }
 
     #[test]
-    fn cuts_a_wide_label_from_the_left() {
+    fn a_cut_folder_keeps_its_end() {
         let labels = ["~/code/a/very/deeply/nested/path/to/a-folder-named-target"];
 
         insta::assert_snapshot!("cut_label", draw_frame(&labels, 0, 40, 12).backend());
     }
 
     #[test]
-    fn cuts_a_label_of_wide_characters_from_the_left() {
-        let labels = ["~/写真/プロジェクト/とても長いフォルダの名前"];
+    fn a_folder_of_wide_characters_gives_way_to_the_name() {
+        let labels = ["~/写真/プロジェクト/長いフォルダの名前"];
 
         let terminal = draw_frame(&labels, 0, 30, 12);
 
         insta::assert_snapshot!("cut_wide_characters", terminal.backend());
+    }
+
+    #[test]
+    fn the_filters_match_is_underlined_in_the_name_and_the_folder() {
+        let mut app = ranked(&["~/code/agent-codes"]);
+        press(&mut app, "code");
+
+        let terminal = render_sized(&mut app, 34, 12);
+
+        let buffer = terminal.backend().buffer();
+        let marked: String = (0..34)
+            .filter(|&x| buffer[(x, 2)].modifier.contains(Modifier::UNDERLINED))
+            .map(|x| buffer[(x, 2)].symbol())
+            .collect();
+        assert_eq!(marked, "codecode");
+    }
+
+    #[test]
+    fn a_click_on_a_place_goes_there() {
+        let mut app = named_in_replies(&[("README.md", 3), ("crates/Cargo.toml", 12)]);
+        render_sized(&mut app, 34, 12);
+
+        click_at(&mut app, (5, 3), 0);
+
+        assert!(app.jump().is_none());
+        let cursor = app.rows()[app.cursor()].id;
+        let path = Path::new(test_fs::ROOT).join("crates/Cargo.toml");
+        assert_eq!(app.tree().path(cursor), path);
     }
 
     #[test]

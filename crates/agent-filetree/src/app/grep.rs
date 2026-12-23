@@ -5,6 +5,7 @@ use std::path::Path;
 
 use agent_filetree::grep::{GrepJob, Grepped, Hit, Hits, Progress};
 use agent_filetree::keymap::{Action, Pending};
+use agent_filetree::search::Matcher;
 use agent_filetree::tree::{CancelToken, Fs};
 use crossterm::event::{KeyCode, KeyEvent};
 
@@ -36,11 +37,31 @@ pub struct Grep {
     list: Option<HitList>,
 }
 
-/// The hits of one search, and the view over them.
+/// The hits of one search under a heading for each file, and the view over those lines.
 #[derive(Debug)]
 pub struct HitList {
     progress: Progress,
+    /// The query that found them.
+    matcher: Matcher,
+    lines: Vec<Slot>,
+    /// The indices in `lines` of the hits.
+    stops: Vec<usize>,
     view: View,
+}
+
+/// What a line of the list shows, by the index of a hit.
+#[derive(Debug, Clone, Copy)]
+enum Slot {
+    /// The heading over the hits of this one's file.
+    File(usize),
+    Hit(usize),
+}
+
+/// A line of the list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HitLine<'a> {
+    File(&'a Path),
+    Hit(&'a Hit),
 }
 
 impl Grep {
@@ -69,21 +90,71 @@ impl Grep {
 }
 
 impl HitList {
+    fn new(matcher: Matcher) -> Self {
+        Self {
+            progress: Progress::Searching(Vec::new()),
+            matcher,
+            lines: Vec::new(),
+            stops: Vec::new(),
+            view: View::new(),
+        }
+    }
+
+    /// Lists what `progress` holds, leaving the cursor on its line.
+    fn show(&mut self, progress: Progress) {
+        self.progress = progress;
+
+        self.lines.clear();
+        self.stops.clear();
+        let mut file: Option<&Path> = None;
+        for (index, hit) in hits_of(&self.progress).iter().enumerate() {
+            if file != Some(&hit.path) {
+                file = Some(&hit.path);
+                self.lines.push(Slot::File(index));
+            }
+            self.stops.push(self.lines.len());
+            self.lines.push(Slot::Hit(index));
+        }
+
+        self.palette_list().settle();
+    }
+
     pub fn progress(&self) -> &Progress {
         &self.progress
     }
 
     pub fn hits(&self) -> &[Hit] {
-        match &self.progress {
-            Progress::Searching(hits) | Progress::Done(Ok(Hits { hits, .. })) => hits,
-            Progress::Done(Err(_)) => &[],
+        hits_of(&self.progress)
+    }
+
+    pub fn matcher(&self) -> &Matcher {
+        &self.matcher
+    }
+
+    pub fn lines(&self) -> impl Iterator<Item = HitLine<'_>> {
+        let hits = self.hits();
+        self.lines.iter().map(|&slot| match slot {
+            Slot::File(index) => HitLine::File(&hits[index].path),
+            Slot::Hit(index) => HitLine::Hit(&hits[index]),
+        })
+    }
+
+    /// The hit on the line at `index`, unless that is a file's heading.
+    pub fn hit_at(&self, index: usize) -> Option<&Hit> {
+        match self.lines.get(index)? {
+            Slot::Hit(hit) => self.hits().get(*hit),
+            Slot::File(_) => None,
         }
     }
 
-    /// The hits, as the shared keys move over them.
+    /// How many files the hits are in.
+    pub fn file_count(&self) -> usize {
+        self.lines.len() - self.stops.len()
+    }
+
+    /// The lines, as the shared keys move over them.
     fn palette_list(&mut self) -> List<'_> {
-        let len = self.hits().len();
-        List::new(&mut self.view, Lines::All(len))
+        List::new(&mut self.view, Lines::At(&self.stops, self.lines.len()))
     }
 
     pub fn cursor(&self) -> usize {
@@ -92,6 +163,13 @@ impl HitList {
 
     pub fn offset(&self) -> usize {
         self.view.offset()
+    }
+}
+
+fn hits_of(progress: &Progress) -> &[Hit] {
+    match progress {
+        Progress::Searching(hits) | Progress::Done(Ok(Hits { hits, .. })) => hits,
+        Progress::Done(Err(_)) => &[],
     }
 }
 
@@ -121,10 +199,21 @@ pub(super) fn type_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
 /// Edits the query as `/` does. `<CR>` runs a valid one and hands the keys to its hits; clearing
 /// a typed query drops its options and hits too, and clearing an empty one closes the palette.
 fn type_in_query(app: &mut App, key: &KeyEvent) -> Flow {
-    match prompt::edit(&mut app.grep.prompt, key, &app.sections.keymap) {
+    let edit = prompt::edit(&mut app.grep.prompt, key, &app.sections.keymap);
+    apply(app, &edit)
+}
+
+/// Turns the option of the open query that `action` names on or off.
+pub(super) fn toggle(app: &mut App, action: &Action) -> Flow {
+    let edit = prompt::toggle(&mut app.grep.prompt, action);
+    apply(app, &edit)
+}
+
+fn apply(app: &mut App, edit: &Edit) -> Flow {
+    match edit {
         Edit::Changed => {}
         Edit::FolderToggled => {
-            let folder = app.folder_under_cursor();
+            let folder = app.folder_to_search();
             app.grep.prompt.toggle_folder(folder);
         }
         Edit::Cleared if app.grep.prompt.text().is_empty() => app.clear_grep(),
@@ -135,7 +224,10 @@ fn type_in_query(app: &mut App, key: &KeyEvent) -> Flow {
         Edit::Submitted => match app.grep.prompt.query() {
             Query::Empty => app.clear_grep(),
             Query::Invalid => {}
-            Query::Valid(_) => app.run_grep(),
+            Query::Valid(matcher) => {
+                let matcher = matcher.clone();
+                app.run_grep(matcher);
+            }
         },
         Edit::Ignored => return Flow::Continue,
     }
@@ -179,8 +271,7 @@ pub(super) fn grepped(app: &mut App, grepped: Grepped) -> Flow {
         return Flow::Continue;
     };
 
-    list.progress = grepped.progress;
-    list.view.move_to(list.cursor(), list.hits().len());
+    list.show(grepped.progress);
 
     Flow::Redraw
 }
@@ -212,7 +303,7 @@ impl App {
     }
 
     /// Closes the prompt, queues a search of its folder or the tree root, and opens the list.
-    fn run_grep(&mut self) {
+    fn run_grep(&mut self, matcher: Matcher) {
         self.leave_feed();
         let grep = &mut self.grep;
         grep.prompt.close();
@@ -229,19 +320,15 @@ impl App {
             syntax: grep.prompt.syntax(),
             cancel: grep.cancel.clone(),
         });
-        grep.list = Some(HitList {
-            progress: Progress::Searching(Vec::new()),
-            view: View::new(),
-        });
+        grep.list = Some(HitList::new(matcher));
     }
 
-    /// Reveals the hit at `index` in the tree, shows it in the preview at its line and closes the
-    /// palette. For a hit the tree cannot reveal, the palette, the cursor and the
-    /// preview stay, but the folders above the file may open. The footer explains one the tree
-    /// hides.
+    /// Reveals the hit on the list's line at `index` in the tree, shows it in the preview and closes
+    /// the palette. For a hit the tree cannot reveal, the palette, the cursor and the preview stay,
+    /// but the folders above the file may open. The footer explains one the tree hides.
     pub(super) fn open_hit_at(&mut self, index: usize, fs: &impl Fs) -> Flow {
-        let hits = self.grep.list.as_ref().map_or(&[][..], HitList::hits);
-        let Some(hit) = hits.get(index) else {
+        let list = self.grep.list.as_ref();
+        let Some(hit) = list.and_then(|list| list.hit_at(index)) else {
             return Flow::Continue;
         };
         let (path, line) = (hit.path.clone(), hit.line);
@@ -313,6 +400,12 @@ mod tests {
         let job = app.take_grep_job().unwrap();
         inject(&mut app, &job, hits);
         app
+    }
+
+    /// The hit under the list's cursor.
+    fn picked(app: &App) -> &Hit {
+        let list = app.grep().list().unwrap();
+        list.hit_at(list.cursor()).unwrap()
     }
 
     /// An app whose palette lists `docs/config.md:50`, then `README.md:1`.
@@ -397,19 +490,19 @@ mod tests {
         let job = app.take_grep_job().unwrap();
         let hits = |count| (1..=count).map(|n| hit("README.md", n)).collect();
         let cursor_and_len = |app: &App| {
-            let list = app.grep().list().unwrap();
-            (list.cursor(), list.hits().len())
+            let hits = app.grep().list().unwrap().hits();
+            (picked(app).line.get(), hits.len())
         };
         inject_progress(&mut app, &job, Progress::Searching(hits(3)));
         feed(&mut app, "jj", &fs);
 
         inject_progress(&mut app, &job, Progress::Searching(hits(5)));
 
-        assert_eq!(cursor_and_len(&app), (2, 5));
+        assert_eq!(cursor_and_len(&app), (3, 5));
 
         inject(&mut app, &job, hits(1));
 
-        assert_eq!(cursor_and_len(&app), (0, 1));
+        assert_eq!(cursor_and_len(&app), (1, 1));
     }
 
     #[test]
@@ -418,20 +511,43 @@ mod tests {
         let mut app = app_with_hits(&fs, (1..=10).map(|n| hit("README.md", n)).collect());
         app.set_grep_viewport(4);
 
-        for (keys, cursor) in [
-            ("j", 1),
-            ("3j", 4),
-            ("G", 9),
-            ("<Up>", 8),
-            ("<C-p>", 7),
-            ("<Down>", 8),
-            ("<C-n>", 9),
+        for (keys, line) in [
+            ("j", 2),
+            ("3j", 5),
+            ("G", 10),
+            ("<Up>", 9),
+            ("<C-p>", 8),
+            ("<Down>", 9),
+            ("<C-n>", 10),
         ] {
             feed(&mut app, keys, &fs);
-            assert_eq!(app.grep().list().unwrap().cursor(), cursor, "{keys}");
+            assert_eq!(picked(&app).line.get(), line, "{keys}");
         }
 
         assert_eq!(app.cursor(), 0);
+    }
+
+    #[test]
+    fn each_files_hits_follow_its_heading() {
+        let fs = test_fs::fixture_fs();
+        let hits = vec![hit("a.md", 1), hit("a.md", 7), hit("b.md", 2)];
+        let app = app_with_hits(&fs, hits.clone());
+
+        let list = app.grep().list().unwrap();
+
+        let path = |name: &str| Path::new(ROOT).join(name);
+        assert_eq!(
+            list.lines().collect::<Vec<_>>(),
+            [
+                HitLine::File(&path("a.md")),
+                HitLine::Hit(&hits[0]),
+                HitLine::Hit(&hits[1]),
+                HitLine::File(&path("b.md")),
+                HitLine::Hit(&hits[2]),
+            ]
+        );
+        assert_eq!(list.file_count(), 2);
+        assert_eq!(picked(&app), &hits[0]);
     }
 
     #[test]
@@ -621,7 +737,7 @@ mod tests {
             let flow = feed(&mut app, keys, &fs);
 
             assert_eq!(summary(&app, &flow), before, "{keys}");
-            assert_eq!(app.grep().list().unwrap().cursor(), 1, "{keys}");
+            assert_eq!(picked(&app).path, Path::new(ROOT).join("README.md"));
         }
     }
 

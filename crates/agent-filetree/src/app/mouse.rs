@@ -12,7 +12,7 @@ use ratatui::layout::{Position, Rect};
 
 use super::preview::Region;
 use super::view::Direction;
-use super::{App, Flow, Toggle, clearing_notice, dispatch};
+use super::{App, Flow, Toggle, clearing_notice, dispatch, prompt};
 
 /// Something on screen that the pointer can rest on and a click can press.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -130,8 +130,9 @@ const WHEEL_ROWS: usize = 3;
 /// row marks the rows it crosses. A left press lights its target, and releasing it over the same
 /// cells clicks it, whatever is open over the tree when that is a title-row toggle. The wheel
 /// scrolls the open palette's list, or else the region under the pointer. A right press opens the
-/// menu for its row. Anything else, and everything on the tree while a search prompt or a palette is
-/// open, is ignored. A press or a wheel turn also clears the notice.
+/// menu for its row. A click, a drag or the menu on the tree closes the search prompt and keeps its
+/// query. Anything else, and everything on the tree while a palette is open, is ignored. A press or a
+/// wheel turn also clears the notice.
 pub fn flow_for_mouse(app: &mut App, event: MouseEvent, fs: &impl Fs, now: SystemTime) -> Flow {
     let at = Position::new(event.column, event.row);
     if let MouseEventKind::Moved | MouseEventKind::Drag(_) = event.kind {
@@ -149,7 +150,7 @@ pub fn flow_for_mouse(app: &mut App, event: MouseEvent, fs: &impl Fs, now: Syste
             clearing_notice(app, |app| app.open_menu_at(at))
         }
         MouseEventKind::Up(MouseButton::Right) => app.release_menu(at, fs),
-        _ if app.search.prompt().is_open() || app.menu.is_some() => Flow::Continue,
+        _ if app.menu.is_some() => Flow::Continue,
         MouseEventKind::ScrollDown => clearing_notice(app, |app| app.wheel(at, Direction::Down)),
         MouseEventKind::ScrollUp => clearing_notice(app, |app| app.wheel(at, Direction::Up)),
         _ => Flow::Continue,
@@ -359,7 +360,7 @@ impl App {
         });
         self.move_pointer(Some(at));
 
-        let is_tree_covered = self.search.prompt().is_open() || self.is_palette_open();
+        let is_tree_covered = self.is_palette_open();
         let on_control = self.mouse.target_at(at).filter(|(target, _)| {
             !is_tree_covered
                 || matches!(target, Target::Toggle(_) | Target::Key(_) | Target::Item(_))
@@ -393,7 +394,7 @@ impl App {
     fn open_menu_at(&mut self, at: Position) -> Flow {
         let pointer_flow = self.move_pointer(Some(at));
         let had_menu = self.menu.take().is_some();
-        if self.search.prompt().is_open() || self.is_palette_open() {
+        if self.is_palette_open() {
             return pointer_flow;
         }
 
@@ -474,6 +475,11 @@ impl App {
 
     /// Does what a press of `action`'s key does.
     fn click_key(&mut self, action: &'static Action, fs: &impl Fs) -> Flow {
+        // A prompt's own keys act on it before anything else sees them.
+        if let Some(flow) = prompt::perform(self, action) {
+            return flow;
+        }
+
         let fired = Fired {
             action,
             count: None,
@@ -483,6 +489,7 @@ impl App {
     }
 
     fn take_keys_to_tree(&mut self) {
+        self.keep_search();
         self.leave_preview();
         self.leave_feed();
     }
@@ -1306,10 +1313,32 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_tree_ignores_the_mouse_while_help_the_prompt_or_the_jump_picker_is_open() {
+    fn a_click_or_a_drag_on_a_row_keeps_the_typed_search_and_goes_there() {
         let fs = test_fs::fixture_fs();
 
-        for keys in ["?", "/", "zi"] {
+        for (drag_to, marks) in [(None, 0), (Some(4), 2)] {
+            let mut app = mouse_app();
+            feed(&mut app, "/lib", &fs);
+
+            send(&mut app, PRESS, (NAME, 3), 0);
+            assert!(app.search().prompt().is_open());
+            if let Some(row) = drag_to {
+                send(&mut app, DRAG, (NAME, row), 0);
+            }
+            send(&mut app, RELEASE, (NAME, drag_to.unwrap_or(3)), 0);
+
+            let prompt = app.search().prompt();
+            assert_eq!((prompt.is_open(), prompt.text()), (false, "lib"));
+            assert_eq!(app.marks().len(), marks);
+            assert!(app.cursor() > 1);
+        }
+    }
+
+    #[test]
+    fn the_tree_ignores_the_mouse_while_the_sheet_or_the_jump_picker_is_open() {
+        let fs = test_fs::fixture_fs();
+
+        for keys in ["?", "zi"] {
             let mut app = mouse_app();
             feed(&mut app, keys, &fs);
             let flow = click_with(&mut app, 3, KeyModifiers::CONTROL, &fs);

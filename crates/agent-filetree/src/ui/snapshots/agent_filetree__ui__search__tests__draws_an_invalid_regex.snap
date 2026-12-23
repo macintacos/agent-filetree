@@ -13,4 +13,4 @@ expression: terminal.backend()
 "                                        "
 "                                        "
 "                                        "
-"/(                  regex  invalid regex"
+"/(             regex  dir  invalid regex"

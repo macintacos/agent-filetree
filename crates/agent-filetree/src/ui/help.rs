@@ -8,7 +8,7 @@ use ratatui::text::{Line, Span};
 use crate::app::{App, Help, SheetKey, SheetLine, SheetRow, Target};
 use crate::ui::palette::Palette;
 use crate::ui::saturate;
-use crate::ui::search::PromptLine;
+use crate::ui::search::{Part, PromptLine};
 
 /// Stands for the keys of an action with none.
 const UNBOUND: &str = "unbound";
@@ -39,7 +39,7 @@ pub(super) fn palette<'a>(app: &'a App, help: &'a Help, rows: usize) -> Palette<
             sigil: "/",
             hint: Span::styled(" find a key", quiet),
             prompt: help.filter(),
-            status: Vec::from_iter(more),
+            status: more.map(Part::from).into_iter().collect(),
         },
         notice: lines.is_empty().then(|| Line::styled("no matches", quiet)),
         cursor: help.cursor().checked_sub(help.offset()),

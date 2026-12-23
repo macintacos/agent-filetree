@@ -41,6 +41,18 @@ pub struct Search {
     /// Tags the current walk; a Found batch with another generation is stale.
     generation: u64,
     walk: Walk,
+    /// Some while the prompt is open.
+    start: Option<Start>,
+}
+
+/// What the tree showed when the prompt opened, which each new query searches from and `<Esc>`
+/// returns to.
+#[derive(Debug)]
+struct Start {
+    cursor: PathBuf,
+    offset: usize,
+    /// The folders opened since to show a match.
+    opened: Vec<PathBuf>,
 }
 
 /// What the current query's walk has found; replaced whole on every restart.
@@ -64,6 +76,11 @@ impl Search {
 
     pub fn prompt(&self) -> &Prompt {
         &self.prompt
+    }
+
+    /// Where the cursor was when the open prompt opened.
+    pub(super) fn start_path(&self) -> Option<&Path> {
+        self.start.as_ref().map(|start| start.cursor.as_path())
     }
 
     pub fn matcher(&self) -> Option<&Matcher> {
@@ -101,6 +118,11 @@ pub(super) fn perform(
         a if a == &SEARCH => {
             app.clear_search();
             app.search.prompt.open();
+            app.search.start = app.row_path(app.cursor()).map(|cursor| Start {
+                cursor,
+                offset: app.offset(),
+                opened: Vec::new(),
+            });
             Some(Flow::Redraw)
         }
         a if a == &SEARCH_NEXT => Some(app.reveal_match(Direction::Next, count, fs)),
@@ -110,39 +132,54 @@ pub(super) fn perform(
 }
 
 /// Edits the open prompt: characters type, `<BS>` deletes (closing an empty prompt), `<CR>`
-/// keeps the search and moves to the next match (or to the first to arrive, before any has),
-/// `<Esc>` and `<C-c>` clear it; the regex and folder keys toggle.
+/// keeps the search and the cursor's match (or moves to the first to arrive, before any has),
+/// `<Esc>` and `<C-c>` clear it and put the cursor back; the regex and folder keys toggle.
 ///
 /// The editing keys are fixed, as in vim's cmdline; only the two toggles go through the keymap.
-pub(super) fn type_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
-    match prompt::edit(&mut app.search.prompt, key, &app.sections.keymap) {
+pub(super) fn type_key(app: &mut App, key: &KeyEvent) -> Flow {
+    let edit = prompt::edit(&mut app.search.prompt, key, &app.sections.keymap);
+    apply(app, &edit)
+}
+
+/// Turns the option of the open prompt that `action` names on or off.
+pub(super) fn toggle(app: &mut App, action: &Action) -> Flow {
+    let edit = prompt::toggle(&mut app.search.prompt, action);
+    apply(app, &edit)
+}
+
+fn apply(app: &mut App, edit: &Edit) -> Flow {
+    match edit {
         Edit::Changed => app.restart_search(),
         Edit::FolderToggled => {
-            let folder = app.folder_under_cursor();
+            let folder = app.folder_to_search();
             app.search.prompt.toggle_folder(folder);
             app.restart_search();
         }
-        Edit::Cleared => app.clear_search(),
+        Edit::Cleared => {
+            app.return_to_start();
+            app.clear_search();
+        }
         Edit::Submitted => {
-            app.search.prompt.close();
+            app.keep_search();
             let walk = &mut app.search.walk;
-            if let Query::Valid(_) = app.search.prompt.query()
-                && walk.matches.is_empty()
-                && !walk.done
-            {
+            if walk.matches.is_empty() && !walk.done {
                 walk.reveal_on_first = true;
-            } else {
-                app.reveal_match(Direction::Next, 1, fs);
             }
         }
         Edit::Ignored => return Flow::Continue,
+    }
+
+    // Without a walk, no batch will move the cursor off the last query's match.
+    if app.search.walk.job.is_none() {
+        app.return_to_start();
     }
 
     Flow::Redraw
 }
 
 /// Records a batch from the current walk, less the paths the tree hides, moving to the first match
-/// when `<CR>` asked for it before any arrived; a batch from an older walk is dropped.
+/// while the prompt is open, or when `<CR>` asked for it before any arrived; a batch from an older
+/// walk is dropped.
 pub(super) fn found(app: &mut App, found: Found, fs: &impl Fs) -> Flow {
     if found.generation != app.search.generation {
         return Flow::Continue;
@@ -152,7 +189,9 @@ pub(super) fn found(app: &mut App, found: Found, fs: &impl Fs) -> Flow {
     app.search.walk.matches.extend(shown);
     app.search.walk.done = found.done;
 
-    if app.search.walk.reveal_on_first && !app.search.walk.matches.is_empty() {
+    if app.search.prompt.is_open() {
+        app.show_first_match(fs);
+    } else if app.search.walk.reveal_on_first && !app.search.walk.matches.is_empty() {
         app.reveal_match(Direction::Next, 1, fs);
         // Stays armed when every match in the batch failed to reveal and was dropped.
         app.search.walk.reveal_on_first = app.search.walk.matches.is_empty();
@@ -203,6 +242,63 @@ impl App {
 
         self.restart_search();
         self.search.walk.reveal_on_first = reveal_on_first;
+    }
+
+    /// Closes the prompt and keeps its query and its matches, with the cursor where it is.
+    pub(super) fn keep_search(&mut self) {
+        self.search.prompt.close();
+        self.search.start = None;
+    }
+
+    /// Puts the cursor on the first match from where it was when the prompt opened, or back there
+    /// when nothing matches.
+    fn show_first_match(&mut self, fs: &impl Fs) {
+        self.return_to_start();
+
+        let Some(start) = &self.search.start else {
+            return;
+        };
+        if !self.search.walk.matches.contains(&start.cursor) {
+            self.reveal_match(Direction::Next, 1, fs);
+        }
+    }
+
+    /// While the prompt is open, puts back the cursor and the scroll from when it opened, and
+    /// closes the folders opened since to show a match.
+    fn return_to_start(&mut self) {
+        let Some(start) = &mut self.search.start else {
+            return;
+        };
+        let opened = mem::take(&mut start.opened);
+        let (cursor, offset) = (start.cursor.clone(), start.offset);
+
+        if !opened.is_empty() {
+            for folder in opened {
+                if let Some(id) = self.tree.find(&folder) {
+                    self.tree.collapse(id);
+                }
+            }
+            self.refresh_rows(self.cursor_node());
+        }
+        if let Some(row) = self.row_of(&cursor) {
+            self.view.move_to(row, self.rows.len());
+            self.view.hold(offset, 0, self.rows.len());
+        }
+    }
+
+    /// Records which of the folders above `path` are closed, for `<Esc>` to close again once a
+    /// match has opened them.
+    pub(super) fn note_opening(&mut self, path: &Path) {
+        let Some(start) = &mut self.search.start else {
+            return;
+        };
+
+        let closed = path.ancestors().skip(1).filter(|folder| {
+            self.tree
+                .find(folder)
+                .is_some_and(|id| !self.tree.node(id).is_expanded())
+        });
+        start.opened.extend(closed.map(Path::to_path_buf));
     }
 
     /// Closes the prompt and drops the query, its options and its matches.
@@ -289,6 +385,92 @@ mod tests {
 
         assert_eq!(flow, Flow::Continue);
         assert_eq!(app.search().match_count(), 0);
+    }
+
+    /// Types `keys` and delivers the walk they start, which finds `relative`.
+    fn search_for(app: &mut App, keys: &str, relative: &[&str]) {
+        feed(app, keys, &test_fs::fixture_fs());
+        let job = app.take_search_job().unwrap();
+        inject(app, &job, relative, true);
+    }
+
+    fn is_open(app: &App, folder: &str) -> bool {
+        let id = app.tree().find(Path::new(folder)).unwrap();
+        app.tree().node(id).is_expanded()
+    }
+
+    #[test]
+    fn typing_moves_to_the_first_match_from_where_the_cursor_was() {
+        let mut app = app();
+        let start = cursor_path(&app);
+        assert!(!is_open(&app, "docs"));
+
+        search_for(&mut app, "/c", &["README.md", "docs/config.md"]);
+        assert_eq!(cursor_path(&app), Path::new("docs/config.md"));
+
+        search_for(&mut app, "a", &["README.md"]);
+        assert_eq!(cursor_path(&app), Path::new("README.md"));
+        assert!(!is_open(&app, "docs"), "opened only for the last query");
+
+        search_for(&mut app, "t", &[]);
+        assert_eq!(cursor_path(&app), start);
+
+        search_for(&mut app, "<BS>", &["README.md"]);
+        feed(&mut app, "<BS><BS>", &test_fs::fixture_fs());
+        assert_eq!(cursor_path(&app), start);
+    }
+
+    #[test]
+    fn a_row_that_matches_keeps_the_cursor() {
+        let mut app = app();
+        let start = cursor_path(&app);
+
+        search_for(&mut app, "/c", &["docs/config.md", start.to_str().unwrap()]);
+        assert_eq!(cursor_path(&app), start);
+
+        feed(&mut app, "<CR>", &test_fs::fixture_fs());
+        assert_eq!(cursor_path(&app), start);
+    }
+
+    #[test]
+    fn a_nearer_match_that_arrives_later_takes_the_cursor() {
+        let mut app = app();
+        feed(&mut app, "/e", &test_fs::fixture_fs());
+        let job = app.take_search_job().unwrap();
+
+        inject(&mut app, &job, &["README.md"], false);
+        assert_eq!(cursor_path(&app), Path::new("README.md"));
+        inject(&mut app, &job, &["crates/core/lib.rs"], true);
+
+        assert_eq!(cursor_path(&app), Path::new("crates/core/lib.rs"));
+    }
+
+    #[test]
+    fn escape_puts_the_cursor_the_scroll_and_the_folders_back() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        app.set_viewport(4);
+        feed(&mut app, "G", &fs);
+        let before = (cursor_path(&app), app.offset(), app.rows().len());
+
+        search_for(&mut app, "/c", &["docs/config.md"]);
+        assert_ne!(app.offset(), before.1);
+        feed(&mut app, "<Esc>", &fs);
+
+        assert_eq!((cursor_path(&app), app.offset(), app.rows().len()), before);
+    }
+
+    #[test]
+    fn the_folder_limit_is_the_folder_the_cursor_started_in() {
+        let mut app = app();
+
+        search_for(&mut app, "j/c", &["docs/config.md"]);
+        feed(&mut app, "<C-f>", &test_fs::fixture_fs());
+
+        assert_eq!(
+            app.take_search_job().unwrap().root,
+            Path::new("/work/agent-filetree/crates")
+        );
     }
 
     #[test]

@@ -695,22 +695,25 @@ Name search: `app/search.rs` owns the `/` prompt and its matches. Each query cha
 cancels the last walk and queues a `SearchJob` tagged with a new generation; `Searcher`
 (`src/search.rs`) walks that one folder on its own thread with the scanner's
 `tree::walker`, streaming `Found` batches back through `event_loop::forward`, and batches
-from an older generation are dropped. `n` and `N` list a pick's folders with
-`Tree::load_ancestors` so `Tree::row_order` orders it exactly, reveal it with
+from an older generation are dropped. While the prompt is open, `Search` keeps the cursor,
+the scroll and the folders opened since, so that each query's first match is found from
+where the prompt opened and `<Esc>` puts all three back. `n` and `N` list a pick's folders
+with `Tree::load_ancestors` so `Tree::row_order` orders it exactly, reveal it with
 `Tree::reveal`, and drop a match the tree cannot reveal, so the count shows what `n` can
 reach. Before each draw, the loop's `event_loop::Workers::submit` queues the walk along
 with the scans and the preview's request, and `main.rs` keeps the workers until the
 terminal is restored.
 
 Content search: `app/grep.rs` owns the `g/` palette: its query, which shares
-`app/prompt.rs` with name search, and its hits, whose rows `ui/grep.rs` builds. `<CR>`
-queues a `GrepJob` tagged with a new generation; `Grepper` (`src/grep.rs`) runs one tool
-per job on its own thread, `rg`, else `git grep`, else `grep`, found on the `PATH` it was
-given, and kills it on cancel or past 200 hits. `Grepped` messages come back through
-`event_loop::forward` while the search runs. Each is `Progress::Searching` with every hit
-so far, and the last is `Progress::Done` with the search's result. Opening a hit calls
-`App::open_at`, which reveals its file and shows it in the preview at its line, and closes
-the palette.
+`app/prompt.rs` with name search, and its hits, which `HitList` lists under a heading for
+each file and `ui/grep.rs` builds the rows of. `ui/excerpt.rs` cuts a text to its cells
+and marks its matches, for these rows and the jump picker's. `<CR>` queues a `GrepJob`
+tagged with a new generation; `Grepper` (`src/grep.rs`) runs one tool per job on its own
+thread, `rg`, else `git grep`, else `grep`, found on the `PATH` it was given, and kills it
+on cancel or past 200 hits. `Grepped` messages come back through `event_loop::forward`
+while the search runs. Each is `Progress::Searching` with every hit so far, and the last
+is `Progress::Done` with the search's result. Opening a hit calls `App::open_at`, which
+reveals its file and shows it in the preview at its line, and closes the palette.
 
 Outside changes: the library's `watch` module (`src/watch.rs`) watches the folders whose
 listings show, plus the git dir's `HEAD` and `index`. On FSEvents it watches the root
