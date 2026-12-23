@@ -688,6 +688,7 @@ fn resolve_root(root: &Path) -> anyhow::Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
     use std::path::Path;
 
     use agent_filetree::config::{Config, Section};
@@ -696,8 +697,8 @@ mod tests {
     use super::{app, load_config, resolve_root};
 
     const CONFIG_DOC: &str = include_str!("../../../docs/config.md");
-    const KEYS_DOC: &str = include_str!("../../../docs/keys.md");
-    const README: &str = include_str!("../../../README.md");
+    const REFERENCE: &str = include_str!("../../../docs/reference.md");
+    const GUIDE: &str = include_str!("../../../docs/guide.md");
 
     /// The toml block under `## Defaults` in docs/config.md.
     fn documented_defaults() -> &'static str {
@@ -751,32 +752,20 @@ mod tests {
     }
 
     #[test]
-    fn every_action_is_documented() {
+    fn every_action_has_a_documented_default() {
         let defaults = documented_defaults().parse::<toml::Table>().unwrap();
         let keymap = defaults["keymap"].as_table().expect("a [keymap] table");
-        let (_, actions_section) = CONFIG_DOC
-            .split_once("## Key actions")
-            .expect("a ## Key actions section");
 
         for action in app::actions() {
             let name = action.name;
             assert!(keymap.contains_key(name), "[keymap] lacks {name}");
-            assert!(
-                actions_section.contains(&format!("\n| `{name}` | ")),
-                "## Key actions lacks a row for {name}"
-            );
         }
     }
 
-    /// The table rows of `doc` that start with a backticked cell: its key-action rows.
-    fn action_rows(doc: &str) -> Vec<&str> {
-        doc.lines().filter(|line| line.starts_with("| `")).collect()
-    }
-
-    /// Asserts `doc` holds exactly one `| Keys | Does | Action |` row per key action, as the
-    /// code defines it, and no other action rows.
-    #[track_caller]
-    fn assert_lists_every_action(doc_name: &str, doc: &str) {
+    /// `docs/reference.md` holds exactly one `| Keys | Does | Action |` row per key action, as
+    /// the code defines it, and no other row that starts with a backticked cell.
+    #[test]
+    fn every_action_is_in_the_reference() {
         let actions = app::actions();
         for action in &actions {
             let keys: Vec<String> = action
@@ -791,25 +780,89 @@ mod tests {
                 action.name
             );
 
-            let found = doc.lines().filter(|line| *line == row).count();
-            assert_eq!(found, 1, "{doc_name} needs exactly one row\n{row}");
+            let found = REFERENCE.lines().filter(|line| *line == row).count();
+            assert_eq!(found, 1, "docs/reference.md needs exactly one row\n{row}");
         }
 
-        assert_eq!(
-            action_rows(doc).len(),
-            actions.len(),
-            "{doc_name}'s action row count"
-        );
+        let rows = REFERENCE
+            .lines()
+            .filter(|line| line.starts_with("| `"))
+            .count();
+        assert_eq!(rows, actions.len(), "docs/reference.md's action row count");
+    }
+
+    /// Each key `docs/guide.md` names, with the action its step relies on.
+    const GUIDE_KEYS: &[(&str, &str)] = &[
+        ("j", "down"),
+        ("k", "up"),
+        ("l", "open"),
+        ("h", "close_node"),
+        ("w", "next_changed"),
+        ("b", "prev_changed"),
+        ("f", "go_to_agent_file"),
+        ("?", "help"),
+        ("/", "search"),
+        ("m", "menu"),
+        ("A", "toggle_feed"),
+        ("]c", "next_change"),
+        ("[c", "prev_change"),
+        ("d", "toggle_diff"),
+        ("Space", "look"),
+        ("Space", "inspect"),
+        ("Ctrl-w j", "enter_feed"),
+        ("@", "insert_path"),
+        ("v", "mark"),
+        ("ga", "go_to_agent"),
+        ("a", "send_context"),
+        ("gc", "clear_context"),
+        ("gr", "references"),
+        ("Enter", "open_page"),
+        ("x", "toggle_guard"),
+        ("n", "search_next"),
+        ("Esc", "clear_marks"),
+        ("g/", "grep"),
+        ("zi", "jump"),
+        ("e", "edit"),
+        ("t", "shell"),
+        ("y", "yank_relative"),
+        ("_", "follow_agent"),
+        ("H", "toggle_dotfiles"),
+        ("q", "quit"),
+    ];
+
+    /// The guide spells some keys as a keyboard does; this is the keymap's notation for each.
+    fn notation(guide_key: &str) -> &str {
+        match guide_key {
+            "Space" => "<Space>",
+            "Enter" => "<CR>",
+            "Esc" => "<Esc>",
+            "Ctrl-w j" => "<C-w>j",
+            key => key,
+        }
     }
 
     #[test]
-    fn every_action_is_in_the_keys_docs() {
-        assert_lists_every_action("docs/keys.md", KEYS_DOC);
-    }
+    fn the_guide_names_each_key_by_its_default() {
+        let named: BTreeSet<&str> = GUIDE
+            .split("<kbd>")
+            .skip(1)
+            .map(|rest| rest.split_once("</kbd>").expect("a closed <kbd>").0)
+            .collect();
+        let known: BTreeSet<&str> = GUIDE_KEYS.iter().map(|(key, _)| *key).collect();
+        assert_eq!(named, known, "docs/guide.md's keys and GUIDE_KEYS");
 
-    #[test]
-    fn the_readme_lists_the_keys_doc_rows_in_order() {
-        assert_eq!(action_rows(README), action_rows(KEYS_DOC));
+        let actions = app::actions();
+        for (key, name) in GUIDE_KEYS {
+            let action = actions
+                .iter()
+                .find(|action| action.name == *name)
+                .unwrap_or_else(|| panic!("no action is named {name}"));
+            assert!(
+                action.default_keys.contains(&notation(key)),
+                "docs/guide.md says {key} for {name}, whose defaults are {:?}",
+                action.default_keys
+            );
+        }
     }
 
     fn assert_default<T: Section + PartialEq + std::fmt::Debug>(text: &str) {

@@ -153,19 +153,38 @@ When your change lands a piece a doc names as forthcoming, run
 
 ### The docs gate
 
-The `docs gate` PR check fails a PR that changes a user-visible path but none of the user
-docs: `README.md`, `docs/keys.md` and `docs/config.md`. A change needs a user doc when it
-changes a key binding, a palette (`?`, `g/`, or the jump picker's `zi`, `go` and `gr`), a
-row's menu, the header's toggles, a config key or default, a CLI flag, either OpenCode
-plugin (`/filetree`, its keybind, plugin options or the guard file format), the Claude
-Code plugin (`/filetree`, its options, its hooks, its mod, its marketplace entry), the
-installer (what `agent-filetree setup` checks, asks and writes), what the badges, the feed
-and the cursor row show, the header, the footer or its corner, the look's line, or a
-file's peek and page, with its diff (which pager draws it, its timeout, what of its output
-shows, the order of a folder's files, and the notices drawn for it). Update that doc in
-the same change. A file that starts drawing, keying or configuring something a user doc
-describes joins the `USER_VISIBLE` table in `crates/xtask/src/commands/docs_gate.rs` in
-the same change.
+Six pages are the user docs. Each fact about the companion lives in one of them, and the
+others link to it:
+
+- `README.md`: what the companion is, and the install steps.
+- `docs/guide.md`: the recommended setup and the walkthroughs.
+- `docs/reference.md`: every key, click, sign, corner message, flag and file.
+- `docs/behaviour.md`: what each part does, exactly.
+- `docs/config.md`: every setting, its default, and the plugins' options.
+- `docs/install.md`: other ways to install, upgrading, the installer, each plugin, and
+  troubleshooting.
+
+The `docs gate` PR check fails a PR that changes a user-visible path but none of the pages
+that describe it, and its message names those pages. Update every one your change makes
+wrong, then follow each step of `docs/guide.md` that uses what you changed: the gate can't
+tell when a walkthrough is out of date. A change needs a user doc when it changes any of
+these:
+
+- a key binding, a palette (`?`, `g/`, or the jump picker's `zi`, `go` and `gr`), a row's
+  menu or the header's toggles
+- a config key or default, or a CLI flag
+- either OpenCode plugin: `/filetree`, its keybind, plugin options or the guard file
+  format
+- the Claude Code plugin: `/filetree`, its options, its hooks, its mod or its marketplace
+  entry
+- the installer: what `agent-filetree setup` checks, asks and writes
+- what the badges, the feed and the cursor row show
+- the header, the footer or its corner, or the look's line
+- a file's peek and page, with its diff: which pager draws it, its timeout, what of its
+  output shows, the order of a folder's files, and the notices drawn for it
+
+A file that starts drawing, keying or configuring something a user doc describes joins the
+`USER_VISIBLE` table in `crates/xtask/src/commands/docs_gate.rs` in the same change.
 
 Apply `docs-not-needed` only when the change leaves every user doc accurate (a refactor, a
 test-only edit inside a gated file, a typo no doc quotes), with

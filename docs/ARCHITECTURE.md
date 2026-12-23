@@ -624,7 +624,7 @@ Before logging or the terminal starts, it takes each feature's section from
 `config::Config` (`src/config.rs`) and builds the `Keymap` (`src/keymap.rs`) from each
 feature's `keymap::Action` constants. `Config::finish` rejects any table no feature took,
 and any bad key or value exits 1, naming the file and line. The keys are listed in
-[config.md](config.md).
+[reference.md](reference.md#keys).
 
 `src/app/columns.rs` owns the `[tree]` section. `App::columns` is what the tree view may
 draw: the columns `[tree] columns` allows, without size, lines and modified until `I`
@@ -831,15 +831,15 @@ Diff pager: `preview::DiffReader` is the one way to read a diff for the screen, 
 and for the page of a feed line. It always builds the `Patch`, and runs a pager over the
 same bytes only for a page of `PAGER_MIN_WIDTH`, 60 columns, or more. It runs
 `pager::find` (`src/preview/pager.rs`), which finds the pager `git diff` would run, in the
-order `docs/keys.md` § The diff and the file gives; `git_diff::read_patch`, which builds
-the patch with plumbing; `Pager::draw`; and `ansi::lines` (`src/preview/ansi.rs`), which
-keeps only SGR (Select Graphic Rendition) colours and styles and drops every other escape.
-With no pager, or one that fails or times out, the page draws the `Patch`. Each job says
-whether it opens a node or refreshes the diff on screen: only a refresh reuses the last
-draw, while its path, command, width and patch bytes all match, so a git read doesn't
-rerun the pager. A refresh also always waits out the pause, since the diff it replaces is
-on screen. A path the pager timed out on is remembered, and that pager never runs on it
-again.
+order `docs/behaviour.md` § The diff and the file gives; `git_diff::read_patch`, which
+builds the patch with plumbing; `Pager::draw`; and `ansi::lines` (`src/preview/ansi.rs`),
+which keeps only SGR (Select Graphic Rendition) colours and styles and drops every other
+escape. With no pager, or one that fails or times out, the page draws the `Patch`. Each
+job says whether it opens a node or refreshes the diff on screen: only a refresh reuses
+the last draw, while its path, command, width and patch bytes all match, so a git read
+doesn't rerun the pager. A refresh also always waits out the pause, since the diff it
+replaces is on screen. A path the pager timed out on is remembered, and that pager never
+runs on it again.
 
 Name search: `app/search.rs` owns the `/` prompt and its matches. Each query change
 cancels the last walk and queues a `SearchJob` tagged with a new generation; `Searcher`

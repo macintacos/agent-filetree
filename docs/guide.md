@@ -1,0 +1,236 @@
+# User guide
+
+agent-filetree is a file tree that sits beside your coding agent and shows what the agent
+reads, edits and runs, as it happens. This guide sets it up, then walks through what
+people do with it most. Open the tree and try each step as you read.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="images/live-dark.gif">
+    <img src="images/live-light.gif" width="300" alt="The file tree during one turn. The cursor moves from file to file as the agent reads, creates and edits them. A failed test run shows in the bottom right corner, and at the end the corner says 3 files changed.">
+  </picture>
+  <br>
+  <em>One turn, seen from the tree: two reads, a search, two edits, a new file, and a test run that fails, then passes.</em>
+</p>
+
+| You want to | Go to |
+| --- | --- |
+| get it running, with settings that work well | [Set it up](#set-it-up) |
+| know what the icons and colours mean | [Read the tree](#read-the-tree) |
+| see what the agent is doing right now | [Watch the agent work](#watch-the-agent-work) |
+| check its changes before you accept them | [Review what it changed](#review-what-it-changed) |
+| know why a call failed or was denied | [Find out what went wrong](#find-out-what-went-wrong) |
+| point the agent at a file, or see the one it means | [Talk about a file](#talk-about-a-file) |
+| stop the agent editing something | [Keep the agent out of a file](#keep-the-agent-out-of-a-file) |
+| find a file, or text in one | [Find something](#find-something) |
+| change a file yourself | [Edit a file yourself](#edit-a-file-yourself) |
+| get the tree back to the agent | [When the tree is somewhere else](#when-the-tree-is-somewhere-else) |
+
+## Set it up
+
+You run your agent, OpenCode or Claude Code, in a pane of
+[Rex](https://www.superlogical.com/rex/docs), a terminal multiplexer. The tree opens in a
+split to the right of that pane.
+
+1. Install agent-filetree with the three steps in the [README](../README.md#install).
+   Answer `y` to each question `agent-filetree setup` asks. One of them opens the tree by
+   itself whenever an agent starts, so it is there from the first call.
+2. Restart what `setup` lists, then start your agent in Rex. The tree opens beside it.
+
+If you answered `n` to opening it by itself, type `/filetree` in the agent when you want
+the tree. The [`autoOpen`](config.md#plugin-options) option changes your answer later.
+
+This setup works well:
+
+- **A wide window.** The tree takes 35% of the agent's pane and is made for a narrow one:
+  34 columns are enough, which is about 100 columns shared between the two. To give it a
+  different share, set the plugin's [`ratio`](config.md#plugin-options).
+- **A Nerd Font**, so the icons draw. If you see boxes instead, set `glyphs` as below.
+- **Your own editor**, for when you open a file from the tree. The default is `nvim`.
+- **Three optional tools**, which the tree uses when it finds them:
+  - [ripgrep](https://github.com/BurntSushi/ripgrep) searches file contents.
+  - [zoxide](https://github.com/ajeetdsouza/zoxide) ranks the folders you can jump to.
+  - [delta](https://github.com/dandavison/delta), or another pager your git config names,
+    draws the diffs on a wide page.
+
+Settings live in `~/.config/agent-filetree/config.toml`. You can start without the file.
+Most people need these two at most:
+
+```toml
+[editor]
+command = "vim"
+
+[theme]
+glyphs = "plain" # only for a terminal without a Nerd Font
+```
+
+## Read the tree
+
+Colour means the agent did it. A file's icon and name are grey until the agent touches the
+file. Then the icon becomes what it did: a blue eye for read, a yellow pencil for edited,
+a green plus for created, a red bin for deleted. The colours are your terminal theme's
+own, so their shades may differ from the pictures here. A light moving across a name means
+a call is working on that file now.
+
+Four other places are worth a look:
+
+- **The highlighted row** is the cursor. It follows the agent from file to file until you
+  use the tree yourself.
+- **The end of a row** counts the lines added and deleted since the last commit.
+- **The bottom right corner** says what the agent is running, what went wrong, or how many
+  files its last turn changed.
+- **The top row** names the project, its branch and how many files git reports changed, as
+  in `±5`.
+
+[Signs and colours](reference.md#signs-and-colours) lists the rest.
+
+These keys are enough to start with:
+
+- <kbd>j</kbd> and <kbd>k</kbd> move down and up.
+- <kbd>l</kbd> opens what is under the cursor, a step further each time, and <kbd>h</kbd>
+  goes back a step.
+- <kbd>w</kbd> goes to the next file the agent changed.
+- <kbd>f</kbd> gives the cursor back to the agent.
+- <kbd>?</kbd> lists every key. Press one there to run it, or <kbd>/</kbd> to filter.
+
+When a key here has two characters, such as <kbd>]c</kbd>, press one after the other. A
+capital letter, such as <kbd>A</kbd>, is Shift and that letter.
+
+The mouse works too. Click a folder or a file to open it, and right-click a row for a menu
+of what you can do with it. <kbd>m</kbd> opens the same menu for the cursor's row.
+
+## Watch the agent work
+
+1. Ask the agent for something. The cursor goes to each file it reads or changes, and
+   closed folders open on the way.
+2. For a command, look at the bottom right corner. After two seconds it shows the command
+   and how long it has run, as in `cargo nextest run · 14s`.
+3. Press <kbd>j</kbd>, or click a row. The cursor is now yours, and the tree stays put
+   while the agent carries on. When it works on a file off screen, the corner points
+   there, as in `↑ ✎ session.rs  f`.
+4. Press <kbd>f</kbd> to follow the agent again. Moving back to the agent's pane does the
+   same, unless you left a file, a list or a search open.
+5. When the turn ends, the corner says how many files it changed, as in
+   `5 files changed  w`.
+
+For a running list of everything the agent does, press <kbd>A</kbd>. The activity, which
+the settings and the other pages call the feed, opens below the tree, newest call last.
+Press it again to close it.
+
+## Review what it changed
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="images/peek-dark.png">
+    <img src="images/peek-light.png" width="300" alt="A peek open under middleware.rs. It shows when the agent edited the file, six lines of code with an added one on a green background, and line 8, 1 of 2 changes.">
+  </picture>
+  <br>
+  <em>A peek: the first change in a file, without leaving the tree.</em>
+</p>
+
+1. Press <kbd>w</kbd>. The cursor goes to the next file the agent changed this session, in
+   the tree's order, and from the last one round to the first. <kbd>b</kbd> goes the other
+   way.
+2. Press <kbd>l</kbd>. A peek unfolds under the file, with the lines around its first
+   change.
+3. Press <kbd>]c</kbd> for the next change. After a file's last change it goes to the next
+   file, so this one key walks through everything the agent changed. <kbd>[c</kbd> goes
+   back.
+4. Press <kbd>l</kbd> again for the file's page, which fills the tree's pane. <kbd>d</kbd>
+   switches between the diff and the whole file, on the same line.
+5. Press <kbd>Space</kbd> to give the file the whole Rex window, with the tree still
+   beside it. Press it again to put everything back.
+
+<kbd>h</kbd> goes back a step from any of these.
+
+## Find out what went wrong
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="images/activity-dark.png">
+    <img src="images/activity-light.png" width="300" alt="The activity open below the tree. One line reads Cargo.lock, guarded in red, and the row for Cargo.lock in the tree ends with denied and a red lock.">
+  </picture>
+  <br>
+  <em>The activity after a denied edit.</em>
+</p>
+
+1. Look at the corner. A failed command shows its exit code, as in
+   `cargo test · exit 101`, and an edit you had blocked shows `Cargo.lock · guarded`.
+2. Click those words. The activity opens with its cursor on that call. From the keyboard,
+   press <kbd>A</kbd> to open the activity, <kbd>Ctrl-w j</kbd> to move into it, and
+   <kbd>k</kbd> to reach the line.
+3. Press <kbd>Space</kbd>. The call's page shows its whole command, the full reason it
+   failed, how long it took and which agent made it, then what has changed in its file
+   since the last commit.
+4. Press <kbd>h</kbd> to go back to the activity, and again to return to the tree.
+
+## Talk about a file
+
+To name a file in the prompt you are writing:
+
+1. Put the cursor on it and press <kbd>@</kbd>. Its path lands in the agent's prompt. For
+   several files, mark each with <kbd>v</kbd> first, or drag over them.
+2. Press <kbd>ga</kbd> to go to the agent's pane and finish the prompt.
+
+To have the agent know about files on every turn without naming them, press <kbd>a</kbd>
+instead. The bottom row then counts them, as in `2 in context`. <kbd>gc</kbd> takes them
+back.
+
+It works the other way round too:
+
+- Write a file's name with `@` in a prompt, as in `fix @src/main.rs`, and the tree goes to
+  that file when you send it.
+- When the agent answers with lines such as `src/main.rs:12`, press <kbd>gr</kbd> to list
+  them and <kbd>Enter</kbd> to open the file there.
+
+## Keep the agent out of a file
+
+1. Put the cursor on a file or a folder and press <kbd>x</kbd>. A lock appears at the end
+   of its row.
+2. When the agent tries to edit it, the guard denies the edit. The row flashes red and
+   ends with `denied`, and the corner names the file.
+3. Press <kbd>x</kbd> on it again to let the agent edit it.
+
+The lock stays when you close the tree or start a new session. In OpenCode it needs the
+guards plugin, which `agent-filetree setup` offers. A guard stops the agent's edit tools
+and asks you about a shell command that names the file, but it
+[can't catch every command](behaviour.md#what-guards-dont-catch).
+
+## Find something
+
+- **A file or folder by name:** press <kbd>/</kbd> and type part of it. The cursor goes to
+  the first match. <kbd>Enter</kbd> keeps the search, <kbd>n</kbd> goes to the next match,
+  and <kbd>Esc</kbd> ends it.
+- **Text in files:** press <kbd>g/</kbd>, type the text, and press <kbd>Enter</kbd>. Files
+  the agent changed come first. Move to a hit and press <kbd>Enter</kbd> to open the file
+  at that line.
+- **Another project:** press <kbd>zi</kbd> for your recent folders, type to filter, and
+  press <kbd>Enter</kbd>. Only the tree moves, not the agent.
+
+## Edit a file yourself
+
+- <kbd>e</kbd> opens the file in your editor, in a pane that floats over the window. From
+  a peek or a page it opens at the line you were looking at. Quit the editor to come back.
+- <kbd>t</kbd> opens a shell below the tree, in the file's folder.
+- <kbd>y</kbd> copies the file's path.
+
+## When the tree is somewhere else
+
+- **The cursor isn't on the agent's file.** Press <kbd>f</kbd>.
+- **The tree shows another folder.** Press <kbd>_</kbd> to go to the agent's directory and
+  follow it from there. The bottom row says `following the agent`. If it says
+  `not following the agent`, press the key again.
+- **A file is missing.** <kbd>H</kbd> shows or hides names that start with a dot. The
+  [`tree.ignore`](config.md#config-keys) setting hides others.
+- **Nothing moves.** Read the corner. It says when there is no agent to follow, as in
+  `waiting for Claude Code`. [Troubleshooting](install.md#troubleshooting) covers those
+  messages.
+- **You want it gone.** <kbd>q</kbd> closes the tree, and `/filetree` opens it again.
+
+## Where to go next
+
+- [Reference](reference.md): every key, click, sign and command-line flag.
+- [Config file](config.md): every setting, the colours, and how to change a key.
+- [How it behaves](behaviour.md): exactly what each part does, for when it surprises you.
+- [Installing in detail](install.md): other ways to install, upgrading, each plugin, and
+  troubleshooting.

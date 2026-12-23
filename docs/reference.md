@@ -1,0 +1,354 @@
+# Reference
+
+Facts to look up: how to open the tree, every key and click, what each sign means, and the
+command line. The [user guide](guide.md) shows how to use them, and
+[How it behaves](behaviour.md) gives the exact rules.
+
+The companion is the program that draws the tree. The feed is its list of the agent's
+recent activity, below the tree. A part of the companion "has the keys" when it gets what
+you type.
+
+## Open and close
+
+| To | In OpenCode | In Claude Code |
+| --- | --- | --- |
+| open the tree and move the keyboard to it, or go to it when it is open | `/filetree`, `ctrl+x` then `d`, or "Toggle file tree" in the command palette | `/filetree` |
+| open it by itself when the agent starts, leaving the keyboard with the agent | the [`autoOpen`](config.md#plugin-options) plugin option | the same |
+| close it and go back to the agent | `q`, or `ctrl+x` then `d`, in the tree | the same |
+
+- It opens to the right of the agent's pane, at 35% of that pane's width. The
+  [`ratio`](config.md#plugin-options) plugin option changes the share.
+- It needs Rex, and it closes when the program of the agent it opened from ends.
+- `/filetree` runs no model turn in Claude Code, and works in the middle of one.
+- OpenCode writes `ctrl+x` then `d` as `<leader>d`. To rebind it, use the command id
+  `agent-filetree.toggle` in OpenCode's keybind config. If you rebind it or OpenCode's
+  leader, [remap](config.md#remapping-keys) the tree's `quit` to match.
+
+## Keys
+
+Each table gives an action's default keys, what it does, and its name, which is its key
+under `[keymap]` in the [config file](config.md#remapping-keys).
+[Key notation](config.md#key-notation) says how keys are written.
+
+### Move
+
+| Keys | Does | Action |
+| --- | --- | --- |
+| `j` | move down | `down` |
+| `k` | move up | `up` |
+| `gg` | go to the first row | `top` |
+| `G` | go to the last row | `bottom` |
+| `<C-d>` | half a page down | `half_page_down` |
+| `<C-u>` | half a page up | `half_page_up` |
+| `<C-e>` | scroll down | `scroll_down` |
+| `<C-y>` | scroll up | `scroll_up` |
+| `}` | next row at this level | `next_sibling` |
+| `{` | previous row at this level | `prev_sibling` |
+
+A page, the feed, the keys sheet and the `g/` hits take these keys too. More:
+[Moving and folding](behaviour.md#moving-and-folding).
+
+### Tree
+
+| Keys | Does | Action |
+| --- | --- | --- |
+| `h` | go back, collapse, or go to parent | `close_node` |
+| `l` | expand, or peek, then page, then window | `open` |
+| `<CR>` | the file's page, or open and close a folder | `open_page` |
+| `-` | root one folder up | `navigate_up` |
+| `f` | follow the agent | `go_to_agent_file` |
+| `w` | next file the agent changed | `next_changed` |
+| `b` | previous file the agent changed | `prev_changed` |
+| `]c` | next change, then the next changed file | `next_change` |
+| `[c` | previous change, then the file before | `prev_change` |
+| `m` | menu for this row | `menu` |
+| `_` | follow the agent's directory, or stop | `follow_agent` |
+| `zi` | jump to a recent folder | `jump` |
+| `go` | jump to a file edited outside | `jump_outside` |
+| `gr` | go to a line the agent named | `references` |
+| `e` | edit over the window | `edit` |
+| `t` | shell in a split below | `shell` |
+| `gx` | open with the default app | `default_app` |
+| `gq` | Quick Look | `quick_look` |
+| `I` | show or hide details: size, lines, age | `toggle_details` |
+| `H` | show or hide dotfiles | `toggle_dotfiles` |
+| `ga` | go to the agent's pane | `go_to_agent` |
+
+More: [Moving and folding](behaviour.md#moving-and-folding),
+[Following the agent](behaviour.md#following-the-agent),
+[Opening a file elsewhere](behaviour.md#opening-a-file-elsewhere) and
+[The jump picker](behaviour.md#the-jump-picker).
+
+### Folds
+
+| Keys | Does | Action |
+| --- | --- | --- |
+| `zc` | close the fold | `fold_close` |
+| `zo` | open the fold | `fold_open` |
+| `za` | toggle the fold | `fold_toggle` |
+| `zR` | expand all | `expand_all` |
+| `zM` | collapse all | `collapse_all` |
+| `zA` | toggle auto-collapse | `toggle_auto_collapse` |
+
+More: [Moving and folding](behaviour.md#moving-and-folding) and
+[Auto-collapse](behaviour.md#auto-collapse).
+
+### Sort
+
+| Keys | Does | Action |
+| --- | --- | --- |
+| `on` | sort by name | `sort_by_name` |
+| `og` | sort by git status | `sort_by_git_status` |
+| `om` | sort by modified | `sort_by_modified` |
+
+### Peek and page
+
+| Keys | Does | Action |
+| --- | --- | --- |
+| `<Space>` | show the file across the window, or go back | `look` |
+| `P` | keep a peek open under the cursor | `toggle_preview` |
+| `d` | switch between the diff and the file | `toggle_diff` |
+| `<Tab>`, `<C-w>w` | switch tree and page, or activity | `switch_region` |
+
+More: [A file's peek and page](behaviour.md#a-files-peek-and-page) and
+[The look](behaviour.md#the-look).
+
+### Search
+
+| Keys | Does | Action |
+| --- | --- | --- |
+| `/` | search names | `search` |
+| `n` | next match | `search_next` |
+| `N` | previous match | `search_prev` |
+| `g/` | search contents | `grep` |
+| `<C-r>` | in / and g/: toggle regex | `search_regex` |
+| `<C-f>` | in / and g/: only this folder | `search_folder` |
+
+More: [Name search](behaviour.md#name-search) and
+[Content search](behaviour.md#content-search).
+
+### Marks
+
+| Keys | Does | Action |
+| --- | --- | --- |
+| `v` | mark or unmark the row | `mark` |
+| `V` | start a marked range | `mark_range` |
+| `J` | extend the range down | `extend_down` |
+| `K` | extend the range up | `extend_up` |
+| `<Esc>` | clear the marks, end the search, or close the file | `clear_marks` |
+| `y` | copy the relative path | `yank_relative` |
+| `Y` | copy the absolute path | `yank_absolute` |
+| `a` | send to the agent as context | `send_context` |
+| `gc` | clear the agent's context | `clear_context` |
+| `@` | add the path to the prompt | `insert_path` |
+| `x` | guard or unguard from edits | `toggle_guard` |
+
+Each acts on the marked rows, or on the cursor's row when nothing is marked. More:
+[Marks and what they do](behaviour.md#marks-and-what-they-do).
+
+### Feed
+
+| Keys | Does | Action |
+| --- | --- | --- |
+| `A` | show or hide the activity | `toggle_feed` |
+| `<C-w>+` | grow the feed | `feed_taller` |
+| `<C-w>-` | shrink the feed | `feed_shorter` |
+| `<C-w>j` | enter or leave the feed | `enter_feed` |
+| `<Space>` | in the feed: the call's page | `inspect` |
+| `O` | in the feed: hide outside edits | `hide_outside` |
+
+More: [The feed](behaviour.md#the-feed).
+
+### General
+
+| Keys | Does | Action |
+| --- | --- | --- |
+| `?` | show the keys | `help` |
+| `q`, `<C-c>`, `<C-x>d` | quit | `quit` |
+
+More: [The keys sheet](behaviour.md#the-keys-sheet).
+
+### Counts
+
+Type digits before an action's keys to give it a count, such as `5j` or `10G`. A count
+starts with `1` to `9`, so `0` alone is a key. `<Esc>` after typed keys or a count cancels
+them and does nothing else.
+
+| Keys | What a count does |
+| --- | --- |
+| down and up, with or without extending a range: `j`, `k`, `J`, `K` | moves that many rows |
+| scroll: `<C-e>`, `<C-y>` | scrolls that many rows |
+| half a page: `<C-d>`, `<C-u>` | scrolls that many rows for this press only, unlike vim's `'scroll'` option |
+| first and last: `gg`, `G` | goes to that row, or on [a page](behaviour.md#the-page) to that line of the file |
+| siblings, matches and changed files: `}`, `{`, `n`, `N`, `w`, `b` | goes that many on |
+| feed size: `<C-w>+`, `<C-w>-` | changes it by that many rows |
+
+Every other action ignores a count.
+
+## The mouse
+
+A click acts when you let the button go over what you pressed, so to call one off, let go
+somewhere else. A second click counts as one of a pair within 500 ms.
+
+| On | Do this | To |
+| --- | --- | --- |
+| a file | click | move the cursor there, and open or fold its [peek](behaviour.md#the-peek) |
+| a file | click twice | open its [page](behaviour.md#the-page) |
+| a folder's name | click | move the cursor there, and open or close the folder |
+| a folder's icon, or left of it | click | open or close the folder, leaving the cursor |
+| any row | right-click, or click the `⋮` at its right end | open [its menu](behaviour.md#the-menu-for-a-row) |
+| any row | Ctrl-click | mark or unmark it |
+| any row | Shift-click | extend the marked range to it, unless your terminal keeps Shift-click for itself |
+| the rows | drag | mark from the row you pressed to the one under the pointer |
+| the empty space below the rows | click | clear the marks |
+| a peek | click | open the file's page |
+| a peek's last row, or a page's header | click the `⤢` | show the file [across the window](behaviour.md#the-look) |
+| a page's header | click | go back |
+| a page's line | click | move the page's cursor there |
+| a page's line | click twice | edit the file at that line |
+| a page's last row, when it names a file | click | go to that file, the next one the agent changed |
+| a page beside the tree, or the tree beside it | click | give it the keys |
+| a feed line | click | move the feed's cursor there and give the feed the keys |
+| a feed line | click twice | open [the call's page](behaviour.md#a-calls-page) |
+| the line above the feed | drag | resize the feed |
+| a row in the keys sheet, the `g/` hits or the jump picker | click | do what `<CR>` does there |
+| the `?` at the bottom left | click | open [the keys sheet](behaviour.md#the-keys-sheet) |
+| the icon at the bottom right | click | open or close the feed |
+| the words beside that icon | click | go to [what they name](#the-corner) |
+| the tree, a page, the feed or a list | turn the wheel | scroll it three rows a turn |
+
+To select text in the pane, hold Shift while you drag in most terminals, or Option in
+iTerm2.
+
+### The header's toggles
+
+Rest the pointer on the header, the top row, to see five toggles in the branch's place. A
+click on one runs its key's action, and the row below says what a click does. From left to
+right:
+
+| Toggle | Keys | Its icon shows |
+| --- | --- | --- |
+| Sort | `on`, `og`, `om` | the sort order; a click moves from name to git status to modified, then back to name |
+| Folds | `zM`, `zR` | what a click does: collapse all while a folder shown directly under the root is open, otherwise expand all |
+| Auto-collapse | `zA` | on, or off in a faint grey |
+| Peek | `P` | on, or off in a faint grey |
+| Details | `I` | on, or off in a faint grey; always off, and `I` shows nothing, when [`tree.columns`](config.md#config-keys) lists none of `size`, `lines` and `modified` |
+
+## Signs and colours
+
+### What the agent did
+
+These replace a file's icon, and mark its lines in the feed. The last two columns are what
+[`theme.glyphs`](config.md#config-keys) draws without a Nerd Font.
+
+| Sign | Colour | Means | `plain` | `text` |
+| --- | --- | --- | --- | --- |
+| eye | blue | read | `○` | `R` |
+| pencil | yellow | edited | `✎` | `E` |
+| plus | green | created | `+` | `N` |
+| bin | red | deleted | `✕` | `D` |
+| commit | your text colour | committed | `●` | `C` |
+| arrow up | your text colour | pushed | `↑` | `P` |
+
+The feed also marks other calls:
+
+| Sign | Means | `plain` | `text` |
+| --- | --- | --- | --- |
+| magnifier | a search | `⌕` | `?` |
+| terminal | a command | `❯` | `$` |
+| branch | a `git` or `gh` command | `⎇` | `@` |
+| cog | any other tool | `•` | `*` |
+| cross in a circle, red | a call that failed | `✗` | `x` |
+| no-entry sign, red | a call that was denied | `⊘` | `!` |
+| arrow out of a box | an edit [outside the project](behaviour.md#edits-outside-the-project) | `↗` | `!` |
+
+A running call is cyan, and counts its seconds.
+
+### At the end of a row
+
+| The row ends with | Means |
+| --- | --- |
+| counts, `+9 −1` | lines added and deleted since the last commit; on a closed folder, the sum for its files |
+| a letter | git's letter for a changed file whose lines aren't counted |
+| a red `denied` | a guard stopped an edit here in the agent's current turn |
+| a red `conflict` | a merge is stopped here |
+| a lock | the row is guarded; the lock turns red with `denied` |
+| a check | the row is marked |
+| a badge, on a closed folder | what the agent did inside: a pencil when it changed files in more than one way |
+| seconds in cyan, `14s` | how long the call on this row has run |
+
+The row you point at, with the cursor or the mouse, can end with one more:
+
+| The row ends with | Means |
+| --- | --- |
+| the word `ignored` | git ignores the file |
+| the word `untracked` | git doesn't track the file yet |
+| an age, `5m` | how long ago the agent touched the file, or how long ago the file changed when the agent hasn't |
+
+### The corner
+
+The icon in the bottom right corner opens and closes the feed. While the feed is closed,
+the icon and the words before it say what the agent is doing. The first row that applies
+wins:
+
+| When | The corner says |
+| --- | --- |
+| the pane has no Claude Code session to follow yet | `waiting for Claude Code` |
+| the agent's session ended while the tree stays open, as when you started the tree by hand; the tree and the feed stay as they were | `Claude Code has exited` |
+| OpenCode's service is not running | `OpenCode isn't running` |
+| the connection to OpenCode's service broke | `reconnecting to OpenCode` |
+| a guard denied an edit in the agent's current turn | `Cargo.lock · guarded` |
+| a call failed in the last 5 seconds, or the agent's last call did; a command that reaches 2 seconds after the failure replaces it | `cargo test · exit 101` |
+| the cursor is yours and a call runs on a file off screen; a click on the words, or `f`, [goes there](behaviour.md#following-the-agents-files) | `↑ ✎ session.rs  f`, or `✎ session.rs  f` over another file's page |
+| a command has run for 2 seconds or longer; `2 subagents` counts those at work | `cargo nextest run · 14s · 2 subagents` |
+| the agent made a call in the last 10 seconds | the icon alone, in cyan |
+| the agent's turn has ended and it changed files, until your next key or click or its next call; a click on the words, or `w`, goes to the next of them | `4 files changed  w` |
+| the companion follows the agent, which has made no call yet | `Claude Code ready` or `OpenCode ready` |
+| the same, for an OpenCode version the companion was not tested with | `OpenCode 1.2.3 untested` |
+
+[The corner](behaviour.md#the-corner) says what a click on the words does, and how long
+each one stays.
+
+## Command line
+
+`agent-filetree [flags]` draws the tree. The plugins start it for you, so you need these
+only to run it by hand:
+
+- `--pane <ID>`: the terminal pane whose agent to follow. Inside Rex it is the pane's
+  `$REX_BLOCK`, and quitting goes back to that pane. Without it, the tree follows the most
+  recently active OpenCode session under `--root`, and never Claude Code.
+- `--parent-pid <PID>`: quit when this process ends. The plugins pass the agent's.
+- `--root <DIR>`: the folder the tree shows, the current one by default.
+- `--service-file <PATH>`: the OpenCode service file to read instead of the default.
+- `--log-level <LEVEL>`: how much to log: `off`, `error`, `warn`, `info` (the default),
+  `debug` or `trace`.
+- `--version` and `--help`: print the version, or this list, and exit.
+
+To follow one pane by hand, print its id in that pane, then use the id in another:
+
+```bash
+echo "$REX_BLOCK"
+agent-filetree --pane <ID> --root <the agent's folder>
+```
+
+Two commands do something else:
+
+- `agent-filetree setup` registers the plugins, asking first.
+  [What `setup` does](install.md#what-setup-does) lists its questions.
+- `agent-filetree hook` is what the Claude Code plugin runs on each tool call.
+  [What the hook records](install.md#what-the-hook-records) says what it writes.
+
+## Files
+
+`<state>` is `$XDG_STATE_HOME`, or `~/.local/state` when that is unset. `<config>` is
+`$XDG_CONFIG_HOME`, or `~/.config`.
+
+| What | Where |
+| --- | --- |
+| [your settings](config.md) | `<config>/agent-filetree/config.toml` |
+| logs, one file a day for seven days | `<state>/agent-filetree/logs/` |
+| the paths you guard, one file per git worktree | `<state>/agent-filetree/guards/` |
+| [recent folders](behaviour.md#the-jump-picker), when zoxide has none | `<state>/agent-filetree/roots` |
+| what each Claude Code session did, and the files you gave it with `a` | `<state>/agent-filetree/claude/` |
+| which session each Rex pane shows | `<state>/agent-filetree/block_<uuid>.json`, and in OpenCode a `.sock` beside it |
+| how to reach OpenCode's service, which OpenCode writes | `<state>/opencode/service.json` |

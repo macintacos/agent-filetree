@@ -2,30 +2,25 @@
 
 *Audience: coding agents and contributors.*
 
-`README.md` is the repo's front page and user guide: what agent-filetree is, how to
-install it and register its plugins, how to try it, every key, every config key, and
-troubleshooting.
+`README.md` is the repo's front page: what agent-filetree is, a link to the user guide
+that nobody can miss, the requirements, the three install steps, and links to everything
+else.
 
 When to edit it:
 
 - What the project is or who it is for changes.
-- An install, plugin registration or try-it step changes.
-- A feature registers a key action, or changes an action's default keys, group or
-  description.
-- A feature adds, renames or removes a config key.
-- An error message that `## Troubleshooting` quotes changes.
+- A requirement or one of the three install steps changes.
 - The OpenCode version the companion is tested against changes.
 - A doc it links to moves or is renamed.
 
 How to edit it:
 
+- Keep it to about a screen of text. Anything a reader needs only after installing goes in
+  a page under `docs/`: see
+  [One home for each fact](../documentation-rules.md#one-home-for-each-fact).
+- Keep the link to `docs/guide.md` above the picture.
 - Keep contributor setup in `CONTRIBUTING.md` and `docs/DEVELOPMENT.md`, and design in
   `docs/ARCHITECTURE.md`.
-- Keep `## Keys` the same rows as `docs/keys.md`, in its groups and order. `main.rs`'s
-  `the_readme_lists_the_keys_doc_rows_in_order` fails when the README's action rows differ
-  from `docs/keys.md`'s, order included.
-- Start no other table row with a backticked cell: the test counts those rows as key
-  actions.
-- Link every config key to `docs/config.md`.
+- Its picture is the guide's first one: see [guide](guide.md).
 
 After the edit, run `mise run lint`.

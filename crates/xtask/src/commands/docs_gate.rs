@@ -1,4 +1,5 @@
-//! `xtask docs-gate`: fails a pull request that changes a user-visible path but no user doc.
+//! `xtask docs-gate`: fails a pull request that changes a user-visible path but none of the
+//! user docs that describe it.
 
 use std::env;
 use std::io;
@@ -12,22 +13,29 @@ const SKIP_LABEL: &str = "docs-not-needed";
 
 /// The docs a user reads. Keep in sync with docs/agents/documentation-rules.md § The docs
 /// gate and AGENTS.md § The docs gate.
-pub const USER_DOCS: &[&str] = &["README.md", "docs/keys.md", "docs/config.md"];
+pub const USER_DOCS: &[&str] = &["README.md", GUIDE, REFERENCE, BEHAVIOUR, CONFIG, INSTALL];
 
-/// A part of what a user sees, and the paths that define it.
+const GUIDE: &str = "docs/guide.md";
+const REFERENCE: &str = "docs/reference.md";
+const BEHAVIOUR: &str = "docs/behaviour.md";
+const CONFIG: &str = "docs/config.md";
+const INSTALL: &str = "docs/install.md";
+
+/// A part of what a user sees: the paths that define it, and the user docs that describe it.
 #[derive(Debug)]
 pub struct Surface {
     pub name: &'static str,
     pub globs: &'static [&'static str],
+    pub docs: &'static [&'static str],
 }
 
-/// What a user sees, and the paths that define it. A path is reported under the first entry
-/// it matches. Keep in sync with docs/agents/documentation-rules.md § The docs gate and
-/// AGENTS.md § The docs gate.
+/// What a user sees. A path is reported under the first entry it matches. Keep in sync with
+/// docs/agents/documentation-rules.md § The docs gate and AGENTS.md § The docs gate.
 pub const USER_VISIBLE: &[Surface] = &[
     Surface {
         name: "CLI flags",
         globs: &["crates/agent-filetree/src/cli.rs"],
+        docs: &[REFERENCE],
     },
     Surface {
         name: "config keys and defaults",
@@ -37,10 +45,12 @@ pub const USER_VISIBLE: &[Surface] = &[
             "crates/agent-filetree/src/preview.rs",
             "crates/agent-filetree/src/tree/filter.rs",
         ],
+        docs: &[CONFIG],
     },
     Surface {
         name: "the OpenCode plugins: /filetree, its keybind, plugin options and the guard file format",
         globs: &["plugins/opencode/*/*.ts", "crates/core/src/guard.rs"],
+        docs: &[REFERENCE, BEHAVIOUR, CONFIG, INSTALL],
     },
     Surface {
         name: "the Claude Code plugin: /filetree, its options, its hooks, its Focus mod and its marketplace entry",
@@ -50,6 +60,7 @@ pub const USER_VISIBLE: &[Surface] = &[
             "plugins/claude/.claude-plugin/plugin.json",
             ".claude-plugin/marketplace.json",
         ],
+        docs: &[REFERENCE, BEHAVIOUR, CONFIG, INSTALL],
     },
     Surface {
         name: "the installer: what agent-filetree setup checks, asks and writes",
@@ -57,6 +68,7 @@ pub const USER_VISIBLE: &[Surface] = &[
             "crates/agent-filetree/src/setup.rs",
             "crates/agent-filetree/src/setup/*.rs",
         ],
+        docs: &[INSTALL, "README.md"],
     },
     Surface {
         name: "what the badges, the feed and the cursor row show",
@@ -72,6 +84,7 @@ pub const USER_VISIBLE: &[Surface] = &[
             "crates/agent-filetree/src/theme/*.rs",
             "crates/core/src/store.rs",
         ],
+        docs: &[REFERENCE, BEHAVIOUR, CONFIG],
     },
     Surface {
         name: "the header, the footer and its corner",
@@ -84,10 +97,12 @@ pub const USER_VISIBLE: &[Surface] = &[
             "crates/agent-filetree/src/ui/pointer.rs",
             "crates/agent-filetree/src/ui/search.rs",
         ],
+        docs: &[REFERENCE, BEHAVIOUR],
     },
     Surface {
         name: "the look's line, under its preview",
         globs: &["crates/agent-filetree/src/ui/look.rs"],
+        docs: &[BEHAVIOUR],
     },
     Surface {
         name: "a file's peek and page, and its diff: which pager draws it, its timeout, what of its output shows, the order of a folder's files, and the notices drawn for it",
@@ -103,6 +118,7 @@ pub const USER_VISIBLE: &[Surface] = &[
             "crates/agent-filetree/src/ui/peek.rs",
             "crates/agent-filetree/src/ui/trail.rs",
         ],
+        docs: &[BEHAVIOUR, CONFIG],
     },
     Surface {
         name: "the keymap, the palettes, the row's menu, the header's toggles, and each feature's keys and config section",
@@ -118,6 +134,7 @@ pub const USER_VISIBLE: &[Surface] = &[
             "crates/agent-filetree/src/app.rs",
             "crates/agent-filetree/src/app/**",
         ],
+        docs: &[REFERENCE, BEHAVIOUR, CONFIG],
     },
 ];
 
@@ -139,20 +156,17 @@ pub fn glob(pattern: &str) -> GlobMatcher {
 
 /// The surface `path` changes, or None for a test file or a path in no entry.
 #[must_use]
-pub fn surface(path: &str) -> Option<&'static str> {
+pub fn surface(path: &str) -> Option<&'static Surface> {
     if glob(TEST_FILE).is_match(path) {
         return None;
     }
 
-    USER_VISIBLE
-        .iter()
-        .find(|surface| {
-            surface
-                .globs
-                .iter()
-                .any(|pattern| glob(pattern).is_match(path))
-        })
-        .map(|surface| surface.name)
+    USER_VISIBLE.iter().find(|surface| {
+        surface
+            .globs
+            .iter()
+            .any(|pattern| glob(pattern).is_match(path))
+    })
 }
 
 /// The gate's failure message, or None when the pull request passes.
@@ -168,18 +182,25 @@ pub fn report(changed: &[&str], labels: &[&str]) -> Option<String> {
         return None;
     }
 
-    let visible: Vec<String> = changed
+    let undocumented: Vec<String> = changed
         .iter()
-        .filter_map(|path| surface(path).map(|name| format!("{path} ({name})")))
+        .filter_map(|path| Some((path, surface(path)?)))
+        .filter(|(_, surface)| !surface.docs.iter().any(|doc| changed.contains(doc)))
+        .map(|(path, surface)| {
+            format!(
+                "{path} ({}) is described in {}",
+                surface.name,
+                surface.docs.join(", ")
+            )
+        })
         .collect();
-    if visible.is_empty() || changed.iter().any(|path| USER_DOCS.contains(path)) {
+    if undocumented.is_empty() {
         return None;
     }
 
     Some(format!(
-        "{} changed, but no user doc ({}) did. Update the doc that describes it, or add the {SKIP_LABEL} label and say in the PR body why every doc is still accurate.",
-        visible.join(", "),
-        USER_DOCS.join(", ")
+        "a user-visible path changed, but none of the pages that describe it did: {}. Update each page the change makes wrong and the steps in {GUIDE} that use it, or add the {SKIP_LABEL} label and say in the PR body why every doc is still accurate.",
+        undocumented.join("; ")
     ))
 }
 

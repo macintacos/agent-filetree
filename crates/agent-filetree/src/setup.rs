@@ -318,7 +318,7 @@ fn check_release(version: &str, command: RunCommand) -> anyhow::Result<()> {
         Some(2) => anyhow::bail!(
             "v{version} isn't released, so there is no tag to install the plugins from.\n\
              To register them from a clone instead, see\n  \
-             https://github.com/{REPO}#register-the-plugins"
+             https://github.com/{REPO}/blob/main/docs/install.md#from-a-clone"
         ),
         _ => anyhow::bail!(
             "couldn't reach GitHub to look for v{version}. git said:\n{}",

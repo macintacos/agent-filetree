@@ -48,6 +48,14 @@ mise run try sandbox -- sh -c 'cd "$OPENCODE_SANDBOX_DIR" && exec "$0" tui --ser
 the companion on another project, run `<repo>/.mise/tasks/try tui` from that project's
 directory.
 
+Without mise, nothing builds the companion for you: put an `agent-filetree` on your `PATH`
+first, as § Building from source says. Then load the reporter by hand, with your clone's
+path, and the same `opencode` your service runs:
+
+```bash
+OPENCODE_CLI_CONFIG_CONTENT='{"plugins":["/path/to/agent-filetree/plugins/opencode/reporter"]}' opencode
+```
+
 The guards plugin is a server plugin, so `try` can't load it into your shared service. To
 try guards, use the private server in § Running against a private OpenCode server, which
 loads guards and exports the reporter's config to the command it runs.
@@ -97,7 +105,7 @@ It runs `cargo install` and prints both OpenCode plugin directories. Without mis
 `cargo install --locked --path crates/agent-filetree`. Either way the binary lands in
 cargo's bin directory, `$CARGO_INSTALL_ROOT/bin` when that is set and `~/.cargo/bin`
 otherwise. Put that directory on your `PATH` ahead of any released copy.
-[README.md § From a clone](../README.md#from-a-clone) says how to register the checkout's
+[install.md § From a clone](install.md#from-a-clone) says how to register the checkout's
 plugins.
 
 ## Tasks
