@@ -114,7 +114,6 @@ impl FeedState {
         }
     }
 
-    /// Whether the feed hides edits outside the project.
     pub(super) fn is_outside_hidden(&self) -> bool {
         self.outside_hidden
     }
@@ -885,12 +884,10 @@ pub(super) mod tests {
             .collect()
     }
 
-    /// The ids of the calls the feed shows.
     fn shown_calls(app: &App) -> Vec<&str> {
         app.feed_lines().map(|line| line.call_id.as_str()).collect()
     }
 
-    /// The id of the call under the feed's cursor.
     fn cursor_call_id(app: &App) -> Option<&str> {
         app.feed_line().map(|line| line.call_id.as_str())
     }
