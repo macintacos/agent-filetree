@@ -73,6 +73,13 @@ struct Walk {
     job: Option<SearchJob>,
 }
 
+impl Walk {
+    /// Every match so far, in no order.
+    fn all(&self) -> Vec<PathBuf> {
+        self.matches.iter().chain(&self.left_out).cloned().collect()
+    }
+}
+
 impl Search {
     /// Whether the prompt is open or a query is kept.
     pub fn is_active(&self) -> bool {
@@ -222,13 +229,14 @@ pub(super) fn found(app: &mut App, found: Found, fs: &impl Fs) -> Flow {
         return Flow::Continue;
     }
 
-    let shown = found.paths.into_iter().filter(|path| !app.tree.hides(path));
-    app.search.walk.matches.extend(shown);
+    let mut paths = found.paths;
+    paths.retain(|path| !app.tree.hides(path));
+    app.search.walk.matches.extend(paths.iter().cloned());
     app.search.walk.done = found.done;
     app.search.note_rows(&app.tree, &app.rows);
 
     if app.search.prompt.is_open() {
-        app.show_first_match(fs);
+        app.show_first_match(paths, fs);
     } else if app.search.walk.reveal_on_first && app.search.match_count() > 0 {
         app.reveal_match(Direction::Next, 1, fs);
         // Stays armed when every match in the batch failed to reveal and was dropped.
@@ -289,8 +297,9 @@ impl App {
     }
 
     /// Puts the cursor on the first match from where it was when the prompt opened, or back there
-    /// when nothing matches.
-    fn show_first_match(&mut self, fs: &impl Fs) {
+    /// when nothing matches, after a batch of `found`.
+    fn show_first_match(&mut self, found: Vec<PathBuf>, fs: &impl Fs) {
+        let candidates = self.first_match_candidates(found);
         self.return_to_start();
 
         let Some(start) = &self.search.start else {
@@ -298,8 +307,23 @@ impl App {
         };
         let walk = &self.search.walk;
         if !walk.matches.contains(&start.cursor) && !walk.left_out.contains(&start.cursor) {
-            self.reveal_match(Direction::Next, 1, fs);
+            self.reveal_among(candidates, Direction::Next, 1, fs);
         }
+    }
+
+    /// The matches that can be the first after a batch of `found`: those, and the one shown, which
+    /// every earlier match comes after. After the last batch it is any of them, because a listing
+    /// may have changed during the walk.
+    fn first_match_candidates(&self, mut found: Vec<PathBuf>) -> Vec<PathBuf> {
+        let walk = &self.search.walk;
+        if walk.done {
+            return walk.all();
+        }
+
+        let shown = self.row_path(self.cursor());
+        found.extend(shown.filter(|path| walk.matches.contains(path)));
+
+        found
     }
 
     /// While the prompt is open, puts back the cursor and the scroll from when it opened, and
@@ -353,16 +377,22 @@ impl App {
     /// Goes to the match `count` steps from the cursor in `direction`, dropping each match the
     /// tree cannot show.
     fn reveal_match(&mut self, direction: Direction, count: usize, fs: &impl Fs) -> Flow {
-        let walk = &self.search.walk;
-        let mut paths: Vec<PathBuf> = walk.matches.iter().chain(&walk.left_out).cloned().collect();
-        let before = paths.len();
+        self.reveal_among(self.search.walk.all(), direction, count, fs)
+    }
 
-        let flow = self.step_through(&mut paths, direction, count, fs);
-
-        if paths.len() < before {
-            let kept: HashSet<PathBuf> = paths.into_iter().collect();
-            self.search.walk.matches.retain(|path| kept.contains(path));
+    /// [`Self::reveal_match`] among `paths` alone.
+    fn reveal_among(
+        &mut self,
+        paths: Vec<PathBuf>,
+        direction: Direction,
+        count: usize,
+        fs: &impl Fs,
+    ) -> Flow {
+        let (flow, dropped) = self.step_through(paths, direction, count, fs);
+        for path in &dropped {
+            self.search.walk.matches.remove(path);
         }
+
         flow
     }
 }
@@ -384,6 +414,17 @@ mod tests {
     use crate::test_fs::{self, MemFs, SyntheticFs};
 
     const ROOT: &str = "/work/agent-filetree";
+
+    /// An app over `SyntheticFs` with every folder open.
+    fn app_with_synthetic_rows() -> App {
+        let mut tree =
+            Tree::new(Path::new("/synthetic"), SortOrder::default(), &SyntheticFs).unwrap();
+        for row in tree.visible_rows() {
+            tree.expand(row.id, &SyntheticFs).unwrap();
+        }
+
+        app_with_tree(tree)
+    }
 
     fn paths(relative: &[&str]) -> Vec<PathBuf> {
         relative.iter().map(|p| Path::new(ROOT).join(p)).collect()
@@ -446,6 +487,34 @@ mod tests {
     fn is_open(app: &App, folder: &str) -> bool {
         let id = app.tree().find(Path::new(folder)).unwrap();
         app.tree().node(id).is_expanded()
+    }
+
+    #[test]
+    fn a_batch_is_compared_with_the_match_shown_and_the_last_with_every_one() {
+        let mut app = app_with_synthetic_rows();
+        feed(&mut app, "/f", &SyntheticFs);
+        let job = app.take_search_job().unwrap();
+        let matches: Vec<PathBuf> = (0..100)
+            .flat_map(|dir| (0..199).map(move |file| (dir, file)))
+            .map(|(dir, file)| PathBuf::from(format!("/synthetic/d{dir:03}/f{file:03}")))
+            .rev()
+            .collect();
+
+        for batch in matches.chunks(512) {
+            let found = Found {
+                generation: job.generation,
+                paths: batch.to_vec(),
+                done: false,
+            };
+            flow_for_event(&mut app, AppEvent::Found(found), &SyntheticFs);
+
+            let first = app.row_path(app.cursor()).unwrap();
+            assert_eq!(&first, batch.last().unwrap());
+            assert_eq!(app.first_match_candidates(Vec::new()), [first]);
+        }
+
+        app.search.walk.done = true;
+        assert_eq!(app.first_match_candidates(Vec::new()).len(), matches.len());
     }
 
     #[test]
@@ -877,12 +946,7 @@ mod tests {
 
     #[test]
     fn typing_on_20000_rows_stays_under_a_frame() {
-        let mut tree =
-            Tree::new(Path::new("/synthetic"), SortOrder::default(), &SyntheticFs).unwrap();
-        for row in tree.visible_rows() {
-            tree.expand(row.id, &SyntheticFs).unwrap();
-        }
-        let mut app = app_with_tree(tree);
+        let mut app = app_with_synthetic_rows();
         assert_eq!(app.rows().len(), 20_000);
         feed(&mut app, "/", &SyntheticFs);
 

@@ -49,18 +49,13 @@ pub(super) fn perform(
         _ => return None,
     };
     app.leave_feed();
-    let mut files = app.changed_files();
+    let files = app.changed_files();
     if files.is_empty() {
         app.notice = Some(Notice::NoAgentFile);
         return Some(Flow::Redraw);
     }
 
-    app.step_through(
-        &mut files,
-        direction,
-        count.map_or(1, NonZeroUsize::get),
-        fs,
-    );
+    app.step_through(files, direction, count.map_or(1, NonZeroUsize::get), fs);
 
     Some(Flow::Redraw)
 }
@@ -99,12 +94,12 @@ impl App {
         }
 
         if is_open || !self.is_cursor_changed() {
-            let mut files = self.changed_files();
+            let files = self.changed_files();
             if files.is_empty() {
                 self.notice = Some(Notice::NoAgentFile);
                 return Flow::Redraw;
             }
-            self.step_through(&mut files, direction, 1, fs);
+            self.step_through(files, direction, 1, fs);
         }
         self.open_change(match direction {
             Direction::Next => Landing::Change(0),
