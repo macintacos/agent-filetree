@@ -170,6 +170,14 @@ command." Look for:
    `What does @src/main.rs do?` Look for: `src` open and the cursor on src/main.rs as soon
    as you send it.
 
+## A line the agent names
+
+1. Ask: "Where is the main function? Answer with its file and line, written as file:line."
+   Then press `gr` in the companion. Look for: a palette whose filter line ends in
+   `named in replies`, listing src/main.rs with the line the agent gave.
+2. Press Enter. Look for: the palette closed, the cursor on src/main.rs, and the preview
+   open at that line. Press `P` to hide the preview.
+
 ## Name and content search
 
 1. Press `/`, then `<C-r>`, type `\.rs$` and press Enter. Look for: the cursor on a `.rs`

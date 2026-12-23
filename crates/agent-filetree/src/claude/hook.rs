@@ -1,8 +1,8 @@
 //! Maps one Claude Code hook payload to Activity through each event module's handlers, asks
 //! its gates for a permission decision, and appends the Activity, the turn end a `Stop` or
-//! `UserPromptSubmit` marks, and the files a prompt names to the session's file as session
-//! lines. `turn` and `text` are the event modules outside the `MODULES` and `GATES` tables,
-//! because a turn end and a prompt are not Activity.
+//! `UserPromptSubmit` marks, and the files a prompt or the lines a final message names to the
+//! session's file as session lines. `turn` and `text` are the event modules outside the
+//! `MODULES` and `GATES` tables, because a turn end, a prompt and a reply are not Activity.
 
 mod guard;
 mod text;
@@ -40,6 +40,9 @@ pub struct Payload {
     pub error: Option<String>,
     /// What the user sent; `UserPromptSubmit` only. Never record or log it.
     pub prompt: Option<String>,
+    /// The turn's final message on `Stop`, or an API error on `StopFailure`. Never record or log
+    /// it.
+    pub last_assistant_message: Option<String>,
     /// Set only on a subagent's calls, which share the root's `session_id`.
     pub agent_id: Option<String>,
     /// Set only on a subagent's calls, which share the root's `session_id`.
@@ -77,7 +80,7 @@ pub struct Env<'a> {
     /// `$HOME`, absolute; expands a Bash word's leading `~/`.
     pub home: Option<&'a Path>,
     /// `$CLAUDE_PROJECT_DIR`, absolute; roots the guards in place of the call's `cwd`, which a
-    /// Bash `cd` moves, and finds a prompt's paths missing under that `cwd`.
+    /// Bash `cd` moves, and finds a prompt's or a reply's paths missing under that `cwd`.
     pub project_dir: Option<&'a Path>,
     pub now: SystemTime,
     pub git: GitRunner,
@@ -111,8 +114,8 @@ const GATES: &[&[Gate]] = &[guard::GATES];
 
 /// Parses `input` as a hook payload, asks its event's gates for a decision, and appends the
 /// Activity (then the gate's, then the turn end a `Stop` or `UserPromptSubmit` marks, then the
-/// files a prompt names) to its session's file under `env.state_home`, pruning stale files on
-/// creating one. The decision is returned even when the append fails.
+/// files a prompt or the lines a final message names) to its session's file under
+/// `env.state_home`, pruning stale files on creating one. The decision is returned even when the append fails.
 #[must_use]
 pub fn handle(input: &[u8], env: &Env) -> Handled {
     let payload: Payload = match serde_json::from_slice(input).context("reading the hook payload") {

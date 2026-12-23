@@ -42,9 +42,11 @@ async runtime, filesystem-watching, network or terminal crate.
 events between two times may have been lost or a commit's files could not be read. It also
 defines `TurnEnded`, a turn end serialized as `{"turnEndedAt":<ms>}`, `Prompted`, the
 files a prompt to the root session named with `@`, serialized as
-`{"promptedAt":<ms>,"paths":[…]}`, and `SessionLine`, one line of a Claude Code session
-file: an untagged Activity, `TurnEnded` or `Prompted`, told apart by `turnEndedAt` and
-`promptedAt`. A `Prompted` never reaches the store: it adds no feed line and no badge.
+`{"promptedAt":<ms>,"paths":[…]}`, `Replied`, the lines a reply in the root session named
+as `file:line`, serialized as `{"repliedAt":<ms>,"references":[{"path":…,"line":…}]}`, and
+`SessionLine`, one line of a Claude Code session file: an untagged Activity, `TurnEnded`,
+`Prompted` or `Replied`, told apart by `turnEndedAt`, `promptedAt` and `repliedAt`. A
+`Prompted` or a `Replied` never reaches the store: it adds no feed line and no badge.
 `src/focus.rs` defines Focus, the session a pane shows, with `ended` set on its last
 record. Both serialize as camelCase JSON and ignore unknown fields. `src/guard.rs` defines
 the guard file, `{"version": 1, "paths": [...]}`, whose paths are relative to the worktree
@@ -165,6 +167,15 @@ nor the gate. A new session's first prompt arrives before the pane's Focus names
 session, and the Backfill reads assistant messages only, so the follower keeps the newest
 prompt to any other session and sends it right after the `Target` if that session becomes
 the root. `Prompt` has no `Debug`, so its text can't reach the log.
+
+It reads the agent's replies there too. `follow_session` takes a `Reply` from each
+`session.text.ended` event of the followed root, looks up the files it names as
+`file:line` in `spawn_blocking`, and sends the references whose file exists as
+`follow::Followed::Replies`. It holds no reply from before the session became the root,
+because the root's earlier replies come from its Backfill, which reads the text parts of
+the message pages it already fetches, newest first, and stops once it has
+`follow::REFERENCE_CAP`, 200, references. `follow_session` sends them after the Backfill's
+Activity. `Reply` has no `Debug` either.
 
 What `follow_session` sends lives outside the adapter, in the library's agent-neutral
 `follow` module, `src/follow.rs`: `follow::Followed`, and the `follow::Target`,
@@ -469,6 +480,11 @@ through `App::note_user_move`, as a key press does, so for `HANDS_OFF` neither a
 nor the agent's directory moves the tree away, and auto-collapse spares the folder. It
 never re-roots.
 
+`src/app/references.rs` keeps, for each session family, the lines its root session's
+replies named, newest reply first and at most `REFERENCE_CAP` a family, which `gr` lists.
+`mentions::references` finds them for both adapters, under the same limit of 100 lookups a
+text.
+
 At startup `main.rs` reads `${XDG_CONFIG_HOME:-~/.config}/agent-filetree/config.toml`.
 Before logging or the terminal starts, it takes each feature's section from
 `config::Config` (`src/config.rs`) and builds the `Keymap` (`src/keymap.rs`) from each
@@ -712,6 +728,11 @@ The picker's `Offer` holds what it lists: `Ranking` until the worker answers `zi
 lands while the picker is open doesn't move its rows. A pick re-roots at the file's folder
 with the cursor on the file, because the tree can't reveal a path outside its root. The
 root history doesn't record the pick.
+
+Under `gr` it is `References`, a copy of `app/references.rs`'s list. A pick goes through
+`App::open_at`, which content search's hits share: it reveals the file and shows it in the
+preview at the line. A file outside the root re-roots as a `go` pick does, then shows at
+the line.
 
 Activity feed: `ui/feed.rs` draws a title rule, then one line per call, newest at the
 bottom, each with the age of its start, its gutter, kind glyph, verb, target, the reason a
@@ -968,11 +989,11 @@ Code's tool call.
 each event module exports a `HANDLERS` slice and `hook::MODULES` lists the slices, as
 `app::actions()` collects each feature's `ACTIONS`. `claude::hook::turn` and
 `claude::hook::text` are the modules outside the `MODULES` and `GATES` tables, because a
-turn end and a prompt are not Activity: `handle` appends their lines after the Activity. A
-handler maps the payload to Activity and does no I/O. `claude::hook::tool` maps
-`PreToolUse` to started, `PostToolUse` to succeeded and `PostToolUseFailure` to failed,
-each carrying `tool_use_id` as its call id and stamped with the hook's clock. File tools
-read `tool_input.file_path`; Glob and Grep name their search root, `tool_input.path`
+turn end, a prompt and a reply are not Activity: `handle` appends their lines after the
+Activity. A handler maps the payload to Activity and does no I/O. `claude::hook::tool`
+maps `PreToolUse` to started, `PostToolUse` to succeeded and `PostToolUseFailure` to
+failed, each carrying `tool_use_id` as its call id and stamped with the hook's clock. File
+tools read `tool_input.file_path`; Glob and Grep name their search root, `tool_input.path`
 joined onto `cwd` (else `cwd`) with `.` and `..` folded lexically, in their started and
 failed records; a succeeded one names the files `tool_response.filenames` lists under that
 root, and Grep falls back to the `file:line:` prefixes of `tool_response.content`; Bash
@@ -983,14 +1004,15 @@ clean exit only when it was not interrupted, not run in the background, and carr
 subagent's calls keep its `agent_id` and `agent_type`, under the session id
 `<session_id>/<agent_id>`.
 
-`claude::append` writes each `SessionLine`, an Activity, a turn end or a prompt's files,
-as one JSON line to `<state>/agent-filetree/claude/<session_id>.jsonl`, the session file,
-with the folder at mode 0700 and the file at 0600. Each line goes out in one `write_all`
-while the hook holds an exclusive `flock` on the file, so concurrent hooks never
-interleave. A `session_id` holding anything but ASCII letters, digits, `-` and `_` fails
-the payload parse and writes nothing. The hook that creates a session file deletes the
-session files beside it untouched for seven days. Mapping before writing keeps file
-contents and command output off disk. Recording runs no `git`; only the guard gate runs
+`claude::append` writes each `SessionLine`, an Activity, a turn end, a prompt's files or a
+reply's references, as one JSON line to
+`<state>/agent-filetree/claude/<session_id>.jsonl`, the session file, with the folder at
+mode 0700 and the file at 0600. Each line goes out in one `write_all` while the hook holds
+an exclusive `flock` on the file, so concurrent hooks never interleave. A `session_id`
+holding anything but ASCII letters, digits, `-` and `_` fails the payload parse and writes
+nothing. The hook that creates a session file deletes the session files beside it
+untouched for seven days. Mapping before writing keeps file contents and command output
+off disk. Recording runs no `git`; only the guard gate runs
 `git rev-parse --show-toplevel`, to find the worktree root. The Claude Code follower,
 `claude::follower`, reads these files and resolves commits, as the OpenCode adapter does.
 
@@ -1020,13 +1042,17 @@ stoppage occurred due to a user interrupt". So `claude::hook::turn` maps `Stop` 
 `UserPromptSubmit` to a `{"turnEndedAt":<ms>}` line, the core's `TurnEnded`, written after
 any Activity of the same payload: `Stop` ends a turn that carried on past a refusal, and
 the next `UserPromptSubmit` ends one an interrupt cut short. Its `line` is pure; the
-session file's lines are the core's `SessionLine`, an untagged Activity, `TurnEnded` or
-`Prompted`.
+session file's lines are the core's `SessionLine`, an untagged Activity, `TurnEnded`,
+`Prompted` or `Replied`.
 
 `claude::hook::text` maps a `UserPromptSubmit` without an `agent_id` to a `Prompted` line,
 written after the turn end. Its `line` reads the file system: it looks each `@` path up
 under the payload's `cwd`, then the project directory, and keeps only those that exist. An
 `@word` can be any text, so checking before writing keeps the rest of the prompt off disk.
+It maps a `Stop` without an `agent_id` to a `Replied` record the same way, from each
+`file:line` in `last_assistant_message` whose file exists. That field holds the turn's
+final message only, so what the agent wrote before its last tool call is never read. On
+`StopFailure` it holds an API error, so `text` ignores that event.
 
 ## Claude Code adapter
 
@@ -1059,7 +1085,8 @@ no end record for a refused or interrupted call.
 
 The `{"promptedAt":…}` lines go the same way: after any `TurnEnds`, the follower sends one
 `Followed::Prompts { root, prompts }` holding every prompt's files the read found, in file
-order, and the attach cap drops none.
+order, and the attach cap drops none. After those, the `{"repliedAt":…}` lines go in one
+`Followed::Replies { root, replies }`, which the attach cap leaves whole too.
 
 The title row's connection state is `ConnectionState::Tailing`, `following · Claude Code`,
 while the follower reads the session file, and `ConnectionState::NoSessionFile`,

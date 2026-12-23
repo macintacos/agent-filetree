@@ -4,6 +4,7 @@
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
+use std::num::NonZeroUsize;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -30,6 +31,8 @@ pub enum RecentJob {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Place {
     pub path: PathBuf,
+    /// The line of the file to go to, for a reference.
+    pub line: Option<NonZeroUsize>,
     pub label: String,
 }
 
@@ -130,6 +133,7 @@ fn rank(sources: &Sources, root: &Path) -> Vec<Place> {
         .map(|path| Place {
             label: label(&path, sources.home.as_deref()),
             path,
+            line: None,
         })
         .collect()
 }

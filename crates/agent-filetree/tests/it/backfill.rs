@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use agent_filetree::follow::REFERENCE_CAP;
 use agent_filetree::opencode::{
     Adapter, BACKFILL_CAP, Backfill, BackfillGate, Client, Released, ServiceFile, fetch_backfill,
 };
@@ -467,6 +468,105 @@ async fn stops_paging_a_session_at_its_page_ceiling() {
 
     assert_eq!(message_requests(&server), 3);
     assert!(release(backfill).truncated);
+}
+
+/// A `text` part.
+fn text(text: &str) -> Value {
+    json!({ "type": "text", "text": text })
+}
+
+/// The file names and lines `backfill`'s replies named, each with its reply's `at`.
+fn named(backfill: &mut Backfill) -> Vec<(u64, String, usize)> {
+    backfill
+        .take_replies()
+        .into_iter()
+        .flat_map(|replied| {
+            replied.references.into_iter().map(move |reference| {
+                let name = reference.path.file_name().unwrap().to_str().unwrap();
+                (replied.at, name.to_owned(), reference.line.get())
+            })
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn the_root_sessions_replies_name_lines_newest_first() {
+    let dir = tempfile::tempdir().unwrap();
+    for file in ["a.rs", "b.rs", "c.rs", "child.rs"] {
+        std::fs::write(dir.path().join(file), "").unwrap();
+    }
+    let ids = FamilyIds {
+        dir: dir.path().to_str().unwrap(),
+        ..IDS
+    };
+    let mut routes = family(&ids, &[], Some(&[text("child.rs:9")]));
+    // Newest first, as the route lists them.
+    let messages = json!([
+        { "type": "assistant", "time": { "created": 200 },
+          "content": [text("first a.rs:1"), settled("call_1", 201), text("then b.rs:2")] },
+        { "type": "assistant", "time": { "created": 100 },
+          "content": [text("c.rs:3 and gone.rs:4"), { "type": "reasoning", "text": "a.rs:7" }] },
+    ]);
+    routes.insert(
+        messages_path(ROOT),
+        json!({ "data": messages, "cursor": {} }).to_string(),
+    );
+
+    let (_server, mut backfill) = fetch(routes, BACKFILL_CAP).await;
+
+    assert_eq!(
+        named(&mut backfill),
+        [
+            (200, "b.rs".to_owned(), 2),
+            (200, "a.rs".to_owned(), 1),
+            (100, "c.rs".to_owned(), 3),
+        ]
+    );
+    assert_eq!(release(backfill).backfill[0].call_id, "call_1");
+}
+
+#[tokio::test]
+async fn a_reply_of_the_wrong_shape_keeps_the_calls() {
+    let mut routes = family(&IDS, &[], None);
+    let messages = json!([{
+        "type": "assistant",
+        "time": "yesterday",
+        "content": [{ "type": "text", "text": 5 }, { "type": "text" }, settled("call_1", 1)],
+    }]);
+    routes.insert(
+        messages_path(ROOT),
+        json!({ "data": messages, "cursor": {} }).to_string(),
+    );
+
+    let (_server, mut backfill) = fetch(routes, BACKFILL_CAP).await;
+
+    assert_eq!(named(&mut backfill), []);
+    assert_eq!(release(backfill).backfill[0].call_id, "call_1");
+}
+
+#[tokio::test]
+async fn stops_looking_replies_up_at_the_reference_cap() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.rs"), "").unwrap();
+    let ids = FamilyIds {
+        dir: dir.path().to_str().unwrap(),
+        ..IDS
+    };
+    let mut routes = family(&ids, &[], None);
+    let messages: Vec<Value> = (1..=REFERENCE_CAP + 1)
+        .rev()
+        .map(|n| json!({ "time": { "created": n }, "content": [text(&format!("a.rs:{n}"))] }))
+        .collect();
+    routes.insert(
+        messages_path(ROOT),
+        json!({ "data": messages, "cursor": {} }).to_string(),
+    );
+
+    let (_server, mut backfill) = fetch(routes, BACKFILL_CAP).await;
+
+    let named = named(&mut backfill);
+    assert_eq!(named.len(), 200);
+    assert_eq!(named[199], (2, "a.rs".to_owned(), 2));
 }
 
 #[tokio::test]

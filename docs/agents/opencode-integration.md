@@ -53,6 +53,10 @@ These rules govern the OpenCode adapter in the Rust crates, the reporter plugin 
 - **Never log or keep a prompt.** Its text is the user's, and each `files[]` entry's
   `data` is a file's content. Copy out only the text and the mentions, and pass on only
   paths that exist.
+- **Read replies from `session.text.ended`.** Its `data.text` is a finished stretch of a
+  reply; `session.text.delta` carries pieces that can split a path.
+- **Never log or keep a reply's text**, from `session.text.ended` or from the Backfill's
+  message pages. Pass on only each `file:line` whose file exists.
 - **Re-root on `session.moved`, unless the user picked a root.** A moved session reports
   its new directory in this event.
 - **Rediscover on every reconnect.** The service's port and password change when it

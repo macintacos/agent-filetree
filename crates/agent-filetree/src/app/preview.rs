@@ -4,6 +4,7 @@
 //! ask the `Previewer`.
 
 use std::fmt;
+use std::io;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -13,7 +14,7 @@ use agent_filetree::keymap::Action;
 use agent_filetree::preview::{
     Content, DiffGroups, PreviewDone, PreviewJob, PreviewKind, PreviewPosition,
 };
-use agent_filetree::tree::{GitStatus, Kind, NodeId, SymlinkTarget};
+use agent_filetree::tree::{Fs, GitStatus, Kind, NodeId, SymlinkTarget};
 use ratatui_image::picker::Picker;
 use ratatui_image::protocol::StatefulProtocol;
 
@@ -259,6 +260,28 @@ impl App {
 
         preview.clear(PreviewKind::File);
         preview.loader.request(path, line);
+    }
+
+    /// Reveals `path` in the tree with the cursor on it, and shows it in the preview at `line`.
+    /// Returns false, leaving the cursor and the preview, when the tree cannot show it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error from listing a folder above `path`.
+    pub(super) fn open_at(
+        &mut self,
+        path: &Path,
+        line: NonZeroUsize,
+        fs: &impl Fs,
+    ) -> io::Result<bool> {
+        if self.tree.reveal(path, fs)?.is_none() {
+            return Ok(false);
+        }
+
+        self.refresh_rows(self.tree.find(path));
+        self.show_in_preview(path.to_path_buf(), Some(line));
+
+        Ok(true)
     }
 
     /// Shows the preview and moves the keys into it.

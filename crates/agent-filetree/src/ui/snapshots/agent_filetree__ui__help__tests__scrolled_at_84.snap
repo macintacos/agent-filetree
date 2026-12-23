@@ -10,7 +10,7 @@ expression: terminal.backend()
 " _               follow the agent's directory, or stop                          Tree"
 " zi              jump to a recent folder                                        Tree"
 " go              jump to a file edited outside                                  Tree"
+" gr              go to a line the agent named                                   Tree"
 " e               edit in a split below                                          Tree"
 " t               shell in a split below                                         Tree"
-" gx              open with the default app                                      Tree"
 "?                                                                                   "

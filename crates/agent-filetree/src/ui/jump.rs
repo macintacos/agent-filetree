@@ -1,5 +1,5 @@
-//! The jump picker's rows: the recent folders (`zi`) or outside files (`go`) its filter finds, or
-//! why there are none.
+//! The jump picker's rows: the recent folders (`zi`), outside files (`go`) or named lines (`gr`)
+//! its filter finds, or why there are none.
 
 use std::ffi::OsStr;
 
@@ -20,6 +20,7 @@ pub(super) fn palette<'a>(app: &'a App, jump: &'a Jump, list_area: Rect) -> Pale
     let (sigil, status) = match jump.offer() {
         Offer::Ranking | Offer::RecentFolders(_) => ("zi ", "recent folders"),
         Offer::OutsideFiles(_) => ("go ", "edited outside"),
+        Offer::References(_) => ("gr ", "named in replies"),
     };
     let rows: Vec<Row> = jump
         .matching()
@@ -29,7 +30,7 @@ pub(super) fn palette<'a>(app: &'a App, jump: &'a Jump, list_area: Rect) -> Pale
             let label = printable(OsStr::new(&place.label));
             let (icon, style) = match jump.offer() {
                 Offer::Ranking | Offer::RecentFolders(_) => (glyphs.folder_closed, theme::FOLDER),
-                Offer::OutsideFiles(_) => {
+                Offer::OutsideFiles(_) | Offer::References(_) => {
                     let name = printable(place.path.file_name().unwrap_or_default());
                     (glyphs.file_icon(&name), Style::new())
                 }
@@ -65,7 +66,10 @@ fn notice(glyphs: &Glyphs, jump: &Jump) -> Line<'static> {
         Offer::Ranking => format!("ranking{}", glyphs.ellipsis),
         Offer::RecentFolders(places) if places.is_empty() => "no recent folders".to_owned(),
         Offer::OutsideFiles(places) if places.is_empty() => "no files edited outside".to_owned(),
-        Offer::RecentFolders(_) | Offer::OutsideFiles(_) => "no matches".to_owned(),
+        Offer::References(places) if places.is_empty() => "no lines named in replies".to_owned(),
+        Offer::RecentFolders(_) | Offer::OutsideFiles(_) | Offer::References(_) => {
+            "no matches".to_owned()
+        }
     };
 
     Line::styled(text, theme::MUTED)
@@ -105,12 +109,13 @@ pub(super) fn fit(label: &str, room: usize, ellipsis: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use std::num::NonZeroUsize;
+    use std::path::{Path, PathBuf};
 
     use agent_filetree::follow::Followed;
     use agent_filetree::recent::{Place, Ranking};
     use agent_filetree::theme::GlyphSet;
-    use agent_filetree_core::{Activity, Kind, Phase};
+    use agent_filetree_core::{Activity, Kind, Phase, Reference, Replied};
     use ratatui::Terminal;
     use ratatui::backend::{Backend, TestBackend};
 
@@ -130,6 +135,7 @@ mod tests {
             .iter()
             .map(|label| Place {
                 path: PathBuf::from(label.replace('~', "/home")),
+                line: None,
                 label: (*label).to_owned(),
             })
             .collect();
@@ -233,6 +239,65 @@ mod tests {
             palette.rows[0].line.to_string(),
             format!(" {icon} /tmp/main.rs")
         );
+    }
+
+    /// The app after `gr`, following a session whose agent named `lines` of files under the root,
+    /// or of absolute paths, in one reply.
+    fn named_in_replies(lines: &[(&str, usize)]) -> App {
+        let mut app = app_with_glyphs(test_fs::fixture(), GlyphSet::Plain, "");
+        let replied = Replied {
+            at: 1,
+            references: lines
+                .iter()
+                .map(|&(path, line)| Reference {
+                    path: Path::new(test_fs::ROOT).join(path),
+                    line: NonZeroUsize::new(line).unwrap(),
+                })
+                .collect(),
+        };
+        for followed in [
+            test_fs::shows("ses_a", test_fs::ROOT),
+            Followed::Replies {
+                root: "ses_a".to_owned(),
+                replies: vec![replied],
+            },
+        ] {
+            flow_for_event(
+                &mut app,
+                AppEvent::Followed(followed),
+                &test_fs::fixture_fs(),
+            );
+        }
+
+        press(&mut app, "gr");
+        app
+    }
+
+    #[test]
+    fn draws_the_lines_named_in_replies() {
+        let lines = [
+            ("crates/core/lib.rs", 12),
+            ("README.md", 3),
+            ("/tmp/notes.md", 140),
+        ];
+
+        let mut app = named_in_replies(&lines);
+
+        insta::assert_snapshot!("references", render_sized(&mut app, 60, 12).backend());
+    }
+
+    #[test]
+    fn says_when_no_reply_named_a_line() {
+        let mut app = named_in_replies(&[]);
+
+        insta::assert_snapshot!("no_references", render_sized(&mut app, 60, 12).backend());
+    }
+
+    #[test]
+    fn a_cut_reference_keeps_its_name_and_line() {
+        let mut app = named_in_replies(&[("crates/agent-filetree/src/app/references.rs", 1234)]);
+
+        insta::assert_snapshot!("cut_reference", render_sized(&mut app, 30, 12).backend());
     }
 
     #[test]

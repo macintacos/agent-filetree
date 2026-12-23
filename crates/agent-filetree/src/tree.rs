@@ -825,6 +825,13 @@ impl Tree {
         names.iter().rev().collect()
     }
 
+    /// `path`, in the forms [`Tree::reveal`] takes, relative to the root; `None` when it leaves
+    /// the root.
+    #[must_use]
+    pub fn relative(&self, path: &Path) -> Option<PathBuf> {
+        Some(self.relative_components(path)?.into_iter().collect())
+    }
+
     /// The names along `path` below the root, or `None` when it leaves the root.
     fn relative_components<'a>(&self, path: &'a Path) -> Option<Vec<&'a OsStr>> {
         let relative = if path.is_absolute() {

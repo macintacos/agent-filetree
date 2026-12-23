@@ -1,9 +1,11 @@
-//! The files a prompt names with `@`. Text alone can't say where a path ends, as in
-//! `(see @app/[slug]).`, so each function here asks its caller which spellings name a file.
+//! The files a prompt names with `@`, and the lines a reply names as `file:line`. Text alone
+//! can't say where a path starts or ends, as in `(see @app/[slug]).`, so each function here asks
+//! its caller which spellings name a file.
 
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
+use agent_filetree_core::Reference;
 use regex::Regex;
 
 use crate::shell::join_normalized;
@@ -13,6 +15,9 @@ const MAX_LOOKUPS: usize = 100;
 
 /// What can follow a path in prose.
 const TRAILING: [char; 11] = ['.', ',', ';', ':', '!', '?', ')', ']', '}', '\'', '"'];
+
+/// What can stand before a path in prose, or between two of them.
+const LEADING: [char; 9] = ['(', '[', '{', ')', ']', '}', '*', ',', ';'];
 
 /// The paths `prompt` names with `@`, in order, each as `find` locates it. A path holding
 /// whitespace must be in double quotes.
@@ -32,7 +37,11 @@ pub fn prompt_paths(prompt: &str, find: impl Fn(&str) -> Option<PathBuf>) -> Vec
             lookups_left -= 1;
             find(quoted.as_str())
         } else {
-            first_found(&mention["bare"], &find, &mut lookups_left)
+            first_found(
+                mention_spellings(&mention["bare"]),
+                &find,
+                &mut lookups_left,
+            )
         };
         paths.extend(found.filter(|path| !paths.contains(path)));
     }
@@ -42,7 +51,35 @@ pub fn prompt_paths(prompt: &str, find: impl Fn(&str) -> Option<PathBuf>) -> Vec
 
 /// The path one unquoted mention names, given its text without the `@`.
 pub fn mentioned(text: &str, find: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
-    first_found(text, find, &mut { MAX_LOOKUPS })
+    first_found(mention_spellings(text), find, &mut { MAX_LOOKUPS })
+}
+
+/// The lines `reply` names as `file:line`, in order, each file as `find` locates it.
+pub fn references(reply: &str, find: impl Fn(&str) -> Option<PathBuf>) -> Vec<Reference> {
+    static REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?<path>[^\s`"'<>|:]+):(?<line>[1-9]\d*)"#)
+            .expect("the reference regex should compile")
+    });
+    let mut lookups_left = MAX_LOOKUPS;
+    let mut references = Vec::new();
+
+    for named in REFERENCE.captures_iter(reply) {
+        if lookups_left == 0 {
+            break;
+        }
+        let Ok(line) = named["line"].parse() else {
+            continue;
+        };
+        let found = first_found(
+            reference_spellings(&named["path"]),
+            &find,
+            &mut lookups_left,
+        );
+        let reference = found.map(|path| Reference { path, line });
+        references.extend(reference.filter(|reference| !references.contains(reference)));
+    }
+
+    references
 }
 
 /// `path` under the first of `bases` where `exists` accepts it, normalized. An absolute `path`
@@ -60,22 +97,32 @@ pub fn locate(path: &str, bases: &[&Path], exists: impl Fn(&Path) -> bool) -> Op
         .find(|path| exists(path))
 }
 
-/// What `find` returns for the first of `text`'s spellings it accepts, taking each one tried
-/// off `lookups_left`.
-fn first_found(
-    text: &str,
+/// What `find` returns for the first of `spellings` it accepts, taking each one tried off
+/// `lookups_left`.
+fn first_found<'a>(
+    spellings: impl Iterator<Item = &'a str>,
     find: impl Fn(&str) -> Option<PathBuf>,
     lookups_left: &mut usize,
 ) -> Option<PathBuf> {
-    spellings(text).take(*lookups_left).find_map(|spelling| {
+    spellings.take(*lookups_left).find_map(|spelling| {
         *lookups_left -= 1;
         find(spelling)
     })
 }
 
-/// The paths `text` could name, longest first: as written, then without a line range, then the
-/// same with each trailing punctuation mark dropped.
-fn spellings(text: &str) -> impl Iterator<Item = &str> {
+/// The paths the text before a reference's line could name: as written, then with each leading
+/// punctuation mark dropped, then a Markdown link's target alone.
+fn reference_spellings(text: &str) -> impl Iterator<Item = &str> {
+    let link_target = text.rsplit_once("](").map(|(_, target)| target);
+
+    std::iter::successors(Some(text), |text| text.strip_prefix(LEADING))
+        .chain(link_target)
+        .filter(|spelling| !spelling.is_empty())
+}
+
+/// The paths a mention's `text` could name, longest first: as written, then without a line
+/// range, then the same with each trailing punctuation mark dropped.
+fn mention_spellings(text: &str) -> impl Iterator<Item = &str> {
     static LINE_RANGE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"#L?\d+(?:-\d*)?$").expect("the line-range regex should compile")
     });
@@ -166,6 +213,61 @@ mod tests {
         ] {
             let calls = Cell::new(0);
             prompt_paths(&prompt, |_| {
+                calls.set(calls.get() + 1);
+                None
+            });
+            assert_eq!(calls.get(), 100);
+        }
+    }
+
+    #[test]
+    fn a_reply_references_lines_of_the_files_that_exist() {
+        let find = among(&["src/a.rs", "b.rs", "app/[id]/page.tsx", "/abs/c.rs"]);
+
+        let cases: &[(&str, &[(&str, usize)])] = &[
+            ("src/a.rs:12", &[("src/a.rs", 12)]),
+            ("See `src/a.rs:12`.", &[("src/a.rs", 12)]),
+            ("the bug (src/a.rs:12), again", &[("src/a.rs", 12)]),
+            ("**src/a.rs:12**", &[("src/a.rs", 12)]),
+            (
+                "\"src/a.rs:12\" and '/abs/c.rs:3'",
+                &[("src/a.rs", 12), ("/abs/c.rs", 3)],
+            ),
+            ("[src/a.rs:12](src/a.rs:12)", &[("src/a.rs", 12)]),
+            ("[the parser](src/a.rs:12)", &[("src/a.rs", 12)]),
+            ("app/[id]/page.tsx:12", &[("app/[id]/page.tsx", 12)]),
+            ("([app/[id]/page.tsx:12])", &[("app/[id]/page.tsx", 12)]),
+            ("src/a.rs:12:5", &[("src/a.rs", 12)]),
+            ("src/a.rs:10-20", &[("src/a.rs", 10)]),
+            ("b.rs:2,src/a.rs:1", &[("b.rs", 2), ("src/a.rs", 1)]),
+            (
+                "b.rs:2 src/a.rs:1 b.rs:2 b.rs:3",
+                &[("b.rs", 2), ("src/a.rs", 1), ("b.rs", 3)],
+            ),
+            ("http://localhost:8080/b.rs", &[]),
+            ("at 12:30", &[]),
+            ("src/a.rs:0", &[]),
+            ("src/a.rs:99999999999999999999999", &[]),
+            ("src/a.rs", &[]),
+            ("src/a.rs: 12", &[]),
+            ("missing.rs:12", &[]),
+        ];
+        for (reply, found) in cases {
+            let references = references(reply, &find);
+            let named: Vec<(&str, usize)> = references
+                .iter()
+                .map(|reference| (reference.path.to_str().unwrap(), reference.line.get()))
+                .collect();
+            assert_eq!(named, *found, "{reply:?}");
+        }
+    }
+
+    #[test]
+    fn a_reply_is_looked_up_at_most_100_times() {
+        for reply in ["a:1 ".repeat(500), format!("{}a:1", "(".repeat(500))] {
+            let calls = Cell::new(0);
+            references(&reply, |path| {
+                assert_ne!(path, "");
                 calls.set(calls.get() + 1);
                 None
             });

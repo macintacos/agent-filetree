@@ -31,6 +31,7 @@ the action's name, which is its key under `[keymap]`.
 | `_` | follow the agent's directory, or stop | `follow_agent` |
 | `zi` | jump to a recent folder | `jump` |
 | `go` | jump to a file edited outside | `jump_outside` |
+| `gr` | go to a line the agent named | `references` |
 | `e` | edit in a split below | `edit` |
 | `t` | shell in a split below | `shell` |
 | `gx` | open with the default app | `default_app` |
@@ -274,27 +275,55 @@ A row that is grey throughout can't run now, so `<CR>` does nothing on it:
 ## Jump picker
 
 The jump picker is a palette over everything between the branch row and the footer: a
-filter line, then one row per place to jump to. Two keys open it:
+filter line, then one row per place to jump to. Three keys open it:
 
 - `zi` lists recent folders, with `~` for your home folder.
 - `go` lists the files the agent's edits wrote
   [outside the project](config.md#edits-outside-the-project), newest first, by their
   absolute paths with symlinks resolved.
+- `gr` lists the lines the agent named in its replies as `file:line`, such as
+  `src/main.rs:12`. The newest reply comes first, and each reply keeps its own order.
+  [Lines named in replies](#lines-named-in-replies) says which ones it leaves out.
 
 The filter line always has the keys:
 
-- Type to keep only the rows whose path contains the text. Every letter is text, `j`, `k`
-  and `q` included. The filter ignores case unless you type a capital letter, and each
-  change puts the cursor back on the first match.
+- Type to keep only the rows whose text contains what you typed. Every letter is text,
+  `j`, `k` and `q` included. The filter ignores case unless you type a capital letter, and
+  each change puts the cursor back on the first match.
 - `<Down>` and `<Up>`, or `<C-n>` and `<C-p>`, move the cursor a row. A Move action's
   single key works too when it types no character, such as `<C-d>`.
-- `<CR>` closes the picker and roots the tree at the folder under the cursor. On a file,
-  it roots the tree at the file's folder, with the tree's cursor on the file.
+- `<CR>` closes the picker and goes to the row under the cursor:
+  - Under `zi`, it roots the tree at the folder.
+  - Under `go`, it roots the tree at the file's folder, with the tree's cursor on the
+    file.
+  - Under `gr`, it puts the tree's cursor on the file and opens the preview at the line.
+    The keys stay in the tree. For a file outside the tree's root, it first roots the tree
+    at the file's folder, and the tree
+    [stops following the agent](config.md#following-the-agents-directory). When the file
+    has since been deleted, `<CR>` does nothing under the root, and outside it still roots
+    the tree at the folder.
 - `<BS>` deletes a character, and on an empty filter closes the picker.
 - `<Esc>` or `<C-c>` clears the filter. On an empty filter it closes the picker without
   jumping.
 
 Every other key does nothing.
+
+### Lines named in replies
+
+`gr` lists the newest 200 lines the shown session's replies named, each once. A row shows
+the file's path from the tree's root, or its absolute path when it is outside the root.
+
+- A relative path starts from the session's directory. In Claude Code it starts from the
+  agent's current directory, then the project's.
+- Of `src/main.rs:12:5` and `src/main.rs:12-20`, it lists line 12.
+- It leaves out a file that didn't exist when the companion or the Claude Code plugin read
+  the reply, a folder, a path with a space in it, and a subagent's replies.
+- It looks for at most 100 paths per reply, so a very long reply can lose its last ones.
+- With OpenCode, it covers the whole of each turn, and the session's earlier replies when
+  the companion opens later. In a session with more than 2,000 tool calls, the oldest
+  replies can be missing.
+- With Claude Code, it covers only the final message of each turn, not what the agent
+  wrote between tool calls. A turn you interrupt adds nothing.
 
 ## The feed
 

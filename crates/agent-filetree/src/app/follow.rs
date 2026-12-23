@@ -13,7 +13,7 @@ use super::{App, Flow, Focused};
 /// Re-roots on a new session's directory and shows its family, folds Activity into the
 /// store, flashes the rows of denied edits and relists the folders it rescans, ends calls
 /// whose events may be lost, ends calls a turn left running, keeps the files a prompt named for
-/// the next frame to reveal, and marks a family whose Backfill
+/// the next frame to reveal, lists the lines a reply named, and marks a family whose Backfill
 /// left older calls out.
 pub(super) fn followed(app: &mut App, followed: Followed, fs: &impl Fs) -> Flow {
     match followed {
@@ -73,6 +73,10 @@ pub(super) fn followed(app: &mut App, followed: Followed, fs: &impl Fs) -> Flow 
             Flow::Redraw
         }
         Followed::Prompts { root, prompts } => app.note_prompts(&root, prompts),
+        Followed::Replies { root, replies } => {
+            app.references.record(&root, replies);
+            Flow::Continue
+        }
         Followed::Truncated(root) => {
             app.store.mark_truncated(&root);
             Flow::Redraw

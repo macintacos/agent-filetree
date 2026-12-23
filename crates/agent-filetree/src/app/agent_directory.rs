@@ -895,6 +895,7 @@ mod tests {
                     root: ROOT.into(),
                     folders: vec![Place {
                         path: picked.into(),
+                        line: None,
                         label: picked.into(),
                     }],
                 };

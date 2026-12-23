@@ -1,5 +1,5 @@
 //! Following the focused session's family from the event stream into Activity, and its root's
-//! prompts into the files they name.
+//! prompts and replies into the files they name.
 
 use std::future::pending;
 use std::path::{Path, PathBuf};
@@ -11,7 +11,7 @@ use tokio::task::{JoinSet, spawn_blocking};
 
 use super::backfill::latest_root_under;
 use super::stream::read_service_file;
-use super::text::Prompt;
+use super::text::{Prompt, Reply};
 use super::{Adapter, Backfill, BackfillGate, Client, StreamLimits, Update, fetch_backfill};
 use crate::follow::{self, ConnectionState, Followed, SessionIds, Target};
 
@@ -131,6 +131,12 @@ impl Follower {
                         self.early_prompt = Some(prompt);
                     }
                 }
+                // A session's replies from before it became the root come with its Backfill.
+                if let Some(reply) = Reply::from_event(&event)
+                    && self.root() == Some(&reply.session)
+                {
+                    self.send_reply(reply).await?;
+                }
                 let batch = self.gate.live(&mut self.adapter, event);
                 if let Some(target) = self.newly_active_root(&batch) {
                     // The switch's Backfill carries this batch's calls, keeping them in order.
@@ -223,19 +229,37 @@ impl Follower {
         };
         let directory = target.directory.clone();
 
-        let looked_up = spawn_blocking(move || {
+        let (root, prompted) = off_loop(move || {
             let prompted = prompt.prompted(&directory, Path::exists);
             (prompt.session, prompted)
         })
         .await;
-        let (root, prompted) = match looked_up {
-            Ok(done) => done,
-            Err(error) => std::panic::resume_unwind(error.into_panic()),
-        };
 
         if let Some(prompted) = prompted {
             let prompts = vec![prompted];
             self.out.send(Followed::Prompts { root, prompts }).await?;
+        }
+
+        Ok(())
+    }
+
+    /// Sends the lines `reply`, one in the followed root, names, when any is in a file that
+    /// exists; looks them up off the loop.
+    async fn send_reply(&self, reply: Reply) -> Sent {
+        let Some(target) = &self.target else {
+            return Ok(());
+        };
+        let directory = target.directory.clone();
+
+        let (root, named) = off_loop(move || {
+            let named = reply.replied(&directory, Path::is_file);
+            (reply.session, named)
+        })
+        .await;
+
+        if let Some(named) = named {
+            let replies = vec![named];
+            self.out.send(Followed::Replies { root, replies }).await?;
         }
 
         Ok(())
@@ -263,7 +287,7 @@ impl Follower {
         if self.root() != Some(root) {
             return Ok(());
         }
-        let backfill = backfill.unwrap_or_else(|error| {
+        let mut backfill = backfill.unwrap_or_else(|error| {
             tracing::warn!(
                 root,
                 error = format!("{error:#}"),
@@ -282,12 +306,18 @@ impl Follower {
             self.out.send(Followed::Target(target)).await?;
         }
 
+        let replies = backfill.take_replies();
         let released = self.gate.release(&mut self.adapter, backfill);
         let truncated = released.truncated;
         let mut batch = released.backfill;
         batch.extend(released.live);
 
         self.forward(batch).await?;
+        if !replies.is_empty()
+            && let Some(root) = self.root().map(str::to_owned)
+        {
+            self.out.send(Followed::Replies { root, replies }).await?;
+        }
         if truncated && let Some(root) = self.root() {
             self.out.send(Followed::Truncated(root.to_owned())).await?;
         }
@@ -301,6 +331,14 @@ impl Follower {
             return Ok(());
         };
         follow::forward(&self.out, root, batch, self.config.commit_files).await
+    }
+}
+
+/// Runs `look_up`, which touches the file system, off the loop.
+async fn off_loop<T: Send + 'static>(look_up: impl FnOnce() -> T + Send + 'static) -> T {
+    match spawn_blocking(look_up).await {
+        Ok(found) => found,
+        Err(error) => std::panic::resume_unwind(error.into_panic()),
     }
 }
 

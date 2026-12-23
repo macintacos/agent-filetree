@@ -36,6 +36,8 @@ Claude Code sessions; Claude Code needs its plugin.
   next move to the pane. On a terminal that doesn't report its colours, or with `NO_COLOR`
   set, the row shows in reverse video.
 - Keeps a jump list of recent folders.
+- Under `gr`, lists each `file:line` the agent names in its replies, and opens the preview
+  at the one you pick.
 - Previews the file under the cursor, including inline images.
 - Opens a changed file or folder at its git diff, drawn by your own diff pager, such as
   delta.
@@ -332,8 +334,11 @@ otherwise it prints nothing. It also records where each turn ends, on `Stop` and
 running at the end of its turn; it prints nothing for those events. On `UserPromptSubmit`
 it also records the paths your prompt names with `@` that exist, and nothing else of the
 prompt, so the tree can reveal them
-([Naming a file in a prompt](docs/keys.md#naming-a-file-in-a-prompt)). The Claude Code
-plugin registers it; the companion reads them.
+([Naming a file in a prompt](docs/keys.md#naming-a-file-in-a-prompt)). On `Stop` it also
+records each `file:line` that the turn's final message names in a file that exists, and
+nothing else of the message, so `gr` can list it
+([Lines named in replies](docs/keys.md#lines-named-in-replies)). The Claude Code plugin
+registers the hook; the companion reads what it records.
 
 ## Keys
 
@@ -363,6 +368,7 @@ does, and the action's name, which you use to remap it.
 | `_` | follow the agent's directory, or stop | `follow_agent` |
 | `zi` | jump to a recent folder | `jump` |
 | `go` | jump to a file edited outside | `jump_outside` |
+| `gr` | go to a line the agent named | `references` |
 | `e` | edit in a split below | `edit` |
 | `t` | shell in a split below | `shell` |
 | `gx` | open with the default app | `default_app` |

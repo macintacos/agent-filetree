@@ -27,6 +27,7 @@ navigate_up = ["-"]
 follow_agent = ["_"]
 jump = ["zi"]
 jump_outside = ["go"]
+references = ["gr"]
 edit = ["e"]
 shell = ["t"]
 default_app = ["gx"]
@@ -201,6 +202,7 @@ default keys; [keys.md](keys.md) lists them under the `?` palette's groups:
 | `follow_agent` | `_` | roots the tree at the agent's directory and follows it from there, or stops following it; the footer says which; does nothing while no session shows; see [Following the agent's directory](#following-the-agents-directory) |
 | `jump` | `zi` | opens the jump picker, a palette that lists up to 10 recent folders and filters them as you type; `<CR>` roots the tree at the one under the cursor; see [Jumping to a recent folder](#jumping-to-a-recent-folder) |
 | `jump_outside` | `go` | opens the jump picker on the files the session's edits wrote outside its project, newest first, and filters them as you type; `<CR>` roots the tree at the folder of the one under the cursor, with the cursor on the file; see [Edits outside the project](#edits-outside-the-project) |
+| `references` | `gr` | opens the jump picker on the lines the agent's replies named as `file:line`, newest reply first, and filters them as you type; `<CR>` opens the preview at the one under the cursor; see [keys.md § Lines named in replies](keys.md#lines-named-in-replies) |
 | `edit` | `e` | opens the node under the cursor in `editor.command`, in a Rex split below the companion, at the preview cursor's line while the preview holds the keys on that file, or at the line of the content-search hit `<CR>` just showed; outside Rex it does nothing and logs why |
 | `shell` | `t` | opens a shell in a Rex split below the companion, in the folder under the cursor; on a file or a link, in the folder holding it; outside Rex it does nothing and logs why |
 | `default_app` | `gx` | opens the node under the cursor with the system's default app: `open` on macOS, `xdg-open` on Linux |
@@ -353,12 +355,13 @@ or a name search is open or kept. When the agent moves several times meanwhile, 
 goes only to the last directory. A move keeps the folders you had open, and the cursor on
 its file or the nearest folder above it that the tree still shows.
 
-When you pick a root yourself, with `-`, `zi` or `go`, the tree stops following the agent
-and stays at your root. Press `_` to take the tree to the agent's directory at once and
-follow the agent again. While the tree follows the agent, `_` stops it and leaves the tree
-where it is. The footer says `not following the agent` when you stop it, and
-`following the agent` when `_` resumes it. Switching to another session, other than one of
-its subagents', also makes the tree follow again, without a footer message.
+When you pick a root yourself, with `-`, `zi`, `go`, or `gr` on a file outside the root,
+the tree stops following the agent and stays at your root. Press `_` to take the tree to
+the agent's directory at once and follow the agent again. While the tree follows the
+agent, `_` stops it and leaves the tree where it is. The footer says
+`not following the agent` when you stop it, and `following the agent` when `_` resumes it.
+Switching to another session, other than one of its subagents', also makes the tree follow
+again, without a footer message.
 
 While no session shows, on OpenCode's home screen or after a session ends, the tree stays
 where it is and `_` does nothing. When a session shows again, even the same one, the tree

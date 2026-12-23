@@ -23,6 +23,7 @@ mod palette;
 mod preview;
 mod prompt;
 mod prompted;
+mod references;
 mod search;
 mod shimmer;
 mod sort;
@@ -143,6 +144,7 @@ pub struct App {
     agent_directory: Option<agent_directory::AgentDirectory>,
     /// The shown session's newest prompt that named files, until the next `App::advance`.
     prompted: Option<Prompted>,
+    references: references::References,
     git_requested: bool,
     /// `Some` only while the root is in a repo.
     repo: Option<RepoView>,
@@ -219,6 +221,7 @@ impl App {
             session: None,
             agent_directory: None,
             prompted: None,
+            references: references::References::default(),
             git_requested: true,
             repo: None,
             context_job: None,
@@ -1093,6 +1096,12 @@ mod tests {
             "jump_outside",
             "",
             "go",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 jump",
+        ),
+        (
+            "references",
+            "",
+            "gr",
             "Redraw agent-filetree cursor=0 .git offset=0 rows=17 jump",
         ),
         (

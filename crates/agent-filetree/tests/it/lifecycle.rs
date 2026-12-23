@@ -1,6 +1,7 @@
 use std::env;
 use std::fs::{self, File};
 use std::io::{PipeReader, PipeWriter, Read, Write};
+use std::num::NonZeroUsize;
 use std::os::fd::AsFd;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -17,7 +18,7 @@ use nix::unistd::Pid;
 use tempfile::TempDir;
 
 use agent_filetree::claude::{self, SessionId};
-use agent_filetree_core::{Activity, Prompted, channel_paths};
+use agent_filetree_core::{Activity, Prompted, Reference, Replied, channel_paths};
 
 use crate::support::{FakeOpenCode, FakeReporter, assert_secret_absent, fixture_repo, git};
 
@@ -1178,7 +1179,7 @@ fn follows_the_panes_focus() {
 }
 
 #[test]
-fn reveals_the_file_an_opencode_prompt_names_without_logging_the_prompt() {
+fn shows_the_files_an_opencode_prompt_and_reply_name_without_logging_either() {
     let server = FakeOpenCode::start("password", b"");
     let dir = tempfile::tempdir().unwrap();
     let service_file = dir.path().join("service.json");
@@ -1196,9 +1197,10 @@ fn reveals_the_file_an_opencode_prompt_names_without_logging_the_prompt() {
         &[],
     );
     let sandbox = companion.sandbox.path().canonicalize().unwrap();
-    let named = sandbox.join("followed-root/closed/NAMED_MARK.txt");
-    fs::create_dir_all(named.parent().unwrap()).unwrap();
-    fs::write(&named, "").unwrap();
+    let closed = sandbox.join("followed-root/closed");
+    fs::create_dir_all(&closed).unwrap();
+    fs::write(closed.join("NAMED_MARK.txt"), "").unwrap();
+    fs::write(closed.join("REPLY_MARK.txt"), "").unwrap();
     let paths = channel_paths(&sandbox.join("state/agent-filetree"), "test-pane").unwrap();
     let reporter = FakeReporter::bind(&paths.socket);
     let focus = serde_json::json!({
@@ -1226,9 +1228,22 @@ fn reveals_the_file_an_opencode_prompt_names_without_logging_the_prompt() {
     shown["sessionId"] = "ses_new".into();
     shown["rootSessionId"] = "ses_new".into();
     reporter.publish(&shown.to_string());
-
     companion.wait_for("NAMED_MARK.txt");
-    companion.press(b"q");
+
+    let reply = serde_json::json!({
+        "created": 2,
+        "type": "session.text.ended",
+        "data": {
+            "sessionID": "ses_new",
+            "text": "sentinel-reply closed/REPLY_MARK.txt:7 sentinel-gone.rs:8",
+        },
+    });
+    server.push(&reply.to_string());
+    companion.wait_for_log("followed replies", LIMIT);
+    companion.press(b"gr");
+    companion.wait_for("REPLY_MARK.txt:7");
+    // Backspace on the empty filter closes the picker.
+    companion.press(b"\x7fq");
     assert!(companion.wait_for_exit(LIMIT).success());
     let log = companion.log();
     assert!(log.contains("followed prompts"), "{log}");
@@ -1439,4 +1454,36 @@ fn follows_a_live_claude_code_session() {
 
     fs::write(ready, "").unwrap();
     companion.wait_for_log("folded activity", Duration::from_secs(120));
+}
+
+#[test]
+fn lists_the_line_a_claude_code_reply_names() {
+    let mut companion = Companion::start(&["--pane", "test-pane", "--log-level", "debug"], &[]);
+    let sandbox = companion.sandbox.path().canonicalize().unwrap();
+    let followed = sandbox.join("followed-root");
+    fs::create_dir(&followed).unwrap();
+    let named = followed.join("NAMED_MARK.txt");
+    fs::write(&named, "").unwrap();
+    let state = sandbox.join("state/agent-filetree");
+    let session = "0123abcd-5678-4ef0-9abc-def012345678";
+    focus_claude_pane(&state, session, &followed);
+    companion.wait_for("followed-root");
+
+    let replied = Replied {
+        at: 1,
+        references: vec![Reference {
+            path: named,
+            line: NonZeroUsize::new(12).unwrap(),
+        }],
+    };
+    claude::append(
+        &state.join("claude"),
+        &SessionId::try_from(session.to_owned()).unwrap(),
+        &[replied.into()],
+    )
+    .unwrap();
+    companion.wait_for_log("followed replies", LIMIT);
+    companion.press(b"gr");
+
+    companion.wait_for("NAMED_MARK.txt:12");
 }

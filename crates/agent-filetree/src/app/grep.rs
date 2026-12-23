@@ -240,9 +240,9 @@ impl App {
         };
         let (path, line) = (hit.path.clone(), hit.line);
 
-        match self.tree.reveal(&path, fs) {
-            Ok(Some(_)) => {}
-            Ok(None) => {
+        match self.open_at(&path, line, fs) {
+            Ok(true) => {}
+            Ok(false) => {
                 tracing::warn!(path = %path.display(), "a hit is not in the tree");
                 return Flow::Continue;
             }
@@ -251,8 +251,6 @@ impl App {
                 return Flow::Continue;
             }
         }
-        self.refresh_rows(self.tree.find(&path));
-        self.show_in_preview(path, Some(line));
         self.clear_grep();
 
         Flow::Redraw

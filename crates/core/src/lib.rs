@@ -1,8 +1,8 @@
 //! The agent-agnostic model, built from the normalized events it consumes: Activity, Gap and
 //! turn ends from each agent's adapter, and Focus from each agent's reporter. It also defines
-//! the record of the files a prompt named, which its store ignores, and the guard file the
-//! companion writes and the guards plugin reads. Its store folds Activity into each session
-//! family's badges, feed and touches.
+//! the records of the files a prompt named and the lines a reply named, which its store ignores,
+//! and the guard file the companion writes and the guards plugin reads. Its store folds Activity
+//! into each session family's badges, feed and touches.
 //!
 //! It depends on no async runtime, filesystem-watching, network or terminal crate.
 
@@ -12,7 +12,8 @@ mod guard;
 mod store;
 
 pub use activity::{
-    Activity, Agent, Gap, GitAction, Kind, Phase, Prompted, SessionLine, TurnEnded, WriteKind,
+    Activity, Agent, Gap, GitAction, Kind, Phase, Prompted, Reference, Replied, SessionLine,
+    TurnEnded, WriteKind,
 };
 pub use focus::{ChannelPaths, Focus, MAX_SOCKET_PATH_BYTES, Multiplexer, Source, channel_paths};
 pub use guard::{GuardFile, GuardPath, repo_key};

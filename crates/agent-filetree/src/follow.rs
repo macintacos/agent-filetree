@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use agent_filetree_core::{Activity, Agent, Focus, Gap, Prompted};
+use agent_filetree_core::{Activity, Agent, Focus, Gap, Prompted, Replied};
 use futures_util::future::BoxFuture;
 use tokio::sync::mpsc::{self, error::SendError};
 use tokio::task::{JoinSet, spawn_blocking};
@@ -14,6 +14,10 @@ use crate::commits;
 /// The most calls a family's history load keeps: [`crate::opencode::fetch_backfill`], or
 /// the Claude Code attach.
 pub const BACKFILL_CAP: usize = 2_000;
+
+/// How many references the companion lists for a family, so an `OpenCode` Backfill stops looking
+/// files up once it has found as many.
+pub const REFERENCE_CAP: usize = 200;
 
 /// `target` with its directory canonical, when it resolves: `--root` is canonical, and macOS
 /// spells /private/var as /var.
@@ -164,6 +168,9 @@ pub enum Followed {
         root: String,
         prompts: Vec<Prompted>,
     },
+    /// The lines the root session's replies named as `file:line`, one entry per reply that named
+    /// any; a subagent's reply goes to the agent, so it never counts.
+    Replies { root: String, replies: Vec<Replied> },
     /// A commit's files could not be read.
     GitRescan,
     /// The followed family's history load, `OpenCode`'s Backfill or Claude Code's attach,

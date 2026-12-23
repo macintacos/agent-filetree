@@ -1,11 +1,14 @@
-//! The jump picker: recent folders under `zi`, or files edited outside the project under `go`,
-//! which typing filters and whose pick re-roots the tree.
+//! The jump picker, which typing filters: recent folders under `zi` or files edited outside the
+//! project under `go`, whose pick re-roots the tree, or lines the agent's replies named under
+//! `gr`, whose pick opens the preview there.
 
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
 use agent_filetree::keymap::Action;
 use agent_filetree::recent::{Place, Ranking, RecentJob};
 use agent_filetree::tree::Fs;
+use agent_filetree_core::Reference;
 use crossterm::event::KeyEvent;
 
 use super::palette::List;
@@ -25,8 +28,14 @@ const JUMP_OUTSIDE: Action = Action {
     group: "Tree",
     description: "jump to a file edited outside",
 };
+const REFERENCES: Action = Action {
+    name: "references",
+    default_keys: &["gr"],
+    group: "Tree",
+    description: "go to a line the agent named",
+};
 /// The key actions this module performs.
-pub(super) const ACTIONS: &[&Action] = &[&JUMP, &JUMP_OUTSIDE];
+pub(super) const ACTIONS: &[&Action] = &[&JUMP, &JUMP_OUTSIDE, &REFERENCES];
 
 /// What the open picker offers.
 #[derive(Debug, PartialEq, Eq)]
@@ -35,6 +44,8 @@ pub enum Offer {
     Ranking,
     RecentFolders(Vec<Place>),
     OutsideFiles(Vec<Place>),
+    /// Lines the agent's replies named.
+    References(Vec<Place>),
 }
 
 /// The open picker: what it offers, its filter line, which always has focus, and the view over
@@ -77,7 +88,9 @@ impl Jump {
     pub fn matching(&self) -> impl Iterator<Item = &Place> {
         let places: &[Place] = match &self.offer {
             Offer::Ranking => &[],
-            Offer::RecentFolders(places) | Offer::OutsideFiles(places) => places,
+            Offer::RecentFolders(places)
+            | Offer::OutsideFiles(places)
+            | Offer::References(places) => places,
         };
 
         places
@@ -117,6 +130,26 @@ impl App {
         std::mem::take(&mut self.recent_jobs)
     }
 
+    /// The lines the shown session's replies named, newest reply first.
+    fn reference_places(&self) -> Vec<Place> {
+        let Some(root) = self.store.shown_root() else {
+            return Vec::new();
+        };
+
+        self.references
+            .listed(root)
+            .map(|Reference { path, line }| {
+                let relative = self.tree.relative(path);
+                let shown = relative.as_deref().unwrap_or(path);
+                Place {
+                    path: path.clone(),
+                    line: Some(*line),
+                    label: format!("{}:{line}", shown.display()),
+                }
+            })
+            .collect()
+    }
+
     /// The files the shown family's edits wrote outside its project, newest first.
     fn outside_places(&self) -> Vec<Place> {
         let written = self
@@ -128,6 +161,7 @@ impl App {
             .into_iter()
             .map(|path| Place {
                 path: path.to_path_buf(),
+                line: None,
                 label: path.display().to_string(),
             })
             .collect()
@@ -135,7 +169,7 @@ impl App {
 }
 
 /// Opens the picker when `action` is one of this module's: recent folders still to be ranked, or
-/// the files written outside so far.
+/// the files written outside or the lines named in replies so far.
 pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
     if action == &JUMP {
         app.jump = Some(Jump::new(Offer::Ranking));
@@ -144,6 +178,8 @@ pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
         });
     } else if action == &JUMP_OUTSIDE {
         app.jump = Some(Jump::new(Offer::OutsideFiles(app.outside_places())));
+    } else if action == &REFERENCES {
+        app.jump = Some(Jump::new(Offer::References(app.reference_places())));
     } else {
         return None;
     }
@@ -170,10 +206,12 @@ pub(super) fn type_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
             let Some(place) = jump.matching().nth(jump.cursor()) else {
                 return Flow::Continue;
             };
-            let path = place.path.clone();
+            let (path, line) = (place.path.clone(), place.line);
             let is_file = matches!(jump.offer, Offer::OutsideFiles(_));
             app.jump = None;
-            if is_file {
+            if let Some(line) = line {
+                pick_reference(app, path, line, fs);
+            } else if is_file {
                 pick_file(app, &path, fs);
             } else {
                 pick_folder(app, path, fs);
@@ -202,16 +240,42 @@ fn pick_folder(app: &mut App, dir: PathBuf, fs: &impl Fs) {
     app.recent_jobs.push(RecentJob::Record(dir));
 }
 
-/// Re-roots at `file`'s folder with the cursor on `file`; on success stops following the agent,
-/// drops the old root's searches and returns the keys to the tree.
-fn pick_file(app: &mut App, file: &Path, fs: &impl Fs) {
+/// Re-roots at `file`'s folder with the cursor on `file` and returns true; on success stops
+/// following the agent, drops the old root's searches and returns the keys to the tree.
+fn pick_file(app: &mut App, file: &Path, fs: &impl Fs) -> bool {
     let Some(parent) = file.parent() else {
-        return;
+        return false;
     };
+    if !app.re_root(parent, Some(file), fs) {
+        return false;
+    }
 
-    if app.re_root(parent, Some(file), fs) {
-        app.claim_root();
-        app.clear_root_views();
+    app.claim_root();
+    app.clear_root_views();
+
+    true
+}
+
+/// Shows `file` in the preview at `line` with the tree's cursor on it and the keys in the tree,
+/// re-rooting at its folder when it is outside the root. A file under the root that is gone
+/// changes nothing.
+fn pick_reference(app: &mut App, file: PathBuf, line: NonZeroUsize, fs: &impl Fs) {
+    match app.open_at(&file, line, fs) {
+        Ok(true) => {
+            app.leave_feed();
+            app.leave_preview();
+        }
+        Ok(false) if app.tree.relative(&file).is_none() => {
+            if pick_file(app, &file, fs) {
+                app.show_in_preview(file, Some(line));
+            }
+        }
+        Ok(false) => {
+            tracing::warn!(path = %file.display(), "a referenced file is not in the tree");
+        }
+        Err(error) => {
+            tracing::warn!(path = %file.display(), %error, "listing a folder failed");
+        }
     }
 }
 
@@ -232,17 +296,21 @@ pub(super) fn ranked(app: &mut App, ranking: Ranking) -> Flow {
 
 #[cfg(test)]
 mod tests {
-    use agent_filetree_core::{Activity, Phase};
+    use agent_filetree::follow::Followed;
+    use agent_filetree_core::{Activity, Phase, Replied};
 
     use super::*;
     use crate::app::outside::tests::{app_in, edit, fold};
+    use crate::app::preview::tests::cursor_path;
+    use crate::app::references::tests::reference;
     use crate::app::tests::{app, app_with_config, feed};
-    use crate::app::{AppEvent, Region, flow_for_event};
+    use crate::app::{AppEvent, Notice, Region, flow_for_event};
     use crate::test_fs::{self, MemFs, ROOT};
 
     fn place(path: &str) -> Place {
         Place {
             path: PathBuf::from(path),
+            line: None,
             label: path.to_owned(),
         }
     }
@@ -631,6 +699,124 @@ mod tests {
         assert!(app.jump().is_none());
         assert_eq!(app.root(), Path::new(ROOT));
         assert!(app.search().is_active());
+    }
+
+    /// An app showing `ses_a`, whose agent named `lines` in one reply.
+    fn app_told(lines: &[(&str, usize)], fs: &MemFs) -> App {
+        let mut app = app_in(ROOT, fs);
+        let replied = Replied {
+            at: 1,
+            references: lines
+                .iter()
+                .map(|&(path, line)| reference(path, line))
+                .collect(),
+        };
+        let followed = Followed::Replies {
+            root: "ses_a".to_owned(),
+            replies: vec![replied],
+        };
+        flow_for_event(&mut app, AppEvent::Followed(followed), fs);
+        app
+    }
+
+    const LIB: &str = "/work/agent-filetree/crates/core/lib.rs";
+
+    /// The file the preview shows and the line it was opened at.
+    fn previewed(app: &App) -> Option<(&Path, usize)> {
+        let path = app.preview_path()?;
+        Some((path, app.preview_line(path)?.get()))
+    }
+
+    #[test]
+    fn gr_lists_the_named_lines_by_their_path_under_the_root() {
+        let fs = elsewhere_fs();
+        let mut app = app_told(&[(LIB, 12), (NOTES, 3)], &fs);
+
+        let flow = feed(&mut app, "gr", &fs);
+
+        assert_eq!(flow, Flow::Redraw);
+        let labels: Vec<&str> = app
+            .jump()
+            .unwrap()
+            .matching()
+            .map(|place| place.label.as_str())
+            .collect();
+        assert_eq!(labels, ["crates/core/lib.rs:12", "/elsewhere/notes.md:3"]);
+    }
+
+    #[test]
+    fn typing_filters_the_references_by_path_and_line() {
+        let fs = elsewhere_fs();
+        let mut app = app_told(&[(LIB, 12), (LIB, 345), (NOTES, 3)], &fs);
+
+        for (filter, found) in [("lib", 2), (":34", 1), ("rs:12", 1), ("notes.md:3", 1)] {
+            feed(&mut app, &format!("gr{filter}"), &fs);
+            assert_eq!(matched(&app).len(), found, "{filter}");
+            feed(&mut app, "<Esc><Esc>", &fs);
+        }
+    }
+
+    #[test]
+    fn enter_on_a_reference_reveals_its_file_and_previews_the_line() {
+        let fs = test_fs::fixture_fs();
+        // Folders closed, from the tree, the feed, inspect and the preview.
+        for keys in ["zM", "zM<C-w>j", "zM<C-w>j<Space>", "zMP<Tab>"] {
+            let mut app = app_told(&[(LIB, 12)], &fs);
+            fold(&mut app, edit("1", LIB, Phase::Succeeded), &fs);
+            feed(&mut app, keys, &fs);
+
+            let flow = feed(&mut app, "gr<CR>", &fs);
+
+            assert_eq!(flow, Flow::Redraw, "{keys}");
+            assert!(app.jump().is_none(), "{keys}");
+            assert_eq!(cursor_path(&app), Path::new(LIB), "{keys}");
+            assert_eq!(previewed(&app), Some((Path::new(LIB), 12)), "{keys}");
+            assert_eq!(app.active_region(), Region::Tree, "{keys}");
+            assert!(!app.is_feed_active(), "{keys}");
+            assert!(app.inspected().is_none(), "{keys}");
+            assert_eq!(app.root(), Path::new(ROOT), "{keys}");
+        }
+    }
+
+    #[test]
+    fn enter_on_a_reference_outside_the_root_re_roots_at_its_folder() {
+        let fs = elsewhere_fs();
+        let mut app = app_told(&[(NOTES, 3)], &fs);
+
+        feed(&mut app, "gr<CR>", &fs);
+
+        assert_eq!(app.root(), Path::new("/elsewhere"));
+        assert_eq!(cursor_path(&app), Path::new(NOTES));
+        assert_eq!(previewed(&app), Some((Path::new(NOTES), 3)));
+        assert_eq!(app.notice, Some(Notice::FollowAgent(false)));
+    }
+
+    #[test]
+    fn enter_on_a_reference_to_a_deleted_file_keeps_the_root() {
+        let fs = test_fs::fixture_fs();
+        let gone = format!("{ROOT}/crates/gone.rs");
+        let mut app = app_told(&[(&gone, 3)], &fs);
+        feed(&mut app, "3j", &fs);
+        let cursor = cursor_path(&app);
+
+        feed(&mut app, "gr<CR>", &fs);
+
+        assert!(app.jump().is_none());
+        assert_eq!(app.root(), Path::new(ROOT));
+        assert_eq!(cursor_path(&app), cursor);
+        assert!(!app.is_preview_visible());
+    }
+
+    #[test]
+    fn enter_on_a_reference_whose_folder_is_gone_keeps_the_tree() {
+        let mut fs = test_fs::fixture_fs();
+        fs.links.insert("/gone".into(), None);
+        let mut app = app_told(&[("/gone/a.md", 3)], &fs);
+
+        feed(&mut app, "gr<CR>", &fs);
+
+        assert_eq!(app.root(), Path::new(ROOT));
+        assert!(!app.is_preview_visible());
     }
 
     #[test]

@@ -2087,6 +2087,7 @@ mod tests {
             folders: (0..10)
                 .map(|n| Place {
                     path: PathBuf::from(format!("/work/{n}")),
+                    line: None,
                     label: format!("/work/{n}"),
                 })
                 .collect(),

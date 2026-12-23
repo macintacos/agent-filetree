@@ -1,11 +1,11 @@
-//! What the user typed, read from the event stream for the files it names.
+//! What the user typed and the agent replied, read for the files they name.
 
 use std::path::Path;
 
-use agent_filetree_core::Prompted;
+use agent_filetree_core::{Prompted, Replied};
 use serde_json::Value;
 
-use crate::mentions::{locate, mentioned, prompt_paths};
+use crate::mentions::{locate, mentioned, prompt_paths, references};
 
 /// A prompt the user sent. It has no `Debug`, so its text can't reach a log.
 pub(super) struct Prompt {
@@ -64,24 +64,67 @@ impl Prompt {
     }
 }
 
+/// A stretch of text the agent wrote in a reply. It has no `Debug`, so its text can't reach a
+/// log.
+pub(super) struct Reply {
+    pub session: String,
+    /// When the agent wrote it, in epoch milliseconds.
+    pub at: u64,
+    pub text: String,
+}
+
+impl Reply {
+    /// The reply text `event` carries, once the agent has finished it; `None` for any other
+    /// event.
+    pub fn from_event(event: &Value) -> Option<Self> {
+        if event["type"] != "session.text.ended" {
+            return None;
+        }
+        let data = &event["data"];
+
+        Some(Self {
+            session: data["sessionID"].as_str()?.to_owned(),
+            at: event["created"].as_u64()?,
+            text: data["text"].as_str()?.to_owned(),
+        })
+    }
+
+    /// The lines it names, relative files under `directory`; `None` when `is_file` accepts none.
+    pub fn replied(&self, directory: &Path, is_file: fn(&Path) -> bool) -> Option<Replied> {
+        let references = references(&self.text, |path| locate(path, &[directory], is_file));
+
+        (!references.is_empty()).then_some(Replied {
+            at: self.at,
+            references,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroUsize;
     use std::path::PathBuf;
 
+    use agent_filetree_core::Reference;
     use serde_json::json;
 
     use super::*;
 
     const TOOL_TURN: &str = include_str!("../../../../tests/fixtures/opencode/tool-turn.sse");
 
-    /// The recorded prompt event with `payload` in place of its own.
-    fn prompt_event(payload: &Value) -> Value {
-        let mut event: Value = TOOL_TURN
+    /// The first recorded event of type `kind`.
+    fn recorded(kind: &str) -> Value {
+        TOOL_TURN
             .lines()
             .filter_map(|line| line.strip_prefix("data: "))
             .map(|data| serde_json::from_str(data).unwrap())
-            .find(|event: &Value| event["type"] == "session.inbox.enqueued")
-            .unwrap();
+            .find(|event: &Value| event["type"] == kind)
+            .unwrap()
+    }
+
+    /// The recorded prompt event with `payload` in place of its own.
+    fn prompt_event(payload: &Value) -> Value {
+        let mut event = recorded("session.inbox.enqueued");
         event["data"]["item"]["payload"] = payload.clone();
         event
     }
@@ -168,5 +211,38 @@ mod tests {
         let mut other = user;
         other["type"] = json!("session.inbox.removed");
         assert!(Prompt::from_event(&other).is_none());
+    }
+
+    #[test]
+    fn a_recorded_reply_names_its_lines() {
+        let mut event = recorded("session.text.ended");
+        event["data"]["text"] = json!("Fixed in `a.rs:12`, see /x/b.rs:3 and gone.rs:4.");
+
+        let reply = Reply::from_event(&event).unwrap();
+        let replied = reply.replied(Path::new("/w"), |path| {
+            ["/w/a.rs", "/x/b.rs"].map(Path::new).contains(&path)
+        });
+
+        assert_eq!(reply.session, "ses_db225e4beffevm305I0GqXDDD4");
+        let reference = |path: &str, line| Reference {
+            path: path.into(),
+            line: NonZeroUsize::new(line).unwrap(),
+        };
+        assert_eq!(
+            replied,
+            Some(Replied {
+                at: 1_796_602_472_031,
+                references: vec![reference("/w/a.rs", 12), reference("/x/b.rs", 3)],
+            })
+        );
+        assert_eq!(reply.replied(Path::new("/w"), |_| false), None);
+    }
+
+    #[test]
+    fn an_event_other_than_finished_text_is_no_reply() {
+        let mut event = recorded("session.text.ended");
+        event["type"] = json!("session.reasoning.ended");
+
+        assert!(Reply::from_event(&event).is_none());
     }
 }

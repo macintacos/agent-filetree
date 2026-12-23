@@ -1,12 +1,13 @@
 use std::assert_matches;
 use std::collections::HashMap;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use agent_filetree::focus::{PaneChannel, follow_pane};
 use agent_filetree::follow::{ConnectionState, Followed, SessionIds, Target};
 use agent_filetree::opencode::{BACKFILL_CAP, Follow, FollowConfig, StreamLimits, follow_session};
-use agent_filetree_core::{Agent, Focus, Gap, Prompted, channel_paths};
+use agent_filetree_core::{Agent, Focus, Gap, Prompted, Reference, Replied, channel_paths};
 use serde_json::json;
 use tokio::sync::mpsc;
 use tokio::time::timeout;
@@ -426,6 +427,81 @@ async fn a_prompt_sent_before_its_session_shows_follows_the_target() {
     assert_eq!(
         next_but_connection(&mut run.out).await,
         prompts(10, &format!("{project}/a.rs"))
+    );
+}
+
+/// The event of the agent finishing `text` in a reply in `session` at `created`.
+fn text_ended(session: &str, text: &str, created: u64) -> String {
+    json!({
+        "created": created, "type": "session.text.ended",
+        "data": { "sessionID": session, "assistantMessageID": "msg_1", "ordinal": 0, "text": text },
+    })
+    .to_string()
+}
+
+/// The message for one reply in session `A`, made `at`, that named `line` of `path`.
+fn replies(at: u64, path: &str, line: usize) -> Followed {
+    Followed::Replies {
+        root: A.to_owned(),
+        replies: vec![Replied {
+            at,
+            references: vec![Reference {
+                path: PathBuf::from(path),
+                line: NonZeroUsize::new(line).unwrap(),
+            }],
+        }],
+    }
+}
+
+#[tokio::test]
+async fn a_root_sessions_reply_names_its_lines_and_a_subagents_does_not() {
+    let (_dir, _, project) = manual_root();
+    std::fs::write(format!("{project}/a.rs"), "").unwrap();
+    std::fs::create_dir(format!("{project}/folder")).unwrap();
+    let server = FakeOpenCode::start_with_routes(PASSWORD, b"", routes_in(&project));
+    let (_socket_dir, reporter, follow) = reporter();
+    let mut run = start(&server, follow, unreadable).await;
+    reporter.publish(&focus_line(Some(A), Some(A), &project));
+    next_target(&mut run.out).await;
+
+    server.push(&session_created(A_CHILD, Some(A), &project));
+    server.push(&text_ended(A_CHILD, "a.rs:1", 10));
+    server.push(&text_ended(A, "folder:2 and missing.rs:2", 20));
+    server.push(&text_ended(A, "Look at `a.rs:3`.", 30));
+
+    assert_eq!(
+        next_but_connection(&mut run.out).await,
+        replies(30, &format!("{project}/a.rs"), 3)
+    );
+}
+
+#[tokio::test]
+async fn a_familys_earlier_replies_follow_its_earlier_calls() {
+    let (_dir, _, project) = manual_root();
+    std::fs::write(format!("{project}/a.rs"), "").unwrap();
+    let mut routes = routes_in(&project);
+    let message = json!({
+        "type": "assistant", "time": { "created": 7 },
+        "content": [{ "type": "text", "text": "see a.rs:3" }, settled("call_old", 8)],
+    });
+    routes.insert(
+        messages_path(A),
+        json!({ "data": [message], "cursor": {} }).to_string(),
+    );
+    let server = FakeOpenCode::start_with_routes(PASSWORD, b"", routes);
+    let (_socket_dir, reporter, follow) = reporter();
+    let mut run = start(&server, follow, unreadable).await;
+
+    reporter.publish(&focus_line(Some(A), Some(A), &project));
+    next_target(&mut run.out).await;
+
+    assert_eq!(
+        calls(&activity_until(&mut run.out, "call_old").await),
+        ["call_old"]
+    );
+    assert_eq!(
+        next_but_connection(&mut run.out).await,
+        replies(7, &format!("{project}/a.rs"), 3)
     );
 }
 

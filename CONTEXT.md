@@ -23,12 +23,16 @@ to have ended. _Avoid_: Turn boundary, stop
 **Mention**: A file the user named with `@` in a prompt to the root session, which the
 tree reveals and puts its cursor on. _Avoid_: Attachment, reference
 
-**Adapter**: The per-agent code that turns one agent's events into Activity, Gap and Turn
-end for the core, and its prompts into the files they mention. Focus comes from the
-agent's Reporter instead. _Avoid_: Driver, integration, connector
+**Reference**: A line of an existing file that the agent named as `file:line` in a reply
+in the root session, which `gr` lists. _Avoid_: Link, citation, mention
 
-**Backfill**: A session family's earlier tool calls, loaded when the companion focuses the
-family and folded before its live Activity. _Avoid_: History, replay
+**Adapter**: The per-agent code that turns one agent's events into Activity, Gap and Turn
+end for the core, its prompts into Mentions, and its replies into References. Focus comes
+from the agent's Reporter instead. _Avoid_: Driver, integration, connector
+
+**Backfill**: A session family's earlier tool calls and its root session's earlier
+References, loaded when the companion focuses the family. The calls are folded before its
+live Activity. _Avoid_: History, replay
 
 ### Sessions
 
@@ -62,9 +66,9 @@ starts working. _Avoid_: standalone mode
 URL, version and password, which the companion reads to find it. _Avoid_: Registration
 file, config file
 
-**Session file**: The JSONL file of one Claude Code session's Activity, turn ends and
-Mentions, at `<state>/agent-filetree/claude/<session_id>.jsonl`, which the hook appends to
-and the Claude Code follower reads. _Avoid_: Session log, activity file
+**Session file**: The JSONL file of one Claude Code session's Activity, turn ends,
+Mentions and References, at `<state>/agent-filetree/claude/<session_id>.jsonl`, which the
+hook appends to and the Claude Code follower reads. _Avoid_: Session log, activity file
 
 **Connection state**: Whether the companion hears the agent: for OpenCode, connected,
 reconnecting or no service; for Claude Code, following the session file, or waiting while
@@ -219,8 +223,9 @@ remap it. _Avoid_: Command, shortcut
 
 **Palette**: A list under the branch row with a filter line and a cursor, which runs the
 row it picks. The `?` palette lists every key action, the `g/` palette lists a content
-search's hits, and the jump picker lists recent folders under `zi` or the files of outside
-writes under `go`. _Avoid_: Help overlay, cheat sheet, help screen
+search's hits, and the jump picker lists recent folders under `zi`, the files of outside
+writes under `go`, or References under `gr`. _Avoid_: Help overlay, cheat sheet, help
+screen
 
 **Launch**: Opening the node under the cursor outside the companion: in the editor or a
 shell in a Rex split below it, with the default app, or in Quick Look. _Avoid_: Open (the

@@ -7,7 +7,7 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use agent_filetree_core::{Activity, Focus, Prompted, SessionLine};
+use agent_filetree_core::{Activity, Focus, Prompted, Replied, SessionLine};
 use tokio::sync::mpsc::{self, error::SendError};
 use tokio::task::spawn_blocking;
 use tokio::time::MissedTickBehavior;
@@ -40,7 +40,9 @@ type Sent = Result<(), SendError<Followed>>;
 /// Follows the session the Focus names, tailing its session file, until `out` or the Focus
 /// closes. Sends `Target` per Focus, `Connection(Tailing | NoSessionFile)` on change, each
 /// read's Activity sorted by `at`, then one `TurnEnds` holding the turn ends it read, if any,
-/// one `Prompts` holding the files its prompts named, if any, and `Truncated` after a capped attach. A Focus with no session drops the tail.
+/// one `Prompts` holding the files its prompts named, if any, one `Replies` holding the lines its
+/// replies named, if any, and `Truncated` after a capped attach. A Focus with no session drops
+/// the tail.
 pub async fn follow_session(config: FollowConfig, out: mpsc::Sender<Followed>) {
     Follower {
         config,
@@ -125,6 +127,10 @@ impl Follower {
             let (root, prompts) = (root.clone(), read.prompts);
             self.out.send(Followed::Prompts { root, prompts }).await?;
         }
+        if !read.replies.is_empty() {
+            let (root, replies) = (root.clone(), read.replies);
+            self.out.send(Followed::Replies { root, replies }).await?;
+        }
         if read.truncated {
             self.out.send(Followed::Truncated(root)).await?;
         }
@@ -175,6 +181,8 @@ struct Gained {
     turn_ends: Vec<u64>,
     /// The files each prompt named, in file order; the attach cap keeps them all.
     prompts: Vec<Prompted>,
+    /// The lines each reply named, in file order; the attach cap keeps them all.
+    replies: Vec<Replied>,
     /// Whether the attach cap dropped any call.
     truncated: bool,
 }
@@ -245,6 +253,7 @@ impl Tail {
             activity: mut batch,
             turn_ends,
             prompts,
+            replies,
         } = split(complete_lines(&mut self.partial, &chunk.bytes));
         let mut truncated = false;
         if !self.attached && !chunk.bytes.is_empty() {
@@ -257,6 +266,7 @@ impl Tail {
             batch,
             turn_ends,
             prompts,
+            replies,
             truncated,
         }
     }
@@ -323,6 +333,7 @@ struct Split {
     /// Each turn end's `at`.
     turn_ends: Vec<u64>,
     prompts: Vec<Prompted>,
+    replies: Vec<Replied>,
 }
 
 fn split(lines: Vec<SessionLine>) -> Split {
@@ -332,6 +343,7 @@ fn split(lines: Vec<SessionLine>) -> Split {
             SessionLine::Activity(one) => split.activity.push(*one),
             SessionLine::TurnEnded(end) => split.turn_ends.push(end.at),
             SessionLine::Prompted(prompted) => split.prompts.push(prompted),
+            SessionLine::Replied(replied) => split.replies.push(replied),
         }
     }
 
