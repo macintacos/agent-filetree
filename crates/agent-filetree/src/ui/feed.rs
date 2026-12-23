@@ -51,7 +51,7 @@ pub(super) struct LineContext<'a> {
 #[derive(Debug)]
 pub(super) struct FeedView<'a> {
     pub family: Option<&'a Family>,
-    /// Which lines are marked as outside edits, and which are hidden.
+    /// Which lines show, and which of them are marked as outside edits.
     pub outside: OutsideFilter<'a>,
     pub context: LineContext<'a>,
     /// Some while the feed holds the keys.
@@ -78,14 +78,15 @@ impl Widget for FeedView<'_> {
         } else {
             theme::MUTED
         };
-        let call_count = self.family.map_or(0, |family| family.feed.len());
         let lines: Vec<&FeedLine> = self
             .family
             .into_iter()
             .flat_map(|family| self.outside.shown_lines(&family.feed))
             .map(|(_, line)| line)
             .collect();
-        let hidden_count = call_count - lines.len();
+        let hidden_count = self
+            .family
+            .map_or(0, |family| self.outside.hidden_edits(&family.feed));
         let notes = TitleNotes {
             truncated: self.family.is_some_and(|family| family.truncated),
             hidden_edits: self.outside.hidden.then_some(hidden_count),
@@ -102,6 +103,8 @@ impl Widget for FeedView<'_> {
         if lines.is_empty() {
             let text = if hidden_count > 0 {
                 "Only outside edits, hidden"
+            } else if self.family.is_some_and(|family| !family.feed.is_empty()) {
+                "Only other kinds, hidden"
             } else {
                 "No activity yet"
             };
@@ -609,7 +612,7 @@ mod tests {
         FeedCursor, FeedView, LineContext, Rail, SubagentCalls, last_git_call, subagents, target,
         verb,
     };
-    use crate::app::OutsideFilter;
+    use crate::app::{ActivitySection, OutsideFilter};
     use crate::test_fs::{self, ROOT};
     use crate::ui::tests::van_helsing_band;
 
@@ -1463,10 +1466,22 @@ mod tests {
         hidden: bool,
         size: (u16, u16),
     ) -> Terminal<TestBackend> {
+        draw_listing(set, store, hidden, None, size)
+    }
+
+    /// Draws `store`'s feed with only the `activity` kinds listed, or every kind for `None`.
+    fn draw_listing(
+        set: GlyphSet,
+        store: &Store,
+        hidden: bool,
+        activity: Option<&ActivitySection>,
+        size: (u16, u16),
+    ) -> Terminal<TestBackend> {
         let files = outside_files();
         let outside = OutsideFilter {
             files: Some(&files),
             hidden,
+            activity,
         };
 
         draw_view(
@@ -1555,6 +1570,50 @@ mod tests {
         let text = terminal.backend().to_string();
         assert!(text.contains("1 outside edit hidden"), "{text}");
         assert!(text.contains("Only outside edits, hidden"), "{text}");
+    }
+
+    #[test]
+    fn an_empty_feed_says_whether_its_calls_are_outside_edits_or_other_kinds() {
+        let read = Activity {
+            paths: at("README.md"),
+            ..call("read", Kind::Read, Phase::Succeeded)
+        };
+        let outside = edit_of("/tmp/notes.md", 60);
+
+        for (calls, kinds, hidden, title, body) in [
+            (
+                vec![read.clone(), outside.clone()],
+                vec![Kind::Write],
+                true,
+                Some("1 outside edit hidden"),
+                "Only outside edits, hidden",
+            ),
+            (
+                vec![outside],
+                vec![Kind::Read],
+                true,
+                Some("0 outside edits hidden"),
+                "Only other kinds, hidden",
+            ),
+            (vec![read], vec![], false, None, "Only other kinds, hidden"),
+        ] {
+            let section = ActivitySection { kinds };
+
+            let terminal = draw_listing(
+                GlyphSet::Text,
+                &folded(&calls),
+                hidden,
+                Some(&section),
+                (64, 2),
+            );
+
+            let text = terminal.backend().to_string();
+            assert!(text.contains(body), "{section:?}: {text}");
+            match title {
+                Some(title) => assert!(text.contains(title), "{section:?}: {text}"),
+                None => assert!(!text.contains("outside"), "{section:?}: {text}"),
+            }
+        }
     }
 
     #[test]

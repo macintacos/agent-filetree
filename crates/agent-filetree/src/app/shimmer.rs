@@ -1,6 +1,7 @@
 //! The live activity on the tree: rows the agent is touching shimmer, reveal and scroll into
 //! view, and folders activity opened close again.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::num::NonZeroU64;
 use std::ops::Bound;
@@ -306,12 +307,13 @@ impl App {
     }
 
     /// The shown family's touches under the root that started within `FOLLOW_FOR` of `now`,
-    /// oldest first, whether or not the shimmer draws.
+    /// oldest first, whether or not the shimmer draws, less those `[activity] kinds` hides.
     fn recent(&self, now: SystemTime) -> Vec<(PathBuf, u64)> {
-        let mut recent: Vec<_> = self
-            .shown_family()
+        let touches = self.shown_touches();
+        let mut recent: Vec<_> = touches
+            .as_deref()
             .into_iter()
-            .flat_map(|family| in_root(&family.touches, self.root()))
+            .flat_map(|touches| in_root(touches, self.root()))
             .filter_map(|(path, row)| {
                 let at = row.iter().map(|touch| touch.at).max()?;
                 is_followed(at, now).then(|| (path.clone(), at))
@@ -330,7 +332,8 @@ impl App {
     /// Whether a shown touch under the root, other than one on the root itself, ripples at
     /// `now`.
     pub(super) fn any_lit(&self, now: SystemTime) -> bool {
-        self.touches().is_some_and(|touches| {
+        let touches = self.touches();
+        touches.as_deref().is_some_and(|touches| {
             in_root(touches, self.root())
                 // The root has no row to ripple.
                 .filter(|(path, _)| path.as_path() != self.root())
@@ -420,12 +423,12 @@ impl App {
         self.shimmer.cursor_followed |= self.view.cursor() != cursor_before;
     }
 
-    /// The shown family's touches by absolute path, while the shimmer is on.
-    pub fn touches(&self) -> Option<&BTreeMap<PathBuf, Vec<Touch>>> {
+    /// The touches [`App::shown_touches`] gives, while the shimmer is on.
+    pub fn touches(&self) -> Option<Cow<'_, BTreeMap<PathBuf, Vec<Touch>>>> {
         if !self.sections.shimmer.enabled {
             return None;
         }
-        self.shown_family().map(|family| &family.touches)
+        self.shown_touches()
     }
 }
 
@@ -985,6 +988,41 @@ pub(super) mod tests {
         Activity {
             phase: Phase::Succeeded,
             ..started_edit_of(file, at)
+        }
+    }
+
+    #[test]
+    fn only_a_call_of_a_listed_kind_opens_folders_scrolls_and_animates() {
+        let now = test_fs::now();
+        let writes = "[activity]\nkinds = [\"write\"]\n";
+        let still = format!("{writes}[shimmer]\nenabled = false\n");
+
+        for (config, activity, moves, animates) in [
+            (writes, read_of("docs/config.md", NOW_MS), false, false),
+            (&still, read_of("docs/config.md", NOW_MS), false, false),
+            (
+                writes,
+                started_edit_of("docs/config.md", NOW_MS),
+                true,
+                true,
+            ),
+            (
+                &still,
+                started_edit_of("docs/config.md", NOW_MS),
+                true,
+                false,
+            ),
+        ] {
+            let case = format!("{:?} under {config:?}", activity.kind);
+            let mut app = app_with_config(config);
+            app.set_viewport(5);
+            touch(&mut app, activity);
+
+            app.advance(now, &test_fs::fixture_fs());
+
+            assert_eq!(docs_expanded(&app), moves, "{case}");
+            assert_eq!(app.offset() > 0, moves, "{case}");
+            assert_eq!(app.is_animating(now), animates, "{case}");
         }
     }
 

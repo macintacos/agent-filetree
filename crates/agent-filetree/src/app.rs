@@ -1,5 +1,6 @@
 //! The companion's state and how inputs and events change the loop's course.
 
+mod activity;
 mod agent_directory;
 mod columns;
 mod context;
@@ -32,6 +33,7 @@ mod toggles;
 mod view;
 mod yank;
 
+pub use activity::ActivitySection;
 pub use columns::{ColumnChoice, TreeSection};
 pub use feed::{FEED_ONLY, Feed};
 pub use git::{BranchRowSection, RepoView};
@@ -97,6 +99,7 @@ pub struct Sections {
     pub keymap: Keymap,
     pub theme: Theme,
     pub tree: TreeSection,
+    pub activity: ActivitySection,
     pub feed: Feed,
     pub preview: agent_filetree::preview::Preview,
     pub editor: agent_filetree::launch::Editor,
@@ -465,7 +468,7 @@ impl App {
                     matches!(
                         file.badge,
                         Badge::Deleted | Badge::Committed | Badge::Pushed
-                    )
+                    ) && self.sections.activity.shows_badge(file.badge)
                 })
                 .map(|(path, _)| path.as_path())
         });

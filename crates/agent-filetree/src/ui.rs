@@ -181,6 +181,9 @@ fn line_context(app: &App, now: SystemTime) -> LineContext<'_> {
 /// Draws the tree in `area`, with the shown family's badges and shimmer, the root's guard locks and
 /// any denied edit's flash.
 fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
+    let badges = app.shown_badges();
+    let touches = app.touches();
+
     frame.render_widget(
         TreeView {
             tree: app.tree(),
@@ -192,12 +195,12 @@ fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
             matcher: app.search().matcher(),
             marks: app.marks(),
             repo: app.repo(),
-            badges: app.shown_family().map(|family| &family.badges),
+            badges: badges.as_deref(),
             columns: app.columns(),
             long_file_lines: app.long_file_lines(),
             guards: app.guards(),
             flash: app.flashed(now),
-            touches: app.touches(),
+            touches: touches.as_deref(),
             band: app.cursor_band(),
         },
         area,
@@ -1554,6 +1557,39 @@ mod tests {
 
         follow(&mut app, session(Some("ses_a")));
         assert!(readme_row(&mut app).ends_with('E'));
+    }
+
+    #[test]
+    fn an_unlisted_kinds_badges_and_ghost_rows_stay_off_the_tree() {
+        let write = |id: &str, name: &str, write_kind| Activity {
+            paths: vec![Path::new(test_fs::ROOT).join(name)],
+            write_kind: Some(write_kind),
+            at: AT,
+            ..test_fs::activity(id, Kind::Write, Phase::Succeeded)
+        };
+
+        for (config, shown) in [("", true), ("[activity]\nkinds = [\"read\"]\n", false)] {
+            let mut app = app_with_config(test_fs::fixture(), config);
+            let calls = Followed::Activity(vec![
+                write("1", "README.md", agent_filetree_core::WriteKind::Modified),
+                write("2", "gone.rs", agent_filetree_core::WriteKind::Deleted),
+            ]);
+            for followed in [session(Some("ses_a")), calls] {
+                flow_for_event(
+                    &mut app,
+                    AppEvent::Followed(followed),
+                    &test_fs::fixture_fs(),
+                );
+            }
+
+            let row = readme_row(&mut app);
+            assert_eq!(row.ends_with('E'), shown, "{config:?}: {row:?}");
+            let has_ghost = app
+                .rows()
+                .iter()
+                .any(|row| app.tree().path(row.id).ends_with("gone.rs"));
+            assert_eq!(has_ghost, shown, "{config:?}");
+        }
     }
 
     #[test]

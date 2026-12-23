@@ -83,6 +83,9 @@ long_file_lines = 500
 show_dotfiles = true
 ignore = []
 
+[activity]
+kinds = ["read", "write", "search", "shell", "git", "other"]
+
 [feed]
 height = 5
 
@@ -121,6 +124,7 @@ command = "nvim"
 | `tree.long_file_lines` | `500` | a whole number above 0, or `"off"`; a file with more lines than the number shows its line count in red, but folders and git-ignored files never do; it needs the `lines` column, so no red shows when `tree.columns` leaves `lines` out, `I` hides it, or the pane is too narrow for it | `src/app/columns.rs` |
 | `tree.show_dotfiles` | `true` | `true`, `false` (the companion starts with every file and folder whose name starts with a dot hidden); `H` shows or hides them until the companion quits; hiding removes rows only, so a folder's size, line count, git status and touched glyph still count what is hidden inside it | `src/app/columns.rs` |
 | `tree.ignore` | `[]` | a list of file and folder names to hide, such as `["node_modules", "vendor"]`; a name matches exactly, at any depth, with no wildcards, and can't be empty or hold a `/`; `H` doesn't show them; as with dotfiles, only the rows go | `src/app/columns.rs` |
+| `activity.kinds` | all six | a list of the kinds of call the feed and the tree show: any of `read`, `write`, `search`, `shell`, `git`, `other`, in any order; `[]` shows none; see [Activity kinds](#activity-kinds) | `src/app/activity.rs` |
 | `feed.height` | `5` | a whole number of the feed's rows, its title rule included, at least 1 | `src/app/feed.rs` |
 | `shimmer.enabled` | `true` | `true`, `false` | `src/app/shimmer.rs` |
 | `auto_collapse.enabled` | `false` | `true`, `false` | `src/app/shimmer.rs` |
@@ -439,6 +443,35 @@ turn ends, or two minutes after it started, whichever comes first. A folder you 
 closed or toggled with a fold key or a click is never closed for you, and neither is one
 holding the cursor when its time comes. `zA` turns auto-collapse on or off until the
 companion quits, and forgets the folders that activity opened so far.
+
+## Activity kinds
+
+`[activity] kinds` lists the kinds of call the feed and the tree show. Every kind shows by
+default. To follow only what the agent changes, list `write` alone:
+
+```toml
+[activity]
+kinds = ["write"]
+```
+
+| Kind | Calls | Badges |
+| --- | --- | --- |
+| `read` | reading a file | read |
+| `write` | edits, writes and patches, and shell commands that change or commit a file | edited, created, deleted, committed, pushed |
+| `search` | searches of names or contents | none |
+| `shell` | shell commands that don't run `git` or `gh` | none |
+| `git` | shell commands that run `git` or `gh` | committed, pushed |
+| `other` | every other tool, such as a subagent or a to-do list | none |
+
+- A shell command that changes or commits a file shows under `write` once it ends, and
+  under `shell` or `git` from its start.
+- An unlisted call has no feed line, badge, ghost row or ripple, and doesn't open folders
+  or scroll the tree. A ghost row is the row a deleted file keeps in the tree.
+- A file keeps one badge, so with `["read"]` a file read and then edited shows none.
+- The branch row, the footer's `N outside`, `go`, following the agent's directory and a
+  denied edit's flash ignore this setting.
+
+When the feed has calls but none of a listed kind, it reads `Only other kinds, hidden`.
 
 ## Name search
 

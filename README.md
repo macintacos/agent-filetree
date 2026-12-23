@@ -503,6 +503,8 @@ position = "below"
   folders the agent's activity opened, once it stops touching them.
 - [`auto_collapse.delay_seconds`](docs/config.md#config-keys) (default `10`): the seconds
   after the agent's last call below a folder ends before auto-collapse closes it.
+- [`activity.kinds`](docs/config.md#activity-kinds) (default all six): the kinds of call
+  the feed and the tree show, such as `["write"]` for only what the agent changes.
 - [`footer.key_hint`](docs/config.md#config-keys) (default `true`): show the key that
   opens the `?` palette in the footer.
 - [`branch_row.upstream`](docs/config.md#config-keys) (default `false`): name the branch's

@@ -361,6 +361,9 @@ While `O` hides lines, the feed's title rule counts them, such as
 `2 outside edits hidden`. An edit that also names a file in the project stays on screen.
 The hiding applies to every session until you press `O` again or quit the companion.
 
+[`activity.kinds`](config.md#activity-kinds) picks which kinds of call the feed lists. The
+title rule's count of outside edits leaves out calls of an unlisted kind.
+
 Inspect opens where the preview goes, even when the preview is hidden, and follows the
 feed's cursor. It shows the call's tool, its first four paths, its commands, its commit,
 its outcome with the whole reason, its start time in your system's time zone, how long it

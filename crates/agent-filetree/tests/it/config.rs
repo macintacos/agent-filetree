@@ -55,6 +55,10 @@ fn bad_config_exits_naming_the_key_and_line() {
             "[tree]\nignore = [\"src/gen\"]\n",
             &["line 2", "ignore", "a file or folder name", "src/gen"],
         ),
+        (
+            "[activity]\nkinds = [\"reads\"]\n",
+            &["line 2", "kinds", "reads"],
+        ),
         ("[theme.palette]\npink = \"#ff80bf\"\n", &["line 2", "pink"]),
         (
             "[theme.palette]\nred = \"#fff\"\n",

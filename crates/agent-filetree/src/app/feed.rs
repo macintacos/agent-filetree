@@ -453,7 +453,7 @@ pub(super) mod tests {
     use ratatui::text::Line;
     use ratatui::{Terminal, backend::TestBackend};
 
-    use crate::app::tests::{app, feed as press, relative_cursor_path};
+    use crate::app::tests::{app, app_with_config, feed as press, relative_cursor_path};
     use crate::app::{App, AppEvent, Flow, Notice, flow_for_event, flow_for_mouse};
     use crate::test_fs::{self, ROOT};
 
@@ -932,6 +932,36 @@ pub(super) mod tests {
 
         press(&mut app, "O", &fs);
         assert_eq!(shown_calls(&app), ["0", "1", "2", "3", "4"]);
+    }
+
+    #[test]
+    fn an_unlisted_shell_call_shows_in_call_order_once_it_wrote_a_file() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app_with_config("[activity]\nkinds = [\"write\"]\n");
+        show(&mut app, "ses_a");
+        let edit = |id: &str| Activity {
+            kind: Kind::Write,
+            ..call(id, &["README.md"])
+        };
+        let redirect = |kind, phase, paths: &[&str]| Activity {
+            kind,
+            phase,
+            commands: vec!["echo x > a.rs".into()],
+            ..call("shell", paths)
+        };
+
+        let started = redirect(Kind::Shell, Phase::Started, &[]);
+        let batch = vec![edit("before"), started, edit("after")];
+        follow(&mut app, Followed::Activity(batch));
+        press(&mut app, "<C-w>j", &fs);
+        assert_eq!(shown_calls(&app), ["before", "after"]);
+        assert_eq!(cursor_call_id(&app), Some("after"));
+
+        let ended = redirect(Kind::Write, Phase::Succeeded, &["a.rs"]);
+        follow(&mut app, Followed::Activity(vec![ended]));
+
+        assert_eq!(shown_calls(&app), ["before", "shell", "after"]);
+        assert_eq!(cursor_call_id(&app), Some("after"));
     }
 
     #[test]
