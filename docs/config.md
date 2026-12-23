@@ -131,7 +131,7 @@ default keys; [keys.md](keys.md) lists them under the `?` palette's groups:
 | `open` | `l`, `<CR>` | expands the folder under the cursor; on a file or a symlink, shows the preview and moves the keys into it |
 | `navigate_up` | `-` | roots the tree one folder up; does nothing at `/` |
 | `jump` | `zi` | opens the jump picker, a palette that lists up to 10 recent folders and filters them as you type; `<CR>` roots the tree at the one under the cursor; see [Jumping to a recent folder](#jumping-to-a-recent-folder) |
-| `jump_outside` | `go` | opens the jump picker on the files the session's edits wrote outside its project, newest first, and filters them as you type; `<CR>` roots the tree at the folder of the one under the cursor, with the cursor on the file |
+| `jump_outside` | `go` | opens the jump picker on the files the session's edits wrote outside its project, newest first, and filters them as you type; `<CR>` roots the tree at the folder of the one under the cursor, with the cursor on the file; see [Edits outside the project](#edits-outside-the-project) |
 | `edit` | `e` | opens the node under the cursor in `editor.command`, in a Rex split below the companion, at the preview cursor's line while the preview holds the keys on that file, or at the line of the content-search hit `<CR>` just showed; outside Rex it does nothing and logs why |
 | `shell` | `t` | opens a shell in a Rex split below the companion, in the folder under the cursor; on a file or a link, in the folder holding it; outside Rex it does nothing and logs why |
 | `default_app` | `gx` | opens the node under the cursor with the system's default app: `open` on macOS, `xdg-open` on Linux |
@@ -167,7 +167,7 @@ default keys; [keys.md](keys.md) lists them under the `?` palette's groups:
 | `feed_shorter` | `<C-w>-` | shrinks a shown feed by the count (default 1), never below one row |
 | `enter_feed` | `<C-w>j` | moves the keys to the feed, or back to the tree, showing a hidden feed first; while the feed holds the keys, `open` reveals the line's first file or folder in the tree, and `close_node`, `clear_marks`, `switch_region` and `quit` hand the keys back, though `clear_marks` only closes inspect while it is open |
 | `inspect` | `<Space>` | works only while the feed holds the keys: opens or closes inspect, which takes the preview's place and shows the details of the cursor line's call, then the current git diff of its first file or folder; while it is open, `half_page_down`, `half_page_up`, `scroll_down` and `scroll_up` scroll inspect, not the feed |
-| `hide_outside` | `O` | works only while the feed holds the keys: hides the lines of edits whose every file is outside the session's project, or shows them again; while they are hidden, the feed's title counts them |
+| `hide_outside` | `O` | works only while the feed holds the keys: hides the lines of edits that name only files outside the session's project, or shows them again; while they are hidden, the feed's title counts them; see [Edits outside the project](#edits-outside-the-project) |
 | `send_context` | `a` | sends the marked paths, or else the cursor row's, to the focused session as context, relative to its directory: to OpenCode after a second's pause, to Claude Code from its next turn |
 | `clear_context` | `A` | removes the context sent to the focused session |
 | `insert_path` | `@` | adds the marked paths, or else the cursor row's, to the prompt in the agent's pane without submitting it, each as `@<path>`: relative to the session's directory, or absolute when outside it or with no session open; needs `--pane` and Rex, and otherwise the footer says why |
@@ -247,6 +247,25 @@ edit is denied, its row flashes for two seconds, or the nearest folder shown whe
 would have created a file, and the feed shows the reason. Guards live in the guards
 plugin's guard file, one per worktree outside the worktree, so they survive a companion
 restart.
+
+## Edits outside the project
+
+The project is the git worktree that holds the session's directory, or that directory
+itself when it isn't in a git repository. It stays the same when you root the tree
+elsewhere, and when the session changes directory.
+
+The footer shows "N outside" once the agent's edit tools, such as edit and write, have
+written files outside the project: N is how many files, a subagent's included. An edit
+that failed, was denied or still runs doesn't count, and neither does a file a shell
+command wrote. The agent's own files outside the project, such as Claude Code's plans and
+memory, do count.
+
+The first write that counts also shows "wrote outside the project" in the footer until
+your next key press, click or wheel turn. Each session shows it once while the companion
+runs, even when the write happened before the companion opened.
+
+`go` lists the files, and `O` in the feed hides the edits: see
+[keys.md § Jump picker](keys.md#jump-picker) and [keys.md § The feed](keys.md#the-feed).
 
 ## Jumping to a recent folder
 
@@ -356,8 +375,8 @@ Keys are written in vim's notation, one string per key sequence:
   that starts with `1` to `9`, which types a count, or has `<Esc>` after its first key,
   which cancels it. `inspect` and `hide_outside` are the exceptions: their sequences may
   equal another action's, as `inspect`'s equals `quick_look`'s, start it, or be started by
-  it, though not each other's. While the feed holds the keys, these two take their
-  sequences and the other action's keys don't fire, so `inspect = ["qq"]` stops `q`
+  it. Neither may equal or start the other. While the feed holds the keys, these two take
+  their sequences and the other action's keys don't fire, so `inspect = ["qq"]` stops `q`
   leaving the feed. Elsewhere the other action's keys work as usual.
 - A named key goes in angle brackets, case ignored: `<Esc>`, `<CR>` (or `<Enter>`,
   `<Return>`), `<Tab>`, `<BS>` (or `<Backspace>`), `<Space>`, `<Del>` (or `<Delete>`),

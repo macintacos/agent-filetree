@@ -196,8 +196,7 @@ too long, and the reporter fails to start. A hot reload closes the socket and op
 one at the same path, so a client reconnects when its connection drops. The last Focus
 survives the reload in `ctx.storage.memory`.
 
-The same socket will carry the companion's requests back to the TUI, such as a toast
-(EXC-2506, post-MVP).
+The socket carries Focus only, and only from the reporter to the companion.
 
 `companion.ts` holds the toggle behind the `agent-filetree.toggle` command (`/filetree`,
 `<leader>d`, the palette), registered in a global keymap layer whether or not `REX_BLOCK`
@@ -595,6 +594,12 @@ queues `RecentJob::Record`, which rewrites the file through a rename. Every root
 goes through `App::re_root` in `app/navigate.rs`, which `-` and the picker share and
 `app/follow.rs` calls on a session switch.
 
+The picker's `Source` says what it offers. Under `go` it is `OutsideFiles`: the picker
+opens already filled from `app/outside.rs`'s record, with no job for the worker. The list
+is a copy, so a write that lands while the picker is open doesn't move its rows. A pick
+re-roots at the file's folder with the cursor on the file, because the tree can't reveal a
+path outside its root. The root history doesn't record the pick.
+
 Activity feed: `ui/feed.rs` draws a title rule, then one line per call, newest at the
 bottom, each with the age of its start, its gutter, kind glyph, verb, target, the reason a
 call was denied or failed, and its subagent's label on that subagent's first line on
@@ -611,6 +616,17 @@ first path other than the root and its ancestors; the feed hands the keys back w
 shown family changes. `App::fold_activity` keeps the feed's cursor on the same call when a
 full feed drops its oldest lines, or on the oldest line left once that call's own line
 drops.
+
+Outside edits: `app/outside.rs` records, per session family, each path an edit tool named
+outside the family's project, and when an edit last wrote it. The project is the git
+worktree holding the session's directory, or that directory outside git, fixed when the
+companion first follows the family. Paths are compared as realpaths. `App::fold_activity`
+fills the record from every batch, and the footer's count and `go`'s list read the files
+an edit wrote. The record is apart from the feed because the feed drops its oldest lines,
+and apart from the core's `Store` because the core doesn't know a session's project.
+`OutsideFilter`, in the same file, decides which feed lines get the outside glyph and
+which `O` hides. The feed's cursor in `app/feed.rs` and `ui/feed.rs`'s `FeedView` share
+it, so the cursor always indexes the lines on screen.
 
 Inspect: a mode of the feed, `Mode::Inspecting` in `app/feed.rs`, so whatever hides or
 leaves the feed closes it; any other session switch closes it in `follow.rs`'s `show`.

@@ -87,6 +87,14 @@ colour when it left none. The verb takes its call's outcome style: the default t
 when the call succeeded, red when it failed or was denied, and muted while it runs or when
 its outcome is unknown. A failed or denied call's reason takes the verb's red.
 
+An edit that names a file outside the session's project carries the outside glyph and a
+space before its path, in the default text colour whatever the edit's outcome. The two
+cells come out of the path's room. While `O` hides the edits that name only files outside
+the project, the title rule counts them at its right, such as `2 outside edits hidden`, or
+`0 outside edits hidden` when there are none. A narrow title drops the subagents' counts
+first, then `older activity not loaded`, and keeps the hidden count. With every line
+hidden, the body reads `Only outside edits, hidden`, muted.
+
 The gutter, worked out in `ui/lanes.rs`, gives each subagent a muted rail: `╭` on its
 first line, `├` on each later one, `│` on the lines between that are not its own, and `╰`
 on the line after its last. While the subagent looks active, by the title rule's 60-second
@@ -173,6 +181,12 @@ is cut from the left, so the name stays. The filter line starts with `zi` and a 
 its right end reads `recent folders`, muted. With no row to show, a muted notice reads
 `ranking…`, `no recent folders` or `no matches`.
 
+Under `go` the same rows list the files edited outside the project: the file-type icon,
+the parent path and the file's name. The parent path is muted, and the icon and name take
+the default text colour. The filter line starts with `go` and a space, and its right end
+reads `edited outside`, muted. With no row to show, the notice reads
+`no files edited outside` or `no matches`.
+
 ## Prompts
 
 `ui/search.rs` draws the name search's prompt in the footer, and the line every palette
@@ -185,5 +199,6 @@ reversed bar.
 
 ## Footer
 
-`ui.rs` draws the footer: `?` alone on the left, then marks, the guard count, the attached
-context, and notices.
+`ui.rs` draws the footer: `?` alone on the left, then marks, the guard count, the outside
+count, the attached context, and notices. The outside count, such as `2 outside`, and the
+first outside write's notice, `wrote outside the project`, take the default text colour.

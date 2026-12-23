@@ -23,6 +23,8 @@ Claude Code sessions; Claude Code needs its plugin.
   call's commands, paths, commit, full failure reason, start time and duration in the
   preview's place. Below those details is the current git diff of the call's first file or
   folder. `<C-d>`, `<C-u>`, `<C-e>`, `<C-y>` or the wheel scrolls both.
+- Counts the files the agent's edits wrote outside the project, shows a glyph on those
+  edits in the feed, and lists the files with `go`.
 - Shows each file's git status, and a row for the current branch that ends with the
   agent's last git call, `gh` included, such as `committed 16m ago`.
 - Searches file names and file contents. In the tree, the part of a name that matches

@@ -71,7 +71,7 @@ support is post-MVP ([EXC-2501](https://linear.app/macintacos/issue/EXC-2501)) (
 | **done** | F30 | Open files, `t` shell | **same** | EXC-2493 |
 | **done** | F31 | Quick Look | **same** | EXC-2493 |
 | **adapted** | F32 | Guards | Same server part; RPC from client / **adapted** | EXC-2465, EXC-2491; post-MVP ([EXC-2585](https://linear.app/macintacos/issue/EXC-2585)) |
-| **deferred** | F33 | Outside-repo writes | Own footer badge; toast via reporter / **adapted** | post-MVP ([EXC-2506](https://linear.app/macintacos/issue/EXC-2506)) |
+| **adapted** | F33 | Outside-repo writes | Footer count, a glyph on the feed line, `O` to hide the edits and `go` to list the files; a footer notice in place of the toast / **adapted** | [EXC-2506](https://linear.app/macintacos/issue/EXC-2506) |
 | **adapted** | F34 | Vim keys and sorting | Own handler / **adapted** | EXC-2474 |
 | **adapted**: a palette that filters and runs keys | F35 | `?` overlay | **same** | EXC-2474, [EXC-2620](https://linear.app/macintacos/issue/EXC-2620) |
 | **adapted**: Rex's pane-focus keys | F36 | alt+l / alt+h, `/filetree keys` | Multiplexer focus, or `rex block focus` via reporter / **adapted** | EXC-2464 |
