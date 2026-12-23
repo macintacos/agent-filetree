@@ -175,7 +175,11 @@ pointer. It lists what else you can do there, each with its key: open or close, 
 a file across the whole window, Quick Look on macOS, give it to the agent, name it in the
 prompt, guard it, copy its path, or open a shell there. While rows are marked, the four
 that take marks say how many they act on. The row and its menu lie on one faint ground,
-and the brighter band marks the item `<CR>` runs.
+and the brighter band marks the item `<CR>` runs. A peek under the row folds until the
+menu closes.
+
+On [a page](#the-page), `m` opens the menu under the page's header, for its file, and the
+first item closes the page. Closing the menu leaves you on the same line.
 
 Press an item's key, click it, or press `<CR>` on it to run it. `<Esc>`, `q`, `m` or a
 click elsewhere closes the menu.
@@ -245,7 +249,8 @@ show. The cursor passes over it. Its rows are, from the top:
   the last call was denied or failed, the next row says why in red, as in
   `edit denied · guarded`.
 - The lines around a change, starting with the first, or the start of a file with no
-  changes. A long line is cut.
+  changes. A long line is cut. An empty file says `empty file`, and one that isn't text
+  says so with its size, as in `binary · 10 KB`.
 - Where that is, as in `line 41 · 1 of 2 changes`, or how many lines follow.
 
 One peek is open at a time, so opening another closes the first. `]c` and `[c` step it
@@ -259,22 +264,34 @@ Its header takes the place of the project's: the file's name, the lines added an
 and the file's place among those `w` visits. Its folder and the calls on it come next. A
 pane of 16 rows or fewer shows only the header.
 
-- The Move keys move the page's cursor and scroll it. The footer gives the line it is on,
-  as in `line 8`, and `e` edits the file there.
+- The Move keys move the page's cursor and scroll it, and `j` and `k` take a wrapped line
+  as one. The footer gives the line it is on, as in `line 8`, and `e` edits the file
+  there.
 - `]c` and `[c` go to the next and previous change, then on to the next and previous
   changed file. In a diff the pager draws they go from file to file.
 - `w` and `b` go to the next and previous changed file. The page's last row names the next
   one, and a click on it goes there.
+- The page on screen stays until the next one is ready. When that takes over 200 ms, the
+  next one's header shows over `loading…`.
 - `h`, `<Esc>`, `q` or `<Tab>` goes back to the tree, which has kept its scroll, or to the
-  peek the page came from.
+  peek the page came from. A changed file's peek then shows its diff, at the change
+  nearest the line you were on.
+- `m`, `?`, `g/`, `gr`, `zi` and `go` open over the page, and closing one leaves you on
+  the same line. `/` searches the names in the tree, not the page's text, and `<Esc>` from
+  it returns to the page.
 - `A`, or a click on [the corner's](#the-corner) icon, opens the activity below the page,
   which keeps its line. `<C-w>j` moves the keys to the activity, and again back to the
   page. `<Space>` on a line there opens [the call's page](#a-calls-page), and going back
   from that shows the file's page again.
 
 From 100 columns the page sits in a frame beside the tree, or below it when
-[`preview.position`](config.md#config-keys) is `"below"`. `<CR>` on a folder opens and
-closes it; `d` on a folder opens the page of its whole diff.
+[`preview.position`](config.md#config-keys) is `"below"`. The frame's title says what the
+header of a page over the pane does, then `diff` when the page shows one. `<Tab>` hands
+the keys to the tree and leaves the page there, where it shows the file under the cursor.
+`<Tab>` or `<CR>` goes back in, and so does a click on the page. `<Esc>` closes the page,
+from the tree too, and `h` does from the page.
+
+`<CR>` on a folder opens and closes it; `d` on a folder opens the page of its whole diff.
 
 ### The diff and the file
 
@@ -284,14 +301,20 @@ its line. The next file the cursor lands on picks its own view again.
 
 The diff is what `git diff HEAD` shows, untracked files included. In a peek, and on a page
 narrower than 60 columns, the companion draws it itself: added and deleted lines lie on a
-green and a red ground, and a grey line above each group of changes gives its line number.
-The cursor's band keeps the green or the red of the line under it. Where the terminal
-doesn't report its colours, the lines' text is green and red instead.
+green and a red ground, and a grey line above each group of changes says where it is, as
+in `line 48 · impl Sessions`. The second part is the function or type around it, when git
+finds one. On a page of 60 columns or more each line has its number beside it instead,
+except a deleted one, which has no line in the file now. The cursor's band keeps the green
+or the red of the line under it. Where the terminal doesn't report its colours, the lines'
+text is green and red instead.
+
+A file whose changes the agent has committed opens on its lines, under `committed 2m ago`.
 
 A page wraps a long line at a space, or beside its punctuation when no space fits, and
-starts the rest two columns further in. On a page narrower than 60 columns, each level of
-indentation takes two columns, however many the file uses, and a group of changes leaves
-out the indentation that all its lines share. The file itself doesn't change.
+starts the rest two columns further in. In a peek, and on a page narrower than 60 columns,
+each level of indentation takes two columns, however many the file uses, and a group of
+changes leaves out the indentation that all its lines share. The file itself doesn't
+change.
 
 On a page of 60 columns or more, the diff runs through the pager `git diff` would use,
 such as delta, so it looks as it does in your terminal. The pager is the first of these
@@ -335,8 +358,7 @@ that go last are:
 - Files with `.min.`, `.test.` or `_test.` in their name, such as `app.min.js`,
   `app.test.ts` and `store_test.go`.
 
-On a page, `n`, `N`, and `<CR>` in the `/` prompt still move the tree's cursor, and the
-page follows it.
+On a page, `n` and `N` still move the tree's cursor, and the page follows it.
 
 ## The look
 
@@ -374,7 +396,7 @@ The file's page opens in the pane instead when:
   rest, and the footer's left end shows the search and how many names match, as in
   `/ses 4`. `<Esc>` in the tree ends it.
 - `<Esc>` or `<C-c>` clears the search and puts the cursor, the scroll and the folders
-  back as they were.
+  back as they were. When you pressed `/` on a page, it returns to that page.
 
 The right end of the line shows both options, then how many names match. While you type, a
 grey `.*` stands for the regex and a grey folder for the folder limit. An option that is
@@ -622,7 +644,8 @@ To call a click off, let go somewhere else.
 - A click on a peek opens the file's page, and the peek's last row turns bold under the
   pointer to say so.
 - On a page, a click on the header goes back, one on a line moves the cursor there, and a
-  second click within 500 ms edits the file at that line.
+  second click within 500 ms edits the file at that line. A click on a page beside the
+  tree gives it the keys, and one on the tree takes them back.
 - A click on a folder's name moves the cursor there and opens or closes the folder. A
   double-click counts as one click.
 - A click on a folder's icon, or left of it, opens or closes the folder and leaves the

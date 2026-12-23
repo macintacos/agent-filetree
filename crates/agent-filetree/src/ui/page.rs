@@ -813,17 +813,36 @@ mod tests {
 
     #[test]
     fn a_page_closed_before_its_step_landed_opens_on_the_new_file() {
-        let mut app = on_readme_of_two(edited());
-        render_sized(&mut app, 34, 20);
+        let from_the_tree = on_readme_of_two(edited());
+        let mut from_a_peek = on_readme_of_two(edited());
+        press(&mut from_a_peek, "hl");
+        land(&mut from_a_peek, edited());
+        press(&mut from_a_peek, "<CR>");
 
-        press(&mut app, "w");
-        app.take_preview_request();
-        render_sized(&mut app, 34, 20);
-        press(&mut app, "h<CR>");
-        app.take_preview_request();
-        let terminal = render_sized(&mut app, 34, 20);
+        for mut app in [from_the_tree, from_a_peek] {
+            render_sized(&mut app, 34, 20);
+            press(&mut app, "w");
+            app.take_preview_request();
+            render_sized(&mut app, 34, 20);
 
-        assert!(row_text(&terminal, 0).contains("config.md"));
+            press(&mut app, "h<CR>");
+            app.take_preview_request();
+            let terminal = render_sized(&mut app, 34, 20);
+
+            assert!(row_text(&terminal, 0).contains("config.md"));
+        }
+    }
+
+    #[test]
+    fn a_page_opened_on_an_empty_diff_is_blank_until_the_files_lines_load() {
+        let mut app = app_with_an_edit("G<CR>");
+        let job = app.take_preview_request().expect("a request");
+        let before = render_sized(&mut app, 34, 20).backend().clone();
+
+        finish(&mut app, job, diff(Vec::new()));
+        app.take_preview_request();
+
+        assert_eq!(render_sized(&mut app, 34, 20).backend(), &before);
     }
 
     #[test]

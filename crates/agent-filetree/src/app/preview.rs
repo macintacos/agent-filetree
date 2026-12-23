@@ -1813,6 +1813,19 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_diffs_page_that_comes_back_from_a_name_search_asks_for_newer_changes() {
+        let mut app = on_first_file("d");
+        answer(&mut app, diff_of(&["one"]));
+        app.lay_out_page(34, 10);
+
+        press(&mut app, "/<Esc>");
+
+        assert_eq!(app.preview_content().map(size), Some(1));
+        answer(&mut app, diff_of(&["one", "two"]));
+        assert_eq!(app.preview_content().map(size), Some(2));
+    }
+
+    #[test]
     fn a_name_search_from_a_page_shows_the_tree_and_keeping_it_stays_there() {
         let mut app = on_first_file("<CR>");
         answer(&mut app, lines(100));

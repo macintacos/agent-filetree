@@ -705,6 +705,15 @@ after re-rooting at the folder of a file outside the root. With `P` on,
 `App::follow_cursor` moves the peek under the cursor once before each draw, so a held key
 asks for one file a frame and the `Previewer` keeps only the last.
 
+A step never blanks the page. When the page goes to another file or view, `PreviewState`
+holds the one on screen as a `Shown`, its content and its laid-out `Page`, until
+`App::apply_preview` takes in the next. `App::shown_path`, `shown_kind` and
+`shown_content` give what is on screen, for drawing, and `App::preview_path` and the
+`Loader` what was asked for. `App::time_page` starts a clock at the first frame that waits
+and drops the held page after `SLOW`, 200 ms, and `App::next_wake` wakes the loop then.
+`/` sets the page aside the same way, as a `PageAside` in the search's `Start`, for
+`<Esc>` to put back.
+
 A peek puts lines under a tree row that are no row, so the tree's scroll counts lines and
 its cursor counts rows. `src/app/row_lines.rs` alone turns one into the other: `RowLines`
 holds the row count and the one block under a row, and answers which line a row is on and
@@ -716,15 +725,18 @@ cursor's row on its line of the screen.
 a page out: `Rows` wraps a file's lines or a `Patch` to a width as `PageRow`s, remembers
 where each change starts, and `Page` keeps the cursor on its line when the width or the
 content changes. `src/app/wrap.rs` picks where a long line breaks, and `src/app/indent.rs`
-tells a file's indent unit from its lines and how deep a page under 60 columns draws each
-one. A row says which bytes of its line it shows and at which column, so the content stays
-the file's own text. `ui/peek.rs` and `ui/page.rs` draw them, `ui/trail.rs` draws the
-calls on the file, and `ui/code.rs` slices a styled line and puts a changed line on its
-ground. While a page covers the pane, `ui::draw` draws neither the tree nor the header,
-only the open feed under the page, and leaves the tree's height alone, so going back finds
-its scroll. The feed can hold the keys under a page: `App::are_keys_on_feed_lines` says
-so, and the page's cursor then lies on the fainter ground. From `BESIDE_MIN_WIDTH`, 100
-columns, the page draws in a frame that `ui::split` puts beside or below the tree.
+tells a file's indent unit from its lines and how deep a peek, or a page under 60 columns,
+draws each one, so a line keeps its column when its peek becomes a page.
+`src/preview/scope.rs` picks the functions and types out of the lines git names hunks
+after, by the words that open one in the languages it knows. A row says which bytes of its
+line it shows and at which column, so the content stays the file's own text. `ui/peek.rs`
+and `ui/page.rs` draw them, `ui/trail.rs` draws the calls on the file, and `ui/code.rs`
+slices a styled line and puts a changed line on its ground. While a page covers the pane,
+`ui::draw` draws neither the tree nor the header, only the open feed under the page, and
+leaves the tree's height alone, so going back finds its scroll. The feed can hold the keys
+under a page: `App::are_keys_on_feed_lines` says so, and the page's cursor then lies on
+the fainter ground. From `BESIDE_MIN_WIDTH`, 100 columns, the page draws in a frame that
+`ui::split` puts beside or below the tree.
 
 Pictures: PNG and JPEG files, spotted by their magic bytes, become pictures instead of
 text. `src/preview/picture.rs` refuses one over 50 MiB, or over 50 MP by its header,
