@@ -325,13 +325,13 @@ fn list(scope: DiffScope<'_>, git: GitRunner) -> anyhow::Result<Listing<'_>> {
 /// claude-code-filetree's list of names, matched case-sensitively. `docs/keys.md` § The
 /// preview repeats the list for users, so change both.
 fn is_test_or_generated(path: &Path) -> bool {
-    let in_folder = path.parent().into_iter().flatten().any(|folder| {
+    let in_test_or_build_folder = path.parent().into_iter().flatten().any(|folder| {
         matches!(
             folder.to_str(),
             Some("dist" | "build" | "out" | "test" | "tests" | "__tests__" | "__snapshots__")
         )
     });
-    let has_extension = matches!(
+    let has_generated_extension = matches!(
         path.extension().and_then(OsStr::to_str),
         Some("lock" | "snap")
     );
@@ -340,12 +340,12 @@ fn is_test_or_generated(path: &Path) -> bool {
         &*name,
         "package-lock.json" | "npm-shrinkwrap.json" | "pnpm-lock.yaml" | "bun.lockb" | "go.sum"
     );
-    let has_infix = [".min.", ".test.", "_test."].iter().any(|infix| {
+    let has_test_or_minified_infix = [".min.", ".test.", "_test."].iter().any(|infix| {
         name.split_once(infix)
             .is_some_and(|(_, rest)| !rest.is_empty())
     });
 
-    in_folder || has_extension || is_lockfile || has_infix
+    in_test_or_build_folder || has_generated_extension || is_lockfile || has_test_or_minified_infix
 }
 
 /// The changed tracked files at or under `target`, or renamed from under it.
