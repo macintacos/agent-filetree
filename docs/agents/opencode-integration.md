@@ -165,6 +165,28 @@ them before live events.
   plugin deactivates.
 - **Never close the companion's split in cleanup.** Cleanup also runs on a hot reload. The
   companion's `--parent-pid` ends it when the TUI exits.
+- **Draw in OpenCode's UI through a slot.**
+  `ctx.ui.slot({ append: "sidebar.content", … })` adds to the sidebar and returns its
+  remove function. `render` runs once, so read its input and any `ctx.storage.memory`
+  store inside a memo or an inserted function, which rerun when those change. The sidebar
+  puts a gap between its children, so return no element when there is nothing to show; an
+  empty box leaves a blank row.
+- **Draw from a `.ts` file, not `.tsx`.** Write elements with `createElement` and
+  `insert`, because the docs gate and the `pre-push` hook don't match `.tsx`.
+- **At run time, import only packages the plugin loader supplies.** A user's install has
+  no `devDependencies`. OpenCode's loader supplies `@opentui/core`, `@opentui/solid`,
+  `solid-js` and `solid-js/store` from its own copies, even when `node_modules` beside the
+  plugin holds others. The reporter pins the versions OpenCode 2.4.5 uses, for types and
+  tests.
+- **Import sidebar code dynamically, inside a `try`.** `tui.ts` does so with `summary.ts`,
+  so a failed import or slot claim costs only the count, never Focus. The `try` doesn't
+  cover an error thrown later, in `render` or an event handler.
+- **Count touched files from a step's `files`.** `session.step.ended` and
+  `session.step.failed` carry the paths the step changed as `data.files`, relative to the
+  project; the field may be missing. For earlier steps, page `ctx.client.message.list` as
+  § Backfill describes and read each assistant message's `snapshot.files`. The TUI's own
+  message store can't stand in: it loads only the newest messages, and its live updates
+  drop `files`.
 
 ## Guards and context
 

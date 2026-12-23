@@ -104,6 +104,11 @@ patch that touches several files draws one feed line, naming one of them.
    Look for: a `created` line, and src/util.rs badged.
 6. Ask for one patch that changes both README.md and src/lib.rs. Look for: one feed line
    naming one of them with `+1`, and both files badged.
+7. In the same OpenCode session, press `ctrl+x`, then `b`, if the sidebar is hidden. Look
+   for: a muted `4 files touched` line in the sidebar, or `2 files touched` if you skipped
+   the patch steps.
+8. Ask the agent to create src/extra.rs with its write tool. Look for: the sidebar's count
+   going up by one.
 
 ## A shell commit and push
 

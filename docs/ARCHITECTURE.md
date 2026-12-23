@@ -237,6 +237,15 @@ focus fails, taking the block as already gone. `autoOpen` opens it once per TUI,
 unfocused. Cleanup never closes it, because the companion exits with the TUI through
 `--parent-pid`.
 
+`summary.ts` draws `N files touched` in OpenCode's sidebar, whether or not `REX_BLOCK` is
+set. The count is the number of distinct paths across the session family. The paths come
+from the `files` of each `session.step.ended` and `session.step.failed` event, and from
+each family session's message history, read the first time the sidebar counts that session
+after the plugin loads. When a history read fails, the count keeps the paths it has and
+the next recount retries the read. The paths are kept in `ctx.storage.memory`, so they
+survive a reload. `tui.ts` imports `summary.ts` dynamically and shows a toast when the
+import or the slot claim fails, so an OpenCode without slots still gets Focus.
+
 OpenCode installs the reporter from a release's Git tag, through the entry
 `agent-filetree setup` writes in the global `cli.json` (§ Companion, Setup).
 

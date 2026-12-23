@@ -81,7 +81,7 @@ support is post-MVP ([EXC-2501](https://linear.app/macintacos/issue/EXC-2501)) (
 | **dropped** | F40 | VS16 emoji narrowing | **dropped (obsolete)** | dropped (obsolete) |
 | **dropped** | F41 | Transparent-background version toast | **dropped (obsolete)** | dropped (obsolete) |
 | **adapted**: Rex only | F42 | Platforms | Needs Rex; tmux and herdr are post-MVP; macOS and Linux only, Windows out of scope / **degraded** | EXC-2450; post-MVP ([EXC-2501](https://linear.app/macintacos/issue/EXC-2501)) |
-| **deferred** | N1 | Sidebar summary | n/a | post-MVP ([EXC-2507](https://linear.app/macintacos/issue/EXC-2507)) |
+| **done** | N1 | Sidebar summary | The reporter shows `N files touched` in OpenCode's sidebar, counted over the session family; OpenCode only / **new** | [EXC-2507](https://linear.app/macintacos/issue/EXC-2507) |
 | **done** | N2 | Palette entries | n/a | EXC-2464 |
 | **done** | N3 | References list | `gr` lists each `file:line` the replies named, from SSE and the Backfill, or from Claude Code's `Stop` hook, which gives each turn's final message only / **new** | [EXC-2507](https://linear.app/macintacos/issue/EXC-2507) |
 | **done** | N4 | Multi-file `patch` | **new** | EXC-2459 |

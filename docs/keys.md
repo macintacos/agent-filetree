@@ -426,3 +426,20 @@ In the tree, `q` or `ctrl+x` then `d` closes the companion and returns focus to 
 
 To rebind it, use the command id `agent-filetree.toggle` in OpenCode's keybind config. If
 you rebind it or OpenCode's leader, remap the companion's `quit` to match.
+
+### The count in OpenCode's sidebar
+
+The reporter adds a line such as `3 files touched` to OpenCode's own sidebar, inside or
+outside Rex. It counts each file that changed while the agent worked, in the session and
+its subagents' sessions, and updates after each of the agent's steps. The line is absent
+until a file changes.
+
+- Changes made by shell commands count, and so does a file you change yourself while the
+  agent is working.
+- Files git ignores don't count. Nothing counts outside a git repository, or with
+  OpenCode's snapshots, its record of what each step changed, turned off.
+
+OpenCode hides its sidebar when its pane is 120 columns wide or narrower, which is common
+with the companion beside it. Press `ctrl+x`, then `b`, in OpenCode to show it. If the
+reporter can't add the line, a toast says why when OpenCode starts, and `/filetree` still
+works.

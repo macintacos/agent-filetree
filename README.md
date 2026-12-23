@@ -155,8 +155,10 @@ download a plugin.
 ### The reporter
 
 The reporter is an OpenCode TUI plugin, which the OpenCode terminal UI (TUI) loads. It is
-required with OpenCode: it gives you `/filetree`. To register it by hand, add its package
-specifier to `plugins` in your global `cli.json`,
+required with OpenCode: it gives you `/filetree`. It also adds a line to OpenCode's own
+sidebar showing how many files the session has touched
+([what it counts](docs/keys.md#the-count-in-opencodes-sidebar)). To register it by hand,
+add its package specifier to `plugins` in your global `cli.json`,
 `${XDG_CONFIG_HOME:-~/.config}/opencode/cli.json`:
 
 ```json

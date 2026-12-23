@@ -51,7 +51,8 @@ when the agent moves. _Avoid_: Working directory, cwd
 **Companion**: The agent-filetree process that draws the tree in its own terminal split
 beside the agent's UI. _Avoid_: Panel, sidebar, app
 
-**Reporter**: The OpenCode TUI plugin that publishes its pane's Focus to the companion.
+**Reporter**: The OpenCode TUI plugin that publishes its pane's Focus to the companion. It
+also opens the companion and shows the session's touched-file count in OpenCode's sidebar.
 _Avoid_: TUI plugin, bridge
 
 **Pane**: One terminal split running an agent's UI, identified by the id its terminal

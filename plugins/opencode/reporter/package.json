@@ -1,6 +1,6 @@
 {
   "name": "agent-filetree-reporter",
-  "description": "OpenCode TUI plugin that tells the agent-filetree companion which session its pane shows, and opens or focuses the companion's split.",
+  "description": "OpenCode TUI plugin that tells the agent-filetree companion which session its pane shows, opens or focuses the companion's split, and counts the session's touched files in OpenCode's sidebar.",
   "private": true,
   "type": "module",
   "exports": {
@@ -8,7 +8,10 @@
   },
   "devDependencies": {
     "@opencode/plugin": "2.4.5",
+    "@opentui/core": "0.9.13",
+    "@opentui/solid": "0.9.13",
     "@types/bun": "1.4.5",
+    "solid-js": "1.9.17",
     "typescript": "7.0.2"
   }
 }
