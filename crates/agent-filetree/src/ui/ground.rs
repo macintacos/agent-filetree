@@ -1,6 +1,6 @@
 //! What a row lies on, drawn alike in every view: the cursor's band and the pointer's.
 
-use agent_filetree::theme::{self, Ground, Shades};
+use agent_filetree::theme::{self, Glyphs, Ground, Shades};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Margin, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -52,6 +52,36 @@ pub(super) fn lay_pill(buf: &mut Buffer, area: Rect, shades: &Shades, ends: [&'s
             && cell.symbol() == " "
         {
             cell.set_symbol(end).set_fg(fill);
+        }
+    }
+}
+
+/// Ends the ground of each row in `text` in the blank cells beside it: half a cell past the text,
+/// or a whole one where `glyphs` has no half, so text at a row's edge never touches the ground's.
+pub(super) fn draw_ends(buf: &mut Buffer, text: Rect, shades: &Shades, glyphs: &Glyphs) {
+    let knows_colours = shades.on(Ground::Plain, Color::Reset).is_some();
+
+    for row in text.rows().filter(|row| !row.is_empty()) {
+        let last = row.right() - 1;
+        for (edge, margin, half) in [
+            (row.x, row.x.checked_sub(1), glyphs.ground_start),
+            (last, last.checked_add(1), glyphs.ground_end),
+        ] {
+            let edge = buf[(edge, row.y)].clone();
+            let Some(margin) = margin.and_then(|x| buf.cell_mut((x, row.y))) else {
+                continue;
+            };
+            margin.reset();
+            match shades.ground_under(edge.bg) {
+                Some(ground) if half.is_empty() => {
+                    margin.set_bg(ground);
+                }
+                Some(ground) => {
+                    margin.set_symbol(half).set_fg(ground);
+                }
+                None if knows_colours => {}
+                None => margin.modifier = edge.modifier & Modifier::REVERSED,
+            }
         }
     }
 }

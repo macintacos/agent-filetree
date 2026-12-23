@@ -16,7 +16,7 @@ use super::navigate::CLOSE_NODE;
 use super::preview::Region;
 use super::view::Direction;
 use super::{App, Flow, LineAt, TOGGLE_FEED, Toggle, clearing_notice, dispatch, prompt};
-use crate::ui::{ICON_WIDTH, expander_target, indent, menu_button_target};
+use crate::ui::{ICON_WIDTH, MARGIN, expander_target, indent, menu_button_target};
 
 /// Something on screen that the pointer can rest on and a click can press.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,6 +82,8 @@ impl Target {
 /// What clicks, the wheel and hovering need from earlier frames and mouse events.
 #[derive(Debug, Default)]
 pub(super) struct Mouse {
+    /// The pane without its margins, as the last frame drew it.
+    text: Rect,
     /// The tree area the last frame drew, which the wheel hit-tests.
     tree: Rect,
     /// The area the last frame drew a page in, when one showed.
@@ -153,6 +155,17 @@ struct Spent {
 }
 
 impl Mouse {
+    /// The cell of text that `at` counts as: a margin belongs to the row beside it.
+    fn text_cell(&self, at: Position) -> Position {
+        [self.tree, self.text]
+            .into_iter()
+            .find(|area| !area.is_empty() && area.outer(MARGIN).contains(at))
+            .map_or(at, |area| Position {
+                x: at.x.clamp(area.x, area.right() - 1),
+                ..at
+            })
+    }
+
     /// The region drawn at `at`, if any.
     fn region_at(&self, at: Position) -> Option<Region> {
         if self.page.is_some_and(|area| area.contains(at)) {
@@ -198,7 +211,7 @@ const HOVER_FOR: Duration = Duration::from_secs(3);
 /// the header, the tree and the feed while a palette is open, is ignored. A press or a wheel turn also clears
 /// the notice.
 pub fn flow_for_mouse(app: &mut App, event: MouseEvent, fs: &impl Fs, now: SystemTime) -> Flow {
-    let at = Position::new(event.column, event.row);
+    let at = app.mouse.text_cell(Position::new(event.column, event.row));
     app.mouse.moved_at = Some(now);
 
     match event.kind {
@@ -230,6 +243,11 @@ pub fn flow_for_mouse(app: &mut App, event: MouseEvent, fs: &impl Fs, now: Syste
 }
 
 impl App {
+    /// Records the pane without its margins.
+    pub fn set_text_area(&mut self, text: Rect) {
+        self.mouse.text = text;
+    }
+
     /// Forgets the last frame's targets, for the next frame to place its own.
     pub fn clear_targets(&mut self) {
         self.mouse.targets.clear();
@@ -1200,11 +1218,11 @@ pub(crate) mod tests {
     fn a_click_on_a_folders_icon_flips_it_and_leaves_the_cursor() {
         // `crates/core` is one level in, which a wider tree indents by one cell more.
         for (width, column, cursor) in [
-            (43, 0, ".git"),
-            (43, 2, ".git"),
-            (43, 3, "crates/core"),
-            (44, 3, ".git"),
-            (44, 4, "crates/core"),
+            (41, 0, ".git"),
+            (41, 2, ".git"),
+            (41, 3, "crates/core"),
+            (42, 3, ".git"),
+            (42, 4, "crates/core"),
         ] {
             let mut app = mouse_app();
             app.clear_targets();

@@ -24,8 +24,8 @@ pub const FAMILIES: usize = 20;
 
 /// How long a touch whose call never ended reads as running, so a lost end record never keeps
 /// a row busy.
-pub const RIPPLE_CAP: Duration = Duration::from_millis(RIPPLE_CAP_MS);
-const RIPPLE_CAP_MS: u64 = 120_000;
+pub const RUN_CAP: Duration = Duration::from_millis(RUN_CAP_MS);
+const RUN_CAP_MS: u64 = 120_000;
 
 /// Every session family's state, keyed by root session id.
 #[derive(Debug, Default)]
@@ -39,7 +39,7 @@ pub struct Store {
 
 /// What one session family did.
 // ponytail: badges and touches grow with the files touched; drop rows whose touches all ended
-// past the ripple cap if that ever matters.
+// past [`RUN_CAP`] if that ever matters.
 #[derive(Debug)]
 pub struct Family {
     /// Each file's one badge.
@@ -200,12 +200,12 @@ impl Touch {
         }
     }
 
-    /// When the touch's call ends, in epoch milliseconds: its recorded end, or [`RIPPLE_CAP`]
+    /// When the touch's call ends, in epoch milliseconds: its recorded end, or [`RUN_CAP`]
     /// after its start while it has none.
     #[must_use]
     pub fn ended_at(&self) -> u64 {
         self.ended
-            .unwrap_or_else(|| self.at.saturating_add(RIPPLE_CAP_MS))
+            .unwrap_or_else(|| self.at.saturating_add(RUN_CAP_MS))
     }
 
     /// Whether the touch's call still runs at `now`, in epoch milliseconds.

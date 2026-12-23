@@ -76,8 +76,7 @@ mod tests {
     use agent_filetree::rex::Share;
 
     use super::*;
-    use crate::app::mouse::tests::move_to;
-    use crate::ui::tests::{app_with_an_edit, locate_at, render_sized};
+    use crate::ui::tests::{app_with_an_edit, locate_at, move_to, render_sized};
 
     #[test]
     fn it_draws_in_a_pane_of_any_size() {

@@ -38,7 +38,7 @@ use agent_filetree::theme::{Glyphs, Ground, SlotOverrides};
 use agent_filetree_core::Family;
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
-use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::layout::{Constraint, Layout, Margin, Rect};
 use ratatui::style::Color;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
@@ -47,6 +47,9 @@ use crate::app::{App, ColourOutput, ColumnChoice, Target};
 use crate::ui::feed::{FeedView, LineContext};
 use crate::ui::page::Spot;
 use crate::ui::tree_view::TreeView;
+
+/// The blank cells at each side of the text, where a row's ground ends.
+pub(crate) const MARGIN: Margin = Margin::new(1, 0);
 
 /// The fewest rows a pane has for the blank ones that set the header and the feed apart.
 const TALL: u16 = 24;
@@ -76,6 +79,7 @@ const TALL: u16 = 24;
 pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     let look = app.look_areas(frame.area());
     let pane = look.map_or(frame.area(), |look| look.tree);
+    let text = pane.inner(MARGIN);
     let is_tall = pane.height >= TALL;
     let [header, air, body, footer] = Layout::vertical([
         Constraint::Length(1),
@@ -83,18 +87,19 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
         Constraint::Fill(1),
         Constraint::Length(1),
     ])
-    .areas(pane);
+    .areas(text);
     let feed_rows = app
         .feed_rows(air.height + body.height)
         .min(body.height.saturating_sub(1));
     let [tree, feed] =
         Layout::vertical([Constraint::Fill(1), Constraint::Length(feed_rows)]).areas(body);
 
+    app.set_text_area(text);
     app.clear_targets();
     if app.is_page_covering() {
         let over = Rect {
-            height: pane.height - footer.height - feed.height,
-            ..pane
+            height: text.height - footer.height - feed.height,
+            ..text
         };
         // The tree keeps the viewport it had, so going back finds it where it was.
         app.set_areas(Rect::ZERO, Some(over));
@@ -109,8 +114,8 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
             // Between a look's pane narrowing and the resize that closes the look.
             None if app.is_look_across_window() => (tree, None),
             None => {
-                let [rows, beside] = split(tree, app.preview_position());
-                (rows, Some(beside))
+                let [rows, beside] = split(tree.outer(MARGIN), app.preview_position());
+                (rows.inner(MARGIN), Some(beside))
             }
         };
         app.set_viewport(usize::from(rows.height));
@@ -217,7 +222,12 @@ fn draw_palette(frame: &mut Frame, app: &mut App, area: Rect) {
         frame.set_cursor_position(cursor);
     }
     let targets = palette.filter.targets(areas.filter);
+    let covered = match palette.notice {
+        Some(_) => areas.whole.union(areas.list),
+        None => areas.whole,
+    };
     palette.render(areas, frame.buffer_mut());
+    ground::draw_ends(frame.buffer_mut(), covered, &app.shades(), app.glyphs());
     for (cells, target) in targets {
         app.place_target(cells, target);
     }
@@ -263,7 +273,7 @@ fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
             guards: app.guards(),
             flash: app.flashed(now),
             touches: app.shown_touches(),
-            ripples: app.is_shimmer_on(),
+            shimmers: app.is_shimmer_on(),
             cascades: app.cascades(),
             shades: app.shades(),
             cursor_ground: app.tree_cursor_ground(),
@@ -276,6 +286,7 @@ fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
     if let Some(cells) = app.pressed_icon() {
         ground::lay(frame.buffer_mut(), cells, &app.shades(), Ground::Band);
     }
+    ground::draw_ends(frame.buffer_mut(), area, &app.shades(), app.glyphs());
 }
 
 /// Draws the shown family's feed in `area` while it is open, or its empty state when no line
@@ -309,6 +320,7 @@ fn draw_feed(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
         },
         area,
     );
+    ground::draw_ends(frame.buffer_mut(), area, &app.shades(), app.glyphs());
 }
 
 /// Splits the tree's region in a wide pane into the tree and the page's place, beside or below per
@@ -409,7 +421,7 @@ pub(crate) mod tests {
         Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
     };
     use ratatui::Terminal;
-    use ratatui::backend::TestBackend;
+    use ratatui::backend::{Backend, TestBackend};
     use ratatui::layout::Rect;
 
     use std::sync::Arc;
@@ -423,10 +435,10 @@ pub(crate) mod tests {
     use ratatui::text::Line;
     use ratatui_image::picker::{Picker, ProtocolType};
 
-    use super::{draw, split};
+    use super::{MARGIN, draw, split};
     use agent_filetree::follow::{Followed, SessionIds, Target};
 
-    use crate::app::{App, AppEvent, Flow, flow_for_event, flow_for_input, flow_for_mouse};
+    use crate::app::{App, AppEvent, Flow, flow_for_event, flow_for_input, flow_for_mouse, mouse};
     use crate::test_fs::{self, MemFs};
 
     pub(super) fn render(app: &mut App) -> Terminal<TestBackend> {
@@ -437,6 +449,7 @@ pub(crate) mod tests {
         render_sized(app, width, 12)
     }
 
+    /// Draws `app` in a pane with room for `width` cells of text, and returns the text alone.
     pub(super) fn render_sized(app: &mut App, width: u16, height: u16) -> Terminal<TestBackend> {
         render_after(app, (width, height), Duration::ZERO)
     }
@@ -466,8 +479,35 @@ pub(crate) mod tests {
         flow_for_event(app, news, &test_fs::fixture_fs());
     }
 
-    /// Draws `app` at `size` once `waited` has passed.
-    pub(super) fn render_after(
+    /// As [`render_sized`] at `size`, once `waited` has passed.
+    pub(crate) fn render_after(
+        app: &mut App,
+        size: (u16, u16),
+        waited: Duration,
+    ) -> Terminal<TestBackend> {
+        let margin = MARGIN.horizontal;
+        let mut pane = render_pane_after(app, (size.0 + 2 * margin, size.1), waited);
+        let cursor = pane.backend_mut().get_cursor_position().unwrap();
+
+        let mut text = Terminal::new(TestBackend::new(size.0, size.1)).unwrap();
+        text.draw(|frame| {
+            for at in frame.area().positions() {
+                let cell = &pane.backend().buffer()[(at.x + margin, at.y)];
+                frame.buffer_mut()[at] = cell.clone();
+            }
+        })
+        .unwrap();
+        let cursor = (cursor.x.saturating_sub(margin), cursor.y);
+        text.backend_mut().set_cursor_position(cursor).unwrap();
+        text
+    }
+
+    /// Draws `app` in a pane of `width` cells, margins and all.
+    pub(super) fn render_pane(app: &mut App, width: u16, height: u16) -> Terminal<TestBackend> {
+        render_pane_after(app, (width, height), Duration::ZERO)
+    }
+
+    fn render_pane_after(
         app: &mut App,
         size: (u16, u16),
         waited: Duration,
@@ -513,7 +553,7 @@ pub(crate) mod tests {
         })
     }
 
-    /// The rows of `terminal` on [`van_helsing_shades`] at column `x`.
+    /// The rows of `terminal` on [`van_helsing_shades`]' band at column `x`.
     pub(super) fn band_rows(terminal: &Terminal<TestBackend>, x: u16) -> Vec<u16> {
         let buffer = terminal.backend().buffer();
         (0..buffer.area.height)
@@ -565,7 +605,7 @@ pub(crate) mod tests {
         let mut app = typed("7j<CR>");
         app.take_preview_request();
 
-        let terminal = render_at(&mut app, 120);
+        let terminal = render_pane(&mut app, 120, 12);
 
         insta::assert_snapshot!(terminal.backend());
     }
@@ -599,7 +639,7 @@ pub(crate) mod tests {
     fn draws_a_calls_page_beside_a_wide_tree() {
         let mut app = app_with_an_edit("<C-w>j<Space>");
 
-        let terminal = render_sized(&mut app, 100, 16);
+        let terminal = render_pane(&mut app, 100, 16);
 
         insta::assert_snapshot!(terminal.backend());
     }
@@ -610,11 +650,12 @@ pub(crate) mod tests {
         let job = app.take_preview_request().expect("a request");
         assert_eq!(job.path, Path::new(test_fs::ROOT).join("README.md"));
 
-        // Beside the tree, the page gets 60 % of the columns, two of them its border.
-        render_sized(&mut app, 100, 16);
-        assert_eq!(job.width.load(Ordering::Relaxed), 58);
-        render_sized(&mut app, 200, 16);
-        assert_eq!(job.width.load(Ordering::Relaxed), 118);
+        // Beside the tree, the page gets 60 % of the columns, two of them its border and two its
+        // margins.
+        render_pane(&mut app, 100, 16);
+        assert_eq!(job.width.load(Ordering::Relaxed), 56);
+        render_pane(&mut app, 200, 16);
+        assert_eq!(job.width.load(Ordering::Relaxed), 116);
     }
 
     /// Lands a diff of `count` lines, `line 1` on, for the view that waits on one.
@@ -645,19 +686,25 @@ pub(crate) mod tests {
         let shades = van_helsing_shades();
         let mut app = app_with_an_edit("d");
         land_diff(&mut app, 3);
-        render_sized(&mut app, 100, 16);
+        render_pane(&mut app, 100, 16);
         press(&mut app, "j");
         app.set_shades(&shades);
 
-        let terminal = render_sized(&mut app, 100, 16);
+        let terminal = render_pane(&mut app, 100, 16);
 
         // A column of the page, beside the tree: its three added lines, under the border.
-        let drawn = [2, 3, 4].map(|y| terminal.backend().buffer()[(60, y)].bg);
+        let buffer = terminal.backend().buffer();
+        let drawn = [2, 3, 4].map(|y| buffer[(60, y)].bg);
         let added = [Ground::Plain, Ground::Band, Ground::Plain].map(|step| {
             let style = shades.over(Ground::Added, step, Color::Reset);
             style.unwrap().bg.unwrap()
         });
         assert_eq!(drawn, added);
+        assert_eq!(
+            [2, 3, 4].map(|y| buffer[(41, y)].bg),
+            added,
+            "past the border"
+        );
     }
 
     #[test]
@@ -680,7 +727,7 @@ pub(crate) mod tests {
     #[test]
     fn the_wheel_over_a_calls_page_scrolls_it_and_not_the_file_it_hides() {
         let mut app = app_with_an_edit("G");
-        render_sized(&mut app, 100, 16);
+        render_pane(&mut app, 100, 16);
         press(&mut app, "d");
         land_diff(&mut app, 50);
         press(&mut app, "<C-w>j<Space>");
@@ -692,7 +739,7 @@ pub(crate) mod tests {
             modifiers: KeyModifiers::NONE,
         };
         let turn_wheel = |app: &mut App| {
-            render_sized(app, 100, 16);
+            render_pane(app, 100, 16);
             flow_for_mouse(app, wheel, &test_fs::fixture_fs(), test_fs::now())
         };
 
@@ -700,7 +747,7 @@ pub(crate) mod tests {
         assert_eq!(app.page_offset(), 3);
 
         press(&mut app, "<Esc>");
-        render_sized(&mut app, 100, 16);
+        render_pane(&mut app, 100, 16);
         assert_eq!(app.page_offset(), 0);
     }
 
@@ -708,7 +755,7 @@ pub(crate) mod tests {
     fn render_two_tone_picture(app: &mut App) -> Terminal<TestBackend> {
         land_two_tone_picture(app, "");
 
-        render_at(app, 120)
+        render_pane(app, 120, 12)
     }
 
     /// Opens the page of a 40×40 red-over-blue picture, pressing `keys` while it decodes.
@@ -757,10 +804,10 @@ pub(crate) mod tests {
             }],
         };
         flow_for_event(&mut app, AppEvent::Ranked(ranking), &test_fs::fixture_fs());
-        render_at(&mut app, 120);
+        render_pane(&mut app, 120, 12);
 
         press(&mut app, close);
-        let terminal = render_at(&mut app, 120);
+        let terminal = render_pane(&mut app, 120, 12);
 
         let cells = terminal.backend().buffer().content();
         cells.iter().any(|cell| cell.symbol().contains("\u{1b}_G"))
@@ -1018,7 +1065,7 @@ pub(crate) mod tests {
             .unwrap();
         assert!(
             row.iter()
-                .any(|cell| cell.fg == theme::ripple_color(Some(agent_filetree_core::Badge::Read)))
+                .any(|cell| cell.fg == theme::call_color(Some(agent_filetree_core::Badge::Read)))
         );
     }
 
@@ -1075,8 +1122,8 @@ pub(crate) mod tests {
     fn a_commits_light_crosses_each_name_120_ms_after_the_one_above() {
         let resting = look_after_commit("README.md", 10_000);
 
-        assert_eq!(look_after_commit("README.md", 119), resting);
-        for ms in [150, 500, 900] {
+        assert_eq!(look_after_commit("README.md", 300), resting);
+        for ms in [300, 600, 800] {
             let above = look_after_commit("AGENTS.md", ms);
             assert_ne!(above, resting, "{ms} ms");
             assert_eq!(look_after_commit("README.md", ms + 120), above, "{ms} ms");
@@ -1112,7 +1159,24 @@ pub(crate) mod tests {
             .collect()
     }
 
+    /// Sends one event of `kind` over the cell of text at `column` and `row`.
     pub(super) fn mouse_at(app: &mut App, kind: MouseEventKind, column: u16, row: u16) -> Flow {
+        pane_mouse_at(app, kind, column + MARGIN.horizontal, row)
+    }
+
+    /// Presses and releases the left button on the cell of text `at`, `millis` after the fixture's
+    /// now.
+    pub(super) fn click_at(app: &mut App, (column, row): (u16, u16), millis: u64) -> Flow {
+        mouse::tests::click_at(app, (column + MARGIN.horizontal, row), millis)
+    }
+
+    /// Moves the pointer to the cell of text `at`, with no button held.
+    pub(super) fn move_to(app: &mut App, (column, row): (u16, u16)) -> Flow {
+        mouse_at(app, MouseEventKind::Moved, column, row)
+    }
+
+    /// Sends one event of `kind` over the pane's cell at `column` and `row`.
+    fn pane_mouse_at(app: &mut App, kind: MouseEventKind, column: u16, row: u16) -> Flow {
         let event = MouseEvent {
             kind,
             column,
@@ -1212,6 +1276,93 @@ pub(crate) mod tests {
             .collect();
         assert_eq!((flow, hovered), (Flow::Redraw, vec![3]));
         assert_eq!(band_rows(&terminal, 0), [1], "the cursor keeps its band");
+    }
+
+    /// The first and last cells of row `y`, each as its symbol, its text colour, what it lies on and
+    /// whether it is in reverse video.
+    fn margins(terminal: &Terminal<TestBackend>, y: u16) -> [(String, Color, Color, bool); 2] {
+        let buffer = terminal.backend().buffer();
+        [0, buffer.area.width - 1].map(|x| {
+            let cell = &buffer[(x, y)];
+            let is_reversed = cell.modifier.contains(Modifier::REVERSED);
+            (cell.symbol().to_owned(), cell.fg, cell.bg, is_reversed)
+        })
+    }
+
+    #[test]
+    fn a_ground_ends_half_a_cell_past_the_text_at_each_side() {
+        let half = |symbol: &str, colour| (symbol.to_owned(), colour, Color::Reset, false);
+        let blank = half(" ", Color::Reset);
+        let (hover, band) = (Color::Rgb(0x1c, 0x1d, 0x1f), Color::Rgb(0x23, 0x24, 0x26));
+        for glyphs in [GlyphSet::Nerd, GlyphSet::Plain] {
+            let mut app = app_with_glyphs(test_fs::fixture(), glyphs, "");
+            app.set_shades(&van_helsing_shades());
+            render_pane(&mut app, 34, 12);
+            mouse_at(&mut app, MouseEventKind::Moved, 20, 3);
+
+            let terminal = render_pane(&mut app, 34, 12);
+
+            assert_eq!(margins(&terminal, 1), [half("▐", band), half("▌", band)]);
+            assert_eq!(margins(&terminal, 2), [blank.clone(), blank.clone()]);
+            assert_eq!(margins(&terminal, 3), [half("▐", hover), half("▌", hover)]);
+        }
+    }
+
+    #[test]
+    fn a_ground_fills_the_whole_margins_where_no_glyph_is_half_a_cell() {
+        let mut app = typed("");
+        let whole = |colour, is_reversed| (" ".to_owned(), Color::Reset, colour, is_reversed);
+
+        let reversed = render_pane(&mut app, 34, 12);
+        assert_eq!(
+            margins(&reversed, 1),
+            [(); 2].map(|()| whole(Color::Reset, true))
+        );
+        assert_eq!(
+            margins(&reversed, 2),
+            [(); 2].map(|()| whole(Color::Reset, false))
+        );
+
+        app.set_shades(&van_helsing_shades());
+        let coloured = render_pane(&mut app, 34, 12);
+        let band = Color::Rgb(0x23, 0x24, 0x26);
+        assert_eq!(margins(&coloured, 1), [(); 2].map(|()| whole(band, false)));
+    }
+
+    #[test]
+    fn a_margin_belongs_to_the_row_beside_it() {
+        for (width, column) in [(34, 0), (34, 33), (120, 0)] {
+            let mut app = typed("");
+            render_pane(&mut app, width, 12);
+
+            pane_mouse_at(&mut app, MouseEventKind::Moved, column, 3);
+
+            assert_eq!(app.hovered_row(), Some(2), "column {column} of {width}");
+        }
+    }
+
+    #[test]
+    fn a_page_beside_the_tree_leaves_each_its_margins() {
+        let mut app = app_with_glyphs(test_fs::fixture(), GlyphSet::Plain, "");
+        app.set_shades(&van_helsing_shades());
+        render_pane(&mut app, 100, 12);
+        press(&mut app, "7j<CR>");
+
+        let terminal = render_pane(&mut app, 100, 12);
+
+        let buffer = terminal.backend().buffer();
+        let cursor = (0..12).find(|&y| buffer[(0, y)].symbol() == "▐");
+        let y = cursor.expect("the cursor's row");
+        assert_eq!(buffer[(39, y)].symbol(), "▌");
+        assert_eq!(buffer[(40, y)].symbol(), app.glyphs().border.vertical_left);
+
+        pane_mouse_at(&mut app, MouseEventKind::Moved, 39, y);
+        assert_eq!(
+            app.hovered_row(),
+            Some(app.cursor()),
+            "the tree's right margin"
+        );
+        assert_eq!(buffer[(99, y)].symbol(), app.glyphs().border.vertical_right);
     }
 
     /// The app on `config` with the `g/` palette full of hits.

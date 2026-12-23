@@ -49,29 +49,17 @@ mod tests {
     use agent_filetree::follow::Followed;
     use agent_filetree::theme::GlyphSet;
     use agent_filetree_core::{Activity, Kind, Phase};
-    use ratatui::Terminal;
-    use ratatui::backend::TestBackend;
 
     use crate::app::hands::tests::working_below;
-    use crate::app::mouse::tests::click_at;
     use crate::app::{App, AppEvent, flow_for_event};
     use crate::test_fs;
-    use crate::ui;
-    use crate::ui::tests::press;
+    use crate::ui::tests::{click_at, press, render_sized, row_text};
 
     const HEIGHT: u16 = 8;
 
     /// The footer of `app` drawn `width` columns wide.
     fn footer(app: &mut App, width: u16) -> String {
-        let mut terminal = Terminal::new(TestBackend::new(width, HEIGHT)).unwrap();
-        terminal
-            .draw(|frame| ui::draw(frame, app, test_fs::now()))
-            .unwrap();
-        let buffer = terminal.backend().buffer();
-
-        (0..width)
-            .map(|x| buffer[(x, HEIGHT - 1)].symbol())
-            .collect()
+        row_text(&render_sized(app, width, HEIGHT), HEIGHT - 1)
     }
 
     #[test]

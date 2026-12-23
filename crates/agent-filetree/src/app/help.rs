@@ -62,7 +62,7 @@ impl Row {
     }
 }
 
-/// The sheet's groups in order. A new action needs a row here, whose texts fit `MAX_TEXT` cells.
+/// The sheet's groups in order. A new action needs a row here, which fits the narrowest pane.
 const SHEET: &[Group] = &[
     Group {
         name: "",
@@ -574,10 +574,10 @@ pub(super) mod tests {
     use crate::app::tests::{app, app_with_config, feed, relative_cursor_path, summary};
     use crate::test_fs;
 
-    /// The widest text that shows whole in the narrowest pane, 28 columns, past the key column.
-    const MAX_TEXT: usize = 18;
-    /// The key column.
-    const MAX_KEYS: usize = 8;
+    /// The cells a row has in the narrowest pane, 28 columns with a margin at each side.
+    const ROOM: usize = 26;
+    /// The key column, past which longer keys push the text.
+    const KEY_COLUMN: usize = 7;
 
     /// The names of the first actions on the open sheet's rows, in order.
     fn listed(app: &App) -> Vec<&'static str> {
@@ -630,8 +630,8 @@ pub(super) mod tests {
 
         for row in rows {
             let keys: Vec<_> = row.keys.iter().map(|key| key.label.as_str()).collect();
-            assert!(row.text.len() <= MAX_TEXT, "{}", row.text);
-            assert!(keys.join(" ").len() <= MAX_KEYS, "{}: {keys:?}", row.text);
+            let width = keys.join(" ").len().max(KEY_COLUMN) + 1 + row.text.len();
+            assert!(width <= ROOM, "{}: {keys:?}", row.text);
         }
     }
 

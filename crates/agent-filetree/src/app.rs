@@ -53,7 +53,6 @@ pub use corner::AgentState;
 pub use feed::{FEED_ONLY, Feed, TOGGLE_FEED};
 pub use git::{BranchRowSection, RepoView};
 pub use grep::{Grep, HitLine, HitList};
-pub use guard::FLASH;
 pub use hands::{GO_TO_AGENT_FILE, epoch_millis};
 pub use help::{FooterSection, Help, SheetKey, SheetLine, SheetRow};
 pub use indent::Indent;
@@ -71,7 +70,7 @@ pub use preview::Region;
 pub use prompt::{Prompt, Query, SEARCH_FOLDER, SEARCH_REGEX};
 pub use row_lines::{LineAt, RowLines};
 pub use search::{Search, is_searched};
-pub use shimmer::{AutoCollapse, Shimmer, ripple_of};
+pub use shimmer::{AutoCollapse, Shimmer, shimmer_of};
 pub use toggles::Toggle;
 pub use view::Direction;
 

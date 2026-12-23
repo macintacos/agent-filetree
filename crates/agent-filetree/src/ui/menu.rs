@@ -76,6 +76,7 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, row: u16, within: Rect, now
         }
     }
 
+    ground::draw_ends(frame.buffer_mut(), area, &shades, app.glyphs());
     app.cover_targets(area);
     for (cells, target) in targets {
         app.place_target(cells, target);
@@ -135,11 +136,11 @@ mod tests {
     use ratatui::text::Line;
 
     use super::*;
-    use crate::app::mouse::tests::{click_at, move_to};
     use crate::app::{AppEvent, flow_for_event};
     use crate::test_fs;
     use crate::ui::tests::{
-        app_with_config, press, render_after, render_sized, row_text, typed, van_helsing_shades,
+        app_with_config, click_at, move_to, press, render_after, render_sized, row_text, typed,
+        van_helsing_shades,
     };
 
     /// Draws `app` in a pane of this size once its menu is open.

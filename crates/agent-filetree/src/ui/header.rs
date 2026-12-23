@@ -13,7 +13,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Clear;
 
-use super::{cut_end, feed, printable, root_name, saturate, toggles};
+use super::{cut_end, feed, ground, printable, root_name, saturate, toggles};
 use crate::app::{App, Target, Toggle};
 
 /// The fewest cells of a cut branch's name worth showing.
@@ -196,6 +196,7 @@ pub(super) fn draw_hint(frame: &mut Frame, app: &App, below: Rect, now: SystemTi
 
     frame.render_widget(Clear, below);
     frame.render_widget(hint, below);
+    ground::draw_ends(frame.buffer_mut(), below, &app.shades(), app.glyphs());
 }
 
 /// The branch, then as much as fits of the repo's state, the upstream when the config asks for
@@ -253,12 +254,11 @@ mod tests {
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEventKind};
     use ratatui::style::{Color, Modifier};
 
-    use crate::app::mouse::tests::click_at;
     use crate::app::{App, AppEvent, Flow, Toggle, flow_for_event, flow_for_input};
     use crate::test_fs::{self, MemFs};
     use crate::ui::tests::{
-        app_with_config, app_with_glyphs, auto_reveal, follow_a_push, in_repo, mouse_at, on_branch,
-        press, render_sized, row_text, typed, van_helsing_shades,
+        app_with_config, app_with_glyphs, auto_reveal, click_at, follow_a_push, in_repo, mouse_at,
+        on_branch, press, render_sized, row_text, typed, van_helsing_shades,
     };
 
     fn on_main(ahead_behind: Option<(u64, u64)>, dirty: usize) -> App {

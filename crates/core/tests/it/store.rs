@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use agent_filetree_core::{
     Activity, Agent, Badge, FAMILIES, FEED_LINES, FileBadge, GitAction, Kind, MARKS, Outcome,
-    Phase, RIPPLE_CAP, Store, Touch, WriteKind,
+    Phase, RUN_CAP, Store, Touch, WriteKind,
 };
 
 use crate::support::fixture_lines;
@@ -128,7 +128,7 @@ fn family(store: &Store) -> &agent_filetree_core::Family {
 
 #[track_caller]
 fn cap_ms() -> u64 {
-    u64::try_from(RIPPLE_CAP.as_millis()).expect("RIPPLE_CAP fits in u64 milliseconds")
+    u64::try_from(RUN_CAP.as_millis()).expect("RUN_CAP fits in u64 milliseconds")
 }
 
 #[track_caller]
@@ -785,8 +785,8 @@ fn a_session_switch_ends_the_left_familys_running_touches() {
 }
 
 #[test]
-fn a_running_touch_reads_ended_once_ripple_cap_passes() {
-    assert_eq!(RIPPLE_CAP, Duration::from_secs(120));
+fn a_touch_with_no_end_reads_ended_once_run_cap_passes() {
+    assert_eq!(RUN_CAP, Duration::from_secs(120));
     let store = fold(&[Activity {
         paths: paths(&["/w/a"]),
         at: 1_000,
