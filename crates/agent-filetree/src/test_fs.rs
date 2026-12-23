@@ -69,6 +69,25 @@ impl Fs for SyntheticFs {
     }
 }
 
+/// Which folders of [`synthetic_tree`] are open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Folders {
+    Open,
+    Closed,
+}
+
+/// The tree of [`SyntheticFs`]: 100 rows with its folders closed, 20,000 with them open.
+pub fn synthetic_tree(folders: Folders) -> Tree {
+    let mut tree = Tree::new(Path::new("/synthetic"), SortOrder::default(), &SyntheticFs).unwrap();
+    if folders == Folders::Open {
+        for row in tree.visible_rows() {
+            tree.expand(row.id, &SyntheticFs).unwrap();
+        }
+    }
+
+    tree
+}
+
 pub fn entry(name: &str, kind: EntryKind, len: u64, modified: Option<SystemTime>) -> DirEntry {
     DirEntry {
         name: OsString::from(name),

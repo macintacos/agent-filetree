@@ -401,30 +401,17 @@ impl App {
 mod tests {
     use std::assert_matches;
     use std::collections::HashMap;
-    use std::time::{Duration, Instant};
 
     use agent_filetree::search::Syntax;
     use agent_filetree::tree::SortOrder;
-    use crossterm::event::{Event, KeyCode, KeyModifiers};
     use ratatui::layout::Rect;
 
     use super::*;
     use crate::app::tests::{app, app_with_config, app_with_tree, feed};
-    use crate::app::{AppEvent, Region, flow_for_event, flow_for_input};
-    use crate::test_fs::{self, MemFs, SyntheticFs};
+    use crate::app::{AppEvent, Region, flow_for_event};
+    use crate::test_fs::{self, Folders, MemFs, SyntheticFs};
 
     const ROOT: &str = "/work/agent-filetree";
-
-    /// An app over `SyntheticFs` with every folder open.
-    fn app_with_synthetic_rows() -> App {
-        let mut tree =
-            Tree::new(Path::new("/synthetic"), SortOrder::default(), &SyntheticFs).unwrap();
-        for row in tree.visible_rows() {
-            tree.expand(row.id, &SyntheticFs).unwrap();
-        }
-
-        app_with_tree(tree)
-    }
 
     fn paths(relative: &[&str]) -> Vec<PathBuf> {
         relative.iter().map(|p| Path::new(ROOT).join(p)).collect()
@@ -491,7 +478,7 @@ mod tests {
 
     #[test]
     fn a_batch_is_compared_with_the_match_shown_and_the_last_with_every_one() {
-        let mut app = app_with_synthetic_rows();
+        let mut app = app_with_tree(test_fs::synthetic_tree(Folders::Open));
         feed(&mut app, "/f", &SyntheticFs);
         let job = app.take_search_job().unwrap();
         let matches: Vec<PathBuf> = (0..100)
@@ -945,19 +932,20 @@ mod tests {
     }
 
     #[test]
-    fn typing_on_20000_rows_stays_under_a_frame() {
-        let mut app = app_with_synthetic_rows();
-        assert_eq!(app.rows().len(), 20_000);
+    fn a_letter_typed_over_20000_rows_looks_at_none_of_them() {
+        let mut app = app_with_tree(test_fs::synthetic_tree(Folders::Closed));
         feed(&mut app, "/", &SyntheticFs);
+        // Of a node that only the open tree has, so looking at one of these panics.
+        let unknown = *test_fs::synthetic_tree(Folders::Open)
+            .visible_rows()
+            .last()
+            .unwrap();
+        app.rows = vec![unknown; 20_000];
 
-        for c in ['f', '1', '2'] {
-            let key = Event::Key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
-            let start = Instant::now();
-            flow_for_input(&mut app, &key, &SyntheticFs);
-            let elapsed = start.elapsed();
+        for letter in ["f", "1", "2"] {
+            feed(&mut app, letter, &SyntheticFs);
 
-            assert!(elapsed < Duration::from_millis(16), "{c}: {elapsed:?}");
-            assert!(app.take_search_job().is_some(), "{c}");
+            assert!(app.take_search_job().is_some(), "{letter}");
         }
     }
 
