@@ -101,10 +101,7 @@ fn decide_edit(resource: &str, scope: &Scope, guards: &GuardList) -> Option<Deci
 
     guarded_by(&real, scope, paths).then(|| Decision {
         effect: Effect::Deny,
-        message: format!(
-            "agent-filetree: {} is guarded; ask the user before changing it",
-            shown(&real, scope)
-        ),
+        message: denial(&shown(&real, scope)),
     })
 }
 
@@ -143,7 +140,7 @@ fn decide_shell_word(word: &str, scope: &Scope, guards: &GuardList) -> Option<De
     guarded_by(&real, scope, paths).then(|| Decision {
         effect: Effect::Ask,
         message: format!(
-            "agent-filetree: {} is guarded, and this command names it",
+            "{SPEAKER}{}{IS_GUARDED}, and this command names it",
             shown(&real, scope)
         ),
     })
@@ -191,4 +188,55 @@ fn shown(real: &Path, scope: &Scope) -> String {
         .skip(scope.root.components().count())
         .collect();
     relative.display().to_string()
+}
+
+const SPEAKER: &str = "agent-filetree: ";
+const IS_GUARDED: &str = " is guarded";
+
+/// What an edit of the guarded `path` is refused with, which [`guarded_path`] reads back.
+fn denial(path: &str) -> String {
+    format!("{SPEAKER}{path}{IS_GUARDED}; ask the user before changing it")
+}
+
+/// The path a guard kept an edit from, when `reason` is a denied call's and says so. The user's
+/// refusal of a command that names a guarded path is not the guard's.
+///
+/// Reads the message because it is all an agent passes on of the decision.
+#[must_use]
+pub fn guarded_path(reason: &str) -> Option<&str> {
+    let (path, rest) = reason.split_once(IS_GUARDED)?;
+    if rest.starts_with(',') {
+        return None;
+    }
+
+    Some(path.strip_prefix(SPEAKER).unwrap_or(path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_guards_own_denial_names_the_path_it_kept() {
+        let scope = Scope {
+            directory: "/w".into(),
+            root: "/w".into(),
+            case: PathCase::Sensitive,
+            guard_dir: "/state/agent-filetree/guards".into(),
+            home: None,
+            realpath: |path| Ok(path.to_path_buf()),
+        };
+        let guard = GuardPath::try_from("src/a.rs".to_owned()).unwrap();
+        let guards = GuardList::Paths(vec![guard]);
+
+        for (action, resource, path) in [
+            (Action::Edit, "src/a.rs", Some("src/a.rs")),
+            (Action::Edit, "/state/agent-filetree/guards/w.json", None),
+            (Action::Shell, "rm src/a.rs", None),
+        ] {
+            let decision = decide(action, &[resource], &scope, &guards).unwrap();
+            assert_eq!(guarded_path(&decision.message), path, "{resource}");
+        }
+        assert_eq!(guarded_path("The user doesn't want to proceed"), None);
+    }
 }

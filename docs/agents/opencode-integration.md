@@ -9,8 +9,8 @@ These rules govern the OpenCode adapter in the Rust crates, the reporter plugin 
 
 - **Target OpenCode 2.4.5.** The adapter and plugins are tested against 2.4.5, and the
   plugins pin `@opencode/plugin` to that version. `opencode::TESTED_VERSION` holds it, and
-  the title row warns when the service file names another. No route reports the version;
-  only the service file does.
+  the footer's corner warns when the service file names another. No route reports the
+  version; only the service file does.
 - **Degrade unknown tools to `other`.** A tool id the adapter doesn't know becomes an
   `other` activity, and an event type it doesn't map is skipped. The adapter logs each
   unknown id or type once, and never crashes the companion.
@@ -60,6 +60,16 @@ These rules govern the OpenCode adapter in the Rust crates, the reporter plugin 
 - **Never log or keep a reply's text**, from `session.text.ended` or from the Backfill's
   message pages. Hold it in `mentions::Unlogged` until its lookup, and pass on only each
   `file:line` whose file exists.
+- **Read turn ends from `session.execution.*`.** `session.execution.succeeded`, `.failed`
+  and `.interrupted` each end a turn of the session in `data.sessionID`. They carry no
+  `location`, so they can't teach the adapter a session. Only the followed root's end the
+  family's turn: a subagent's turn is part of its root's. An `interrupted` whose
+  `data.reason` is `shutdown` ends none, because OpenCode records no `idle` message for
+  it. A root's turn can end while its background subagents still work, and OpenCode ends
+  every call itself, so a turn end closes no calls. A prompt doesn't mark a new turn: one
+  sent while a turn runs steers that turn. `tool-turn.sse` and
+  `control/s5-write-shell.jsonl` hold a recorded `succeeded` and `interrupted`; `failed`
+  and `shutdown` come from the schema package alone.
 - **Re-root on `session.moved`, unless the user picked a root.** A moved session reports
   its new directory in this event.
 - **Rediscover on every reconnect.** The service's port and password change when it
@@ -75,8 +85,9 @@ These rules govern the OpenCode adapter in the Rust crates, the reporter plugin 
 
 ## Backfill
 
-`opencode::fetch_backfill` loads a session family's earlier calls and the lines its root's
-earlier replies named; `BackfillGate` folds the calls before live events.
+`opencode::fetch_backfill` loads a session family's earlier calls, the lines its root's
+earlier replies named and where its root's turns ended; `BackfillGate` folds the calls
+before live events.
 
 - **Use the session routes.** All take Basic auth; times are epoch-ms numbers. The message
   routes are experimental in 2.4.5.
@@ -93,6 +104,10 @@ earlier replies named; `BackfillGate` folds the calls before live events.
   - `GET /api/session/{sessionID}/message?type=assistant&order=desc&limit=200` returns at
     most 200 messages, newest first. Follow with `type=assistant&limit=200&cursor=<next>`:
     keep `type`, drop `order`.
+  - The same route with `type=idle` returns one message per turn end, whose `time.created`
+    is when the turn ended. The fetch reads the root's newest 200. The schema and
+    OpenCode's own client describe these messages, but no recording holds one yet, so a
+    failure here logs a warning and keeps the calls.
 - **Read the call id from the part's `id`.** A tool part in a message's `content[]` is
   `{ "type": "tool", "id", "name", "state", "time" }`. There is no `callID` field; the
   part's `id` is the call id live events carry as `data.id`.

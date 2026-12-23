@@ -200,6 +200,12 @@ impl Tree {
         self.node(id).parent
     }
 
+    /// Whether its folder lists nothing at all, hidden or not.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.children(ROOT).is_empty()
+    }
+
     #[must_use]
     pub fn sort(&self) -> SortOrder {
         self.sort
@@ -274,6 +280,28 @@ impl Tree {
         }
 
         true
+    }
+
+    /// Whether an open folder on the way to `path` does not list the next name, so `path` shows
+    /// only once that folder is listed again. `path` takes the forms [`Tree::find`] takes.
+    #[must_use]
+    pub fn lacks(&self, path: &Path) -> bool {
+        let Some(names) = self.relative_components(path) else {
+            return false;
+        };
+
+        let mut dir = ROOT;
+        for name in names {
+            if !self.node(dir).expanded {
+                return false;
+            }
+            let Some(child) = self.child(dir, name) else {
+                return true;
+            };
+            dir = child;
+        }
+
+        false
     }
 
     /// Shows a collapsed folder's children, listing the folder, and on a re-expand every
@@ -622,8 +650,9 @@ impl Tree {
     }
 
     /// Orders two paths as their rows would show once revealed, exactly once every folder
-    /// above both is listed. Below a folder not listed yet, names decide; a path its
-    /// listed folder lacks sorts after that folder's rows. Paths take the forms
+    /// above both is listed. Below a folder not listed yet, a name its path goes on past is
+    /// a folder and comes first, then names decide; a path its listed folder lacks sorts
+    /// after that folder's rows. Paths take the forms
     /// [`Tree::find`] takes; a path outside the root sorts after every path under it.
     #[must_use]
     pub fn row_order(&self, a: &Path, b: &Path) -> Ordering {
@@ -634,10 +663,10 @@ impl Tree {
     }
 
     /// An ancestor comes first; at the first differing name, listed names in their
-    /// folder's order, then unlisted names by name.
+    /// folder's order, then unlisted ones, folders first, by name.
     fn order_components(&self, a: &[&OsStr], b: &[&OsStr]) -> Ordering {
         let mut dir = Some(ROOT);
-        for (x, y) in a.iter().zip(b) {
+        for (depth, (x, y)) in a.iter().zip(b).enumerate() {
             if x != y {
                 let position = |name: &OsStr| {
                     self.children(dir?)
@@ -648,7 +677,12 @@ impl Tree {
                     (Some(i), Some(j)) => i.cmp(&j),
                     (Some(_), None) => Ordering::Less,
                     (None, Some(_)) => Ordering::Greater,
-                    (None, None) => sort::compare_names(x, y),
+                    (None, None) => {
+                        let is_folder = |path: &[&OsStr]| path.len() > depth + 1;
+                        is_folder(b)
+                            .cmp(&is_folder(a))
+                            .then_with(|| sort::compare_names(x, y))
+                    }
                 };
             }
             dir = dir.and_then(|dir| self.child(dir, x));
@@ -687,6 +721,16 @@ impl Tree {
                     && *path != folder_path
                     && path.starts_with(&folder_path)
             })
+    }
+
+    /// Whether git ignores the absolute `path`, or a folder above it, by the snapshot.
+    #[must_use]
+    pub fn is_ignored(&self, path: &Path) -> bool {
+        path.strip_prefix(&self.root).is_ok_and(|relative| {
+            relative
+                .ancestors()
+                .any(|path| self.statuses.get(path) == Some(&GitStatus::Ignored))
+        })
     }
 
     /// Replaces the git status snapshot, keyed by root-relative path.

@@ -312,6 +312,9 @@ fn argv(tool: Tool, query: &str, syntax: Syntax) -> Vec<String> {
             "--color=never",
             "--no-messages",
             "--hidden",
+            // Its threads otherwise print in another order each time, and so differ in which hits
+            // come before LIMIT.
+            "--sort=path",
         ]
         .map(String::from)
         .into_iter()

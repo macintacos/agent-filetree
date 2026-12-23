@@ -9,7 +9,6 @@ use super::{App, Flow, Notice};
 const TOGGLE_DOTFILES: Action = Action {
     name: "toggle_dotfiles",
     default_keys: &["H"],
-    group: "Tree",
     description: "show or hide dotfiles",
 };
 /// The key actions this module performs.
@@ -59,6 +58,7 @@ mod tests {
     use agent_filetree_core::{Activity, Kind, Phase};
 
     use super::*;
+    use crate::app::hands::tests::blur;
     use crate::app::outside::tests::{edit, fold};
     use crate::app::tests::feed;
     use crate::app::{AppEvent, flow_for_event};
@@ -148,6 +148,7 @@ mod tests {
             ..test_fs::activity("1", Kind::Shell, Phase::Started)
         };
         follow(app, Followed::Activity(vec![call]), fs);
+        blur(app);
         assert!(app.make_agent_move(test_fs::now(), fs));
     }
 
@@ -210,7 +211,7 @@ mod tests {
     fn the_key_searches_again_for_a_kept_query() {
         let fs = small_fs();
         let mut app = app_at("/w", "", &fs);
-        feed(&mut app, "/a<CR>", &fs);
+        feed(&mut app, "/z<CR>", &fs);
 
         let mut counts = Vec::new();
         for keys in ["", "H", "H"] {

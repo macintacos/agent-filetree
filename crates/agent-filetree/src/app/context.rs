@@ -5,16 +5,14 @@ use agent_filetree::opencode::{ContextDone, ContextJob, context_entry};
 
 use super::{App, Flow, Focused, Notice};
 
-const SEND_CONTEXT: Action = Action {
+pub(super) const SEND_CONTEXT: Action = Action {
     name: "send_context",
     default_keys: &["a"],
-    group: "Marks",
     description: "send to the agent as context",
 };
 const CLEAR_CONTEXT: Action = Action {
     name: "clear_context",
-    default_keys: &["A"],
-    group: "Marks",
+    default_keys: &["gc"],
     description: "clear the agent's context",
 };
 /// The key actions this module performs.
@@ -180,7 +178,7 @@ mod tests {
         let mut app = flat_app(&fs);
         focus(&mut app, "ses_a", "/w", &fs);
 
-        feed(&mut app, "A", &fs);
+        feed(&mut app, "gc", &fs);
 
         assert_eq!(
             app.take_context_job(),
@@ -195,7 +193,7 @@ mod tests {
         let fs = test_fs::flat_fs(1);
         let mut app = flat_app(&fs);
 
-        for key in ["a", "A"] {
+        for key in ["a", "gc"] {
             feed(&mut app, key, &fs);
 
             assert_eq!(app.take_context_job(), None);

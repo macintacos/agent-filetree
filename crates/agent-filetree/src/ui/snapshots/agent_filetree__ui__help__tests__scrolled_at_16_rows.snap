@@ -1,0 +1,20 @@
+---
+source: crates/agent-filetree/src/ui/help.rs
+expression: terminal.backend()
+---
+"agent-filetree                    "
+"/ find a key             19 more v"
+"@       name in the prompt        "
+"x       guard from edits          "
+"gc      take context back         "
+"_       follow its folder         "
+"                                  "
+"Activity                          "
+"A       show or hide              "
+"^wj     go in, come out           "
+"tab     tree or activity          "
+"^w+ ^w- taller, shorter           "
+"space   the call's page           "
+"O       hide edits outside        "
+"                                  "
+"?           press one to run it  ^"

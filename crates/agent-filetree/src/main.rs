@@ -14,9 +14,11 @@ use std::fs;
 use std::io::{self, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{ExitCode, Stdio};
+use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant, SystemTime};
 
 use agent_filetree::config::{self, Config};
+use agent_filetree::corners::Corners;
 use agent_filetree::focus::{self, PaneChannel};
 use agent_filetree::follow::BACKFILL_CAP;
 use agent_filetree::git_status::GitReader;
@@ -27,11 +29,11 @@ use agent_filetree::opencode::{Follow, StreamLimits};
 use agent_filetree::pane_paste::{AgentPane, PasteError, Paster};
 use agent_filetree::preview::{DiffConfig, DiffGroups, DiffReader, PAGER_TIMEOUT, Previewer};
 use agent_filetree::recent::{self, Recent, RecentJob, Sources};
-use agent_filetree::rex::OwnBlock;
+use agent_filetree::rex::{self, OwnBlock};
 use agent_filetree::search::{SearchLimits, Searcher};
-use agent_filetree::theme::TerminalColours;
+use agent_filetree::theme::{Glyphs, TerminalColours};
 use agent_filetree::tree::{RealFs, ScanLimits, Scanner, SortOrder, Tree};
-use agent_filetree::watch::{self, Backend, Watcher};
+use agent_filetree::watch::{Backend, Watcher};
 use agent_filetree::{claude, commits, follow, opencode, setup, terminal_colours};
 use agent_filetree_core::Agent;
 use anyhow::Context;
@@ -40,26 +42,31 @@ use crossterm::event::{
     DisableFocusChange, DisableMouseCapture, EnableFocusChange, EnableMouseCapture,
 };
 use crossterm::execute;
-use crossterm::style::Colored;
+use crossterm::style::{Colored, Print};
+use crossterm::terminal::SetTitle;
 use futures_util::future::FutureExt;
 use jiff::tz::TimeZone;
 use nix::unistd::Pid;
 use ratatui::DefaultTerminal;
-use ratatui_image::picker::Picker;
 use ratatui_image::picker::cap_parser::QueryStdioOptions;
+use ratatui_image::picker::{Picker, ProtocolType};
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 
-use crate::app::{App, AppEvent, Sections};
+use crate::app::{App, AppEvent, ColourOutput, Sections};
 use crate::cli::{Cli, Command};
 
-/// How long the cursor rests on a file before the preview loads it.
-const PREVIEW_DEBOUNCE: Duration = Duration::from_millis(100);
-/// How often git status is read again with no request; the backstop for missed changes.
+/// How long after one file is read another waits for the cursor to rest, so a held key reads only
+/// the first and the last.
+const PREVIEW_PAUSE: Duration = Duration::from_millis(100);
+/// How often git status is read again with no request, at the most; the backstop for missed
+/// changes.
 const GIT_POLL: Duration = Duration::from_secs(5);
 /// How long `OpenCode` context sends rest before the latest goes out; each one adds a session
 /// history item.
 const CONTEXT_DEBOUNCE: Duration = Duration::from_secs(1);
+/// How often a look reads the status of the agent it covers.
+const STATUS_POLL: Duration = Duration::from_secs(1);
 /// How long the terminal has to report its colours.
 const COLOUR_QUERY_TIMEOUT: Duration = Duration::from_millis(200);
 /// How long the terminal has to say which image protocol it speaks.
@@ -329,7 +336,7 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, stores: Stores) -> anyhow
         .enable_all()
         .build()
         .context("building the async runtime")?;
-    let _runtime_guard = runtime.enter();
+    let runtime_guard = runtime.enter();
 
     // Before ratatui::try_init: no signal meets a raw terminal without a handler, and a failure here exits before the terminal changes.
     let (events_tx, mut events) = mpsc::channel(64);
@@ -340,7 +347,7 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, stores: Stores) -> anyhow
     let (scanner, scan_results) = Scanner::spawn(ScanLimits::DEFAULT, Instant::now);
     event_loop::spawn_scan_results(&mut producers, scan_results, events_tx.clone());
     let diffs = DiffReader::new(diff_config(env::var("GIT_PAGER").ok(), app.diff_groups()));
-    let (previewer, preview_results) = Previewer::spawn(PREVIEW_DEBOUNCE, diffs);
+    let (previewer, preview_results) = Previewer::spawn(PREVIEW_PAUSE, diffs);
     producers.spawn_blocking(event_loop::forward(
         preview_results,
         events_tx.clone(),
@@ -365,8 +372,7 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, stores: Stores) -> anyhow
         AppEvent::Ranked,
     ));
     recent.submit(RecentJob::Record(app.root().to_path_buf()));
-    let git_dir = watch::git_dir(app.root(), &RealFs);
-    let (watcher, changes) = Watcher::spawn(Backend::Native, git_dir, Instant::now);
+    let (watcher, changes) = Watcher::spawn(Backend::Native, Instant::now);
     producers.spawn_blocking(event_loop::forward(
         changes,
         events_tx.clone(),
@@ -375,8 +381,8 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, stores: Stores) -> anyhow
     let git = spawn_git_reader(&mut producers, events_tx.clone());
     let own_block = OwnBlock::new(env::var_os("REX_BLOCK"));
     let agent_pane = AgentPane::new(cli.pane.clone(), own_block.as_ref());
-    // Lives until run_tui returns, after the terminal is restored; dropping it stops each
-    // worker, which ends its forwarder.
+    // Lives until the terminal is restored; dropping it stops each worker, which ends its
+    // forwarder.
     let mut workers = event_loop::Workers {
         scanner,
         previewer,
@@ -384,10 +390,16 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, stores: Stores) -> anyhow
         grepper,
         recent,
         watcher,
-        launcher: Launcher::new(own_block),
+        launcher: Launcher::new(own_block.clone()),
         git,
         context,
         paster: spawn_paster(&mut producers, agent_pane, events_tx.clone()),
+        rex: spawn_rex_link(
+            &mut producers,
+            own_block,
+            cli.pane.clone(),
+            events_tx.clone(),
+        ),
         state_home,
     };
 
@@ -404,23 +416,14 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, stores: Stores) -> anyhow
     // After try_init: on a timeout ratatui-image's query leaves ICANON and ECHO off, which raw
     // mode already has off and the exit restore turns back on. Before the input thread, which
     // would eat the replies.
-    app.set_image_picker(query_image_picker());
+    let picker = query_image_picker();
+    let mut corners = can_round(&picker, app.glyphs()).then(Corners::default);
+    app.set_image_picker(picker);
 
     app.set_time_zone(system_time_zone());
-    if let Err(error) = execute!(
-        terminal.backend_mut(),
-        EnableMouseCapture,
-        EnableFocusChange
-    ) {
-        tracing::warn!(%error, "mouse capture and focus reporting not enabled");
-    }
-
-    // Lets tests/it/lifecycle.rs force a panic while the terminal is raw.
-    #[cfg(debug_assertions)]
-    assert!(
-        env::var_os("AGENT_FILETREE_TEST_PANIC").is_none(),
-        "AGENT_FILETREE_TEST_PANIC is set"
-    );
+    enable_reports(&mut terminal);
+    // After focus reporting is on, so a change of focus after Rex answers is always heard.
+    workers.rex.submit(rex::Request::Locate);
 
     let result = runtime.block_on(event_loop::run(
         &mut terminal,
@@ -429,25 +432,70 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, stores: Stores) -> anyhow
         &mut events,
         &mut producers,
         &mut workers,
+        corners.as_mut(),
     ));
 
-    restore_terminal(terminal);
+    restore_terminal(terminal, corners);
+    hand_back_rex(app, &workers);
 
-    if app.quit_by_user()
-        && let Some(pane) = &cli.pane
-    {
-        workers.launcher.focus(pane);
-    }
+    // Dropping the runtime would wait for its blocking tasks, which end with the workers and the
+    // events they send.
+    drop((events, producers, runtime_guard));
+    let deadline = Instant::now() + rex::CALL_LIMIT;
+    stop_workers(workers, deadline);
+    runtime.shutdown_timeout(deadline.saturating_duration_since(Instant::now()));
 
     result
 }
 
-/// Gives the shell its terminal back on a normal exit; `logging::log_panics` does it on a panic.
-fn restore_terminal(mut terminal: DefaultTerminal) {
+/// Puts back the layout an open look changed, then, after a quit the user asked for, gives the
+/// focus to the pane the companion was opened from. `workers` does both in that order once it
+/// is dropped, at the latest.
+fn hand_back_rex(app: &mut App, workers: &event_loop::Workers) {
+    app.close_look();
+    workers.submit_rex(app);
+
+    if app.quit_by_user() {
+        workers.rex.submit(rex::Request::GoToAgent);
+    }
+}
+
+/// Drops `workers`, which finishes their queued calls of `rex`, and waits for that until
+/// `deadline`: a stuck Rex server would take its limit for each call.
+fn stop_workers(workers: event_loop::Workers, deadline: Instant) {
+    let (stopped, workers_done) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        drop(workers);
+        drop(stopped);
+    });
+
+    let left = deadline.saturating_duration_since(Instant::now());
+    if workers_done.recv_timeout(left) == Err(RecvTimeoutError::Timeout) {
+        tracing::warn!("exiting with calls of rex unfinished");
+    }
+}
+
+/// Asks the terminal to report the mouse and changes of focus.
+fn enable_reports(terminal: &mut DefaultTerminal) {
     if let Err(error) = execute!(
         terminal.backend_mut(),
+        EnableMouseCapture,
+        EnableFocusChange
+    ) {
+        tracing::warn!(%error, "mouse capture and focus reporting not enabled");
+    }
+}
+
+/// Gives the shell its terminal back on a normal exit, without the pictures of `corners`;
+/// `logging::log_panics` does it on a panic.
+fn restore_terminal(mut terminal: DefaultTerminal, corners: Option<Corners>) {
+    let pictures = corners.map(|mut corners| corners.clear());
+    if let Err(error) = execute!(
+        terminal.backend_mut(),
+        Print(pictures.unwrap_or_default()),
         DisableFocusChange,
-        DisableMouseCapture
+        DisableMouseCapture,
+        SetTitle("")
     )
     .and(terminal.show_cursor())
     .and(ratatui::try_restore())
@@ -460,10 +508,28 @@ fn restore_terminal(mut terminal: DefaultTerminal) {
 
 /// Starts the git worker and forwards its reads into the loop's events.
 fn spawn_git_reader(producers: &mut JoinSet<()>, events: mpsc::Sender<AppEvent>) -> GitReader {
-    let (git, reads) = GitReader::spawn(GIT_POLL, commits::run_git);
+    let (git, reads) = GitReader::spawn(GIT_POLL, commits::run_git, Instant::now);
     producers.spawn_blocking(event_loop::forward(reads, events, AppEvent::GitRead));
 
     git
+}
+
+/// Starts the Rex worker for the companion's `own` block and the agent's `pane`, and forwards what
+/// Rex answers into the loop's events.
+fn spawn_rex_link(
+    producers: &mut JoinSet<()>,
+    own: Option<OwnBlock>,
+    pane: Option<String>,
+    events: mpsc::Sender<AppEvent>,
+) -> rex::Link {
+    let blocks = rex::Blocks {
+        own,
+        agent: pane.filter(|pane| !pane.is_empty()),
+    };
+    let (link, news) = rex::Link::spawn("rex".into(), blocks, STATUS_POLL);
+    producers.spawn_blocking(event_loop::forward(news, events, AppEvent::Rex));
+
+    link
 }
 
 /// Starts the paste worker and forwards its failures into the loop's events.
@@ -494,15 +560,17 @@ fn diff_config(git_pager: Option<String>, groups: DiffGroups) -> DiffConfig {
 /// even if the terminal didn't answer now. Does neither when stdin or stdout isn't a terminal,
 /// or under `NO_COLOR`, when crossterm writes no colours.
 fn start_reading_colours(app: &mut App) {
-    if !io::stdin().is_terminal()
-        || !io::stdout().is_terminal()
-        || Colored::ansi_color_disabled_memoized()
-    {
+    if Colored::ansi_color_disabled_memoized() {
+        app.set_colour_output(ColourOutput::None);
+        return;
+    }
+    if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         return;
     }
 
-    let band = query_terminal_colours().map(|colours| app.band_for(&colours));
-    app.set_cursor_band(band);
+    if let Some(colours) = query_terminal_colours() {
+        app.set_shades(&app.shades_for(&colours));
+    }
     app.reread_colours_on_focus();
 }
 
@@ -543,6 +611,14 @@ fn query_image_picker() -> Picker {
     tracing::info!(protocol = ?picker.protocol_type(), "image protocol");
 
     picker
+}
+
+/// Whether corners can be pictures over the ends of the grounds that `glyphs` draw: the terminal
+/// takes Kitty's, and not through tmux, which passes on only what is wrapped for it.
+fn can_round(picker: &Picker, glyphs: &Glyphs) -> bool {
+    picker.protocol_type() == ProtocolType::Kitty
+        && !picker.tmux_detected()
+        && !glyphs.ground_start.is_empty()
 }
 
 /// The system's time zone, or UTC when it can't be read.

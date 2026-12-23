@@ -6,6 +6,303 @@ people who maintain its design direction.*
 Each entry records one design pick: what was asked, what was compared, what won, and why.
 Add new entries at the top, dated.
 
+## 2026-12-23: The narrow-pane overhaul
+
+- **Asked:** a redesign of every surface for the narrow split the companion runs in, with
+  nothing out of bounds. The maintainer named an activity feed that starts closed behind a
+  small control at the bottom right and opens on `A`, hover states, intuitive movement and
+  deeper Rex integration.
+- **Compared:** four lanes each drew their own area at 34 by 41 cells, in Van Helsing and
+  Alucard, against pictures of the companion before the change. The areas were the tree's
+  rows, the header with the footer and feed, movement, and Rex.
+- **Won:** the picks in the entries below, dated the same day.
+- **Why:** each entry gives its own reasons. The maintainer left the picks to an
+  unattended session, so none had their yes before it was built, except where an entry
+  quotes them.
+
+## 2026-12-23: The activity light is a glow that passes under the name
+
+- **Asked:** a more attractive animation for a row the agent is working on: "come up with
+  a better design for that animation using /taste".
+- **Compared:** the hard two-cell block before, and three mockups recorded side by side in
+  both themes: a soft glow under the letters, a current through the letters alone, and a
+  whole name that breathes.
+- **Won:** the glow. The maintainer first leaned to the current, then picked the glow: "it
+  looks easier to see at a glance while still feeling playful".
+- **Why:** the block jumped a cell at a time, hid the letters under it, and took a second
+  to pass whatever the name's length. The glow has no hard edge, keeps one speed on every
+  name, and leaves the letters readable. The current almost vanished on names of three
+  letters.
+- **Settled since:** the light reaches six cells to each side, against the mockup's four,
+  so a name of three letters glows and dims as one. The code and the docs call it the
+  shimmer, after the `[shimmer]` config section.
+
+## 2026-12-23: A menu is raised above its row
+
+- **Asked:** a menu that looks "more seemless", on a background that "doesn't have the
+  same color as the file it was expanded from", so that it looks intentional.
+- **Compared:** one ground for both, as before; a menu raised a step above its row; and a
+  row that takes the strongest ground and heads its menu.
+- **Won:** the raised menu, the maintainer's pick. The row stays quiet, the menu's body is
+  a step above it, and the picked item is a pill inside the body, a step above that. The
+  row and the menu share one outline.
+- **Why:** the menu is what the user reads next, so it comes forward and the row steps
+  back. On a light theme the same steps made a heavy grey block, so they are smaller
+  there.
+
+## 2026-12-23: Slightly round corners, drawn as pictures
+
+- **Asked:** round corners on the lit rows, "subtle", never "semicircles", and only if Rex
+  can draw them.
+- **Compared:** half-circle and wedge glyphs, which round the whole end of a row; and
+  small pictures at three sizes, shown to the maintainer in Rex.
+- **Won:** the pictures at the middle size, 10 of a cell's 38 pixels.
+- **Why:** no glyph has a corner that is only slightly cut. The pictures go out in the
+  same update as their frame, so a corner never trails its row, and an idle pane sends
+  none. A terminal without Kitty graphics keeps square corners and gets no picture.
+
+## 2026-12-23: Expanding a preview zooms the pane
+
+- **Asked:** use Rex to "temporarily zoom the filetree window so that you can see the file
+  in its totality", and put the pane back when the preview is dismissed.
+- **Compared:** a page that only the keyboard could take to the whole window, as before; a
+  peek on the menu's raised ground; and one more step on `l`, with a control for the
+  pointer.
+- **Won:** the step and the control. `h` goes back to whatever the window covered.
+- **Why:** `l` already went from the row to the peek and from the peek to the page, so the
+  window is the same key once more. The peek keeps its ground, because the raised one was
+  a heavy block in light themes and darkened the diff.
+
+## 2026-12-23: Half a column of room at each end of a row
+
+- **Asked:** "a teeny bit of padding around the row that was selected so that text at the
+  edges doesn't appear to be clipped".
+- **Compared:** no room, as before; half a column at both ends; a whole column; and half a
+  column at the right end alone.
+- **Won:** half a column at both ends, drawn with half blocks. The maintainer picked it
+  from samples in their own terminal.
+- **Why:** it costs 2 of 34 columns. Across this repository's 492 names, 9 more lose their
+  counts at 34 columns, and no more names are cut.
+
+## 2026-12-23: A faint line beside what each open folder holds
+
+- **Asked:** how rows show that they belong to one folder. The maintainer first asked for
+  folder icons beside the chevrons, then withdrew that: "scratch the folder icon, it's not
+  necessary. keep the descending lines idea though" and "keep the chevrons".
+- **Compared:** lines at 1.3, 1.6, 1.8 and 2:1 in both themes, one cell a level against
+  two, and three reaches for a call's colour: its own row, a half step above and below,
+  and the folder's whole line.
+- **Won:** a line from every open folder's chevron at 1.8:1, one cell a level under 44
+  columns, and colour beside the row being worked on alone.
+- **Why:** "the descending line can be relatively faint, but still visible", and its
+  colour "should be localised to the files / folders that the activity is happening in",
+  without "the whole thing lighting up like a christmas tree". At 1.3:1 the lines vanish
+  on a dark ground. Half steps put an edit's yellow beside files nothing was touching, and
+  in a folder of five files they lit most of the line. Two cells a level left 120 of this
+  repository's names with no room for their counts at 28 columns, against 39.
+
+## 2026-12-23: Hue means the agent did it
+
+- **Asked:** which rows of the tree take colour.
+- **Compared:** the tree before, where git status, badges, ignored files and instruction
+  files each had a colour, and a tree where only the agent's work has one.
+- **Won:** only the agent's work. Everything else is one of three greys, `Rest`, `Quiet`
+  and `Faint`, worked out from the terminal's colours. "A faint line beside what each open
+  folder holds", above, adds a fourth, `Line`. A name takes its colour only for a change
+  made this turn. An older change keeps a coloured badge beside a grey name. `conflict`
+  and a broken link stay red, because both need the user.
+- **Why:** in the picture before the change, a yellow `M` ran up every folder above an
+  edited file, and 68% of the tree's coloured pixels sat on the agent's rows. In the new
+  picture 93% do. This closes the slot collisions the 2026-12-09 "Palette" entry left open
+  in the tree.
+
+## 2026-12-23: One right end for each row, and no columns
+
+- **Asked:** where a row's git state, counts, badges and locks go at 34 columns.
+- **Compared:** the four aligned columns before, and a right end each row fills for
+  itself.
+- **Won:** the right end. Line counts come first, then on a closed folder the badge of
+  what changed inside, then a lock and a mark's check. The badge of a file takes its
+  icon's place. Git's status letter loses its column and shows only where git counts no
+  lines. Groups drop from the right end until the name fits, and a name still too long is
+  cut in its middle. Size, lines and age start hidden, and `I` shows them.
+- **Why:** aligned columns reserve room in every row for the widest one. Across 4,136
+  tracked files in three repositories, that cut 57% of the names at 34 columns, against
+  10% with nothing at the right. A cut in the middle keeps the end of the name, which
+  tells two long names apart.
+
+## 2026-12-23: A one-row header, with its toggles under the pointer
+
+- **Asked:** what the top of a narrow pane shows.
+- **Compared:** the title row and the branch row before, and one row with the project, its
+  branch and one count.
+- **Won:** one row. Five toggles take the branch's place while the pointer is on it, and
+  the row below says what a click does. In a linked worktree the project is the main
+  checkout's folder name. The session and the last git call leave the row. The pointer
+  brings back what the row had to cut.
+- **Why:** six toggles without words took 12 cells, the session text never fitted at 34
+  columns, and a worktree's folder repeated its branch. This replaces the 2026-12-09
+  "Toggles in the title row" pick and the 2026-12-22 "The title row's toggles".
+
+## 2026-12-23: The activity starts closed, behind the corner
+
+- **Asked:** the maintainer doubted that the activity feed was needed, and asked for it to
+  start closed, with an icon at the bottom right and `A` to show and hide it.
+- **Compared:** an icon alone, and an icon with words beside it when the tree can't show
+  what the agent does.
+- **Won:** the icon with words. A running command, a denied edit, a failure the agent
+  stopped on and a missing agent get words. A file does not, because its row is already
+  lit. `[feed] shown` opens the feed at start. An open feed takes at most a third of the
+  pane, up to `feed.height`, 12 rows.
+- **Why:** a closed feed gives the tree 38 of 41 rows, and 14 of 16 in a short pane. A
+  command has no row in the tree, so with the feed closed the corner is the only place it
+  shows.
+
+## 2026-12-23: Feed lines say what happened with a glyph, and trouble in words
+
+- **Asked:** how a feed line fits 34 columns.
+- **Compared:** age, glyph, verb and target, which left the target 16 cells, and glyph,
+  name, folder and age.
+- **Won:** the second. The age moves to the right end. Only trouble gets a word, in red,
+  such as `denied` or `exit 101`. The `── Activity ──` title becomes a bare rule. A rail
+  ends on its subagent's last call, where it used to end on the line after.
+- **Why:** the glyph already says edited, read or ran, so the verb spent 12 cells to say
+  it twice. A rail that ended on the next line gave another agent's call to the subagent.
+  This replaces the 2026-12-09 "Activity feed" line and the end of a rail in the
+  2026-12-21 "Feed rails and labels".
+
+## 2026-12-23: The cursor belongs to the agent until the user takes it
+
+- **Asked:** how the tree follows the agent without moving under the user.
+- **Compared:** a timer that gave the cursor back after a while, and a hand-over the user
+  controls.
+- **Won:** the cursor starts on the agent's file and follows it. Any key, click or wheel
+  turn takes it. `f`, or moving to another pane, gives it back. While the user has the
+  cursor and the agent works off screen, the footer says which way and offers `f`. On a
+  terminal that reports no focus, 30 seconds without input gives it back.
+- **Why:** a timer moves the cursor while the user is reading. Leaving the pane is a clear
+  sign that they have finished.
+
+## 2026-12-23: Press lights a row, release acts, and one click opens a folder
+
+- **Asked:** hover states and intuitive movement between rows.
+- **Compared:** acting on press with a double-click to open, and acting on release with
+  one click.
+- **Won:** release. The row under the pointer takes a fainter ground than the cursor's. A
+  press puts it on the band, and letting go elsewhere cancels it. One click opens or
+  closes a folder. Its icon does so without moving the cursor. A right-click or `m` opens
+  the row's menu, a drag marks rows, and the wheel scrolls without moving the cursor.
+- **Why:** this is what a file tree in an editor does. Rows can also move while an agent
+  works, so a press goes to the row the user saw for 200 ms after a shift.
+
+## 2026-12-23: Look at a file: the row, the pane, the window
+
+- **Asked:** how to read a diff from a pane 34 columns wide, and how the tree could feel
+  built into Rex.
+- **Compared:** the framed preview under or beside the tree, and three steps that each
+  take more room.
+- **Won:** the three steps. `l` opens a *peek*, a few lines under the file's row. `l`
+  again, or `<CR>`, opens the *page*, the whole pane. `<Space>` is the *look*: Rex zooms
+  the pane to fill the window, the tree keeps its width and place, and the file takes the
+  rest, with a line that says what the covered agent is doing. `h` steps back.
+- **Why:** half of a 34-column pane is too narrow for a diff and leaves too little tree. A
+  peek keeps the file among its neighbours. A look gives the user's own pager the width it
+  is set up for, without opening or moving a pane.
+
+## 2026-12-23: The companion draws a narrow diff itself
+
+- **Asked:** how a diff reads in 34 columns, where a pager's lines run off the edge.
+- **Compared:** the user's pager at any width; line numbers beside the code, or in the
+  line above each hunk; signs alone, or signs on a green and a red ground.
+- **Won:** under 60 columns of text the companion's own diff, with signs, grounds and
+  syntax colours, and the numbers above each hunk. Each level of indent takes two columns,
+  and a long line breaks where code breaks. From 60 columns of text the user's pager.
+- **Why:** at 34 columns delta's lines run past the edge, and its line numbers, when they
+  are on, take 10 of the 34. With the file's own indent, a method body had ten columns
+  left and broke inside its names. The maintainer asked for their own diff tool, and gets
+  it wherever it has room, which in a narrow pane is one `<Space>` away.
+
+## 2026-12-23: What a fresh look at the built redesign changed
+
+- **Asked:** what still looked wrong once every pick above was built. Two reviewers who
+  had built none of it drove the app in both themes at 28, 34 and 48 columns: one the
+  whole tree, and one how a file opens.
+- **Compared:** the build against the reviewers' fix for each finding. For the hover, the
+  ground at 5%, 6% and 7% of the way to the text colour.
+- **Won:**
+  - **Hover:** 7%. The name under the pointer brightens in the feed as in the tree.
+  - **Jumps:** a file's folder comes on screen with it, when both fit.
+  - **Searches by the agent:** they open no folder, and light the nearest one on screen.
+  - **Commits:** one light runs down the files, 120 ms a row and 1.2 s at most.
+  - **Empty lists:** they don't open, and the footer says why. `g/` keeps the tree on
+    screen until its first hits, and lists the files the agent changed first.
+  - **A row's menu:** the row and the menu share the hover ground, and one band shows what
+    `<CR>` runs. "A menu is raised above its row", above, replaces this.
+  - **The corner:** a failure in the middle of a turn shows for five seconds, and a click
+    on its words opens the activity at that call. When a turn ends, the corner says how
+    many files it changed. A kept search no longer takes the corner's words.
+  - **The header:** once the cursor's folder has scrolled off, its path shows in the blank
+    row below.
+  - **The page:** a level of indent takes two columns and a line breaks where code breaks.
+    An open page keeps the agent's words in the corner. A step keeps the old page until
+    the new one can draw.
+  - **A diff's grounds:** each stands 1.35:1 off what it lies on, and the cursor's band
+    steps over the green or red instead of hiding it.
+  - **A call's page:** its title is the call's name, its outcome comes first, and its diff
+    says that it holds every change since the last commit.
+- **Left out:** `/` searches names in the tree from a page too, not the page's text.
+- **Why:** at 5% the hover was 1.10:1 against the background and hard to find. At 7% it
+  still reads apart from the band in both themes. A file without its folder doesn't say
+  which `mod.rs` it is, and a search that opened folders moved the row under the cursor.
+  Files that light up in step look like a selection. With the activity closed, a test that
+  failed while the agent went on left no trace. With a page open, neither did a denied
+  edit.
+
+## 2026-12-23: The keys that moved
+
+- **Asked:** which keys the new actions take.
+- **Compared:** new keys for the new actions alone, and moving old ones where the new
+  action needs the better key.
+- **Won:** `A` shows and hides the activity, as the maintainer asked, so clearing the
+  agent's context moves to `gc`. `<Space>` is the look, so Quick Look moves to `gq`. `ga`
+  goes to the agent's pane, `f` to its file, `w` and `b` step through the files it
+  changed, and `{` and `}` through a folder's rows. `F` is free.
+- **Why:** the look is for every file, and Quick Look adds only what macOS can draw. `gc`,
+  `gq` and `ga` were unbound.
+
+## 2026-12-23: A sheet of keys that presses them
+
+- **Asked:** how `?` reads in a narrow pane.
+- **Compared:** the palette before, one action a row in code order, and a sheet of grouped
+  keys.
+- **Won:** the sheet. Related keys share a row, such as `j k  down, up`, under headings
+  that put the keys a new user needs first. No text is over 18 cells. Pressing a listed
+  key closes the sheet and runs it, and `/` filters it to one action a row.
+- **Why:** at 34 columns the palette's text started at column 17, so `go to the first row`
+  was cut, and 37 of 58 actions fitted on the screen with nothing marked as the place to
+  start.
+
+## 2026-12-23: Search moves as you type, and lists put the name first
+
+- **Asked:** how `/`, `g/`, `zi`, `go` and `gr` read in a narrow pane.
+- **Compared:** for `/`, moving on `<CR>` or as the user types. For the lists, a path then
+  its text on one line, or the name first with its folder in grey after it. For a match,
+  reverse video or an underline in cyan.
+- **Won:** `/` moves as the user types, and `<Esc>` puts the tree back as it was. `g/`
+  groups its hits under each file. The other lists put the name first. A match is cyan and
+  underlined in a list, and underlined on a lighter patch in the tree. An option such as
+  the regex shows at the right end and can be clicked.
+- **Why:** a `g/` hit showed its whole path, so the matching text fell off the edge. Every
+  row of a list holds a match, and reverse video on each was too loud.
+
+## 2026-12-23: The editor floats over the window
+
+- **Asked:** where `e` opens the editor in Rex.
+- **Compared:** a split below the companion, and a floating pane over the window.
+- **Won:** the floating pane, at 94% of the window. The focus returns to the tree when it
+  closes. `t`, the shell, still opens below.
+- **Why:** a split below a narrow pane gives the editor 34 columns.
+
 ## 2026-12-23: A key for dotfiles, with no seventh toggle
 
 - **Asked:** how a user shows or hides dotfiles while the companion runs, where
@@ -18,6 +315,8 @@ Add new entries at the top, dated.
   jump", below, gave the title row six toggles, and a seventh would take two more cells
   from the root's name. Neo-tree and nvim-tree, two Neovim file trees, also use `H` for
   this.
+- **Settled since:** the header has five toggles, because the activity's moved to the
+  corner. `H` is still a key alone.
 
 ## 2026-12-23: The feed's text when only unlisted kinds ran
 
@@ -55,6 +354,7 @@ Add new entries at the top, dated.
   search bar sits above its tree. The `/` prompt is in the one-row footer, so blank rows
   around it would shift the tree each time the prompt opened. Off keeps the look the
   maintainer already picked for the palettes, and leaves two more rows for results.
+- **Settled since:** `?` opens the keys sheet, whose filter line the setting spaces too.
 
 ## 2026-12-23: A long file's line count in red
 
@@ -67,6 +367,8 @@ Add new entries at the top, dated.
   can't see the colour still has the number. Red also means deleted, as in the `-n` count
   of deleted lines. That count has its own column and a minus sign, which tell the two
   apart.
+- **Superseded:** in its colour, by "Hue means the agent did it", above. The count is
+  bold, in the grey of the other counts.
 
 ## 2026-12-23: The upstream before the git call
 
@@ -80,6 +382,9 @@ Add new entries at the top, dated.
   depends only on the pane's width and the branch's state, so it never comes and goes as
   the agent's calls arrive and age. An upstream too long for the row leaves its room to
   the git call.
+- **Superseded:** in its place, by "A one-row header, with its toggles under the pointer",
+  above. The upstream still comes before the git call, in the row under the header while
+  the pointer is on it.
 
 ## 2026-12-23: Palette overrides by slot
 
@@ -147,6 +452,8 @@ Add new entries at the top, dated.
     the pointer and animating, and the tip does neither.
   - **After a key:** bringing the tip back only after the pointer leaves the toggle would
     need the companion to remember which toggle a key dismissed.
+- **Superseded:** by "A one-row header, with its toggles under the pointer", above. The
+  tip fills the row under the header and ends at the right edge. Its wording stays.
 
 ## 2026-12-22: The cursor band
 
@@ -178,6 +485,8 @@ Add new entries at the top, dated.
     reproduce them.
   - **A marked cursor row:** the 2026-12-09 entry "Toggles in the title row, one palette
     for keys, grep and jump" says a mark keeps its fill.
+- **Settled since:** "Hue means the agent did it", above, replaced dimmed text with greys
+  worked out for each ground, and a mark now has a check and the band under the cursor.
 
 ## 2026-12-22: The `g/` and `zi` palettes
 
@@ -204,6 +513,8 @@ Add new entries at the top, dated.
   the query, a highlighted row always means `<CR>` acts on that hit, not on the query. The
   query line drops its right end when the query is long, so a bad regex there could go
   unseen.
+- **Superseded:** in how a row reads, by "Search moves as you type, and lists put the name
+  first", above. The four picks here still hold.
 
 ## 2026-12-22: The title row's toggles
 
@@ -232,6 +543,9 @@ Add new entries at the top, dated.
   One cell is a small target, and taking the blank one leaves no cell between toggles that
   ignores a click. EXC-2622 says the folds toggle offers one action or the other. A folder
   open inside a closed one shows nothing, so offering expand all matches the screen.
+- **Superseded:** by "A one-row header, with its toggles under the pointer", above. The
+  feed's toggle is the footer's corner. The other glyphs, and what the folds toggle counts
+  as open, still hold.
 
 ## 2026-12-22: The `?` palette
 
@@ -260,6 +574,8 @@ Add new entries at the top, dated.
   columns. Running an entry does what pressing its key does, except that `quit` always
   quits, and `inspect`'s key opens inspect only in the feed. The maintainer asked for
   `<CR>` to run an item, and typing already puts the cursor on the first match.
+- **Superseded:** by "A sheet of keys that presses them", above. It keeps the full height,
+  the missing frame, the grey keys and `<CR>` in the filter.
 
 ## 2026-12-21: The diff in inspect
 
@@ -276,6 +592,9 @@ Add new entries at the top, dated.
   reachable. `not in a git repository` would be false for a file in another repository, or
   for one in this repository above the tree's root. Reading that diff would also run the
   pager the other repository's config names.
+- **Settled since:** inspect is the page of a feed line, by "Look at a file: the row, the
+  pane, the window", above. The one column and `outside the tree` still hold. The rule is
+  now the words `changes since the last commit`.
 
 ## 2026-12-21: Feed rails and labels
 
@@ -296,6 +615,9 @@ Add new entries at the top, dated.
   each made one call would share a lane if only the last line counted. A reason is the
   only thing on its line that says what went wrong, while the title rule also names each
   subagent's type where it fits.
+- **Settled since:** `╰` goes on the subagent's own last call, and a pane under 42 columns
+  has one lane. See "Feed lines say what happened with a glyph, and trouble in words",
+  above.
 
 ## 2026-12-09: Toggles in the title row, one palette for keys, grep and jump
 
@@ -342,6 +664,8 @@ Add new entries at the top, dated.
     from a slot. Default text reads at 14.6:1 on it in Van Helsing and 12.5:1 in Alucard.
   - Reverse video leaves yellow meaning edited; on the Ripple tree, black on yellow
     vanished on an edited name.
+- **Superseded:** by the 2026-12-23 entries above on the header, the keys sheet, the lists
+  and colour. The band's strength still holds, and so does `?` as the footer's only hint.
 
 ## 2026-12-09: Activity feed
 
@@ -370,6 +694,10 @@ Add new entries at the top, dated.
   "1m", "5m", etc). I think that would probably read the best." The clock time stays in
   inspect. Moving git to the branch row ends the doubled commit, because nothing under the
   feed can be read as a feed line.
+- **Superseded:** in the line's order and its verb, by "Feed lines say what happened with
+  a glyph, and trouble in words", above, and in where the last git call shows, by "A
+  one-row header, with its toggles under the pointer". The rails, relative ages and glyph
+  colours still hold.
 
 ## 2026-12-09: Tree shimmer and badges
 
@@ -418,6 +746,9 @@ Add new entries at the top, dated.
   a call in progress on the tree; the feed's kind glyphs and the header's magenta branch
   beside its yellow dirty count; the guarded lock's 4.1:1 on Alucard; whether the block
   reads as the rejected bar.
+- **Superseded:** in how names rest, by "Hue means the agent did it", above. A name rests
+  in its badge's colour only for a change made this turn. The ripple itself went for the
+  soft light of "The activity light is a glow that passes under the name", above.
 
 ## 2026-12-09: File and diff preview
 
@@ -437,6 +768,7 @@ Add new entries at the top, dated.
   whatever diff tool is used in the user's gitconfig. I don't think we need to come up
   with mockusp for this". A diff that looks the way the user reads diffs everywhere else
   needs no new design of its own.
+- **Superseded:** under 60 columns, by "The companion draws a narrow diff itself", above.
 
 ## 2026-12-09: The whole direction
 
@@ -504,8 +836,11 @@ Add new entries at the top, dated.
     is 3.8:1, and light magenta (`#e41380`, a guarded lock and the guard count) is 4.1:1,
     both under the 4.5:1 text floor. Red, yellow, blue and cyan sit at 4.6:1, just above
     it. Every slot the companion uses clears 4.5:1 on Van Helsing (background `#0b0d0f`).
-- **Settled since:** the search match no longer takes yellow; see "Toggles in the title
-  row, one palette for keys, grep and jump", above.
+- **Settled since:** "Hue means the agent did it", above, closed the collisions in the
+  tree. Folders, ignored names, the branch and git's letters are grey, commits rest in the
+  text colour, and a search match is no longer yellow. Text on the hover ground or the
+  band steps to at least 4.5:1. On the terminal's own background a colour still draws as
+  the theme has it, so Alucard's light slots keep the contrast listed here.
 
 ## 2026-12-09: Brief
 

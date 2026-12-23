@@ -1,7 +1,8 @@
-//! Opening the node under the cursor outside the companion: in the editor or a shell in a Rex
-//! split below it, with the default app, or in Quick Look, and the `[editor]` config section.
+//! Opening the node under the cursor outside the companion: in the editor, floating over the
+//! Rex window, in a shell in a Rex split below, with the default app, or in Quick Look, and the
+//! `[editor]` config section.
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::fmt;
 use std::io;
 use std::num::NonZeroUsize;
@@ -12,9 +13,9 @@ use std::process::{Command, Stdio};
 use serde::Deserialize;
 
 use crate::config::Section;
-use crate::rex::{self, OwnBlock};
+use crate::rex::{Float, OwnBlock};
 
-/// `[editor]`: the program the edit key runs in a Rex split, as `<command> [+<line>] <file>`.
+/// `[editor]`: the program the edit key runs in a floating pane, as `<command> [+<line>] <file>`.
 #[derive(Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Editor {
@@ -49,24 +50,37 @@ impl TryFrom<String> for Program {
     }
 }
 
-/// What to open, and how. Every path is absolute: an element starting with `+` or `-` would
-/// reach the program as an option, or as an nvim command.
+/// The floating pane that runs `editor` on `path`, at `line`, in `directory`. The path is
+/// absolute: one starting with `+` or `-` would reach the program as an option, or as an nvim
+/// command. `None` when the path is not UTF-8, which Rex's API can't carry.
+#[must_use]
+pub fn editor_float(
+    editor: &Program,
+    path: &Path,
+    line: Option<NonZeroUsize>,
+    directory: &Path,
+) -> Option<Float> {
+    let mut command = vec![editor.0.clone()];
+    command.extend(line.map(|line| format!("+{line}")));
+    command.push(path.to_str()?.to_owned());
+
+    Some(Float {
+        label: path
+            .file_name()
+            .unwrap_or(path.as_os_str())
+            .to_str()?
+            .to_owned(),
+        command,
+        directory: directory.to_owned(),
+    })
+}
+
+/// What to open, and how. Every path is absolute, so none reaches a program as an option.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Launch {
-    Edit {
-        editor: Program,
-        path: PathBuf,
-        line: Option<NonZeroUsize>,
-    },
-    Shell {
-        dir: PathBuf,
-    },
-    DefaultApp {
-        path: PathBuf,
-    },
-    QuickLook {
-        path: PathBuf,
-    },
+    Shell { dir: PathBuf },
+    DefaultApp { path: PathBuf },
+    QuickLook { path: PathBuf },
 }
 
 /// The operating system whose openers a launch uses.
@@ -158,12 +172,6 @@ pub fn argv(launch: &Launch, block: Option<&OwnBlock>, os: Os) -> Result<Argv, U
     };
 
     match launch {
-        Launch::Edit { editor, path, line } => {
-            let mut tail = vec!["--".into(), editor.0.clone().into()];
-            tail.extend(line.map(|line| format!("+{line}").into()));
-            tail.push(path_arg(path));
-            rex_split(tail)
-        }
         Launch::Shell { dir } => rex_split(vec!["--cwd".into(), path_arg(dir)]),
         Launch::DefaultApp { path } => Ok(Argv {
             program: match os {
@@ -184,8 +192,7 @@ pub fn argv(launch: &Launch, block: Option<&OwnBlock>, os: Os) -> Result<Argv, U
     }
 }
 
-/// Starts launches below the companion's own Rex block and hands focus back to a pane,
-/// logging any that can't run.
+/// Starts launches below the companion's own Rex block, logging any that can't run.
 #[derive(Debug)]
 pub struct Launcher {
     block: Option<OwnBlock>,
@@ -206,17 +213,6 @@ impl Launcher {
                 }
             }
             Err(why) => tracing::warn!(%why, ?launch, "can't launch here"),
-        }
-    }
-
-    /// Asks Rex to focus `pane` and blocks until rex answers, logging rather than failing
-    /// when it can't; does nothing outside Rex.
-    pub fn focus(&self, pane: &str) {
-        if self.block.is_none() {
-            return;
-        }
-        if let Err(error) = rex::run(OsStr::new("rex"), &["block", "focus", pane]) {
-            tracing::warn!(error = format!("{error:#}"), "rex block focus failed");
         }
     }
 }
@@ -267,6 +263,8 @@ pub fn spawn(
 #[cfg(test)]
 mod tests {
     use std::assert_matches;
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
 
     use super::*;
     use crate::config::Config;
@@ -279,18 +277,6 @@ mod tests {
         words.iter().map(OsString::from).collect()
     }
 
-    fn nvim() -> Program {
-        Program::default()
-    }
-
-    fn edit(path: &str, line: Option<usize>) -> Launch {
-        Launch::Edit {
-            editor: nvim(),
-            path: path.into(),
-            line: line.and_then(NonZeroUsize::new),
-        }
-    }
-
     fn error(text: &str) -> String {
         Config::new(text)
             .section::<Editor>()
@@ -299,72 +285,38 @@ mod tests {
     }
 
     #[test]
-    fn edit_splits_below_the_companion_at_the_line() {
-        let argv = argv(&edit("/r/src/main.rs", Some(12)), Some(&block()), Os::MacOs).unwrap();
-
-        assert_eq!(argv.program, "rex");
-        assert_eq!(argv.stderr, Stderr::Log);
-        assert_eq!(
-            argv.args,
-            args(&[
-                "split",
-                "-b",
-                "block:X",
-                "--split",
-                "below",
-                "--",
-                "nvim",
-                "+12",
-                "/r/src/main.rs"
-            ])
-        );
-    }
-
-    #[test]
-    fn edit_without_a_line_passes_only_the_file() {
-        let argv = argv(&edit("/r/src/main.rs", None), Some(&block()), Os::MacOs).unwrap();
-
-        assert_eq!(
-            argv.args,
-            args(&[
-                "split",
-                "-b",
-                "block:X",
-                "--split",
-                "below",
-                "--",
-                "nvim",
-                "/r/src/main.rs"
-            ])
-        );
-    }
-
-    #[test]
-    fn edit_runs_a_custom_editor() {
+    fn the_editor_floats_on_the_file_at_the_line_in_the_projects_folder() {
         let editor = Config::new("[editor]\ncommand = \"/opt/My Editors/hx\"\n")
             .section::<Editor>()
             .unwrap();
-        let launch = Launch::Edit {
-            editor: editor.command,
-            path: "/r/a.rs".into(),
-            line: NonZeroUsize::new(3),
-        };
+        let path = Path::new("/r/a b/ünï code.md");
 
-        let argv = argv(&launch, Some(&block()), Os::MacOs).unwrap();
+        for (line, command) in [
+            (
+                Some(12),
+                vec!["/opt/My Editors/hx", "+12", "/r/a b/ünï code.md"],
+            ),
+            (None, vec!["/opt/My Editors/hx", "/r/a b/ünï code.md"]),
+        ] {
+            let line = line.and_then(NonZeroUsize::new);
+            assert_eq!(
+                editor_float(&editor.command, path, line, Path::new("/r")),
+                Some(Float {
+                    label: "ünï code.md".into(),
+                    command: command.into_iter().map(str::to_owned).collect(),
+                    directory: "/r".into(),
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn a_path_rex_cannot_carry_opens_no_editor() {
+        let path = Path::new(OsStr::from_bytes(b"/r/\xff.rs"));
 
         assert_eq!(
-            argv.args,
-            args(&[
-                "split",
-                "-b",
-                "block:X",
-                "--split",
-                "below",
-                "--",
-                "/opt/My Editors/hx",
-                "+3",
-                "/r/a.rs"
-            ])
+            editor_float(&Program::default(), path, None, Path::new("/r")),
+            None
         );
     }
 
@@ -372,7 +324,6 @@ mod tests {
     fn paths_with_spaces_and_unicode_stay_one_argument() {
         let path = PathBuf::from("/r/a b/ünï code.md");
         let launches = [
-            edit("/r/a b/ünï code.md", Some(1)),
             Launch::Shell { dir: path.clone() },
             Launch::DefaultApp { path: path.clone() },
             Launch::QuickLook { path: path.clone() },
@@ -457,10 +408,6 @@ mod tests {
             path: "/r/a.pdf".into(),
         };
 
-        assert_eq!(
-            argv(&edit("/r/a.rs", None), None, Os::MacOs),
-            Err(Unavailable::NotInRex)
-        );
         assert_eq!(argv(&shell, None, Os::MacOs), Err(Unavailable::NotInRex));
         assert_matches!(argv(&default_app, None, Os::MacOs), Ok(_));
     }

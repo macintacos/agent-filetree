@@ -1,0 +1,39 @@
+---
+source: crates/agent-filetree/src/preview/highlight.rs
+expression: "lines(\"package.json\",\n\"{\\n  \\\"name\\\": \\\"demo\\\",\\n  \\\"version\\\": 2,\\n  \\\"private\\\": true\\n}\\n\",)"
+---
+[
+    Line::from("{"),
+    Line::from_iter([
+        Span::from("  "),
+        Span::from("\"").blue(),
+        Span::from("name").blue(),
+        Span::from("\"").blue(),
+        Span::from(":"),
+        Span::from(" "),
+        Span::from("\"").green(),
+        Span::from("demo").green(),
+        Span::from("\"").green(),
+        Span::from(","),
+    ]),
+    Line::from_iter([
+        Span::from("  "),
+        Span::from("\"").blue(),
+        Span::from("version").blue(),
+        Span::from("\"").blue(),
+        Span::from(":"),
+        Span::from(" "),
+        Span::from("2").yellow(),
+        Span::from(","),
+    ]),
+    Line::from_iter([
+        Span::from("  "),
+        Span::from("\"").blue(),
+        Span::from("private").blue(),
+        Span::from("\"").blue(),
+        Span::from(":"),
+        Span::from(" "),
+        Span::from("true").yellow(),
+    ]),
+    Line::from("}"),
+]

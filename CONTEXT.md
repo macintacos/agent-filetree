@@ -21,8 +21,8 @@ session's root. _Avoid_: Selection, current session
 between two times were lost, such as during a reconnect, or a commit's files could not be
 read. _Avoid_: Disconnect, missed events
 
-**Turn end**: A signal that a session's turn ended, so a call it still ran then is taken
-to have ended. _Avoid_: Turn boundary, stop
+**Turn end**: A signal that a root session's turn ended. A call Claude Code still ran then
+is taken to have ended. _Avoid_: Turn boundary, stop
 
 **Mention**: A file the user named with `@` in a prompt to the root session, which the
 tree reveals and puts its cursor on. _Avoid_: Attachment, reference
@@ -35,8 +35,8 @@ end for the core, its prompts into Mentions, and its replies into References. Fo
 from the agent's Reporter instead. _Avoid_: Driver, integration, connector
 
 **Backfill**: A session family's earlier tool calls and its root session's earlier
-References, loaded when the companion focuses the family. The calls are folded before its
-live Activity. _Avoid_: History, replay
+References and Turn ends, loaded when the companion focuses the family. The calls are
+folded before its live Activity. _Avoid_: History, replay
 
 ### Sessions
 
@@ -82,19 +82,25 @@ no session is open or its file doesn't exist yet. _Avoid_: Status, online
 ### Display
 
 **Badge**: The persistent per-file mark that records what the session family did to that
-file, such as read, edited, created, deleted, committed or pushed. A collapsed folder with
-a badge below it shows the touched glyph instead. _Avoid_: Tag, status icon
+file, such as read, edited, created, deleted, committed or pushed, drawn in the place of
+the file's icon. A closed folder ends its row with the badge that sums up those below it.
+_Avoid_: Tag, status icon
 
-**Ghost row**: A row whose name rests red and struck through, standing in for a file the
-session family deleted, with its badge, until the file is back on disk. _Avoid_:
-Tombstone, phantom row
+**Ghost row**: A row whose name is struck through, standing in for a file the session
+family deleted, with its badge, until the file is back on disk. _Avoid_: Tombstone,
+phantom row
 
-**Resting colour**: The colour a row's icon and name keep while no shimmer lights them:
-its badge's colour, or a ghost's red. _Avoid_: Idle colour, base colour
+**This turn**: Everything since the agent's latest turn began, until its next one does.
+Only a file changed this turn keeps its badge's colour in its name. _Avoid_: Current turn,
+recent
+
+**Resting colour**: The colour a row's icon and name keep while no shimmer lights them: a
+grey, or its badge's colour. _Avoid_: Idle colour, base colour
 
 **Shimmer**: The transient animation on a row while activity on it is live, coloured by
-the badge its call leaves, or cyan for a call that leaves none, drawn as a ripple: a light
-crossing the row's icon and name once each pass. _Avoid_: Highlight, flash, glow
+the badge its call leaves, or cyan for a call that leaves none: a light that crosses the
+row's icon and name, pass after pass, and lifts the ground under them. A denied edit's row
+flashes instead, red and once. _Avoid_: Ripple, highlight, glow
 
 **Feed**: The list of the agent's recent tool calls, one line each, updated in place as
 each call finishes, at the bottom of the companion. _Avoid_: Log, history, timeline
@@ -109,53 +115,63 @@ _Avoid_: External edit, outside change (Outside change is already a term)
 to its last, or on to the newest line while the subagent looks active, labelled once with
 the subagent's type. _Avoid_: Thread, track
 
-**Lane**: One of up to three places side by side in the feed's gutter, between the age and
-the call, where a rail is drawn. Rails share the third when more subagents work at once.
+**Lane**: One of up to three places side by side in the feed's gutter, at the left of the
+line, where a rail is drawn. Rails share the third when more subagents work at once.
 _Avoid_: Column, swimlane
 
 **Slot**: One of the terminal's 16 ANSI colours, numbered 0 to 15. Views name a slot
 rather than a hex value, and `[theme.palette]` can override it. _Avoid_: Palette (Palette
 is already a term), palette index
 
-**Cursor band**: The background a cursor row and the title row's hovered toggle draw on, a
-tenth of the way from the terminal's background to its text colour, worked out from the
-colours the terminal last reported. Without them both draw in reverse video. _Avoid_:
-Highlight, selection, cursor bar
+**Cursor band**: The background a cursor row and a pressed control draw on, a tenth of the
+way from the terminal's background to its text colour, worked out from the colours the
+terminal last reported. Without them both draw in reverse video. _Avoid_: Highlight,
+selection, cursor bar
 
-**Inspect**: The view, in the preview's place, that shows the details of the call under
-the feed's cursor, then the current git diff of its first file or folder. _Avoid_: Details
-pane (Pane is already a term), popup
+**Inspect**: The page of the call under the feed's cursor: its details, then the current
+git diff of its first file or folder. _Avoid_: Details pane (Pane is already a term),
+popup
 
-**Preview**: The region beside or below the tree that shows the node under the tree
-cursor: its file view, the file highlighted with line numbers, or its diff view. _Avoid_:
-Preview pane (Pane is already a term), viewer, peek
+**Peek**: The block that unfolds under a file's row: the calls on the file, the lines
+around one change, or its first lines, and where they are. The tree cursor passes over it,
+and one is open at a time. _Avoid_: Preview, tooltip, expansion
 
-**Diff view**: The preview showing the git diff against HEAD of the node under the tree
-cursor — a file's, or every changed file's under a folder — in place of its contents. A
-node git reports changed opens in it, and any other node in the file view. `d` switches
-the node on screen between the two. _Avoid_: Diff mode, diff pane (Pane is already a
-term), git view
+**Page**: The view that gives one file, or one call of the feed, everything but the
+footer, or from 100 columns a frame beside the tree. It has its own header and holds the
+keys. _Avoid_: Preview, viewer, detail view
 
-**Diff pager**: The pager `git diff` would run, which draws the diff view; `less`, `more`
-and `cat` count as none. _Avoid_: diff tool, external diff (`diff.external` is a different
-git setting)
+**Look**: The page across the whole Rex window, beside the tree at its own width, until it
+is dismissed. _Avoid_: Zoom, full screen, Quick Look (a macOS launch)
 
-**Active region**: The tree, the preview or the entered feed, whichever the Move keys act
-on. _Avoid_: Focus (Focus is already a term), active pane, current window
+**Trail**: The calls the agent made on one file, oldest first, each as a glyph and an age,
+on the first row of its peek and in its page's header. _Avoid_: History, log
 
-**Title row**: The companion's top row: the root's name, the toggles, then the session and
-the connection state. _Avoid_: Header, title bar
+**Diff view**: A peek or a page showing the git diff against HEAD of its node — a file's,
+or every changed file's under a folder — in place of its contents. A node git reports
+changed opens in it, and any other node in the file view. `d` switches the node on screen
+between the two. _Avoid_: Diff mode, diff pane (Pane is already a term), git view
 
-**Toggle**: One of the six clickable glyphs in the title row, which runs a key action and
+**Diff pager**: The pager `git diff` would run, which draws the diff view of a page 60
+columns wide or wider; `less`, `more` and `cat` count as none. _Avoid_: diff tool,
+external diff (`diff.external` is a different git setting)
+
+**Active region**: The tree, a page or the entered feed, whichever the Move keys act on.
+_Avoid_: Focus (Focus is already a term), active pane, current window
+
+**Header**: The companion's top row: the project's name, the branch or detached HEAD, its
+commits ahead of and behind its upstream, and the count of changed entries. While the
+pointer is on it, the toggles take the branch's place. _Avoid_: Title row, branch row
+(though `[branch_row] upstream` keeps the name), title bar
+
+**Toggle**: One of the five clickable glyphs in the header, which runs a key action and
 shows its state. _Avoid_: Button
 
-**Tip**: The text under the title row that says what a click on the toggle under the
-pointer does, and the keys that do the same. _Avoid_: Tooltip, hint
+**Hint**: The text a control shows while the pointer is on it, saying what a click does
+and its key: under the header for a toggle, in place for the corner. _Avoid_: Tooltip, tip
 
-**Branch row**: The row showing the root's branch or detached HEAD, its commits ahead of
-and behind its upstream, the count of changed entries, and the agent's newest `git` or
-`gh` call with its age. `[branch_row] upstream` adds the upstream's name. _Avoid_: Status
-line, git bar
+**Corner**: The icon at the footer's right end, which opens and closes the feed, and the
+words before it: what the agent is doing, or where its file is while that is off screen.
+_Avoid_: Status line, badge (Badge is already a term)
 
 **Details**: The tree's Modified, Lines and Size columns, less any that `[tree] columns`
 leaves out. `I` shows or hides them together. _Avoid_: Metadata
@@ -205,7 +221,7 @@ _Avoid_: Record, recents
 **Context**: The paths `a` sent to the focused session: the marked paths, or else the
 cursor row's. For OpenCode, the instructions entry under the key `agent-filetree`; for
 Claude Code, the Context file the plugin's mod adds to each turn's system prompt. The
-agent sees it from its next turn, and `A` removes it. _Avoid_: Attachment, selection
+agent sees it from its next turn, and `gc` removes it. _Avoid_: Attachment, selection
 
 **Context file**: The file holding a Claude Code session's Context and the companion's
 pid, at `<state>/agent-filetree/claude/<session_id>.context`; the companion writes it and
@@ -233,12 +249,12 @@ remap it. _Avoid_: Command, shortcut
 **Count**: Digits typed before a key action's keys, which repeat it or target a row, as in
 `5j` or `10G`. _Avoid_: Repeat, prefix
 
-**Palette**: A list under the branch row with a filter line and a cursor, which runs the
-row it picks. The `?` palette lists every key action, the `g/` palette lists a content
+**Palette**: A list under the header with a filter line and a cursor, which runs the row
+it picks. The keys sheet, on `?`, lists every key action, the `g/` palette lists a content
 search's hits, and the jump picker lists recent folders under `zi`, the files of outside
 writes under `go`, or References under `gr`. _Avoid_: Help overlay, cheat sheet, help
 screen
 
-**Launch**: Opening the node under the cursor outside the companion: in the editor or a
-shell in a Rex split below it, with the default app, or in Quick Look. _Avoid_: Open (the
-`l` key action), external open
+**Launch**: Opening the node under the cursor outside the companion: in the editor, in a
+pane floating over the window, in a shell in a Rex split below it, with the default app,
+or in Quick Look. _Avoid_: Open (the `l` key action), external open

@@ -2,8 +2,8 @@
 source: crates/agent-filetree/src/ui/jump.rs
 expression: "render_sized(&mut app, 60, 12).backend()"
 ---
-"agent-filetree  N - a p F I                                 "
-"zi zzz                                        recent folders"
+"agent-filetree                                              "
+"zi zzz                                                      "
 "no matches                                                  "
 "                                                            "
 "                                                            "
@@ -13,4 +13,4 @@ expression: "render_sized(&mut app, 60, 12).backend()"
 "                                                            "
 "                                                            "
 "                                                            "
-"?                                                           "
+"?                                                          ^"

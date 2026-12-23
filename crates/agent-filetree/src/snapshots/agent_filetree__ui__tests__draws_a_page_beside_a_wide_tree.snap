@@ -1,0 +1,16 @@
+---
+source: crates/agent-filetree/src/ui.rs
+expression: terminal.backend()
+---
+" agent-filetree                                                                                                         "
+" . a-file-name-longer-than-thirty-cells.txt     + a-file-name-longer-than-thirty-cells.txt ----------------------------+"
+" * AGENTS.md                                    |                                                                      |"
+" . CLAUDE.md                                    |                                                                      |"
+" . ignored.log                                ! |                                                                      |"
+" . image.png                                    |                                                                      |"
+" @ link-broken -> missing.txt                   |                                                                      |"
+" @ link-in-root -> README.md                    |                                                                      |"
+" @ link-out -> /etc/hosts                       |                                                                      |"
+" . modified.rs                                  |                                                                      |"
+" . README.md                                    +----------------------------------------------------------------------+"
+" ?                                                                                                                    ^ "

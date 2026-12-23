@@ -1,5 +1,5 @@
-//! Following the focused session's family from the event stream into Activity, and its root's
-//! prompts and replies into the files they name.
+//! Following the focused session's family from the event stream into Activity, its root's prompts
+//! and replies into the files they name, and where its root's turns end.
 
 use std::future::pending;
 use std::path::{Path, PathBuf};
@@ -12,7 +12,9 @@ use tokio::task::{JoinSet, spawn_blocking};
 use super::backfill::latest_root_under;
 use super::stream::read_service_file;
 use super::text::{Prompt, Reply};
-use super::{Adapter, Backfill, BackfillGate, Client, StreamLimits, Update, fetch_backfill};
+use super::{
+    Adapter, Backfill, BackfillGate, Client, StreamLimits, TurnEnd, Update, fetch_backfill,
+};
 use crate::follow::{self, ConnectionState, Followed, SessionIds, Target};
 
 /// Which session to follow.
@@ -80,7 +82,7 @@ impl Follower {
                     Some(update) => self.update(update).await,
                     None => return,
                 },
-                focus = next_focus(&mut self.config.follow) => self.switch(focus.into()).await,
+                focus = next_focus(&mut self.config.follow) => self.focus(focus).await,
                 Some(joined) = self.fetches.join_next() => match joined {
                     Ok((root, backfill)) => self.release(&root, backfill).await,
                     Err(error) if error.is_cancelled() => Ok(()),
@@ -92,6 +94,17 @@ impl Follower {
                 return;
             }
         }
+    }
+
+    async fn focus(&mut self, focus: Focus) -> Sent {
+        let exited = focus.ended.then_some(focus.agent);
+        self.switch(focus.into()).await?;
+
+        if let Some(agent) = exited {
+            self.out.send(Followed::Exited(agent)).await?;
+        }
+
+        Ok(())
     }
 
     fn root(&self) -> Option<&str> {
@@ -136,6 +149,12 @@ impl Follower {
                     && self.root() == Some(&reply.session)
                 {
                     self.send_reply(reply).await?;
+                }
+                // One that arrives while the Backfill loads is released with it.
+                if !self.gate.is_holding()
+                    && let Some(end) = TurnEnd::from_event(&event)
+                {
+                    self.send_turn_ends(vec![end]).await?;
                 }
                 let batch = self.gate.live(&mut self.adapter, event);
                 if let Some(target) = self.newly_active_root(&batch) {
@@ -240,6 +259,26 @@ impl Follower {
         .await
     }
 
+    /// Sends those of `ends` that are the followed root's, if any: a subagent's turn is part of
+    /// its root's.
+    async fn send_turn_ends(&self, ends: Vec<TurnEnd>) -> Sent {
+        let Some(root) = self.root() else {
+            return Ok(());
+        };
+        let ats: Vec<u64> = ends
+            .into_iter()
+            .filter(|end| end.session == root)
+            .map(|end| end.at)
+            .collect();
+
+        if !ats.is_empty() {
+            let root = root.to_owned();
+            self.out.send(Followed::TurnEnds { root, ats }).await?;
+        }
+
+        Ok(())
+    }
+
     /// Sends what `look_up` finds under the target's directory, if anything; runs it off the
     /// loop.
     async fn send_found(
@@ -306,6 +345,7 @@ impl Follower {
         batch.extend(released.live);
 
         self.forward(batch).await?;
+        self.send_turn_ends(released.turn_ends).await?;
         if !replies.is_empty()
             && let Some(root) = self.root().map(str::to_owned)
         {

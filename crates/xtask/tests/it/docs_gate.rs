@@ -174,39 +174,58 @@ fn each_surface_claims_its_paths() {
         ("crates/agent-filetree/src/setup/claude.rs", "the installer"),
         ("crates/agent-filetree/src/ui/tree_view.rs", "the badges"),
         ("crates/agent-filetree/src/ui/feed.rs", "the feed"),
-        (
-            "crates/agent-filetree/src/ui/cursor_row.rs",
-            "the cursor row",
-        ),
-        ("crates/agent-filetree/src/ui.rs", "the branch row"),
+        ("crates/agent-filetree/src/ui/look.rs", "the look"),
+        ("crates/agent-filetree/src/ui/ground.rs", "the cursor row"),
+        ("crates/agent-filetree/src/ui.rs", "the footer"),
+        ("crates/agent-filetree/src/ui/header.rs", "the header"),
+        ("crates/agent-filetree/src/ui/pointer.rs", "its corner"),
+        ("crates/agent-filetree/src/ui/search.rs", "the footer"),
         ("crates/agent-filetree/src/ui/help.rs", "the palettes"),
+        ("crates/agent-filetree/src/ui/excerpt.rs", "the palettes"),
         ("crates/agent-filetree/src/ui/grep.rs", "the palettes"),
         ("crates/agent-filetree/src/ui/jump.rs", "the palettes"),
+        ("crates/agent-filetree/src/ui/menu.rs", "the row's menu"),
         ("crates/agent-filetree/src/ui/palette.rs", "the palettes"),
         (
             "crates/agent-filetree/src/ui/toggles.rs",
-            "the title row's toggles",
+            "the header's toggles",
         ),
         ("crates/agent-filetree/src/keymap.rs", "the keymap"),
         (
             "crates/agent-filetree/src/preview/pager.rs",
-            "the preview's diff",
+            "a file's peek and page",
         ),
         (
             "crates/agent-filetree/src/preview/ansi.rs",
-            "the preview's diff",
+            "a file's peek and page",
         ),
         (
             "crates/agent-filetree/src/preview/diff.rs",
-            "the preview's diff",
+            "a file's peek and page",
         ),
         (
-            "crates/agent-filetree/src/ui/preview_view.rs",
-            "the preview's diff",
+            "crates/agent-filetree/src/preview/patch.rs",
+            "a file's peek and page",
+        ),
+        (
+            "crates/agent-filetree/src/ui/code.rs",
+            "a file's peek and page",
+        ),
+        (
+            "crates/agent-filetree/src/ui/page.rs",
+            "a file's peek and page",
+        ),
+        (
+            "crates/agent-filetree/src/ui/peek.rs",
+            "a file's peek and page",
+        ),
+        (
+            "crates/agent-filetree/src/ui/trail.rs",
+            "a file's peek and page",
         ),
         (
             "crates/agent-filetree/src/git_diff.rs",
-            "the preview's diff",
+            "a file's peek and page",
         ),
     ];
 

@@ -7,16 +7,14 @@ use agent_filetree::keymap::Action;
 
 use super::{App, Flow, Notice};
 
-const YANK_RELATIVE: Action = Action {
+pub(super) const YANK_RELATIVE: Action = Action {
     name: "yank_relative",
     default_keys: &["y"],
-    group: "Marks",
     description: "copy the relative path",
 };
 const YANK_ABSOLUTE: Action = Action {
     name: "yank_absolute",
     default_keys: &["Y"],
-    group: "Marks",
     description: "copy the absolute path",
 };
 /// The key actions this module performs.

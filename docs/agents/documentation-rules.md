@@ -120,11 +120,11 @@ change with it. Its pointer file says when and how to edit it.
   or a key action changes it, and so does a plugin option that is added, renamed or
   changes its default. See [config](references/config.md).
 - **`docs/keys.md`**: the keymap reference, read by users looking up a key and by agents
-  adding a key action. It holds every key action under the `?` palette's groups, and the
-  keys of counts, the search prompt, the palettes, the feed, the mouse and OpenCode's
-  toggle, what naming a file in a prompt does, and the count in OpenCode's sidebar. A
-  feature that adds or changes a key action changes it alongside `docs/config.md`, and so
-  does one that changes the keys of a prompt, a palette, a list or mode, or the mouse. See
+  adding a key action. It holds every key action in groups, and the keys of counts, the
+  search prompt, the palettes, the feed, the mouse and OpenCode's toggle, what naming a
+  file in a prompt does, and the count in OpenCode's sidebar. A feature that adds or
+  changes a key action changes it alongside `docs/config.md`, and so does one that changes
+  the keys of a prompt, a palette, a list or mode, or the mouse. See
   [keys](references/keys.md).
 - **`docs/parity.md`**: the parity checklist against claude-code-filetree, the Claude Code
   file tree this project ports, read by reviewers and by anyone shipping or changing a
@@ -193,22 +193,32 @@ and a path is reported under the first entry it matches. It gates:
 - the installer, what `agent-filetree setup` checks, asks and writes:
   `crates/agent-filetree/src/setup.rs`, `crates/agent-filetree/src/setup/*.rs`
 - what the badges, the feed and the cursor row show:
-  `crates/agent-filetree/src/ui/tree_view.rs`, `crates/agent-filetree/src/ui/feed.rs`,
+  `crates/agent-filetree/src/ui/tree_view.rs`,
+  `crates/agent-filetree/src/ui/tree_view/*.rs`, `crates/agent-filetree/src/ui/feed.rs`,
   `crates/agent-filetree/src/ui/inspect.rs`, `crates/agent-filetree/src/ui/lanes.rs`,
-  `crates/agent-filetree/src/ui/cursor_row.rs`, `crates/agent-filetree/src/theme.rs`,
+  `crates/agent-filetree/src/ui/ground.rs`, `crates/agent-filetree/src/corners.rs`,
+  `crates/agent-filetree/src/theme.rs`, `crates/agent-filetree/src/theme/*.rs`,
   `crates/core/src/store.rs`
-- the title row, the branch row and the footer: `crates/agent-filetree/src/ui.rs`
-- the preview's diff, which pager draws it, its timeout, what of its output shows, the
-  order of a folder's files, and the notices the preview draws for it:
+- the header, the footer and its corner: `crates/agent-filetree/src/ui.rs`,
+  `crates/agent-filetree/src/ui/command.rs`, `crates/agent-filetree/src/ui/corner.rs`,
+  `crates/agent-filetree/src/ui/footer.rs`, `crates/agent-filetree/src/ui/header.rs`,
+  `crates/agent-filetree/src/ui/pointer.rs`, `crates/agent-filetree/src/ui/search.rs`
+- the look's line, under its preview: `crates/agent-filetree/src/ui/look.rs`
+- a file's peek and page, and its diff, which pager draws it, its timeout, what of its
+  output shows, the order of a folder's files, and the notices drawn for it:
   `crates/agent-filetree/src/git_diff.rs`, `crates/agent-filetree/src/preview/pager.rs`,
   `crates/agent-filetree/src/preview/ansi.rs`,
   `crates/agent-filetree/src/preview/diff.rs`,
-  `crates/agent-filetree/src/ui/preview_view.rs`
-- the keymap, the palettes, the title row's toggles, and each feature's keys and config
-  section: `crates/agent-filetree/src/keymap.rs`, `crates/agent-filetree/src/ui/help.rs`,
-  `crates/agent-filetree/src/ui/grep.rs`, `crates/agent-filetree/src/ui/jump.rs`,
-  `crates/agent-filetree/src/ui/palette.rs`, `crates/agent-filetree/src/ui/toggles.rs`,
-  `crates/agent-filetree/src/app.rs`, `crates/agent-filetree/src/app/**`
+  `crates/agent-filetree/src/preview/patch.rs`, `crates/agent-filetree/src/ui/code.rs`,
+  `crates/agent-filetree/src/ui/expander.rs`, `crates/agent-filetree/src/ui/page.rs`,
+  `crates/agent-filetree/src/ui/peek.rs`, `crates/agent-filetree/src/ui/trail.rs`
+- the keymap, the palettes, the row's menu, the header's toggles, and each feature's keys
+  and config section: `crates/agent-filetree/src/keymap.rs`,
+  `crates/agent-filetree/src/ui/help.rs`, `crates/agent-filetree/src/ui/grep.rs`,
+  `crates/agent-filetree/src/ui/jump.rs`, `crates/agent-filetree/src/ui/menu.rs`,
+  `crates/agent-filetree/src/ui/excerpt.rs`, `crates/agent-filetree/src/ui/palette.rs`,
+  `crates/agent-filetree/src/ui/toggles.rs`, `crates/agent-filetree/src/app.rs`,
+  `crates/agent-filetree/src/app/**`
 
 A file that starts drawing, keying or configuring something a user doc describes joins its
 surface's entry, or a new entry, in the same change.

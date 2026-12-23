@@ -1,6 +1,6 @@
-//! The preview worker: one thread that debounces jobs, reads and highlights the last (or
-//! decodes it when it is a picture, or reads its git diff, never cached), and caches recent
-//! file results.
+//! The preview worker: one thread that takes the first job at once and of those that follow
+//! within a pause only the last, reads and highlights its file (or decodes it when it is a
+//! picture, or reads its git diff, never cached), and caches recent file results.
 
 use std::collections::VecDeque;
 use std::fs::{self, File, Metadata};
@@ -26,11 +26,11 @@ const CACHE_SIZE: usize = 16;
 pub struct PreviewJob {
     pub path: PathBuf,
     pub kind: PreviewKind,
-    /// The body's width in columns, as the preview or inspect last drew it. A diff reads it
-    /// when its pager runs, so a job queued before the frame that sizes the body runs at that
-    /// frame's width.
+    /// The width in columns of the view the last frame drew the file or call in, 0 when it drew
+    /// none. A diff reads it when its pager runs, so a job queued before the frame that sizes the
+    /// view runs at that frame's width.
     pub width: Arc<AtomicU16>,
-    /// Whether a diff job may reuse its last draw.
+    /// Whether a view waits on the job, and so whether a diff may reuse its last draw.
     pub reading: Reading,
     pub cancel: CancelToken,
 }
@@ -59,17 +59,23 @@ pub struct Previewer {
 }
 
 impl Previewer {
-    /// Starts the worker, which loads the [`Highlighter`] first, takes jobs until `debounce`
-    /// passes with no newer one, and sends each result on the returned receiver. Diff jobs
-    /// read through `diffs`.
+    /// Starts the worker, which loads the [`Highlighter`] first and sends each result on the
+    /// returned receiver. A path that opens is read at once, unless another opened less than
+    /// `pause` before. That one, or a refresh, is read when `pause` passes with no newer job.
+    /// Diff jobs read through `diffs`.
     ///
     /// Dropping the `Previewer` stops and joins it.
     #[must_use]
-    pub fn spawn(debounce: Duration, mut diffs: DiffReader) -> (Previewer, Receiver<PreviewDone>) {
+    pub fn spawn(pause: Duration, mut diffs: DiffReader) -> (Previewer, Receiver<PreviewDone>) {
         let (results, done) = mpsc::channel();
 
         let worker = Worker::spawn(move |queue, shutdown| {
-            run_worker(&queue, &results, debounce, &mut diffs, &shutdown);
+            let jobs = Jobs {
+                queue,
+                pause,
+                opened: None,
+            };
+            run_worker(jobs, &results, &mut diffs, &shutdown);
         });
 
         (Previewer { worker }, done)
@@ -83,23 +89,25 @@ impl Previewer {
 }
 
 fn run_worker(
-    queue: &Receiver<PreviewJob>,
+    mut jobs: Jobs,
     results: &Sender<PreviewDone>,
-    debounce: Duration,
     diffs: &mut DiffReader,
     shutdown: &CancelToken,
 ) {
     let highlighter = Highlighter::load();
     let mut cache = Cache::default();
 
-    while let Some(job) = next_settled(queue, debounce) {
+    while let Some(job) = jobs.next() {
         if job.cancel.is_cancelled() || shutdown.is_cancelled() {
             continue;
+        }
+        if job.reading == Reading::Open {
+            jobs.opened = Some(job.path.clone());
         }
 
         let content = match job.kind {
             PreviewKind::File => preview(&job, &highlighter, &mut cache, shutdown),
-            PreviewKind::Diff => diff(&job, diffs, results, shutdown),
+            PreviewKind::Diff => diff(&job, diffs, &highlighter, results, shutdown),
         };
         let Some(content) = content else {
             continue;
@@ -118,15 +126,42 @@ fn run_worker(
     }
 }
 
-/// The last job sent before `debounce` passed with none newer; `None` once the queue closes.
-fn next_settled(queue: &Receiver<PreviewJob>, debounce: Duration) -> Option<PreviewJob> {
-    let mut job = queue.recv().ok()?;
-    loop {
-        match queue.recv_timeout(debounce) {
-            Ok(newer) => job = newer,
-            Err(RecvTimeoutError::Timeout) => return Some(job),
-            Err(RecvTimeoutError::Disconnected) => return None,
+/// The jobs sent to the worker, and which of them run.
+struct Jobs {
+    queue: Receiver<PreviewJob>,
+    pause: Duration,
+    /// The path that opened last, until `pause` has passed since its read.
+    opened: Option<PathBuf>,
+}
+
+impl Jobs {
+    /// The next job to run, any older one dropped; `None` once the queue closes.
+    fn next(&mut self) -> Option<PreviewJob> {
+        let mut latest = None;
+        loop {
+            if latest.as_ref().is_some_and(|job| !self.waits(job)) {
+                return latest;
+            }
+
+            match self.queue.recv_timeout(self.pause) {
+                Ok(job) => latest = Some(job),
+                Err(RecvTimeoutError::Disconnected) => return None,
+                Err(RecvTimeoutError::Timeout) => {
+                    self.opened = None;
+                    if latest.is_some() {
+                        return latest;
+                    }
+                    latest = Some(self.queue.recv().ok()?);
+                }
+            }
         }
+    }
+
+    /// Whether a newer job may still take `job`'s place.
+    fn waits(&self, job: &PreviewJob) -> bool {
+        let follows_another = self.opened.as_ref().is_some_and(|path| *path != job.path);
+
+        job.reading == Reading::Refresh || follows_another
     }
 }
 
@@ -174,6 +209,7 @@ fn preview(
 fn diff(
     job: &PreviewJob,
     diffs: &mut DiffReader,
+    highlighter: &Highlighter,
     results: &Sender<PreviewDone>,
     shutdown: &CancelToken,
 ) -> Option<Arc<Content>> {
@@ -195,6 +231,7 @@ fn diff(
             width,
             reading: job.reading,
         },
+        highlighter,
         &Watch {
             stop: &stop,
             slow: &slow,
@@ -302,6 +339,7 @@ impl Cache {
 
 #[cfg(test)]
 mod tests {
+    use std::assert_matches;
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;
@@ -384,6 +422,6 @@ mod tests {
         );
 
         fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
-        assert_eq!(preview().line_count(), 1);
+        assert_matches!(&*preview(), Content::Text { lines, .. } if lines.len() == 1);
     }
 }

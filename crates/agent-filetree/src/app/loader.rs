@@ -4,16 +4,16 @@
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::AtomicU16;
+use std::sync::atomic::{AtomicU16, Ordering};
 
-use agent_filetree::preview::{Content, Outcome, PreviewDone, PreviewJob, PreviewKind, Reading};
+use agent_filetree::preview::{
+    Content, Outcome, PAGER_MIN_WIDTH, PreviewDone, PreviewJob, PreviewKind, Reading,
+};
 use agent_filetree::tree::CancelToken;
 
 /// What a [`Loader`] names.
 #[derive(Debug)]
 enum Target {
-    /// A folder or a broken link: named, with nothing to load.
-    Named(PathBuf),
     /// Waiting on the worker for `path`, asked for at the 1-based `line`.
     Loading {
         path: PathBuf,
@@ -33,7 +33,7 @@ enum Target {
 impl Target {
     fn path(&self) -> &Path {
         match self {
-            Self::Named(path) | Self::Loading { path, .. } | Self::Loaded { path, .. } => path,
+            Self::Loading { path, .. } | Self::Loaded { path, .. } => path,
         }
     }
 }
@@ -54,6 +54,8 @@ pub(super) struct Loader {
     /// The body's width as last drawn, shared with every job so a diff reads it when it is
     /// drawn.
     width: Arc<AtomicU16>,
+    /// Whether a frame has drawn the view since the last job was queued.
+    is_sized: bool,
 }
 
 /// What a result did to a [`Loader`].
@@ -63,8 +65,8 @@ pub(super) enum Applied {
     Dropped,
     /// Named the slow pager still drawing.
     Drawing,
-    /// Loaded what the loader waited on, asked for at `line`.
-    Opened { line: Option<NonZeroUsize> },
+    /// Loaded what the loader waited on.
+    Opened,
     /// Replaced the diff on screen with a newer one.
     Refreshed,
 }
@@ -78,6 +80,7 @@ impl Loader {
             refreshing: None,
             stale: false,
             width,
+            is_sized: false,
         }
     }
 
@@ -93,7 +96,7 @@ impl Loader {
     pub(super) fn line(&self) -> Option<NonZeroUsize> {
         match &self.target {
             Some(Target::Loading { line, .. } | Target::Loaded { line, .. }) => *line,
-            Some(Target::Named(_)) | None => None,
+            None => None,
         }
     }
 
@@ -104,11 +107,51 @@ impl Loader {
         }
     }
 
+    pub(super) fn shared_content(&self) -> Option<Arc<Content>> {
+        match &self.target {
+            Some(Target::Loaded { content, .. }) => Some(Arc::clone(content)),
+            _ => None,
+        }
+    }
+
+    pub(super) fn is_loading(&self) -> bool {
+        matches!(self.target, Some(Target::Loading { .. }))
+    }
+
     /// The pager still drawing the diff the loader waits on, once it is slow.
     pub(super) fn drawing(&self) -> Option<&str> {
         match &self.target {
             Some(Target::Loading { drawing, .. }) => drawing.as_deref(),
             _ => None,
+        }
+    }
+
+    /// Whether the queued job is for a diff that may yet get room for the user's pager, which draws
+    /// to the width of the view.
+    pub(super) fn awaits_width(&self) -> bool {
+        self.kind == PreviewKind::Diff
+            && !self.is_sized
+            && self.width.load(Ordering::Relaxed) < PAGER_MIN_WIDTH
+    }
+
+    /// Records the width of the body its content shows in, asking again for a diff that only now has
+    /// room for the user's pager.
+    pub(super) fn set_width(&mut self, width: u16) {
+        self.is_sized = true;
+        let before = self.width.swap(width, Ordering::Relaxed);
+        let lacks_pager = matches!(
+            self.content(),
+            Some(Content::Diff { patch, paged: None, pager_failed: None, .. })
+                if !patch.lines.is_empty()
+        );
+        if before >= PAGER_MIN_WIDTH || width < PAGER_MIN_WIDTH {
+            return;
+        }
+
+        if lacks_pager {
+            self.read_again(Reading::Open);
+        } else if self.is_loading() && self.request.is_none() {
+            self.refresh();
         }
     }
 
@@ -141,12 +184,6 @@ impl Loader {
         }
     }
 
-    /// Names `path` with nothing to load.
-    pub(super) fn name(&mut self, path: PathBuf) {
-        self.suspend();
-        self.target = Some(Target::Named(path));
-    }
-
     /// Queues a job for `path` and waits on it, asked for at `line`.
     pub(super) fn request(&mut self, path: PathBuf, line: Option<NonZeroUsize>) {
         self.suspend();
@@ -157,6 +194,17 @@ impl Loader {
             cancel,
             drawing: None,
         });
+    }
+
+    /// Shows `path`'s `content` from earlier, and asks again for a diff, which may have changed.
+    pub(super) fn restore(&mut self, path: PathBuf, content: Arc<Content>) {
+        self.suspend();
+        self.target = Some(Target::Loaded {
+            path,
+            line: None,
+            content,
+        });
+        self.refresh();
     }
 
     /// Hands over the queued job, once.
@@ -192,6 +240,10 @@ impl Loader {
     /// Asks again for the loaded diff, which stays until the new one lands, or for one still
     /// loading once it lands; says whether it queued a job.
     pub(super) fn refresh(&mut self) -> bool {
+        self.read_again(Reading::Refresh)
+    }
+
+    fn read_again(&mut self, reading: Reading) -> bool {
         if self.kind != PreviewKind::Diff {
             return false;
         }
@@ -201,10 +253,10 @@ impl Loader {
                 self.stale = true;
                 return false;
             }
-            Some(Target::Named(_)) | None => return false,
+            None => return false,
         };
 
-        let cancel = self.queue(path.clone(), Reading::Refresh);
+        let cancel = self.queue(path.clone(), reading);
         if let Some(older) = self.refreshing.replace(cancel) {
             older.cancel();
         }
@@ -231,7 +283,7 @@ impl Loader {
         };
 
         let applied = match &self.target {
-            Some(Target::Loading { line, .. }) => Applied::Opened { line: *line },
+            Some(Target::Loading { .. }) => Applied::Opened,
             Some(Target::Loaded { .. }) if self.refreshing.is_some() => Applied::Refreshed,
             _ => return Applied::Dropped,
         };
@@ -250,6 +302,7 @@ impl Loader {
     /// Queues a job for `path` in place of any not yet taken, and returns its cancel token.
     fn queue(&mut self, path: PathBuf, reading: Reading) -> CancelToken {
         let cancel = CancelToken::new();
+        self.is_sized = false;
         self.request = Some(PreviewJob {
             path,
             kind: self.kind,
@@ -284,15 +337,5 @@ mod tests {
         let next = loader.take_request().expect("a request");
         assert_eq!(next.path, Path::new("b.rs"));
         assert!(!next.cancel.is_cancelled());
-    }
-
-    #[test]
-    fn naming_a_path_cancels_the_job_in_flight() {
-        let (mut loader, job) = loading();
-
-        loader.name(PathBuf::from("src"));
-
-        assert!(job.cancel.is_cancelled());
-        assert!(loader.take_request().is_none());
     }
 }

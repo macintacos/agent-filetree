@@ -1,0 +1,30 @@
+---
+source: crates/agent-filetree/src/ui/menu.rs
+expression: "[screen(\"\"), screen(\"3j\"), screen(\"G\")].join(\"\\n\")"
+---
+"agent-filetree              "
+"  open the page      enter  "
+"  edit                   e  "
+"  the whole window   space  "
+"  Quick Look            gq  "
+"v give to the agent      a  "
+". README.md               2y"
+"?                          ^"
+
+"agent-filetree              "
+"^ Quick Look            gq  "
+"  give to the agent      a  "
+"  name in the prompt     @  "
+"  guard from edits       x  "
+"v copy path              y  "
+". README.md               2y"
+"?                          ^"
+
+"agent-filetree              "
+"^ give to the agent      a  "
+"  name in the prompt     @  "
+"  guard from edits       x  "
+"  copy path              y  "
+"  shell here             t  "
+". README.md               2y"
+"?                          ^"

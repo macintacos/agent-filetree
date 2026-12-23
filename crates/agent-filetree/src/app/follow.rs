@@ -27,7 +27,7 @@ pub(super) fn followed(app: &mut App, followed: Followed, fs: &impl Fs) -> Flow 
             app.flash_denied(&batch);
 
             if batch.iter().any(changes_git) {
-                app.request_git();
+                app.expect_git_change();
             }
 
             let folders = batch
@@ -36,13 +36,9 @@ pub(super) fn followed(app: &mut App, followed: Followed, fs: &impl Fs) -> Flow 
                 .filter(|dir| dir.starts_with(app.root()))
                 .map(Path::to_path_buf)
                 .collect();
-            let changes = Changes {
-                folders,
-                ..Default::default()
-            };
 
             // A folded call can add a badge or a ghost row without changing a listing.
-            if app.apply_changes(changes, fs) == Flow::Continue {
+            if app.relist(&folders, fs).is_empty() {
                 app.refresh_rows(app.cursor_node());
             }
             Flow::Redraw
@@ -50,7 +46,7 @@ pub(super) fn followed(app: &mut App, followed: Followed, fs: &impl Fs) -> Flow 
         Followed::EventsLost(gap) => {
             app.store.events_lost(gap.agent);
             app.apply_changes(
-                Changes {
+                &Changes {
                     git: true,
                     rescan: true,
                     ..Default::default()
@@ -59,7 +55,7 @@ pub(super) fn followed(app: &mut App, followed: Followed, fs: &impl Fs) -> Flow 
             )
         }
         Followed::GitRescan => app.apply_changes(
-            Changes {
+            &Changes {
                 git: true,
                 ..Default::default()
             },
@@ -81,6 +77,10 @@ pub(super) fn followed(app: &mut App, followed: Followed, fs: &impl Fs) -> Flow 
             app.store.mark_truncated(&root);
             Flow::Redraw
         }
+        Followed::Exited(agent) => {
+            app.exited = Some(agent);
+            Flow::Redraw
+        }
         Followed::Connection(state) => {
             app.connection = Some(state);
             Flow::Redraw
@@ -98,6 +98,8 @@ fn changes_git(activity: &Activity) -> bool {
 /// directory is and the tree follows the agent; the home screen keeps the tree. A switch to
 /// either closes inspect.
 fn show(app: &mut App, target: Target, fs: &impl Fs) {
+    app.exited = None;
+
     // A switch inside a family keeps the feed's cursor and keys, so nothing else closes inspect.
     if app.session() != target.session.as_ref().map(|session| session.id.as_str()) {
         app.close_inspect();
@@ -113,9 +115,11 @@ fn show(app: &mut App, target: Target, fs: &impl Fs) {
         id: session.id,
         directory: target.directory.clone(),
     });
-    // Feed lines are indexed per family, so a new family hands the keys back.
+    // Feed lines are indexed per family, so a new family hands the keys back and starts at its
+    // newest line.
     if app.store.shown_root() != Some(session.root.as_str()) {
-        app.leave_feed();
+        app.show_newest_activity();
+        app.start_with_agent();
     }
 
     // A repeated Focus leaves the tree where the agent took it.
@@ -138,10 +142,10 @@ mod tests {
     use agent_filetree_core::{Agent, Gap, Outcome};
 
     use super::*;
-    use crate::app::guard::FLASH;
     use crate::app::tests::app;
     use crate::app::{AppEvent, flow_for_event};
     use crate::test_fs::{self, ROOT};
+    use agent_filetree::theme::shimmer::FLASH;
 
     fn activity(kind: Kind, phase: Phase) -> Activity {
         let tool = match kind {
@@ -259,12 +263,13 @@ mod tests {
     }
 
     #[test]
-    fn a_turn_end_ends_its_familys_running_calls() {
+    fn a_claude_code_turn_end_ends_its_familys_running_calls() {
         let mut app = app();
-        follow(
-            &mut app,
-            Followed::Activity(vec![activity(Kind::Read, Phase::Started)]),
-        );
+        let running = Activity {
+            agent: Agent::ClaudeCode,
+            ..activity(Kind::Read, Phase::Started)
+        };
+        follow(&mut app, Followed::Activity(vec![running]));
         let at = 5_000;
 
         let flow = follow(
@@ -283,11 +288,11 @@ mod tests {
     }
 
     #[test]
-    fn a_write_or_a_commit_asks_for_git_and_a_read_does_not() {
+    fn a_write_or_a_commit_may_change_git_and_a_read_does_not() {
         let mut app = app();
         app.take_git_request();
 
-        for (kind, phase, asks) in [
+        for (kind, phase, changes) in [
             (Kind::Read, Phase::Succeeded, false),
             (Kind::Write, Phase::Started, false),
             (Kind::Write, Phase::Succeeded, true),
@@ -296,7 +301,11 @@ mod tests {
         ] {
             follow(&mut app, Followed::Activity(vec![activity(kind, phase)]));
 
-            assert_eq!(app.take_git_request().is_some(), asks, "{kind:?} {phase:?}");
+            assert_eq!(
+                app.take_expected_git_change(),
+                changes,
+                "{kind:?} {phase:?}"
+            );
         }
     }
 
@@ -320,9 +329,9 @@ mod tests {
 
         follow(&mut app, denied(path.clone(), at));
 
-        assert_eq!(app.flashed(start), [path.as_path()]);
+        assert_eq!(app.flashed(start), [(path.as_path(), Duration::ZERO)]);
         assert!(app.is_animating(start));
-        assert_eq!(app.flashed(start + FLASH), [] as [&Path; 0]);
+        assert_eq!(app.flashed(start + FLASH), []);
         assert!(!app.is_animating(start + FLASH));
         let feed = &app.store.family("ses_a").unwrap().feed;
         assert_eq!(
@@ -340,10 +349,7 @@ mod tests {
 
         follow(&mut app, denied(PathBuf::from("/elsewhere/a.rs"), at));
 
-        assert_eq!(
-            app.flashed(UNIX_EPOCH + Duration::from_millis(at)),
-            [] as [&Path; 0]
-        );
+        assert_eq!(app.flashed(UNIX_EPOCH + Duration::from_millis(at)), []);
     }
 
     #[test]
@@ -352,7 +358,7 @@ mod tests {
 
         follow(&mut app, denied(Path::new(ROOT).join("modified.rs"), 1_000));
 
-        assert_eq!(app.flashed(SystemTime::now()), [] as [&Path; 0]);
+        assert_eq!(app.flashed(SystemTime::now()), []);
     }
 
     #[test]
@@ -371,7 +377,7 @@ mod tests {
 
         follow(&mut app, Followed::Activity(batch));
 
-        assert_eq!(app.flashed(now), [] as [&Path; 0]);
+        assert_eq!(app.flashed(now), []);
     }
 
     #[test]
@@ -383,13 +389,22 @@ mod tests {
         let start = UNIX_EPOCH + Duration::from_millis(at);
 
         follow(&mut app, denied(first.clone(), at));
-        follow(&mut app, denied(second.clone(), at + 1_000));
+        follow(&mut app, denied(second.clone(), at + 400));
 
         assert_eq!(
-            app.flashed(start + Duration::from_millis(1_500)),
-            [first.as_path(), second.as_path()]
+            app.flashed(start + Duration::from_millis(600)),
+            [
+                (first.as_path(), Duration::from_millis(600)),
+                (second.as_path(), Duration::from_millis(200)),
+            ]
         );
-        assert_eq!(app.flashed(start + FLASH), [second.as_path()]);
+        assert_eq!(
+            app.flashed(start + FLASH),
+            [(
+                second.as_path(),
+                FLASH.saturating_sub(Duration::from_millis(400))
+            )]
+        );
     }
 
     #[test]
@@ -404,7 +419,10 @@ mod tests {
 
         assert_eq!(
             app.flashed(UNIX_EPOCH + Duration::from_millis(at)),
-            [Path::new(ROOT).join("crates/core").as_path()]
+            [(
+                Path::new(ROOT).join("crates/core").as_path(),
+                Duration::ZERO
+            )]
         );
     }
 
@@ -419,7 +437,7 @@ mod tests {
 
         assert_eq!(
             app.flashed(UNIX_EPOCH + Duration::from_millis(at)),
-            [gone.as_path()]
+            [(gone.as_path(), Duration::ZERO)]
         );
     }
 

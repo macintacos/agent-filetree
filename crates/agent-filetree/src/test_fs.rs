@@ -3,12 +3,17 @@
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use agent_filetree::follow::{Followed, SessionIds, Target};
+use agent_filetree::preview::{LineKind, PatchLine};
 use agent_filetree::tree::{DirEntry, EntryKind, Fs, GitStatus, ScanDone, SortOrder, Totals, Tree};
 use agent_filetree_core::{Activity, Agent, Kind, Phase};
+use ratatui::text::Line;
+
+use crate::app::Sections;
 
 /// Folders mapped to their listings, symlinks to their resolved target (`None` when broken), and
 /// files to their text. Unlisted folders list empty; any other path canonicalizes to itself and
@@ -65,6 +70,25 @@ impl Fs for SyntheticFs {
     fn read_to_string(&self, _path: &Path) -> io::Result<String> {
         Err(io::ErrorKind::IsADirectory.into())
     }
+}
+
+/// Which folders of [`synthetic_tree`] are open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Folders {
+    Open,
+    Closed,
+}
+
+/// The tree of [`SyntheticFs`]: 100 rows with its folders closed, 20,000 with them open.
+pub fn synthetic_tree(folders: Folders) -> Tree {
+    let mut tree = Tree::new(Path::new("/synthetic"), SortOrder::default(), &SyntheticFs).unwrap();
+    if folders == Folders::Open {
+        for row in tree.visible_rows() {
+            tree.expand(row.id, &SyntheticFs).unwrap();
+        }
+    }
+
+    tree
 }
 
 pub fn entry(name: &str, kind: EntryKind, len: u64, modified: Option<SystemTime>) -> DirEntry {
@@ -128,6 +152,25 @@ pub fn activity(call_id: &str, kind: Kind, phase: Phase) -> Activity {
         error: None,
         truncated: None,
         at: 0,
+    }
+}
+
+/// An edit of `Cargo.lock` that a guard denied at [`NOW_MS`].
+pub fn denied_lock() -> Activity {
+    Activity {
+        paths: vec![Path::new(ROOT).join("Cargo.lock")],
+        reason: Some("Cargo.lock is guarded".into()),
+        at: NOW_MS,
+        ..activity("denied", Kind::Write, Phase::Denied)
+    }
+}
+
+/// A line of a diff, `number` 0 for one that has none.
+pub fn patch_line(kind: LineKind, number: usize, text: &str) -> PatchLine {
+    PatchLine {
+        kind,
+        number: NonZeroUsize::new(number),
+        text: Line::from(text.to_owned()),
     }
 }
 
@@ -212,6 +255,16 @@ pub fn fixture_fs() -> MemFs {
         ]),
         ..MemFs::default()
     }
+}
+
+/// The settings `text` holds. Unless it says which names the tree hides, the tree hides none, so
+/// the fixture's `.git` keeps its row.
+pub fn sections(text: &str) -> Sections {
+    let mut sections = crate::load_config(text).unwrap();
+    if !text.contains("ignore") {
+        sections.tree.ignore.clear();
+    }
+    sections
 }
 
 /// A small repo with every symlink state, both instruction-file cases, an ignored and a

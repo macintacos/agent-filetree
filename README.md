@@ -10,52 +10,65 @@ Claude Code sessions; Claude Code needs its plugin.
 - Follows the focused OpenCode or Claude Code session, and re-roots the tree when you
   switch sessions and when the agent moves to
   [another directory](docs/config.md#following-the-agents-directory).
-- Ripples a light across the icon and name of each file or folder the agent is working on,
-  until its call ends, and badges every file it touched. A badged file's name rests in its
-  badge's colour: blue for read, yellow for edited, green for created, red for deleted,
-  and your text colour for committed and pushed.
-- Shows an activity feed of the agent's recent work. Each call's glyph is cyan while it
-  runs, then takes the colour of the badge it left, or your text colour when it left none,
-  as a search does. A call that failed or was denied shows in red, with the reason. Each
-  line starts with how long ago its call started, or `…` while it runs. Each subagent's
-  calls sit on a rail, labelled once with its type, in up to three lanes; more subagents
-  at once share the third.
-- Inspects any call in the feed: after `<C-w>j` moves the keys there, `<Space>` shows the
-  call's commands, paths, commit, full failure reason, start time and duration in the
-  preview's place. Below those details is the current git diff of the call's first file or
-  folder. `<C-d>`, `<C-u>`, `<C-e>`, `<C-y>` or the wheel scrolls both.
+- Runs a shimmer of light across the icon and name of each file or folder the agent is
+  working on, until its call ends, and badges every file it touched. The badge takes the
+  place of the file's icon: blue for read, yellow for edited, green for created and red
+  for deleted. The name takes the colour too for a change made this turn. Everything the
+  agent left alone stays grey, so colour in the tree means the agent's work.
+- Keeps the tree's cursor on the file the agent is working on until you press a key, click
+  or scroll. `f` gives it back to the agent, and so does moving to another pane.
+- Shows what the agent is doing in the bottom right corner: a running command and its
+  time, a denied edit, or a failed call. When its turn ends, how many files it changed,
+  until your next key or click.
+- Shows an activity feed of the agent's recent work when you press `A` or click that
+  corner. Each line shows what a call did, to which file, and how long ago. A call that
+  failed or was denied says so in red, and a running one counts its seconds. Each
+  subagent's calls sit on a rail, in one to three lanes by the pane's width.
+- Opens any call in the feed as a page: after `<C-w>j` moves the keys there, `<Space>`
+  shows the call's commands, paths, commit, full failure reason, start time and duration.
+  Below them is the current git diff of the call's first file or folder.
 - Shows a glyph in the feed on the agent's edits outside the project, where `O` hides
   them, counts the files they wrote, and lists those files with `go`.
-- Shows each file's git status, and a row for the current branch that ends with the
-  agent's last git call, `gh` included, such as `committed 16m ago`.
-- Searches file names and file contents. In the tree, the part of a name that matches
-  shows in reverse video, in the name's own colour.
-- Draws the row under the cursor bold on a soft band, a shade off your terminal's
-  background toward its text colour. The companion reads those colours when it starts and
-  each time its pane gains focus, so after you switch themes the band changes when you
-  next move to the pane. On a terminal that doesn't report its colours, or with `NO_COLOR`
-  set, the row shows in reverse video.
+- Shows each changed file's line counts, and the project, its branch and the number of
+  changed entries in the top row.
+- Searches file names as you type, and file contents. In the tree, the part of a name that
+  matches is underlined on a lighter patch.
+- Works with the mouse: rows light under the pointer, one click opens a folder, a drag
+  marks files, and a right-click, or a click on the `⋮` a row shows under the pointer,
+  opens the row's menu. The tree's toggles appear when the pointer is on the top row.
+- Shows a file across the whole Rex window with `<Space>`, or with `l` or a click from its
+  peek or page, beside a tree that stays where it was, with a line that says what the
+  agent is doing meanwhile. `ga` goes to the agent's pane.
+- Takes every colour from your terminal's theme, light or dark. It works out its greys
+  from the terminal's background and text colours, which it reads when it starts, when its
+  pane gains the focus, and every 5 seconds while you are in another pane. On a terminal
+  that doesn't report its colours, or with `NO_COLOR` set, the cursor's row shows in
+  reverse video.
 - Keeps a jump list of recent folders.
-- Under `gr`, lists each `file:line` the agent names in its replies, and opens the preview
-  at the one you pick.
+- Under `gr`, lists each `file:line` the agent names in its replies, and opens the file at
+  the one you pick.
 - Reveals a file you name with `@` in a prompt, and
   [puts the tree's cursor on it](docs/keys.md#naming-a-file-in-a-prompt).
 - Counts the files changed while the agent worked, in
   [OpenCode's own sidebar](docs/keys.md#the-count-in-opencodes-sidebar).
-- Previews the file under the cursor, including inline images.
-- Opens a changed file or folder at its git diff, drawn by your own diff pager, such as
-  delta.
+- Opens a file the way a folder opens. `l` unfolds a peek under its row, with the calls
+  the agent made on it and the lines around its first change. `l` again gives the file the
+  whole pane, and `h` goes back a step. An image shows in place.
+- Steps through everything the agent changed: `]c` goes from change to change, and `w`
+  from file to file.
+- Draws a git diff that fits a narrow pane. On a page wide enough for it, your own diff
+  pager draws it, such as delta.
 - Marks files, copies their paths, adds them to the prompt you're typing, sends them to
   the agent as context, and guards them from agent edits.
-- Opens a file in your editor, or a shell, in a Rex split.
+- Opens a file in your editor, floating over the Rex window, or a shell in a split.
 
 ## Install
 
 You need:
 
 - Rex: the toggle opens the companion in a Rex split.
-- OpenCode 2.4.5, Claude Code, or both. Other OpenCode versions run, but the companion's
-  title row flags them `untested`.
+- OpenCode 2.4.5, Claude Code, or both. Other OpenCode versions run, but the companion
+  calls them `untested` until the agent's first call.
 - macOS or Linux, on arm64 or x86_64. Linux needs glibc 2.39 or later, as in Ubuntu 24.04.
 - A [Nerd Font](https://www.nerdfonts.com) in your terminal, for the icons. Without one,
   set `glyphs = "plain"` under `[theme]` in the [config file](#configuration).
@@ -254,7 +267,7 @@ it's already open. It runs no model turn, and it runs at once, even mid-turn. It
 Rex. The companion quits with Claude Code.
 
 While the companion runs, the plugin adds the files you send it with `a` to each turn's
-system prompt, from the next turn on; `A` removes them.
+system prompt, from the next turn on; `gc` removes them.
 
 The plugin takes three options. Claude Code asks for them when you install the plugin and
 lists them in `/config`. An invalid value falls back to its default.
@@ -322,14 +335,11 @@ command id `agent-filetree.toggle` in OpenCode's keybind config. If you rebind i
 OpenCode's leader, remap the companion's `quit` to match.
 
 The companion follows the session its pane shows, and re-roots at that session's folder,
-then at each directory its agent moves to. Its title row, the top row, shows the root
-folder's name and six clickable toggles, then the session's short id (or "no session") and
-the connection. A narrow pane leaves the session and connection out. For an OpenCode
-session the row shows the connection to OpenCode and OpenCode's version, flagged
-`untested` when it isn't 2.4.5. For a Claude Code session it shows
-`following · Claude Code` while it reads the session's file, and `waiting · Claude Code`
-while no session is open or its file doesn't exist yet. A run without `--pane` follows
-OpenCode only.
+then at each directory its agent moves to. Its header, the top row, shows the project's
+name, the branch and the number of changed entries. The bottom right corner says whether
+it follows an agent: `waiting for Claude Code` while no session is open or its file
+doesn't exist yet, `Claude Code` until the agent's first call, and
+`Claude Code has exited` once it has quit. A run without `--pane` follows OpenCode only.
 
 `agent-filetree hook` records Claude Code's tool calls, and the files your prompts and its
 replies name. It reads one Claude Code hook payload on stdin and appends what the tool
@@ -364,24 +374,34 @@ does, and the action's name, which you use to remap it.
 | `<C-u>` | half a page up | `half_page_up` |
 | `<C-e>` | scroll down | `scroll_down` |
 | `<C-y>` | scroll up | `scroll_up` |
+| `}` | next row at this level | `next_sibling` |
+| `{` | previous row at this level | `prev_sibling` |
 
 ### Tree
 
 | Keys | Does | Action |
 | --- | --- | --- |
-| `h` | collapse, or go to parent | `close_node` |
-| `l`, `<CR>` | expand, or preview the file | `open` |
+| `h` | go back, collapse, or go to parent | `close_node` |
+| `l` | expand, or peek, then page, then window | `open` |
+| `<CR>` | the file's page, or open and close a folder | `open_page` |
 | `-` | root one folder up | `navigate_up` |
+| `f` | follow the agent | `go_to_agent_file` |
+| `w` | next file the agent changed | `next_changed` |
+| `b` | previous file the agent changed | `prev_changed` |
+| `]c` | next change, then the next changed file | `next_change` |
+| `[c` | previous change, then the file before | `prev_change` |
+| `m` | menu for this row | `menu` |
 | `_` | follow the agent's directory, or stop | `follow_agent` |
 | `zi` | jump to a recent folder | `jump` |
 | `go` | jump to a file edited outside | `jump_outside` |
 | `gr` | go to a line the agent named | `references` |
-| `e` | edit in a split below | `edit` |
+| `e` | edit over the window | `edit` |
 | `t` | shell in a split below | `shell` |
 | `gx` | open with the default app | `default_app` |
-| `<Space>` | Quick Look | `quick_look` |
+| `gq` | Quick Look | `quick_look` |
 | `I` | show or hide details: size, lines, age | `toggle_details` |
 | `H` | show or hide dotfiles | `toggle_dotfiles` |
+| `ga` | go to the agent's pane | `go_to_agent` |
 
 ### Folds
 
@@ -402,13 +422,14 @@ does, and the action's name, which you use to remap it.
 | `og` | sort by git status | `sort_by_git_status` |
 | `om` | sort by modified | `sort_by_modified` |
 
-### Preview
+### Peek and page
 
 | Keys | Does | Action |
 | --- | --- | --- |
-| `P` | show or hide the preview | `toggle_preview` |
-| `d` | switch the preview between the diff and the file | `toggle_diff` |
-| `<Tab>`, `<C-w>w` | switch tree and preview | `switch_region` |
+| `<Space>` | show the file across the window, or go back | `look` |
+| `P` | keep a peek open under the cursor | `toggle_preview` |
+| `d` | switch between the diff and the file | `toggle_diff` |
+| `<Tab>`, `<C-w>w` | switch tree and page, or activity | `switch_region` |
 
 ### Search
 
@@ -429,11 +450,11 @@ does, and the action's name, which you use to remap it.
 | `V` | start a marked range | `mark_range` |
 | `J` | extend the range down | `extend_down` |
 | `K` | extend the range up | `extend_up` |
-| `<Esc>` | clear every mark | `clear_marks` |
+| `<Esc>` | clear the marks, end the search, or close the file | `clear_marks` |
 | `y` | copy the relative path | `yank_relative` |
 | `Y` | copy the absolute path | `yank_absolute` |
 | `a` | send to the agent as context | `send_context` |
-| `A` | clear the agent's context | `clear_context` |
+| `gc` | clear the agent's context | `clear_context` |
 | `@` | add the path to the prompt | `insert_path` |
 | `x` | guard or unguard from edits | `toggle_guard` |
 
@@ -441,11 +462,11 @@ does, and the action's name, which you use to remap it.
 
 | Keys | Does | Action |
 | --- | --- | --- |
-| `F` | show or hide the feed | `toggle_feed` |
+| `A` | show or hide the activity | `toggle_feed` |
 | `<C-w>+` | grow the feed | `feed_taller` |
 | `<C-w>-` | shrink the feed | `feed_shorter` |
 | `<C-w>j` | enter or leave the feed | `enter_feed` |
-| `<Space>` | in the feed: a call, its diff | `inspect` |
+| `<Space>` | in the feed: the call's page | `inspect` |
 | `O` | in the feed: hide outside edits | `hide_outside` |
 
 ### General
@@ -455,15 +476,14 @@ does, and the action's name, which you use to remap it.
 | `?` | show the keys | `help` |
 | `q`, `<C-c>`, `<C-x>d` | quit | `quit` |
 
-In the companion, the `?` palette lists these keys, `/` filters them, and `<CR>` runs the
-one under the cursor. [docs/keys.md](docs/keys.md) adds the keys outside these tables:
-counts, the search prompt, the `?` and `g/` palettes, the jump picker, the feed and the
-mouse. [Key actions](docs/config.md#key-actions) shows how to remap them.
+In the companion, `?` opens a sheet of these keys. Pressing one there runs it, and `/`
+filters them. [docs/keys.md](docs/keys.md) adds the keys outside these tables: counts, the
+search prompt, the keys sheet, the `g/` palette, the jump picker, the feed and the mouse.
+[Key actions](docs/config.md#key-actions) shows how to remap them.
 
-A click on a toggle in the title row does the same as its key: `on`, `og` or `om` for
-sort, `zR` or `zM` for folds, `zA` for auto-collapse, `P` for the preview, `F` for the
-feed, or `I` for details. Rest the pointer on a toggle to see what a click does and its
-key.
+Rest the pointer on the header to see the tree's toggles. A click on one does the same as
+its key: `on`, `og` or `om` for sort, `zR` or `zM` for folds, `zA` for auto-collapse, `P`
+to keep a peek open, or `I` for details. The row below says what a click does and its key.
 
 ## Configuration
 
@@ -488,17 +508,21 @@ position = "below"
   own colour): replace one of the terminal's 16 colours inside the companion, as in
   `cyan = "#8be9fd"` under `[theme.palette]`.
 - [`tree.columns`](docs/config.md#config-keys) (default `size`, `lines`, `modified` and
-  `git`): the columns the tree may show. `I` hides and shows the size, lines and modified
-  columns you list, and never adds one you left out.
+  `git`): what the tree may show beside a name. `git` is a changed file's line counts. `I`
+  shows and hides the size, lines and modified columns you list, which start hidden.
 - [`tree.long_file_lines`](docs/config.md#config-keys) (default `500`): show a file's line
-  count in red when it has more lines than this. Set `"off"` to flag none.
+  count in bold when it has more lines than this. Set `"off"` to flag none.
 - [`tree.show_dotfiles`](docs/config.md#config-keys) (default `true`): start with dotfiles
   shown. `H` shows or hides them until the companion quits.
-- [`tree.ignore`](docs/config.md#config-keys) (default `[]`): exact file and folder names
-  to hide at any depth, such as `["node_modules"]`.
-- [`feed.height`](docs/config.md#config-keys) (default `5`): the feed's height in rows.
-- [`shimmer.enabled`](docs/config.md#config-keys) (default `true`): ripple the rows the
-  agent is working on.
+- [`tree.ignore`](docs/config.md#config-keys) (default `[".git"]`): exact file and folder
+  names to hide at any depth. Your list replaces the default.
+- [`feed.shown`](docs/config.md#config-keys) (default `false`): start with the activity
+  open.
+- [`feed.height`](docs/config.md#config-keys) (default `12`): the most rows the activity
+  takes. It never starts with more than a third of the pane.
+- [`shimmer.enabled`](docs/config.md#config-keys) (default `true`): run a shimmer of light
+  over the rows the agent is working on, and open a row's menu in steps rather than at
+  once.
 - [`auto_collapse.enabled`](docs/config.md#config-keys) (default `false`): close the
   folders the agent's activity opened, once it stops touching them.
 - [`auto_collapse.delay_seconds`](docs/config.md#config-keys) (default `10`): the seconds
@@ -506,13 +530,14 @@ position = "below"
 - [`activity.kinds`](docs/config.md#activity-kinds) (default all six): the kinds of call
   the feed and the tree show, such as `["write"]` for only what the agent changes.
 - [`footer.key_hint`](docs/config.md#config-keys) (default `true`): show the key that
-  opens the `?` palette in the footer.
+  opens the keys sheet in the footer.
 - [`branch_row.upstream`](docs/config.md#config-keys) (default `false`): name the branch's
-  upstream, such as `origin/main`, on the branch row.
+  upstream, such as `origin/main`, under the header while the pointer is on it.
 - [`palette.spacing`](docs/config.md#config-keys) (default `false`): draw a blank row
-  above and below the filter or query line of the `?`, `g/`, `zi`, `go` and `gr` palettes.
-- [`preview.position`](docs/config.md#config-keys) (default `"auto"`): put the preview
-  beside the tree or below it.
+  above and below the filter or query line of the keys sheet and of the `g/`, `zi`, `go`
+  and `gr` palettes.
+- [`preview.position`](docs/config.md#config-keys) (default `"auto"`): in a pane of 100
+  columns or more, put a file's page beside the tree or below it.
 - [`preview.diff_groups`](docs/config.md#config-keys) (default `"off"`): list a folder's
   diff in path order, or with tests, builds and generated files last.
 - [`editor.command`](docs/config.md#config-keys) (default `"nvim"`): the editor `e` opens.
@@ -522,7 +547,8 @@ position = "below"
 ## Troubleshooting
 
 - **"The file tree needs Rex for now: run OpenCode in a Rex pane."** OpenCode isn't
-  running in a Rex pane. Start it in one. The companion's `e`, `t` and `@` also need Rex.
+  running in a Rex pane. Start it in one. The companion's `e`, `t`, `@` and `ga`, and
+  `<Space>` across the window, also need Rex.
 
 - **"The file tree needs Rex for now: run Claude Code in a Rex pane."** Claude Code isn't
   running in a Rex pane. Start it in one.
@@ -554,12 +580,13 @@ position = "below"
   If the calls are still blocked, the hook crashed or took over 5 seconds. The error
   Claude Code shows says which.
 
-- **The title row says `no OpenCode service`.** The companion finds OpenCode through
+- **The corner says `OpenCode isn't running`.** The companion finds OpenCode through
   `${XDG_STATE_HOME:-~/.local/state}/opencode/service.json`, and that file is missing or
   unreadable. Start OpenCode. The companion keeps retrying.
 
-- **The title row says `reconnecting`.** The service file names a server that no longer
-  answers. Restart your OpenCode service. The companion rereads the file on every attempt.
+- **The corner says `reconnecting to OpenCode`.** The service file names a server that no
+  longer answers. Restart your OpenCode service. The companion rereads the file on every
+  attempt.
 
 - **The companion closed when OpenCode was killed.** The companion quits with the TUI that
   opened it. Start OpenCode again and run `/filetree`. The killed TUI leaves a stale

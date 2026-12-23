@@ -8,11 +8,11 @@ use nix::unistd::Pid;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::UnixStream;
 use tokio::sync::mpsc;
-use tokio::time::sleep;
 
+use crate::file_watch::FileWatch;
 use crate::is_running;
 
-/// The wait between attempts to reach the reporter.
+/// The shortest wait between attempts to reach the reporter without an event.
 pub const RECONNECT: Duration = Duration::from_millis(300);
 
 /// The pane the companion follows, and where its reporter publishes.
@@ -40,6 +40,8 @@ async fn follow_until_closed(
     focus: &mpsc::Sender<Focus>,
 ) -> Result<(), Closed> {
     let mut last_sent = None;
+    let ChannelPaths { socket, state_file } = &channel.paths;
+    let mut published = FileWatch::new(&[socket, state_file], reconnect);
     loop {
         if let Ok(stream) = UnixStream::connect(&channel.paths.socket).await {
             let mut lines = BufReader::new(stream).lines();
@@ -61,7 +63,7 @@ async fn follow_until_closed(
         }
 
         tokio::select! {
-            () = sleep(reconnect) => {}
+            () = published.changed() => {}
             () = focus.closed() => return Ok(()),
         }
     }

@@ -1,4 +1,4 @@
-//! The vim-cmdline-style prompt that the searches and the `?` palette's and jump picker's filters
+//! The vim-cmdline-style prompt that the searches and the keys sheet's and jump picker's filters
 //! share.
 
 use std::path::{Path, PathBuf};
@@ -8,26 +8,35 @@ use agent_filetree::search::{Matcher, Syntax};
 use agent_filetree::tree::Kind;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use super::{App, Flow};
+use super::{App, Flow, grep, search};
 
-pub(super) const SEARCH_REGEX: Action = Action {
+pub const SEARCH_REGEX: Action = Action {
     name: "search_regex",
     default_keys: &["<C-r>"],
-    group: "Search",
     description: "in / and g/: toggle regex",
 };
-pub(super) const SEARCH_FOLDER: Action = Action {
+pub const SEARCH_FOLDER: Action = Action {
     name: "search_folder",
     default_keys: &["<C-f>"],
-    group: "Search",
     description: "in / and g/: only this folder",
 };
 /// The key actions this module declares; the prompts apply them in [`edit`].
 pub(super) const ACTIONS: &[&Action] = &[&SEARCH_REGEX, &SEARCH_FOLDER];
 
-/// Swallows the prompt's toggles pressed outside a prompt.
-pub(super) fn perform(action: &Action) -> Option<Flow> {
-    ACTIONS.contains(&action).then_some(Flow::Continue)
+/// Applies `action` to the open prompt when it is one of this module's; without a prompt, one of
+/// them does nothing.
+pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
+    if !ACTIONS.contains(&action) {
+        return None;
+    }
+
+    Some(if app.grep.prompt().is_open() {
+        grep::toggle(app, action)
+    } else if app.search.prompt().is_open() {
+        search::toggle(app, action)
+    } else {
+        Flow::Continue
+    })
 }
 
 /// A vim-cmdline-style prompt: its text, how the text is read, the folder it limits a search
@@ -121,19 +130,25 @@ pub(super) enum Edit {
 
 /// Applies `key` to `prompt`: the toggles first (through the keymap), then [`type_text`].
 pub(super) fn edit(prompt: &mut Prompt, key: &KeyEvent, keymap: &Keymap) -> Edit {
-    if keymap.binds_key(&SEARCH_FOLDER, key) {
+    match ACTIONS.iter().find(|action| keymap.binds_key(action, key)) {
+        Some(action) => toggle(prompt, action),
+        None => type_text(prompt, key),
+    }
+}
+
+/// Applies one of this module's actions to `prompt`.
+pub(super) fn toggle(prompt: &mut Prompt, action: &Action) -> Edit {
+    if action == &SEARCH_FOLDER {
         return Edit::FolderToggled;
     }
-    if keymap.binds_key(&SEARCH_REGEX, key) {
-        prompt.syntax = match prompt.syntax {
-            Syntax::Literal => Syntax::Regex,
-            Syntax::Regex => Syntax::Literal,
-        };
-        prompt.query = Query::new(&prompt.text, prompt.syntax);
-        return Edit::Changed;
-    }
 
-    type_text(prompt, key)
+    prompt.syntax = match prompt.syntax {
+        Syntax::Literal => Syntax::Regex,
+        Syntax::Regex => Syntax::Literal,
+    };
+    prompt.query = Query::new(&prompt.text, prompt.syntax);
+
+    Edit::Changed
 }
 
 /// Applies `key` to `prompt` by the fixed cmdline keys alone, without the toggles: a typed
@@ -163,9 +178,13 @@ pub(super) fn type_text(prompt: &mut Prompt, key: &KeyEvent) -> Edit {
 }
 
 impl App {
-    /// The folder under the cursor, or the cursor file's folder; `None` at the root.
-    pub(super) fn folder_under_cursor(&self) -> Option<PathBuf> {
-        let id = self.cursor_node()?;
+    /// The folder that limiting a search takes: the one under the cursor, or the cursor file's,
+    /// from before a name search moved the cursor. `None` at the root.
+    pub fn folder_to_search(&self) -> Option<PathBuf> {
+        let id = match self.search.start_path() {
+            Some(path) => self.tree.find(path)?,
+            None => self.cursor_node()?,
+        };
         let folder = if *self.tree.node(id).kind() == Kind::Dir {
             Some(id)
         } else {

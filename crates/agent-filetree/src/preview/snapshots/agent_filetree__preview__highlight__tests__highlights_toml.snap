@@ -1,0 +1,41 @@
+---
+source: crates/agent-filetree/src/preview/highlight.rs
+expression: "lines(\"Cargo.toml\",\n\"# The package.\\n[package]\\nname = \\\"demo\\\"\\nserde = { version = \\\"1\\\" }\\n\",)"
+---
+[
+    Line::from_iter([
+        Span::from("#").green(),
+        Span::from(" The package.").green(),
+    ]),
+    Line::from_iter([
+        Span::from("["),
+        Span::from("package").yellow(),
+        Span::from("]"),
+    ]),
+    Line::from_iter([
+        Span::from("name").red(),
+        Span::from(" "),
+        Span::from("="),
+        Span::from(" "),
+        Span::from("\"").green(),
+        Span::from("demo").green(),
+        Span::from("\"").green(),
+    ]),
+    Line::from_iter([
+        Span::from("serde").red(),
+        Span::from(" "),
+        Span::from("="),
+        Span::from(" "),
+        Span::from("{"),
+        Span::from(" "),
+        Span::from("version").red(),
+        Span::from(" "),
+        Span::from("="),
+        Span::from(" "),
+        Span::from("\"").green(),
+        Span::from("1").green(),
+        Span::from("\"").green(),
+        Span::from(" "),
+        Span::from("}"),
+    ]),
+]

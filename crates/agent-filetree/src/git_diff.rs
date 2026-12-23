@@ -323,7 +323,7 @@ fn list(scope: DiffScope<'_>, git: GitRunner) -> anyhow::Result<Listing<'_>> {
 
 /// Whether the repo-relative `path` is a test, a build output or a generated file, by
 /// claude-code-filetree's list of names, matched case-sensitively. `docs/keys.md` § The
-/// preview repeats the list for users, so change both.
+/// diff and the file repeats the list for users, so change both.
 fn is_test_or_generated(path: &Path) -> bool {
     let in_test_or_build_folder = path.parent().into_iter().flatten().any(|folder| {
         matches!(

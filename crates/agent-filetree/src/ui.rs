@@ -1,134 +1,181 @@
 //! Rendering the companion's regions.
 
-mod cursor_row;
+mod code;
+mod command;
+mod corner;
+mod excerpt;
+mod expander;
 mod feed;
+mod footer;
 mod grep;
+mod ground;
+mod header;
 mod help;
 mod inspect;
 mod jump;
 mod lanes;
+mod look;
+mod menu;
+mod page;
 mod palette;
-mod preview_view;
+mod peek;
+mod pointer;
 mod search;
 mod toggles;
+mod trail;
 mod tree_view;
 
+pub(crate) use expander::target as expander_target;
 pub(crate) use feed::shown_paths;
-pub use tree_view::diff_line;
+pub(crate) use tree_view::{ICON_WIDTH, indent, menu_button_target};
 
 use std::ffi::OsStr;
 use std::path::Path;
 use std::time::SystemTime;
 
-use agent_filetree::follow::ConnectionState;
-use agent_filetree::git_status::{Branch, Head};
-use agent_filetree::guards::{Change, GuardError};
-use agent_filetree::keymap::Keymap;
-use agent_filetree::opencode::{ContextError, TESTED_VERSION};
-use agent_filetree::pane_paste::PasteError;
 use agent_filetree::preview::PreviewPosition;
-use agent_filetree::theme::{self, Glyphs, SlotOverrides};
+use agent_filetree::theme::{Glyphs, Ground, SlotOverrides};
+use agent_filetree_core::Family;
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
-use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::layout::{Constraint, Layout, Margin, Rect};
+use ratatui::style::Color;
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
-use ratatui_image::{FilterType, Resize, StatefulImage};
 
-use crate::app::{self, App, MAX_MARKS, Notice, Region};
-use crate::ui::cursor_row::draw_cursor_row;
-use crate::ui::feed::{FeedCursor, FeedView, LineContext};
-use crate::ui::inspect::InspectView;
-use crate::ui::preview_view::PreviewView;
-use crate::ui::search::PromptLine;
+use crate::app::{App, ColourOutput, ColumnChoice, Target};
+use crate::ui::feed::{FeedView, LineContext};
+use crate::ui::page::Spot;
 use crate::ui::tree_view::TreeView;
+
+/// The blank cells at each side of the text, where a row's ground ends.
+pub(crate) const MARGIN: Margin = Margin::new(1, 0);
+
+/// The fewest rows a pane has for the blank ones that set the header and the feed apart.
+const TALL: u16 = 24;
 
 /// Draws every region of the companion; `now` dates the ages they show.
 ///
-/// - The title row (the root's name, the toggles, then the session and connection), the branch row
-///   while the root is in a repo (ending with the agent's last git call), the tree (with its git
-///   columns only in a repo and its badge column while a family shows), the activity feed (the
-///   shown family's calls, while the feed shows) and the footer: the `/` line while a name search
-///   is active, with the terminal cursor in its open prompt, else the key hint, if it is on.
-/// - The preview beside or below the tree while it shows, a loaded picture drawn into its body;
-///   inspect in the preview's place while it is open.
-/// - The `?` palette, the `g/` palette or the jump picker, when open, over everything between the
-///   branch row and the footer.
-/// - The hovered toggle's tip, over whatever is on the row under the title row.
+/// - The header (the project and its branch, or the toggles under the pointer), the tree (with its
+///   git columns only in a repo and its badge column while a family shows), the activity feed while
+///   it is open, and the footer (the help key and the counts, a notice or the name search, then the
+///   corner). A pane of `TALL` rows sets the header and the feed apart with a blank row each.
+/// - A file's peek under its row.
+/// - A page, over everything but the footer, or in a frame beside or below the tree in a pane of
+///   100 columns, a loaded picture drawn into its body.
+/// - During a look, all of the above but the page in the tree's own column, and the page over the
+///   rest of the frame, with the agent's status under it.
+/// - The keys sheet, the `g/` palette or the jump picker, when open, over everything between the
+///   header and the footer, or the open menu beside its row.
+/// - The header's hint, over whatever is on the row under it, while the pointer is on the header.
 ///
 /// `[theme.palette]` replaces its slots' colours last, so nothing drawn escapes it.
 ///
 /// Records the page sizes scrolling needs with `App::set_viewport`, `App::set_feed_viewport`,
-/// `App::set_preview_viewport`, `App::set_inspect_viewport`, `App::set_help_viewport`,
-/// `App::set_grep_viewport` and `App::set_jump_viewport`, and the tree area and the area of the
-/// preview, or of inspect in its place, with `App::set_areas`, and the toggles' area with
-/// `App::set_toggle_area`, so clicks, the wheel and hovering know what they hit.
+/// `App::lay_out_page`, `App::lay_out_inspect`, `App::set_help_viewport`,
+/// `App::set_grep_viewport` and `App::set_jump_viewport`, the areas the wheel scrolls with
+/// `App::set_areas`, and every row and control drawn with `App::place_target`, so a click and the
+/// pointer know what they hit. Records each ground with round corners with `App::round`.
 pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
-    let [title_row, branch, body, footer] = Layout::vertical([
+    let look = app.lay_out_look(frame.area());
+    let pane = look.map_or(frame.area(), |look| look.tree);
+    let text = pane.inner(MARGIN);
+    let is_tall = pane.height >= TALL;
+    let [header, air, body, footer] = Layout::vertical([
         Constraint::Length(1),
-        Constraint::Length(u16::from(app.repo().is_some())),
+        Constraint::Length(u16::from(is_tall)),
         Constraint::Fill(1),
         Constraint::Length(1),
     ])
-    .areas(frame.area());
-    let [tree, feed] = Layout::vertical([
-        Constraint::Fill(1),
-        Constraint::Length(app.feed_rows(body.height)),
-    ])
-    .areas(body);
+    .areas(text);
+    let feed_rows = app
+        .feed_rows(air.height + body.height)
+        .min(body.height.saturating_sub(1));
+    let [tree, feed] =
+        Layout::vertical([Constraint::Fill(1), Constraint::Length(feed_rows)]).areas(body);
 
-    draw_title_row(frame, app, title_row);
-    draw_branch_row(frame, app, branch, now);
-
-    let (tree, preview) = if app.inspected().is_some() {
-        let [tree, inspect] = split(tree, app.preview_position());
-        draw_inspect(frame, app, inspect, now);
-        (tree, Some(inspect))
-    } else if app.is_preview_visible() {
-        let [tree, preview] = split(tree, app.preview_position());
-        draw_preview(frame, app, preview);
-        (tree, Some(preview))
-    } else {
-        (tree, None)
-    };
-
-    app.set_viewport(usize::from(tree.height));
-    app.set_areas(tree, preview);
-    draw_tree(frame, app, tree, now);
-    draw_feed(frame, app, feed, now);
-
-    let footer = match status_line(Counts::of(app), app.notice()) {
-        Some(status) => {
-            let width = u16::try_from(status.width()).unwrap_or(u16::MAX);
-            let [left, right] =
-                Layout::horizontal([Constraint::Fill(1), Constraint::Length(width)]).areas(footer);
-            frame.render_widget(status.right_aligned(), right);
-            left
-        }
-        None => footer,
-    };
-    if app.search().is_active() {
-        let line = PromptLine {
-            sigil: "/",
-            prompt: app.search().prompt(),
-            status: search::search_status(app.search(), app.glyphs()),
+    app.set_text_area(text);
+    app.clear_targets();
+    app.clear_rounded();
+    let tree_rows = if app.is_page_covering() {
+        let over = Rect {
+            height: text.height - footer.height - feed.height,
+            ..text
         };
-        if let Some(cursor) = line.cursor(footer) {
-            frame.set_cursor_position(cursor);
+        // The tree keeps the viewport it had, so going back finds it where it was.
+        app.set_areas(Rect::ZERO, Some(over));
+        page::draw(frame, app, over, Spot::Cover, now);
+        tree
+    } else {
+        header::draw(frame, app, header);
+
+        let shows_page = app.is_page_shown() || app.inspected().is_some();
+        let (rows, beside) = match look {
+            _ if !shows_page => (tree, None),
+            Some(look) => (tree, Some(look.preview)),
+            // Between a look's pane narrowing and the resize that closes the look.
+            None if app.is_look_across_window() => (tree, None),
+            None => {
+                let [rows, beside] = split(tree.outer(MARGIN), app.preview_position());
+                (rows.inner(MARGIN), Some(beside))
+            }
+        };
+        app.set_viewport(usize::from(rows.height));
+        app.set_areas(rows, beside);
+        header::draw_folder(frame, app, air);
+        if let Some(beside) = beside {
+            page::draw(frame, app, beside, Spot::Frame, now);
         }
-        frame.render_widget(line, footer);
-    } else if app.is_key_hint_shown() {
-        frame.render_widget(Paragraph::new(key_hint(app.keymap())), footer);
+        draw_tree(frame, app, rows, now);
+        rows
+    };
+    draw_feed(frame, app, feed, now);
+    if let Some(look) = look {
+        look::draw_beside(frame, app, look);
     }
 
-    draw_palette(frame, app, body);
+    footer::draw(frame, app, footer, now);
+    draw_palette(frame, app, air.union(body));
+    let (row, below) = if app.is_page_covering() {
+        (pane.y, air.union(body))
+    } else {
+        let line = app.tree_lines().line_of(app.cursor());
+        let columns = Rect {
+            y: body.y,
+            height: body.height,
+            ..tree_rows
+        };
+        (
+            tree.y + saturate(line.saturating_sub(app.offset())),
+            columns,
+        )
+    };
+    menu::draw(frame, app, row, below, now);
 
-    // After the tree and the palettes, because outside a repo they have already drawn on this row.
-    if let Some(row) = branch.rows().chain(body.rows()).next() {
-        toggles::draw_tip(frame, app, row);
+    if let Some((cells, ground)) = app.lit_key() {
+        ground::lay_control(frame.buffer_mut(), cells, &app.shades(), ground);
     }
 
-    override_slots(frame.buffer_mut(), app.slot_overrides());
+    // After the tree and the palettes, which may already have drawn on this row.
+    if !app.is_page_covering()
+        && let Some(below) = air.rows().chain(body.rows()).next()
+    {
+        header::draw_hint(frame, app, below, now);
+    }
+
+    match app.colour_output() {
+        ColourOutput::Colours => override_slots(frame.buffer_mut(), app.slot_overrides()),
+        ColourOutput::None => drop_colours(frame.buffer_mut()),
+    }
+}
+
+/// Takes every colour out of the frame. Under `NO_COLOR` crossterm writes a change of colour as an
+/// empty code, which resets a cell's reverse video, weight and strike-through too.
+fn drop_colours(buf: &mut Buffer) {
+    for cell in &mut buf.content {
+        cell.fg = Color::Reset;
+        cell.bg = Color::Reset;
+    }
 }
 
 /// Swaps each overridden slot's colour for its override in every cell.
@@ -143,21 +190,39 @@ fn override_slots(buf: &mut Buffer, overrides: &SlotOverrides) {
     }
 }
 
-/// Draws the open palette over `area`, `?`, else `g/`, else the jump picker, with the terminal
-/// cursor in its focused filter line, recording how many results each shows with
-/// `App::set_help_viewport`, `App::set_grep_viewport` and `App::set_jump_viewport`.
+/// Draws the palette to show over `area`, `?`, else `g/`, else the jump picker, or only its filter
+/// line while it has nothing to list, with the terminal cursor in the focused filter line. Records
+/// how many results each shows with `App::set_help_viewport`, `App::set_grep_viewport` and
+/// `App::set_jump_viewport`.
 fn draw_palette(frame: &mut Frame, app: &mut App, area: Rect) {
+    if !app.is_palette_shown() {
+        return;
+    }
+
     let areas = palette::areas(area, app.palette_gap());
     let list_rows = usize::from(areas.list.height);
-    let hit_rows = grep::hit_rows(app, areas.list);
     app.set_help_viewport(list_rows);
-    app.set_grep_viewport(hit_rows);
+    app.set_grep_viewport(grep::hit_rows(app, areas.list));
     app.set_jump_viewport(list_rows);
+
+    let items = app.palette_items();
+    let areas = if app.is_list_shown() {
+        app.cover_targets(area);
+        areas
+    } else {
+        areas.without_list()
+    };
+    for (index, cells) in items.into_iter().zip(areas.list.rows()) {
+        if let Some(index) = index {
+            app.place_target(cells, Target::Item(index));
+        }
+    }
+    help::place_keys(app, areas.list);
 
     let palette = if let Some(help) = app.help() {
         help::palette(app, help, list_rows)
     } else if app.grep().is_active() {
-        grep::palette(app, hit_rows)
+        grep::palette(app, areas.list)
     } else if let Some(jump) = app.jump() {
         jump::palette(app, jump, areas.list)
     } else {
@@ -167,317 +232,165 @@ fn draw_palette(frame: &mut Frame, app: &mut App, area: Rect) {
     if let Some(cursor) = palette.filter.cursor(areas.filter) {
         frame.set_cursor_position(cursor);
     }
+    let targets = palette.filter.targets(areas.filter);
+    let covered = match palette.notice {
+        Some(_) => areas.whole.union(areas.list),
+        None => areas.whole,
+    };
     palette.render(areas, frame.buffer_mut());
+    ground::draw_ends(frame, app, covered);
+    for (cells, target) in targets {
+        app.place_target(cells, target);
+    }
 }
 
 fn line_context(app: &App, now: SystemTime) -> LineContext<'_> {
     LineContext {
         root: app.root(),
         glyphs: app.glyphs(),
+        shades: app.shades(),
         now,
     }
 }
 
-/// Draws the tree in `area`, with the shown family's badges and shimmer, the root's guard locks and
-/// any denied edit's flash.
-fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
+/// Draws the tree in `area`, with the shown family's badges, shimmer and denied edits, the root's
+/// guard locks, and the open peek.
+fn draw_tree(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
+    let family = app.shown_family();
     let badges = app.shown_badges();
+    let cursor = app.shown_cursor();
 
     frame.render_widget(
         TreeView {
             tree: app.tree(),
             rows: app.rows(),
             offset: app.offset(),
-            cursor: app.cursor(),
+            lines: app.tree_lines(),
+            cursor,
+            hovered: app.hovered_row(),
+            menu_button: app.menu_button(),
             glyphs: app.glyphs(),
             now,
             matcher: app.search().matcher(),
+            searched: app.search().folder(),
             marks: app.marks(),
             repo: app.repo(),
             badges: badges.as_deref(),
+            denied: app.denied_files(),
+            turn_start: family.and_then(Family::turn_start),
             columns: app.columns(),
+            says_age: app.allows(ColumnChoice::Modified),
             long_file_lines: app.long_file_lines(),
             guards: app.guards(),
             flash: app.flashed(now),
-            touches: app.touches(),
-            band: app.cursor_band(),
+            touches: app.shown_touches(),
+            shimmers: app.is_shimmer_on(),
+            cascades: app.cascades(),
+            shades: app.shades(),
+            cursor_state: app.tree_cursor_state(),
         },
         area,
     );
+
+    peek::draw(frame, app, area, now);
+
+    if let Some(cells) = app.pressed_icon() {
+        ground::lay(frame.buffer_mut(), cells, &app.shades(), Ground::Band);
+    }
+    ground::draw_ends(frame, app, area);
+    if let Some(card) = peek::card(app, area) {
+        ground::round_card(app, card);
+    }
 }
 
-/// Draws the shown family's feed in `area`, or its empty state when no line shows, recording how
-/// many lines it shows with `App::set_feed_viewport`.
+/// Draws the shown family's feed in `area` while it is open, or its empty state when no line
+/// shows, recording its area with `App::set_feed_area`, how many of its rows hold a line with
+/// `App::set_feed_viewport` and which with `App::place_feed_lines`.
 fn draw_feed(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
-    app.set_feed_viewport(usize::from(area.height.saturating_sub(1)));
+    if area.is_empty() {
+        return;
+    }
+    app.set_feed_area(area);
+    let air = u16::from(frame.area().height >= TALL && area.height > 2);
+    let area = Rect {
+        height: area.height - air,
+        ..area
+    };
+
+    let lines = feed::lines_area(area);
+    app.set_feed_viewport(usize::from(lines.height));
+    app.place_feed_lines(lines);
     frame.render_widget(
         FeedView {
             family: app.shown_family(),
             filter: app.feed_filter(),
             context: line_context(app, now),
-            cursor: app.is_feed_active().then(|| FeedCursor {
-                offset: app.feed_offset(),
-                cursor: app.feed_cursor(),
-            }),
-            band: app.cursor_band(),
+            offset: app.feed_offset(),
+            is_active: app.are_keys_on_feed_lines(),
+            cursor: app.shown_feed_cursor(),
+            hovered: app.hovered_feed_line(),
+            is_rule_lit: app.is_feed_rule_lit(),
+            cursor_state: app.feed_cursor_state(),
         },
         area,
     );
+    ground::draw_ends(frame, app, area);
 }
 
-/// How a picture fits the preview: shrunk to fit, never enlarged, smoothed.
-const PICTURE_RESIZE: Resize = Resize::Fit(Some(FilterType::Triangle));
-
-/// Draws the preview in `area` and a loaded picture into its body, recording the body's size
-/// with `App::set_preview_viewport` and `App::set_preview_width`.
-fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
-    let body = preview_view::body(area);
-    app.set_preview_viewport(usize::from(body.height));
-    app.set_preview_width(body.width);
-
-    let active = app.active_region() == Region::Preview;
-    frame.render_widget(
-        PreviewView {
-            name: app
-                .preview_path()
-                .and_then(Path::file_name)
-                .map_or_default(printable),
-            content: app.preview_content(),
-            drawing: app.preview_drawing(),
-            offset: app.preview_offset(),
-            cursor: active.then(|| app.preview_cursor()),
-            glyphs: app.glyphs(),
-            kind: app.preview_kind(),
-            band: app.cursor_band(),
-        },
-        area,
-    );
-
-    // Kitty sends a picture once, into its first cell; an overlay drawn over that cell would
-    // swallow it, so the picture waits until no overlay is open. The hovered toggle's tip covers
-    // only the frame's top border.
-    if !app.is_palette_open()
-        && let Some(image) = app.preview_image()
-    {
-        // ponytail: resize and encode run here, on the loop, over at most 1024×1024 pixels;
-        // move them to ratatui-image's ThreadProtocol if a draw ever hitches.
-        frame.render_stateful_widget(
-            StatefulImage::default().resize(PICTURE_RESIZE),
-            preview_view::body(area),
-            image,
-        );
-    }
-}
-
-/// Draws inspect in `area`, when it is open, recording the width its diff is drawn to with
-/// `App::set_preview_width` and the rows it scrolls over with `App::set_inspect_viewport`.
-fn draw_inspect(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
-    let body = preview_view::body(area);
-    app.set_preview_width(body.width);
-
-    let (Some(line), Some(diff)) = (app.inspected(), app.inspect_diff()) else {
-        return;
-    };
-    let context = line_context(app, now);
-    let details = inspect::details(line, context, app.time_zone(), usize::from(body.width));
-    let rows = inspect::row_count(&details, &inspect::under_rule(&diff, context.glyphs));
-    app.set_inspect_viewport(usize::from(body.height), rows);
-
-    let (Some(line), Some(diff)) = (app.inspected(), app.inspect_diff()) else {
-        return;
-    };
-    let view = InspectView {
-        line,
-        context: line_context(app, now),
-        details,
-        diff,
-        offset: app.inspect_offset(),
-    };
-    frame.render_widget(view, area);
-}
-
-/// The narrowest tree region `Auto` puts the preview, or inspect in its place, beside rather
-/// than below.
-const BESIDE_MIN_WIDTH: u16 = 100;
-
-/// Splits the tree's region into the tree and the preview's place, beside or below per
+/// Splits the tree's region in a wide pane into the tree and the page's place, beside or below per
 /// `position`.
 fn split(area: Rect, position: PreviewPosition) -> [Rect; 2] {
-    let beside = match position {
-        PreviewPosition::Auto => area.width >= BESIDE_MIN_WIDTH,
-        PreviewPosition::Beside => true,
+    let is_beside = match position {
+        PreviewPosition::Auto | PreviewPosition::Beside => true,
         PreviewPosition::Below => false,
     };
 
-    if beside {
+    if is_beside {
         Layout::horizontal([Constraint::Percentage(40), Constraint::Fill(1)]).areas(area)
     } else {
         Layout::vertical([Constraint::Percentage(50), Constraint::Fill(1)]).areas(area)
     }
 }
 
-/// The blank cells between the root's name and the toggles.
-const TOGGLE_GAP: u16 = 2;
-
-/// The root's name, the toggles, then the session and connection right-aligned; those are left
-/// out whole when they don't fit, and then the name is cut to keep the toggles. The hovered toggle
-/// is marked as a cursor row is. Records the toggles' area with `App::set_toggle_area`.
-fn draw_title_row(frame: &mut Frame, app: &mut App, area: Rect) {
-    // tests/it/lifecycle.rs waits for this name as its first-frame signal.
-    let name = Span::raw(root_name(app.root()));
-    let strip = toggles::strip(app);
-    let strip_width = saturate(strip.width());
-    let name_room = area.width.saturating_sub(TOGGLE_GAP + strip_width);
-    let [name_area, _, strip_area, labels_area] = Layout::horizontal([
-        Constraint::Length(saturate(name.width()).min(name_room)),
-        Constraint::Length(TOGGLE_GAP),
-        Constraint::Length(strip_width),
-        Constraint::Fill(1),
-    ])
-    .areas(area);
-
-    draw_cut(frame, name, app.glyphs(), name_area);
-
-    frame.render_widget(strip, strip_area);
-    app.set_toggle_area(strip_area);
-
-    let labels = title_row_labels(app.glyphs(), app.session(), app.connection());
-    if labels.width() <= usize::from(labels_area.width) {
-        frame.render_widget(labels.right_aligned(), labels_area);
-    }
-
-    if let Some((_, cells)) = app.hovered_toggle() {
-        draw_cursor_row(frame.buffer_mut(), cells, app.cursor_band());
-    }
+/// How many cells `text` takes.
+pub(super) fn cells(text: &str) -> usize {
+    Span::raw(text).width()
 }
 
-/// Draws `text` in `area`, its last cell the ellipsis when the text is too wide.
-fn draw_cut(frame: &mut Frame, text: Span, glyphs: &Glyphs, area: Rect) {
-    if text.width() <= usize::from(area.width) {
-        frame.render_widget(text, area);
-        return;
+/// `text`, or its longest start that fits `room` columns with `ellipsis` after it.
+pub(super) fn cut_end(text: &str, room: usize, ellipsis: &str) -> String {
+    if cells(text) <= room {
+        return text.to_owned();
     }
+    let Some(room) = room.checked_sub(cells(ellipsis)) else {
+        return String::new();
+    };
 
-    // One cell short, so the ellipsis never covers half of a two-cell character.
-    let [cut_text_area, ellipsis_area] =
-        Layout::horizontal([Constraint::Fill(1), Constraint::Length(1)]).areas(area);
-    frame.render_widget(text, cut_text_area);
-    frame.render_widget(glyphs.ellipsis, ellipsis_area);
+    let end = text
+        .char_indices()
+        .map(|(i, c)| i + c.len_utf8())
+        .take_while(|&end| cells(&text[..end]) <= room)
+        .last()
+        .unwrap_or(0);
+
+    format!("{}{ellipsis}", &text[..end])
 }
 
-/// The session's short id (or `no session`) and the followed agent's connection state,
-/// muted; an untested `OpenCode` version draws in the warning colour with `untested` after
-/// it. Empty, session included, until the first connection state arrives.
-fn title_row_labels(
+/// `facts` on one line, set apart by the separator glyph in `quiet`.
+fn join(
+    facts: impl IntoIterator<Item = Span<'static>>,
     glyphs: &Glyphs,
-    session: Option<&str>,
-    connection: Option<&ConnectionState>,
+    quiet: Style,
 ) -> Line<'static> {
-    let Some(connection) = connection else {
-        return Line::default();
-    };
-
-    let session = session.map_or_else(|| "no session".to_owned(), short_id);
-    let mut spans = vec![Span::styled(session, theme::MUTED), Span::raw("  ")];
-    match connection {
-        ConnectionState::Connected { version } => {
-            let version = printable(OsStr::new(version));
-            spans.push(Span::styled(
-                format!("connected {} OpenCode ", glyphs.separator),
-                theme::MUTED,
-            ));
-            if version == TESTED_VERSION {
-                spans.push(Span::styled(version, theme::MUTED));
-            } else {
-                spans.push(Span::styled(format!("{version} untested"), theme::WARNING));
-            }
+    let mut line = Line::default();
+    for fact in facts {
+        if !line.spans.is_empty() {
+            line.push_span(Span::styled(format!(" {} ", glyphs.separator), quiet));
         }
-        ConnectionState::Reconnecting => {
-            spans.push(Span::styled("reconnecting", theme::MUTED));
-        }
-        ConnectionState::NoService => {
-            spans.push(Span::styled("no OpenCode service", theme::MUTED));
-        }
-        ConnectionState::Tailing => {
-            spans.push(Span::styled(
-                format!("following {} Claude Code", glyphs.separator),
-                theme::MUTED,
-            ));
-        }
-        ConnectionState::NoSessionFile => {
-            spans.push(Span::styled(
-                format!("waiting {} Claude Code", glyphs.separator),
-                theme::MUTED,
-            ));
-        }
+        line.push_span(fact);
     }
 
-    Line::from(spans)
-}
-
-/// Draws the root's branch, naming its upstream when that is on, then the shown family's newest
-/// git call; nothing outside a repo. In a narrow row the upstream has first claim on the room,
-/// and each of the two is left out whole when it does not fit.
-fn draw_branch_row(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
-    let Some(repo) = app.repo() else {
-        return;
-    };
-    let width = usize::from(area.width);
-    let mut row = branch_line(app.glyphs(), &repo.branch, app.shown_upstream());
-    if row.width() > width {
-        row = branch_line(app.glyphs(), &repo.branch, None);
-    }
-
-    let git_call = app
-        .shown_family()
-        .and_then(|family| feed::last_git_call(&family.feed, app.glyphs(), now));
-    if let Some(git_call) = git_call
-        && row.width() + git_call.width() <= width
-    {
-        row.extend(git_call);
-    }
-
-    frame.render_widget(row, area);
-}
-
-/// The branch name, or the detached marker and short commit, then `upstream`, if given; then
-/// commits ahead and behind the upstream and the count of changed entries, each left out when
-/// zero.
-fn branch_line(glyphs: &Glyphs, branch: &Branch, upstream: Option<&str>) -> Line<'static> {
-    let (mark, name) = match &branch.head {
-        Head::Branch(name) => (glyphs.branch, name),
-        Head::Detached(commit) => (glyphs.detached, commit),
-    };
-    let mut spans = vec![Span::styled(
-        format!("{mark} {}", printable(OsStr::new(name))),
-        theme::BRANCH,
-    )];
-
-    if let Some(upstream) = upstream {
-        spans.push(Span::styled(
-            format!(" {}", printable(OsStr::new(upstream))),
-            theme::MUTED,
-        ));
-    }
-
-    let (ahead, behind) = branch.ahead_behind.unwrap_or_default();
-    for (glyph, count) in [(glyphs.ahead, ahead), (glyphs.behind, behind)] {
-        if count > 0 {
-            spans.push(Span::styled(format!(" {glyph}{count}"), theme::MUTED));
-        }
-    }
-    if branch.dirty > 0 {
-        spans.push(Span::styled(
-            format!(" {} ", glyphs.separator),
-            theme::MUTED,
-        ));
-        spans.push(Span::styled(
-            format!("{} changed", branch.dirty),
-            theme::BRANCH_DIRTY,
-        ));
-    }
-
-    Line::from(spans)
+    line
 }
 
 /// A session id's last 8 characters, printable.
@@ -487,166 +400,8 @@ fn short_id(id: &str) -> String {
     id.chars().skip(skip).collect()
 }
 
-/// The counts the footer shows.
-#[derive(Debug, Clone, Copy, Default)]
-struct Counts {
-    marked: usize,
-    guarded: usize,
-    /// Files the shown family's edits wrote outside its project.
-    outside: usize,
-    /// Files attached as context to the focused session; `None` without one.
-    attached: Option<usize>,
-}
-
-impl Counts {
-    fn of(app: &App) -> Self {
-        Self {
-            marked: app.marks().len(),
-            guarded: app.guards().map_or(0, |guards| guards.paths.len()),
-            outside: app.outside_writes(),
-            attached: app.attached_files(),
-        }
-    }
-}
-
-/// The mark count, shaded like marked rows, the guard count, the files written outside the
-/// project, then the files attached as context, leaving out those with nothing to count.
-fn count_spans(counts: Counts) -> Vec<Span<'static>> {
-    let Counts {
-        marked,
-        guarded,
-        outside,
-        attached,
-    } = counts;
-    let mut spans = Vec::new();
-    if marked > 0 {
-        spans.push(Span::styled(format!(" {marked} marked "), theme::MARKED));
-    }
-    if guarded > 0 {
-        spans.push(Span::styled(format!(" {guarded} guarded"), theme::GUARDED));
-    }
-    if outside > 0 {
-        spans.push(Span::raw(format!(" {outside} outside")));
-    }
-    match attached {
-        Some(1) => spans.push(Span::styled(" context: 1 file", theme::MUTED)),
-        Some(n) => spans.push(Span::styled(format!(" context: {n} files"), theme::MUTED)),
-        None => {}
-    }
-
-    spans
-}
-
-/// The footer's right-hand status: the counts, then the notice; `None` when there is none of them.
-fn status_line(counts: Counts, notice: Option<Notice>) -> Option<Line<'static>> {
-    let mut spans = count_spans(counts);
-    let not_updated =
-        |why: &str| Span::styled(format!(" context not updated: {why}"), theme::ERROR);
-    match notice {
-        Some(Notice::NoSession) => {
-            spans.push(Span::styled(" no session to send context to", theme::ERROR));
-        }
-        Some(Notice::ContextFailed(ContextError::NoService)) => {
-            spans.push(not_updated("OpenCode isn't running"));
-        }
-        Some(Notice::ContextFailed(ContextError::Unreachable)) => {
-            spans.push(not_updated("can't reach OpenCode"));
-        }
-        Some(Notice::ContextFailed(ContextError::Status(code))) => {
-            spans.push(not_updated(&format!("OpenCode answered {code}")));
-        }
-        Some(Notice::ContextFailed(ContextError::Write)) => {
-            spans.push(not_updated("can't write the context file"));
-        }
-        Some(Notice::PasteFailed(error)) => {
-            let text = match error {
-                PasteError::NoPane => " path not added: no agent pane attached",
-                PasteError::NotInRex => " path not added: it needs Rex",
-                PasteError::UnsafeName => " path not added: unsafe character in a name",
-                PasteError::NotSent => " path not added: Rex couldn't send it",
-            };
-            spans.push(Span::styled(text, theme::ERROR));
-        }
-        Some(Notice::MarkLimit) => spans.push(Span::styled(
-            format!(" at most {MAX_MARKS} marks"),
-            theme::ERROR,
-        )),
-        Some(Notice::Copied(1)) => spans.push(Span::styled(" copied 1 path", theme::MUTED)),
-        Some(Notice::Copied(n)) => {
-            spans.push(Span::styled(format!(" copied {n} paths"), theme::MUTED));
-        }
-        Some(Notice::GuardsChanged(Change::Guarded(n))) => {
-            spans.push(Span::styled(
-                format!(" guarded {}", paths(n)),
-                theme::GUARDED,
-            ));
-        }
-        Some(Notice::GuardsChanged(Change::Unguarded(n))) => {
-            spans.push(Span::styled(
-                format!(" unguarded {}", paths(n)),
-                theme::MUTED,
-            ));
-        }
-        Some(Notice::NothingToGuard) => spans.push(Span::styled(
-            " guards not changed: nothing here to guard",
-            theme::ERROR,
-        )),
-        Some(Notice::GuardFailed(error)) => {
-            let text = match error {
-                GuardError::Invalid => " guards not changed: the guard file is invalid",
-                GuardError::Unavailable => " guards not changed: can't read them here",
-                GuardError::NotSaved => " guards not saved",
-            };
-            spans.push(Span::styled(text, theme::ERROR));
-        }
-        Some(Notice::AutoCollapse(true)) => {
-            spans.push(Span::styled(" auto-collapse on", theme::MUTED));
-        }
-        Some(Notice::AutoCollapse(false)) => {
-            spans.push(Span::styled(" auto-collapse off", theme::MUTED));
-        }
-        Some(Notice::FollowAgent(true)) => {
-            spans.push(Span::styled(" following the agent", theme::MUTED));
-        }
-        Some(Notice::FollowAgent(false)) => {
-            spans.push(Span::styled(" not following the agent", theme::MUTED));
-        }
-        Some(Notice::WroteOutside) => spans.push(Span::raw(" wrote outside the project")),
-        Some(Notice::Dotfiles(true)) => {
-            spans.push(Span::styled(" dotfiles shown", theme::MUTED));
-        }
-        Some(Notice::Dotfiles(false)) => {
-            spans.push(Span::styled(" dotfiles hidden", theme::MUTED));
-        }
-        Some(Notice::HiddenName) => spans.push(Span::styled(
-            " not in the tree: its name is hidden",
-            theme::ERROR,
-        )),
-        None => {}
-    }
-
-    (!spans.is_empty()).then(|| Line::from(spans))
-}
-
-/// `n` paths, as "1 path" or "n paths".
-fn paths(n: usize) -> String {
-    if n == 1 {
-        "1 path".to_owned()
-    } else {
-        format!("{n} paths")
-    }
-}
-
-/// The help action's first key, or nothing when it has none.
-fn key_hint(keymap: &Keymap) -> String {
-    keymap
-        .keys(&app::HELP)
-        .first()
-        .map_or_default(ToString::to_string)
-}
-
 /// The root's final component (the whole path for `/`), printable.
-fn root_name(root: &Path) -> String {
+pub fn root_name(root: &Path) -> String {
     printable(root.file_name().unwrap_or(root.as_os_str()))
 }
 
@@ -664,10 +419,11 @@ fn saturate(n: usize) -> u16 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::HashMap;
     use std::num::NonZeroUsize;
     use std::path::{Path, PathBuf};
+    use std::time::Duration;
 
     use agent_filetree::git_status::{Branch, GitRead, Head, LineCounts, Repo};
     use agent_filetree::tree::GitStatus;
@@ -676,39 +432,33 @@ mod tests {
     use agent_filetree::keymap::KeySequence;
     use agent_filetree::preview::PreviewPosition;
     use agent_filetree::recent::{Place, PlaceKind, Ranking};
-    use agent_filetree::theme::{CursorBand, GlyphSet, TerminalColours};
-    use agent_filetree::tree::{SortOrder, Tree};
+    use agent_filetree::rex;
+    use agent_filetree::theme::{self, GlyphSet, Ground, Shades, TerminalColours};
+    use agent_filetree::tree::Tree;
     use agent_filetree_core::{Activity, GitAction, Kind, Phase};
     use crossterm::event::{
         Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
     };
     use ratatui::Terminal;
-    use ratatui::backend::TestBackend;
+    use ratatui::backend::{Backend, TestBackend};
     use ratatui::layout::Rect;
 
     use std::sync::Arc;
     use std::sync::atomic::Ordering;
-    use std::time::{Duration, Instant};
 
-    use agent_filetree::preview::{Content, Outcome, Picture, PreviewDone, PreviewKind};
+    use agent_filetree::preview::{
+        Content, LineKind, Outcome, Patch, PatchLine, Picture, PreviewDone, PreviewKind,
+    };
     use image::{DynamicImage, Rgb, RgbImage};
     use ratatui::style::{Color, Modifier};
     use ratatui::text::Line;
     use ratatui_image::picker::{Picker, ProtocolType};
 
-    use super::{
-        ConnectionState, Counts, Span, TESTED_VERSION, branch_line, draw, root_name, split,
-        status_line, theme, title_row_labels,
-    };
+    use super::{MARGIN, draw, split};
+    use agent_filetree::corners::{Rounded, Sides};
     use agent_filetree::follow::{Followed, SessionIds, Target};
-    use agent_filetree::guards::{Change, GuardError, Guards};
-    use agent_filetree::opencode::{ContextDone, ContextError};
-    use agent_filetree::pane_paste::PasteError;
-    use agent_filetree_core::GuardPath;
 
-    use crate::app::{
-        App, AppEvent, Flow, Notice, Toggle, flow_for_event, flow_for_input, flow_for_mouse,
-    };
+    use crate::app::{App, AppEvent, Flow, flow_for_event, flow_for_input, flow_for_mouse, mouse};
     use crate::test_fs::{self, MemFs};
 
     pub(super) fn render(app: &mut App) -> Terminal<TestBackend> {
@@ -719,10 +469,72 @@ mod tests {
         render_sized(app, width, 12)
     }
 
+    /// Draws `app` in a pane with room for `width` cells of text, and returns the text alone.
     pub(super) fn render_sized(app: &mut App, width: u16, height: u16) -> Terminal<TestBackend> {
-        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        render_after(app, (width, height), Duration::ZERO)
+    }
+
+    /// Tells `app` that its pane is at the right of a window with room for more, as Rex does.
+    pub(super) fn locate(app: &mut App) {
+        let share = rex::Share {
+            left: 0.7,
+            width: 0.3,
+        };
+        locate_at(app, share);
+    }
+
+    /// Tells `app` that its pane takes `share` of its window, as Rex does.
+    pub(super) fn locate_at(app: &mut App, share: rex::Share) {
+        let place = rex::Place {
+            window: rex::Window {
+                session: "session:s".into(),
+                id: "window:w".into(),
+            },
+            focus: rex::Focus::Own,
+            has_window_focus: true,
+            is_zoomed: false,
+            share: Some(share),
+        };
+        let news = AppEvent::Rex(rex::News::Place(Some(place)));
+        flow_for_event(app, news, &test_fs::fixture_fs());
+    }
+
+    /// As [`render_sized`] at `size`, once `waited` has passed.
+    pub(crate) fn render_after(
+        app: &mut App,
+        size: (u16, u16),
+        waited: Duration,
+    ) -> Terminal<TestBackend> {
+        let margin = MARGIN.horizontal;
+        let mut pane = render_pane_after(app, (size.0 + 2 * margin, size.1), waited);
+        let cursor = pane.backend_mut().get_cursor_position().unwrap();
+
+        let mut text = Terminal::new(TestBackend::new(size.0, size.1)).unwrap();
+        text.draw(|frame| {
+            for at in frame.area().positions() {
+                let cell = &pane.backend().buffer()[(at.x + margin, at.y)];
+                frame.buffer_mut()[at] = cell.clone();
+            }
+        })
+        .unwrap();
+        let cursor = (cursor.x.saturating_sub(margin), cursor.y);
+        text.backend_mut().set_cursor_position(cursor).unwrap();
+        text
+    }
+
+    /// Draws `app` in a pane of `width` cells, margins and all.
+    pub(super) fn render_pane(app: &mut App, width: u16, height: u16) -> Terminal<TestBackend> {
+        render_pane_after(app, (width, height), Duration::ZERO)
+    }
+
+    pub(super) fn render_pane_after(
+        app: &mut App,
+        size: (u16, u16),
+        waited: Duration,
+    ) -> Terminal<TestBackend> {
+        let mut terminal = Terminal::new(TestBackend::new(size.0, size.1)).unwrap();
         terminal
-            .draw(|frame| draw(frame, app, test_fs::now()))
+            .draw(|frame| draw(frame, app, test_fs::now() + waited))
             .unwrap();
         terminal
     }
@@ -732,12 +544,12 @@ mod tests {
     }
 
     pub(super) fn app_with_glyphs(tree: Tree, glyphs: GlyphSet, text: &str) -> App {
-        App::new(tree, glyphs, crate::load_config(text).unwrap())
+        App::new(tree, glyphs, test_fs::sections(text))
     }
 
-    /// The cursor band on Van Helsing, a dark theme.
-    pub(super) fn van_helsing_band() -> CursorBand {
-        CursorBand::new(&TerminalColours {
+    /// The grounds and inks on Van Helsing, a dark theme.
+    pub(crate) fn van_helsing_shades() -> Shades {
+        Shades::new(&TerminalColours {
             foreground: [0xf8, 0xf8, 0xf2],
             background: [0x0b, 0x0d, 0x0f],
             slots: [
@@ -761,7 +573,33 @@ mod tests {
         })
     }
 
-    /// The rows of `terminal` on [`van_helsing_band`] at column `x`.
+    /// The grounds and inks on Alucard, a light theme.
+    pub(super) fn alucard_shades() -> Shades {
+        Shades::new(&TerminalColours {
+            foreground: [0x1f, 0x1f, 0x1f],
+            background: [0xf7, 0xf5, 0xf2],
+            slots: [
+                [0xf7, 0xf5, 0xf2],
+                [0xde, 0x12, 0x1d],
+                [0x14, 0x71, 0x0a],
+                [0xc0, 0x25, 0xba],
+                [0x77, 0x4c, 0xfb],
+                [0xc7, 0x0f, 0x6f],
+                [0x0c, 0x77, 0xa7],
+                [0x1f, 0x1f, 0x1f],
+                [0x63, 0x5d, 0x97],
+                [0xf8, 0x16, 0x22],
+                [0x19, 0x8d, 0x0c],
+                [0xdb, 0x44, 0xd3],
+                [0x86, 0x6e, 0xfc],
+                [0xe4, 0x13, 0x80],
+                [0x11, 0x8d, 0xc5],
+                [0x2c, 0x2b, 0x31],
+            ],
+        })
+    }
+
+    /// The rows of `terminal` on [`van_helsing_shades`]' band at column `x`.
     pub(super) fn band_rows(terminal: &Terminal<TestBackend>, x: u16) -> Vec<u16> {
         let buffer = terminal.backend().buffer();
         (0..buffer.area.height)
@@ -794,53 +632,32 @@ mod tests {
     }
 
     #[test]
-    fn the_preview_goes_beside_a_wide_tree_and_below_a_narrow_one() {
-        let cases = [
-            (
-                PreviewPosition::Auto,
-                99,
-                [Rect::new(0, 0, 99, 10), Rect::new(0, 10, 99, 10)],
-            ),
-            (
-                PreviewPosition::Auto,
-                100,
-                [Rect::new(0, 0, 40, 20), Rect::new(40, 0, 60, 20)],
-            ),
-            (
-                PreviewPosition::Below,
-                120,
-                [Rect::new(0, 0, 120, 10), Rect::new(0, 10, 120, 10)],
-            ),
-            (
-                PreviewPosition::Beside,
-                40,
-                [Rect::new(0, 0, 16, 20), Rect::new(16, 0, 24, 20)],
-            ),
-        ];
+    fn a_wide_panes_page_goes_beside_the_tree_unless_it_is_set_below() {
+        let area = Rect::new(0, 0, 100, 20);
+        let beside = [Rect::new(0, 0, 40, 20), Rect::new(40, 0, 60, 20)];
+        let below = [Rect::new(0, 0, 100, 10), Rect::new(0, 10, 100, 10)];
 
-        for (position, width, expected) in cases {
-            assert_eq!(
-                split(Rect::new(0, 0, width, 20), position),
-                expected,
-                "{position:?} at {width}"
-            );
+        for (position, expected) in [
+            (PreviewPosition::Auto, beside),
+            (PreviewPosition::Beside, beside),
+            (PreviewPosition::Below, below),
+        ] {
+            assert_eq!(split(area, position), expected, "{position:?}");
         }
     }
 
     #[test]
-    fn draws_the_preview_beside_the_tree() {
-        let mut app = app(test_fs::fixture());
-        let toggle = Event::Key(KeyEvent::new(KeyCode::Char('P'), KeyModifiers::NONE));
-        flow_for_input(&mut app, &toggle, &MemFs::default());
+    fn draws_a_page_beside_a_wide_tree() {
+        let mut app = typed("7j<CR>");
         app.take_preview_request();
 
-        let terminal = render_at(&mut app, 120);
+        let terminal = render_pane(&mut app, 120, 12);
 
         insta::assert_snapshot!(terminal.backend());
     }
 
     /// The fixture app following `ses_a`, whose feed holds one edit, after `keys`.
-    fn app_with_an_edit(keys: &str) -> App {
+    pub(super) fn app_with_an_edit(keys: &str) -> App {
         let mut app = app(test_fs::fixture());
         let fs = test_fs::fixture_fs();
         let edit = Activity {
@@ -865,36 +682,44 @@ mod tests {
     }
 
     #[test]
-    fn draws_inspect_in_the_previews_place() {
+    fn draws_a_calls_page_beside_a_wide_tree() {
         let mut app = app_with_an_edit("<C-w>j<Space>");
 
-        let terminal = render_sized(&mut app, 100, 16);
+        let terminal = render_pane(&mut app, 100, 16);
 
         insta::assert_snapshot!(terminal.backend());
     }
 
     #[test]
     fn inspects_diff_draws_at_the_resized_width() {
-        let mut app = app_with_an_edit("d<C-w>j<Space>");
+        let mut app = app_with_an_edit("<C-w>j<Space>");
         let job = app.take_preview_request().expect("a request");
         assert_eq!(job.path, Path::new(test_fs::ROOT).join("README.md"));
 
-        // Beside the tree, inspect gets 60 % of the columns, two of them its border.
-        render_sized(&mut app, 100, 16);
-        assert_eq!(job.width.load(Ordering::Relaxed), 58);
-        render_sized(&mut app, 200, 16);
-        assert_eq!(job.width.load(Ordering::Relaxed), 118);
+        // Beside the tree, the page gets 60 % of the columns, two of them its border and two its
+        // margins.
+        render_pane(&mut app, 100, 16);
+        assert_eq!(job.width.load(Ordering::Relaxed), 56);
+        render_pane(&mut app, 200, 16);
+        assert_eq!(job.width.load(Ordering::Relaxed), 116);
     }
 
     /// Lands a diff of `count` lines, `line 1` on, for the view that waits on one.
-    fn land_diff(app: &mut App, count: usize) {
+    pub(super) fn land_diff(app: &mut App, count: usize) {
         let job = app.take_preview_request().expect("a request");
-        let lines = (1..=count).map(|n| Line::from(format!("line {n}")));
+        let lines = (1..=count).map(|n| PatchLine {
+            kind: LineKind::Added,
+            number: NonZeroUsize::new(n),
+            text: Line::from(format!("line {n}")),
+        });
         let done = PreviewDone {
             path: job.path,
             kind: job.kind,
             outcome: Outcome::Loaded(Arc::new(Content::Diff {
-                lines: lines.collect(),
+                patch: Patch {
+                    lines: lines.collect(),
+                },
+                paged: None,
                 truncated: false,
                 pager_failed: None,
             })),
@@ -903,27 +728,29 @@ mod tests {
     }
 
     #[test]
-    fn the_feeds_cursor_row_is_on_the_band() {
-        let mut app = app_with_an_edit("<C-w>j");
-        app.set_cursor_band(Some(van_helsing_band()));
-
-        let terminal = render_sized(&mut app, 60, 12);
-
-        // The tree's cursor row, then the feed's one line, under its title rule.
-        assert_eq!(band_rows(&terminal, 0), [1, 7]);
-    }
-
-    #[test]
-    fn the_previews_cursor_row_is_on_the_band() {
-        let mut app = app_with_an_edit("Pd");
+    fn the_pages_cursor_row_is_on_the_band_and_keeps_its_lines_tint() {
+        let shades = van_helsing_shades();
+        let mut app = app_with_an_edit("d");
         land_diff(&mut app, 3);
-        press(&mut app, "<Tab>j");
-        app.set_cursor_band(Some(van_helsing_band()));
+        render_pane(&mut app, 100, 16);
+        press(&mut app, "j");
+        app.set_shades(&shades);
 
-        let terminal = render_sized(&mut app, 100, 16);
+        let terminal = render_pane(&mut app, 100, 16);
 
-        // A column of the preview, beside the tree: its second line, under the border.
-        assert_eq!(band_rows(&terminal, 60), [3]);
+        // A column of the page, beside the tree: its three added lines, under the border.
+        let buffer = terminal.backend().buffer();
+        let drawn = [2, 3, 4].map(|y| buffer[(60, y)].bg);
+        let added = [Ground::Plain, Ground::Band, Ground::Plain].map(|step| {
+            let style = shades.over(Ground::Added, step, Color::Reset);
+            style.unwrap().bg.unwrap()
+        });
+        assert_eq!(drawn, added);
+        assert_eq!(
+            [2, 3, 4].map(|y| buffer[(41, y)].bg),
+            added,
+            "past the border"
+        );
     }
 
     #[test]
@@ -938,20 +765,21 @@ mod tests {
             press(&mut app, "<C-e>");
         }
 
-        for row in ["tool ", "agent ", "diff now", "line 1 ", "line 30 "] {
+        for row in ["tool ", "agent ", "changes since", "line 1 ", "line 30 "] {
             assert!(screens.contains(row), "{row}");
         }
-        let end = render_sized(&mut app, 80, 24).backend().to_string();
-        assert!(end.contains("line 30 "), "{end}");
-        assert!(!end.contains("more row"), "{end}");
     }
 
     #[test]
-    fn the_wheel_over_inspect_scrolls_it_and_not_the_preview_it_hides() {
-        let mut app = app_with_an_edit("Pd");
-        land_diff(&mut app, 50);
-        press(&mut app, "<C-w>j<Space>");
-        land_diff(&mut app, 50);
+    fn the_wheel_over_a_calls_page_scrolls_it_and_not_the_file_it_hides() {
+        let mut app = app_with_an_edit("G");
+        render_pane(&mut app, 100, 16);
+        for open in ["d", "<C-w>j<Space>"] {
+            press(&mut app, open);
+            assert!(app.take_preview_request().is_none());
+            render_pane(&mut app, 100, 16);
+            land_diff(&mut app, 50);
+        }
         let wheel = MouseEvent {
             kind: MouseEventKind::ScrollDown,
             column: 80,
@@ -959,29 +787,29 @@ mod tests {
             modifiers: KeyModifiers::NONE,
         };
         let turn_wheel = |app: &mut App| {
-            render_sized(app, 100, 16);
-            flow_for_mouse(app, wheel, &test_fs::fixture_fs(), Instant::now())
+            render_pane(app, 100, 16);
+            flow_for_mouse(app, wheel, &test_fs::fixture_fs(), test_fs::now())
         };
 
         assert_eq!(turn_wheel(&mut app), Flow::Redraw);
-        assert_eq!((app.inspect_offset(), app.preview_offset()), (3, 0));
+        assert_eq!(app.page_offset(), 3);
 
         press(&mut app, "<Esc>");
-        assert_eq!(turn_wheel(&mut app), Flow::Redraw);
-        assert_eq!(app.preview_offset(), 3);
+        render_pane(&mut app, 100, 16);
+        assert_eq!(app.page_offset(), 0);
     }
 
-    /// Shows a 40×40 picture, red over blue, in the preview of `app` and draws it.
+    /// Shows a 40×40 picture, red over blue, on a page of `app` and draws it.
     fn render_two_tone_picture(app: &mut App) -> Terminal<TestBackend> {
         land_two_tone_picture(app, "");
 
-        render_at(app, 120)
+        render_pane(app, 120, 12)
     }
 
-    /// Previews a 40×40 red-over-blue picture, pressing `keys` while it decodes.
+    /// Opens the page of a 40×40 red-over-blue picture, pressing `keys` while it decodes.
     fn land_two_tone_picture(app: &mut App, keys: &str) {
         let fs = test_fs::fixture_fs();
-        press(app, "P7j");
+        press(app, "7j<CR>");
         let job = app.take_preview_request().expect("a request");
         if !keys.is_empty() {
             press(app, keys);
@@ -1014,10 +842,20 @@ mod tests {
         picker.set_protocol_type(ProtocolType::Kitty);
         app.set_image_picker(picker);
         land_two_tone_picture(&mut app, open);
-        render_at(&mut app, 120);
+        // Fills the picker `zi` opens; any other overlay drops it.
+        let ranking = Ranking {
+            root: app.root().to_path_buf(),
+            folders: vec![Place {
+                path: "/tmp".into(),
+                kind: PlaceKind::Folder,
+                label: "/tmp".to_owned(),
+            }],
+        };
+        flow_for_event(&mut app, AppEvent::Ranked(ranking), &test_fs::fixture_fs());
+        render_pane(&mut app, 120, 12);
 
         press(&mut app, close);
-        let terminal = render_at(&mut app, 120);
+        let terminal = render_pane(&mut app, 120, 12);
 
         let cells = terminal.backend().buffer().content();
         cells.iter().any(|cell| cell.symbol().contains("\u{1b}_G"))
@@ -1072,289 +910,7 @@ mod tests {
 
     #[test]
     fn draws_the_four_regions() {
-        let terminal = render(&mut app(test_fs::fixture()));
-
-        insta::assert_snapshot!(terminal.backend());
-    }
-
-    #[test]
-    fn draws_the_mark_count_and_a_notice_in_the_footer() {
-        let fs = test_fs::flat_fs(101);
-        let tree = Tree::new(Path::new("/w"), SortOrder::default(), &fs).unwrap();
-        let mut app = app(tree);
-        for code in "V100J".chars().map(KeyCode::Char) {
-            flow_for_input(
-                &mut app,
-                &Event::Key(KeyEvent::new(code, KeyModifiers::NONE)),
-                &fs,
-            );
-        }
-
-        let terminal = render_at(&mut app, 48);
-
-        insta::assert_snapshot!(terminal.backend());
-    }
-
-    #[test]
-    fn the_footer_counts_the_paths_a_yank_copied() {
-        let text = |n| {
-            status_line(Counts::default(), Some(Notice::Copied(n)))
-                .unwrap()
-                .to_string()
-        };
-
-        assert_eq!(text(1).trim(), "copied 1 path");
-        assert_eq!(text(3).trim(), "copied 3 paths");
-    }
-
-    #[test]
-    fn the_footer_counts_the_guarded_paths() {
-        let text = |guarded| {
-            status_line(
-                Counts {
-                    guarded,
-                    ..Counts::default()
-                },
-                None,
-            )
-            .unwrap()
-            .to_string()
-        };
-
-        assert_eq!(text(1).trim(), "1 guarded");
-        assert_eq!(text(3).trim(), "3 guarded");
-    }
-
-    #[test]
-    fn the_footer_says_what_a_guard_toggle_did() {
-        let text = |notice| {
-            status_line(Counts::default(), Some(notice))
-                .unwrap()
-                .to_string()
-        };
-
-        assert_eq!(
-            text(Notice::GuardsChanged(Change::Guarded(1))).trim(),
-            "guarded 1 path"
-        );
-        assert_eq!(
-            text(Notice::GuardsChanged(Change::Guarded(2))).trim(),
-            "guarded 2 paths"
-        );
-        assert_eq!(
-            text(Notice::GuardsChanged(Change::Unguarded(1))).trim(),
-            "unguarded 1 path"
-        );
-        assert_eq!(
-            text(Notice::GuardFailed(GuardError::Invalid)).trim(),
-            "guards not changed: the guard file is invalid"
-        );
-        assert_eq!(
-            text(Notice::GuardFailed(GuardError::Unavailable)).trim(),
-            "guards not changed: can't read them here"
-        );
-        assert_eq!(
-            text(Notice::GuardFailed(GuardError::NotSaved)).trim(),
-            "guards not saved"
-        );
-        assert_eq!(
-            text(Notice::NothingToGuard).trim(),
-            "guards not changed: nothing here to guard"
-        );
-    }
-
-    #[test]
-    fn draws_the_guard_count_in_the_footer() {
-        let fs = test_fs::fixture_fs();
-        let mut app = app(test_fs::fixture());
-        app.guards_opened(Ok(Guards {
-            dir: PathBuf::from(test_fs::ROOT),
-            prefix: PathBuf::new(),
-            file: PathBuf::from("/state/g.json"),
-            paths: ["README.md", "crates"]
-                .map(|p| GuardPath::try_from(p.to_owned()).unwrap())
-                .into(),
-            case: agent_filetree::guards::paths::PathCase::Sensitive,
-        }));
-        flow_for_input(
-            &mut app,
-            &Event::Key(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::NONE)),
-            &fs,
-        );
-
-        let terminal = render_at(&mut app, 48);
-
-        insta::assert_snapshot!(terminal.backend());
-    }
-
-    #[test]
-    fn the_footer_counts_outside_files_between_the_guards_and_the_context() {
-        let text = |outside| {
-            status_line(
-                Counts {
-                    guarded: 3,
-                    outside,
-                    attached: Some(4),
-                    ..Counts::default()
-                },
-                None,
-            )
-            .unwrap()
-            .to_string()
-        };
-
-        assert_eq!(text(0).trim(), "3 guarded context: 4 files");
-        assert_eq!(text(1).trim(), "3 guarded 1 outside context: 4 files");
-        assert_eq!(text(2).trim(), "3 guarded 2 outside context: 4 files");
-    }
-
-    #[test]
-    fn draws_the_outside_count_and_the_first_writes_notice_in_the_footer() {
-        let fs = test_fs::fixture_fs();
-        let mut app = app(test_fs::fixture());
-        let write = Activity {
-            paths: vec![PathBuf::from("/elsewhere/notes.md")],
-            at: test_fs::NOW_MS,
-            ..test_fs::activity("call_1", Kind::Write, Phase::Succeeded)
-        };
-        for followed in [
-            test_fs::shows("ses_a", test_fs::ROOT),
-            Followed::Activity(vec![write]),
-        ] {
-            flow_for_event(&mut app, AppEvent::Followed(followed), &fs);
-        }
-
-        let terminal = render_at(&mut app, 48);
-
-        insta::assert_snapshot!(terminal.backend());
-    }
-
-    #[test]
-    fn the_footer_says_whether_auto_collapse_is_on() {
-        let text = |on| {
-            status_line(Counts::default(), Some(Notice::AutoCollapse(on)))
-                .unwrap()
-                .to_string()
-        };
-
-        assert_eq!(text(true).trim(), "auto-collapse on");
-        assert_eq!(text(false).trim(), "auto-collapse off");
-    }
-
-    #[test]
-    fn the_footer_says_whether_the_tree_follows_the_agent() {
-        let text = |on| {
-            status_line(Counts::default(), Some(Notice::FollowAgent(on)))
-                .unwrap()
-                .to_string()
-        };
-
-        assert_eq!(text(true).trim(), "following the agent");
-        assert_eq!(text(false).trim(), "not following the agent");
-    }
-
-    #[test]
-    fn the_footer_says_what_the_tree_hides() {
-        for (notice, text) in [
-            (Notice::Dotfiles(true), "dotfiles shown"),
-            (Notice::Dotfiles(false), "dotfiles hidden"),
-            (Notice::HiddenName, "not in the tree: its name is hidden"),
-        ] {
-            let line = status_line(Counts::default(), Some(notice)).unwrap_or_default();
-
-            assert_eq!(line.to_string().trim(), text);
-        }
-    }
-
-    #[test]
-    fn the_footer_counts_the_files_attached_as_context() {
-        let text = |n| {
-            status_line(
-                Counts {
-                    attached: Some(n),
-                    ..Counts::default()
-                },
-                None,
-            )
-            .unwrap()
-            .to_string()
-        };
-
-        assert_eq!(text(1).trim(), "context: 1 file");
-        assert_eq!(text(3).trim(), "context: 3 files");
-    }
-
-    #[test]
-    fn the_footer_says_why_context_did_not_reach_the_agent() {
-        let text = |notice| {
-            status_line(Counts::default(), Some(notice))
-                .unwrap()
-                .to_string()
-        };
-
-        assert_eq!(
-            text(Notice::NoSession).trim(),
-            "no session to send context to"
-        );
-        assert_eq!(
-            text(Notice::ContextFailed(ContextError::NoService)).trim(),
-            "context not updated: OpenCode isn't running"
-        );
-        assert_eq!(
-            text(Notice::ContextFailed(ContextError::Unreachable)).trim(),
-            "context not updated: can't reach OpenCode"
-        );
-        assert_eq!(
-            text(Notice::ContextFailed(ContextError::Status(404))).trim(),
-            "context not updated: OpenCode answered 404"
-        );
-        assert_eq!(
-            text(Notice::ContextFailed(ContextError::Write)).trim(),
-            "context not updated: can't write the context file"
-        );
-    }
-
-    #[test]
-    fn the_footer_says_why_no_path_reached_the_prompt() {
-        for (error, text) in [
-            (PasteError::NoPane, "path not added: no agent pane attached"),
-            (PasteError::NotInRex, "path not added: it needs Rex"),
-            (
-                PasteError::UnsafeName,
-                "path not added: unsafe character in a name",
-            ),
-            (PasteError::NotSent, "path not added: Rex couldn't send it"),
-        ] {
-            let line = status_line(Counts::default(), Some(Notice::PasteFailed(error))).unwrap();
-
-            assert_eq!(line.to_string().trim(), text);
-        }
-    }
-
-    #[test]
-    fn draws_the_attached_context_in_the_footer() {
-        let fs = test_fs::flat_fs(3);
-        let tree = Tree::new(Path::new("/w"), SortOrder::default(), &fs).unwrap();
-        let mut app = app(tree);
-        let target = Target {
-            directory: PathBuf::from("/w"),
-            session: Some(SessionIds {
-                id: "ses_a".into(),
-                root: "ses_a".into(),
-            }),
-            at: 0,
-        };
-        flow_for_event(&mut app, AppEvent::Followed(Followed::Target(target)), &fs);
-        flow_for_event(
-            &mut app,
-            AppEvent::Context(ContextDone::Attached {
-                session: "ses_a".into(),
-                files: 3,
-            }),
-            &fs,
-        );
-
-        let terminal = render_at(&mut app, 48);
+        let terminal = render(&mut typed("A"));
 
         insta::assert_snapshot!(terminal.backend());
     }
@@ -1367,68 +923,8 @@ mod tests {
         render(&mut app);
         flow_for_input(&mut app, &go_to_bottom, &MemFs::default());
 
-        // 12 rows less the title row, the default 5-row feed and the footer.
-        assert_eq!(app.offset(), app.rows().len() - 5);
-    }
-
-    #[test]
-    fn the_footer_hints_only_the_help_key() {
-        for (config, hint) in [
-            ("", "?"),
-            ("[keymap]\nhelp = [\"W\"]\n", "W"),
-            ("[keymap]\nhelp = []\n", ""),
-        ] {
-            let mut app = app_with_config(test_fs::fixture(), config);
-
-            assert_eq!(footer_text(&mut app), hint, "{config:?}");
-        }
-    }
-
-    #[test]
-    fn hints_off_leaves_the_footer_without_the_help_key() {
-        let mut app = app_with_config(test_fs::fixture(), "[footer]\nkey_hint = false\n");
-        assert_eq!(footer_text(&mut app), "");
-
-        press(&mut app, "/");
-        assert_eq!(footer_text(&mut app), "/");
-
-        press(&mut app, "<Esc>?");
-        assert!(app.is_help_open());
-    }
-
-    /// The trimmed footer of `app`, drawn 40 columns wide.
-    fn footer_text(app: &mut App) -> String {
-        row_text(&render(app), 11).trim().to_owned()
-    }
-
-    #[test]
-    fn header_drops_control_characters_from_the_root_name() {
-        let root = PathBuf::from("/work/evil\u{1b}[2Jname");
-        let tree = Tree::new(&root, SortOrder::default(), &MemFs::default()).unwrap();
-
-        let terminal = render(&mut app(tree));
-
-        let text = terminal.backend().to_string();
-        assert!(!text.contains('\u{1b}'), "{text}");
-        assert!(text.contains("evil[2Jname"), "{text}");
-    }
-
-    /// The fixture app after `events`, drawn 64 columns wide.
-    fn render_followed(events: Vec<Followed>) -> Terminal<TestBackend> {
-        render_followed_at(events, 64)
-    }
-
-    /// The fixture app after `events`, drawn `width` columns wide.
-    fn render_followed_at(events: Vec<Followed>, width: u16) -> Terminal<TestBackend> {
-        let mut app = app(test_fs::fixture());
-        for followed in events {
-            flow_for_event(
-                &mut app,
-                AppEvent::Followed(followed),
-                &test_fs::fixture_fs(),
-            );
-        }
-        render_at(&mut app, width)
+        // 12 rows less the header and the footer.
+        assert_eq!(app.offset(), app.rows().len() - 10);
     }
 
     /// Two minutes before the tests' `now`.
@@ -1457,19 +953,19 @@ mod tests {
     }
 
     #[test]
-    fn i_hides_and_shows_the_details_columns() {
+    fn i_shows_and_hides_the_details_columns() {
         let mut app = app(test_fs::fixture());
         let shows_details = |row: &str| ["5.1K", "2y"].map(|detail| row.contains(detail));
 
-        let shown = readme_row(&mut app);
-        assert_eq!(shows_details(&shown), [true, true], "{shown:?}");
-
-        press(&mut app, "I");
         let hidden = readme_row(&mut app);
         assert_eq!(shows_details(&hidden), [false, false], "{hidden:?}");
 
         press(&mut app, "I");
-        assert_eq!(readme_row(&mut app), shown);
+        let shown = readme_row(&mut app);
+        assert_eq!(shows_details(&shown), [true, true], "{shown:?}");
+
+        press(&mut app, "I");
+        assert_eq!(readme_row(&mut app), hidden);
     }
 
     #[test]
@@ -1481,42 +977,14 @@ mod tests {
         let shows_details = |row: &str| ["5.1K", "2y"].map(|detail| row.contains(detail));
 
         for (keys, expected) in [
-            ("", [true, false]),
-            ("I", [false, false]),
+            ("", [false, false]),
             ("I", [true, false]),
+            ("I", [false, false]),
         ] {
             press(&mut app, keys);
 
             let row = readme_row(&mut app);
             assert_eq!(shows_details(&row), expected, "after {keys:?}: {row:?}");
-        }
-    }
-
-    #[test]
-    fn a_file_over_the_long_limit_shows_its_lines_in_red() {
-        let muted = theme::MUTED.fg.unwrap();
-        let cases = [
-            ("long_file_lines = 99", "Cargo.toml", "100", Color::Red),
-            ("long_file_lines = 100", "Cargo.toml", "100", muted),
-            ("long_file_lines = \"off\"", "Cargo.toml", "100", muted),
-            ("", "Cargo.toml", "100", muted),
-            ("long_file_lines = 99", "- core", "1.2k", muted),
-            ("long_file_lines = 99", "lib.rs", ".", muted),
-            ("long_file_lines = 99", "ignored.log", "100", muted),
-        ];
-
-        for (setting, name, lines, colour) in cases {
-            let mut app = app_with_config(test_fs::fixture(), &format!("[tree]\n{setting}\n"));
-            let terminal = render_sized(&mut app, 80, 30);
-            let buffer = terminal.backend().buffer();
-            let text = |y, columns: std::ops::Range<u16>| -> String {
-                columns.map(|x| buffer[(x, y)].symbol()).collect()
-            };
-            let y = (0..30).find(|&y| text(y, 0..80).contains(name)).unwrap();
-
-            // The Lines column's five cells, before Modified's gap and four.
-            assert_eq!(text(y, 70..75).trim(), lines, "{name} with {setting:?}");
-            assert_eq!(buffer[(74, y)].fg, colour, "{name} with {setting:?}");
         }
     }
 
@@ -1539,7 +1007,7 @@ mod tests {
             }]),
         );
         let row = readme_row(&mut app);
-        assert!(row.ends_with('E'), "{row:?}");
+        assert!(row.starts_with('E'), "{row:?}");
 
         follow(&mut app, session(Some("ses_b")));
         follow(
@@ -1552,10 +1020,10 @@ mod tests {
                 ..test_fs::activity("call_2", Kind::Read, Phase::Succeeded)
             }]),
         );
-        assert!(readme_row(&mut app).ends_with('R'));
+        assert!(readme_row(&mut app).starts_with('R'));
 
         follow(&mut app, session(Some("ses_a")));
-        assert!(readme_row(&mut app).ends_with('E'));
+        assert!(readme_row(&mut app).starts_with('E'));
     }
 
     #[test]
@@ -1582,7 +1050,7 @@ mod tests {
             }
 
             let row = readme_row(&mut app);
-            assert_eq!(row.ends_with('E'), shown, "{config:?}: {row:?}");
+            assert_eq!(row.starts_with('E'), shown, "{config:?}: {row:?}");
             let has_ghost = app
                 .rows()
                 .iter()
@@ -1593,7 +1061,7 @@ mod tests {
 
     #[test]
     fn a_started_call_and_its_success_draw_one_line() {
-        let mut app = app(test_fs::fixture());
+        let mut app = typed("A");
         let events = [
             session(Some("ses_a")),
             read(Phase::Started),
@@ -1645,8 +1113,69 @@ mod tests {
             .unwrap();
         assert!(
             row.iter()
-                .any(|cell| cell.fg == theme::ripple_color(Some(agent_filetree_core::Badge::Read)))
+                .any(|cell| cell.fg == theme::call_color(Some(agent_filetree_core::Badge::Read)))
         );
+    }
+
+    #[test]
+    fn a_row_counts_a_running_call_with_the_shimmer_off() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app_with_config(test_fs::fixture(), "[shimmer]\nenabled = false\n");
+        let touch = Followed::Activity(vec![Activity {
+            paths: vec![Path::new(test_fs::ROOT).join("README.md")],
+            at: test_fs::NOW_MS - 14_000,
+            ..test_fs::activity("call_1", Kind::Read, Phase::Started)
+        }]);
+        for followed in [session(Some("ses_a")), touch] {
+            flow_for_event(&mut app, AppEvent::Followed(followed), &fs);
+        }
+        app.set_viewport(8);
+        app.advance(test_fs::now(), &fs);
+
+        let terminal = render(&mut app);
+
+        let rows: Vec<String> = (0..12).map(|y| row_text(&terminal, y)).collect();
+        let readme = rows.iter().find(|row| row.contains(". README.md"));
+        assert!(readme.is_some_and(|row| row.contains(" 14s")), "{rows:?}");
+    }
+
+    /// How the icon and name of `file` look `ms` after a commit of AGENTS.md and README.md.
+    fn look_after_commit(file: &str, ms: u64) -> Vec<(Color, Modifier)> {
+        let fs = test_fs::fixture_fs();
+        let mut app = app(test_fs::fixture());
+        let files = ["AGENTS.md", "README.md"];
+        let commit = Followed::Activity(vec![Activity {
+            git_action: Some(GitAction::Commit),
+            paths: files.map(|file| Path::new(test_fs::ROOT).join(file)).into(),
+            at: test_fs::NOW_MS - ms,
+            ..test_fs::activity("call_1", Kind::Git, Phase::Succeeded)
+        }]);
+        for followed in [session(Some("ses_a")), commit] {
+            flow_for_event(&mut app, AppEvent::Followed(followed), &fs);
+        }
+        app.set_viewport(20);
+        app.advance(test_fs::now(), &fs);
+
+        let terminal = render_sized(&mut app, 40, 24);
+        let row = (0..24).find(|&y| row_text(&terminal, y).starts_with(&format!("C {file}")));
+        let buffer = terminal.backend().buffer();
+        let width = u16::try_from(file.len() + 2).unwrap();
+        (0..width)
+            .map(|x| &buffer[(x, row.unwrap())])
+            .map(|cell| (cell.fg, cell.modifier))
+            .collect()
+    }
+
+    #[test]
+    fn a_commits_light_crosses_each_name_120_ms_after_the_one_above() {
+        let resting = look_after_commit("README.md", 10_000);
+
+        assert_eq!(look_after_commit("README.md", 300), resting);
+        for ms in [300, 600, 800] {
+            let above = look_after_commit("AGENTS.md", ms);
+            assert_ne!(above, resting, "{ms} ms");
+            assert_eq!(look_after_commit("README.md", ms + 120), above, "{ms} ms");
+        }
     }
 
     fn git_push(phase: Phase, reason: Option<&str>) -> Followed {
@@ -1657,12 +1186,6 @@ mod tests {
             at: AT,
             ..test_fs::activity("call_git", Kind::Git, phase)
         }])
-    }
-
-    fn connected(version: &str) -> Followed {
-        Followed::Connection(ConnectionState::Connected {
-            version: version.into(),
-        })
     }
 
     fn session(id: Option<&str>) -> Followed {
@@ -1676,129 +1199,6 @@ mod tests {
         })
     }
 
-    #[test]
-    fn header_shows_connected_and_the_session() {
-        let terminal = render_followed(vec![
-            connected(TESTED_VERSION),
-            session(Some("ses_0123456789abcdef")),
-        ]);
-
-        insta::assert_snapshot!(terminal.backend());
-    }
-
-    #[test]
-    fn header_warns_about_an_untested_version() {
-        let events = vec![connected("2.5.0"), session(Some("ses_abc"))];
-        let terminal = render_followed_at(events, 84);
-
-        let warned = terminal
-            .backend()
-            .buffer()
-            .content()
-            .iter()
-            .any(|cell| cell.symbol() == "5" && cell.style().fg == theme::WARNING.fg);
-        assert!(warned);
-        insta::assert_snapshot!(terminal.backend());
-    }
-
-    #[test]
-    fn header_shows_reconnecting() {
-        let terminal = render_followed(vec![
-            Followed::Connection(ConnectionState::Reconnecting),
-            session(Some("ses_0123456789abcdef")),
-        ]);
-
-        insta::assert_snapshot!(terminal.backend());
-    }
-
-    fn header_text(connection: &ConnectionState) -> String {
-        title_row_labels(GlyphSet::Plain.glyphs(), None, Some(connection))
-            .spans
-            .iter()
-            .map(|span| span.content.as_ref())
-            .collect()
-    }
-
-    #[test]
-    fn header_shows_claude_code_tailing() {
-        assert!(header_text(&ConnectionState::Tailing).contains("Claude Code"));
-        let terminal = render_followed(vec![
-            Followed::Connection(ConnectionState::Tailing),
-            session(Some("ses_0123456789abcdef")),
-        ]);
-
-        insta::assert_snapshot!(terminal.backend());
-    }
-
-    #[test]
-    fn header_shows_claude_code_without_a_session_file() {
-        assert!(header_text(&ConnectionState::NoSessionFile).contains("Claude Code"));
-        let terminal = render_followed(vec![
-            Followed::Connection(ConnectionState::NoSessionFile),
-            session(None),
-        ]);
-
-        insta::assert_snapshot!(terminal.backend());
-    }
-
-    #[test]
-    fn header_shows_no_service_and_no_session() {
-        let terminal = render_followed(vec![
-            Followed::Connection(ConnectionState::NoService),
-            session(None),
-        ]);
-
-        insta::assert_snapshot!(terminal.backend());
-    }
-
-    #[test]
-    fn the_title_row_at_each_width() {
-        let mut app = app(test_fs::fixture());
-        for followed in [
-            connected(TESTED_VERSION),
-            session(Some("ses_0123456789abcdef")),
-        ] {
-            flow_for_event(
-                &mut app,
-                AppEvent::Followed(followed),
-                &test_fs::fixture_fs(),
-            );
-        }
-
-        for (name, width) in [
-            ("title_row_at_30", 30),
-            ("title_row_at_48", 48),
-            ("title_row_at_84", 84),
-        ] {
-            insta::assert_snapshot!(name, render_sized(&mut app, width, 4).backend());
-        }
-    }
-
-    #[test]
-    fn a_long_root_name_is_cut_and_the_toggles_stay() {
-        for (root, row) in [
-            (
-                "/work/a-root-name-that-is-forty-cells-long-xxx",
-                "a-root-name-tha~  N + a p F I ",
-            ),
-            (
-                "/work/日本語のプロジェクト名前です",
-                "日 本 語 の プ ロ ジ  ~  N + a p F I ",
-            ),
-        ] {
-            let tree = Tree::new(Path::new(root), SortOrder::default(), &MemFs::default()).unwrap();
-
-            let terminal = render_at(&mut app(tree), 30);
-
-            assert_eq!(title_row(&terminal), row);
-        }
-    }
-
-    /// The title row's cells, trailing blanks included.
-    fn title_row(terminal: &Terminal<TestBackend>) -> String {
-        row_text(terminal, 0)
-    }
-
     /// The cells of row `y`, trailing blanks included.
     pub(super) fn row_text(terminal: &Terminal<TestBackend>, y: u16) -> String {
         let buffer = terminal.backend().buffer();
@@ -1807,86 +1207,31 @@ mod tests {
             .collect()
     }
 
-    /// Clicks the cell the fixture app's title row draws `toggle`'s glyph in.
-    fn click_toggle(app: &mut App, toggle: Toggle) {
-        click_under_toggle(app, toggle, 0);
+    /// Sends one event of `kind` over the cell of text at `column` and `row`.
+    pub(super) fn mouse_at(app: &mut App, kind: MouseEventKind, column: u16, row: u16) -> Flow {
+        pane_mouse_at(app, kind, column + MARGIN.horizontal, row)
     }
 
-    /// Clicks `row` in the column the fixture app's title row draws `toggle`'s glyph in.
-    fn click_under_toggle(app: &mut App, toggle: Toggle, row: u16) -> Flow {
-        mouse_under_toggle(app, MouseEventKind::Down(MouseButton::Left), toggle, row)
+    /// Presses and releases the left button on the cell of text `at`, `millis` after the fixture's
+    /// now.
+    pub(super) fn click_at(app: &mut App, (column, row): (u16, u16), millis: u64) -> Flow {
+        mouse::tests::click_at(app, (column + MARGIN.horizontal, row), millis)
     }
 
-    /// Moves the pointer onto the cell the fixture app's title row draws `toggle`'s glyph in. The
-    /// app must have been drawn once, which is when it learns where its toggles are.
-    fn hover_toggle(app: &mut App, toggle: Toggle) -> Flow {
-        mouse_under_toggle(app, MouseEventKind::Moved, toggle, 0)
+    /// Moves the pointer to the cell of text `at`, with no button held.
+    pub(super) fn move_to(app: &mut App, (column, row): (u16, u16)) -> Flow {
+        mouse_at(app, MouseEventKind::Moved, column, row)
     }
 
-    /// Sends `kind` at `row` in the column the fixture app's title row draws `toggle`'s glyph in.
-    fn mouse_under_toggle(app: &mut App, kind: MouseEventKind, toggle: Toggle, row: u16) -> Flow {
-        let index = Toggle::ALL.iter().position(|&t| t == toggle).unwrap();
-        let column = 16 + Toggle::CELLS * u16::try_from(index).unwrap();
-        mouse_at(app, kind, column, row)
-    }
-
-    fn mouse_at(app: &mut App, kind: MouseEventKind, column: u16, row: u16) -> Flow {
+    /// Sends one event of `kind` over the pane's cell at `column` and `row`.
+    fn pane_mouse_at(app: &mut App, kind: MouseEventKind, column: u16, row: u16) -> Flow {
         let event = MouseEvent {
             kind,
             column,
             row,
             modifiers: KeyModifiers::NONE,
         };
-        flow_for_mouse(app, event, &test_fs::fixture_fs(), Instant::now())
-    }
-
-    #[test]
-    fn a_tip_takes_the_row_under_the_title_row() {
-        let on_main = || in_repo(Head::Branch("main".into()), None, 0);
-        for (name, mut app, width) in [
-            ("tip_in_a_repo_at_48", on_main(), 48),
-            ("tip_in_a_repo_at_84", on_main(), 84),
-            ("tip_outside_a_repo_at_48", typed(""), 48),
-            ("tip_outside_a_repo_at_84", typed(""), 84),
-        ] {
-            render_sized(&mut app, width, 5);
-            hover_toggle(&mut app, Toggle::AutoCollapse);
-
-            insta::assert_snapshot!(name, render_sized(&mut app, width, 5).backend());
-        }
-    }
-
-    #[test]
-    fn a_tip_wider_than_the_pane_is_cut() {
-        let mut app = typed("");
-        render_at(&mut app, 30);
-        hover_toggle(&mut app, Toggle::AutoCollapse);
-
-        assert_eq!(
-            row_text(&render_at(&mut app, 30), 1),
-            "close folders the agent opene~"
-        );
-    }
-
-    #[test]
-    fn the_hovered_toggle_draws_on_the_band_or_in_reverse_video() {
-        let mut app = typed("");
-        render_at(&mut app, 84);
-        hover_toggle(&mut app, Toggle::Folds);
-
-        let terminal = render_at(&mut app, 84);
-        let buffer = terminal.backend().buffer();
-        let reversed: Vec<u16> = (0..84)
-            .filter(|&x| buffer[(x, 0)].modifier.contains(Modifier::REVERSED))
-            .collect();
-        assert_eq!(reversed, [18, 19]);
-
-        app.set_cursor_band(Some(van_helsing_band()));
-        let terminal = render_at(&mut app, 84);
-        let on_band: Vec<u16> = (0..84)
-            .filter(|&x| band_rows(&terminal, x).contains(&0))
-            .collect();
-        assert_eq!(on_band, [18, 19]);
+        flow_for_mouse(app, event, &test_fs::fixture_fs(), test_fs::now())
     }
 
     /// How many cells of `terminal` draw their text or their fill in `colour`.
@@ -1904,221 +1249,347 @@ mod tests {
         let slots = [Color::Cyan, Color::DarkGray];
         let overrides = [Color::Rgb(1, 2, 3), Color::Rgb(4, 5, 6)];
 
-        // A marked row's fill is cyan, and so are the keys in the `?` palette.
-        for keys in ["v", "?"] {
-            for (config, drawn, absent) in
-                [("", slots, overrides), (palette_config, overrides, slots)]
-            {
-                let mut app = app_with_config(test_fs::fixture(), config);
-                press(&mut app, keys);
+        // The keys on the sheet are cyan.
+        for (config, drawn, absent) in [("", slots, overrides), (palette_config, overrides, slots)]
+        {
+            let mut app = app_with_config(test_fs::fixture(), config);
+            press(&mut app, "?");
 
-                let terminal = render_at(&mut app, 84);
+            let terminal = render_at(&mut app, 84);
 
-                for colour in drawn {
-                    assert!(cells_in(&terminal, colour) > 0, "{keys}: no {colour:?}");
-                }
-                for colour in absent {
-                    assert_eq!(cells_in(&terminal, colour), 0, "{keys}: {colour:?}");
-                }
+            for colour in drawn {
+                assert!(cells_in(&terminal, colour) > 0, "no {colour:?}");
+            }
+            for colour in absent {
+                assert_eq!(cells_in(&terminal, colour), 0, "{colour:?}");
             }
         }
     }
 
     #[test]
-    fn a_click_rewords_the_tip_in_place() {
+    fn the_cursor_lies_on_the_fainter_ground_while_the_pane_is_out_of_focus() {
+        let fs = test_fs::fixture_fs();
         let mut app = typed("");
-        render_at(&mut app, 84);
-        hover_toggle(&mut app, Toggle::Sort);
-        let indent = " ".repeat(16);
-        assert_eq!(
-            row_text(&render_at(&mut app, 84), 1).trim_end(),
-            format!("{indent}sort: name -> git (og)")
-        );
+        app.set_shades(&van_helsing_shades());
+        let cursor_row = |app: &mut App| {
+            // The first letter of the name, past its icon and a blank.
+            let cell = render_at(app, 84).backend().buffer()[(2, 1)].clone();
+            (cell.bg, cell.modifier.contains(Modifier::BOLD))
+        };
+        let (hover, band) = (Color::Rgb(0x1c, 0x1d, 0x1f), Color::Rgb(0x23, 0x24, 0x26));
+        assert_eq!(cursor_row(&mut app), (band, true));
 
-        click_toggle(&mut app, Toggle::Sort);
-
-        assert_eq!(
-            row_text(&render_at(&mut app, 84), 1).trim_end(),
-            format!("{indent}sort: git -> modified (om)")
-        );
+        for (event, flow, expected) in [
+            (Event::FocusLost, Flow::Redraw, (hover, false)),
+            (Event::FocusLost, Flow::Continue, (hover, false)),
+            (Event::FocusGained, Flow::Redraw, (band, true)),
+        ] {
+            assert_eq!(flow_for_input(&mut app, &event, &fs), flow, "{event:?}");
+            assert_eq!(cursor_row(&mut app), expected, "{event:?}");
+        }
     }
 
     #[test]
-    fn an_auto_reveal_rewords_the_folds_tip() {
-        let mut app = typed("zMzA");
-        render_at(&mut app, 84);
-        hover_toggle(&mut app, Toggle::Folds);
-        assert_eq!(
-            row_text(&render_at(&mut app, 84), 1).trim(),
-            "expand every folder (zR)"
-        );
+    fn only_the_region_with_the_keys_has_its_cursor_on_the_band() {
+        let (hover, band) = (Color::Rgb(0x1c, 0x1d, 0x1f), Color::Rgb(0x23, 0x24, 0x26));
+        let grounds = |app: &mut App, ground| -> Vec<u16> {
+            let terminal = render_sized(app, 34, 24);
+            let buffer = terminal.backend().buffer();
+            (0..24).filter(|&y| buffer[(33, y)].bg == ground).collect()
+        };
+        let mut app = app_with_an_edit("A");
+        app.set_shades(&van_helsing_shades());
+        assert_eq!(grounds(&mut app, band), [2]);
 
-        auto_reveal(&mut app);
+        press(&mut app, "<C-w>j");
+        assert_eq!(grounds(&mut app, hover), [2], "the tree's");
+        assert_eq!(grounds(&mut app, band), [16], "the activity's");
 
-        assert_eq!(
-            row_text(&render_at(&mut app, 84), 1).trim(),
-            "collapse every folder (zM)"
-        );
+        mouse_at(&mut app, MouseEventKind::Down(MouseButton::Left), 20, 4);
+        assert_eq!(grounds(&mut app, band), [4, 16], "a press in the tree");
     }
 
     #[test]
-    fn a_tip_clears_when_the_pointer_leaves_and_on_any_key() {
-        type Clear = fn(&mut App) -> Flow;
-        fn press_key(app: &mut App, code: KeyCode) -> Flow {
-            let key = Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
-            flow_for_input(app, &key, &test_fs::fixture_fs())
-        }
-        let clears: [(&str, Clear); 3] = [
-            ("leaving", |app| {
-                mouse_under_toggle(app, MouseEventKind::Moved, Toggle::Folds, 3)
-            }),
-            ("j", |app| press_key(app, KeyCode::Char('j'))),
-            ("F12", |app| press_key(app, KeyCode::F(12))),
-        ];
-
-        for (name, clear) in clears {
-            assert_clears_tip(name, clear);
-        }
-
+    fn the_row_under_the_pointer_lies_on_the_hover_ground() {
         let mut app = typed("");
+        app.set_shades(&van_helsing_shades());
         render_at(&mut app, 84);
-        assert_eq!(press_key(&mut app, KeyCode::F(12)), Flow::Continue);
+
+        let flow = mouse_at(&mut app, MouseEventKind::Moved, 30, 3);
+
+        let terminal = render_at(&mut app, 84);
+        let buffer = terminal.backend().buffer();
+        let hovered: Vec<u16> = (0..buffer.area.height)
+            .filter(|&y| buffer[(0, y)].bg == Color::Rgb(0x1c, 0x1d, 0x1f))
+            .collect();
+        assert_eq!((flow, hovered), (Flow::Redraw, vec![3]));
+        assert_eq!(band_rows(&terminal, 0), [1], "the cursor keeps its band");
+    }
+
+    /// The first and last cells of row `y`, each as its symbol, its text colour, what it lies on and
+    /// whether it is in reverse video.
+    fn margins(terminal: &Terminal<TestBackend>, y: u16) -> [(String, Color, Color, bool); 2] {
+        let buffer = terminal.backend().buffer();
+        [0, buffer.area.width - 1].map(|x| {
+            let cell = &buffer[(x, y)];
+            let is_reversed = cell.modifier.contains(Modifier::REVERSED);
+            (cell.symbol().to_owned(), cell.fg, cell.bg, is_reversed)
+        })
     }
 
     #[test]
-    fn a_tip_clears_when_the_pane_loses_focus() {
-        let lose_focus =
-            |app: &mut App| flow_for_input(app, &Event::FocusLost, &test_fs::fixture_fs());
+    fn a_ground_ends_half_a_cell_past_the_text_at_each_side() {
+        let half = |symbol: &str, colour| (symbol.to_owned(), colour, Color::Reset, false);
+        let blank = half(" ", Color::Reset);
+        let (hover, band) = (Color::Rgb(0x1c, 0x1d, 0x1f), Color::Rgb(0x23, 0x24, 0x26));
+        for glyphs in [GlyphSet::Nerd, GlyphSet::Plain] {
+            let mut app = app_with_glyphs(test_fs::fixture(), glyphs, "");
+            app.set_shades(&van_helsing_shades());
+            render_pane(&mut app, 34, 12);
+            mouse_at(&mut app, MouseEventKind::Moved, 20, 3);
 
-        assert_clears_tip("focus loss", lose_focus);
+            let terminal = render_pane(&mut app, 34, 12);
 
+            assert_eq!(margins(&terminal, 1), [half("▐", band), half("▌", band)]);
+            assert_eq!(margins(&terminal, 2), [blank.clone(), blank.clone()]);
+            assert_eq!(margins(&terminal, 3), [half("▐", hover), half("▌", hover)]);
+        }
+    }
+
+    #[test]
+    fn a_ground_fills_the_whole_margins_where_no_glyph_is_half_a_cell() {
         let mut app = typed("");
-        render_at(&mut app, 84);
-        assert_eq!(lose_focus(&mut app), Flow::Continue);
-    }
+        let whole = |colour, is_reversed| (" ".to_owned(), Color::Reset, colour, is_reversed);
 
-    /// Asserts that `clear` takes a shown tip away and brings back the branch row it covered.
-    #[track_caller]
-    fn assert_clears_tip(name: &str, clear: impl Fn(&mut App) -> Flow) {
-        let mut app = in_repo(Head::Branch("main".into()), None, 0);
-        let branch_row = row_text(&render_at(&mut app, 84), 1);
-        hover_toggle(&mut app, Toggle::Folds);
-        assert_ne!(row_text(&render_at(&mut app, 84), 1), branch_row, "{name}");
-
-        assert_eq!(clear(&mut app), Flow::Redraw, "{name}");
-
-        assert_eq!(row_text(&render_at(&mut app, 84), 1), branch_row, "{name}");
-    }
-
-    #[test]
-    fn a_tip_shows_over_every_prompt_and_palette() {
-        for opening_keys in ["?", "/", "g/", "g/x<CR>", "zi"] {
-            let mut app = typed(opening_keys);
-            render_at(&mut app, 84);
-            hover_toggle(&mut app, Toggle::Sort);
-
-            assert_eq!(
-                row_text(&render_at(&mut app, 84), 1).trim(),
-                "sort: name -> git (og)",
-                "{opening_keys}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_tip_draws_in_a_pane_of_any_size() {
-        for mut app in [in_repo(Head::Branch("main".into()), None, 0), typed("")] {
-            for (width, height) in (1..=40).flat_map(|w| (1..=5).map(move |h| (w, h))) {
-                render_sized(&mut app, width, height);
-
-                // The strip moves and is clipped as the pane narrows, so try every column.
-                for column in 0..width {
-                    if mouse_at(&mut app, MouseEventKind::Moved, column, 0) == Flow::Redraw {
-                        render_sized(&mut app, width, height);
-                    }
-                }
-            }
-        }
-    }
-
-    /// Asserts that a click on `toggle` and a press of `key` take two apps from `start` to
-    /// the same screen.
-    fn assert_click_matches_key(start: impl Fn() -> App, toggle: Toggle, key: &str) {
-        let [mut clicked, mut pressed] = [start(), start()];
-        render_at(&mut clicked, 84);
-        render_at(&mut pressed, 84);
-
-        click_toggle(&mut clicked, toggle);
-        press(&mut pressed, key);
-
+        let reversed = render_pane(&mut app, 34, 12);
         assert_eq!(
-            render_at(&mut clicked, 84).backend().buffer(),
-            render_at(&mut pressed, 84).backend().buffer(),
-            "{toggle:?} against {key}"
+            margins(&reversed, 1),
+            [(); 2].map(|()| whole(Color::Reset, true))
         );
+        assert_eq!(
+            margins(&reversed, 2),
+            [(); 2].map(|()| whole(Color::Reset, false))
+        );
+
+        app.set_shades(&van_helsing_shades());
+        let coloured = render_pane(&mut app, 34, 12);
+        let band = Color::Rgb(0x23, 0x24, 0x26);
+        assert_eq!(margins(&coloured, 1), [(); 2].map(|()| whole(band, false)));
     }
 
     #[test]
-    fn a_click_on_a_toggle_does_what_its_key_does() {
-        let cases = [
-            ("", Toggle::Sort, "og"),
-            ("og", Toggle::Sort, "om"),
-            ("om", Toggle::Sort, "on"),
-            ("", Toggle::Folds, "zM"),
-            ("zM", Toggle::Folds, "zR"),
-            ("", Toggle::AutoCollapse, "zA"),
-            ("zA", Toggle::AutoCollapse, "zA"),
-            ("", Toggle::Preview, "P"),
-            ("P", Toggle::Preview, "P"),
-            ("", Toggle::Feed, "F"),
-            ("F", Toggle::Feed, "F"),
-            ("", Toggle::Details, "I"),
-            ("I", Toggle::Details, "I"),
-        ];
+    fn a_lit_button_reaches_the_edge_of_its_row() {
+        let menu = van_helsing_shades().on(Ground::Menu, Color::Reset);
+        let menu = menu.unwrap().bg.unwrap();
+        for (keys, row, is_row_lit) in [("", 3, true), ("G<CR>", 0, false)] {
+            let mut app = app_with_glyphs(test_fs::fixture(), GlyphSet::Plain, "");
+            app.set_shades(&van_helsing_shades());
+            press(&mut app, keys);
+            render_pane(&mut app, 34, 12);
+            locate(&mut app);
+            render_pane(&mut app, 34, 12);
 
-        for (setup, toggle, key) in cases {
-            assert_click_matches_key(|| typed(setup), toggle, key);
+            pane_mouse_at(&mut app, MouseEventKind::Moved, 33, row);
+            let terminal = render_pane(&mut app, 34, 12);
+
+            let edge = ("▌".to_owned(), menu, Color::Reset, false);
+            assert_eq!(margins(&terminal, row)[1], edge, "{keys}");
+            assert_eq!(app.rounded().contains(&round(row, row)), is_row_lit);
         }
     }
 
     #[test]
-    fn a_preview_click_over_inspect_does_what_p_does() {
-        assert_click_matches_key(|| app_with_an_edit("<C-w>j<Space>"), Toggle::Preview, "P");
+    fn a_margin_belongs_to_the_row_beside_it() {
+        for (width, column) in [(34, 0), (34, 33), (120, 0)] {
+            let mut app = typed("");
+            render_pane(&mut app, width, 12);
+
+            pane_mouse_at(&mut app, MouseEventKind::Moved, column, 3);
+
+            assert_eq!(app.hovered_row(), Some(2), "column {column} of {width}");
+        }
     }
 
     #[test]
-    fn a_toggle_click_works_under_every_prompt_and_list_and_leaves_it_open() {
-        type IsOpen = fn(&App) -> bool;
-        let overlays: [(&str, IsOpen); 5] = [
-            ("?", App::is_help_open),
-            ("/", |app| app.search().prompt().is_open()),
-            ("g/", |app| app.grep().prompt().is_open()),
-            ("g/x<CR>", |app| app.grep().is_list_open()),
-            ("zi", |app| app.jump().is_some()),
-        ];
-        let toggles = [
-            (Toggle::Sort, "og"),
-            (Toggle::Folds, "zM"),
-            (Toggle::AutoCollapse, "zA"),
-            (Toggle::Preview, "P"),
-            (Toggle::Feed, "F"),
-            (Toggle::Details, "I"),
-        ];
+    fn a_page_beside_the_tree_leaves_each_its_margins() {
+        let mut app = app_with_glyphs(test_fs::fixture(), GlyphSet::Plain, "");
+        app.set_shades(&van_helsing_shades());
+        render_pane(&mut app, 100, 12);
+        press(&mut app, "7j<CR>");
 
-        for (opening_keys, is_open) in overlays {
-            for (toggle, key) in toggles {
-                let mut clicked = typed(opening_keys);
-                render_at(&mut clicked, 84);
-                click_toggle(&mut clicked, toggle);
+        let terminal = render_pane(&mut app, 100, 12);
 
-                assert!(is_open(&clicked), "{toggle:?} closed {opening_keys}");
-                assert_eq!(
-                    title_row(&render_at(&mut clicked, 84)),
-                    title_row(&render_at(&mut typed(key), 84)),
-                    "{toggle:?} under {opening_keys}"
+        let buffer = terminal.backend().buffer();
+        let cursor = (0..12).find(|&y| buffer[(0, y)].symbol() == "▐");
+        let y = cursor.expect("the cursor's row");
+        assert_eq!(buffer[(39, y)].symbol(), "▌");
+        assert_eq!(buffer[(40, y)].symbol(), app.glyphs().border.vertical_left);
+
+        pane_mouse_at(&mut app, MouseEventKind::Moved, 39, y);
+        assert_eq!(
+            app.hovered_row(),
+            Some(app.cursor()),
+            "the tree's right margin"
+        );
+        assert_eq!(buffer[(99, y)].symbol(), app.glyphs().border.vertical_right);
+    }
+
+    /// A round ground from row `first` to row `last` of a pane 34 columns wide.
+    pub(super) fn round(first: u16, last: u16) -> Rounded {
+        Rounded::rows(Rect::new(1, first, 32, last + 1 - first), Ground::Plain)
+    }
+
+    /// The round ground of a menu's picked item on row `y` of the same pane.
+    pub(super) fn pill(y: u16) -> Rounded {
+        Rounded {
+            cells: Rect::new(1, y, 32, 1),
+            sides: Sides::Flush,
+            outside: Ground::Menu,
+        }
+    }
+
+    /// The fixture app in a pane 34 columns wide, drawn before `keys` and after.
+    fn drawn(keys: &str) -> App {
+        let mut app = typed("");
+        app.set_shades(&van_helsing_shades());
+        render_pane(&mut app, 34, 16);
+        press(&mut app, keys);
+        render_pane(&mut app, 34, 16);
+        app
+    }
+
+    #[test]
+    fn the_cursors_row_and_the_pointers_beside_it_are_round_each_on_its_own() {
+        let mut app = drawn("");
+        assert_eq!(app.rounded(), [round(1, 1)]);
+
+        pane_mouse_at(&mut app, MouseEventKind::Moved, 20, 2);
+        render_pane(&mut app, 34, 16);
+
+        assert_eq!(app.rounded(), [round(1, 1), round(2, 2)]);
+    }
+
+    #[test]
+    fn a_row_keeps_its_ends_and_corners_in_every_frame_of_a_light() {
+        // One starts at the pane's left edge, and the other reaches its right one too.
+        let names = ["AGENTS.md", "a-file-name-longer-than-thirty-cells.txt"];
+        for (name, shades, (keys, ground)) in names
+            .into_iter()
+            .flat_map(|name| [van_helsing_shades(), alucard_shades()].map(|shades| (name, shades)))
+            .flat_map(|(name, shades)| {
+                [("", Ground::Band), ("m", Ground::Open)].map(|menu| (name, shades, menu))
+            })
+        {
+            let ground = Color::from(shades.colour(Ground::Plain, ground).unwrap());
+            let ends = ["▐", "▌"].map(|half| (half.to_owned(), ground, Color::Reset, false));
+            let mut app = app_with_glyphs(test_fs::fixture(), GlyphSet::Plain, "");
+            app.set_shades(&shades);
+            let touch = Followed::Activity(vec![Activity {
+                paths: vec![Path::new(test_fs::ROOT).join(name)],
+                at: test_fs::NOW_MS,
+                ..test_fs::activity("call_1", Kind::Write, Phase::Started)
+            }]);
+            for followed in [session(Some("ses_a")), touch] {
+                flow_for_event(
+                    &mut app,
+                    AppEvent::Followed(followed),
+                    &test_fs::fixture_fs(),
                 );
             }
+            let terminal = render_pane(&mut app, 34, 16);
+            let y = (0..16).find(|&y| row_text(&terminal, y).contains(&name[..9]));
+            let y = y.expect("the file's row");
+            press(&mut app, &format!("{}j{keys}", y - 1));
+
+            for ms in (0..2_000).step_by(33) {
+                let terminal = render_pane_after(&mut app, (34, 16), Duration::from_millis(ms));
+
+                let context = format!("{name} on {ground:?} at {ms} ms");
+                assert_eq!(margins(&terminal, y), ends, "{context}");
+                let on_row = |shape: &&Rounded| shape.cells.contains((1, y).into());
+                assert_eq!(app.rounded().iter().filter(on_row).count(), 1, "{context}");
+            }
         }
+    }
+
+    #[test]
+    fn marks_in_a_row_are_one_ground() {
+        let app = drawn("vjvjvj");
+
+        assert_eq!(app.rounded(), [round(1, 3), round(4, 4)]);
+    }
+
+    #[test]
+    fn a_menu_over_marks_leaves_what_shows_of_them_round() {
+        let app = drawn("vjvjvj2km");
+
+        assert_eq!(app.rounded(), [round(1, 1), round(2, 3), pill(3)]);
+    }
+
+    #[test]
+    fn a_row_and_its_peek_are_one_card() {
+        let mut app = drawn("7jl");
+        let job = app.take_preview_request().expect("a request");
+        let done = PreviewDone {
+            path: job.path,
+            kind: job.kind,
+            outcome: Outcome::Loaded(Arc::new(Content::Text {
+                lines: vec![Line::raw("one")],
+                truncated: None,
+            })),
+        };
+        flow_for_event(&mut app, AppEvent::Previewed(done), &test_fs::fixture_fs());
+
+        render_pane(&mut app, 34, 16);
+
+        assert_eq!(app.rounded(), [round(8, 10)]);
+    }
+
+    #[test]
+    fn a_corner_is_round_only_where_a_ground_ends() {
+        for (width, keys) in ["", "jm", "Gm", "vjvjvj2km", "?", "A<C-w>j"]
+            .into_iter()
+            .flat_map(|keys| [34, 90].map(|width| (width, keys)))
+        {
+            let mut app = app_with_glyphs(test_fs::fixture(), GlyphSet::Plain, "");
+            app.set_shades(&van_helsing_shades());
+            render_pane(&mut app, width, 24);
+            press(&mut app, keys);
+
+            let terminal = render_pane(&mut app, width, 24);
+
+            let buffer = terminal.backend().buffer();
+            assert!(!app.rounded().is_empty(), "{keys} at {width}");
+            for cells in app.rounded().iter().map(|ground| ground.cells) {
+                for y in [cells.y, cells.bottom() - 1] {
+                    let ends = [cells.x - 1, cells.right()].map(|x| buffer[(x, y)].symbol());
+                    assert_eq!(ends, ["▐", "▌"], "{keys} at {width}: {cells:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_pages_cursor_is_cut_from_its_own_lines_tint() {
+        let mut app = app_with_an_edit("d");
+        land_diff(&mut app, 3);
+        app.set_shades(&van_helsing_shades());
+        render_pane(&mut app, 34, 16);
+        press(&mut app, "j");
+
+        render_pane(&mut app, 34, 16);
+
+        let [cursor] = app.rounded() else {
+            panic!("{:?}", app.rounded())
+        };
+        assert_eq!((cursor.cells.height, cursor.outside), (1, Ground::Added));
+    }
+
+    #[test]
+    fn a_palette_covers_the_round_grounds_under_it() {
+        let app = drawn("?");
+
+        assert_eq!(app.rounded(), [round(2, 2)], "the sheet's own cursor");
     }
 
     /// The app on `config` with the `g/` palette full of hits.
@@ -2167,7 +1638,7 @@ mod tests {
         let mut jump = app_with_ten_folders(SPACING_ON);
         press(&mut jump, &"<Down>".repeat(9));
 
-        for (mut app, last) in [(help, " quit "), (jump, "/work/9")] {
+        for (mut app, last) in [(help, " quit "), (jump, " 9  /work ")] {
             let terminal = render_sized(&mut app, 60, 12);
 
             let bottom_row = row_text(&terminal, 10);
@@ -2178,7 +1649,7 @@ mod tests {
     #[test]
     fn a_spaced_grep_palette_scrolls_its_last_hit_to_above_the_notice() {
         let mut app = app_with_full_hits(SPACING_ON);
-        app.set_cursor_band(Some(van_helsing_band()));
+        app.set_shades(&van_helsing_shades());
         press(&mut app, "G");
 
         let terminal = render_sized(&mut app, 60, 12);
@@ -2192,20 +1663,42 @@ mod tests {
     fn a_spaced_grep_palette_four_rows_tall_shows_hits_above_its_notice() {
         let mut app = app_with_full_hits(SPACING_ON);
 
-        // The title row and the footer take the other two rows.
+        // The header and the footer take the other two rows.
         let terminal = render_sized(&mut app, 60, 6);
 
         let rows = [2, 3, 4].map(|y| row_text(&terminal, y));
-        assert!(rows[0].contains("README.md:1: x"), "{rows:?}");
-        assert!(rows[1].contains("README.md:1: x"), "{rows:?}");
+        assert!(rows[0].contains("README.md"), "{rows:?}");
+        assert!(rows[1].starts_with("  1  x"), "{rows:?}");
         assert!(rows[2].contains("only the first"), "{rows:?}");
+    }
+
+    #[test]
+    fn every_list_draws_in_a_pane_of_any_size() {
+        let typed = |keys: &str| {
+            let mut app = app_with_config(test_fs::fixture(), "");
+            press(&mut app, keys);
+            app
+        };
+        let draw_at_every_size = |mut app: App| {
+            for width in [1, 2, 3, 5, 8, 13, 21, 34] {
+                for height in 1..=8 {
+                    render_sized(&mut app, width, height);
+                }
+            }
+        };
+
+        for keys in ["?", "/readme", "g/readme"] {
+            draw_at_every_size(typed(keys));
+        }
+        draw_at_every_size(app_with_full_hits(""));
+        draw_at_every_size(app_with_ten_folders(""));
     }
 
     #[test]
     fn a_spaced_palettes_results_start_under_its_second_blank_row() {
         for (mut app, first) in [
-            (app_with_full_hits(SPACING_ON), "README.md:1: x"),
-            (app_with_ten_folders(SPACING_ON), "/work/0"),
+            (app_with_full_hits(SPACING_ON), "README.md"),
+            (app_with_ten_folders(SPACING_ON), " 0  /work "),
         ] {
             let terminal = render_sized(&mut app, 60, 12);
 
@@ -2217,7 +1710,7 @@ mod tests {
     }
 
     #[test]
-    fn a_palette_in_a_short_pane_leaves_the_title_row_and_takes_the_clicks_under_it() {
+    fn a_palette_in_a_short_pane_leaves_the_header_and_takes_the_clicks_under_it() {
         type Open = fn() -> App;
         let palettes: [(&str, Open); 3] = [
             ("?", || typed("?")),
@@ -2226,110 +1719,47 @@ mod tests {
         ];
 
         for (name, open) in palettes {
-            for height in 1..=12 {
+            for height in 2..=12 {
                 let mut app = open();
-                let title_without_palette = title_row(&render_sized(&mut typed(""), 60, height));
-
-                let title_with_palette = title_row(&render_sized(&mut app, 60, height));
+                let header = |app: &mut App| row_text(&render_sized(app, 60, height), 0);
 
                 assert_eq!(
-                    title_with_palette, title_without_palette,
+                    header(&mut app),
+                    header(&mut typed("")),
                     "{name} at {height}"
                 );
-                // The title row and the footer leave a palette nothing in a shorter pane.
+                // The header and the footer leave a palette nothing in a shorter pane.
                 if height < 3 {
                     continue;
                 }
-                for toggle in Toggle::ALL {
-                    let flow = click_under_toggle(&mut app, toggle, 1);
-                    assert_eq!(flow, Flow::Continue, "{name} at {height}, {toggle:?}");
-                }
+                let press = MouseEventKind::Down(MouseButton::Left);
+                let flow = mouse_at(&mut app, press, 20, 1);
+                assert_eq!(flow, Flow::Continue, "{name} at {height}");
             }
         }
     }
 
-    /// Has the agent read `docs/config.md`, which opens the folders above it.
-    fn auto_reveal(app: &mut App) {
+    /// Has the agent read `docs/config.md`, which opens the folders above it, then `README.md`.
+    pub(super) fn auto_reveal(app: &mut App) {
         let fs = test_fs::fixture_fs();
-        let touch = Followed::Activity(vec![Activity {
-            paths: vec![Path::new(test_fs::ROOT).join("docs/config.md")],
-            at: test_fs::NOW_MS - 500,
-            ..test_fs::activity("call_1", Kind::Read, Phase::Succeeded)
-        }]);
-        for followed in [session(Some("ses_a")), touch] {
+        let read = |file: &str, at| Activity {
+            paths: vec![Path::new(test_fs::ROOT).join(file)],
+            at,
+            ..test_fs::activity(file, Kind::Read, Phase::Succeeded)
+        };
+        let touches = Followed::Activity(vec![
+            read("docs/config.md", test_fs::NOW_MS - 500),
+            read("README.md", test_fs::NOW_MS - 400),
+        ]);
+        for followed in [session(Some("ses_a")), touches] {
             flow_for_event(app, AppEvent::Followed(followed), &fs);
         }
         app.advance(test_fs::now(), &fs);
     }
 
-    #[test]
-    fn the_folds_toggle_follows_an_auto_reveal_and_an_auto_collapse() {
-        let mut app = typed("zMzA");
-        let folds_glyph = |app: &mut App| title_row(&render_at(app, 84)).chars().nth(18);
-        assert_eq!(folds_glyph(&mut app), Some('+'));
-
-        auto_reveal(&mut app);
-        assert_eq!(folds_glyph(&mut app), Some('-'));
-
-        let fs = test_fs::fixture_fs();
-        app.advance(test_fs::now() + Duration::from_secs(60), &fs);
-        assert_eq!(folds_glyph(&mut app), Some('+'));
-    }
-
-    #[test]
-    fn a_narrow_header_keeps_a_wide_root_name_whole() {
-        let root = PathBuf::from("/work/日本語のプロジェクト名前です");
-        let tree = Tree::new(&root, SortOrder::default(), &MemFs::default()).unwrap();
-        let mut app = app(tree);
-        flow_for_event(
-            &mut app,
-            AppEvent::Followed(connected(TESTED_VERSION)),
-            &test_fs::fixture_fs(),
-        );
-
-        let terminal = render_at(&mut app, 64);
-
-        let text = terminal.backend().to_string();
-        let header = text.lines().next().unwrap();
-        assert!(header.contains("で"), "{header}");
-        assert!(!header.contains("connected"), "{header}");
-    }
-
-    #[test]
-    fn the_header_separator_comes_from_the_glyph_set() {
-        let connection = ConnectionState::Connected {
-            version: TESTED_VERSION.into(),
-        };
-        let separator = |set: GlyphSet| {
-            title_row_labels(set.glyphs(), None, Some(&connection))
-                .spans
-                .iter()
-                .map(|span| span.content.to_string())
-                .collect::<String>()
-                .contains(&format!("connected {} OpenCode", set.glyphs().separator))
-        };
-
-        assert_eq!(GlyphSet::Text.glyphs().separator, "-");
-        assert_eq!(GlyphSet::Plain.glyphs().separator, "\u{b7}");
-        assert!(
-            [GlyphSet::Nerd, GlyphSet::Plain, GlyphSet::Text]
-                .into_iter()
-                .all(separator)
-        );
-    }
-
-    #[test]
-    fn root_name_drops_c0_and_c1_control_characters() {
-        assert_eq!(
-            root_name(Path::new("/work/evil\u{1b}[2Jname")),
-            "evil[2Jname"
-        );
-        assert_eq!(root_name(Path::new("/work/evil\u{9b}2Jname")), "evil2Jname");
-    }
-
     /// The fixture app after a read that puts it in a repo on `head`. It tracks `origin/main` when
-    /// it has counts, so the snapshots also show that the row doesn't name an upstream by default.
-    fn in_repo(head: Head, ahead_behind: Option<(u64, u64)>, dirty: usize) -> App {
+    /// it has counts.
+    pub(super) fn in_repo(head: Head, ahead_behind: Option<(u64, u64)>, dirty: usize) -> App {
         let branch = Branch {
             head,
             upstream: ahead_behind.map(|_| "origin/main".into()),
@@ -2340,7 +1770,7 @@ mod tests {
     }
 
     /// The fixture app with `config`, after a read that puts it in a repo on `branch`.
-    fn on_branch(branch: Branch, config: &str) -> App {
+    pub(super) fn on_branch(branch: Branch, config: &str) -> App {
         let mut app = app_with_config(test_fs::fixture(), config);
         let read = GitRead {
             root: PathBuf::from(test_fs::ROOT),
@@ -2360,162 +1790,15 @@ mod tests {
         app
     }
 
-    #[test]
-    fn in_a_repo_a_feed_taller_than_the_pane_leaves_the_branch_and_a_tree_row() {
-        let mut app = in_repo(Head::Branch("main".into()), None, 0);
-        app.set_viewport(28);
-        press(&mut app, "20<C-w>+");
-
-        assert_branch_row_then(&mut app, ".git");
-    }
-
-    #[test]
-    fn in_a_repo_the_help_palette_sits_under_the_branch_row() {
-        let mut app = in_repo(Head::Branch("main".into()), None, 0);
-        press(&mut app, "?/fold");
-
-        assert_branch_row_then(&mut app, "/fold");
-    }
-
-    /// Asserts that `main`'s branch row shows, with `below` on the row under it.
-    #[track_caller]
-    fn assert_branch_row_then(app: &mut App, below: &str) {
-        let text = render(app).backend().to_string();
-
-        let rows: Vec<&str> = text.lines().collect();
-        assert!(rows[1].contains("main"), "{text}");
-        assert!(rows[2].contains(below), "{text}");
-    }
-
-    #[test]
-    fn branch_row_shows_ahead_behind_and_the_dirty_count() {
-        let mut app = in_repo(Head::Branch("main".into()), Some((2, 1)), 3);
-
-        insta::assert_snapshot!(render_at(&mut app, 60).backend());
-    }
-
-    #[test]
-    fn branch_row_shows_a_detached_head() {
-        let mut app = in_repo(Head::Detached("1a2b3c4".into()), None, 0);
-
-        insta::assert_snapshot!(render_at(&mut app, 60).backend());
-    }
-
-    #[test]
-    fn branch_row_shows_a_clean_branch_without_an_upstream() {
-        let mut app = in_repo(Head::Branch("feature/x\u{1b}[2J".into()), None, 0);
-
-        insta::assert_snapshot!(render_at(&mut app, 60).backend());
-    }
-
-    /// The fixture app on a changed `main`, following a session whose only call is a push.
-    fn in_repo_after_a_push(phase: Phase, reason: Option<&str>) -> App {
-        let mut app = in_repo(Head::Branch("main".into()), Some((2, 1)), 3);
-        follow_a_push(&mut app, phase, reason);
-        app
-    }
-
     /// Follows a session whose only call is a push.
-    fn follow_a_push(app: &mut App, phase: Phase, reason: Option<&str>) {
+    pub(super) fn follow_a_push(app: &mut App, phase: Phase, reason: Option<&str>) {
         for followed in [session(Some("ses_a")), git_push(phase, reason)] {
             flow_for_event(app, AppEvent::Followed(followed), &test_fs::fixture_fs());
         }
     }
 
-    /// The fixture app with `[branch_row] upstream` on, on a changed `main` that tracks
-    /// `upstream`.
-    fn naming_upstream(upstream: &str) -> App {
-        let branch = Branch {
-            head: Head::Branch("main".into()),
-            upstream: Some(upstream.into()),
-            ahead_behind: Some((2, 1)),
-            dirty: 3,
-        };
-        on_branch(branch, "[branch_row]\nupstream = true\n")
-    }
-
-    /// The trimmed branch row of `app`, drawn `width` columns wide.
-    fn branch_row_text(app: &mut App, width: u16) -> String {
-        row_text(&render_at(app, width), 1).trim_end().to_owned()
-    }
-
     #[test]
-    fn the_branch_row_names_the_upstream() {
-        let mut app = naming_upstream("origin/main");
-
-        insta::assert_snapshot!(render_at(&mut app, 60).backend());
-    }
-
-    /// The drawn screen can't show this: ratatui drops control characters as it draws.
-    #[test]
-    fn the_upstreams_name_is_inert() {
-        let app = naming_upstream("origin/\u{1b}[2Jmain");
-        let branch = &app.repo().unwrap().branch;
-
-        let line = branch_line(app.glyphs(), branch, app.shown_upstream());
-
-        assert_eq!(line.spans[1], Span::styled(" origin/[2Jmain", theme::MUTED));
-    }
-
-    #[test]
-    fn the_upstream_takes_the_branch_rows_room_before_the_git_call() {
-        let mut app = naming_upstream("origin/main");
-        follow_a_push(&mut app, Phase::Succeeded, None);
-
-        for (width, row) in [
-            (54, "git main origin/main ^2 v1 - 3 changed - pushed 2m ago"),
-            (53, "git main origin/main ^2 v1 - 3 changed"),
-            (38, "git main origin/main ^2 v1 - 3 changed"),
-            (37, "git main ^2 v1 - 3 changed"),
-        ] {
-            assert_eq!(branch_row_text(&mut app, width), row, "{width}");
-        }
-
-        let mut app = naming_upstream(&format!("origin/{}", "x".repeat(33)));
-        follow_a_push(&mut app, Phase::Succeeded, None);
-        assert_eq!(
-            branch_row_text(&mut app, 50),
-            "git main ^2 v1 - 3 changed - pushed 2m ago"
-        );
-    }
-
-    #[test]
-    fn the_branch_row_ends_with_the_newest_git_call() {
-        let mut app = in_repo_after_a_push(Phase::Succeeded, None);
-
-        insta::assert_snapshot!(render_at(&mut app, 60).backend());
-    }
-
-    #[test]
-    fn the_branch_row_shows_a_denied_push_in_red() {
-        let mut app = in_repo_after_a_push(Phase::Denied, Some("pushes need approval"));
-
-        let terminal = render_at(&mut app, 60);
-
-        let buffer = terminal.backend().buffer();
-        let branch_row = &buffer.content()[60..120];
-        let red: String = branch_row
-            .iter()
-            .filter(|cell| cell.style().fg == theme::ERROR.fg)
-            .map(ratatui::buffer::Cell::symbol)
-            .collect();
-        assert_eq!(red, "denied");
-        insta::assert_snapshot!(terminal.backend());
-    }
-
-    #[test]
-    fn a_narrow_branch_row_drops_the_git_call_whole() {
-        let mut app = in_repo_after_a_push(Phase::Succeeded, None);
-
-        assert_eq!(
-            branch_row_text(&mut app, 42),
-            "git main ^2 v1 - 3 changed - pushed 2m ago"
-        );
-        assert_eq!(branch_row_text(&mut app, 41), "git main ^2 v1 - 3 changed");
-    }
-
-    #[test]
-    fn outside_a_repo_the_branch_row_and_git_column_hide() {
+    fn outside_a_repo_the_git_column_hides() {
         let mut app = app(test_fs::fixture());
         let read = GitRead {
             root: PathBuf::from(test_fs::ROOT),
@@ -2524,10 +1807,5 @@ mod tests {
         flow_for_event(&mut app, AppEvent::GitRead(read), &test_fs::fixture_fs());
 
         insta::assert_snapshot!(render_at(&mut app, 60).backend());
-    }
-
-    #[test]
-    fn root_name_of_the_filesystem_root_is_a_slash() {
-        assert_eq!(root_name(Path::new("/")), "/");
     }
 }

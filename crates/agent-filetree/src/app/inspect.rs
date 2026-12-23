@@ -5,10 +5,12 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU16;
 
 use agent_filetree::preview::{Content, PreviewKind};
+use agent_filetree_core::Outcome;
 
 use super::App;
 use super::loader::Loader;
-use super::view::View;
+use super::page::{Body, Page, PageRow, Shape};
+use super::view::Direction;
 use crate::ui::shown_paths;
 
 /// Inspect's own state; whether it is open is the feed's mode.
@@ -18,10 +20,8 @@ pub(super) struct InspectState {
     call_id: Option<String>,
     /// Its first path's diff.
     pub(super) diff: Loader,
-    /// Where the column is scrolled to, which a diff landing leaves alone.
-    view: View,
-    /// The column's length as last drawn.
-    rows: usize,
+    /// The call's fields, with the diff under them.
+    pub(super) page: Page,
 }
 
 impl InspectState {
@@ -29,24 +29,17 @@ impl InspectState {
         Self {
             call_id: None,
             diff: Loader::new(PreviewKind::Diff, width),
-            view: View::new(),
-            rows: 0,
+            page: Page::new(),
         }
     }
 }
 
-/// What inspect draws under its details.
-#[derive(Debug)]
-pub enum InspectDiff<'a> {
-    /// The call named no file or folder.
-    NoPath,
-    /// The diff of `path`, which the rule names.
-    Of { path: &'a Path, body: DiffBody<'a> },
-}
-
-/// A path's diff, or why there is none.
+/// What the page of a feed line has under its fields: the diff of its call's first path, or why
+/// there is none.
 #[derive(Debug)]
 pub enum DiffBody<'a> {
+    /// The call named no file or folder, or was denied and never touched the one it named.
+    Absent,
     /// The tree doesn't reach the path, so its diff is never asked for.
     OutsideTree,
     /// Waiting on the worker, and on this pager once it is slow.
@@ -58,10 +51,10 @@ pub enum DiffBody<'a> {
 
 impl App {
     /// The diff inspect shows; `None` while inspect is closed.
-    pub fn inspect_diff(&self) -> Option<InspectDiff<'_>> {
+    pub fn inspect_diff(&self) -> Option<DiffBody<'_>> {
         self.inspected()?;
         let Some(path) = self.inspected_path() else {
-            return Some(InspectDiff::NoPath);
+            return Some(DiffBody::Absent);
         };
 
         // The loader catches up with the feed's cursor only in `follow_feed`.
@@ -76,35 +69,99 @@ impl App {
             }
         };
 
-        Some(InspectDiff::Of { path, body })
+        Some(body)
     }
 
-    /// The first file or folder the inspected call names.
+    /// The first file or folder the inspected call names; `None` for a denied call's.
     fn inspected_path(&self) -> Option<&Path> {
-        let line = self.inspected()?;
+        let line = self
+            .inspected()
+            .filter(|line| !matches!(line.outcome, Outcome::Denied { .. }))?;
         shown_paths(line, self.root()).next().map(PathBuf::as_path)
     }
 
-    /// The first row inspect shows of its column.
-    pub fn inspect_offset(&self) -> usize {
-        self.inspect.view.offset()
+    /// Whether git ignores the file or folder the page that shows is about.
+    pub fn is_page_ignored(&self) -> bool {
+        self.page_path()
+            .and_then(|path| self.row_of(path))
+            .is_some_and(|row| self.rows[row].dimmed)
     }
 
-    /// Records that inspect shows `height` of its column's `rows`, keeping its first row unless
-    /// the rows end sooner.
-    pub fn set_inspect_viewport(&mut self, height: usize, rows: usize) {
+    /// The file or folder the page that shows is about.
+    pub(super) fn page_path(&self) -> Option<&Path> {
+        if self.inspected().is_some() {
+            self.inspected_path()
+        } else {
+            self.shown_path()
+        }
+    }
+
+    /// Lays inspect's page out in a body `width` columns wide and `height` rows tall, the call's
+    /// fields taking `fields` rows.
+    pub fn lay_out_inspect(&mut self, width: u16, height: usize, fields: usize) {
+        let shape = Shape {
+            width,
+            fields,
+            is_committed: false,
+            has_next: false,
+        };
+        let shows_diff = match self.inspect_diff() {
+            Some(DiffBody::Absent) | None => None,
+            Some(body) => Some(matches!(body, DiffBody::Loaded(_))),
+        };
+
         let inspect = &mut self.inspect;
-        inspect.rows = rows;
-
-        // The view keeps its cursor on screen, and a cursor below the first row, which nothing
-        // draws here, would scroll a shrinking pane.
-        inspect.view.move_to(inspect.view.offset(), rows);
-        inspect.view.set_height(height, rows);
+        inspect.diff.set_width(width);
+        let body = match shows_diff {
+            Some(true) => Body::of(inspect.diff.content(), width),
+            Some(false) => Body::Notice,
+            None => Body::Empty,
+        };
+        inspect.page.lay_out(body, shape, height);
     }
 
-    /// Inspect's view and its column's length.
-    pub(super) fn inspect_view(&mut self) -> (&mut View, usize) {
-        (&mut self.inspect.view, self.inspect.rows)
+    /// Whether the page's cursor shows: anywhere on a file's page, and on the diff alone on a call's,
+    /// because no key acts on a field.
+    pub fn is_page_cursor_shown(&self) -> bool {
+        self.inspected().is_none() || self.page_cursor_rows().start >= self.first_diff_row()
+    }
+
+    /// The row of a call's page its diff starts on; past every row while it has none.
+    fn first_diff_row(&self) -> usize {
+        let rows = self.inspect.page.rows();
+        let first = rows.iter().position(|row| matches!(row, PageRow::Line(_)));
+
+        first.unwrap_or(usize::MAX)
+    }
+
+    /// Moves `count` rows from or onto the fields of a call's page: they scroll by until the diff's
+    /// first row shows, which takes the cursor. Says whether the move was one of those.
+    pub(super) fn move_by_fields(&mut self, direction: Direction, count: usize) -> bool {
+        if self.inspected().is_none() {
+            return false;
+        }
+
+        let first = self.first_diff_row();
+        let (view, len) = self.inspect.page.view_mut();
+        let into_diff = view.cursor().checked_sub(first);
+        match (direction, into_diff) {
+            (Direction::Down, None) => {
+                let end = view.offset() + view.height().get();
+                let hidden = first.saturating_add(1).saturating_sub(end);
+                view.scroll(Direction::Down, count.min(hidden), len);
+                if let Some(left) = count.checked_sub(hidden + 1) {
+                    view.move_to(first + left, len);
+                }
+            }
+            (Direction::Up, None) => view.scroll(Direction::Up, count, len),
+            (Direction::Up, Some(rows)) if count > rows => {
+                view.move_to(first.saturating_sub(1), len);
+                view.scroll(Direction::Up, count - rows - 1, len);
+            }
+            (Direction::Down | Direction::Up, Some(_)) => return false,
+        }
+
+        true
     }
 
     /// Points inspect's diff at the call under the feed's cursor, a new call showing from the
@@ -125,9 +182,10 @@ impl App {
             .map(Path::to_path_buf);
 
         if self.inspect.call_id.as_ref() != Some(&call_id) {
-            self.inspect.view.move_to(0, self.inspect.rows);
+            self.inspect.page = Page::new();
         }
         if self.inspect.call_id.replace(call_id).is_none() {
+            self.preview.waits_since = None;
             self.preview.loader.suspend();
         }
 
@@ -146,7 +204,6 @@ impl App {
 #[cfg(test)]
 mod tests {
     use std::assert_matches;
-    use std::num::NonZeroUsize;
 
     use agent_filetree::follow::Followed;
     use agent_filetree::git_status::GitRead;
@@ -156,7 +213,7 @@ mod tests {
 
     use super::*;
     use crate::app::feed::tests::{app_with, call, follow};
-    use crate::app::preview::tests::{cursor_path, diff_done, diff_request, done};
+    use crate::app::preview::tests::{cursor_path, diff_done, diff_request, done, size};
     use crate::app::tests::feed;
     use crate::app::{AppEvent, Flow, flow_for_event, flow_for_input};
     use crate::test_fs::{self, ROOT};
@@ -176,22 +233,11 @@ mod tests {
         app
     }
 
-    /// How many lines the diff inspect shows has; `None` while it shows none.
-    fn shown_lines(app: &App) -> Option<usize> {
+    /// How many changes the diff inspect shows has; `None` while it shows none.
+    fn shown_changes(app: &App) -> Option<usize> {
         match app.inspect_diff()? {
-            InspectDiff::Of {
-                body: DiffBody::Loaded(content),
-                ..
-            } => Some(content.line_count()),
+            DiffBody::Loaded(content) => Some(size(content)),
             _ => None,
-        }
-    }
-
-    /// The path inspect diffs, and what it draws for it.
-    fn shown_diff(app: &App) -> (&Path, DiffBody<'_>) {
-        match app.inspect_diff() {
-            Some(InspectDiff::Of { path, body }) => (path, body),
-            other => panic!("the inspected call should name a path: {other:?}"),
         }
     }
 
@@ -216,11 +262,10 @@ mod tests {
 
         assert_eq!(diff_request(&mut app), at("crates/core/lib.rs"));
         assert!(app.take_preview_request().is_none());
-        assert_eq!(shown_diff(&app).0, at("crates/core/lib.rs"));
     }
 
     #[test]
-    fn a_fast_move_cancels_the_last_lines_job_and_drops_its_result() {
+    fn opening_another_line_cancels_the_last_ones_job_and_drops_its_result() {
         let mut app = inspecting(vec![
             call("1", &["AGENTS.md"]),
             call("2", &["CLAUDE.md"]),
@@ -228,9 +273,9 @@ mod tests {
         ]);
         app.take_preview_request().expect("a request");
 
-        press(&mut app, "k");
+        press(&mut app, "hk<Space>");
         let superseded = app.take_preview_request().expect("a request");
-        press(&mut app, "k");
+        press(&mut app, "hk<Space>");
         let last = app.take_preview_request().expect("a request");
 
         assert_eq!(superseded.path, at("CLAUDE.md"));
@@ -239,10 +284,10 @@ mod tests {
             app.apply_preview(diff_done(superseded.path, 9)),
             Flow::Continue
         );
-        assert_eq!(shown_lines(&app), None);
+        assert_eq!(shown_changes(&app), None);
         assert!(!last.cancel.is_cancelled());
         assert_eq!(app.apply_preview(diff_done(last.path, 3)), Flow::Redraw);
-        assert_eq!(shown_lines(&app), Some(3));
+        assert_eq!(shown_changes(&app), Some(3));
     }
 
     #[test]
@@ -251,11 +296,12 @@ mod tests {
         let path = diff_request(&mut app);
         app.apply_preview(diff_done(path, 3));
 
-        press(&mut app, "k");
+        press(&mut app, "hk<Space>");
 
-        let (path, body) = shown_diff(&app);
-        assert_eq!(path, at("AGENTS.md"));
-        assert_matches!(body, DiffBody::Loading { drawing: None });
+        assert_matches!(
+            app.inspect_diff(),
+            Some(DiffBody::Loading { drawing: None })
+        );
     }
 
     #[test]
@@ -263,13 +309,24 @@ mod tests {
         let mut app = inspecting(vec![call("1", &["README.md"]), call("2", &[])]);
 
         assert!(app.take_preview_request().is_none());
-        assert_matches!(app.inspect_diff(), Some(InspectDiff::NoPath));
+        assert_matches!(app.inspect_diff(), Some(DiffBody::Absent));
 
-        press(&mut app, "k");
+        press(&mut app, "hk<Space>");
         let job = app.take_preview_request().expect("a request");
-        press(&mut app, "j");
+        press(&mut app, "hj<Space>");
         assert!(app.take_preview_request().is_none());
         assert!(job.cancel.is_cancelled());
+    }
+
+    #[test]
+    fn a_denied_call_asks_for_nothing() {
+        let mut app = inspecting(vec![Activity {
+            phase: Phase::Denied,
+            ..call("1", &["README.md"])
+        }]);
+
+        assert!(app.take_preview_request().is_none());
+        assert_matches!(app.inspect_diff(), Some(DiffBody::Absent));
     }
 
     #[test]
@@ -278,9 +335,7 @@ mod tests {
             let mut app = inspecting(vec![call("1", &[path])]);
 
             assert!(app.take_preview_request().is_none(), "{path}");
-            let (named, body) = shown_diff(&app);
-            assert_eq!(named, at(path));
-            assert_matches!(body, DiffBody::OutsideTree, "{path}");
+            assert_matches!(app.inspect_diff(), Some(DiffBody::OutsideTree), "{path}");
         }
     }
 
@@ -314,9 +369,9 @@ mod tests {
         assert_eq!(git_read(&mut app), Flow::Redraw);
         let job = app.take_preview_request().expect("a refresh");
         assert_eq!((&job.path, job.reading), (&path, Reading::Refresh));
-        assert_eq!(shown_lines(&app), Some(3));
+        assert_eq!(shown_changes(&app), Some(3));
         app.apply_preview(diff_done(path.clone(), 5));
-        assert_eq!(shown_lines(&app), Some(5));
+        assert_eq!(shown_changes(&app), Some(5));
 
         resize(&mut app);
         assert_eq!(diff_request(&mut app), path);
@@ -332,96 +387,132 @@ mod tests {
         assert!(app.take_preview_request().is_none());
 
         app.apply_preview(diff_done(path.clone(), 3));
-        assert_eq!(shown_lines(&app), Some(3));
+        assert_eq!(shown_changes(&app), Some(3));
         assert_eq!(diff_request(&mut app), path);
 
         app.apply_preview(diff_done(path, 5));
-        assert_eq!(shown_lines(&app), Some(5));
+        assert_eq!(shown_changes(&app), Some(5));
         assert!(app.take_preview_request().is_none());
     }
 
-    /// Follows the feed, then records a 10-row pane over a 50-row column, as a draw does.
+    /// Follows the feed, then lays the page out in 34 columns and 10 rows with 5 rows of fields, as
+    /// a draw does.
     fn draw(app: &mut App) {
         app.take_preview_request();
-        app.set_inspect_viewport(10, 50);
+        app.lay_out_inspect(34, 10, 5);
+    }
+
+    /// An app on the page of an edit of README.md, laid out over a diff of `changes`.
+    fn inspecting_changes(changes: usize) -> App {
+        let mut app = inspecting(vec![call("1", &["AGENTS.md"]), call("2", &["README.md"])]);
+        let path = diff_request(&mut app);
+        app.apply_preview(diff_done(path, changes));
+        draw(&mut app);
+        app
+    }
+
+    /// The page's cursor where it shows.
+    fn shown_cursor(app: &App) -> Option<usize> {
+        app.is_page_cursor_shown()
+            .then(|| app.page_cursor_rows().start)
     }
 
     #[test]
-    fn the_scroll_keys_scroll_inspect_and_leave_the_feeds_cursor() {
-        let mut app = inspecting(vec![call("1", &["AGENTS.md"]), call("2", &["README.md"])]);
-        draw(&mut app);
+    fn the_cursor_shows_on_the_diff_alone_and_leaves_the_feeds_cursor() {
+        let mut app = inspecting_changes(20);
         let cursor = app.feed_cursor();
+        assert_eq!(shown_cursor(&app), None);
 
-        for (keys, offset) in [
-            ("<C-e>", 1),
-            ("5<C-e>", 6),
-            ("<C-y>", 5),
-            ("<C-d>", 10),
-            ("<C-u>", 5),
-            ("7<C-d>", 12),
-            ("99<C-e>", 40),
-            ("99<C-y>", 0),
+        // The diff starts on row 7, under 5 fields, a blank row and its heading.
+        for (keys, page_cursor) in [
+            ("j", Some(7)),
+            ("4j", Some(11)),
+            ("4k", Some(7)),
+            ("k", None),
+            ("2j", Some(8)),
+            ("5k", None),
+            ("<C-d><C-d>", Some(16)),
+            ("gg", None),
+            // Each change is a line of the file ten after the last, under a heading of its own.
+            ("11gg", Some(11)),
+            ("1G", Some(8)),
+            ("gg", None),
+            ("G", Some(app.page_rows().len() - 1)),
         ] {
             press(&mut app, keys);
-            draw(&mut app);
-
-            assert_eq!(app.inspect_offset(), offset, "{keys}");
+            assert_eq!(shown_cursor(&app), page_cursor, "{keys}");
             assert_eq!(app.feed_cursor(), cursor, "{keys}");
         }
     }
 
     #[test]
-    fn moving_the_cursor_shows_the_next_call_from_the_top() {
-        for other in ["AGENTS.md", "README.md"] {
-            let mut app = inspecting(vec![call("1", &[other]), call("2", &["README.md"])]);
-            draw(&mut app);
-            press(&mut app, "5<C-e>");
-            draw(&mut app);
-            assert_eq!(app.inspect_offset(), 5, "{other}");
+    fn the_move_keys_scroll_fields_longer_than_the_page_from_the_top() {
+        let mut app = inspecting_changes(20);
+        // The diff starts on row 17, 8 rows under the last one that shows.
+        app.lay_out_inspect(34, 10, 15);
 
-            press(&mut app, "k");
-            draw(&mut app);
-
-            assert_eq!(app.inspect_offset(), 0, "{other}");
+        for (keys, offset, page_cursor) in [
+            ("j", 1, None),
+            ("k", 0, None),
+            ("8j", 8, None),
+            ("j", 8, Some(17)),
+            ("2k", 7, None),
+            ("gg", 0, None),
+            ("10j", 9, Some(18)),
+        ] {
+            press(&mut app, keys);
+            assert_eq!(
+                (app.page_offset(), shown_cursor(&app)),
+                (offset, page_cursor),
+                "{keys}"
+            );
         }
     }
 
     #[test]
-    fn a_new_record_and_a_refresh_keep_inspects_scroll() {
-        let started = Activity {
-            phase: Phase::Started,
-            ..call("1", &["README.md"])
-        };
-        let mut app = inspecting(vec![started]);
-        let path = diff_request(&mut app);
-        app.apply_preview(diff_done(path.clone(), 3));
-        draw(&mut app);
-        press(&mut app, "5<C-e>");
+    fn a_page_without_a_diff_scrolls_and_shows_no_cursor() {
+        let mut app = inspecting(vec![call("1", &[])]);
+        app.take_preview_request();
+        app.lay_out_inspect(34, 10, 15);
 
-        follow(
-            &mut app,
-            Followed::Activity(vec![call("1", &["README.md"])]),
-        );
-        draw(&mut app);
-        assert_eq!(app.inspect_offset(), 5);
-
-        git_read(&mut app);
-        draw(&mut app);
-        app.apply_preview(diff_done(path, 5));
-        draw(&mut app);
-        assert_eq!(app.inspect_offset(), 5);
+        for (keys, offset) in [("3j", 3), ("9j", 5), ("k", 4), ("G", 5)] {
+            press(&mut app, keys);
+            assert_eq!((app.page_offset(), shown_cursor(&app)), (offset, None));
+        }
     }
 
     #[test]
-    fn a_shorter_pane_keeps_inspects_first_row() {
-        let mut app = inspecting(vec![call("1", &["README.md"])]);
+    fn each_call_opens_at_its_top() {
+        for other in ["AGENTS.md", "README.md"] {
+            let mut app = inspecting(vec![call("1", &[other]), call("2", &["README.md"])]);
+            draw(&mut app);
+            press(&mut app, "5j");
+
+            press(&mut app, "hk<Space>");
+            draw(&mut app);
+
+            assert_eq!(app.page_cursor_rows().start, 0, "{other}");
+        }
+    }
+
+    #[test]
+    fn a_new_record_and_a_refresh_keep_the_pages_cursor() {
+        let mut app = inspecting_changes(3);
+        press(&mut app, "4j");
+
+        follow(
+            &mut app,
+            Followed::Activity(vec![call("3", &["CLAUDE.md"])]),
+        );
         draw(&mut app);
-        press(&mut app, "45<C-d>");
-        assert_eq!(app.inspect_offset(), 40);
+        assert_eq!(app.page_cursor_rows().start, 10);
 
-        app.set_inspect_viewport(4, 50);
-
-        assert_eq!(app.inspect_offset(), 40);
+        git_read(&mut app);
+        draw(&mut app);
+        app.apply_preview(diff_done(at("README.md"), 5));
+        draw(&mut app);
+        assert_eq!(app.page_cursor_rows().start, 10);
+        assert_eq!(shown_changes(&app), Some(5));
     }
 
     #[test]
@@ -439,11 +530,10 @@ mod tests {
     }
 
     #[test]
-    fn a_preview_left_loading_behind_inspect_loads_once_it_closes() {
+    fn a_peek_left_loading_behind_inspect_loads_once_it_closes() {
         let mut app = app_with(vec![call("1", &["README.md"])]);
-        press(&mut app, "7j");
+        press(&mut app, "7jl");
         let path = cursor_path(&app);
-        app.show_in_preview(path.clone(), NonZeroUsize::new(40));
         let left = app.take_preview_request().expect("a request");
 
         press(&mut app, "<C-w>j<Space>");
@@ -455,13 +545,13 @@ mod tests {
         assert_eq!((&again.path, again.kind), (&path, PreviewKind::File));
         assert!(!again.cancel.is_cancelled());
         app.apply_preview(done(path, 100));
-        assert_eq!(app.preview_cursor(), 39);
+        assert!(app.peek().is_some());
     }
 
     #[test]
     fn a_diff_left_behind_inspect_refreshes_once_it_closes() {
         let mut app = app_with(vec![call("1", &["README.md"])]);
-        press(&mut app, "7jd");
+        press(&mut app, "7jld");
         let path = diff_request(&mut app);
         app.apply_preview(diff_done(path.clone(), 3));
 
@@ -471,24 +561,24 @@ mod tests {
 
         let job = app.take_preview_request().expect("a refresh");
         assert_eq!((job.path, job.reading), (path, Reading::Refresh));
-        assert_eq!(app.preview_content().map(Content::line_count), Some(3));
+        assert_eq!(app.preview_content().map(size), Some(3));
         assert!(app.take_preview_request().is_none());
     }
 
     #[test]
     fn a_result_lands_only_where_its_path_shows() {
         let mut app = app_with(vec![call("1", &["README.md"])]);
-        press(&mut app, "7jd");
+        press(&mut app, "7jld");
         let previewed = diff_request(&mut app);
         press(&mut app, "<C-w>j<Space>");
         let inspected = diff_request(&mut app);
 
         app.apply_preview(diff_done(previewed, 5));
-        assert_eq!(shown_lines(&app), None);
-        assert_eq!(app.preview_content().map(Content::line_count), Some(5));
+        assert_eq!(shown_changes(&app), None);
+        assert_eq!(app.preview_content().map(size), Some(5));
 
         app.apply_preview(diff_done(inspected, 3));
-        assert_eq!(shown_lines(&app), Some(3));
-        assert_eq!(app.preview_content().map(Content::line_count), Some(5));
+        assert_eq!(shown_changes(&app), Some(3));
+        assert_eq!(app.preview_content().map(size), Some(5));
     }
 }

@@ -117,6 +117,34 @@ fn stops_at_200_and_says_there_are_more() {
 }
 
 #[test]
+fn the_first_200_are_the_first_by_path() {
+    let repo = fixture_repo();
+    let mut files: Vec<PathBuf> = (100..400)
+        .map(|n| repo.path().join(format!("{}/{n}.txt", n % 7)))
+        .collect();
+    for file in &files {
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "needle\n").unwrap();
+    }
+    files.sort();
+    let first: Vec<_> = files
+        .into_iter()
+        .take(LIMIT)
+        .map(|file| (file, 1))
+        .collect();
+
+    // grep has no option for an order.
+    let sorting = each_tool()
+        .into_iter()
+        .filter(|(tool, _)| *tool != Tool::Grep);
+    for (tool, path) in sorting {
+        let hits = grep(repo.path(), "needle", Syntax::Literal, &path);
+
+        assert_eq!(lines(&hits), first, "{tool:?}");
+    }
+}
+
+#[test]
 fn never_runs_the_query() {
     let queries = [
         "$(touch pwned)",

@@ -36,6 +36,7 @@ mkdir src
 printf '# Scratch\n' > README.md
 printf 'fn main() {\n    println!("hello");\n}\n' > src/main.rs
 printf 'first draft\n' > notes.txt
+printf 'root = true\n' > .editorconfig
 git add .
 git commit -m "Seed the scratch repo"
 git remote add origin ../remote.git
@@ -45,10 +46,10 @@ git push -u origin HEAD
 ## Open: auto-open, /filetree and the keybind
 
 1. Run `opencode` in the `repo` folder the setup made. Look for: the companion opens one
-   split, to the right about 35% wide, without focus, rooted at the repo. Its title row
-   shows the repo's name and six toggles. Where the split is about 56 columns or wider,
-   the row also shows `no session`, then the session's short id once you send your first
-   prompt, beside the connection and OpenCode's version.
+   split, to the right about 35% wide, without focus, rooted at the repo. Its top row
+   shows the repo's name and the branch, and the bottom right corner says
+   `OpenCode ready`, or `OpenCode`, the version and `untested` when it isn't 2.4.5. No
+   activity shows.
 2. Type `/filetree`. Look for: focus moves to the companion. Press `q` in the tree. Look
    for: the split closes and focus lands on OpenCode. Type `/filetree` again, and it
    opens, focused.
@@ -63,45 +64,61 @@ git push -u origin HEAD
    press `q`. Look for: the tree's split closes and focus lands on OpenCode, not on the
    shell. Close the shell split before going on.
 
+## The corner and the activity
+
+1. Ask: "Run `sleep 8` with your shell tool." Look for: after about two seconds, `sleep 8`
+   and its running time in the bottom right corner, beside a cyan icon, and both gone soon
+   after the command ends. Then ask: "Run `false` with your shell tool, then read
+   README.md." Look for: `false · exit 1`, its end in red, in the corner for five seconds.
+   Then ask for a one-line edit to two files and touch no key. Look for:
+   `2 files changed  w` in the corner once the turn ends, and a click on it taking the
+   cursor to one of them.
+2. In the companion, press `A`. Look for: the activity open below the tree, in no more
+   than a third of the pane, with a line for the command. Press `A` again, and it closes.
+   Click the icon in the corner, and it opens. Leave it open for the steps below.
+
 ## A subagent run
 
 Ask: "Use a subagent to read README.md and src/main.rs and summarise them." Look for:
 
-- the subagent's feed lines on one rail, labelled `subagent` on the first of them on
-  screen;
-- the feed's title rule showing `1 active` and the subagent's call count;
+- the subagent's feed lines on one rail, the one for src/main.rs with its folder;
+- the rule above the feed showing the subagent's type;
 - the files it reads shimmering.
 
 ## An agent search
 
 1. Ask: "Use your grep tool to search the src folder for println." Look for: the `src` row
-   rippling cyan while the search runs, then src/main.rs rippling, and a `searched src +1`
-   feed line.
+   shimmering cyan while the search runs, then src/main.rs shimmering, or `src` again if
+   it is closed, which it stays; and a feed line reading `src +1` after the search glyph.
 2. Ask: "Use your glob tool to find every Markdown file in the repo." Look for: no row
-   rippling until the search ends, a `searched glob` feed line while it runs, then
-   README.md rippling and the feed line reading `searched README.md`; `<CR>` on it reveals
-   README.md.
+   shimmering until the search ends, a `glob` feed line while it runs, then README.md
+   shimmering and the feed line reading `README.md`; `<CR>` on it reveals README.md.
 
 ## Edit, write and patch
 
-The `edit` and `write` tools show as `edited`, even for a new file. A patch that only adds
-a file shows as `created`, and a patch or shell `rm` that only removes one as `deleted`. A
-patch that touches several files draws one feed line, naming one of them.
+The `edit` and `write` tools show the edited glyph, a pencil, even for a new file. A patch
+that only adds a file shows the created glyph, and a patch or shell `rm` that only removes
+one shows the deleted glyph. A patch that touches several files draws one feed line,
+naming one of them.
 
 1. Ask the agent to change notes.txt and to create src/lib.rs, 60 lines long, with its
-   write tool. Look for: an `edited` line for each, and a badge on both files and both
-   names resting yellow.
-2. In the companion, press `<C-w>j`, move to the `edited` line for src/lib.rs with `j` and
-   `k`, and press `<Space>`. Look for: the call's details, then a
-   `── diff now · src/lib.rs ──` rule heading the file's current git diff.
-3. Press `<C-d>` until the diff ends, then scroll back up with the wheel over inspect.
-   Look for: the details and the diff scrolling together, the bottom border's count of the
-   rows below gone at the end, and the feed's cursor staying put. Press `<Esc>` twice to
-   return to the tree.
-4. Ask: "Delete notes.txt with rm." Look for: a `deleted` line, and notes.txt left as a
-   ghost row, its name red and struck through, with the deleted badge.
+   write tool. Look for: a feed line with a yellow pencil for each, the same pencil in
+   place of both files' icons, and both names resting yellow, with the lines added and
+   deleted at the right.
+2. In the companion, press `<C-w>j`, move to the line for src/lib.rs with `j` and `k`, and
+   press `<Space>`. Look for: a page over the tree with the call's details, the feed still
+   below it, no cursor on them, then `changes since the last commit` above the file's
+   current git diff.
+3. Press `j`. Look for: the cursor on the diff's first row. Press `<C-d>` until the diff
+   ends, then scroll back up with the wheel. Look for: the details and the diff scrolling
+   together, and the footer naming the line the cursor is on. Press `<Esc>`. Look for: the
+   feed again, its cursor where it was. Press `<Esc>` again to return to the tree.
+4. Ask: "Delete notes.txt with rm." Look for: a feed line with the deleted glyph, and
+   notes.txt left as a ghost row, its name red and struck through, with the deleted badge.
+   Look for the names from step 1 too: no longer yellow, though their pencils still are.
 5. With a model whose tools include `patch`, ask for a patch that only adds src/util.rs.
-   Look for: a `created` line, and src/util.rs badged.
+   Look for: a feed line with the created glyph, in green, and src/util.rs badged, with
+   the tree's cursor on it.
 6. Ask for one patch that changes both README.md and src/lib.rs. Look for: one feed line
    naming one of them with `+1`, and both files badged.
 7. In the same OpenCode session, press `ctrl+x`, then `b`, if the sidebar is hidden. Look
@@ -115,14 +132,15 @@ patch that touches several files draws one feed line, naming one of them.
 Ask: "Commit everything with the message 'Scratch changes', then push in a separate
 command." Look for:
 
-- a `committed` line, then a `pushed` line;
-- in the companion, `<C-w>j`, `k` up to the `committed` line, then `<Space>` on it,
-  opening inspect with the commit's SHA, when it started on your clock and how long it
-  took, `<Esc>` closing it, and a second `<Esc>` handing the keys back to the tree;
-- the branch row ending with the agent's last git call and its age, such as `pushed now`;
-- the footer, under the feed, showing no git call;
-- the ahead count leaving the branch row after the push;
-- the git status letters clearing.
+- a feed line reading `Scratch changes` after the commit glyph, then one for the push;
+- the committed files' names shimmering one after another from the top of the tree down;
+- in the companion, `<C-w>j`, `k` up to the commit's line, then `<Space>` on it, opening a
+  page with the commit's SHA, when it started on your clock and how long it took, `<Esc>`
+  closing it, and a second `<Esc>` handing the keys back to the tree;
+- with the pointer resting on the project's name, the row under the header ending with the
+  agent's last git call and its age, such as `pushed now`;
+- the ahead count, such as `⇡1`, leaving the header after the push;
+- the line counts and the header's `changed` count clearing.
 
 ## A guard denial
 
@@ -130,29 +148,31 @@ command." Look for:
    and `1 guarded` in the footer.
 2. Ask the agent to add a comment to the top of src/main.rs. If OpenCode asks to run a
    shell command on src/main.rs, reject it. Look for: the edit denied, the row flashing,
-   and a `denied` feed line with the guards plugin's reason.
-3. Press `x` again to unguard it.
+   and a feed line reading `main.rs  guarded`, the word in red.
+3. Press `A` to close the activity, and ask again. Look for: `main.rs · guarded` in the
+   corner. Press `A`, then `A` again. Look for: the corner no longer saying it.
+4. Press `x` again to unguard it, and `A` to open the activity.
 
 ## An edit outside the project
 
 1. Ask: "Use your write tool to create ../outside.txt, one line long." Allow it if
-   OpenCode asks. Look for: an `edited` feed line with an external-link icon before its
-   path, and `1 outside wrote outside the project` in the footer.
-2. Press `<C-w>j`. Look for: `wrote outside the project` gone, and `1 outside` still in
-   the footer. Press `O`. Look for: the line gone, and `1 outside edit hidden` in the
-   feed's title rule. Press `O` again. Look for: the line back. Press `<Esc>` to return to
-   the tree.
-3. Press `go`. Look for: a palette listing outside.txt by its absolute path. Press Enter.
-   Look for: the tree rooted at the folder above the repo, with the cursor on outside.txt.
+   OpenCode asks. Look for: a feed line with an external-link icon before `outside.txt`,
+   and `wrote outside the tree` in the footer.
+2. Press `<C-w>j`. Look for: `1 outside` in place of the message in the footer. Press `O`.
+   Look for: the line gone, and `1 outside edit hidden` in the rule above the feed. Press
+   `O` again. Look for: the line back. Press `<Esc>` to return to the tree.
+3. Press `go`. Look for: a palette listing outside.txt with its folder's absolute path.
+   Press Enter. Look for: the tree rooted at the folder above the repo, with the cursor on
+   outside.txt.
 4. Press `q`, then type `/filetree` in OpenCode to root the tree at the repo again. Expand
    `src` for the next steps.
 
 ## The agent's directory
 
-1. Leave the companion's keys and mouse alone for five seconds, with the preview hidden.
+1. Leave the companion's keys and mouse alone for five seconds, with no peek or page open.
    Ask, with the repo's own absolute path in place of `/path/to/repo`: "Run `ls` with your
    shell tool, with its workdir set to /path/to/repo/src." Look for: the tree rooted at
-   `src`, and `src` in the title row.
+   `src`, and `src` in the top row.
 2. Ask: "Run `ls` with your shell tool, without a workdir." Look for: the tree rooted at
    the repo again.
 3. Move focus to the companion and press `-`. Look for: the tree rooted at the folder
@@ -162,23 +182,24 @@ command." Look for:
 
 ## What the tree and the feed show
 
-1. In the tree, press `H`. Look for: the `.git` row gone, `src` still open, and
-   `dotfiles hidden` in the footer. Press `H` again. Look for: `.git` back, and
-   `dotfiles shown` in the footer.
+1. Look for: no `.git` row. In the tree, press `H`. Look for: the `.editorconfig` row
+   gone, `src` still open, and `dotfiles hidden` in the footer. Press `H` again. Look for:
+   `.editorconfig` back, and `dotfiles shown` in the footer.
 2. Press `q`. In `${XDG_CONFIG_HOME:-~/.config}/agent-filetree/config.toml`, set
-   `kinds = ["write"]` under `[activity]`, then type `/filetree` in OpenCode. Ask the
-   agent to read README.md, then to add a line to it. Look for: no feed line, read badge
-   or ripple for the read, then an `edited` feed line, an edited badge and a ripple for
-   the edit.
-3. Press `q` in the tree, put `kinds` back as it was, and type `/filetree` again. Look
-   for: the read's line in the feed. Expand `src` for the next steps.
+   `kinds = ["write"]` under `[activity]`, then type `/filetree` in OpenCode and press `A`
+   in the companion. Ask the agent to read README.md, then to add a line to it. Look for:
+   no feed line, read badge or shimmer for the read, then a feed line, an edited badge and
+   a shimmer for the edit.
+3. Press `q` in the tree, put `kinds` back as it was, type `/filetree` again and press
+   `A`. Look for: the read's line in the feed. Press `A` to close it, and expand `src` for
+   the next steps.
 
 ## Send to the agent
 
-1. Mark README.md and src/lib.rs with `v`, then press `a`. Look for: `context: 2 files` in
-   the footer, after about a second.
+1. Mark README.md and src/lib.rs with `v`, then press `a`. Look for: `2 in context` in the
+   footer, after about a second.
 2. Ask: "Which files did I attach?" Look for: the agent naming both.
-3. Press `A`. Look for: the context count leaving the footer.
+3. Press `gc`. Look for: the context count leaving the footer.
 4. Type `can you simplify` in OpenCode's prompt without sending it, and move focus back to
    the tree. Press `<Esc>` to clear the marks, then press `@` on src/main.rs. Look for:
    the prompt reading `can you simplify @src/main.rs`, not sent, and `j` still moving the
@@ -193,42 +214,97 @@ command." Look for:
 1. Ask: "Where is the main function? Answer with its file and line, written as file:line."
    Then press `gr` in the companion. Look for: a palette whose filter line ends in
    `named in replies`, listing src/main.rs with the line the agent gave.
-2. Press Enter. Look for: the palette closed, the cursor on src/main.rs, and the preview
-   open at that line. Press `P` to hide the preview.
+2. Press Enter. Look for: the palette closed, and src/main.rs open as a page at that line.
+   Press `h`. Look for: the tree, with the cursor on src/main.rs.
 
 ## Name and content search
 
-1. Press `/`, then `<C-r>`, type `\.rs$` and press Enter. Look for: the cursor on a `.rs`
-   file. `n` and `N` move between the `.rs` files.
-2. Press `g/`, type `println`, then press Enter. Look for: the hits, one per row, in a
-   palette over the tree. Move to a hit with `j` and press Enter. Look for: the palette
-   closed, the cursor on the hit's file, and the preview open at that line.
+1. Press `/`, then `<C-r>`, and type `\.rs$`. Look for: the cursor going to a `.rs` file
+   as you type, and the number of matches at the right end of the line. Press Enter. `n`
+   and `N` move between the `.rs` files. Press `/`, type `x`, then `<Esc>`. Look for: the
+   cursor back where it was.
+2. Press `g/`, type `println`, then press Enter. Look for: the tree staying under the
+   query line until the hits cover it, under the name of their file. Move to a hit with
+   `j` and press Enter. Look for: the palette closed, and the hit's file open as a page at
+   that line. Press `h` to return to the tree.
 
-## Preview and diff
+## Peek and page
 
-1. On README.md, press `l`. Look for: the preview. Press `P` to hide it, and again to show
-   it. Rest the pointer on the preview toggle, the fourth in the title row. Look for:
-   `hide the preview (P)` under it, and the toggle highlighted. Move the pointer off. Look
-   for: the tip gone. Click the toggle. Look for: the preview hiding, the toggle's glyph
-   changing, and the tip reading `show the preview (P)`. Move the pointer off. Look for:
-   the glyph dark grey, still readable. Click the toggle again and move off. Look for: the
-   preview back, and the glyph as it was.
-2. Ask the agent to add a line to README.md without committing it, then press `d` on
-   README.md. Look for: its git diff. `d` again returns to the file.
-3. Ask the agent to add a line to src/lib.rs without committing it, then press `d` on
-   `src`. Look for: the folder's diff. Press `d` again to leave it.
-4. Press `<Tab>`, then `<Tab>` again. Look for: the accent border moving between the tree
-   and the preview, and ending on the tree.
+1. Ask the agent to add a line to README.md without committing it, then press `l` on
+   README.md. Look for: a peek under its row, with the glyph and age of each call on the
+   file, the new line on a green ground, and `1 change` in its last row. `j` moves to the
+   next file, past the peek.
+2. Move back up and press `l` again. Look for: the file over the whole pane but the
+   footer, with its name, its line counts and its folder at the top. Press `d`. Look for:
+   the whole file. Press `d` again for the diff. Press `m`, then `<Esc>`. Look for: a menu
+   under the page's header, then the page on the same line. Press `h` twice. Look for: the
+   peek, then the tree where you left it.
+3. Press `<CR>` on README.md, move down a few lines and press `A`. Look for: the activity
+   below the page, which stays on its line, as the footer's left end says. Press `<C-w>j`,
+   then `<Space>`. Look for: the call's page in its place. Press `h` twice. Look for:
+   README.md's page again, then the keys back on it. Press `A`, then ask the agent for an
+   edit to another file. Look for: that file's name in the footer's corner while it runs.
+   Press `h`.
+4. Ask the agent to add a line to src/lib.rs without committing it, then press `]c` a few
+   times. Look for: a peek at each change in turn, in one file and then the next, and back
+   at the first after the last.
+5. Press `h` until only the tree shows. Press `P`, then `j` and `k` over a few files. Look
+   for: a peek that follows the cursor. Rest the pointer on the header. Look for: five
+   toggles in place of the branch. Rest it on the fourth. Look for: what a click does and
+   `P`, in the row below. Click it. Look for: the peek folding.
+6. Press `d` on `src`. Look for: a page of the folder's diff. Press `h`.
+7. Widen the pane to 110 columns and press `<CR>` on README.md. Look for: the page in a
+   frame beside the tree, drawn by your git pager if you have one. Press `<Tab>`, then
+   `j`. Look for: the frame's accent leaving with the keys, and the page following the
+   tree's cursor. Press `<Tab>`. Look for: the keys back on the page. Press `<Esc>` and
+   make the pane narrow again.
 
 ## Open in nvim
 
-1. On src/main.rs, press `e`. Look for: nvim opening the file in a Rex split below the
-   companion.
-2. Quit nvim. If the preview shows a diff, press `d` to return to the file. On
-   src/main.rs, press `l` to enter the preview, `j` to move to line 2, then press `e`.
-   Look for: nvim opening at line 2.
-3. Quit nvim. Press `<Tab>` to return to the tree, then on src/main.rs press `t`. Look
-   for: a shell in a split below, in the file's folder.
+1. On src/main.rs, press `e`. Look for: nvim opening the file in a pane that floats over
+   the window.
+2. Quit nvim. On src/main.rs, press `<CR>` to open its page, and `d` if the page shows a
+   diff. Press `j` to move to line 2, then press `e`. Look for: nvim opening at line 2.
+3. Quit nvim. Press `h` to return to the tree, then on src/main.rs press `t`. Look for: a
+   shell in a split below, in the file's folder.
+
+## The mouse
+
+1. Rest the pointer on a row. Look for: the row lit, more faintly than the cursor's, and
+   its age at the right when nothing else is there. Click `src`. Look for: it opening, or
+   closing. Drag over three rows. Look for: all three marked. Click the empty space below
+   the rows. Look for: the marks gone.
+2. Press `I`, then ask the agent for an edit it needs your permission for, and wait ten
+   seconds before you allow it. Look for: the file's row counting those seconds in cyan
+   where its age was, then `now`.
+3. Rest the pointer on `src`. Look for: a `⋮` at the row's right end, and its age two
+   cells further left. Click the `⋮`. Look for: a menu that names each action's key
+   growing out of the row, and `right-click or m opens it` in the footer. Click the `⋮`
+   again. Look for: the menu gone.
+4. Right-click README.md. Look for: its menu. Press `<Esc>`, then click the `⋮` of
+   README.md. Look for: its menu again, and nothing in the footer about other ways to open
+   it. Press `<Esc>`.
+5. Rest the pointer on the top row. Look for: five toggles in the branch's place. Rest it
+   on the first. Look for: `sort: name → git og` in the row below. Move the pointer off.
+   Look for: the branch back.
+
+## The look and the agent's pane
+
+1. On src/main.rs, press `<Space>`. Look for: the companion filling the window, the tree
+   where it was, and src/main.rs beside it. Move the cursor. Look for: the other file.
+   Press `<Space>`. Look for: every pane back as it was, and the file in view until then.
+2. On README.md, press `l` twice. Look for: a sign like a full-screen button at the end of
+   the peek's last row, then of the page's header. Move down a few lines and press `l`.
+   Look for: the companion filling the window, the keys on the page, on the same line, and
+   a matching sign at the end of the frame's title. Press `h`. Look for: every pane back,
+   and the page on that line. Press `h`, then click the sign on the peek. Look for: the
+   whole window again. Click the sign in the frame's title. Look for: the peek.
+3. Zoom the companion's pane in Rex yourself, then press `<Space>` twice. Look for: the
+   file beside the tree, then the tree alone with the pane still zoomed. Zoom out again.
+4. Press `ga`. Look for: the focus in OpenCode's pane.
+5. Press `?`. Look for: a sheet of keys in groups. Press `G`. Look for: the sheet
+   scrolling to its last row. Press `H`. Look for: the sheet closed, and `dotfiles hidden`
+   in the footer. Press `H` again.
 
 ## The installer
 
@@ -249,7 +325,7 @@ the release.
 
 ## Clean up
 
-1. Quit OpenCode, and close the nvim and shell splits.
+1. Quit OpenCode and nvim, and close the shell split.
 
 2. Set `autoOpen` back if you changed it.
 

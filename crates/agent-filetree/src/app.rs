@@ -2,92 +2,118 @@
 
 mod activity;
 mod agent_directory;
+mod cascade;
+mod changed;
 mod columns;
 mod context;
+mod corner;
 mod feed;
 mod folds;
 mod follow;
 mod git;
 mod grep;
 mod guard;
+pub(crate) mod hands;
 mod help;
 mod hidden;
+mod indent;
 mod insert_path;
 mod inspect;
 mod jump;
 mod launch;
 mod loader;
+mod look;
 mod marks;
-mod mouse;
+mod menu;
+pub(crate) mod mouse;
 mod navigate;
 mod outside;
+mod page;
 mod palette;
+mod peek;
 mod preview;
 mod prompt;
 mod prompted;
 mod references;
+mod row_lines;
 mod search;
 mod shimmer;
 mod sort;
+mod step;
 mod toggles;
 mod view;
+pub(crate) mod wrap;
 mod yank;
 
 pub use activity::{ActivitySection, ShownTouches};
+pub use cascade::Cascades;
+pub use changed::{FileToVisit, NEXT_CHANGED};
 pub use columns::{ColumnChoice, TreeSection};
-pub use feed::{FEED_ONLY, Feed};
+pub use corner::AgentState;
+pub use feed::{FEED_ONLY, Feed, TOGGLE_FEED};
 pub use git::{BranchRowSection, RepoView};
-pub use grep::Grep;
-pub use help::{Entry, FooterSection, Help};
-pub use inspect::{DiffBody, InspectDiff};
+pub use grep::{Grep, HitLine, HitList};
+pub use hands::{GO_TO_AGENT_FILE, epoch_millis};
+pub use help::{FooterSection, Help, SheetKey, SheetLine, SheetRow};
+pub use indent::Indent;
+pub use inspect::DiffBody;
 pub use jump::{Jump, Offer};
+pub use look::{Expander, GO_TO_AGENT, LOOK, LookAreas};
 pub use marks::{MAX_MARKS, Marks};
-pub use mouse::flow_for_mouse;
+pub use menu::{MENU, MenuButton};
+pub use mouse::{Target, flow_for_mouse};
 pub use outside::FeedFilter;
+pub use page::{Body, Gutter, PageRow, Part};
 pub use palette::PaletteSection;
+pub use peek::{PeekRow, Place};
 pub use preview::Region;
-pub use prompt::{Prompt, Query};
-pub use search::Search;
-pub use shimmer::{AutoCollapse, Shimmer, ripple_of};
+pub use prompt::{Prompt, Query, SEARCH_FOLDER, SEARCH_REGEX};
+pub use row_lines::{LineAt, RowLines};
+pub use search::{Search, is_searched};
+pub use shimmer::{AutoCollapse, Shimmer, shimmer_of};
 pub use toggles::Toggle;
+pub use view::Direction;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::io;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use agent_filetree::corners::Rounded;
 use agent_filetree::follow::{ConnectionState, Followed};
 use agent_filetree::git_status::GitRead;
 use agent_filetree::grep::Grepped;
 use agent_filetree::guards::{Change, GuardError, GuardToggle, Guards};
 use agent_filetree::keymap::{Action, Fired, Keymap, Pending};
-use agent_filetree::launch::Launch;
+use agent_filetree::launch::{Launch, Os};
 use agent_filetree::opencode::{ContextDone, ContextError, ContextJob};
 use agent_filetree::pane_paste::PasteError;
 use agent_filetree::preview::PreviewDone;
 use agent_filetree::recent::{Ranking, RecentJob};
+use agent_filetree::rex;
 use agent_filetree::search::Found;
-use agent_filetree::theme::{CursorBand, GlyphSet, Glyphs, SlotOverrides, TerminalColours, Theme};
+use agent_filetree::theme::{
+    GlyphSet, Glyphs, Ground, Shades, SlotOverrides, TerminalColours, Theme,
+};
 use agent_filetree::tree::{Fs, NodeId, Row, ScanDone, ScanJob, Tree};
 use agent_filetree::watch::Changes;
-use agent_filetree_core::Prompted;
+use agent_filetree_core::{Agent, Prompted};
 use crossterm::event::{Event, KeyEvent, KeyEventKind};
 use jiff::tz::TimeZone;
+use ratatui::layout::Rect;
 
 /// Leaves the companion.
 pub const QUIT: Action = Action {
     name: "quit",
     default_keys: &["q", "<C-c>", "<C-x>d"],
-    group: "General",
     description: "quit",
 };
-/// Opens the `?` palette.
+/// Opens the keys sheet.
 pub const HELP: Action = Action {
     name: "help",
     default_keys: &["?"],
-    group: "General",
     description: "show the keys",
 };
 /// The key actions this module performs.
@@ -119,15 +145,23 @@ pub struct App {
     /// what it deleted.
     rows: Vec<Row>,
     view: view::View,
+    /// The system it runs on, which decides what the row's menu offers.
+    os: Os,
     pending: Pending,
-    /// Some while the `?` palette is open.
+    /// Some while the keys sheet is open.
     help: Option<Help>,
     preview: preview::PreviewState,
     inspect: inspect::InspectState,
+    look: look::LookState,
+    /// What to ask of Rex next, oldest first.
+    rex_requests: Vec<rex::Request>,
     feed: feed::FeedState,
     search: Search,
     grep: Grep,
     jump: Option<jump::Jump>,
+    /// `None` while the row's menu is closed.
+    menu: Option<menu::Menu>,
+    menu_shortcuts: menu::Shortcuts,
     recent_jobs: Vec<RecentJob>,
     marks: Marks,
     notice: Option<Notice>,
@@ -136,23 +170,33 @@ pub struct App {
     glyphs: GlyphSet,
     /// The zone inspect's clock shows; UTC until main.rs reads the system's.
     time_zone: TimeZone,
-    /// `None` until the terminal reports its colours.
-    cursor_band: Option<CursorBand>,
+    /// The default until the terminal reports its colours.
+    shades: Shades,
+    pane_focus: PaneFocus,
+    focus_source: FocusSource,
     colour_reread: ColourReread,
+    colour_output: ColourOutput,
+    rounded: Vec<Rounded>,
     sections: Sections,
     launch: Option<Launch>,
     store: agent_filetree_core::Store,
     outside: outside::OutsideWrites,
     connection: Option<ConnectionState>,
+    /// The agent that has exited, until another session shows.
+    exited: Option<Agent>,
+    /// The call the corner last named, if any.
+    named: Option<corner::Named>,
     session: Option<Focused>,
     /// `None` while no session shows.
     agent_directory: Option<agent_directory::AgentDirectory>,
     /// The shown session's newest prompt that named files, until the next `App::advance`.
     prompted: Option<Prompted>,
     references: references::References,
-    git_requested: bool,
+    git_need: GitNeed,
     /// `Some` only while the root is in a repo.
     repo: Option<RepoView>,
+    /// What `App::main_checkout` returns while `repo` is `Some`.
+    main_checkout: Option<String>,
     context_job: Option<ContextJob>,
     /// The text to paste into the agent's prompt next.
     paste: Option<String>,
@@ -167,6 +211,8 @@ pub struct App {
     /// Rows denied edits flash, each until its own wall-clock end.
     flash: Vec<(PathBuf, SystemTime)>,
     shimmer: shimmer::ShimmerState,
+    cascades: Cascades,
+    hands: hands::Hands,
     /// What `I` flips; `App::columns` says which details show.
     details_shown: bool,
     quit_by_user: bool,
@@ -184,6 +230,81 @@ enum ColourReread {
     Requested,
 }
 
+/// Whether frames carry colours.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum ColourOutput {
+    #[default]
+    Colours,
+    /// `NO_COLOR` is set.
+    None,
+}
+
+/// Where the pane's focus is known from.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum FocusSource {
+    /// A guess, or what Rex said at start.
+    #[default]
+    Start,
+    /// The terminal, which reports every change.
+    Terminal,
+}
+
+/// Why git may have to be read again, the weaker reason first.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum GitNeed {
+    #[default]
+    None,
+    /// A call ended that may have changed what git reports.
+    CallEnded,
+    /// Something git reports changed, or the root did.
+    Read,
+}
+
+impl GitNeed {
+    /// Clears this and returns whether it was `need`.
+    fn take_if(&mut self, need: Self) -> bool {
+        let is_needed = *self == need;
+        if is_needed {
+            *self = Self::None;
+        }
+
+        is_needed
+    }
+}
+
+/// Whether keys reach the companion's pane or another one, such as the agent's.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum PaneFocus {
+    /// The terminal has yet to say, and may never.
+    #[default]
+    Unreported,
+    Focused,
+    Unfocused,
+}
+
+/// Where the keys go, to a row under a cursor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CursorState {
+    /// To the cursor.
+    Keys,
+    /// To the row's open menu.
+    MenuOpen,
+    /// To another region or pane.
+    Away,
+}
+
+impl CursorState {
+    /// What the row lies on: the fainter hover ground while the keys are away, so the cursor never
+    /// outshines the agent's work.
+    pub fn ground(self) -> Ground {
+        match self {
+            Self::Keys => Ground::Band,
+            Self::MenuOpen => Ground::Open,
+            Self::Away => Ground::Hover,
+        }
+    }
+}
+
 /// The focused session and the directory its relative paths resolve against.
 #[derive(Debug)]
 struct Focused {
@@ -195,21 +316,26 @@ impl App {
     pub fn new(mut tree: Tree, glyphs: GlyphSet, sections: Sections) -> Self {
         tree.set_name_filter(sections.tree.name_filter());
 
-        // The preview and inspect draw in one place, so their diffs share its width.
+        // A file's page and inspect's draw in one place, so their diffs share its width.
         let width = Arc::default();
         Self {
             rows: tree.visible_rows(),
             guards_request: Some(tree.root().to_path_buf()),
             tree,
             view: view::View::new(),
+            os: Os::HOST,
             pending: Pending::default(),
             help: None,
             preview: preview::PreviewState::new(Arc::clone(&width)),
             inspect: inspect::InspectState::new(width),
-            feed: feed::FeedState::new(sections.feed.height),
+            look: look::LookState::default(),
+            rex_requests: Vec::new(),
+            feed: feed::FeedState::new(&sections.feed),
             search: Search::default(),
             grep: Grep::default(),
             jump: None,
+            menu: None,
+            menu_shortcuts: menu::Shortcuts::default(),
             recent_jobs: Vec::new(),
             marks: Marks::default(),
             notice: None,
@@ -217,27 +343,36 @@ impl App {
             mouse: mouse::Mouse::default(),
             glyphs,
             time_zone: TimeZone::UTC,
-            cursor_band: None,
+            shades: Shades::default(),
+            pane_focus: PaneFocus::default(),
+            focus_source: FocusSource::default(),
             colour_reread: ColourReread::default(),
+            colour_output: ColourOutput::default(),
+            rounded: Vec::new(),
             shimmer: shimmer::ShimmerState::new(sections.auto_collapse.enabled),
+            cascades: Cascades::default(),
+            hands: hands::Hands::default(),
             sections,
             launch: None,
             store: agent_filetree_core::Store::default(),
             outside: outside::OutsideWrites::default(),
             connection: None,
+            exited: None,
+            named: None,
             session: None,
             agent_directory: None,
             prompted: None,
             references: references::References::default(),
-            git_requested: true,
+            git_need: GitNeed::Read,
             repo: None,
+            main_checkout: None,
             context_job: None,
             paste: None,
             guards: Err(GuardError::Unavailable),
             guard_toggle: None,
             attached_by_session: HashMap::new(),
             flash: Vec::new(),
-            details_shown: true,
+            details_shown: false,
             quit_by_user: false,
         }
     }
@@ -254,11 +389,23 @@ impl App {
 
     /// The root to read git status for, once per request.
     pub fn take_git_request(&mut self) -> Option<PathBuf> {
-        std::mem::take(&mut self.git_requested).then(|| self.root().to_path_buf())
+        self.git_need
+            .take_if(GitNeed::Read)
+            .then(|| self.root().to_path_buf())
     }
 
     fn request_git(&mut self) {
-        self.git_requested = true;
+        self.git_need = GitNeed::Read;
+    }
+
+    /// Notes that a call ended that may have changed what git reports.
+    fn expect_git_change(&mut self) {
+        self.git_need = self.git_need.max(GitNeed::CallEnded);
+    }
+
+    /// Whether such a call ended since the last read was asked for, once per call.
+    pub fn take_expected_git_change(&mut self) -> bool {
+        self.git_need.take_if(GitNeed::CallEnded)
     }
 
     /// The root's branch and line counts; `None` outside a repo or before the first read.
@@ -282,9 +429,10 @@ impl App {
         self.view.offset()
     }
 
-    /// Records how many rows the tree view shows, scrolling so the cursor stays on screen.
-    pub fn set_viewport(&mut self, rows: usize) {
-        self.view.set_height(rows, self.rows.len());
+    /// Records how many lines the tree view shows, scrolling so the cursor stays on screen.
+    pub fn set_viewport(&mut self, height: usize) {
+        self.view.set_height(height, self.tree_lines());
+        self.lay_out_peek();
     }
 
     pub fn glyphs(&self) -> &'static Glyphs {
@@ -299,13 +447,119 @@ impl App {
         self.time_zone = time_zone;
     }
 
-    /// What every cursor row and the hovered toggle draw on; `None` draws them in reverse video.
-    pub fn cursor_band(&self) -> Option<&CursorBand> {
-        self.cursor_band.as_ref()
+    /// The grounds and greys every view draws in.
+    pub fn shades(&self) -> Shades {
+        self.shades
     }
 
-    pub fn set_cursor_band(&mut self, cursor_band: Option<CursorBand>) {
-        self.cursor_band = cursor_band;
+    #[cfg(test)]
+    pub fn set_os(&mut self, os: Os) {
+        self.os = os;
+    }
+
+    pub fn set_shades(&mut self, shades: &Shades) {
+        self.shades = *shades;
+    }
+
+    /// The grounds the last frame drew that have round corners.
+    pub fn rounded(&self) -> &[Rounded] {
+        &self.rounded
+    }
+
+    /// Forgets the last frame's round grounds, for the next frame to record its own.
+    pub fn clear_rounded(&mut self) {
+        self.rounded.clear();
+    }
+
+    pub fn round(&mut self, ground: Rounded) {
+        self.rounded.push(ground);
+    }
+
+    /// Leaves of each round ground that something was just drawn over in `area` what shows above
+    /// and below it.
+    pub fn cover_rounded(&mut self, area: Rect) {
+        for ground in std::mem::take(&mut self.rounded) {
+            let cells = ground.cells;
+            let shown = if cells.intersects(area) {
+                [(cells.y, area.y), (area.bottom(), cells.bottom())]
+            } else {
+                [(cells.y, cells.bottom()), (0, 0)]
+            };
+            for (y, bottom) in shown.into_iter().filter(|(y, bottom)| y < bottom) {
+                let height = bottom - y;
+                let cells = Rect { y, height, ..cells };
+                self.rounded.push(Rounded { cells, ..ground });
+            }
+        }
+    }
+
+    pub fn colour_output(&self) -> ColourOutput {
+        self.colour_output
+    }
+
+    pub fn set_colour_output(&mut self, colour_output: ColourOutput) {
+        self.colour_output = colour_output;
+    }
+
+    /// The cursor of whatever has the pane's keys, which are away while the pane is known to be out
+    /// of focus.
+    fn cursor_state(&self) -> CursorState {
+        match self.pane_focus {
+            PaneFocus::Unreported | PaneFocus::Focused => CursorState::Keys,
+            PaneFocus::Unfocused => CursorState::Away,
+        }
+    }
+
+    /// What the row of that cursor lies on.
+    pub fn cursor_ground(&self) -> Ground {
+        self.cursor_state().ground()
+    }
+
+    /// The tree's cursor, whose keys are away while the feed, the page or a palette has them,
+    /// unless a press is on its row.
+    pub fn tree_cursor_state(&self) -> CursorState {
+        if self.menu.is_some() {
+            return CursorState::MenuOpen;
+        }
+
+        let has_keys = !self.is_palette_shown()
+            && !self.is_feed_active()
+            && self.active_region() == Region::Tree;
+        if has_keys || self.is_row_pressed() {
+            self.cursor_state()
+        } else {
+            CursorState::Away
+        }
+    }
+
+    /// The feed's cursor, whose keys are away while the page of its call has them.
+    pub fn feed_cursor_state(&self) -> CursorState {
+        if self.inspected().is_some() {
+            CursorState::Away
+        } else {
+            self.cursor_state()
+        }
+    }
+
+    /// What the page cursor's row lies on: the fainter ground while the feed under it has the keys.
+    pub fn page_cursor_ground(&self) -> Ground {
+        if self.are_keys_on_feed_lines() {
+            Ground::Hover
+        } else {
+            self.cursor_ground()
+        }
+    }
+
+    /// Records where keys go, redrawing when that changes the cursor's row.
+    fn set_pane_focus(&mut self, pane_focus: PaneFocus) -> Flow {
+        let before = self.cursor_ground();
+        self.pane_focus = pane_focus;
+
+        if self.cursor_ground() == before {
+            Flow::Continue
+        } else {
+            Flow::Redraw
+        }
     }
 
     /// `[theme.palette]`, which recolours every drawn frame.
@@ -313,19 +567,19 @@ impl App {
         &self.sections.theme.palette
     }
 
-    /// The cursor band for a terminal that reports `colours`, under `[theme.palette]`.
-    pub fn band_for(&self, colours: &TerminalColours) -> CursorBand {
-        CursorBand::new(&self.slot_overrides().over(colours))
+    /// The grounds and greys for a terminal that reports `colours`, under `[theme.palette]`.
+    pub fn shades_for(&self, colours: &TerminalColours) -> Shades {
+        Shades::new(&self.slot_overrides().over(colours))
     }
 
-    /// Moves the cursor band to `colours`, redrawing only when that changes it.
+    /// Moves the grounds and greys to `colours`, redrawing only when that changes them.
     fn recolour(&mut self, colours: &TerminalColours) -> Flow {
-        let band = Some(self.band_for(colours));
-        if self.cursor_band == band {
+        let shades = self.shades_for(colours);
+        if self.shades == shades {
             return Flow::Continue;
         }
 
-        self.cursor_band = band;
+        self.shades = shades;
         Flow::Redraw
     }
 
@@ -344,8 +598,19 @@ impl App {
         requested
     }
 
+    /// Whether to keep asking for the colours: no focus gain will, and no key can cross the
+    /// replies.
+    pub fn polls_colours(&self) -> bool {
+        self.colour_reread != ColourReread::Never && self.is_focus_elsewhere()
+    }
+
+    /// Whether the terminal said that another pane has the keys.
+    pub fn is_focus_elsewhere(&self) -> bool {
+        self.pane_focus == PaneFocus::Unfocused
+    }
+
     /// Queues a request for the terminal's colours, unless re-reading is off.
-    fn request_colours(&mut self) {
+    pub fn request_colours(&mut self) {
         if self.colour_reread == ColourReread::OnFocus {
             self.colour_reread = ColourReread::Requested;
         }
@@ -355,9 +620,9 @@ impl App {
         self.help.is_some()
     }
 
-    /// Whether the `?` palette, the `g/` palette or the jump picker is open.
+    /// Whether the keys sheet, the `g/` palette, the jump picker or the menu is open.
     pub fn is_palette_open(&self) -> bool {
-        self.is_help_open() || self.grep.is_active() || self.jump.is_some()
+        self.is_help_open() || self.grep.is_active() || self.jump.is_some() || self.menu.is_some()
     }
 
     pub fn keymap(&self) -> &Keymap {
@@ -374,51 +639,76 @@ impl App {
         self.notice
     }
 
-    /// The followed agent's connection state; `None` before the first one arrives.
-    pub fn connection(&self) -> Option<&ConnectionState> {
-        self.connection.as_ref()
-    }
-
     /// The followed session's id; `None` on the agent's home screen.
     pub fn session(&self) -> Option<&str> {
         self.session.as_ref().map(|s| s.id.as_str())
     }
 
-    /// The scans the Size and Lines columns wait on; none when `[tree] columns` allows neither.
+    /// The scans the Size and Lines columns wait on; none while neither shows, because a scan
+    /// reads every file below its folder.
     pub fn take_scan_requests(&mut self) -> Vec<ScanJob> {
-        if !self.allows(ColumnChoice::Size) && !self.allows(ColumnChoice::Lines) {
+        let shown = self.columns();
+        if !shown.contains(&ColumnChoice::Size) && !shown.contains(&ColumnChoice::Lines) {
             return Vec::new();
         }
 
         self.tree.take_scan_requests()
     }
 
-    /// Whether a row shimmers or a denied edit flashes at `now`, which is what arms the frame
-    /// tick.
+    /// Whether a row shimmers, a denied edit flashes or a menu opens at `now`, which is what arms
+    /// the frame tick.
     pub fn is_animating(&self, now: SystemTime) -> bool {
-        self.any_lit(now) || !self.flashed(now).is_empty()
+        self.any_lit(now) || !self.flashed(now).is_empty() || self.is_menu_opening(now)
     }
 
     /// How long until the loop must turn without being asked: for the next folder due to close,
-    /// or for the tree's due move to the agent's directory; `None` while neither waits.
+    /// the tree's due move to the agent's directory, the agent's next file, the end of a
+    /// resting pointer's hover, a change in what the corner or a running call's row says, or a page
+    /// saying that it is loading; `None` while none waits.
     pub fn next_wake(&self, now: SystemTime) -> Option<Duration> {
-        [self.next_collapse(now), self.next_agent_move(now)]
-            .into_iter()
-            .flatten()
-            .min()
+        [
+            self.next_collapse(now),
+            self.next_agent_move(now),
+            self.next_follow(now),
+            self.next_hover_end(now),
+            self.next_agent_change(now),
+            self.next_running_count(now),
+            self.next_slow_page(now),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     fn perform(&mut self, action: &Action, count: Option<NonZeroUsize>, fs: &impl Fs) -> Flow {
+        // Before the rest, because an open look or page takes the keys that would close or quit.
+        if let Some(flow) = look::perform(self, action) {
+            return flow;
+        }
+        if self.active_region() == Region::Page
+            && [&navigate::CLOSE_NODE, &marks::CLEAR_MARKS, &QUIT].contains(&action)
+        {
+            self.leave_page();
+            return Flow::Redraw;
+        }
+        if self.is_page_covering() && shows_in_tree(action) {
+            self.close_inspect();
+            self.leave_page();
+        }
+
         if action == &QUIT {
             self.quit_by_user = true;
             return Flow::Quit;
         }
         if action == &HELP {
-            self.help = Some(Help::new(&self.sections.keymap));
+            self.help = Some(Help::new(&self.sections.keymap, self.glyphs().enter));
             return Flow::Redraw;
         }
         navigate::perform(self, action, count, fs)
             .or_else(|| agent_directory::perform(self, action, fs))
+            .or_else(|| hands::perform(self, action))
+            .or_else(|| changed::perform(self, action, count, fs))
+            .or_else(|| menu::perform(self, action))
             .or_else(|| launch::perform(self, action))
             .or_else(|| jump::perform(self, action))
             .or_else(|| folds::perform(self, action, fs))
@@ -429,7 +719,7 @@ impl App {
             .or_else(|| preview::perform(self, action))
             .or_else(|| search::perform(self, action, count, fs))
             .or_else(|| grep::perform(self, action))
-            .or_else(|| prompt::perform(action))
+            .or_else(|| prompt::perform(self, action))
             .or_else(|| marks::perform(self, action, count))
             .or_else(|| yank::perform(self, action))
             .or_else(|| feed::perform(self, action, count))
@@ -447,6 +737,24 @@ impl App {
         self.rows.get(row).map(|r| self.tree.path(r.id))
     }
 
+    /// The folder that holds the cursor's row, while that row is on screen and the folder's own has
+    /// scrolled off the top; `None` in the root, which has no row.
+    pub fn folder_above(&self) -> Option<PathBuf> {
+        let lines = self.tree_lines();
+        let top = self.offset();
+        let cursor = self.cursor();
+        if !(top..top + self.view.height().get()).contains(&lines.line_of(cursor)) {
+            return None;
+        }
+
+        let depth = self.rows.get(cursor)?.depth;
+        let folder = self.rows[..cursor]
+            .iter()
+            .rposition(|row| row.depth < depth)?;
+
+        (lines.line_of(folder) < top).then(|| self.tree.path(self.rows[folder].id))
+    }
+
     /// The marked paths, or the cursor row's when nothing is marked.
     fn picked_paths(&self) -> Vec<PathBuf> {
         if self.marks.is_empty() {
@@ -458,8 +766,16 @@ impl App {
 
     /// Refreshes `rows` from the tree and the shown family's deleted files whose badges
     /// `[activity] kinds` shows, puts the cursor on `keep` or its nearest visible ancestor, and
-    /// scrolls it into view; otherwise the cursor keeps its index, clamped to the rows.
+    /// scrolls it into view; otherwise the cursor keeps its index, clamped to the rows. When the
+    /// cursor stays on its node, the row under the pointer stays there instead, and a view the
+    /// wheel scrolled stays where it is.
     fn refresh_rows(&mut self, keep: Option<NodeId>) {
+        let moves_cursor = keep.is_some() && keep != self.cursor_node();
+        let lines = self.tree_lines();
+        let pointed = self
+            .row_under_pointer()
+            .map(|row| (self.rows[row].id, lines.line_of(row) - self.offset()));
+
         let deleted = self.store.shown().into_iter().flat_map(|family| {
             family
                 .badges
@@ -474,11 +790,23 @@ impl App {
                 .map(|(path, _)| path.as_path())
         });
         self.rows = self.tree.rows_with_ghosts(deleted);
+        self.search.note_rows(&self.tree, &self.rows);
 
         let row = std::iter::successors(keep, |&id| self.tree.parent(id))
             .find_map(|id| self.rows.iter().position(|row| row.id == id))
             .unwrap_or(self.view.cursor());
-        self.view.move_to(row, self.rows.len());
+        let lines = self.tree_lines();
+        if moves_cursor {
+            self.view.move_to(row, lines);
+        } else {
+            self.view.keep(row, lines);
+            if let Some((id, line)) = pointed
+                && let Some(row) = self.rows.iter().position(|row| row.id == id)
+            {
+                self.view.hold(row, line, lines);
+            }
+        }
+        self.close_stale_menu();
     }
 
     /// Expands `id`, logging a listing error.
@@ -496,22 +824,39 @@ impl App {
         }
     }
 
-    /// Lists again each changed folder whose listing shows — every shown folder after a rescan —
-    /// and redraws when a listing changed, keeping the cursor on its node or, if that went, its
-    /// nearest visible ancestor. A git signal, a named folder or a changed listing asks for a git
-    /// read.
-    fn apply_changes(&mut self, changes: Changes, fs: &impl Fs) -> Flow {
-        let names_folder = !changes.folders.is_empty();
+    /// Lists again each folder holding a changed path — every shown folder after a rescan — and
+    /// redraws when a listing changed. A git signal, or a path or a listing that changed and that
+    /// git does not ignore, asks for a git read.
+    fn apply_changes(&mut self, changes: &Changes, fs: &impl Fs) -> Flow {
         let folders = if changes.rescan {
             self.tree.shown_folders()
         } else {
-            changes.folders
+            changes.folders()
         };
+        let relisted = self.relist(&folders, fs);
+
+        let paths = changes.paths.iter().map(PathBuf::as_path);
+        let is_seen_by_git = |path| !self.tree.is_ignored(path);
+        if changes.git || paths.chain(relisted.iter().copied()).any(is_seen_by_git) {
+            self.request_git();
+        }
+
+        if relisted.is_empty() {
+            Flow::Continue
+        } else {
+            Flow::Redraw
+        }
+    }
+
+    /// Lists again each of `folders` whose listing shows and returns those that changed, keeping
+    /// the cursor on its node or, if that went, its nearest visible ancestor.
+    fn relist<'a>(&mut self, folders: &'a BTreeSet<PathBuf>, fs: &impl Fs) -> Vec<&'a Path> {
         let keep = self.cursor_node();
-        let mut relisted = false;
-        for folder in &folders {
+        let mut relisted = Vec::new();
+        for folder in folders {
             match self.tree.relist(folder, fs) {
-                Ok(listed) => relisted |= listed,
+                Ok(true) => relisted.push(folder.as_path()),
+                Ok(false) => {}
                 // A folder deleted with its parent's event still to come.
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {
                     tracing::debug!(path = %folder.display(), "a changed folder went");
@@ -522,14 +867,12 @@ impl App {
             }
         }
 
-        if changes.git || names_folder || relisted {
-            self.request_git();
+        if !relisted.is_empty() {
+            self.refresh_rows(keep);
+            self.end_look_at_gone_file();
         }
-        if !relisted {
-            return Flow::Continue;
-        }
-        self.refresh_rows(keep);
-        Flow::Redraw
+
+        relisted
     }
 }
 
@@ -548,6 +891,8 @@ pub enum Notice {
     PasteFailed(PasteError),
     /// A toggle guarded or unguarded paths.
     GuardsChanged(Change),
+    /// The agent touched no file the tree has a row for.
+    NoAgentFile,
     /// Nothing picked maps to a guard entry.
     NothingToGuard,
     /// Guards could not be changed.
@@ -562,6 +907,16 @@ pub enum Notice {
     HiddenName,
     /// The shown family wrote its first file outside its project.
     WroteOutside,
+    /// There is no agent's pane to go to.
+    NoAgentPane,
+    /// Rex did not open the editor's floating pane.
+    FloatFailed,
+    /// `zi` has no folder to offer.
+    NoRecentFolders,
+    /// `go` has no file to offer.
+    NoOutsideEdits,
+    /// `gr` has no line to offer.
+    NoNamedLines,
 }
 
 /// What the loop hears besides terminal input.
@@ -593,6 +948,8 @@ pub enum AppEvent {
     PasteFailed(PasteError),
     /// The terminal reported its colours.
     TerminalColours(TerminalColours),
+    /// Rex answered a request.
+    Rex(rex::News),
 }
 
 /// What the loop does after one input, event or frame tick.
@@ -606,26 +963,35 @@ pub enum Flow {
     Quit,
 }
 
-/// A key press clears the hovered toggle's tip and the notice, and goes to `flow_for_key`; losing
-/// focus clears the tip alone; gaining it requests the terminal's colours, once
-/// `App::reread_colours_on_focus` turned that on; a resize redraws, asking again for a shown diff
-/// its pager drew to the old width; anything else, mouse events included (the loop sends those
-/// to `flow_for_mouse`), is ignored.
+/// A key press clears the hover and the notice, and goes to `flow_for_key`; losing focus clears
+/// the hover, dims the cursor and hands it back to the agent; gaining it lights the cursor and
+/// requests the terminal's colours, once `App::reread_colours_on_focus` turned that on; a resize
+/// redraws, asking again for a shown diff its pager drew to the old width, and opens or closes
+/// the look the new width is for; anything else, mouse events included (the loop sends those to
+/// `flow_for_mouse`), is ignored.
 pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
     match input {
         Event::Key(key) if key.kind == KeyEventKind::Press => {
-            let tip_flow = app.move_pointer(None);
+            let hint_flow = app.move_pointer(None);
             match clearing_notice(app, |app| flow_for_key(app, key, fs)) {
-                Flow::Continue => tip_flow,
+                Flow::Continue => hint_flow,
                 flow => flow,
             }
         }
-        Event::FocusLost => app.move_pointer(None),
-        Event::FocusGained => {
-            app.request_colours();
-            Flow::Continue
+        Event::FocusLost => {
+            app.focus_source = FocusSource::Terminal;
+            app.move_pointer(None);
+            app.hand_back();
+            app.set_pane_focus(PaneFocus::Unfocused)
         }
-        Event::Resize(..) => {
+        Event::FocusGained => {
+            app.focus_source = FocusSource::Terminal;
+            app.request_colours();
+            app.unzoom_again();
+            app.set_pane_focus(PaneFocus::Focused)
+        }
+        &Event::Resize(columns, _) => {
+            app.resize_look(columns);
             app.refresh_diff();
             Flow::Redraw
         }
@@ -633,21 +999,24 @@ pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
     }
 }
 
-/// While the `?` palette is open, it takes the press; while the name search's prompt is open,
-/// the press edits it; while the `g/` palette or the jump picker is open, that takes it;
-/// otherwise it goes through the keymap to [`dispatch`].
+/// While the keys sheet is open, it takes the press; while the name search's prompt is open,
+/// the press edits it; while the `g/` palette, the jump picker or a row's menu is open, that
+/// takes it; otherwise it goes through the keymap to [`dispatch`].
 fn flow_for_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     if app.is_help_open() {
         return help::type_key(app, key, fs);
     }
     if app.search.prompt().is_open() {
-        return search::type_key(app, key, fs);
+        return search::type_key(app, key);
     }
     if app.grep.is_active() {
         return grep::type_key(app, key, fs);
     }
     if app.jump.is_some() {
         return jump::type_key(app, key, fs);
+    }
+    if app.menu.is_some() {
+        return menu::type_key(app, key, fs);
     }
 
     let fired = if app.is_feed_active() {
@@ -659,8 +1028,40 @@ fn flow_for_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     fired.map_or(Flow::Continue, |fired| dispatch(app, &fired, fs))
 }
 
-/// Performs `fired` as whatever holds the keys does: the feed, else the tree and the preview.
+/// The actions that leave the cursor with whoever has it: giving it away, and ways to look that
+/// move nothing.
+const KEEP_HOLDER: [&Action; 6] = [
+    &HELP,
+    &hands::GO_TO_AGENT_FILE,
+    &preview::TOGGLE_PREVIEW,
+    &TOGGLE_FEED,
+    &feed::FEED_TALLER,
+    &feed::FEED_SHORTER,
+];
+
+/// Whether only the tree shows what `action` does, so a page over it gives way.
+fn shows_in_tree(action: &Action) -> bool {
+    [
+        folds::ACTIONS,
+        shimmer::ACTIONS,
+        sort::ACTIONS,
+        toggles::ACTIONS,
+        hidden::ACTIONS,
+        marks::ACTIONS,
+        &[&navigate::NAVIGATE_UP],
+    ]
+    .into_iter()
+    .flatten()
+    .any(|shown| *shown == action)
+}
+
+/// Performs `fired` as whatever holds the keys does: the feed, else the tree and the page. Every
+/// action but `KEEP_HOLDER`'s makes the cursor the user's.
 fn dispatch(app: &mut App, fired: &Fired, fs: &impl Fs) -> Flow {
+    if !KEEP_HOLDER.contains(&fired.action) {
+        app.give_to_user();
+    }
+
     if app.is_feed_active() {
         feed::dispatch(app, fired, fs)
     } else {
@@ -682,6 +1083,9 @@ pub fn actions() -> Vec<&'static Action> {
     [
         navigate::ACTIONS,
         agent_directory::ACTIONS,
+        hands::ACTIONS,
+        changed::ACTIONS,
+        menu::ACTIONS,
         jump::ACTIONS,
         launch::ACTIONS,
         folds::ACTIONS,
@@ -689,6 +1093,7 @@ pub fn actions() -> Vec<&'static Action> {
         sort::ACTIONS,
         toggles::ACTIONS,
         hidden::ACTIONS,
+        look::ACTIONS,
         preview::ACTIONS,
         search::ACTIONS,
         grep::ACTIONS,
@@ -710,8 +1115,8 @@ pub fn actions() -> Vec<&'static Action> {
 /// changed folder that shows, redrawing only when a listing changed; the parent exiting or a
 /// signal quits; the followed session's news goes to `follow::followed`; a git read of the
 /// shown root stamps its statuses on the tree; a finished context send or clear, or a failed
-/// paste, updates the footer; the terminal's colours move the cursor band, redrawing only when
-/// it changed.
+/// paste, updates the footer; the terminal's colours move the grounds and greys, redrawing only
+/// when they changed; what Rex answered goes to `look::heard`.
 pub fn flow_for_event(app: &mut App, event: AppEvent, fs: &impl Fs) -> Flow {
     match event {
         AppEvent::Scanned(batch) => {
@@ -721,14 +1126,15 @@ pub fn flow_for_event(app: &mut App, event: AppEvent, fs: &impl Fs) -> Flow {
         AppEvent::Previewed(done) => app.apply_preview(done),
         AppEvent::Found(found) => search::found(app, found, fs),
         AppEvent::Grepped(grepped) => grep::grepped(app, grepped),
-        AppEvent::Changed(changes) => app.apply_changes(changes, fs),
+        AppEvent::Changed(changes) => app.apply_changes(&changes, fs),
         AppEvent::Ranked(ranking) => jump::ranked(app, ranking),
         AppEvent::ParentExited | AppEvent::Terminated => Flow::Quit,
         AppEvent::Followed(followed) => follow::followed(app, followed, fs),
-        AppEvent::GitRead(read) => git::refreshed(app, read),
+        AppEvent::GitRead(read) => git::refreshed(app, read, fs),
         AppEvent::Context(done) => context::done(app, done),
         AppEvent::PasteFailed(error) => insert_path::failed(app, error),
         AppEvent::TerminalColours(colours) => app.recolour(&colours),
+        AppEvent::Rex(news) => look::heard(app, news),
     }
 }
 
@@ -743,7 +1149,7 @@ mod tests {
     use agent_filetree::keymap::KeySequence;
     use agent_filetree::preview::PreviewKind;
     use agent_filetree::search::Syntax;
-    use agent_filetree::tree::{ScanState, SortOrder, Totals};
+    use agent_filetree::tree::{GitStatus, ScanState, SortOrder, Totals};
 
     use super::*;
     use crate::app::help::tests::run_entry;
@@ -753,16 +1159,12 @@ mod tests {
         Event::Key(KeyEvent::new(code, modifiers))
     }
 
-    fn sections(text: &str) -> Sections {
-        crate::load_config(text).unwrap()
-    }
-
     pub(super) fn app_with_config(text: &str) -> App {
-        App::new(test_fs::fixture(), GlyphSet::Nerd, sections(text))
+        App::new(test_fs::fixture(), GlyphSet::Nerd, test_fs::sections(text))
     }
 
     pub(super) fn app_with_tree(tree: Tree) -> App {
-        App::new(tree, GlyphSet::Nerd, sections(""))
+        App::new(tree, GlyphSet::Nerd, test_fs::sections(""))
     }
 
     pub(super) fn app() -> App {
@@ -786,6 +1188,12 @@ mod tests {
             .collect()
     }
 
+    /// Whether `folder`, relative to the root or absolute, is open in the tree.
+    pub(in crate::app) fn is_open(app: &App, folder: &str) -> bool {
+        let id = app.tree().find(&app.root().join(folder)).unwrap();
+        app.tree().node(id).is_expanded()
+    }
+
     /// The path of the tree's cursor row, relative to the fixture's root.
     pub(super) fn relative_cursor_path(app: &App) -> PathBuf {
         let path = app.tree().path(app.rows()[app.cursor()].id);
@@ -793,10 +1201,10 @@ mod tests {
     }
 
     /// The state a case checks: the flow, the root's name, the cursor's index and
-    /// root-relative path, the offset, the visible row count, whether help and the preview
-    /// show, whether the diff view shows, and which region is active, the search, the launch
-    /// a key asked for, the mark count, queued paste and notice when there are any, the feed's
-    /// state when it isn't the default, and whether the details are hidden.
+    /// root-relative path, the offset, the visible row count, whether help shows and a look is
+    /// open, where a file shows, whether that is its diff, whether a peek stays open, the search, the launch or the last thing asked of Rex, the mark count, queued paste and
+    /// notice when there are any, the feed's state when it shows, with its height once resized,
+    /// and whether the details show.
     pub(super) fn summary(app: &App, flow: &Flow) -> String {
         let root = app.root().file_name().unwrap().to_string_lossy();
         let path = app.rows().get(app.cursor()).map_or_default(|row| {
@@ -805,20 +1213,21 @@ mod tests {
         });
         let help = if app.is_help_open() { " help" } else { "" };
         let jump = if app.jump().is_some() { " jump" } else { "" };
-        let preview = match (app.is_preview_visible(), app.preview_kind()) {
-            (false, _) => "",
-            (true, PreviewKind::File) => " preview",
-            (true, PreviewKind::Diff) => " preview diff",
+        let menu = if app.menu().is_some() { " menu" } else { "" };
+        let place = match app.preview.mode {
+            preview::Mode::Hidden => "",
+            preview::Mode::Peek => " peek",
+            preview::Mode::Beside { .. } => " beside",
+            preview::Mode::Page { .. } => " page",
         };
-        let active = if app.active_region() == preview::Region::Preview {
-            " active"
-        } else {
-            ""
-        };
+        let is_diff = app.preview_path().is_some() && app.preview_kind() == PreviewKind::Diff;
+        let kind = if is_diff { " diff" } else { "" };
+        let keeps = if app.keeps_peek() { " keeps-peek" } else { "" };
+        let look = if app.is_look_open() { " look" } else { "" };
         let search = search_summary(app);
         let launch = launch_summary(app);
         let mut out = format!(
-            "{flow:?} {root} cursor={} {path} offset={} rows={}{help}{jump}{preview}{active}{search}{launch}",
+            "{flow:?} {root} cursor={} {path} offset={} rows={}{help}{jump}{menu}{look}{place}{kind}{keeps}{search}{launch}",
             app.cursor(),
             app.offset(),
             app.rows().len(),
@@ -832,10 +1241,11 @@ mod tests {
         if let Some(notice) = app.notice() {
             write!(out, " notice={notice:?}").unwrap();
         }
-        if !app.is_feed_shown() {
-            out.push_str(" feed=hidden");
-        } else if app.feed_height() != app.sections.feed.height {
-            write!(out, " feed={}", app.feed_height()).unwrap();
+        if app.is_feed_shown() {
+            out.push_str(" feed=shown");
+        }
+        if let Some(rows) = app.feed.chosen_height() {
+            write!(out, ":{rows}").unwrap();
         }
         if app.is_feed_active() {
             out.push_str(" feed-active");
@@ -843,26 +1253,39 @@ mod tests {
         if app.feed_filter().hides_outside {
             out.push_str(" outside=hidden");
         }
-        if !app.are_details_shown() {
-            out.push_str(" details=hidden");
+        if app.are_details_shown() {
+            out.push_str(" details=shown");
         }
 
         out
     }
 
+    /// The path and line an editor's float opens.
+    pub(super) fn edited(float: &rex::Float) -> (PathBuf, Option<NonZeroUsize>) {
+        let (path, options) = float.command[1..].split_last().unwrap();
+        let line = options
+            .first()
+            .map(|line| line.strip_prefix('+').unwrap().parse().unwrap());
+
+        (path.into(), line)
+    }
+
     fn launch_summary(app: &App) -> String {
-        app.launch.as_ref().map_or_default(|launch| {
-            let relative =
-                |path: &Path| path.strip_prefix(app.root()).unwrap().display().to_string();
-            match launch {
-                Launch::Edit { path, line, .. } => {
-                    let line = line.map_or_default(|line| format!(":{line}"));
-                    format!(" launch=edit {}{line}", relative(path))
-                }
-                Launch::Shell { dir } => format!(" launch=shell {}", relative(dir)),
-                Launch::DefaultApp { path } => format!(" launch=default-app {}", relative(path)),
-                Launch::QuickLook { path } => format!(" launch=quick-look {}", relative(path)),
+        let relative = |path: &Path| path.strip_prefix(app.root()).unwrap().display().to_string();
+        match app.rex_requests.last() {
+            Some(rex::Request::Float(float)) => {
+                let (path, line) = edited(float);
+                let line = line.map_or_default(|line| format!(":{line}"));
+                return format!(" launch=edit {}{line}", relative(&path));
             }
+            Some(request) => return format!(" rex={request:?}"),
+            None => {}
+        }
+
+        app.launch.as_ref().map_or_default(|launch| match launch {
+            Launch::Shell { dir } => format!(" launch=shell {}", relative(dir)),
+            Launch::DefaultApp { path } => format!(" launch=default-app {}", relative(path)),
+            Launch::QuickLook { path } => format!(" launch=quick-look {}", relative(path)),
         })
     }
 
@@ -1063,7 +1486,7 @@ mod tests {
             "Redraw agent-filetree cursor=6 docs offset=2 rows=18",
         ),
         (
-            "open",
+            "open_page",
             "6j",
             "<CR>",
             "Redraw agent-filetree cursor=6 docs offset=2 rows=18",
@@ -1072,19 +1495,37 @@ mod tests {
             "open",
             "7j",
             "l",
-            "Redraw agent-filetree cursor=7 a-file-name-longer-than-thirty-cells.txt offset=3 rows=17 preview active",
+            "Redraw agent-filetree cursor=7 a-file-name-longer-than-thirty-cells.txt offset=3 rows=17 peek",
+        ),
+        (
+            "open",
+            "7jl",
+            "l",
+            "Redraw agent-filetree cursor=7 a-file-name-longer-than-thirty-cells.txt offset=3 rows=17 page",
+        ),
+        (
+            "open_page",
+            "7j",
+            "<CR>",
+            "Redraw agent-filetree cursor=7 a-file-name-longer-than-thirty-cells.txt offset=3 rows=17 page",
         ),
         (
             "close_node",
             "7jl",
             "h",
-            "Redraw agent-filetree cursor=7 a-file-name-longer-than-thirty-cells.txt offset=3 rows=17 preview",
+            "Redraw agent-filetree cursor=7 a-file-name-longer-than-thirty-cells.txt offset=3 rows=17",
+        ),
+        (
+            "close_node",
+            "7jll",
+            "h",
+            "Redraw agent-filetree cursor=7 a-file-name-longer-than-thirty-cells.txt offset=3 rows=17 peek",
         ),
         (
             "down",
-            "7jl",
+            "7jll",
             "j",
-            "Redraw agent-filetree cursor=7 a-file-name-longer-than-thirty-cells.txt offset=3 rows=17 preview active",
+            "Redraw agent-filetree cursor=7 a-file-name-longer-than-thirty-cells.txt offset=3 rows=17 page",
         ),
         (
             "navigate_up",
@@ -1100,6 +1541,72 @@ mod tests {
             "Continue agent-filetree cursor=0 .git offset=0 rows=17",
         ),
         (
+            "menu",
+            "G",
+            "m",
+            "Redraw agent-filetree cursor=16 README.md offset=12 rows=17 menu",
+        ),
+        (
+            "next_changed",
+            "",
+            "w",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 notice=NoAgentFile",
+        ),
+        (
+            "prev_changed",
+            "",
+            "b",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 notice=NoAgentFile",
+        ),
+        (
+            "next_sibling",
+            "j",
+            "}",
+            "Redraw agent-filetree cursor=6 docs offset=2 rows=17",
+        ),
+        (
+            "next_sibling",
+            "3j",
+            "2}",
+            "Redraw agent-filetree cursor=5 crates/Cargo.toml offset=1 rows=17",
+        ),
+        (
+            "next_sibling",
+            "G",
+            "}",
+            "Redraw agent-filetree cursor=16 README.md offset=12 rows=17",
+        ),
+        (
+            "prev_sibling",
+            "6j",
+            "{",
+            "Redraw agent-filetree cursor=1 crates offset=1 rows=17",
+        ),
+        (
+            "prev_sibling",
+            "3j",
+            "{",
+            "Redraw agent-filetree cursor=2 crates/core offset=0 rows=17",
+        ),
+        (
+            "go_to_agent_file",
+            "Gl",
+            "f",
+            "Redraw agent-filetree cursor=16 README.md offset=12 rows=17",
+        ),
+        (
+            "next_change",
+            "",
+            "]c",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 notice=NoAgentFile",
+        ),
+        (
+            "prev_change",
+            "",
+            "[c",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 notice=NoAgentFile",
+        ),
+        (
             "jump",
             "",
             "zi",
@@ -1109,13 +1616,13 @@ mod tests {
             "jump_outside",
             "",
             "go",
-            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 jump",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 notice=NoOutsideEdits",
         ),
         (
             "references",
             "",
             "gr",
-            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 jump",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 notice=NoNamedLines",
         ),
         (
             "fold_close",
@@ -1181,7 +1688,7 @@ mod tests {
             "toggle_preview",
             "",
             "P",
-            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 preview",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 keeps-peek",
         ),
         (
             "toggle_preview",
@@ -1193,25 +1700,25 @@ mod tests {
             "toggle_preview",
             "7j",
             "P",
-            "Redraw agent-filetree cursor=7 a-file-name-longer-than-thirty-cells.txt offset=3 rows=17 preview",
+            "Redraw agent-filetree cursor=7 a-file-name-longer-than-thirty-cells.txt offset=3 rows=17 keeps-peek",
         ),
         (
             "toggle_diff",
             "7j",
             "d",
-            "Redraw agent-filetree cursor=7 a-file-name-longer-than-thirty-cells.txt offset=3 rows=17 preview diff",
+            "Redraw agent-filetree cursor=7 a-file-name-longer-than-thirty-cells.txt offset=3 rows=17 page diff",
         ),
         (
             "switch_region",
-            "P",
+            "7j<CR>",
             "<Tab>",
-            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 preview active",
+            "Redraw agent-filetree cursor=7 a-file-name-longer-than-thirty-cells.txt offset=3 rows=17",
         ),
         (
             "switch_region",
-            "P",
+            "7j<CR>",
             "<C-w>w",
-            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 preview active",
+            "Redraw agent-filetree cursor=7 a-file-name-longer-than-thirty-cells.txt offset=3 rows=17",
         ),
         (
             "switch_region",
@@ -1280,6 +1787,18 @@ mod tests {
             "Redraw agent-filetree cursor=5 crates/Cargo.toml offset=1 rows=17 launch=edit crates/Cargo.toml",
         ),
         (
+            "look",
+            "5j",
+            "<Space>",
+            "Redraw agent-filetree cursor=5 crates/Cargo.toml offset=1 rows=17 rex=Locate",
+        ),
+        (
+            "go_to_agent",
+            "",
+            "ga",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 rex=GoToAgent",
+        ),
+        (
             "shell",
             "5j",
             "t",
@@ -1294,14 +1813,14 @@ mod tests {
         (
             "quick_look",
             "5j",
-            "<Space>",
+            "gq",
             "Redraw agent-filetree cursor=5 crates/Cargo.toml offset=1 rows=17 launch=quick-look crates/Cargo.toml",
         ),
         (
             "toggle_details",
             "",
             "I",
-            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 details=hidden",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 details=shown",
         ),
         (
             "toggle_dotfiles",
@@ -1372,39 +1891,39 @@ mod tests {
         (
             "toggle_feed",
             "",
-            "F",
-            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 feed=hidden",
+            "A",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 feed=shown",
         ),
         (
             "feed_taller",
-            "",
+            "A",
             "<C-w>+",
-            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 feed=6",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 feed=shown:13",
         ),
         (
             "feed_shorter",
-            "",
+            "A",
             "<C-w>-",
-            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 feed=4",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 feed=shown:11",
         ),
         (
             "enter_feed",
             "",
             "<C-w>j",
-            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 feed-active",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 feed=shown feed-active",
         ),
         // This app's feed is empty, so there is no line to inspect.
         (
             "inspect",
             "<C-w>j",
             "<Space>",
-            "Continue agent-filetree cursor=0 .git offset=0 rows=17 feed-active",
+            "Continue agent-filetree cursor=0 .git offset=0 rows=17 feed=shown feed-active",
         ),
         (
             "hide_outside",
             "<C-w>j",
             "O",
-            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 feed-active outside=hidden",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 feed=shown feed-active outside=hidden",
         ),
         (
             "send_context",
@@ -1415,7 +1934,7 @@ mod tests {
         (
             "clear_context",
             "",
-            "A",
+            "gc",
             "Redraw agent-filetree cursor=0 .git offset=0 rows=17 notice=NoSession",
         ),
         (
@@ -1506,7 +2025,7 @@ mod tests {
             ..MemFs::default()
         };
         let tree = Tree::new(Path::new("/"), SortOrder::default(), &fs).unwrap();
-        let mut app = App::new(tree, GlyphSet::Nerd, sections(""));
+        let mut app = App::new(tree, GlyphSet::Nerd, test_fs::sections(""));
 
         feed(&mut app, "-", &fs);
 
@@ -1519,7 +2038,7 @@ mod tests {
         let fs = test_fs::fixture_fs();
         let mut app = app();
 
-        feed(&mut app, "6jzo", &fs);
+        feed(&mut app, "I6jzo", &fs);
         assert!(!app.take_scan_requests().is_empty());
 
         feed(&mut app, "-", &fs);
@@ -1527,15 +2046,16 @@ mod tests {
     }
 
     #[test]
-    fn scans_are_queued_only_when_the_config_allows_a_column_they_fill() {
+    fn scans_are_queued_only_while_a_column_they_fill_shows() {
         let fs = test_fs::fixture_fs();
 
         for (columns, keys, is_queued) in [
-            (r#"["modified", "git"]"#, "6jzo", false),
-            (r#"["size"]"#, "6jzo", true),
-            (r#"["lines"]"#, "6jzo", true),
-            // `I` hides the column, and its totals are still wanted for when it returns.
+            (r#"["modified", "git"]"#, "I6jzo", false),
             (r#"["size"]"#, "I6jzo", true),
+            (r#"["lines"]"#, "I6jzo", true),
+            (r#"["size", "lines"]"#, "6jzo", false),
+            (r#"["size", "lines"]"#, "6jzoI", true),
+            (r#"["size", "lines"]"#, "II6jzo", false),
         ] {
             let mut app = app_with_config(&format!("[tree]\ncolumns = {columns}\n"));
 
@@ -1742,9 +2262,13 @@ mod tests {
         }
     }
 
+    /// A file changed in each of `folders`.
     fn changed(folders: &[&str]) -> AppEvent {
+        let paths = folders
+            .iter()
+            .map(|folder| Path::new(folder).join("changed.txt"));
         AppEvent::Changed(Changes {
-            folders: folders.iter().map(PathBuf::from).collect(),
+            paths: paths.collect(),
             ..Changes::default()
         })
     }
@@ -1790,7 +2314,7 @@ mod tests {
         });
 
         let rescan_and_folder = AppEvent::Changed(Changes {
-            folders: [PathBuf::from(ROOT)].into(),
+            paths: [Path::new(ROOT).join("changed.txt")].into(),
             rescan: true,
             ..Changes::default()
         });
@@ -1799,6 +2323,55 @@ mod tests {
             flow_for_event(&mut app, event, &fs);
 
             assert_eq!(app.take_git_request(), Some(PathBuf::from(ROOT)));
+        }
+    }
+
+    #[test]
+    fn a_change_git_ignores_does_not_ask_for_git() {
+        let fs = test_fs::fixture_fs();
+        let mut app = fixture_app(&fs);
+        let ignored = ["target", "dev.log"].map(|path| (path.into(), GitStatus::Ignored));
+        app.tree.set_git_statuses(ignored.into());
+        app.take_git_request();
+
+        for (paths, asks) in [
+            (&["target/debug/a.o", "target/debug", "dev.log"][..], false),
+            (&["dev.log", "src/main.rs"], true),
+            (&["dev.log.1"], true),
+            (&[".gitignore"], true),
+        ] {
+            let paths = paths.iter().map(|path| Path::new(ROOT).join(path));
+            let change = AppEvent::Changed(Changes {
+                paths: paths.collect(),
+                ..Changes::default()
+            });
+
+            flow_for_event(&mut app, change, &fs);
+
+            assert_eq!(app.take_git_request().is_some(), asks, "{asks}");
+        }
+    }
+
+    #[test]
+    fn a_rescan_asks_for_git_when_a_listing_git_reads_changed() {
+        let rescan = || {
+            AppEvent::Changed(Changes {
+                rescan: true,
+                ..Changes::default()
+            })
+        };
+
+        for (status, asks) in [(GitStatus::Ignored, false), (GitStatus::Modified, true)] {
+            let mut fs = test_fs::fixture_fs();
+            let (mut app, crates) = crates_app(&fs);
+            app.tree
+                .set_git_statuses([("crates".into(), status)].into());
+            app.take_git_request();
+            add(&mut fs, &crates, test_fs::file("new.txt", 1, 1));
+
+            flow_for_event(&mut app, rescan(), &fs);
+
+            assert_eq!(app.take_git_request().is_some(), asks, "{status:?}");
         }
     }
 
@@ -1935,7 +2508,7 @@ mod tests {
 
         let first = flow_for_event(&mut app, AppEvent::TerminalColours(colours), &fs);
         assert_eq!(first, Flow::Redraw);
-        assert_eq!(app.cursor_band(), Some(&CursorBand::new(&colours)));
+        assert_eq!(app.shades(), Shades::new(&colours));
 
         let again = flow_for_event(&mut app, AppEvent::TerminalColours(colours), &fs);
         assert_eq!(again, Flow::Continue);
@@ -1958,7 +2531,7 @@ mod tests {
             let flow = flow_for_event(&mut app, AppEvent::TerminalColours(colours), &fs);
 
             assert_eq!(flow, Flow::Redraw);
-            assert_eq!(app.cursor_band(), Some(&CursorBand::new(&overridden)));
+            assert_eq!(app.shades(), Shades::new(&overridden));
         }
     }
 

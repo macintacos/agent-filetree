@@ -230,6 +230,10 @@ async fn switches_when_the_focus_moves_and_stops_when_it_ends() {
     );
     assert_eq!(
         next(&mut following.out).await,
+        Followed::Exited(Agent::ClaudeCode)
+    );
+    assert_eq!(
+        next(&mut following.out).await,
         Followed::Connection(ConnectionState::NoSessionFile)
     );
 }
@@ -493,4 +497,16 @@ async fn a_turn_end_follows_its_batchs_activity() {
             ats: vec![20, 30]
         }
     );
+}
+
+#[tokio::test]
+async fn a_line_shows_when_it_is_written_not_at_the_next_poll() {
+    let mut following = start(Duration::from_hours(1), unreadable, BACKFILL_CAP);
+    following.attach(A).await;
+    following.append(A, &[edit(A, "first", Phase::Succeeded, 1)]);
+    activity_until(&mut following.out, "first").await;
+
+    following.append(A, &[edit(A, "second", Phase::Succeeded, 2)]);
+
+    activity_until(&mut following.out, "second").await;
 }

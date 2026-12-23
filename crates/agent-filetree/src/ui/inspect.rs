@@ -1,26 +1,20 @@
-//! Inspect: one feed call's details, then its first path's diff, in the preview's place.
+//! What the page of a feed line says of its call: a title, one labelled field after another, and
+//! what the diff under them is.
 
-use std::borrow::Cow;
 use std::ffi::OsStr;
 use std::iter;
 use std::path::Path;
 
-use agent_filetree::preview::Content;
-use agent_filetree::theme::{self, Glyphs};
+use agent_filetree::theme::{self, Ink};
 use agent_filetree_core::{FeedLine, Kind, Outcome};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use ratatui::buffer::{Buffer, CellWidth};
-use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Widget};
 
-use super::feed::{LineContext, glyph_style, shown_paths, subagent_label, time_ago, verb};
-use super::jump::fit;
-use super::preview_view::{self, body, diff_notes, joined_notes};
+use super::feed::{LineContext, call_title, glyph, glyph_style, subagent_label, time_ago};
 use super::{printable, short_id};
-use crate::app::{DiffBody, InspectDiff};
+use crate::app::wrap::wrap;
 
 /// The widest label, `command`, and the two spaces after it.
 const LABEL_WIDTH: usize = 9;
@@ -28,145 +22,27 @@ const LABEL_WIDTH: usize = 9;
 /// How many paths are listed before the rest are only counted.
 const MAX_PATHS: usize = 4;
 
-/// The title's right-hand mark, where the preview's says ` diff `.
-const MARK: &str = " inspect ";
+/// `✎ app.rs`, or `✎ editing app.rs` while the call runs: the glyph and the name of its feed line,
+/// cut to fit `width` columns.
+pub(super) fn title(line: &FeedLine, context: &LineContext<'_>, width: usize) -> Line<'static> {
+    let glyphs = context.glyphs;
+    let mut title = Line::from(vec![
+        Span::styled(glyph(line, glyphs), glyph_style(line)),
+        Span::raw(" "),
+    ]);
+    let room = width.saturating_sub(title.width());
+    title.push_span(call_title(line, context.root, room, glyphs.ellipsis));
 
-/// Draws `line`'s call as one column: its `details`, a rule, then its first path's diff or why
-/// there is none, from the row at `offset`. Rows past the bottom are counted on the frame.
-#[derive(Debug)]
-pub(super) struct InspectView<'a> {
-    pub line: &'a FeedLine,
-    pub context: LineContext<'a>,
-    /// From [`details`], at the body's width.
-    pub details: Vec<Line<'static>>,
-    pub diff: InspectDiff<'a>,
-    /// The column's first row shown.
-    pub offset: usize,
-}
-
-impl Widget for InspectView<'_> {
-    fn render(self, area: Rect, buf: &mut Buffer) {
-        let inner = body(area);
-        let width = usize::from(inner.width);
-        let rule = self.rule(width);
-        let diff_rows = under_rule(&self.diff, self.context.glyphs);
-        let rows = row_count(&self.details, &diff_rows);
-        let below = rows.saturating_sub(self.offset + usize::from(inner.height));
-
-        let mut block = Block::bordered()
-            .border_set(self.context.glyphs.border)
-            .border_style(theme::MUTED)
-            .title(self.title(width))
-            .title(Line::styled(MARK, theme::MUTED).right_aligned());
-        if let Some(footer) = self.footer(below) {
-            block = block.title_bottom(Line::styled(footer, theme::MUTED).right_aligned());
-        }
-        block.render(area, buf);
-
-        let column = self.details.iter().chain([&rule]).chain(diff_rows.iter());
-        for (row, line) in inner.rows().zip(column.skip(self.offset)) {
-            buf.set_line(row.x, row.y, line, row.width);
-        }
-    }
-}
-
-impl InspectView<'_> {
-    /// `── diff now · src/app.rs ──`, its path cut from the left to fit `width` columns; no path
-    /// when the call named none.
-    fn rule(&self, width: usize) -> Line<'static> {
-        let glyphs = self.context.glyphs;
-        let edge = glyphs.border.horizontal_top.repeat(2);
-        let text = match self.diff {
-            InspectDiff::Of { path, .. } => {
-                let start = format!("{edge} diff now {} ", glyphs.separator);
-                let end = format!(" {edge}");
-                let room = width.saturating_sub(Span::raw(format!("{start}{end}")).width());
-                let path = fit(&relative(path, self.context.root), room, glyphs.ellipsis);
-                format!("{start}{path}{end}")
-            }
-            InspectDiff::NoPath => format!("{edge} diff now {edge}"),
-        };
-
-        Line::styled(text, theme::MUTED)
-    }
-
-    /// ` delta timed out · 12 more rows `: the diff's notes, then the `below` rows past the
-    /// frame; `None` when there is neither.
-    fn footer(&self, below: usize) -> Option<String> {
-        let mut notes = match self.diff {
-            InspectDiff::Of {
-                body: DiffBody::Loaded(content),
-                ..
-            } => diff_notes(content),
-            _ => Vec::new(),
-        };
-        if below > 0 {
-            let s = if below == 1 { "" } else { "s" };
-            notes.push(format!("{below} more row{s}"));
-        }
-
-        joined_notes(&notes, self.context.glyphs)
-    }
-
-    /// ` ○ edited app.rs `: the call's first file or folder, else its tool, cut to leave room
-    /// for the mark in `width` columns.
-    fn title(&self, width: usize) -> Line<'static> {
-        let glyphs = self.context.glyphs;
-        let glyph = glyphs.kind(self.line.kind);
-        let verb = verb(self.line);
-        let name = shown_paths(self.line, self.context.root)
-            .next()
-            .and_then(|path| path.file_name())
-            .map_or_else(|| printable(OsStr::new(&self.line.tool)), printable);
-
-        let mut title = Line::from(vec![
-            Span::raw(" "),
-            Span::styled(glyph, glyph_style(self.line)),
-            Span::raw(format!(" {verb} ")),
-        ]);
-        let room = width.saturating_sub(title.width() + 1 + MARK.len());
-        title.push_span(format!("{} ", fit(&name, room, glyphs.ellipsis)));
-
-        title
-    }
-}
-
-/// How many rows inspect's column has: its `details`, the rule, then the rows [`under_rule`]
-/// gives.
-pub(super) fn row_count(details: &[Line<'static>], under_rule: &[Line<'static>]) -> usize {
-    details.len() + 1 + under_rule.len()
-}
-
-/// The diff's lines, or the one that says why there are none; empty while a quick diff loads.
-pub(super) fn under_rule<'a>(diff: &InspectDiff<'a>, glyphs: &Glyphs) -> Cow<'a, [Line<'static>]> {
-    let body = match diff {
-        InspectDiff::NoPath => {
-            let notice = Line::styled("the call named no file", theme::MUTED);
-            return Cow::Owned(vec![notice]);
-        }
-        InspectDiff::Of { body, .. } => body,
-    };
-
-    let notice = match *body {
-        DiffBody::OutsideTree => Some(Line::styled("outside the tree", theme::MUTED)),
-        DiffBody::Loading { drawing } => preview_view::notice(None, drawing, glyphs),
-        DiffBody::Loaded(content) => preview_view::notice(Some(content), None, glyphs),
-    };
-
-    match (notice, body) {
-        (Some(notice), _) => Cow::Owned(vec![notice]),
-        (None, DiffBody::Loaded(Content::Diff { lines, .. })) => Cow::Borrowed(lines),
-        (None, _) => Cow::Borrowed(&[]),
-    }
+    title
 }
 
 /// `line`'s call, one labelled field after another, its start time in `time_zone`, its values
 /// wrapped to `width` columns.
-// ponytail: wraps the whole call each frame to count the rows below, 8 ms for a 1 MiB command;
-// keep the rows between frames if longer ones turn up.
+// ponytail: wraps the whole call each frame to count the rows below, 10 to 31 ms for a 1 MiB
+// command; keep the rows between frames if longer ones turn up.
 pub(super) fn details(
     line: &FeedLine,
-    context: LineContext<'_>,
+    context: &LineContext<'_>,
     time_zone: &TimeZone,
     width: usize,
 ) -> Vec<Line<'static>> {
@@ -178,10 +54,35 @@ pub(super) fn details(
     fields.rows(width)
 }
 
+/// What the diff under a call's details is, whatever the call did, in `width` cells where the pane
+/// has room for the words at all.
+pub(super) fn diff_heading(width: u16) -> &'static str {
+    let whole = "changes since the last commit";
+
+    if usize::from(width) < whole.len() {
+        "changes since last commit"
+    } else {
+        whole
+    }
+}
+
+/// What a page or a peek with `width` columns for it says in place of an empty diff.
+pub(super) fn unchanged(width: u16) -> &'static str {
+    let forms = [
+        "unchanged since the last commit",
+        "unchanged since last commit",
+    ];
+
+    forms
+        .into_iter()
+        .find(|form| form.len() <= usize::from(width))
+        .unwrap_or("unchanged")
+}
+
 /// What the details say of a call.
 struct Fields<'a> {
     line: &'a FeedLine,
-    context: LineContext<'a>,
+    context: &'a LineContext<'a>,
     time_zone: &'a TimeZone,
 }
 
@@ -189,29 +90,32 @@ impl Fields<'_> {
     /// Every field's rows, `width` columns wide, its label on the first. A field the call has
     /// nothing for has none.
     fn rows(&self, width: usize) -> Vec<Line<'static>> {
+        let value_width = width.saturating_sub(LABEL_WIDTH);
+        let facts = |parts| self.facts(parts, value_width);
         let (outcome, outcome_style) = self.outcome();
         let plain = Style::new();
+        let quiet = self.context.ink(Ink::Quiet);
         let fields = [
-            ("tool", vec![self.tool()], plain),
-            ("path", self.paths(), plain),
-            ("command", self.commands(), plain),
-            ("commit", self.commit(), plain),
             ("outcome", outcome, outcome_style),
-            ("started", vec![self.started()], plain),
-            ("agent", vec![self.agent()], plain),
+            ("command", self.commands(), plain),
+            ("path", self.paths(), plain),
+            ("commit", self.commit(), plain),
+            ("started", facts(self.started()), plain),
+            ("took", self.took().into_iter().collect(), plain),
+            ("agent", facts(self.agent()), plain),
+            ("tool", facts(self.tool()), plain),
         ];
 
-        let value_width = width.saturating_sub(LABEL_WIDTH);
         fields
             .into_iter()
             .flat_map(|(label, values, style)| {
                 let labels = iter::once(label).chain(iter::repeat(""));
                 let values = values
                     .into_iter()
-                    .flat_map(move |value| wrap(&value, value_width));
+                    .flat_map(move |value| wrapped(value, value_width));
                 labels.zip(values).map(move |(label, value)| {
                     Line::from(vec![
-                        Span::styled(format!("{label:<LABEL_WIDTH$}"), theme::MUTED),
+                        Span::styled(format!("{label:<LABEL_WIDTH$}"), quiet),
                         Span::styled(value, style),
                     ])
                 })
@@ -219,8 +123,26 @@ impl Fields<'_> {
             .collect()
     }
 
-    /// `Bash · shell`.
-    fn tool(&self) -> String {
+    /// `parts` in rows at most `width` columns wide, as many to a row as fit, with the separator
+    /// only between two on the same row.
+    fn facts(&self, parts: Vec<String>, width: usize) -> Vec<String> {
+        let mut rows: Vec<String> = Vec::new();
+        for part in parts {
+            let joined = rows
+                .last()
+                .map(|row| format!("{row} {} {part}", self.context.glyphs.separator))
+                .filter(|joined| Span::raw(joined).width() <= width);
+            match (joined, rows.last_mut()) {
+                (Some(joined), Some(row)) => *row = joined,
+                _ => rows.push(part),
+            }
+        }
+
+        rows
+    }
+
+    /// `Bash` and `shell`.
+    fn tool(&self) -> Vec<String> {
         let kind = match self.line.kind {
             Kind::Read => "read",
             Kind::Write => "write",
@@ -230,7 +152,7 @@ impl Fields<'_> {
             Kind::Other => "other",
         };
 
-        self.joined([printable(OsStr::new(&self.line.tool)), kind.to_owned()])
+        vec![printable(OsStr::new(&self.line.tool)), kind.to_owned()]
     }
 
     /// The first paths, relative to the root when under it, then how many more there are.
@@ -260,10 +182,14 @@ impl Fields<'_> {
     fn outcome(&self) -> (Vec<String>, Style) {
         let (word, reason, style) = match &self.line.outcome {
             Outcome::InProgress => ("running", None, Style::new().fg(theme::WORKING)),
-            Outcome::Succeeded => ("succeeded", None, Style::new()),
+            Outcome::Succeeded => ("succeeded", None, self.context.ink(Ink::Quiet)),
             Outcome::Failed { error } => ("failed", error.as_deref(), theme::ERROR),
             Outcome::Denied { reason } => ("denied", reason.as_deref(), theme::ERROR),
-            Outcome::Unknown => ("unknown: its end never arrived", None, theme::MUTED),
+            Outcome::Unknown => (
+                "unknown: its end never arrived",
+                None,
+                self.context.ink(Ink::Quiet),
+            ),
         };
 
         let rows = iter::once(word.to_owned())
@@ -272,37 +198,30 @@ impl Fields<'_> {
         (rows, style)
     }
 
-    /// `21:56:40 · 16m ago · took 0.3s`. A running call has the pending glyph in place of how
-    /// long it took; one whose start or end was never seen has neither.
-    fn started(&self) -> String {
-        let line = self.line;
-        let took = match (&line.outcome, line.at.saturating_sub(line.started_at)) {
-            (Outcome::InProgress, _) => Some(self.context.glyphs.pending.to_owned()),
-            // A call seen only at its end starts when it ends.
-            (Outcome::Unknown, _) | (_, 0) => None,
-            (_, ms) => Some(format!("took {}", duration(ms))),
-        };
-        let ago = time_ago(line.started_at, self.context.now);
+    /// `21:56:40` and `16m ago`.
+    fn started(&self) -> Vec<String> {
+        let at = self.line.started_at;
+        let ago = time_ago(at, self.context.now);
 
-        self.joined(
-            clock(line.started_at, self.time_zone)
-                .into_iter()
-                .chain([ago])
-                .chain(took),
-        )
+        clock(at, self.time_zone).into_iter().chain([ago]).collect()
     }
 
-    /// `main agent`, or `explore · 1f2e3d4c`: the subagent's label and short id.
-    fn agent(&self) -> String {
-        match self.line.subagent.as_deref() {
-            None => "main agent".to_owned(),
-            Some(id) => self.joined([subagent_label(self.line), short_id(id)]),
+    /// How long the call took; `None` while it runs, or when its start or end was never seen.
+    fn took(&self) -> Option<String> {
+        let line = self.line;
+        match (&line.outcome, line.at.saturating_sub(line.started_at)) {
+            // A call seen only at its end starts when it ends.
+            (Outcome::InProgress | Outcome::Unknown, _) | (_, 0) => None,
+            (_, ms) => Some(duration(ms)),
         }
     }
 
-    fn joined(&self, parts: impl IntoIterator<Item = String>) -> String {
-        let parts: Vec<_> = parts.into_iter().collect();
-        parts.join(&format!(" {} ", self.context.glyphs.separator))
+    /// `main agent`, or a subagent's label, such as `explore`, and its short id.
+    fn agent(&self) -> Vec<String> {
+        match self.line.subagent.as_deref() {
+            None => vec!["main agent".to_owned()],
+            Some(id) => vec![subagent_label(self.line), short_id(id)],
+        }
     }
 }
 
@@ -322,31 +241,11 @@ fn printable_lines(text: &str) -> impl Iterator<Item = String> {
         .map(|line| printable(OsStr::new(&line.replace('\t', "    "))))
 }
 
-/// `text` in rows at most `width` columns wide, broken after the last space that fits, or
-/// inside a word longer than a row. A space at a break hangs past the row's end. Measured with
-/// `cell_width`, as ratatui places text: `Span::width` is less for half-width katakana marks.
-fn wrap(text: &str, width: usize) -> Vec<String> {
-    let mut rows = Vec::new();
-    let mut row = String::new();
-    let mut used = 0;
-    for grapheme in Span::raw(text).styled_graphemes(Style::new()) {
-        let columns = usize::from(grapheme.symbol.cell_width());
-        if used + columns > width && grapheme.symbol != " " && !row.is_empty() {
-            let rest = match row.rfind(' ') {
-                Some(space) if usize::from(row[space + 1..].cell_width()) + columns <= width => {
-                    row.split_off(space + 1)
-                }
-                _ => String::new(),
-            };
-            used = usize::from(rest.cell_width());
-            rows.push(std::mem::replace(&mut row, rest));
-        }
-        row.push_str(grapheme.symbol);
-        used += columns;
-    }
-    rows.push(row);
+/// `value` in rows at most `width` columns wide.
+fn wrapped(value: String, width: usize) -> impl Iterator<Item = String> {
+    let rows = wrap(&value, width, width);
 
-    rows
+    rows.into_iter().map(move |row| value[row].to_owned())
 }
 
 /// The time of day at `at`, in milliseconds since the epoch, in `time_zone`; `None` past the
@@ -371,10 +270,10 @@ fn duration(ms: u64) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::iter;
     use std::path::{Path, PathBuf};
 
-    use agent_filetree::git_diff::{Body, Change, DiffLine, FileDiff, RepoDiff};
-    use agent_filetree::theme::{self, GlyphSet};
+    use agent_filetree::theme::{self, GlyphSet, Ink};
     use agent_filetree_core::{
         Activity, Agent, FeedLine, GitAction, Kind, Phase, Store, WriteKind,
     };
@@ -384,12 +283,11 @@ mod tests {
     use ratatui::backend::TestBackend;
     use ratatui::buffer::CellWidth;
     use ratatui::style::Color;
+    use ratatui::text::Text;
 
-    use super::{
-        Content, DiffBody, InspectDiff, InspectView, LineContext, clock, details, duration,
-        shown_paths, wrap,
-    };
+    use super::{LABEL_WIDTH, LineContext, clock, details, duration, title};
     use crate::test_fs::{self, ROOT};
+    use crate::ui::tests::{row_text, van_helsing_shades};
 
     /// 21:56:40 UTC, 16 minutes before `test_fs::now()`.
     const AT: u64 = 1_699_999_000_000;
@@ -427,85 +325,64 @@ mod tests {
     /// The line of `call`, whose turn ended before the call did.
     fn cut_off(call: &Activity) -> FeedLine {
         let mut store = Store::default();
-        store.apply(call);
+        store.apply(&Activity {
+            agent: Agent::ClaudeCode,
+            ..call.clone()
+        });
         store.turn_ended("ses_a", call.at + 300);
         store.family("ses_a").unwrap().feed[0].clone()
     }
 
-    /// Inspect on the call `records` fold into.
+    /// The title and the fields of the call `records` fold into.
     fn draw(records: &[Activity], width: u16, height: u16) -> Terminal<TestBackend> {
         draw_line(&folded(records), width, height)
     }
 
-    /// Inspect on `line`, five and a half hours east of UTC, its first path's diff loading if it
-    /// names one.
-    fn draw_line(line: &FeedLine, width: u16, height: u16) -> Terminal<TestBackend> {
-        let diff = match first_path(line) {
-            Some(path) => InspectDiff::Of {
-                path,
-                body: DiffBody::Loading { drawing: None },
-            },
-            None => InspectDiff::NoPath,
-        };
-
-        draw_view(view(line, diff, width), width, height)
-    }
-
-    /// Inspect on `line`, as [`draw_line`] draws it, with `body` for its first path's diff.
-    fn draw_diff(
-        line: &FeedLine,
-        body: DiffBody<'_>,
-        width: u16,
-        height: u16,
-    ) -> Terminal<TestBackend> {
-        draw_view(view(line, diff_of(line, body), width), width, height)
-    }
-
-    fn first_path(line: &FeedLine) -> Option<&Path> {
-        shown_paths(line, Path::new(ROOT))
-            .next()
-            .map(PathBuf::as_path)
-    }
-
-    /// `body` for the first path of `line`, which must name one.
-    fn diff_of<'a>(line: &'a FeedLine, body: DiffBody<'a>) -> InspectDiff<'a> {
-        let path = first_path(line).expect("the call should name a path");
-        InspectDiff::Of { path, body }
-    }
-
-    /// Inspect on `line`, unscrolled, its details wrapped for a frame `width` columns wide.
-    fn view<'a>(line: &'a FeedLine, diff: InspectDiff<'a>, width: u16) -> InspectView<'a> {
-        let context = LineContext {
+    fn context() -> LineContext<'static> {
+        LineContext {
             root: Path::new(ROOT),
             glyphs: GlyphSet::Text.glyphs(),
+            shades: van_helsing_shades(),
             now: test_fs::now(),
-        };
-        let time_zone = TimeZone::fixed(Offset::from_seconds(19_800).unwrap());
-
-        InspectView {
-            line,
-            context,
-            details: details(
-                line,
-                context,
-                &time_zone,
-                usize::from(width.saturating_sub(2)),
-            ),
-            diff,
-            offset: 0,
         }
     }
 
-    fn draw_view(view: InspectView<'_>, width: u16, height: u16) -> Terminal<TestBackend> {
+    /// The title and the fields of `line`, five and a half hours east of UTC.
+    fn draw_line(line: &FeedLine, width: u16, height: u16) -> Terminal<TestBackend> {
+        let context = context();
+        let time_zone = TimeZone::fixed(Offset::from_seconds(19_800).unwrap());
+        let mut lines = vec![title(line, &context, width.into())];
+        lines.extend(details(line, &context, &time_zone, width.into()));
+
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal
-            .draw(|frame| frame.render_widget(view, frame.area()))
+            .draw(|frame| frame.render_widget(Text::from(lines), frame.area()))
             .unwrap();
         terminal
     }
 
     fn drawn(records: &[Activity], width: u16, height: u16) -> String {
         draw(records, width, height).backend().to_string()
+    }
+
+    /// The rows of `field`'s value on the page of `line`, `room` columns wide.
+    fn value_rows(line: &FeedLine, field: &str, room: usize) -> Vec<String> {
+        let rows = details(line, &context(), &TimeZone::UTC, LABEL_WIDTH + room);
+        let mut rows = rows.iter().map(|row| {
+            let [label, value] = &row.spans[..] else {
+                panic!("a label and a value in {row:?}")
+            };
+            (
+                label.content.trim_end().to_owned(),
+                value.content.to_string(),
+            )
+        });
+
+        let (_, first) = rows.find(|(label, _)| label == field).unwrap();
+        let rest = rows.take_while(|(label, _)| label.is_empty());
+        iter::once(first)
+            .chain(rest.map(|(_, value)| value))
+            .collect()
     }
 
     fn edit() -> Activity {
@@ -521,7 +398,7 @@ mod tests {
         let edit = edit();
         let end = ended(&edit, Phase::Succeeded, 300);
 
-        insta::assert_snapshot!(drawn(&[edit, end], 60, 9));
+        insta::assert_snapshot!(drawn(&[edit, end], 58, 6));
     }
 
     #[test]
@@ -535,7 +412,7 @@ mod tests {
             ..ended(&shell, Phase::Failed, 65_000)
         };
 
-        insta::assert_snapshot!(drawn(&[shell, end], 40, 17));
+        insta::assert_snapshot!(drawn(&[shell, end], 32, 14));
     }
 
     #[test]
@@ -551,7 +428,7 @@ mod tests {
             ..ended(&shell, Phase::Succeeded, 40)
         };
 
-        insta::assert_snapshot!(drawn(&[shell, effect], 60, 10));
+        insta::assert_snapshot!(drawn(&[shell, effect], 58, 7));
     }
 
     #[test]
@@ -561,7 +438,7 @@ mod tests {
             ..started(Kind::Search, "Grep")
         };
 
-        insta::assert_snapshot!(drawn(&[search], 60, 9));
+        insta::assert_snapshot!(drawn(&[search], 58, 6));
     }
 
     #[test]
@@ -587,33 +464,58 @@ mod tests {
             ..ended(&commit, Phase::Succeeded, 1_200)
         };
 
-        insta::assert_snapshot!(drawn(&[commit, end], 60, 15));
+        insta::assert_snapshot!(drawn(&[commit, end], 58, 14));
     }
 
     #[test]
     fn how_long_a_call_took_needs_its_start_and_its_end() {
         let start = edit();
         let cases = [
-            (
-                folded(std::slice::from_ref(&start)),
-                "03:26:40 - 16m ago - .",
-            ),
+            (folded(std::slice::from_ref(&start)), None),
             (
                 folded(&[start.clone(), ended(&start, Phase::Denied, 300)]),
-                "03:26:40 - 16m ago - took 0.3s",
+                Some("0.3s"),
             ),
-            (
-                folded(&[ended(&start, Phase::Succeeded, 0)]),
-                "03:26:40 - 16m ago",
-            ),
-            (cut_off(&start), "03:26:40 - 16m ago"),
+            (folded(&[ended(&start, Phase::Succeeded, 0)]), None),
+            (cut_off(&start), None),
         ];
         for (line, expected) in cases {
-            let text = draw_line(&line, 60, 8).backend().to_string();
-            let row = text.lines().find(|row| row.contains("started")).unwrap();
-            let value = row.split("started").nth(1).unwrap();
-            assert_eq!(value.trim_matches(['|', '"', ' ']), expected);
+            let terminal = draw_line(&line, 60, 9);
+            let took = (0..9)
+                .map(|y| row_text(&terminal, y))
+                .find_map(|row| Some(row.strip_prefix("took")?.trim().to_owned()));
+
+            assert_eq!(took.as_deref(), expected);
         }
+    }
+
+    #[test]
+    fn facts_too_wide_for_one_row_take_one_each_without_a_loose_separator() {
+        let read = Activity {
+            agent: Agent::ClaudeCode,
+            agent_id: Some("a1b2c3d4e5f60718".into()),
+            agent_type: Some("general-purpose".into()),
+            ..started(Kind::Read, "Read")
+        };
+        let end = ended(&read, Phase::Succeeded, 300);
+
+        // A pane of 30 columns has 26 for the fields.
+        let terminal = draw(&[read, end], 26, 8);
+
+        let rows: Vec<String> = (2..8)
+            .map(|y| row_text(&terminal, y).trim_end().to_owned())
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                "started  03:26:40",
+                "         16m ago",
+                "took     0.3s",
+                "agent    general-purpose",
+                "         e5f60718",
+                "tool     Read - read",
+            ]
+        );
     }
 
     #[test]
@@ -630,7 +532,7 @@ mod tests {
                 folded(&[ended(&start, Phase::Succeeded, 0)]),
                 Color::Yellow,
                 "succeeded",
-                Color::Reset,
+                van_helsing_shades().ink(Ink::Quiet),
             ),
             (
                 folded(&[ended(&start, Phase::Denied, 0)]),
@@ -638,15 +540,20 @@ mod tests {
                 "denied",
                 Color::Red,
             ),
-            (cut_off(&start), Color::DarkGray, "unknown", Color::DarkGray),
+            (
+                cut_off(&start),
+                Color::Reset,
+                "unknown",
+                van_helsing_shades().ink(Ink::Quiet),
+            ),
         ];
         for (line, glyph_colour, outcome, outcome_colour) in cases {
             let terminal = draw_line(&line, 60, 8);
             let buffer = terminal.backend().buffer();
 
-            assert_eq!(buffer[(2, 0)].fg, glyph_colour, "{outcome}");
-            assert_eq!(buffer[(10, 3)].symbol(), &outcome[..1]);
-            assert_eq!(buffer[(10, 3)].fg, outcome_colour, "{outcome}");
+            assert_eq!(buffer[(0, 0)].fg, glyph_colour, "{outcome}");
+            assert_eq!(buffer[(9, 1)].symbol(), &outcome[..1]);
+            assert_eq!(buffer[(9, 1)].fg, outcome_colour, "{outcome}");
         }
     }
 
@@ -674,74 +581,8 @@ mod tests {
                 .all(|cell| !cell.symbol().contains(char::is_control))
         );
         let text = terminal.backend().to_string();
-        assert_eq!(text.matches("a[31mbc2Jd").count(), 8, "{text}");
-    }
-
-    /// The diff of one file, `path`, as git reports it.
-    fn file_diff(path: &str, change: Change, body: Body) -> Content {
-        Content::from(RepoDiff::Files {
-            files: vec![FileDiff {
-                path: PathBuf::from(path),
-                change,
-                body,
-            }],
-            truncated: false,
-        })
-    }
-
-    /// `src/app.rs` with one line added.
-    fn edited_diff() -> Content {
-        let lines = vec![
-            DiffLine::Hunk("@@ -1 +1,2 @@".into()),
-            DiffLine::Context("fn main() {}".into()),
-            DiffLine::Added("// edited".into()),
-        ];
-        file_diff("src/app.rs", Change::Modified, Body::Lines(lines))
-    }
-
-    #[test]
-    fn draws_the_diff_under_its_rule() {
-        let content = edited_diff();
-
-        let terminal = draw_diff(&folded(&[edit()]), DiffBody::Loaded(&content), 60, 13);
-
-        insta::assert_snapshot!(terminal.backend());
-        let buffer = terminal.backend().buffer();
-        assert_eq!(buffer[(1, 6)].fg, theme::MUTED.fg.unwrap());
-        assert_eq!(buffer[(1, 10)].fg, Color::Green);
-    }
-
-    #[test]
-    fn draws_a_scrolled_diff() {
-        let content = edited_diff();
-        let line = folded(&[edit()]);
-
-        // Ten rows: five details, the rule and four of diff. Four are above, one is below.
-        let scrolled = InspectView {
-            offset: 4,
-            ..view(&line, diff_of(&line, DiffBody::Loaded(&content)), 60)
-        };
-
-        insta::assert_snapshot!(draw_view(scrolled, 60, 7).backend());
-    }
-
-    #[test]
-    fn draws_a_deleted_files_diff() {
-        let shell = Activity {
-            commands: vec!["rm -r src".into()],
-            write_kind: Some(WriteKind::Deleted),
-            paths: vec![at("src/old.rs")],
-            ..started(Kind::Shell, "Bash")
-        };
-        let lines = vec![
-            DiffLine::Hunk("@@ -1 +0,0 @@".into()),
-            DiffLine::Deleted("fn old() {}".into()),
-        ];
-        let content = file_diff("src/old.rs", Change::Deleted, Body::Lines(lines));
-
-        let terminal = draw_diff(&folded(&[shell]), DiffBody::Loaded(&content), 60, 13);
-
-        insta::assert_snapshot!(terminal.backend());
+        // The title names the command, whose words the carriage return parts.
+        assert_eq!(text.matches("a[31mbc2Jd").count(), 6, "{text}");
     }
 
     #[test]
@@ -751,125 +592,58 @@ mod tests {
             ..started(Kind::Shell, "Bash")
         };
 
-        let terminal = draw(&[shell], 60, 10);
-
-        insta::assert_snapshot!(terminal.backend());
-    }
-
-    /// Row `y` inside the frame, without its padding.
-    fn body_row(terminal: &Terminal<TestBackend>, y: usize) -> String {
-        let text = terminal.backend().to_string();
-        let row = text.lines().nth(y).unwrap();
-        row.trim_matches(['|', '"', ' ']).to_owned()
+        insta::assert_snapshot!(drawn(&[shell], 58, 6));
     }
 
     #[test]
-    fn every_other_fallback_is_the_previews_notice() {
-        let line = folded(&[edit()]);
-        let unchanged = Content::from(RepoDiff::Files {
-            files: vec![],
-            truncated: false,
-        });
-        let binary = file_diff("logo.png", Change::Modified, Body::Binary);
-
-        for (body, notice) in [
-            (DiffBody::Loaded(&unchanged), "no changes"),
-            (
-                DiffBody::Loaded(&Content::NotARepo),
-                "not in a git repository",
-            ),
-            (DiffBody::Loaded(&Content::NoCommits), "no commits yet"),
-            (
-                DiffBody::Loaded(&Content::DiffFailed),
-                "can't read the diff",
-            ),
-            (DiffBody::OutsideTree, "outside the tree"),
-            (
-                DiffBody::Loading {
-                    drawing: Some("delta"),
-                },
-                "delta~",
-            ),
-        ] {
-            let terminal = draw_diff(&line, body, 60, 12);
-
-            assert_eq!(body_row(&terminal, 7), notice);
-            assert_eq!(
-                terminal.backend().buffer()[(1, 7)].fg,
-                theme::MUTED.fg.unwrap()
-            );
-        }
-
-        let terminal = draw_diff(&line, DiffBody::Loaded(&binary), 60, 12);
-        assert_eq!(body_row(&terminal, 7), "M logo.png");
-        assert_eq!(body_row(&terminal, 8), "binary file");
-    }
-
-    #[test]
-    fn the_border_joins_the_diffs_notes_to_the_count() {
-        let Content::Diff { lines, .. } = edited_diff() else {
-            unreachable!("files make a diff");
-        };
-        let content = Content::Diff {
-            lines,
-            truncated: true,
-            pager_failed: Some("delta timed out".into()),
-        };
-        let line = folded(&[edit()]);
-
-        for (height, expected) in [
-            (
-                9,
-                " delta timed out - first 1 MiB of the diff - 3 more rows +",
-            ),
-            (12, "- delta timed out - first 1 MiB of the diff +"),
-        ] {
-            let terminal = draw_diff(&line, DiffBody::Loaded(&content), 70, height);
-
-            let text = terminal.backend().to_string();
-            let border = text.lines().last().unwrap().trim_end_matches('"');
-            assert!(border.ends_with(expected), "{border}");
-        }
-    }
-
-    #[test]
-    fn the_rule_cuts_a_long_path_from_the_left() {
-        let edit = Activity {
-            paths: vec![at("a/deeply/nested/folder/with/a_long_name.rs")],
-            ..edit()
-        };
-
-        let terminal = draw(&[edit], 42, 12);
-
-        // The path row wraps, so the rule is a row lower.
-        let rule = body_row(&terminal, 7);
-        assert_eq!(rule, "-- diff now - ~er/with/a_long_name.rs --");
-    }
-
-    #[test]
-    fn rows_past_the_frame_are_counted_on_it() {
-        let shell = Activity {
-            commands: vec!["1\n2\n3\n4\n5".into()],
+    fn the_title_names_the_call_as_the_feed_does_and_says_what_a_running_one_is_doing() {
+        let shell = |command: &str| Activity {
+            commands: vec![command.into()],
             ..started(Kind::Shell, "Bash")
         };
+        let commit = Activity {
+            git_action: Some(GitAction::Commit),
+            ..shell("git commit -m 'Refresh sessions'")
+        };
+        let delete = Activity {
+            write_kind: Some(WriteKind::Deleted),
+            ..edit()
+        };
+        let read = Activity {
+            paths: vec![at("src/app.rs")],
+            ..started(Kind::Read, "Read")
+        };
+        for (call, name, doing) in [
+            (edit(), "app.rs", "editing app.rs"),
+            (delete, "app.rs", "deleting app.rs"),
+            (read, "app.rs", "reading app.rs"),
+            (shell("cargo test"), "cargo test", "running cargo test"),
+            (commit, "Refresh sessions", "committing Refresh sessions"),
+            (started(Kind::Search, "Grep"), "Grep", "running Grep"),
+        ] {
+            let end = ended(&call, Phase::Succeeded, 300);
+            let title = |records: &[Activity]| {
+                let row = row_text(&draw(records, 40, 1), 0);
+                row.trim_end()[2..].to_owned()
+            };
 
-        let cut = drawn(std::slice::from_ref(&shell), 40, 12);
-        assert!(cut.contains(" 1 more row "), "{cut}");
-        assert!(drawn(std::slice::from_ref(&shell), 40, 11).contains(" 2 more rows "));
-        assert!(!drawn(&[shell], 40, 13).contains("more row"));
+            assert_eq!(title(&[call.clone(), end]), name);
+            assert_eq!(title(&[call]), doing);
+        }
     }
 
     #[test]
-    fn a_long_name_leaves_the_mark_on_the_title() {
+    fn a_long_name_loses_its_middle() {
         let edit = Activity {
             paths: vec![at("a_file_with_a_very_long_name_that_overflows.rs")],
             ..edit()
         };
 
-        let text = drawn(&[edit], 40, 8);
+        let end = ended(&edit, Phase::Succeeded, 300);
+        let text = drawn(&[edit, end], 40, 8);
 
         let title = text.lines().next().unwrap();
-        assert_eq!(title, "\"+ > edited ~that_overflows.rs  inspect +\"");
+        assert_eq!(title, "\"E a_file_with_a_very_~_that_overflows.rs\"");
     }
 
     #[test]
@@ -880,30 +654,94 @@ mod tests {
     }
 
     #[test]
-    fn wrapping_breaks_after_spaces_and_inside_long_words() {
-        for (text, width, rows) in [
-            ("", 5, vec![""]),
-            ("cargo test -p core", 9, vec!["cargo ", "test -p ", "core"]),
-            ("cargo test", 5, vec!["cargo ", "test"]),
-            ("run abcdefgh", 6, vec!["run ", "abcdef", "gh"]),
-            ("漢字漢字", 5, vec!["漢字", "漢字"]),
-            (" abcd漢字", 5, vec![" abcd", "漢字"]),
-            ("ab", 0, vec!["a", "b"]),
+    fn a_long_value_breaks_where_code_breaks() {
+        let path = |path: &str| Activity {
+            paths: vec![at(path)],
+            ..edit()
+        };
+        let command = |command: &str| Activity {
+            commands: vec![command.into()],
+            ..started(Kind::Shell, "Bash")
+        };
+        let denied = Activity {
+            reason: Some(
+                "agent-filetree: crates/api/.env is guarded; ask the user before changing it"
+                    .into(),
+            ),
+            ..ended(&edit(), Phase::Denied, 1)
+        };
+
+        for (call, field, rows) in [
+            (
+                path("crates/api/src/auth/session.rs"),
+                "path",
+                &["crates/api/src/", "auth/session.rs"][..],
+            ),
+            (
+                path("web/src/hooks/use-session.ts"),
+                "path",
+                &["web/src/hooks/", "use-session.ts"],
+            ),
+            (
+                path("docs/認証/セッション.md"),
+                "path",
+                &["docs/認証/", "セッション.md"],
+            ),
+            (
+                command("cargo test -p orbit-api --test auth_flow -- --nocapture"),
+                "command",
+                &[
+                    "cargo test -p",
+                    "orbit-api --test",
+                    "auth_flow --",
+                    "--nocapture",
+                ],
+            ),
+            (
+                command("git commit -m \"Refresh the sessions\""),
+                "command",
+                &["git commit -m", "\"Refresh the", "sessions\""],
+            ),
+            (
+                denied,
+                "outcome",
+                &[
+                    "denied",
+                    "agent-filetree:",
+                    "crates/api/.env",
+                    "is guarded; ask",
+                    "the user before",
+                    "changing it",
+                ],
+            ),
         ] {
-            assert_eq!(wrap(text, width), rows, "{text}");
+            // A pane of 30 columns has 17 for a value.
+            assert_eq!(value_rows(&folded(&[call]), field, 17), rows);
         }
     }
 
     proptest! {
         // From 3 columns, the most ratatui gives one of these graphemes: `ﾊﾟ`.
         #[test]
-        fn wrapped_rows_fit_and_lose_nothing(text in "([ a漢]|ﾊﾟ){0,30}", width in 3_u16..12) {
-            let rows = wrap(&text, usize::from(width));
+        fn a_value_fits_its_column_and_loses_only_the_spaces_at_a_break(
+            text in "([ a漢/.\"-]|ﾊﾟ){1,30}",
+            room in 3_usize..12,
+        ) {
+            let call = Activity {
+                commands: vec![text.clone()],
+                ..started(Kind::Shell, "Bash")
+            };
 
-            prop_assert_eq!(rows.concat(), text);
+            let rows = value_rows(&folded(&[call]), "command", room);
+
+            let mut left = text.as_str();
             for row in &rows {
-                prop_assert!(row.trim_end_matches(' ').cell_width() <= width, "{rows:?}");
+                prop_assert!(usize::from(row.cell_width()) <= room, "{rows:?}");
+                let after = left.strip_prefix(row.as_str());
+                prop_assert!(after.is_some(), "{left:?} in {rows:?}");
+                left = after.unwrap().trim_start_matches(' ');
             }
+            prop_assert_eq!(left, "");
         }
     }
 

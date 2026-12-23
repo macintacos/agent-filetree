@@ -2,8 +2,15 @@
 
 use agent_filetree::theme::Glyphs;
 
-/// The most lanes the gutter holds; a subagent that finds them all taken shares the last.
-const MAX_LANES: usize = 3;
+/// The most lanes the gutter holds in a feed `width` columns wide; a subagent that finds them all
+/// taken shares the last.
+pub(super) fn most_lanes(width: usize) -> usize {
+    match width {
+        0..40 => 1,
+        40..60 => 2,
+        _ => 3,
+    }
+}
 
 /// The feed lines one subagent's rail covers, as indices into the lines the feed shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,28 +32,37 @@ impl Rail {
     fn segment(self, index: usize, caller: Option<Rail>) -> Segment {
         if index == self.first {
             Segment::Start
-        } else if caller == Some(self) {
-            Segment::Call
-        } else if index < self.first {
+        } else if index < self.first || index > self.end() {
             Segment::Blank
-        } else if index < self.end() {
+        } else if caller != Some(self) {
             Segment::Through
-        } else if index == self.last + 1 {
+        } else if index == self.end() {
             Segment::End
         } else {
-            Segment::Blank
+            Segment::Call
         }
     }
 }
 
-/// What one lane draws on one line. Where two rails share a lane, the greater is drawn.
+/// What one lane draws on one line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Segment {
     Blank,
-    End,
     Through,
+    End,
     Call,
     Start,
+}
+
+impl Segment {
+    /// What a lane draws where two rails share it: the greater, except that a rail ending on one
+    /// that runs on joins it.
+    fn over(self, other: Self) -> Self {
+        match self.max(other) {
+            Self::End if self.min(other) == Self::Through => Self::Call,
+            greater => greater,
+        }
+    }
 }
 
 /// Every rail in the feed and the lane it takes.
@@ -57,17 +73,17 @@ pub(super) struct Lanes {
 }
 
 impl Lanes {
-    /// Gives each rail the leftmost lane whose rails have all ended above its first line.
+    /// Gives each rail the leftmost of `most` lanes whose rails have all ended above its first line.
     /// `rails` come in the order their subagents first called.
     // ponytail: worked out afresh each frame, so a rail moves left once an earlier subagent
     // stops looking active, and right again if that one resumes; keep the assignment between
     // frames if the jumps distract.
-    pub(super) fn new(rails: impl IntoIterator<Item = Rail>) -> Self {
+    pub(super) fn new(rails: impl IntoIterator<Item = Rail>, most: usize) -> Self {
         let mut lane_ends: Vec<usize> = Vec::new();
         let mut placed = Vec::new();
         for rail in rails {
             let free_lane = lane_ends.iter().position(|&end| end < rail.first);
-            let lane = free_lane.unwrap_or(lane_ends.len().min(MAX_LANES - 1));
+            let lane = free_lane.unwrap_or(lane_ends.len().min(most - 1));
 
             match lane_ends.get_mut(lane) {
                 Some(end) => *end = rail.end().max(*end),
@@ -95,7 +111,7 @@ impl Lanes {
         let mut segments = vec![Segment::Blank; self.count];
         for &(rail, lane) in &self.rails {
             let segment = rail.segment(index, caller);
-            segments[lane] = segments[lane].max(segment);
+            segments[lane] = segments[lane].over(segment);
         }
 
         segments
@@ -116,12 +132,12 @@ fn glyph(segment: Segment, glyphs: &Glyphs) -> &'static str {
 mod tests {
     use agent_filetree::theme::GlyphSet;
 
-    use super::{Lanes, Rail};
+    use super::{Lanes, Rail, most_lanes};
 
-    /// Draws `callers`' feed with the Plain glyphs, one line's gutter per entry. Each letter
-    /// is the subagent that made the line's call, `.` the main agent, and `active` the
+    /// Draws `callers`' feed in `most` lanes with the Plain glyphs, one line's gutter per entry.
+    /// Each letter is the subagent that made the line's call, `.` the main agent, and `active` the
     /// subagents that look active.
-    fn gutters(callers: &str, active: &str) -> Vec<String> {
+    fn gutters_in(most: usize, callers: &str, active: &str) -> Vec<String> {
         let mut ids: Vec<char> = Vec::new();
         for id in callers.chars().filter(|&id| id != '.') {
             if !ids.contains(&id) {
@@ -133,7 +149,7 @@ mod tests {
             last: callers.rfind(id).unwrap(),
             active: active.contains(id),
         };
-        let lanes = Lanes::new(ids.iter().map(|&id| rail(id)));
+        let lanes = Lanes::new(ids.iter().map(|&id| rail(id)), most);
 
         callers
             .chars()
@@ -145,27 +161,31 @@ mod tests {
             .collect()
     }
 
+    fn gutters(callers: &str, active: &str) -> Vec<String> {
+        gutters_in(3, callers, active)
+    }
+
     #[test]
-    fn a_rail_starts_calls_passes_other_lines_and_ends_after_its_last() {
-        assert_eq!(gutters(".a.a..", ""), ["  ", "╭ ", "│ ", "├ ", "╰ ", "  "]);
+    fn a_rail_passes_other_lines_and_ends_on_its_subagents_last() {
+        assert_eq!(gutters(".aa.a.", ""), ["  ", "╭ ", "├ ", "│ ", "╰ ", "  "]);
     }
 
     #[test]
     fn an_active_subagents_rail_runs_to_the_newest_line() {
-        assert_eq!(gutters("a..", "a"), ["╭ ", "│ ", "│ "]);
+        assert_eq!(gutters("a.a.", "a"), ["╭ ", "│ ", "├ ", "│ "]);
     }
 
     #[test]
     fn two_subagents_at_once_take_a_lane_each() {
         assert_eq!(
             gutters("ab.ab.", ""),
-            ["╭   ", "│ ╭ ", "│ │ ", "├ │ ", "╰ ├ ", "  ╰ "]
+            ["╭   ", "│ ╭ ", "│ │ ", "╰ │ ", "  ╰ ", "    "]
         );
     }
 
     #[test]
     fn a_finished_lane_frees_for_the_next_subagent_even_on_the_line_below() {
-        assert_eq!(gutters("aabb", ""), ["╭ ", "├ ", "╭ ", "├ "]);
+        assert_eq!(gutters("aabb", ""), ["╭ ", "╰ ", "╭ ", "╰ "]);
     }
 
     #[test]
@@ -183,12 +203,25 @@ mod tests {
                 "│ │ ╭ ",
                 "│ │ ╭ ",
                 "│ │ ├ ",
-                "│ │ ├ ",
-                "├ │ ╰ ",
-                "╰ ├   ",
-                "╭ ╰   ",
-                "╰     ",
+                "│ │ ╰ ",
+                "╰ │   ",
+                "  ╰   ",
+                "╭     ",
+                "      ",
             ]
+        );
+    }
+
+    #[test]
+    fn a_narrow_pane_has_fewer_lanes_to_share() {
+        assert_eq!(gutters_in(1, "abab", ""), ["╭ ", "╭ ", "├ ", "╰ "]);
+        assert_eq!(
+            gutters_in(2, "abcabc", ""),
+            ["╭   ", "│ ╭ ", "│ ╭ ", "╰ │ ", "  ├ ", "  ╰ "]
+        );
+        assert_eq!(
+            [34, 39, 40, 59, 60, 200].map(most_lanes),
+            [1, 1, 2, 2, 3, 3]
         );
     }
 

@@ -1,6 +1,6 @@
 //! The jump picker, which typing filters: recent folders under `zi` or files edited outside the
 //! project under `go`, whose pick re-roots the tree, or lines the agent's replies named under
-//! `gr`, whose pick opens the preview there.
+//! `gr`, whose pick opens the file's page there.
 
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
@@ -11,27 +11,24 @@ use agent_filetree::tree::Fs;
 use agent_filetree_core::Reference;
 use crossterm::event::KeyEvent;
 
-use super::palette::List;
+use super::palette::{Lines, List};
 use super::prompt::{self, Edit, Prompt};
 use super::view::View;
-use super::{App, Flow};
+use super::{App, Flow, Notice};
 
 const JUMP: Action = Action {
     name: "jump",
     default_keys: &["zi"],
-    group: "Tree",
     description: "jump to a recent folder",
 };
 const JUMP_OUTSIDE: Action = Action {
     name: "jump_outside",
     default_keys: &["go"],
-    group: "Tree",
     description: "jump to a file edited outside",
 };
 const REFERENCES: Action = Action {
     name: "references",
     default_keys: &["gr"],
-    group: "Tree",
     description: "go to a line the agent named",
 };
 /// The key actions this module performs.
@@ -99,9 +96,9 @@ impl Jump {
     }
 
     /// The matching places, as the shared keys move over them.
-    fn palette_list(&mut self) -> List<'_> {
+    pub(super) fn palette_list(&mut self) -> List<'_> {
         let len = self.matching().count();
-        List::new(&mut self.view, len)
+        List::new(&mut self.view, Lines::All(len))
     }
 }
 
@@ -122,6 +119,37 @@ impl App {
     pub fn set_jump_viewport(&mut self, rows: usize) {
         if let Some(jump) = &mut self.jump {
             jump.palette_list().set_height(rows);
+        }
+    }
+
+    /// Closes the picker and goes to the matching place at `index`.
+    pub(super) fn pick_place(&mut self, index: usize, fs: &impl Fs) -> Flow {
+        let place = self
+            .jump
+            .as_ref()
+            .and_then(|jump| jump.matching().nth(index));
+        let Some((path, kind)) = place.map(|place| (place.path.clone(), place.kind)) else {
+            return Flow::Continue;
+        };
+
+        self.jump = None;
+        match kind {
+            PlaceKind::Folder => pick_folder(self, path, fs),
+            PlaceKind::File => {
+                pick_file(self, &path, fs);
+            }
+            PlaceKind::Line(line) => pick_reference(self, path, line, fs),
+        }
+
+        Flow::Redraw
+    }
+
+    /// Opens the picker on `places`, or shows `none` when there are none.
+    fn offer(&mut self, places: Vec<Place>, offer: fn(Vec<Place>) -> Offer, none: Notice) {
+        if places.is_empty() {
+            self.notice = Some(none);
+        } else {
+            self.jump = Some(Jump::new(offer(places)));
         }
     }
 
@@ -169,7 +197,8 @@ impl App {
 }
 
 /// Opens the picker when `action` is one of this module's: recent folders still to be ranked, or
-/// the files written outside or the lines named in replies so far.
+/// the files written outside or the lines named in replies so far. The footer says so when there
+/// are none.
 pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
     if action == &JUMP {
         app.jump = Some(Jump::new(Offer::Ranking));
@@ -177,9 +206,17 @@ pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
             root: app.root().to_path_buf(),
         });
     } else if action == &JUMP_OUTSIDE {
-        app.jump = Some(Jump::new(Offer::OutsideFiles(app.outside_places())));
+        app.offer(
+            app.outside_places(),
+            Offer::OutsideFiles,
+            Notice::NoOutsideEdits,
+        );
     } else if action == &REFERENCES {
-        app.jump = Some(Jump::new(Offer::References(app.reference_places())));
+        app.offer(
+            app.reference_places(),
+            Offer::References,
+            Notice::NoNamedLines,
+        );
     } else {
         return None;
     }
@@ -203,19 +240,8 @@ pub(super) fn type_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
         }
         Edit::Cleared => jump.filter = empty_filter(),
         Edit::Submitted => {
-            let Some(place) = jump.matching().nth(jump.cursor()) else {
-                return Flow::Continue;
-            };
-            let (path, kind) = (place.path.clone(), place.kind);
-            app.jump = None;
-            match kind {
-                PlaceKind::Folder => pick_folder(app, path, fs),
-                PlaceKind::File => {
-                    pick_file(app, &path, fs);
-                }
-                PlaceKind::Line(line) => pick_reference(app, path, line, fs),
-            }
-            return Flow::Redraw;
+            let index = jump.cursor();
+            return app.pick_place(index, fs);
         }
         Edit::FolderToggled | Edit::Ignored => {
             let moved = jump.palette_list().step(&app.sections.keymap, key);
@@ -258,20 +284,18 @@ fn pick_file(app: &mut App, file: &Path, fs: &impl Fs) -> bool {
     true
 }
 
-/// Shows `file` in the preview at `line` with the tree's cursor on it and the keys in the tree,
-/// re-rooting at its folder when it is outside the root. For a file under the root that is gone,
-/// the cursor and the preview stay, but the folders above it may open. The footer explains a
-/// `file` the tree hides, which never opens the preview.
+/// Opens the page of `file` at `line` with the tree's cursor on it, re-rooting at its folder when it
+/// is outside the root. For a file under the root that is gone, the cursor and what shows stay, but
+/// the folders above it may open. The footer explains a `file` the tree hides, which never opens.
 fn pick_reference(app: &mut App, file: PathBuf, line: NonZeroUsize, fs: &impl Fs) {
     match app.open_at(&file, line, fs) {
         Ok(true) => {
             app.leave_feed();
-            app.leave_preview();
         }
         Ok(false) if app.tree.relative(&file).is_none() => {
-            // The preview follows the cursor, which can't be on a hidden file.
+            // The page follows the cursor, which can't be on a hidden file.
             if pick_file(app, &file, fs) && !app.tree.hides(&file) {
-                app.show_in_preview(file, Some(line));
+                app.show_on_page(file, Some(line));
             }
         }
         Ok(false) if app.tree.hides(&file) => {
@@ -286,7 +310,8 @@ fn pick_reference(app: &mut App, file: PathBuf, line: NonZeroUsize, fs: &impl Fs
     }
 }
 
-/// Fills the palette still ranking for the shown root; any other ranking is stale and dropped.
+/// Fills the palette still ranking for the shown root, or closes it when there is no folder; any
+/// other ranking is stale and dropped.
 pub(super) fn ranked(app: &mut App, ranking: Ranking) -> Flow {
     let root_matches = ranking.root == app.root();
     let Some(jump) = &mut app.jump else {
@@ -296,7 +321,12 @@ pub(super) fn ranked(app: &mut App, ranking: Ranking) -> Flow {
         return Flow::Continue;
     }
 
-    jump.offer = Offer::RecentFolders(ranking.folders);
+    if ranking.folders.is_empty() {
+        app.jump = None;
+        app.notice = Some(Notice::NoRecentFolders);
+    } else {
+        jump.offer = Offer::RecentFolders(ranking.folders);
+    }
 
     Flow::Redraw
 }
@@ -308,10 +338,10 @@ mod tests {
 
     use super::*;
     use crate::app::outside::tests::{app_in, edit, fold};
-    use crate::app::preview::tests::cursor_path;
+    use crate::app::preview::tests::{cursor_path, done};
     use crate::app::references::tests::reference;
     use crate::app::tests::{app, app_with_config, feed};
-    use crate::app::{AppEvent, Notice, Region, flow_for_event};
+    use crate::app::{AppEvent, Region, flow_for_event};
     use crate::test_fs::{self, MemFs, ROOT};
 
     fn place(path: &str, kind: PlaceKind) -> Place {
@@ -375,6 +405,26 @@ mod tests {
             app.jump().unwrap().offer(),
             &Offer::RecentFolders(vec![folder(CRATES), folder(OTHER)])
         );
+    }
+
+    #[test]
+    fn a_key_with_nothing_to_list_says_so_and_leaves_the_keys_with_the_tree() {
+        let fs = test_fs::fixture_fs();
+        for (keys, notice) in [
+            ("zi", Notice::NoRecentFolders),
+            ("go", Notice::NoOutsideEdits),
+            ("gr", Notice::NoNamedLines),
+        ] {
+            let mut app = app();
+
+            feed(&mut app, keys, &fs);
+            rank(&mut app, &[]);
+
+            assert!(app.jump().is_none(), "{keys}");
+            assert_eq!(app.notice(), Some(notice), "{keys}");
+            feed(&mut app, "j", &fs);
+            assert_eq!(app.cursor(), 1, "{keys}");
+        }
     }
 
     #[test]
@@ -533,9 +583,9 @@ mod tests {
     fn enter_re_roots_at_the_selected_folder_and_records_it() {
         let fs = test_fs::fixture_fs();
         let mut app = app();
-        feed(&mut app, "/a<CR>P<Tab>", &fs);
+        feed(&mut app, "/a<CR>d", &fs);
         assert!(app.search().is_active());
-        assert_eq!(app.active_region(), Region::Preview);
+        assert_eq!(app.active_region(), Region::Page);
         feed(&mut app, "zi", &fs);
         app.take_recent_jobs();
         rank(&mut app, &[OTHER, CRATES]);
@@ -750,7 +800,7 @@ mod tests {
 
     const LIB: &str = "/work/agent-filetree/crates/core/lib.rs";
 
-    /// The file the preview shows and the line it was opened at.
+    /// The file the page shows and the line it was opened at.
     fn previewed(app: &App) -> Option<(&Path, usize)> {
         let path = app.preview_path()?;
         Some((path, app.preview_line(path)?.get()))
@@ -786,10 +836,10 @@ mod tests {
     }
 
     #[test]
-    fn enter_on_a_reference_reveals_its_file_and_previews_the_line() {
+    fn enter_on_a_reference_reveals_its_file_and_opens_its_page_at_the_line() {
         let fs = test_fs::fixture_fs();
-        // Folders closed, from the tree, the feed, inspect and the preview.
-        for keys in ["zM", "zM<C-w>j", "zM<C-w>j<Space>", "zMP<Tab>"] {
+        // Folders closed, from the tree, the feed, a call's page and a file's.
+        for keys in ["zM", "zM<C-w>j", "zM<C-w>j<Space>", "zMG<CR>"] {
             let mut app = app_with_named_lines(&[(LIB, 12)], &fs);
             fold(&mut app, edit("1", LIB, Phase::Succeeded), &fs);
             feed(&mut app, keys, &fs);
@@ -800,7 +850,7 @@ mod tests {
             assert!(app.jump().is_none(), "{keys}");
             assert_eq!(cursor_path(&app), Path::new(LIB), "{keys}");
             assert_eq!(previewed(&app), Some((Path::new(LIB), 12)), "{keys}");
-            assert_eq!(app.active_region(), Region::Tree, "{keys}");
+            assert_eq!(app.active_region(), Region::Page, "{keys}");
             assert!(!app.is_feed_active(), "{keys}");
             assert!(app.inspected().is_none(), "{keys}");
             assert_eq!(app.root(), Path::new(ROOT), "{keys}");
@@ -833,7 +883,7 @@ mod tests {
         assert!(app.jump().is_none());
         assert_eq!(app.root(), Path::new(ROOT));
         assert_eq!(cursor_path(&app), cursor);
-        assert!(!app.is_preview_visible());
+        assert!(!app.is_page_shown());
     }
 
     #[test]
@@ -853,7 +903,7 @@ mod tests {
                 .any(|row| app.tree().path(row.id) == config)
         );
         assert_eq!(cursor_path(&app), cursor);
-        assert!(!app.is_preview_visible());
+        assert!(!app.is_page_shown());
     }
 
     #[test]
@@ -872,13 +922,13 @@ mod tests {
         assert_eq!(app.notice(), Some(Notice::HiddenName));
         assert_eq!(app.root(), Path::new(ROOT));
         assert_eq!(cursor_path(&app), cursor);
-        assert!(!app.is_preview_visible());
+        assert!(!app.is_page_shown());
         let docs = app.tree().find(&docs).unwrap();
         assert!(!app.tree().node(docs).is_expanded());
     }
 
     #[test]
-    fn enter_on_a_reference_to_a_hidden_file_outside_the_root_re_roots_without_a_preview() {
+    fn enter_on_a_reference_to_a_hidden_file_outside_the_root_re_roots_without_a_page() {
         let mut fs = elsewhere_fs();
         let files = fs.dirs.get_mut(Path::new("/elsewhere")).unwrap();
         files.push(test_fs::file(".env", 1, 1));
@@ -891,7 +941,30 @@ mod tests {
         assert_eq!(app.cursor(), 0);
         assert_eq!(app.notice(), Some(Notice::HiddenName));
         assert_eq!(app.preview_path(), None);
-        assert!(!app.is_preview_visible());
+        assert!(!app.is_page_shown());
+    }
+
+    #[test]
+    fn a_picker_that_closes_leaves_a_page_on_its_line() {
+        let fs = elsewhere_fs();
+        for (keys, mut app) in [
+            ("gr", app_with_named_lines(&[(LIB, 3)], &fs)),
+            ("go", app_that_wrote(&[NOTES], &fs)),
+        ] {
+            app.set_viewport(20);
+            feed(&mut app, "G<CR>", &fs);
+            let job = app.take_preview_request().unwrap();
+            app.apply_preview(done(job.path, 100));
+            app.lay_out_page(34, 10);
+            feed(&mut app, "20j", &fs);
+
+            feed(&mut app, keys, &fs);
+            assert!(app.jump().is_some(), "{keys}");
+            feed(&mut app, "<Esc>", &fs);
+
+            assert!(app.is_page_covering(), "{keys}");
+            assert_eq!(app.page_line(), NonZeroUsize::new(21), "{keys}");
+        }
     }
 
     #[test]
@@ -903,7 +976,7 @@ mod tests {
         feed(&mut app, "gr<CR>", &fs);
 
         assert_eq!(app.root(), Path::new(ROOT));
-        assert!(!app.is_preview_visible());
+        assert!(!app.is_page_shown());
     }
 
     #[test]

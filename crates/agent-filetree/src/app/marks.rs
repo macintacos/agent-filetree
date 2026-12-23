@@ -11,32 +11,27 @@ use super::{App, Flow, Notice};
 const MARK: Action = Action {
     name: "mark",
     default_keys: &["v"],
-    group: "Marks",
     description: "mark or unmark the row",
 };
 const MARK_RANGE: Action = Action {
     name: "mark_range",
     default_keys: &["V"],
-    group: "Marks",
     description: "start a marked range",
 };
 const EXTEND_DOWN: Action = Action {
     name: "extend_down",
     default_keys: &["J"],
-    group: "Marks",
     description: "extend the range down",
 };
 const EXTEND_UP: Action = Action {
     name: "extend_up",
     default_keys: &["K"],
-    group: "Marks",
     description: "extend the range up",
 };
 pub(super) const CLEAR_MARKS: Action = Action {
     name: "clear_marks",
     default_keys: &["<Esc>"],
-    group: "Marks",
-    description: "clear every mark",
+    description: "clear the marks, end the search, or close the file",
 };
 /// The key actions this module performs.
 pub(super) const ACTIONS: &[&Action] =
@@ -54,6 +49,13 @@ pub(super) fn perform(app: &mut App, action: &Action, count: Option<NonZeroUsize
         a if a == &MARK_RANGE => app.start_range_at(cursor),
         a if a == &EXTEND_DOWN => app.extend_marks_to(cursor.saturating_add(step)),
         a if a == &EXTEND_UP => app.extend_marks_to(cursor.saturating_sub(step)),
+        a if a == &CLEAR_MARKS && app.marks.is_empty() => {
+            if app.search.is_active() {
+                app.clear_search();
+            } else {
+                app.close_beside();
+            }
+        }
         a if a == &CLEAR_MARKS => app.clear_marks(),
         _ => return None,
     }
@@ -64,13 +66,13 @@ pub(super) fn perform(app: &mut App, action: &Action, count: Option<NonZeroUsize
 /// The marked paths, at most `MAX_MARKS`, and the range `J`, `K` and Shift-click extend.
 // ponytail: marks of deleted paths stay until cleared; pruning them in App::apply_changes
 // needs an Fs stat, since Tree::find sees only loaded nodes.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Marks {
     paths: BTreeSet<PathBuf>,
     range: Option<Range>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Range {
     anchor: PathBuf,
     /// The marks from before the range started, which it adds to.
@@ -172,7 +174,7 @@ impl App {
         self.after_marking(row, result);
     }
 
-    fn start_range_at(&mut self, row: usize) {
+    pub(super) fn start_range_at(&mut self, row: usize) {
         let Some(path) = self.row_path(row) else {
             return;
         };
@@ -188,11 +190,7 @@ impl App {
         };
         let row = row.min(last_row);
 
-        let anchor_row = self
-            .marks
-            .anchor()
-            .and_then(|anchor| self.tree.find(anchor))
-            .and_then(|id| self.rows.iter().position(|r| r.id == id));
+        let anchor_row = self.marks.anchor().and_then(|anchor| self.row_of(anchor));
         let anchor_row = if let Some(anchor_row) = anchor_row {
             anchor_row
         } else {
@@ -216,13 +214,13 @@ impl App {
         self.after_marking(row, result);
     }
 
-    fn clear_marks(&mut self) {
+    pub(super) fn clear_marks(&mut self) {
         self.marks.clear();
     }
 
     /// Moves the cursor to `row` and shows the notice when the cap refused a mark.
     fn after_marking(&mut self, row: usize, result: Result<(), Capped>) {
-        self.view.move_to(row, self.rows.len());
+        self.view.move_to(row, self.tree_lines());
         if result == Err(Capped) {
             self.notice = Some(Notice::MarkLimit);
         }
@@ -255,6 +253,20 @@ mod tests {
 
         feed(&mut app, "v", &fs);
         assert!(app.marks().is_empty());
+    }
+
+    #[test]
+    fn each_esc_cancels_a_count_or_clears_the_marks_or_ends_the_search() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        feed(&mut app, "/crates<CR>v5", &fs);
+
+        let after_each = [(); 3].map(|()| {
+            feed(&mut app, "<Esc>", &fs);
+            (app.marks().len(), app.search().is_active())
+        });
+
+        assert_eq!(after_each, [(1, true), (0, true), (0, false)]);
     }
 
     #[test]

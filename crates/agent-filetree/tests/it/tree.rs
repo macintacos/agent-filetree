@@ -6,12 +6,13 @@ use std::fs::{self, File};
 use std::io;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 use agent_filetree::tree::{
     DirEntry, EXPAND_ALL_MAX_FOLDERS, EntryKind, Fs, GitStatus, Kind, NameFilter, NodeId, RealFs,
     Row, ScanDone, SortOrder, SymlinkTarget, Totals, Tree,
 };
+use nix::time::ClockId;
 
 use crate::support::fixture_repo;
 
@@ -750,11 +751,13 @@ fn flattening_20000_visible_rows_takes_under_5ms() {
     let rows = tree.visible_rows();
     assert_eq!(rows.len(), 20_000);
 
+    // The thread's own time, which other work on the machine doesn't add to.
+    let cpu_time = || Duration::from(ClockId::CLOCK_THREAD_CPUTIME_ID.now().unwrap());
     let fastest = (0..5)
         .map(|_| {
-            let start = Instant::now();
+            let start = cpu_time();
             let rows = tree.visible_rows();
-            let took = start.elapsed();
+            let took = cpu_time().checked_sub(start).unwrap();
             assert_eq!(rows.len(), 20_000);
             took
         })

@@ -120,6 +120,30 @@ impl From<&KeyEvent> for Key {
     }
 }
 
+impl Key {
+    fn label(&self, enter: &str) -> String {
+        let name = match self.code {
+            KeyCode::Char(' ') => "space".to_owned(),
+            KeyCode::Char(c) => c.to_string(),
+            KeyCode::Enter => enter.to_owned(),
+            // Only a key event can carry a code with no notation, and those are never displayed.
+            code => key_name(code).unwrap_or(Cow::Borrowed("?")).to_lowercase(),
+        };
+
+        let prefixes = [
+            (KeyModifiers::CONTROL, "^"),
+            (KeyModifiers::ALT, "alt-"),
+            (KeyModifiers::SHIFT, "shift-"),
+        ];
+        prefixes
+            .into_iter()
+            .filter(|&(modifier, _)| self.modifiers.contains(modifier))
+            .map(|(_, prefix)| prefix)
+            .chain([name.as_str()])
+            .collect()
+    }
+}
+
 impl fmt::Display for Key {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         if let KeyCode::Char(c) = self.code
@@ -194,6 +218,15 @@ impl KeySequence {
     }
 }
 
+impl KeySequence {
+    /// The keys as they read on a keyboard, in fewer cells than their notation: `^d` for `<C-d>`,
+    /// `space` for `<Space>`, and `enter` for `<CR>`.
+    #[must_use]
+    pub fn label(&self, enter: &str) -> String {
+        self.0.iter().map(|key| key.label(enter)).collect()
+    }
+}
+
 impl fmt::Display for KeySequence {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         self.0.iter().try_for_each(|key| write!(f, "{key}"))
@@ -215,9 +248,7 @@ pub struct Action {
     pub name: &'static str,
     /// The keys bound to it when the config file doesn't remap it, in vim notation.
     pub default_keys: &'static [&'static str],
-    /// The group the `?` palette lists it under, such as "Move".
-    pub group: &'static str,
-    /// What it does, as the `?` palette shows it, such as "move down".
+    /// What it does, as the docs word it and the keys sheet's filter finds it, such as "move down".
     pub description: &'static str,
 }
 
@@ -302,11 +333,16 @@ impl Keymap {
             );
         }
 
-        config.section_with("keymap", Overrides(&mut bindings))?;
+        let mut remapped = Vec::new();
+        let overrides = Overrides {
+            bindings: &mut bindings,
+            remapped: &mut remapped,
+        };
+        config.section_with("keymap", overrides)?;
 
         for layer in [Layer::Base, Layer::Feed] {
-            check_conflicts(bindings.iter().filter(|binding| binding.layer == layer))
-                .map_err(de::Error::custom)?;
+            let in_layer = bindings.iter().filter(|binding| binding.layer == layer);
+            check_conflicts(in_layer, &remapped).map_err(de::Error::custom)?;
         }
 
         Ok(Self { bindings })
@@ -448,8 +484,11 @@ fn count_digit(key: Key, count: Option<NonZeroUsize>) -> Option<usize> {
 
 /// Rejects a sequence that another one equals or starts, since the longer could never fire,
 /// one starting with `1`–`9`, which types a count instead, and one with `<Esc>` after its first
-/// key, which cancels instead.
-fn check_conflicts<'b>(bindings: impl Iterator<Item = &'b Binding>) -> Result<(), String> {
+/// key, which cancels instead. `remapped` names the actions the config file binds.
+fn check_conflicts<'b>(
+    bindings: impl Iterator<Item = &'b Binding>,
+    remapped: &[&str],
+) -> Result<(), String> {
     let bound: Vec<_> = bindings
         .flat_map(|binding| {
             binding
@@ -476,9 +515,11 @@ fn check_conflicts<'b>(bindings: impl Iterator<Item = &'b Binding>) -> Result<()
             ));
         }
         for &(other_name, other_keys) in &bound[i + 1..] {
+            let fix = || clash_fix(name, other_name, remapped);
             if keys == other_keys {
                 return Err(format!(
-                    "`{name}` and `{other_name}` are both bound to `{keys}`"
+                    "`{name}` and `{other_name}` are both bound to `{keys}`. {}",
+                    fix()
                 ));
             }
             let (short, long) = if keys.0.len() < other_keys.0.len() {
@@ -488,8 +529,13 @@ fn check_conflicts<'b>(bindings: impl Iterator<Item = &'b Binding>) -> Result<()
             };
             if long.1.0.starts_with(&short.1.0) {
                 return Err(format!(
-                    "`{}` key `{}` starts `{}` key `{}`, so `{}` could never fire",
-                    short.0, short.1, long.0, long.1, long.1
+                    "`{}` key `{}` starts `{}` key `{}`, so `{}` could never fire. {}",
+                    short.0,
+                    short.1,
+                    long.0,
+                    long.1,
+                    long.1,
+                    fix()
                 ));
             }
         }
@@ -498,8 +544,28 @@ fn check_conflicts<'b>(bindings: impl Iterator<Item = &'b Binding>) -> Result<()
     Ok(())
 }
 
-/// Writes each `[keymap]` entry over its action's default keys.
-struct Overrides<'b>(&'b mut [Binding]);
+/// What to change under `[keymap]` when keys of actions `a` and `b` clash.
+fn clash_fix(a: &str, b: &str, remapped: &[&str]) -> String {
+    if a == b {
+        return format!("Under `[keymap]`, take one of them out of `{a}`.");
+    }
+
+    let (theirs, default) = match (remapped.contains(&a), remapped.contains(&b)) {
+        (true, false) => (a, b),
+        (false, true) => (b, a),
+        _ => return "Under `[keymap]`, give either one another key.".to_owned(),
+    };
+
+    format!(
+        "Under `[keymap]`, give `{theirs}` another key, or free the default with `{default} = []`."
+    )
+}
+
+/// Writes each `[keymap]` entry over its action's default keys, noting which actions it names.
+struct Overrides<'b> {
+    bindings: &'b mut [Binding],
+    remapped: &'b mut Vec<&'static str>,
+}
 
 impl<'de> DeserializeSeed<'de> for Overrides<'_> {
     type Value = ();
@@ -517,8 +583,9 @@ impl<'de> Visitor<'de> for Overrides<'_> {
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
-        while let Some(i) = map.next_key_seed(ActionName(&*self.0))? {
-            self.0[i].keys = map.next_value()?;
+        while let Some(i) = map.next_key_seed(ActionName(&*self.bindings))? {
+            self.bindings[i].keys = map.next_value()?;
+            self.remapped.push(self.bindings[i].action.name);
         }
         Ok(())
     }
@@ -549,13 +616,11 @@ mod tests {
     const QUIT: Action = Action {
         name: "quit",
         default_keys: &["q", "<C-c>"],
-        group: "General",
         description: "quit",
     };
     const TOP: Action = Action {
         name: "top",
         default_keys: &["gg"],
-        group: "Move",
         description: "go to the first row",
     };
 
@@ -565,6 +630,23 @@ mod tests {
             last = keymap.press(pending, &event);
         }
         last
+    }
+
+    #[test]
+    fn a_key_is_labelled_as_a_keyboard_labels_it() {
+        for (notation, label) in [
+            ("gg", "gg"),
+            ("<C-d>", "^d"),
+            ("<C-w>+", "^w+"),
+            ("<CR>", "enter"),
+            ("<Space>", "space"),
+            ("<S-Tab>", "shift-tab"),
+            ("<C-A-x>", "^alt-x"),
+            ("<lt><lt>", "<<"),
+        ] {
+            let keys: KeySequence = notation.parse().unwrap();
+            assert_eq!(keys.label("enter"), label, "{notation}");
+        }
     }
 
     #[test]
@@ -644,7 +726,6 @@ mod tests {
         const CLEAR: Action = Action {
             name: "clear",
             default_keys: &["<Esc>"],
-            group: "Move",
             description: "clear",
         };
         let keymap = Keymap::load(&mut Config::new(""), &[&TOP, &CLEAR], &[]).unwrap();
@@ -672,24 +753,41 @@ mod tests {
     }
 
     #[test]
-    fn a_sequence_that_starts_another_is_an_error() {
-        let message = keymap("[keymap]\nquit = [\"g\"]\n")
-            .unwrap_err()
-            .to_string();
-        for part in ["`quit`", "`top`", "`g`", "`gg`"] {
-            assert!(message.contains(part), "{part}: {message}");
-        }
-    }
+    fn a_clash_names_both_actions_and_says_how_to_fix_it() {
+        let cases = [
+            (
+                "quit = [\"gg\"]",
+                "`quit` and `top` are both bound to `gg`. \
+                 Under `[keymap]`, give `quit` another key, or free the default with `top = []`.",
+            ),
+            (
+                "top = [\"q\"]",
+                "`quit` and `top` are both bound to `q`. \
+                 Under `[keymap]`, give `top` another key, or free the default with `quit = []`.",
+            ),
+            (
+                "quit = [\"g\"]",
+                "`quit` key `g` starts `top` key `gg`, so `gg` could never fire. \
+                 Under `[keymap]`, give `quit` another key, or free the default with `top = []`.",
+            ),
+            (
+                "quit = [\"x\"]\ntop = [\"x\"]",
+                "`quit` and `top` are both bound to `x`. \
+                 Under `[keymap]`, give either one another key.",
+            ),
+            (
+                "quit = [\"x\", \"xy\"]",
+                "`quit` key `x` starts `quit` key `xy`, so `xy` could never fire. \
+                 Under `[keymap]`, take one of them out of `quit`.",
+            ),
+        ];
+        for (config, expected) in cases {
+            let message = keymap(&format!("[keymap]\n{config}\n"))
+                .unwrap_err()
+                .to_string();
 
-    #[test]
-    fn the_same_keys_on_two_actions_is_an_error() {
-        let message = keymap("[keymap]\nquit = [\"gg\"]\n")
-            .unwrap_err()
-            .to_string();
-        assert!(
-            message.contains("`quit`") && message.contains("`top`"),
-            "{message}"
-        );
+            assert_eq!(message.trim_end(), expected, "{config}");
+        }
     }
 
     #[test]
@@ -744,7 +842,6 @@ mod tests {
         const REGEX: Action = Action {
             name: "regex",
             default_keys: &["<C-r>", "gr"],
-            group: "Search",
             description: "toggle regex",
         };
         let keymap = Keymap::load(&mut Config::new(""), &[&QUIT, &REGEX], &[]).unwrap();
@@ -777,7 +874,6 @@ mod tests {
     const PEEK: Action = Action {
         name: "peek",
         default_keys: &["gg"],
-        group: "Feed",
         description: "peek",
     };
 
@@ -894,7 +990,6 @@ mod tests {
         let again = Action {
             name: "quit",
             default_keys: &[],
-            group: "General",
             description: "quit",
         };
         let again: &'static Action = Box::leak(Box::new(again));

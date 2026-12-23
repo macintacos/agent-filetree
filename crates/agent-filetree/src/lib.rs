@@ -19,6 +19,8 @@ use nix::unistd::Pid;
 pub mod claude;
 pub mod commits;
 pub mod config;
+pub mod corners;
+pub mod file_watch;
 pub mod focus;
 pub mod follow;
 pub mod git_diff;

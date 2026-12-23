@@ -1,0 +1,20 @@
+---
+source: crates/agent-filetree/src/ui/help.rs
+expression: terminal.backend()
+---
+"agent-filetree                    "
+"/zzz                              "
+"no matches                        "
+"                                  "
+"                                  "
+"                                  "
+"                                  "
+"                                  "
+"                                  "
+"                                  "
+"                                  "
+"                                  "
+"                                  "
+"                                  "
+"                                  "
+"?                 enter runs it  ^"

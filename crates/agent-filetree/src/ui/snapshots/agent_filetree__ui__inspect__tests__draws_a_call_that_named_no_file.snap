@@ -1,14 +1,10 @@
 ---
 source: crates/agent-filetree/src/ui/inspect.rs
-expression: terminal.backend()
+expression: "drawn(&[shell], 58, 6)"
 ---
-"+ $ ran Bash ------------------------------------- inspect +"
-"|tool     Bash - shell                                     |"
-"|command  cargo test                                       |"
-"|outcome  running                                          |"
-"|started  03:26:40 - 16m ago - .                           |"
-"|agent    main agent                                       |"
-"|-- diff now --                                            |"
-"|the call named no file                                    |"
-"|                                                          |"
-"+----------------------------------------------------------+"
+"$ running cargo test                                      "
+"outcome  running                                          "
+"command  cargo test                                       "
+"started  03:26:40 - 16m ago                               "
+"agent    main agent                                       "
+"tool     Bash - shell                                     "

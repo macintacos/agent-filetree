@@ -2,13 +2,15 @@ use std::collections::HashMap;
 
 use agent_filetree::follow::REFERENCE_CAP;
 use agent_filetree::opencode::{
-    Adapter, BACKFILL_CAP, Backfill, BackfillGate, Client, Released, ServiceFile, fetch_backfill,
+    Adapter, BACKFILL_CAP, Backfill, BackfillGate, Client, Released, ServiceFile, TurnEnd,
+    fetch_backfill,
 };
 use agent_filetree_core::{Activity, Agent, Gap, Phase};
 use serde_json::{Value, json};
 
 use crate::support::{
     FakeOpenCode, FamilyIds, assert_secret_absent, family, info, lines, messages_path, settled,
+    turn_ended, turn_ends_page, turn_ends_path,
 };
 
 const PASSWORD: &str = "backfill-secret";
@@ -71,7 +73,7 @@ fn message_requests(server: &FakeOpenCode) -> usize {
     server
         .requests()
         .iter()
-        .filter(|target| target.contains("/message?"))
+        .filter(|target| target.contains("/message?type=assistant"))
         .count()
 }
 
@@ -258,6 +260,66 @@ async fn folds_the_backfill_before_live_events() {
             ("call_live", Phase::Succeeded)
         ]
     );
+}
+
+fn root_turn_end(at: u64) -> TurnEnd {
+    TurnEnd {
+        session: ROOT.to_owned(),
+        at,
+    }
+}
+
+#[tokio::test]
+async fn the_root_sessions_turn_ends_come_with_the_calls() {
+    let mut routes = family(&IDS, &[settled("call_old", 100)], Some(&[]));
+    routes.insert(turn_ends_path(ROOT), turn_ends_page(&[300, 200]));
+    routes.insert(turn_ends_path(CHILD), turn_ends_page(&[250]));
+
+    let (_server, backfill) = fetch(routes, BACKFILL_CAP).await;
+
+    let released = release(backfill);
+    assert_eq!(released.turn_ends, [root_turn_end(300), root_turn_end(200)]);
+}
+
+#[tokio::test]
+async fn only_idle_messages_end_a_turn() {
+    let mut routes = family(&IDS, &[], None);
+    let page = json!({
+        "data": [
+            { "type": "user", "text": "hi", "time": { "created": 300 } },
+            { "type": "idle", "outcome": "failed", "time": { "created": 200 } },
+        ],
+        "cursor": {},
+    });
+    routes.insert(turn_ends_path(ROOT), page.to_string());
+
+    let (_server, backfill) = fetch(routes, BACKFILL_CAP).await;
+
+    assert_eq!(release(backfill).turn_ends, [root_turn_end(200)]);
+}
+
+#[tokio::test]
+async fn unreadable_turn_ends_keep_the_calls() {
+    let mut routes = family(&IDS, &[settled("call_old", 100)], None);
+    routes.insert(turn_ends_path(ROOT), json!({ "data": "?" }).to_string());
+
+    let (_server, backfill) = fetch(routes, BACKFILL_CAP).await;
+
+    let released = release(backfill);
+    assert_eq!(released.backfill.len(), 2);
+    assert_eq!(released.turn_ends, []);
+}
+
+#[test]
+fn a_turn_end_held_while_the_backfill_loads_is_released() {
+    let mut gate = BackfillGate::default();
+    let mut adapter = Adapter::default();
+
+    gate.hold();
+    live(&mut gate, &mut adapter, &turn_ended(ROOT, "succeeded", 7));
+    let released = gate.release(&mut adapter, Backfill::default());
+
+    assert_eq!(released.turn_ends, [root_turn_end(7)]);
 }
 
 #[tokio::test]

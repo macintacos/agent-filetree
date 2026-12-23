@@ -7,18 +7,28 @@ expression: "badges_by_family(&store, &roots)"
         "/work/claude/sandbox/new2.txt": FileBadge {
             badge: Edited,
             at: 1796585434437,
+            changed_at: Some(
+                1796585434437,
+            ),
         },
         "/work/claude/sandbox/notes.md": FileBadge {
             badge: Edited,
             at: 1796585440721,
+            changed_at: Some(
+                1796585440721,
+            ),
         },
         "/work/claude/sandbox/src/a.txt": FileBadge {
             badge: Read,
             at: 1796585431659,
+            changed_at: None,
         },
         "/work/claude/sandbox/src/b.txt": FileBadge {
             badge: Edited,
             at: 1796585439134,
+            changed_at: Some(
+                1796585434143,
+            ),
         },
     },
     "9607c579-385f-4a40-aa7b-476ca61272aa": {},

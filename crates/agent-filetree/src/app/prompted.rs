@@ -11,6 +11,10 @@ use super::{App, Flow, Region};
 /// How old a prompt may be and still move the cursor. Attaching to a Claude Code session reads
 /// every prompt it ever had.
 const FRESH_FOR: Duration = Duration::from_secs(10);
+/// How long after their last input the user still counts as busy in the companion.
+const BUSY_FOR: Duration = Duration::from_secs(5);
+/// How long the cursor stays on the prompt's file before the agent can take it on.
+const HOLD_FOR: Duration = Duration::from_secs(5);
 
 impl App {
     /// Keeps the newest of `prompts` to session `root` for the next frame, when it shows.
@@ -24,15 +28,16 @@ impl App {
         Flow::Redraw
     }
 
-    /// Reveals the files the newest prompt named, with the cursor on the first the tree shows,
-    /// as if the user had moved it there. Drops the prompt instead when it is stale or the user
+    /// Reveals the files the newest prompt named, with the cursor on the first the tree shows, and
+    /// keeps it there for `HOLD_FOR`. Drops the prompt instead when it is stale or the user
     /// is busy in the companion, because a late jump is worse than none.
     pub(super) fn reveal_prompted(&mut self, now: SystemTime, fs: &impl Fs) {
         let Some(prompted) = self.prompted.take() else {
             return;
         };
         let is_fresh = age_at(prompted.at, now) <= FRESH_FOR;
-        if !is_fresh || self.hands_on(now) || self.is_tree_without_keys() {
+        let is_busy = self.idle_for(now).is_some_and(|idle| idle < BUSY_FOR);
+        if !is_fresh || is_busy || self.is_tree_without_keys() {
             return;
         }
 
@@ -50,18 +55,19 @@ impl App {
         // A path the tree can't show may still have opened folders above it.
         self.refresh_rows(first_revealed.or(self.cursor_node()));
         if first_revealed.is_some() {
-            self.note_user_move(now);
+            self.show_folder();
+            self.hold_cursor(now + HOLD_FOR);
         }
     }
 
-    /// Whether a palette, the search prompt, the feed or the preview has the keys. Unlike
-    /// `is_tree_held`, which guards a re-root, it lets a reveal through while the preview only
-    /// shows or a submitted search is active, because a reveal loses neither.
+    /// Whether a palette, the search prompt, the feed or a page has the keys. Unlike
+    /// `is_tree_held`, which guards a re-root, it lets a reveal through while a peek shows
+    /// or a submitted search is active, because a reveal loses neither.
     fn is_tree_without_keys(&self) -> bool {
         self.is_palette_open()
             || self.search.prompt().is_open()
             || self.is_feed_active()
-            || self.active_region() == Region::Preview
+            || self.active_region() == Region::Page
     }
 }
 
@@ -77,7 +83,7 @@ mod tests {
     use super::*;
     use crate::app::preview::tests::cursor_path;
     use crate::app::shimmer::tests::{AUTO_COLLAPSE_ON, docs_opened_by_activity};
-    use crate::app::tests::{app, feed as press};
+    use crate::app::tests::{app, feed as press, is_open};
     use crate::app::{AppEvent, Flow, flow_for_event};
     use crate::test_fs::{self, NOW_MS, ROOT};
 
@@ -111,11 +117,6 @@ mod tests {
 
     fn advance(app: &mut App) {
         app.advance(test_fs::now(), &test_fs::fixture_fs());
-    }
-
-    fn is_open(app: &App, folder: &str) -> bool {
-        let id = app.tree().find(&under_root(folder)).unwrap();
-        app.tree().node(id).is_expanded()
     }
 
     #[test]
@@ -266,12 +267,12 @@ mod tests {
     #[test]
     fn a_prompt_leaves_the_tree_while_something_else_has_the_keys() {
         for (case, keys) in [
-            ("the `?` palette", "?"),
+            ("the keys sheet", "?"),
             ("the `g/` palette", "g/"),
             ("the jump picker", "zi"),
             ("the search prompt", "/lib"),
             ("the feed", "<C-w>j"),
-            ("the preview", "P<Tab>"),
+            ("a page", "7j<CR>"),
         ] {
             let mut app = following();
             press(&mut app, keys, &test_fs::fixture_fs());
@@ -284,7 +285,7 @@ mod tests {
     }
 
     #[test]
-    fn a_preview_that_only_shows_goes_to_the_file() {
+    fn a_kept_peek_goes_to_the_file() {
         let mut app = following();
         press(&mut app, "P", &test_fs::fixture_fs());
 

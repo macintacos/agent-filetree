@@ -7,11 +7,19 @@ people who maintain its design direction.*
 reads in the terminal split beside a coding agent. It covers every surface the companion
 draws:
 
-- the tree, its rows and their badges
-- the activity feed, and inspect, the view of one of its calls
-- the file preview
-- the `?` and `g/` palettes, the jump picker, and the name search's prompt
-- the title row and its toggles, the branch row and the footer
+- the tree, its rows, their badges and a row's menu
+- the header with its toggles, and the footer with its corner
+- the activity feed, and the view of one of its calls
+- a file's peek, page, framed preview and look
+- the keys sheet, the `g/` palette, the jump picker, and the name search's prompt
+
+These files use four words for how a file shows and where the agent's state does:
+
+- **Peek:** a few lines of a file, unfolded under its row.
+- **Page:** the whole file or its diff, over the tree or in a frame beside it.
+- **Look:** a page across the whole Rex window.
+- **Corner:** the footer's right end, which says what the agent is doing. A ground's own
+  corners are always called round corners.
 
 [`CONTEXT.md`](../CONTEXT.md) defines the domain terms these files use, such as activity,
 kind and badge. The rules for rendering, keys and snapshots are in
@@ -28,7 +36,7 @@ file whose exit matches your change before you design or draw that part.
 decide: Load every file whose exit matches what the change decides
   anything a user sees, presses, or waits on > brief
   a colour, style, glyph, or motion timing > tokens
-  building or changing a row, badge, feed line, frame, prompt, title row, toggle, or footer > patterns
+  building or changing a row, badge, feed line, frame, prompt, list, menu, header, toggle, footer, or corner > patterns
   a choice that departs from the /taste defaults, or seems to > exceptions
   why a choice was made, or recording a new pick > decisions
 brief: Load design/brief.md

@@ -1,16 +1,17 @@
-//! Outside changes: watches the folders whose listings show, and the git dir's `HEAD` and
-//! `index`, and batches what changed.
+//! Outside changes: watches the folders whose listings show, and the git files a read of git
+//! depends on, and batches what changed.
 
 use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use notify::{EventKind, RecursiveMode, Watcher as _};
 
-use crate::tree::Fs;
+use crate::tree::{Fs, RealFs};
 
 /// How long a batch collects events after its first.
 pub const WINDOW: Duration = Duration::from_millis(200);
@@ -27,18 +28,78 @@ type RawEvent = notify::Result<notify::Event>;
 /// What changed in one window.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Changes {
-    /// The folder holding each changed path outside the git dir.
-    pub folders: BTreeSet<PathBuf>,
-    /// The git dir's `HEAD` or `index` changed, or events are known to be lost. A periodic
-    /// rescan alone leaves it unset.
+    /// Each changed path outside the git dirs.
+    pub paths: BTreeSet<PathBuf>,
+    /// A git file that a read of git depends on changed, or events are known to be lost. A
+    /// periodic rescan alone leaves it unset.
     pub git: bool,
     /// Any watched folder may have changed: events were lost, or a periodic rescan came due.
     pub rescan: bool,
 }
 
 impl Changes {
+    /// The folder holding each changed path.
+    #[must_use]
+    pub fn folders(&self) -> BTreeSet<PathBuf> {
+        let folders = self.paths.iter().filter_map(|path| path.parent());
+        folders.map(Path::to_path_buf).collect()
+    }
+
     fn is_empty(&self) -> bool {
-        self.folders.is_empty() && !self.git && !self.rescan
+        self.paths.is_empty() && !self.git && !self.rescan
+    }
+}
+
+/// The folders git keeps the state of the root's work tree in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct GitDirs {
+    /// The work tree's own.
+    own: PathBuf,
+    /// The one that every worktree of the repo shares; `own` in the main checkout.
+    shared: PathBuf,
+}
+
+impl GitDirs {
+    fn of(root: &Path, fs: &impl Fs) -> Option<Self> {
+        let own = git_dir(root, fs)?;
+        let shared = common_dir(&own, fs).unwrap_or_else(|| own.clone());
+
+        Some(Self { own, shared })
+    }
+
+    fn holds(&self, path: &Path) -> bool {
+        path.starts_with(&self.own) || path.starts_with(&self.shared)
+    }
+
+    /// Whether a read of git may find something else once the file at `path` changed: where the
+    /// work tree's HEAD or a remote's branch is, what is staged, or what the config or the
+    /// excludes say.
+    fn is_read(&self, path: &Path) -> bool {
+        let names = |dir: &Path, files: &[&str]| files.iter().any(|file| path == dir.join(file));
+        let is_remote_branch = path.starts_with(self.shared.join("refs/remotes"))
+            && path.extension().is_none_or(|extension| extension != "lock");
+
+        is_remote_branch
+            // `logs/HEAD` takes a line each time HEAD moves, a soft reset's included.
+            || names(&self.own, &["HEAD", "index", "logs/HEAD", "reftable/tables.list"])
+            || names(
+                &self.shared,
+                &["packed-refs", "config", "info/exclude", "reftable/tables.list"],
+            )
+    }
+
+    /// The folders of the files `is_read` names. The main checkout's own come twice, which a
+    /// watcher takes as one watch.
+    fn watched(&self) -> [(PathBuf, RecursiveMode); 7] {
+        [
+            (self.own.clone(), RecursiveMode::NonRecursive),
+            (self.own.join("logs"), RecursiveMode::NonRecursive),
+            (self.own.join("reftable"), RecursiveMode::NonRecursive),
+            (self.shared.clone(), RecursiveMode::NonRecursive),
+            (self.shared.join("info"), RecursiveMode::NonRecursive),
+            (self.shared.join("reftable"), RecursiveMode::NonRecursive),
+            (self.shared.join("refs/remotes"), RecursiveMode::Recursive),
+        ]
     }
 }
 
@@ -106,31 +167,34 @@ struct Running {
     raw: Sender<RawEvent>,
 }
 
-/// Watches the shown folders and the git dir, batching their events on a thread of its own.
+/// Watches the shown folders and the git dirs, batching their events on a thread of its own.
 #[derive(Debug)]
 pub struct Watcher {
     running: Option<Running>,
     batcher: Option<JoinHandle<()>>,
-    git_dir: Option<PathBuf>,
+    /// The root's, shared with the batcher.
+    git_dirs: Arc<Mutex<Option<GitDirs>>>,
+    /// The root is the top of its work tree, or in none.
+    is_root_whole: bool,
     root: Option<PathBuf>,
     folders: BTreeSet<PathBuf>,
 }
 
 impl Watcher {
-    /// Starts `backend`, watching `git_dir` if given, and a thread that batches its events
-    /// into [`Changes`] on the returned receiver. Dropping the `Watcher` stops and joins it.
+    /// Starts `backend` and a thread that batches its events into [`Changes`] on the returned
+    /// receiver. Dropping the `Watcher` stops and joins it.
     #[must_use]
     pub fn spawn(
         backend: Backend,
-        git_dir: Option<PathBuf>,
         clock: impl Fn() -> Instant + Send + 'static,
     ) -> (Watcher, Receiver<Changes>) {
         let (raw, raw_events) = mpsc::channel::<RawEvent>();
         let (changes_tx, changes) = mpsc::channel();
         let source = Source::start(backend, raw.clone());
+        let git_dirs = Arc::new(Mutex::new(None));
         let mut batcher = Batcher {
             raw: raw_events,
-            git_dir: git_dir.clone(),
+            git_dirs: Arc::clone(&git_dirs),
             rescan_at: source.recursive().then(|| clock() + RESCAN_INTERVAL),
             clock,
         };
@@ -142,35 +206,30 @@ impl Watcher {
             }
         });
 
-        let mut watcher = Watcher {
+        let watcher = Watcher {
             running: Some(Running { source, raw }),
             batcher: Some(batcher),
-            git_dir,
+            git_dirs,
+            is_root_whole: false,
             root: None,
             folders: BTreeSet::new(),
         };
-        if let Some(git_dir) = watcher.git_dir.clone()
-            && watcher
-                .watch(&git_dir, RecursiveMode::NonRecursive)
-                .is_err()
-        {
-            watcher.fall_back_to_polling();
-        }
 
         (watcher, changes)
     }
 
     /// Watches the folders whose listings show: `root` once, recursively, on `FSEvents`;
     /// `root` and each of `folders` on its own elsewhere, releasing those no longer given.
-    /// Folders at or under the git dir are never watched. Does nothing when `root` and
-    /// `folders` are unchanged, so it is cheap to call before every draw.
+    /// Watches the git dirs of a new `root` too, and none of `folders` at or under them. Does
+    /// nothing when `root` and `folders` are unchanged, so it is cheap to call before every draw.
     pub fn set_folders(&mut self, root: &Path, mut folders: BTreeSet<PathBuf>) {
+        if self.root.as_deref() != Some(root) {
+            self.watch_git_dirs(root);
+        }
         folders.insert(root.to_path_buf());
         folders.retain(|folder| {
-            !self
-                .git_dir
-                .as_ref()
-                .is_some_and(|git| folder.starts_with(git))
+            let git_dirs = lock(&self.git_dirs);
+            !git_dirs.as_ref().is_some_and(|dirs| dirs.holds(folder))
         });
         if self.root.as_deref() == Some(root) && self.folders == folders {
             return;
@@ -214,9 +273,49 @@ impl Watcher {
         }
     }
 
-    /// Watches again each stored folder whose parent `changed` names, on inotify only:
+    /// Moves the watch from the git dirs of the last root to those of `root`.
+    fn watch_git_dirs(&mut self, root: &Path) {
+        let git_dirs = GitDirs::of(root, &RealFs);
+        self.is_root_whole = git_dirs.is_none() || RealFs.canonicalize(&root.join(".git")).is_ok();
+        let old = std::mem::replace(&mut *lock(&self.git_dirs), git_dirs.clone());
+        if old == git_dirs {
+            return;
+        }
+
+        if let Some(running) = self.running.as_mut() {
+            for (folder, _) in old.iter().flat_map(GitDirs::watched) {
+                // Fails only for a path whose watch failed, which has nothing to release.
+                let _ = running.source.watcher().unwatch(&folder);
+            }
+        }
+        for (folder, mode) in git_dirs.iter().flat_map(GitDirs::watched) {
+            // Each watch added on `FSEvents` starts its stream again.
+            if self.is_recursive() && folder.starts_with(root) {
+                continue;
+            }
+            if self.watch(&folder, mode).is_err() {
+                self.fall_back_to_polling();
+                return;
+            }
+        }
+    }
+
+    /// Whether every file of the root's work tree is watched, not only the folders that show, and
+    /// not only those below a root inside it.
+    #[must_use]
+    pub fn sees_work_tree(&self) -> bool {
+        self.is_root_whole && self.is_recursive()
+    }
+
+    /// Whether one watch on the root covers every folder below it.
+    fn is_recursive(&self) -> bool {
+        let running = self.running.as_ref();
+        running.is_some_and(|running| running.source.recursive())
+    }
+
+    /// Watches again each stored folder whose parent holds one of `changes`, on inotify only:
     /// inotify drops a folder's watch when it is deleted, so one made again goes unwatched.
-    pub fn rewatch(&mut self, changed: &BTreeSet<PathBuf>) {
+    pub fn rewatch(&mut self, changes: &Changes) {
         let inotify = self.running.as_ref().is_some_and(|running| {
             matches!(running.source, Source::Native(_)) && !running.source.recursive()
         });
@@ -224,13 +323,14 @@ impl Watcher {
             return;
         }
 
+        let parents = changes.folders();
         let children_of_changed: Vec<PathBuf> = self
             .folders
             .iter()
             .filter(|folder| {
                 folder
                     .parent()
-                    .is_some_and(|parent| changed.contains(parent))
+                    .is_some_and(|parent| parents.contains(parent))
             })
             .cloned()
             .collect();
@@ -258,7 +358,7 @@ impl Watcher {
         }
     }
 
-    /// Swaps the source for polling, registering the git dir and every stored folder.
+    /// Swaps the source for polling, registering the git dirs and every stored folder.
     fn fall_back_to_polling(&mut self) {
         tracing::warn!("file watch limit reached; polling instead");
 
@@ -267,13 +367,14 @@ impl Watcher {
         };
         running.source = Source::polling(running.raw.clone());
 
-        let paths = self.git_dir.iter().chain(&self.folders);
-        for path in paths {
-            if let Err(error) = running
-                .source
-                .watcher()
-                .watch(path, RecursiveMode::NonRecursive)
-            {
+        let folders = self.folders.iter().cloned();
+        let git_dirs = lock(&self.git_dirs).clone();
+        let paths = git_dirs
+            .iter()
+            .flat_map(GitDirs::watched)
+            .chain(folders.map(|folder| (folder, RecursiveMode::NonRecursive)));
+        for (path, mode) in paths {
+            if let Err(error) = running.source.watcher().watch(&path, mode) {
                 tracing::debug!(%error, path = %path.display(), "cannot watch");
             }
         }
@@ -290,10 +391,15 @@ impl Drop for Watcher {
     }
 }
 
-/// Adds what `event` changed: the folder holding each path outside `git_dir`; `git` for
-/// `HEAD` or `index` directly in `git_dir`; `rescan` and `git` for a rescan. Access events
-/// and other paths under `git_dir` change nothing; an error is logged.
-fn note(changes: &mut Changes, event: RawEvent, git_dir: Option<&Path>) {
+fn lock(git_dirs: &Mutex<Option<GitDirs>>) -> MutexGuard<'_, Option<GitDirs>> {
+    // Whole at any moment, as it is only ever replaced.
+    git_dirs.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Adds what `event` changed: each path outside `git_dirs`; `git` for one inside that a read of
+/// git depends on; `rescan` and `git` for a rescan. Access events and other paths inside
+/// `git_dirs` change nothing; an error is logged.
+fn note(changes: &mut Changes, event: RawEvent, git_dirs: Option<&GitDirs>) {
     let event = match event {
         Ok(event) => event,
         Err(error) => {
@@ -312,19 +418,10 @@ fn note(changes: &mut Changes, event: RawEvent, git_dir: Option<&Path>) {
     }
 
     for path in event.paths {
-        match git_dir {
-            Some(git_dir) if path.starts_with(git_dir) => {
-                let head_or_index = path.parent() == Some(git_dir)
-                    && path
-                        .file_name()
-                        .is_some_and(|name| name == "HEAD" || name == "index");
-                changes.git |= head_or_index;
-            }
+        match git_dirs {
+            Some(git_dirs) if git_dirs.holds(&path) => changes.git |= git_dirs.is_read(&path),
             _ => {
-                let mut folder = path;
-                if folder.pop() {
-                    changes.folders.insert(folder);
-                }
+                changes.paths.insert(path);
             }
         }
     }
@@ -333,7 +430,7 @@ fn note(changes: &mut Changes, event: RawEvent, git_dir: Option<&Path>) {
 /// Batches a source's raw events into [`Changes`].
 struct Batcher<C> {
     raw: Receiver<RawEvent>,
-    git_dir: Option<PathBuf>,
+    git_dirs: Arc<Mutex<Option<GitDirs>>>,
     clock: C,
     /// When the next periodic rescan is due; `None` for a source that needs none.
     rescan_at: Option<Instant>,
@@ -347,7 +444,7 @@ impl<C: Fn() -> Instant> Batcher<C> {
         let mut changes = Changes::default();
         while changes.is_empty() && !self.rescan_due() {
             match self.next_event() {
-                Ok(event) => note(&mut changes, event, self.git_dir.as_deref()),
+                Ok(event) => note(&mut changes, event, lock(&self.git_dirs).as_ref()),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return None,
             }
@@ -356,7 +453,7 @@ impl<C: Fn() -> Instant> Batcher<C> {
         let deadline = (self.clock)() + WINDOW;
         while let Some(left) = deadline.checked_duration_since((self.clock)()) {
             match self.raw.recv_timeout(left) {
-                Ok(event) => note(&mut changes, event, self.git_dir.as_deref()),
+                Ok(event) => note(&mut changes, event, lock(&self.git_dirs).as_ref()),
                 Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => break,
             }
         }
@@ -386,8 +483,6 @@ impl<C: Fn() -> Instant> Batcher<C> {
 
 /// The git dir of the repo holding `root`: the nearest `.git` folder at or above it, or the
 /// folder a `.git` file's `gitdir:` line names, canonicalized.
-// ponytail: the watcher's is found once at startup; re-find it on re-root if a re-root above the
-// repo or into another worktree matters.
 #[must_use]
 pub fn git_dir(root: &Path, fs: &impl Fs) -> Option<PathBuf> {
     let (folder, dot_git) = root.ancestors().find_map(|folder| {
@@ -444,9 +539,16 @@ mod tests {
         paths.iter().map(PathBuf::from).collect()
     }
 
+    fn main_checkout() -> GitDirs {
+        GitDirs {
+            own: "/r/.git".into(),
+            shared: "/r/.git".into(),
+        }
+    }
+
     fn noted(event: RawEvent) -> Changes {
         let mut changes = Changes::default();
-        note(&mut changes, event, Some(Path::new("/r/.git")));
+        note(&mut changes, event, Some(&main_checkout()));
         changes
     }
 
@@ -457,7 +559,7 @@ mod tests {
     ) -> Batcher<C> {
         Batcher {
             raw,
-            git_dir: Some("/r/.git".into()),
+            git_dirs: Arc::new(Mutex::new(Some(main_checkout()))),
             clock,
             rescan_at,
         }
@@ -485,7 +587,7 @@ mod tests {
 
         let batch = batcher.next_changes().unwrap();
 
-        assert_eq!(batch.folders, folders(&["/r/src"]));
+        assert_eq!(batch.folders(), folders(&["/r/src"]));
         assert_eq!(batcher.next_changes(), None);
     }
 
@@ -520,7 +622,7 @@ mod tests {
         let mut last_rescan = start;
         let mut rescans = 0;
         while let Some(batch) = batcher.next_changes() {
-            assert_eq!(batch.folders, folders(&["/r/src"]));
+            assert_eq!(batch.folders(), folders(&["/r/src"]));
             assert!(!batch.git);
             if batch.rescan {
                 let since = now.get() - last_rescan;
@@ -568,7 +670,7 @@ mod tests {
 
         let mut batch_count = 0;
         while let Some(batch) = batcher.next_changes() {
-            assert_eq!(batch.folders, folders(&["/r/src"]));
+            assert_eq!(batch.folders(), folders(&["/r/src"]));
             batch_count += 1;
         }
 
@@ -578,19 +680,43 @@ mod tests {
     }
 
     #[test]
-    fn head_and_index_ask_for_git_and_other_git_files_change_nothing() {
-        for path in ["/r/.git/HEAD", "/r/.git/index"] {
-            assert_eq!(
-                noted(Ok(created(path))),
-                Changes {
-                    git: true,
-                    ..Changes::default()
-                },
-                "{path}"
-            );
-        }
-        for path in ["/r/.git/objects/ab/cd", "/r/.git/index.lock"] {
-            assert_eq!(noted(Ok(created(path))), Changes::default(), "{path}");
+    fn a_git_file_asks_for_git_when_a_read_would_find_it_changed() {
+        let linked = GitDirs {
+            own: "/r/.git/worktrees/linked".into(),
+            shared: "/r/.git".into(),
+        };
+
+        for (git_dirs, path, asks) in [
+            (main_checkout(), "HEAD", true),
+            (main_checkout(), "index", true),
+            (main_checkout(), "logs/HEAD", true),
+            (main_checkout(), "refs/remotes/origin/main", true),
+            (main_checkout(), "packed-refs", true),
+            (main_checkout(), "config", true),
+            (main_checkout(), "info/exclude", true),
+            (main_checkout(), "reftable/tables.list", true),
+            (main_checkout(), "objects/ab/cd", false),
+            (main_checkout(), "index.lock", false),
+            (main_checkout(), "refs/remotes/origin/main.lock", false),
+            // Another worktree's branch, or its own HEAD.
+            (main_checkout(), "refs/heads/other", false),
+            (main_checkout(), "worktrees/linked/logs/HEAD", false),
+            (linked.clone(), "worktrees/linked/logs/HEAD", true),
+            (linked.clone(), "worktrees/linked/index", true),
+            (linked.clone(), "refs/remotes/origin/main", true),
+            (linked.clone(), "logs/HEAD", false),
+            (linked, "index", false),
+        ] {
+            let mut changes = Changes::default();
+            let event = created(&format!("/r/.git/{path}"));
+
+            note(&mut changes, Ok(event), Some(&git_dirs));
+
+            let expected = Changes {
+                git: asks,
+                ..Changes::default()
+            };
+            assert_eq!(changes, expected, "{path} in {}", git_dirs.own.display());
         }
     }
 

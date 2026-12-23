@@ -24,7 +24,7 @@ fn canonical_tempdir() -> (tempfile::TempDir, PathBuf) {
 }
 
 fn watching(backend: Backend, root: &Path, folders: &[&Path]) -> (Watcher, Receiver<Changes>) {
-    let (mut watcher, changes) = Watcher::spawn(backend, None, Instant::now);
+    let (mut watcher, changes) = Watcher::spawn(backend, Instant::now);
     watcher.set_folders(root, set(folders));
     if backend == Backend::Native {
         wait_until_delivering(&changes, root);
@@ -42,7 +42,7 @@ fn wait_until_delivering(changes: &Receiver<Changes>, folder: &Path) {
     let deadline = Instant::now() + ARRIVAL;
     let mut probe = 0;
     while !batch_where(changes, Duration::from_millis(50), |batch| {
-        batch.folders.contains(folder)
+        batch.folders().contains(folder)
     }) {
         assert!(
             Instant::now() < deadline,
@@ -73,7 +73,7 @@ fn batch_where(
 }
 
 fn names_folder(changes: &Receiver<Changes>, folder: &Path, within: Duration) -> bool {
-    batch_where(changes, within, |batch| batch.folders.contains(folder))
+    batch_where(changes, within, |batch| batch.folders().contains(folder))
 }
 
 /// Runs `operation` with each attempt's number until a batch is `wanted` or `ARRIVAL` passes,
@@ -99,7 +99,7 @@ fn a_created_file_names_its_folder() {
     assert!(repeat_until(
         &changes,
         |attempt| fs::write(sub.join(format!("new-{attempt}.txt")), "x").unwrap(),
-        |batch| batch.folders.contains(&sub),
+        |batch| batch.folders().contains(&sub),
     ));
 }
 
@@ -126,7 +126,7 @@ fn deleting_and_renaming_name_the_folder() {
     let deleted = repeat_until(
         &changes,
         |attempt| fs::remove_file(deleting.join(format!("{attempt}.txt"))).unwrap(),
-        |batch| batch.folders.contains(&deleting),
+        |batch| batch.folders().contains(&deleting),
     );
     assert!(deleted, "delete");
 
@@ -137,7 +137,7 @@ fn deleting_and_renaming_name_the_folder() {
             let (from, to) = if attempt % 2 == 0 { (a, b) } else { (b, a) };
             fs::rename(from, to).unwrap();
         },
-        |batch| batch.folders.contains(&renaming),
+        |batch| batch.folders().contains(&renaming),
     );
     assert!(renamed, "rename");
 }
@@ -149,7 +149,7 @@ fn a_folder_made_again_is_still_watched_after_a_rewatch() {
     fs::create_dir(&sub).unwrap();
     let (mut watcher, changes) = watching(Backend::Native, &root, &[&sub]);
 
-    let mut named = BTreeSet::new();
+    let mut last = Changes::default();
     let remade = repeat_until(
         &changes,
         |_| {
@@ -157,18 +157,18 @@ fn a_folder_made_again_is_still_watched_after_a_rewatch() {
             fs::create_dir(&sub).unwrap();
         },
         |batch| {
-            named.clone_from(&batch.folders);
-            batch.folders.contains(&root)
+            last = batch.clone();
+            batch.folders().contains(&root)
         },
     );
     assert!(remade, "remake");
-    watcher.rewatch(&named);
+    watcher.rewatch(&last);
     while changes.recv_timeout(WINDOW * 2).is_ok() {}
 
     let written = repeat_until(
         &changes,
         |attempt| fs::write(sub.join(format!("new-{attempt}.txt")), "x").unwrap(),
-        |batch| batch.folders.contains(&sub),
+        |batch| batch.folders().contains(&sub),
     );
     assert!(written, "write");
 }
@@ -216,12 +216,12 @@ fn re_rooting_moves_the_native_watch() {
             fs::write(sub.join(format!("new-{attempt}.txt")), "x").unwrap();
         },
         |batch| {
-            named.extend(batch.folders.iter().cloned());
-            batch.folders.contains(&sub)
+            named.extend(batch.folders());
+            batch.folders().contains(&sub)
         },
     );
     while let Ok(batch) = changes.recv_timeout(WINDOW * 2) {
-        named.extend(batch.folders);
+        named.extend(batch.folders());
     }
     assert!(arrived, "{named:?}");
     assert!(!named.contains(&root_a), "{named:?}");
@@ -242,7 +242,7 @@ fn re_rooting_moves_the_polling_watch() {
     while let Some(left) = deadline.checked_duration_since(Instant::now())
         && let Ok(batch) = changes.recv_timeout(left)
     {
-        named.extend(batch.folders);
+        named.extend(batch.folders());
     }
     assert!(named.contains(&root_b), "{named:?}");
     assert!(!named.contains(&root_a), "{named:?}");
@@ -255,10 +255,7 @@ fn staging_a_file_asks_for_git() {
     // Moved once built, so a late event for its own commits names no watched git dir.
     let root = holder.join("root");
     fs::rename(repo.path(), &root).unwrap();
-    let git_dir = git_dir(&root, &RealFs);
-    let (mut watcher, changes) = Watcher::spawn(Backend::Native, git_dir, Instant::now);
-    watcher.set_folders(&root, BTreeSet::new());
-    wait_until_delivering(&changes, &root);
+    let (_watcher, changes) = watching(Backend::Native, &root, &[]);
 
     assert!(repeat_until(
         &changes,
@@ -271,17 +268,129 @@ fn staging_a_file_asks_for_git() {
     ));
 }
 
+/// A repo at `root` with two commits, which `main` can be moved between without a file changing.
+fn two_commits(root: &Path) {
+    let commit = ["commit", "-q", "--allow-empty", "-m", "x"];
+    for args in [&["init", "-q", "-b", "main"][..], &commit, &commit] {
+        assert!(git(root, args).status.success());
+    }
+}
+
+/// Whether moving the branch of the work tree at `root` back and forth asks for git.
+fn moving_its_branch_asks_for_git(root: &Path, changes: &Receiver<Changes>) -> bool {
+    let log = String::from_utf8(git(root, &["log", "--format=%H"]).stdout).unwrap();
+    let mut commits = log.lines().cycle();
+
+    repeat_until(
+        changes,
+        |_| {
+            let commit = commits.next().expect("the repo has commits");
+            assert!(
+                git(root, &["reset", "-q", "--soft", commit])
+                    .status
+                    .success()
+            );
+        },
+        |batch| batch.git,
+    )
+}
+
+#[test]
+fn moving_a_branch_with_no_file_changed_asks_for_git() {
+    let (_dir, holder) = canonical_tempdir();
+    let root = holder.join("root");
+    fs::create_dir(&root).unwrap();
+    two_commits(&root);
+    let worktree = add_worktree(&root, &holder);
+
+    for root in [root, worktree] {
+        let (_watcher, changes) = watching(Backend::Native, &root, &[]);
+
+        assert!(
+            moving_its_branch_asks_for_git(&root, &changes),
+            "{}",
+            root.display()
+        );
+    }
+}
+
+#[test]
+fn a_new_config_or_exclude_asks_for_git_in_every_work_tree() {
+    let (_dir, holder) = canonical_tempdir();
+    let main = holder.join("root");
+    fs::create_dir(&main).unwrap();
+    two_commits(&main);
+    let linked = add_worktree(&main, &holder);
+
+    for root in [&main, &linked] {
+        let (_watcher, changes) = watching(Backend::Native, root, &[]);
+        for file in ["config", "info/exclude"] {
+            let path = main.join(".git").join(file);
+            let text = fs::read_to_string(&path).unwrap();
+
+            let asks = repeat_until(
+                &changes,
+                |attempt| fs::write(&path, format!("{text}# {attempt}\n")).unwrap(),
+                |batch| batch.git,
+            );
+
+            assert!(asks, "{file} in {}", root.display());
+            while changes.recv_timeout(WINDOW * 2).is_ok() {}
+        }
+    }
+}
+
+#[test]
+fn re_rooting_watches_the_other_repo() {
+    let (_plain, plain) = canonical_tempdir();
+    let (_repo, repo) = canonical_tempdir();
+    two_commits(&repo);
+    let (mut watcher, changes) = watching(Backend::Native, &plain, &[]);
+
+    watcher.set_folders(&repo, BTreeSet::new());
+    wait_until_delivering(&changes, &repo);
+
+    assert!(moving_its_branch_asks_for_git(&repo, &changes));
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn a_native_watcher_asks_for_a_rescan_with_no_file_changed() {
     let (_dir, root) = canonical_tempdir();
-    let (mut watcher, changes) = Watcher::spawn(Backend::Native, None, Instant::now);
+    let (mut watcher, changes) = Watcher::spawn(Backend::Native, Instant::now);
     watcher.set_folders(&root, BTreeSet::new());
 
     // A rescan notice from `FSEvents` itself sets `git` too.
     assert!(batch_where(&changes, ARRIVAL, |batch| {
         batch.rescan && !batch.git
     }));
+}
+
+#[test]
+fn a_whole_work_tree_is_seen_only_from_its_top_and_on_fsevents() {
+    let (_dir, holder) = canonical_tempdir();
+    let repo = holder.join("repo");
+    fs::create_dir_all(repo.join("src")).unwrap();
+    two_commits(&repo);
+    let worktree = add_worktree(&repo, &holder);
+    let plain = holder.join("plain");
+    fs::create_dir(&plain).unwrap();
+
+    let sees = |backend, root: &Path| {
+        let (mut watcher, _changes) = Watcher::spawn(backend, Instant::now);
+        watcher.set_folders(root, BTreeSet::new());
+        watcher.sees_work_tree()
+    };
+    for (root, is_whole) in [
+        (&repo, true),
+        (&worktree, true),
+        (&plain, true),
+        (&repo.join("src"), false),
+    ] {
+        let expected = is_whole && cfg!(target_os = "macos");
+        assert_eq!(sees(Backend::Native, root), expected, "{}", root.display());
+        assert!(!sees(Backend::Polling, root), "{}", root.display());
+    }
 }
 
 #[test]

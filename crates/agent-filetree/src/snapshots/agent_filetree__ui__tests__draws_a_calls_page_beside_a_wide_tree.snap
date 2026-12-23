@@ -1,0 +1,20 @@
+---
+source: crates/agent-filetree/src/ui.rs
+expression: terminal.backend()
+---
+" agent-filetree                                                                                     "
+" + .git                              5m + E README.md ---------------------------------------------+"
+" - crates                               |   outcome  succeeded                                     |"
+"  - core                                |   path     README.md                                     |"
+"   * CLAUDE.md                          |   started  21:56:40 - 16m ago                            |"
+"   . lib.rs                             |   agent    main agent                                    |"
+"  . Cargo.toml                          |   tool     edit - write                                  |"
+" + docs                                 |                                                          |"
+" . a-file-name-longer~-thirty-cells.txt |                                                          |"
+" * AGENTS.md                            +----------------------------------------------------------+"
+" -------------------------------------------------------------------------------------------------- "
+" E README.md                                                                                    16m "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+" ?                                                                                                v "

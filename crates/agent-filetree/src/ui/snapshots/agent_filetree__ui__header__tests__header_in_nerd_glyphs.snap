@@ -1,0 +1,9 @@
+---
+source: crates/agent-filetree/src/ui/header.rs
+expression: rows
+---
+[
+    "agent-filetree \u{e0a0} main                   ",
+    "agent-filetree            \u{f15d}  \u{eac5}  \u{f13ac}  \u{ec00}  \u{f178c} ",
+    "                     sort: name → git og",
+]

@@ -1,0 +1,20 @@
+---
+source: crates/agent-filetree/src/ui/help.rs
+expression: terminal.backend()
+---
+"agent-filetree                    "
+"/age                      3 more v"
+"l       open, peek, page          "
+"f       follow the agent          "
+"w       next changed file         "
+"b       prior changed file        "
+"a       give to the agent         "
+"enter   the whole page            "
+"gr      lines it mentioned        "
+"ga      go to its pane            "
+"gc      take context back         "
+"_       the agent's folder        "
+"tab ^ww tree or activity          "
+"space   the call's page           "
+"^d      half a page down          "
+"?                 enter runs it  ^"

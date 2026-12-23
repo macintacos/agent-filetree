@@ -30,7 +30,8 @@ many features touch are where rebases conflict.
 
 - **Register keys and config in the feature's own module.** Each feature adds its own key
   bindings and its own config section where the feature lives, rather than editing a
-  central table.
+  central table. The one exception is the keys sheet, whose order is curated: a new action
+  also takes a row in `SHEET` in `crates/agent-filetree/src/app/help.rs`.
 - **Append to `docs/ARCHITECTURE.md`; don't rewrite it.** Keep each edit small: add or
   extend your component's section, and leave the other sections as they are.
 
@@ -154,16 +155,17 @@ When your change lands a piece a doc names as forthcoming, run
 
 The `docs gate` PR check fails a PR that changes a user-visible path but none of the user
 docs: `README.md`, `docs/keys.md` and `docs/config.md`. A change needs a user doc when it
-changes a key binding, a palette (`?`, `g/`, or the jump picker's `zi`, `go` and `gr`),
-the title row's toggles, a config key or default, a CLI flag, either OpenCode plugin
-(`/filetree`, its keybind, plugin options or the guard file format), the Claude Code
-plugin (`/filetree`, its options, its hooks, its mod, its marketplace entry), the
+changes a key binding, a palette (`?`, `g/`, or the jump picker's `zi`, `go` and `gr`), a
+row's menu, the header's toggles, a config key or default, a CLI flag, either OpenCode
+plugin (`/filetree`, its keybind, plugin options or the guard file format), the Claude
+Code plugin (`/filetree`, its options, its hooks, its mod, its marketplace entry), the
 installer (what `agent-filetree setup` checks, asks and writes), what the badges, the feed
-and the cursor row show, the title row, the branch row or the footer, or the preview's
-diff (which pager draws it, its timeout, what of its output shows, the order of a folder's
-files, and the notices the preview draws for it). Update that doc in the same change. A
-file that starts drawing, keying or configuring something a user doc describes joins the
-`USER_VISIBLE` table in `crates/xtask/src/commands/docs_gate.rs` in the same change.
+and the cursor row show, the header, the footer or its corner, the look's line, or a
+file's peek and page, with its diff (which pager draws it, its timeout, what of its output
+shows, the order of a folder's files, and the notices drawn for it). Update that doc in
+the same change. A file that starts drawing, keying or configuring something a user doc
+describes joins the `USER_VISIBLE` table in `crates/xtask/src/commands/docs_gate.rs` in
+the same change.
 
 Apply `docs-not-needed` only when the change leaves every user doc accurate (a refactor, a
 test-only edit inside a gated file, a typo no doc quotes), with

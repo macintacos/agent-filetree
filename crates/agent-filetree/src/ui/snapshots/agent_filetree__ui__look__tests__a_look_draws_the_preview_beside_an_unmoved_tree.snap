@@ -1,0 +1,20 @@
+---
+source: crates/agent-filetree/src/ui/look.rs
+expression: looking.backend()
+---
+"+ a-file-name-longer-than-thirty-cells.txt ----------------------------- >< +   agent-filetree                   "
+"|                                                                           |     * CLAUDE.md                    "
+"|                                                                           |     . lib.rs                       "
+"|                                                                           |    . Cargo.toml                    "
+"|                                                                           |   + docs                           "
+"|                                                                           |   . a-file-name-lon~irty-cells.txt "
+"|                                                                           |   * AGENTS.md                      "
+"|                                                                           |   . CLAUDE.md                      "
+"|                                                                           |   . ignored.log                  ! "
+"|                                                                           |   . image.png                      "
+"|                                                                           |   @ link-broken -> missing.txt     "
+"|                                                                           |   @ link-in-root -> README.md      "
+"|                                                                           |   @ link-out -> /etc/hosts         "
+"|                                                                           |   . modified.rs                    "
+"+---------------------------------------------------------------------------+   . README.md                      "
+"  . Claude Code: Reading lib.rs                                  space back     ?                              ^ "

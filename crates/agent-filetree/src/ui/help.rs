@@ -1,91 +1,149 @@
-//! The `?` palette's rows: each key action's keys and what it does, its group at the right.
+//! The keys sheet: each group's keys and what they do, narrow enough to show whole at 28 columns.
 
-use agent_filetree::theme;
+use agent_filetree::keymap::Action;
+use agent_filetree::theme::{self, Ink};
+use ratatui::layout::Rect;
+use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 
-use crate::app::{App, Entry, Help};
-use crate::ui::palette::{Palette, Row};
-use crate::ui::search::PromptLine;
+use crate::app::{App, Help, SheetKey, SheetLine, SheetRow, Target};
+use crate::ui::palette::Palette;
+use crate::ui::saturate;
+use crate::ui::search::{Part, PromptLine};
 
-/// Fills the keys column of an action with no keys.
+/// Stands for the keys of an action with none.
 const UNBOUND: &str = "unbound";
+/// The cells the keys take before the text starts further right.
+const KEY_WIDTH: usize = 7;
 
-/// The `?` palette, showing up to `rows` of the matching entries from `help`'s offset on. The keys
-/// column fits every entry, so filtering never shifts it.
+/// The sheet, showing up to `rows` of `help`'s lines from its offset on, the last one blank in place
+/// of a heading whose keys don't show.
 pub(super) fn palette<'a>(app: &'a App, help: &'a Help, rows: usize) -> Palette<'a> {
-    let key_width = help
-        .entries()
+    let quiet = app.shades().ink(Ink::Quiet);
+    let lines: Vec<Line> = help
+        .lines()
         .iter()
-        .map(|entry| entry.keys.chars().count())
-        .chain([UNBOUND.len()])
-        .max()
-        .unwrap_or_default();
-
-    let rows: Vec<Row> = help
-        .matching()
         .skip(help.offset())
         .take(rows)
-        .map(|entry| {
-            let mut row = row(entry, key_width);
-            if !app.can_run(entry.action) {
-                for span in &mut row.line.spans {
-                    span.style = theme::MUTED;
-                }
-            }
-            row
+        .enumerate()
+        .map(|(row, line)| match line {
+            SheetLine::Heading(_) if row + 1 == rows => Line::default(),
+            line => sheet_line(app, line),
         })
         .collect();
+
+    let below = (help.offset() + lines.len()..help.lines().len())
+        .filter(|&index| help.row(index).is_some())
+        .count();
+    let more =
+        (below > 0).then(|| Span::styled(format!("{below} more {}", app.glyphs().below), quiet));
 
     Palette {
         filter: PromptLine {
             sigil: "/",
+            hint: Span::styled(" find a key", quiet),
             prompt: help.filter(),
-            status: Vec::new(),
+            status: more.map(Part::from).into_iter().collect(),
         },
-        notice: rows
-            .is_empty()
-            .then(|| Line::styled("no matches", theme::MUTED)),
+        notice: lines.is_empty().then(|| Line::styled("no matches", quiet)),
         cursor: help.cursor().checked_sub(help.offset()),
-        rows,
-        band: app.cursor_band(),
+        lit: app.lit_item(help.offset()),
+        lines,
+        shades: app.shades(),
+        cursor_ground: app.cursor_ground(),
     }
 }
 
-/// ` keys  description`, the keys padded to `key_width`.
-fn row(entry: &Entry, key_width: usize) -> Row {
-    let (keys, key_style) = if entry.keys.is_empty() {
-        (UNBOUND, theme::MUTED)
+fn sheet_line(app: &App, line: &SheetLine) -> Line<'static> {
+    match line {
+        SheetLine::Blank => Line::default(),
+        SheetLine::Heading(name) => Line::styled(*name, Modifier::BOLD),
+        SheetLine::Keys(row) => row_line(app, row),
+    }
+}
+
+/// `keys    text`, all of it quiet when the keys can't run here.
+fn row_line(app: &App, row: &SheetRow) -> Line<'static> {
+    let quiet = app.shades().ink(Ink::Quiet);
+    let labels: Vec<&str> = row.keys.iter().map(|key| key.label.as_str()).collect();
+    let (keys, style) = if labels.is_empty() {
+        (UNBOUND.to_owned(), quiet.into())
     } else {
-        (entry.keys.as_str(), theme::HELP_KEY)
+        (labels.join(" "), theme::HELP_KEY)
     };
 
-    Row {
-        line: Line::from(vec![
-            Span::raw(" "),
-            Span::styled(format!("{keys:<key_width$}"), key_style),
-            Span::raw("  "),
-            Span::raw(entry.action.description),
-        ]),
-        label: Span::styled(entry.action.group, theme::MUTED),
+    let line = Line::from(vec![
+        Span::styled(format!("{keys:<KEY_WIDTH$} "), style),
+        Span::raw(row.text),
+    ]);
+    if app.can_run(row.action) {
+        line
+    } else {
+        Line::styled(line.to_string(), quiet)
     }
+}
+
+/// Places a target on each key in `area`'s rows whose keys run different actions; elsewhere the
+/// row's own target runs its first.
+pub(super) fn place_keys(app: &mut App, area: Rect) {
+    let Some(help) = app.help() else { return };
+    let targets: Vec<_> = (help.offset()..help.lines().len())
+        .zip(area.rows())
+        .filter_map(|(index, cells)| Some((help.row(index)?, cells)))
+        .filter(|(row, _)| row.keys.iter().any(|key| key.action != row.action))
+        .flat_map(|(row, cells)| key_cells(&row.keys, cells))
+        .filter(|(_, action)| app.can_run(action))
+        .collect();
+
+    for (cells, action) in targets {
+        app.place_target(cells, Target::Key(action));
+    }
+}
+
+/// The cells each of `keys` is written in, on the line `row`.
+fn key_cells(keys: &[SheetKey], row: Rect) -> Vec<(Rect, &'static Action)> {
+    let mut x = row.x;
+    keys.iter()
+        .map(|key| {
+            let width = saturate(Span::raw(&key.label).width());
+            let cells = Rect { x, width, ..row }.intersection(row);
+            x += width + 1;
+            (cells, key.action)
+        })
+        .collect()
+}
+
+/// What the footer says while the sheet is open: how to run a key.
+pub(super) fn footer(app: &App) -> Option<Line<'static>> {
+    let text = if app.help()?.filter().is_open() {
+        format!("{} runs it", app.glyphs().enter)
+    } else {
+        "press one to run it".to_owned()
+    };
+
+    Some(Line::styled(text, app.shades().ink(Ink::Quiet)))
 }
 
 #[cfg(test)]
 mod tests {
+    use agent_filetree::theme::GlyphSet;
+    use crossterm::event::MouseEventKind;
     use ratatui::Terminal;
     use ratatui::backend::{Backend, TestBackend};
 
     use super::*;
-    use crate::app::actions;
+    use crate::app::mouse::tests::wheel_at;
     use crate::test_fs;
-    use crate::ui::tests::{app_with_config, press, render_sized, typed, van_helsing_band};
+    use crate::ui::tests::{
+        app_with_config, app_with_glyphs, click_at, move_to, press, render_pane, render_sized,
+        row_text, typed, van_helsing_shades,
+    };
 
-    /// Just tall enough to show every entry, with the title row, the filter and the footer.
-    fn tall() -> u16 {
-        u16::try_from(actions().len() + 3).unwrap()
-    }
+    /// Tall enough for the whole sheet.
+    const TALL: u16 = 100;
 
-    /// The line of `terminal` that holds `text`: its row, and what it shows.
+    /// The screen row of the line of `terminal` that holds `text`, and what it shows.
+    #[track_caller]
     fn line_with(terminal: &Terminal<TestBackend>, text: &str) -> (u16, String) {
         let screen = terminal.backend().to_string();
         let (y, line) = screen
@@ -97,80 +155,166 @@ mod tests {
     }
 
     #[test]
-    fn draws_the_palette_at_each_width() {
-        for width in [48, 84] {
-            for (state, keys, height) in [
-                ("unfiltered", "?", tall()),
-                ("filtered", "?/fold", 12),
-                ("no_matches", "?/zzz", 12),
-            ] {
-                let terminal = render_sized(&mut typed(keys), width, height);
-                insta::assert_snapshot!(format!("{state}_at_{width}"), terminal.backend());
-            }
-
-            let mut app = typed("?");
-            render_sized(&mut app, width, 12);
-            press(&mut app, "<C-d><C-d>");
-            let terminal = render_sized(&mut app, width, 12);
-            insta::assert_snapshot!(format!("scrolled_at_{width}"), terminal.backend());
+    fn draws_the_sheet() {
+        for (state, keys, width, height) in [
+            ("whole_at_28", "?", 28, 82),
+            ("at_34_by_41", "?", 34, 41),
+            ("scrolled_at_16_rows", "?20j", 34, 16),
+            ("filtered", "?/age", 34, 16),
+            ("no_matches", "?/zzz", 34, 16),
+        ] {
+            let mut app = typed("");
+            press(&mut app, keys);
+            render_sized(&mut app, width, height);
+            let terminal = render_sized(&mut app, width, height);
+            insta::assert_snapshot!(state, terminal.backend());
         }
     }
 
     #[test]
-    fn marks_the_cursor_row_and_keys_that_cannot_run() {
-        let terminal = render_sized(&mut typed("?j"), 84, tall());
-        let buffer = terminal.backend().buffer();
-        let reversed_cells = |y| {
-            (0..84)
-                .filter(|&x| buffer[(x, y)].modifier == theme::CURSOR_ROW.add_modifier)
-                .count()
+    fn every_line_shows_whole_at_28_columns() {
+        let lines = |width| {
+            let terminal = render_pane(&mut typed("?"), width, TALL);
+            let screen = terminal.backend().to_string();
+            screen
+                .lines()
+                .skip(2)
+                .map(|line| line.trim_matches('"').trim().to_owned())
+                .take_while(|line| !line.starts_with('?'))
+                .collect::<Vec<_>>()
         };
 
-        let (cursor_row, _) = line_with(&terminal, "move up");
-        assert_eq!(
-            (reversed_cells(cursor_row - 1), reversed_cells(cursor_row)),
-            (0, 84)
-        );
-
-        let (regex_row, line) = line_with(&terminal, "toggle regex");
-        let description_x = u16::try_from(line.find("in / and").unwrap()).unwrap();
-        let colour = |x, y| Some(buffer[(x, y)].fg);
-        assert_eq!(colour(1, regex_row), theme::MUTED.fg);
-        assert_eq!(colour(description_x, regex_row), theme::MUTED.fg);
-        let (next_match_row, _) = line_with(&terminal, "next match");
-        assert_eq!(colour(1, next_match_row), theme::HELP_KEY.fg);
+        assert_eq!(lines(28), lines(84));
     }
 
     #[test]
-    fn the_palette_cursor_is_bold_on_the_band() {
-        let mut app = typed("?j");
-        app.set_cursor_band(Some(van_helsing_band()));
+    fn a_heading_never_ends_the_sheet() {
+        for height in 8..60 {
+            let mut app = typed("?");
 
-        let terminal = render_sized(&mut app, 60, 6);
+            let terminal = render_sized(&mut app, 34, height);
+
+            let last = row_text(&terminal, height - 2);
+            let lines = app.help().unwrap().lines();
+            let is_heading = lines
+                .iter()
+                .any(|line| matches!(line, SheetLine::Heading(name) if *name == last.trim()));
+            assert!(!is_heading, "{height}: {last}");
+        }
+    }
+
+    #[test]
+    fn keys_that_cannot_run_here_are_quiet() {
+        let mut app = typed("?");
+        app.set_shades(&van_helsing_shades());
+        let quiet = app.shades().ink(Ink::Quiet);
+
+        let terminal = render_sized(&mut app, 34, TALL);
+
+        let buffer = terminal.backend().buffer();
+        for (text, is_quiet) in [("regex, one folder", true), ("between matches", false)] {
+            let (y, line) = line_with(&terminal, text);
+            let text_x = u16::try_from(line.find(text).unwrap()).unwrap();
+            for x in [0, text_x] {
+                assert_eq!(buffer[(x, y)].fg == quiet, is_quiet, "{text} at {x}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_cursors_row_is_bold_on_the_band() {
+        let mut app = typed("?j");
+        app.set_shades(&van_helsing_shades());
+
+        let terminal = render_sized(&mut app, 34, 8);
 
         insta::assert_debug_snapshot!(terminal.backend().buffer());
     }
 
     #[test]
-    fn group_names_drop_below_sixty_columns() {
-        for (width, shown) in [(60, true), (59, false)] {
-            let terminal = render_sized(&mut typed("?"), width, 12);
+    fn the_pointer_lights_the_row_or_the_key_under_it_and_a_click_runs_it() {
+        for (text, x, lit, action) in [
+            ("give to the agent", 20, 0..34, "a"),
+            ("down, up", 0, 0..1, "j"),
+            ("down, up", 2, 2..3, "k"),
+            ("down, up", 20, 0..34, "j"),
+        ] {
+            let mut app = typed("j?G");
+            app.set_shades(&van_helsing_shades());
+            let (y, _) = line_with(&render_sized(&mut app, 34, TALL), text);
 
-            let (_, line) = line_with(&terminal, "move down");
+            move_to(&mut app, (x, y));
+            let terminal = render_sized(&mut app, 34, TALL);
+            let buffer = terminal.backend().buffer();
+            let plain = buffer[(0, y + 1)].bg;
+            let cells: Vec<u16> = (0..34).filter(|&x| buffer[(x, y)].bg != plain).collect();
+            assert_eq!(cells, Vec::from_iter(lit), "{text} at {x}");
 
-            assert_eq!(line.ends_with("  Move"), shown, "{width}: {line}");
+            click_at(&mut app, (x, y), 0);
+            assert!(!app.is_help_open(), "{text} at {x}");
+            let expected = typed(&format!("j{action}"));
+            assert_eq!(app.cursor(), expected.cursor(), "{text} at {x}");
         }
     }
 
     #[test]
-    fn a_long_description_gives_way_to_its_group() {
-        let terminal = render_sized(&mut typed("?"), 60, tall());
+    fn a_key_that_cannot_run_here_ignores_the_pointer() {
+        let mut app = typed("?");
+        let (y, _) = line_with(&render_sized(&mut app, 34, TALL), "regex, one folder");
 
-        let (_, line) = line_with(&terminal, "switch the preview between");
+        for x in [0, 20] {
+            click_at(&mut app, (x, y), 0);
+            assert!(app.is_help_open(), "{x}");
+            assert_eq!((app.lit_key(), app.lit_item(0)), (None, None), "{x}");
+        }
+    }
 
-        let cut = line.strip_suffix("  Preview").unwrap();
-        assert!(!cut.ends_with(' '), "{line}");
-        assert!(!cut.contains("the file"), "{line}");
+    #[test]
+    fn the_wheel_scrolls_the_sheet_and_leaves_its_cursor() {
+        let mut app = typed("?");
+        render_sized(&mut app, 34, 16);
+
+        wheel_at(&mut app, (5, 5), MouseEventKind::ScrollDown);
+        render_sized(&mut app, 34, 16);
+        let help = app.help().unwrap();
+        assert_eq!((help.cursor(), help.offset()), (0, 3));
+
+        press(&mut app, "j");
+        let help = app.help().unwrap();
+        assert_eq!((help.cursor(), help.offset()), (1, 1));
+    }
+
+    #[test]
+    fn a_double_click_on_a_key_leaves_the_tree_the_sheet_covered_alone() {
+        let mut app = typed("?");
+        let sheet = render_sized(&mut app, 34, 24);
+        let row = (0..24)
+            .find(|&y| row_text(&sheet, y).starts_with("P "))
+            .unwrap();
+        let rows = app.rows().len();
+
+        for millis in [0, 200] {
+            click_at(&mut app, (0, row), millis);
+            render_sized(&mut app, 34, 24);
+        }
+
+        assert!(app.keeps_peek() && !app.is_help_open());
+        assert_eq!((app.cursor(), app.rows().len()), (0, rows));
+    }
+
+    #[test]
+    fn the_footer_says_how_to_run_a_key_in_place_of_the_counts() {
+        let mut app = typed("vjv?");
+        for (keys, expected) in [
+            ("j", "?     press one to run it  ^"),
+            ("/", "?           enter runs it  ^"),
+        ] {
+            press(&mut app, keys);
+
+            let terminal = render_sized(&mut app, 28, 12);
+
+            assert_eq!(row_text(&terminal, 11), expected, "after {keys}");
+        }
     }
 
     #[test]
@@ -179,54 +323,61 @@ mod tests {
 
         let cursor = terminal.backend_mut().get_cursor_position().unwrap();
 
-        // Under the title row; the fixture is in no repo, so there is no branch row.
+        // Under the header, in a pane too short for the blank row after it.
         assert_eq!((cursor.x, cursor.y), (3, 1));
     }
 
     #[test]
-    fn a_pane_too_short_for_the_list_still_draws() {
-        for height in 1..=4 {
-            render_sized(&mut typed("?"), 60, height);
+    fn a_pane_too_small_for_the_list_still_draws() {
+        for (width, height) in [(1, 1), (1, 20), (60, 1), (60, 2), (60, 3), (60, 4)] {
+            for keys in ["?", "?/a"] {
+                render_sized(&mut typed(keys), width, height);
+            }
         }
     }
 
     #[test]
-    fn the_text_glyph_set_draws_the_palette_in_ascii() {
-        let terminal = render_sized(&mut typed("?"), 84, tall());
+    fn the_text_glyph_set_draws_the_sheet_in_ascii() {
+        let terminal = render_sized(&mut typed("?"), 84, 20);
 
         let text = terminal.backend().to_string();
-        assert!(text.contains("move down") && text.is_ascii(), "{text}");
+        assert!(text.contains("down, up") && text.is_ascii(), "{text}");
     }
 
     #[test]
-    fn a_remapped_key_shows_in_the_palette() {
-        let mut app = palette_with_down_on(r#"["<C-n>"]"#);
+    fn a_remapped_key_shows_on_the_sheet() {
+        for (keys, shown) in [(r#"["<C-n>"]"#, "^n k"), ("[]", "k")] {
+            let config = format!("[keymap]\ndown = {keys}\n");
+            let mut app = app_with_config(test_fs::fixture(), &config);
+            press(&mut app, "?");
 
-        assert_eq!(keys_of_down(&mut app), "<C-n>");
+            let (_, line) = line_with(&render_sized(&mut app, 34, 12), "down, up");
+
+            assert_eq!(line.trim_start().split("  ").next(), Some(shown), "{keys}");
+        }
     }
 
     #[test]
     fn an_unbound_action_is_listed_as_unbound_and_still_runs() {
-        let mut app = palette_with_down_on("[]");
+        let mut app = app_with_config(test_fs::fixture(), "[keymap]\nsend_context = []\n");
+        press(&mut app, "?/give");
 
-        assert_eq!(keys_of_down(&mut app), "unbound");
+        let (_, line) = line_with(&render_sized(&mut app, 34, 12), "give to the agent");
+        assert!(line.starts_with("unbound "), "{line}");
 
         press(&mut app, "<CR>");
-        assert_eq!(app.cursor(), 1);
+        assert!(!app.is_help_open());
     }
 
-    /// The open palette with `keys`, a TOML array, bound to `down`, its first entry.
-    fn palette_with_down_on(keys: &str) -> App {
-        let config = format!("[keymap]\ndown = {keys}\n");
-        let mut app = app_with_config(test_fs::fixture(), &config);
-        press(&mut app, "?");
-        app
-    }
+    #[test]
+    fn the_enter_key_reads_as_its_glyph_set_draws_it() {
+        for (glyphs, shown) in [(GlyphSet::Text, " enter "), (GlyphSet::Plain, " ↵ ")] {
+            let mut app = app_with_glyphs(test_fs::fixture(), glyphs, "");
+            press(&mut app, "?/open<Down>");
 
-    /// What the keys column shows for `down`.
-    fn keys_of_down(app: &mut App) -> String {
-        let terminal = render_sized(app, 84, 12);
-        let (_, line) = line_with(&terminal, "move down");
-        line.split_whitespace().next().unwrap().to_owned()
+            let screen = render_sized(&mut app, 34, 16).backend().to_string();
+
+            assert!(screen.contains(shown), "{screen}");
+        }
     }
 }

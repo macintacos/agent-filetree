@@ -239,6 +239,36 @@ pub fn messages_path(session: &str) -> String {
     format!("/api/session/{session}/message?type=assistant&order=desc&limit=200")
 }
 
+/// The newest turn ends of `session`, newest first.
+pub fn turn_ends_path(session: &str) -> String {
+    format!("/api/session/{session}/message?type=idle&order=desc&limit=200")
+}
+
+/// The page of the messages that mark turns ended at each of `ats`.
+pub fn turn_ends_page(ats: &[u64]) -> String {
+    let messages: Vec<serde_json::Value> = ats
+        .iter()
+        .map(|at| {
+            serde_json::json!({
+                "id": format!("msg_{at}"), "type": "idle", "outcome": "succeeded",
+                "time": { "created": at },
+            })
+        })
+        .collect();
+
+    serde_json::json!({ "data": messages, "cursor": {} }).to_string()
+}
+
+/// The event of a turn of `session` ending at `created` with `outcome`, which has the recorded
+/// events' shape: no location.
+pub fn turn_ended(session: &str, outcome: &str, created: u64) -> String {
+    serde_json::json!({
+        "created": created, "type": format!("session.execution.{outcome}"),
+        "data": { "sessionID": session },
+    })
+    .to_string()
+}
+
 pub fn info(id: &str, parent: Option<&str>, dir: &str) -> serde_json::Value {
     let mut info = serde_json::json!({ "id": id, "location": { "directory": dir } });
     if let Some(parent) = parent {
@@ -569,7 +599,10 @@ impl FakeReporter {
     /// reporter's path is a hot reload's new socket.
     pub fn bind(socket: &Path) -> Self {
         fs::create_dir_all(socket.parent().unwrap()).unwrap();
-        let listener = UnixListener::bind(socket).unwrap();
+        // Bound elsewhere, because a watcher that hears of the path before it listens is refused.
+        let staged = socket.with_extension("new");
+        let listener = UnixListener::bind(&staged).unwrap();
+        fs::rename(&staged, socket).unwrap();
         let last = Arc::new(Mutex::new(None::<String>));
         let clients = Arc::new(Mutex::new(Vec::new()));
         let stopping = Arc::new(AtomicBool::new(false));

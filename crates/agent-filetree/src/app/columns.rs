@@ -37,7 +37,7 @@ impl Default for TreeSection {
             ],
             long_file_lines: NonZeroU64::new(500),
             show_dotfiles: true,
-            ignore: Vec::new(),
+            ignore: vec![".git".to_owned()],
         }
     }
 }
@@ -189,8 +189,9 @@ mod tests {
     #[test]
     fn reads_which_names_to_hide() {
         for (text, show_dotfiles, ignore) in [
-            ("", true, vec![]),
-            ("[tree]\nshow_dotfiles = false\n", false, vec![]),
+            ("", true, vec![".git"]),
+            ("[tree]\nshow_dotfiles = false\n", false, vec![".git"]),
+            ("[tree]\nignore = []\n", true, vec![]),
             (
                 "[tree]\nignore = [\"node_modules\", \".DS_Store\"]\n",
                 true,

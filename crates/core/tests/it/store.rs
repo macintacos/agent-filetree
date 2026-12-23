@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use agent_filetree_core::{
     Activity, Agent, Badge, FAMILIES, FEED_LINES, FileBadge, GitAction, Kind, MARKS, Outcome,
-    Phase, RIPPLE_CAP, Store, Touch, WriteKind,
+    Phase, RUN_CAP, Store, Touch, WriteKind,
 };
 
 use crate::support::fixture_lines;
@@ -128,7 +128,7 @@ fn family(store: &Store) -> &agent_filetree_core::Family {
 
 #[track_caller]
 fn cap_ms() -> u64 {
-    u64::try_from(RIPPLE_CAP.as_millis()).expect("RIPPLE_CAP fits in u64 milliseconds")
+    u64::try_from(RUN_CAP.as_millis()).expect("RUN_CAP fits in u64 milliseconds")
 }
 
 #[track_caller]
@@ -142,8 +142,11 @@ fn touch_of<'a>(store: &'a Store, root: &str, path: &str) -> &'a Touch {
         .unwrap_or_else(|| panic!("no touch on {path}"))
 }
 
-fn badge(badge: Badge, at: u64) -> FileBadge {
-    FileBadge { badge, at }
+/// `path`'s badge in family `r`, and when a call last touched the file.
+#[track_caller]
+fn badge_of(store: &Store, path: &str) -> (Badge, u64) {
+    let file = &family(store).badges[Path::new(path)];
+    (file.badge, file.at)
 }
 
 #[test]
@@ -287,25 +290,25 @@ fn denied_calls_reach_the_feed_with_their_reason() {
 fn badges_follow_their_precedence_rules() {
     let (a, b) = ("/w/a", "/w/b");
     let moved = vec![written(WriteKind::Moved, &[a, b], 1)];
-    let cases: Vec<(Vec<Activity>, &str, FileBadge)> = vec![
-        (vec![read(a, 1)], a, badge(Badge::Read, 1)),
-        (vec![write(a, 1)], a, badge(Badge::Edited, 1)),
-        (vec![read(a, 1), write(a, 2)], a, badge(Badge::Edited, 2)),
-        (vec![write(a, 5), read(a, 9)], a, badge(Badge::Edited, 9)),
+    let cases: Vec<(Vec<Activity>, &str, (Badge, u64))> = vec![
+        (vec![read(a, 1)], a, (Badge::Read, 1)),
+        (vec![write(a, 1)], a, (Badge::Edited, 1)),
+        (vec![read(a, 1), write(a, 2)], a, (Badge::Edited, 2)),
+        (vec![write(a, 5), read(a, 9)], a, (Badge::Edited, 9)),
         (
             vec![written(WriteKind::Created, &[a], 1)],
             a,
-            badge(Badge::Created, 1),
+            (Badge::Created, 1),
         ),
         (
             vec![written(WriteKind::Created, &[a], 1), write(a, 2)],
             a,
-            badge(Badge::Created, 2),
+            (Badge::Created, 2),
         ),
         (
             vec![written(WriteKind::Deleted, &[a], 1)],
             a,
-            badge(Badge::Deleted, 1),
+            (Badge::Deleted, 1),
         ),
         (
             vec![
@@ -313,42 +316,58 @@ fn badges_follow_their_precedence_rules() {
                 written(WriteKind::Deleted, &[a], 2),
             ],
             a,
-            badge(Badge::Deleted, 2),
+            (Badge::Deleted, 2),
         ),
-        (
-            vec![write(a, 1), commit(&[a], 2)],
-            a,
-            badge(Badge::Committed, 2),
-        ),
-        (
-            vec![write(a, 5), commit(&[a], 5)],
-            a,
-            badge(Badge::Committed, 5),
-        ),
+        (vec![write(a, 1), commit(&[a], 2)], a, (Badge::Committed, 2)),
+        (vec![write(a, 5), commit(&[a], 5)], a, (Badge::Committed, 5)),
         (
             vec![write(a, 1), commit(&[a], 2), write(a, 3)],
             a,
-            badge(Badge::Edited, 3),
+            (Badge::Edited, 3),
         ),
-        (moved.clone(), a, badge(Badge::Deleted, 1)),
-        (moved, b, badge(Badge::Created, 1)),
-        (vec![write(a, 9), read(a, 5)], a, badge(Badge::Edited, 9)),
+        (moved.clone(), a, (Badge::Deleted, 1)),
+        (moved, b, (Badge::Created, 1)),
+        (vec![write(a, 9), read(a, 5)], a, (Badge::Edited, 9)),
         (
             vec![write(a, 5), commit(&[a], 10), write(a, 5)],
             a,
-            badge(Badge::Committed, 10),
+            (Badge::Committed, 10),
         ),
     ];
 
     for (records, path, expected) in cases {
         let store = fold(&records);
-        let actual = family(&store).badges.get(&PathBuf::from(path)).copied();
-        assert_eq!(actual, Some(expected), "{path} after {records:#?}");
+        assert_eq!(
+            badge_of(&store, path),
+            expected,
+            "{path} after {records:#?}"
+        );
     }
 
     for unmarked in [search(&[a], 1), git(&[a], 1)] {
         let store = fold(std::slice::from_ref(&unmarked));
         assert!(family(&store).badges.is_empty(), "{unmarked:#?}");
+    }
+}
+
+#[test]
+fn a_badge_keeps_when_a_call_last_changed_its_file() {
+    let a = "/w/a";
+    for (records, changed_at) in [
+        (vec![read(a, 1)], None),
+        (vec![write(a, 1)], Some(1)),
+        (vec![written(WriteKind::Created, &[a], 1)], Some(1)),
+        (vec![written(WriteKind::Deleted, &[a], 1)], Some(1)),
+        (vec![write(a, 1), read(a, 5)], Some(1)),
+        (vec![read(a, 5), write(a, 1)], Some(1)),
+        (vec![write(a, 1), write(a, 5)], Some(5)),
+        (vec![write(a, 1), commit(&[a], 5), push(6)], Some(1)),
+        (vec![commit(&[a], 5)], None),
+    ] {
+        let store = fold(&records);
+
+        let file = family(&store).badges[Path::new(a)];
+        assert_eq!(file.changed_at, changed_at, "{records:#?}");
     }
 }
 
@@ -365,40 +384,16 @@ fn a_push_promotes_committed_files_to_pushed() {
         commit(&["/w/a"], 10),
         failed_push,
     ]);
-    assert_eq!(
-        family(&store).badges[&PathBuf::from("/w/a")],
-        FileBadge {
-            badge: Badge::Committed,
-            at: 10
-        }
-    );
+    assert_eq!(badge_of(&store, "/w/a"), (Badge::Committed, 10));
 
     store.apply(&push(20));
-    assert_eq!(
-        family(&store).badges[&PathBuf::from("/w/a")],
-        FileBadge {
-            badge: Badge::Pushed,
-            at: 20
-        }
-    );
-    assert_eq!(
-        family(&store).badges[&PathBuf::from("/w/b")],
-        FileBadge {
-            badge: Badge::Edited,
-            at: 2
-        }
-    );
+    assert_eq!(badge_of(&store, "/w/a"), (Badge::Pushed, 20));
+    assert_eq!(badge_of(&store, "/w/b"), (Badge::Edited, 2));
 
     for activity in [write("/w/b", 25), commit(&["/w/b"], 30), push(20)] {
         store.apply(&activity);
     }
-    assert_eq!(
-        family(&store).badges[&PathBuf::from("/w/b")],
-        FileBadge {
-            badge: Badge::Committed,
-            at: 30
-        }
-    );
+    assert_eq!(badge_of(&store, "/w/b"), (Badge::Committed, 30));
 }
 
 #[test]
@@ -530,13 +525,114 @@ fn lost_events_end_every_running_touch() {
     assert_eq!(touch_of(&store, "a", "/w/a").ended_at(), 6);
 }
 
+/// Claude Code's, which sends no end record for a call that is refused or interrupted.
 fn started_write(root: &str, call: &str, path: &str, at: u64) -> Activity {
     Activity {
+        agent: Agent::ClaudeCode,
         kind: Kind::Write,
         paths: paths(&[path]),
         at,
         ..record(root, call, Phase::Started)
     }
+}
+
+#[test]
+fn a_turn_starts_at_the_last_turn_end_before_the_newest_call() {
+    let calls = |ats: &[u64]| ats.iter().map(|&at| read("/w/a", at)).collect::<Vec<_>>();
+    for (case, ats, ends, start) in [
+        ("no turn has ended", vec![1, 5], vec![], None),
+        (
+            "the agent is idle after its first turn",
+            vec![1],
+            vec![5],
+            None,
+        ),
+        ("a second turn runs", vec![1, 9], vec![5], Some(5)),
+        (
+            "the agent is idle after its second",
+            vec![1, 9],
+            vec![5, 12],
+            Some(5),
+        ),
+        (
+            "a turn ended with no call",
+            vec![1, 9],
+            vec![5, 12, 15],
+            Some(5),
+        ),
+        (
+            "a call of the ending turn shares its time",
+            vec![1, 5],
+            vec![5],
+            None,
+        ),
+        ("ends arrive out of order", vec![1, 9], vec![7, 3], Some(7)),
+    ] {
+        let mut store = fold(&calls(&ats));
+        for end in ends {
+            store.turn_ended("r", end);
+        }
+
+        assert_eq!(family(&store).turn_start(), start, "{case}");
+    }
+}
+
+#[test]
+fn a_call_after_a_turn_end_starts_the_next_turn() {
+    let mut store = fold(&[read("/w/a", 1)]);
+    store.turn_ended("r", 5);
+    assert_eq!(family(&store).last_turn_end(), Some(5));
+
+    store.apply(&read("/w/b", 9));
+
+    assert_eq!(family(&store).turn_start(), Some(5));
+}
+
+/// `activity`, made by a subagent in a session of its own.
+fn in_subagent(activity: Activity) -> Activity {
+    Activity {
+        session_id: "child".into(),
+        parent_session_id: Some(activity.root_session_id.clone()),
+        ..activity
+    }
+}
+
+#[test]
+fn a_subagent_working_past_its_roots_turn_starts_no_turn() {
+    let mut store = fold(&[read("/w/a", 1), read("/w/b", 7)]);
+    store.turn_ended("r", 5);
+    store.turn_ended("r", 9);
+
+    store.apply(&in_subagent(write("/w/c", 12)));
+    assert_eq!(family(&store).turn_start(), Some(5));
+
+    store.apply(&read("/w/d", 15));
+    assert_eq!(family(&store).turn_start(), Some(9));
+}
+
+#[test]
+fn a_feed_of_only_subagents_calls_takes_its_turn_from_the_newest() {
+    let mut store = fold(&[in_subagent(read("/w/a", 1)), in_subagent(read("/w/b", 7))]);
+
+    store.turn_ended("r", 5);
+
+    assert_eq!(family(&store).turn_start(), Some(5));
+}
+
+#[test]
+fn an_opencode_turn_end_leaves_a_background_subagents_call_running() {
+    let started = in_subagent(Activity {
+        agent: Agent::Opencode,
+        ..started_write("r", "c1", "/w/a", 1)
+    });
+    let mut store = fold(&[started]);
+
+    store.turn_ended("r", 5);
+
+    let touch = touch_of(&store, "r", "/w/a");
+    assert!(touch.is_running(5));
+    assert_eq!(touch.badge, Some(Badge::Edited));
+    assert_eq!(outcomes(&store, "r"), [Outcome::InProgress]);
 }
 
 #[test]
@@ -689,8 +785,8 @@ fn a_session_switch_ends_the_left_familys_running_touches() {
 }
 
 #[test]
-fn a_running_touch_reads_ended_once_ripple_cap_passes() {
-    assert_eq!(RIPPLE_CAP, Duration::from_secs(120));
+fn a_touch_with_no_end_reads_ended_once_run_cap_passes() {
+    assert_eq!(RUN_CAP, Duration::from_secs(120));
     let store = fold(&[Activity {
         paths: paths(&["/w/a"]),
         at: 1_000,
@@ -1478,10 +1574,7 @@ fn a_late_older_edit_still_marks_the_file_edited() {
         written(WriteKind::Modified, &["/w/a.rs"], 30),
     ]);
 
-    assert_eq!(
-        family(&store).badges[&PathBuf::from("/w/a.rs")],
-        badge(Badge::Edited, 40)
-    );
+    assert_eq!(badge_of(&store, "/w/a.rs"), (Badge::Edited, 40));
 }
 
 #[test]
@@ -1495,9 +1588,8 @@ fn a_refold_keeps_the_badges_of_records_past_the_window() {
 
     let store = fold(&records);
 
-    let badges = &family(&store).badges;
-    assert_eq!(badges[&PathBuf::from("/w/b")], badge(Badge::Created, 1));
-    assert_eq!(badges[&PathBuf::from("/w/z")], badge(Badge::Edited, last));
+    assert_eq!(badge_of(&store, "/w/b"), (Badge::Created, 1));
+    assert_eq!(badge_of(&store, "/w/z"), (Badge::Edited, last));
 }
 
 #[test]
@@ -1512,10 +1604,7 @@ fn a_refold_keeps_the_badge_of_a_record_older_than_the_window() {
 
     let store = fold(&records);
 
-    assert_eq!(
-        family(&store).badges[&PathBuf::from("/w/old")],
-        badge(Badge::Created, 1)
-    );
+    assert_eq!(badge_of(&store, "/w/old"), (Badge::Created, 1));
 }
 
 #[test]
@@ -1564,10 +1653,7 @@ fn a_late_call_that_repeats_a_step_folds_before_newer_records() {
         commit(&["/w/a"], 10),
     ]);
 
-    assert_eq!(
-        family(&store).badges[&PathBuf::from("/w/a")],
-        badge(Badge::Pushed, 20)
-    );
+    assert_eq!(badge_of(&store, "/w/a"), (Badge::Pushed, 20));
 }
 
 #[test]
@@ -1584,10 +1670,7 @@ fn a_replayed_commit_whose_files_are_unreadable_keeps_its_badge() {
 
     let store = fold(&[edited.clone(), committed, edited, unreadable]);
 
-    assert_eq!(
-        family(&store).badges[&PathBuf::from("/w/a")],
-        badge(Badge::Committed, 10)
-    );
+    assert_eq!(badge_of(&store, "/w/a"), (Badge::Committed, 10));
 }
 
 #[test]
@@ -1600,8 +1683,5 @@ fn replayed_records_leave_room_for_a_late_one() {
 
     store.apply(&commit(&["/w/a"], 10));
 
-    assert_eq!(
-        family(&store).badges[&PathBuf::from("/w/a")],
-        badge(Badge::Pushed, 20)
-    );
+    assert_eq!(badge_of(&store, "/w/a"), (Badge::Pushed, 20));
 }

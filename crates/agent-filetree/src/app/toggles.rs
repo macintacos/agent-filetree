@@ -1,10 +1,9 @@
-//! The title row's toggles and the key action each runs, and showing and hiding the tree's
+//! The header's toggles and the key action each runs, and showing and hiding the tree's
 //! details: those of its Modified, Lines and Size columns that `[tree] columns` allows.
 
 use agent_filetree::keymap::Action;
 use agent_filetree::tree::SortOrder;
 
-use super::feed::TOGGLE_FEED;
 use super::folds::{COLLAPSE_ALL, EXPAND_ALL};
 use super::preview::TOGGLE_PREVIEW;
 use super::shimmer::TOGGLE_AUTO_COLLAPSE;
@@ -14,33 +13,30 @@ use super::{App, Flow};
 const TOGGLE_DETAILS: Action = Action {
     name: "toggle_details",
     default_keys: &["I"],
-    group: "Tree",
     description: "show or hide details: size, lines, age",
 };
 
-/// A toggle in the title row.
+/// A toggle in the header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Toggle {
     Sort,
     Folds,
     AutoCollapse,
     Preview,
-    Feed,
     Details,
 }
 
 impl Toggle {
     /// Left to right.
-    pub const ALL: [Toggle; 6] = [
+    pub const ALL: [Toggle; 5] = [
         Toggle::Sort,
         Toggle::Folds,
         Toggle::AutoCollapse,
         Toggle::Preview,
-        Toggle::Feed,
         Toggle::Details,
     ];
-    /// The cells each takes: its glyph, then a blank one that also takes its clicks.
-    pub const CELLS: u16 = 2;
+    /// The cells each takes: its glyph between two blank ones, which also take its clicks.
+    pub const CELLS: u16 = 3;
 
     /// The key action a click runs now.
     pub fn action(self, app: &App) -> &'static Action {
@@ -54,7 +50,6 @@ impl Toggle {
             Toggle::Folds => &EXPAND_ALL,
             Toggle::AutoCollapse => &TOGGLE_AUTO_COLLAPSE,
             Toggle::Preview => &TOGGLE_PREVIEW,
-            Toggle::Feed => &TOGGLE_FEED,
             Toggle::Details => &TOGGLE_DETAILS,
         }
     }

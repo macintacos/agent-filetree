@@ -2,9 +2,9 @@
 source: crates/agent-filetree/src/ui/jump.rs
 expression: "render_sized(&mut app, 60, 12).backend()"
 ---
-"agent-filetree  N - a p F I                                 "
-"zi agent                                      recent folders"
-" + ~/code/agent-filetree                                    "
+"agent-filetree                                              "
+"zi agent                                                    "
+"+ agent-filetree  ~/code                                    "
 "                                                            "
 "                                                            "
 "                                                            "
@@ -13,4 +13,4 @@ expression: "render_sized(&mut app, 60, 12).backend()"
 "                                                            "
 "                                                            "
 "                                                            "
-"?                                                           "
+"?                                                          ^"
