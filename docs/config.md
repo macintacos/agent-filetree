@@ -463,8 +463,9 @@ anything inside it. The files of one commit ripple from the top of the tree down
 ms after the one above, or sooner when that would take the last past 1.2 s. A row two
 calls touch at once ripples until the last ends. A call whose end never arrives stops
 after two minutes. A subagent's touches ripple too. The companion draws about 30 frames a
-second while a row ripples, and none otherwise. `[shimmer] enabled = false` stops the
-ripple; a row's running seconds still count.
+second while a row ripples or [a row's menu](keys.md#the-menu-for-a-row) opens, and none
+otherwise. `[shimmer] enabled = false` stops the ripple and shows a menu whole at once; a
+row's running seconds still count.
 
 While [the cursor is the agent's](keys.md#following-the-agents-files), it goes to each
 file the agent reads or changes, and one touched in the last three seconds inside a closed

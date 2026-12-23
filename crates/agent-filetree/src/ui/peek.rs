@@ -252,7 +252,7 @@ mod tests {
     fn peek_rows(app: &mut App, terminal: &Terminal<TestBackend>) -> Vec<(u16, String)> {
         let height = app.peek().expect("an open peek").height();
         let file = (0..terminal.backend().buffer().area.height)
-            .find(|&y| row_text(terminal, y).starts_with("- README.md"))
+            .find(|&y| row_text(terminal, y).starts_with("E README.md"))
             .expect("the file's row");
 
         (file + 1..)

@@ -182,10 +182,15 @@ pub struct Glyphs {
     pub folder_closed: &'static str,
     /// A closed folder in the tree.
     pub chevron_closed: &'static str,
-    /// An open folder in the tree, or a file whose peek is.
+    /// An open folder in the tree.
     pub chevron_open: &'static str,
     /// Goes back from a page.
     pub back: &'static str,
+    /// The ends of a menu's picked item, half a cell of its ground each; blank where the set has no
+    /// half blocks.
+    pub pill: [&'static str; 2],
+    /// Opens a row's menu. Upright, because a cut name has the dots that lie down.
+    pub menu: &'static str,
     /// The generic file icon, and the fallback for unknown file types.
     pub file: &'static str,
     pub symlink: &'static str,
@@ -352,11 +357,15 @@ impl Glyphs {
     }
 }
 
+/// The right and the left half of a cell.
+const HALF_BLOCKS: [&str; 2] = ["\u{2590}", "\u{258c}"];
+
 static NERD: Glyphs = Glyphs {
     folder_closed: "\u{e5ff}",  // nf-custom-folder
     chevron_closed: "\u{eab6}", // nf-cod-chevron_right
     chevron_open: "\u{eab4}",   // nf-cod-chevron_down
     back: "\u{eab5}",           // nf-cod-chevron_left
+    menu: "\u{f142}",           // nf-fa-ellipsis_v
     file: "\u{f016}",           // nf-fa-file_o
     symlink: "\u{eaee}",        // nf-cod-file_symlink_file
     link_arrow: "\u{2192}",     // rightwards arrow
@@ -381,6 +390,7 @@ static NERD: Glyphs = Glyphs {
     enter: "\u{21b5}",        // downwards arrow with corner leftwards
     one_folder: "\u{e5ff}",   // nf-custom-folder
     border: border::ROUNDED,
+    pill: HALF_BLOCKS,
     branch: "\u{e0a0}",   // powerline branch
     detached: "\u{f417}", // nf-oct-git_commit
     ahead: "\u{21e1}",    // upwards dashed arrow
@@ -460,6 +470,7 @@ static PLAIN: Glyphs = Glyphs {
     chevron_closed: "\u{25b8}", // black right-pointing small triangle
     chevron_open: "\u{25be}",   // black down-pointing small triangle
     back: "\u{25c2}",           // black left-pointing small triangle
+    menu: "\u{22ee}",           // vertical ellipsis
     file: "\u{b7}",             // middle dot
     symlink: "\u{21aa}",        // rightwards arrow with hook
     link_arrow: "\u{2192}",     // rightwards arrow
@@ -484,6 +495,7 @@ static PLAIN: Glyphs = Glyphs {
     enter: "\u{21b5}",        // downwards arrow with corner leftwards
     one_folder: "dir",
     border: border::ROUNDED,
+    pill: HALF_BLOCKS,
     branch: "\u{2387}", // alternative key symbol
     detached: "@",      // commercial at
     ahead: "\u{2191}",  // upwards arrow
@@ -538,6 +550,8 @@ static TEXT: Glyphs = Glyphs {
     chevron_closed: "+",
     chevron_open: "-",
     back: "<",
+    menu: ":",
+    pill: [" ", " "],
     file: ".",
     symlink: "@",
     link_arrow: "->",
@@ -667,6 +681,12 @@ pub struct TerminalColours {
     pub slots: [Rgb; 16],
 }
 
+impl TerminalColours {
+    fn is_light_on_dark(&self) -> bool {
+        luminance(self.foreground) > luminance(self.background)
+    }
+}
+
 /// What a row lies on.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum Ground {
@@ -677,15 +697,23 @@ pub enum Ground {
     Hover,
     /// The cursor's row while the pane has the focus.
     Band,
+    /// A row with its menu open.
+    Open,
+    /// The items of an open menu, raised above its row, and that row's button while it is lit.
+    Menu,
+    /// The item under the cursor of an open menu.
+    Picked,
     /// A line a diff adds.
     Added,
     /// A line a diff removes.
     Removed,
 }
 
-/// How far the [`Ground::Plain`], [`Ground::Hover`] and [`Ground::Band`] lie from the terminal's
-/// background toward its text colour, in percent.
-const STEPS: [u16; 3] = [0, 7, 10];
+/// How far each step of [`Ground::layers`] lies from a dark background toward the text colour, in
+/// percent.
+const STEPS_ON_DARK: [u16; 6] = [0, 7, 7, 10, 14, 24];
+/// As [`STEPS_ON_DARK`], from a light background, where the same steps make a menu a heavy block.
+const STEPS_ON_LIGHT: [u16; 6] = [0, 5, 7, 10, 12, 21];
 
 /// The slots that tint no line, an added one and a removed one.
 const TINTS: [Option<usize>; 3] = [None, Some(2), Some(1)];
@@ -695,10 +723,13 @@ const TINT_CONTRAST: f64 = 1.35;
 
 impl Ground {
     #[cfg(test)]
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 8] = [
         Self::Plain,
         Self::Hover,
         Self::Band,
+        Self::Open,
+        Self::Menu,
+        Self::Picked,
         Self::Added,
         Self::Removed,
     ];
@@ -707,8 +738,11 @@ impl Ground {
     const fn layers(self) -> (usize, usize) {
         match self {
             Self::Plain => (0, 0),
-            Self::Hover => (1, 0),
-            Self::Band => (2, 0),
+            Self::Open => (1, 0),
+            Self::Hover => (2, 0),
+            Self::Band => (3, 0),
+            Self::Menu => (4, 0),
+            Self::Picked => (5, 0),
             Self::Added => (0, 1),
             Self::Removed => (0, 2),
         }
@@ -746,7 +780,7 @@ impl Ink {
 /// each [`Ground`], a diff's tints on each step too, and what every [`Ink`] and slot draws in on
 /// it. The default knows no colours, and falls back to the slots alone.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct Shades(Option<[[Shade; STEPS.len()]; TINTS.len()]>);
+pub struct Shades(Option<[[Shade; STEPS_ON_DARK.len()]; TINTS.len()]>);
 
 /// The WCAG 2 AA contrast ratio for body text.
 const MIN_CONTRAST: f64 = 4.5;
@@ -754,8 +788,14 @@ const MIN_CONTRAST: f64 = 4.5;
 impl Shades {
     #[must_use]
     pub fn new(terminal: &TerminalColours) -> Self {
+        let steps = if terminal.is_light_on_dark() {
+            STEPS_ON_DARK
+        } else {
+            STEPS_ON_LIGHT
+        };
+
         Self(Some(TINTS.map(|tint| {
-            STEPS.map(|percent| Shade::new(terminal, percent, tint))
+            steps.map(|percent| Shade::new(terminal, percent, tint))
         })))
     }
 
@@ -852,19 +892,19 @@ struct Shade {
 
 impl Shade {
     fn new(terminal: &TerminalColours, percent: u16, tint: Option<usize>) -> Self {
-        let text = terminal.foreground;
         let laid = |percent| {
-            let step = mix(terminal.background, text, percent);
+            let step = mix(terminal.background, terminal.foreground, percent);
             tint.map_or(step, |slot| tinted(step, terminal.slots[slot]))
         };
         let ground = laid(percent);
+        let text = text_on(ground, terminal);
 
         Self {
             ground,
             match_patch: laid(percent + MATCH_PERCENT),
             text,
             inks: Ink::ALL.map(|ink| {
-                let steps = (0..=100).map(|percent| mix(terminal.background, text, percent));
+                let steps = (percent..=100).map(|percent| mix(terminal.background, text, percent));
                 first_readable(steps, ground, ink.contrast()).unwrap_or(text)
             }),
             slots: terminal.slots.map(|slot| readable(slot, text, ground)),
@@ -887,6 +927,21 @@ impl Shade {
             _ => slot(colour).map_or(colour, |slot| Color::from(self.slots[slot])),
         }
     }
+}
+
+/// The terminal's text colour, taken past itself where it would read worse on `ground` than on the
+/// terminal's background, up to [`MIN_CONTRAST`].
+fn text_on(ground: Rgb, terminal: &TerminalColours) -> Rgb {
+    let [text, background] = [terminal.foreground, terminal.background];
+    let least = contrast(text, background).min(MIN_CONTRAST);
+    let furthest = if terminal.is_light_on_dark() {
+        [0xff; 3]
+    } else {
+        [0; 3]
+    };
+    let steps = (0..=100).map(|percent| mix(text, furthest, percent));
+
+    first_readable(steps, ground, least).unwrap_or(furthest)
 }
 
 /// `under`, moved toward `slot` until it stands off where it was; `slot` when no step does.
@@ -981,6 +1036,20 @@ pub fn badge_color(badge: Badge) -> Color {
 
 /// How long a ripple's light takes to cross an icon and name once.
 pub const RIPPLE_PASS: Duration = Duration::from_secs(1);
+
+/// How long a menu takes to open out of its row.
+pub const MENU_OPENS: Duration = Duration::from_millis(180);
+
+/// How much of its way open a menu has come `age` after it began, in thousandths: fast, then slower,
+/// as `cubic-bezier(0.33, 1, 0.68, 1)` has it. A steeper curve is past half in one frame, which
+/// reads as a jump.
+#[must_use]
+pub fn menu_opened(age: Duration) -> u64 {
+    let spent = age.as_millis() * 1000 / MENU_OPENS.as_millis();
+    let left = 1000 - u64::try_from(spent).unwrap_or(1000).min(1000);
+
+    1000 - left.pow(3) / 1000_u64.pow(2)
+}
 
 /// The agent is working here now.
 pub const WORKING: Color = Color::Cyan;
@@ -1203,6 +1272,7 @@ mod tests {
             for glyph in [
                 glyphs.chevron_closed,
                 glyphs.chevron_open,
+                glyphs.menu,
                 glyphs.check,
                 glyphs.lock,
                 glyphs.minus,
@@ -1556,6 +1626,21 @@ mod tests {
                 0x23_2426,
                 [0xba_bbb7, 0x8b_8c8a, 0x6f_706e, 0x4b_4c4c],
             ),
+            (
+                Ground::Open,
+                0x1c_1d1f,
+                [0xb3_b4b0, 0x84_8583, 0x67_6968, 0x46_4848],
+            ),
+            (
+                Ground::Menu,
+                0x2c_2e2f,
+                [0xc6_c7c2, 0x94_9593, 0x76_7775, 0x54_5655],
+            ),
+            (
+                Ground::Picked,
+                0x44_4545,
+                [0xec_ece7, 0xb1_b2ae, 0x90_918e, 0x6c_6d6c],
+            ),
         ];
         let alucard_steps = [
             (
@@ -1572,6 +1657,21 @@ mod tests {
                 Ground::Band,
                 0xe1_e0dd,
                 [0x3d_3d3d, 0x64_6363, 0x80_7f7e, 0xa7_a6a4],
+            ),
+            (
+                Ground::Open,
+                0xec_eae7,
+                [0x44_4343, 0x68_6867, 0x87_8684, 0xb0_aeac],
+            ),
+            (
+                Ground::Menu,
+                0xdd_dbd9,
+                [0x3b_3b3a, 0x60_5f5e, 0x7c_7b7a, 0xa5_a4a2],
+            ),
+            (
+                Ground::Picked,
+                0xca_c8c6,
+                [0x2e_2e2e, 0x55_5454, 0x6f_6e6d, 0x94_9391],
             ),
         ];
 
@@ -1642,6 +1742,42 @@ mod tests {
             for tint in [Ground::Added, Ground::Removed] {
                 let difference = step(tint) - step(Ground::Plain);
                 assert!(difference.abs() < 0.03, "{tint:?}: {difference}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_row_its_menu_and_the_picked_item_each_stand_off_the_last() {
+        for terminal in [van_helsing(), alucard()] {
+            let shades = Shades::new(&terminal);
+            let ground = |ground| laid(&shades, Ground::Plain, ground);
+            let [row, menu, picked] = [Ground::Open, Ground::Menu, Ground::Picked].map(ground);
+
+            assert!(contrast(row, terminal.background) >= 1.09);
+            assert!(contrast(menu, row) >= 1.12);
+            assert!(contrast(picked, menu) >= 1.2);
+        }
+    }
+
+    #[test]
+    fn text_reads_as_well_on_every_ground_as_on_the_background() {
+        let solarized_dark = (rgb(0x83_9496), rgb(0x00_2b36));
+        let solarized_light = (rgb(0x65_7b83), rgb(0xfd_f6e3));
+
+        for (foreground, background) in [solarized_dark, solarized_light] {
+            let shades = Shades::new(&TerminalColours {
+                foreground,
+                background,
+                slots: [foreground; 16],
+            });
+            let least = contrast(foreground, background).min(MIN_CONTRAST);
+
+            for ground in Ground::ALL {
+                for colour in [Color::Reset, Color::Yellow, shades.ink(Ink::Rest)] {
+                    let (text, under) = on(&shades, ground, colour);
+                    let reads = contrast(channels(text), channels(under));
+                    assert!(reads >= least, "{colour:?} on {ground:?}: {reads}");
+                }
             }
         }
     }
@@ -1719,9 +1855,9 @@ mod tests {
             slots: [rgb(0x30_3030); 16],
         });
 
-        let stopped = (Color::from(rgb(0x70_7070)), Color::from(rgb(0x28_2828)));
-        assert_eq!(on(&shades, Ground::Band, Color::Indexed(4)), stopped);
-        assert_eq!(on(&shades, Ground::Band, shades.ink(Ink::Rest)), stopped);
+        let stopped = (Color::from(rgb(0x70_7070)), Color::from(rgb(0x20_2020)));
+        assert_eq!(on(&shades, Ground::Plain, Color::Indexed(4)), stopped);
+        assert_eq!(on(&shades, Ground::Plain, shades.ink(Ink::Rest)), stopped);
     }
 
     #[test]

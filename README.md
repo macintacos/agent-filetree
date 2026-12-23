@@ -34,8 +34,8 @@ Claude Code sessions; Claude Code needs its plugin.
 - Searches file names as you type, and file contents. In the tree, the part of a name that
   matches is underlined on a lighter patch.
 - Works with the mouse: rows light under the pointer, one click opens a folder, a drag
-  marks files, and a right-click opens a row's menu. The tree's toggles appear when the
-  pointer is on the top row.
+  marks files, and a right-click, or a click on the `⋮` a row shows under the pointer,
+  opens the row's menu. The tree's toggles appear when the pointer is on the top row.
 - Shows a file across the whole Rex window with `<Space>`, beside a tree that stays where
   it was, with a line that says what the agent is doing meanwhile. `ga` goes to the
   agent's pane.
@@ -521,7 +521,7 @@ position = "below"
 - [`feed.height`](docs/config.md#config-keys) (default `12`): the most rows the activity
   takes. It never starts with more than a third of the pane.
 - [`shimmer.enabled`](docs/config.md#config-keys) (default `true`): ripple the rows the
-  agent is working on.
+  agent is working on, and open a row's menu in steps rather than at once.
 - [`auto_collapse.enabled`](docs/config.md#config-keys) (default `false`): close the
   folders the agent's activity opened, once it stops touching them.
 - [`auto_collapse.delay_seconds`](docs/config.md#config-keys) (default `10`): the seconds

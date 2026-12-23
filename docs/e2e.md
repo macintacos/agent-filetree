@@ -274,9 +274,14 @@ command." Look for:
 2. Press `I`, then ask the agent for an edit it needs your permission for, and wait ten
    seconds before you allow it. Look for: the file's row counting those seconds in cyan
    where its age was, then `now`.
-3. Right-click README.md. Look for: a menu under it that names each action's key. Press
-   `<Esc>`.
-4. Rest the pointer on the top row. Look for: five toggles in the branch's place. Rest it
+3. Rest the pointer on `src`. Look for: a `⋮` at the row's right end, and its age two
+   cells further left. Click the `⋮`. Look for: a menu that names each action's key
+   growing out of the row, and `right-click or m opens it` in the footer. Click the `⋮`
+   again. Look for: the menu gone.
+4. Right-click README.md. Look for: its menu. Press `<Esc>`, then click the `⋮` of
+   README.md. Look for: its menu again, and nothing in the footer about other ways to open
+   it. Press `<Esc>`.
+5. Rest the pointer on the top row. Look for: five toggles in the branch's place. Rest it
    on the first. Look for: `sort: name → git og` in the row below. Move the pointer off.
    Look for: the branch back.
 

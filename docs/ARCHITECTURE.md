@@ -481,9 +481,11 @@ colours, the cursor row is reverse video and a hovered row is underlined from it
 `Ground::Band` means the cursor or a press and `Ground::Hover` the pointer:
 `App::control_ground` picks one for a control, which `ground::lay_control` also makes
 bold. The cursor's ground is the fainter one while the pane is out of focus, and in the
-tree while another region, a palette or the row's menu has the keys
-(`App::tree_cursor_ground`). The tree view, `src/ui/tree_view.rs`, draws only the rows on
-screen, so a large tree scrolls at the same cost as a small one.
+tree while another region or a palette has the keys (`App::tree_cursor_ground`). A row
+with its menu open lies on `Ground::Open`, the menu on `Ground::Menu` and the item under
+its cursor on `Ground::Picked`, each a step above the last. Their steps are smaller on a
+light background. The tree view, `src/ui/tree_view.rs`, draws only the rows on screen, so
+a large tree scrolls at the same cost as a small one.
 
 The tree view draws a hue only for what the agent did, and an `Ink` for the rest. For each
 row on screen it gathers a `Subject`, the row with its badge, guard coverage, denial and
@@ -525,7 +527,9 @@ folders above each, for `n` and `N` in `src/app/search.rs` and for `w` and `b` i
 `src/app/changed.rs`. `src/app/menu.rs` holds the row's menu: its items name the actions
 of other modules, and picking one runs it through `app::dispatch`, as its key does.
 `src/ui/menu.rs` draws it beside the row and `App::refresh_rows` closes it when the row
-goes.
+goes. The menu's first frame starts its clock (`App::time_menu`), and `theme::menu_opened`
+says how much of it shows by then. Every item has its target from that first frame.
+`App::menu_button` says which row shows the button for its menu.
 
 `src/app/shimmer.rs` owns the live activity. The event loop calls `App::advance(now)`
 before every frame. While the agent may move the tree, `App::follow_agent` reveals each

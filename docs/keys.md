@@ -172,12 +172,21 @@ read when it has changed none. An open page follows along.
 ## The menu for a row
 
 `m` opens a menu for the cursor's row, and a right-click opens it for the row under the
-pointer. It lists what else you can do there, each with its key: open or close, edit, show
-a file across the whole window, Quick Look on macOS, give it to the agent, name it in the
-prompt, guard it, copy its path, or open a shell there. While rows are marked, the four
-that take marks say how many they act on. The row and its menu lie on one faint ground,
-and the brighter band marks the item `<CR>` runs. A peek under the row folds until the
-menu closes.
+pointer. So does a click on the `⋮` that row shows at its right end; a second click on it
+closes the menu. The menu lists what else you can do there, each with its key: open or
+close, edit, show a file across the whole window, Quick Look on macOS, give it to the
+agent, name it in the prompt, guard it, copy its path, or open a shell there. While rows
+are marked, the four that take marks say how many they act on.
+
+The menu opens out of its row, downward or, near the bottom of the pane, upward. It takes
+keys and clicks from its first frame. Its row lies on a faint ground, the menu a step
+above that, and the strongest patch marks the item `<CR>` runs. A peek under the row folds
+until the menu closes.
+
+The row's facts, such as its line counts, move two cells left to make room for the `⋮`. A
+name that needs those two cells keeps them, and the `⋮` shows only once the pointer is
+over the row's last three cells. While a menu it opened is up, the footer says
+`right-click or m opens it`, until you have opened one either way.
 
 On [a page](#the-page), `m` opens the menu under the page's header, for its file, and the
 first item closes the page. Closing the menu leaves you on the same line.
@@ -662,6 +671,8 @@ To call a click off, let go somewhere else.
   double-click counts as one click.
 - A click on a folder's icon, or left of it, opens or closes the folder and leaves the
   cursor where it is.
+- A click on the `⋮` at the right end of the row under the pointer opens
+  [the row's menu](#the-menu-for-a-row), and so does a right-click anywhere on the row.
 - A drag marks the rows from the one you pressed to the one under the pointer.
 - A Ctrl-click marks or unmarks the row.
 - A Shift-click extends the marked range to the row, though your terminal may keep

@@ -11,11 +11,12 @@ use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
 
 use super::launch::EDIT;
+use super::menu::Opener;
 use super::navigate::CLOSE_NODE;
 use super::preview::Region;
 use super::view::Direction;
 use super::{App, Flow, LineAt, TOGGLE_FEED, Toggle, clearing_notice, dispatch, prompt};
-use crate::ui::{ICON_WIDTH, indent};
+use crate::ui::{ICON_WIDTH, indent, menu_button_target};
 
 /// Something on screen that the pointer can rest on and a click can press.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,6 +34,8 @@ pub enum Target {
     Row(usize),
     /// The icon of the folder on this row, with the indent before it and the blank after it.
     Fold(usize),
+    /// The button at the right end of this row, which opens its menu.
+    MenuButton(usize),
     /// The item at this index of the open menu, or the line at it of the open palette's list.
     Item(usize),
     /// The open feed, which shows where no line lies over it.
@@ -55,7 +58,7 @@ impl Target {
     /// The index of the tree row it is on.
     fn row(self) -> Option<usize> {
         match self {
-            Target::Row(index) | Target::Fold(index) => Some(index),
+            Target::Row(index) | Target::Fold(index) | Target::MenuButton(index) => Some(index),
             Target::Header
             | Target::Toggle(_)
             | Target::Corner
@@ -242,8 +245,8 @@ impl App {
     }
 
     /// Records the areas the tree and a page were drawn in, the tree's empty under a page that
-    /// covers it, and places a target on each of the tree's rows on screen, on each folder's icon
-    /// and on the peek.
+    /// covers it, and places a target on each of the tree's rows on screen, on each folder's icon,
+    /// on the peek and on the button of the row under the pointer.
     pub fn set_areas(&mut self, tree: Rect, page: Option<Rect>) {
         self.mouse.tree = tree;
         self.mouse.page = page;
@@ -268,6 +271,13 @@ impl App {
                 };
                 self.place_target(icon, Target::Fold(index));
             }
+        }
+
+        if let Some(row) = self.hovered_row()
+            && let Some(line) = lines.line_of(row).checked_sub(self.offset())
+            && let Some(area) = tree.rows().nth(line)
+        {
+            self.place_target(menu_button_target(area), Target::MenuButton(row));
         }
     }
 
@@ -429,6 +439,9 @@ impl App {
         let target = match (press.target, &press.shown) {
             (Target::Row(_), Some(Shown::Path(path))) => Target::Row(self.row_of(path)?),
             (Target::Fold(_), Some(Shown::Path(path))) => Target::Fold(self.row_of(path)?),
+            (Target::MenuButton(_), Some(Shown::Path(path))) => {
+                Target::MenuButton(self.row_of(path)?)
+            }
             (Target::FeedLine(_), Some(Shown::Call(id))) => {
                 Target::FeedLine(self.feed_line_of(id)?)
             }
@@ -463,6 +476,17 @@ impl App {
 
     pub(super) fn is_button_down(&self) -> bool {
         self.mouse.press.is_some()
+    }
+
+    /// Whether a press has become a drag, over the rows it marks or of the feed's rule.
+    pub(super) fn is_dragging(&self) -> bool {
+        let is_marking = self
+            .mouse
+            .press
+            .as_ref()
+            .is_some_and(|press| press.has_marked);
+
+        is_marking || self.is_feed_rule_held()
     }
 
     /// When the last mouse event came, while the pointer is over the tree.
@@ -593,7 +617,7 @@ impl App {
         if let Some(row) = self.hovered_row() {
             self.give_to_user();
             self.take_keys_to_tree();
-            self.open_menu(row);
+            self.open_menu(row, Opener::Shortcut);
             Flow::Redraw
         } else if had_menu {
             Flow::Redraw
@@ -685,6 +709,11 @@ impl App {
                 if self.pair_click(row, now) != Click::SecondOnFolder {
                     self.flip_fold(row, fs);
                 }
+            }
+            Target::MenuButton(row) => {
+                self.give_to_user();
+                self.take_keys_to_tree();
+                self.open_menu(row, Opener::Button);
             }
             Target::Row(row) => {
                 self.give_to_user();
@@ -1023,7 +1052,7 @@ pub(crate) mod tests {
     }
 
     /// Places the tree's rows at `TREE` again, as the frame after a scroll does.
-    fn draw_rows(app: &mut App) {
+    pub(in crate::app) fn draw_rows(app: &mut App) {
         app.clear_targets();
         app.set_areas(TREE, None);
     }

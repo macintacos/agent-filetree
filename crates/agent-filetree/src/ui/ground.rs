@@ -2,29 +2,56 @@
 
 use agent_filetree::theme::{self, Ground, Shades};
 use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
+use ratatui::layout::{Margin, Rect};
 use ratatui::style::{Color, Modifier};
 
-/// Lays `ground` under what `area` already holds, in bold on the band, keeping the tint of a
-/// diff's changed line. While the terminal's colours are unknown, the band is reverse video and
-/// the hover ground underlines the text.
+/// Lays `ground` under what `area` already holds, in bold on the band and on a picked item, keeping
+/// the tint of a diff's changed line. While the terminal's colours are unknown, those two are
+/// reverse video, the hover ground underlines the text, and a row with its menu open is bold on a
+/// rule from edge to edge.
 pub(super) fn lay(buf: &mut Buffer, area: Rect, shades: &Shades, ground: Ground) {
     for position in area.positions() {
         let cell = &mut buf[position];
         let under = shades.tint_of(cell.bg);
         match (shades.over(under, ground, cell.fg), ground) {
             (_, Ground::Plain) => return,
-            (Some(style), Ground::Hover | Ground::Added | Ground::Removed) => {
-                cell.set_style(style);
-            }
-            (Some(style), Ground::Band) => {
+            (Some(style), Ground::Band | Ground::Picked) => {
                 cell.set_style(style.add_modifier(Modifier::BOLD));
             }
-            (None, Ground::Added | Ground::Removed) => {}
+            (Some(style), _) => {
+                cell.set_style(style);
+            }
+            (None, Ground::Added | Ground::Removed | Ground::Menu) => {}
+            (None, Ground::Open) => cell.modifier |= Modifier::BOLD | Modifier::UNDERLINED,
             (None, Ground::Hover) if cell.symbol() == " " => {}
             (None, Ground::Hover) => cell.modifier |= Modifier::UNDERLINED,
             // Toggled, so text already in reverse video reads as a gap in the bar.
-            (None, Ground::Band) => cell.modifier ^= theme::CURSOR_ROW.add_modifier,
+            (None, Ground::Band | Ground::Picked) => {
+                cell.modifier ^= theme::CURSOR_ROW.add_modifier;
+            }
+        }
+    }
+}
+
+/// Lays the ground of a menu's picked item under what `area` already holds, from half a cell in at
+/// each side: `ends` draw the halves. A side starts a whole cell in where a mark has its place.
+pub(super) fn lay_pill(buf: &mut Buffer, area: Rect, shades: &Shades, ends: [&'static str; 2]) {
+    let pill = area.inner(Margin::new(1, 0));
+    lay(buf, area, shades, Ground::Menu);
+    lay(buf, pill, shades, Ground::Picked);
+
+    // While the colours are unknown the pill is reverse video, so its fill is the text's colour.
+    let fill = shades
+        .on(Ground::Picked, Color::Reset)
+        .and_then(|style| style.bg)
+        .unwrap_or_default();
+    let sides = [(area.x, ends[0]), (pill.right(), ends[1])];
+    for (x, end) in sides {
+        if let Some(cell) = buf.cell_mut((x, area.y))
+            && area.contains((x, area.y).into())
+            && cell.symbol() == " "
+        {
+            cell.set_symbol(end).set_fg(fill);
         }
     }
 }

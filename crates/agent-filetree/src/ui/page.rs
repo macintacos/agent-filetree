@@ -94,7 +94,7 @@ fn draw_header(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) ->
 
     app.place_target(name, Target::PageHeader);
     if app.menu().is_some() {
-        ground::lay(frame.buffer_mut(), name, &app.shades(), Ground::Hover);
+        ground::lay(frame.buffer_mut(), name, &app.shades(), Ground::Open);
     } else if app.is_hovered(Target::PageHeader) {
         let ground = app.control_ground(Target::PageHeader);
         ground::lay(frame.buffer_mut(), name, &app.shades(), ground);

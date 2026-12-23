@@ -1,6 +1,8 @@
-//! The row's menu, drawn over the rows beside it.
+//! The row's menu, drawn over the rows beside it, out of its own.
 
-use agent_filetree::theme::{Ground, Ink};
+use std::time::{Duration, SystemTime};
+
+use agent_filetree::theme::{Ground, Ink, menu_opened};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Margin, Rect};
 use ratatui::text::Span;
@@ -9,27 +11,25 @@ use ratatui::widgets::Clear;
 use crate::app::{App, Target};
 use crate::ui::{ground, saturate};
 
-/// The widest the menu draws, so an item's key stays near its label.
-const MAX_WIDTH: u16 = 60;
+/// The widest an item draws, so its key stays near its label. The menu is as wide as its row.
+const ITEM_MAX: u16 = 60;
 /// The blank cells at each end of an item.
 const PADDING: u16 = 2;
 
 /// Draws the open menu under the screen's `row`, or above it, wherever in `within` more of it fits,
-/// and places a target on each item.
-pub(super) fn draw(frame: &mut Frame, app: &mut App, row: u16, within: Rect) {
+/// as far as it has opened by `now`, and places a target on each item, uncovered or not.
+pub(super) fn draw(frame: &mut Frame, app: &mut App, row: u16, within: Rect, now: SystemTime) {
+    let age = app.time_menu(now);
     let Some(menu) = app.menu() else { return };
-    let within = Rect {
-        width: within.width.min(MAX_WIDTH),
-        ..within
-    };
     let area = place(within, row, saturate(menu.items().len()));
     app.set_menu_viewport(usize::from(area.height));
 
     let Some(menu) = app.menu() else { return };
     let shades = app.shades();
     let last = menu.offset() + usize::from(area.height);
-    frame.render_widget(Clear, area);
-    let mut drawn = Vec::new();
+    let open = opened(area, row, age);
+    frame.render_widget(Clear, open);
+    let mut targets = Vec::new();
     for ((index, item), cells) in menu
         .items()
         .iter()
@@ -37,18 +37,27 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, row: u16, within: Rect) {
         .skip(menu.offset())
         .zip(area.rows())
     {
+        targets.push((cells, Target::Item(index)));
+        if !open.intersects(cells) {
+            continue;
+        }
+
         let key = app
             .keymap()
             .keys(item.action)
             .first()
             .map_or_default(|key| key.label(app.glyphs().enter));
         let key = Span::styled(key, shades.ink(Ink::Quiet));
+        let item_cells = Rect {
+            width: cells.width.min(ITEM_MAX),
+            ..cells
+        };
         let [label_cells, key_cells] = Layout::horizontal([
             Constraint::Fill(1),
             Constraint::Length(saturate(key.width())),
         ])
         .spacing(1)
-        .areas(cells.inner(Margin::new(PADDING, 0)));
+        .areas(item_cells.inner(Margin::new(PADDING, 0)));
         frame.render_widget(item.label.as_str(), label_cells);
         frame.render_widget(key, key_cells);
         let cue = if index == menu.offset() && index > 0 {
@@ -60,17 +69,15 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, row: u16, within: Rect) {
         };
         frame.render_widget(Span::styled(cue, shades.ink(Ink::Quiet)), cells);
 
-        let lies_on = if index == menu.cursor() {
-            Ground::Band
+        if index == menu.cursor() {
+            ground::lay_pill(frame.buffer_mut(), cells, &shades, app.glyphs().pill);
         } else {
-            Ground::Hover
-        };
-        ground::lay(frame.buffer_mut(), cells, &shades, lies_on);
-        drawn.push((cells, Target::Item(index)));
+            ground::lay(frame.buffer_mut(), cells, &shades, Ground::Menu);
+        }
     }
 
     app.cover_targets(area);
-    for (cells, target) in drawn {
+    for (cells, target) in targets {
         app.place_target(cells, target);
     }
 }
@@ -96,21 +103,50 @@ fn place(within: Rect, row: u16, len: u16) -> Rect {
     }
 }
 
+/// The rows of a menu's `area` that have opened `age` after it began, from the one beside its own
+/// `row` on.
+fn opened(area: Rect, row: u16, age: Duration) -> Rect {
+    let others = u64::from(area.height.saturating_sub(1));
+    // Rounded to the nearest row, or the last one would come late and alone.
+    let uncovered = (others * menu_opened(age) + 500) / 1000;
+    let height = u16::try_from(uncovered + 1)
+        .unwrap_or(u16::MAX)
+        .min(area.height);
+    let y = if area.y > row {
+        area.y
+    } else {
+        area.bottom() - height
+    };
+
+    Rect { y, height, ..area }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+    use std::time::Duration;
 
     use agent_filetree::launch::Os;
     use agent_filetree::preview::{Content, Outcome, PreviewDone};
-    use ratatui::style::Color;
+    use agent_filetree::theme::MENU_OPENS;
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    use ratatui::style::{Color, Modifier};
     use ratatui::text::Line;
 
     use super::*;
+    use crate::app::mouse::tests::{click_at, move_to};
     use crate::app::{AppEvent, flow_for_event};
     use crate::test_fs;
     use crate::ui::tests::{
-        app_with_config, band_rows, press, render_sized, typed, van_helsing_shades,
+        app_with_config, press, render_after, render_sized, row_text, typed, van_helsing_shades,
     };
+
+    /// Draws `app` in a pane of this size once its menu is open.
+    fn render_open(app: &mut App, width: u16, height: u16) -> Terminal<TestBackend> {
+        render_sized(app, width, height);
+        render_after(app, (width, height), MENU_OPENS)
+    }
 
     #[test]
     fn it_opens_under_its_row_or_above_when_only_that_fits() {
@@ -133,7 +169,7 @@ mod tests {
         app.set_os(Os::MacOs);
         press(&mut app, "3jm");
 
-        insta::assert_snapshot!(render_sized(&mut app, 34, 24).backend());
+        insta::assert_snapshot!(render_open(&mut app, 34, 24).backend());
     }
 
     #[test]
@@ -143,11 +179,11 @@ mod tests {
         press(&mut app, "G<CR>m");
         app.take_preview_request();
 
-        insta::assert_snapshot!(render_sized(&mut app, 34, 24).backend());
+        insta::assert_snapshot!(render_open(&mut app, 34, 24).backend());
     }
 
     #[test]
-    fn a_pages_header_and_its_menu_are_one_card_with_the_band_under_one_item() {
+    fn a_pages_header_and_its_menu_share_both_edges() {
         let mut app = typed("G<CR>");
         let job = app.take_preview_request().expect("a request");
         let lines = (0..40).map(|n| Line::raw(format!("line {n}"))).collect();
@@ -163,37 +199,256 @@ mod tests {
         app.set_shades(&van_helsing_shades());
         render_sized(&mut app, 34, 24);
         press(&mut app, "20jmj");
-        let hover = app.shades().on(Ground::Hover, Color::Reset).unwrap().bg;
         let items = saturate(app.menu().unwrap().items().len());
 
-        let terminal = render_sized(&mut app, 34, 24);
+        let terminal = render_open(&mut app, 34, 24);
 
-        let picked = 2;
-        assert_eq!(band_rows(&terminal, 0), [picked]);
-        let buffer = terminal.backend().buffer();
-        let card: Vec<u16> = (0..24)
-            .filter(|&y| y == picked || Some(buffer[(0, y)].bg) == hover)
-            .collect();
-        assert_eq!(card, Vec::from_iter(0..=items));
+        let mut expected = vec![Area::Row];
+        expected.extend(body(items, 1));
+        assert_eq!(card(&app, &terminal), (0, expected));
     }
 
     #[test]
-    fn the_row_and_its_menu_are_one_card_with_the_band_under_one_item() {
-        let mut app = typed("3jmj");
+    fn a_row_and_its_menu_share_both_edges() {
+        for (width, keys, first, is_under) in [
+            (34, "3jmj", 5, true),
+            (34, "Gmj", 9, false),
+            (90, "3jmj", 5, true),
+        ] {
+            let mut app = coloured("", keys);
+
+            let terminal = render_open(&mut app, width, 24);
+
+            let mut expected = body(9, 1);
+            if is_under {
+                expected.insert(0, Area::Row);
+            } else {
+                expected.push(Area::Row);
+            }
+            assert_eq!(
+                card(&app, &terminal),
+                (first, expected),
+                "{keys} at {width}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_wide_panes_item_keeps_its_key_near_its_label() {
+        let mut app = coloured("", "3jm");
+
+        let terminal = render_open(&mut app, 90, 24);
+
+        let item = row_text(&terminal, 7);
+        assert_eq!(item.trim_end().len(), usize::from(ITEM_MAX - PADDING));
+    }
+
+    #[test]
+    fn the_picked_item_starts_a_whole_cell_in_where_there_are_no_half_blocks() {
+        let mut app = coloured("[theme]\nglyphs = \"text\"\n", "3jm");
+
+        let terminal = render_open(&mut app, 34, 24);
+
+        let cell = |x| terminal.backend().buffer()[(x, 6)].clone();
+        let ground = |ground| app.shades().on(ground, Color::Reset).unwrap().bg.unwrap();
+        for x in [0, 33] {
+            assert_eq!((cell(x).symbol(), cell(x).bg), (" ", ground(Ground::Menu)));
+        }
+        assert_eq!([cell(1).bg, cell(32).bg], [ground(Ground::Picked); 2]);
+    }
+
+    #[test]
+    fn without_colours_the_row_is_bold_and_the_picked_item_reversed() {
+        let mut app = typed("3jm");
+
+        let terminal = render_open(&mut app, 34, 24);
+
+        let look = |y| terminal.backend().buffer()[(2, y)].modifier;
+        assert_eq!(look(5), Modifier::BOLD | Modifier::UNDERLINED);
+        assert_eq!(look(6), Modifier::REVERSED);
+        assert_eq!(look(7), Modifier::empty());
+    }
+
+    /// The fixture app in colour, on macOS, after `keys`.
+    fn coloured(config: &str, keys: &str) -> App {
+        let mut app = app_with_config(test_fs::fixture(), config);
+        app.set_os(Os::MacOs);
         app.set_shades(&van_helsing_shades());
-        let hover = app.shades().on(Ground::Hover, Color::Reset).unwrap().bg;
-        let items = saturate(app.menu().unwrap().items().len());
+        press(&mut app, keys);
+        app
+    }
 
-        let terminal = render_sized(&mut app, 34, 24);
+    /// The rows on a card, the menu's own row with those that have opened `waited` milliseconds
+    /// after its first frame, in a pane of 24.
+    fn open_rows(app: &mut App, waited: u64) -> Vec<u16> {
+        let terminal = render_after(app, (34, 24), Duration::from_millis(waited));
+        let is_open = |&(_, area): &(u16, Area)| area != Area::Elsewhere;
+        areas(app, &terminal)
+            .into_iter()
+            .filter(is_open)
+            .map(|(y, _)| y)
+            .collect()
+    }
 
-        // The header and a blank row come before the tree, whose fourth row the menu is for.
-        let (row, picked) = (5, 7);
-        assert_eq!(band_rows(&terminal, 0), [picked]);
+    /// What a row of the pane belongs to.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Area {
+        /// The row the menu is for.
+        Row,
+        Item,
+        /// The item under the cursor, a pill half a cell in from each side.
+        Picked,
+        Elsewhere,
+    }
+
+    /// The area each row of `terminal` belongs to, the same from its left edge to its right.
+    fn areas(app: &App, terminal: &Terminal<TestBackend>) -> Vec<(u16, Area)> {
+        let ground = |ground| app.shades().on(ground, Color::Reset).unwrap().bg.unwrap();
+        let [row, menu, picked] = [Ground::Open, Ground::Menu, Ground::Picked].map(ground);
+        let [left_end, right_end] = app.glyphs().pill;
         let buffer = terminal.backend().buffer();
-        let card: Vec<u16> = (0..24)
-            .filter(|&y| y == picked || Some(buffer[(0, y)].bg) == hover)
-            .collect();
-        assert_eq!(card, Vec::from_iter(row..=row + items));
+        let right = buffer.area.right() - 1;
+
+        let area = |y| {
+            let grounds: Vec<Color> = (0..=right).map(|x| buffer[(x, y)].bg).collect();
+            let ends = [(0, left_end), (right, right_end)];
+            let is_pill = ends.iter().all(|&(x, end)| {
+                let cell = &buffer[(x, y)];
+                (cell.symbol(), cell.fg, cell.bg) == (end, picked, menu)
+            });
+            let is_all = |ground| grounds.iter().all(|&under| under == ground);
+
+            if is_all(row) {
+                Area::Row
+            } else if is_all(menu) {
+                Area::Item
+            } else if is_pill
+                && grounds[1..usize::from(right)]
+                    .iter()
+                    .all(|&under| under == picked)
+            {
+                Area::Picked
+            } else {
+                assert!(
+                    !grounds.contains(&menu) && !grounds.contains(&picked),
+                    "row {y}"
+                );
+                Area::Elsewhere
+            }
+        };
+        (0..buffer.area.height).map(|y| (y, area(y))).collect()
+    }
+
+    /// The areas of a menu of `items` whose item `picked` has the cursor, from the first.
+    fn body(items: u16, picked: u16) -> Vec<Area> {
+        let area = |item| {
+            if item == picked {
+                Area::Picked
+            } else {
+                Area::Item
+            }
+        };
+        (0..items).map(area).collect()
+    }
+
+    /// The areas of the rows a menu and its own row take, and the first of them.
+    fn card(app: &App, terminal: &Terminal<TestBackend>) -> (u16, Vec<Area>) {
+        let rows = areas(app, terminal);
+        let is_open = |&(_, area): &(u16, Area)| area != Area::Elsewhere;
+        let first = rows.iter().copied().find(is_open).expect("an open menu").0;
+        (
+            first,
+            rows.into_iter()
+                .filter(is_open)
+                .map(|(_, area)| area)
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn it_opens_downward_out_of_its_row_fast_then_slower() {
+        let mut app = coloured("", "3jm");
+        let row = 5;
+
+        for (waited, last) in [(0, 6), (33, 10), (66, 12), (99, 13), (132, 14), (900, 14)] {
+            let rows = open_rows(&mut app, waited);
+            assert_eq!(rows, Vec::from_iter(row..=last), "after {waited} ms");
+        }
+    }
+
+    #[test]
+    fn a_menu_above_its_row_opens_upward() {
+        let mut app = coloured("", "Gm");
+        let row = 18;
+
+        for (waited, first) in [(0, 17), (33, 13), (132, 9)] {
+            let rows = open_rows(&mut app, waited);
+            assert_eq!(rows, Vec::from_iter(first..=row), "after {waited} ms");
+        }
+    }
+
+    #[test]
+    fn half_open_it_shows_its_items_where_they_will_be_over_the_rows_it_has_yet_to_reach() {
+        let mut app = app_with_config(test_fs::fixture(), "");
+        app.set_os(Os::MacOs);
+        press(&mut app, "3jm");
+        render_sized(&mut app, 34, 24);
+
+        let terminal = render_after(&mut app, (34, 24), Duration::from_millis(33));
+
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn a_hovered_rows_button_opens_its_menu_and_names_the_quicker_ways() {
+        let button = (33, 5);
+        let mut app = coloured("", "");
+        render_sized(&mut app, 34, 24);
+        move_to(&mut app, (10, 5));
+        insta::assert_snapshot!("button_at_rest", render_sized(&mut app, 34, 24).backend());
+
+        move_to(&mut app, button);
+        render_sized(&mut app, 34, 24);
+        click_at(&mut app, button, 0);
+        insta::assert_snapshot!("button_lit", render_open(&mut app, 34, 24).backend());
+    }
+
+    #[test]
+    fn a_menu_takes_keys_and_clicks_from_its_first_frame() {
+        // The first frame has yet to reach it.
+        let shell_here = (10, 14);
+        let opening = || {
+            let mut app = coloured("", "3jm");
+            render_sized(&mut app, 34, 24);
+            app
+        };
+
+        let mut by_key = opening();
+        press(&mut by_key, "G<CR>");
+        assert!(by_key.take_launch().is_some());
+
+        let mut by_click = opening();
+        click_at(&mut by_click, shell_here, 0);
+        assert!(by_click.take_launch().is_some());
+    }
+
+    #[test]
+    fn frames_are_asked_for_only_while_a_menu_opens() {
+        let mut app = typed("3jm");
+        render_sized(&mut app, 34, 24);
+
+        for (waited, expected) in [(0, true), (179, true), (180, false)] {
+            let now = test_fs::now() + Duration::from_millis(waited);
+            assert_eq!(app.is_animating(now), expected, "after {waited} ms");
+        }
+    }
+
+    #[test]
+    fn with_motion_off_a_menu_opens_at_once() {
+        let mut app = coloured("[shimmer]\nenabled = false\n", "3jm");
+
+        assert_eq!(open_rows(&mut app, 0), Vec::from_iter(5..=14));
+        assert!(!app.is_animating(test_fs::now()));
     }
 
     #[test]
@@ -202,7 +457,7 @@ mod tests {
             let mut app = app_with_config(test_fs::fixture(), "");
             app.set_os(Os::MacOs);
             press(&mut app, &format!("Gm{keys}"));
-            render_sized(&mut app, 28, 8).backend().to_string()
+            render_open(&mut app, 28, 8).backend().to_string()
         };
 
         insta::assert_snapshot!([screen(""), screen("3j"), screen("G")].join("\n"));

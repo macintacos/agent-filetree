@@ -25,7 +25,7 @@ mod trail;
 mod tree_view;
 
 pub(crate) use feed::shown_paths;
-pub(crate) use tree_view::{ICON_WIDTH, indent};
+pub(crate) use tree_view::{ICON_WIDTH, indent, menu_button_target};
 
 use std::ffi::OsStr;
 use std::path::Path;
@@ -132,7 +132,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
         let line = app.tree_lines().line_of(app.cursor());
         (tree.y + saturate(line.saturating_sub(app.offset())), body)
     };
-    menu::draw(frame, app, row, below);
+    menu::draw(frame, app, row, below, now);
 
     if let Some((cells, ground)) = app.lit_key() {
         ground::lay_control(frame.buffer_mut(), cells, &app.shades(), ground);
@@ -243,9 +243,9 @@ fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
             rows: app.rows(),
             offset: app.offset(),
             lines: app.tree_lines(),
-            peeked: app.peek_row(),
             cursor,
             hovered: app.hovered_row(),
+            menu_button: app.menu_button(),
             glyphs: app.glyphs(),
             now,
             matcher: app.search().matcher(),
