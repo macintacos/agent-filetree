@@ -481,6 +481,7 @@ mod tests {
     /// drawn on the row below.
     fn right_clicked() -> App {
         let mut app = mouse_app();
+        app.set_os(Os::MacOs);
         send(&mut app, MouseEventKind::Down(MouseButton::Right), ROW, 0);
         app.place_target(Rect::new(0, ITEM.1, 40, 1), Target::Item(6));
         app
