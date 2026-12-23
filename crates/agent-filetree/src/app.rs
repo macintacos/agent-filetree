@@ -43,7 +43,7 @@ pub use feed::{FEED_ONLY, Feed};
 pub use git::{BranchRowSection, RepoView};
 pub use grep::Grep;
 pub use hands::GO_TO_AGENT_FILE;
-pub use help::{Entry, FooterSection, Help};
+pub use help::{FooterSection, Help, SheetKey, SheetLine, SheetRow};
 pub use inspect::{DiffBody, InspectDiff};
 pub use jump::{Jump, Offer};
 pub use marks::{MAX_MARKS, Marks};
@@ -91,7 +91,7 @@ pub const QUIT: Action = Action {
     group: "General",
     description: "quit",
 };
-/// Opens the `?` palette.
+/// Opens the keys sheet.
 pub const HELP: Action = Action {
     name: "help",
     default_keys: &["?"],
@@ -128,7 +128,7 @@ pub struct App {
     rows: Vec<Row>,
     view: view::View,
     pending: Pending,
-    /// Some while the `?` palette is open.
+    /// Some while the keys sheet is open.
     help: Option<Help>,
     preview: preview::PreviewState,
     inspect: inspect::InspectState,
@@ -401,7 +401,7 @@ impl App {
         self.help.is_some()
     }
 
-    /// Whether the `?` palette, the `g/` palette or the jump picker is open.
+    /// Whether the keys sheet, the `g/` palette, the jump picker or the menu is open.
     pub fn is_palette_open(&self) -> bool {
         self.is_help_open() || self.grep.is_active() || self.jump.is_some() || self.menu.is_some()
     }
@@ -465,7 +465,7 @@ impl App {
             return Flow::Quit;
         }
         if action == &HELP {
-            self.help = Some(Help::new(&self.sections.keymap));
+            self.help = Some(Help::new(&self.sections.keymap, self.glyphs().enter));
             return Flow::Redraw;
         }
         navigate::perform(self, action, count, fs)
@@ -710,7 +710,7 @@ pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
     }
 }
 
-/// While the `?` palette is open, it takes the press; while the name search's prompt is open,
+/// While the keys sheet is open, it takes the press; while the name search's prompt is open,
 /// the press edits it; while the `g/` palette, the jump picker or a row's menu is open, that takes it;
 /// otherwise it goes through the keymap to [`dispatch`].
 fn flow_for_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {

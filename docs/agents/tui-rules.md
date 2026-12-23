@@ -21,7 +21,7 @@ These rules govern the companion's rendering, keymap, theme and view tests in
 ## Keys
 
 - **Route every key through the keymap.** Each binding is a keymap entry, and every entry
-  shows in the `?` palette. The model follows neo-tree and nvim-tree (`j`/`k`, `h`/`l`,
+  shows on the keys sheet. The model follows neo-tree and nvim-tree (`j`/`k`, `h`/`l`,
   `gg`/`G`, folds with `z`), and every binding is remappable. A feature declares its key
   actions as `keymap::Action` constants in its own module, lists its `ACTIONS` in
   `app::actions()`, and adds its dispatch to `App::perform`. No default may start or equal

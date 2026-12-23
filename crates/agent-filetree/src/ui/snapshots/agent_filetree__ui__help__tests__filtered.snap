@@ -1,0 +1,20 @@
+---
+source: crates/agent-filetree/src/ui/help.rs
+expression: terminal.backend()
+---
+"agent-filetree  N - a p F I       "
+"/age                              "
+" f        follow the agent        "
+" w        next changed file       "
+" b        prior changed file      "
+" a        give to the agent       "
+" gr       lines agent named       "
+" A        clear what I gave       "
+" _        the agent's folder      "
+" ^d       half a page down        "
+" ^u       half a page up          "
+" om       sort by age             "
+" I        size, lines, age        "
+"                                  "
+"                                  "
+"?                    enter runs it"

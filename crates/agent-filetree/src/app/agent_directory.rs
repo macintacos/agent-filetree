@@ -728,7 +728,7 @@ mod tests {
         for (case, open, close) in [
             ("the preview", "P", "P"),
             ("the feed", "<C-w>j", "<Esc>"),
-            ("the `?` palette", "?", "<Esc>"),
+            ("the keys sheet", "?", "<Esc>"),
             ("the `g/` palette", "g/", "<Esc>"),
             ("the jump picker", "zi", "<Esc>"),
             ("a kept search", "/lib<CR>", "/<Esc>"),

@@ -11,7 +11,7 @@ use agent_filetree::tree::Fs;
 use agent_filetree_core::Reference;
 use crossterm::event::KeyEvent;
 
-use super::palette::List;
+use super::palette::{Lines, List};
 use super::prompt::{self, Edit, Prompt};
 use super::view::View;
 use super::{App, Flow};
@@ -99,9 +99,9 @@ impl Jump {
     }
 
     /// The matching places, as the shared keys move over them.
-    fn palette_list(&mut self) -> List<'_> {
+    pub(super) fn palette_list(&mut self) -> List<'_> {
         let len = self.matching().count();
-        List::new(&mut self.view, len)
+        List::new(&mut self.view, Lines::All(len))
     }
 }
 
@@ -123,6 +123,28 @@ impl App {
         if let Some(jump) = &mut self.jump {
             jump.palette_list().set_height(rows);
         }
+    }
+
+    /// Closes the picker and goes to the matching place at `index`.
+    pub(super) fn pick_place(&mut self, index: usize, fs: &impl Fs) -> Flow {
+        let place = self
+            .jump
+            .as_ref()
+            .and_then(|jump| jump.matching().nth(index));
+        let Some((path, kind)) = place.map(|place| (place.path.clone(), place.kind)) else {
+            return Flow::Continue;
+        };
+
+        self.jump = None;
+        match kind {
+            PlaceKind::Folder => pick_folder(self, path, fs),
+            PlaceKind::File => {
+                pick_file(self, &path, fs);
+            }
+            PlaceKind::Line(line) => pick_reference(self, path, line, fs),
+        }
+
+        Flow::Redraw
     }
 
     /// The recent-folder work asked for since the last call.
@@ -203,19 +225,8 @@ pub(super) fn type_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
         }
         Edit::Cleared => jump.filter = empty_filter(),
         Edit::Submitted => {
-            let Some(place) = jump.matching().nth(jump.cursor()) else {
-                return Flow::Continue;
-            };
-            let (path, kind) = (place.path.clone(), place.kind);
-            app.jump = None;
-            match kind {
-                PlaceKind::Folder => pick_folder(app, path, fs),
-                PlaceKind::File => {
-                    pick_file(app, &path, fs);
-                }
-                PlaceKind::Line(line) => pick_reference(app, path, line, fs),
-            }
-            return Flow::Redraw;
+            let index = jump.cursor();
+            return app.pick_place(index, fs);
         }
         Edit::FolderToggled | Edit::Ignored => {
             let moved = jump.palette_list().step(&app.sections.keymap, key);

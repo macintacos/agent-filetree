@@ -120,11 +120,11 @@ change with it. Its pointer file says when and how to edit it.
   or a key action changes it, and so does a plugin option that is added, renamed or
   changes its default. See [config](references/config.md).
 - **`docs/keys.md`**: the keymap reference, read by users looking up a key and by agents
-  adding a key action. It holds every key action under the `?` palette's groups, and the
-  keys of counts, the search prompt, the palettes, the feed, the mouse and OpenCode's
-  toggle, what naming a file in a prompt does, and the count in OpenCode's sidebar. A
-  feature that adds or changes a key action changes it alongside `docs/config.md`, and so
-  does one that changes the keys of a prompt, a palette, a list or mode, or the mouse. See
+  adding a key action. It holds every key action in groups, and the keys of counts, the
+  search prompt, the palettes, the feed, the mouse and OpenCode's toggle, what naming a
+  file in a prompt does, and the count in OpenCode's sidebar. A feature that adds or
+  changes a key action changes it alongside `docs/config.md`, and so does one that changes
+  the keys of a prompt, a palette, a list or mode, or the mouse. See
   [keys](references/keys.md).
 - **`docs/parity.md`**: the parity checklist against claude-code-filetree, the Claude Code
   file tree this project ports, read by reviewers and by anyone shipping or changing a

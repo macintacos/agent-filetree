@@ -24,25 +24,25 @@ pub(super) const UP: Action = Action {
     group: "Move",
     description: "move up",
 };
-const TOP: Action = Action {
+pub(super) const TOP: Action = Action {
     name: "top",
     default_keys: &["gg"],
     group: "Move",
     description: "go to the first row",
 };
-const BOTTOM: Action = Action {
+pub(super) const BOTTOM: Action = Action {
     name: "bottom",
     default_keys: &["G"],
     group: "Move",
     description: "go to the last row",
 };
-const HALF_PAGE_DOWN: Action = Action {
+pub(super) const HALF_PAGE_DOWN: Action = Action {
     name: "half_page_down",
     default_keys: &["<C-d>"],
     group: "Move",
     description: "half a page down",
 };
-const HALF_PAGE_UP: Action = Action {
+pub(super) const HALF_PAGE_UP: Action = Action {
     name: "half_page_up",
     default_keys: &["<C-u>"],
     group: "Move",

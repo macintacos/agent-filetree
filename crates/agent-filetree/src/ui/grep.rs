@@ -9,7 +9,7 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 
 use crate::app::{App, Grep, Query};
-use crate::ui::palette::{Palette, Row};
+use crate::ui::palette::Palette;
 use crate::ui::printable;
 use crate::ui::search::{PromptLine, flags};
 
@@ -30,10 +30,11 @@ pub(super) fn palette(app: &App, rows: usize) -> Palette<'_> {
     Palette {
         filter: PromptLine {
             sigil: "g/",
+            hint: Span::raw(""),
             prompt: grep.prompt(),
             status: status(grep, app.glyphs()),
         },
-        rows: hits
+        lines: hits
             .iter()
             .skip(offset)
             .take(rows)
@@ -44,6 +45,7 @@ pub(super) fn palette(app: &App, rows: usize) -> Palette<'_> {
         } else {
             cursor.checked_sub(offset)
         },
+        lit: app.lit_item(offset),
         notice: notice(grep, app.glyphs()),
         shades: app.shades(),
         cursor_ground: app.cursor_ground(),
@@ -51,18 +53,15 @@ pub(super) fn palette(app: &App, rows: usize) -> Palette<'_> {
 }
 
 /// ` path:line: snippet`, the path relative to `root`.
-fn row(hit: &Hit, root: &Path) -> Row {
+fn row(hit: &Hit, root: &Path) -> Line<'static> {
     let path = hit.path.strip_prefix(root).unwrap_or(&hit.path);
 
-    Row {
-        line: Line::from(vec![
-            Span::raw(" "),
-            Span::raw(printable(path.as_os_str())),
-            Span::styled(format!(":{}:", hit.line), theme::MUTED),
-            Span::raw(format!(" {}", printable(OsStr::new(&hit.snippet)))),
-        ]),
-        label: Span::raw(""),
-    }
+    Line::from(vec![
+        Span::raw(" "),
+        Span::raw(printable(path.as_os_str())),
+        Span::styled(format!(":{}:", hit.line), theme::MUTED),
+        Span::raw(format!(" {}", printable(OsStr::new(&hit.snippet)))),
+    ])
 }
 
 /// The line under the hits: why the query can't run or its search failed, else that the search
@@ -262,8 +261,9 @@ mod tests {
 
             let palette = palette(&app, 10);
 
-            let lines = palette.rows.iter().map(|row| &row.line);
-            let text: String = lines
+            let text: String = palette
+                .lines
+                .iter()
                 .chain(&palette.notice)
                 .map(ToString::to_string)
                 .collect();

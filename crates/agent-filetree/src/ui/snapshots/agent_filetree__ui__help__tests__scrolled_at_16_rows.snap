@@ -1,0 +1,20 @@
+---
+source: crates/agent-filetree/src/ui/help.rs
+expression: terminal.backend()
+---
+"agent-filetree  N - a p F I       "
+"/ find a key             16 more v"
+" Activity                         "
+" F        show or hide            "
+" ^wj      go in, come out         "
+" ^w+ ^w-  taller, shorter         "
+" space    a call, its diff        "
+" O        hide edits outside      "
+"                                  "
+" Move                             "
+" } {      past this folder        "
+" gg G     top, bottom             "
+" ^d ^u    half a page             "
+" ^e ^y    scroll                  "
+"                                  "
+"?              press one to run it"

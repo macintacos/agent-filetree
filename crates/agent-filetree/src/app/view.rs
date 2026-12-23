@@ -71,6 +71,15 @@ impl View {
         self.move_to(row, len);
     }
 
+    /// Scrolls up so that `row` shows too, as far as the cursor's row stays on screen, unless the
+    /// wheel scrolled last.
+    pub(super) fn lead_with(&mut self, row: usize) {
+        if !self.is_wheeled {
+            let least = (self.cursor + 1).saturating_sub(self.height.get());
+            self.offset = self.offset.min(row).max(least);
+        }
+    }
+
     /// Scrolls `rows` rows, leaving the cursor where it is, on screen or not.
     pub(super) fn wheel(&mut self, direction: Direction, rows: usize, len: usize) {
         self.is_wheeled = true;

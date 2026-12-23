@@ -17,6 +17,8 @@ use crate::ui::printable;
 #[derive(Debug)]
 pub(super) struct PromptLine<'a> {
     pub sigil: &'static str,
+    /// Shows after the sigil until the user types.
+    pub hint: Span<'static>,
     pub prompt: &'a Prompt,
     pub status: Vec<Span<'static>>,
 }
@@ -73,7 +75,10 @@ pub(super) fn search_status(search: &Search, glyphs: &Glyphs) -> Vec<Span<'stati
 
 impl Widget for PromptLine<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
-        let query = Line::from(self.query());
+        let mut query = Line::from(self.query());
+        if self.prompt.text().is_empty() {
+            query.push_span(self.hint);
+        }
         let mut status = Line::default();
         for (i, part) in self.status.into_iter().enumerate() {
             if i > 0 {
@@ -154,6 +159,7 @@ mod tests {
 
         let line = PromptLine {
             sigil: "/",
+            hint: ratatui::text::Span::raw(""),
             prompt: app.search().prompt(),
             status: Vec::new(),
         };

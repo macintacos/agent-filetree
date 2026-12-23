@@ -12,7 +12,7 @@ use super::guard::TOGGLE_GUARD;
 use super::insert_path::INSERT_PATH;
 use super::launch::{EDIT, QUICK_LOOK, SHELL};
 use super::navigate::{CLOSE_NODE, OPEN};
-use super::palette::{List, Pressed};
+use super::palette::{Lines, List, Pressed};
 use super::view::View;
 use super::yank::YANK_RELATIVE;
 use super::{App, Flow, dispatch};
@@ -65,12 +65,16 @@ pub(super) fn type_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
         return app.run_item(index, fs);
     }
 
-    let mut list = List::new(&mut menu.view, menu.items.len());
+    let mut list = List::new(&mut menu.view, Lines::All(menu.items.len()));
     match list.press(&app.sections.keymap, &mut app.pending, key) {
         Pressed::Moved => {}
-        Pressed::Close | Pressed::Fired(&MENU) => app.menu = None,
-        Pressed::Fired(action) => {
-            let index = menu.items.iter().position(|item| item.action == action);
+        Pressed::Close => app.menu = None,
+        Pressed::Fired(fired) if fired.action == &MENU => app.menu = None,
+        Pressed::Fired(fired) => {
+            let index = menu
+                .items
+                .iter()
+                .position(|item| item.action == fired.action);
             return index.map_or(Flow::Continue, |index| app.run_item(index, fs));
         }
         Pressed::Filter | Pressed::Ignored => return Flow::Continue,

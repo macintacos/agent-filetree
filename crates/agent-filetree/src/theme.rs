@@ -572,7 +572,7 @@ pub const ACTIVE_BORDER: Style = Style::new().fg(ACCENT);
 pub const SEARCH_MATCH: Style = Style::new().add_modifier(Modifier::REVERSED);
 /// The feed's title.
 pub const HEADING: Style = Style::new().add_modifier(Modifier::BOLD);
-/// An action's keys in the `?` palette.
+/// An action's keys on the keys sheet.
 pub const HELP_KEY: Style = Style::new().fg(ACCENT);
 /// Text that reports a mistake, such as a regex that does not compile, and a call that
 /// failed or was denied.

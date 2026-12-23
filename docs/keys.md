@@ -1,12 +1,12 @@
 # Keys
 
-The companion takes vim-style keys. Press `?` to list its key actions in
-[the `?` palette](#the--palette), grouped as the sections below are. You can remap every
-action in the config file: see [Key actions](config.md#key-actions) for how, and
-[key notation](config.md#key-notation) for how keys are written.
+The companion takes vim-style keys. Press `?` to see them all on
+[the keys sheet](#the-keys-sheet). You can remap every action in the config file: see
+[Key actions](config.md#key-actions) for how, and [key notation](config.md#key-notation)
+for how keys are written.
 
-Each table gives an action's default keys, what it does as the `?` palette words it, and
-the action's name, which is its key under `[keymap]`.
+Each table gives an action's default keys, what it does, and the action's name, which is
+its key under `[keymap]`.
 
 ## Move
 
@@ -283,44 +283,49 @@ As soon as a search starts, its hits have the keys, even while more arrive:
   `<Esc>` only cancels them.
 - Every other key does nothing.
 
-## The `?` palette
+## The keys sheet
 
-`?` opens the `?` palette over everything between the branch row and the footer: a filter
-line, then one row per key action with its keys and what it does. In a pane at least 60
-columns wide, each row also names its group at the right.
+`?` opens the keys sheet over everything between the branch row and the footer. It lists
+every key action in groups, the ones you need most first. Keys that belong together share
+a row, such as `j k` for down and up. The sheet writes `<C-d>` as `^d`, `<Space>` as
+`space` and `<CR>` as `↵`.
 
-The palette opens on the list. There:
+Press a key on the sheet to close it and do what the key does, count included. A few keys
+work on the sheet itself:
 
-- The Move keys move the cursor and scroll the list. `<Down>` and `<Up>`, or `<C-n>` and
-  `<C-p>`, also move a row, unless you bind them to an action.
+- The Move keys `j`, `k`, `gg`, `G`, `<C-d>`, `<C-u>`, `<C-e>` and `<C-y>` move the cursor
+  over the rows and scroll. So do `<Down>` and `<Up>`, or `<C-n>` and `<C-p>`, unless you
+  bind them to an action.
 - `/` starts typing in the filter line.
-- `<CR>` closes the palette and runs the action under the cursor, as its key would. It
-  takes no count: it always drops any digits or keys typed before it.
-- `?`, `q`, `<C-c>`, `<C-x>d` or `<Esc>` closes the palette. After typed keys or a count,
+- `<CR>` runs the first key of the row under the cursor. It takes no count: it always
+  drops any digits or keys typed before it.
+- `?`, `q`, `<C-c>`, `<C-x>d` or `<Esc>` closes the sheet. After typed keys or a count,
   `<Esc>` only cancels them.
-- Every other key does nothing.
+
+A click on a key runs that key, and a click elsewhere on a row runs its first. The wheel
+scrolls the sheet.
 
 In the filter line:
 
-- Type to keep only the actions whose keys or description contain the text. `q` and `?`
-  are text here too. The filter ignores case unless you type a capital letter, and it
-  doesn't search the group names.
+- Type to find an action by its keys, what it does or its name in the config file. Each
+  action then has a row of its own with all its keys. `q` and `?` are text here too. The
+  filter ignores case unless you type a capital letter.
 - `<Down>` and `<Up>`, or `<C-n>` and `<C-p>`, move the cursor a row. A Move action's
   single key works too when it types no character, such as `<C-d>`.
 - `<CR>` runs the action under the cursor. Each change to the filter puts the cursor back
   on the first match.
 - `<BS>` deletes a character. On an empty filter, it returns to the list.
 - `<Esc>` or `<C-c>` clears the filter and returns to the list. Press `<Esc>` again to
-  close the palette.
+  close the sheet.
 
-Running `quit` from the palette always quits, even where `q` only leaves the feed. An
-action you unbound shows `unbound` in place of its keys, and still runs.
+Running `quit` from its row always quits, even where `q` only leaves the feed. An action
+you unbound shows `unbound` in place of its keys, and still runs.
 
-A row that is grey throughout can't run now, so `<CR>` does nothing on it:
+A row that is grey throughout can't run now, so `<CR>` and a click do nothing on it:
 
 - `<C-r>` and `<C-f>` work only while you type a `/` or `g/` query.
 - The feed's `<Space>`, which opens inspect, and `O`, which hides outside edits, run only
-  when you open the palette while the feed holds the keys.
+  when you open the sheet while the feed holds the keys.
 
 ## Jump picker
 
@@ -457,6 +462,8 @@ To call a click off, let go somewhere else.
 - The wheel scrolls the tree, the preview or inspect, whichever is under the pointer,
   three rows a turn. In the tree the cursor stays on its row, even off screen, and the
   next key that moves it scrolls back to it.
+- In the keys sheet, the `g/` palette and the jump picker, a click on a row does what
+  `<CR>` does there, and the wheel scrolls the list.
 
 The row under the pointer stays there while files come and go above it. When something
 else moves the rows, the highlight goes until you move the pointer, and a press within 200

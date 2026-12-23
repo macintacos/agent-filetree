@@ -7,7 +7,6 @@ use ratatui::text::Span;
 use ratatui::widgets::Clear;
 
 use crate::app::{App, Target};
-use crate::ui::key_text::key_text;
 use crate::ui::{ground, saturate};
 
 /// The widest the menu draws, so an item's key stays near its label.
@@ -47,7 +46,7 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, tree: Rect, body: Rect) {
             .keymap()
             .keys(item.action)
             .first()
-            .map_or_default(|key| key_text(&key.to_string(), app.glyphs().enter));
+            .map_or_default(|key| key.label(app.glyphs().enter));
         let key = Span::styled(key, shades.ink(Ink::Quiet));
         let [label_cells, key_cells] = Layout::horizontal([
             Constraint::Fill(1),

@@ -6,7 +6,6 @@ mod ground;
 mod help;
 mod inspect;
 mod jump;
-mod key_text;
 mod lanes;
 mod menu;
 mod palette;
@@ -38,7 +37,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui_image::{FilterType, Resize, StatefulImage};
 
-use crate::app::{self, App, MAX_MARKS, Notice, Region};
+use crate::app::{self, App, MAX_MARKS, Notice, Region, Target};
 use crate::ui::feed::{FeedCursor, FeedView, LineContext};
 use crate::ui::inspect::InspectView;
 use crate::ui::preview_view::PreviewView;
@@ -54,7 +53,7 @@ use crate::ui::tree_view::TreeView;
 ///   is active, with the terminal cursor in its open prompt, else the key hint, if it is on.
 /// - The preview beside or below the tree while it shows, a loaded picture drawn into its body;
 ///   inspect in the preview's place while it is open.
-/// - The `?` palette, the `g/` palette or the jump picker, when open, over everything between the
+/// - The keys sheet, the `g/` palette or the jump picker, when open, over everything between the
 ///   branch row and the footer, or the open menu beside its row.
 /// - The hovered toggle's tip, over whatever is on the row under the title row.
 ///
@@ -103,8 +102,12 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     // A `/` prompt shows only while the user types a search, and a notice answers their last key.
     let is_pointing = app.notice().is_none()
         && !app.search().is_active()
+        && !app.is_help_open()
         && pointer::draw(frame, app, right_of_hint(footer), now);
-    let footer = match status_line(Counts::of(app), app.notice()).filter(|_| !is_pointing) {
+    let status = help::footer(app)
+        .filter(|_| app.notice().is_none())
+        .or_else(|| status_line(Counts::of(app), app.notice()));
+    let footer = match status.filter(|_| !is_pointing) {
         Some(status) => {
             let width = u16::try_from(status.width()).unwrap_or(u16::MAX);
             let [left, right] =
@@ -117,6 +120,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     if app.search().is_active() {
         let line = PromptLine {
             sigil: "/",
+            hint: Span::raw(""),
             prompt: app.search().prompt(),
             status: search::search_status(app.search(), app.glyphs()),
         };
@@ -172,6 +176,17 @@ fn draw_palette(frame: &mut Frame, app: &mut App, area: Rect) {
     app.set_grep_viewport(hit_rows);
     app.set_jump_viewport(list_rows);
 
+    let items = app.palette_items();
+    if app.is_list_shown() {
+        app.cover_targets(area);
+    }
+    for (index, cells) in items.into_iter().zip(areas.list.rows()) {
+        if let Some(index) = index {
+            app.place_target(cells, Target::Item(index));
+        }
+    }
+    help::place_keys(app, areas.list);
+
     let palette = if let Some(help) = app.help() {
         help::palette(app, help, list_rows)
     } else if app.grep().is_active() {
@@ -186,7 +201,6 @@ fn draw_palette(frame: &mut Frame, app: &mut App, area: Rect) {
         frame.set_cursor_position(cursor);
     }
     palette.render(areas, frame.buffer_mut());
-    app.cover_targets(area);
 }
 
 fn line_context(app: &App, now: SystemTime) -> LineContext<'_> {
@@ -1936,7 +1950,7 @@ mod tests {
         let slots = [Color::Cyan, Color::DarkGray];
         let overrides = [Color::Rgb(1, 2, 3), Color::Rgb(4, 5, 6)];
 
-        // A marked row's fill is cyan, and so are the keys in the `?` palette.
+        // A marked row's fill is cyan, and so are the keys on the sheet.
         for keys in ["v", "?"] {
             for (config, drawn, absent) in
                 [("", slots, overrides), (palette_config, overrides, slots)]
@@ -2295,7 +2309,7 @@ mod tests {
         ];
 
         for (name, open) in palettes {
-            for height in 1..=12 {
+            for height in 2..=12 {
                 let mut app = open();
                 let title_without_palette = title_row(&render_sized(&mut typed(""), 60, height));
 

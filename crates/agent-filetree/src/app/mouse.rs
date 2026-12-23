@@ -26,7 +26,7 @@ pub enum Target {
     Row(usize),
     /// The icon of the folder on this row, with the indent before it and the blank after it.
     Fold(usize),
-    /// The item at this index of the open menu.
+    /// The item at this index of the open menu, or the line at it of the open palette's list.
     Item(usize),
 }
 
@@ -129,9 +129,9 @@ const WHEEL_ROWS: usize = 3;
 /// A move, with or without a button held, hovers the target under the pointer; a drag from a tree
 /// row marks the rows it crosses. A left press lights its target, and releasing it over the same
 /// cells clicks it, whatever is open over the tree when that is a title-row toggle. The wheel
-/// scrolls the region under the pointer. A right press opens the menu for its row. Anything else, and
-/// everything on the tree while a search prompt or a palette is open, is ignored. A press or a wheel
-/// turn also clears the notice.
+/// scrolls the open palette's list, or else the region under the pointer. A right press opens the
+/// menu for its row. Anything else, and everything on the tree while a search prompt or a palette is
+/// open, is ignored. A press or a wheel turn also clears the notice.
 pub fn flow_for_mouse(app: &mut App, event: MouseEvent, fs: &impl Fs, now: SystemTime) -> Flow {
     let at = Position::new(event.column, event.row);
     if let MouseEventKind::Moved | MouseEventKind::Drag(_) = event.kind {
@@ -149,7 +149,7 @@ pub fn flow_for_mouse(app: &mut App, event: MouseEvent, fs: &impl Fs, now: Syste
             clearing_notice(app, |app| app.open_menu_at(at))
         }
         MouseEventKind::Up(MouseButton::Right) => app.release_menu(at, fs),
-        _ if app.search.prompt().is_open() || app.is_palette_open() => Flow::Continue,
+        _ if app.search.prompt().is_open() || app.menu.is_some() => Flow::Continue,
         MouseEventKind::ScrollDown => clearing_notice(app, |app| app.wheel(at, Direction::Down)),
         MouseEventKind::ScrollUp => clearing_notice(app, |app| app.wheel(at, Direction::Up)),
         _ => Flow::Continue,
@@ -250,6 +250,18 @@ impl App {
             (Target::Key(_), cells) => Some((cells, Ground::Hover)),
             _ => None,
         }
+    }
+
+    /// The line of the open palette's list under the pointer, counted from the line at `offset`,
+    /// and the ground it lies on.
+    pub fn lit_item(&self, offset: usize) -> Option<(usize, Ground)> {
+        let (index, ground) = match (self.pressed(), self.mouse.hovered()?) {
+            (Some((Target::Item(index), _)), _) => (index, Ground::Band),
+            (_, (Target::Item(index), _)) => (index, Ground::Hover),
+            _ => return None,
+        };
+
+        Some((index.checked_sub(offset)?, ground))
     }
 
     /// What a release where the pointer is would click, at the index its row has now, and the
@@ -431,8 +443,9 @@ impl App {
     ) -> Flow {
         match target {
             Target::Toggle(toggle) => return self.click_key(toggle.action(self), fs),
+            Target::Key(action) if self.is_help_open() => return self.run_from_sheet(action, fs),
             Target::Key(action) => return self.click_key(action, fs),
-            Target::Item(index) => return self.run_item(index, fs),
+            Target::Item(index) => return self.click_item(index, fs),
             Target::Tree => {
                 self.give_to_user();
                 self.take_keys_to_tree();
@@ -565,6 +578,9 @@ impl App {
     }
 
     fn wheel(&mut self, at: Position, direction: Direction) -> Flow {
+        if self.is_list_shown() {
+            return self.wheel_list(direction, WHEEL_ROWS);
+        }
         let Some(region) = self.mouse.region_at(at) else {
             return Flow::Continue;
         };
@@ -661,6 +677,16 @@ pub(crate) mod tests {
     pub(crate) fn click_at(app: &mut App, at: (u16, u16), millis: u64) -> Flow {
         send(app, PRESS, at, millis);
         send(app, RELEASE, at, millis)
+    }
+
+    /// Moves the pointer to `at`, with no button held.
+    pub(crate) fn move_to(app: &mut App, at: (u16, u16)) -> Flow {
+        send(app, MouseEventKind::Moved, at, 0)
+    }
+
+    /// Turns the wheel once over `at`.
+    pub(crate) fn wheel_at(app: &mut App, at: (u16, u16), turn: MouseEventKind) -> Flow {
+        send(app, turn, at, 0)
     }
 
     /// Clicks the name on `row` with `modifiers` held, over `fs`.

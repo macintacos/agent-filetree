@@ -1,4 +1,4 @@
-//! The vim-cmdline-style prompt that the searches and the `?` palette's and jump picker's filters
+//! The vim-cmdline-style prompt that the searches and the keys sheet's and jump picker's filters
 //! share.
 
 use std::path::{Path, PathBuf};

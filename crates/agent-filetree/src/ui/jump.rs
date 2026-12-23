@@ -9,7 +9,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use crate::app::{App, Jump, Offer};
-use crate::ui::palette::{Palette, Row};
+use crate::ui::palette::Palette;
 use crate::ui::printable;
 use crate::ui::search::PromptLine;
 
@@ -22,7 +22,7 @@ pub(super) fn palette<'a>(app: &'a App, jump: &'a Jump, list_area: Rect) -> Pale
         Offer::OutsideFiles(_) => ("go ", "edited outside"),
         Offer::References(_) => ("gr ", "named in replies"),
     };
-    let rows: Vec<Row> = jump
+    let lines: Vec<Line> = jump
         .matching()
         .skip(jump.offset())
         .take(usize::from(list_area.height))
@@ -35,27 +35,26 @@ pub(super) fn palette<'a>(app: &'a App, jump: &'a Jump, list_area: Rect) -> Pale
                     (glyphs.file_icon(&name), Style::new())
                 }
             };
-            Row {
-                line: row_line(
-                    &Span::styled(icon, style),
-                    &label,
-                    glyphs.ellipsis,
-                    usize::from(list_area.width),
-                ),
-                label: Span::raw(""),
-            }
+            row_line(
+                &Span::styled(icon, style),
+                &label,
+                glyphs.ellipsis,
+                usize::from(list_area.width),
+            )
         })
         .collect();
 
     Palette {
         filter: PromptLine {
             sigil,
+            hint: Span::raw(""),
             prompt: jump.filter(),
             status: vec![Span::styled(status, theme::MUTED)],
         },
-        notice: rows.is_empty().then(|| notice(glyphs, jump)),
+        notice: lines.is_empty().then(|| notice(glyphs, jump)),
         cursor: jump.cursor().checked_sub(jump.offset()),
-        rows,
+        lit: app.lit_item(jump.offset()),
+        lines,
         shades: app.shades(),
         cursor_ground: app.cursor_ground(),
     }
@@ -253,7 +252,7 @@ mod tests {
 
         let icon = app.glyphs().file_icon("main.rs");
         assert_eq!(
-            palette.rows[0].line.to_string(),
+            palette.lines[0].to_string(),
             format!(" {icon} /tmp/main.rs")
         );
     }
@@ -370,11 +369,7 @@ mod tests {
 
         let palette = palette(&app, app.jump().unwrap(), Rect::new(0, 0, 60, 10));
 
-        let text: String = palette
-            .rows
-            .iter()
-            .map(|row| row.line.to_string())
-            .collect();
+        let text: String = palette.lines.iter().map(ToString::to_string).collect();
         assert!(text.contains("evil") && text.contains("folder"), "{text:?}");
         assert!(!text.contains(char::is_control), "{text:?}");
     }

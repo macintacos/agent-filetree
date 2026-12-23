@@ -271,7 +271,7 @@ mod tests {
     #[test]
     fn a_prompt_leaves_the_tree_while_something_else_has_the_keys() {
         for (case, keys) in [
-            ("the `?` palette", "?"),
+            ("the keys sheet", "?"),
             ("the `g/` palette", "g/"),
             ("the jump picker", "zi"),
             ("the search prompt", "/lib"),

@@ -565,17 +565,19 @@ limit.
 action once a sequence completes; `App::perform` hands the action to each feature module
 in turn. While the feed holds the keys, `Keymap::press_in_feed` matches the actions in
 `app::FEED_ONLY` first, so `inspect` can share `<Space>` with Quick Look.
-`src/app/help.rs` holds the `?` palette's state and runs the picked entry through the
-dispatch a key press takes, except `quit`, which always quits. `src/ui/help.rs` builds its
-rows from the keymap's bindings, and `src/ui/palette.rs` draws them, as it draws the `g/`
-palette's and the jump picker's rows. `src/app/palette.rs` holds the keys the palettes
-share: moving in all three, and returning to the filter line and closing from the results
-in `?` and `g/`. It also owns the `[palette]` section, whose `spacing` key
+`src/app/help.rs` holds the keys sheet, which `?` opens. Its `SHEET` table groups, pairs
+and words the actions by name, and a test fails when an action has no row there or a text
+is too wide for a 28-column pane. The sheet runs a key or a row through the dispatch a key
+press takes, except `quit` from its row, which always quits. `src/ui/help.rs` draws its
+lines, and `src/ui/palette.rs` lays them out, as it does the `g/` palette's and the jump
+picker's. `src/app/palette.rs` holds what the three share: moving over the lines a cursor
+can be on, clicking and scrolling them, and returning to the filter line and closing from
+the results in `?` and `g/`. It also owns the `[palette]` section, whose `spacing` key
 `App::palette_gap` turns into a number of blank rows. `areas` in `src/ui/palette.rs`
 places the filter line and the results. With `spacing` on, it leaves a blank row above and
-below the filter line, unless the palette is under five rows tall. Before each redraw, the
-event loop submits the tree's new scan requests, so folders a key or event expands get
-their sizes and line counts.
+below the filter line, unless the palette is under five rows tall; with it off, a palette
+at least 17 rows tall has one below. Before each redraw, the event loop submits the tree's
+new scan requests, so folders a key or event expands get their sizes and line counts.
 
 `src/app/help.rs` also owns the `[footer]` section: `ui::draw` asks
 `App::is_key_hint_shown`, which reads `key_hint`, whether to draw the help key in the

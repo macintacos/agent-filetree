@@ -8,7 +8,7 @@ use agent_filetree::keymap::{Action, Pending};
 use agent_filetree::tree::{CancelToken, Fs};
 use crossterm::event::{KeyCode, KeyEvent};
 
-use super::palette::{List, Pressed};
+use super::palette::{Lines, List, Pressed};
 use super::prompt::{self, Edit, Prompt, Query};
 use super::view::View;
 use super::{App, Flow};
@@ -57,6 +57,11 @@ impl Grep {
         self.list.is_some()
     }
 
+    /// The hits, once a query has run.
+    pub(super) fn palette_list(&mut self) -> Option<List<'_>> {
+        self.list.as_mut().map(HitList::palette_list)
+    }
+
     /// Whether the palette is open.
     pub fn is_active(&self) -> bool {
         self.prompt.is_open() || self.is_list_open()
@@ -78,7 +83,7 @@ impl HitList {
     /// The hits, as the shared keys move over them.
     fn palette_list(&mut self) -> List<'_> {
         let len = self.hits().len();
-        List::new(&mut self.view, len)
+        List::new(&mut self.view, Lines::All(len))
     }
 
     pub fn cursor(&self) -> usize {
@@ -143,7 +148,8 @@ fn type_in_query(app: &mut App, key: &KeyEvent) -> Flow {
 fn type_over_hits(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     if key.code == KeyCode::Enter {
         app.pending = Pending::default();
-        return app.open_hit(fs);
+        let index = app.grep.list.as_ref().map_or(0, HitList::cursor);
+        return app.open_hit_at(index, fs);
     }
 
     let Some(list) = &mut app.grep.list else {
@@ -156,7 +162,7 @@ fn type_over_hits(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
         Pressed::Moved => {}
         Pressed::Filter => app.grep.prompt.open(),
         Pressed::Close => app.clear_grep(),
-        Pressed::Fired(action) => return perform(app, action).unwrap_or(Flow::Continue),
+        Pressed::Fired(fired) => return perform(app, fired.action).unwrap_or(Flow::Continue),
         Pressed::Ignored => return Flow::Continue,
     }
 
@@ -229,15 +235,13 @@ impl App {
         });
     }
 
-    /// Reveals the hit under the list's cursor in the tree, shows it in the preview at its line
-    /// and closes the palette. For a hit the tree cannot reveal, the palette, the cursor and the
+    /// Reveals the hit at `index` in the tree, shows it in the preview at its line and closes the
+    /// palette. For a hit the tree cannot reveal, the palette, the cursor and the
     /// preview stay, but the folders above the file may open. The footer explains one the tree
     /// hides.
-    fn open_hit(&mut self, fs: &impl Fs) -> Flow {
-        let Some(list) = &self.grep.list else {
-            return Flow::Continue;
-        };
-        let Some(hit) = list.hits().get(list.cursor()) else {
+    pub(super) fn open_hit_at(&mut self, index: usize, fs: &impl Fs) -> Flow {
+        let hits = self.grep.list.as_ref().map_or(&[][..], HitList::hits);
+        let Some(hit) = hits.get(index) else {
             return Flow::Continue;
         };
         let (path, line) = (hit.path.clone(), hit.line);

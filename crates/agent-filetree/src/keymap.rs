@@ -120,6 +120,30 @@ impl From<&KeyEvent> for Key {
     }
 }
 
+impl Key {
+    fn label(&self, enter: &str) -> String {
+        let name = match self.code {
+            KeyCode::Char(' ') => "space".to_owned(),
+            KeyCode::Char(c) => c.to_string(),
+            KeyCode::Enter => enter.to_owned(),
+            // Only a key event can carry a code with no notation, and those are never displayed.
+            code => key_name(code).unwrap_or(Cow::Borrowed("?")).to_lowercase(),
+        };
+
+        let prefixes = [
+            (KeyModifiers::CONTROL, "^"),
+            (KeyModifiers::ALT, "alt-"),
+            (KeyModifiers::SHIFT, "shift-"),
+        ];
+        prefixes
+            .into_iter()
+            .filter(|&(modifier, _)| self.modifiers.contains(modifier))
+            .map(|(_, prefix)| prefix)
+            .chain([name.as_str()])
+            .collect()
+    }
+}
+
 impl fmt::Display for Key {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         if let KeyCode::Char(c) = self.code
@@ -194,6 +218,15 @@ impl KeySequence {
     }
 }
 
+impl KeySequence {
+    /// The keys as they read on a keyboard, in fewer cells than their notation: `^d` for `<C-d>`,
+    /// `space` for `<Space>`, and `enter` for `<CR>`.
+    #[must_use]
+    pub fn label(&self, enter: &str) -> String {
+        self.0.iter().map(|key| key.label(enter)).collect()
+    }
+}
+
 impl fmt::Display for KeySequence {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         self.0.iter().try_for_each(|key| write!(f, "{key}"))
@@ -215,9 +248,9 @@ pub struct Action {
     pub name: &'static str,
     /// The keys bound to it when the config file doesn't remap it, in vim notation.
     pub default_keys: &'static [&'static str],
-    /// The group the `?` palette lists it under, such as "Move".
+    /// The section `docs/keys.md` lists it in, such as "Move".
     pub group: &'static str,
-    /// What it does, as the `?` palette shows it, such as "move down".
+    /// What it does, as the docs word it and the keys sheet's filter finds it, such as "move down".
     pub description: &'static str,
 }
 
@@ -601,6 +634,23 @@ mod tests {
             last = keymap.press(pending, &event);
         }
         last
+    }
+
+    #[test]
+    fn a_key_is_labelled_as_a_keyboard_labels_it() {
+        for (notation, label) in [
+            ("gg", "gg"),
+            ("<C-d>", "^d"),
+            ("<C-w>+", "^w+"),
+            ("<CR>", "enter"),
+            ("<Space>", "space"),
+            ("<S-Tab>", "shift-tab"),
+            ("<C-A-x>", "^alt-x"),
+            ("<lt><lt>", "<<"),
+        ] {
+            let keys: KeySequence = notation.parse().unwrap();
+            assert_eq!(keys.label("enter"), label, "{notation}");
+        }
     }
 
     #[test]
