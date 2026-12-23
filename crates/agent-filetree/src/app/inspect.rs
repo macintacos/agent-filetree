@@ -170,7 +170,6 @@ impl App {
     pub(super) fn follow_feed(&mut self) -> bool {
         let Some(line) = self.inspected() else {
             if self.inspect.call_id.take().is_some() {
-                self.preview.waits_since = None;
                 self.inspect.diff.clear(PreviewKind::Diff);
                 self.preview.loader.resume();
             }

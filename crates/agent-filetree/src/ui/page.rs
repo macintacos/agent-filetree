@@ -1148,22 +1148,39 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_page_says_when_the_agent_committed_the_file_it_shows() {
-        let commit = Activity {
+    /// README.md's commit, two minutes ago.
+    fn commit() -> AppEvent {
+        AppEvent::Followed(Followed::Activity(vec![Activity {
             git_action: Some(GitAction::Commit),
             paths: vec![Path::new(ROOT).join("README.md")],
             at: 1_699_999_880_000,
             ..test_fs::activity("2", Kind::Git, Phase::Succeeded)
-        };
+        }]))
+    }
+
+    #[test]
+    fn a_call_on_a_committed_file_says_that_the_file_is_unchanged() {
+        let mut app = app_with_an_edit("G");
+        flow_for_event(&mut app, commit(), &test_fs::fixture_fs());
+        press(&mut app, "<CR>");
+        land(&mut app, whole_file());
+        press(&mut app, "<C-w>j<CR>");
+        land(&mut app, diff(Vec::new()));
+
+        let terminal = render_sized(&mut app, 34, 30);
+
+        cell_of(&terminal, "unchanged since the last commit");
+    }
+
+    #[test]
+    fn a_page_says_when_the_agent_committed_the_file_it_shows() {
         let whole = || Content::Text {
             lines: vec![Line::raw("# Readme")],
             truncated: None,
         };
         let committed = |keys: &str, content| {
             let mut app = app_with_an_edit("G");
-            let batch = AppEvent::Followed(Followed::Activity(vec![commit.clone()]));
-            flow_for_event(&mut app, batch, &test_fs::fixture_fs());
+            flow_for_event(&mut app, commit(), &test_fs::fixture_fs());
             press(&mut app, keys);
             land(&mut app, content);
             let terminal = render_sized(&mut app, 34, 20);
