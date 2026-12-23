@@ -4,7 +4,8 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use agent_filetree::keymap::Fired;
+use agent_filetree::keymap::{Action, Fired};
+use agent_filetree::theme::Ground;
 use agent_filetree::tree::{Fs, Kind};
 use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
@@ -17,6 +18,8 @@ use super::{App, Flow, Toggle, clearing_notice, dispatch};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
     Toggle(Toggle),
+    /// Something that does what this action's key does.
+    Key(&'static Action),
     /// The tree's area, which shows where no row lies over it.
     Tree,
     /// The tree's row at this index.
@@ -30,7 +33,7 @@ impl Target {
     fn row(self) -> Option<usize> {
         match self {
             Target::Row(index) | Target::Fold(index) => Some(index),
-            Target::Toggle(_) | Target::Tree => None,
+            Target::Toggle(_) | Target::Key(_) | Target::Tree => None,
         }
     }
 }
@@ -48,7 +51,7 @@ pub(super) struct Mouse {
     /// loss, or a change that put another row under it.
     pointer: Option<Position>,
     /// When the pointer last moved.
-    pub(super) moved_at: Option<SystemTime>,
+    moved_at: Option<SystemTime>,
     /// The path of the row the pointer came to rest on.
     rested_on: Option<PathBuf>,
     /// The last time the rows moved under a resting pointer.
@@ -225,6 +228,19 @@ impl App {
         }
     }
 
+    /// The cells of the control under the pointer that does what a key does, and the ground they
+    /// lie on.
+    pub fn lit_key(&self) -> Option<(Rect, Ground)> {
+        if let Some((Target::Key(_), cells)) = self.pressed() {
+            return Some((cells, Ground::Band));
+        }
+
+        match self.mouse.hovered()? {
+            (Target::Key(_), cells) => Some((cells, Ground::Hover)),
+            _ => None,
+        }
+    }
+
     /// What a release where the pointer is would click, at the index its row has now, and the
     /// cells it was pressed in.
     fn pressed(&self) -> Option<(Target, Rect)> {
@@ -257,6 +273,19 @@ impl App {
         } else {
             Flow::Redraw
         }
+    }
+
+    pub(super) fn is_button_down(&self) -> bool {
+        self.mouse.press.is_some()
+    }
+
+    /// When the pointer last moved, while it is over the tree.
+    pub(super) fn pointer_moved_over_tree(&self) -> Option<SystemTime> {
+        self.mouse.moved_at.filter(|_| {
+            self.mouse
+                .pointer
+                .is_some_and(|at| self.mouse.tree.contains(at))
+        })
     }
 
     /// Takes the row under the pointer as the one it means to be on.
@@ -304,11 +333,9 @@ impl App {
         self.move_pointer(Some(at));
 
         let is_tree_covered = self.search.prompt().is_open() || self.is_palette_open();
-        let Some((target, cells)) = self
-            .mouse
-            .target_at(at)
-            .filter(|(target, _)| !is_tree_covered || matches!(target, Target::Toggle(_)))
-        else {
+        let Some((target, cells)) = self.mouse.target_at(at).filter(|(target, _)| {
+            !is_tree_covered || matches!(target, Target::Toggle(_) | Target::Key(_))
+        }) else {
             return Flow::Continue;
         };
 
@@ -351,14 +378,10 @@ impl App {
         now: SystemTime,
     ) -> Flow {
         match target {
-            Target::Toggle(toggle) => {
-                let fired = Fired {
-                    action: toggle.action(self),
-                    count: None,
-                };
-                return dispatch(self, &fired, fs);
-            }
+            Target::Toggle(toggle) => return self.click_key(toggle.action(self), fs),
+            Target::Key(action) => return self.click_key(action, fs),
             Target::Tree => {
+                self.give_to_user();
                 self.take_keys_to_tree();
                 self.clear_marks();
             }
@@ -368,6 +391,7 @@ impl App {
                 }
             }
             Target::Row(row) => {
+                self.give_to_user();
                 self.take_keys_to_tree();
                 if modifiers.contains(KeyModifiers::CONTROL) {
                     self.toggle_mark_at(row);
@@ -380,6 +404,16 @@ impl App {
         }
 
         Flow::Redraw
+    }
+
+    /// Does what a press of `action`'s key does.
+    fn click_key(&mut self, action: &'static Action, fs: &impl Fs) -> Flow {
+        let fired = Fired {
+            action,
+            count: None,
+        };
+
+        dispatch(self, &fired, fs)
     }
 
     fn take_keys_to_tree(&mut self) {
@@ -468,6 +502,7 @@ impl App {
             press.has_marked = true;
         }
         if !has_marked {
+            self.give_to_user();
             self.take_keys_to_tree();
             self.start_range_at(start);
         }
@@ -480,6 +515,7 @@ impl App {
         let Some(region) = self.mouse.region_at(at) else {
             return Flow::Continue;
         };
+        self.give_to_user();
         let (view, len) = self.region_view(region);
         match region {
             Region::Tree => view.wheel(direction, WHEEL_ROWS, len),
@@ -520,7 +556,7 @@ fn icon_end(depth: usize) -> u16 {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(crate) mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
 
@@ -564,7 +600,7 @@ pub(super) mod tests {
     }
 
     /// Presses and releases the left button on `at`, `millis` after the fixture's now.
-    pub(in crate::app) fn click_at(app: &mut App, at: (u16, u16), millis: u64) -> Flow {
+    pub(crate) fn click_at(app: &mut App, at: (u16, u16), millis: u64) -> Flow {
         send(app, PRESS, at, millis);
         send(app, RELEASE, at, millis)
     }

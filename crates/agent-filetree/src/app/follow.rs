@@ -116,6 +116,7 @@ fn show(app: &mut App, target: Target, fs: &impl Fs) {
     // Feed lines are indexed per family, so a new family hands the keys back.
     if app.store.shown_root() != Some(session.root.as_str()) {
         app.leave_feed();
+        app.start_with_agent();
     }
 
     // A repeated Focus leaves the tree where the agent took it.

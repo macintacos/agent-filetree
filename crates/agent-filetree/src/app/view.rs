@@ -5,7 +5,7 @@ use std::num::NonZeroUsize;
 
 /// Which way a scroll or page moves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Direction {
+pub enum Direction {
     Up,
     Down,
 }
@@ -62,6 +62,15 @@ impl View {
         self.clamp(len);
     }
 
+    /// Puts the cursor on `row` with `context` rows shown above and below it, or as many as the
+    /// rows and the height allow.
+    pub(super) fn move_near(&mut self, row: usize, context: usize, len: usize) {
+        let context = context.min((self.height.get() - 1) / 2);
+        self.move_to(row.saturating_sub(context), len);
+        self.move_to(row.saturating_add(context), len);
+        self.move_to(row, len);
+    }
+
     /// Scrolls `rows` rows, leaving the cursor where it is, on screen or not.
     pub(super) fn wheel(&mut self, direction: Direction, rows: usize, len: usize) {
         self.is_wheeled = true;
@@ -98,17 +107,6 @@ impl View {
             }
         }
         self.clamp(len);
-    }
-
-    /// Scrolls the least needed to show `row`, dragging the cursor only as far as it must to
-    /// stay on screen.
-    pub(super) fn show(&mut self, row: usize, len: usize) {
-        let last_shown = self.offset + self.height.get() - 1;
-        if row < self.offset {
-            self.scroll(Direction::Up, self.offset - row, len);
-        } else if row > last_shown {
-            self.scroll(Direction::Down, row - last_shown, len);
-        }
     }
 
     /// Moves both the cursor and the scroll position `rows` rows.
@@ -223,35 +221,30 @@ mod tests {
     }
 
     #[test]
-    fn showing_a_row_below_scrolls_the_least_and_drags_the_cursor() {
-        let mut view = View::new();
-        view.set_height(3, 10);
+    fn moving_near_a_row_leaves_context_on_both_sides() {
+        for (from, row, offset) in [(0, 12, 5), (15, 4, 2), (15, 0, 0), (0, 19, 10), (5, 7, 0)] {
+            let mut view = View::new();
+            view.set_height(10, 20);
+            view.move_to(from, 20);
 
-        view.show(5, 10);
+            view.move_near(row, 2, 20);
 
-        assert_eq!((view.offset(), view.cursor()), (3, 3));
+            assert_eq!(
+                (view.offset(), view.cursor()),
+                (offset, row),
+                "{from} to {row}"
+            );
+        }
     }
 
     #[test]
-    fn showing_a_row_above_scrolls_up_to_it_and_drags_the_cursor() {
+    fn context_gives_way_in_a_view_too_short_for_it() {
         let mut view = View::new();
-        view.set_height(3, 10);
-        view.move_to(9, 10);
+        view.set_height(3, 20);
 
-        view.show(2, 10);
+        view.move_near(10, 2, 20);
 
-        assert_eq!((view.offset(), view.cursor()), (2, 4));
-    }
-
-    #[test]
-    fn showing_a_shown_row_changes_nothing() {
-        let mut view = View::new();
-        view.set_height(3, 10);
-        view.move_to(4, 10);
-
-        view.show(3, 10);
-
-        assert_eq!((view.offset(), view.cursor()), (2, 4));
+        assert_eq!((view.offset(), view.cursor()), (9, 10));
     }
 
     #[test]

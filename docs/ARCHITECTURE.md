@@ -410,8 +410,8 @@ the last one that counted changes nothing, and nor does one older than the Focus
 `at` the `follow::Target` carries, because a resumed session starts in the Focus's
 directory. A manual run's own targets carry 0. A new directory goes to
 `OutsideWrites::follow` at once, and makes a move of the tree due. The move waits until
-`HANDS_OFF` has passed since the last input, and while the preview shows, the feed holds
-the keys, a palette is open or a name search is active. `event_loop::run` calls
+`App::agent_turn_in` lets the agent move the tree, and while the preview shows, the feed
+holds the keys, a palette is open or a name search is active. `event_loop::run` calls
 `App::make_agent_move` at the start of a turn, ahead of the git read and the guards,
 because a re-root asks for both; inside `App::advance` they would wait for the next event.
 `follow.rs`'s `show` re-roots only on a new family or a new session directory, so a
@@ -477,23 +477,33 @@ trail their folder's listed rows, by name; the tree view draws their names red a
 through. Focus switches and folded Activity refresh the rows, so badges and ghosts swap
 with the shown family and come back with it until the store evicts the family.
 
+`src/app/hands.rs` holds whose the tree's cursor is, the agent's or the user's.
+`app::dispatch` gives it to the user on every action but `help` and `go_to_agent_file`, as
+do a click on a row and the wheel in `src/app/mouse.rs`. `App::hand_back` gives it back on
+a focus loss, unless `App::has_users_view` finds something the user opened still up, and
+so does 30 s without input in a terminal that never reported focus or reports it
+elsewhere. `App::agent_turn_in` is the one answer to whether the agent may move the tree
+now: `None` while only input can let it, else how long to wait, for a pointer that just
+moved over the tree or a prompt's file that just took the cursor. `Next` says which file
+takes the cursor next. `App::agent_pointer` names the file `src/ui/pointer.rs` points at
+in the footer.
+
 `src/app/shimmer.rs` owns the live activity. The event loop calls `App::advance(now)`
-before every frame, which reveals each file the shown family touched within `FOLLOW_FOR`
-(3 s) of the touch's start, keeping the cursor on its node; scrolls the newest such row
-into view with `View::show`, which drags the cursor only as far as it must to stay on
-screen, unless the preview shows, or a key press, click, wheel turn or prompt's reveal
-came in the last 5 s (`App::note_user_move`). It closes the folders activity opened once
-`[auto_collapse] delay_seconds` passes after the last call below them ends, by
-`Touch::ended_at`; a user fold change claims a folder for the user. Only a cursor the user
-placed keeps its folder open; one follow dragged there does not. The tree view draws each
-row's newest lit touch from `App::touches()`, which leaves out the calls
-`[activity] kinds` hides, as a `theme::Ripple` (built by `app::ripple_of`, which the frame
-tick shares) over its icon and name. The frame tick runs only while
-`App::is_animating(drawn_at)` finds a touch under the root, other than on the root itself,
-that ripples or a denied edit's flash in the frame on screen, so the frame that clears
-them is always drawn, and one sleep wakes the loop at `App::next_wake(now)`, the sooner of
-the next auto-collapse and a due move to the agent's directory, so nothing runs while
-nothing is lit, flashing or waiting.
+before every frame. While the agent may move the tree, `App::follow_agent` reveals each
+file the shown family touched within `FOLLOW_FOR` (3 s) of the touch's start and takes the
+cursor to the next one with `View::move_near`, which keeps two rows around it. `advance`
+then closes the folders activity opened once `[auto_collapse] delay_seconds` passes after
+the last call below them ends, by `Touch::ended_at`; a user fold change claims a folder
+for the user, and so does the user's cursor in it, while the agent's cursor only puts the
+close off until it leaves. The tree view draws each row's newest lit touch from
+`App::touches()`, which leaves out the calls `[activity] kinds` hides, as a
+`theme::Ripple` (built by `app::ripple_of`, which the frame tick shares) over its icon and
+name. The frame tick runs only while `App::is_animating(drawn_at)` finds a touch under the
+root, other than on the root itself, that ripples or a denied edit's flash in the frame on
+screen, so the frame that clears them is always drawn, and one sleep wakes the loop at
+`App::next_wake(now)`, the soonest of the next auto-collapse, a due move to the agent's
+directory and a file waiting for the cursor, so nothing runs while nothing is lit,
+flashing or waiting.
 
 `src/app/activity.rs` owns the `[activity]` section, whose `kinds` picks which kinds of
 call the feed and the tree show. `ActivitySection::shows` decides for one feed line: it
@@ -518,10 +528,9 @@ that existed. `App::note_prompts` keeps the shown root's newest prompt, and `App
 takes it before the live activity: it reveals each path and puts the cursor on the first,
 silently passing over a path the tree hides. It drops the prompt instead when it is over
 10 s old, since a Claude Code attach reads every prompt in the file, when the last input
-is within `HANDS_OFF`, or while a palette, the search prompt, the feed or the preview has
-the keys. The move counts as the user's own through `App::note_user_move`, as a key press
-does, so for `HANDS_OFF` neither activity nor the agent's directory moves the tree away,
-and auto-collapse spares the folder. It never re-roots.
+is within `BUSY_FOR`, or while a palette, the search prompt, the feed or the preview has
+the keys. `App::hold_cursor` then keeps the agent from moving the tree for `HOLD_FOR`. It
+never re-roots.
 
 `src/app/references.rs` keeps, for each session family, the lines its root session's
 replies named, newest reply first and at most `REFERENCE_CAP` a family, which `gr` lists.

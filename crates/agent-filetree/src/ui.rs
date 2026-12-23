@@ -8,6 +8,7 @@ mod inspect;
 mod jump;
 mod lanes;
 mod palette;
+mod pointer;
 mod preview_view;
 mod search;
 mod toggles;
@@ -97,7 +98,11 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     draw_tree(frame, app, tree, now);
     draw_feed(frame, app, feed, now);
 
-    let footer = match status_line(Counts::of(app), app.notice()) {
+    // A `/` prompt shows only while the user types a search, and a notice answers their last key.
+    let is_pointing = app.notice().is_none()
+        && !app.search().is_active()
+        && pointer::draw(frame, app, right_of_hint(footer), now);
+    let footer = match status_line(Counts::of(app), app.notice()).filter(|_| !is_pointing) {
         Some(status) => {
             let width = u16::try_from(status.width()).unwrap_or(u16::MAX);
             let [left, right] =
@@ -123,12 +128,22 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
 
     draw_palette(frame, app, body);
 
+    if let Some((cells, ground)) = app.lit_key() {
+        ground::lay(frame.buffer_mut(), cells, &app.shades(), ground);
+    }
+
     // After the tree and the palettes, because outside a repo they have already drawn on this row.
     if let Some(row) = branch.rows().chain(body.rows()).next() {
         toggles::draw_tip(frame, app, row);
     }
 
     override_slots(frame.buffer_mut(), app.slot_overrides());
+}
+
+/// The footer past its key hint and the blanks after it.
+fn right_of_hint(footer: Rect) -> Rect {
+    let [_, right] = Layout::horizontal([Constraint::Length(3), Constraint::Fill(1)]).areas(footer);
+    right
 }
 
 /// Swaps each overridden slot's colour for its override in every cell.
@@ -627,6 +642,9 @@ fn status_line(counts: Counts, notice: Option<Notice>) -> Option<Line<'static>> 
         }
         Some(Notice::Dotfiles(false)) => {
             spans.push(Span::styled(" dotfiles hidden", theme::MUTED));
+        }
+        Some(Notice::NoAgentFile) => {
+            spans.push(Span::styled("no agent file here", theme::MUTED));
         }
         Some(Notice::HiddenName) => spans.push(Span::styled(
             " not in the tree: its name is hidden",
@@ -2296,15 +2314,19 @@ mod tests {
         }
     }
 
-    /// Has the agent read `docs/config.md`, which opens the folders above it.
+    /// Has the agent read `docs/config.md`, which opens the folders above it, then `README.md`.
     fn auto_reveal(app: &mut App) {
         let fs = test_fs::fixture_fs();
-        let touch = Followed::Activity(vec![Activity {
-            paths: vec![Path::new(test_fs::ROOT).join("docs/config.md")],
-            at: test_fs::NOW_MS - 500,
-            ..test_fs::activity("call_1", Kind::Read, Phase::Succeeded)
-        }]);
-        for followed in [session(Some("ses_a")), touch] {
+        let read = |file: &str, at| Activity {
+            paths: vec![Path::new(test_fs::ROOT).join(file)],
+            at,
+            ..test_fs::activity(file, Kind::Read, Phase::Succeeded)
+        };
+        let touches = Followed::Activity(vec![
+            read("docs/config.md", test_fs::NOW_MS - 500),
+            read("README.md", test_fs::NOW_MS - 400),
+        ]);
+        for followed in [session(Some("ses_a")), touches] {
             flow_for_event(app, AppEvent::Followed(followed), &fs);
         }
         app.advance(test_fs::now(), &fs);

@@ -59,6 +59,7 @@ mod tests {
     use agent_filetree_core::{Activity, Kind, Phase};
 
     use super::*;
+    use crate::app::hands::tests::blur;
     use crate::app::outside::tests::{edit, fold};
     use crate::app::tests::feed;
     use crate::app::{AppEvent, flow_for_event};
@@ -148,6 +149,7 @@ mod tests {
             ..test_fs::activity("1", Kind::Shell, Phase::Started)
         };
         follow(app, Followed::Activity(vec![call]), fs);
+        blur(app);
         assert!(app.make_agent_move(test_fs::now(), fs));
     }
 

@@ -1,4 +1,4 @@
-//! Where the shown session's agent works, and rooting the tree there once the user's hands are off.
+//! Where the shown session's agent works, and rooting the tree there while the agent moves it.
 
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap};
@@ -9,6 +9,7 @@ use agent_filetree::keymap::Action;
 use agent_filetree::tree::Fs;
 use agent_filetree_core::{Activity, Phase};
 
+use super::hands::Next;
 use super::outside::project_of;
 use super::{App, Flow, Notice, RepoView};
 
@@ -36,6 +37,7 @@ pub(super) fn perform(app: &mut App, action: &Action, fs: &impl Fs) -> Option<Fl
 
     if is_followed {
         app.root_at_agent(fs);
+        app.give_to_agent(Next::Current);
     }
     app.notice = Some(Notice::FollowAgent(is_followed));
 
@@ -183,19 +185,21 @@ impl App {
         }
     }
 
-    /// How long until the tree goes to the agent's directory, zero once the user's hands are off;
-    /// `None` while no move is due, the user keeps a root, or something they opened holds the tree.
+    /// How long until the tree goes to the agent's directory, zero when it goes now; `None` while
+    /// no move is due, the cursor or the root is the user's, or something they opened holds the
+    /// tree.
     pub(super) fn next_agent_move(&self, now: SystemTime) -> Option<Duration> {
         let is_due = self
             .agent_directory
             .as_ref()
             .is_some_and(|agent| agent.is_followed && agent.is_due);
 
-        (is_due && !self.is_tree_held()).then(|| self.hands_off_in(now))
+        self.agent_turn_in(now)
+            .filter(|_| is_due && !self.is_tree_held())
     }
 
-    /// Roots the tree at the agent's directory once a move there is due and the user's hands are
-    /// off. Returns whether it re-rooted.
+    /// Roots the tree at the agent's directory once a move there is due and the tree is the
+    /// agent's to move. Returns whether it re-rooted.
     pub fn make_agent_move(&mut self, now: SystemTime, fs: &impl Fs) -> bool {
         self.next_agent_move(now) == Some(Duration::ZERO) && self.root_at_agent(fs)
     }
@@ -300,9 +304,9 @@ mod tests {
     use agent_filetree::recent::{Place, PlaceKind, Ranking};
     use agent_filetree::shell::{Finish, parse, succeeded_activities};
     use agent_filetree_core::{GitAction, Kind};
-    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 
     use super::*;
+    use crate::app::hands::tests::blur;
     use crate::app::outside::tests::{app_in, edit, worktrees_fs};
     use crate::app::preview::tests::cursor_path;
     use crate::app::shimmer::tests::{AUTO_COLLAPSE_ON, docs_opened_by_activity};
@@ -354,11 +358,6 @@ mod tests {
             .map_or(0, |agent| agent.calls.len());
         let call = shell(&call_count.to_string(), Phase::Started, location);
         follow(app, Followed::Activity(vec![call]), fs);
-    }
-
-    fn press_key_at(app: &mut App, now: SystemTime) {
-        let key = KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE);
-        app.note_input(&Event::Key(key), now);
     }
 
     #[test]
@@ -563,6 +562,7 @@ mod tests {
 
     /// Has the agent work in `folder`, and takes the tree there.
     fn move_to(app: &mut App, folder: impl Into<PathBuf>, fs: &impl Fs) {
+        blur(app);
         work_in(app, folder, fs);
 
         assert!(app.make_agent_move(test_fs::now(), fs));
@@ -702,21 +702,21 @@ mod tests {
     }
 
     #[test]
-    fn a_move_waits_until_the_users_hands_are_off() {
+    fn a_move_waits_while_the_cursor_is_the_users() {
         let fs = test_fs::fixture_fs();
         let now = test_fs::now();
         let mut app = app_in(ROOT, &fs);
-        press_key_at(&mut app, now);
+        press(&mut app, "j", &fs);
 
         work_in(&mut app, under_root("crates"), &fs);
-        assert_eq!(app.next_agent_move(now), Some(5 * SECOND));
-        assert_eq!(app.next_agent_move(now + 4 * SECOND), Some(SECOND));
-        assert!(!app.make_agent_move(now + 4 * SECOND, &fs));
+        assert_eq!(app.next_agent_move(now), None);
+        assert!(!app.make_agent_move(now, &fs));
         assert_eq!(app.root(), Path::new(ROOT));
 
         work_in(&mut app, under_root("docs"), &fs);
-        assert_eq!(app.next_agent_move(now + 5 * SECOND), Some(Duration::ZERO));
-        assert!(app.make_agent_move(now + 5 * SECOND, &fs));
+        blur(&mut app);
+        assert_eq!(app.next_agent_move(now), Some(Duration::ZERO));
+        assert!(app.make_agent_move(now, &fs));
         assert_eq!(app.root(), under_root("docs"));
     }
 
@@ -742,6 +742,7 @@ mod tests {
             assert_eq!(app.root(), Path::new(ROOT), "{case}");
 
             press(&mut app, close, &fs);
+            blur(&mut app);
             assert!(app.make_agent_move(now, &fs), "{case}");
             assert_eq!(app.root(), under_root("crates"), "{case}");
         }
@@ -754,11 +755,11 @@ mod tests {
         let mut app = docs_opened_by_activity(AUTO_COLLAPSE_ON);
         assert_eq!(app.next_wake(now), Some(10 * SECOND));
 
-        press_key_at(&mut app, now);
+        app.hold_cursor(now + 5 * SECOND);
         work_in(&mut app, under_root("crates"), &fs);
         assert_eq!(app.next_wake(now), Some(5 * SECOND));
 
-        press_key_at(&mut app, now + 8 * SECOND);
+        app.hold_cursor(now + 13 * SECOND);
         assert_eq!(app.next_wake(now + 8 * SECOND), Some(2 * SECOND));
     }
 
@@ -929,8 +930,7 @@ mod tests {
         press(&mut app, "-", &failing);
 
         assert_eq!(app.notice, None);
-        work_in(&mut app, under_root("crates"), &fs);
-        assert!(app.make_agent_move(test_fs::now(), &fs));
+        move_to(&mut app, under_root("crates"), &fs);
     }
 
     #[test]
@@ -940,7 +940,6 @@ mod tests {
         let mut app = app_in(ROOT, &fs);
         press(&mut app, "-", &fs);
         work_in(&mut app, under_root("crates"), &fs);
-        press_key_at(&mut app, now);
 
         press(&mut app, "_", &fs);
 
@@ -948,7 +947,7 @@ mod tests {
         assert_eq!(app.notice, Some(Notice::FollowAgent(true)));
 
         work_in(&mut app, under_root("docs"), &fs);
-        assert_eq!(app.next_agent_move(now), Some(5 * SECOND));
+        assert_eq!(app.next_agent_move(now), Some(Duration::ZERO));
 
         press(&mut app, "_", &fs);
 

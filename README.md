@@ -372,6 +372,7 @@ does, and the action's name, which you use to remap it.
 | `h` | collapse, or go to parent | `close_node` |
 | `l`, `<CR>` | expand, or preview the file | `open` |
 | `-` | root one folder up | `navigate_up` |
+| `f` | follow the agent | `go_to_agent_file` |
 | `_` | follow the agent's directory, or stop | `follow_agent` |
 | `zi` | jump to a recent folder | `jump` |
 | `go` | jump to a file edited outside | `jump_outside` |

@@ -11,6 +11,10 @@ use super::{App, Flow, Region};
 /// How old a prompt may be and still move the cursor. Attaching to a Claude Code session reads
 /// every prompt it ever had.
 const FRESH_FOR: Duration = Duration::from_secs(10);
+/// How long after their last input the user still counts as busy in the companion.
+const BUSY_FOR: Duration = Duration::from_secs(5);
+/// How long the cursor stays on the prompt's file before the agent can take it on.
+const HOLD_FOR: Duration = Duration::from_secs(5);
 
 impl App {
     /// Keeps the newest of `prompts` to session `root` for the next frame, when it shows.
@@ -24,15 +28,16 @@ impl App {
         Flow::Redraw
     }
 
-    /// Reveals the files the newest prompt named, with the cursor on the first the tree shows,
-    /// as if the user had moved it there. Drops the prompt instead when it is stale or the user
+    /// Reveals the files the newest prompt named, with the cursor on the first the tree shows, and
+    /// keeps it there for `HOLD_FOR`. Drops the prompt instead when it is stale or the user
     /// is busy in the companion, because a late jump is worse than none.
     pub(super) fn reveal_prompted(&mut self, now: SystemTime, fs: &impl Fs) {
         let Some(prompted) = self.prompted.take() else {
             return;
         };
         let is_fresh = age_at(prompted.at, now) <= FRESH_FOR;
-        if !is_fresh || self.hands_on(now) || self.is_tree_without_keys() {
+        let is_busy = self.idle_for(now).is_some_and(|idle| idle < BUSY_FOR);
+        if !is_fresh || is_busy || self.is_tree_without_keys() {
             return;
         }
 
@@ -50,7 +55,7 @@ impl App {
         // A path the tree can't show may still have opened folders above it.
         self.refresh_rows(first_revealed.or(self.cursor_node()));
         if first_revealed.is_some() {
-            self.note_user_move(now);
+            self.hold_cursor(now + HOLD_FOR);
         }
     }
 

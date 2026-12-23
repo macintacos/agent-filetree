@@ -28,6 +28,7 @@ the action's name, which is its key under `[keymap]`.
 | `h` | collapse, or go to parent | `close_node` |
 | `l`, `<CR>` | expand, or preview the file | `open` |
 | `-` | root one folder up | `navigate_up` |
+| `f` | follow the agent | `go_to_agent_file` |
 | `_` | follow the agent's directory, or stop | `follow_agent` |
 | `zi` | jump to a recent folder | `jump` |
 | `go` | jump to a file edited outside | `jump_outside` |
@@ -122,11 +123,37 @@ other actions ignore them. A count moves `j`, `k`, `J` and `K` that many rows, a
 `10G` goes to row 10. On `<C-d>` or `<C-u>`, a count scrolls that many rows for that press
 only. `<Esc>` after typed keys or a count cancels them instead of clearing the marks.
 
+## Following the agent's files
+
+The cursor starts on the file the agent is working on, or the last one it touched, and
+goes to each file it reads or changes, opening the folders above it. A search moves
+nothing, because it names no one file.
+
+- **You take over** with any key, click or wheel turn. The agent then neither scrolls the
+  tree nor opens a folder in it. Three things leave the cursor to the agent: resting the
+  pointer on a row, opening `?`, and clicking a folder's icon.
+- **You hand it back** with `f`, which also goes to the agent's file, or by leaving the
+  pane. When you leave with the preview, the feed, a list, marks or a search still up, the
+  cursor stays yours, so you can read a file while you talk to the agent. The cursor goes
+  back at once when a call is running on a file, and otherwise at the next file it
+  touches.
+- In a terminal that doesn't report when a pane loses focus, the cursor goes back after 30
+  seconds without input.
+
+While the cursor is yours and the agent works on a file off screen, the footer points at
+it, as in `↑ ✎ session.rs  f`. Click it, or press `f`, to go there. When the agent has
+touched no file in the tree, `f` says `no agent file here`.
+
+The agent also waits while a mouse button is down, and for two seconds after the pointer
+moves over the tree.
+
 ## Naming a file in a prompt
 
 Name a file with `@` in a prompt you send to the agent, such as `fix @src/main.rs`, and
 the tree reveals the file and puts its cursor on it. A preview that shows moves to it too.
-When the prompt names several, the tree reveals each and the cursor goes to the first.
+When the prompt names several, the tree reveals each and the cursor goes to the first. It
+stays there for five seconds before it [follows the agent](#following-the-agents-files)
+again.
 
 - It works with paths you type, paths the `@` key adds, and OpenCode's own `@` completion.
 - A relative path starts from the session's directory. In Claude Code it starts from the
@@ -139,8 +166,7 @@ The tree stays where it is when:
 
 - The file doesn't exist, or is outside the tree's root.
 - The tree [hides the file by its name](config.md#config-keys). The footer says nothing.
-- You pressed a key or used the mouse in the companion in the last 5 seconds, or the tree
-  revealed another prompt's file in that time.
+- You pressed a key or used the mouse in the companion in the last 5 seconds.
 - A palette or the search prompt is open, or the feed or the preview has the keys.
 - You sent the prompt more than 10 seconds ago, as when the companion opens later.
 - A subagent got the prompt, because the agent wrote it.

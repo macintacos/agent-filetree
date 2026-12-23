@@ -3,11 +3,11 @@ source: crates/agent-filetree/src/ui.rs
 expression: terminal.backend()
 ---
 "agent-filetree  N - a p F I                                     "
-"| | * CLAUDE.md                                600B   100   1w  "
-"| | . lib.rs                                    41K     .   2h  "
 "| . Cargo.toml                                 900B   100   5d  "
 "- docs                                         2.8M  2.5M   3d  "
 "| . config.md                                  1.1K         3d  "
+". a-file-name-longer-than-thirty-cells.txt      12B   100  40m  "
+"* AGENTS.md                                    2.3K   100   2w  "
 "-- Activity ----------------------------------------------------"
 "  . < read      docs/config.md                                  "
 "                                                                "

@@ -108,6 +108,22 @@ pub(super) fn fit(label: &str, room: usize, ellipsis: &str) -> String {
     format!("{ellipsis}{}", &label[start..])
 }
 
+/// `text`, or its longest start before `ellipsis` that fits `room` columns when it is wider.
+pub(super) fn cut_end(text: &str, room: usize, ellipsis: &str) -> String {
+    if Span::raw(text).width() <= room {
+        return text.to_owned();
+    }
+    let room = room.saturating_sub(Span::raw(ellipsis).width());
+    let end = text
+        .char_indices()
+        .map(|(i, _)| i)
+        .take_while(|&i| Span::raw(&text[..i]).width() <= room)
+        .last()
+        .unwrap_or(0);
+
+    format!("{}{ellipsis}", &text[..end])
+}
+
 #[cfg(test)]
 mod tests {
     use std::num::NonZeroUsize;

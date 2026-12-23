@@ -10,6 +10,7 @@ mod follow;
 mod git;
 mod grep;
 mod guard;
+pub(crate) mod hands;
 mod help;
 mod hidden;
 mod insert_path;
@@ -18,7 +19,7 @@ mod jump;
 mod launch;
 mod loader;
 mod marks;
-mod mouse;
+pub(crate) mod mouse;
 mod navigate;
 mod outside;
 mod palette;
@@ -38,11 +39,12 @@ pub use columns::{ColumnChoice, TreeSection};
 pub use feed::{FEED_ONLY, Feed};
 pub use git::{BranchRowSection, RepoView};
 pub use grep::Grep;
+pub use hands::GO_TO_AGENT_FILE;
 pub use help::{Entry, FooterSection, Help};
 pub use inspect::{DiffBody, InspectDiff};
 pub use jump::{Jump, Offer};
 pub use marks::{MAX_MARKS, Marks};
-pub use mouse::flow_for_mouse;
+pub use mouse::{Target, flow_for_mouse};
 pub use outside::FeedFilter;
 pub use palette::PaletteSection;
 pub use preview::Region;
@@ -50,6 +52,7 @@ pub use prompt::{Prompt, Query};
 pub use search::Search;
 pub use shimmer::{AutoCollapse, Shimmer, ripple_of};
 pub use toggles::Toggle;
+pub use view::Direction;
 
 use std::collections::HashMap;
 use std::io;
@@ -170,6 +173,7 @@ pub struct App {
     /// Rows denied edits flash, each until its own wall-clock end.
     flash: Vec<(PathBuf, SystemTime)>,
     shimmer: shimmer::ShimmerState,
+    hands: hands::Hands,
     /// What `I` flips; `App::columns` says which details show.
     details_shown: bool,
     quit_by_user: bool,
@@ -190,7 +194,9 @@ enum ColourReread {
 /// Whether keys reach the companion's pane or another one, such as the agent's.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 enum PaneFocus {
+    /// The terminal has yet to say, and may never.
     #[default]
+    Unreported,
     Focused,
     Unfocused,
 }
@@ -232,6 +238,7 @@ impl App {
             pane_focus: PaneFocus::default(),
             colour_reread: ColourReread::default(),
             shimmer: shimmer::ShimmerState::new(sections.auto_collapse.enabled),
+            hands: hands::Hands::default(),
             sections,
             launch: None,
             store: agent_filetree_core::Store::default(),
@@ -320,18 +327,21 @@ impl App {
         self.shades = shades;
     }
 
-    /// What a cursor's row lies on: the band while the pane has the focus, and otherwise the
+    /// What a cursor's row lies on: the band, or while the pane is known to be out of focus the
     /// fainter hover ground, so the cursor never outshines the agent's work.
     pub fn cursor_ground(&self) -> Ground {
         match self.pane_focus {
-            PaneFocus::Focused => Ground::Band,
+            PaneFocus::Unreported | PaneFocus::Focused => Ground::Band,
             PaneFocus::Unfocused => Ground::Hover,
         }
     }
 
-    /// Records where keys go, redrawing when that changed.
+    /// Records where keys go, redrawing when that changes the cursor's row.
     fn set_pane_focus(&mut self, pane_focus: PaneFocus) -> Flow {
-        if std::mem::replace(&mut self.pane_focus, pane_focus) == pane_focus {
+        let before = self.cursor_ground();
+        self.pane_focus = pane_focus;
+
+        if self.cursor_ground() == before {
             Flow::Continue
         } else {
             Flow::Redraw
@@ -430,12 +440,17 @@ impl App {
     }
 
     /// How long until the loop must turn without being asked: for the next folder due to close,
-    /// or for the tree's due move to the agent's directory; `None` while neither waits.
+    /// for the tree's due move to the agent's directory, or for the agent's next file; `None`
+    /// while none of them waits.
     pub fn next_wake(&self, now: SystemTime) -> Option<Duration> {
-        [self.next_collapse(now), self.next_agent_move(now)]
-            .into_iter()
-            .flatten()
-            .min()
+        [
+            self.next_collapse(now),
+            self.next_agent_move(now),
+            self.next_follow(now),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     fn perform(&mut self, action: &Action, count: Option<NonZeroUsize>, fs: &impl Fs) -> Flow {
@@ -449,6 +464,7 @@ impl App {
         }
         navigate::perform(self, action, count, fs)
             .or_else(|| agent_directory::perform(self, action, fs))
+            .or_else(|| hands::perform(self, action))
             .or_else(|| launch::perform(self, action))
             .or_else(|| jump::perform(self, action))
             .or_else(|| folds::perform(self, action, fs))
@@ -595,6 +611,8 @@ pub enum Notice {
     PasteFailed(PasteError),
     /// A toggle guarded or unguarded paths.
     GuardsChanged(Change),
+    /// The agent touched no file under the root to go to.
+    NoAgentFile,
     /// Nothing picked maps to a guard entry.
     NothingToGuard,
     /// Guards could not be changed.
@@ -654,7 +672,7 @@ pub enum Flow {
 }
 
 /// A key press clears the hovered toggle's tip and the notice, and goes to `flow_for_key`; losing
-/// focus clears the tip and dims the cursor; gaining it lights the cursor and requests the
+/// focus clears the tip, dims the cursor and hands it back to the agent; gaining it lights the cursor and requests the
 /// terminal's colours, once `App::reread_colours_on_focus` turned that on; a resize redraws, asking again for a shown diff
 /// its pager drew to the old width; anything else, mouse events included (the loop sends those
 /// to `flow_for_mouse`), is ignored.
@@ -669,6 +687,7 @@ pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
         }
         Event::FocusLost => {
             app.move_pointer(None);
+            app.hand_back();
             app.set_pane_focus(PaneFocus::Unfocused)
         }
         Event::FocusGained => {
@@ -709,8 +728,13 @@ fn flow_for_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     fired.map_or(Flow::Continue, |fired| dispatch(app, &fired, fs))
 }
 
-/// Performs `fired` as whatever holds the keys does: the feed, else the tree and the preview.
+/// Performs `fired` as whatever holds the keys does: the feed, else the tree and the preview. Every
+/// action makes the cursor the user's, but for listing the keys and giving the cursor away.
 fn dispatch(app: &mut App, fired: &Fired, fs: &impl Fs) -> Flow {
+    if ![&HELP, &hands::GO_TO_AGENT_FILE].contains(&fired.action) {
+        app.give_to_user();
+    }
+
     if app.is_feed_active() {
         feed::dispatch(app, fired, fs)
     } else {
@@ -732,6 +756,7 @@ pub fn actions() -> Vec<&'static Action> {
     [
         navigate::ACTIONS,
         agent_directory::ACTIONS,
+        hands::ACTIONS,
         jump::ACTIONS,
         launch::ACTIONS,
         folds::ACTIONS,
@@ -1148,6 +1173,12 @@ mod tests {
             "",
             "_",
             "Continue agent-filetree cursor=0 .git offset=0 rows=17",
+        ),
+        (
+            "go_to_agent_file",
+            "Gl",
+            "f",
+            "Redraw agent-filetree cursor=16 README.md offset=12 rows=17 preview notice=NoAgentFile",
         ),
         (
             "jump",

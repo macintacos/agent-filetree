@@ -207,6 +207,10 @@ pub struct Glyphs {
     pub ellipsis: &'static str,
     /// Joins related words in a label.
     pub separator: &'static str,
+    /// Points at something above what shows.
+    pub above: &'static str,
+    /// Points at something below what shows.
+    pub below: &'static str,
     /// Every frame's edges and corners, and the rules.
     pub border: border::Set<'static>,
     /// Leads the branch row's branch name.
@@ -330,6 +334,8 @@ static NERD: Glyphs = Glyphs {
     pending: "\u{2026}",       // horizontal ellipsis
     ellipsis: "\u{2026}",      // horizontal ellipsis
     separator: "\u{b7}",       // middle dot
+    above: "\u{2191}",         // upwards arrow
+    below: "\u{2193}",         // downwards arrow
     border: border::ROUNDED,
     branch: "\u{e0a0}",   // powerline branch
     detached: "\u{f417}", // nf-oct-git_commit
@@ -420,6 +426,8 @@ static PLAIN: Glyphs = Glyphs {
     pending: "\u{2026}",       // horizontal ellipsis
     ellipsis: "\u{2026}",      // horizontal ellipsis
     separator: "\u{b7}",       // middle dot
+    above: "\u{2191}",         // upwards arrow
+    below: "\u{2193}",         // downwards arrow
     border: border::ROUNDED,
     branch: "\u{2387}",  // alternative key symbol
     detached: "@",       // commercial at
@@ -485,6 +493,8 @@ static TEXT: Glyphs = Glyphs {
     pending: ".",
     ellipsis: "~",
     separator: "-",
+    above: "^",
+    below: "v",
     border: border::Set {
         top_left: "+",
         top_right: "+",
