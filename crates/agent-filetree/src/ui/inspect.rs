@@ -6,7 +6,7 @@ use std::iter;
 use std::path::Path;
 
 use agent_filetree::preview::Content;
-use agent_filetree::theme::{self, Glyphs};
+use agent_filetree::theme::{self, Ink};
 use agent_filetree_core::{FeedLine, Kind, Outcome};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -49,17 +49,18 @@ impl Widget for InspectView<'_> {
         let inner = body(area);
         let width = usize::from(inner.width);
         let rule = self.rule(width);
-        let diff_rows = under_rule(&self.diff, self.context.glyphs);
+        let diff_rows = under_rule(&self.diff, self.context);
         let rows = row_count(&self.details, &diff_rows);
         let below = rows.saturating_sub(self.offset + usize::from(inner.height));
 
+        let quiet = self.context.ink(Ink::Quiet);
         let mut block = Block::bordered()
             .border_set(self.context.glyphs.border)
-            .border_style(theme::MUTED)
+            .border_style(self.context.ink(Ink::Faint))
             .title(self.title(width))
-            .title(Line::styled(MARK, theme::MUTED).right_aligned());
+            .title(Line::styled(MARK, quiet).right_aligned());
         if let Some(footer) = self.footer(below) {
-            block = block.title_bottom(Line::styled(footer, theme::MUTED).right_aligned());
+            block = block.title_bottom(Line::styled(footer, quiet).right_aligned());
         }
         block.render(area, buf);
 
@@ -87,7 +88,7 @@ impl InspectView<'_> {
             InspectDiff::NoPath => format!("{edge} diff now {edge}"),
         };
 
-        Line::styled(text, theme::MUTED)
+        Line::styled(text, self.context.ink(Ink::Quiet))
     }
 
     /// ` delta timed out · 12 more rows `: the diff's notes, then the `below` rows past the
@@ -122,7 +123,8 @@ impl InspectView<'_> {
             Span::raw(" "),
             Span::styled(glyph(self.line, glyphs), glyph_style(self.line)),
             Span::raw(format!(" {verb} ")),
-        ]);
+        ])
+        .style(self.context.ink(Ink::Rest));
         let room = width.saturating_sub(title.width() + 1 + MARK.len());
         title.push_span(format!("{} ", fit(&name, room, glyphs.ellipsis)));
 
@@ -137,23 +139,27 @@ pub(super) fn row_count(details: &[Line<'static>], under_rule: &[Line<'static>])
 }
 
 /// The diff's lines, or the one that says why there are none; empty while a quick diff loads.
-pub(super) fn under_rule<'a>(diff: &InspectDiff<'a>, glyphs: &Glyphs) -> Cow<'a, [Line<'static>]> {
+pub(super) fn under_rule<'a>(
+    diff: &InspectDiff<'a>,
+    context: LineContext<'_>,
+) -> Cow<'a, [Line<'static>]> {
+    let quiet = context.ink(Ink::Quiet);
     let body = match diff {
         InspectDiff::NoPath => {
-            let notice = Line::styled("the call named no file", theme::MUTED);
+            let notice = Line::styled("the call named no file", quiet);
             return Cow::Owned(vec![notice]);
         }
         InspectDiff::Of { body, .. } => body,
     };
 
     let notice = match *body {
-        DiffBody::OutsideTree => Some(Line::styled("outside the tree", theme::MUTED)),
-        DiffBody::Loading { drawing } => preview_view::notice(None, drawing, glyphs),
-        DiffBody::Loaded(content) => preview_view::notice(Some(content), None, glyphs),
+        DiffBody::OutsideTree => Some(Line::raw("outside the tree")),
+        DiffBody::Loading { drawing } => preview_view::notice(None, drawing, context.glyphs),
+        DiffBody::Loaded(diff) => preview_view::notice(Some(diff), None, context.glyphs),
     };
 
     match (notice, body) {
-        (Some(notice), _) => Cow::Owned(vec![notice]),
+        (Some(notice), _) => Cow::Owned(vec![notice.style(quiet)]),
         (None, DiffBody::Loaded(Content::Diff { lines, .. })) => Cow::Borrowed(lines),
         (None, _) => Cow::Borrowed(&[]),
     }
@@ -190,6 +196,7 @@ impl Fields<'_> {
     fn rows(&self, width: usize) -> Vec<Line<'static>> {
         let (outcome, outcome_style) = self.outcome();
         let plain = Style::new();
+        let quiet = self.context.ink(Ink::Quiet);
         let fields = [
             ("tool", vec![self.tool()], plain),
             ("path", self.paths(), plain),
@@ -210,7 +217,7 @@ impl Fields<'_> {
                     .flat_map(move |value| wrap(&value, value_width));
                 labels.zip(values).map(move |(label, value)| {
                     Line::from(vec![
-                        Span::styled(format!("{label:<LABEL_WIDTH$}"), theme::MUTED),
+                        Span::styled(format!("{label:<LABEL_WIDTH$}"), quiet),
                         Span::styled(value, style),
                     ])
                 })
@@ -262,7 +269,11 @@ impl Fields<'_> {
             Outcome::Succeeded => ("succeeded", None, Style::new()),
             Outcome::Failed { error } => ("failed", error.as_deref(), theme::ERROR),
             Outcome::Denied { reason } => ("denied", reason.as_deref(), theme::ERROR),
-            Outcome::Unknown => ("unknown: its end never arrived", None, theme::MUTED),
+            Outcome::Unknown => (
+                "unknown: its end never arrived",
+                None,
+                self.context.ink(Ink::Quiet),
+            ),
         };
 
         let rows = iter::once(word.to_owned())
@@ -373,7 +384,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use agent_filetree::git_diff::{Body, Change, DiffLine, FileDiff, RepoDiff};
-    use agent_filetree::theme::{self, GlyphSet};
+    use agent_filetree::theme::{self, GlyphSet, Ink};
     use agent_filetree_core::{
         Activity, Agent, FeedLine, GitAction, Kind, Phase, Store, WriteKind,
     };
@@ -389,6 +400,7 @@ mod tests {
         shown_paths, wrap,
     };
     use crate::test_fs::{self, ROOT};
+    use crate::ui::tests::van_helsing_shades;
 
     /// 21:56:40 UTC, 16 minutes before `test_fs::now()`.
     const AT: u64 = 1_699_999_000_000;
@@ -477,6 +489,7 @@ mod tests {
         let context = LineContext {
             root: Path::new(ROOT),
             glyphs: GlyphSet::Text.glyphs(),
+            shades: van_helsing_shades(),
             now: test_fs::now(),
         };
         let time_zone = TimeZone::fixed(Offset::from_seconds(19_800).unwrap());
@@ -637,7 +650,12 @@ mod tests {
                 "denied",
                 Color::Red,
             ),
-            (cut_off(&start), Color::DarkGray, "unknown", Color::DarkGray),
+            (
+                cut_off(&start),
+                van_helsing_shades().ink(Ink::Rest),
+                "unknown",
+                van_helsing_shades().ink(Ink::Quiet),
+            ),
         ];
         for (line, glyph_colour, outcome, outcome_colour) in cases {
             let terminal = draw_line(&line, 60, 8);
@@ -706,7 +724,11 @@ mod tests {
 
         insta::assert_snapshot!(terminal.backend());
         let buffer = terminal.backend().buffer();
-        assert_eq!(buffer[(1, 6)].fg, theme::MUTED.fg.unwrap());
+        let ink = |ink| van_helsing_shades().ink(ink);
+        assert_eq!(buffer[(0, 0)].fg, ink(Ink::Faint));
+        assert_eq!(buffer[(4, 0)].fg, ink(Ink::Rest));
+        assert_eq!(buffer[(1, 1)].fg, ink(Ink::Quiet));
+        assert_eq!(buffer[(1, 6)].fg, ink(Ink::Quiet));
         assert_eq!(buffer[(1, 10)].fg, Color::Green);
     }
 
@@ -795,7 +817,7 @@ mod tests {
             assert_eq!(body_row(&terminal, 7), notice);
             assert_eq!(
                 terminal.backend().buffer()[(1, 7)].fg,
-                theme::MUTED.fg.unwrap()
+                van_helsing_shades().ink(Ink::Quiet)
             );
         }
 

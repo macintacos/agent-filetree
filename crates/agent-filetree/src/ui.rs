@@ -152,6 +152,7 @@ fn line_context(app: &App, now: SystemTime) -> LineContext<'_> {
     LineContext {
         root: app.root(),
         glyphs: app.glyphs(),
+        shades: app.shades(),
         now,
     }
 }
@@ -212,7 +213,6 @@ fn draw_feed(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
             cursor: app.is_feed_active().then(|| app.feed_cursor()),
             hovered: app.hovered_feed_line(),
             is_rule_lit: app.is_feed_rule_lit(),
-            shades: app.shades(),
             cursor_ground: app.cursor_ground(),
         },
         area,
@@ -275,7 +275,7 @@ fn draw_inspect(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
     };
     let context = line_context(app, now);
     let details = inspect::details(line, context, app.time_zone(), usize::from(body.width));
-    let rows = inspect::row_count(&details, &inspect::under_rule(&diff, context.glyphs));
+    let rows = inspect::row_count(&details, &inspect::under_rule(&diff, context));
     app.set_inspect_viewport(usize::from(body.height), rows);
 
     let (Some(line), Some(diff)) = (app.inspected(), app.inspect_diff()) else {

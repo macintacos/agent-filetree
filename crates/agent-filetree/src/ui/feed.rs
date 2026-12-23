@@ -34,12 +34,19 @@ const LEAST_NAME: usize = 8;
 const LEAST_LABEL: usize = 6;
 
 /// What every feed line is drawn against: the root its paths are shown relative to, the
-/// glyphs, and the instant its age counts back from.
+/// glyphs, the greys, and the instant its age counts back from.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct LineContext<'a> {
     pub root: &'a Path,
     pub glyphs: &'static Glyphs,
+    pub shades: Shades,
     pub now: SystemTime,
+}
+
+impl LineContext<'_> {
+    pub fn ink(&self, ink: Ink) -> Style {
+        Style::new().fg(self.shades.ink(ink))
+    }
 }
 
 /// The rule, then the lines that fit from `offset`; a quiet notice when it has none to show. Lines
@@ -58,7 +65,6 @@ pub(super) struct FeedView<'a> {
     pub hovered: Option<usize>,
     /// Whether the pointer rests on the rule or holds it.
     pub is_rule_lit: bool,
-    pub shades: Shades,
     /// What the cursor row draws on.
     pub cursor_ground: Ground,
 }
@@ -91,7 +97,7 @@ impl Widget for FeedView<'_> {
             .render(Rect { height: 1, ..area }, buf);
 
         if lines.is_empty() {
-            let quiet = Style::new().fg(self.shades.ink(Ink::Quiet));
+            let quiet = self.context.ink(Ink::Quiet);
             Span::styled(self.empty_text(), quiet).render(body, buf);
         } else {
             self.draw_lines(&lines, &subagents, body, buf);
@@ -141,13 +147,13 @@ impl FeedView<'_> {
     fn rule(&self, mut notes: Vec<String>, width: usize) -> Line<'static> {
         let glyphs = self.context.glyphs;
         let edge = glyphs.border.horizontal_top;
-        let quiet = Style::new().fg(self.shades.ink(Ink::Quiet));
+        let quiet = self.context.ink(Ink::Quiet);
         let style = if self.is_rule_lit {
-            Style::new().fg(self.shades.ink(Ink::Rest))
+            self.context.ink(Ink::Rest)
         } else if self.cursor.is_some() {
             theme::ACTIVE_BORDER
         } else {
-            Style::new().fg(self.shades.ink(Ink::Faint))
+            self.context.ink(Ink::Faint)
         };
 
         let separator = format!(" {} ", glyphs.separator);
@@ -196,7 +202,6 @@ impl FeedView<'_> {
             let view = LineView {
                 line,
                 context: self.context,
-                shades: self.shades,
                 gutter: gutter.unwrap_or_default(),
                 label: caller
                     .filter(|subagent| !labelled.contains(&subagent.id))
@@ -213,9 +218,9 @@ impl FeedView<'_> {
                 labelled.push(subagent.id);
             }
             if self.cursor == Some(index) {
-                ground::lay(buf, row, &self.shades, self.cursor_ground);
+                ground::lay(buf, row, &self.context.shades, self.cursor_ground);
             } else if self.hovered == Some(index) {
-                ground::lay(buf, row, &self.shades, Ground::Hover);
+                ground::lay(buf, row, &self.context.shades, Ground::Hover);
             }
         }
     }
@@ -227,7 +232,6 @@ impl FeedView<'_> {
 struct LineView<'a> {
     line: &'a FeedLine,
     context: LineContext<'a>,
-    shades: Shades,
     gutter: String,
     /// Its subagent's label, while no line above it on screen shows it.
     label: Option<&'a str>,
@@ -247,8 +251,8 @@ impl LineView<'_> {
     /// leaves.
     fn fit(&self, width: usize) -> Fitted {
         let LineContext { root, glyphs, .. } = self.context;
-        let quiet = Style::new().fg(self.shades.ink(Ink::Quiet));
-        let faint = Style::new().fg(self.shades.ink(Ink::Faint));
+        let quiet = self.context.ink(Ink::Quiet);
+        let faint = self.context.ink(Ink::Faint);
         let text = CallText::of(self.line, root);
         let mark = if self.is_outside {
             format!("{} ", glyphs.outside)
@@ -324,10 +328,7 @@ impl LineView<'_> {
             age
         };
 
-        Line::from(Span::styled(
-            age,
-            Style::new().fg(self.shades.ink(Ink::Quiet)),
-        ))
+        Line::from(Span::styled(age, self.context.ink(Ink::Quiet)))
     }
 }
 
@@ -803,13 +804,13 @@ mod tests {
             context: LineContext {
                 root: Path::new(ROOT),
                 glyphs: set.glyphs(),
+                shades: Shades::default(),
                 now: test_fs::now(),
             },
             offset: 0,
             cursor: None,
             hovered: None,
             is_rule_lit: false,
-            shades: Shades::default(),
             cursor_ground: Ground::Band,
         }
     }
@@ -1176,14 +1177,17 @@ mod tests {
         let mut edit = call("1", Kind::Write, Phase::Succeeded);
         edit.paths = at("src/main.rs");
         let store = folded(&[edit, denied()]);
-        let shades = van_helsing_shades();
+        let view = view(GlyphSet::Text, &store);
 
         let terminal = draw_view(
             FeedView {
                 cursor: Some(0),
-                shades,
+                context: LineContext {
+                    shades: van_helsing_shades(),
+                    ..view.context
+                },
                 cursor_ground: Ground::Band,
-                ..view(GlyphSet::Text, &store)
+                ..view
             },
             (48, 3),
         );
