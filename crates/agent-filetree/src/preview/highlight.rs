@@ -1,4 +1,4 @@
-//! Syntax highlighting for the preview, in the terminal's own palette.
+//! Syntax highlighting for the preview, in the terminal's ANSI slots.
 
 use std::borrow::Cow;
 

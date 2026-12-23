@@ -8,7 +8,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Clear;
 
 use super::{draw_cut, saturate};
-use crate::app::{App, Toggle};
+use crate::app::{App, ColumnChoice, Toggle};
 
 /// Each toggle's glyph, blank-padded to [`Toggle::CELLS`], in the order of [`Toggle::ALL`]; a
 /// switch that is off is muted.
@@ -83,7 +83,7 @@ fn tip(app: &App, toggle: Toggle) -> String {
         Toggle::AutoCollapse => "close folders the agent opened".to_owned(),
         Toggle::Preview => show_or_hide("the preview", app.is_preview_visible()),
         Toggle::Feed => show_or_hide("the feed", app.is_feed_shown()),
-        Toggle::Details => show_or_hide("size, lines and modified", app.are_details_shown()),
+        Toggle::Details => details_effect(app),
     };
 
     let keys: Vec<String> = app
@@ -99,6 +99,27 @@ fn tip(app: &App, toggle: Toggle) -> String {
     }
 }
 
+/// What a click on the Details toggle does, naming the details the config allows in the order
+/// the tree draws them, or that the config allows none.
+fn details_effect(app: &App) -> String {
+    let allowed: Vec<&str> = [
+        (ColumnChoice::Size, "size"),
+        (ColumnChoice::Lines, "lines"),
+        (ColumnChoice::Modified, "modified"),
+    ]
+    .into_iter()
+    .filter_map(|(column, name)| app.allows(column).then_some(name))
+    .collect();
+
+    let names = match allowed.as_slice() {
+        [] => return "nothing to show: tree.columns lists no details".to_owned(),
+        [only] => (*only).to_owned(),
+        [others @ .., last] => format!("{} and {last}", others.join(", ")),
+    };
+
+    show_or_hide(&names, app.are_details_shown())
+}
+
 fn show_or_hide(what: &str, is_shown: bool) -> String {
     let verb = if is_shown { "hide" } else { "show" };
     format!("{verb} {what}")
@@ -109,7 +130,7 @@ mod tests {
     use agent_filetree::theme::{GlyphSet, Toggles};
     use ratatui::style::Color;
 
-    use super::tip;
+    use super::{glyph, tip};
     use crate::app::Toggle;
     use crate::test_fs;
     use crate::ui::tests::{app_with_config, app_with_glyphs, press, render_sized};
@@ -155,6 +176,60 @@ mod tests {
 
         assert_eq!(tip(&app, Toggle::Sort), "sort: name -> git (og gs)");
         assert_eq!(tip(&app, Toggle::Feed), "hide the feed");
+    }
+
+    #[test]
+    fn the_details_toggle_follows_the_columns_the_config_allows() {
+        const NOTHING: &str = "nothing to show: tree.columns lists no details (I)";
+        // (columns, each state's tip and glyph colour: at the start, then after `I`)
+        let cases = [
+            (
+                r#"["size", "lines", "modified", "git"]"#,
+                [
+                    ("hide size, lines and modified (I)", Color::Reset),
+                    ("show size, lines and modified (I)", Color::DarkGray),
+                ],
+            ),
+            (
+                r#"["lines", "size"]"#,
+                [
+                    ("hide size and lines (I)", Color::Reset),
+                    ("show size and lines (I)", Color::DarkGray),
+                ],
+            ),
+            (
+                r#"["git", "modified"]"#,
+                [
+                    ("hide modified (I)", Color::Reset),
+                    ("show modified (I)", Color::DarkGray),
+                ],
+            ),
+            (
+                r#"["git"]"#,
+                [(NOTHING, Color::DarkGray), (NOTHING, Color::DarkGray)],
+            ),
+        ];
+
+        for (columns, states) in cases {
+            let mut app = app_with_config(
+                test_fs::fixture(),
+                &format!("[tree]\ncolumns = {columns}\n"),
+            );
+
+            for (keys, (expected_tip, expected_colour)) in ["", "I"].into_iter().zip(states) {
+                press(&mut app, keys);
+
+                let glyph = glyph(&app, Toggle::Details);
+                assert_eq!(
+                    (
+                        tip(&app, Toggle::Details).as_str(),
+                        glyph.style.fg.unwrap_or_default()
+                    ),
+                    (expected_tip, expected_colour),
+                    "{columns} after {keys:?}"
+                );
+            }
+        }
     }
 
     #[test]

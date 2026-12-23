@@ -101,6 +101,10 @@ the subagent's type. _Avoid_: Thread, track
 the call, where a rail is drawn. Rails share the third when more subagents work at once.
 _Avoid_: Column, swimlane
 
+**Slot**: One of the terminal's 16 ANSI colours, numbered 0 to 15. Views name a slot
+rather than a hex value, and `[theme.palette]` can override it. _Avoid_: Palette (Palette
+is already a term), palette index
+
 **Cursor band**: The background a cursor row and the title row's hovered toggle draw on, a
 tenth of the way from the terminal's background to its text colour, worked out from the
 colours the terminal last reported. Without them both draw in reverse video. _Avoid_:
@@ -140,8 +144,8 @@ pointer does, and the keys that do the same. _Avoid_: Tooltip, hint
 and behind its upstream, the count of changed entries, and the agent's newest `git` or
 `gh` call with its age. _Avoid_: Status line, git bar
 
-**Details**: The tree's Modified, Lines and Size columns, which `I` shows or hides
-together. _Avoid_: Metadata
+**Details**: The tree's Modified, Lines and Size columns, less any that `[tree] columns`
+leaves out. `I` shows or hides them together. _Avoid_: Metadata
 
 ### Tree
 

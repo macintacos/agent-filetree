@@ -29,10 +29,10 @@ use agent_filetree::preview::{DiffConfig, DiffGroups, DiffReader, PAGER_TIMEOUT,
 use agent_filetree::recent::{self, Recent, RecentJob, Sources};
 use agent_filetree::rex::OwnBlock;
 use agent_filetree::search::{SearchLimits, Searcher};
-use agent_filetree::theme::{CursorBand, GlyphSet, TerminalColours};
+use agent_filetree::theme::TerminalColours;
 use agent_filetree::tree::{RealFs, ScanLimits, Scanner, SortOrder, Tree};
 use agent_filetree::watch::{self, Backend, Watcher};
-use agent_filetree::{claude, commits, follow, opencode, settings, terminal_colours};
+use agent_filetree::{claude, commits, follow, opencode, terminal_colours};
 use agent_filetree_core::Agent;
 use anyhow::Context;
 use clap::Parser;
@@ -166,7 +166,7 @@ fn run(cli: &Cli) -> anyhow::Result<()> {
 
     let tree = Tree::new(&root, SortOrder::default(), &RealFs)
         .with_context(|| format!("--root {}", root.display()))?;
-    let glyphs = GlyphSet::detect(|key| env::var(key).ok());
+    let glyphs = sections.theme.glyphs.resolve(|key| env::var(key).ok());
 
     let pane = cli
         .pane
@@ -468,7 +468,8 @@ fn start_reading_colours(app: &mut App) {
         return;
     }
 
-    app.set_cursor_band(query_terminal_colours().as_ref().map(CursorBand::new));
+    let band = query_terminal_colours().map(|colours| app.band_for(&colours));
+    app.set_cursor_band(band);
     app.reread_colours_on_focus();
 }
 
@@ -538,15 +539,14 @@ fn load_config(text: &str) -> Result<Sections, toml::de::Error> {
     let mut config = Config::new(text);
     let sections = Sections {
         keymap: Keymap::load(&mut config, &app::actions(), app::FEED_ONLY)?,
+        theme: config.section()?,
+        tree: config.section()?,
         feed: config.section()?,
         preview: config.section()?,
         editor: config.section()?,
         shimmer: config.section()?,
         auto_collapse: config.section()?,
     };
-    // Checked now so a typo fails at startup; read once their features land.
-    config.section::<settings::Theme>()?;
-    config.section::<settings::Tree>()?;
     config.finish()?;
 
     Ok(sections)
@@ -578,7 +578,7 @@ mod tests {
     use std::path::Path;
 
     use agent_filetree::config::{Config, Section};
-    use agent_filetree::settings;
+    use agent_filetree::theme;
 
     use super::{app, load_config, resolve_root};
 
@@ -610,8 +610,8 @@ mod tests {
         let mut expected = [
             "keymap",
             app::Feed::NAME,
-            settings::Theme::NAME,
-            settings::Tree::NAME,
+            theme::Theme::NAME,
+            app::TreeSection::NAME,
             app::Shimmer::NAME,
             app::AutoCollapse::NAME,
             agent_filetree::preview::Preview::NAME,
@@ -621,8 +621,8 @@ mod tests {
         assert_eq!(tables, expected);
 
         assert_eq!(load_config(defaults).unwrap(), load_config("").unwrap());
-        assert_default::<settings::Theme>(defaults);
-        assert_default::<settings::Tree>(defaults);
+        assert_default::<theme::Theme>(defaults);
+        assert_default::<app::TreeSection>(defaults);
         assert_default::<app::Shimmer>(defaults);
         assert_default::<app::AutoCollapse>(defaults);
         assert_default::<agent_filetree::preview::Preview>(defaults);

@@ -1,5 +1,5 @@
 //! The title row's toggles and the key action each runs, and showing and hiding the tree's
-//! details: its Modified, Lines and Size columns.
+//! details: those of its Modified, Lines and Size columns that `[tree] columns` allows.
 
 use agent_filetree::keymap::Action;
 use agent_filetree::tree::SortOrder;

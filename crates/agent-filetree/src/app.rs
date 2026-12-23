@@ -1,6 +1,7 @@
 //! The companion's state and how inputs and events change the loop's course.
 
 mod agent_directory;
+mod columns;
 mod context;
 mod feed;
 mod folds;
@@ -28,6 +29,7 @@ mod toggles;
 mod view;
 mod yank;
 
+pub use columns::{ColumnChoice, TreeSection};
 pub use feed::{FEED_ONLY, Feed};
 pub use git::RepoView;
 pub use grep::Grep;
@@ -61,7 +63,7 @@ use agent_filetree::pane_paste::PasteError;
 use agent_filetree::preview::PreviewDone;
 use agent_filetree::recent::{Ranking, RecentJob};
 use agent_filetree::search::Found;
-use agent_filetree::theme::{CursorBand, GlyphSet, Glyphs, TerminalColours};
+use agent_filetree::theme::{CursorBand, GlyphSet, Glyphs, SlotOverrides, TerminalColours, Theme};
 use agent_filetree::tree::{Fs, NodeId, Row, ScanDone, ScanJob, Tree};
 use agent_filetree::watch::Changes;
 use crossterm::event::{Event, KeyEvent, KeyEventKind};
@@ -88,6 +90,8 @@ pub const ACTIONS: &[&Action] = &[&HELP, &QUIT];
 #[derive(Debug, PartialEq, Eq)]
 pub struct Sections {
     pub keymap: Keymap,
+    pub theme: Theme,
+    pub tree: TreeSection,
     pub feed: Feed,
     pub preview: agent_filetree::preview::Preview,
     pub editor: agent_filetree::launch::Editor,
@@ -148,6 +152,7 @@ pub struct App {
     /// Rows denied edits flash, each until its own wall-clock end.
     flash: Vec<(PathBuf, SystemTime)>,
     shimmer: shimmer::ShimmerState,
+    /// What `I` flips; `App::columns` says which details show.
     details_shown: bool,
     quit_by_user: bool,
 }
@@ -284,9 +289,19 @@ impl App {
         self.cursor_band = cursor_band;
     }
 
+    /// `[theme.palette]`, which recolours every drawn frame.
+    pub fn slot_overrides(&self) -> &SlotOverrides {
+        &self.sections.theme.palette
+    }
+
+    /// The cursor band for a terminal that reports `colours`, under `[theme.palette]`.
+    pub fn band_for(&self, colours: &TerminalColours) -> CursorBand {
+        CursorBand::new(&self.slot_overrides().over(colours))
+    }
+
     /// Moves the cursor band to `colours`, redrawing only when that changes it.
     fn recolour(&mut self, colours: &TerminalColours) -> Flow {
-        let band = Some(CursorBand::new(colours));
+        let band = Some(self.band_for(colours));
         if self.cursor_band == band {
             return Flow::Continue;
         }
@@ -315,11 +330,6 @@ impl App {
         if self.colour_reread == ColourReread::OnFocus {
             self.colour_reread = ColourReread::Requested;
         }
-    }
-
-    /// Whether the tree offers its Modified, Lines and Size columns.
-    pub fn are_details_shown(&self) -> bool {
-        self.details_shown
     }
 
     pub fn is_help_open(&self) -> bool {
@@ -355,7 +365,12 @@ impl App {
         self.session.as_ref().map(|s| s.id.as_str())
     }
 
+    /// The scans the Size and Lines columns wait on; none when `[tree] columns` allows neither.
     pub fn take_scan_requests(&mut self) -> Vec<ScanJob> {
+        if !self.allows(ColumnChoice::Size) && !self.allows(ColumnChoice::Lines) {
+            return Vec::new();
+        }
+
         self.tree.take_scan_requests()
     }
 
@@ -700,7 +715,6 @@ mod tests {
 
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
 
-    use agent_filetree::config::Config;
     use agent_filetree::keymap::KeySequence;
     use agent_filetree::preview::PreviewKind;
     use agent_filetree::search::Syntax;
@@ -712,10 +726,6 @@ mod tests {
 
     fn press(code: KeyCode, modifiers: KeyModifiers) -> Event {
         Event::Key(KeyEvent::new(code, modifiers))
-    }
-
-    pub(super) fn keymap(text: &str) -> Keymap {
-        Keymap::load(&mut Config::new(text), &actions(), FEED_ONLY).unwrap()
     }
 
     fn sections(text: &str) -> Sections {
@@ -1453,18 +1463,7 @@ mod tests {
             ..MemFs::default()
         };
         let tree = Tree::new(Path::new("/"), SortOrder::default(), &fs).unwrap();
-        let mut app = App::new(
-            tree,
-            GlyphSet::Nerd,
-            Sections {
-                keymap: keymap(""),
-                feed: Feed::default(),
-                preview: agent_filetree::preview::Preview::default(),
-                editor: agent_filetree::launch::Editor::default(),
-                shimmer: Shimmer::default(),
-                auto_collapse: AutoCollapse::default(),
-            },
-        );
+        let mut app = App::new(tree, GlyphSet::Nerd, sections(""));
 
         feed(&mut app, "-", &fs);
 
@@ -1482,6 +1481,29 @@ mod tests {
 
         feed(&mut app, "-", &fs);
         assert!(!app.take_scan_requests().is_empty());
+    }
+
+    #[test]
+    fn scans_are_queued_only_when_the_config_allows_a_column_they_fill() {
+        let fs = test_fs::fixture_fs();
+
+        for (columns, keys, is_queued) in [
+            (r#"["modified", "git"]"#, "6jzo", false),
+            (r#"["size"]"#, "6jzo", true),
+            (r#"["lines"]"#, "6jzo", true),
+            // `I` hides the column, and its totals are still wanted for when it returns.
+            (r#"["size"]"#, "I6jzo", true),
+        ] {
+            let mut app = app_with_config(&format!("[tree]\ncolumns = {columns}\n"));
+
+            feed(&mut app, keys, &fs);
+
+            assert_eq!(
+                !app.take_scan_requests().is_empty(),
+                is_queued,
+                "{columns} {keys}"
+            );
+        }
     }
 
     #[test]
@@ -1874,6 +1896,27 @@ mod tests {
 
         let again = flow_for_event(&mut app, AppEvent::TerminalColours(colours), &fs);
         assert_eq!(again, Flow::Continue);
+    }
+
+    #[test]
+    fn a_palette_override_stays_in_the_band_through_new_colours() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app_with_config("[theme.palette]\ncyan = \"#8be9fd\"\n");
+
+        for (foreground, background) in [([0xf8; 3], [0x0b; 3]), ([0x1f; 3], [0xf7; 3])] {
+            let colours = TerminalColours {
+                foreground,
+                background,
+                slots: [[0x80; 3]; 16],
+            };
+            let mut overridden = colours;
+            overridden.slots[6] = [0x8b, 0xe9, 0xfd];
+
+            let flow = flow_for_event(&mut app, AppEvent::TerminalColours(colours), &fs);
+
+            assert_eq!(flow, Flow::Redraw);
+            assert_eq!(app.cursor_band(), Some(&CursorBand::new(&overridden)));
+        }
     }
 
     #[test]

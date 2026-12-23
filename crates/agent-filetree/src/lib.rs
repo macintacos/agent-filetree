@@ -31,7 +31,6 @@ pub mod preview;
 pub mod recent;
 pub mod rex;
 pub mod search;
-pub mod settings;
 pub mod shell;
 pub mod terminal_colours;
 pub mod theme;

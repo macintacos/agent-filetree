@@ -71,7 +71,9 @@ help = ["?"]
 quit = ["q", "<C-c>", "<C-x>d"]
 
 [theme]
-glyphs = "auto"
+glyphs = "nerd"
+
+[theme.palette]
 
 [tree]
 columns = ["size", "lines", "modified", "git"]
@@ -96,14 +98,12 @@ command = "nvim"
 
 ## Config keys
 
-The companion accepts and checks `theme.glyphs` and `tree.columns`, but nothing reads them
-yet, so they change nothing.
-
 | Key | Default | Values | Read by |
 | --- | --- | --- | --- |
 | `keymap.<action>` | each action's default keys | a list of key sequences | `src/keymap.rs` |
-| `theme.glyphs` | `"auto"` | `auto`, `nerd`, `plain`, `text` | nothing yet |
-| `tree.columns` | all four | any of `size`, `lines`, `modified`, `git` | nothing yet |
+| `theme.glyphs` | `"nerd"` | `nerd` (Nerd Font icons), `plain` (Unicode symbols, for a terminal without a Nerd Font), `text` (ASCII), `auto` (`text` when `TERM` is `dumb` or `linux` or the locale isn't UTF-8, otherwise `nerd`) | `src/theme.rs` |
+| `theme.palette.<colour>` | your terminal's own colour | `#` and six hex digits; `<colour>` is one of the 16 names in [Palette overrides](#palette-overrides) | `src/theme.rs` |
+| `tree.columns` | all four | a list of the columns the tree may show: any of `size`, `lines`, `modified`, `git`; `git` covers the git status and the `+n -n` counts of added and deleted lines; the order you list them in changes nothing; `[]` hides all four and leaves only the badges beside the name | `src/app/columns.rs` |
 | `feed.height` | `5` | a whole number of the feed's rows, its title rule included, at least 1 | `src/app/feed.rs` |
 | `shimmer.enabled` | `true` | `true`, `false` | `src/app/shimmer.rs` |
 | `auto_collapse.enabled` | `false` | `true`, `false` | `src/app/shimmer.rs` |
@@ -112,8 +112,59 @@ yet, so they change nothing.
 | `preview.diff_groups` | `"off"` | `off` (a folder's diff lists its files in path order), `kind` ([tests, builds and generated files](keys.md#the-preview) come after the rest) | `src/git_diff.rs` |
 | `editor.command` | `"nvim"` | a program's name or path, never blank, passed as one argument and never split, as `<command> [+<line>] <file>` in a Rex split; Rex starts it with your login shell's environment, so it must be on that `PATH`; put arguments in a wrapper script | `src/launch.rs` |
 
+`theme.glyphs = "nerd"`, the default, checks nothing about your terminal. If icons show as
+boxes or blanks, it has no Nerd Font: set `"plain"`. On a terminal without UTF-8, or where
+`TERM` is `dumb` or `linux`, set `"text"`, or `"auto"` to have the companion pick `text`
+there. `auto` can't detect a missing Nerd Font either.
+
 No config key picks the diff's pager. The preview uses the pager your git config names for
 `git diff`, such as delta, as [keys.md](keys.md#the-preview) describes.
+
+## Palette overrides
+
+The companion draws in your terminal's 16 ANSI colours, the slots numbered 0 to 15, so it
+follows your terminal's theme. `[theme.palette]` replaces any of them inside the companion
+and leaves the terminal itself alone:
+
+```toml
+[theme.palette]
+cyan = "#8be9fd"
+```
+
+A value is `#` and six hex digits, in either case. An override applies everywhere the
+companion draws that colour. In the table, a ripple is the light that crosses a row while
+the agent works on it, as [Shimmer and auto-collapse](#shimmer-and-auto-collapse)
+describes.
+
+| Key | ANSI slot | What the companion draws in it |
+| --- | --- | --- |
+| `black` | 0 | text on a marked row, on the footer's mark count, and on a row flashing for a denied edit |
+| `red` | 1 | deleted files and lines, errors, conflicts, broken links, and the fill of a denied edit's flash |
+| `green` | 2 | created, added and untracked files, and added lines |
+| `yellow` | 3 | edited, modified and renamed files, links that lead out of the root, warnings, and the branch row's changed count |
+| `blue` | 4 | read files |
+| `magenta` | 5 | the branch row's glyph and branch name |
+| `cyan` | 6 | the accent: running calls, keys in the `?` palette, the active region's border, instruction files, a marked row's fill, and a diff's hunk headers |
+| `white` | 7 | the glyph on a closed folder with a touched file inside |
+| `bright_black` | 8 | muted text: indent guides, sizes, line counts, ages, toggles that are off, ignored files, and the lock on a row under a guarded folder |
+| `bright_red` | 9 | the bright edges of a red ripple |
+| `bright_green` | 10 | the bright edges of a green ripple |
+| `bright_yellow` | 11 | the bright edges of a yellow ripple |
+| `bright_blue` | 12 | the bright edges of a blue ripple |
+| `bright_magenta` | 13 | guards: the lock on a guarded row, the guard count and guard notices |
+| `bright_cyan` | 14 | the bright edges of a cyan ripple |
+| `bright_white` | 15 | the brightest part of a ripple where it crosses the icon, and the bright edges of a ripple in your text colour |
+
+- Syntax highlighting in the preview uses these colours too, so it follows your overrides.
+  So does a diff pager's output in the 16 colours. A pager's 24-bit colours don't change,
+  and neither do its 256-colour ones (indexes 16–255).
+- You can't override the default text and background colours. Folder names and the
+  committed and pushed badges draw in the default text colour.
+- The companion adjusts a colour's contrast only on the cursor row and on the title row's
+  toggle under the pointer, and only when your terminal reports its colours. Elsewhere,
+  pick a colour that reads on your terminal's background. `black` must instead read on
+  `cyan` and `red`, which fill the rows it draws on.
+- `NO_COLOR` turns overrides off, along with every other colour.
 
 ## Key actions
 
@@ -140,7 +191,7 @@ default keys; [keys.md](keys.md) lists them under the `?` palette's groups:
 | `shell` | `t` | opens a shell in a Rex split below the companion, in the folder under the cursor; on a file or a link, in the folder holding it; outside Rex it does nothing and logs why |
 | `default_app` | `gx` | opens the node under the cursor with the system's default app: `open` on macOS, `xdg-open` on Linux |
 | `quick_look` | `<Space>` | shows the node under the cursor in Quick Look; macOS only |
-| `toggle_details` | `I` | shows or hides the tree's Size, Lines and Modified columns until the companion quits; they start shown, and a pane too narrow for them still leaves them out |
+| `toggle_details` | `I` | shows or hides whichever of the tree's Size, Lines and Modified columns `tree.columns` allows, until the companion quits; they start shown, and a pane too narrow for them still leaves them out |
 | `fold_close` | `zc` | collapses the folder under the cursor, or its parent folder and moves there |
 | `fold_open` | `zo` | expands the folder under the cursor |
 | `fold_toggle` | `za` | expands or collapses the folder under the cursor; on a file, as `zc` |

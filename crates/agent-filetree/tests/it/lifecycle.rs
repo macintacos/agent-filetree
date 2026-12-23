@@ -332,9 +332,10 @@ fn alucard_replies() -> String {
     )
 }
 
-/// Starts in a terminal that answers in Van Helsing's colours, and waits for their band.
-fn start_in_van_helsing() -> Companion {
-    let mut companion = Companion::start(&[], &[]);
+/// Starts with `env` in a terminal that answers in Van Helsing's colours, and waits for their
+/// band.
+fn start_in_van_helsing(env: &[(&str, &str)]) -> Companion {
+    let mut companion = Companion::start(&[], env);
 
     // Sent before the companion asks: a busy machine could miss its 200 ms limit otherwise.
     companion.press(van_helsing_replies().as_bytes());
@@ -355,12 +356,12 @@ fn gain_focus(companion: &mut Companion) {
 
 #[test]
 fn draws_the_cursor_band_from_the_terminals_colours() {
-    start_in_van_helsing();
+    start_in_van_helsing(&[]);
 }
 
 #[test]
 fn the_cursor_band_follows_a_theme_switch_on_focus() {
-    let mut companion = start_in_van_helsing();
+    let mut companion = start_in_van_helsing(&[]);
 
     gain_focus(&mut companion);
     companion.press(alucard_replies().as_bytes());
@@ -369,6 +370,30 @@ fn the_cursor_band_follows_a_theme_switch_on_focus() {
     companion.press(b"q");
     let status = companion.wait_for_exit(LIMIT);
     assert!(status.success(), "{status:?}");
+}
+
+#[test]
+fn a_palette_override_shows_on_the_cursor_row() {
+    let config_home = config_home("[theme.palette]\nbright_black = \"#f0e0d0\"\n");
+    let config_home = config_home.path().to_str().unwrap();
+
+    let mut companion = start_in_van_helsing(&[("XDG_CONFIG_HOME", config_home)]);
+
+    // The cursor row's column text, on the band.
+    companion.wait_for("38;2;240;224;208;48;2;35;36;38");
+}
+
+#[test]
+fn a_palette_override_survives_a_theme_switch() {
+    let config_home = config_home("[theme.palette]\nbright_black = \"#102030\"\n");
+    let config_home = config_home.path().to_str().unwrap();
+    let mut companion = start_in_van_helsing(&[("XDG_CONFIG_HOME", config_home)]);
+
+    gain_focus(&mut companion);
+    companion.press(alucard_replies().as_bytes());
+
+    // The cursor row's column text, on Alucard's band.
+    companion.wait_for("38;2;16;32;48;48;2;225;224;221");
 }
 
 #[test]
@@ -384,7 +409,7 @@ fn a_silent_start_gets_its_band_on_focus() {
 
 #[test]
 fn an_unanswered_re_read_keeps_the_band_and_the_next_key() {
-    let mut companion = start_in_van_helsing();
+    let mut companion = start_in_van_helsing(&[]);
 
     gain_focus(&mut companion);
     // Whatever the first frame still had to write came before the query, so it goes too.
@@ -464,14 +489,7 @@ fn no_color_leaves_the_terminal_unasked() {
 
 #[test]
 fn quits_on_a_remapped_quit_key() {
-    let config_home = tempfile::tempdir().unwrap();
-    let config_dir = config_home.path().join("agent-filetree");
-    fs::create_dir(&config_dir).unwrap();
-    fs::write(
-        config_dir.join("config.toml"),
-        "[keymap]\nquit = [\"x\"]\ntoggle_guard = []\n",
-    )
-    .unwrap();
+    let config_home = config_home("[keymap]\nquit = [\"x\"]\ntoggle_guard = []\n");
     let config_home = config_home.path().to_str().unwrap();
 
     assert_quits_and_restores(
@@ -480,6 +498,63 @@ fn quits_on_a_remapped_quit_key() {
             c.press(b"x");
         },
     );
+}
+
+/// An `XDG_CONFIG_HOME` whose config file holds `text`.
+fn config_home(text: &str) -> TempDir {
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join("agent-filetree");
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("config.toml"), text).unwrap();
+
+    home
+}
+
+/// The Nerd Font set's closed folder.
+const NERD_FOLDER: &str = "\u{e5ff}";
+/// The Plain set's closed folder.
+const PLAIN_FOLDER: &str = "\u{25b8}";
+
+/// Starts on `config` in a terminal that isn't `dumb` or `linux`, under the locale `lc_all`.
+fn start_with_locale(config: &str, lc_all: &str) -> Companion {
+    let config_home = config_home(config);
+    let mut companion = Companion::start(
+        &[],
+        &[
+            ("XDG_CONFIG_HOME", config_home.path().to_str().unwrap()),
+            ("TERM", "xterm-256color"),
+            ("LC_ALL", lc_all),
+        ],
+    );
+
+    // The config must outlive start-up, and the root file is drawn after the folder.
+    companion.wait_for(ROOT_FILE);
+    companion
+}
+
+#[test]
+fn draws_the_glyph_set_the_config_names() {
+    let mut companion = start_with_locale("[theme]\nglyphs = \"plain\"\n", "en_US.UTF-8");
+
+    let text = companion.text();
+    assert!(text.contains(PLAIN_FOLDER), "{text:?}");
+}
+
+#[test]
+fn draws_nerd_glyphs_with_nothing_set() {
+    let mut companion = Companion::start(&[], &[("TERM", "xterm-256color"), ("LC_ALL", "C")]);
+    companion.wait_for(ROOT_FILE);
+
+    let text = companion.text();
+    assert!(text.contains(NERD_FOLDER), "{text:?}");
+}
+
+#[test]
+fn auto_glyphs_follow_the_locale() {
+    let mut companion = start_with_locale("[theme]\nglyphs = \"auto\"\n", "C");
+
+    let text = companion.text();
+    assert!(!text.contains(NERD_FOLDER), "{text:?}");
 }
 
 #[test]

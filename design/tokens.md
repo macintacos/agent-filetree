@@ -15,6 +15,10 @@ cursor row's colours are an exception, worked out from the ones the terminal rep
 ([`exceptions.md`](exceptions.md)). `theme.rs` defines no hex value. `Color::Reset` is the
 terminal's default text colour.
 
+The user's `[theme.palette]` can replace a slot's colour. `SlotOverrides` holds the
+replacements. `App::band_for` applies them to the cursor band, and `ui::draw` applies them
+to everything else after every view has drawn, so tokens still name slots.
+
 - **Styles:** `ACCENT`, the one accent `Color`, and the `Style` consts that follow it
   through `BRANCH_DIRTY`. Each style names its role, such as `FOLDER`, `GHOST`, `MUTED`,
   `SEARCH_MATCH`, `DIFF_HUNK` and `GUARDED`.
@@ -57,8 +61,9 @@ links, the lock, the feed's outside glyph (`outside`), guides, the feed's rails,
 branch row's arrows, each badge, each activity kind and each state of the title row's
 toggles. Its `Toggles` struct holds the toggles' glyphs, with a `Switch` pairing the on
 and off glyphs of each toggle that has them; an off glyph takes `MUTED`. Three sets fill
-it: `NERD` for Nerd Font icons, `PLAIN` for Unicode symbols, and `TEXT` for ASCII.
-`GlyphSet::detect` picks one from the terminal's environment.
+it: `NERD` for Nerd Font icons, `PLAIN` for Unicode symbols, and `TEXT` for ASCII. The
+config's `[theme] glyphs` picks one, Nerd by default. Only its `auto` value runs
+`GlyphSet::detect`, which picks from the terminal's environment.
 
 ## Pending
 

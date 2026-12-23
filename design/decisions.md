@@ -6,6 +6,20 @@ people who maintain its design direction.*
 Each entry records one design pick: what was asked, what was compared, what won, and why.
 Add new entries at the top, dated.
 
+## 2026-12-23: Palette overrides by slot
+
+- **Asked:** what a `[theme.palette]` key names, and how an override reaches the screen
+  (EXC-2517). This was picked while planning the change, with no mockup.
+- **Compared:** keys by ANSI slot, such as `cyan` and `bright_black`; keys by role, such
+  as `accent` and `muted`; or setting the terminal's own palette with OSC 4, the escape
+  sequence that redefines a slot.
+- **Won:** keys by slot, under the 16 names terminal themes use. The companion redraws
+  each overridden slot after its views have drawn.
+- **Why:** every view already draws in a slot, so an override means "draw this slot as if
+  the terminal had this colour". Several roles share a slot today, so role keys would
+  first need about 20 style constants turned into runtime values. With OSC 4, a crash
+  would leave the user's shell recoloured.
+
 ## 2026-12-22: The feed's outside glyph
 
 - **Asked:** how a feed line shows that its edit names a file outside the session's

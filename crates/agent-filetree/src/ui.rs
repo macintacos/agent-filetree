@@ -27,8 +27,9 @@ use agent_filetree::keymap::Keymap;
 use agent_filetree::opencode::{ContextError, TESTED_VERSION};
 use agent_filetree::pane_paste::PasteError;
 use agent_filetree::preview::PreviewPosition;
-use agent_filetree::theme::{self, Glyphs};
+use agent_filetree::theme::{self, Glyphs, SlotOverrides};
 use ratatui::Frame;
+use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
@@ -54,6 +55,8 @@ use crate::ui::tree_view::TreeView;
 /// - The `?` palette, the `g/` palette or the jump picker, when open, over everything between the
 ///   branch row and the footer.
 /// - The hovered toggle's tip, over whatever is on the row under the title row.
+///
+/// `[theme.palette]` replaces its slots' colours last, so nothing drawn escapes it.
 ///
 /// Records the page sizes scrolling needs with `App::set_viewport`, `App::set_feed_viewport`,
 /// `App::set_preview_viewport`, `App::set_inspect_viewport`, `App::set_help_viewport`,
@@ -120,9 +123,23 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
 
     draw_palette(frame, app, body);
 
-    // Last, because outside a repo the tree or a palette has already drawn on this row.
+    // After the tree and the palettes, because outside a repo they have already drawn on this row.
     if let Some(row) = branch.rows().chain(body.rows()).next() {
         toggles::draw_tip(frame, app, row);
+    }
+
+    override_slots(frame.buffer_mut(), app.slot_overrides());
+}
+
+/// Swaps each overridden slot's colour for its override in every cell.
+fn override_slots(buf: &mut Buffer, overrides: &SlotOverrides) {
+    if overrides.is_empty() {
+        return;
+    }
+
+    for cell in &mut buf.content {
+        cell.fg = overrides.colour(cell.fg);
+        cell.bg = overrides.colour(cell.bg);
     }
 }
 
@@ -175,7 +192,7 @@ fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
             marks: app.marks(),
             repo: app.repo(),
             badges: app.shown_family().map(|family| &family.badges),
-            details: app.are_details_shown(),
+            columns: app.columns(),
             guards: app.guards(),
             flash: app.flashed(now),
             touches: app.touches(),
@@ -622,11 +639,9 @@ mod tests {
     use agent_filetree::git_status::{Branch, GitRead, Head, LineCounts, Repo};
     use agent_filetree::tree::GitStatus;
 
-    use agent_filetree::config::Config;
     use agent_filetree::grep::{Grepped, Hit, Hits, LIMIT, Progress, Tool};
-    use agent_filetree::keymap::{KeySequence, Keymap};
-    use agent_filetree::launch::Editor;
-    use agent_filetree::preview::{Preview, PreviewPosition};
+    use agent_filetree::keymap::KeySequence;
+    use agent_filetree::preview::PreviewPosition;
     use agent_filetree::recent::{Place, Ranking};
     use agent_filetree::theme::{CursorBand, GlyphSet, TerminalColours};
     use agent_filetree::tree::{SortOrder, Tree};
@@ -659,8 +674,7 @@ mod tests {
     use agent_filetree_core::GuardPath;
 
     use crate::app::{
-        App, AppEvent, AutoCollapse, FEED_ONLY, Feed, Flow, Notice, Sections, Shimmer, Toggle,
-        actions, flow_for_event, flow_for_input, flow_for_mouse,
+        App, AppEvent, Flow, Notice, Toggle, flow_for_event, flow_for_input, flow_for_mouse,
     };
     use crate::test_fs::{self, MemFs};
 
@@ -685,19 +699,7 @@ mod tests {
     }
 
     pub(super) fn app_with_glyphs(tree: Tree, glyphs: GlyphSet, text: &str) -> App {
-        let keymap = Keymap::load(&mut Config::new(text), &actions(), FEED_ONLY).unwrap();
-        App::new(
-            tree,
-            glyphs,
-            Sections {
-                keymap,
-                feed: Feed::default(),
-                preview: Preview::default(),
-                editor: Editor::default(),
-                shimmer: Shimmer::default(),
-                auto_collapse: AutoCollapse::default(),
-            },
-        )
+        App::new(tree, glyphs, crate::load_config(text).unwrap())
     }
 
     /// The cursor band on Van Helsing, a dark theme.
@@ -1408,6 +1410,26 @@ mod tests {
     }
 
     #[test]
+    fn i_never_restores_a_column_the_config_leaves_out() {
+        let mut app = app_with_config(
+            test_fs::fixture(),
+            "[tree]\ncolumns = [\"size\", \"git\"]\n",
+        );
+        let shows_details = |row: &str| ["5.1K", "2y"].map(|detail| row.contains(detail));
+
+        for (keys, expected) in [
+            ("", [true, false]),
+            ("I", [false, false]),
+            ("I", [true, false]),
+        ] {
+            press(&mut app, keys);
+
+            let row = readme_row(&mut app);
+            assert_eq!(shows_details(&row), expected, "after {keys:?}: {row:?}");
+        }
+    }
+
+    #[test]
     fn badges_switch_with_focus_and_come_back() {
         let mut app = app(test_fs::fixture());
         let follow = |app: &mut App, followed| {
@@ -1741,6 +1763,41 @@ mod tests {
             .filter(|&x| band_rows(&terminal, x).contains(&0))
             .collect();
         assert_eq!(on_band, [18, 19]);
+    }
+
+    /// How many cells of `terminal` draw their text or their fill in `colour`.
+    fn cells_in(terminal: &Terminal<TestBackend>, colour: Color) -> usize {
+        let cells = terminal.backend().buffer().content();
+        cells
+            .iter()
+            .filter(|cell| cell.fg == colour || cell.bg == colour)
+            .count()
+    }
+
+    #[test]
+    fn a_palette_override_replaces_its_slot_in_every_cell() {
+        let palette_config = "[theme.palette]\ncyan = \"#010203\"\nbright_black = \"#040506\"\n";
+        let slots = [Color::Cyan, Color::DarkGray];
+        let overrides = [Color::Rgb(1, 2, 3), Color::Rgb(4, 5, 6)];
+
+        // A marked row's fill is cyan, and so are the keys in the `?` palette.
+        for keys in ["v", "?"] {
+            for (config, drawn, absent) in
+                [("", slots, overrides), (palette_config, overrides, slots)]
+            {
+                let mut app = app_with_config(test_fs::fixture(), config);
+                press(&mut app, keys);
+
+                let terminal = render_at(&mut app, 84);
+
+                for colour in drawn {
+                    assert!(cells_in(&terminal, colour) > 0, "{keys}: no {colour:?}");
+                }
+                for colour in absent {
+                    assert_eq!(cells_in(&terminal, colour), 0, "{keys}: {colour:?}");
+                }
+            }
+        }
     }
 
     #[test]

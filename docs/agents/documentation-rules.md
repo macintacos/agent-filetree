@@ -174,8 +174,7 @@ and a path is reported under the first entry it matches. It gates:
 
 - CLI flags: `crates/agent-filetree/src/cli.rs`
 - config keys and defaults: `crates/agent-filetree/src/config.rs`,
-  `crates/agent-filetree/src/settings.rs`, `crates/agent-filetree/src/launch.rs`,
-  `crates/agent-filetree/src/preview.rs`
+  `crates/agent-filetree/src/launch.rs`, `crates/agent-filetree/src/preview.rs`
 - the OpenCode plugins, `/filetree`, its keybind, plugin options and the guard file
   format: `plugins/opencode/*/*.ts`, `crates/core/src/guard.rs`
 - the Claude Code plugin, `/filetree`, its options, its hooks, its Focus mod and its
