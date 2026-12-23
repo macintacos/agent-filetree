@@ -259,7 +259,7 @@ Its folder and the calls on it come next. A pane of 16 rows or fewer shows only 
 header.
 
 - The Move keys move the page's cursor and scroll it. The footer gives the line it is on,
-  and `e` edits the file there.
+  as in `line 8`, and `e` edits the file there.
 - `]c` and `[c` go to the next and previous change, then on to the next and previous
   changed file. In a diff the pager draws they go from file to file.
 - `w` and `b` go to the next and previous changed file. The page's last row names the next
@@ -685,9 +685,12 @@ The footer is the companion's last row. From left to right:
 
 - `?`, which opens [the keys sheet](#the-keys-sheet) on a click, or in its place a
   [search you kept](#search-prompt).
+- Over a page, the line its cursor is on, then what the page is short of, such as
+  `first 1 MiB of 1.0M`.
 - How many files are `marked`, `in context`, written `outside` the project and `guarded`,
   each only when there are any. A narrow pane drops whole counts from the right.
-- The corner.
+- The corner, which says the same over a page as over the tree. When its words leave the
+  page's line no room, the line goes.
 
 A message about the key you pressed takes the row up to the corner's icon until your next
 key press, click or wheel turn. It is red when the key could not do what you asked. The
@@ -707,7 +710,7 @@ the agent is doing:
 | the connection to OpenCode's service broke | `reconnecting to OpenCode` |
 | a guard denied an edit in the agent's current turn | `Cargo.lock · guarded` |
 | a call failed in the last 5 seconds, or the agent's last call did | `cargo test · exit 101` |
-| the cursor is yours and a call runs on a file off screen; a click on the words, or `f`, [goes there](#following-the-agents-files) | `↑ ✎ session.rs  f` |
+| the cursor is yours and a call runs on a file off screen; a click on the words, or `f`, [goes there](#following-the-agents-files) | `↑ ✎ session.rs  f`, or `✎ session.rs  f` over another file's page |
 | a command has run for 2 seconds or longer; `2 subagents` counts those at work | `cargo nextest run · 14s · 2 subagents` |
 | the agent made a call in the last 10 seconds | the icon alone, in cyan |
 | the agent's turn has ended and it changed files, until your next key or click or its next call; a click on the words, or `w`, goes to the next of them | `4 files changed  w` |

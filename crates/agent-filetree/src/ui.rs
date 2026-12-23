@@ -574,7 +574,7 @@ pub(crate) mod tests {
     }
 
     /// Lands a diff of `count` lines, `line 1` on, for the view that waits on one.
-    fn land_diff(app: &mut App, count: usize) {
+    pub(super) fn land_diff(app: &mut App, count: usize) {
         let job = app.take_preview_request().expect("a request");
         let lines = (1..=count).map(|n| PatchLine {
             kind: LineKind::Added,

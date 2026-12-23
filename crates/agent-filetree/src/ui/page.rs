@@ -238,34 +238,31 @@ fn draw_frame(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
     if let Some(mark) = mark {
         block = block.title(mark.right_aligned());
     }
-    if let Some(status) = status(app).into_iter().next() {
+    let status: Vec<String> = shortfalls(app).into_iter().chain(line(app)).collect();
+    if !status.is_empty() {
+        let status = status.join(&format!(" {} ", glyphs.separator));
         let status = Line::styled(format!(" {status} "), ink(Ink::Quiet));
         block = block.title_bottom(status.right_aligned());
     }
     frame.render_widget(block, area);
 }
 
-/// What the page says of itself, longest first: what its content is short of, then the number of
-/// the cursor's line. A frame says it on its bottom border, and the footer for a page over the pane.
-pub(super) fn status(app: &App) -> Vec<String> {
+/// `line 8`, where the cursor of a page with the keys is. A frame says it on its bottom border, and
+/// the footer for a page over the pane.
+pub(super) fn line(app: &App) -> Option<String> {
+    let line = app.page_line().filter(|_| app.is_page_open())?;
+    Some(format!("line {line}"))
+}
+
+/// What the page's content is short of, said beside its line.
+pub(super) fn shortfalls(app: &App) -> Vec<String> {
     let content = match app.inspect_diff() {
         Some(DiffBody::Loaded(content)) => Some(content),
         Some(_) => None,
         None => app.preview_content(),
     };
-    let line = app
-        .page_line()
-        .filter(|_| app.is_page_open())
-        .map(|line| format!("line {line}"));
-    let notes = content.map_or_default(notes);
-    let whole: Vec<String> = notes.into_iter().chain(line.clone()).collect();
 
-    let whole = whole.join(&format!(" {} ", app.glyphs().separator));
-    [Some(whole), line]
-        .into_iter()
-        .flatten()
-        .filter(|status| !status.is_empty())
-        .collect()
+    content.map_or_default(notes)
 }
 
 /// Draws the rows of the page in `body` from its first shown, with the cursor's row on its ground,
@@ -728,9 +725,9 @@ mod tests {
             height: 3024,
         });
         for (content, width, expected) in [
-            (start(), 48, "first 1 MiB of 1.0M - line 2"),
-            (start(), 28, "line 2"),
-            (picture, 48, "4032×3024"),
+            (start(), 48, "?  line 2 - first 1 MiB of 1.0M  "),
+            (start(), 28, "?  line 2   "),
+            (picture, 48, "?  4032×3024   "),
         ] {
             let mut app = typed("7j<CR>");
             land(&mut app, content);
@@ -740,7 +737,7 @@ mod tests {
             let terminal = render_sized(&mut app, width, 20);
 
             let footer = row_text(&terminal, 19);
-            assert!(footer.ends_with(expected), "{footer}");
+            assert!(footer.starts_with(expected), "{footer}");
         }
     }
 

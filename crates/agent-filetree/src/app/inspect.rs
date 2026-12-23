@@ -80,6 +80,15 @@ impl App {
         shown_paths(line, self.root()).next().map(PathBuf::as_path)
     }
 
+    /// The file or folder the page that shows is about.
+    pub(super) fn page_path(&self) -> Option<&Path> {
+        if self.inspected().is_some() {
+            self.inspected_path()
+        } else {
+            self.preview_path()
+        }
+    }
+
     /// Lays inspect's page out in a body `width` columns wide and `height` rows tall, the call's
     /// fields taking `fields` rows.
     pub fn lay_out_inspect(&mut self, width: u16, height: usize, fields: usize) {
