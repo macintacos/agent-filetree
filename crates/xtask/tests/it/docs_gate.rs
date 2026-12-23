@@ -201,6 +201,10 @@ fn each_surface_claims_its_paths() {
             "crates/agent-filetree/src/ui/preview_view.rs",
             "the preview's diff",
         ),
+        (
+            "crates/agent-filetree/src/git_diff.rs",
+            "the preview's diff",
+        ),
     ];
 
     for (path, want) in cases {

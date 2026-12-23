@@ -389,6 +389,8 @@ position = "below"
   after the agent's last call below a folder ends before auto-collapse closes it.
 - [`preview.position`](docs/config.md#config-keys) (default `"auto"`): put the preview
   beside the tree or below it.
+- [`preview.diff_groups`](docs/config.md#config-keys) (default `"off"`): list a folder's
+  diff in path order, or with tests, builds and generated files last.
 - [`editor.command`](docs/config.md#config-keys) (default `"nvim"`): the editor `e` opens.
 
 [docs/config.md](docs/config.md) is the full reference.

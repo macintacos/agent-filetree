@@ -153,6 +153,18 @@ escape sequence, such as a hyperlink. While a slow pager runs, the preview shows
 such as `delta…`, until the diff appears. The preview shows the first 1 MiB of a diff and
 of the pager's output.
 
+A folder's diff lists its changed files in path order. Set
+[`preview.diff_groups`](config.md#config-keys) to `"kind"` to put tests, builds and
+generated files last, whether the pager or the companion draws the diff. A diff over 1 MiB
+then loses those files first. The files that go last are:
+
+- Any file under a folder named `test`, `tests`, `__tests__`, `__snapshots__`, `dist`,
+  `build` or `out`, at any depth in the repo.
+- Files ending in `.lock` or `.snap`.
+- `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `bun.lockb` and `go.sum`.
+- Files with `.min.`, `.test.` or `_test.` in their name, such as `app.min.js`,
+  `app.test.ts` and `store_test.go`.
+
 While the preview is the active region, the Move actions move its cursor and scroll it.
 `h` returns to the tree, as `<Tab>` does. Even then, `n`, `N`, and `<CR>` in the `/`
 prompt move the tree cursor, and the preview follows it.
