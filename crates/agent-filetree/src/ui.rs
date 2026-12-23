@@ -1440,6 +1440,30 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_corner_is_round_only_where_a_ground_ends() {
+        for (width, keys) in ["", "jm", "Gm", "vjvjvj2km", "?", "A<C-w>j"]
+            .into_iter()
+            .flat_map(|keys| [34, 90].map(|width| (width, keys)))
+        {
+            let mut app = app_with_glyphs(test_fs::fixture(), GlyphSet::Plain, "");
+            app.set_shades(&van_helsing_shades());
+            render_pane(&mut app, width, 24);
+            press(&mut app, keys);
+
+            let terminal = render_pane(&mut app, width, 24);
+
+            let buffer = terminal.backend().buffer();
+            assert!(!app.rounded().is_empty(), "{keys} at {width}");
+            for cells in app.rounded().iter().map(|ground| ground.cells) {
+                for y in [cells.y, cells.bottom() - 1] {
+                    let ends = [cells.x - 1, cells.right()].map(|x| buffer[(x, y)].symbol());
+                    assert_eq!(ends, ["▐", "▌"], "{keys} at {width}: {cells:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_pages_cursor_is_cut_from_its_own_lines_tint() {
         let mut app = app_with_an_edit("d");
         land_diff(&mut app, 3);

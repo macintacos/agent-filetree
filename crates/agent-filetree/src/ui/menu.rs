@@ -18,8 +18,9 @@ const PADDING: u16 = 2;
 /// and places a target on each item.
 pub(super) fn draw(frame: &mut Frame, app: &mut App, row: u16, within: Rect) {
     let Some(menu) = app.menu() else { return };
+    let row_width = within.width;
     let within = Rect {
-        width: within.width.min(MAX_WIDTH),
+        width: row_width.min(MAX_WIDTH),
         ..within
     };
     let area = place(within, row, saturate(menu.items().len()));
@@ -70,14 +71,15 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, row: u16, within: Rect) {
     }
 
     ground::draw_ends(frame, app, area);
-    ground::round_card(
-        app,
-        area.union(Rect {
+    // Of two widths, the row and the menu are each round on their own.
+    if area.width == row_width {
+        let row = Rect {
             y: row,
             height: 1,
             ..area
-        }),
-    );
+        };
+        ground::round_card(app, area.union(row));
+    }
     app.cover_targets(area);
     for (cells, target) in drawn {
         app.place_target(cells, target);
