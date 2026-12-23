@@ -460,6 +460,8 @@ mod tests {
     use std::path::PathBuf;
     use std::process::Command;
     use std::sync::Arc;
+    use std::thread;
+    use std::time::{Duration, Instant};
 
     use agent_filetree::preview::{Content, Outcome, PreviewDone, PreviewKind};
     use agent_filetree::search::Found;
@@ -665,6 +667,11 @@ mod tests {
 
         drop(pty.master);
 
-        assert!(hung_up(&pty.slave));
+        // A child another test spawned meanwhile may hold a copy of the master until it exits.
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !hung_up(&pty.slave) {
+            assert!(Instant::now() < deadline, "the terminal never hung up");
+            thread::sleep(Duration::from_millis(10));
+        }
     }
 }
