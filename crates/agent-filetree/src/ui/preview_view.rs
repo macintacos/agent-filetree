@@ -46,15 +46,16 @@ pub fn body(area: Rect) -> Rect {
 impl Widget for PreviewView<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
         let quiet = Style::new().fg(self.shades.ink(Ink::Quiet));
-        let border = if self.cursor.is_some() {
-            theme::ACTIVE_BORDER
+        let (border, name) = if self.cursor.is_some() {
+            (theme::ACTIVE_BORDER, theme::ACTIVE_BORDER)
         } else {
-            Style::new().fg(self.shades.ink(Ink::Faint))
+            let ink = |ink| Style::new().fg(self.shades.ink(ink));
+            (ink(Ink::Faint), ink(Ink::Rest))
         };
         let mut block = Block::bordered()
             .border_set(self.glyphs.border)
             .border_style(border)
-            .title(format!(" {} ", self.name));
+            .title(Line::styled(format!(" {} ", self.name), name));
         if self.kind == PreviewKind::Diff {
             block =
                 block.title(Line::styled(" diff ", Style::new().fg(theme::ACCENT)).right_aligned());
@@ -611,6 +612,7 @@ mod tests {
 
         let (file, notice) = (file.backend().buffer(), notice.backend().buffer());
         assert_eq!(file[(0, 0)].fg, shades.ink(Ink::Faint), "border");
+        assert_eq!(file[(2, 0)].fg, shades.ink(Ink::Rest), "name");
         assert_eq!(file[(3, 1)].fg, shades.ink(Ink::Quiet), "line number");
         assert_eq!(notice[(1, 1)].fg, shades.ink(Ink::Quiet), "notice");
     }
