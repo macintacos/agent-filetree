@@ -367,14 +367,14 @@ fn replied(root: &Info, replies: &[Reply]) -> Vec<Replied> {
         .canonicalize()
         .unwrap_or_else(|_| directory.to_path_buf());
 
-    let mut found = 0;
+    let mut references_found = 0;
     let mut named = Vec::new();
     for reply in replies {
-        if found >= REFERENCE_CAP {
+        if references_found >= REFERENCE_CAP {
             break;
         }
         if let Some(one) = reply.replied(&directory, Path::is_file) {
-            found += one.references.len();
+            references_found += one.references.len();
             named.push(one);
         }
     }

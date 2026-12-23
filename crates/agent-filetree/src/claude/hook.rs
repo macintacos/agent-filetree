@@ -53,8 +53,10 @@ pub struct Payload {
 
 /// Reads any value but a string as absent, so one of another shape doesn't fail the payload and
 /// lose its turn end.
-fn text_if_string<'de, D: Deserializer<'de>>(value: D) -> Result<Option<Unlogged>, D::Error> {
-    Ok(match Value::deserialize(value)? {
+fn text_if_string<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Unlogged>, D::Error> {
+    Ok(match Value::deserialize(deserializer)? {
         Value::String(text) => Some(text.into()),
         _ => None,
     })

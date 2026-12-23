@@ -36,10 +36,10 @@ impl App {
             return;
         }
 
-        let mut first = None;
+        let mut first_revealed = None;
         for path in &prompted.paths {
             match self.tree.reveal(path, fs) {
-                Ok(Some(_)) => first = first.or_else(|| self.tree.find(path)),
+                Ok(Some(_)) => first_revealed = first_revealed.or_else(|| self.tree.find(path)),
                 Ok(None) => {}
                 Err(error) => {
                     tracing::warn!(path = %path.display(), %error, "listing a folder failed");
@@ -48,8 +48,8 @@ impl App {
         }
 
         // A path the tree can't show may still have opened folders above it.
-        self.refresh_rows(first.or(self.cursor_node()));
-        if first.is_some() {
+        self.refresh_rows(first_revealed.or(self.cursor_node()));
+        if first_revealed.is_some() {
             self.note_user_move(now);
         }
     }

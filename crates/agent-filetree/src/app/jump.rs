@@ -709,7 +709,7 @@ mod tests {
     }
 
     /// An app showing `ses_a`, whose agent named `lines` in one reply.
-    fn app_told(lines: &[(&str, usize)], fs: &MemFs) -> App {
+    fn app_with_named_lines(lines: &[(&str, usize)], fs: &MemFs) -> App {
         let mut app = app_in(ROOT, fs);
         let replied = Replied {
             at: 1,
@@ -737,7 +737,7 @@ mod tests {
     #[test]
     fn gr_lists_the_named_lines_by_their_path_under_the_root() {
         let fs = elsewhere_fs();
-        let mut app = app_told(&[(LIB, 12), (NOTES, 3)], &fs);
+        let mut app = app_with_named_lines(&[(LIB, 12), (NOTES, 3)], &fs);
 
         let flow = feed(&mut app, "gr", &fs);
 
@@ -754,7 +754,7 @@ mod tests {
     #[test]
     fn typing_filters_the_references_by_path_and_line() {
         let fs = elsewhere_fs();
-        let mut app = app_told(&[(LIB, 12), (LIB, 345), (NOTES, 3)], &fs);
+        let mut app = app_with_named_lines(&[(LIB, 12), (LIB, 345), (NOTES, 3)], &fs);
 
         for (filter, found) in [("lib", 2), (":34", 1), ("rs:12", 1), ("notes.md:3", 1)] {
             feed(&mut app, &format!("gr{filter}"), &fs);
@@ -768,7 +768,7 @@ mod tests {
         let fs = test_fs::fixture_fs();
         // Folders closed, from the tree, the feed, inspect and the preview.
         for keys in ["zM", "zM<C-w>j", "zM<C-w>j<Space>", "zMP<Tab>"] {
-            let mut app = app_told(&[(LIB, 12)], &fs);
+            let mut app = app_with_named_lines(&[(LIB, 12)], &fs);
             fold(&mut app, edit("1", LIB, Phase::Succeeded), &fs);
             feed(&mut app, keys, &fs);
 
@@ -788,7 +788,7 @@ mod tests {
     #[test]
     fn enter_on_a_reference_outside_the_root_re_roots_at_its_folder() {
         let fs = elsewhere_fs();
-        let mut app = app_told(&[(NOTES, 3)], &fs);
+        let mut app = app_with_named_lines(&[(NOTES, 3)], &fs);
 
         feed(&mut app, "gr<CR>", &fs);
 
@@ -802,7 +802,7 @@ mod tests {
     fn enter_on_a_reference_to_a_deleted_file_keeps_the_root() {
         let fs = test_fs::fixture_fs();
         let gone = format!("{ROOT}/crates/gone.rs");
-        let mut app = app_told(&[(&gone, 3)], &fs);
+        let mut app = app_with_named_lines(&[(&gone, 3)], &fs);
         feed(&mut app, "3j", &fs);
         let cursor = cursor_path(&app);
 
@@ -818,7 +818,7 @@ mod tests {
     fn enter_on_a_reference_to_a_file_gone_from_a_closed_folder_shows_what_the_folder_holds() {
         let fs = test_fs::fixture_fs();
         let gone = format!("{ROOT}/docs/gone.md");
-        let mut app = app_told(&[(&gone, 3)], &fs);
+        let mut app = app_with_named_lines(&[(&gone, 3)], &fs);
         feed(&mut app, "G", &fs);
         let cursor = cursor_path(&app);
 
@@ -838,7 +838,7 @@ mod tests {
     fn enter_on_a_reference_whose_folder_is_gone_keeps_the_tree() {
         let mut fs = test_fs::fixture_fs();
         fs.links.insert("/gone".into(), None);
-        let mut app = app_told(&[("/gone/a.md", 3)], &fs);
+        let mut app = app_with_named_lines(&[("/gone/a.md", 3)], &fs);
 
         feed(&mut app, "gr<CR>", &fs);
 

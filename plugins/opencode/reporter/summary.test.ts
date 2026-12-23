@@ -193,10 +193,10 @@ describe("claimSummary", () => {
     emit("session.step.ended", { sessionID: "ses_root", files: ["d.rs"] });
 
     expect(await rows()).toEqual(showing("4 files touched"));
-    const first = { type: "assistant", order: "desc", limit: 50 } as const;
+    const firstPageQuery = { type: "assistant", order: "desc", limit: 50 } as const;
     expect(requests).toHaveLength(3);
-    expect(requests).toContainEqual({ sessionID: "ses_root", ...first });
-    expect(requests).toContainEqual({ sessionID: "ses_child", ...first });
+    expect(requests).toContainEqual({ sessionID: "ses_root", ...firstPageQuery });
+    expect(requests).toContainEqual({ sessionID: "ses_child", ...firstPageQuery });
     // A later page sends the cursor in place of the order.
     expect(requests).toContainEqual({
       sessionID: "ses_root",
@@ -263,23 +263,23 @@ describe("claimSummary", () => {
 
   test("its undo function cancels the history reads in progress", async () => {
     const cancelled: string[] = [];
-    const root = Promise.withResolvers<Page>();
-    const child = Promise.withResolvers<Page>();
+    const rootPage = Promise.withResolvers<Page>();
+    const childPage = Promise.withResolvers<Page>();
     const { ctx, claims, requests, toasts } = fakeContext(
       async ({ sessionID, cursor }, options) => {
         if (cursor) return emptyPage;
         options?.signal?.addEventListener("abort", () => {
           cancelled.push(sessionID);
           // The root's page is already on its way, so it arrives despite the abort.
-          if (sessionID === "ses_child") child.reject(options.signal?.reason);
+          if (sessionID === "ses_child") childPage.reject(options.signal?.reason);
         });
-        return sessionID === "ses_root" ? root.promise : child.promise;
+        return sessionID === "ses_root" ? rootPage.promise : childPage.promise;
       },
     );
     const undo = claimSummary(ctx);
     const { rows } = await sidebar(claims);
     undo();
-    root.resolve(pageOf(["a.rs"], "page-2"));
+    rootPage.resolve(pageOf(["a.rs"], "page-2"));
 
     expect(await rows()).toEqual(showingNothing);
     expect(cancelled.toSorted()).toEqual(["ses_child", "ses_root"]);
@@ -303,7 +303,10 @@ describe("the reporter's setup", () => {
     pane: string | undefined,
     state = mkdtempSync(join(tmpdir(), "aft-")),
   ) {
-    const before = { REX_BLOCK: process.env.REX_BLOCK, XDG_STATE_HOME: process.env.XDG_STATE_HOME };
+    const previousEnv = {
+      REX_BLOCK: process.env.REX_BLOCK,
+      XDG_STATE_HOME: process.env.XDG_STATE_HOME,
+    };
     const setEnv = (values: Record<string, string | undefined>) => {
       for (const [name, value] of Object.entries(values)) {
         if (value === undefined) delete process.env[name];
@@ -316,7 +319,7 @@ describe("the reporter's setup", () => {
     try {
       return { state, undo: await reporter.setup(ctx) };
     } finally {
-      setEnv(before);
+      setEnv(previousEnv);
     }
   }
 
