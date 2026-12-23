@@ -127,8 +127,8 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
         draw_tree(frame, app, rows, now);
     }
     draw_feed(frame, app, feed, now);
-    if let Some(look) = look.filter(|_| app.is_look_open()) {
-        look::draw_line(frame, app, look.line);
+    if let Some(look) = look {
+        look::draw_beside(frame, app, look);
     }
 
     footer::draw(frame, app, footer, now);

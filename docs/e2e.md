@@ -289,7 +289,7 @@ command." Look for:
 
 1. On src/main.rs, press `<Space>`. Look for: the companion filling the window, the tree
    where it was, and src/main.rs beside it. Move the cursor. Look for: the other file.
-   Press `<Space>`. Look for: every pane back as it was.
+   Press `<Space>`. Look for: every pane back as it was, and the file in view until then.
 2. On README.md, press `l` twice. Look for: a sign like a full-screen button at the end of
    the peek's last row, then of the page's header. Move down a few lines and press `l`.
    Look for: the companion filling the window, the keys on the page, on the same line, and

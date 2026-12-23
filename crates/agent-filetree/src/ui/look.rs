@@ -7,19 +7,37 @@ use agent_filetree::keymap::{Action, Keymap};
 use agent_filetree::rex::{AgentState, AgentStatus};
 use agent_filetree::theme::{self, Glyphs, Ink, Shades};
 use ratatui::Frame;
+use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Margin, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use super::{MARGIN, cut_end, printable, saturate};
-use crate::app::{App, GO_TO_AGENT, LOOK, Target};
+use crate::app::{App, GO_TO_AGENT, LOOK, LookAreas, Target};
 
 /// The blank cells before each key.
 const HINT_GAP: u16 = 2;
 
+/// Finishes what a look shows beside the tree with its line, and keeps it. Once the look is closed, it
+/// shows on until the pane narrows, so nothing blank flashes up between the file and the agent's pane.
+pub(super) fn draw_beside(frame: &mut Frame, app: &mut App, look: LookAreas) {
+    let area = look.beside();
+    if app.is_look_open() {
+        draw_line(frame, app, look.line);
+
+        let mut beside = Buffer::empty(area);
+        for at in area.positions() {
+            beside[at] = frame.buffer_mut()[at].clone();
+        }
+        app.keep_look(beside);
+    } else if let Some(beside) = app.kept_look(area) {
+        frame.buffer_mut().merge(beside);
+    }
+}
+
 /// Draws the agent's status at the left of `area` and the keys at its right, each a target the
 /// pointer can press; the status is cut to keep the keys.
-pub(super) fn draw_line(frame: &mut Frame, app: &mut App, area: Rect) {
+fn draw_line(frame: &mut Frame, app: &mut App, area: Rect) {
     let shades = app.shades();
     // Lines the text up with what the frame above holds.
     let mut rest = area.inner(Margin::new(1, 0)).inner(MARGIN);
@@ -159,6 +177,7 @@ mod tests {
     use crossterm::event::{Event, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+    use ratatui::buffer::Cell;
     use ratatui::style::{Color, Modifier};
 
     use crate::app::mouse::tests::{click_at, move_to};
@@ -236,6 +255,75 @@ mod tests {
             }
         }
         insta::assert_snapshot!(looking.backend());
+    }
+
+    /// The rows of the file's part of `terminal`, in a window of 113 columns.
+    fn beside(terminal: &Terminal<TestBackend>) -> Vec<Vec<Cell>> {
+        let buffer = terminal.backend().buffer();
+        let cells = |y| (0..113 - PANE).map(move |x| buffer[(x, y)].clone());
+        (0..16).map(|y| cells(y).collect()).collect()
+    }
+
+    #[test]
+    fn the_file_stays_beside_the_tree_until_the_pane_narrows() {
+        for keys in ["G", "Gl", "G<CR>"] {
+            let mut app = app_with_config(test_fs::fixture(), "");
+            press(&mut app, keys);
+            render_pane(&mut app, PANE, 16);
+            locate(&mut app);
+            let before = render_pane(&mut app, PANE, 16);
+            look_with(&mut app, "<Space>");
+            says(&mut app, AgentState::Working, Some("Reading lib.rs"));
+            let looking = render_pane(&mut app, 113, 16);
+
+            press(&mut app, "<Space>");
+            let closed = render_pane(&mut app, 113, 16);
+            press(&mut app, "?");
+            let typed = render_pane(&mut app, 113, 16);
+            press(&mut app, "<Esc>");
+
+            assert_eq!(beside(&closed), beside(&looking), "{keys}");
+            assert_eq!(beside(&typed), beside(&looking), "{keys}");
+            let tree = |terminal: &Terminal<TestBackend>, from| {
+                let row = row_text(terminal, 0);
+                row.chars().skip(from).collect::<String>()
+            };
+            assert_eq!(
+                tree(&closed, 113 - usize::from(PANE)),
+                tree(&before, 0),
+                "{keys}"
+            );
+            assert_eq!(resize(&mut app, PANE).backend(), before.backend(), "{keys}");
+        }
+    }
+
+    #[test]
+    fn a_window_resized_before_the_pane_narrows_drops_the_file() {
+        for (width, height) in [(113, 12), (113, 20), (120, 16)] {
+            let mut app = looking_app();
+            press(&mut app, "<Space>");
+
+            let terminal = render_pane(&mut app, width, height);
+
+            let buffer = terminal.backend().buffer();
+            assert_eq!((buffer.area.width, buffer.area.height), (width, height));
+            assert_eq!(buffer[(0, 0)].symbol(), " ", "{width} by {height}");
+        }
+    }
+
+    #[test]
+    fn a_look_called_off_as_it_opens_shows_no_earlier_file() {
+        let mut app = looking_app();
+        press(&mut app, "<Space>");
+        resize(&mut app, PANE);
+
+        press(&mut app, "<Space>");
+        locate(&mut app);
+        press(&mut app, "<Space>");
+        let called_off = resize(&mut app, 113);
+
+        let is_blank = |cell: &Cell| cell.symbol() == " ";
+        assert!(beside(&called_off).iter().flatten().all(is_blank));
     }
 
     #[test]

@@ -27,6 +27,10 @@ const LEAVE_ALTERNATE_SCREEN: &str = "\x1b[?1049l";
 const DISABLE_MOUSE: &str = "\x1b[?1000l";
 const ENABLE_FOCUS: &str = "\x1b[?1004h";
 const DISABLE_FOCUS: &str = "\x1b[?1004l";
+/// What holds the terminal's picture until the frame is whole, and what shows it.
+const HOLD: &str = "\x1b[?2026h";
+const SHOW: &str = "\x1b[?2026l";
+const WIPE: &str = "\x1b[2J";
 /// The header shows the root directory's name once the first frame is drawn.
 const ROOT_NAME: &str = "tree-root";
 /// A file in the root, which the tree lists.
@@ -333,6 +337,22 @@ fn the_pane_is_titled_with_the_projects_name_until_it_quits() {
         text.rfind(&title("")) > text.rfind(&title(ROOT_NAME)),
         "{text:?}"
     );
+}
+
+#[test]
+fn a_new_size_never_shows_the_wiped_screen() {
+    let mut companion = Companion::start(&[], &[]);
+    companion.wait_for(ROOT_FILE);
+    companion.text();
+    companion.output.clear();
+
+    companion.resize(60);
+    companion.wait_for(ROOT_FILE);
+
+    let text = companion.text();
+    let frame = text.split(SHOW).find(|frame| frame.contains(WIPE)).unwrap();
+    let [held, wiped, drawn] = [HOLD, WIPE, ROOT_FILE].map(|part| frame.find(part));
+    assert!(held.is_some() && held < wiped && wiped < drawn, "{text:?}");
 }
 
 #[test]

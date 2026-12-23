@@ -5,7 +5,8 @@
 //! key that goes to the agent's pane, which a look covers.
 
 use agent_filetree::keymap::Action;
-use agent_filetree::rex::{AgentStatus, Focus, News, Place, Request, Side};
+use agent_filetree::rex::{AgentStatus, Focus, News, Place, Request, Share, Side};
+use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
 
 use super::marks::CLEAR_MARKS;
@@ -78,6 +79,10 @@ pub(super) struct LookState {
     stage: Stage,
     /// How many columns the tree was last drawn in.
     tree_columns: u16,
+    /// How many columns the last frame had.
+    frame_columns: u16,
+    /// What the last frame of a look across the window held beside the tree.
+    beside: Option<Buffer>,
     /// Where Rex last said the pane sits without a look; `None` outside Rex.
     place: Option<Place>,
     /// The pane's width when it last changed and Rex was asked again, until Rex answers.
@@ -90,8 +95,9 @@ pub(super) struct LookState {
 enum Stage {
     #[default]
     Closed,
-    /// Waits for Rex to say where the pane sits.
-    Locating(Asked),
+    /// Waits for Rex to say where the pane sits. The tree keeps its column while the pane still has to
+    /// narrow from the look before.
+    Locating { asked: Asked, tree: Option<Column> },
     /// Waits for the zoom to widen the pane.
     Widening { tree: Column, asked: Asked },
     Open {
@@ -99,7 +105,8 @@ enum Stage {
         /// How the file showed before the look, which closing it puts back.
         before: Mode,
     },
-    /// Waits for the pane to narrow, with the tree still in its column so it never jumps.
+    /// Waits for the pane to narrow, with the tree still in its column so it never jumps, and beside it
+    /// what the look last showed.
     Narrowing(Column),
 }
 
@@ -149,6 +156,13 @@ pub struct LookAreas {
     pub line: Rect,
 }
 
+impl LookAreas {
+    /// Everything beside the tree's column.
+    pub fn beside(&self) -> Rect {
+        self.preview.union(self.line)
+    }
+}
+
 /// Performs `action` when it is one of this module's, or one that closes an open look.
 pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
     match action {
@@ -169,6 +183,11 @@ pub(super) fn heard(app: &mut App, news: News) -> Flow {
         News::Place(place) => app.place_found(place),
         News::ZoomFailed if let Stage::Widening { asked, .. } = app.look.stage => {
             app.go_without_room(asked);
+            Flow::Redraw
+        }
+        // A pane that never widened has nothing to narrow from.
+        News::ZoomFailed if matches!(app.look.stage, Stage::Narrowing(_)) => {
+            app.look.stage = Stage::Closed;
             Flow::Redraw
         }
         News::Agent(status) if app.is_look_across_window() => {
@@ -196,6 +215,13 @@ fn across(place: &Place, columns: u16) -> Option<(Column, Zoom)> {
     let tree = Column { side, width };
 
     tree.fits(window_columns).then_some((tree, zoom))
+}
+
+/// Whether a pane that `place` says no longer fills its window still has to narrow from `columns`, the
+/// window's own width.
+fn narrows(place: &Place, columns: u16) -> bool {
+    let is_part = |share: Share| share.columns_of(columns) < columns;
+    !place.is_zoomed && place.share.is_some_and(is_part)
 }
 
 impl App {
@@ -252,7 +278,8 @@ impl App {
 
     /// Whether a look is on its way whose page will have the keys, so going back closes it.
     fn is_rung_on_its_way(&self) -> bool {
-        let (Stage::Locating(asked) | Stage::Widening { asked, .. }) = self.look.stage else {
+        let (Stage::Locating { asked, .. } | Stage::Widening { asked, .. }) = self.look.stage
+        else {
             return false;
         };
         asked == Asked::AsRung || matches!(self.preview.mode, Mode::Page { .. })
@@ -278,7 +305,10 @@ impl App {
     /// changed it.
     pub fn close_look(&mut self) {
         match std::mem::take(&mut self.look.stage) {
-            Stage::Closed | Stage::Locating(_) => {}
+            Stage::Closed | Stage::Locating { tree: None, .. } => {}
+            Stage::Locating {
+                tree: Some(tree), ..
+            } => self.look.stage = Stage::Narrowing(tree),
             Stage::Widening { tree, .. } => self.narrow(tree),
             Stage::Open { spot, before } => {
                 self.show_as_before(before);
@@ -303,13 +333,23 @@ impl App {
     fn toggle_look(&mut self) {
         match self.look.stage {
             Stage::Closed | Stage::Narrowing(_) => self.ask_for_look(Asked::Directly),
-            Stage::Locating(_) | Stage::Widening { .. } | Stage::Open { .. } => self.close_look(),
+            Stage::Locating { .. } | Stage::Widening { .. } | Stage::Open { .. } => {
+                self.close_look();
+            }
         }
     }
 
     fn ask_for_look(&mut self, asked: Asked) {
+        let tree = match self.look.stage {
+            Stage::Narrowing(tree) => Some(tree),
+            _ => None,
+        };
+        if tree.is_none() {
+            self.look.beside = None;
+        }
+
         self.rex_requests.push(Request::Locate);
-        self.look.stage = Stage::Locating(asked);
+        self.look.stage = Stage::Locating { asked, tree };
     }
 
     /// Takes in where the pane sits: whether it started with the focus, whether the window has room
@@ -327,7 +367,7 @@ impl App {
         let asked_at = self.look.asked_at.take();
 
         match self.look.stage {
-            Stage::Locating(asked) => {
+            Stage::Locating { asked, .. } => {
                 self.look.place.clone_from(&place);
                 self.place_look(place, asked);
                 Flow::Redraw
@@ -345,8 +385,21 @@ impl App {
                     Flow::Redraw
                 }
             }
+            Stage::Narrowing(_) => {
+                let has_yet_to_narrow = place
+                    .as_ref()
+                    .is_some_and(|place| narrows(place, self.look.frame_columns));
+                if place.is_some() {
+                    self.look.place = place;
+                }
+                if has_yet_to_narrow {
+                    return focus_flow;
+                }
+                self.look.stage = Stage::Closed;
+                Flow::Redraw
+            }
             // The look's own zoom, which is not where the pane sits without it.
-            Stage::Widening { .. } | Stage::Open { .. } | Stage::Narrowing(_) => focus_flow,
+            Stage::Widening { .. } | Stage::Open { .. } => focus_flow,
         }
     }
 
@@ -427,6 +480,15 @@ impl App {
 
     /// The look's places in `frame`, or `None` when the pane's usual contents take all of it.
     pub fn look_areas(&mut self, frame: Rect) -> Option<LookAreas> {
+        // The pane can widen before the loop reads its resize.
+        if let Stage::Widening { tree, .. } = self.look.stage
+            && frame.width > self.look.frame_columns
+            && tree.fits(frame.width)
+        {
+            self.resize_look(frame.width);
+        }
+        self.look.frame_columns = frame.width;
+
         let tree = match self.look.stage {
             Stage::Widening { tree, .. }
             | Stage::Narrowing(tree)
@@ -434,7 +496,8 @@ impl App {
                 spot: Spot::Window { tree, .. },
                 ..
             } => Some(tree),
-            Stage::Closed | Stage::Locating(_) | Stage::Open { .. } => None,
+            Stage::Locating { tree, .. } => tree,
+            Stage::Closed | Stage::Open { .. } => None,
         };
         let Some(tree) = tree.filter(|tree| tree.fits(frame.width)) else {
             self.look.tree_columns = frame.width;
@@ -443,6 +506,20 @@ impl App {
 
         self.look.tree_columns = tree.width;
         Some(tree.areas(frame))
+    }
+
+    /// Keeps `beside`, what a look across the window shows beside the tree, for the frames between its
+    /// end and the pane's narrowing.
+    pub fn keep_look(&mut self, beside: Buffer) {
+        self.look.beside = Some(beside);
+    }
+
+    /// What to show in `area`, beside the tree of a pane that has yet to narrow from its look.
+    pub fn kept_look(&self, area: Rect) -> Option<&Buffer> {
+        self.look
+            .beside
+            .as_ref()
+            .filter(|beside| !self.is_look_open() && beside.area == area)
     }
 
     /// Moves the look on once the pane is `columns` wide.
@@ -457,7 +534,15 @@ impl App {
                 self.rex_requests.push(Request::Unzoom);
                 self.go_without_room(asked);
             }
-            Stage::Narrowing(tree) if !tree.fits(columns) => self.look.stage = Stage::Closed,
+            Stage::Narrowing(tree) if columns < self.look.frame_columns || !tree.fits(columns) => {
+                self.look.stage = Stage::Closed;
+            }
+            Stage::Locating {
+                asked,
+                tree: Some(_),
+            } if columns < self.look.frame_columns => {
+                self.look.stage = Stage::Locating { asked, tree: None };
+            }
             Stage::Open {
                 spot: Spot::Window { tree, .. },
                 ..
@@ -480,7 +565,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use agent_filetree::follow::Followed;
-    use agent_filetree::rex::{AgentState, Share, Window};
+    use agent_filetree::rex::{AgentState, Window};
     use crossterm::event::Event;
 
     use super::*;
@@ -801,16 +886,104 @@ mod tests {
     }
 
     #[test]
-    fn reopening_before_the_pane_narrows_keeps_the_trees_width() {
+    fn the_tree_keeps_its_column_until_the_pane_narrows_however_often_the_look_is_asked_for() {
+        let mut app = looking_app();
+        for _ in 0..3 {
+            press(&mut app, "<Space>");
+            assert_eq!(app.look_areas(WIDE).unwrap().tree.width, 34);
+            assert!(!app.is_look_open());
+        }
+        assert_eq!(resize(&mut app, NARROW), None);
+
+        let mut app = looking_app();
+        press(&mut app, "<Space><Space>");
+        hear(&mut app, News::Place(Some(place(RIGHT))));
+        assert_eq!(app.look_areas(WIDE).unwrap().tree.width, 34);
+        assert!(!app.is_look_open(), "the zoom of before");
+        resize(&mut app, NARROW);
+
+        assert_eq!(resize(&mut app, WIDE).unwrap().tree.width, 34);
+        assert!(app.is_look_open());
+    }
+
+    #[test]
+    fn a_closed_look_waits_for_the_pane_to_narrow_only_where_rex_says_it_will() {
+        let whole = Share {
+            left: 0.0,
+            width: 1.0,
+        };
+        let refused = Place {
+            is_zoomed: true,
+            ..place(RIGHT)
+        };
+        let floating = Place {
+            share: None,
+            ..place(RIGHT)
+        };
+        for found in [None, Some(refused), Some(floating), Some(place(whole))] {
+            let mut app = looking_app();
+            press(&mut app, "<Space>");
+            assert!(app.look_areas(WIDE).is_some());
+
+            assert_eq!(hear(&mut app, News::Place(found.clone())), Flow::Redraw);
+
+            assert_eq!(app.look_areas(WIDE), None, "{found:?}");
+        }
+
         let mut app = looking_app();
         press(&mut app, "<Space>");
         app.look_areas(WIDE);
+        hear(&mut app, News::Place(Some(place(RIGHT))));
+        assert!(app.look_areas(WIDE).is_some());
+        assert_eq!(resize(&mut app, NARROW), None);
+    }
+
+    #[test]
+    fn a_pane_still_wide_once_it_narrows_shows_its_usual_contents() {
+        for keys in ["<Space>", "<Space><Space>"] {
+            let mut app = looking_app();
+            resize(&mut app, Rect::new(0, 0, 400, 41));
+            press(&mut app, keys);
+
+            assert_eq!(resize(&mut app, Rect::new(0, 0, 120, 41)), None, "{keys}");
+        }
+    }
+
+    #[test]
+    fn a_pane_rex_could_not_narrow_asks_again_at_its_next_width() {
+        let mut app = looking_app();
         press(&mut app, "<Space>");
+        hear(&mut app, News::Place(None));
+        app.look_areas(WIDE);
+        app.take_rex_requests();
+
         resize(&mut app, NARROW);
 
-        hear(&mut app, News::Place(Some(place(RIGHT))));
+        assert_eq!(app.take_rex_requests(), [Request::Locate]);
+    }
 
-        assert_eq!(resize(&mut app, WIDE).unwrap().tree.width, 34);
+    #[test]
+    fn a_look_called_off_before_its_zoom_failed_leaves_nothing_to_wait_for() {
+        let mut app = narrow_app();
+        press(&mut app, "<Space>");
+        hear(&mut app, News::Place(Some(place(RIGHT))));
+        press(&mut app, "<Space>");
+
+        hear(&mut app, News::ZoomFailed);
+
+        assert_eq!(app.look_areas(WIDE), None);
+    }
+
+    #[test]
+    fn a_frame_that_widens_before_its_resize_is_read_shows_the_file() {
+        let mut app = narrow_app();
+        press(&mut app, "<Space>");
+        hear(&mut app, News::Place(Some(place(RIGHT))));
+        app.look_areas(NARROW);
+
+        assert!(app.look_areas(WIDE).is_some());
+
+        assert!(app.is_look_across_window() && app.is_page_shown());
     }
 
     #[test]

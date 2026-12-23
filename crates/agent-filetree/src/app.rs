@@ -58,7 +58,7 @@ pub use help::{FooterSection, Help, SheetKey, SheetLine, SheetRow};
 pub use indent::Indent;
 pub use inspect::DiffBody;
 pub use jump::{Jump, Offer};
-pub use look::{Expander, GO_TO_AGENT, LOOK};
+pub use look::{Expander, GO_TO_AGENT, LOOK, LookAreas};
 pub use marks::{MAX_MARKS, Marks};
 pub use menu::{MENU, MenuButton};
 pub use mouse::{Target, flow_for_mouse};
