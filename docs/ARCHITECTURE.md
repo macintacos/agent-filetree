@@ -452,7 +452,8 @@ folder at a time on the caller's thread, so `reveal` can return a row; recursive
 on the two scan threads.
 
 The scans cover visible files as well as folders, so a file's row shows its own bytes and
-lines. No scan is queued when `[tree] columns` lists neither `size` nor `lines`.
+lines. `App::take_scan_requests` queues none until `I` shows a column they fill, because a
+scan reads every file below its folder.
 
 `tree::NameFilter` (`src/tree/filter.rs`) says which names the tree hides: dotfiles, and
 the exact names in `[tree] ignore`. `Tree` holds it and applies it where it flattens the

@@ -577,9 +577,11 @@ impl App {
         self.session.as_ref().map(|s| s.id.as_str())
     }
 
-    /// The scans the Size and Lines columns wait on; none when `[tree] columns` allows neither.
+    /// The scans the Size and Lines columns wait on; none while neither shows, because a scan
+    /// reads every file below its folder.
     pub fn take_scan_requests(&mut self) -> Vec<ScanJob> {
-        if !self.allows(ColumnChoice::Size) && !self.allows(ColumnChoice::Lines) {
+        let shown = self.columns();
+        if !shown.contains(&ColumnChoice::Size) && !shown.contains(&ColumnChoice::Lines) {
             return Vec::new();
         }
 
@@ -1946,7 +1948,7 @@ mod tests {
         let fs = test_fs::fixture_fs();
         let mut app = app();
 
-        feed(&mut app, "6jzo", &fs);
+        feed(&mut app, "I6jzo", &fs);
         assert!(!app.take_scan_requests().is_empty());
 
         feed(&mut app, "-", &fs);
@@ -1954,15 +1956,16 @@ mod tests {
     }
 
     #[test]
-    fn scans_are_queued_only_when_the_config_allows_a_column_they_fill() {
+    fn scans_are_queued_only_while_a_column_they_fill_shows() {
         let fs = test_fs::fixture_fs();
 
         for (columns, keys, is_queued) in [
-            (r#"["modified", "git"]"#, "6jzo", false),
-            (r#"["size"]"#, "6jzo", true),
-            (r#"["lines"]"#, "6jzo", true),
-            // `I` hides the column, and its totals are still wanted for when it returns.
+            (r#"["modified", "git"]"#, "I6jzo", false),
             (r#"["size"]"#, "I6jzo", true),
+            (r#"["lines"]"#, "I6jzo", true),
+            (r#"["size", "lines"]"#, "6jzo", false),
+            (r#"["size", "lines"]"#, "6jzoI", true),
+            (r#"["size", "lines"]"#, "II6jzo", false),
         ] {
             let mut app = app_with_config(&format!("[tree]\ncolumns = {columns}\n"));
 
