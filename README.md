@@ -364,6 +364,8 @@ does, and the action's name, which you use to remap it.
 | `<C-u>` | half a page up | `half_page_up` |
 | `<C-e>` | scroll down | `scroll_down` |
 | `<C-y>` | scroll up | `scroll_up` |
+| `}` | next row at this level | `next_sibling` |
+| `{` | previous row at this level | `prev_sibling` |
 
 ### Tree
 
@@ -373,6 +375,9 @@ does, and the action's name, which you use to remap it.
 | `l`, `<CR>` | expand, or preview the file | `open` |
 | `-` | root one folder up | `navigate_up` |
 | `f` | follow the agent | `go_to_agent_file` |
+| `w` | next file the agent changed | `next_changed` |
+| `b` | previous file the agent changed | `prev_changed` |
+| `m` | menu for this row | `menu` |
 | `_` | follow the agent's directory, or stop | `follow_agent` |
 | `zi` | jump to a recent folder | `jump` |
 | `go` | jump to a file edited outside | `jump_outside` |

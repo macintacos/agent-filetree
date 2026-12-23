@@ -1,0 +1,30 @@
+---
+source: crates/agent-filetree/src/ui/menu.rs
+expression: "[screen(\"\"), screen(\"3j\"), screen(\"G\")].join(\"\\n\")"
+---
+"agent-filetree  N - a p F I "
+". README.md               2y"
+"  open                   l  "
+"  edit                   e  "
+"  Quick Look         space  "
+"  give to the agent      a  "
+"v name in the prompt     @  "
+"?                           "
+
+"agent-filetree  N - a p F I "
+". README.md               2y"
+"^ give to the agent      a  "
+"  name in the prompt     @  "
+"  guard from edits       x  "
+"  copy path              y  "
+"  shell here             t  "
+"?                           "
+
+"agent-filetree  N - a p F I "
+". README.md               2y"
+"^ give to the agent      a  "
+"  name in the prompt     @  "
+"  guard from edits       x  "
+"  copy path              y  "
+"  shell here             t  "
+"?                           "

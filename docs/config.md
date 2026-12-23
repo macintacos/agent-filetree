@@ -21,10 +21,15 @@ half_page_down = ["<C-d>"]
 half_page_up = ["<C-u>"]
 scroll_down = ["<C-e>"]
 scroll_up = ["<C-y>"]
+next_sibling = ["}"]
+prev_sibling = ["{"]
 close_node = ["h"]
 open = ["l", "<CR>"]
 navigate_up = ["-"]
 go_to_agent_file = ["f"]
+next_changed = ["w"]
+prev_changed = ["b"]
+menu = ["m"]
 follow_agent = ["_"]
 jump = ["zi"]
 jump_outside = ["go"]
@@ -206,10 +211,15 @@ default keys; [keys.md](keys.md) lists them under the `?` palette's groups:
 | `half_page_up` | `<C-u>` | scrolls the view and the cursor up half the view |
 | `scroll_down` | `<C-e>` | scrolls the view down a row; the cursor moves only to stay on screen |
 | `scroll_up` | `<C-y>` | scrolls the view up a row; the cursor moves only to stay on screen |
+| `next_sibling` | `}` | goes to the next row that is no deeper than this one, past what is in this folder; takes a count |
+| `prev_sibling` | `{` | goes to the previous row that is no deeper than this one, which is the folder's own row from the first row in it; takes a count |
 | `close_node` | `h` | collapses the folder under the cursor, or moves to its parent folder; in the preview, returns to the tree |
 | `open` | `l`, `<CR>` | expands the folder under the cursor; on a file or a symlink, shows the preview and moves the keys into it |
 | `navigate_up` | `-` | roots the tree one folder up; does nothing at `/` |
 | `go_to_agent_file` | `f` | puts the cursor on the file the agent is working on, or the last one it touched, and lets it follow the agent from there; see [Following the agent's files](keys.md#following-the-agents-files) |
+| `next_changed` | `w` | goes to the next file the agent changed, opening the folders above it, and from the last to the first; steps through the files it read when it changed none; takes a count |
+| `prev_changed` | `b` | goes to the previous one |
+| `menu` | `m` | opens [the menu for the row](keys.md#the-menu-for-a-row) |
 | `follow_agent` | `_` | roots the tree at the agent's directory and follows it from there, or stops following it; the footer says which; does nothing while no session shows; see [Following the agent's directory](#following-the-agents-directory) |
 | `jump` | `zi` | opens the jump picker, a palette that lists up to 10 recent folders and filters them as you type; `<CR>` roots the tree at the one under the cursor; see [Jumping to a recent folder](#jumping-to-a-recent-folder) |
 | `jump_outside` | `go` | opens the jump picker on the files the session's edits wrote outside its project, newest first, and filters them as you type; `<CR>` roots the tree at the folder of the one under the cursor, with the cursor on the file; see [Edits outside the project](#edits-outside-the-project) |

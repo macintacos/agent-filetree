@@ -2,6 +2,7 @@
 
 mod activity;
 mod agent_directory;
+mod changed;
 mod columns;
 mod context;
 mod feed;
@@ -19,6 +20,7 @@ mod jump;
 mod launch;
 mod loader;
 mod marks;
+mod menu;
 pub(crate) mod mouse;
 mod navigate;
 mod outside;
@@ -30,6 +32,7 @@ mod references;
 mod search;
 mod shimmer;
 mod sort;
+mod step;
 mod toggles;
 mod view;
 mod yank;
@@ -133,6 +136,8 @@ pub struct App {
     search: Search,
     grep: Grep,
     jump: Option<jump::Jump>,
+    /// `None` while the row's menu is closed.
+    menu: Option<menu::Menu>,
     recent_jobs: Vec<RecentJob>,
     marks: Marks,
     notice: Option<Notice>,
@@ -227,6 +232,7 @@ impl App {
             search: Search::default(),
             grep: Grep::default(),
             jump: None,
+            menu: None,
             recent_jobs: Vec::new(),
             marks: Marks::default(),
             notice: None,
@@ -397,7 +403,7 @@ impl App {
 
     /// Whether the `?` palette, the `g/` palette or the jump picker is open.
     pub fn is_palette_open(&self) -> bool {
-        self.is_help_open() || self.grep.is_active() || self.jump.is_some()
+        self.is_help_open() || self.grep.is_active() || self.jump.is_some() || self.menu.is_some()
     }
 
     pub fn keymap(&self) -> &Keymap {
@@ -465,6 +471,8 @@ impl App {
         navigate::perform(self, action, count, fs)
             .or_else(|| agent_directory::perform(self, action, fs))
             .or_else(|| hands::perform(self, action))
+            .or_else(|| changed::perform(self, action, count, fs))
+            .or_else(|| menu::perform(self, action))
             .or_else(|| launch::perform(self, action))
             .or_else(|| jump::perform(self, action))
             .or_else(|| folds::perform(self, action, fs))
@@ -533,15 +541,15 @@ impl App {
             .unwrap_or(self.view.cursor());
         if moves_cursor {
             self.view.move_to(row, self.rows.len());
-            return;
+        } else {
+            self.view.keep(row, self.rows.len());
+            if let Some((id, line)) = pointed
+                && let Some(row) = self.rows.iter().position(|row| row.id == id)
+            {
+                self.view.hold(row, line, self.rows.len());
+            }
         }
-
-        self.view.keep(row, self.rows.len());
-        if let Some((id, line)) = pointed
-            && let Some(row) = self.rows.iter().position(|row| row.id == id)
-        {
-            self.view.hold(row, line, self.rows.len());
-        }
+        self.close_stale_menu();
     }
 
     /// Expands `id`, logging a listing error.
@@ -703,7 +711,7 @@ pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
 }
 
 /// While the `?` palette is open, it takes the press; while the name search's prompt is open,
-/// the press edits it; while the `g/` palette or the jump picker is open, that takes it;
+/// the press edits it; while the `g/` palette, the jump picker or a row's menu is open, that takes it;
 /// otherwise it goes through the keymap to [`dispatch`].
 fn flow_for_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     if app.is_help_open() {
@@ -717,6 +725,9 @@ fn flow_for_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     }
     if app.jump.is_some() {
         return jump::type_key(app, key, fs);
+    }
+    if app.menu.is_some() {
+        return menu::type_key(app, key, fs);
     }
 
     let fired = if app.is_feed_active() {
@@ -757,6 +768,8 @@ pub fn actions() -> Vec<&'static Action> {
         navigate::ACTIONS,
         agent_directory::ACTIONS,
         hands::ACTIONS,
+        changed::ACTIONS,
+        menu::ACTIONS,
         jump::ACTIONS,
         launch::ACTIONS,
         folds::ACTIONS,
@@ -880,6 +893,7 @@ mod tests {
         });
         let help = if app.is_help_open() { " help" } else { "" };
         let jump = if app.jump().is_some() { " jump" } else { "" };
+        let menu = if app.menu().is_some() { " menu" } else { "" };
         let preview = match (app.is_preview_visible(), app.preview_kind()) {
             (false, _) => "",
             (true, PreviewKind::File) => " preview",
@@ -893,7 +907,7 @@ mod tests {
         let search = search_summary(app);
         let launch = launch_summary(app);
         let mut out = format!(
-            "{flow:?} {root} cursor={} {path} offset={} rows={}{help}{jump}{preview}{active}{search}{launch}",
+            "{flow:?} {root} cursor={} {path} offset={} rows={}{help}{jump}{menu}{preview}{active}{search}{launch}",
             app.cursor(),
             app.offset(),
             app.rows().len(),
@@ -1173,6 +1187,54 @@ mod tests {
             "",
             "_",
             "Continue agent-filetree cursor=0 .git offset=0 rows=17",
+        ),
+        (
+            "menu",
+            "G",
+            "m",
+            "Redraw agent-filetree cursor=16 README.md offset=12 rows=17 menu",
+        ),
+        (
+            "next_changed",
+            "",
+            "w",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 notice=NoAgentFile",
+        ),
+        (
+            "prev_changed",
+            "",
+            "b",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 notice=NoAgentFile",
+        ),
+        (
+            "next_sibling",
+            "j",
+            "}",
+            "Redraw agent-filetree cursor=6 docs offset=2 rows=17",
+        ),
+        (
+            "next_sibling",
+            "3j",
+            "2}",
+            "Redraw agent-filetree cursor=5 crates/Cargo.toml offset=1 rows=17",
+        ),
+        (
+            "next_sibling",
+            "G",
+            "}",
+            "Redraw agent-filetree cursor=16 README.md offset=12 rows=17",
+        ),
+        (
+            "prev_sibling",
+            "6j",
+            "{",
+            "Redraw agent-filetree cursor=1 crates offset=1 rows=17",
+        ),
+        (
+            "prev_sibling",
+            "3j",
+            "{",
+            "Redraw agent-filetree cursor=2 crates/core offset=0 rows=17",
         ),
         (
             "go_to_agent_file",

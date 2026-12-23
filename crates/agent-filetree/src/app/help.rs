@@ -281,9 +281,9 @@ pub(super) mod tests {
             let count = entries.iter().filter(|e| e.action == action).count();
             assert_eq!(count, 1, "{}", action.name);
         }
-        let last_moves: Vec<_> = entries[7..10].iter().map(|e| e.action.name).collect();
-        assert_eq!(last_moves, ["scroll_up", "sideways", "close_node"]);
-        assert_eq!(entries[8].keys, "<C-t> gs");
+        let last_moves: Vec<_> = entries[9..12].iter().map(|e| e.action.name).collect();
+        assert_eq!(last_moves, ["prev_sibling", "sideways", "close_node"]);
+        assert_eq!(entries[10].keys, "<C-t> gs");
     }
 
     #[test]

@@ -6,7 +6,9 @@ mod ground;
 mod help;
 mod inspect;
 mod jump;
+mod key_text;
 mod lanes;
+mod menu;
 mod palette;
 mod pointer;
 mod preview_view;
@@ -53,7 +55,7 @@ use crate::ui::tree_view::TreeView;
 /// - The preview beside or below the tree while it shows, a loaded picture drawn into its body;
 ///   inspect in the preview's place while it is open.
 /// - The `?` palette, the `g/` palette or the jump picker, when open, over everything between the
-///   branch row and the footer.
+///   branch row and the footer, or the open menu beside its row.
 /// - The hovered toggle's tip, over whatever is on the row under the title row.
 ///
 /// `[theme.palette]` replaces its slots' colours last, so nothing drawn escapes it.
@@ -127,6 +129,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     }
 
     draw_palette(frame, app, body);
+    menu::draw(frame, app, tree, body);
 
     if let Some((cells, ground)) = app.lit_key() {
         ground::lay(frame.buffer_mut(), cells, &app.shades(), ground);

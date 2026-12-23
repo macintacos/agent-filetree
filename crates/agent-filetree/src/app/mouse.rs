@@ -26,6 +26,8 @@ pub enum Target {
     Row(usize),
     /// The icon of the folder on this row, with the indent before it and the blank after it.
     Fold(usize),
+    /// The item at this index of the open menu.
+    Item(usize),
 }
 
 impl Target {
@@ -33,7 +35,7 @@ impl Target {
     fn row(self) -> Option<usize> {
         match self {
             Target::Row(index) | Target::Fold(index) => Some(index),
-            Target::Toggle(_) | Target::Key(_) | Target::Tree => None,
+            Target::Toggle(_) | Target::Key(_) | Target::Tree | Target::Item(_) => None,
         }
     }
 }
@@ -127,8 +129,9 @@ const WHEEL_ROWS: usize = 3;
 /// A move, with or without a button held, hovers the target under the pointer; a drag from a tree
 /// row marks the rows it crosses. A left press lights its target, and releasing it over the same
 /// cells clicks it, whatever is open over the tree when that is a title-row toggle. The wheel
-/// scrolls the region under the pointer. Anything else, and everything on the tree while a search
-/// prompt or a palette is open, is ignored. A press or a wheel turn also clears the notice.
+/// scrolls the region under the pointer. A right press opens the menu for its row. Anything else, and
+/// everything on the tree while a search prompt or a palette is open, is ignored. A press or a wheel
+/// turn also clears the notice.
 pub fn flow_for_mouse(app: &mut App, event: MouseEvent, fs: &impl Fs, now: SystemTime) -> Flow {
     let at = Position::new(event.column, event.row);
     if let MouseEventKind::Moved | MouseEventKind::Drag(_) = event.kind {
@@ -142,6 +145,10 @@ pub fn flow_for_mouse(app: &mut App, event: MouseEvent, fs: &impl Fs, now: Syste
             clearing_notice(app, |app| app.press(at, event.modifiers, now))
         }
         MouseEventKind::Up(MouseButton::Left) => app.release(at, fs, now),
+        MouseEventKind::Down(MouseButton::Right) => {
+            clearing_notice(app, |app| app.open_menu_at(at))
+        }
+        MouseEventKind::Up(MouseButton::Right) => app.release_menu(at, fs),
         _ if app.search.prompt().is_open() || app.is_palette_open() => Flow::Continue,
         MouseEventKind::ScrollDown => clearing_notice(app, |app| app.wheel(at, Direction::Down)),
         MouseEventKind::ScrollUp => clearing_notice(app, |app| app.wheel(at, Direction::Up)),
@@ -207,8 +214,12 @@ impl App {
         }
     }
 
-    /// The index of the tree row the pointer rests on, if any.
+    /// The index of the tree row the pointer rests on, if any; none while the menu is open,
+    /// because a click would only close it.
     pub fn hovered_row(&self) -> Option<usize> {
+        if self.menu.is_some() {
+            return None;
+        }
         self.mouse.hovered()?.0.row()
     }
 
@@ -267,8 +278,12 @@ impl App {
         let before = self.mouse.hovered();
         self.mouse.pointer = to;
         self.rest_pointer();
+        let hovered = self.mouse.hovered();
+        if let Some((Target::Item(index), _)) = hovered {
+            self.point_menu_at(index);
+        }
 
-        if self.mouse.hovered() == before {
+        if hovered == before {
             Flow::Continue
         } else {
             Flow::Redraw
@@ -312,13 +327,13 @@ impl App {
             return;
         }
 
-        if let (Some(path), Some(pointer)) = (self.mouse.rested_on.take(), self.mouse.pointer) {
+        let pointer = self.mouse.pointer.take();
+        if let (Some(path), Some(pointer)) = (self.mouse.rested_on.take(), pointer) {
             self.mouse.shift = Some(Shift {
                 pointer,
                 path,
                 at: now,
             });
-            self.mouse.pointer = None;
         }
     }
 
@@ -333,10 +348,18 @@ impl App {
         self.move_pointer(Some(at));
 
         let is_tree_covered = self.search.prompt().is_open() || self.is_palette_open();
-        let Some((target, cells)) = self.mouse.target_at(at).filter(|(target, _)| {
-            !is_tree_covered || matches!(target, Target::Toggle(_) | Target::Key(_))
-        }) else {
-            return Flow::Continue;
+        let on_control = self.mouse.target_at(at).filter(|(target, _)| {
+            !is_tree_covered
+                || matches!(target, Target::Toggle(_) | Target::Key(_) | Target::Item(_))
+        });
+        let is_on_item = matches!(on_control, Some((Target::Item(_), _)));
+        let has_closed_menu = !is_on_item && self.menu.take().is_some();
+        let Some((target, cells)) = on_control else {
+            return if has_closed_menu {
+                Flow::Redraw
+            } else {
+                Flow::Continue
+            };
         };
 
         let path = target.row().and_then(|row| self.row_path(row));
@@ -352,6 +375,35 @@ impl App {
         });
 
         Flow::Redraw
+    }
+
+    /// Opens the menu for the tree row at `at`, or closes it when there is none.
+    fn open_menu_at(&mut self, at: Position) -> Flow {
+        let pointer_flow = self.move_pointer(Some(at));
+        let had_menu = self.menu.take().is_some();
+        if self.search.prompt().is_open() || self.is_palette_open() {
+            return pointer_flow;
+        }
+
+        if let Some(row) = self.hovered_row() {
+            self.give_to_user();
+            self.take_keys_to_tree();
+            self.open_menu(row);
+            Flow::Redraw
+        } else if had_menu {
+            Flow::Redraw
+        } else {
+            pointer_flow
+        }
+    }
+
+    /// Runs the menu's item at `at`, where a press that opened the menu was dragged to.
+    fn release_menu(&mut self, at: Position, fs: &impl Fs) -> Flow {
+        let pointer_flow = self.move_pointer(Some(at));
+        match self.mouse.hovered() {
+            Some((Target::Item(index), _)) => self.run_item(index, fs),
+            _ => pointer_flow,
+        }
     }
 
     /// Clicks the pressed target when `at` is still over it.
@@ -380,6 +432,7 @@ impl App {
         match target {
             Target::Toggle(toggle) => return self.click_key(toggle.action(self), fs),
             Target::Key(action) => return self.click_key(action, fs),
+            Target::Item(index) => return self.run_item(index, fs),
             Target::Tree => {
                 self.give_to_user();
                 self.take_keys_to_tree();
@@ -590,7 +643,12 @@ pub(crate) mod tests {
     const NAME: u16 = 20;
 
     /// Sends one event of `kind` at `column` and `row`, `millis` after the fixture's now.
-    fn send(app: &mut App, kind: MouseEventKind, (column, row): (u16, u16), millis: u64) -> Flow {
+    pub(in crate::app) fn send(
+        app: &mut App,
+        kind: MouseEventKind,
+        (column, row): (u16, u16),
+        millis: u64,
+    ) -> Flow {
         let event = mouse(kind, column, row, KeyModifiers::NONE);
         flow_for_mouse(app, event, &test_fs::fixture_fs(), after(millis))
     }
@@ -622,7 +680,7 @@ pub(crate) mod tests {
     }
 
     /// The fixture app, five tree rows tall, drawn at `TREE` with no preview.
-    fn mouse_app() -> App {
+    pub(in crate::app) fn mouse_app() -> App {
         let mut app = app();
         app.set_viewport(5);
         app.set_areas(TREE, None);
@@ -1019,6 +1077,21 @@ pub(crate) mod tests {
 
         send(&mut app, MouseEventKind::Moved, (NAME + 1, 4), 1_100);
         assert!(app.hovered_row().is_some());
+    }
+
+    #[test]
+    fn a_row_that_comes_under_a_pointer_on_empty_space_does_not_light() {
+        let mut fs = test_fs::flat_fs(2);
+        let mut app = flat_mouse_app(&fs);
+        send(&mut app, MouseEventKind::Moved, (NAME, 3), 0);
+
+        fs.dirs = test_fs::flat_fs(5).dirs;
+        app.tree.relist(Path::new("/w"), &fs).unwrap();
+        app.refresh_rows(app.cursor_node());
+        app.note_shift(after(1_000));
+        draw_rows(&mut app);
+
+        assert_eq!(app.hovered_row(), None);
     }
 
     #[test]

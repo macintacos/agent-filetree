@@ -1,6 +1,6 @@
 //! Vim-style name search: a `/` prompt in the footer, and `n` / `N` to reveal the matches.
 
-use std::cmp::Ordering;
+use std::mem;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
@@ -10,6 +10,7 @@ use agent_filetree::tree::{CancelToken, Fs, Tree};
 use crossterm::event::KeyEvent;
 
 use super::prompt::{self, Edit, Prompt, Query};
+use super::step::Direction;
 use super::{App, Flow};
 
 pub(super) const SEARCH: Action = Action {
@@ -88,12 +89,6 @@ impl Search {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Direction {
-    Next,
-    Prev,
-}
-
 /// Performs `action` when it is one of this module's.
 pub(super) fn perform(
     app: &mut App,
@@ -166,25 +161,6 @@ pub(super) fn found(app: &mut App, found: Found, fs: &impl Fs) -> Flow {
     Flow::Redraw
 }
 
-/// The least match after `from` in `order`, wrapping to the least overall; `Prev` mirrors it.
-fn step<'a>(
-    matches: &'a [PathBuf],
-    from: &Path,
-    direction: Direction,
-    order: impl Fn(&Path, &Path) -> Ordering,
-) -> Option<&'a Path> {
-    let order = |a: &Path, b: &Path| match direction {
-        Direction::Next => order(a, b),
-        Direction::Prev => order(b, a),
-    };
-    let matches = || matches.iter().map(PathBuf::as_path);
-
-    matches()
-        .filter(|m| order(m, from).is_gt())
-        .min_by(|a, b| order(a, b))
-        .or_else(|| matches().min_by(|a, b| order(a, b)))
-}
-
 impl App {
     pub fn search(&self) -> &Search {
         &self.search
@@ -238,65 +214,14 @@ impl App {
         };
     }
 
-    /// Reveals the match `count` steps from the cursor in `direction` and moves to it,
-    /// dropping each match the tree cannot reveal.
+    /// Goes to the match `count` steps from the cursor in `direction`, dropping each match the
+    /// tree cannot show.
     fn reveal_match(&mut self, direction: Direction, count: usize, fs: &impl Fs) -> Flow {
-        let from = self
-            .cursor_node()
-            .map_or_else(|| self.tree.root().to_path_buf(), |id| self.tree.path(id));
+        let mut matches = mem::take(&mut self.search.walk.matches);
+        let flow = self.step_through(&mut matches, direction, count, fs);
+        self.search.walk.matches = matches;
 
-        let mut dropped = false;
-        while let Some(target) = self.nth_match(&from, direction, count)
-            && target != from
-        {
-            match self.tree.load_ancestors(&target, fs) {
-                // A newly listed folder can change which match is `count` steps away.
-                Ok(true) => continue,
-                Ok(false) => {}
-                Err(error) => {
-                    tracing::warn!(path = %target.display(), %error, "listing a folder failed");
-                    self.drop_match(&target);
-                    dropped = true;
-                    continue;
-                }
-            }
-
-            match self.tree.reveal(&target, fs) {
-                Ok(Some(_)) => {
-                    self.refresh_rows(self.tree.find(&target).or(self.cursor_node()));
-                    return Flow::Redraw;
-                }
-                Ok(None) => {}
-                Err(error) => {
-                    tracing::warn!(path = %target.display(), %error, "listing a folder failed");
-                }
-            }
-            self.drop_match(&target);
-            dropped = true;
-        }
-
-        if dropped {
-            self.refresh_rows(self.cursor_node());
-            Flow::Redraw
-        } else {
-            Flow::Continue
-        }
-    }
-
-    /// The match `count` steps from `from` in row order.
-    fn nth_match(&self, from: &Path, direction: Direction, count: usize) -> Option<PathBuf> {
-        // ponytail: scans every match with row_order per step; sort once per batch if slow.
-        let mut target = from;
-        for _ in 0..count {
-            target = step(&self.search.walk.matches, target, direction, |a, b| {
-                self.tree.row_order(a, b)
-            })?;
-        }
-        Some(target.to_path_buf())
-    }
-
-    fn drop_match(&mut self, path: &Path) {
-        self.search.walk.matches.retain(|m| m != path);
+        flow
     }
 }
 
@@ -635,19 +560,6 @@ mod tests {
             assert!(elapsed < Duration::from_millis(16), "{c}: {elapsed:?}");
             assert!(app.take_search_job().is_some(), "{c}");
         }
-    }
-
-    #[test]
-    fn step_wraps_in_both_directions() {
-        let matches = [PathBuf::from("a"), PathBuf::from("b"), PathBuf::from("c")];
-        let step = |from: &str, direction| {
-            step(&matches, Path::new(from), direction, Path::cmp).map(Path::to_path_buf)
-        };
-
-        assert_eq!(step("b", Direction::Next), Some(PathBuf::from("c")));
-        assert_eq!(step("b", Direction::Prev), Some(PathBuf::from("a")));
-        assert_eq!(step("z", Direction::Next), Some(PathBuf::from("a")));
-        assert_eq!(step("0", Direction::Prev), Some(PathBuf::from("c")));
     }
 
     #[test]

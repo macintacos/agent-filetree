@@ -7,7 +7,7 @@ use agent_filetree::keymap::Action;
 
 use super::{App, Flow, Notice};
 
-const YANK_RELATIVE: Action = Action {
+pub(super) const YANK_RELATIVE: Action = Action {
     name: "yank_relative",
     default_keys: &["y"],
     group: "Marks",

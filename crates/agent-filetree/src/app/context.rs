@@ -5,7 +5,7 @@ use agent_filetree::opencode::{ContextDone, ContextJob, context_entry};
 
 use super::{App, Flow, Focused, Notice};
 
-const SEND_CONTEXT: Action = Action {
+pub(super) const SEND_CONTEXT: Action = Action {
     name: "send_context",
     default_keys: &["a"],
     group: "Marks",

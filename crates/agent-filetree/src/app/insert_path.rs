@@ -5,7 +5,7 @@ use agent_filetree::pane_paste::{PasteError, paste_text};
 
 use super::{App, Flow, Notice};
 
-const INSERT_PATH: Action = Action {
+pub(super) const INSERT_PATH: Action = Action {
     name: "insert_path",
     default_keys: &["@"],
     group: "Marks",

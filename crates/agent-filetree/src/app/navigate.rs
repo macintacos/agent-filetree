@@ -1,12 +1,14 @@
 //! Moving the cursor, scrolling the tree view, and the tree keys that open, close and
 //! re-root folders.
 
+use std::iter;
 use std::num::NonZeroUsize;
 use std::path::Path;
 
 use agent_filetree::keymap::Action;
-use agent_filetree::tree::{Fs, Kind, Tree};
+use agent_filetree::tree::{Fs, Kind, Row, Tree};
 
+use super::preview::Region;
 use super::view::{Direction, View};
 use super::{App, Flow};
 
@@ -76,6 +78,18 @@ const NAVIGATE_UP: Action = Action {
     group: "Tree",
     description: "root one folder up",
 };
+const NEXT_SIBLING: Action = Action {
+    name: "next_sibling",
+    default_keys: &["}"],
+    group: "Move",
+    description: "next row at this level",
+};
+const PREV_SIBLING: Action = Action {
+    name: "prev_sibling",
+    default_keys: &["{"],
+    group: "Move",
+    description: "previous row at this level",
+};
 /// The key actions this module performs.
 pub(super) const ACTIONS: &[&Action] = &[
     &DOWN,
@@ -86,10 +100,24 @@ pub(super) const ACTIONS: &[&Action] = &[
     &HALF_PAGE_UP,
     &SCROLL_DOWN,
     &SCROLL_UP,
+    &NEXT_SIBLING,
+    &PREV_SIBLING,
     &CLOSE_NODE,
     &OPEN,
     &NAVIGATE_UP,
 ];
+
+/// The row past `cursor` in `direction` that is no deeper than it: its next sibling or the next of a
+/// folder above, or its previous sibling or the folder it is in.
+fn sibling(rows: &[Row], cursor: usize, direction: Direction) -> Option<usize> {
+    let depth = rows.get(cursor)?.depth;
+    let is_sibling = |&row: &usize| rows[row].depth <= depth;
+
+    match direction {
+        Direction::Down => (cursor + 1..rows.len()).find(is_sibling),
+        Direction::Up => (0..cursor).rev().find(is_sibling),
+    }
+}
 
 /// Performs `action` when it is one of this module's; movement applies `count` as a row
 /// count, and the tree actions ignore it. While inspect is open, the half-page and scroll
@@ -111,6 +139,8 @@ pub(super) fn perform(
     }
 
     match action {
+        a if a == &NEXT_SIBLING => app.go_to_sibling(Direction::Down, count),
+        a if a == &PREV_SIBLING => app.go_to_sibling(Direction::Up, count),
         a if a == &CLOSE_NODE => app.close_node(),
         a if a == &OPEN => app.open(fs),
         a if a == &NAVIGATE_UP => app.navigate_up(fs),
@@ -151,6 +181,22 @@ pub(super) fn move_view(
 }
 
 impl App {
+    /// Moves `count` siblings in `direction`, as far as there is one; does nothing while the
+    /// preview or the feed holds the keys.
+    fn go_to_sibling(&mut self, direction: Direction, count: Option<NonZeroUsize>) {
+        if self.active_region() != Region::Tree || self.is_feed_active() {
+            return;
+        }
+
+        let start = self.view.cursor();
+        let row = iter::successors(Some(start), |&row| sibling(&self.rows, row, direction))
+            .take(count.map_or(1, NonZeroUsize::get).saturating_add(1))
+            .last();
+        if let Some(row) = row {
+            self.view.move_to(row, self.rows.len());
+        }
+    }
+
     /// In the preview, returns the keys to the tree; in the tree, collapses the expanded
     /// folder under the cursor, or else moves to its parent folder.
     fn close_node(&mut self) {

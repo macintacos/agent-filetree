@@ -8,13 +8,13 @@ use agent_filetree::tree::{Kind, NodeId};
 
 use super::{App, Flow};
 
-const EDIT: Action = Action {
+pub(super) const EDIT: Action = Action {
     name: "edit",
     default_keys: &["e"],
     group: "Tree",
     description: "edit in a split below",
 };
-const SHELL: Action = Action {
+pub(super) const SHELL: Action = Action {
     name: "shell",
     default_keys: &["t"],
     group: "Tree",
@@ -26,7 +26,7 @@ const DEFAULT_APP: Action = Action {
     group: "Tree",
     description: "open with the default app",
 };
-const QUICK_LOOK: Action = Action {
+pub(super) const QUICK_LOOK: Action = Action {
     name: "quick_look",
     default_keys: &["<Space>"],
     group: "Tree",

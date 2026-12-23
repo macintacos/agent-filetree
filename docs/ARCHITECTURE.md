@@ -488,6 +488,13 @@ moved over the tree or a prompt's file that just took the cursor. `Next` says wh
 takes the cursor next. `App::agent_pointer` names the file `src/ui/pointer.rs` points at
 in the footer.
 
+`src/app/step.rs` moves the cursor through a set of files in row order and opens the
+folders above each, for `n` and `N` in `src/app/search.rs` and for `w` and `b` in
+`src/app/changed.rs`. `src/app/menu.rs` holds the row's menu: its items name the actions
+of other modules, and picking one runs it through `app::dispatch`, as its key does.
+`src/ui/menu.rs` draws it beside the row and `App::refresh_rows` closes it when the row
+goes.
+
 `src/app/shimmer.rs` owns the live activity. The event loop calls `App::advance(now)`
 before every frame. While the agent may move the tree, `App::follow_agent` reveals each
 file the shown family touched within `FOLLOW_FOR` (3 s) of the touch's start and takes the

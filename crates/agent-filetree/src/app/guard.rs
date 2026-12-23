@@ -10,7 +10,7 @@ use agent_filetree_core::{Activity, GuardPath, Phase};
 
 use super::{App, Flow, Notice};
 
-const TOGGLE_GUARD: Action = Action {
+pub(super) const TOGGLE_GUARD: Action = Action {
     name: "toggle_guard",
     default_keys: &["x"],
     group: "Marks",
