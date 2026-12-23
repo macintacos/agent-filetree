@@ -171,9 +171,8 @@ cyan = "#8be9fd"
 ```
 
 A value is `#` and six hex digits, in either case. An override applies everywhere the
-companion draws that colour. In the table, a ripple is the light that crosses a row while
-the agent works on it, as [Shimmer and auto-collapse](#shimmer-and-auto-collapse)
-describes.
+companion draws that colour. The [shimmer](#shimmer-and-auto-collapse) and the grounds it
+lights are mixed from the colours of the calls they stand for.
 
 | Key | ANSI slot | What the companion draws in it |
 | --- | --- | --- |
@@ -186,13 +185,13 @@ describes.
 | `cyan` | 6 | the accent: running calls, the corner's icon while the agent works, keys on the keys sheet, the file the corner points at, the active region's border, and a diff's hunk headers |
 | `white` | 7 | nothing of its own; syntax highlighting and pagers may use it |
 | `bright_black` | 8 | muted text, when your terminal doesn't report its colours |
-| `bright_red` | 9 | the bright edges of a red ripple |
-| `bright_green` | 10 | the bright edges of a green ripple |
-| `bright_yellow` | 11 | the bright edges of a yellow ripple |
-| `bright_blue` | 12 | the bright edges of a blue ripple |
+| `bright_red` | 9 | nothing of its own; syntax highlighting and pagers may use it |
+| `bright_green` | 10 | nothing of its own; syntax highlighting and pagers may use it |
+| `bright_yellow` | 11 | nothing of its own; syntax highlighting and pagers may use it |
+| `bright_blue` | 12 | nothing of its own; syntax highlighting and pagers may use it |
 | `bright_magenta` | 13 | nothing of its own; syntax highlighting and pagers may use it |
-| `bright_cyan` | 14 | the bright edges of a cyan ripple |
-| `bright_white` | 15 | the brightest part of a ripple where it crosses the icon, and the bright edges of a ripple in your text colour |
+| `bright_cyan` | 14 | nothing of its own; syntax highlighting and pagers may use it |
+| `bright_white` | 15 | nothing of its own; syntax highlighting and pagers may use it |
 
 - Syntax highlighting uses these colours too, so it follows your overrides. So does a diff
   pager's output in the 16 colours. A pager's 24-bit colours don't change, and neither do
@@ -352,14 +351,14 @@ a row under a guarded folder shows one while you point at it, and the footer sho
 guarded". The footer then says "guarded N paths" or "unguarded N paths". When `x` fails,
 it says why instead: "guard file is invalid", "can't read guards here", "guards not saved"
 or "nothing here to guard". A guard file that can't be opened shows no count and no locks
-until `x` says why. When the agent's edit is denied, its row ripples red for two seconds,
-or the nearest folder shown when the edit would have created a file, the footer's corner
-names the file, and the feed shows the reason. The file then ends with "denied", and its
-lock turns red, until the agent's next turn or until an edit of it lands. This holds for a
-denial from before the companion started too. When the tree hides the file by its name,
-the nearest folder shown ripples instead, and nothing ripples for a hidden file directly
-under the root. Guards live in the guards plugin's guard file, one per worktree outside
-the worktree, so they survive a companion restart.
+until `x` says why. When the agent's edit is denied, its row flashes red once, for 0.7
+seconds, or the nearest folder shown when the edit would have created a file, the footer's
+corner names the file, and the feed shows the reason. The file then ends with "denied",
+and its lock turns red, until the agent's next turn or until an edit of it lands. This
+holds for a denial from before the companion started too. When the tree hides the file by
+its name, the nearest folder shown flashes instead, and nothing flashes for a hidden file
+directly under the root. Guards live in the guards plugin's guard file, one per worktree
+outside the worktree, so they survive a companion restart.
 
 ## Edits outside the project
 
@@ -449,22 +448,34 @@ session's folder.
 ## Shimmer and auto-collapse
 
 While the focused session family's agent reads, writes, searches, runs a command or
-commits, a light ripples across the icon and name of each row it touches, once a second,
-until the call ends, finishing the pass in progress. A quick call still gets one pass. The
-ripple takes the colour of the badge the call leaves: blue read, yellow edited, green
+commits, each row it touches shimmers: a soft light crosses the icon and name, lifting the
+ground under them, and starts again until the call ends. It moves at one speed, so it
+crosses a three-letter name in just under a second and a ten-letter one in 1.3 seconds.
+The first crossing always finishes, however quick the call. After that, the light fades
+where it is within 0.3 seconds of the call's end, and the name settles into its resting
+colour. While the call runs, the name is bold and in the colour of the light.
+
+The light takes the colour of the badge the call leaves: blue read, yellow edited, green
 created, red deleted, your text colour committed or pushed. A search, a shell command or
-another call, or a call that failed or was denied, ripples cyan. A search ripples the
-folder it searches while it runs, and its feed line names that folder; a search of the
-root, or of a folder above it, ripples nothing until its found files light, and until then
-its feed line names the tool. A search opens no folder: what it found inside a closed one
-ripples that folder. The name is bold while the call runs, and one more pass hands it back
-to its resting colour when the colours differ. A closed folder ripples for a call on
-anything inside it. The files of one commit ripple from the top of the tree down, each 120
-ms after the one above, or sooner when that would take the last past 1.2 s. A row two
-calls touch at once ripples until the last ends. A call whose end never arrives stops
-after two minutes. A subagent's touches ripple too. The companion draws about 30 frames a
-second while a row ripples, and none otherwise. `[shimmer] enabled = false` stops the
-ripple; a row's running seconds still count.
+another call, or a call that failed, shimmers cyan. The line beside the row, down from the
+folder it is in, takes the colour too.
+
+A search lights the folder it searches while it runs, and its feed line names that folder;
+a search of the root, or of a folder above it, lights nothing until its found files light,
+and until then its feed line names the tool. A search opens no folder: what it found
+inside a closed one lights that folder, and so does any call on something inside it. The
+files of one commit light from the top of the tree down, each 120 ms after the one above,
+or sooner when that would take the last past 1.2 s. A row two calls touch at once shimmers
+until the last ends, the newer call's light on top. A call whose end never arrives stops
+after two minutes. A subagent's touches shimmer too.
+
+When your terminal doesn't report its colours, or `NO_COLOR` is set, nothing can glow. The
+name turns bold instead, and an underline three letters wide moves along it. A denied
+edit's name is then reversed for its 0.7 seconds.
+
+The companion draws about 30 frames a second while a row is lit, and none otherwise.
+`[shimmer] enabled = false` stops the shimmer, and a denied edit's flash then holds still
+for its 0.7 seconds. A row's running seconds still count.
 
 While [the cursor is the agent's](keys.md#following-the-agents-files), it goes to each
 file the agent reads or changes, and one touched in the last three seconds inside a closed
@@ -501,7 +512,7 @@ kinds = ["write"]
 
 - A shell command that changes or commits a file shows under `write` once it ends, and
   under `shell` or `git` from its start.
-- An unlisted call has no feed line, badge, ghost row or ripple, and doesn't open folders
+- An unlisted call has no feed line, badge, ghost row or shimmer, and doesn't open folders
   or scroll the tree. A ghost row is the row a deleted file keeps in the tree.
 - A file keeps one badge, so with `["read"]` a file read and then edited shows none.
 - The header, the footer's `N outside`, `go`, following the agent's directory and what a

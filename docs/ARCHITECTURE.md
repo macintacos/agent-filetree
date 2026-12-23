@@ -111,7 +111,7 @@ While the call runs its touch carries the badge it would leave, and a failed or 
 call leaves none. A replayed start of a call that already finished adds no touch. A
 succeeded, failed or denied record ends every touch of its call at the record's time, and
 a Gap or a switch ends a running touch at its start. A touch whose call has not ended
-reads as ended `RIPPLE_CAP`, 2 minutes, after its start. A turn end ends a Claude Code
+reads as ended `RUN_CAP`, 2 minutes, after its start. A turn end ends a Claude Code
 family's calls still running at its time, at that time and with no badge, and their feed
 lines read unknown. It leaves an OpenCode family's running, because OpenCode ends every
 call itself and a root's turn can end before its background subagents do.
@@ -144,8 +144,8 @@ gate, which seeds sessions created in the gap and brings back the gap's calls.
 family; `Backfill::root()` names that top. `follow_session` sends `Released.backfill`
 before any of that family's live Activity, so the feed reads oldest first and the
 Backfill, longer than the store's refold window, `MARKS`, folds its badges in time order;
-its touches keep their recorded times, so only a call still running, or ended within its
-last pass, ripples. The gate de-duplicates only the live events it holds or sees after its
+its touches keep their recorded times, so only a call still running, or that ended moments
+ago, shimmers. The gate de-duplicates only the live events it holds or sees after its
 release, so the store tolerates a repeated `(callId, phase)`: folding the family's records
 again, in order, changes nothing. When `Released.truncated` is set, `follow_session` sends
 `follow::Followed::Truncated` with the family's root after the batch, `app/follow.rs`
@@ -291,7 +291,7 @@ user level, in the global `opencode.json` or `opencode.jsonc`, where
 The companion sets guards from the tree: `crates/agent-filetree/src/guards.rs` opens a
 tree root's guard file, keyed by the worktree root as the plugin keys it, and toggles
 entries with `write_atomic`; § Companion covers how the toggle runs. A denied Activity
-ripples its row red.
+flashes its row red.
 
 `crates/agent-filetree/src/guards/paths.rs` and `guards/decide.rs` are the Rust port of
 `paths.ts` and `decide.ts` that the Claude Code hook uses (§ Claude Code hook), and the
@@ -493,8 +493,8 @@ keeps the most important facts that fit beside a whole name, and `ui/tree_view/n
 cuts the middle out of a name too long for the row and maps a search match through the
 cut. A row's depth alone says which columns hold its folders' lines, because every folder
 above a row on screen is open, so `TreeView::draw_lines` looks at no other row. A line
-draws in `Ink::Line`, or in `Ink::Faint` for the cursor's folder. Beside a row that
-ripples (`Subject::lit`), the line of the folder that holds it takes the ripple's colour.
+draws in `Ink::Line`, or in `Ink::Faint` for the cursor's folder. Beside a lit row, the
+line of the folder that holds it takes the light's colour as the row's icon does.
 
 `ui::draw` hands the tree view the shown family's badges that `[activity] kinds` shows
 (`App::shown_badges`), with the files a guard denied this turn (`App::denied_files`, from
@@ -536,21 +536,28 @@ rows around it. Every jump to a file, here and in the modules below, ends with
 `advance` then closes the folders activity opened once `[auto_collapse] delay_seconds`
 passes after the last call below them ends, by `Touch::ended_at`; a user fold change
 claims a folder for the user, and so does the user's cursor in it, while the agent's
-cursor only puts the close off until it leaves. The tree view draws each row's newest lit
-touch from `App::shown_touches()`, which leaves out the calls `[activity] kinds` hides, as
-a `theme::Ripple` (built by `app::ripple_of`, which the frame tick shares) over its icon
-and name. The frame tick runs only while `App::is_animating(drawn_at)` finds a touch under
-the root, other than on the root itself, that ripples or a denied edit's flash in the
-frame on screen, so the frame that clears them is always drawn, and one sleep wakes the
-loop at `App::next_wake(now)`, the soonest of the next auto-collapse, the next second a
-row counts for a running call while the shimmer is off, a due move to the agent's
+cursor only puts the close off until it leaves. The frame tick runs only while
+`App::is_animating(drawn_at)` finds a touch under the root, other than on the root itself,
+that shimmers (`app::shimmer_of`, which the tree view shares) or a denied edit's flash in
+the frame on screen, so the frame that clears them is always drawn, and one sleep wakes
+the loop at `App::next_wake(now)`, the soonest of the next auto-collapse, the next second
+a row counts for a running call while the shimmer is off, a due move to the agent's
 directory and a file waiting for the cursor, so nothing runs while nothing is lit,
 flashing or waiting.
+
+`src/theme/shimmer.rs` holds the light itself, as pure functions of a call's age and a
+cell's place: `Shimmer::look` and `flash` say how far a cell's text and ground have gone,
+and `Shades::light` mixes the light's colours so that the terminal's own text keeps 4.5:1
+on the brightest ground. `src/ui/tree_view/light.rs` lays it over a drawn row, last of
+all, so nothing else in the row knows of it. It draws every light on the row, the newest
+call's on top, from `App::shown_touches()`, which leaves out the calls `[activity] kinds`
+hides. A denied call flashes and never shimmers. Where `Shades` knows no colours, which
+`NO_COLOR` also causes, the same lights draw as bold, an underline and reversed text.
 
 `src/app/cascade.rs` runs a commit's light down the tree. The first `advance` that finds a
 commit's touches lit gives each row on screen that they light a delay, in row order and by
 `theme::cascade_step`, and `Cascades` keeps those delays until the light is out. The tree
-view starts a row's ripple once its delay has passed. A row that scrolls in later has no
+view starts a row's shimmer once its delay has passed. A row that scrolls in later has no
 delay, so it joins the pass under way. A push names no files, so it lights none.
 
 `src/app/activity.rs` owns the `[activity]` section, whose `kinds` picks which kinds of
@@ -562,12 +569,12 @@ file was usually written first. A shell command that writes a file therefore sho
 `shell` or `git` from its start, and under `write` once it ends. `App::shown_touches`
 returns `ShownTouches`, a borrowed view of the family's touches, on one path or on all
 those within a folder, that finds a touch's feed line by call id and skips the touch when
-that line is hidden, so a hidden call neither ripples, opens folders nor scrolls the tree.
-A touch whose line has left the feed still shows, because only the line says what kind of
-call it was. A badge outlives its call's line, so `App::shown_badges` goes by the badge
-alone. Auto-collapse's timing, the header, the footer's count of files written outside the
-project, the `go` palette, following the agent's directory and a denied edit's flash read
-the unfiltered activity.
+that line is hidden, so a hidden call neither shimmers, opens folders nor scrolls the
+tree. A touch whose line has left the feed still shows, because only the line says what
+kind of call it was. A badge outlives its call's line, so `App::shown_badges` goes by the
+badge alone. Auto-collapse's timing, the header, the footer's count of files written
+outside the project, the `go` palette, following the agent's directory and a denied edit's
+flash read the unfiltered activity.
 
 `src/app/prompted.rs` reveals the files a prompt named. `src/mentions.rs`, in the library,
 finds them for both adapters: only the file system knows where the path ends in

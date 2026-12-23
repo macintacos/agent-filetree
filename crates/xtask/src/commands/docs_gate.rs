@@ -68,6 +68,7 @@ pub const USER_VISIBLE: &[Surface] = &[
             "crates/agent-filetree/src/ui/lanes.rs",
             "crates/agent-filetree/src/ui/ground.rs",
             "crates/agent-filetree/src/theme.rs",
+            "crates/agent-filetree/src/theme/*.rs",
             "crates/core/src/store.rs",
         ],
     },

@@ -10,11 +10,11 @@ Claude Code sessions; Claude Code needs its plugin.
 - Follows the focused OpenCode or Claude Code session, and re-roots the tree when you
   switch sessions and when the agent moves to
   [another directory](docs/config.md#following-the-agents-directory).
-- Ripples a light across the icon and name of each file or folder the agent is working on,
-  until its call ends, and badges every file it touched. The badge takes the place of the
-  file's icon: blue for read, yellow for edited, green for created and red for deleted.
-  The name takes the colour too for a change made this turn. Everything the agent left
-  alone stays grey, so colour in the tree means the agent's work.
+- Runs a shimmer of light across the icon and name of each file or folder the agent is
+  working on, until its call ends, and badges every file it touched. The badge takes the
+  place of the file's icon: blue for read, yellow for edited, green for created and red
+  for deleted. The name takes the colour too for a change made this turn. Everything the
+  agent left alone stays grey, so colour in the tree means the agent's work.
 - Keeps the tree's cursor on the file the agent is working on until you press a key, click
   or scroll. `f` gives it back to the agent, and so does moving to another pane.
 - Shows what the agent is doing in the bottom right corner: a running command and its
@@ -520,8 +520,8 @@ position = "below"
   open.
 - [`feed.height`](docs/config.md#config-keys) (default `12`): the most rows the activity
   takes. It never starts with more than a third of the pane.
-- [`shimmer.enabled`](docs/config.md#config-keys) (default `true`): ripple the rows the
-  agent is working on.
+- [`shimmer.enabled`](docs/config.md#config-keys) (default `true`): run a shimmer of light
+  over the rows the agent is working on.
 - [`auto_collapse.enabled`](docs/config.md#config-keys) (default `false`): close the
   folders the agent's activity opened, once it stops touching them.
 - [`auto_collapse.delay_seconds`](docs/config.md#config-keys) (default `10`): the seconds

@@ -187,7 +187,7 @@ command." Look for:
 2. Press `q`. In `${XDG_CONFIG_HOME:-~/.config}/agent-filetree/config.toml`, set
    `kinds = ["write"]` under `[activity]`, then type `/filetree` in OpenCode. Ask the
    agent to read README.md, then to add a line to it. Look for: no feed line, read badge
-   or ripple for the read, then a feed line, an edited badge and a ripple for the edit.
+   or shimmer for the read, then a feed line, an edited badge and a shimmer for the edit.
 3. Press `q` in the tree, put `kinds` back as it was, and type `/filetree` again. Look
    for: the read's line in the feed. Expand `src` for the next steps.
 
