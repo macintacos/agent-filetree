@@ -278,9 +278,13 @@ its line. The next file the cursor lands on picks its own view again.
 
 The diff is what `git diff HEAD` shows, untracked files included. In a peek, and on a page
 narrower than 60 columns, the companion draws it itself: added and deleted lines lie on a
-green and a red ground, a grey line above each group of changes gives its line number, and
-long lines wrap. Where the terminal doesn't report its colours, the lines' text is green
-and red instead.
+green and a red ground, and a grey line above each group of changes gives its line number.
+Where the terminal doesn't report its colours, the lines' text is green and red instead.
+
+A page wraps a long line at a space, or beside its punctuation when no space fits, and
+starts the rest two columns further in. On a page narrower than 60 columns, each level of
+indentation takes two columns, however many the file uses, and a group of changes leaves
+out the indentation that all its lines share. The file itself doesn't change.
 
 On a page of 60 columns or more, the diff runs through the pager `git diff` would use,
 such as delta, so it looks as it does in your terminal. The pager is the first of these

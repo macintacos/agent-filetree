@@ -1,6 +1,5 @@
 //! A file's peek: a block under its row, over the guides, on the pointer's ground.
 
-use std::ops::Range;
 use std::time::SystemTime;
 
 use agent_filetree::preview::{Content, LineKind, PatchLine};
@@ -14,7 +13,7 @@ use ratatui::text::{Line, Span};
 
 use super::trail::{reason, trail};
 use super::{code, cut_end, page, saturate};
-use crate::app::{App, LineAt, PeekRow, Place, Target};
+use crate::app::{App, LineAt, PeekRow, Place, Target, shared_indent};
 
 /// The blank cell before everything but code.
 const MARGIN: u16 = 1;
@@ -33,7 +32,10 @@ pub(super) fn draw(frame: &mut Frame, app: &App, tree: Rect, now: SystemTime) {
         app,
         content,
         calls,
-        indent: shared_indent(content, app.peek_hunk()),
+        indent: match (content, app.peek_hunk()) {
+            (Content::Diff { patch, .. }, Some(hunk)) => shared_indent(&patch.lines[hunk]),
+            _ => 0,
+        },
         now,
     };
 
@@ -176,22 +178,6 @@ fn place_forms(place: Place, glyphs: &Glyphs) -> Vec<String> {
         Place::Above(count) => vec![format!("{count} more {}", lines(count))],
         Place::Whole(count) => vec![format!("{count} {}", lines(count))],
     }
-}
-
-/// The blank cells that every line of the diff's `hunk` starts with.
-fn shared_indent(content: &Content, hunk: Option<Range<usize>>) -> usize {
-    let (Content::Diff { patch, .. }, Some(hunk)) = (content, hunk) else {
-        return 0;
-    };
-
-    patch.lines[hunk]
-        .iter()
-        .filter(|line| line.kind != LineKind::Note)
-        .map(|line| line.text.to_string())
-        .filter(|text| !text.trim().is_empty())
-        .map(|text| text.len() - text.trim_start_matches(' ').len())
-        .min()
-        .unwrap_or(0)
 }
 
 #[cfg(test)]

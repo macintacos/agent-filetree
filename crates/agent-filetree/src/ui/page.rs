@@ -349,15 +349,14 @@ fn draw_line(frame: &mut Frame, app: &App, part: &Part, area: Rect) {
     }
 
     let numbers = body.number_width(area.width);
-    let is_first = part.text.start == 0;
     if numbers > 0
-        && is_first
+        && part.is_first
         && let Some(number) = part.number
     {
         let number = format!("{number:>numbers$}");
         buf.set_stringn(area.x, area.y, number, usize::from(area.width), quiet);
     }
-    if is_first {
+    if part.is_first {
         let x = if numbers > 0 {
             saturate(numbers + 1)
         } else {
@@ -373,7 +372,7 @@ fn draw_line(frame: &mut Frame, app: &App, part: &Part, area: Rect) {
     }
     let x = body
         .code_x(area.width)
-        .saturating_add(part.hang)
+        .saturating_add(part.indent)
         .min(area.width);
     buf.set_line(area.x + x, area.y, &shown, area.width - x);
     code::lay_kind(buf, area, &shades, kind, Ground::Plain);
