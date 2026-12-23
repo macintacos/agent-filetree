@@ -10,7 +10,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU16, Ordering};
 
 use agent_filetree::keymap::Action;
-use agent_filetree::preview::{Content, PreviewDone, PreviewJob, PreviewKind, PreviewPosition};
+use agent_filetree::preview::{
+    Content, DiffGroups, PreviewDone, PreviewJob, PreviewKind, PreviewPosition,
+};
 use agent_filetree::tree::{GitStatus, Kind, NodeId, SymlinkTarget};
 use ratatui_image::picker::Picker;
 use ratatui_image::protocol::StatefulProtocol;
@@ -152,6 +154,10 @@ impl App {
 
     pub fn preview_position(&self) -> PreviewPosition {
         self.sections.preview.position
+    }
+
+    pub fn diff_groups(&self) -> DiffGroups {
+        self.sections.preview.diff_groups
     }
 
     pub fn active_region(&self) -> Region {

@@ -502,7 +502,8 @@ diff and its file. `src/git_diff.rs` reads the diff with plumbing only, `diff-in
 rewrites the index and would set the watcher off. The `Previewer` thread runs diff jobs
 beside file jobs but reads each diff again, since a diff changes when the index or HEAD
 moves. `src/preview/diff.rs` styles the result, and a git read of the root reloads a shown
-diff.
+diff. `git_diff::list` sets the file order for both the built-in diff and the pager's
+patch, and `DiffConfig` carries `[preview] diff_groups` to the `Previewer` thread.
 
 Diff pager: `preview::DiffReader` is the one way to read a diff for the screen, for the
 preview and for the feed's inspect view. It runs `pager::find` (`src/preview/pager.rs`),

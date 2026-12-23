@@ -87,6 +87,7 @@ delay_seconds = 10
 
 [preview]
 position = "auto"
+diff_groups = "off"
 
 [editor]
 command = "nvim"
@@ -107,10 +108,11 @@ yet, so they change nothing.
 | `auto_collapse.enabled` | `false` | `true`, `false` | `src/app/shimmer.rs` |
 | `auto_collapse.delay_seconds` | `10` | whole seconds, at least 1 | `src/app/shimmer.rs` |
 | `preview.position` | `"auto"` | `auto` (beside the tree at 100 columns or wider, below otherwise), `below`, `beside` | `src/preview.rs` |
+| `preview.diff_groups` | `"off"` | `off` (a folder's diff lists its files in path order), `kind` ([tests, builds and generated files](keys.md#the-preview) come after the rest) | `src/git_diff.rs` |
 | `editor.command` | `"nvim"` | a program's name or path, never blank, passed as one argument and never split, as `<command> [+<line>] <file>` in a Rex split; Rex starts it with your login shell's environment, so it must be on that `PATH`; put arguments in a wrapper script | `src/launch.rs` |
 
-The preview's diff has no config key of its own. It uses the pager your git config names
-for `git diff`, such as delta, as [keys.md](keys.md#the-preview) describes.
+No config key picks the diff's pager. The preview uses the pager your git config names for
+`git diff`, such as delta, as [keys.md](keys.md#the-preview) describes.
 
 ## Key actions
 

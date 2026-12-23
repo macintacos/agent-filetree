@@ -26,11 +26,12 @@ use crate::tree::{GitStatus, looks_binary};
 /// The most of a file the preview reads: 1 MiB.
 pub const MAX_BYTES: usize = 1024 * 1024;
 
-/// `[preview]`: where the preview opens.
+/// `[preview]`: where the preview opens, and the order of a folder's diff.
 #[derive(Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Preview {
     pub position: PreviewPosition,
+    pub diff_groups: DiffGroups,
 }
 
 impl Section for Preview {
@@ -45,6 +46,17 @@ pub enum PreviewPosition {
     Auto,
     Below,
     Beside,
+}
+
+/// How a folder's diff orders its files.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum DiffGroups {
+    /// In path order.
+    #[default]
+    Off,
+    /// Tests, builds and generated files after the rest, each group in path order.
+    Kind,
 }
 
 /// What the preview shows for one file, or for one path's git diff.
@@ -257,10 +269,33 @@ mod tests {
         assert_eq!(
             config.section::<Preview>().unwrap(),
             Preview {
-                position: PreviewPosition::Beside
+                position: PreviewPosition::Beside,
+                ..Preview::default()
             }
         );
         config.finish().unwrap();
+    }
+
+    #[test]
+    fn reads_the_diff_groups() {
+        let mut config = Config::new("[preview]\ndiff_groups = \"kind\"\n");
+        assert_eq!(
+            config.section::<Preview>().unwrap(),
+            Preview {
+                diff_groups: DiffGroups::Kind,
+                ..Preview::default()
+            }
+        );
+        config.finish().unwrap();
+    }
+
+    #[test]
+    fn rejects_unknown_diff_groups() {
+        let error = Config::new("[preview]\ndiff_groups = \"folder\"\n")
+            .section::<Preview>()
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("line 2"), "{error}");
     }
 
     #[test]
