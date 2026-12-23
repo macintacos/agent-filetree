@@ -1,5 +1,5 @@
-//! A scrolling region's or list's cursor and scroll position, which keep the cursor on screen.
-//! Inspect never draws its cursor.
+//! A scrolling region's or list's cursor and scroll position, which keep the cursor on screen
+//! except after the wheel. Inspect never draws its cursor.
 
 use std::num::NonZeroUsize;
 
@@ -11,12 +11,14 @@ pub(super) enum Direction {
 }
 
 /// The cursor's row, the first row shown, and how many rows show; every mutator takes the
-/// row count and leaves the cursor on a row and on screen.
+/// row count and leaves the cursor on a row, and all but `wheel` and `keep` leave it on screen.
 #[derive(Debug)]
 pub(super) struct View {
     cursor: usize,
     offset: usize,
     height: NonZeroUsize,
+    /// Whether the wheel scrolled since the cursor last moved, so the cursor may be off screen.
+    is_wheeled: bool,
 }
 
 impl View {
@@ -25,6 +27,7 @@ impl View {
             cursor: 0,
             offset: 0,
             height: NonZeroUsize::MIN,
+            is_wheeled: false,
         }
     }
 
@@ -48,12 +51,39 @@ impl View {
 
     /// Puts the cursor on `row`, or the last row when `row` is past it.
     pub(super) fn move_to(&mut self, row: usize, len: usize) {
+        self.is_wheeled = false;
+        self.keep(row, len);
+    }
+
+    /// Records that the cursor's row is now `row` because the rows changed, scrolling to it
+    /// unless the wheel left it off screen.
+    pub(super) fn keep(&mut self, row: usize, len: usize) {
         self.cursor = row;
+        self.clamp(len);
+    }
+
+    /// Scrolls `rows` rows, leaving the cursor where it is, on screen or not.
+    pub(super) fn wheel(&mut self, direction: Direction, rows: usize, len: usize) {
+        self.is_wheeled = true;
+        self.offset = match direction {
+            Direction::Down => self.offset.saturating_add(rows),
+            Direction::Up => self.offset.saturating_sub(rows),
+        };
+        self.clamp(len);
+    }
+
+    /// Scrolls so that `row` shows on the view's line `line`, as far as the rows allow, leaving
+    /// the cursor where it is.
+    pub(super) fn hold(&mut self, row: usize, line: usize, len: usize) {
+        self.offset = row.saturating_sub(line).min(max_offset(len, self.height));
+        let shown = self.offset..self.offset + self.height.get();
+        self.is_wheeled = !shown.contains(&self.cursor);
         self.clamp(len);
     }
 
     /// Scrolls `rows` rows, dragging the cursor only as far as it must to stay on screen.
     pub(super) fn scroll(&mut self, direction: Direction, rows: usize, len: usize) {
+        self.is_wheeled = false;
         match direction {
             Direction::Down => {
                 self.offset = self
@@ -83,6 +113,7 @@ impl View {
 
     /// Moves both the cursor and the scroll position `rows` rows.
     pub(super) fn page(&mut self, direction: Direction, rows: usize, len: usize) {
+        self.is_wheeled = false;
         match direction {
             Direction::Down => {
                 self.offset = self
@@ -101,18 +132,22 @@ impl View {
 
     /// Scrolls so the cursor sits in the middle row, as far as the rows allow.
     pub(super) fn center(&mut self, len: usize) {
+        self.is_wheeled = false;
         self.offset = self.cursor.saturating_sub(self.height.get() / 2);
         self.clamp(len);
     }
 
-    /// Clamps the cursor to the rows, then scrolls the least needed to show it.
+    /// Clamps the cursor to the rows, then scrolls the least needed to show it, unless the wheel
+    /// left it off screen.
     fn clamp(&mut self, len: usize) {
         self.cursor = self.cursor.min(len.saturating_sub(1));
-        self.offset = self
-            .offset
-            .min(self.cursor)
-            .max((self.cursor + 1).saturating_sub(self.height.get()))
-            .min(max_offset(len, self.height));
+        if !self.is_wheeled {
+            self.offset = self
+                .offset
+                .min(self.cursor)
+                .max((self.cursor + 1).saturating_sub(self.height.get()));
+        }
+        self.offset = self.offset.min(max_offset(len, self.height));
     }
 }
 
@@ -134,6 +169,57 @@ mod tests {
         view.scroll(Direction::Up, 4, 10);
 
         assert_eq!((view.offset(), view.cursor()), (3, 5));
+    }
+
+    #[test]
+    fn the_wheel_leaves_the_cursor_until_it_moves() {
+        let mut view = View::new();
+        view.set_height(3, 10);
+        view.move_to(1, 10);
+
+        view.wheel(Direction::Down, 4, 10);
+        view.set_height(3, 10);
+        assert_eq!((view.offset(), view.cursor()), (4, 1));
+
+        view.move_to(2, 10);
+        assert_eq!((view.offset(), view.cursor()), (2, 2));
+    }
+
+    #[test]
+    fn the_wheel_stops_at_either_end() {
+        let mut view = View::new();
+        view.set_height(3, 10);
+
+        view.wheel(Direction::Down, 99, 10);
+        assert_eq!(view.offset(), 7);
+
+        view.wheel(Direction::Up, 99, 10);
+        assert_eq!(view.offset(), 0);
+    }
+
+    #[test]
+    fn rows_that_change_leave_a_wheeled_view_where_it_is() {
+        let mut view = View::new();
+        view.set_height(3, 10);
+        view.wheel(Direction::Down, 5, 10);
+
+        view.keep(1, 12);
+
+        assert_eq!((view.offset(), view.cursor()), (5, 1));
+    }
+
+    #[test]
+    fn holding_a_row_on_its_line_scrolls_and_leaves_the_cursor() {
+        let mut view = View::new();
+        view.set_height(3, 20);
+        view.move_to(4, 20);
+
+        view.hold(6, 1, 20);
+        assert_eq!((view.offset(), view.cursor()), (5, 4));
+
+        view.hold(5, 1, 20);
+        view.set_height(2, 20);
+        assert_eq!((view.offset(), view.cursor()), (4, 4));
     }
 
     #[test]

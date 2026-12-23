@@ -183,13 +183,14 @@ fn line_context(app: &App, now: SystemTime) -> LineContext<'_> {
 /// any denied edit's flash.
 fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
     let badges = app.shown_badges();
+    let cursor = app.shown_cursor();
 
     frame.render_widget(
         TreeView {
             tree: app.tree(),
             rows: app.rows(),
             offset: app.offset(),
-            cursor: app.cursor(),
+            cursor,
             hovered: app.hovered_row(),
             glyphs: app.glyphs(),
             now,
@@ -207,6 +208,10 @@ fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
         },
         area,
     );
+
+    if let Some(cells) = app.pressed_icon() {
+        ground::lay(frame.buffer_mut(), cells, &app.shades(), Ground::Band);
+    }
 }
 
 /// Draws the shown family's feed in `area`, or its empty state when no line shows, recording how
@@ -693,7 +698,7 @@ mod tests {
 
     use std::sync::Arc;
     use std::sync::atomic::Ordering;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use agent_filetree::preview::{Content, Outcome, Picture, PreviewDone, PreviewKind};
     use image::{DynamicImage, Rgb, RgbImage};
@@ -965,7 +970,7 @@ mod tests {
         };
         let turn_wheel = |app: &mut App| {
             render_sized(app, 100, 16);
-            flow_for_mouse(app, wheel, &test_fs::fixture_fs(), Instant::now())
+            flow_for_mouse(app, wheel, &test_fs::fixture_fs(), test_fs::now())
         };
 
         assert_eq!(turn_wheel(&mut app), Flow::Redraw);
@@ -1819,7 +1824,8 @@ mod tests {
 
     /// Clicks `row` in the column the fixture app's title row draws `toggle`'s glyph in.
     fn click_under_toggle(app: &mut App, toggle: Toggle, row: u16) -> Flow {
-        mouse_under_toggle(app, MouseEventKind::Down(MouseButton::Left), toggle, row)
+        mouse_under_toggle(app, MouseEventKind::Down(MouseButton::Left), toggle, row);
+        mouse_under_toggle(app, MouseEventKind::Up(MouseButton::Left), toggle, row)
     }
 
     /// Moves the pointer onto the cell the fixture app's title row draws `toggle`'s glyph in. The
@@ -1842,7 +1848,7 @@ mod tests {
             row,
             modifiers: KeyModifiers::NONE,
         };
-        flow_for_mouse(app, event, &test_fs::fixture_fs(), Instant::now())
+        flow_for_mouse(app, event, &test_fs::fixture_fs(), test_fs::now())
     }
 
     #[test]
@@ -2089,6 +2095,8 @@ mod tests {
         render_at(&mut pressed, 84);
 
         click_toggle(&mut clicked, toggle);
+        // Onto the footer, so the click's tip goes.
+        mouse_at(&mut clicked, MouseEventKind::Moved, 0, 11);
         press(&mut pressed, key);
 
         assert_eq!(

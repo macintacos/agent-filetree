@@ -172,7 +172,7 @@ impl App {
         self.after_marking(row, result);
     }
 
-    fn start_range_at(&mut self, row: usize) {
+    pub(super) fn start_range_at(&mut self, row: usize) {
         let Some(path) = self.row_path(row) else {
             return;
         };
@@ -216,7 +216,7 @@ impl App {
         self.after_marking(row, result);
     }
 
-    fn clear_marks(&mut self) {
+    pub(super) fn clear_marks(&mut self) {
         self.marks.clear();
     }
 

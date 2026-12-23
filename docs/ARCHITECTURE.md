@@ -572,27 +572,36 @@ the marked paths, or the cursor row's when nothing is marked, to `src/app/contex
 fills `App::take_clipboard`, which the loop writes as OSC 52 through `src/clipboard.rs`.
 `main.rs` turns mouse capture and focus reporting on, and every restore path, normal exit
 and the panic hook in `logging.rs`, turns both off. The loop routes `Event::Mouse` to
-`app::flow_for_mouse` with its clock and every other input to `flow_for_input`; `ui::draw`
-records the areas it hit-tests with `App::set_areas`, and the title row's toggles with
-`App::set_toggle_area`. `flow_for_mouse` tests the toggles' area before it ignores clicks
-under a prompt or a palette, and runs a clicked toggle's action through the dispatch a key
-press takes. `src/app/toggles.rs` holds what each toggle runs and the `toggle_details`
-action, and `src/ui/toggles.rs` draws the toggles. `Mouse` in `src/app/mouse.rs` keeps the
-pointer's last position until a key press or until the terminal reports that the pane lost
-focus. A move redraws only when the hovered toggle changes. `draw_tip` in
-`src/ui/toggles.rs` words that toggle's tip at each draw. `src/app/context.rs` queues a
-`ContextJob` that `event_loop::spawn_context` starts both sinks and returns
-`ContextSinks`, which routes each job by the agent watch `main.rs::spawn_follower` sets
-whenever the pane's Focus changes agent. For OpenCode, `opencode::send_context` debounces
-the job and puts or removes the session's `agent-filetree` instructions entry. For Claude
-Code, `claude::context::write_context` writes
-`<state>/agent-filetree/claude/<session_id>.context`, atomically at mode 0600, holding the
-companion's pid on the first line and `context_entry`'s text after it. Its file I/O runs
-in `spawn_blocking`, off the UI loop's thread. A clear removes the held context whichever
-session it names; when the shown session changes it moves the held context to the new
-session's file and removes the old one; on quit it removes the held file, so the pid check
-covers only a crash. `src/app/guard.rs` binds `x`, queues a `GuardToggle` and a guards
-open on each re-root for the loop, and holds the guards and a denied edit's flash.
+`app::flow_for_mouse` with the time it read and every other input to `flow_for_input`.
+
+`src/app/mouse.rs` works from a hit map: as `ui::draw` draws a thing the pointer can rest
+on, it places a `Target` over its cells with `App::place_target`, and a later target lies
+over an earlier one. `App::set_areas` places the tree's rows and each folder's icon, and
+`App::place_toggles` the title row's toggles. A new control adds a `Target` variant and
+its arm in `App::click_target`. A left press records its target and the row's path, and
+the release clicks it when it is over the same cells, by path, because the rows can change
+in between. Nothing moves a row under the pointer: `App::refresh_rows` holds the pointed
+row on its line with `View::hold`, and `App::note_shift`, at the end of `App::advance`,
+clears the hover when something else slid another row there. A press within `SHIFT_GRACE`
+of that goes to the row that was there before. The wheel scrolls the tree with
+`View::wheel`, which leaves the cursor behind until something moves it.
+
+`src/app/toggles.rs` holds what each toggle runs and the `toggle_details` action, and
+`src/ui/toggles.rs` draws the toggles. A clicked toggle runs its action through the
+dispatch a key press takes. `draw_tip` in `src/ui/toggles.rs` words that toggle's tip at
+each draw. `src/app/context.rs` queues a `ContextJob` that `event_loop::spawn_context`
+starts both sinks and returns `ContextSinks`, which routes each job by the agent watch
+`main.rs::spawn_follower` sets whenever the pane's Focus changes agent. For OpenCode,
+`opencode::send_context` debounces the job and puts or removes the session's
+`agent-filetree` instructions entry. For Claude Code, `claude::context::write_context`
+writes `<state>/agent-filetree/claude/<session_id>.context`, atomically at mode 0600,
+holding the companion's pid on the first line and `context_entry`'s text after it. Its
+file I/O runs in `spawn_blocking`, off the UI loop's thread. A clear removes the held
+context whichever session it names; when the shown session changes it moves the held
+context to the new session's file and removes the old one; on quit it removes the held
+file, so the pid check covers only a crash. `src/app/guard.rs` binds `x`, queues a
+`GuardToggle` and a guards open on each re-root for the loop, and holds the guards and a
+denied edit's flash.
 
 The preview's core is the library's `preview` module (`src/preview.rs` and
 `src/preview/`). It reads at most the first 1 MiB of a file, spots binaries by a NUL in

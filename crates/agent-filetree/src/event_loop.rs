@@ -3,7 +3,7 @@
 use std::io;
 use std::os::fd::AsFd;
 use std::path::PathBuf;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 use agent_filetree::claude::{self, context::ContextFile};
 use agent_filetree::commits;
@@ -166,9 +166,10 @@ pub async fn run(
             input = input.next() => match input {
                 Some(input) => {
                     let input = input.context("reading terminal input")?;
-                    app.note_input(&input, SystemTime::now());
+                    let now = SystemTime::now();
+                    app.note_input(&input, now);
                     match input {
-                        Event::Mouse(mouse) => flow_for_mouse(app, mouse, &RealFs, Instant::now()),
+                        Event::Mouse(mouse) => flow_for_mouse(app, mouse, &RealFs, now),
                         input => flow_for_input(app, &input, &RealFs),
                     }
                 }

@@ -488,8 +488,15 @@ impl App {
 
     /// Refreshes `rows` from the tree and the shown family's deleted files whose badges
     /// `[activity] kinds` shows, puts the cursor on `keep` or its nearest visible ancestor, and
-    /// scrolls it into view; otherwise the cursor keeps its index, clamped to the rows.
+    /// scrolls it into view; otherwise the cursor keeps its index, clamped to the rows. When the
+    /// cursor stays on its node, the row under the pointer stays there instead, and a view the
+    /// wheel scrolled stays where it is.
     fn refresh_rows(&mut self, keep: Option<NodeId>) {
+        let moves_cursor = keep.is_some() && keep != self.cursor_node();
+        let pointed = self
+            .row_under_pointer()
+            .map(|row| (self.rows[row].id, row - self.offset()));
+
         let deleted = self.store.shown().into_iter().flat_map(|family| {
             family
                 .badges
@@ -508,7 +515,17 @@ impl App {
         let row = std::iter::successors(keep, |&id| self.tree.parent(id))
             .find_map(|id| self.rows.iter().position(|row| row.id == id))
             .unwrap_or(self.view.cursor());
-        self.view.move_to(row, self.rows.len());
+        if moves_cursor {
+            self.view.move_to(row, self.rows.len());
+            return;
+        }
+
+        self.view.keep(row, self.rows.len());
+        if let Some((id, line)) = pointed
+            && let Some(row) = self.rows.iter().position(|row| row.id == id)
+        {
+            self.view.hold(row, line, self.rows.len());
+        }
     }
 
     /// Expands `id`, logging a listing error.

@@ -214,6 +214,8 @@ impl App {
             .and_then(|path| tree.find(path));
         self.search.drop_hidden(&tree);
         self.tree = tree;
+        // Their ids name nodes of the old tree.
+        self.rows.clear();
         self.repo = None;
         self.request_git();
         self.guards_request = Some(self.root().to_path_buf());

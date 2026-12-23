@@ -303,6 +303,7 @@ impl App {
         }
 
         self.collapse_due(now);
+        self.note_shift(now);
     }
 
     /// The shown family's touches under the root that started within `FOLLOW_FOR` of `now`,

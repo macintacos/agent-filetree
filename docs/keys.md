@@ -395,13 +395,27 @@ file.
 
 ## The mouse
 
-- A click on a tree row moves the cursor there.
+A click acts when you let the button go over what you pressed, which stays lit until then.
+To call a click off, let go somewhere else.
+
+- A click on a file moves the cursor there. A second click within 500 ms opens it, as `l`
+  does.
+- A click on a folder's name moves the cursor there and opens or closes the folder. A
+  double-click counts as one click.
+- A click on a folder's icon, or left of it, opens or closes the folder and leaves the
+  cursor where it is.
+- A drag marks the rows from the one you pressed to the one under the pointer.
 - A Ctrl-click marks or unmarks the row.
 - A Shift-click extends the marked range to the row, though your terminal may keep
   Shift-click for its own selection.
-- A second click on the same row within 500 ms opens it, as `l` does.
+- A click on the empty space below the rows clears the marks.
 - The wheel scrolls the tree, the preview or inspect, whichever is under the pointer,
-  three rows a turn.
+  three rows a turn. In the tree the cursor stays on its row, even off screen, and the
+  next key that moves it scrolls back to it.
+
+The row under the pointer stays there while files come and go above it. When something
+else moves the rows, the highlight goes until you move the pointer, and a press within 200
+ms still goes to the row that was there.
 
 The title row, the companion's top row, holds six toggles beside the root's name. A click
 on a toggle, or on the blank cell after it, runs its key's action. From left to right:

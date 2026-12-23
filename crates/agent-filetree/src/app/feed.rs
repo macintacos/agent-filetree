@@ -443,18 +443,17 @@ pub(super) mod tests {
     use std::path::{Path, PathBuf};
 
     use std::sync::Arc;
-    use std::time::Instant;
 
     use agent_filetree::follow::{Followed, SessionIds, Target};
     use agent_filetree::preview::{self, Content, PreviewDone, PreviewKind};
     use agent_filetree_core::{Activity, FEED_LINES, Kind, Outcome, Phase};
-    use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
     use ratatui::layout::Rect;
     use ratatui::text::Line;
     use ratatui::{Terminal, backend::TestBackend};
 
+    use crate::app::mouse::tests::click_at;
     use crate::app::tests::{app, app_with_config, feed as press, relative_cursor_path};
-    use crate::app::{App, AppEvent, Flow, Notice, flow_for_event, flow_for_mouse};
+    use crate::app::{App, AppEvent, Flow, Notice, flow_for_event};
     use crate::test_fs::{self, ROOT};
 
     pub(in crate::app) fn call(id: &str, paths: &[&str]) -> Activity {
@@ -575,15 +574,8 @@ pub(super) mod tests {
         }
     }
 
-    /// A click on the third row of a tree whose area starts at row 1.
-    fn tree_click() -> MouseEvent {
-        MouseEvent {
-            kind: MouseEventKind::Down(MouseButton::Left),
-            column: 2,
-            row: 3,
-            modifiers: KeyModifiers::NONE,
-        }
-    }
+    /// Where a click lands on the third row of a tree whose area starts at row 1.
+    const TREE_CLICK: (u16, u16) = (20, 3);
 
     #[test]
     fn clicking_the_tree_hands_it_the_keys() {
@@ -593,7 +585,7 @@ pub(super) mod tests {
         app.set_areas(Rect::new(0, 1, 40, 5), None);
         press(&mut app, "<C-w>j", &fs);
 
-        flow_for_mouse(&mut app, tree_click(), &fs, Instant::now());
+        click_at(&mut app, TREE_CLICK, 0);
 
         assert!(!app.is_feed_active());
         press(&mut app, "j", &fs);
@@ -715,7 +707,7 @@ pub(super) mod tests {
 
             match trigger {
                 "a click" => {
-                    flow_for_mouse(&mut app, tree_click(), &fs, Instant::now());
+                    click_at(&mut app, TREE_CLICK, 0);
                 }
                 "a new family" => show(&mut app, "ses_b"),
                 _ => {
