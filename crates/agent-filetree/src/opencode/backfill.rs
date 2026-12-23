@@ -170,9 +170,10 @@ impl Collected {
     }
 }
 
-/// Fetches the family `session` belongs to, keeping its `cap` newest calls; the Backfill names
-/// the family's root, `session`'s topmost ancestor. Makes one request per ancestor, one per
-/// session-list page and up to `cap.div_ceil(200) + 1` message pages per session, one at a time.
+/// Fetches the family `session` belongs to, keeping its `cap` newest calls and the lines its
+/// root's replies name in files that exist; the Backfill names the family's root, `session`'s
+/// topmost ancestor. Makes one request per ancestor, one per session-list page and up to
+/// `cap.div_ceil(200) + 1` message pages per session, one at a time.
 ///
 /// # Errors
 ///

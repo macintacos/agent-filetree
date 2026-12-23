@@ -239,7 +239,7 @@ fn pick_folder(app: &mut App, dir: PathBuf, fs: &impl Fs) {
     app.recent_jobs.push(RecentJob::Record(dir));
 }
 
-/// Re-roots at `file`'s folder with the cursor on `file` and returns true; on success stops
+/// Re-roots at `file`'s folder with the cursor on `file`; says whether it did. On success stops
 /// following the agent, drops the old root's searches and returns the keys to the tree.
 fn pick_file(app: &mut App, file: &Path, fs: &impl Fs) -> bool {
     let Some(parent) = file.parent() else {

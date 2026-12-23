@@ -91,7 +91,7 @@ pub struct Env<'a> {
     /// `$HOME`, absolute; expands a Bash word's leading `~/`.
     pub home: Option<&'a Path>,
     /// `$CLAUDE_PROJECT_DIR`, absolute; roots the guards in place of the call's `cwd`, which a
-    /// Bash `cd` moves, and finds a prompt's or a reply's paths missing under that `cwd`.
+    /// Bash `cd` moves; a prompt's or a reply's relative paths are looked up here after `cwd`.
     pub project_dir: Option<&'a Path>,
     pub now: SystemTime,
     pub git: GitRunner,
