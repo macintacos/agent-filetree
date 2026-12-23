@@ -7,16 +7,23 @@ expression: "badges_by_family(&store, &roots)"
         "/work/stream/sandbox/sub/c.txt": FileBadge {
             badge: Edited,
             at: 1796585503857,
+            changed_at: Some(
+                1796585503857,
+            ),
         },
     },
     "ses_db3297924ffeWC96RoA7FhAJf5": {
         "/work/stream/sandbox/b.txt": FileBadge {
             badge: Edited,
             at: 1796585470189,
+            changed_at: Some(
+                1796585470189,
+            ),
         },
         "/work/stream/sandbox/sub/c.txt": FileBadge {
             badge: Read,
             at: 1796585461647,
+            changed_at: None,
         },
     },
     "ses_db329bd8fffe8knbXSeMYkX3rj": {},
@@ -24,10 +31,14 @@ expression: "badges_by_family(&store, &roots)"
         "/work/stream/sandbox/a.txt": FileBadge {
             badge: Read,
             at: 1796585415119,
+            changed_at: None,
         },
         "/work/stream/sandbox/sub/c.txt": FileBadge {
             badge: Edited,
             at: 1796585424613,
+            changed_at: Some(
+                1796585424613,
+            ),
         },
     },
 }

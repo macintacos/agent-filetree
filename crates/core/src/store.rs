@@ -5,7 +5,7 @@
 //! none arrives behind more than `MARKS` newer ones; the feed keeps the order calls are first
 //! seen.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -52,6 +52,10 @@ pub struct Family {
     /// Whether `feed` is missing older calls: left out when the family's history was loaded, or
     /// dropped past [`FEED_LINES`].
     pub truncated: bool,
+    /// Each file a denied call named, with the newest such denial's time, in epoch milliseconds.
+    pub denied: BTreeMap<PathBuf, u64>,
+    /// When each of the family's turns ended, in epoch milliseconds.
+    turn_ends: BTreeSet<u64>,
     /// The agent of the family's first record; lost events end calls only in its agent's
     /// families.
     agent: Agent,
@@ -159,11 +163,14 @@ pub enum Badge {
     Pushed,
 }
 
-/// A file's badge, and when a succeeded call last touched the file, in epoch milliseconds.
+/// A file's badge, and when succeeded calls last touched it. Times are epoch milliseconds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct FileBadge {
     pub badge: Badge,
+    /// The last touch, a read included.
     pub at: u64,
+    /// The last touch that wrote, created or deleted the file; `None` while none did.
+    pub changed_at: Option<u64>,
 }
 
 /// One call's touch of a row, from the call's first record of the row to its end. Times are
@@ -287,6 +294,8 @@ impl Store {
             touches: BTreeMap::new(),
             feed: VecDeque::new(),
             truncated: false,
+            denied: BTreeMap::new(),
+            turn_ends: BTreeSet::new(),
             agent: activity.agent,
             used: 0,
             marks: Marks::default(),
@@ -296,6 +305,7 @@ impl Store {
         family.record(activity);
         family.light(activity);
         family.mark(activity);
+        family.note_denied(activity);
     }
 
     /// The family rooted at `root_session_id`, once it has activity.
@@ -323,8 +333,8 @@ impl Store {
         }
     }
 
-    /// Ends the calls the family rooted at `root_session_id` left running when its turn ended
-    /// at `at`, in epoch milliseconds; a no-op until the family has activity.
+    /// Records that a turn of the family rooted at `root_session_id` ended at `at`, in epoch
+    /// milliseconds, and ends the calls it left running; a no-op until the family has activity.
     pub fn turn_ended(&mut self, root_session_id: &str, at: u64) {
         if let Some(family) = self.families.get_mut(root_session_id) {
             family.end_turn(at);
@@ -374,6 +384,35 @@ impl Store {
 }
 
 impl Family {
+    // ponytail: scans up to FEED_LINES lines per call; keep the newest start if a frame ever
+    // shows it.
+    /// When the turn of the family's newest call began: at the last turn end before that call, in
+    /// epoch milliseconds, so the last turn's work still counts while the agent is idle. `None`
+    /// while that turn is the family's first, or its agent reports no turn ends.
+    #[must_use]
+    pub fn turn_start(&self) -> Option<u64> {
+        let newest_call = self.feed.iter().map(|line| line.started_at).max()?;
+        self.turn_ends.range(..newest_call).next_back().copied()
+    }
+
+    /// When the family's last turn ended, in epoch milliseconds.
+    #[must_use]
+    pub fn last_turn_end(&self) -> Option<u64> {
+        self.turn_ends.last().copied()
+    }
+
+    /// Records when each path of a denied call was refused.
+    fn note_denied(&mut self, activity: &Activity) {
+        if activity.phase != Phase::Denied {
+            return;
+        }
+
+        for path in &activity.paths {
+            let newest = self.denied.entry(path.clone()).or_default();
+            *newest = activity.at.max(*newest);
+        }
+    }
+
     /// Sets every call still in progress to `Unknown`, and ends each running touch at its start.
     fn end_calls(&mut self) {
         for line in &mut self.feed {
@@ -387,13 +426,15 @@ impl Family {
         }
     }
 
-    /// Sets every call still in progress that started by `at` to `Unknown` with no badge, and
-    /// ends each touch with no recorded end that started by `at` and still runs at `at`, at
-    /// `at`, with no badge: a call with no end record by its turn's end is taken as refused or
-    /// interrupted; a late end record still sets its outcome and badge.
+    /// Records the turn's end, sets every call still in progress that started by `at` to
+    /// `Unknown` with no badge, and ends each touch with no recorded end that started by `at` and
+    /// still runs at `at`, at `at`, with no badge: a call with no end record by its turn's end is
+    /// taken as refused or interrupted; a late end record still sets its outcome and badge.
     // ponytail: also ends a background subagent's call in flight at the boundary; scope it by
     // agent if that shows.
     fn end_turn(&mut self, at: u64) {
+        self.turn_ends.insert(at);
+
         for line in &mut self.feed {
             if line.outcome == Outcome::InProgress && line.at <= at {
                 line.outcome = Outcome::Unknown;
@@ -576,6 +617,7 @@ fn apply_mark(badges: &mut BTreeMap<PathBuf, FileBadge>, activity: &Activity) {
                 *file = FileBadge {
                     badge: Badge::Pushed,
                     at,
+                    ..*file
                 };
             }
         }
@@ -657,8 +699,15 @@ fn set(badges: &mut BTreeMap<PathBuf, FileBadge>, path: &Path, at: u64, new: Bad
         return;
     }
 
-    let badge = kept(old.map(|old| old.badge), new);
-    badges.insert(path.to_path_buf(), FileBadge { badge, at });
+    let file = FileBadge {
+        badge: kept(old.map(|old| old.badge), new),
+        at,
+        changed_at: match new {
+            Badge::Edited | Badge::Created | Badge::Deleted => Some(at),
+            Badge::Read | Badge::Committed | Badge::Pushed => old.and_then(|old| old.changed_at),
+        },
+    };
+    badges.insert(path.to_path_buf(), file);
 }
 
 /// Keeps a row's earliest-held touch at the newest start, and every touch still running then.

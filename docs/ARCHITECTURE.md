@@ -71,23 +71,24 @@ repo-key vectors. `cargo test -p agent-filetree-core` checks them, the reporter'
 guard-file examples and repo-key vectors.
 
 `src/store.rs` folds Activity into what the companion draws for each session family, keyed
-by root session id: a badge per file with the time the family last touched it, the feed of
-recent calls, and each row's touches, one per call. A call's phases share one feed line,
-joined by call id. A call still in progress when the agent's events may have been lost, or
-when the companion shows another family, ends as unknown. A Gap from a dropped event
-stream ends calls; one for a commit whose files could not be read lost no events and ends
-none. A successful commit badges the files its Activity lists, and a successful push
-promotes the family's committed files to pushed. Records may arrive out of time order. A
-succeeded record older than one already folded refolds the family's badges in time order,
-within the newest `MARKS`, 64, succeeded records; badges of records that left that window
-stay as they were. A record older than the whole window folds alone, so a badge newer than
-that record keeps its own time. The feed keeps first-seen order. Folding a family's
-records again, in order, changes nothing, so a backfill can replay history the store
-holds. A step a call repeats, as in `rm a && touch a && rm a`, counts where it last ran,
-so whatever delivers history again must repeat every succeeded record of each time it
-covers, in order. Two calls that end in one millisecond take the order they were last
-delivered in. The store keeps `FEED_LINES`, 500, feed lines per family and the `FAMILIES`,
-20, most recently used families, and reads no clock.
+by root session id: a badge per file with the times the family last touched and last
+changed it, the feed of recent calls, each row's touches, one per call, and the newest
+denial of each file a denied call named. A call's phases share one feed line, joined by
+call id. A call still in progress when the agent's events may have been lost, or when the
+companion shows another family, ends as unknown. A Gap from a dropped event stream ends
+calls; one for a commit whose files could not be read lost no events and ends none. A
+successful commit badges the files its Activity lists, and a successful push promotes the
+family's committed files to pushed. Records may arrive out of time order. A succeeded
+record older than one already folded refolds the family's badges in time order, within the
+newest `MARKS`, 64, succeeded records; badges of records that left that window stay as
+they were. A record older than the whole window folds alone, so a badge newer than that
+record keeps its own time. The feed keeps first-seen order. Folding a family's records
+again, in order, changes nothing, so a backfill can replay history the store holds. A step
+a call repeats, as in `rm a && touch a && rm a`, counts where it last ran, so whatever
+delivers history again must repeat every succeeded record of each time it covers, in
+order. Two calls that end in one millisecond take the order they were last delivered in.
+The store keeps `FEED_LINES`, 500, feed lines per family and the `FAMILIES`, 20, most
+recently used families, and reads no clock.
 
 A `FeedLine` takes its `agent_type` and `subagent` from the call's first record:
 `subagent` is the record's agent id, else its session id when the call ran in a child
@@ -114,6 +115,12 @@ a Gap or a switch ends a running touch at its start. A touch whose call has not 
 reads as ended `RIPPLE_CAP`, 2 minutes, after its start. A turn end ends the family's
 calls still running at its time, at that time and with no badge, and their feed lines read
 unknown.
+
+`Family::turn_start` says when the newest call's turn began: at the last turn end before
+that call, so the last turn's work still counts while the agent is idle. It is `None` when
+no turn ended before the newest call, as in every OpenCode family, whose adapter sends no
+turn ends, and then the whole session counts as one turn. `Family::last_turn_end` is the
+newest turn end alone.
 
 ## OpenCode adapter
 
