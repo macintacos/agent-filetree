@@ -741,7 +741,7 @@ impl<'a> TreeView<'a> {
         };
 
         let style = if detail == ColumnChoice::Lines && self.is_long_file(node) {
-            Style::new().add_modifier(Modifier::BOLD)
+            self.quiet_style().add_modifier(Modifier::BOLD)
         } else {
             self.quiet_style()
         };
@@ -2104,9 +2104,9 @@ mod tests {
     }
 
     #[test]
-    fn a_long_files_line_count_is_bold() {
+    fn a_long_files_line_count_is_bold_and_quiet() {
         let scene = scanned();
-        let bold = (Color::Reset, Modifier::BOLD);
+        let bold = (Color::DarkGray, Modifier::BOLD);
         let quiet = (Color::DarkGray, Modifier::empty());
 
         for (limit, path, lines, look) in [
