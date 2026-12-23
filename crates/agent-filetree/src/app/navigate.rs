@@ -121,6 +121,16 @@ pub(super) fn perform(
     count: Option<NonZeroUsize>,
     fs: &impl Fs,
 ) -> Option<Flow> {
+    let step = count.map_or(1, NonZeroUsize::get);
+    let moved_by_fields = match action {
+        a if a == &DOWN => app.move_by_fields(Direction::Down, step),
+        a if a == &UP => app.move_by_fields(Direction::Up, step),
+        _ => false,
+    };
+    if moved_by_fields {
+        return Some(Flow::Redraw);
+    }
+
     let (view, lines) = app.active_view();
     if move_view(view, lines, action, count) {
         return Some(Flow::Redraw);

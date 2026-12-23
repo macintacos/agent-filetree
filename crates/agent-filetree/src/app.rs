@@ -427,6 +427,25 @@ impl App {
         }
     }
 
+    /// What the feed cursor's line lies on: the fainter ground while the page of its call has the
+    /// keys.
+    pub fn feed_cursor_ground(&self) -> Ground {
+        if self.inspected().is_some() {
+            Ground::Hover
+        } else {
+            self.cursor_ground()
+        }
+    }
+
+    /// What the page cursor's row lies on: the fainter ground while the feed under it has the keys.
+    pub fn page_cursor_ground(&self) -> Ground {
+        if self.are_keys_on_feed_lines() {
+            Ground::Hover
+        } else {
+            self.cursor_ground()
+        }
+    }
+
     /// Records where keys go, redrawing when that changes the cursor's row.
     fn set_pane_focus(&mut self, pane_focus: PaneFocus) -> Flow {
         let before = self.cursor_ground();
@@ -890,7 +909,7 @@ const KEEP_HOLDER: [&Action; 6] = [
     &feed::FEED_SHORTER,
 ];
 
-/// Whether only the tree or the feed shows what `action` does, so a page over them gives way to it.
+/// Whether only the tree shows what `action` does, so a page over it gives way.
 fn shows_in_tree(action: &Action) -> bool {
     [
         folds::ACTIONS,
@@ -900,7 +919,6 @@ fn shows_in_tree(action: &Action) -> bool {
         hidden::ACTIONS,
         menu::ACTIONS,
         marks::ACTIONS,
-        feed::ACTIONS,
         &[&search::SEARCH, &navigate::NAVIGATE_UP],
     ]
     .into_iter()

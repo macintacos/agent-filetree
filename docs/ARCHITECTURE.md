@@ -624,17 +624,18 @@ new scan requests, so folders a key or event expands get their sizes and line co
 The header, the footer and the corner: `ui/header.rs` draws the project and its branch, or
 the toggles of `ui/toggles.rs` while the pointer is on it, then its hint over the row
 below, where a tall pane otherwise shows `App::folder_above`, the cursor's folder once its
-row has scrolled off. `ui/footer.rs` draws the help key or the kept search, and the
-counts, or a notice in their place, and words every `Notice`. `ui/corner.rs` draws the
-icon at the footer's right end and what the agent is doing beside it, which
-`App::agent_state` in `app/corner.rs` works out from the connection and the shown family's
-feed, or the pointer to its file off screen, or the keys sheet's own line; `ui/command.rs`
-shortens the command it names. `App::advance` notes which call the corner names, so that a
-name stays for 1.5 seconds, and `App::note_input` ends its word on the files the last turn
-changed. Each control draws within cells that do not depend on what it says, so nothing
-moves under the pointer. `App::next_agent_change` and the 3 s limit on a pointer resting
-on the header join `App::next_wake`, so the loop redraws when a running command's seconds
-or a line's age change and nothing else would wake it.
+row has scrolled off. `ui/footer.rs` draws the help key or the kept search, the line of a
+page over the pane where `corner::width` leaves it room, and the counts, or a notice in
+their place, and words every `Notice`. `ui/corner.rs` draws the icon at the footer's right
+end and what the agent is doing beside it, which `App::agent_state` in `app/corner.rs`
+works out from the connection and the shown family's feed, or the pointer to its file off
+screen, or the keys sheet's own line; `ui/command.rs` shortens the command it names.
+`App::advance` notes which call the corner names, so that a name stays for 1.5 seconds,
+and `App::note_input` ends its word on the files the last turn changed. Each control draws
+within cells that do not depend on what it says, so nothing moves under the pointer.
+`App::next_agent_change` and the 3 s limit on a pointer resting on the header join
+`App::next_wake`, so the loop redraws when a running command's seconds or a line's age
+change and nothing else would wake it.
 
 Marks, copying and the mouse: `src/app/marks.rs` holds `Marks`, the marked absolute paths,
 which `App::marks()` exposes to the tree view and the footer. `App::picked_paths()` gives
@@ -720,9 +721,10 @@ one. A row says which bytes of its line it shows and at which column, so the con
 the file's own text. `ui/peek.rs` and `ui/page.rs` draw them, `ui/trail.rs` draws the
 calls on the file, and `ui/code.rs` slices a styled line and puts a changed line on its
 ground. While a page covers the pane, `ui::draw` draws neither the tree nor the header,
-and leaves the tree's height alone, so going back finds its scroll. From
-`BESIDE_MIN_WIDTH`, 100 columns, the page draws in a frame that `ui::split` puts beside or
-below the tree.
+only the open feed under the page, and leaves the tree's height alone, so going back finds
+its scroll. The feed can hold the keys under a page: `App::are_keys_on_feed_lines` says
+so, and the page's cursor then lies on the fainter ground. From `BESIDE_MIN_WIDTH`, 100
+columns, the page draws in a frame that `ui::split` puts beside or below the tree.
 
 Pictures: PNG and JPEG files, spotted by their magic bytes, become pictures instead of
 text. `src/preview/picture.rs` refuses one over 50 MiB, or over 50 MP by its header,
@@ -987,12 +989,12 @@ cursor in `app/feed.rs` and `ui/feed.rs`'s `FeedView` share it, so the cursor al
 indexes the lines on screen.
 
 Inspect, the page of a feed line: a mode of the feed, `Mode::Inspecting` in `app/feed.rs`,
-so whatever hides or leaves the feed closes it; any other session switch closes it in
-`follow.rs`'s `show`. `App::inspected` gives the line under the feed's cursor, and while
-there is one `ui::draw` draws it with `ui/page.rs` in place of a file's page: the details
-`ui/inspect.rs` builds, as the page's first rows, then the current git diff of the call's
-first path other than the root and its ancestors. Both share one recorded width, which the
-diff is drawn to.
+which stays under it, so whatever hides or leaves the feed closes it; any other session
+switch closes it in `follow.rs`'s `show`. `App::inspected` gives the line under the feed's
+cursor, and while there is one `ui::draw` draws it with `ui/page.rs` in place of a file's
+page: the details `ui/inspect.rs` builds, as the page's first rows, then the current git
+diff of the call's first path other than the root and its ancestors. Both share one
+recorded width, which the diff is drawn to.
 
 `app/inspect.rs` holds inspect's `Page` and its diff, and `app/preview.rs` the file's.
 Each loads through a `Loader` of its own (`app/loader.rs`), which asks for one path's file
@@ -1002,7 +1004,9 @@ a time. Before each draw, `App::take_preview_request` calls `App::follow_feed`, 
 points inspect's loader at the feed cursor's call. Opening inspect suspends the file's
 loader: its jobs stop, and what it shows stays. Closing inspect resumes it, which asks
 again for a file or diff still loading, or for a fresh copy of a shown diff.
-`Tree::reaches` refuses a path outside the tree, so inspect doesn't ask for its diff. A
+`Tree::reaches` refuses a path outside the tree, so inspect doesn't ask for its diff, nor
+for a denied call's. `App::move_by_fields` scrolls the page's fields under `j` and `k` and
+hands the cursor to the diff, since `App::is_page_cursor_shown` hides it above that. A
 path behind a symlinked folder the tree hasn't listed yet still passes.
 
 `main.rs` reads the system's time zone with `jiff` and hands it to `App::set_time_zone`;

@@ -237,12 +237,12 @@ impl App {
         }
     }
 
-    /// Whether the page of a file, or of a feed line, has the keys.
+    /// Whether the page of a file, or of a feed line, has the keys, or only the feed under it does.
     pub fn is_page_open(&self) -> bool {
         self.active_region() == Region::Page || self.inspected().is_some()
     }
 
-    /// Whether an open page takes the whole pane but the footer.
+    /// Whether an open page takes the whole pane but the open feed and the footer.
     pub fn is_page_covering(&self) -> bool {
         self.is_page_open() && !self.is_look_across_window() && !self.has_room_beside()
     }

@@ -38,10 +38,7 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime
     let forms = help::footer(app).map_or(forms, |line| vec![line]);
 
     let words = longest(forms, words_room);
-    let words_width = match saturate(words.width()) {
-        0 => 0,
-        width => width + GAP,
-    };
+    let words_width = cells_before_icon(&words);
     let hint = longest(hints(app), room);
     if !app.is_palette_open() {
         let width = if let Some(target) = words_target {
@@ -72,6 +69,23 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime
     } else {
         frame.render_widget(words, right_end(area, 1 + words_width));
         frame.render_widget(icon, right_end(area, 1));
+    }
+}
+
+/// The cells the corner takes at rest where a row leaves it `room`: its icon, and the words that
+/// fit beside it.
+pub(super) fn width(app: &App, room: u16, now: SystemTime) -> u16 {
+    let words_room = room.saturating_sub(1 + GAP);
+    let words = longest(Corner::of(app, words_room, now).forms, words_room);
+
+    1 + cells_before_icon(&words)
+}
+
+/// The cells `words` take beside the icon, the blank ones between them included.
+fn cells_before_icon(words: &Line) -> u16 {
+    match saturate(words.width()) {
+        0 => 0,
+        width => width + GAP,
     }
 }
 
@@ -357,7 +371,8 @@ mod tests {
     use crate::test_fs::{self, NOW_MS};
     use crate::ui::draw;
     use crate::ui::tests::{
-        app_with_config, app_with_glyphs, mouse_at, press, row_text, typed, van_helsing_shades,
+        app_with_config, app_with_glyphs, land_diff, mouse_at, press, row_text, typed,
+        van_helsing_shades,
     };
 
     fn follow(app: &mut App, followed: Followed) {
@@ -450,6 +465,33 @@ mod tests {
             footer(&mut app, 34, 14),
             "/ses . 0    cargo nextest - 14s  *"
         );
+    }
+
+    #[test]
+    fn the_words_stay_over_a_page_whose_line_gives_way_to_them() {
+        let denied = Activity {
+            paths: vec![Path::new(test_fs::ROOT).join("Cargo.lock")],
+            reason: Some("Cargo.lock is guarded".into()),
+            at: NOW_MS,
+            ..test_fs::activity("denied", Kind::Write, Phase::Denied)
+        };
+        let failed = command("cargo test -p orbit", Phase::Failed);
+        for (call, width, expected) in [
+            (denied.clone(), 34, "?  line 1  Cargo.lock - guarded  !"),
+            (denied, 33, "?         Cargo.lock - guarded  !"),
+            (
+                failed.clone(),
+                42,
+                "?  line 1  cargo test -p orbit - failed  x",
+            ),
+            (failed, 30, "?       cargo test - failed  x"),
+        ] {
+            let mut app = after([call]);
+            press(&mut app, "7j<CR>");
+            land_diff(&mut app, 2);
+
+            assert_eq!(footer(&mut app, width, 1), expected);
+        }
     }
 
     #[test]

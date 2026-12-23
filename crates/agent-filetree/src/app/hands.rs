@@ -67,11 +67,11 @@ enum Holder {
     User,
 }
 
-/// A file the agent is working on that no row on screen stands for.
+/// A file the agent is working on that nothing on screen stands for.
 #[derive(Debug, PartialEq, Eq)]
 pub struct AgentPointer {
-    /// Which way its row, or its nearest folder's, is.
-    pub direction: Direction,
+    /// Which way its row, or its nearest folder's, is; `None` while a page is over the tree.
+    pub direction: Option<Direction>,
     pub badge: Badge,
     pub name: String,
 }
@@ -250,7 +250,8 @@ impl App {
             .map(|(path, touch)| (path.clone(), touch.at))
     }
 
-    /// The file a call runs on while the cursor is the user's and no row on screen stands for it.
+    /// The file a call runs on while the cursor is the user's and neither a row on screen nor the
+    /// page over the tree stands for it.
     pub fn agent_pointer(&self, now: SystemTime) -> Option<AgentPointer> {
         if !self.is_cursor_users() || self.is_palette_open() {
             return None;
@@ -261,13 +262,13 @@ impl App {
             .max_by_key(|(path, touch)| (touch.at, Reverse(*path)))?;
 
         let row = path.ancestors().find_map(|path| self.row_of(path))?;
-        let line = self.tree_lines().line_of(row);
-        let direction = if line < self.offset() {
-            Direction::Up
-        } else if line >= self.offset() + self.view.height().get() {
-            Direction::Down
+        let direction = if self.is_page_covering() {
+            if self.page_path() == Some(path) {
+                return None;
+            }
+            None
         } else {
-            return None;
+            Some(self.way_off_screen(row)?)
         };
 
         Some(AgentPointer {
@@ -275,6 +276,19 @@ impl App {
             badge: touch.badge?,
             name: path.file_name()?.to_string_lossy().into_owned(),
         })
+    }
+
+    /// Which way `row` is off the tree's screen; `None` while it shows.
+    fn way_off_screen(&self, row: usize) -> Option<Direction> {
+        let line = self.tree_lines().line_of(row);
+
+        if line < self.offset() {
+            Some(Direction::Up)
+        } else if line >= self.offset() + self.view.height().get() {
+            Some(Direction::Down)
+        } else {
+            None
+        }
     }
 
     fn newest_touch(&self) -> Option<u64> {
@@ -722,7 +736,7 @@ pub(crate) mod tests {
     fn pointer(app: &App, millis: u64) -> Option<(Direction, String)> {
         let now = test_fs::now() + Duration::from_millis(millis);
         app.agent_pointer(now)
-            .map(|pointer| (pointer.direction, pointer.name))
+            .and_then(|pointer| Some((pointer.direction?, pointer.name)))
     }
 
     #[test]

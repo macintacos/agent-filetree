@@ -2,10 +2,10 @@
 source: crates/agent-filetree/src/ui/inspect.rs
 expression: "drawn(&[shell, effect], 58, 7)"
 ---
-"D deleted old.rs                                          "
-"tool     Bash - shell                                     "
-"path     src/old.rs                                       "
-"command  rm src/old.rs                                    "
+"D old.rs                                                  "
 "outcome  succeeded                                        "
-"started  03:26:40 - 16m ago - took <0.1s                  "
+"command  rm src/old.rs                                    "
+"path     src/old.rs                                       "
+"started  03:26:40 - 16m ago                               "
+"took     <0.1s                                            "
 "agent    main agent                                       "
