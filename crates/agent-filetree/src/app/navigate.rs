@@ -184,6 +184,23 @@ impl App {
         }
     }
 
+    /// Scrolls so that the row of the folder the cursor's row is in shows too, when both fit.
+    pub(super) fn show_folder(&mut self) {
+        let cursor = self.view.cursor();
+        let Some(row) = self.rows.get(cursor) else {
+            return;
+        };
+
+        let folder = self.rows[..cursor]
+            .iter()
+            .rposition(|above| above.depth < row.depth);
+        if let Some(folder) = folder
+            && cursor - folder < self.view.height().get()
+        {
+            self.view.lead_with(folder);
+        }
+    }
+
     /// In the preview, returns the keys to the tree; in the tree, collapses the expanded
     /// folder under the cursor, or else moves to its parent folder.
     fn close_node(&mut self) {
@@ -268,5 +285,157 @@ impl App {
         self.clear_grep();
         self.leave_preview();
         self.leave_feed();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::time::Duration;
+
+    use agent_filetree::follow::Followed;
+    use agent_filetree::search::Found;
+    use agent_filetree::tree::SortOrder;
+    use agent_filetree_core::Prompted;
+
+    use super::*;
+    use crate::app::shimmer::tests::{ended_edit_of, hear, read_of, touch};
+    use crate::app::tests::{app_with_tree, feed, relative_cursor_path};
+    use crate::app::{AppEvent, flow_for_event};
+    use crate::test_fs::{self, MemFs, NOW_MS, ROOT, dir, file};
+
+    /// A root whose folders `big` and `next` hold `f00` to `f09` and `g00` to `g02`, above twenty
+    /// files of its own.
+    fn tall_fs() -> MemFs {
+        let files = |prefix: &str, count: usize| {
+            (0..count)
+                .map(|i| file(&format!("{prefix}{i:02}"), 1, 1))
+                .collect::<Vec<_>>()
+        };
+        let mut root = vec![dir("big", 1), dir("next", 1)];
+        root.extend(files("z", 20));
+
+        MemFs {
+            dirs: [
+                (PathBuf::from(ROOT), root),
+                (Path::new(ROOT).join("big"), files("f", 10)),
+                (Path::new(ROOT).join("next"), files("g", 3)),
+            ]
+            .into(),
+            ..MemFs::default()
+        }
+    }
+
+    /// The tree of [`tall_fs`], eight rows of it on screen and the cursor on the last.
+    fn tall_app(fs: &MemFs) -> App {
+        let tree = Tree::new(Path::new(ROOT), SortOrder::default(), fs).unwrap();
+        let mut app = app_with_tree(tree);
+        app.set_viewport(8);
+        feed(&mut app, "G", fs);
+        app
+    }
+
+    /// Has the agent edit `path`, then draws up to `NOW_MS`.
+    fn agent_edits(app: &mut App, fs: &MemFs, path: &str) {
+        touch(app, ended_edit_of(path, NOW_MS));
+        app.advance(test_fs::now(), fs);
+    }
+
+    #[test]
+    fn a_jump_to_a_file_shows_its_folder_too_while_both_fit() {
+        type Jump = fn(&mut App, &MemFs, &str);
+        let jumps: [(&str, Jump); 7] = [
+            ("the agent", agent_edits),
+            ("f", |app, fs, path| {
+                agent_edits(app, fs, path);
+                feed(app, "Gf", fs);
+                app.advance(test_fs::now(), fs);
+            }),
+            ("w", |app, fs, path| {
+                agent_edits(app, fs, path);
+                feed(app, "Gw", fs);
+            }),
+            ("a search", |app, fs, path| {
+                feed(app, "/f", fs);
+                let found = Found {
+                    generation: app.take_search_job().unwrap().generation,
+                    paths: vec![Path::new(ROOT).join(path)],
+                    done: true,
+                };
+                flow_for_event(app, AppEvent::Found(found), fs);
+            }),
+            ("a picked line", |app, fs, path| {
+                let path = Path::new(ROOT).join(path);
+                app.open_at(&path, std::num::NonZeroUsize::MIN, fs).unwrap();
+            }),
+            ("a feed line", |app, fs, path| {
+                agent_edits(app, fs, path);
+                feed(app, "G<C-w>jl", fs);
+            }),
+            ("a prompt", |app, fs, path| {
+                flow_for_event(app, AppEvent::Followed(test_fs::shows("ses_a", ROOT)), fs);
+                let prompts = Followed::Prompts {
+                    root: "ses_a".into(),
+                    prompts: vec![Prompted {
+                        at: NOW_MS,
+                        paths: vec![Path::new(ROOT).join(path)],
+                    }],
+                };
+                flow_for_event(app, AppEvent::Followed(prompts), fs);
+                app.advance(test_fs::now(), fs);
+            }),
+        ];
+
+        for (name, jump) in jumps {
+            // The file is `big`'s row plus one plus its number; eight rows show.
+            for (path, shows_folder) in [("big/f05", true), ("big/f06", true), ("big/f07", false)] {
+                let fs = tall_fs();
+                let mut app = tall_app(&fs);
+
+                jump(&mut app, &fs, path);
+
+                assert_eq!(relative_cursor_path(&app), Path::new(path), "{name}");
+                let shown = app.offset()..app.offset() + 8;
+                assert!(shown.contains(&app.cursor()), "{name} to {path}: {shown:?}");
+                assert_eq!(
+                    shown.contains(&0),
+                    shows_folder,
+                    "{name} to {path}: {shown:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_folder_closing_above_the_agents_file_leaves_its_folder_on_screen() {
+        let fs = tall_fs();
+        let mut app = tall_app(&fs);
+        feed(&mut app, "zA", &fs);
+        agent_edits(&mut app, &fs, "big/f00");
+        hear(&mut app, read_of("next/g02", NOW_MS + 1));
+        app.advance(test_fs::now(), &fs);
+        let rows = app.rows().len();
+
+        app.advance(test_fs::now() + Duration::from_secs(60), &fs);
+
+        assert_eq!(app.rows().len(), rows - 10);
+        assert_eq!(relative_cursor_path(&app), Path::new("next/g02"));
+        assert!(app.offset() <= 1, "`next` is above row {}", app.offset());
+    }
+
+    #[test]
+    fn moving_a_row_scrolls_by_that_row_alone() {
+        let fs = tall_fs();
+        let mut app = tall_app(&fs);
+        agent_edits(&mut app, &fs, "big/f06");
+        feed(&mut app, "G", &fs);
+        while app.cursor() > app.offset() {
+            feed(&mut app, "k", &fs);
+        }
+        let before = app.offset();
+
+        feed(&mut app, "k", &fs);
+
+        assert_eq!(app.offset(), before - 1);
     }
 }

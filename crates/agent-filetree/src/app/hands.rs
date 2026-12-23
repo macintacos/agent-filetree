@@ -201,6 +201,7 @@ impl App {
             self.reveal_touched(&path, at, fs);
             if let Some(row) = self.row_of(&path) {
                 self.view.move_near(row, CONTEXT, self.rows.len());
+                self.show_folder();
             }
         }
     }

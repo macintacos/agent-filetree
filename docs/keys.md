@@ -134,7 +134,12 @@ only. `<Esc>` after typed keys or a count cancels them instead of clearing the m
 
 The cursor starts on the file the agent is working on, or the last one it touched, and
 goes to each file it reads or changes, opening the folders above it. A search moves
-nothing, because it names no one file.
+nothing and opens nothing, because it names no one file.
+
+When the tree jumps to a file, for the agent or for you, its folder's row shows too,
+whenever the pane is tall enough for both. `f`, `w`, `b`, `n`, `N`, a name search, a hit
+in `g/` or `gr`, a line in the activity and a file named with `@` all jump. `j` and `k`
+scroll a row at a time.
 
 - **You take over** with any key, click or wheel turn. The agent then neither scrolls the
   tree nor opens a folder in it. These leave the cursor to the agent: resting the pointer

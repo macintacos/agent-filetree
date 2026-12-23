@@ -234,6 +234,9 @@ impl App {
         }
 
         self.refresh_rows(keep);
+        if agents_cursor.is_some() {
+            self.show_folder();
+        }
     }
 
     /// The folders between the root and `path`, as absolute paths, that are collapsed or not

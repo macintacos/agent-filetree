@@ -648,6 +648,7 @@ impl App {
             }
         }
         self.refresh_rows(self.tree.find(&path));
+        self.show_folder();
 
         Flow::Redraw
     }

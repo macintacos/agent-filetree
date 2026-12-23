@@ -55,6 +55,7 @@ impl App {
         // A path the tree can't show may still have opened folders above it.
         self.refresh_rows(first_revealed.or(self.cursor_node()));
         if first_revealed.is_some() {
+            self.show_folder();
             self.hold_cursor(now + HOLD_FOR);
         }
     }

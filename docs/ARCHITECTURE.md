@@ -523,13 +523,15 @@ goes.
 
 `src/app/shimmer.rs` owns the live activity. The event loop calls `App::advance(now)`
 before every frame. While the agent may move the tree, `App::follow_agent` reveals each
-file the shown family touched within `FOLLOW_FOR` (3 s) of the touch's start and takes the
-cursor to the next one with `View::move_near`, which keeps two rows around it. `advance`
-then closes the folders activity opened once `[auto_collapse] delay_seconds` passes after
-the last call below them ends, by `Touch::ended_at`; a user fold change claims a folder
-for the user, and so does the user's cursor in it, while the agent's cursor only puts the
-close off until it leaves. The tree view draws each row's newest lit touch from
-`App::touches()`, which leaves out the calls `[activity] kinds` hides, as a
+file the shown family touched, other than by a search, within `FOLLOW_FOR` (3 s) of the
+touch's start and takes the cursor to the next one with `View::move_near`, which keeps two
+rows around it. Every jump to a file, here and in the modules below, ends with
+`App::show_folder`, which scrolls the folder's row onto the screen when both fit.
+`advance` then closes the folders activity opened once `[auto_collapse] delay_seconds`
+passes after the last call below them ends, by `Touch::ended_at`; a user fold change
+claims a folder for the user, and so does the user's cursor in it, while the agent's
+cursor only puts the close off until it leaves. The tree view draws each row's newest lit
+touch from `App::touches()`, which leaves out the calls `[activity] kinds` hides, as a
 `theme::Ripple` (built by `app::ripple_of`, which the frame tick shares) over its icon and
 name. The frame tick runs only while `App::is_animating(drawn_at)` finds a touch under the
 root, other than on the root itself, that ripples or a denied edit's flash in the frame on

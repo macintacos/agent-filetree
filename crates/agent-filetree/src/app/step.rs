@@ -85,6 +85,7 @@ impl App {
             return false;
         };
         self.view.move_to(row, self.rows.len());
+        self.show_folder();
 
         true
     }

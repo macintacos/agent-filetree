@@ -286,6 +286,7 @@ impl App {
         }
 
         self.refresh_rows(self.tree.find(path));
+        self.show_folder();
         self.show_in_preview(path.to_path_buf(), Some(line));
 
         Ok(true)
