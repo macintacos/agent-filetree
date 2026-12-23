@@ -6,6 +6,18 @@ people who maintain its design direction.*
 Each entry records one design pick: what was asked, what was compared, what won, and why.
 Add new entries at the top, dated.
 
+## 2026-12-23: A long file's line count in red
+
+- **Asked:** how the tree flags a file with more lines than `[tree] long_file_lines`
+  (EXC-2519). This was picked while planning the change, with no mockup.
+- **Compared:** only the colour claude-code-filetree uses, red. No other style was tried.
+- **Won:** red on the count in the Lines column, for a file strictly over the limit. A
+  folder's total stays muted, and a git-ignored file stays dimmed.
+- **Why:** the count is already on the row, so the flag takes no room, and a reader who
+  can't see the colour still has the number. Red also means deleted, as in the `-n` count
+  of deleted lines. That count has its own column and a minus sign, which tell the two
+  apart.
+
 ## 2026-12-23: The upstream before the git call
 
 - **Asked:** which gives way on a narrow branch row, the upstream's name that

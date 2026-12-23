@@ -450,7 +450,9 @@ offers besides badges: the columns `[tree] columns` allows, without size, lines 
 modified while `I` hides them. `offered` in `src/ui/tree_view.rs` adds the badge column
 while a family shows. It draws `git` as two columns: the status, only in a repo, and the
 `+n -n` counts, only when a file has some. The tree view then drops the columns that don't
-fit the pane's width.
+fit the pane's width. `App::long_file_lines` returns the `long_file_lines` limit, or
+`None` for `"off"`. The tree view draws a file's line count in red when it is over that
+limit.
 
 `app::actions()` collects each feature module's `ACTIONS` for `Keymap::load`.
 `Keymap::press` matches each key against `App`'s pending keys and count, and fires an

@@ -20,6 +20,10 @@ struck through; `resting` picks both, and `name_line` draws them. Folders take t
 text colour, indent guides are muted, ignored rows are dimmed, except on the cursor band
 (one that rests in a colour dims only past its name), and a guarded row carries a lock.
 
+A file with more lines than `[tree] long_file_lines` shows its line count in
+`theme::LONG_FILE`, red, instead of muted. Folders' counts and ignored files' counts never
+turn red, however large.
+
 A touched row's icon and name ripple ([Touch motion](#touch-motion)).
 
 ## Touch motion

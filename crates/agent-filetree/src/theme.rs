@@ -570,6 +570,8 @@ pub const WARNING: Style = Style::new().fg(Color::Yellow);
 pub const DIFF_ADDED: Style = Style::new().fg(Color::Green);
 /// The Diff column's deleted count and a diff's deleted lines.
 pub const DIFF_DELETED: Style = Style::new().fg(Color::Red);
+/// The Lines column's count for a file over `[tree] long_file_lines`.
+pub const LONG_FILE: Style = Style::new().fg(Color::Red);
 /// A diff's `@@` hunk header.
 pub const DIFF_HUNK: Style = Style::new().fg(Color::Cyan);
 /// A diff's file path, above its hunks.

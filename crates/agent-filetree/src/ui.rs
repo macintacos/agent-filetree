@@ -193,6 +193,7 @@ fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
             repo: app.repo(),
             badges: app.shown_family().map(|family| &family.badges),
             columns: app.columns(),
+            long_file_lines: app.long_file_lines(),
             guards: app.guards(),
             flash: app.flashed(now),
             touches: app.touches(),
@@ -1457,6 +1458,34 @@ mod tests {
 
             let row = readme_row(&mut app);
             assert_eq!(shows_details(&row), expected, "after {keys:?}: {row:?}");
+        }
+    }
+
+    #[test]
+    fn a_file_over_the_long_limit_shows_its_lines_in_red() {
+        let muted = theme::MUTED.fg.unwrap();
+        let cases = [
+            ("long_file_lines = 99", "Cargo.toml", "100", Color::Red),
+            ("long_file_lines = 100", "Cargo.toml", "100", muted),
+            ("long_file_lines = \"off\"", "Cargo.toml", "100", muted),
+            ("", "Cargo.toml", "100", muted),
+            ("long_file_lines = 99", "- core", "1.2k", muted),
+            ("long_file_lines = 99", "lib.rs", ".", muted),
+            ("long_file_lines = 99", "ignored.log", "100", muted),
+        ];
+
+        for (setting, name, lines, colour) in cases {
+            let mut app = app_with_config(test_fs::fixture(), &format!("[tree]\n{setting}\n"));
+            let terminal = render_sized(&mut app, 80, 30);
+            let buffer = terminal.backend().buffer();
+            let text = |y, columns: std::ops::Range<u16>| -> String {
+                columns.map(|x| buffer[(x, y)].symbol()).collect()
+            };
+            let y = (0..30).find(|&y| text(y, 0..80).contains(name)).unwrap();
+
+            // The Lines column's five cells, before Modified's gap and four.
+            assert_eq!(text(y, 70..75).trim(), lines, "{name} with {setting:?}");
+            assert_eq!(buffer[(74, y)].fg, colour, "{name} with {setting:?}");
         }
     }
 
