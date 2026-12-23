@@ -961,18 +961,19 @@ The look: `src/app/look.rs` binds Space and `ga` and holds the look's stage. Spa
 where the pane sits, then asks for the zoom, and the look opens on the `Event::Resize`
 that widens the pane; closing asks for the zoom's end and keeps the tree in its column
 until the pane narrows, so no frame shows the tree elsewhere. The file stays drawn beside
-it for as long: `App::keep_look` holds the cells of the look's last frame, which
-`src/ui/look.rs` draws again. No resize comes when Rex refuses or has nothing to undo, so
-the place that answers `Unzoom` also ends the wait, unless it says the pane is now only
-part of the window. `App::look_areas` gives `ui::draw` the tree's column, the file's place
-beside it and the row `src/ui/look.rs` draws the agent's status in. A pane that narrows by
-itself, as when Rex focuses another pane, closes the look. `Asked` says who asked: Space
-leaves the keys where they are and falls back to the pane, while the rung above a page
-(`App::climb`) gives the page the keys and does nothing without room. Such a page's
-`Back::BeforeLook` makes going back from it close the look. `App::expander` says what the
-control on an open file does, from the last place Rex gave, which a new width of the pane
-asks for again, and `src/ui/expander.rs` draws that control on a page's header, its frame
-and a peek's last row. `run_tui` closes a look on the way out, before the focus goes back.
+it for as long: `App::keep_look` holds the cells and the round grounds of the look's last
+frame, which `App::show_kept_look` draws again. No resize comes when Rex refuses or has
+nothing to undo, so the place that answers `Unzoom` also ends the wait, unless it says the
+pane is now only part of the window. `App::look_areas` gives `ui::draw` the tree's column,
+the file's place beside it and the row `src/ui/look.rs` draws the agent's status in. A
+pane that narrows by itself, as when Rex focuses another pane, closes the look. `Asked`
+says who asked: Space leaves the keys where they are and falls back to the pane, while the
+rung above a page (`App::climb`) gives the page the keys and does nothing without room.
+Such a page's `Back::BeforeLook` makes going back from it close the look. `App::expander`
+says what the control on an open file does, from the last place Rex gave, which a new
+width of the pane asks for again, and `src/ui/expander.rs` draws that control on a page's
+header, its frame and a peek's last row. `run_tui` closes a look on the way out, before
+the focus goes back.
 
 Recent folders: `zi` opens the jump picker and queues a `recent::RecentJob::Rank` for the
 library's `recent` worker (`src/recent.rs`). `app/jump.rs` holds the picker's palette and

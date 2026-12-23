@@ -30,8 +30,8 @@ pub(super) fn draw_beside(frame: &mut Frame, app: &mut App, look: LookAreas) {
             beside[at] = frame.buffer_mut()[at].clone();
         }
         app.keep_look(beside);
-    } else if let Some(beside) = app.kept_look(area) {
-        frame.buffer_mut().merge(beside);
+    } else {
+        app.show_kept_look(area, frame.buffer_mut());
     }
 }
 
@@ -184,8 +184,8 @@ mod tests {
     use crate::app::{App, AppEvent, flow_for_event, flow_for_input, flow_for_mouse};
     use crate::test_fs;
     use crate::ui::tests::{
-        app_with_config, locate, press, render_after, render_pane, render_sized, row_text,
-        van_helsing_shades,
+        app_with_an_edit, app_with_config, land_diff, locate, press, render_after, render_pane,
+        render_sized, row_text, van_helsing_shades,
     };
 
     /// The width of the tree's own pane.
@@ -295,6 +295,34 @@ mod tests {
             );
             assert_eq!(resize(&mut app, PANE).backend(), before.backend(), "{keys}");
         }
+    }
+
+    #[test]
+    fn the_files_cursor_stays_round_until_the_pane_narrows() {
+        let mut app = app_with_an_edit("G<CR>");
+        app.set_shades(&van_helsing_shades());
+        look_with(&mut app, "<Space>");
+        land_diff(&mut app, 3);
+        render_pane(&mut app, 113, 16);
+        let beside = |app: &App| {
+            let shapes = app.rounded().iter().copied();
+            Vec::from_iter(shapes.filter(|shape| shape.cells.x < 113 - PANE))
+        };
+        let looking = beside(&app);
+        assert_eq!(looking.len(), 1, "the page's cursor");
+
+        press(&mut app, "<Space>");
+        for _ in 0..2 {
+            render_pane(&mut app, 113, 16);
+            assert_eq!(beside(&app), looking);
+        }
+
+        resize(&mut app, PANE);
+        assert!(
+            app.rounded()
+                .iter()
+                .all(|shape| shape.cells.right() <= PANE)
+        );
     }
 
     #[test]
