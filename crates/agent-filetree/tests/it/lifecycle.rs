@@ -346,8 +346,7 @@ fn start_in_van_helsing() -> Companion {
     companion
 }
 
-/// Reports a focus gain, and waits for the last colour query it brings. `output` then holds
-/// only what came after the report.
+/// Clears `output`, reports a focus gain, and waits for the last colour query it brings.
 fn gain_focus(companion: &mut Companion) {
     companion.output.clear();
     companion.press(b"\x1b[I");
