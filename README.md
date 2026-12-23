@@ -56,7 +56,7 @@ Claude Code sessions; Claude Code needs its plugin.
   whole pane, and `h` goes back a step. An image shows in place.
 - Steps through everything the agent changed: `]c` goes from change to change, and `w`
   from file to file.
-- Draws a git diff that fits a narrow pane. From 60 columns, your own diff pager draws it,
+- Draws a git diff that fits a narrow pane. From 62 columns, your own diff pager draws it,
   such as delta.
 - Marks files, copies their paths, adds them to the prompt you're typing, sends them to
   the agent as context, and guards them from agent edits.

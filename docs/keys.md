@@ -616,7 +616,7 @@ Each line is one call. From left to right it shows:
   long it has run so far, in the working colour.
 
 While a subagent's line is on screen, a rail to the left of the lines joins the calls of
-each subagent. A pane under 40 columns has room for one rail, and one under 60 for two, so
+each subagent. A pane under 42 columns has room for one rail, and one under 62 for two, so
 subagents working at the same time share the last one.
 
 The rule above the lines is bare until it has something to say: which subagents are at
