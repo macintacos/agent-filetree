@@ -213,7 +213,7 @@ pub struct Glyphs {
     pub rail_call: &'static str,
     /// A line that is not the subagent's, where its rail runs past.
     pub rail_through: &'static str,
-    /// The line after the subagent's last.
+    /// The subagent's last line, once it is done.
     pub rail_end: &'static str,
     /// A scan still running.
     pub pending: &'static str,
@@ -631,8 +631,6 @@ pub const WARNING: Style = Style::new().fg(Color::Yellow);
 pub const DIFF_ADDED: Style = Style::new().fg(Color::Green);
 /// A diff's deleted lines.
 pub const DIFF_DELETED: Style = Style::new().fg(Color::Red);
-/// A diff's `@@` hunk header.
-pub const DIFF_HUNK: Style = Style::new().fg(Color::Cyan);
 /// A diff's file path, above its hunks.
 pub const DIFF_FILE: Style = Style::new().add_modifier(Modifier::BOLD);
 

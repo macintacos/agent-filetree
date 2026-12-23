@@ -106,12 +106,12 @@ naming one of them.
    place of both files' icons, and both names resting yellow, with the lines added and
    deleted at the right.
 2. In the companion, press `<C-w>j`, move to the `edited` line for src/lib.rs with `j` and
-   `k`, and press `<Space>`. Look for: the call's details, then a
-   `── diff now · src/lib.rs ──` rule heading the file's current git diff.
-3. Press `<C-d>` until the diff ends, then scroll back up with the wheel over inspect.
-   Look for: the details and the diff scrolling together, the bottom border's count of the
-   rows below gone at the end, and the feed's cursor staying put. Press `<Esc>` twice to
-   return to the tree.
+   `k`, and press `<Space>`. Look for: a page over the whole pane with the call's details,
+   then `diff now` above the file's current git diff.
+3. Press `<C-d>` until the diff ends, then scroll back up with the wheel. Look for: the
+   details and the diff scrolling together, and the footer naming the line the cursor is
+   on. Press `<Esc>`. Look for: the feed again, its cursor where it was. Press `<Esc>`
+   again to return to the tree.
 4. Ask: "Delete notes.txt with rm." Look for: a feed line with the deleted glyph, and
    notes.txt left as a ghost row, its name red and struck through, with the deleted badge.
    Look for the names from step 1 too: no longer yellow, though their pencils still are.
@@ -132,9 +132,9 @@ command." Look for:
 
 - a feed line reading `Scratch changes` after the commit glyph, then one for the push;
 - the committed files' names rippling one after another from the top of the tree down;
-- in the companion, `<C-w>j`, `k` up to the commit's line, then `<Space>` on it, opening
-  inspect with the commit's SHA, when it started on your clock and how long it took,
-  `<Esc>` closing it, and a second `<Esc>` handing the keys back to the tree;
+- in the companion, `<C-w>j`, `k` up to the commit's line, then `<Space>` on it, opening a
+  page with the commit's SHA, when it started on your clock and how long it took, `<Esc>`
+  closing it, and a second `<Esc>` handing the keys back to the tree;
 - with the pointer resting on the project's name, the row under the header ending with the
   agent's last git call and its age, such as `pushed now`;
 - the ahead count, such as `⇡1`, leaving the header after the push;
@@ -167,7 +167,7 @@ command." Look for:
 
 ## The agent's directory
 
-1. Leave the companion's keys and mouse alone for five seconds, with the preview hidden.
+1. Leave the companion's keys and mouse alone for five seconds, with no peek or page open.
    Ask, with the repo's own absolute path in place of `/path/to/repo`: "Run `ls` with your
    shell tool, with its workdir set to /path/to/repo/src." Look for: the tree rooted at
    `src`, and `src` in the top row.
@@ -210,8 +210,8 @@ command." Look for:
 1. Ask: "Where is the main function? Answer with its file and line, written as file:line."
    Then press `gr` in the companion. Look for: a palette whose filter line ends in
    `named in replies`, listing src/main.rs with the line the agent gave.
-2. Press Enter. Look for: the palette closed, the cursor on src/main.rs, and the preview
-   open at that line. Press `P` to hide the preview.
+2. Press Enter. Look for: the palette closed, and src/main.rs open as a page at that line.
+   Press `h`. Look for: the tree, with the cursor on src/main.rs.
 
 ## Name and content search
 
@@ -221,34 +221,40 @@ command." Look for:
    cursor back where it was.
 2. Press `g/`, type `println`, then press Enter. Look for: the tree staying under the
    query line until the hits cover it, under the name of their file. Move to a hit with
-   `j` and press Enter. Look for: the palette closed, the cursor on the hit's file, and
-   the preview open at that line.
+   `j` and press Enter. Look for: the palette closed, and the hit's file open as a page at
+   that line. Press `h` to return to the tree.
 
-## Preview and diff
+## Peek and page
 
-1. On README.md, press `l`. Look for: the preview. Press `P` to hide it, and again to show
-   it. Rest the pointer on the preview toggle, the fourth in the title row. Look for:
-   `hide the preview (P)` under it, and the toggle highlighted. Move the pointer off. Look
-   for: the tip gone. Click the toggle. Look for: the preview hiding, the toggle's glyph
-   changing, and the tip reading `show the preview (P)`. Move the pointer off. Look for:
-   the glyph dark grey, still readable. Click the toggle again and move off. Look for: the
-   preview back, and the glyph as it was.
-2. Ask the agent to add a line to README.md without committing it, then press `d` on
-   README.md. Look for: its git diff. `d` again returns to the file.
-3. Ask the agent to add a line to src/lib.rs without committing it, then press `d` on
-   `src`. Look for: the folder's diff. Press `d` again to leave it.
-4. Press `<Tab>`, then `<Tab>` again. Look for: the accent border moving between the tree
-   and the preview, and ending on the tree.
+1. Ask the agent to add a line to README.md without committing it, then press `l` on
+   README.md. Look for: a peek under its row, with the glyph and age of each call on the
+   file, the new line on a green ground, and `1 change` in its last row. `j` moves to the
+   next file, past the peek.
+2. Move back up and press `l` again. Look for: the file over the whole pane but the
+   footer, with its name, its line counts and its folder at the top. Press `d`. Look for:
+   the whole file. Press `d` again for the diff, then `h` twice. Look for: the peek, then
+   the tree where you left it.
+3. Ask the agent to add a line to src/lib.rs without committing it, then press `]c` a few
+   times. Look for: a peek at each change in turn, in one file and then the next, and back
+   at the first after the last.
+4. Press `h` until only the tree shows. Press `P`, then `j` and `k` over a few files. Look
+   for: a peek that follows the cursor. Rest the pointer on the header. Look for: five
+   toggles in place of the branch. Rest it on the fourth. Look for: what a click does and
+   `P`, in the row below. Click it. Look for: the peek folding.
+5. Press `d` on `src`. Look for: a page of the folder's diff. Press `h`.
+6. Widen the pane to 110 columns and press `<CR>` on README.md. Look for: the page in a
+   frame beside the tree, drawn by your git pager if you have one. Press `<Tab>`, then
+   `j`. Look for: the frame's accent leaving with the keys, and the page following the
+   tree's cursor. Press `<Esc>` and make the pane narrow again.
 
 ## Open in nvim
 
 1. On src/main.rs, press `e`. Look for: nvim opening the file in a pane that floats over
    the window.
-2. Quit nvim. If the preview shows a diff, press `d` to return to the file. On
-   src/main.rs, press `l` to enter the preview, `j` to move to line 2, then press `e`.
-   Look for: nvim opening at line 2.
-3. Quit nvim. Press `<Tab>` to return to the tree, then on src/main.rs press `t`. Look
-   for: a shell in a split below, in the file's folder.
+2. Quit nvim. On src/main.rs, press `<CR>` to open its page, and `d` if the page shows a
+   diff. Press `j` to move to line 2, then press `e`. Look for: nvim opening at line 2.
+3. Quit nvim. Press `h` to return to the tree, then on src/main.rs press `t`. Look for: a
+   shell in a split below, in the file's folder.
 
 ## The mouse
 

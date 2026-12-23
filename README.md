@@ -24,10 +24,9 @@ Claude Code sessions; Claude Code needs its plugin.
   corner. Each line shows what a call did, to which file, and how long ago. A call that
   failed or was denied says so in red, and a running one counts its seconds. Each
   subagent's calls sit on a rail, in one to three lanes by the pane's width.
-- Inspects any call in the feed: after `<C-w>j` moves the keys there, `<Space>` shows the
-  call's commands, paths, commit, full failure reason, start time and duration in the
-  preview's place. Below those details is the current git diff of the call's first file or
-  folder. `<C-d>`, `<C-u>`, `<C-e>`, `<C-y>` or the wheel scrolls both.
+- Opens any call in the feed as a page: after `<C-w>j` moves the keys there, `<Space>`
+  shows the call's commands, paths, commit, full failure reason, start time and duration.
+  Below them is the current git diff of the call's first file or folder.
 - Shows a glyph in the feed on the agent's edits outside the project, where `O` hides
   them, counts the files they wrote, and lists those files with `go`.
 - Shows each changed file's line counts, and the project, its branch and the number of
@@ -46,15 +45,19 @@ Claude Code sessions; Claude Code needs its plugin.
   that doesn't report its colours, or with `NO_COLOR` set, the cursor's row shows in
   reverse video.
 - Keeps a jump list of recent folders.
-- Under `gr`, lists each `file:line` the agent names in its replies, and opens the preview
-  at the one you pick.
+- Under `gr`, lists each `file:line` the agent names in its replies, and opens the file at
+  the one you pick.
 - Reveals a file you name with `@` in a prompt, and
   [puts the tree's cursor on it](docs/keys.md#naming-a-file-in-a-prompt).
 - Counts the files changed while the agent worked, in
   [OpenCode's own sidebar](docs/keys.md#the-count-in-opencodes-sidebar).
-- Previews the file under the cursor, including inline images.
-- Opens a changed file or folder at its git diff, drawn by your own diff pager, such as
-  delta.
+- Opens a file the way a folder opens. `l` unfolds a peek under its row, with the calls
+  the agent made on it and the lines around its first change. `l` again gives the file the
+  whole pane, and `h` goes back a step. An image shows in place.
+- Steps through everything the agent changed: `]c` goes from change to change, and `w`
+  from file to file.
+- Draws a git diff that fits a narrow pane. From 60 columns, your own diff pager draws it,
+  such as delta.
 - Marks files, copies their paths, adds them to the prompt you're typing, sends them to
   the agent as context, and guards them from agent edits.
 - Opens a file in your editor, floating over the Rex window, or a shell in a split.
@@ -419,7 +422,7 @@ does, and the action's name, which you use to remap it.
 | `og` | sort by git status | `sort_by_git_status` |
 | `om` | sort by modified | `sort_by_modified` |
 
-### Preview
+### Peek and page
 
 | Keys | Does | Action |
 | --- | --- | --- |
@@ -480,7 +483,7 @@ search prompt, the keys sheet, the `g/` palette, the jump picker, the feed and t
 
 Rest the pointer on the header to see the tree's toggles. A click on one does the same as
 its key: `on`, `og` or `om` for sort, `zR` or `zM` for folds, `zA` for auto-collapse, `P`
-for the preview, or `I` for details. The row below says what a click does and its key.
+to keep a peek open, or `I` for details. The row below says what a click does and its key.
 
 ## Configuration
 
@@ -532,8 +535,8 @@ position = "below"
 - [`palette.spacing`](docs/config.md#config-keys) (default `false`): draw a blank row
   above and below the filter or query line of the keys sheet and of the `g/`, `zi`, `go`
   and `gr` palettes.
-- [`preview.position`](docs/config.md#config-keys) (default `"auto"`): put the preview
-  beside the tree or below it.
+- [`preview.position`](docs/config.md#config-keys) (default `"auto"`): in a pane of 100
+  columns or more, put a file's page beside the tree or below it.
 - [`preview.diff_groups`](docs/config.md#config-keys) (default `"off"`): list a folder's
   diff in path order, or with tests, builds and generated files last.
 - [`editor.command`](docs/config.md#config-keys) (default `"nvim"`): the editor `e` opens.
