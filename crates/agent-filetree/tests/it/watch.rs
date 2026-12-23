@@ -8,10 +8,10 @@ use agent_filetree::watch::{Backend, Changes, POLL_INTERVAL, WINDOW, Watcher, gi
 
 use crate::support::{fixture_repo, git};
 
-const ATTEMPT: Duration = Duration::from_secs(5);
+const PER_ATTEMPT: Duration = Duration::from_secs(5);
 const ATTEMPTS: u32 = 36;
 /// `FSEvents` can go silent for over 30 s on a busy Mac.
-const ARRIVAL: Duration = ATTEMPT.saturating_mul(ATTEMPTS);
+const ARRIVAL: Duration = PER_ATTEMPT.saturating_mul(ATTEMPTS);
 const POLLED: Duration = POLL_INTERVAL.saturating_mul(3).saturating_add(WINDOW);
 
 fn canonical_tempdir() -> (tempfile::TempDir, PathBuf) {
@@ -82,7 +82,7 @@ fn repeat_until(
 ) -> bool {
     (0..ATTEMPTS).any(|attempt| {
         operation(attempt);
-        batch_where(changes, ATTEMPT, &mut wanted)
+        batch_where(changes, PER_ATTEMPT, &mut wanted)
     })
 }
 
