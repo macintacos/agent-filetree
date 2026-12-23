@@ -1,7 +1,7 @@
 //! The live activity on the tree: rows the agent is touching shimmer, reveal and scroll into
 //! view, and folders activity opened close again.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::num::NonZeroU64;
 use std::ops::Bound;
 use std::path::{Path, PathBuf};
@@ -11,7 +11,7 @@ use agent_filetree::config::Section;
 use agent_filetree::keymap::Action;
 use agent_filetree::theme;
 use agent_filetree::tree::{Fs, NodeId};
-use agent_filetree_core::{Family, Touch};
+use agent_filetree_core::{Family, Kind, Touch};
 use ratatui::style::Color;
 use serde::Deserialize;
 
@@ -267,14 +267,25 @@ impl App {
     }
 
     /// The shown family's touches under the root that started within `FOLLOW_FOR` of `now`,
-    /// oldest first, whether or not the shimmer draws, less those `[activity] kinds` hides.
+    /// oldest first, whether or not the shimmer draws, less those of searches and those
+    /// `[activity] kinds` hides.
     fn recent(&self, now: SystemTime) -> Vec<(PathBuf, u64)> {
-        let Some(touches) = self.shown_touches() else {
+        let (Some(family), Some(touches)) = (self.shown_family(), self.shown_touches()) else {
             return Vec::new();
         };
+        let searches: HashSet<&str> = family
+            .feed
+            .iter()
+            .filter(|line| line.kind == Kind::Search)
+            .map(|line| line.call_id.as_str())
+            .collect();
+
         let mut recent: Vec<_> = in_root(touches.rows, self.root())
             .filter_map(|(path, row)| {
-                let shown = row.iter().filter(|touch| touches.shows(touch));
+                let shown = row
+                    .iter()
+                    .filter(|touch| touches.shows(touch))
+                    .filter(|touch| !searches.contains(touch.call_id.as_str()));
                 let at = shown.map(|touch| touch.at).max()?;
                 is_followed(at, now).then(|| (path.clone(), at))
             })
@@ -302,7 +313,7 @@ impl App {
     }
 
     /// Reveals each file touched within `FOLLOW_FOR` of its start and not yet revealed for that
-    /// touch, keeping the cursor on its node.
+    /// touch, keeping the cursor on its node. A search names no one file, so it reveals none.
     pub(super) fn reveal_recent(&mut self, now: SystemTime, fs: &impl Fs) {
         for (path, at) in self.recent(now) {
             if self.shimmer.revealed.get(&path) != Some(&at) {
@@ -383,7 +394,7 @@ pub(super) mod tests {
 
     use agent_filetree::config::Config;
     use agent_filetree::follow::{Followed, SessionIds, Target};
-    use agent_filetree_core::{Activity, Kind, Phase, RIPPLE_CAP};
+    use agent_filetree_core::{Activity, Phase, RIPPLE_CAP};
 
     use super::*;
 
@@ -780,6 +791,39 @@ pub(super) mod tests {
                 "{}",
                 folder.display()
             );
+        }
+    }
+
+    #[test]
+    fn a_search_opens_no_folder_and_a_read_or_an_edit_does() {
+        let ended = |kind| Activity {
+            paths: vec![Path::new(ROOT).join("docs/config.md")],
+            at: NOW_MS,
+            ..test_fs::activity("call_1", kind, Phase::Succeeded)
+        };
+        for (kind, opens) in [
+            (Kind::Search, false),
+            (Kind::Read, true),
+            (Kind::Write, true),
+        ] {
+            for phase in [Phase::Started, Phase::Succeeded] {
+                let mut app = app();
+                app.set_viewport(20);
+                let rows = app.rows().len();
+                touch(
+                    &mut app,
+                    Activity {
+                        phase,
+                        ..ended(kind)
+                    },
+                );
+
+                app.advance(test_fs::now(), &test_fs::fixture_fs());
+
+                assert_eq!(docs_expanded(&app), opens, "{kind:?} {phase:?}");
+                assert_eq!(app.rows().len() > rows, opens, "{kind:?} {phase:?}");
+                assert!(app.is_animating(test_fs::now()), "{kind:?} {phase:?}");
+            }
         }
     }
 

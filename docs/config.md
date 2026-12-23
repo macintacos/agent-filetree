@@ -446,15 +446,16 @@ created, red deleted, your text colour committed or pushed. A search, a shell co
 another call, or a call that failed or was denied, ripples cyan. A search ripples the
 folder it searches while it runs, and its feed line names that folder; a search of the
 root, or of a folder above it, ripples nothing until its found files light, and until then
-its feed line names the tool. The name is bold while the call runs, and one more pass
-hands it back to its resting colour when the colours differ. A closed folder ripples for a
-call on anything inside it. A row two calls touch at once ripples until the last ends. A
-call whose end never arrives stops after two minutes. A subagent's touches ripple too. The
+its feed line names the tool. A search opens no folder: what it found inside a closed one
+ripples that folder. The name is bold while the call runs, and one more pass hands it back
+to its resting colour when the colours differ. A closed folder ripples for a call on
+anything inside it. A row two calls touch at once ripples until the last ends. A call
+whose end never arrives stops after two minutes. A subagent's touches ripple too. The
 companion draws about 30 frames a second while a row ripples, and none otherwise.
 `[shimmer] enabled = false` stops the ripple.
 
 While [the cursor is the agent's](keys.md#following-the-agents-files), it goes to each
-file the agent touches, and a file touched in the last three seconds inside a closed
+file the agent reads or changes, and one touched in the last three seconds inside a closed
 folder is revealed, with the shimmer on or off, unless the tree hides its name or
 [`activity.kinds`](#activity-kinds) leaves out the call.
 

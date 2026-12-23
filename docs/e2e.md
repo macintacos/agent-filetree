@@ -84,8 +84,8 @@ Ask: "Use a subagent to read README.md and src/main.rs and summarise them." Look
 ## An agent search
 
 1. Ask: "Use your grep tool to search the src folder for println." Look for: the `src` row
-   rippling cyan while the search runs, then src/main.rs rippling, and a feed line reading
-   `src +1` after the search glyph.
+   rippling cyan while the search runs, then src/main.rs rippling, or `src` again if it is
+   closed, which it stays; and a feed line reading `src +1` after the search glyph.
 2. Ask: "Use your glob tool to find every Markdown file in the repo." Look for: no row
    rippling until the search ends, a `glob` feed line while it runs, then README.md
    rippling and the feed line reading `README.md`; `<CR>` on it reveals README.md.
