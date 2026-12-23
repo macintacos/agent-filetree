@@ -3,7 +3,7 @@
 use agent_filetree::preview::{
     Content, MAX_BYTES, MAX_PICTURE_BYTES, MAX_PICTURE_PIXELS, Oversize, PreviewKind,
 };
-use agent_filetree::theme::{self, Glyphs, Ground, Shades};
+use agent_filetree::theme::{self, Glyphs, Ground, Ink, Shades};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
@@ -31,7 +31,7 @@ pub struct PreviewView<'a> {
     pub glyphs: &'static Glyphs,
     /// Marks the title ` diff ` in the diff view, even while it loads.
     pub kind: PreviewKind,
-    /// What the cursor line draws on; `None` draws it in reverse video.
+    /// The greys, and what the cursor line draws on; without colours that is reverse video.
     pub shades: Shades,
     pub cursor_ground: Ground,
 }
@@ -45,10 +45,11 @@ pub fn body(area: Rect) -> Rect {
 
 impl Widget for PreviewView<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
+        let quiet = Style::new().fg(self.shades.ink(Ink::Quiet));
         let border = if self.cursor.is_some() {
             theme::ACTIVE_BORDER
         } else {
-            theme::MUTED
+            Style::new().fg(self.shades.ink(Ink::Faint))
         };
         let mut block = Block::bordered()
             .border_set(self.glyphs.border)
@@ -74,13 +75,13 @@ impl Widget for PreviewView<'_> {
             _ => None,
         };
         if let Some(footer) = footer {
-            block = block.title_bottom(Line::styled(footer, theme::MUTED).right_aligned());
+            block = block.title_bottom(Line::styled(footer, quiet).right_aligned());
         }
         let inner = body(area);
         block.render(area, buf);
 
         if let Some(notice) = notice(self.content, self.drawing, self.glyphs) {
-            buf.set_line(inner.x, inner.y, &notice, inner.width);
+            buf.set_line(inner.x, inner.y, &notice.style(quiet), inner.width);
             return;
         }
         match self.content {
@@ -160,6 +161,7 @@ impl PreviewView<'_> {
         area: Rect,
         buf: &mut Buffer,
     ) {
+        let quiet = Style::new().fg(self.shades.ink(Ink::Quiet));
         let gutter = numbers.map_or(0, |width| u16::try_from(width + 1).unwrap_or(u16::MAX));
         let text_width = area.width.saturating_sub(gutter);
 
@@ -171,7 +173,7 @@ impl PreviewView<'_> {
         for (y, (index, line)) in (area.y..).zip(on_screen) {
             if let Some(width) = numbers {
                 let number = format!("{:>width$} ", index + 1);
-                buf.set_stringn(area.x, y, number, usize::from(area.width), theme::MUTED);
+                buf.set_stringn(area.x, y, number, usize::from(area.width), quiet);
             }
             buf.set_line(area.x + gutter, y, line, text_width);
 
@@ -195,7 +197,7 @@ mod tests {
 
     use agent_filetree::git_diff::{Body, Change, DiffLine, FileDiff, RepoDiff};
     use agent_filetree::preview::{Content, Highlighter, Oversize, Picture, PreviewKind};
-    use agent_filetree::theme::{self, GlyphSet, Ground, Shades};
+    use agent_filetree::theme::{self, GlyphSet, Ground, Ink, Shades};
     use image::DynamicImage;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
@@ -593,6 +595,24 @@ mod tests {
         assert!(!inactive[(10, 3)].modifier.contains(Modifier::REVERSED));
         assert_eq!(active[(0, 0)].fg, theme::ACTIVE_BORDER.fg.unwrap());
         assert_eq!(inactive[(0, 0)].fg, theme::MUTED.fg.unwrap());
+    }
+
+    #[test]
+    fn its_greys_are_worked_out_from_the_terminals_colours() {
+        let shades = van_helsing_shades();
+        let content = text("main.rs", "fn main() {}\n");
+        let draw = |content| PreviewView {
+            shades,
+            ..view("main.rs", content)
+        };
+
+        let file = render(draw(Some(&content)), 20, 4);
+        let notice = render(draw(Some(&Content::Special)), 20, 4);
+
+        let (file, notice) = (file.backend().buffer(), notice.backend().buffer());
+        assert_eq!(file[(0, 0)].fg, shades.ink(Ink::Faint), "border");
+        assert_eq!(file[(3, 1)].fg, shades.ink(Ink::Quiet), "line number");
+        assert_eq!(notice[(1, 1)].fg, shades.ink(Ink::Quiet), "notice");
     }
 
     #[test]
