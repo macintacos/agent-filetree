@@ -352,7 +352,7 @@ fn cells(spans: &[Span]) -> usize {
 
 /// `folder`, or its longest end cut at a slash behind `ellipsis` that fits `room` columns; `None`
 /// when not even its last part does.
-fn fit_folder(folder: &str, room: usize, ellipsis: &str) -> Option<String> {
+pub(super) fn fit_folder(folder: &str, room: usize, ellipsis: &str) -> Option<String> {
     let fits = |text: &String| Span::raw(text.as_str()).width() <= room;
     let shorter = folder
         .match_indices('/')

@@ -609,17 +609,18 @@ new scan requests, so folders a key or event expands get their sizes and line co
 
 The header, the footer and the corner: `ui/header.rs` draws the project and its branch, or
 the toggles of `ui/toggles.rs` while the pointer is on it, then its hint over the row
-below. `ui/footer.rs` draws the help key or the kept search, and the counts, or a notice
-in their place, and words every `Notice`. `ui/corner.rs` draws the icon at the footer's
-right end and what the agent is doing beside it, which `App::agent_state` in
-`app/corner.rs` works out from the connection and the shown family's feed, or the pointer
-to its file off screen, or the keys sheet's own line; `ui/command.rs` shortens the command
-it names. `App::advance` notes which call the corner names, so that a name stays for 1.5
-seconds, and `App::note_input` ends its word on the files the last turn changed. Each
-control draws within cells that do not depend on what it says, so nothing moves under the
-pointer. `App::next_agent_change` and the 3 s limit on a pointer resting on the header
-join `App::next_wake`, so the loop redraws when a running command's seconds or a line's
-age change and nothing else would wake it.
+below, where a tall pane otherwise shows `App::folder_above`, the cursor's folder once its
+row has scrolled off. `ui/footer.rs` draws the help key or the kept search, and the
+counts, or a notice in their place, and words every `Notice`. `ui/corner.rs` draws the
+icon at the footer's right end and what the agent is doing beside it, which
+`App::agent_state` in `app/corner.rs` works out from the connection and the shown family's
+feed, or the pointer to its file off screen, or the keys sheet's own line; `ui/command.rs`
+shortens the command it names. `App::advance` notes which call the corner names, so that a
+name stays for 1.5 seconds, and `App::note_input` ends its word on the files the last turn
+changed. Each control draws within cells that do not depend on what it says, so nothing
+moves under the pointer. `App::next_agent_change` and the 3 s limit on a pointer resting
+on the header join `App::next_wake`, so the loop redraws when a running command's seconds
+or a line's age change and nothing else would wake it.
 
 Marks, copying and the mouse: `src/app/marks.rs` holds `Marks`, the marked absolute paths,
 which `App::marks()` exposes to the tree view and the footer. `App::picked_paths()` gives

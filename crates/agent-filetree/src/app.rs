@@ -577,6 +577,23 @@ impl App {
         self.rows.get(row).map(|r| self.tree.path(r.id))
     }
 
+    /// The folder that holds the cursor's row, while that row is on screen and the folder's own has
+    /// scrolled off the top; `None` in the root, which has no row.
+    pub fn folder_above(&self) -> Option<PathBuf> {
+        let top = self.offset();
+        let cursor = self.cursor();
+        if !(top..top + self.view.height().get()).contains(&cursor) {
+            return None;
+        }
+
+        let depth = self.rows.get(cursor)?.depth;
+        let folder = self.rows[..cursor]
+            .iter()
+            .rposition(|row| row.depth < depth)?;
+
+        (folder < top).then(|| self.tree.path(self.rows[folder].id))
+    }
+
     /// The marked paths, or the cursor row's when nothing is marked.
     fn picked_paths(&self) -> Vec<PathBuf> {
         if self.marks.is_empty() {

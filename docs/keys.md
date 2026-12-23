@@ -605,6 +605,10 @@ focus, and after 3 seconds without a mouse event, because a pointer that leaves 
 says nothing. They also work while the `/` prompt is open, and a click leaves it open.
 While a palette, the keys sheet or a row's menu is open, the header stays as it is.
 
+In a pane of 24 rows or more, the row under the header is blank until the row of the
+cursor's folder scrolls off the top. Then it shows that folder's path from the root, cut
+from the left to fit, and a click on it does nothing.
+
 To select text in the pane, hold Shift while you drag in most terminals, or Option in
 iTerm2.
 
