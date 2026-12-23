@@ -376,7 +376,7 @@ does, and the action's name, which you use to remap it.
 | `zi` | jump to a recent folder | `jump` |
 | `go` | jump to a file edited outside | `jump_outside` |
 | `gr` | go to a line the agent named | `references` |
-| `e` | edit in a split below | `edit` |
+| `e` | edit over the window | `edit` |
 | `t` | shell in a split below | `shell` |
 | `gx` | open with the default app | `default_app` |
 | `gq` | Quick Look | `quick_look` |

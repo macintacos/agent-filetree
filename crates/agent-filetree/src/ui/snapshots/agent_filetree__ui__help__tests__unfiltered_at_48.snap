@@ -19,7 +19,7 @@ expression: terminal.backend()
 " zi              jump to a recent folder        "
 " go              jump to a file edited outside  "
 " gr              go to a line the agent named   "
-" e               edit in a split below          "
+" e               edit over the window           "
 " t               shell in a split below         "
 " gx              open with the default app      "
 " gq              Quick Look                     "

@@ -3,7 +3,8 @@
 use std::path::PathBuf;
 
 use agent_filetree::keymap::Action;
-use agent_filetree::launch::Launch;
+use agent_filetree::launch::{Launch, editor_float};
+use agent_filetree::rex::Request;
 use agent_filetree::tree::{Kind, NodeId};
 
 use super::{App, Flow};
@@ -12,7 +13,7 @@ const EDIT: Action = Action {
     name: "edit",
     default_keys: &["e"],
     group: "Tree",
-    description: "edit in a split below",
+    description: "edit over the window",
 };
 const SHELL: Action = Action {
     name: "shell",
@@ -38,12 +39,12 @@ pub(super) const ACTIONS: &[&Action] = &[&EDIT, &SHELL, &DEFAULT_APP, &QUICK_LOO
 /// Performs `action` when it is one of this module's; with no node under the cursor it
 /// does nothing.
 pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
+    if action == &EDIT {
+        app.edit();
+        return Some(Flow::Redraw);
+    }
+
     let build: fn(&App, NodeId, PathBuf) -> Launch = match action {
-        a if a == &EDIT => |app, _, path| Launch::Edit {
-            editor: app.sections.editor.command.clone(),
-            line: app.preview_line(&path),
-            path,
-        },
         a if a == &SHELL => |app, id, path| Launch::Shell {
             dir: shell_dir(app, id, path),
         },
@@ -71,6 +72,22 @@ fn shell_dir(app: &App, id: NodeId, path: PathBuf) -> PathBuf {
 }
 
 impl App {
+    /// Asks Rex for an editor on the node under the cursor, started in the tree's root so the
+    /// editor finds the project.
+    fn edit(&mut self) {
+        let Some(path) = self.row_path(self.cursor()) else {
+            return;
+        };
+        let editor = &self.sections.editor.command;
+        let line = self.preview_line(&path);
+        let Some(float) = editor_float(editor, &path, line, self.root()) else {
+            tracing::warn!(path = %path.display(), "can't edit a path that is not UTF-8");
+            return;
+        };
+
+        self.rex_requests.push(Request::Float(float));
+    }
+
     /// Hands over the launch a key asked for, once; the loop calls it before each draw.
     pub fn take_launch(&mut self) -> Option<Launch> {
         self.launch.take()

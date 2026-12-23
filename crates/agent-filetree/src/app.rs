@@ -923,23 +923,32 @@ mod tests {
         out
     }
 
+    /// The path and line an editor's float opens.
+    pub(super) fn edited(float: &rex::Float) -> (PathBuf, Option<NonZeroUsize>) {
+        let (path, options) = float.command[1..].split_last().unwrap();
+        let line = options
+            .first()
+            .map(|line| line.strip_prefix('+').unwrap().parse().unwrap());
+
+        (path.into(), line)
+    }
+
     fn launch_summary(app: &App) -> String {
-        if let Some(request) = app.rex_requests.last() {
-            return format!(" rex={request:?}");
+        let relative = |path: &Path| path.strip_prefix(app.root()).unwrap().display().to_string();
+        match app.rex_requests.last() {
+            Some(rex::Request::Float(float)) => {
+                let (path, line) = edited(float);
+                let line = line.map_or_default(|line| format!(":{line}"));
+                return format!(" launch=edit {}{line}", relative(&path));
+            }
+            Some(request) => return format!(" rex={request:?}"),
+            None => {}
         }
 
-        app.launch.as_ref().map_or_default(|launch| {
-            let relative =
-                |path: &Path| path.strip_prefix(app.root()).unwrap().display().to_string();
-            match launch {
-                Launch::Edit { path, line, .. } => {
-                    let line = line.map_or_default(|line| format!(":{line}"));
-                    format!(" launch=edit {}{line}", relative(path))
-                }
-                Launch::Shell { dir } => format!(" launch=shell {}", relative(dir)),
-                Launch::DefaultApp { path } => format!(" launch=default-app {}", relative(path)),
-                Launch::QuickLook { path } => format!(" launch=quick-look {}", relative(path)),
-            }
+        app.launch.as_ref().map_or_default(|launch| match launch {
+            Launch::Shell { dir } => format!(" launch=shell {}", relative(dir)),
+            Launch::DefaultApp { path } => format!(" launch=default-app {}", relative(path)),
+            Launch::QuickLook { path } => format!(" launch=quick-look {}", relative(path)),
         })
     }
 

@@ -11,6 +11,6 @@ expression: terminal.backend()
 " zi              jump to a recent folder                                        Tree"
 " go              jump to a file edited outside                                  Tree"
 " gr              go to a line the agent named                                   Tree"
-" e               edit in a split below                                          Tree"
+" e               edit over the window                                           Tree"
 " t               shell in a split below                                         Tree"
 "?                                                                                   "

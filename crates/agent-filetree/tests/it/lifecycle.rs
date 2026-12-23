@@ -874,35 +874,31 @@ fn reveals_a_name_search_match_in_a_never_opened_folder() {
 }
 
 #[test]
-fn e_opens_the_file_under_the_cursor_in_a_rex_split_below() {
+fn e_opens_the_file_under_the_cursor_over_the_rex_window() {
     let bin = tempfile::tempdir().unwrap();
-    let (search_path, calls) = recording_rex(bin.path());
-    let mut companion = Companion::start(&[], &[("PATH", &search_path), ("REX_BLOCK", "block:T")]);
-    companion.wait_for_first_frame();
+    fs::write(bin.path().join("view"), rex_view("block:T", None)).unwrap();
+    let (mut companion, calls) = start_from_origin_pane(bin.path(), "block:T");
+    companion.wait_for(ROOT_FILE);
 
     // Folders sort first, so the root file is the row below the cursor.
-    companion.wait_for(ROOT_FILE);
     companion.press(b"je");
 
-    let deadline = Instant::now() + LIMIT;
-    while !fs::read_to_string(&calls)
-        .is_ok_and(|text| text.ends_with('\n') && text.contains(ROOT_FILE))
-    {
-        assert!(
-            Instant::now() < deadline,
-            "rex never ran: {}",
-            companion.log()
-        );
-        thread::sleep(Duration::from_millis(50));
-    }
-    let file = fs::canonicalize(companion.sandbox.path().join(ROOT_NAME).join(ROOT_FILE)).unwrap();
-    let file = file.to_str().unwrap();
+    let arguments = wait_for_recorded(&companion, &calls, 5);
+    let (json, call) = arguments.split_last().unwrap();
     assert_eq!(
-        recorded(&calls),
-        [
-            "split", "-b", "block:T", "--split", "below", "--", "nvim", file
-        ]
+        call,
+        ["--autostart=false", "api", "call", "session.new_layer"]
     );
+    let request: serde_json::Value = serde_json::from_str(json).unwrap();
+    let root = fs::canonicalize(companion.sandbox.path().join(ROOT_NAME)).unwrap();
+    let options = &request["layout"]["block"]["options"];
+    let command = options["command"].as_array().unwrap();
+    assert_eq!(
+        command[command.len() - 3..],
+        ["block:T", "nvim", root.join(ROOT_FILE).to_str().unwrap()]
+    );
+    assert_eq!(options["cwd"], root.to_str().unwrap());
+    assert_eq!(request["window_id"], "window:W");
 }
 
 #[test]

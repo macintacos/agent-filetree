@@ -735,7 +735,8 @@ column of `+added -deleted`. Outside a repo the row and both columns hide.
 upstream's name when the `upstream` key is on, and `ui::draw` draws it after the branch.
 The name shows whole or not at all, and gets a narrow row's room before the git call does.
 
-Launching: `app/launch.rs` binds `e`, `t`, `gx` and `gq`, which store a `Launch` for the
+Launching: `app/launch.rs` binds `e`, `t`, `gx` and `gq`. `e` asks `rex::Link`, below, for
+a floating pane that `launch::editor_float` describes; the others store a `Launch` for the
 node under the cursor. Before the next draw, `Workers::submit` hands it to the library's
 `launch::Launcher` (`src/launch.rs`), which resolves it with `launch::argv`: a Rex split
 below the companion's own block; `open` or `xdg-open`; or `qlmanage -p`. The companion's

@@ -436,14 +436,14 @@ pub(super) mod tests {
     use std::sync::atomic::Ordering;
 
     use agent_filetree::git_status::GitRead;
-    use agent_filetree::launch::Launch;
     use agent_filetree::preview::{Outcome, Picture, Reading};
+    use agent_filetree::rex::Request;
     use crossterm::event::Event;
     use image::DynamicImage;
     use ratatui::text::Line;
 
     use super::*;
-    use crate::app::tests::{app, feed};
+    use crate::app::tests::{app, edited, feed};
     use crate::app::{AppEvent, flow_for_event, flow_for_input};
     use crate::test_fs;
 
@@ -593,8 +593,8 @@ pub(super) mod tests {
     }
 
     pub(in crate::app) fn launched_edit(app: &mut App) -> (PathBuf, Option<NonZeroUsize>) {
-        match app.take_launch() {
-            Some(Launch::Edit { path, line, .. }) => (path, line),
+        match &app.take_rex_requests()[..] {
+            [Request::Float(float)] => edited(float),
             other => panic!("expected an edit, got {other:?}"),
         }
     }
