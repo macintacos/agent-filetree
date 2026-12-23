@@ -161,6 +161,14 @@ impl App {
         self.shimmer.collapsing.is_some()
     }
 
+    /// Whether activity opened `folder` and auto-collapse has yet to close it.
+    pub(super) fn is_collapsing(&self, folder: &Path) -> bool {
+        self.shimmer
+            .collapsing
+            .as_ref()
+            .is_some_and(|opened| opened.contains_key(folder))
+    }
+
     /// A fold the user changed is theirs: auto-collapse forgets it.
     pub(super) fn claim_fold(&mut self, id: NodeId) {
         let path = self.tree.path(id);

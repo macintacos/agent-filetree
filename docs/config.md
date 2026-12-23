@@ -285,7 +285,8 @@ moves to. Only the session's own agent moves it, never a subagent.
 A move waits until five seconds have passed since your last key press, click or wheel
 turn. It also waits while the preview shows, the feed holds the keys, a palette is open,
 or a name search is open or kept. When the agent moves several times meanwhile, the tree
-goes only to the last directory.
+goes only to the last directory. A move keeps the folders you had open, and the cursor on
+its file or the nearest folder above it that the tree still shows.
 
 When you pick a root yourself, with `-`, `zi` or `go`, the tree stops following the agent
 and stays at your root. Press `_` to take the tree to the agent's directory at once and

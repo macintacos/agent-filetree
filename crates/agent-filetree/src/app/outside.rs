@@ -196,7 +196,7 @@ impl OutsideWrites {
 /// The git worktree holding `directory`, or `directory` itself outside git. A worktree's `.git`
 /// can be a file, so any `.git` that resolves marks one. `guards::paths::worktree_root` runs git,
 /// which would block the UI loop this runs on.
-fn project_of<'a>(directory: &'a Path, fs: &impl Fs) -> &'a Path {
+pub(super) fn project_of<'a>(directory: &'a Path, fs: &impl Fs) -> &'a Path {
     directory
         .ancestors()
         .find(|dir| fs.canonicalize(&dir.join(".git")).is_ok())

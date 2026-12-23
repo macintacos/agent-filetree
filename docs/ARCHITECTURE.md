@@ -372,7 +372,10 @@ session directory, so a repeated Focus leaves the tree with the agent, and
 the user picks a root, `navigate_up` and the jump picker call `App::claim_root`. It stops
 every move, including the one to a new session directory, until `_` or another family
 resumes them. The agent's directory is still recorded meanwhile, so `_` goes to where the
-agent works now.
+agent works now. Only a move to the agent's directory keeps the user's place:
+`AgentDirectory` remembers the folders open under each root the tree leaves, except those
+auto-collapse would close, and `root_at_agent` opens them again, puts the cursor back, and
+within one worktree keeps the branch until the git read lands.
 
 The `tree` module (`src/tree.rs` and `src/tree/`) holds the file tree model: it loads a
 folder's children as the folder expands, sorts them, expands and collapses all within
