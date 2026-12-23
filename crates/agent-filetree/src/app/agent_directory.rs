@@ -70,7 +70,7 @@ pub(super) struct AgentDirectory {
 #[derive(Debug)]
 struct Call {
     /// Where it was first heard.
-    first: PathBuf,
+    first_location: PathBuf,
     /// When it was first heard, in epoch milliseconds.
     at: u64,
     has_ended: bool,
@@ -105,11 +105,11 @@ impl AgentDirectory {
             Entry::Occupied(mut call) => {
                 let call = call.get_mut();
                 let had_ended = std::mem::replace(&mut call.has_ended, is_end);
-                !had_ended && call.first != activity.location
+                !had_ended && call.first_location != activity.location
             }
             Entry::Vacant(call) => {
                 call.insert(Call {
-                    first: activity.location.clone(),
+                    first_location: activity.location.clone(),
                     at: activity.at,
                     has_ended: is_end,
                 });
@@ -346,11 +346,11 @@ mod tests {
 
     /// Has the root session start a shell call in `location`.
     fn work_in(app: &mut App, location: impl Into<PathBuf>, fs: &impl Fs) {
-        let calls = app
+        let call_count = app
             .agent_directory
             .as_ref()
             .map_or(0, |agent| agent.calls.len());
-        let call = shell(&calls.to_string(), Phase::Started, location);
+        let call = shell(&call_count.to_string(), Phase::Started, location);
         follow(app, Followed::Activity(vec![call]), fs);
     }
 
@@ -634,14 +634,14 @@ mod tests {
     fn a_folder_auto_collapse_would_close_is_not_reopened() {
         let fs = test_fs::fixture_fs();
         let mut app = docs_opened_by_activity(AUTO_COLLAPSE_ON);
-        let users = ["crates", "crates/core"].map(under_root);
-        let [crates, core] = users.clone();
+        let opened_by_user = ["crates", "crates/core"].map(under_root);
+        let [crates, core] = opened_by_user.clone();
         assert_open(&app, [crates, core, under_root("docs")]);
 
         move_to(&mut app, "/work/other", &fs);
         move_to(&mut app, ROOT, &fs);
 
-        assert_open(&app, users);
+        assert_open(&app, opened_by_user);
     }
 
     #[test]
