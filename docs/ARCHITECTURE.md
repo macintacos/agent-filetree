@@ -482,12 +482,20 @@ colours, the cursor row is reverse video and a hovered row is underlined from it
 page's inside, and every view draws in what is left. Once a region has drawn its rows,
 `ground::draw_ends` ends each row's ground in the margins, with a half block, or a whole
 cell in a glyph set that has none. `Mouse::text_cell` gives a pointer in a margin the cell
-of text beside it. `Ground::Band` means the cursor or a press and `Ground::Hover` the
-pointer: `App::control_ground` picks one for a control, which `ground::lay_control` also
-makes bold. The cursor's ground is the fainter one while the pane is out of focus, and in
-the tree while another region, a palette or the row's menu has the keys
-(`App::tree_cursor_ground`). The tree view, `src/ui/tree_view.rs`, draws only the rows on
-screen, so a large tree scrolls at the same cost as a small one.
+of text beside it. `draw_ends` also gives `App` each run of lit rows as a `Rounded`, and
+`ground::round_card` makes one of a row and what opened from it. After each frame,
+`event_loop::draw` asks `Corners::show`, in `src/corners.rs`, for the Kitty graphics
+commands that round them, and writes those in the frame's own synchronized update, so
+neither shows without the other. Each picture fills one cell and is clear except outside
+the corner. Its size is given in cells, because Rex tells the companion the cell size of
+one screen only, and another may show the same pane with cells of another size. `main.rs`
+leaves the corners square where the terminal takes no Kitty pictures, in tmux, and in a
+glyph set without half blocks. `Ground::Band` means the cursor or a press and
+`Ground::Hover` the pointer: `App::control_ground` picks one for a control, which
+`ground::lay_control` also makes bold. The cursor's ground is the fainter one while the
+pane is out of focus, and in the tree while another region, a palette or the row's menu
+has the keys (`App::tree_cursor_ground`). The tree view, `src/ui/tree_view.rs`, draws only
+the rows on screen, so a large tree scrolls at the same cost as a small one.
 
 The tree view draws a hue only for what the agent did, and an `Ink` for the rest. For each
 row on screen it gathers a `Subject`, the row with its badge, guard coverage, denial and

@@ -196,8 +196,9 @@ and a path is reported under the first entry it matches. It gates:
   `crates/agent-filetree/src/ui/tree_view.rs`,
   `crates/agent-filetree/src/ui/tree_view/*.rs`, `crates/agent-filetree/src/ui/feed.rs`,
   `crates/agent-filetree/src/ui/inspect.rs`, `crates/agent-filetree/src/ui/lanes.rs`,
-  `crates/agent-filetree/src/ui/ground.rs`, `crates/agent-filetree/src/theme.rs`,
-  `crates/agent-filetree/src/theme/*.rs`, `crates/core/src/store.rs`
+  `crates/agent-filetree/src/ui/ground.rs`, `crates/agent-filetree/src/corners.rs`,
+  `crates/agent-filetree/src/theme.rs`, `crates/agent-filetree/src/theme/*.rs`,
+  `crates/core/src/store.rs`
 - the header, the footer and its corner: `crates/agent-filetree/src/ui.rs`,
   `crates/agent-filetree/src/ui/command.rs`, `crates/agent-filetree/src/ui/corner.rs`,
   `crates/agent-filetree/src/ui/footer.rs`, `crates/agent-filetree/src/ui/header.rs`,

@@ -426,7 +426,7 @@ fn round_corners_show_with_their_frame_and_go_when_it_quits() {
     let first = updates.next().unwrap();
     let (frame, _) = first.split_once(END_UPDATE).unwrap();
     assert!(frame.contains("48;2;35;36;38"), "the band: {frame:?}");
-    assert_eq!(frame.matches("\x1b_Ga=p").count(), 4, "{frame:?}");
+    assert_eq!(frame.matches("\x1b_Ga=p").count(), 2, "each end: {frame:?}");
 
     let (shown, after) = output.rsplit_once(END_UPDATE).unwrap();
     let (cleared, _) = after.split_once("\x1b[?1049l").unwrap();

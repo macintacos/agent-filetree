@@ -690,6 +690,11 @@ column into each, so it never ends right at a letter, and all the way in with
 [`theme.glyphs`](config.md#config-keys) set to `text`, or when the terminal doesn't report
 its colours. A click there counts as one on the row beside it.
 
+In a terminal that shows pictures through the Kitty graphics protocol, as Rex does, the
+corners of these grounds are slightly round. Marked rows that touch are one shape, and so
+are a row and the menu or the peek it opened. The corners are square in tmux, and wherever
+the grounds end at a whole column.
+
 The row under the pointer stays there while files come and go above it. When something
 else moves the rows, or a new call moves the feed's lines, the highlight goes until you
 move the pointer, and a press within 200 ms still goes to the row or line that was there.
