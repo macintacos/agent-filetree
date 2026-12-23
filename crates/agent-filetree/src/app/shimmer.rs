@@ -748,11 +748,11 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn the_shown_preview_keeps_its_file_while_activity_lands() {
+    fn an_open_peek_keeps_its_file_while_activity_lands() {
         let fs = test_fs::fixture_fs();
         let mut app = app();
         app.set_viewport(5);
-        feed(&mut app, "GP", &fs);
+        feed(&mut app, "Gl", &fs);
         app.take_preview_request();
         let before = app.preview_path().map(Path::to_path_buf);
         touch(&mut app, read_of("modified.rs", NOW_MS));

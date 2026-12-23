@@ -1,4 +1,4 @@
-//! Stepping through the files the agent changed.
+//! Stepping through the files the agent changed, and through the changes in each.
 
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
@@ -7,7 +7,8 @@ use agent_filetree::keymap::Action;
 use agent_filetree::tree::Fs;
 use agent_filetree_core::Badge;
 
-use super::step::Direction;
+use super::page::Landing;
+use super::step::{Direction, step};
 use super::{App, Flow, Notice};
 
 pub const NEXT_CHANGED: Action = Action {
@@ -20,8 +21,18 @@ pub(super) const PREV_CHANGED: Action = Action {
     default_keys: &["b"],
     description: "previous file the agent changed",
 };
+const NEXT_CHANGE: Action = Action {
+    name: "next_change",
+    default_keys: &["]c"],
+    description: "next change, then the next changed file",
+};
+const PREV_CHANGE: Action = Action {
+    name: "prev_change",
+    default_keys: &["[c"],
+    description: "previous change, then the file before",
+};
 /// The key actions this module performs.
-pub(super) const ACTIONS: &[&Action] = &[&NEXT_CHANGED, &PREV_CHANGED];
+pub(super) const ACTIONS: &[&Action] = &[&NEXT_CHANGED, &PREV_CHANGED, &NEXT_CHANGE, &PREV_CHANGE];
 
 /// Performs `action` when it is one of this module's.
 pub(super) fn perform(
@@ -33,6 +44,8 @@ pub(super) fn perform(
     let direction = match action {
         a if a == &NEXT_CHANGED => Direction::Next,
         a if a == &PREV_CHANGED => Direction::Prev,
+        a if a == &NEXT_CHANGE => return Some(app.step_change(Direction::Next, fs)),
+        a if a == &PREV_CHANGE => return Some(app.step_change(Direction::Prev, fs)),
         _ => return None,
     };
     app.leave_feed();
@@ -52,7 +65,79 @@ pub(super) fn perform(
     Some(Flow::Redraw)
 }
 
+/// A file among those the agent changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangedFile {
+    pub path: PathBuf,
+    /// Its place among them in row order, from 1.
+    pub nth: usize,
+    pub of: usize,
+}
+
 impl App {
+    /// Goes to the next change of the page or the peek under the cursor, then to the next file the
+    /// agent changed. With neither open, starts at the cursor's file if it has changes.
+    fn step_change(&mut self, direction: Direction, fs: &impl Fs) -> Flow {
+        if self.inspected().is_some() {
+            self.step_page(direction);
+            return Flow::Redraw;
+        }
+        self.leave_feed();
+
+        let is_open = self.is_page_shown() || self.is_peek_on_cursor();
+        // Its changes are not known yet, and leaving would skip them.
+        if is_open && self.is_file_loading() {
+            return Flow::Continue;
+        }
+        let has_stepped = if self.is_page_shown() {
+            self.step_page(direction)
+        } else {
+            is_open && self.step_peek(direction)
+        };
+        if has_stepped {
+            return Flow::Redraw;
+        }
+
+        if is_open || !self.is_cursor_changed() {
+            let mut files = self.changed_files();
+            if files.is_empty() {
+                self.notice = Some(Notice::NoAgentFile);
+                return Flow::Redraw;
+            }
+            self.step_through(&mut files, direction, 1, fs);
+        }
+        self.open_change(match direction {
+            Direction::Next => Landing::Change(0),
+            Direction::Prev => Landing::LastChange,
+        });
+
+        Flow::Redraw
+    }
+
+    /// The place of `path` among the files `w` visits; `None` when it is not one of them.
+    pub fn changed_place(&self, path: &Path) -> Option<ChangedFile> {
+        let mut files = self.changed_files();
+        files.sort_by(|a, b| self.tree.row_order(a, b));
+        let index = files.iter().position(|file| file == path)?;
+
+        Some(ChangedFile {
+            path: path.to_path_buf(),
+            nth: index + 1,
+            of: files.len(),
+        })
+    }
+
+    /// The file `w` goes to from the page's; `None` when it would stay.
+    pub fn next_changed_file(&self) -> Option<ChangedFile> {
+        let from = self.preview_path()?;
+        let files = self.changed_files();
+        let next = step(&files, from, Direction::Next, |a, b| {
+            self.tree.row_order(a, b)
+        })?;
+
+        (next != from).then(|| self.changed_place(next)).flatten()
+    }
+
     /// The files under the root the agent changed, or those it read when it changed none.
     fn changed_files(&self) -> Vec<PathBuf> {
         let badges = self.shown_badges().unwrap_or_default();
@@ -98,6 +183,7 @@ mod tests {
 
     use super::*;
     use crate::app::Region;
+    use crate::app::preview::tests::{answer, diff_of};
     use crate::app::shimmer::tests::{ended_edit_of, hear, read_of, touch};
     use crate::app::tests::{app, feed};
     use crate::test_fs::{self, NOW_MS};
@@ -170,17 +256,98 @@ mod tests {
     }
 
     #[test]
-    fn w_takes_an_open_preview_along() {
+    fn w_takes_an_open_page_along() {
         let mut app = app();
         touch(&mut app, ended_edit_of("README.md", NOW_MS));
         hear(&mut app, ended_edit_of("docs/config.md", NOW_MS));
 
-        feed(&mut app, "Gl", &test_fs::fixture_fs());
+        feed(&mut app, "G<CR>", &test_fs::fixture_fs());
         app.take_preview_request();
 
         assert_eq!(visits(&mut app, &["w"]), ["docs/config.md"]);
-        assert_eq!(app.active_region(), Region::Preview);
-        let previewed = app.take_preview_request().unwrap().path;
-        assert_eq!(previewed, app.root().join("docs/config.md"));
+        assert_eq!(app.active_region(), Region::Page);
+        let shown = app.take_preview_request().unwrap().path;
+        assert_eq!(shown, app.root().join("docs/config.md"));
+    }
+
+    /// An app on README.md, the second of two files the agent edited, with a diff of two changes
+    /// open by `open`.
+    fn on_a_diff(open: &str) -> App {
+        let mut app = app();
+        app.set_viewport(20);
+        touch(&mut app, ended_edit_of("README.md", NOW_MS));
+        hear(&mut app, ended_edit_of("docs/config.md", NOW_MS));
+        feed(&mut app, open, &test_fs::fixture_fs());
+        load(&mut app);
+        app
+    }
+
+    /// Answers a request with a diff of two changes, on lines 1 and 11.
+    fn load(app: &mut App) {
+        answer(app, diff_of(&["one", "two"]));
+        app.lay_out_page(34, 20);
+    }
+
+    /// The file under the cursor and the line its peek or page is at.
+    fn place(app: &App) -> (String, usize) {
+        let path = app.row_path(app.cursor()).unwrap();
+        let line = app.preview_line(&path).map_or(0, NonZeroUsize::get);
+        (cursor_file(app), line)
+    }
+
+    #[test]
+    fn the_change_keys_step_through_a_file_and_on_to_the_next() {
+        for open in ["Gl", "G<CR>"] {
+            let mut app = on_a_diff(open);
+            let fs = test_fs::fixture_fs();
+            let mut seen = vec![place(&app)];
+
+            for key in ["]c", "]c", "[c", "[c"] {
+                feed(&mut app, key, &fs);
+                if app.is_file_loading() || app.preview_content().is_none() {
+                    load(&mut app);
+                }
+                seen.push(place(&app));
+            }
+
+            let expected = [
+                ("README.md", 1),
+                ("README.md", 11),
+                ("docs/config.md", 1),
+                ("README.md", 11),
+                ("README.md", 1),
+            ];
+            assert_eq!(
+                seen,
+                expected.map(|(file, line)| (file.to_owned(), line)),
+                "{open}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_change_key_in_the_tree_opens_the_peek_of_the_next_changed_file() {
+        let mut app = app();
+        touch(&mut app, ended_edit_of("README.md", NOW_MS));
+
+        feed(&mut app, "gg]c", &test_fs::fixture_fs());
+        load(&mut app);
+
+        assert_eq!(place(&app), ("README.md".to_owned(), 1));
+        assert!(app.is_peek_on_cursor());
+    }
+
+    #[test]
+    fn a_pages_file_knows_its_place_and_the_next_one() {
+        let app = on_a_diff("G<CR>");
+
+        let here = app.changed_place(&app.root().join("README.md")).unwrap();
+        let next = app.next_changed_file().unwrap();
+
+        assert_eq!((here.nth, here.of), (2, 2));
+        assert_eq!(
+            (next.path, next.nth),
+            (app.root().join("docs/config.md"), 1)
+        );
     }
 }

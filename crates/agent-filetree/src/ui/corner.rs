@@ -586,7 +586,7 @@ mod tests {
             (failed, 20, [("exit 101", Color::Red), ("x", Color::Red)]),
         ] {
             let mut app = after([call]);
-            app.set_shades(van_helsing_shades());
+            app.set_shades(&van_helsing_shades());
 
             let terminal = drawn(&mut app, 34, secs);
 
@@ -638,7 +638,7 @@ mod tests {
             (&two[..], unbound, 34, "2 files changed"),
         ] {
             let mut app = finished(files, config);
-            app.set_shades(van_helsing_shades());
+            app.set_shades(&van_helsing_shades());
 
             let terminal = drawn(&mut app, width, 1);
 
@@ -765,7 +765,7 @@ mod tests {
     #[test]
     fn a_calls_words_light_under_the_pointer_without_the_icon() {
         let (mut app, words) = amid_reads(command("cargo test", Phase::Failed), "");
-        app.set_shades(van_helsing_shades());
+        app.set_shades(&van_helsing_shades());
 
         mouse_at(&mut app, MouseEventKind::Moved, words, 11);
         let terminal = drawn(&mut app, 34, 3);
@@ -819,7 +819,7 @@ mod tests {
     #[test]
     fn the_corner_is_bold_on_the_hover_ground_and_on_the_band_while_pressed() {
         let mut app = after([]);
-        app.set_shades(van_helsing_shades());
+        app.set_shades(&van_helsing_shades());
         drawn(&mut app, 34, 0);
         let (hover, band) = (Color::Rgb(0x1c, 0x1d, 0x1f), Color::Rgb(0x23, 0x24, 0x26));
 

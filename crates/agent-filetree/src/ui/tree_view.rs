@@ -26,7 +26,8 @@ use ratatui::text::Span;
 use ratatui::widgets::Widget;
 
 use crate::app::{
-    Cascades, ColumnChoice, FLASH, Marks, RepoView, ShownTouches, epoch_millis, ripple_of,
+    Cascades, ColumnChoice, FLASH, LineAt, Marks, RepoView, RowLines, ShownTouches, epoch_millis,
+    ripple_of,
 };
 use crate::ui::feed::elapsed;
 pub(super) use crate::ui::tree_view::name::ShownName;
@@ -44,13 +45,18 @@ pub const ICON_WIDTH: u16 = 2;
 /// The least room, in cells, a symlink's arrow and link text are worth drawing in.
 const LINK_MIN: u16 = 5;
 
-/// Draws `rows[offset..]` that fit the area, highlighting `cursor`.
+/// Draws the rows from the line at `offset` that fit the area, highlighting `cursor`, and leaves the
+/// peek's lines blank.
 #[derive(Debug)]
 pub struct TreeView<'a> {
     pub tree: &'a Tree,
     pub rows: &'a [Row],
-    /// The first row on screen.
+    /// The first line on screen.
     pub offset: usize,
+    /// The lines the rows take, with a file's peek under its own.
+    pub lines: RowLines,
+    /// The row whose peek is open.
+    pub peeked: Option<usize>,
     /// The highlighted row.
     pub cursor: usize,
     /// The row under the pointer.
@@ -105,20 +111,19 @@ impl Widget for TreeView<'_> {
         let columns = Columns::new(area.width, &self.columns);
         let guide = self.guide(columns.indent);
 
-        let on_screen = self
-            .rows
-            .iter()
-            .enumerate()
-            .skip(self.offset)
-            .take(usize::from(area.height));
-        for (y, (index, row)) in (area.y..).zip(on_screen) {
-            let row_area = Rect::new(area.x, y, area.width, 1);
+        for (line, row_area) in (self.offset..).zip(area.rows()) {
+            let index = match self.lines.at(line) {
+                Some(LineAt::Row(index)) => index,
+                Some(LineAt::Block(_)) => continue,
+                None => break,
+            };
+            let row = &self.rows[index];
 
             if let Some(guide) = &guide
                 && guide.rows.contains(&index)
                 && guide.x < area.width
             {
-                buf[(area.x + guide.x, y)]
+                buf[(area.x + guide.x, row_area.y)]
                     .set_symbol(self.glyphs.guide)
                     .set_fg(self.shades.ink(Ink::Faint));
             }
@@ -174,6 +179,7 @@ struct Subject<'a> {
     path: PathBuf,
     pointed: Pointed,
     is_marked: bool,
+    is_peeked: bool,
     file: Option<FileBadge>,
     coverage: Coverage,
     denial: Option<Denial>,
@@ -295,6 +301,7 @@ impl<'a> TreeView<'a> {
             node,
             pointed,
             is_marked: self.marks.contains(&path),
+            is_peeked: Some(index) == self.peeked,
             file: self.badges.and_then(|badges| badges.get(&path)).copied(),
             coverage,
             denial: None,
@@ -527,6 +534,10 @@ impl<'a> TreeView<'a> {
         }
 
         match badge {
+            _ if subject.is_peeked => {
+                let name = self.name_style(subject).fg.unwrap_or_default();
+                (self.glyphs.chevron_open, name)
+            }
             Some(badge) => (self.glyphs.badge(badge), self.badge_ink(badge)),
             None => (self.type_icon(subject), self.shades.ink(Ink::Faint)),
         }
@@ -794,7 +805,7 @@ fn draw_ripple(buf: &mut Buffer, icon_and_name: Rect, ripple: &theme::Ripple) {
 }
 
 /// `+added −deleted`, each side left out when zero.
-fn counts_text(counts: LineCounts, glyphs: &Glyphs) -> String {
+pub(super) fn counts_text(counts: LineCounts, glyphs: &Glyphs) -> String {
     let LineCounts { added, deleted } = counts;
     let sides = [("+", added), (glyphs.minus, deleted)];
 
@@ -1083,6 +1094,8 @@ mod tests {
                 tree: &self.tree,
                 rows: &self.rows,
                 offset: 0,
+                lines: self.rows.len().into(),
+                peeked: None,
                 cursor: usize::MAX,
                 hovered: None,
                 glyphs: GlyphSet::Text.glyphs(),

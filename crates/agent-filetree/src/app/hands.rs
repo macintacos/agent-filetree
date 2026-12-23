@@ -28,7 +28,7 @@ pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
     if action != &GO_TO_AGENT_FILE {
         return None;
     }
-    app.leave_preview();
+    app.close_file();
     app.leave_feed();
     app.give_to_agent(Next::Current);
     if !app.has_agent_file() {
@@ -167,7 +167,7 @@ impl App {
 
     /// Whether something the user opened or marked still shows.
     fn has_users_view(&self) -> bool {
-        self.is_preview_visible()
+        self.is_file_opened()
             || self.is_feed_active()
             || self.is_palette_open()
             || self.search.is_active()
@@ -225,7 +225,7 @@ impl App {
         if let Some((path, at)) = file {
             self.reveal_touched(&path, at, fs);
             if let Some(row) = self.row_of(&path) {
-                self.view.move_near(row, CONTEXT, self.rows.len());
+                self.view.move_near(row, CONTEXT, self.tree_lines());
                 self.show_folder();
             }
         }
@@ -261,9 +261,10 @@ impl App {
             .max_by_key(|(path, touch)| (touch.at, Reverse(*path)))?;
 
         let row = path.ancestors().find_map(|path| self.row_of(path))?;
-        let direction = if row < self.offset() {
+        let line = self.tree_lines().line_of(row);
+        let direction = if line < self.offset() {
             Direction::Up
-        } else if row >= self.offset() + self.view.height().get() {
+        } else if line >= self.offset() + self.view.height().get() {
             Direction::Down
         } else {
             return None;
@@ -599,7 +600,7 @@ pub(crate) mod tests {
 
     #[test]
     fn leaving_the_pane_keeps_the_cursor_while_something_of_the_users_is_open() {
-        for keys in ["ggv", "/lib<CR>", "GP", "<C-w>j", "g/x<CR>"] {
+        for keys in ["ggv", "/lib<CR>", "Gl", "G<CR>", "<C-w>j", "g/x<CR>"] {
             let mut app = following();
             press(&mut app, keys);
             let cursor = relative_cursor_path(&app);
@@ -616,6 +617,7 @@ pub(crate) mod tests {
     fn leaving_the_pane_keeps_the_cursor_while_a_look_is_open() {
         let fs = test_fs::fixture_fs();
         let mut app = following();
+        app.look_areas(Rect::new(0, 0, 120, 40));
         press(&mut app, "gg<Space>");
         flow_for_event(&mut app, AppEvent::Rex(News::Place(None)), &fs);
         assert!(app.is_look_open());

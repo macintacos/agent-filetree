@@ -211,7 +211,7 @@ impl<'a> List<'a> {
         if let Some(above) = self.view.cursor().checked_sub(1)
             && !self.lines.has_stop(above)
         {
-            self.view.lead_with(above);
+            self.view.lead_with(above, self.lines.len());
         }
     }
 

@@ -1,5 +1,6 @@
 //! Rendering the companion's regions.
 
+mod code;
 mod command;
 mod corner;
 mod excerpt;
@@ -14,11 +15,13 @@ mod jump;
 mod lanes;
 mod look;
 mod menu;
+mod page;
 mod palette;
+mod peek;
 mod pointer;
-mod preview_view;
 mod search;
 mod toggles;
+mod trail;
 mod tree_view;
 
 pub(crate) use feed::shown_paths;
@@ -37,12 +40,10 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Color;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use ratatui_image::{FilterType, Resize, StatefulImage};
 
-use crate::app::{App, ColourOutput, ColumnChoice, Region, Target};
+use crate::app::{App, ColourOutput, ColumnChoice, Target};
 use crate::ui::feed::{FeedView, LineContext};
-use crate::ui::inspect::InspectView;
-use crate::ui::preview_view::PreviewView;
+use crate::ui::page::Spot;
 use crate::ui::tree_view::TreeView;
 
 /// The fewest rows a pane has for the blank ones that set the header and the feed apart.
@@ -54,10 +55,11 @@ const TALL: u16 = 24;
 ///   git columns only in a repo and its badge column while a family shows), the activity feed while
 ///   it is open, and the footer (the help key and the counts, a notice or the name search, then the
 ///   corner). A pane of `TALL` rows sets the header and the feed apart with a blank row each.
-/// - The preview beside or below the tree while it shows, a loaded picture drawn into its body;
-///   inspect in the preview's place while it is open.
-/// - During a look, all of the above but the preview in the tree's own column, and the preview over
-///   the rest of the frame, with the agent's status under it.
+/// - A file's peek under its row.
+/// - A page, over everything but the footer, or in a frame beside or below the tree in a pane of
+///   100 columns, a loaded picture drawn into its body.
+/// - During a look, all of the above but the page in the tree's own column, and the page over the
+///   rest of the frame, with the agent's status under it.
 /// - The keys sheet, the `g/` palette or the jump picker, when open, over everything between the
 ///   header and the footer, or the open menu beside its row.
 /// - The header's hint, over whatever is on the row under it, while the pointer is on the header.
@@ -65,7 +67,7 @@ const TALL: u16 = 24;
 /// `[theme.palette]` replaces its slots' colours last, so nothing drawn escapes it.
 ///
 /// Records the page sizes scrolling needs with `App::set_viewport`, `App::set_feed_viewport`,
-/// `App::set_preview_viewport`, `App::set_inspect_viewport`, `App::set_help_viewport`,
+/// `App::lay_out_page`, `App::lay_out_inspect`, `App::set_help_viewport`,
 /// `App::set_grep_viewport` and `App::set_jump_viewport`, the areas the wheel scrolls with
 /// `App::set_areas`, and every row and control drawn with `App::place_target`, so a click and the
 /// pointer know what they hit.
@@ -87,30 +89,38 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
         Layout::vertical([Constraint::Fill(1), Constraint::Length(feed_rows)]).areas(body);
 
     app.clear_targets();
-    header::draw(frame, app, header);
-
-    let beside_tree = |app: &App| match look {
-        Some(look) => [tree, look.preview],
-        None => split(tree, app.preview_position()),
-    };
-    let (tree, preview) = if app.inspected().is_some() {
-        let [tree, inspect] = beside_tree(app);
-        draw_inspect(frame, app, inspect, now);
-        (tree, Some(inspect))
-    } else if app.is_preview_visible() && (look.is_some() || !app.is_look_across_window()) {
-        let [tree, preview] = beside_tree(app);
-        draw_preview(frame, app, preview);
-        (tree, Some(preview))
+    if app.is_page_covering() {
+        let over = Rect {
+            height: pane.height - footer.height,
+            ..pane
+        };
+        // The tree keeps the viewport it had, so going back finds it where it was.
+        app.set_areas(Rect::ZERO, Some(over));
+        app.place_feed_lines(Rect::ZERO);
+        page::draw(frame, app, over, Spot::Cover, now);
     } else {
-        // Also in the frame between a look's pane narrowing and the resize that closes the look.
-        (tree, None)
-    };
+        header::draw(frame, app, header);
 
-    app.set_viewport(usize::from(tree.height));
-    app.set_areas(tree, preview);
-    header::draw_folder(frame, app, air);
-    draw_tree(frame, app, tree, now);
-    draw_feed(frame, app, feed, now);
+        let shows_page = app.is_page_shown() || app.inspected().is_some();
+        let (rows, beside) = match look {
+            _ if !shows_page => (tree, None),
+            Some(look) => (tree, Some(look.preview)),
+            // Between a look's pane narrowing and the resize that closes the look.
+            None if app.is_look_across_window() => (tree, None),
+            None => {
+                let [rows, beside] = split(tree, app.preview_position());
+                (rows, Some(beside))
+            }
+        };
+        app.set_viewport(usize::from(rows.height));
+        app.set_areas(rows, beside);
+        header::draw_folder(frame, app, air);
+        if let Some(beside) = beside {
+            page::draw(frame, app, beside, Spot::Frame, now);
+        }
+        draw_tree(frame, app, rows, now);
+        draw_feed(frame, app, feed, now);
+    }
     if let Some(look) = look.filter(|_| app.is_look_open()) {
         look::draw_line(frame, app, look.line);
     }
@@ -124,7 +134,9 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     }
 
     // After the tree and the palettes, which may already have drawn on this row.
-    if let Some(below) = air.rows().chain(body.rows()).next() {
+    if !app.is_page_covering()
+        && let Some(below) = air.rows().chain(body.rows()).next()
+    {
         header::draw_hint(frame, app, below, now);
     }
 
@@ -213,8 +225,8 @@ fn line_context(app: &App, now: SystemTime) -> LineContext<'_> {
     }
 }
 
-/// Draws the tree in `area`, with the shown family's badges, shimmer and denied edits, and the
-/// root's guard locks.
+/// Draws the tree in `area`, with the shown family's badges, shimmer and denied edits, the root's
+/// guard locks, and the open peek.
 fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
     let family = app.shown_family();
     let badges = app.shown_badges();
@@ -225,6 +237,8 @@ fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
             tree: app.tree(),
             rows: app.rows(),
             offset: app.offset(),
+            lines: app.tree_lines(),
+            peeked: app.peek_row(),
             cursor,
             hovered: app.hovered_row(),
             glyphs: app.glyphs(),
@@ -248,6 +262,8 @@ fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
         },
         area,
     );
+
+    peek::draw(frame, app, area, now);
 
     if let Some(cells) = app.pressed_icon() {
         ground::lay(frame.buffer_mut(), cells, &app.shades(), Ground::Band);
@@ -287,92 +303,15 @@ fn draw_feed(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
     );
 }
 
-/// How a picture fits the preview: shrunk to fit, never enlarged, smoothed.
-const PICTURE_RESIZE: Resize = Resize::Fit(Some(FilterType::Triangle));
-
-/// Draws the preview in `area` and a loaded picture into its body, recording the body's size
-/// with `App::set_preview_viewport` and `App::set_preview_width`.
-fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
-    let body = preview_view::body(area);
-    app.set_preview_viewport(usize::from(body.height));
-    app.set_preview_width(body.width);
-
-    let active = app.active_region() == Region::Preview;
-    frame.render_widget(
-        PreviewView {
-            name: app
-                .preview_path()
-                .and_then(Path::file_name)
-                .map_or_default(printable),
-            content: app.preview_content(),
-            drawing: app.preview_drawing(),
-            offset: app.preview_offset(),
-            cursor: active.then(|| app.preview_cursor()),
-            glyphs: app.glyphs(),
-            kind: app.preview_kind(),
-            shades: app.shades(),
-            cursor_ground: app.cursor_ground(),
-        },
-        area,
-    );
-
-    // Kitty sends a picture once, into its first cell; an overlay drawn over that cell would
-    // swallow it, so the picture waits until no overlay is open. The header's hint covers only the
-    // frame's top border.
-    if !app.is_palette_shown()
-        && let Some(image) = app.preview_image()
-    {
-        // ponytail: resize and encode run here, on the loop, over at most 1024×1024 pixels;
-        // move them to ratatui-image's ThreadProtocol if a draw ever hitches.
-        frame.render_stateful_widget(
-            StatefulImage::default().resize(PICTURE_RESIZE),
-            preview_view::body(area),
-            image,
-        );
-    }
-}
-
-/// Draws inspect in `area`, when it is open, recording the width its diff is drawn to with
-/// `App::set_preview_width` and the rows it scrolls over with `App::set_inspect_viewport`.
-fn draw_inspect(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
-    let body = preview_view::body(area);
-    app.set_preview_width(body.width);
-
-    let (Some(line), Some(diff)) = (app.inspected(), app.inspect_diff()) else {
-        return;
-    };
-    let context = line_context(app, now);
-    let details = inspect::details(line, context, app.time_zone(), usize::from(body.width));
-    let rows = inspect::row_count(&details, &inspect::under_rule(&diff, context));
-    app.set_inspect_viewport(usize::from(body.height), rows);
-
-    let (Some(line), Some(diff)) = (app.inspected(), app.inspect_diff()) else {
-        return;
-    };
-    let view = InspectView {
-        line,
-        context: line_context(app, now),
-        details,
-        diff,
-        offset: app.inspect_offset(),
-    };
-    frame.render_widget(view, area);
-}
-
-/// The narrowest tree region `Auto` puts the preview, or inspect in its place, beside rather
-/// than below.
-const BESIDE_MIN_WIDTH: u16 = 100;
-
-/// Splits the tree's region into the tree and the preview's place, beside or below per
+/// Splits the tree's region in a wide pane into the tree and the page's place, beside or below per
 /// `position`.
 fn split(area: Rect, position: PreviewPosition) -> [Rect; 2] {
-    let beside = match position {
-        PreviewPosition::Auto => area.width >= BESIDE_MIN_WIDTH,
-        PreviewPosition::Beside => true,
+    let is_beside = match position {
+        PreviewPosition::Auto | PreviewPosition::Beside => true,
         PreviewPosition::Below => false,
     };
 
-    if beside {
+    if is_beside {
         Layout::horizontal([Constraint::Percentage(40), Constraint::Fill(1)]).areas(area)
     } else {
         Layout::vertical([Constraint::Percentage(50), Constraint::Fill(1)]).areas(area)
@@ -466,7 +405,9 @@ pub(crate) mod tests {
     use std::sync::Arc;
     use std::sync::atomic::Ordering;
 
-    use agent_filetree::preview::{Content, Outcome, Picture, PreviewDone, PreviewKind};
+    use agent_filetree::preview::{
+        Content, LineKind, Outcome, Patch, PatchLine, Picture, PreviewDone, PreviewKind,
+    };
     use image::{DynamicImage, Rgb, RgbImage};
     use ratatui::style::{Color, Modifier};
     use ratatui::text::Line;
@@ -561,44 +502,23 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_preview_goes_beside_a_wide_tree_and_below_a_narrow_one() {
-        let cases = [
-            (
-                PreviewPosition::Auto,
-                99,
-                [Rect::new(0, 0, 99, 10), Rect::new(0, 10, 99, 10)],
-            ),
-            (
-                PreviewPosition::Auto,
-                100,
-                [Rect::new(0, 0, 40, 20), Rect::new(40, 0, 60, 20)],
-            ),
-            (
-                PreviewPosition::Below,
-                120,
-                [Rect::new(0, 0, 120, 10), Rect::new(0, 10, 120, 10)],
-            ),
-            (
-                PreviewPosition::Beside,
-                40,
-                [Rect::new(0, 0, 16, 20), Rect::new(16, 0, 24, 20)],
-            ),
-        ];
+    fn a_wide_panes_page_goes_beside_the_tree_unless_it_is_set_below() {
+        let area = Rect::new(0, 0, 100, 20);
+        let beside = [Rect::new(0, 0, 40, 20), Rect::new(40, 0, 60, 20)];
+        let below = [Rect::new(0, 0, 100, 10), Rect::new(0, 10, 100, 10)];
 
-        for (position, width, expected) in cases {
-            assert_eq!(
-                split(Rect::new(0, 0, width, 20), position),
-                expected,
-                "{position:?} at {width}"
-            );
+        for (position, expected) in [
+            (PreviewPosition::Auto, beside),
+            (PreviewPosition::Beside, beside),
+            (PreviewPosition::Below, below),
+        ] {
+            assert_eq!(split(area, position), expected, "{position:?}");
         }
     }
 
     #[test]
-    fn draws_the_preview_beside_the_tree() {
-        let mut app = app(test_fs::fixture());
-        let toggle = Event::Key(KeyEvent::new(KeyCode::Char('P'), KeyModifiers::NONE));
-        flow_for_input(&mut app, &toggle, &MemFs::default());
+    fn draws_a_page_beside_a_wide_tree() {
+        let mut app = typed("7j<CR>");
         app.take_preview_request();
 
         let terminal = render_at(&mut app, 120);
@@ -632,7 +552,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn draws_inspect_in_the_previews_place() {
+    fn draws_a_calls_page_beside_a_wide_tree() {
         let mut app = app_with_an_edit("<C-w>j<Space>");
 
         let terminal = render_sized(&mut app, 100, 16);
@@ -642,11 +562,11 @@ pub(crate) mod tests {
 
     #[test]
     fn inspects_diff_draws_at_the_resized_width() {
-        let mut app = app_with_an_edit("d<C-w>j<Space>");
+        let mut app = app_with_an_edit("<C-w>j<Space>");
         let job = app.take_preview_request().expect("a request");
         assert_eq!(job.path, Path::new(test_fs::ROOT).join("README.md"));
 
-        // Beside the tree, inspect gets 60 % of the columns, two of them its border.
+        // Beside the tree, the page gets 60 % of the columns, two of them its border.
         render_sized(&mut app, 100, 16);
         assert_eq!(job.width.load(Ordering::Relaxed), 58);
         render_sized(&mut app, 200, 16);
@@ -656,12 +576,19 @@ pub(crate) mod tests {
     /// Lands a diff of `count` lines, `line 1` on, for the view that waits on one.
     fn land_diff(app: &mut App, count: usize) {
         let job = app.take_preview_request().expect("a request");
-        let lines = (1..=count).map(|n| Line::from(format!("line {n}")));
+        let lines = (1..=count).map(|n| PatchLine {
+            kind: LineKind::Added,
+            number: NonZeroUsize::new(n),
+            text: Line::from(format!("line {n}")),
+        });
         let done = PreviewDone {
             path: job.path,
             kind: job.kind,
             outcome: Outcome::Loaded(Arc::new(Content::Diff {
-                lines: lines.collect(),
+                patch: Patch {
+                    lines: lines.collect(),
+                },
+                paged: None,
                 truncated: false,
                 pager_failed: None,
             })),
@@ -670,15 +597,16 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_previews_cursor_row_is_on_the_band() {
-        let mut app = app_with_an_edit("Pd");
+    fn the_pages_cursor_row_is_on_the_band() {
+        let mut app = app_with_an_edit("d");
         land_diff(&mut app, 3);
-        press(&mut app, "<Tab>j");
-        app.set_shades(van_helsing_shades());
+        render_sized(&mut app, 100, 16);
+        press(&mut app, "j");
+        app.set_shades(&van_helsing_shades());
 
         let terminal = render_sized(&mut app, 100, 16);
 
-        // A column of the preview, beside the tree: its second line, under the border.
+        // A column of the page, beside the tree: its second line, under the border.
         assert_eq!(band_rows(&terminal, 60), [3]);
     }
 
@@ -697,14 +625,13 @@ pub(crate) mod tests {
         for row in ["tool ", "agent ", "diff now", "line 1 ", "line 30 "] {
             assert!(screens.contains(row), "{row}");
         }
-        let end = render_sized(&mut app, 80, 24).backend().to_string();
-        assert!(end.contains("line 30 "), "{end}");
-        assert!(!end.contains("more row"), "{end}");
     }
 
     #[test]
-    fn the_wheel_over_inspect_scrolls_it_and_not_the_preview_it_hides() {
-        let mut app = app_with_an_edit("Pd");
+    fn the_wheel_over_a_calls_page_scrolls_it_and_not_the_file_it_hides() {
+        let mut app = app_with_an_edit("G");
+        render_sized(&mut app, 100, 16);
+        press(&mut app, "d");
         land_diff(&mut app, 50);
         press(&mut app, "<C-w>j<Space>");
         land_diff(&mut app, 50);
@@ -720,24 +647,24 @@ pub(crate) mod tests {
         };
 
         assert_eq!(turn_wheel(&mut app), Flow::Redraw);
-        assert_eq!((app.inspect_offset(), app.preview_offset()), (3, 0));
+        assert_eq!(app.page_offset(), 3);
 
         press(&mut app, "<Esc>");
-        assert_eq!(turn_wheel(&mut app), Flow::Redraw);
-        assert_eq!(app.preview_offset(), 3);
+        render_sized(&mut app, 100, 16);
+        assert_eq!(app.page_offset(), 0);
     }
 
-    /// Shows a 40×40 picture, red over blue, in the preview of `app` and draws it.
+    /// Shows a 40×40 picture, red over blue, on a page of `app` and draws it.
     fn render_two_tone_picture(app: &mut App) -> Terminal<TestBackend> {
         land_two_tone_picture(app, "");
 
         render_at(app, 120)
     }
 
-    /// Previews a 40×40 red-over-blue picture, pressing `keys` while it decodes.
+    /// Opens the page of a 40×40 red-over-blue picture, pressing `keys` while it decodes.
     fn land_two_tone_picture(app: &mut App, keys: &str) {
         let fs = test_fs::fixture_fs();
-        press(app, "P7j");
+        press(app, "7j<CR>");
         let job = app.take_preview_request().expect("a request");
         if !keys.is_empty() {
             press(app, keys);
@@ -1181,7 +1108,7 @@ pub(crate) mod tests {
     fn the_cursor_lies_on_the_fainter_ground_while_the_pane_is_out_of_focus() {
         let fs = test_fs::fixture_fs();
         let mut app = typed("");
-        app.set_shades(van_helsing_shades());
+        app.set_shades(&van_helsing_shades());
         let cursor_row = |app: &mut App| {
             // The first letter of the name, past its icon and a blank.
             let cell = render_at(app, 84).backend().buffer()[(2, 1)].clone();
@@ -1209,7 +1136,7 @@ pub(crate) mod tests {
             (0..24).filter(|&y| buffer[(33, y)].bg == ground).collect()
         };
         let mut app = app_with_an_edit("A");
-        app.set_shades(van_helsing_shades());
+        app.set_shades(&van_helsing_shades());
         assert_eq!(grounds(&mut app, band), [2]);
 
         press(&mut app, "<C-w>j");
@@ -1223,7 +1150,7 @@ pub(crate) mod tests {
     #[test]
     fn the_row_under_the_pointer_lies_on_the_hover_ground() {
         let mut app = typed("");
-        app.set_shades(van_helsing_shades());
+        app.set_shades(&van_helsing_shades());
         render_at(&mut app, 84);
 
         let flow = mouse_at(&mut app, MouseEventKind::Moved, 30, 3);
@@ -1294,7 +1221,7 @@ pub(crate) mod tests {
     #[test]
     fn a_spaced_grep_palette_scrolls_its_last_hit_to_above_the_notice() {
         let mut app = app_with_full_hits(SPACING_ON);
-        app.set_shades(van_helsing_shades());
+        app.set_shades(&van_helsing_shades());
         press(&mut app, "G");
 
         let terminal = render_sized(&mut app, 60, 12);

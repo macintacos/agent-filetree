@@ -1,0 +1,41 @@
+---
+source: crates/agent-filetree/src/preview/highlight.rs
+expression: "lines(\"index.ts\",\n\"// Greets someone.\\nexport function greet(name: string): string {\\n  return `hello ${name}`;\\n}\\n\",)"
+---
+[
+    Line::from_iter([
+        Span::from("//").green(),
+        Span::from(" Greets someone.").green(),
+    ]),
+    Line::from_iter([
+        Span::from("export").magenta(),
+        Span::from(" "),
+        Span::from("function").magenta(),
+        Span::from(" "),
+        Span::from("greet").blue(),
+        Span::from("("),
+        Span::from("name").cyan(),
+        Span::from(":").magenta(),
+        Span::from(" "),
+        Span::from("string"),
+        Span::from(")"),
+        Span::from(":").magenta(),
+        Span::from(" "),
+        Span::from("string"),
+        Span::from(" "),
+        Span::from("{"),
+    ]),
+    Line::from_iter([
+        Span::from("  "),
+        Span::from("return").magenta(),
+        Span::from(" "),
+        Span::from("`").green(),
+        Span::from("hello ").green(),
+        Span::from("${").green(),
+        Span::from("name").green(),
+        Span::from("}").green(),
+        Span::from("`").green(),
+        Span::from(";"),
+    ]),
+    Line::from("}"),
+]

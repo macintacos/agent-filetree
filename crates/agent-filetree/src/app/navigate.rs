@@ -9,6 +9,7 @@ use agent_filetree::keymap::Action;
 use agent_filetree::tree::{Fs, Kind, Row, Tree};
 
 use super::preview::Region;
+use super::row_lines::RowLines;
 use super::view::{Direction, View};
 use super::{App, Flow};
 
@@ -55,14 +56,19 @@ const SCROLL_UP: Action = Action {
 pub(super) const CLOSE_NODE: Action = Action {
     name: "close_node",
     default_keys: &["h"],
-    description: "collapse, or go to parent",
+    description: "go back, collapse, or go to parent",
 };
 pub(super) const OPEN: Action = Action {
     name: "open",
-    default_keys: &["l", "<CR>"],
-    description: "expand, or preview the file",
+    default_keys: &["l"],
+    description: "expand, or peek at the file, then its page",
 };
-const NAVIGATE_UP: Action = Action {
+pub(super) const OPEN_PAGE: Action = Action {
+    name: "open_page",
+    default_keys: &["<CR>"],
+    description: "the file's page, or open and close a folder",
+};
+pub(super) const NAVIGATE_UP: Action = Action {
     name: "navigate_up",
     default_keys: &["-"],
     description: "root one folder up",
@@ -91,6 +97,7 @@ pub(super) const ACTIONS: &[&Action] = &[
     &PREV_SIBLING,
     &CLOSE_NODE,
     &OPEN,
+    &OPEN_PAGE,
     &NAVIGATE_UP,
 ];
 
@@ -107,21 +114,15 @@ fn sibling(rows: &[Row], cursor: usize, direction: Direction) -> Option<usize> {
 }
 
 /// Performs `action` when it is one of this module's; movement applies `count` as a row
-/// count, and the tree actions ignore it. While inspect is open, the half-page and scroll
-/// actions scroll it, and the rest still move the feed's cursor.
+/// count, and the tree actions ignore it.
 pub(super) fn perform(
     app: &mut App,
     action: &Action,
     count: Option<NonZeroUsize>,
     fs: &impl Fs,
 ) -> Option<Flow> {
-    let scrolls = [&HALF_PAGE_DOWN, &HALF_PAGE_UP, &SCROLL_DOWN, &SCROLL_UP].contains(&action);
-    let (view, len) = if scrolls && app.inspected().is_some() {
-        app.inspect_view()
-    } else {
-        app.active_view()
-    };
-    if move_view(view, len, action, count) {
+    let (view, lines) = app.active_view();
+    if move_view(view, lines, action, count) {
         return Some(Flow::Redraw);
     }
 
@@ -130,6 +131,7 @@ pub(super) fn perform(
         a if a == &PREV_SIBLING => app.go_to_sibling(Direction::Up, count),
         a if a == &CLOSE_NODE => app.close_node(),
         a if a == &OPEN => app.open(fs),
+        a if a == &OPEN_PAGE => app.open_whole(fs),
         a if a == &NAVIGATE_UP => app.navigate_up(fs),
         _ => return None,
     }
@@ -137,30 +139,31 @@ pub(super) fn perform(
     Some(Flow::Redraw)
 }
 
-/// Moves or scrolls `view` over `len` rows when `action` is a Move action, and says whether
-/// it was one.
+/// Moves or scrolls `view` over `lines` when `action` is a Move action, and says whether it was
+/// one.
 pub(super) fn move_view(
     view: &mut View,
-    len: usize,
+    lines: impl Into<RowLines>,
     action: &Action,
     count: Option<NonZeroUsize>,
 ) -> bool {
+    let lines = lines.into();
     let typed_count = count.map(NonZeroUsize::get);
     let step = typed_count.unwrap_or(1);
     let half_page = typed_count.unwrap_or((view.height().get() / 2).max(1));
     let cursor = view.cursor();
     match action {
-        a if a == &DOWN => view.move_to(cursor.saturating_add(step), len),
-        a if a == &UP => view.move_to(cursor.saturating_sub(step), len),
-        a if a == &TOP => view.move_to(typed_count.map_or(0, |row| row - 1), len),
+        a if a == &DOWN => view.move_to(cursor.saturating_add(step), lines),
+        a if a == &UP => view.move_to(cursor.saturating_sub(step), lines),
+        a if a == &TOP => view.move_to(typed_count.map_or(0, |row| row - 1), lines),
         a if a == &BOTTOM => view.move_to(
-            typed_count.map_or(len.saturating_sub(1), |row| row - 1),
-            len,
+            typed_count.map_or(lines.rows().saturating_sub(1), |row| row - 1),
+            lines,
         ),
-        a if a == &HALF_PAGE_DOWN => view.page(Direction::Down, half_page, len),
-        a if a == &HALF_PAGE_UP => view.page(Direction::Up, half_page, len),
-        a if a == &SCROLL_DOWN => view.scroll(Direction::Down, step, len),
-        a if a == &SCROLL_UP => view.scroll(Direction::Up, step, len),
+        a if a == &HALF_PAGE_DOWN => view.page(Direction::Down, half_page, lines),
+        a if a == &HALF_PAGE_UP => view.page(Direction::Up, half_page, lines),
+        a if a == &SCROLL_DOWN => view.scroll(Direction::Down, step, lines),
+        a if a == &SCROLL_UP => view.scroll(Direction::Up, step, lines),
         _ => return false,
     }
 
@@ -168,8 +171,8 @@ pub(super) fn move_view(
 }
 
 impl App {
-    /// Moves `count` siblings in `direction`, as far as there is one; does nothing while the
-    /// preview or the feed holds the keys.
+    /// Moves `count` siblings in `direction`, as far as there is one; does nothing while a page or
+    /// the feed holds the keys.
     fn go_to_sibling(&mut self, direction: Direction, count: Option<NonZeroUsize>) {
         if self.active_region() != Region::Tree || self.is_feed_active() {
             return;
@@ -180,7 +183,7 @@ impl App {
             .take(count.map_or(1, NonZeroUsize::get).saturating_add(1))
             .last();
         if let Some(row) = row {
-            self.view.move_to(row, self.rows.len());
+            self.view.move_to(row, self.tree_lines());
         }
     }
 
@@ -194,17 +197,18 @@ impl App {
         let folder = self.rows[..cursor]
             .iter()
             .rposition(|above| above.depth < row.depth);
+        let lines = self.tree_lines();
         if let Some(folder) = folder
-            && cursor - folder < self.view.height().get()
+            && lines.end_of(cursor) - lines.line_of(folder) <= self.view.height().get()
         {
-            self.view.lead_with(folder);
+            self.view.lead_with(folder, lines);
         }
     }
 
-    /// In the preview, returns the keys to the tree; in the tree, collapses the expanded
+    /// Goes back from a page, or folds the peek under the cursor's file, or collapses the expanded
     /// folder under the cursor, or else moves to its parent folder.
     fn close_node(&mut self) {
-        if self.leave_preview() {
+        if self.leave_page() || (self.is_peek_on_cursor() && self.fold_peek()) {
             return;
         }
         let Some(id) = self.cursor_node() else { return };
@@ -217,17 +221,32 @@ impl App {
         }
     }
 
-    /// Expands the folder under the cursor; on a file or a symlink, shows the preview and
-    /// moves the keys into it.
+    /// Expands the folder under the cursor; opens a peek under a file or a symlink, or its page
+    /// when it already has a peek or shows beside the tree. Does nothing on a page.
     pub(super) fn open(&mut self, fs: &impl Fs) {
-        let Some(id) = self.cursor_node() else { return };
-        if self.tree.node(id).kind() != &Kind::Dir {
-            self.enter_preview();
+        if self.active_region() == Region::Page {
             return;
         }
-        self.expand(id, fs);
-        self.claim_fold(id);
-        self.refresh_rows(Some(id));
+        let Some(id) = self.cursor_node() else { return };
+        if self.tree.node(id).kind() == &Kind::Dir {
+            self.expand(id, fs);
+            self.claim_fold(id);
+            self.refresh_rows(Some(id));
+        } else if self.is_page_shown() || self.is_peek_on_cursor() {
+            self.enter_page();
+        } else {
+            self.reflow(|app| app.open_peek(id));
+        }
+    }
+
+    /// Opens or closes the folder under the cursor, or opens the page of a file.
+    fn open_whole(&mut self, fs: &impl Fs) {
+        let Some(id) = self.cursor_node() else { return };
+        if self.active_region() == Region::Tree && self.tree.node(id).kind() == &Kind::Dir {
+            self.flip_fold(self.cursor(), fs);
+        } else {
+            self.enter_page();
+        }
     }
 
     /// Re-roots the tree one folder up with the cursor on the old root, and stops following the
@@ -273,17 +292,18 @@ impl App {
         self.refresh_rows(keep);
         // refresh_rows keeps the old index without a keep; a new root starts at the top.
         if keep.is_none() {
-            self.view.move_to(0, self.rows.len());
+            self.view.move_to(0, self.tree_lines());
         }
 
         true
     }
 
-    /// Drops what belonged to the old root after a re-root: both searches and the preview.
+    /// Drops what belonged to the old root after a re-root: both searches, and the file that shows
+    /// unless it follows the cursor.
     pub(super) fn clear_root_views(&mut self) {
         self.clear_search();
         self.clear_grep();
-        self.leave_preview();
+        self.close_file();
         self.leave_feed();
     }
 }
@@ -299,6 +319,7 @@ mod tests {
     use agent_filetree_core::Prompted;
 
     use super::*;
+    use crate::app::preview::tests::{answer, diff_of};
     use crate::app::shimmer::tests::{ended_edit_of, hear, read_of, touch};
     use crate::app::tests::{app_with_tree, feed, relative_cursor_path};
     use crate::app::{AppEvent, flow_for_event};
@@ -432,6 +453,24 @@ mod tests {
 
         // Scrolled up to it from below, with two rows of context.
         assert_eq!(app.offset(), app.cursor() - 2);
+    }
+
+    #[test]
+    fn the_folder_above_counts_the_lines_of_a_peek() {
+        let fs = tall_fs();
+        let mut app = tall_app(&fs);
+        feed(&mut app, "gglj", &fs);
+        assert_eq!(relative_cursor_path(&app), Path::new("big/f00"));
+        feed(&mut app, "l", &fs);
+        answer(&mut app, diff_of(&["new"]));
+        feed(&mut app, "j", &fs);
+        assert_eq!(app.folder_above(), None);
+
+        // `big`, `f00` and the first line of its peek scroll off, and `f01` stays on screen.
+        let lines = app.tree_lines();
+        app.view.wheel(Direction::Down, 3, lines);
+
+        assert_eq!(app.folder_above(), Some(Path::new(ROOT).join("big")));
     }
 
     #[test]

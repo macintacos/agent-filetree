@@ -24,11 +24,14 @@ scroll_up = ["<C-y>"]
 next_sibling = ["}"]
 prev_sibling = ["{"]
 close_node = ["h"]
-open = ["l", "<CR>"]
+open = ["l"]
+open_page = ["<CR>"]
 navigate_up = ["-"]
 go_to_agent_file = ["f"]
 next_changed = ["w"]
 prev_changed = ["b"]
+next_change = ["]c"]
+prev_change = ["[c"]
 menu = ["m"]
 follow_agent = ["_"]
 jump = ["zi"]
@@ -142,8 +145,8 @@ command = "nvim"
 | `footer.key_hint` | `true` | `true` (the footer shows the first key bound to `help`, `?` by default), `false` (it doesn't; the key still works) | `src/app/help.rs` |
 | `branch_row.upstream` | `false` | `true` (the row under the header names the branch's upstream, such as `origin/main`, while the pointer rests on the header; a branch without one shows none, a row too narrow for the whole name leaves it out, and the agent's last git call shows only if it fits in the room left), `false` (it doesn't) | `src/app/git.rs` |
 | `palette.spacing` | `false` | `true` (the `?`, `g/`, `zi`, `go` and `gr` palettes draw a blank row above and below their filter or query line, unless the palette is under five rows tall; the `/` prompt in the footer never takes any), `false` (only below, and only when the palette is at least 17 rows tall) | `src/app/palette.rs` |
-| `preview.position` | `"auto"` | `auto` (beside the tree at 100 columns or wider, below otherwise), `below`, `beside` | `src/preview.rs` |
-| `preview.diff_groups` | `"off"` | `off` (a folder's diff lists its files in path order), `kind` ([tests, builds and generated files](keys.md#the-preview) come after the rest) | `src/git_diff.rs` |
+| `preview.position` | `"auto"` | where [a page](keys.md#the-page) goes in a pane of 100 columns or more: `auto` and `beside` (beside the tree), `below` (under it); a narrower pane gives the page all its room, so the key does nothing there | `src/preview.rs` |
+| `preview.diff_groups` | `"off"` | `off` (a folder's diff lists its files in path order), `kind` ([tests, builds and generated files](keys.md#the-diff-and-the-file) come after the rest) | `src/git_diff.rs` |
 | `editor.command` | `"nvim"` | a program's name or path, never blank, passed as one argument and never split, as `<command> [+<line>] <file>` in a pane that floats over the Rex window, started in the tree's root; Rex starts it with your login shell's environment, so it must be on that `PATH`; put arguments in a wrapper script | `src/launch.rs` |
 
 `theme.glyphs = "nerd"`, the default, checks nothing about your terminal. If icons show as
@@ -151,8 +154,10 @@ boxes or blanks, it has no Nerd Font: set `"plain"`. On a terminal without UTF-8
 `TERM` is `dumb` or `linux`, set `"text"`, or `"auto"` to have the companion pick `text`
 there. `auto` can't detect a missing Nerd Font either.
 
-No config key picks the diff's pager. The preview uses the pager your git config names for
-`git diff`, such as delta, as [keys.md](keys.md#the-preview) describes.
+No config key picks the diff's pager. A page of 60 columns or more uses the pager your git
+config names for `git diff`, such as delta, as [keys.md](keys.md#the-diff-and-the-file)
+describes. A peek and a narrower page never run a pager. `preview.diff_groups` applies at
+every width.
 
 ## Palette overrides
 
@@ -177,7 +182,7 @@ describes.
 | `green` | 2 | created, added and untracked files, and added lines |
 | `yellow` | 3 | edited, modified and renamed files, and warnings |
 | `blue` | 4 | read files |
-| `magenta` | 5 | syntax highlighting in the preview |
+| `magenta` | 5 | syntax highlighting in a peek or a page |
 | `cyan` | 6 | the accent: running calls, the corner's icon while the agent works, keys on the keys sheet, the file the corner points at, the active region's border, and a diff's hunk headers |
 | `white` | 7 | nothing of its own; syntax highlighting and pagers may use it |
 | `bright_black` | 8 | muted text, when your terminal doesn't report its colours |
@@ -189,9 +194,9 @@ describes.
 | `bright_cyan` | 14 | the bright edges of a cyan ripple |
 | `bright_white` | 15 | the brightest part of a ripple where it crosses the icon, and the bright edges of a ripple in your text colour |
 
-- Syntax highlighting in the preview uses these colours too, so it follows your overrides.
-  So does a diff pager's output in the 16 colours. A pager's 24-bit colours don't change,
-  and neither do its 256-colour ones (indexes 16–255).
+- Syntax highlighting uses these colours too, so it follows your overrides. So does a diff
+  pager's output in the 16 colours. A pager's 24-bit colours don't change, and neither do
+  its 256-colour ones (indexes 16–255).
 - You can't override the default text and background colours. The companion's greys are
   steps between the two: names, counts and icons the agent left alone, the committed and
   pushed badges, and the header's and footer's quiet text.
@@ -217,18 +222,21 @@ default keys; [keys.md](keys.md) lists them in groups:
 | `scroll_up` | `<C-y>` | scrolls the view up a row; the cursor moves only to stay on screen |
 | `next_sibling` | `}` | goes to the next row that is no deeper than this one, past what is in this folder; takes a count |
 | `prev_sibling` | `{` | goes to the previous row that is no deeper than this one, which is the folder's own row from the first row in it; takes a count |
-| `close_node` | `h` | collapses the folder under the cursor, or moves to its parent folder; in the preview, returns to the tree |
-| `open` | `l`, `<CR>` | expands the folder under the cursor; on a file or a symlink, shows the preview and moves the keys into it |
+| `close_node` | `h` | collapses the folder under the cursor, or moves to its parent folder; folds a file's peek, and on a page goes back to what was open before it |
+| `open` | `l` | expands the folder under the cursor; on a file or a symlink, unfolds [a peek](keys.md#the-peek) under its row, or opens its page when the peek is open |
+| `open_page` | `<CR>` | opens [the page](keys.md#the-page) of the file under the cursor; on a folder, expands or collapses it; in the feed, opens the page of the line's call |
 | `navigate_up` | `-` | roots the tree one folder up; does nothing at `/` |
 | `go_to_agent_file` | `f` | puts the cursor on the file the agent is working on, or the last one it touched, and lets it follow the agent from there; see [Following the agent's files](keys.md#following-the-agents-files) |
 | `next_changed` | `w` | goes to the next file the agent changed, opening the folders above it, and from the last to the first; steps through the files it read when it changed none; takes a count |
 | `prev_changed` | `b` | goes to the previous one |
+| `next_change` | `]c` | goes to the next change in the open peek or page, then to the first change of the next file the agent changed; with neither open, starts at the cursor's file when it has changes, as a peek; ignores a count |
+| `prev_change` | `[c` | goes to the previous change, then to the last one of the file before |
 | `menu` | `m` | opens [the menu for the row](keys.md#the-menu-for-a-row) |
 | `follow_agent` | `_` | roots the tree at the agent's directory and follows it from there, or stops following it; the footer says which; does nothing while no session shows; see [Following the agent's directory](#following-the-agents-directory) |
 | `jump` | `zi` | opens the jump picker, a palette that lists up to 10 recent folders and filters them as you type; `<CR>` roots the tree at the one under the cursor; see [Jumping to a recent folder](#jumping-to-a-recent-folder) |
 | `jump_outside` | `go` | opens the jump picker on the files the session's edits wrote outside its project, newest first, and filters them as you type; `<CR>` roots the tree at the folder of the one under the cursor, with the cursor on the file; see [Edits outside the project](#edits-outside-the-project) |
-| `references` | `gr` | opens the jump picker on the lines the agent's replies named as `file:line`, newest reply first, and filters them as you type; `<CR>` opens the preview at the one under the cursor; see [keys.md § Lines named in replies](keys.md#lines-named-in-replies) |
-| `edit` | `e` | opens the node under the cursor in `editor.command`, in a pane that floats over the Rex window, at the preview cursor's line while the preview holds the keys on that file, or at the line of the content-search hit `<CR>` just showed; outside Rex it does nothing and logs why |
+| `references` | `gr` | opens the jump picker on the lines the agent's replies named as `file:line`, newest reply first, and filters them as you type; `<CR>` opens the page at the one under the cursor; see [keys.md § Lines named in replies](keys.md#lines-named-in-replies) |
+| `edit` | `e` | opens the node under the cursor in `editor.command`, in a pane that floats over the Rex window, at the line under the page's cursor while its page is open, or at the change its peek shows; outside Rex it does nothing and logs why |
 | `shell` | `t` | opens a shell in a Rex split below the companion, in the folder under the cursor; on a file or a link, in the folder holding it; outside Rex it does nothing and logs why |
 | `default_app` | `gx` | opens the node under the cursor with the system's default app: `open` on macOS, `xdg-open` on Linux |
 | `quick_look` | `gq` | shows the node under the cursor in Quick Look; macOS only |
@@ -244,10 +252,10 @@ default keys; [keys.md](keys.md) lists them in groups:
 | `sort_by_name` | `on` | sorts by name |
 | `sort_by_git_status` | `og` | sorts by git status |
 | `sort_by_modified` | `om` | sorts by modified time |
-| `look` | `<Space>` | shows the node under the cursor across the whole Rex window, beside the tree, or goes back; without room for that, shows the preview in the pane; see [keys.md § The look](keys.md#the-look) |
-| `toggle_preview` | `P` | shows the preview of the node under the cursor beside or below the tree, or hides it |
-| `toggle_diff` | `d` | switches the preview of the node under the cursor between its git diff against HEAD (staged and unstaged changes together; on a folder, the diffs of every changed file under it) and its file; when the preview is hidden, shows it at the diff |
-| `switch_region` | `<Tab>`, `<C-w>w` | moves the keys between the tree and the shown preview; does nothing while it is hidden |
+| `look` | `<Space>` | shows the node under the cursor across the whole Rex window, beside the tree, or goes back; without room for that, opens its page in the pane; see [keys.md § The look](keys.md#the-look) |
+| `toggle_preview` | `P` | keeps [a peek](keys.md#the-peek) open under the cursor as it moves, or stops, which folds it |
+| `toggle_diff` | `d` | switches the open peek or page between the node's git diff against HEAD (staged and unstaged changes together; on a folder, the diffs of every changed file under it) and its file; with neither open, opens the page of the diff |
+| `switch_region` | `<Tab>`, `<C-w>w` | goes back from a page; during a look, moves the keys between the tree and the file; otherwise moves them between the tree and a shown feed |
 | `search` | `/` | opens the name search prompt in the footer; the cursor goes to the first match as you type; see [Name search](#name-search) |
 | `search_next` | `n` | reveals the next match below the tree cursor, wrapping around |
 | `search_prev` | `N` | reveals the previous match above the tree cursor, wrapping around |
@@ -264,8 +272,8 @@ default keys; [keys.md](keys.md) lists them in groups:
 | `toggle_feed` | `A` | shows or hides the activity feed, as a click on the footer's corner does |
 | `feed_taller` | `<C-w>+` | grows a shown feed by the count (default 1), always leaving the tree one row |
 | `feed_shorter` | `<C-w>-` | shrinks a shown feed by the count (default 1), never below one row |
-| `enter_feed` | `<C-w>j` | moves the keys to the feed, or back to the tree, showing a hidden feed first; while the feed holds the keys, `open` reveals the line's first file or folder in the tree, and `close_node`, `clear_marks`, `switch_region` and `quit` hand the keys back, though `clear_marks` only closes inspect while it is open |
-| `inspect` | `<Space>` | works only while the feed holds the keys: opens or closes inspect, which takes the preview's place and shows the details of the cursor line's call, then the current git diff of its first file or folder; while it is open, `half_page_down`, `half_page_up`, `scroll_down` and `scroll_up` scroll inspect, not the feed |
+| `enter_feed` | `<C-w>j` | moves the keys to the feed, or back to the tree, showing a hidden feed first; while the feed holds the keys, `open` reveals the line's first file or folder in the tree, `open_page` opens [the call's page](keys.md#a-calls-page), and `close_node`, `clear_marks`, `switch_region` and `quit` hand the keys back, or close that page while it is open |
+| `inspect` | `<Space>` | works only while the feed holds the keys: opens or closes [the page of the cursor line's call](keys.md#a-calls-page): its details, then the current git diff of its first file or folder |
 | `hide_outside` | `O` | works only while the feed holds the keys: hides the lines of edits that name only files outside the session's project, or shows them again; while they are hidden, the rule above the feed counts them; see [Edits outside the project](#edits-outside-the-project) |
 | `send_context` | `a` | sends the marked paths, or else the cursor row's, to the focused session as context, relative to its directory: to OpenCode after a second's pause, to Claude Code from its next turn |
 | `clear_context` | `gc` | removes the context sent to the focused session |
@@ -274,7 +282,7 @@ default keys; [keys.md](keys.md) lists them in groups:
 | `help` | `?` | opens the keys sheet, which lists every key action by group: pressing a key on it runs it, `search` filters it, `<CR>` runs the action under the cursor, and `help`, `quit` or `<Esc>` closes it; see [keys.md](keys.md#the-keys-sheet) |
 | `quit` | `q`, `<C-c>`, `<C-x>d` | leaves the companion and focuses the pane it opened from; during a look, only goes back from it |
 
-While the preview is the active region, the Move actions move its cursor and scroll it.
+While a page is open, the Move actions move its cursor and scroll it.
 
 Digits typed before an action's keys are a count, such as `5j` or `10G`. A count starts
 with `1` to `9`, so `0` alone is a key. Counts apply to the Move actions, to `n` and `N`,
@@ -383,11 +391,11 @@ moves to. Only the session's own agent moves it, never a subagent.
 - With OpenCode, the tree follows the working directory of each shell call.
 
 A move waits while [the cursor is yours](keys.md#following-the-agents-files), and for five
-seconds after the tree revealed a file your prompt named. It also waits while the preview
-shows, the feed holds the keys, a palette is open, or a name search is open or kept. When
-the agent moves several times meanwhile, the tree goes only to the last directory. A move
-keeps the folders you had open, and the cursor on its file or the nearest folder above it
-that the tree still shows.
+seconds after the tree revealed a file your prompt named. It also waits while a peek or a
+page is open, the feed holds the keys, a palette is open, or a name search is open or
+kept. When the agent moves several times meanwhile, the tree goes only to the last
+directory. A move keeps the folders you had open, and the cursor on its file or the
+nearest folder above it that the tree still shows.
 
 When you pick a root yourself, with `-`, `zi`, `go`, or `gr` on a file outside the root,
 the tree stops following the agent and stays at your root. Press `_` to take the tree to
@@ -518,11 +526,11 @@ search with the cursor on its match, until `<Esc>` in the tree ends it; in the p
 
 `n` and `N` reveal the next and previous match below or above the tree cursor, opening the
 folders on the way and wrapping around at the ends. `n`, `N` and `<CR>` move the tree
-cursor even while the preview is the active region, and the preview follows it. A match
-the tree cannot show, such as a file created after its folder was opened, is skipped and
-drops out of the count. Names the tree hides, as dotfiles or through `tree.ignore`, never
-match, and neither does anything inside a hidden folder. The search honours `.gitignore`
-and never enters `.git`, `node_modules` or `target`.
+cursor even while a page is open, and the page follows it. A match the tree cannot show,
+such as a file created after its folder was opened, is skipped and drops out of the count.
+Names the tree hides, as dotfiles or through `tree.ignore`, never match, and neither does
+anything inside a hidden folder. The search honours `.gitignore` and never enters `.git`,
+`node_modules` or `target`.
 
 ## Content search
 
@@ -549,9 +557,9 @@ the same search keeps the same hits. The files the agent changed this session ar
 first, then the rest in the tree's order.
 
 Once the search has started, the Move keys move between hits. `<CR>` closes the palette,
-reveals the hit's file in the tree and opens the preview at its line, so `e` then opens
-the file at that line. Hits in files the tree hides are listed, but `<CR>` can't open one:
-the palette stays open and the footer says `hidden by its name`. `/` returns to the query,
+reveals the hit's file in the tree and opens its page at the line, so `e` then opens the
+file at that line. Hits in files the tree hides are listed, but `<CR>` can't open one: the
+palette stays open and the footer says `hidden by its name`. `/` returns to the query,
 `g/` starts over, and `?`, `q` or `<Esc>` closes the palette. Every other key does
 nothing. [keys.md § Content search](keys.md#content-search) lists the keys of the query
 line and the hits.

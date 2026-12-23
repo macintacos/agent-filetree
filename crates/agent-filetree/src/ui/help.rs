@@ -208,7 +208,7 @@ mod tests {
     #[test]
     fn keys_that_cannot_run_here_are_quiet() {
         let mut app = typed("?");
-        app.set_shades(van_helsing_shades());
+        app.set_shades(&van_helsing_shades());
         let quiet = app.shades().ink(Ink::Quiet);
 
         let terminal = render_sized(&mut app, 34, TALL);
@@ -226,7 +226,7 @@ mod tests {
     #[test]
     fn the_cursors_row_is_bold_on_the_band() {
         let mut app = typed("?j");
-        app.set_shades(van_helsing_shades());
+        app.set_shades(&van_helsing_shades());
 
         let terminal = render_sized(&mut app, 34, 8);
 
@@ -242,7 +242,7 @@ mod tests {
             ("down, up", 20, 0..34, "j"),
         ] {
             let mut app = typed("j?G");
-            app.set_shades(van_helsing_shades());
+            app.set_shades(&van_helsing_shades());
             let (y, _) = line_with(&render_sized(&mut app, 34, TALL), text);
 
             move_to(&mut app, (x, y));
@@ -300,7 +300,7 @@ mod tests {
             render_sized(&mut app, 34, 24);
         }
 
-        assert!(app.is_preview_visible() && !app.is_help_open());
+        assert!(app.keeps_peek() && !app.is_help_open());
         assert_eq!((app.cursor(), app.rows().len()), (0, rows));
     }
 
@@ -373,7 +373,7 @@ mod tests {
 
     #[test]
     fn the_enter_key_reads_as_its_glyph_set_draws_it() {
-        for (glyphs, shown) in [(GlyphSet::Text, " l enter"), (GlyphSet::Plain, " l ↵")] {
+        for (glyphs, shown) in [(GlyphSet::Text, " enter "), (GlyphSet::Plain, " ↵ ")] {
             let mut app = app_with_glyphs(test_fs::fixture(), glyphs, "");
             press(&mut app, "?/open<Down>");
 

@@ -1,13 +1,10 @@
 ---
 source: crates/agent-filetree/src/ui/inspect.rs
-expression: "drawn(&[edit, end], 60, 9)"
+expression: "drawn(&[edit, end], 58, 6)"
 ---
-"+ E edited app.rs -------------------------------- inspect +"
-"|tool     Edit - write                                     |"
-"|path     src/app.rs                                       |"
-"|outcome  succeeded                                        |"
-"|started  03:26:40 - 16m ago - took 0.3s                   |"
-"|agent    main agent                                       |"
-"|-- diff now - src/app.rs --                               |"
-"|                                                          |"
-"+----------------------------------------------------------+"
+"E edited app.rs                                           "
+"tool     Edit - write                                     "
+"path     src/app.rs                                       "
+"outcome  succeeded                                        "
+"started  03:26:40 - 16m ago - took 0.3s                   "
+"agent    main agent                                       "

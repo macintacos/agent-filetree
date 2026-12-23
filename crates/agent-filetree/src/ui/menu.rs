@@ -18,7 +18,8 @@ const PADDING: u16 = 2;
 /// it fits, and places a target on each item.
 pub(super) fn draw(frame: &mut Frame, app: &mut App, tree: Rect, body: Rect) {
     let Some(menu) = app.menu() else { return };
-    let row = tree.y + saturate(app.cursor().saturating_sub(app.offset()));
+    let line = app.tree_lines().line_of(app.cursor());
+    let row = tree.y + saturate(line.saturating_sub(app.offset()));
     let area = place(
         Rect {
             x: tree.x,
@@ -139,7 +140,7 @@ mod tests {
     #[test]
     fn the_row_and_its_menu_are_one_card_with_the_band_under_one_item() {
         let mut app = typed("3jmj");
-        app.set_shades(van_helsing_shades());
+        app.set_shades(&van_helsing_shades());
         let hover = app.shades().on(Ground::Hover, Color::Reset).unwrap().bg;
         let items = saturate(app.menu().unwrap().items().len());
 

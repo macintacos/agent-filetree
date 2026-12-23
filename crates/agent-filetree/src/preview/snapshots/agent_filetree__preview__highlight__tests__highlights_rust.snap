@@ -1,0 +1,42 @@
+---
+source: crates/agent-filetree/src/preview/highlight.rs
+expression: "lines(\"main.rs\",\n\"// Greets the world.\\nfn main() {\\n    let name = \\\"world\\\";\\n    println!(\\\"hello {name}\\\");\\n}\\n\",)"
+---
+[
+    Line::from_iter([
+        Span::from("//").green(),
+        Span::from(" Greets the world.").green(),
+    ]),
+    Line::from_iter([
+        Span::from("fn").magenta(),
+        Span::from(" "),
+        Span::from("main").blue(),
+        Span::from("("),
+        Span::from(")"),
+        Span::from(" "),
+        Span::from("{"),
+    ]),
+    Line::from_iter([
+        Span::from("    "),
+        Span::from("let").magenta(),
+        Span::from(" name "),
+        Span::from("=").magenta(),
+        Span::from(" "),
+        Span::from("\"").green(),
+        Span::from("world").green(),
+        Span::from("\"").green(),
+        Span::from(";"),
+    ]),
+    Line::from_iter([
+        Span::from("    "),
+        Span::from("println!"),
+        Span::from("("),
+        Span::from("\"").green(),
+        Span::from("hello ").green(),
+        Span::from("{name}").yellow(),
+        Span::from("\"").green(),
+        Span::from(")"),
+        Span::from(";"),
+    ]),
+    Line::from("}"),
+]

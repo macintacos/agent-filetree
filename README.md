@@ -378,12 +378,15 @@ does, and the action's name, which you use to remap it.
 
 | Keys | Does | Action |
 | --- | --- | --- |
-| `h` | collapse, or go to parent | `close_node` |
-| `l`, `<CR>` | expand, or preview the file | `open` |
+| `h` | go back, collapse, or go to parent | `close_node` |
+| `l` | expand, or peek at the file, then its page | `open` |
+| `<CR>` | the file's page, or open and close a folder | `open_page` |
 | `-` | root one folder up | `navigate_up` |
 | `f` | follow the agent | `go_to_agent_file` |
 | `w` | next file the agent changed | `next_changed` |
 | `b` | previous file the agent changed | `prev_changed` |
+| `]c` | next change, then the next changed file | `next_change` |
+| `[c` | previous change, then the file before | `prev_change` |
 | `m` | menu for this row | `menu` |
 | `_` | follow the agent's directory, or stop | `follow_agent` |
 | `zi` | jump to a recent folder | `jump` |
@@ -421,9 +424,9 @@ does, and the action's name, which you use to remap it.
 | Keys | Does | Action |
 | --- | --- | --- |
 | `<Space>` | show the file across the window, or go back | `look` |
-| `P` | show or hide the preview | `toggle_preview` |
-| `d` | switch the preview between the diff and the file | `toggle_diff` |
-| `<Tab>`, `<C-w>w` | switch tree and preview | `switch_region` |
+| `P` | keep a peek open under the cursor | `toggle_preview` |
+| `d` | switch between the diff and the file | `toggle_diff` |
+| `<Tab>`, `<C-w>w` | switch tree and page, or activity | `switch_region` |
 
 ### Search
 
@@ -460,7 +463,7 @@ does, and the action's name, which you use to remap it.
 | `<C-w>+` | grow the feed | `feed_taller` |
 | `<C-w>-` | shrink the feed | `feed_shorter` |
 | `<C-w>j` | enter or leave the feed | `enter_feed` |
-| `<Space>` | in the feed: a call, its diff | `inspect` |
+| `<Space>` | in the feed: the call's page | `inspect` |
 | `O` | in the feed: hide outside edits | `hide_outside` |
 
 ### General

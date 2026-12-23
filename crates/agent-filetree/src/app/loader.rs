@@ -4,9 +4,11 @@
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::AtomicU16;
+use std::sync::atomic::{AtomicU16, Ordering};
 
-use agent_filetree::preview::{Content, Outcome, PreviewDone, PreviewJob, PreviewKind, Reading};
+use agent_filetree::preview::{
+    Content, Outcome, PAGER_MIN_WIDTH, PreviewDone, PreviewJob, PreviewKind, Reading,
+};
 use agent_filetree::tree::CancelToken;
 
 /// What a [`Loader`] names.
@@ -63,8 +65,8 @@ pub(super) enum Applied {
     Dropped,
     /// Named the slow pager still drawing.
     Drawing,
-    /// Loaded what the loader waited on, asked for at `line`.
-    Opened { line: Option<NonZeroUsize> },
+    /// Loaded what the loader waited on.
+    Opened,
     /// Replaced the diff on screen with a newer one.
     Refreshed,
 }
@@ -104,11 +106,29 @@ impl Loader {
         }
     }
 
+    pub(super) fn is_loading(&self) -> bool {
+        matches!(self.target, Some(Target::Loading { .. }))
+    }
+
     /// The pager still drawing the diff the loader waits on, once it is slow.
     pub(super) fn drawing(&self) -> Option<&str> {
         match &self.target {
             Some(Target::Loading { drawing, .. }) => drawing.as_deref(),
             _ => None,
+        }
+    }
+
+    /// Records the width of the body its content shows in, asking again for a diff that only now has
+    /// room for the user's pager.
+    pub(super) fn set_width(&mut self, width: u16) {
+        let before = self.width.swap(width, Ordering::Relaxed);
+        let lacks_pager = matches!(
+            self.content(),
+            Some(Content::Diff { patch, paged: None, pager_failed: None, .. })
+                if !patch.lines.is_empty()
+        );
+        if before < PAGER_MIN_WIDTH && width >= PAGER_MIN_WIDTH && lacks_pager {
+            self.refresh();
         }
     }
 
@@ -231,7 +251,7 @@ impl Loader {
         };
 
         let applied = match &self.target {
-            Some(Target::Loading { line, .. }) => Applied::Opened { line: *line },
+            Some(Target::Loading { .. }) => Applied::Opened,
             Some(Target::Loaded { .. }) if self.refreshing.is_some() => Applied::Refreshed,
             _ => return Applied::Dropped,
         };

@@ -1,5 +1,5 @@
 //! The footer: the help key or the kept search, and the counts, or a notice in their place, and
-//! the corner.
+//! the corner, or what a page over the pane says of itself.
 
 use std::time::SystemTime;
 
@@ -13,7 +13,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use super::search::{self, PromptLine};
-use super::{corner, cut_end, join, saturate};
+use super::{corner, cut_end, join, page, saturate};
 use crate::app::{App, HELP, MAX_MARKS, Notice, Target};
 
 /// The blank cells after the help key and before the corner's words.
@@ -43,7 +43,24 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, row: Rect, now: SystemTime)
         width: row.width - used,
         ..row
     };
-    corner::draw(frame, app, corner, now);
+    if app.is_page_covering() {
+        draw_page_status(frame, app, corner);
+    } else {
+        corner::draw(frame, app, corner, now);
+    }
+}
+
+/// Draws what the page over the pane says of itself at the right end of `area`, where the corner
+/// speaks for the tree.
+fn draw_page_status(frame: &mut Frame, app: &App, area: Rect) {
+    let room = usize::from(area.width);
+    let status = page::status(app)
+        .into_iter()
+        .find(|status| Span::raw(status.as_str()).width() <= room)
+        .unwrap_or_default();
+
+    let quiet = Style::new().fg(app.shades().ink(Ink::Quiet));
+    frame.render_widget(Line::styled(status, quiet).right_aligned(), area);
 }
 
 /// Draws the search and places a target on each of its options that a click turns on or off.
@@ -298,7 +315,7 @@ mod tests {
     #[test]
     fn only_the_marks_are_as_plain_as_the_tree() {
         let mut app = counting();
-        app.set_shades(van_helsing_shades());
+        app.set_shades(&van_helsing_shades());
         let quiet = app.shades().ink(Ink::Quiet);
 
         let terminal = render_sized(&mut app, 60, 12);

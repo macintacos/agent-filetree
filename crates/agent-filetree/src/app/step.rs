@@ -14,7 +14,7 @@ pub(super) enum Direction {
 }
 
 /// The least path after `from` in `order`, wrapping to the least overall; `Prev` mirrors it.
-fn step<'a>(
+pub(super) fn step<'a>(
     paths: &'a [PathBuf],
     from: &Path,
     direction: Direction,
@@ -84,7 +84,7 @@ impl App {
         let Some(row) = self.row_of(path) else {
             return false;
         };
-        self.view.move_to(row, self.rows.len());
+        self.view.move_to(row, self.tree_lines());
         self.show_folder();
 
         true

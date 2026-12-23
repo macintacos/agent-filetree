@@ -47,7 +47,7 @@ fn glyph(app: &App, toggle: Toggle) -> Span<'static> {
         Toggle::Folds if app.tree().has_open_folder() => Span::raw(glyphs.collapse_all),
         Toggle::Folds => Span::raw(glyphs.expand_all),
         Toggle::AutoCollapse => switch(&glyphs.auto_collapse, app.is_auto_collapse_on()),
-        Toggle::Preview => switch(&glyphs.preview, app.is_preview_visible()),
+        Toggle::Preview => switch(&glyphs.preview, app.keeps_peek()),
         Toggle::Details => switch(&glyphs.details, app.are_details_shown()),
     }
 }
@@ -89,7 +89,8 @@ fn click_effect(app: &App, toggle: Toggle) -> String {
             "keep folders the agent opened".to_owned()
         }
         Toggle::AutoCollapse => "close folders the agent opened".to_owned(),
-        Toggle::Preview => show_or_hide("the preview", app.is_preview_visible()),
+        Toggle::Preview if app.keeps_peek() => "stop peeking at files".to_owned(),
+        Toggle::Preview => "peek at each file".to_owned(),
         Toggle::Details => details_effect(app),
     }
 }

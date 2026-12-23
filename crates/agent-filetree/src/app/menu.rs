@@ -13,7 +13,7 @@ use super::guard::TOGGLE_GUARD;
 use super::insert_path::INSERT_PATH;
 use super::launch::{EDIT, QUICK_LOOK, SHELL};
 use super::look::LOOK;
-use super::navigate::{CLOSE_NODE, OPEN};
+use super::navigate::{CLOSE_NODE, OPEN, OPEN_PAGE};
 use super::palette::{Lines, List, Pressed};
 use super::view::View;
 use super::yank::YANK_RELATIVE;
@@ -113,7 +113,7 @@ impl App {
 
     /// Puts the cursor on `row` and opens the menu for it.
     pub(super) fn open_menu(&mut self, row: usize) {
-        self.view.move_to(row, self.rows.len());
+        self.view.move_to(row, self.tree_lines());
         self.menu = self.row_path(self.cursor()).map(|path| Menu {
             path,
             items: self.menu_items(),
@@ -161,10 +161,10 @@ impl App {
             return Vec::new();
         };
         let node = self.tree.node(row.id);
-        let (open, open_label) = if node.is_expanded() {
-            (&CLOSE_NODE, "close")
-        } else {
-            (&OPEN, "open")
+        let (open, open_label) = match node.kind() {
+            Kind::Dir if node.is_expanded() => (&CLOSE_NODE, "close"),
+            Kind::Dir => (&OPEN, "open"),
+            Kind::File | Kind::Symlink { .. } => (&OPEN_PAGE, "open the page"),
         };
 
         let marked = match self.marks.len() {
@@ -245,7 +245,7 @@ mod tests {
             (
                 "Gm",
                 [
-                    "> open",
+                    "> open the page",
                     "edit",
                     "the whole window",
                     "Quick Look",

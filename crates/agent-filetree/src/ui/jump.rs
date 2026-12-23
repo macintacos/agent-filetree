@@ -185,7 +185,7 @@ mod tests {
     fn the_screen_stays_as_it_is_until_the_folders_are_ranked() {
         let screen = |keys: &str| {
             let mut app = typed(keys);
-            app.set_shades(van_helsing_shades());
+            app.set_shades(&van_helsing_shades());
             render_sized(&mut app, 34, 24).backend().buffer().clone()
         };
 
@@ -354,7 +354,7 @@ mod tests {
     #[test]
     fn the_selected_row_is_on_the_band() {
         let mut app = ranked(&LABELS);
-        app.set_shades(van_helsing_shades());
+        app.set_shades(&van_helsing_shades());
         press(&mut app, "<Down>");
 
         assert_eq!(band_rows(&render_sized(&mut app, 60, 12), 0), [3]);

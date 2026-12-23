@@ -257,8 +257,8 @@ mod tests {
     use crate::app::{App, AppEvent, Flow, Toggle, flow_for_event, flow_for_input};
     use crate::test_fs::{self, MemFs};
     use crate::ui::tests::{
-        app_with_an_edit, app_with_config, app_with_glyphs, auto_reveal, follow_a_push, in_repo,
-        mouse_at, on_branch, press, render_sized, row_text, typed, van_helsing_shades,
+        app_with_config, app_with_glyphs, auto_reveal, follow_a_push, in_repo, mouse_at, on_branch,
+        press, render_sized, row_text, typed, van_helsing_shades,
     };
 
     fn on_main(ahead_behind: Option<(u64, u64)>, dirty: usize) -> App {
@@ -349,7 +349,7 @@ mod tests {
     #[test]
     fn the_branch_and_the_state_are_quiet_beside_the_project() {
         let mut app = on_main(None, 5);
-        app.set_shades(van_helsing_shades());
+        app.set_shades(&van_helsing_shades());
         let quiet = app.shades().ink(Ink::Quiet);
 
         let terminal = render_sized(&mut app, 40, 12);
@@ -472,7 +472,7 @@ mod tests {
             let mut app = deep();
             render_sized(&mut app, width, 24);
             press(&mut app, keys);
-            app.set_shades(van_helsing_shades());
+            app.set_shades(&van_helsing_shades());
 
             let terminal = render_sized(&mut app, width, 24);
 
@@ -542,7 +542,7 @@ mod tests {
     #[test]
     fn a_toggle_that_is_off_is_faint() {
         let mut app = typed("P");
-        app.set_shades(van_helsing_shades());
+        app.set_shades(&van_helsing_shades());
         hover(&mut app, 40, 0);
 
         let terminal = render_sized(&mut app, 40, 24);
@@ -556,7 +556,7 @@ mod tests {
     #[test]
     fn a_toggle_is_bold_on_the_hover_ground_and_on_the_band_while_pressed() {
         let mut app = typed("");
-        app.set_shades(van_helsing_shades());
+        app.set_shades(&van_helsing_shades());
         let toggle = column_of(Toggle::Folds, 40);
         hover(&mut app, 40, toggle);
         let lit = |app: &mut App, ground| -> Vec<u16> {
@@ -606,8 +606,8 @@ mod tests {
                 Toggle::AutoCollapse,
                 " keep folders the agent opened zA",
             ),
-            ("", Toggle::Preview, "               show the preview P"),
-            ("P", Toggle::Preview, "               hide the preview P"),
+            ("", Toggle::Preview, "              peek at each file P"),
+            ("P", Toggle::Preview, "          stop peeking at files P"),
         ] {
             let mut app = typed(keys);
             hover(&mut app, 33, column_of(toggle, 33));
@@ -831,9 +831,6 @@ mod tests {
         ] {
             assert_click_matches_key(|| typed(setup), toggle, key);
         }
-
-        // Over inspect, which the preview replaces.
-        assert_click_matches_key(|| app_with_an_edit("<C-w>j<Space>"), Toggle::Preview, "P");
     }
 
     #[test]

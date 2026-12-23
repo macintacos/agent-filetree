@@ -284,20 +284,18 @@ fn pick_file(app: &mut App, file: &Path, fs: &impl Fs) -> bool {
     true
 }
 
-/// Shows `file` in the preview at `line` with the tree's cursor on it and the keys in the tree,
-/// re-rooting at its folder when it is outside the root. For a file under the root that is gone,
-/// the cursor and the preview stay, but the folders above it may open. The footer explains a
-/// `file` the tree hides, which never opens the preview.
+/// Opens the page of `file` at `line` with the tree's cursor on it, re-rooting at its folder when it
+/// is outside the root. For a file under the root that is gone, the cursor and what shows stay, but
+/// the folders above it may open. The footer explains a `file` the tree hides, which never opens.
 fn pick_reference(app: &mut App, file: PathBuf, line: NonZeroUsize, fs: &impl Fs) {
     match app.open_at(&file, line, fs) {
         Ok(true) => {
             app.leave_feed();
-            app.leave_preview();
         }
         Ok(false) if app.tree.relative(&file).is_none() => {
-            // The preview follows the cursor, which can't be on a hidden file.
+            // The page follows the cursor, which can't be on a hidden file.
             if pick_file(app, &file, fs) && !app.tree.hides(&file) {
-                app.show_in_preview(file, Some(line));
+                app.show_on_page(file, Some(line));
             }
         }
         Ok(false) if app.tree.hides(&file) => {
@@ -585,9 +583,9 @@ mod tests {
     fn enter_re_roots_at_the_selected_folder_and_records_it() {
         let fs = test_fs::fixture_fs();
         let mut app = app();
-        feed(&mut app, "/a<CR>P<Tab>", &fs);
+        feed(&mut app, "/a<CR>d", &fs);
         assert!(app.search().is_active());
-        assert_eq!(app.active_region(), Region::Preview);
+        assert_eq!(app.active_region(), Region::Page);
         feed(&mut app, "zi", &fs);
         app.take_recent_jobs();
         rank(&mut app, &[OTHER, CRATES]);
@@ -838,10 +836,10 @@ mod tests {
     }
 
     #[test]
-    fn enter_on_a_reference_reveals_its_file_and_previews_the_line() {
+    fn enter_on_a_reference_reveals_its_file_and_opens_its_page_at_the_line() {
         let fs = test_fs::fixture_fs();
-        // Folders closed, from the tree, the feed, inspect and the preview.
-        for keys in ["zM", "zM<C-w>j", "zM<C-w>j<Space>", "zMP<Tab>"] {
+        // Folders closed, from the tree, the feed, a call's page and a file's.
+        for keys in ["zM", "zM<C-w>j", "zM<C-w>j<Space>", "zMG<CR>"] {
             let mut app = app_with_named_lines(&[(LIB, 12)], &fs);
             fold(&mut app, edit("1", LIB, Phase::Succeeded), &fs);
             feed(&mut app, keys, &fs);
@@ -852,7 +850,7 @@ mod tests {
             assert!(app.jump().is_none(), "{keys}");
             assert_eq!(cursor_path(&app), Path::new(LIB), "{keys}");
             assert_eq!(previewed(&app), Some((Path::new(LIB), 12)), "{keys}");
-            assert_eq!(app.active_region(), Region::Tree, "{keys}");
+            assert_eq!(app.active_region(), Region::Page, "{keys}");
             assert!(!app.is_feed_active(), "{keys}");
             assert!(app.inspected().is_none(), "{keys}");
             assert_eq!(app.root(), Path::new(ROOT), "{keys}");
@@ -885,7 +883,7 @@ mod tests {
         assert!(app.jump().is_none());
         assert_eq!(app.root(), Path::new(ROOT));
         assert_eq!(cursor_path(&app), cursor);
-        assert!(!app.is_preview_visible());
+        assert!(!app.is_page_shown());
     }
 
     #[test]
@@ -905,7 +903,7 @@ mod tests {
                 .any(|row| app.tree().path(row.id) == config)
         );
         assert_eq!(cursor_path(&app), cursor);
-        assert!(!app.is_preview_visible());
+        assert!(!app.is_page_shown());
     }
 
     #[test]
@@ -924,13 +922,13 @@ mod tests {
         assert_eq!(app.notice(), Some(Notice::HiddenName));
         assert_eq!(app.root(), Path::new(ROOT));
         assert_eq!(cursor_path(&app), cursor);
-        assert!(!app.is_preview_visible());
+        assert!(!app.is_page_shown());
         let docs = app.tree().find(&docs).unwrap();
         assert!(!app.tree().node(docs).is_expanded());
     }
 
     #[test]
-    fn enter_on_a_reference_to_a_hidden_file_outside_the_root_re_roots_without_a_preview() {
+    fn enter_on_a_reference_to_a_hidden_file_outside_the_root_re_roots_without_a_page() {
         let mut fs = elsewhere_fs();
         let files = fs.dirs.get_mut(Path::new("/elsewhere")).unwrap();
         files.push(test_fs::file(".env", 1, 1));
@@ -943,7 +941,7 @@ mod tests {
         assert_eq!(app.cursor(), 0);
         assert_eq!(app.notice(), Some(Notice::HiddenName));
         assert_eq!(app.preview_path(), None);
-        assert!(!app.is_preview_visible());
+        assert!(!app.is_page_shown());
     }
 
     #[test]
@@ -955,7 +953,7 @@ mod tests {
         feed(&mut app, "gr<CR>", &fs);
 
         assert_eq!(app.root(), Path::new(ROOT));
-        assert!(!app.is_preview_visible());
+        assert!(!app.is_page_shown());
     }
 
     #[test]

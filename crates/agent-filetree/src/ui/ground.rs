@@ -12,12 +12,13 @@ pub(super) fn lay(buf: &mut Buffer, area: Rect, shades: &Shades, ground: Ground)
         let cell = &mut buf[position];
         match (shades.on(ground, cell.fg), ground) {
             (_, Ground::Plain) => return,
-            (Some(style), Ground::Hover) => {
+            (Some(style), Ground::Hover | Ground::Added | Ground::Removed) => {
                 cell.set_style(style);
             }
             (Some(style), Ground::Band) => {
                 cell.set_style(style.add_modifier(Modifier::BOLD));
             }
+            (None, Ground::Added | Ground::Removed) => {}
             (None, Ground::Hover) if cell.symbol() == " " => {}
             (None, Ground::Hover) => cell.modifier |= Modifier::UNDERLINED,
             // Toggled, so text already in reverse video reads as a gap in the bar.

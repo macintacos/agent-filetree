@@ -70,7 +70,7 @@ const SHEET: &[Group] = &[
             Many("down, up", &[("down", "down"), ("up", "up")]),
             Many(
                 "open, back out",
-                &[("open", "open"), ("close_node", "back out")],
+                &[("open", "open, peek, page"), ("close_node", "back out")],
             ),
             One("go_to_agent_file", "follow the agent"),
             Many(
@@ -87,9 +87,16 @@ const SHEET: &[Group] = &[
     Group {
         name: "Look",
         rows: &[
-            One("toggle_preview", "preview on or off"),
+            One("open_page", "the whole page"),
+            Many(
+                "between changes",
+                &[
+                    ("next_change", "next change"),
+                    ("prev_change", "previous change"),
+                ],
+            ),
             One("toggle_diff", "diff or whole file"),
-            One("switch_region", "tree or preview"),
+            One("toggle_preview", "keep a peek open"),
             One("look", "the whole window"),
             One("quick_look", "Quick Look"),
         ],
@@ -136,6 +143,7 @@ const SHEET: &[Group] = &[
         rows: &[
             Many("show or hide", &[("toggle_feed", "activity on or off")]),
             Many("go in, come out", &[("enter_feed", "go into activity")]),
+            One("switch_region", "tree or activity"),
             Many(
                 "taller, shorter",
                 &[
@@ -143,7 +151,7 @@ const SHEET: &[Group] = &[
                     ("feed_shorter", "shorter activity"),
                 ],
             ),
-            One("inspect", "a call, its diff"),
+            One("inspect", "the call's page"),
             One("hide_outside", "hide edits outside"),
         ],
     },
@@ -637,7 +645,7 @@ pub(super) mod tests {
 
         for (keys, expected) in [
             ("5j", "menu"),
-            ("j", "toggle_preview"),
+            ("j", "open_page"),
             ("k", "menu"),
             ("G", "help"),
             ("gg", "down"),

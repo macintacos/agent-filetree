@@ -284,10 +284,10 @@ impl App {
 
     /// Whether something the user opened would be lost or moved by a re-root. Only input closes
     /// each of these, and input always turns the loop, so none needs a timer. Unlike
-    /// `is_tree_without_keys`, which guards a reveal, it also holds while the preview only shows
-    /// or a submitted search is active.
+    /// `is_tree_without_keys`, which guards a reveal, it also holds while a peek the user opened
+    /// shows or a submitted search is active.
     fn is_tree_held(&self) -> bool {
-        self.is_preview_visible()
+        self.is_file_opened()
             || self.is_feed_active()
             || self.is_palette_open()
             || self.search.is_active()
@@ -723,7 +723,8 @@ mod tests {
         let now = test_fs::now();
 
         for (case, open, close) in [
-            ("the preview", "P", "P"),
+            ("a page", "7j<CR>", "<Esc>"),
+            ("a peek", "7jl", "h"),
             ("the feed", "<C-w>j", "<Esc>"),
             ("the keys sheet", "?", "<Esc>"),
             ("the `g/` palette", "g/", "<Esc>"),

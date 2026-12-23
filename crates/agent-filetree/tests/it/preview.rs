@@ -11,8 +11,8 @@ use std::{fs, io, thread};
 
 use agent_filetree::preview::{
     Content, DiffConfig, DiffGroups, DiffReader, DiffRequest, Highlighter, MAX_BYTES,
-    MAX_PICTURE_BYTES, Outcome, Oversize, PreviewDone, PreviewJob, PreviewKind, Previewer, Reading,
-    Watch, load,
+    MAX_PICTURE_BYTES, Outcome, Oversize, Patch, PreviewDone, PreviewJob, PreviewKind, Previewer,
+    Reading, Watch, load,
 };
 use agent_filetree::tree::CancelToken;
 use image::{DynamicImage, ImageFormat};
@@ -54,7 +54,7 @@ fn job(path: &Path) -> PreviewJob {
     PreviewJob {
         path: path.to_path_buf(),
         kind: PreviewKind::File,
-        width: Arc::new(AtomicU16::new(33)),
+        width: Arc::new(AtomicU16::new(72)),
         reading: Reading::Open,
         cancel: CancelToken::new(),
     }
@@ -180,16 +180,7 @@ fn a_diff_job_reads_again_after_an_edit() {
     let repo = fixture_repo();
     let readme = repo.path().join("README.md");
     let (previewer, done) = Previewer::spawn(Duration::from_millis(1), built_in());
-    let diff_text = |done: &Receiver<PreviewDone>| {
-        let Content::Diff { lines, .. } = &*loaded(done) else {
-            panic!("not a diff");
-        };
-        lines
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
+    let diff_text = |done: &Receiver<PreviewDone>| diff_lines(&loaded(done)).join("\n");
     let diff_job = || PreviewJob {
         kind: PreviewKind::Diff,
         ..job(&readme)
@@ -296,19 +287,28 @@ fn read_at(reader: &mut DiffReader, path: &Path, width: u16, reading: Reading) -
         width,
         reading,
     };
-    reader.read(request, &QUIET).expect("never stopped")
+    reader
+        .read(request, &HIGHLIGHTER, &QUIET)
+        .expect("never stopped")
 }
 
-/// `path`'s diff through `reader`, opened in a 33-column preview.
+/// `path`'s diff through `reader`, opened in a view 72 columns wide.
 fn read_diff(reader: &mut DiffReader, path: &Path) -> Arc<Content> {
-    read_at(reader, path, 33, Reading::Open)
+    read_at(reader, path, 72, Reading::Open)
 }
 
 fn diff_lines(content: &Content) -> Vec<String> {
-    let Content::Diff { lines, .. } = content else {
+    let Content::Diff { patch, paged, .. } = content else {
         panic!("not a diff: {content:?}");
     };
-    lines.iter().map(ToString::to_string).collect()
+    match paged {
+        Some(lines) => lines.iter().map(ToString::to_string).collect(),
+        None => patch
+            .lines
+            .iter()
+            .map(|line| line.text.to_string())
+            .collect(),
+    }
 }
 
 /// The fixture repo with `README.md` edited.
@@ -326,16 +326,17 @@ fn a_diff_draws_through_the_users_pager_at_the_preview_width() {
     let content = read_diff(&mut reader(Some("sed \"s/^/$COLUMNS|/\"")), &readme);
 
     let Content::Diff {
-        lines,
+        paged: Some(lines),
         truncated: false,
         pager_failed: None,
+        ..
     } = &*content
     else {
         panic!("not a pager's diff: {content:?}");
     };
     assert_eq!(
         lines[0].to_string(),
-        "33|diff --git a/README.md b/README.md"
+        "72|diff --git a/README.md b/README.md"
     );
     assert!(
         lines[0]
@@ -344,6 +345,23 @@ fn a_diff_draws_through_the_users_pager_at_the_preview_width() {
             .any(|span| span.style.add_modifier.contains(Modifier::BOLD)),
         "git's colours reach the pager and come back as styles: {lines:?}"
     );
+}
+
+#[test]
+fn a_view_too_narrow_for_a_pager_never_runs_it() {
+    let (_repo, readme, runs, command) = counted_pager("cat");
+    let mut reader = reader(Some(&command));
+
+    for (width, count) in [(0, 0), (59, 0), (60, 1)] {
+        let content = read_at(&mut reader, &readme, width, Reading::Open);
+
+        let Content::Diff { patch, paged, .. } = &*content else {
+            panic!("not a diff: {content:?}");
+        };
+        assert_eq!(run_count(&runs), count, "{width}");
+        assert_eq!(paged.is_some(), count > 0, "{width}");
+        assert_eq!(patch.lines[0].text.to_string(), "M README.md", "{width}");
+    }
 }
 
 #[test]
@@ -394,7 +412,8 @@ fn a_file_with_no_changes_never_runs_its_pager() {
     assert_eq!(
         *read_diff(&mut reader(Some("false")), &repo.path().join(".gitignore")),
         Content::Diff {
-            lines: vec![],
+            patch: Patch::default(),
+            paged: None,
             truncated: false,
             pager_failed: None
         }
@@ -582,12 +601,12 @@ fn a_refresh_at_a_new_width_or_after_an_edit_draws_again() {
     let (_repo, readme, runs, command) = counted_pager("sed s/^/x/");
     let mut reader = reader(Some(&command));
 
-    read_at(&mut reader, &readme, 33, Reading::Open);
-    read_at(&mut reader, &readme, 40, Reading::Refresh);
+    read_at(&mut reader, &readme, 72, Reading::Open);
+    read_at(&mut reader, &readme, 80, Reading::Refresh);
     assert_eq!(run_count(&runs), 2);
 
     fs::write(&readme, "hello\nagain\n").unwrap();
-    read_at(&mut reader, &readme, 40, Reading::Refresh);
+    read_at(&mut reader, &readme, 80, Reading::Refresh);
     assert_eq!(run_count(&runs), 3);
 }
 
@@ -596,15 +615,15 @@ fn a_failed_pager_runs_again_only_when_its_diff_opens_again() {
     let (_repo, readme, runs, command) = counted_pager("exit 1");
     let mut reader = reader(Some(&command));
 
-    read_at(&mut reader, &readme, 33, Reading::Open);
-    let refreshed = read_at(&mut reader, &readme, 33, Reading::Refresh);
+    read_at(&mut reader, &readme, 72, Reading::Open);
+    let refreshed = read_at(&mut reader, &readme, 72, Reading::Refresh);
     assert_eq!(run_count(&runs), 1);
     assert_matches!(
         &*refreshed,
         Content::Diff { pager_failed: Some(failure), .. } if failure == "echo exited 1"
     );
 
-    read_at(&mut reader, &readme, 33, Reading::Open);
+    read_at(&mut reader, &readme, 72, Reading::Open);
     assert_eq!(run_count(&runs), 2);
 }
 
@@ -664,11 +683,11 @@ fn a_quick_pager_is_never_named() {
 
     let request = DiffRequest {
         path: &readme,
-        width: 33,
+        width: 72,
         reading: Reading::Open,
     };
     let mut quick = reader(Some("sed s/^//"));
-    quick.read(request, &watch);
+    quick.read(request, &HIGHLIGHTER, &watch);
 
     assert_eq!(named.take(), None);
 }

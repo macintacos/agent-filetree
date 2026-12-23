@@ -74,13 +74,12 @@ impl App {
     /// How long each row on screen that `call_id` touches waits for its light, the top one not at
     /// all.
     fn delays_down(&self, call_id: &str, touches: &ShownTouches<'_>) -> HashMap<PathBuf, Duration> {
-        let on_screen = self
-            .rows
-            .iter()
-            .skip(self.view.offset())
-            .take(self.view.height().get());
-        let lit: Vec<PathBuf> = on_screen
-            .map(|row| (self.tree.node(row.id), self.tree.path(row.id)))
+        let lines = self.tree_lines();
+        let shown = self.view.offset()..self.view.offset() + self.view.height().get();
+        let rows = self.rows.iter().enumerate();
+        let lit: Vec<PathBuf> = rows
+            .filter(|&(row, _)| shown.contains(&lines.line_of(row)))
+            .map(|(_, row)| (self.tree.node(row.id), self.tree.path(row.id)))
             .filter(|(node, path)| {
                 let mut on_row = touches.on_row(node, path);
                 on_row.any(|touch| touch.call_id == call_id)
@@ -101,6 +100,7 @@ mod tests {
     use agent_filetree_core::{Activity, GitAction, Kind, Phase};
 
     use super::*;
+    use crate::app::preview::tests::{answer, diff_of};
     use crate::app::shimmer::tests::touch;
     use crate::app::tests::{app, app_with_tree, feed};
     use crate::test_fs::{self, MemFs, NOW_MS, ROOT};
@@ -171,6 +171,25 @@ mod tests {
         assert_eq!(delay_ms(&app, &long_file(0)), 0);
         assert_eq!(delay_ms(&app, &long_file(1)), 63);
         assert!((1_190..=1_200).contains(&delay_ms(&app, &long_file(19))));
+    }
+
+    #[test]
+    fn a_peek_leaves_the_rows_it_pushes_off_screen_out_of_the_pass() {
+        let fs = long_fs();
+        let tree = Tree::new(Path::new(ROOT), SortOrder::default(), &fs).unwrap();
+        let mut app = app_with_tree(tree);
+        app.set_viewport(20);
+        feed(&mut app, "l", &fs);
+        answer(&mut app, diff_of(&["new"]));
+        let pushed = app.tree_lines().len() - app.rows().len();
+        assert!(pushed > 0, "no peek is open");
+
+        touch(&mut app, commit((0..30).map(long_file).collect()));
+        app.advance(at(0), &fs);
+
+        let delays = [19 - pushed, 20 - pushed].map(|row| delay_ms(&app, &long_file(row)));
+        assert!(delays[0] > 0, "the last row on screen waits its turn");
+        assert_eq!(delays[1], 0, "the row below it has none");
     }
 
     #[test]

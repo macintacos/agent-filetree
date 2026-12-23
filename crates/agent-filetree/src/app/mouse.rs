@@ -1,5 +1,5 @@
 //! Clicks, drags, the wheel and the pointer's moves: what a mouse event does to the header's
-//! toggles, the tree, the preview, inspect and the feed.
+//! toggles, the tree, the peek, a page and the feed.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -10,9 +10,11 @@ use agent_filetree::tree::{Fs, Kind};
 use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
 
+use super::launch::EDIT;
+use super::navigate::CLOSE_NODE;
 use super::preview::Region;
 use super::view::Direction;
-use super::{App, Flow, TOGGLE_FEED, Toggle, clearing_notice, dispatch, prompt};
+use super::{App, Flow, LineAt, TOGGLE_FEED, Toggle, clearing_notice, dispatch, prompt};
 use crate::ui::{ICON_WIDTH, indent};
 
 /// Something on screen that the pointer can rest on and a click can press.
@@ -41,6 +43,12 @@ pub enum Target {
     FeedLine(usize),
     /// The corner's words for the call on that line, while the feed is closed.
     CornerCall(usize),
+    /// The block under a file's row.
+    Peek,
+    /// The top row of a page, which goes back.
+    PageHeader,
+    /// The row at this index of the page.
+    PageRow(usize),
 }
 
 impl Target {
@@ -57,6 +65,9 @@ impl Target {
             | Target::Feed
             | Target::FeedRule
             | Target::FeedLine(_)
+            | Target::Peek
+            | Target::PageHeader
+            | Target::PageRow(_)
             | Target::CornerCall(_) => None,
         }
     }
@@ -67,8 +78,8 @@ impl Target {
 pub(super) struct Mouse {
     /// The tree area the last frame drew, which the wheel hit-tests.
     tree: Rect,
-    /// The area the last frame drew the preview in, or inspect in its place, when either showed.
-    preview: Option<Rect>,
+    /// The area the last frame drew a page in, when one showed.
+    page: Option<Rect>,
     /// Every control and row the last frame drew, a later one lying over those before it.
     targets: Vec<(Rect, Target)>,
     /// Where the pointer last moved to; `None` until it moves again after a key press, a focus
@@ -117,7 +128,8 @@ struct Shift {
     at: SystemTime,
 }
 
-/// The last plain click on a row, which a second one within `DOUBLE_CLICK` pairs with.
+/// The last plain click on a row or a page's line, which a second one within `DOUBLE_CLICK` pairs
+/// with.
 #[derive(Debug)]
 struct LastClick {
     path: PathBuf,
@@ -126,7 +138,7 @@ struct LastClick {
     at: SystemTime,
 }
 
-/// A clicked key, item or call's words, whose click can take it away and leave something else in its cells.
+/// A clicked control, whose click can take it away and leave something else in its cells.
 #[derive(Debug)]
 struct Spent {
     target: Target,
@@ -137,8 +149,8 @@ struct Spent {
 impl Mouse {
     /// The region drawn at `at`, if any.
     fn region_at(&self, at: Position) -> Option<Region> {
-        if self.preview.is_some_and(|area| area.contains(at)) {
-            Some(Region::Preview)
+        if self.page.is_some_and(|area| area.contains(at)) {
+            Some(Region::Page)
         } else if self.tree.contains(at) {
             Some(Region::Tree)
         } else {
@@ -229,14 +241,20 @@ impl App {
             .retain(|(target_area, _)| !target_area.intersects(area));
     }
 
-    /// Records the areas the tree and the preview, or inspect in its place, were drawn in, and
-    /// places a target on each of the tree's rows on screen, and on each folder's icon.
-    pub fn set_areas(&mut self, tree: Rect, preview: Option<Rect>) {
+    /// Records the areas the tree and a page were drawn in, the tree's empty under a page that
+    /// covers it, and places a target on each of the tree's rows on screen, on each folder's icon
+    /// and on the peek.
+    pub fn set_areas(&mut self, tree: Rect, page: Option<Rect>) {
         self.mouse.tree = tree;
-        self.mouse.preview = preview;
+        self.mouse.page = page;
         self.place_target(tree, Target::Tree);
 
-        for (index, area) in (self.offset()..self.rows.len()).zip(tree.rows()) {
+        let lines = self.tree_lines();
+        for (line, area) in (self.offset()..lines.len()).zip(tree.rows()) {
+            let Some(LineAt::Row(index)) = lines.at(line) else {
+                self.place_target(area, Target::Peek);
+                continue;
+            };
             self.place_target(area, Target::Row(index));
             let row = self.rows[index];
             if self.tree.node(row.id).kind() == &Kind::Dir {
@@ -486,9 +504,12 @@ impl App {
             .mouse
             .pointer
             .filter(|&at| self.mouse.tree.contains(at))?;
-        let row = self.offset() + usize::from(at.y - self.mouse.tree.y);
+        let line = self.offset() + usize::from(at.y - self.mouse.tree.y);
 
-        (row < self.rows.len()).then_some(row)
+        match self.tree_lines().at(line)? {
+            LineAt::Row(row) => Some(row),
+            LineAt::Block(_) => None,
+        }
     }
 
     /// Clears the hover when something besides the pointer and the wheel put another row or feed
@@ -600,7 +621,11 @@ impl App {
         if let Some((target, cells)) = pressed {
             if matches!(
                 target,
-                Target::Key(_) | Target::Item(_) | Target::CornerCall(_)
+                Target::Key(_)
+                    | Target::Item(_)
+                    | Target::CornerCall(_)
+                    | Target::Peek
+                    | Target::PageHeader
             ) {
                 self.mouse.spent = Some(Spent {
                     target,
@@ -631,8 +656,17 @@ impl App {
             Target::FeedLine(index) | Target::CornerCall(index) => {
                 self.give_to_user();
                 self.keep_search();
-                return self.click_feed_line(index, now, fs);
+                return self.click_feed_line(index, now);
             }
+            Target::Peek => {
+                self.give_to_user();
+                if let Some(row) = self.peek_row() {
+                    self.view.move_to(row, self.tree_lines());
+                    self.enter_page();
+                }
+            }
+            Target::PageHeader => return self.click_key(&CLOSE_NODE, fs),
+            Target::PageRow(row) => return self.click_page_row(row, now, fs),
             // The rule acts on the press, and the other two only show where the pointer is.
             Target::Header | Target::Feed | Target::FeedRule => {}
             Target::Tree => {
@@ -678,25 +712,55 @@ impl App {
 
     fn take_keys_to_tree(&mut self) {
         self.keep_search();
-        self.leave_preview();
+        self.leave_page();
         self.leave_feed();
     }
 
-    /// Moves the cursor to `row`, and opens or closes it when it is a folder, or opens it when it
-    /// is a file and this is a double-click.
+    /// Moves the page's cursor to `row`; the second click on a file's line edits it there.
+    fn click_page_row(&mut self, row: usize, now: SystemTime, fs: &impl Fs) -> Flow {
+        let (view, len) = self.page_view();
+        view.move_to(row, len);
+
+        let Some(path) = self.preview_path().map(Path::to_path_buf) else {
+            return Flow::Redraw;
+        };
+        let y = self.mouse.pointer.map_or(0, |pointer| pointer.y);
+        let is_second = self.mouse.last_click.take().is_some_and(|last| {
+            last.path == path
+                && last.y == y
+                && now
+                    .duration_since(last.at)
+                    .is_ok_and(|gap| gap <= DOUBLE_CLICK)
+        });
+        if is_second && self.active_region() == Region::Page {
+            return self.click_key(&EDIT, fs);
+        }
+        self.mouse.last_click = Some(LastClick { path, y, at: now });
+
+        Flow::Redraw
+    }
+
+    /// Moves the cursor to `row`, and opens or closes it when it is a folder. A file's first click
+    /// opens or folds its peek, and its second opens its page.
     fn plain_click(&mut self, row: usize, fs: &impl Fs, now: SystemTime) {
         self.marks.drop_range();
 
         match self.pair_click(row, now) {
             Click::SecondOnFolder => {}
             Click::FirstOnFolder => {
-                self.view.move_to(row, self.rows.len());
+                self.view.move_to(row, self.tree_lines());
                 self.flip_fold(row, fs);
             }
-            Click::FirstOnFile => self.view.move_to(row, self.rows.len()),
-            Click::SecondOnFile => {
-                self.view.move_to(row, self.rows.len());
-                self.open(fs);
+            Click::FirstOnFile => {
+                self.view.move_to(row, self.tree_lines());
+                let has_folded = self.is_peek_on_cursor() && self.fold_peek();
+                if !has_folded && !self.is_page_shown() {
+                    self.open(fs);
+                }
+            }
+            Click::SecondOnFile(row) => {
+                self.view.move_to(row, self.tree_lines());
+                self.enter_page();
             }
         }
     }
@@ -719,15 +783,21 @@ impl App {
             now.duration_since(last.at)
                 .is_ok_and(|gap| gap <= DOUBLE_CLICK)
         });
-        // Folding can move the rows, so the second click of a pair can land on another one.
+        // The first click of a pair can move the rows, so its second can land on another one.
         if last
             .as_ref()
             .is_some_and(|last| last.y == y && is_folder(self, &last.path))
         {
             return Click::SecondOnFolder;
         }
-        if last.is_some_and(|last| last.path == path) {
-            return Click::SecondOnFile;
+        let clicked = last
+            .filter(|last| {
+                let has_peek = self.peek_row().is_some() && self.preview_path() == Some(&last.path);
+                last.path == path || (last.y == y && has_peek)
+            })
+            .and_then(|last| self.row_of(&last.path));
+        if let Some(row) = clicked {
+            return Click::SecondOnFile(row);
         }
 
         let click = if is_folder(self, &path) {
@@ -791,10 +861,15 @@ impl App {
             return Flow::Continue;
         };
         self.give_to_user();
-        let (view, len) = self.region_view(region);
         match region {
-            Region::Tree => view.wheel(direction, WHEEL_ROWS, len),
-            Region::Preview => view.scroll(direction, WHEEL_ROWS, len),
+            Region::Tree => {
+                let lines = self.tree_lines();
+                self.view.wheel(direction, WHEEL_ROWS, lines);
+            }
+            Region::Page => {
+                let (view, len) = self.page_view();
+                view.scroll(direction, WHEEL_ROWS, len);
+            }
         }
         self.rest_pointer();
 
@@ -820,7 +895,8 @@ enum Click {
     FirstOnFolder,
     SecondOnFolder,
     FirstOnFile,
-    SecondOnFile,
+    /// On the file at this row.
+    SecondOnFile(usize),
 }
 
 /// The column after the icon, and the blank that follows it, of a row at `depth` in a tree `width`
@@ -834,18 +910,18 @@ fn icon_end(depth: usize, width: u16) -> u16 {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::num::NonZeroUsize;
     use std::path::{Path, PathBuf};
-    use std::sync::Arc;
 
-    use agent_filetree::preview::{Content, Outcome, PreviewDone, PreviewKind};
+    use agent_filetree::rex::Request;
     use agent_filetree::watch::Changes;
     use crossterm::event::Event;
-    use ratatui::text::Line;
 
     use super::*;
     use agent_filetree::tree::{SortOrder, Tree};
 
-    use crate::app::tests::{app, app_with_tree, feed, marked, relative_cursor_path, summary};
+    use crate::app::preview::tests::{done, launched_edit};
+    use crate::app::tests::{app, app_with_tree, feed, marked, relative_cursor_path};
     use crate::app::{AppEvent, Notice, flow_for_event, flow_for_input};
     use crate::test_fs;
 
@@ -948,7 +1024,7 @@ pub(crate) mod tests {
         send(&mut app, RELEASE, (NAME, 5), 80);
 
         assert_eq!((app.cursor(), app.shown_cursor()), (4, 4));
-        assert!(!app.is_preview_visible());
+        assert!(!app.is_page_shown());
     }
 
     #[test]
@@ -1125,34 +1201,118 @@ pub(crate) mod tests {
         assert!(!is_open(&app, ".git"));
     }
 
-    #[test]
-    fn a_double_click_on_a_file_opens_it_as_l_does() {
-        let fs = test_fs::fixture_fs();
-        let mut app = mouse_app();
-        feed(&mut app, "7j", &fs);
-        draw_rows(&mut app);
+    /// Answers what the app waits on with 100 lines, and draws the tree 20 rows tall.
+    fn load_and_draw(app: &mut App) {
+        if let Some(job) = app.take_preview_request() {
+            app.apply_preview(done(job.path, 100));
+        }
+        app.set_viewport(20);
+        app.clear_targets();
+        app.set_areas(TALL, None);
+    }
 
-        click_at(&mut app, (NAME, 5), 0);
-        assert!(!app.is_preview_visible());
-        let flow = click_at(&mut app, (NAME, 5), 300);
+    /// Twenty rows of tree at `TREE`'s columns.
+    const TALL: Rect = Rect { height: 20, ..TREE };
 
-        assert_eq!(
-            summary(&app, &flow),
-            "Redraw agent-filetree cursor=7 a-file-name-longer-than-thirty-cells.txt offset=3 rows=17 preview active",
-        );
+    /// The fixture app drawn at `TALL`, where row 7, its first file, is on line 8 of the screen.
+    fn tall_app() -> App {
+        let mut app = app();
+        load_and_draw(&mut app);
+        app
     }
 
     #[test]
-    fn slow_or_separate_clicks_do_not_open_a_file() {
-        for (first, second, millis) in [(5, 5, 600), (4, 5, 100)] {
-            let mut app = mouse_app();
-            feed(&mut app, "8j", &test_fs::fixture_fs());
-            draw_rows(&mut app);
+    fn a_click_on_a_file_opens_its_peek_and_another_folds_it() {
+        let mut app = tall_app();
+
+        click_at(&mut app, (NAME, 8), 0);
+        load_and_draw(&mut app);
+        assert!(app.is_peek_on_cursor());
+        assert_eq!((app.cursor(), app.offset()), (7, 0));
+
+        click_at(&mut app, (NAME, 8), 600);
+        assert_eq!((app.cursor(), app.peek_row()), (7, None));
+    }
+
+    #[test]
+    fn a_click_on_a_peek_opens_the_page_with_its_rows_cursor() {
+        let mut app = tall_app();
+        click_at(&mut app, (NAME, 8), 0);
+        load_and_draw(&mut app);
+        feed(&mut app, "gg", &test_fs::fixture_fs());
+
+        click_at(&mut app, (NAME, 10), 600);
+
+        assert!(app.is_page_covering());
+        assert_eq!(app.cursor(), 7);
+    }
+
+    #[test]
+    fn a_click_on_the_pages_header_goes_back() {
+        let mut app = tall_app();
+        feed(&mut app, "7j<CR>", &test_fs::fixture_fs());
+        app.clear_targets();
+        app.set_areas(Rect::ZERO, Some(TALL));
+        app.place_target(Rect::new(0, 0, 40, 1), Target::PageHeader);
+
+        click_at(&mut app, (3, 0), 0);
+
+        assert_eq!((app.active_region(), app.cursor()), (Region::Tree, 7));
+    }
+
+    #[test]
+    fn a_click_on_a_pages_row_takes_its_cursor_there_and_a_second_edits_that_line() {
+        let mut app = tall_app();
+        feed(&mut app, "7j<CR>", &test_fs::fixture_fs());
+        let job = app.take_preview_request().expect("a request");
+        app.apply_preview(done(job.path.clone(), 100));
+        app.lay_out_page(40, 20);
+        app.clear_targets();
+        app.place_target(Rect::new(0, 5, 40, 1), Target::PageRow(4));
+
+        click_at(&mut app, (3, 5), 0);
+        assert_eq!(app.page_cursor(), 4);
+        assert_eq!(app.take_rex_requests(), [] as [Request; 0]);
+
+        click_at(&mut app, (3, 5), 300);
+        assert_eq!(launched_edit(&mut app), (job.path, NonZeroUsize::new(5)));
+    }
+
+    #[test]
+    fn a_double_click_on_a_file_opens_its_page_wherever_the_first_click_left_the_row() {
+        for (first_peek, loads) in [(None, false), (None, true), (Some(8), true)] {
+            let mut app = tall_app();
+            if let Some(line) = first_peek {
+                click_at(&mut app, (NAME, line), 0);
+                load_and_draw(&mut app);
+            }
+            // The last file's line, under the first one's peek if that is open.
+            let y = if first_peek.is_some() { 20 } else { 16 };
+            let path = {
+                move_to(&mut app, (NAME, y));
+                app.row_path(app.hovered_row().unwrap()).unwrap()
+            };
+
+            click_at(&mut app, (NAME, y), 1_000);
+            if loads {
+                load_and_draw(&mut app);
+            }
+            click_at(&mut app, (NAME, y), 1_300);
+
+            assert_eq!(app.active_region(), Region::Page, "{first_peek:?} {loads}");
+            assert_eq!(cursor_path(&app), path, "{first_peek:?} {loads}");
+        }
+    }
+
+    #[test]
+    fn slow_or_separate_clicks_open_no_page() {
+        for (first, second, millis) in [(8, 8, 600), (9, 8, 100)] {
+            let mut app = tall_app();
 
             click_at(&mut app, (NAME, first), 0);
             click_at(&mut app, (NAME, second), millis);
 
-            assert!(!app.is_preview_visible(), "{first}, then {second}");
+            assert!(!app.is_page_shown(), "{first}, then {second}");
         }
     }
 
@@ -1168,7 +1328,7 @@ pub(crate) mod tests {
         click_at(&mut app, (NAME, 4), 100);
 
         assert_eq!(app.rows().len(), rows);
-        assert!(!app.is_preview_visible());
+        assert!(!app.is_page_shown());
     }
 
     #[test]
@@ -1216,10 +1376,8 @@ pub(crate) mod tests {
     fn ctrl_click_returns_the_keys_to_the_tree() {
         let fs = test_fs::fixture_fs();
         let mut app = mouse_app();
-        feed(&mut app, "7jP", &fs);
-        app.take_preview_request();
-        feed(&mut app, "<Tab>", &fs);
-        assert_eq!(app.active_region(), Region::Preview);
+        feed(&mut app, "7j<CR>", &fs);
+        assert_eq!(app.active_region(), Region::Page);
 
         click_with(&mut app, 2, KeyModifiers::CONTROL, &fs);
 
@@ -1230,30 +1388,23 @@ pub(crate) mod tests {
     fn the_wheel_scrolls_the_region_under_it() {
         let fs = test_fs::fixture_fs();
         let mut app = mouse_app();
-        feed(&mut app, "P7j", &fs);
+        feed(&mut app, "7j<CR>", &fs);
         app.take_preview_request();
-        app.apply_preview(PreviewDone {
-            path: cursor_path(&app),
-            kind: PreviewKind::File,
-            outcome: Outcome::Loaded(Arc::new(Content::Text {
-                lines: (1..=100).map(|n| Line::from(n.to_string())).collect(),
-                truncated: None,
-            })),
-        });
-        app.set_preview_viewport(5);
+        app.apply_preview(done(cursor_path(&app), 100));
+        app.lay_out_page(40, 5);
         app.set_areas(TREE, Some(Rect::new(40, 1, 40, 5)));
 
         assert_eq!(
             send(&mut app, MouseEventKind::ScrollDown, (45, 2), 0),
             Flow::Redraw
         );
-        assert_eq!((app.preview_offset(), app.offset()), (3, 3));
+        assert_eq!((app.page_offset(), app.offset()), (3, 3));
 
         assert_eq!(
             send(&mut app, MouseEventKind::ScrollUp, (2, 2), 0),
             Flow::Redraw
         );
-        assert_eq!((app.preview_offset(), app.offset()), (3, 0));
+        assert_eq!((app.page_offset(), app.offset()), (3, 0));
     }
 
     #[test]
@@ -1408,7 +1559,7 @@ pub(crate) mod tests {
             [
                 app.tree().has_open_folder(),
                 app.is_auto_collapse_on(),
-                app.is_preview_visible(),
+                app.keeps_peek(),
                 app.are_details_shown(),
             ],
         )
