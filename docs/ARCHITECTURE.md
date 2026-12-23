@@ -439,6 +439,17 @@ on the two scan threads.
 The scans cover visible files as well as folders, so a file's row shows its own bytes and
 lines. No scan is queued when `[tree] columns` lists neither `size` nor `lines`.
 
+`tree::NameFilter` (`src/tree/filter.rs`) says which names the tree hides: dotfiles, and
+the exact names in `[tree] ignore`. `Tree` holds it and applies it where it flattens the
+rows, ghost rows included. Hidden nodes stay loaded, so changing the filter lists no
+folder and keeps folds, and a hidden file on disk is never taken for a deleted one. Folder
+totals, git statuses and the touched glyph still count what is hidden. `Tree::reveal`
+returns no row for a hidden path and opens no folder on the way to it. `App::new` sets the
+filter from the config, and `App::re_root` copies it to the new tree, as it does the sort
+order. `src/app/hidden.rs` binds `H`, which shows or hides dotfiles and runs the active
+name search again. When a key asks for a hidden path, its `App::note_hidden` makes the
+footer say that the path's name is hidden.
+
 The theme tokens live in the library's `src/theme.rs`: the palette, the glyph sets, a
 glyph per activity kind, the badge glyphs, a colour per badge, the touched glyph and the
 ghost row's styles. Every view draws its colours and glyphs from them. The same file's
@@ -453,16 +464,16 @@ draws every view's cursor row and the hovered toggle with it, or in reverse vide
 there is none. The tree view, `src/ui/tree_view.rs`, draws only the rows on screen, so a
 large tree scrolls at the same cost as a small one.
 
-`ui::draw` hands the tree view the shown family's badges (`App::shown_family`), and the
-view adds a rightmost Badge column and draws a badged row's icon and name in its badge's
-colour. A collapsed folder with a badge below it shows the touched glyph.
-`App::refresh_rows` builds its rows with `Tree::rows_with_ghosts`, which adds a ghost row,
-a file node outside its folder's children, for each file the shown family deleted that its
-shown folder no longer lists; the ghost keeps the file's badge through the agent's commit
-and push. Ghost rows trail their folder's listed rows, by name; the tree view draws their
-names red and struck through. Focus switches and folded Activity refresh the rows, so
-badges and ghosts swap with the shown family and come back with it until the store evicts
-the family.
+`ui::draw` hands the tree view the shown family's badges that `[activity] kinds` shows
+(`App::shown_badges`), and the view adds a rightmost Badge column and draws a badged row's
+icon and name in its badge's colour. A collapsed folder with a badge below it shows the
+touched glyph. `App::refresh_rows` builds its rows with `Tree::rows_with_ghosts`, which
+adds a ghost row, a file node outside its folder's children, for each file the shown
+family deleted that its shown folder no longer lists, unless `[activity] kinds` hides its
+badge; the ghost keeps the file's badge through the agent's commit and push. Ghost rows
+trail their folder's listed rows, by name; the tree view draws their names red and struck
+through. Focus switches and folded Activity refresh the rows, so badges and ghosts swap
+with the shown family and come back with it until the store evicts the family.
 
 `src/app/shimmer.rs` owns the live activity. The event loop calls `App::advance(now)`
 before every frame, which reveals each file the shown family touched within `FOLLOW_FOR`
@@ -473,13 +484,28 @@ came in the last 5 s (`App::note_user_move`). It closes the folders activity ope
 `[auto_collapse] delay_seconds` passes after the last call below them ends, by
 `Touch::ended_at`; a user fold change claims a folder for the user. Only a cursor the user
 placed keeps its folder open; one follow dragged there does not. The tree view draws each
-row's newest lit touch from `App::touches()` as a `theme::Ripple` (built by
-`app::ripple_of`, which the frame tick shares) over its icon and name. The frame tick runs
-only while `App::is_animating(drawn_at)` finds a touch under the root, other than on the
-root itself, that ripples or a denied edit's flash in the frame on screen, so the frame
-that clears them is always drawn, and one sleep wakes the loop at `App::next_wake(now)`,
-the sooner of the next auto-collapse and a due move to the agent's directory, so nothing
-runs while nothing is lit, flashing or waiting.
+row's newest lit touch from `App::touches()`, which leaves out the calls
+`[activity] kinds` hides, as a `theme::Ripple` (built by `app::ripple_of`, which the frame
+tick shares) over its icon and name. The frame tick runs only while
+`App::is_animating(drawn_at)` finds a touch under the root, other than on the root itself,
+that ripples or a denied edit's flash in the frame on screen, so the frame that clears
+them is always drawn, and one sleep wakes the loop at `App::next_wake(now)`, the sooner of
+the next auto-collapse and a due move to the agent's directory, so nothing runs while
+nothing is lit, flashing or waiting.
+
+`src/app/activity.rs` owns the `[activity]` section, whose `kinds` picks which kinds of
+call the feed and the tree show. `ActivitySection::shows` decides for one feed line: it
+shows when the badge its call leaves is shown, or when the kind the call ran as is listed.
+A read badge shows under `read`, and an edited, created or deleted badge under `write`. A
+committed or pushed badge shows under `write` or `git`, because a committed file was
+usually written first. A shell command that writes a file therefore shows under `shell` or
+`git` from its start, and under `write` once it ends. `App::shown_touches` finds a touch's
+feed line by call id and drops the touch when that line is hidden, so a hidden call
+neither ripples, opens folders nor scrolls the tree. A touch whose line has left the feed
+still shows, because only the line says what kind of call it was. A badge outlives its
+call's line, so `App::shown_badges` goes by the badge alone. Auto-collapse's timing, the
+branch row, the footer's count of files written outside the project, the `go` palette,
+following the agent's directory and a denied edit's flash read the unfiltered activity.
 
 `src/app/prompted.rs` reveals the files a prompt named. `src/mentions.rs`, in the library,
 finds them for both adapters: only the file system knows where the path ends in
@@ -782,8 +808,10 @@ read the realpaths, so a file spelled two ways counts once, and the feed's lines
 matched by the paths they hold. The record is apart from the feed because the feed drops
 its oldest lines, and apart from the core's `Store` because the core doesn't know a
 session's project. `OutsideFilter`, in the same file, decides which feed lines get the
-outside glyph and which `O` hides. The feed's cursor in `app/feed.rs` and `ui/feed.rs`'s
-`FeedView` share it, so the cursor always indexes the lines on screen.
+outside glyph and which are hidden, by `[activity] kinds` first and then by `O`. Its
+`hidden_edits` counts only the lines `O` hides, for the title rule. The feed's cursor in
+`app/feed.rs` and `ui/feed.rs`'s `FeedView` share it, so the cursor always indexes the
+lines on screen.
 
 Inspect: a mode of the feed, `Mode::Inspecting` in `app/feed.rs`, so whatever hides or
 leaves the feed closes it; any other session switch closes it in `follow.rs`'s `show`.

@@ -6,6 +6,31 @@ people who maintain its design direction.*
 Each entry records one design pick: what was asked, what was compared, what won, and why.
 Add new entries at the top, dated.
 
+## 2026-12-23: A key for dotfiles, with no seventh toggle
+
+- **Asked:** how a user shows or hides dotfiles while the companion runs, where
+  claude-code-filetree has an eye button (EXC-2518). This was picked while planning the
+  change, with no mockup.
+- **Compared:** a seventh toggle in the title row, or a key alone.
+- **Won:** the `H` key alone. The footer then reads `dotfiles shown` or `dotfiles hidden`,
+  and `[tree] show_dotfiles` sets how they start.
+- **Why:** the 2026-12-09 entry "Toggles in the title row, one palette for keys, grep and
+  jump", below, gave the title row six toggles, and a seventh would take two more cells
+  from the root's name. Neo-tree and nvim-tree, two Neovim file trees, also use `H` for
+  this.
+
+## 2026-12-23: The feed's text when only unlisted kinds ran
+
+- **Asked:** what an empty feed reads when the agent has made calls but `[activity] kinds`
+  lists none of their kinds (EXC-2518). This was picked while planning the change, with no
+  mockup.
+- **Compared:** no other wording was tried.
+- **Won:** `Only other kinds, hidden`, muted. When `O` also hides an edit of a listed
+  kind, the feed reads `Only outside edits, hidden` instead.
+- **Why:** the feed's two existing texts would be false. `No activity yet` denies calls
+  the agent made, and EXC-2518 asks that `Only outside edits, hidden` not appear for lines
+  the kinds filter hides.
+
 ## 2026-12-23: Lines named in replies in the jump picker
 
 - **Asked:** where the companion lists the lines an agent's replies name (EXC-2507). This
