@@ -12,11 +12,11 @@ use std::time::{Duration, Instant};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
-use super::Content;
 use super::ansi;
 use super::highlight::inert;
 use super::pager::{self, Pager, PagerError};
-use crate::git_diff::{self, Body, Change, DiffLine, FileDiff, RepoDiff, RepoPatch};
+use super::{Content, DiffGroups};
+use crate::git_diff::{self, Body, Change, DiffLine, DiffScope, FileDiff, RepoDiff, RepoPatch};
 use crate::git_status::GitRunner;
 use crate::theme;
 use crate::tree::GitStatus;
@@ -73,6 +73,8 @@ pub struct DiffConfig {
     /// The clock that times the [`SLOW`] notice and the pager's timeout; `Instant::now`
     /// outside tests.
     pub now: fn() -> Instant,
+    /// The order of a folder's files.
+    pub groups: DiffGroups,
 }
 
 /// Reads a path's diff for the preview or inspect, drawn by the pager `git diff` would run, or
@@ -151,7 +153,11 @@ impl DiffReader {
             (watch.stop)()
         };
 
-        let (text, truncated) = match git_diff::read_patch(path, self.config.git, &stop) {
+        let scope = DiffScope {
+            path,
+            groups: self.config.groups,
+        };
+        let (text, truncated) = match git_diff::read_patch(scope, self.config.git, &stop) {
             Ok(read) => match read? {
                 RepoPatch::NotARepo => return Some(Arc::new(Content::NotARepo)),
                 RepoPatch::NoCommits => return Some(Arc::new(Content::NoCommits)),
@@ -210,7 +216,11 @@ impl DiffReader {
         pager_failed: Option<String>,
         stop: &dyn Fn() -> bool,
     ) -> Option<Arc<Content>> {
-        let mut content = match git_diff::read(path, self.config.git, stop) {
+        let scope = DiffScope {
+            path,
+            groups: self.config.groups,
+        };
+        let mut content = match git_diff::read(scope, self.config.git, stop) {
             Ok(diff) => Content::from(diff?),
             Err(error) => diff_failed(path, &error),
         };

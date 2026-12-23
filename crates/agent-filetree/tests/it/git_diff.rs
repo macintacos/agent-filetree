@@ -3,13 +3,23 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use agent_filetree::commits;
-use agent_filetree::git_diff::{self, Body, Change, DiffLine, FileDiff, RepoDiff, RepoPatch};
-use agent_filetree::preview::MAX_BYTES;
+use agent_filetree::git_diff::{
+    self, Body, Change, DiffLine, DiffScope, FileDiff, RepoDiff, RepoPatch,
+};
+use agent_filetree::preview::{DiffGroups, MAX_BYTES};
 
 use crate::support::{fixture_repo, git, isolated_git};
 
+/// The changes at or under `path`, in path order.
+fn ungrouped(path: &Path) -> DiffScope<'_> {
+    DiffScope {
+        path,
+        groups: DiffGroups::Off,
+    }
+}
+
 fn diff(path: &Path) -> RepoDiff {
-    git_diff::read(path, commits::run_git, &|| false)
+    git_diff::read(ungrouped(path), commits::run_git, &|| false)
         .unwrap()
         .unwrap()
 }
@@ -180,7 +190,7 @@ fn a_stopped_read_returns_none() {
     let repo = fixture_repo();
 
     assert_eq!(
-        git_diff::read(repo.path(), commits::run_git, &|| true).unwrap(),
+        git_diff::read(ungrouped(repo.path()), commits::run_git, &|| true).unwrap(),
         None
     );
 }
@@ -269,7 +279,7 @@ fn an_untracked_nested_repo_is_left_out() {
 }
 
 fn patch(path: &Path) -> (Vec<u8>, bool) {
-    match git_diff::read_patch(path, isolated_git, &|| false)
+    match git_diff::read_patch(ungrouped(path), isolated_git, &|| false)
         .unwrap()
         .unwrap()
     {
@@ -416,7 +426,8 @@ fn a_patch_names_a_path_outside_a_repo_or_before_a_commit() {
     let outside = tempfile::tempdir().unwrap();
     let unborn = tempfile::tempdir().unwrap();
     ok(unborn.path(), &["init", "-q", "."]);
-    let read = |path: &Path| git_diff::read_patch(path, isolated_git, &|| false).unwrap();
+    let read =
+        |path: &Path| git_diff::read_patch(ungrouped(path), isolated_git, &|| false).unwrap();
 
     assert_eq!(read(outside.path()), Some(RepoPatch::NotARepo));
     assert_eq!(read(unborn.path()), Some(RepoPatch::NoCommits));
@@ -427,7 +438,69 @@ fn a_stopped_patch_returns_none() {
     let repo = fixture_repo();
 
     assert_eq!(
-        git_diff::read_patch(repo.path(), isolated_git, &|| true).unwrap(),
+        git_diff::read_patch(ungrouped(repo.path()), isolated_git, &|| true).unwrap(),
         None
     );
+}
+
+/// The files `read` lists for `scope`, in its order.
+fn read_order(scope: DiffScope<'_>) -> Vec<String> {
+    let read = git_diff::read(scope, isolated_git, &|| false).unwrap();
+    let Some(RepoDiff::Files { files, .. }) = read else {
+        panic!("not files: {read:?}");
+    };
+
+    files
+        .iter()
+        .map(|file| file.path.display().to_string())
+        .collect()
+}
+
+/// The files `read_patch`'s `diff --git` lines name for `scope`, in its order.
+fn patch_order(scope: DiffScope<'_>) -> Vec<String> {
+    let read = git_diff::read_patch(scope, isolated_git, &|| false).unwrap();
+    let Some(RepoPatch::Patch { text, .. }) = read else {
+        panic!("not a patch: {read:?}");
+    };
+
+    String::from_utf8(text)
+        .unwrap()
+        .lines()
+        .filter(|line| line.starts_with("diff --git "))
+        .map(|line| line.split_once(" b/").unwrap().1.to_owned())
+        .collect()
+}
+
+#[test]
+fn both_readers_put_tests_and_generated_files_last_by_kind() {
+    let repo = fixture_repo();
+    let dir = repo.path();
+    ok(dir, &["config", "color.diff", "false"]);
+    let pkg = dir.join("pkg");
+    fs::create_dir_all(pkg.join("tests")).unwrap();
+    for file in ["Cargo.lock", "main.rs", "tests/a.rs", "zebra.rs"] {
+        fs::write(pkg.join(file), "x\n").unwrap();
+    }
+
+    let by_kind = DiffScope {
+        path: &pkg,
+        groups: DiffGroups::Kind,
+    };
+    let grouped = [
+        "pkg/main.rs",
+        "pkg/zebra.rs",
+        "pkg/Cargo.lock",
+        "pkg/tests/a.rs",
+    ];
+    assert_eq!(read_order(by_kind), grouped);
+    assert_eq!(patch_order(by_kind), grouped);
+
+    let in_path_order = [
+        "pkg/Cargo.lock",
+        "pkg/main.rs",
+        "pkg/tests/a.rs",
+        "pkg/zebra.rs",
+    ];
+    assert_eq!(read_order(ungrouped(&pkg)), in_path_order);
+    assert_eq!(patch_order(ungrouped(&pkg)), in_path_order);
 }

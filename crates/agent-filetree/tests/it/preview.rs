@@ -10,8 +10,9 @@ use std::time::{Duration, Instant};
 use std::{fs, io, thread};
 
 use agent_filetree::preview::{
-    Content, DiffConfig, DiffReader, DiffRequest, Highlighter, MAX_BYTES, MAX_PICTURE_BYTES,
-    Outcome, Oversize, PreviewDone, PreviewJob, PreviewKind, Previewer, Reading, Watch, load,
+    Content, DiffConfig, DiffGroups, DiffReader, DiffRequest, Highlighter, MAX_BYTES,
+    MAX_PICTURE_BYTES, Outcome, Oversize, PreviewDone, PreviewJob, PreviewKind, Previewer, Reading,
+    Watch, load,
 };
 use agent_filetree::tree::CancelToken;
 use image::{DynamicImage, ImageFormat};
@@ -29,6 +30,7 @@ fn config(git_pager: Option<&str>) -> DiffConfig {
         git_pager: git_pager.map(str::to_owned),
         timeout: WAIT,
         now: frozen,
+        groups: DiffGroups::Off,
     }
 }
 
@@ -342,6 +344,34 @@ fn a_diff_draws_through_the_users_pager_at_the_preview_width() {
             .any(|span| span.style.add_modifier.contains(Modifier::BOLD)),
         "git's colours reach the pager and come back as styles: {lines:?}"
     );
+}
+
+#[test]
+fn a_folders_diff_groups_the_same_whoever_draws_it() {
+    let repo = fixture_repo();
+    let pkg = repo.path().join("pkg");
+    fs::create_dir(&pkg).unwrap();
+    fs::write(pkg.join("Cargo.lock"), "x\n").unwrap();
+    fs::write(pkg.join("main.rs"), "x\n").unwrap();
+    let headers = |git_pager: &str, header: &str| -> Vec<String> {
+        let mut reader = DiffReader::new(DiffConfig {
+            groups: DiffGroups::Kind,
+            ..config(Some(git_pager))
+        });
+        diff_lines(&read_at(&mut reader, &pkg, 80, Reading::Open))
+            .into_iter()
+            .filter(|line| line.starts_with(header))
+            .collect()
+    };
+
+    assert_eq!(
+        headers("sed s/^//", "diff --git "),
+        [
+            "diff --git a/pkg/main.rs b/pkg/main.rs",
+            "diff --git a/pkg/Cargo.lock b/pkg/Cargo.lock",
+        ]
+    );
+    assert_eq!(headers("cat", "? "), ["? pkg/main.rs", "? pkg/Cargo.lock"]);
 }
 
 #[test]

@@ -7,7 +7,15 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use crate::git_status::{GitRunner, path_from, show_prefix};
-use crate::preview::{MAX_BYTES, Start, cut_at_max, read_start};
+use crate::preview::{DiffGroups, MAX_BYTES, Start, cut_at_max, read_start};
+
+/// The changes to read: those at or under `path`, a file or a folder, in the order `groups`
+/// gives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DiffScope<'a> {
+    pub path: &'a Path,
+    pub groups: DiffGroups,
+}
 
 /// The built-in diff of one path, shown when no diff pager draws it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,8 +24,8 @@ pub enum RepoDiff {
     NotARepo,
     /// The repo has no commit yet, so there is no HEAD to diff against.
     NoCommits,
-    /// Each changed file at or under the path, sorted by repo-relative path; `truncated`
-    /// when the lines passed [`MAX_BYTES`] and the rest were left out.
+    /// Each changed file at or under the path, in the order its [`DiffScope`] gives;
+    /// `truncated` when the lines passed [`MAX_BYTES`] and the rest were left out.
     Files {
         files: Vec<FileDiff>,
         truncated: bool,
@@ -74,21 +82,21 @@ pub enum DiffLine {
     Note(String),
 }
 
-/// The diff of `path`, a file or a folder, against HEAD, staged and unstaged changes
-/// together, with untracked files as wholly added; `Ok(None)` once `stop` returns true.
+/// The diff of `scope` against HEAD, staged and unstaged changes together, with untracked
+/// files as wholly added; `Ok(None)` once `stop` returns true.
 ///
-/// Costs two git calls to list the changes, then one per changed tracked file, in path
+/// Costs two git calls to list the changes, then one per changed tracked file, in `scope`'s
 /// order until [`MAX_BYTES`] of lines are read.
 ///
 /// # Errors
 ///
 /// When `git diff-index` or `git ls-files` fails inside a work tree with commits.
 pub fn read(
-    path: &Path,
+    scope: DiffScope<'_>,
     git: GitRunner,
     stop: &dyn Fn() -> bool,
 ) -> anyhow::Result<Option<RepoDiff>> {
-    let (dir, prefix, entries) = match list(path, git)? {
+    let (dir, prefix, entries) = match list(scope, git)? {
         Listing::NotARepo => return Ok(Some(RepoDiff::NotARepo)),
         Listing::NoCommits => return Ok(Some(RepoDiff::NoCommits)),
         Listing::Changes {
@@ -144,27 +152,28 @@ pub enum RepoPatch {
     NotARepo,
     /// The repo has no commit yet, so there is no HEAD to diff against.
     NoCommits,
-    /// Each changed file's patch at or under the path, in path order; `truncated` when it
-    /// passed [`MAX_BYTES`] and was cut after the last line break within them.
+    /// Each changed file's patch at or under the path, in the order its [`DiffScope`] gives;
+    /// `truncated` when it passed [`MAX_BYTES`] and was cut after the last line break within
+    /// them.
     Patch { text: Vec<u8>, truncated: bool },
 }
 
-/// The unified diff `git diff HEAD` would hand a pager for `path`, a file or a folder, with
-/// untracked files as new and git's colours when `color.diff` gives them to a pager;
-/// `Ok(None)` once `stop` returns true. Plumbing only, so the index stays untouched.
+/// The unified diff `git diff HEAD` would hand a pager for `scope`, with untracked files as
+/// new and git's colours when `color.diff` gives them to a pager; `Ok(None)` once `stop`
+/// returns true. Plumbing only, so the index stays untouched.
 ///
-/// Costs three git calls, then one per changed tracked file, in path order until
+/// Costs three git calls, then one per changed tracked file, in `scope`'s order until
 /// [`MAX_BYTES`] are read.
 ///
 /// # Errors
 ///
 /// When `git diff-index` or `git ls-files` fails inside a work tree with commits.
 pub fn read_patch(
-    path: &Path,
+    scope: DiffScope<'_>,
     git: GitRunner,
     stop: &dyn Fn() -> bool,
 ) -> anyhow::Result<Option<RepoPatch>> {
-    let (dir, prefix, entries) = match list(path, git)? {
+    let (dir, prefix, entries) = match list(scope, git)? {
         Listing::NotARepo => return Ok(Some(RepoPatch::NotARepo)),
         Listing::NoCommits => return Ok(Some(RepoPatch::NoCommits)),
         Listing::Changes {
@@ -241,8 +250,8 @@ impl PatchColor {
 enum Listing<'a> {
     NotARepo,
     NoCommits,
-    /// `entries` are repo-relative and sorted; `dir` is the path's [`folder`], and `prefix`
-    /// is `dir`'s path from the work tree's root.
+    /// `entries` are repo-relative, in the order the [`DiffScope`] gives; `dir` is the path's
+    /// [`folder`], and `prefix` is `dir`'s path from the work tree's root.
     Changes {
         dir: &'a Path,
         prefix: PathBuf,
@@ -266,8 +275,9 @@ pub fn folder(path: &Path) -> &Path {
         .unwrap_or(path)
 }
 
-/// The tracked and untracked files at or under `path` that differ from HEAD.
-fn list(path: &Path, git: GitRunner) -> anyhow::Result<Listing<'_>> {
+/// The tracked and untracked files in `scope` that differ from HEAD.
+fn list(scope: DiffScope<'_>, git: GitRunner) -> anyhow::Result<Listing<'_>> {
+    let DiffScope { path, groups } = scope;
     let dir = folder(path);
     let below = path
         .strip_prefix(dir)
@@ -298,12 +308,54 @@ fn list(path: &Path, git: GitRunner) -> anyhow::Result<Listing<'_>> {
     let mut entries = tracked(dir, git, &target)?;
     entries.extend(untracked(dir, git, &prefix, below)?);
     entries.sort_by(|a, b| a.0.cmp(&b.0));
+    if groups == DiffGroups::Kind {
+        // Stable, so each group keeps path order.
+        entries.sort_by_key(|(path, _)| is_test_or_generated(path));
+    }
 
     Ok(Listing::Changes {
         dir,
         prefix,
         entries,
     })
+}
+
+/// Whether the repo-relative `path` names a test, a build output or a generated file.
+fn is_test_or_generated(path: &Path) -> bool {
+    const FOLDERS: [&str; 7] = [
+        "dist",
+        "build",
+        "out",
+        "test",
+        "tests",
+        "__tests__",
+        "__snapshots__",
+    ];
+    const EXTENSIONS: [&str; 2] = ["lock", "snap"];
+    const NAMES: [&str; 5] = [
+        "package-lock.json",
+        "npm-shrinkwrap.json",
+        "pnpm-lock.yaml",
+        "bun.lockb",
+        "go.sum",
+    ];
+    const INFIXES: [&str; 3] = [".min.", ".test.", "_test."];
+
+    let in_folder = path.parent().is_some_and(|parent| {
+        parent
+            .iter()
+            .any(|folder| FOLDERS.iter().any(|name| folder == *name))
+    });
+    let has_extension = path
+        .extension()
+        .is_some_and(|extension| EXTENSIONS.iter().any(|known| extension == *known));
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let has_infix = INFIXES.iter().any(|infix| {
+        name.split_once(infix)
+            .is_some_and(|(_, rest)| !rest.is_empty())
+    });
+
+    in_folder || has_extension || NAMES.contains(&&*name) || has_infix
 }
 
 /// The changed tracked files at or under `target`, or renamed from under it.
@@ -724,6 +776,31 @@ index 0000000..aa1fcfd\n\
 
         assert_eq!(fit_to_budget(&mut body, 5), None);
         assert_eq!(body, Body::Lines(vec![DiffLine::Hunk("@@".into())]));
+    }
+
+    #[test]
+    fn tells_tests_and_generated_files_by_path() {
+        let cases = [
+            ("Cargo.lock", true),
+            ("web/package-lock.json", true),
+            ("go.sum", true),
+            ("src/snapshots/a.snap", true),
+            ("tests/it/main.rs", true),
+            ("web/dist/app.js", true),
+            ("web/app.min.js", true),
+            ("web/app.test.ts", true),
+            ("pkg/store_test.go", true),
+            ("src/main.rs", false),
+            ("src/out.rs", false),
+            ("src/contest.rs", false),
+            ("tests", false),
+            ("latest.test", false),
+            ("testing/a.rs", false),
+        ];
+
+        for (path, expected) in cases {
+            assert_eq!(is_test_or_generated(Path::new(path)), expected, "{path}");
+        }
     }
 
     #[test]
