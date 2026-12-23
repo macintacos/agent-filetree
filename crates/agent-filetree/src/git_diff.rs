@@ -86,7 +86,7 @@ pub enum DiffLine {
 /// The diff of `scope` against HEAD, staged and unstaged changes together, with untracked
 /// files as wholly added; `Ok(None)` once `stop` returns true.
 ///
-/// Costs two git calls to list the changes, then one per changed tracked file, in `scope`'s
+/// Costs four git calls to list the changes, then one per changed tracked file, in `scope`'s
 /// order until [`MAX_BYTES`] of lines are read.
 ///
 /// # Errors
@@ -163,7 +163,7 @@ pub enum RepoPatch {
 /// new and git's colours when `color.diff` gives them to a pager; `Ok(None)` once `stop`
 /// returns true. Plumbing only, so the index stays untouched.
 ///
-/// Costs three git calls, then one per changed tracked file, in `scope`'s order until
+/// Costs five git calls, then one per changed tracked file, in `scope`'s order until
 /// [`MAX_BYTES`] are read.
 ///
 /// # Errors
