@@ -106,12 +106,9 @@ impl App {
     /// How long each row on screen that `call_id` touches waits for its light, the top one not at
     /// all.
     fn delays_down(&self, call_id: &str, touches: &ShownTouches<'_>) -> HashMap<PathBuf, Duration> {
-        let lines = self.tree_lines();
-        let shown = self.view.offset()..self.view.offset() + self.view.height().get();
-        let rows = self.rows.iter().enumerate();
-        let lit: Vec<PathBuf> = rows
-            .filter(|&(row, _)| shown.contains(&lines.line_of(row)))
-            .map(|(_, row)| (self.tree.node(row.id), self.tree.path(row.id)))
+        let lit: Vec<PathBuf> = self
+            .rows_on_screen()
+            .map(|row| (self.tree.node(row.id), self.tree.path(row.id)))
             .filter(|(node, path)| {
                 let mut on_row = touches.on_row(node, path);
                 on_row.any(|touch| touch.call_id == call_id)
@@ -318,5 +315,43 @@ mod tests {
         app.advance(at(0), &test_fs::fixture_fs());
 
         assert_eq!(files.map(|file| delay_ms(&app, &file)), [0, 0]);
+    }
+
+    #[test]
+    fn a_light_off_screen_asks_for_no_frames_until_its_row_scrolls_into_view() {
+        let fs = long_fs();
+        let tree = Tree::new(Path::new(ROOT), SortOrder::default(), &fs).unwrap();
+        let mut app = app_with_tree(tree);
+        app.set_viewport(20);
+        let read = |index, at| Activity {
+            paths: vec![long_file(index)],
+            at,
+            ..test_fs::activity(&format!("call_{index}"), Kind::Read, Phase::Started)
+        };
+        touch(&mut app, read(0, NOW_MS - 600_000));
+        // Moving the cursor makes it the user's, so the tree does not scroll to the agent's file.
+        feed(&mut app, "j", &fs);
+
+        hear(&mut app, read(25, NOW_MS));
+        app.advance(at(0), &fs);
+        assert!(!app.is_animating(at(0)));
+
+        feed(&mut app, "G", &fs);
+        assert!(app.is_animating(at(0)));
+    }
+
+    #[test]
+    fn a_light_under_a_page_over_the_tree_asks_for_no_frames() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        app.set_viewport(20);
+        touch(&mut app, commit(vec![Path::new(ROOT).join("README.md")]));
+        app.advance(at(0), &fs);
+        assert!(app.is_animating(at(0)));
+
+        feed(&mut app, "G<CR>", &fs);
+
+        assert!(app.is_page_covering());
+        assert!(!app.is_animating(at(0)));
     }
 }

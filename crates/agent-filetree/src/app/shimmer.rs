@@ -11,11 +11,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use agent_filetree::config::Section;
 use agent_filetree::keymap::Action;
 use agent_filetree::theme;
-use agent_filetree::tree::{Fs, NodeId};
+use agent_filetree::tree::{Fs, NodeId, Row};
 use agent_filetree_core::{Family, Touch};
 use serde::Deserialize;
 
 use super::corner::next_count;
+use super::row_lines::LineAt;
 use super::{App, Flow, Notice, ShownTouches, epoch_millis};
 
 /// `[shimmer]`: whether rows the agent touches shimmer.
@@ -97,10 +98,12 @@ pub fn shimmer_of(touch: &Touch, now: SystemTime) -> theme::shimmer::Shimmer {
 /// for what it holds, so the longest name on the way from `root` counts.
 fn widest_row(root: &Path, path: &Path) -> u16 {
     let names = path.strip_prefix(root).unwrap_or(path).iter();
-    // No name takes more cells than bytes.
-    let longest = names.map(OsStr::len).max().unwrap_or_default();
+    names.map(widest_name).max().unwrap_or(theme::ICON_WIDTH)
+}
 
-    u16::try_from(longest)
+/// The most cells an icon and `name` can take: no name takes more cells than bytes.
+fn widest_name(name: &OsStr) -> u16 {
+    u16::try_from(name.len())
         .unwrap_or(u16::MAX)
         .saturating_add(theme::ICON_WIDTH)
 }
@@ -340,11 +343,34 @@ impl App {
             .filter(|touch| touches.shows(touch) && !touches.is_denied(touch))
     }
 
-    /// Whether a touch lights a row at `now`.
+    /// Whether a touch lights a row on screen at `now`, or is about to.
     pub(super) fn any_lit(&self, now: SystemTime) -> bool {
-        self.shown_touches()
-            .filter(|_| self.is_shimmer_on())
-            .is_some_and(|touches| self.lit_touches(&touches, now).next().is_some())
+        if !self.is_shimmer_on() || self.is_page_covering() {
+            return false;
+        }
+        let Some(touches) = self.shown_touches() else {
+            return false;
+        };
+
+        self.rows_on_screen().any(|row| {
+            let (node, path) = (self.tree.node(row.id), self.tree.path(row.id));
+            let width = widest_name(node.name());
+            touches.on_row(node, &path).any(|touch| {
+                let delay = self.cascades.delay(&touch.call_id, &path);
+                let shimmer = shimmer_of(touch, now).after(delay);
+                shimmer.is_none_or(|shimmer| shimmer.is_lit(width)) && !touches.is_denied(touch)
+            })
+        })
+    }
+
+    /// The tree's rows that its scroll and height leave on screen.
+    pub(super) fn rows_on_screen(&self) -> impl Iterator<Item = &Row> {
+        let lines = self.tree_lines();
+        let shown = self.view.offset()..self.view.offset() + self.view.height().get();
+        shown.filter_map(move |line| match lines.at(line)? {
+            LineAt::Row(row) => self.rows.get(row),
+            LineAt::Block(_) => None,
+        })
     }
 
     /// Reveals each file touched until `FOLLOW_FOR` after its call ends and not yet revealed for
@@ -481,9 +507,20 @@ pub(super) mod tests {
     use super::*;
 
     use crate::app::hands::tests::{creation_of, fs_with, rescan};
-    use crate::app::tests::{app, app_with_config, feed};
+    use crate::app::tests::feed;
     use crate::app::{AppEvent, flow_for_event};
     use crate::test_fs::{self, NOW_MS, ROOT};
+
+    fn app() -> App {
+        app_with_config("")
+    }
+
+    /// An app tall enough to show every row, since only a row on screen animates.
+    fn app_with_config(config: &str) -> App {
+        let mut app = crate::app::tests::app_with_config(config);
+        app.set_viewport(20);
+        app
+    }
 
     fn read(at: u64) -> Activity {
         Activity {
