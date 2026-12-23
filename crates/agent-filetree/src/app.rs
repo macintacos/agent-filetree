@@ -168,6 +168,8 @@ pub struct App {
     connection: Option<ConnectionState>,
     /// The agent that has exited, until another session shows.
     exited: Option<Agent>,
+    /// The call the corner last named, if any.
+    named: Option<corner::Named>,
     session: Option<Focused>,
     /// `None` while no session shows.
     agent_directory: Option<agent_directory::AgentDirectory>,
@@ -290,6 +292,7 @@ impl App {
             outside: outside::OutsideWrites::default(),
             connection: None,
             exited: None,
+            named: None,
             session: None,
             agent_directory: None,
             prompted: None,

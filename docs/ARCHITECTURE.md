@@ -614,10 +614,11 @@ in their place, and words every `Notice`. `ui/corner.rs` draws the icon at the f
 right end and what the agent is doing beside it, which `App::agent_state` in
 `app/corner.rs` works out from the connection and the shown family's feed, or the pointer
 to its file off screen, or the keys sheet's own line; `ui/command.rs` shortens the command
-it names. Each control draws within cells that do not depend on what it says, so nothing
-moves under the pointer. `App::next_agent_change` and the 3 s limit on a pointer resting
-on the header join `App::next_wake`, so the loop redraws when a running command's seconds
-or a line's age change and nothing else would wake it.
+it names. `App::advance` notes which call the corner names, so that a name stays for 1.5
+s. Each control draws within cells that do not depend on what it says, so nothing moves
+under the pointer. `App::next_agent_change` and the 3 s limit on a pointer resting on the
+header join `App::next_wake`, so the loop redraws when a running command's seconds or a
+line's age change and nothing else would wake it.
 
 Marks, copying and the mouse: `src/app/marks.rs` holds `Marks`, the marked absolute paths,
 which `App::marks()` exposes to the tree view and the footer. `App::picked_paths()` gives

@@ -68,7 +68,8 @@ git push -u origin HEAD
 
 1. Ask: "Run `sleep 8` with your shell tool." Look for: after about two seconds, `sleep 8`
    and its running time in the bottom right corner, beside a cyan icon, and both gone soon
-   after the command ends.
+   after the command ends. Then ask: "Run `false` with your shell tool, then read
+   README.md." Look for: `false · exit 1`, its end in red, in the corner for five seconds.
 2. In the companion, press `A`. Look for: the activity open below the tree, in no more
    than a third of the pane, with a line for the command. Press `A` again, and it closes.
    Click the icon in the corner, and it opens. Leave it open for the steps below.

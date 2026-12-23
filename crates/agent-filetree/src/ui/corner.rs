@@ -3,7 +3,7 @@
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agent_filetree::guards::decide::guarded_path;
 use agent_filetree::keymap::Action;
@@ -153,10 +153,10 @@ impl Corner {
             | AgentState::Exited(_)
             | AgentState::ServiceDown
             | AgentState::Reconnecting
-            | AgentState::Guarded(_) => None,
+            | AgentState::Guarded(_)
+            | AgentState::Stopped(_) => None,
             AgentState::Running(_)
             | AgentState::Working
-            | AgentState::Stopped(_)
             | AgentState::Ready { .. }
             | AgentState::Idle => pointer::line(app, usize::from(room), now),
         };
@@ -235,10 +235,16 @@ impl Wording<'_> {
             .collect()
     }
 
-    /// `cargo test · 9s · 2 subagents`: the program is named even where the agents have no room.
+    /// `cargo test · 9s · 2 subagents`: the program is named even where the agents have no room. A
+    /// command that has ended keeps the time it took.
     fn running(self, line: &FeedLine, agents: usize, now: SystemTime) -> Vec<Line<'static>> {
         let names = subjects(line);
-        let time = feed::elapsed(line.started_at, now);
+        let until = if line.outcome == Outcome::InProgress {
+            now
+        } else {
+            UNIX_EPOCH + Duration::from_millis(line.at)
+        };
+        let time = feed::elapsed(line.started_at, until);
         let agents = feed::agent_count(agents);
 
         let with_agents = agents
@@ -393,6 +399,18 @@ mod tests {
         }
         assert_eq!(footer(&mut app, 28, 14), "? cargo nextest run - 14s  *");
         assert_eq!(footer(&mut app, 28, 61), "?  cargo nextest run - 1m  *");
+    }
+
+    #[test]
+    fn a_command_that_ends_while_its_words_stay_keeps_its_last_time() {
+        let mut app = after([command("cargo test", Phase::Started)]);
+        let ms = |ms| test_fs::now() + Duration::from_millis(ms);
+        app.advance(ms(2_000), &test_fs::fixture_fs());
+        let mut ended = command("cargo test", Phase::Succeeded);
+        ended.at += 2_400;
+        follow(&mut app, Followed::Activity(vec![ended]));
+
+        assert_eq!(words(&mut app, 34, 3).0, "cargo test - 2s");
     }
 
     #[test]

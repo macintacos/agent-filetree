@@ -15,6 +15,10 @@ const HOUR: Duration = Duration::from_hours(1);
 
 /// How long a command runs before the corner names it.
 const LONG_COMMAND: Duration = Duration::from_secs(2);
+/// How long the corner names a failed call that others follow.
+const FAILURE_FOR: Duration = Duration::from_secs(5);
+/// The shortest time the corner names a call for, so the words can be read.
+const NAMED_FOR: Duration = Duration::from_millis(1_500);
 /// How long after its last call the agent still counts as working, so the corner holds steady
 /// between quick calls.
 const WORKING_FOR: Duration = Duration::from_secs(10);
@@ -31,10 +35,10 @@ pub enum AgentState<'a> {
     Reconnecting,
     /// A guard kept it from this edit.
     Guarded(&'a FeedLine),
-    /// This command has run for [`LONG_COMMAND`] or longer.
+    /// This command has run for [`LONG_COMMAND`] or longer, or just ended after that.
     Running(&'a FeedLine),
     Working,
-    /// Its last call is this failed one.
+    /// This call failed just now, or is the agent's last.
     Stopped(&'a FeedLine),
     /// It is followed and has made no call yet.
     Ready {
@@ -43,6 +47,16 @@ pub enum AgentState<'a> {
         untested: Option<&'a str>,
     },
     Idle,
+}
+
+/// A call the corner names.
+#[derive(Debug)]
+pub(super) struct Named {
+    call_id: String,
+    /// Whether the corner says what went wrong with it, not how long it has run.
+    is_failure: bool,
+    /// When the corner began to say so.
+    since: SystemTime,
 }
 
 impl App {
@@ -54,17 +68,80 @@ impl App {
             return self.ready().unwrap_or(AgentState::Idle);
         };
 
+        let is_running = running(family).next().is_some();
+        let named = self
+            .held(family, now)
+            .or_else(|| self.newest_to_name(family, now))
+            .or_else(|| self.last_failure(family).filter(|_| !is_running));
+
         if let Some(line) = self.guard_denial(family) {
             AgentState::Guarded(line)
-        } else if let Some(line) = long_command(family, now) {
-            AgentState::Running(line)
-        } else if running(family).next().is_some() || settles_in(family, now).is_some() {
+        } else if let Some(line) = named {
+            if is_failure(line) {
+                AgentState::Stopped(line)
+            } else {
+                AgentState::Running(line)
+            }
+        } else if is_running || settles_in(family, now).is_some() {
             AgentState::Working
-        } else if let Some(line) = self.last_failure(family) {
-            AgentState::Stopped(line)
         } else {
             AgentState::Idle
         }
+    }
+
+    /// Records which call the corner names at `now`, which it then does for [`NAMED_FOR`].
+    pub(super) fn note_named(&mut self, now: SystemTime) {
+        let (AgentState::Running(line) | AgentState::Stopped(line)) = self.agent_state(now) else {
+            self.named = None;
+            return;
+        };
+
+        let is_failure = is_failure(line);
+        let is_same = self
+            .named
+            .as_ref()
+            .is_some_and(|named| named.call_id == line.call_id && named.is_failure == is_failure);
+        if !is_same {
+            self.named = Some(Named {
+                call_id: line.call_id.clone(),
+                is_failure,
+                since: now,
+            });
+        }
+    }
+
+    /// The call the corner has not named for [`NAMED_FOR`] yet, unless the feed has shown its end.
+    fn held<'a>(&self, family: &'a Family, now: SystemTime) -> Option<&'a FeedLine> {
+        let named = self.named.as_ref()?;
+        named.left(now)?;
+
+        family
+            .feed
+            .iter()
+            .find(|line| line.call_id == named.call_id)
+            .filter(|line| line.outcome == Outcome::InProgress || !self.has_shown(line))
+    }
+
+    /// The call that last gave cause to name it at `now`: a command that reached [`LONG_COMMAND`]
+    /// and still runs, or a call that failed within [`FAILURE_FOR`], unless the feed has shown it.
+    fn newest_to_name<'a>(&self, family: &'a Family, now: SystemTime) -> Option<&'a FeedLine> {
+        let failed = family
+            .feed
+            .iter()
+            .filter(|line| is_failure(line) && !self.has_shown(line))
+            .map(|line| (age_at(line.at, now), line))
+            .filter(|&(age, _)| age < FAILURE_FOR);
+        let long = running(family)
+            .filter(|line| !line.commands.is_empty())
+            .filter_map(|line| {
+                let age = age_at(line.started_at, now).checked_sub(LONG_COMMAND)?;
+                Some((age, line))
+            });
+
+        failed
+            .chain(long)
+            .min_by_key(|&(age, _)| age)
+            .map(|(_, line)| line)
     }
 
     /// Why no agent can be heard; `None` while one can.
@@ -116,11 +193,12 @@ impl App {
             .feed
             .iter()
             .max_by_key(|line| line.at)
-            .filter(|line| matches!(line.outcome, Outcome::Failed { .. }) && !self.has_shown(line))
+            .filter(|line| is_failure(line) && !self.has_shown(line))
     }
 
     /// How long until what the corner or the open feed says changes without an event: a command's
-    /// seconds, the end of the agent's work, or a line's age. `None` while nothing waits.
+    /// seconds, the end of a name's time or of the agent's work, or a line's age. `None` while
+    /// nothing waits.
     pub(super) fn next_agent_change(&self, now: SystemTime) -> Option<Duration> {
         let family = self.shown_family()?;
         let ages = self.is_feed_shown().then(|| next_age_change(family, now));
@@ -128,18 +206,42 @@ impl App {
             .filter(|line| !line.commands.is_empty())
             .map(|line| {
                 let age = age_at(line.started_at, now);
-                LONG_COMMAND
-                    .checked_sub(age)
-                    .filter(|left| !left.is_zero())
-                    .unwrap_or_else(|| next_count(age))
+                time_left(LONG_COMMAND, age).unwrap_or_else(|| next_count(age))
             })
             .min();
 
-        [ages.flatten(), commands, settles_in(family, now)]
-            .into_iter()
-            .flatten()
-            .min()
+        let failures = family
+            .feed
+            .iter()
+            .filter(|line| is_failure(line))
+            .filter_map(|line| time_left(FAILURE_FOR, age_at(line.at, now)))
+            .min();
+        let held = self.named.as_ref().and_then(|named| named.left(now));
+
+        [
+            ages.flatten(),
+            commands,
+            failures,
+            held,
+            settles_in(family, now),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
+}
+
+impl Named {
+    /// How long the corner still has to name it; `None` once it has long enough.
+    fn left(&self, now: SystemTime) -> Option<Duration> {
+        let age = now.duration_since(self.since).unwrap_or_default();
+        time_left(NAMED_FOR, age)
+    }
+}
+
+/// What is left of `whole` at `age`; `None` once nothing is.
+fn time_left(whole: Duration, age: Duration) -> Option<Duration> {
+    whole.checked_sub(age).filter(|left| !left.is_zero())
 }
 
 fn running(family: &Family) -> impl Iterator<Item = &FeedLine> {
@@ -147,14 +249,6 @@ fn running(family: &Family) -> impl Iterator<Item = &FeedLine> {
         .feed
         .iter()
         .filter(|line| line.outcome == Outcome::InProgress)
-}
-
-/// The newest running command that has run for [`LONG_COMMAND`].
-fn long_command(family: &Family, now: SystemTime) -> Option<&FeedLine> {
-    running(family)
-        .filter(|line| !line.commands.is_empty())
-        .filter(|line| age_at(line.started_at, now) >= LONG_COMMAND)
-        .max_by_key(|line| line.started_at)
 }
 
 /// How long an agent between calls still counts as working; `None` once it does not, or while a
@@ -169,9 +263,7 @@ fn settles_in(family: &Family, now: SystemTime) -> Option<Duration> {
         return None;
     }
 
-    WORKING_FOR
-        .checked_sub(age_at(last_call, now))
-        .filter(|left| !left.is_zero())
+    time_left(WORKING_FOR, age_at(last_call, now))
 }
 
 /// How long until the age of a line in the feed changes: the seconds of a running call, or the
@@ -206,6 +298,10 @@ fn next_count(age: Duration) -> Duration {
 fn until_next(unit: Duration, age: Duration) -> Duration {
     let past = age.as_nanos() % unit.as_nanos();
     unit.saturating_sub(Duration::from_nanos(u64::try_from(past).unwrap_or(0)))
+}
+
+fn is_failure(line: &FeedLine) -> bool {
+    matches!(line.outcome, Outcome::Failed { .. })
 }
 
 fn is_guard_denial(outcome: &Outcome) -> bool {
@@ -322,16 +418,93 @@ mod tests {
     }
 
     #[test]
-    fn a_failure_shows_once_the_agent_has_stopped_on_it() {
+    fn a_failure_shows_for_five_seconds_and_on_while_it_is_the_last_call() {
         let failed = || call("1", Kind::Shell, Phase::Failed, 0);
-        let going = after([failed()]);
+        let last = after([failed()]);
         let ended = after([failed(), turn_end(500)]);
         let recovered = after([failed(), call("2", Kind::Read, Phase::Succeeded, 700)]);
+        let reading = after([failed(), call("2", Kind::Read, Phase::Started, 700)]);
+        let read_beside = after([call("2", Kind::Read, Phase::Started, 0), failed()]);
 
-        assert_eq!(state(&going, 9_999), "working");
-        assert_eq!(state(&going, 10_000), "stopped 1");
+        for ms in [0, 5_000, 9_999, 10_000, 600_000] {
+            assert_eq!(state(&last, ms), "stopped 1", "{ms}");
+        }
         assert_eq!(state(&ended, 1_000), "stopped 1");
-        assert_eq!(state(&recovered, 20_000), "idle");
+        for (ms, after_a_read, during_one) in [
+            (4_999, "stopped 1", "stopped 1"),
+            (5_000, "working", "working"),
+            (20_000, "idle", "working"),
+        ] {
+            assert_eq!(state(&recovered, ms), after_a_read, "{ms}");
+            assert_eq!(state(&reading, ms), during_one, "{ms}");
+            assert_eq!(state(&read_beside, ms), during_one, "{ms}");
+        }
+    }
+
+    #[test]
+    fn a_failure_gives_way_to_a_command_that_reaches_two_seconds_after_it() {
+        let failed_at = |ms| call("1", Kind::Shell, Phase::Failed, ms);
+        let next = after([failed_at(0), call("2", Kind::Shell, Phase::Started, 1_000)]);
+        let beside = after([call("2", Kind::Shell, Phase::Started, 0), failed_at(2_500)]);
+
+        assert_eq!(state(&next, 2_999), "stopped 1");
+        assert_eq!(state(&next, 3_000), "running 2");
+        assert_eq!(state(&beside, 7_499), "stopped 1");
+        assert_eq!(state(&beside, 7_500), "running 2");
+    }
+
+    #[test]
+    fn a_calls_words_stay_a_second_and_a_half_once_they_show() {
+        let ran = |id, phase, ms| call(id, Kind::Shell, phase, ms);
+        for (first, shown_at, then, last_ms, held, next) in [
+            (
+                vec![ran("1", Phase::Started, 0)],
+                2_000,
+                ran("1", Phase::Succeeded, 2_400),
+                3_499,
+                "running 1",
+                "working",
+            ),
+            (
+                vec![ran("2", Phase::Started, 0), ran("1", Phase::Failed, 1_900)],
+                1_900,
+                call("3", Kind::Read, Phase::Succeeded, 1_950),
+                3_399,
+                "stopped 1",
+                "running 2",
+            ),
+        ] {
+            let mut app = after(first);
+            app.advance(at(shown_at), &test_fs::fixture_fs());
+            follow(&mut app, then);
+
+            for ms in [shown_at + 500, last_ms] {
+                app.advance(at(ms), &test_fs::fixture_fs());
+                assert_eq!(state(&app, ms), held, "{ms}");
+            }
+            assert_eq!(
+                app.next_wake(at(last_ms)),
+                Some(Duration::from_millis(1)),
+                "{held}"
+            );
+            assert_eq!(state(&app, last_ms + 1), next);
+        }
+    }
+
+    #[test]
+    fn a_commands_failure_takes_the_place_of_its_time_at_once_and_stays_as_long() {
+        let mut app = after([
+            call("1", Kind::Shell, Phase::Started, 0),
+            call("2", Kind::Shell, Phase::Started, 500),
+        ]);
+        app.advance(at(2_000), &test_fs::fixture_fs());
+
+        follow(&mut app, call("1", Kind::Shell, Phase::Failed, 2_100));
+        app.advance(at(2_100), &test_fs::fixture_fs());
+
+        assert_eq!(state(&app, 2_100), "stopped 1");
+        assert_eq!(state(&app, 3_599), "stopped 1");
+        assert_eq!(state(&app, 3_600), "running 2");
     }
 
     #[test]
@@ -381,8 +554,10 @@ mod tests {
             call("1", Kind::Shell, Phase::Failed, 0),
         ] {
             let mut app = after([trouble]);
+            app.advance(at(0), &test_fs::fixture_fs());
 
             feed(&mut app, "AA", &test_fs::fixture_fs());
+            assert_eq!(state(&app, 100), "working");
             assert_eq!(state(&app, 20_000), "idle");
 
             follow(&mut app, denied("2", GUARD, 30_000));
@@ -477,6 +652,8 @@ mod tests {
             (started(), 14_300, Some(700)),
             (started(), 61_000, Some(59_000)),
             (started(), 3_600_000, Some(3_600_000)),
+            // Told for five seconds.
+            (call("1", Kind::Shell, Phase::Failed, 0), 1_000, Some(4_000)),
             // Working for ten seconds after its last call.
             (read(), 4_000, Some(6_000)),
             (read(), 10_000, None),

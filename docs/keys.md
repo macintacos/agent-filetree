@@ -635,15 +635,17 @@ the agent is doing:
 | OpenCode's service is not running | `OpenCode isn't running` |
 | the connection to OpenCode's service broke | `reconnecting to OpenCode` |
 | a guard denied an edit in the agent's current turn | `Cargo.lock · guarded` |
+| a call failed in the last 5 seconds, or the agent's last call did | `cargo test · exit 101` |
 | the cursor is yours and a call runs on a file off screen; a click on the words, or `f`, [goes there](#following-the-agents-files) | `↑ ✎ session.rs  f` |
 | a command has run for 2 seconds or longer; `2 subagents` counts those at work | `cargo nextest run · 14s · 2 subagents` |
 | the agent made a call in the last 10 seconds | the icon alone, in cyan |
-| the agent's last call failed | `cargo test · exit 101` |
 | the companion follows the agent, which has made no call yet | `Claude Code ready` or `OpenCode ready` |
 | the same, for an OpenCode version the companion was not tested with | `OpenCode 1.2.3 untested` |
 
 - The first row that applies wins, and a narrow pane shortens the words, then leaves them
   out.
+- A failure gives way early to a command that reaches its 2 seconds after it. The words
+  for a command or a failure stay for at least 1.5 seconds.
 - While the keys sheet is open, the words say how to run a key instead.
 - Opening the feed settles a denial or a failure: the corner doesn't repeat it once you
   close the feed.

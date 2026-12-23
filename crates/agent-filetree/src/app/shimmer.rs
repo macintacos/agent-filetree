@@ -264,6 +264,7 @@ impl App {
         self.follow_agent(now, fs);
         self.collapse_due(now);
         self.note_shift(now);
+        self.note_named(now);
     }
 
     /// The shown family's touches under the root that started within `FOLLOW_FOR` of `now`,
