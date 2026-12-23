@@ -752,7 +752,7 @@ impl Ground {
         Self::Removed,
     ];
 
-    /// Its places in [`STEPS`] and in [`TINTS`].
+    /// Its places in the steps, such as [`STEPS_ON_DARK`], and in [`TINTS`].
     const fn layers(self) -> (usize, usize) {
         match self {
             Self::Plain => (0, 0),
