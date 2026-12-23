@@ -53,13 +53,22 @@ fn probe_says_running(probe: nix::Result<()>) -> bool {
 /// `$HOME` is absolute, else `None`.
 #[must_use]
 pub fn state_home(xdg_state_home: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
-    xdg_state_home
-        .map(PathBuf::from)
+    base_dir(xdg_state_home, home, ".local/state")
+}
+
+/// `xdg` when absolute, else `home_fallback` under `home` when `home` is absolute, else `None`.
+#[must_use]
+pub(crate) fn base_dir(
+    xdg: Option<OsString>,
+    home: Option<OsString>,
+    home_fallback: &str,
+) -> Option<PathBuf> {
+    xdg.map(PathBuf::from)
         .filter(|dir| dir.is_absolute())
         .or_else(|| {
             home.map(PathBuf::from)
                 .filter(|dir| dir.is_absolute())
-                .map(|home| home.join(".local/state"))
+                .map(|home| home.join(home_fallback))
         })
 }
 
@@ -153,31 +162,36 @@ mod tests {
     }
 
     #[test]
-    fn state_home_uses_an_absolute_xdg_state_home() {
+    fn base_dir_uses_an_absolute_xdg_value() {
         assert_eq!(
-            state_home(Some("/state".into()), Some("/home/me".into())),
-            Some(PathBuf::from("/state"))
+            base_dir(Some("/xdg".into()), Some("/home/me".into()), ".default"),
+            Some(PathBuf::from("/xdg"))
         );
     }
 
     #[test]
-    fn state_home_falls_back_to_home_when_xdg_state_home_is_unset_empty_or_relative() {
-        let expected = Some(PathBuf::from("/home/me/.local/state"));
-
-        assert_eq!(state_home(None, Some("/home/me".into())), expected);
-        assert_eq!(
-            state_home(Some("".into()), Some("/home/me".into())),
-            expected
-        );
-        assert_eq!(
-            state_home(Some("state".into()), Some("/home/me".into())),
-            expected
-        );
+    fn base_dir_falls_back_to_home_when_the_xdg_value_is_unset_empty_or_relative() {
+        for xdg in [None, Some(""), Some("relative")] {
+            assert_eq!(
+                base_dir(xdg.map(OsString::from), Some("/home/me".into()), ".default"),
+                Some(PathBuf::from("/home/me/.default")),
+                "{xdg:?}"
+            );
+        }
     }
 
     #[test]
-    fn state_home_is_none_without_either() {
-        assert_eq!(state_home(None, None), None);
-        assert_eq!(state_home(Some("relative".into()), Some("".into())), None);
+    fn base_dir_is_none_when_home_is_unset_empty_or_relative_too() {
+        for home in [None, Some(""), Some("relative")] {
+            assert_eq!(
+                base_dir(
+                    Some("relative".into()),
+                    home.map(OsString::from),
+                    ".default"
+                ),
+                None,
+                "{home:?}"
+            );
+        }
     }
 }

@@ -20,14 +20,7 @@ pub trait Section: de::DeserializeOwned + Default {
 /// when `XDG_CONFIG_HOME` is unset, empty or relative. `None` when neither gives a directory.
 #[must_use]
 pub fn path(xdg_config_home: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
-    let config_home = xdg_config_home
-        .map(PathBuf::from)
-        .filter(|dir| dir.is_absolute())
-        .or_else(|| {
-            home.map(PathBuf::from)
-                .filter(|dir| dir.is_absolute())
-                .map(|dir| dir.join(".config"))
-        })?;
+    let config_home = crate::base_dir(xdg_config_home, home, ".config")?;
     Some(config_home.join("agent-filetree").join("config.toml"))
 }
 
@@ -185,32 +178,12 @@ mod tests {
         result.unwrap_err().to_string()
     }
 
-    const HOME_CONFIG: &str = "/home/me/.config/agent-filetree/config.toml";
-
     #[test]
-    fn path_uses_an_absolute_xdg_config_home() {
+    fn path_defaults_to_the_file_under_home_config() {
         assert_eq!(
-            path(Some("/config".into()), Some("/home/me".into())),
-            Some(PathBuf::from("/config/agent-filetree/config.toml"))
+            path(None, Some("/home/me".into())),
+            Some(PathBuf::from("/home/me/.config/agent-filetree/config.toml"))
         );
-    }
-
-    #[test]
-    fn path_falls_back_to_home_when_xdg_config_home_is_unset_empty_or_relative() {
-        for xdg in [None, Some(""), Some("config")] {
-            assert_eq!(
-                path(xdg.map(OsString::from), Some("/home/me".into())),
-                Some(PathBuf::from(HOME_CONFIG)),
-                "{xdg:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn path_is_none_without_either() {
-        assert_eq!(path(None, None), None);
-        assert_eq!(path(Some("relative".into()), Some("".into())), None);
-        assert_eq!(path(None, Some("relative".into())), None);
     }
 
     #[test]
