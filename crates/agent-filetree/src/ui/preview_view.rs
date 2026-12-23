@@ -3,14 +3,14 @@
 use agent_filetree::preview::{
     Content, MAX_BYTES, MAX_PICTURE_BYTES, MAX_PICTURE_PIXELS, Oversize, PreviewKind,
 };
-use agent_filetree::theme::{self, CursorBand, Glyphs};
+use agent_filetree::theme::{self, Glyphs, Ground, Shades};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Widget};
 
-use crate::ui::cursor_row::draw_cursor_row;
+use crate::ui::ground;
 use crate::ui::tree_view::format_size;
 
 /// The fewest columns the line numbers take, so short files keep a steady gutter.
@@ -32,7 +32,8 @@ pub struct PreviewView<'a> {
     /// Marks the title ` diff ` in the diff view, even while it loads.
     pub kind: PreviewKind,
     /// What the cursor line draws on; `None` draws it in reverse video.
-    pub band: Option<&'a CursorBand>,
+    pub shades: Shades,
+    pub cursor_ground: Ground,
 }
 
 /// Where [`PreviewView`] draws its lines, `ui::draw_preview` a picture and `InspectView` its
@@ -175,7 +176,12 @@ impl PreviewView<'_> {
             buf.set_line(area.x + gutter, y, line, text_width);
 
             if self.cursor == Some(index) {
-                draw_cursor_row(buf, Rect::new(area.x, y, area.width, 1), self.band);
+                ground::lay(
+                    buf,
+                    Rect::new(area.x, y, area.width, 1),
+                    &self.shades,
+                    self.cursor_ground,
+                );
             }
         }
     }
@@ -189,7 +195,7 @@ mod tests {
 
     use agent_filetree::git_diff::{Body, Change, DiffLine, FileDiff, RepoDiff};
     use agent_filetree::preview::{Content, Highlighter, Oversize, Picture, PreviewKind};
-    use agent_filetree::theme::{self, GlyphSet};
+    use agent_filetree::theme::{self, GlyphSet, Ground, Shades};
     use image::DynamicImage;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
@@ -197,7 +203,7 @@ mod tests {
     use ratatui::text::Line;
 
     use super::PreviewView;
-    use crate::ui::tests::van_helsing_band;
+    use crate::ui::tests::van_helsing_shades;
 
     static HIGHLIGHTER: LazyLock<Highlighter> = LazyLock::new(Highlighter::load);
 
@@ -219,7 +225,8 @@ mod tests {
             cursor: None,
             glyphs: GlyphSet::Text.glyphs(),
             kind: PreviewKind::File,
-            band: None,
+            shades: Shades::default(),
+            cursor_ground: Ground::Band,
         }
     }
 
@@ -591,12 +598,13 @@ mod tests {
     #[test]
     fn the_preview_cursor_is_bold_on_the_band() {
         let content = text("main.rs", "// Greets.\nfn main() {}\n");
-        let band = van_helsing_band();
+        let shades = van_helsing_shades();
 
         let terminal = render(
             PreviewView {
                 cursor: Some(1),
-                band: Some(&band),
+                shades,
+                cursor_ground: Ground::Band,
                 ..view("main.rs", Some(&content))
             },
             24,
@@ -616,13 +624,14 @@ mod tests {
             truncated: false,
             pager_failed: None,
         };
-        let band = van_helsing_band();
+        let shades = van_helsing_shades();
 
         let terminal = render(
             PreviewView {
                 cursor: Some(0),
                 kind: PreviewKind::Diff,
-                band: Some(&band),
+                shades,
+                cursor_ground: Ground::Band,
                 ..view("a.txt", Some(&content))
             },
             20,

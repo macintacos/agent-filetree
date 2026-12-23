@@ -195,7 +195,7 @@ and a path is reported under the first entry it matches. It gates:
 - what the badges, the feed and the cursor row show:
   `crates/agent-filetree/src/ui/tree_view.rs`, `crates/agent-filetree/src/ui/feed.rs`,
   `crates/agent-filetree/src/ui/inspect.rs`, `crates/agent-filetree/src/ui/lanes.rs`,
-  `crates/agent-filetree/src/ui/cursor_row.rs`, `crates/agent-filetree/src/theme.rs`,
+  `crates/agent-filetree/src/ui/ground.rs`, `crates/agent-filetree/src/theme.rs`,
   `crates/core/src/store.rs`
 - the title row, the branch row and the footer: `crates/agent-filetree/src/ui.rs`
 - the preview's diff, which pager draws it, its timeout, what of its output shows, the

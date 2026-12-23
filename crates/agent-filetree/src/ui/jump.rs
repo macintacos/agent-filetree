@@ -56,7 +56,8 @@ pub(super) fn palette<'a>(app: &'a App, jump: &'a Jump, list_area: Rect) -> Pale
         notice: rows.is_empty().then(|| notice(glyphs, jump)),
         cursor: jump.cursor().checked_sub(jump.offset()),
         rows,
-        band: app.cursor_band(),
+        shades: app.shades(),
+        cursor_ground: app.cursor_ground(),
     }
 }
 
@@ -123,7 +124,7 @@ mod tests {
     use crate::app::{AppEvent, flow_for_event};
     use crate::test_fs;
     use crate::ui::tests::{
-        app_with_glyphs, band_rows, press, render_sized, typed, van_helsing_band,
+        app_with_glyphs, band_rows, press, render_sized, typed, van_helsing_shades,
     };
 
     const LABELS: [&str; 3] = ["~/code/agent-filetree", "~/code/rex", "/tmp/scratch"];
@@ -333,7 +334,7 @@ mod tests {
     #[test]
     fn the_selected_row_is_on_the_band() {
         let mut app = ranked(&LABELS);
-        app.set_cursor_band(Some(van_helsing_band()));
+        app.set_shades(van_helsing_shades());
         press(&mut app, "<Down>");
 
         assert_eq!(band_rows(&render_sized(&mut app, 60, 12), 0), [3]);

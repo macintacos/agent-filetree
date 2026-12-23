@@ -548,8 +548,7 @@ pub const GHOST_ICON: Style = Style::new().fg(Color::Red);
 pub const GHOST: Style = GHOST_ICON.add_modifier(Modifier::CROSSED_OUT);
 /// Patched over a marked row, and the footer's mark count.
 pub const MARKED: Style = Style::new().fg(Color::Black).bg(ACCENT);
-/// The fallback for a cursor row and the hovered toggle when the terminal's colours, and so its
-/// [`CursorBand`], are unknown.
+/// The fallback for a cursor row and the hovered toggle while [`Shades`] knows no colours.
 pub const CURSOR_ROW: Style = Style::new().add_modifier(Modifier::REVERSED);
 /// The border of the region the Move keys act on.
 pub const ACTIVE_BORDER: Style = Style::new().fg(ACCENT);
@@ -615,60 +614,136 @@ pub struct TerminalColours {
     pub slots: [Rgb; 16],
 }
 
-/// The colours of every cursor row and of the hovered toggle, derived from the terminal's own
-/// and any slot overrides.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CursorBand {
-    band: Rgb,
-    text: Rgb,
-    slots: [Rgb; 16],
+/// What a row lies on.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Ground {
+    /// The terminal's own background.
+    #[default]
+    Plain,
+    /// The row under the pointer, and the cursor's row while the pane is out of focus.
+    Hover,
+    /// The cursor's row while the pane has the focus.
+    Band,
 }
 
-/// How far the band lies from the terminal's background toward its text colour, in percent.
-const BAND_PERCENT: u16 = 10;
-/// How far each step moves a colour toward the text colour, in percent.
-const STEP_PERCENT: usize = 2;
+impl Ground {
+    const ALL: [Self; 3] = [Self::Plain, Self::Hover, Self::Band];
+
+    /// How far the ground lies from the terminal's background toward its text colour.
+    const fn percent(self) -> u16 {
+        match self {
+            Self::Plain => 0,
+            Self::Hover => 5,
+            Self::Band => 10,
+        }
+    }
+}
+
+/// A grey between the terminal's background and its text colour, named for what draws in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ink {
+    /// Names and marks that need no emphasis.
+    Rest,
+    /// Counts, ages and other facts to read only when looked for.
+    Quiet,
+    /// Shapes that carry no text, such as a type icon or a guide.
+    Faint,
+}
+
+impl Ink {
+    const ALL: [Self; 3] = [Self::Rest, Self::Quiet, Self::Faint];
+
+    /// The least contrast the ink keeps with the ground under it.
+    const fn contrast(self) -> f64 {
+        match self {
+            Self::Rest => 8.0,
+            Self::Quiet => MIN_CONTRAST,
+            Self::Faint => 3.0,
+        }
+    }
+}
+
+/// The colours the companion works out itself, from the terminal's own and any slot overrides:
+/// each [`Ground`], and what every [`Ink`] and slot draws in on it. The default knows no
+/// colours, and falls back to the slots alone.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Shades(Option<[Shade; 3]>);
+
 /// The WCAG 2 AA contrast ratio for body text.
 const MIN_CONTRAST: f64 = 4.5;
 
-impl CursorBand {
-    /// The band is a tenth of the way from the terminal's background to its text colour, and
-    /// each slot is stepped until it reads on it.
+impl Shades {
     #[must_use]
     pub fn new(terminal: &TerminalColours) -> Self {
-        let text = terminal.foreground;
-        let band = mix(terminal.background, text, BAND_PERCENT);
+        Self(Some(
+            Ground::ALL.map(|ground| Shade::new(terminal, ground.percent())),
+        ))
+    }
 
-        Self {
-            band,
-            text,
-            slots: terminal.slots.map(|slot| readable(slot, text, band)),
+    /// What `ink` draws in on the terminal's own background.
+    #[must_use]
+    pub fn ink(&self, ink: Ink) -> Color {
+        match (self.0, ink) {
+            (Some([plain, ..]), _) => Color::from(plain.inks[ink as usize]),
+            (None, Ink::Rest) => Color::Reset,
+            (None, Ink::Quiet | Ink::Faint) => Color::DarkGray,
         }
     }
 
-    /// How text of `colour` draws on the band: bold, and never dim, which would take a stepped
-    /// colour back under 4.5:1.
+    /// How text of `colour`, as drawn on the plain ground, draws on `ground`: an ink keeps its
+    /// own contrast there, and any other colour reads at 4.5:1. Never dim, which would take it
+    /// back under. `None` while the terminal's colours are unknown.
     #[must_use]
-    pub fn style(&self, colour: Color) -> Style {
-        Style::new()
-            .fg(self.text(colour))
-            .bg(self.background())
-            .add_modifier(Modifier::BOLD)
-            .remove_modifier(Modifier::DIM)
+    pub fn on(&self, ground: Ground, colour: Color) -> Option<Style> {
+        let shades = self.0.as_ref()?;
+        let shade = &shades[ground as usize];
+
+        Some(
+            Style::new()
+                .fg(shade.text(colour, &shades[Ground::Plain as usize]))
+                .bg(Color::from(shade.ground))
+                .remove_modifier(Modifier::DIM),
+        )
+    }
+}
+
+/// One ground, and the colours that read on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Shade {
+    ground: Rgb,
+    text: Rgb,
+    inks: [Rgb; 3],
+    slots: [Rgb; 16],
+}
+
+impl Shade {
+    fn new(terminal: &TerminalColours, percent: u16) -> Self {
+        let text = terminal.foreground;
+        let ground = mix(terminal.background, text, percent);
+
+        Self {
+            ground,
+            text,
+            inks: Ink::ALL.map(|ink| {
+                let steps = (0..=100).map(|percent| mix(terminal.background, text, percent));
+                first_readable(steps, ground, ink.contrast()).unwrap_or(text)
+            }),
+            slots: terminal.slots.map(|slot| readable(slot, text, ground)),
+        }
     }
 
-    /// The band itself, as a background.
-    fn background(&self) -> Color {
-        Color::from(self.band)
-    }
-
-    /// What text of `colour` draws in on the band. Indexed colours past 15 come back
-    /// unchanged, because the terminal can redefine them and was not asked for them.
-    fn text(&self, colour: Color) -> Color {
+    /// What text of `colour` draws in here. Indexed colours past 15 come back unchanged,
+    /// because the terminal can redefine them and was not asked for them.
+    fn text(&self, colour: Color, plain: &Self) -> Color {
         match colour {
             Color::Reset => Color::from(self.text),
             Color::Rgb(red, green, blue) => {
-                Color::from(readable([red, green, blue], self.text, self.band))
+                let colour = [red, green, blue];
+                let ink = plain.inks.iter().position(|&ink| ink == colour);
+                Color::from(ink.map_or_else(
+                    || readable(colour, self.text, self.ground),
+                    |ink| self.inks[ink],
+                ))
             }
             _ => slot(colour).map_or(colour, |slot| Color::from(self.slots[slot])),
         }
@@ -699,14 +774,20 @@ fn slot(colour: Color) -> Option<usize> {
     })
 }
 
-/// `colour`, moved toward `foreground` in 2% steps until it reads at 4.5:1 on `band`;
+/// How far each step moves a colour toward the text colour, in percent.
+const STEP_PERCENT: usize = 2;
+
+/// `colour`, moved toward `foreground` in 2% steps until it reads at 4.5:1 on `ground`;
 /// `foreground` itself when no step does.
-fn readable(colour: Rgb, foreground: Rgb, band: Rgb) -> Rgb {
-    (0..=100)
+fn readable(colour: Rgb, foreground: Rgb, ground: Rgb) -> Rgb {
+    let steps = (0..=100)
         .step_by(STEP_PERCENT)
-        .map(|percent| mix(colour, foreground, percent))
-        .find(|&step| contrast(step, band) >= MIN_CONTRAST)
-        .unwrap_or(foreground)
+        .map(|percent| mix(colour, foreground, percent));
+    first_readable(steps, ground, MIN_CONTRAST).unwrap_or(foreground)
+}
+
+fn first_readable(mut steps: impl Iterator<Item = Rgb>, ground: Rgb, least: f64) -> Option<Rgb> {
+    steps.find(|&step| contrast(step, ground) >= least)
 }
 
 /// The colour `percent` of the way from `from` to `to`.
@@ -1276,14 +1357,50 @@ mod tests {
         }
     }
 
+    /// The foreground and background `colour` draws in on `ground`.
+    fn on(shades: &Shades, ground: Ground, colour: Color) -> (Color, Color) {
+        let style = shades.on(ground, colour).unwrap();
+        (style.fg.unwrap(), style.bg.unwrap())
+    }
+
     #[test]
-    fn the_band_is_a_tenth_of_the_way_to_the_foreground() {
-        for (terminal, band) in [(van_helsing(), 0x23_2426), (alucard(), 0xe1_e0dd)] {
-            assert_eq!(
-                CursorBand::new(&terminal).background(),
-                Color::from(rgb(band))
-            );
+    fn each_ground_and_ink_steps_from_the_background_to_the_text() {
+        let van_helsing_steps = [
+            (Ground::Plain, 0x0b_0d0f, [0xa7_a8a5, 0x7a_7b7a, 0x5e_5f5e]),
+            (Ground::Hover, 0x17_191a, [0xaf_afac, 0x82_8280, 0x65_6665]),
+            (Ground::Band, 0x23_2426, [0xba_bbb7, 0x8b_8c8a, 0x6f_706e]),
+        ];
+        let alucard_steps = [
+            (Ground::Plain, 0xf7_f5f2, [0x4a_4a49, 0x71_706f, 0x8f_8e8d]),
+            (Ground::Hover, 0xec_eae7, [0x44_4343, 0x68_6867, 0x87_8684]),
+            (Ground::Band, 0xe1_e0dd, [0x3d_3d3d, 0x64_6363, 0x80_7f7e]),
+        ];
+
+        for (terminal, steps) in [
+            (van_helsing(), van_helsing_steps),
+            (alucard(), alucard_steps),
+        ] {
+            let shades = Shades::new(&terminal);
+            for (ground, background, inks) in steps {
+                for (ink, hex) in Ink::ALL.into_iter().zip(inks) {
+                    assert_eq!(
+                        on(&shades, ground, shades.ink(ink)),
+                        (Color::from(rgb(hex)), Color::from(rgb(background))),
+                        "{ink:?} on {ground:?}"
+                    );
+                }
+            }
         }
+    }
+
+    #[test]
+    fn unknown_colours_fall_back_to_the_slots() {
+        let shades = Shades::default();
+
+        assert_eq!(shades.ink(Ink::Rest), Color::Reset);
+        assert_eq!(shades.ink(Ink::Quiet), Color::DarkGray);
+        assert_eq!(shades.ink(Ink::Faint), Color::DarkGray);
+        assert_eq!(shades.on(Ground::Band, Color::Red), None);
     }
 
     #[test]
@@ -1298,42 +1415,29 @@ mod tests {
         ];
 
         for (terminal, stepped) in [(van_helsing(), on_van_helsing), (alucard(), on_alucard)] {
-            let band = CursorBand::new(&terminal);
+            let shades = Shades::new(&terminal);
             for (slot, hex) in (0..).zip(stepped) {
-                assert_eq!(
-                    band.text(Color::Indexed(slot)),
-                    Color::from(rgb(hex)),
-                    "slot {slot}"
-                );
+                let (text, _) = on(&shades, Ground::Band, Color::Indexed(slot));
+                assert_eq!(text, Color::from(rgb(hex)), "slot {slot}");
             }
         }
     }
 
     #[test]
-    fn default_text_reads_on_the_band() {
-        for terminal in [van_helsing(), alucard()] {
-            let band = CursorBand::new(&terminal);
-            let Color::Rgb(red, green, blue) = band.text(Color::Reset) else {
-                panic!("default text should be an RGB colour on the band");
-            };
-            assert!(contrast([red, green, blue], band.band) >= MIN_CONTRAST);
-        }
-    }
-
-    #[test]
-    fn a_slot_that_never_reads_stops_at_the_foreground() {
-        let band = CursorBand::new(&TerminalColours {
+    fn a_colour_that_never_reads_stops_at_the_foreground() {
+        let shades = Shades::new(&TerminalColours {
             foreground: rgb(0x70_7070),
             background: rgb(0x20_2020),
             slots: [rgb(0x30_3030); 16],
         });
 
-        assert_eq!(band.background(), Color::from(rgb(0x28_2828)));
-        assert_eq!(band.text(Color::Indexed(4)), Color::from(rgb(0x70_7070)));
+        let stopped = (Color::from(rgb(0x70_7070)), Color::from(rgb(0x28_2828)));
+        assert_eq!(on(&shades, Ground::Band, Color::Indexed(4)), stopped);
+        assert_eq!(on(&shades, Ground::Band, shades.ink(Ink::Rest)), stopped);
     }
 
     #[test]
-    fn every_form_of_a_colour_maps_onto_the_band() {
+    fn every_form_of_a_colour_maps_onto_a_ground() {
         let named = [
             Color::Black,
             Color::Red,
@@ -1352,22 +1456,19 @@ mod tests {
             Color::LightCyan,
             Color::White,
         ];
-        let band = CursorBand::new(&van_helsing());
+        let shades = Shades::new(&van_helsing());
+        let text = |colour| on(&shades, Ground::Band, colour).0;
 
         for (slot, colour) in (0..).zip(named) {
-            assert_eq!(
-                band.text(colour),
-                band.text(Color::Indexed(slot)),
-                "{colour:?}"
-            );
+            assert_eq!(text(colour), text(Color::Indexed(slot)), "{colour:?}");
         }
-        assert_eq!(band.text(Color::Reset), Color::from(rgb(0xf8_f8f2)));
+        assert_eq!(text(Color::Reset), Color::from(rgb(0xf8_f8f2)));
         assert_eq!(
-            band.text(Color::Rgb(0x70, 0x8c, 0xa9)),
+            text(Color::Rgb(0x70, 0x8c, 0xa9)),
             Color::from(rgb(0x73_8eaa))
         );
-        assert_ne!(band.text(Color::Rgb(0, 0, 0)), Color::Rgb(0, 0, 0));
-        assert_eq!(band.text(Color::Indexed(208)), Color::Indexed(208));
+        assert_ne!(text(Color::Rgb(0, 0, 0)), Color::Rgb(0, 0, 0));
+        assert_eq!(text(Color::Indexed(208)), Color::Indexed(208));
     }
 
     #[test]

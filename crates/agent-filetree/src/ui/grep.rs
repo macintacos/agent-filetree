@@ -45,7 +45,8 @@ pub(super) fn palette(app: &App, rows: usize) -> Palette<'_> {
             cursor.checked_sub(offset)
         },
         notice: notice(grep, app.glyphs()),
-        band: app.cursor_band(),
+        shades: app.shades(),
+        cursor_ground: app.cursor_ground(),
     }
 }
 
@@ -123,10 +124,12 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::{Backend, TestBackend};
 
+    use agent_filetree::theme::Shades;
+
     use super::*;
     use crate::app::{AppEvent, flow_for_event};
     use crate::test_fs::{self, ROOT};
-    use crate::ui::tests::{band_rows, press, render_sized, typed, van_helsing_band};
+    use crate::ui::tests::{band_rows, press, render_sized, typed, van_helsing_shades};
 
     /// Text that sets the terminal's title when it is not drawn inert.
     const HOSTILE: &str = "evil\x1b]0;x\x07";
@@ -208,9 +211,9 @@ mod tests {
         };
         assert_eq!(reversed_rows(&terminal), [3]);
 
-        app.set_cursor_band(Some(van_helsing_band()));
+        app.set_shades(van_helsing_shades());
         assert_eq!(band_rows(&draw(&mut app), 0), [3]);
-        app.set_cursor_band(None);
+        app.set_shades(Shades::default());
 
         press(&mut app, "/");
 

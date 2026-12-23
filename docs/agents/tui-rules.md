@@ -52,11 +52,13 @@ These rules govern the companion's rendering, keymap, theme and view tests in
 - **Name an ANSI slot, never a hex value, and draw before `ui::draw`'s last pass.** That
   pass, `override_slots`, applies the user's `[theme.palette]` by slot, so it misses a hex
   value and anything drawn after it.
-- **Draw a cursor row with `draw_cursor_row` in `ui/cursor_row.rs`.** Then every view's
-  cursor looks the same, and all fall back to reverse video when the terminal's colours
-  are unknown. Call it after the row's own styles, because it recolours what is already
-  drawn, and before any fill that must stay on the cursor row, such as a mark or the flash
-  of a denied edit.
+- **Draw a cursor row or a hover with `ground::lay` in `ui/ground.rs`.** Then every view's
+  cursor looks the same, and all fall back to reverse video, or an underline for a hover,
+  when the terminal's colours are unknown. Take the cursor's ground from
+  `App::cursor_ground`, which dims it while the pane is out of focus. Call `lay` after the
+  row's own styles, because it recolours what is already drawn.
+- **Take greys from `Shades::ink`, never `DarkGray`.** Each `Ink` keeps its contrast in
+  every theme and on every ground, while slot 8 is a violet or a blue in some themes.
 
 ## Snapshots
 

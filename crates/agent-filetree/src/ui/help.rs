@@ -47,7 +47,8 @@ pub(super) fn palette<'a>(app: &'a App, help: &'a Help, rows: usize) -> Palette<
             .then(|| Line::styled("no matches", theme::MUTED)),
         cursor: help.cursor().checked_sub(help.offset()),
         rows,
-        band: app.cursor_band(),
+        shades: app.shades(),
+        cursor_ground: app.cursor_ground(),
     }
 }
 
@@ -78,7 +79,7 @@ mod tests {
     use super::*;
     use crate::app::actions;
     use crate::test_fs;
-    use crate::ui::tests::{app_with_config, press, render_sized, typed, van_helsing_band};
+    use crate::ui::tests::{app_with_config, press, render_sized, typed, van_helsing_shades};
 
     /// Just tall enough to show every entry, with the title row, the filter and the footer.
     fn tall() -> u16 {
@@ -144,7 +145,7 @@ mod tests {
     #[test]
     fn the_palette_cursor_is_bold_on_the_band() {
         let mut app = typed("?j");
-        app.set_cursor_band(Some(van_helsing_band()));
+        app.set_shades(van_helsing_shades());
 
         let terminal = render_sized(&mut app, 60, 6);
 

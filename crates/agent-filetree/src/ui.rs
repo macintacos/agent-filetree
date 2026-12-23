@@ -1,8 +1,8 @@
 //! Rendering the companion's regions.
 
-mod cursor_row;
 mod feed;
 mod grep;
+mod ground;
 mod help;
 mod inspect;
 mod jump;
@@ -27,7 +27,7 @@ use agent_filetree::keymap::Keymap;
 use agent_filetree::opencode::{ContextError, TESTED_VERSION};
 use agent_filetree::pane_paste::PasteError;
 use agent_filetree::preview::PreviewPosition;
-use agent_filetree::theme::{self, Glyphs, SlotOverrides};
+use agent_filetree::theme::{self, Glyphs, Ground, SlotOverrides};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -36,7 +36,6 @@ use ratatui::widgets::Paragraph;
 use ratatui_image::{FilterType, Resize, StatefulImage};
 
 use crate::app::{self, App, MAX_MARKS, Notice, Region};
-use crate::ui::cursor_row::draw_cursor_row;
 use crate::ui::feed::{FeedCursor, FeedView, LineContext};
 use crate::ui::inspect::InspectView;
 use crate::ui::preview_view::PreviewView;
@@ -60,9 +59,9 @@ use crate::ui::tree_view::TreeView;
 ///
 /// Records the page sizes scrolling needs with `App::set_viewport`, `App::set_feed_viewport`,
 /// `App::set_preview_viewport`, `App::set_inspect_viewport`, `App::set_help_viewport`,
-/// `App::set_grep_viewport` and `App::set_jump_viewport`, and the tree area and the area of the
-/// preview, or of inspect in its place, with `App::set_areas`, and the toggles' area with
-/// `App::set_toggle_area`, so clicks, the wheel and hovering know what they hit.
+/// `App::set_grep_viewport` and `App::set_jump_viewport`, the areas the wheel scrolls with
+/// `App::set_areas`, and every row and control drawn with `App::place_target`, so a click and the
+/// pointer know what they hit.
 pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     let [title_row, branch, body, footer] = Layout::vertical([
         Constraint::Length(1),
@@ -77,6 +76,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     ])
     .areas(body);
 
+    app.clear_targets();
     draw_title_row(frame, app, title_row);
     draw_branch_row(frame, app, branch, now);
 
@@ -168,6 +168,7 @@ fn draw_palette(frame: &mut Frame, app: &mut App, area: Rect) {
         frame.set_cursor_position(cursor);
     }
     palette.render(areas, frame.buffer_mut());
+    app.cover_targets(area);
 }
 
 fn line_context(app: &App, now: SystemTime) -> LineContext<'_> {
@@ -189,6 +190,7 @@ fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
             rows: app.rows(),
             offset: app.offset(),
             cursor: app.cursor(),
+            hovered: app.hovered_row(),
             glyphs: app.glyphs(),
             now,
             matcher: app.search().matcher(),
@@ -200,7 +202,8 @@ fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
             guards: app.guards(),
             flash: app.flashed(now),
             touches: app.touches(),
-            band: app.cursor_band(),
+            shades: app.shades(),
+            cursor_ground: app.cursor_ground(),
         },
         area,
     );
@@ -219,7 +222,8 @@ fn draw_feed(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
                 offset: app.feed_offset(),
                 cursor: app.feed_cursor(),
             }),
-            band: app.cursor_band(),
+            shades: app.shades(),
+            cursor_ground: app.cursor_ground(),
         },
         area,
     );
@@ -248,7 +252,8 @@ fn draw_preview(frame: &mut Frame, app: &mut App, area: Rect) {
             cursor: active.then(|| app.preview_cursor()),
             glyphs: app.glyphs(),
             kind: app.preview_kind(),
-            band: app.cursor_band(),
+            shades: app.shades(),
+            cursor_ground: app.cursor_ground(),
         },
         area,
     );
@@ -321,7 +326,7 @@ const TOGGLE_GAP: u16 = 2;
 
 /// The root's name, the toggles, then the session and connection right-aligned; those are left
 /// out whole when they don't fit, and then the name is cut to keep the toggles. The hovered toggle
-/// is marked as a cursor row is. Records the toggles' area with `App::set_toggle_area`.
+/// is marked as a cursor row is. Places the toggles with `App::place_toggles`.
 fn draw_title_row(frame: &mut Frame, app: &mut App, area: Rect) {
     // tests/it/lifecycle.rs waits for this name as its first-frame signal.
     let name = Span::raw(root_name(app.root()));
@@ -339,7 +344,7 @@ fn draw_title_row(frame: &mut Frame, app: &mut App, area: Rect) {
     draw_cut(frame, name, app.glyphs(), name_area);
 
     frame.render_widget(strip, strip_area);
-    app.set_toggle_area(strip_area);
+    app.place_toggles(strip_area);
 
     let labels = title_row_labels(app.glyphs(), app.session(), app.connection());
     if labels.width() <= usize::from(labels_area.width) {
@@ -347,7 +352,7 @@ fn draw_title_row(frame: &mut Frame, app: &mut App, area: Rect) {
     }
 
     if let Some((_, cells)) = app.hovered_toggle() {
-        draw_cursor_row(frame.buffer_mut(), cells, app.cursor_band());
+        ground::lay(frame.buffer_mut(), cells, &app.shades(), Ground::Band);
     }
 }
 
@@ -676,7 +681,7 @@ mod tests {
     use agent_filetree::keymap::KeySequence;
     use agent_filetree::preview::PreviewPosition;
     use agent_filetree::recent::{Place, PlaceKind, Ranking};
-    use agent_filetree::theme::{CursorBand, GlyphSet, TerminalColours};
+    use agent_filetree::theme::{GlyphSet, Shades, TerminalColours};
     use agent_filetree::tree::{SortOrder, Tree};
     use agent_filetree_core::{Activity, GitAction, Kind, Phase};
     use crossterm::event::{
@@ -735,9 +740,9 @@ mod tests {
         App::new(tree, glyphs, crate::load_config(text).unwrap())
     }
 
-    /// The cursor band on Van Helsing, a dark theme.
-    pub(super) fn van_helsing_band() -> CursorBand {
-        CursorBand::new(&TerminalColours {
+    /// The grounds and inks on Van Helsing, a dark theme.
+    pub(super) fn van_helsing_shades() -> Shades {
+        Shades::new(&TerminalColours {
             foreground: [0xf8, 0xf8, 0xf2],
             background: [0x0b, 0x0d, 0x0f],
             slots: [
@@ -761,7 +766,7 @@ mod tests {
         })
     }
 
-    /// The rows of `terminal` on [`van_helsing_band`] at column `x`.
+    /// The rows of `terminal` on [`van_helsing_shades`] at column `x`.
     pub(super) fn band_rows(terminal: &Terminal<TestBackend>, x: u16) -> Vec<u16> {
         let buffer = terminal.backend().buffer();
         (0..buffer.area.height)
@@ -905,7 +910,7 @@ mod tests {
     #[test]
     fn the_feeds_cursor_row_is_on_the_band() {
         let mut app = app_with_an_edit("<C-w>j");
-        app.set_cursor_band(Some(van_helsing_band()));
+        app.set_shades(van_helsing_shades());
 
         let terminal = render_sized(&mut app, 60, 12);
 
@@ -918,7 +923,7 @@ mod tests {
         let mut app = app_with_an_edit("Pd");
         land_diff(&mut app, 3);
         press(&mut app, "<Tab>j");
-        app.set_cursor_band(Some(van_helsing_band()));
+        app.set_shades(van_helsing_shades());
 
         let terminal = render_sized(&mut app, 100, 16);
 
@@ -1881,7 +1886,7 @@ mod tests {
             .collect();
         assert_eq!(reversed, [18, 19]);
 
-        app.set_cursor_band(Some(van_helsing_band()));
+        app.set_shades(van_helsing_shades());
         let terminal = render_at(&mut app, 84);
         let on_band: Vec<u16> = (0..84)
             .filter(|&x| band_rows(&terminal, x).contains(&0))
@@ -1991,10 +1996,45 @@ mod tests {
             |app: &mut App| flow_for_input(app, &Event::FocusLost, &test_fs::fixture_fs());
 
         assert_clears_tip("focus loss", lose_focus);
+    }
 
+    #[test]
+    fn the_cursor_lies_on_the_fainter_ground_while_the_pane_is_out_of_focus() {
+        let fs = test_fs::fixture_fs();
         let mut app = typed("");
+        app.set_shades(van_helsing_shades());
+        let cursor_row = |app: &mut App| {
+            let cell = render_at(app, 84).backend().buffer()[(0, 1)].clone();
+            (cell.bg, cell.modifier.contains(Modifier::BOLD))
+        };
+        let (hover, band) = (Color::Rgb(0x17, 0x19, 0x1a), Color::Rgb(0x23, 0x24, 0x26));
+        assert_eq!(cursor_row(&mut app), (band, true));
+
+        for (event, flow, expected) in [
+            (Event::FocusLost, Flow::Redraw, (hover, false)),
+            (Event::FocusLost, Flow::Continue, (hover, false)),
+            (Event::FocusGained, Flow::Redraw, (band, true)),
+        ] {
+            assert_eq!(flow_for_input(&mut app, &event, &fs), flow, "{event:?}");
+            assert_eq!(cursor_row(&mut app), expected, "{event:?}");
+        }
+    }
+
+    #[test]
+    fn the_row_under_the_pointer_lies_on_the_hover_ground() {
+        let mut app = typed("");
+        app.set_shades(van_helsing_shades());
         render_at(&mut app, 84);
-        assert_eq!(lose_focus(&mut app), Flow::Continue);
+
+        let flow = mouse_at(&mut app, MouseEventKind::Moved, 30, 3);
+
+        let terminal = render_at(&mut app, 84);
+        let buffer = terminal.backend().buffer();
+        let hovered: Vec<u16> = (0..buffer.area.height)
+            .filter(|&y| buffer[(0, y)].bg == Color::Rgb(0x17, 0x19, 0x1a))
+            .collect();
+        assert_eq!((flow, hovered), (Flow::Redraw, vec![3]));
+        assert_eq!(band_rows(&terminal, 0), [1], "the cursor keeps its band");
     }
 
     /// Asserts that `clear` takes a shown tip away and brings back the branch row it covered.
@@ -2178,7 +2218,7 @@ mod tests {
     #[test]
     fn a_spaced_grep_palette_scrolls_its_last_hit_to_above_the_notice() {
         let mut app = app_with_full_hits(SPACING_ON);
-        app.set_cursor_band(Some(van_helsing_band()));
+        app.set_shades(van_helsing_shades());
         press(&mut app, "G");
 
         let terminal = render_sized(&mut app, 60, 12);

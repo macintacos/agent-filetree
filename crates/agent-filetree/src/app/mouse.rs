@@ -13,6 +13,14 @@ use super::preview::Region;
 use super::view::Direction;
 use super::{App, Flow, Toggle, clearing_notice, dispatch};
 
+/// Something on screen that the pointer can rest on and a click can press.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    Toggle(Toggle),
+    /// The tree's row at this index.
+    Row(usize),
+}
+
 /// What clicks, the wheel and hovering need from earlier frames and mouse events.
 #[derive(Debug, Default)]
 pub(super) struct Mouse {
@@ -20,8 +28,8 @@ pub(super) struct Mouse {
     tree: Rect,
     /// The area the last frame drew the preview in, or inspect in its place, when either showed.
     preview: Option<Rect>,
-    /// The area the last frame drew the title row's toggles in.
-    toggles: Rect,
+    /// Every control and row the last frame drew, a later one lying over those before it.
+    targets: Vec<(Rect, Target)>,
     /// Where the pointer last moved to; `None` until it moves again after a key press or a focus
     /// loss.
     pointer: Option<Position>,
@@ -42,26 +50,15 @@ impl Mouse {
         }
     }
 
-    /// The title-row toggle drawn at `at`, if any, and the cells it was drawn in.
-    fn toggle_at(&self, at: Position) -> Option<(Toggle, Rect)> {
-        if !self.toggles.contains(at) {
-            return None;
-        }
-        let index = (at.x - self.toggles.x) / Toggle::CELLS;
-        let toggle = *Toggle::ALL.get(usize::from(index))?;
-        let cells = Rect {
-            x: self.toggles.x + index * Toggle::CELLS,
-            width: Toggle::CELLS,
-            ..self.toggles
-        };
-
-        // A narrow pane clips the strip.
-        Some((toggle, cells.intersection(self.toggles)))
+    /// The target drawn at `at`, if any, and the cells it was drawn in.
+    fn target_at(&self, at: Position) -> Option<(Target, Rect)> {
+        let (area, target) = self.targets.iter().rfind(|(area, _)| area.contains(at))?;
+        Some((*target, *area))
     }
 
-    /// The title-row toggle the pointer rests on, if any, and the cells it was drawn in.
-    fn hovered(&self) -> Option<(Toggle, Rect)> {
-        self.toggle_at(self.pointer?)
+    /// The target the pointer rests on, if any, and the cells it was drawn in.
+    fn hovered(&self) -> Option<(Target, Rect)> {
+        self.target_at(self.pointer?)
     }
 }
 
@@ -70,8 +67,8 @@ const DOUBLE_CLICK: Duration = Duration::from_millis(500);
 /// How many rows one turn of the wheel scrolls.
 const WHEEL_ROWS: usize = 3;
 
-/// A move, with or without a button held, hovers the title-row toggle under the pointer, and a
-/// left click on one does what its key does, whatever is open over the tree. A left click on a
+/// A move, with or without a button held, hovers the target under the pointer, and a left click
+/// on a title-row toggle does what its key does, whatever is open over the tree. A left click on a
 /// tree row moves the cursor there (Ctrl toggles its mark, Shift extends the range to it, and a
 /// second click within `DOUBLE_CLICK` opens it); the wheel scrolls the region under the pointer.
 /// Anything else, and everything but a move or a toggle click while a search prompt or a palette
@@ -84,7 +81,7 @@ pub fn flow_for_mouse(app: &mut App, event: MouseEvent, fs: &impl Fs, now: Insta
     }
 
     if event.kind == MouseEventKind::Down(MouseButton::Left)
-        && let Some((toggle, _)) = app.mouse.toggle_at(at)
+        && let Some((Target::Toggle(toggle), _)) = app.mouse.target_at(at)
     {
         let fired = Fired {
             action: toggle.action(app),
@@ -98,48 +95,75 @@ pub fn flow_for_mouse(app: &mut App, event: MouseEvent, fs: &impl Fs, now: Insta
     }
 
     match event.kind {
-        MouseEventKind::Down(MouseButton::Left) => clearing_notice(app, |app| {
-            match row_at(app.mouse.tree, app.offset(), app.rows.len(), at) {
-                Some(index) => app.click(index, event.modifiers, now, fs),
-                None => Flow::Continue,
-            }
-        }),
+        MouseEventKind::Down(MouseButton::Left) => {
+            clearing_notice(app, |app| match app.mouse.target_at(at) {
+                Some((Target::Row(index), _)) => app.click(index, event.modifiers, now, fs),
+                _ => Flow::Continue,
+            })
+        }
         MouseEventKind::ScrollDown => clearing_notice(app, |app| app.wheel(at, Direction::Down)),
         MouseEventKind::ScrollUp => clearing_notice(app, |app| app.wheel(at, Direction::Up)),
         _ => Flow::Continue,
     }
 }
 
-/// The index of the row drawn at `at` in a tree drawn in `area` from row `offset`, among
-/// `len` rows.
-fn row_at(area: Rect, offset: usize, len: usize, at: Position) -> Option<usize> {
-    if !area.contains(at) {
-        return None;
-    }
-    let index = offset + usize::from(at.y - area.y);
-
-    (index < len).then_some(index)
-}
-
 impl App {
-    /// Records the areas the tree and the preview, or inspect in its place, were drawn in, for
-    /// hit-testing.
+    /// Forgets the last frame's targets, for the next frame to place its own.
+    pub fn clear_targets(&mut self) {
+        self.mouse.targets.clear();
+    }
+
+    /// Records that `target` was drawn in `area`, over any target already there.
+    pub fn place_target(&mut self, area: Rect, target: Target) {
+        self.mouse.targets.push((area, target));
+    }
+
+    /// Drops every target that something was just drawn over in `area`.
+    pub fn cover_targets(&mut self, area: Rect) {
+        self.mouse
+            .targets
+            .retain(|(target_area, _)| !target_area.intersects(area));
+    }
+
+    /// Records the areas the tree and the preview, or inspect in its place, were drawn in, and
+    /// places a target on each of the tree's rows on screen.
     pub fn set_areas(&mut self, tree: Rect, preview: Option<Rect>) {
         self.mouse.tree = tree;
         self.mouse.preview = preview;
+        for (index, area) in (self.offset()..self.rows.len()).zip(tree.rows()) {
+            self.place_target(area, Target::Row(index));
+        }
     }
 
-    /// Records the area the title row's toggles were drawn in, for hit-testing.
-    pub fn set_toggle_area(&mut self, area: Rect) {
-        self.mouse.toggles = area;
+    /// Places a target on each title-row toggle, drawn side by side in `strip`, which a narrow
+    /// pane clips.
+    pub fn place_toggles(&mut self, strip: Rect) {
+        for (x, toggle) in (strip.x..)
+            .step_by(usize::from(Toggle::CELLS))
+            .zip(Toggle::ALL)
+        {
+            let cells = Rect::new(x, strip.y, Toggle::CELLS, strip.height).intersection(strip);
+            self.place_target(cells, Target::Toggle(toggle));
+        }
     }
 
     /// The title-row toggle the pointer rests on, if any, and the cells the last frame drew it in.
     pub fn hovered_toggle(&self) -> Option<(Toggle, Rect)> {
-        self.mouse.hovered()
+        match self.mouse.hovered()? {
+            (Target::Toggle(toggle), cells) => Some((toggle, cells)),
+            _ => None,
+        }
     }
 
-    /// Puts the pointer at `to`, or nowhere, redrawing only when that changes the hovered toggle.
+    /// The index of the tree row the pointer rests on, if any.
+    pub fn hovered_row(&self) -> Option<usize> {
+        match self.mouse.hovered()? {
+            (Target::Row(index), _) => Some(index),
+            _ => None,
+        }
+    }
+
+    /// Puts the pointer at `to`, or nowhere, redrawing only when that changes the hovered target.
     pub(super) fn move_pointer(&mut self, to: Option<Position>) -> Flow {
         let before = self.mouse.hovered();
         self.mouse.pointer = to;
@@ -244,6 +268,12 @@ mod tests {
         app
     }
 
+    /// Places the tree's rows at `TREE` again, as the frame after a scroll does.
+    fn draw_rows(app: &mut App) {
+        app.clear_targets();
+        app.set_areas(TREE, None);
+    }
+
     fn cursor_path(app: &App) -> PathBuf {
         app.tree().path(app.rows()[app.cursor()].id)
     }
@@ -323,6 +353,7 @@ mod tests {
 
         let mut folder = mouse_app();
         feed(&mut folder, "6j", &fs);
+        draw_rows(&mut folder);
         let rows = folder.rows().len();
         flow_for_mouse(&mut folder, click(5, KeyModifiers::NONE), &fs, t0);
         flow_for_mouse(&mut folder, click(5, KeyModifiers::NONE), &fs, soon);
@@ -330,6 +361,7 @@ mod tests {
 
         let mut file = mouse_app();
         feed(&mut file, "7j", &fs);
+        draw_rows(&mut file);
         flow_for_mouse(&mut file, click(5, KeyModifiers::NONE), &fs, t0);
         let flow = flow_for_mouse(&mut file, click(5, KeyModifiers::NONE), &fs, soon);
         assert_eq!(
@@ -345,6 +377,7 @@ mod tests {
 
         let mut slow = mouse_app();
         feed(&mut slow, "7j", &fs);
+        draw_rows(&mut slow);
         flow_for_mouse(&mut slow, click(5, KeyModifiers::NONE), &fs, t0);
         let late = t0 + Duration::from_millis(600);
         flow_for_mouse(&mut slow, click(5, KeyModifiers::NONE), &fs, late);
@@ -387,6 +420,7 @@ mod tests {
         let mut app = flat_mouse_app(&fs);
         feed(&mut app, "V99Jj", &fs);
         assert_eq!(app.marks().len(), 100);
+        draw_rows(&mut app);
 
         // The viewport has followed the cursor to the unmarked row 100, drawn last.
         flow_for_mouse(
@@ -476,7 +510,7 @@ mod tests {
     }
 
     #[test]
-    fn moves_and_releases_do_nothing() {
+    fn a_move_or_another_button_leaves_the_cursor() {
         let fs = test_fs::fixture_fs();
         let mut app = mouse_app();
         let t0 = Instant::now();
@@ -488,9 +522,44 @@ mod tests {
             MouseEventKind::Down(MouseButton::Right),
         ] {
             let event = mouse(kind, 2, 3, KeyModifiers::NONE);
-            assert_eq!(flow_for_mouse(&mut app, event, &fs, t0), Flow::Continue);
+            flow_for_mouse(&mut app, event, &fs, t0);
+            assert_eq!(app.cursor(), 0, "{kind:?}");
         }
-        assert_eq!(app.cursor(), 0);
+    }
+
+    #[test]
+    fn a_move_redraws_only_when_it_reaches_another_row() {
+        let fs = test_fs::fixture_fs();
+        let mut app = mouse_app();
+
+        for (column, row, flow, hovered) in [
+            (2, 2, Flow::Redraw, Some(1)),
+            (30, 2, Flow::Continue, Some(1)),
+            (30, 3, Flow::Redraw, Some(2)),
+            (30, 6, Flow::Redraw, None),
+        ] {
+            let event = mouse(MouseEventKind::Moved, column, row, KeyModifiers::NONE);
+
+            let actual = flow_for_mouse(&mut app, event, &fs, Instant::now());
+
+            assert_eq!(actual, flow, "at {column}, {row}");
+            assert_eq!(app.hovered_row(), hovered, "at {column}, {row}");
+        }
+    }
+
+    #[test]
+    fn what_is_drawn_over_a_row_hides_it_from_the_pointer() {
+        let fs = test_fs::fixture_fs();
+        let mut app = mouse_app();
+        let onto_row = mouse(MouseEventKind::Moved, 2, 2, KeyModifiers::NONE);
+        flow_for_mouse(&mut app, onto_row, &fs, Instant::now());
+
+        app.cover_targets(Rect::new(0, 2, 40, 1));
+
+        assert_eq!(app.hovered_row(), None);
+        let below = mouse(MouseEventKind::Moved, 2, 3, KeyModifiers::NONE);
+        flow_for_mouse(&mut app, below, &fs, Instant::now());
+        assert_eq!(app.hovered_row(), Some(2));
     }
 
     const STRIP: Rect = Rect::new(16, 0, 12, 1);
@@ -513,7 +582,7 @@ mod tests {
     fn a_move_redraws_only_when_the_hovered_toggle_changes() {
         let fs = test_fs::fixture_fs();
         let mut app = mouse_app();
-        app.set_toggle_area(STRIP);
+        app.place_toggles(STRIP);
         let before = toggle_states(&app);
         let sort = Some((Toggle::Sort, Rect::new(16, 0, 2, 1)));
         let folds = Some((Toggle::Folds, Rect::new(18, 0, 2, 1)));
@@ -526,7 +595,7 @@ mod tests {
             (18, 0, Flow::Redraw, folds),
             (27, 0, Flow::Redraw, details),
             (28, 0, Flow::Redraw, None),
-            (16, 1, Flow::Continue, None),
+            (16, 6, Flow::Continue, None),
         ] {
             let event = mouse(MouseEventKind::Moved, column, row, KeyModifiers::NONE);
 
@@ -542,7 +611,7 @@ mod tests {
     fn a_move_with_a_button_held_moves_the_hover() {
         let fs = test_fs::fixture_fs();
         let mut app = mouse_app();
-        app.set_toggle_area(STRIP);
+        app.place_toggles(STRIP);
         let onto_sort = mouse(MouseEventKind::Moved, 16, 0, KeyModifiers::NONE);
         flow_for_mouse(&mut app, onto_sort, &fs, Instant::now());
 
@@ -564,7 +633,7 @@ mod tests {
     fn the_hovered_toggle_follows_the_strip_under_a_resting_pointer() {
         let fs = test_fs::fixture_fs();
         let mut app = mouse_app();
-        app.set_toggle_area(STRIP);
+        app.place_toggles(STRIP);
         let onto_folds = mouse(MouseEventKind::Moved, 18, 0, KeyModifiers::NONE);
         flow_for_mouse(&mut app, onto_folds, &fs, Instant::now());
 
@@ -579,7 +648,7 @@ mod tests {
                 (Toggle::Sort, Rect::new(18, 0, 1, 1)),
             ),
         ] {
-            app.set_toggle_area(strip);
+            app.place_toggles(strip);
 
             assert_eq!(app.hovered_toggle(), Some(hovered), "strip at {strip}");
         }
@@ -590,7 +659,7 @@ mod tests {
         let fs = test_fs::fixture_fs();
         let t0 = Instant::now();
         let mut app = mouse_app();
-        app.set_toggle_area(STRIP);
+        app.place_toggles(STRIP);
         let before = toggle_states(&app);
         let left = MouseEventKind::Down(MouseButton::Left);
 

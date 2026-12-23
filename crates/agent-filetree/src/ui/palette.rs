@@ -1,12 +1,12 @@
 //! The palette widget: a filter line over a list of results with a cursor.
 
-use agent_filetree::theme::CursorBand;
+use agent_filetree::theme::{Ground, Shades};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Widget};
 
-use crate::ui::cursor_row::draw_cursor_row;
+use crate::ui::ground;
 use crate::ui::saturate;
 use crate::ui::search::PromptLine;
 
@@ -26,7 +26,8 @@ pub(super) struct Palette<'a> {
     /// Drawn on the line after the last row.
     pub notice: Option<Line<'static>>,
     /// What the cursor row draws on; `None` draws it in reverse video.
-    pub band: Option<&'a CursorBand>,
+    pub shades: Shades,
+    pub cursor_ground: Ground,
 }
 
 /// One result, and the label at its right end, which drops in a palette narrower than
@@ -76,7 +77,7 @@ impl Palette<'_> {
         {
             row.render(line_area, buf);
             if Some(index) == self.cursor {
-                draw_cursor_row(buf, line_area, self.band);
+                ground::lay(buf, line_area, &self.shades, self.cursor_ground);
             }
         }
 

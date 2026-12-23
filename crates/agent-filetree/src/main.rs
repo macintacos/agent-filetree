@@ -501,8 +501,9 @@ fn start_reading_colours(app: &mut App) {
         return;
     }
 
-    let band = query_terminal_colours().map(|colours| app.band_for(&colours));
-    app.set_cursor_band(band);
+    if let Some(colours) = query_terminal_colours() {
+        app.set_shades(app.shades_for(&colours));
+    }
     app.reread_colours_on_focus();
 }
 

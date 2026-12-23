@@ -176,8 +176,8 @@ has no frame or title. It covers the whole area between the branch row and the f
 however few rows match the filter. In a pane at least 60 columns wide, a row can carry a
 label at its right edge, and the row's text is cut to leave two blank cells before the
 label. A narrower pane drops the labels. The cursor row is bold on the cursor band across
-its whole width, or reversed on a terminal that doesn't report its colours;
-`draw_cursor_row` in `ui/cursor_row.rs` draws it, as it does every view's.
+its whole width, or reversed on a terminal that doesn't report its colours; `ground::lay`
+in `ui/ground.rs` draws it, as it does every view's.
 
 With `[palette] spacing` on, a blank row goes above and below the filter line of every
 palette. A palette under five rows tall leaves both out, to keep its rows for results. The

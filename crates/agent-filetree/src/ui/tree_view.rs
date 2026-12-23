@@ -9,7 +9,7 @@ use std::time::SystemTime;
 use agent_filetree::git_status::LineCounts;
 use agent_filetree::guards::{Coverage, Guards};
 use agent_filetree::search::Matcher;
-use agent_filetree::theme::{self, CursorBand, Glyphs};
+use agent_filetree::theme::{self, Glyphs, Ground, Shades};
 use agent_filetree::tree::{Kind, NodeId, Row, ScanState, Totals, Tree};
 use agent_filetree_core::{Badge, FileBadge};
 use ratatui::buffer::Buffer;
@@ -19,7 +19,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Widget;
 
 use crate::app::{ColumnChoice, Marks, RepoView, ShownTouches, ripple_of};
-use crate::ui::cursor_row::draw_cursor_row;
+use crate::ui::ground;
 use crate::ui::printable;
 
 /// Draws `rows[offset..]` that fit the area, highlighting `cursor`.
@@ -31,6 +31,8 @@ pub struct TreeView<'a> {
     pub offset: usize,
     /// The highlighted row.
     pub cursor: usize,
+    /// The row under the pointer.
+    pub hovered: Option<usize>,
     pub glyphs: &'static Glyphs,
     pub now: SystemTime,
     /// Highlights the matching parts of names.
@@ -54,7 +56,8 @@ pub struct TreeView<'a> {
     /// `None` while the shimmer is off or no family shows.
     pub touches: Option<ShownTouches<'a>>,
     /// What the cursor row draws on; `None` draws it in reverse video.
-    pub band: Option<&'a CursorBand>,
+    pub shades: Shades,
+    pub cursor_ground: Ground,
 }
 
 impl Widget for TreeView<'_> {
@@ -110,7 +113,9 @@ impl Widget for TreeView<'_> {
             }
             // Before the mark and the flash, whose fills stay on the cursor row.
             if index == self.cursor {
-                draw_cursor_row(buf, row_area, self.band);
+                ground::lay(buf, row_area, &self.shades, self.cursor_ground);
+            } else if Some(index) == self.hovered {
+                ground::lay(buf, row_area, &self.shades, Ground::Hover);
             }
             if self.marks.contains(&path) {
                 buf.set_style(row_area, theme::MARKED);
@@ -577,7 +582,7 @@ mod tests {
     use super::*;
     use crate::app::{Marks, flow_for_input};
     use crate::test_fs::{self, MemFs, SyntheticFs};
-    use crate::ui::tests::{typed, van_helsing_band};
+    use crate::ui::tests::{typed, van_helsing_shades};
 
     /// Every column the config can name.
     const ALL: [ColumnChoice; 4] = [
@@ -595,6 +600,7 @@ mod tests {
             rows,
             offset: 0,
             cursor: 0,
+            hovered: None,
             glyphs: GlyphSet::Text.glyphs(),
             now: test_fs::now(),
             matcher: None,
@@ -606,7 +612,8 @@ mod tests {
             guards: None,
             flash: Vec::new(),
             touches: None,
-            band: None,
+            shades: Shades::default(),
+            cursor_ground: Ground::Band,
         }
     }
 
@@ -1387,7 +1394,7 @@ mod tests {
         let (tree, rows, badges) = badged_fixture();
         let marks = Marks::default();
         let matcher = Matcher::new("mod", Syntax::Literal).unwrap();
-        let band = van_helsing_band();
+        let shades = van_helsing_shades();
         let y = usize::from(row_y(&tree, &rows, "modified.rs"));
 
         let terminal = draw(
@@ -1398,7 +1405,8 @@ mod tests {
                 cursor: y,
                 badges: Some(&badges),
                 matcher: Some(&matcher),
-                band: Some(&band),
+                shades,
+                cursor_ground: Ground::Band,
                 ..bare(&tree, &rows, &marks)
             },
         );
@@ -1410,14 +1418,15 @@ mod tests {
     fn a_mark_a_flash_and_a_match_keep_their_fills_on_the_band() {
         let app = typed("V");
         let (tree, rows, no_marks) = (app.tree(), app.rows(), Marks::default());
-        let band = van_helsing_band();
+        let shades = van_helsing_shades();
         let cursor_row = |view: TreeView<'_>| {
             let y = u16::try_from(view.cursor).unwrap();
             let terminal = draw(
                 40,
                 20,
                 TreeView {
-                    band: Some(&band),
+                    shades,
+                    cursor_ground: Ground::Band,
                     ..view
                 },
             );
@@ -1469,7 +1478,7 @@ mod tests {
         let tree = test_fs::fixture();
         let rows = tree.visible_rows();
         let marks = Marks::default();
-        let band = van_helsing_band();
+        let shades = van_helsing_shades();
         let y = row_y(&tree, &rows, "ignored.log");
 
         let terminal = draw(
@@ -1477,7 +1486,8 @@ mod tests {
             20,
             TreeView {
                 cursor: usize::from(y),
-                band: Some(&band),
+                shades,
+                cursor_ground: Ground::Band,
                 ..bare(&tree, &rows, &marks)
             },
         );

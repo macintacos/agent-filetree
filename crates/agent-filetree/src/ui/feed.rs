@@ -6,7 +6,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use agent_filetree::theme::{self, CursorBand, Glyphs};
+use agent_filetree::theme::{self, Glyphs, Ground, Shades};
 use agent_filetree_core::{Family, FeedLine, GitAction, Kind, Outcome, WriteKind};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -14,7 +14,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Widget;
 
-use super::cursor_row::draw_cursor_row;
+use super::ground;
 use super::jump::fit;
 use super::lanes::{Lanes, Rail};
 use super::tree_view::format_age;
@@ -57,7 +57,8 @@ pub(super) struct FeedView<'a> {
     /// Some while the feed holds the keys.
     pub cursor: Option<FeedCursor>,
     /// What the cursor row draws on; `None` draws it in reverse video.
-    pub band: Option<&'a CursorBand>,
+    pub shades: Shades,
+    pub cursor_ground: Ground,
 }
 
 /// The active feed's first shown line and cursor, as indices into the lines `filter` shows.
@@ -150,7 +151,7 @@ impl Widget for FeedView<'_> {
             shown.render(row, buf);
 
             if self.cursor.is_some_and(|cursor| cursor.cursor == index) {
-                draw_cursor_row(buf, row, self.band);
+                ground::lay(buf, row, &self.shades, self.cursor_ground);
             }
         }
     }
@@ -603,7 +604,7 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::LazyLock;
 
-    use agent_filetree::theme::{self, GlyphSet};
+    use agent_filetree::theme::{self, GlyphSet, Ground, Shades};
     use agent_filetree_core::{Activity, Agent, Badge, GitAction, Kind, Phase, Store, WriteKind};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
@@ -615,7 +616,7 @@ mod tests {
     };
     use crate::app::{ActivitySection, FeedFilter};
     use crate::test_fs::{self, ROOT};
-    use crate::ui::tests::van_helsing_band;
+    use crate::ui::tests::van_helsing_shades;
 
     const AT: u64 = 1_699_999_000_000;
 
@@ -682,7 +683,8 @@ mod tests {
                 now: test_fs::now(),
             },
             cursor: None,
-            band: None,
+            shades: Shades::default(),
+            cursor_ground: Ground::Band,
         }
     }
 
@@ -893,7 +895,7 @@ mod tests {
         let mut edit = call("1", Kind::Write, Phase::Succeeded);
         edit.paths = at("src/main.rs");
         let store = folded(&[edit, denied()]);
-        let band = van_helsing_band();
+        let shades = van_helsing_shades();
 
         let terminal = draw_view(
             FeedView {
@@ -901,7 +903,8 @@ mod tests {
                     offset: 0,
                     cursor: 0,
                 }),
-                band: Some(&band),
+                shades,
+                cursor_ground: Ground::Band,
                 ..view(GlyphSet::Text, &store)
             },
             (48, 3),

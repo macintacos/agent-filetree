@@ -16,21 +16,22 @@ cursor row's colours are an exception, worked out from the ones the terminal rep
 terminal's default text colour.
 
 The user's `[theme.palette]` can replace a slot's colour. `SlotOverrides` holds the
-replacements. `App::band_for` applies them to the cursor band, and `ui::draw` applies them
-to everything else after every view has drawn, so tokens still name slots.
+replacements. `App::shades_for` applies them to the grounds and greys, and `ui::draw`
+applies them to everything else after every view has drawn, so tokens still name slots.
 
 - **Styles:** `ACCENT`, the one accent `Color`, and the `Style` consts that follow it
   through `BRANCH_DIRTY`. Each style names its role, such as `FOLDER`, `GHOST`, `MUTED`,
   `SEARCH_MATCH`, `DIFF_HUNK` and `GUARDED`.
 - **Search match:** `SEARCH_MATCH` is patched over the name's own style, so a match keeps
   its name's colours.
-- **Cursor band:** `CursorBand` holds a cursor row's background and text colours, worked
-  out from `TerminalColours`, the colours the terminal last reported. Its `style` returns
-  the whole style text of a given colour draws in there: the band as the background, the
-  text's own colour, stepped toward the terminal's text colour when it has too little
-  contrast on the band, and bold, never dim. `CURSOR_ROW`, reverse video, is the fallback
-  when the terminal's colours are unknown. The title row's hovered toggle draws on the
-  band too, with the same fallback.
+- **Grounds and greys:** `Shades` holds what the companion works out from
+  `TerminalColours`, the colours the terminal last reported. A `Ground` is what a row lies
+  on: `Band` under the cursor of a focused pane, and the fainter `Hover` under the pointer
+  and under the cursor of an unfocused one. An `Ink` is a grey that keeps one contrast on
+  every ground: `Rest` for names, `Quiet` for facts and `Faint` for shapes. Text in any
+  other colour steps toward the terminal's text colour until it reads on its ground.
+  `CURSOR_ROW`, reverse video, stands in for the band when the terminal's colours are
+  unknown, and an underline for the hover ground.
 - **Feed glyphs:** a feed line's kind glyph takes `WORKING` while its call runs, `ERROR`
   when the call failed or was denied, and otherwise the `badge_color` of the badge the
   call left. A call that left no badge, such as a search, takes the default text colour.

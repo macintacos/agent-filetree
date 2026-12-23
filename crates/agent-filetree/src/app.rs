@@ -69,7 +69,9 @@ use agent_filetree::pane_paste::PasteError;
 use agent_filetree::preview::PreviewDone;
 use agent_filetree::recent::{Ranking, RecentJob};
 use agent_filetree::search::Found;
-use agent_filetree::theme::{CursorBand, GlyphSet, Glyphs, SlotOverrides, TerminalColours, Theme};
+use agent_filetree::theme::{
+    GlyphSet, Glyphs, Ground, Shades, SlotOverrides, TerminalColours, Theme,
+};
 use agent_filetree::tree::{Fs, NodeId, Row, ScanDone, ScanJob, Tree};
 use agent_filetree::watch::Changes;
 use agent_filetree_core::Prompted;
@@ -136,8 +138,9 @@ pub struct App {
     glyphs: GlyphSet,
     /// The zone inspect's clock shows; UTC until main.rs reads the system's.
     time_zone: TimeZone,
-    /// `None` until the terminal reports its colours.
-    cursor_band: Option<CursorBand>,
+    /// The default until the terminal reports its colours.
+    shades: Shades,
+    pane_focus: PaneFocus,
     colour_reread: ColourReread,
     sections: Sections,
     launch: Option<Launch>,
@@ -184,6 +187,14 @@ enum ColourReread {
     Requested,
 }
 
+/// Whether keys reach the companion's pane or another one, such as the agent's.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum PaneFocus {
+    #[default]
+    Focused,
+    Unfocused,
+}
+
 /// The focused session and the directory its relative paths resolve against.
 #[derive(Debug)]
 struct Focused {
@@ -217,7 +228,8 @@ impl App {
             mouse: mouse::Mouse::default(),
             glyphs,
             time_zone: TimeZone::UTC,
-            cursor_band: None,
+            shades: Shades::default(),
+            pane_focus: PaneFocus::default(),
             colour_reread: ColourReread::default(),
             shimmer: shimmer::ShimmerState::new(sections.auto_collapse.enabled),
             sections,
@@ -299,13 +311,31 @@ impl App {
         self.time_zone = time_zone;
     }
 
-    /// What every cursor row and the hovered toggle draw on; `None` draws them in reverse video.
-    pub fn cursor_band(&self) -> Option<&CursorBand> {
-        self.cursor_band.as_ref()
+    /// The grounds and greys every view draws in.
+    pub fn shades(&self) -> Shades {
+        self.shades
     }
 
-    pub fn set_cursor_band(&mut self, cursor_band: Option<CursorBand>) {
-        self.cursor_band = cursor_band;
+    pub fn set_shades(&mut self, shades: Shades) {
+        self.shades = shades;
+    }
+
+    /// What a cursor's row lies on: the band while the pane has the focus, and otherwise the
+    /// fainter hover ground, so the cursor never outshines the agent's work.
+    pub fn cursor_ground(&self) -> Ground {
+        match self.pane_focus {
+            PaneFocus::Focused => Ground::Band,
+            PaneFocus::Unfocused => Ground::Hover,
+        }
+    }
+
+    /// Records where keys go, redrawing when that changed.
+    fn set_pane_focus(&mut self, pane_focus: PaneFocus) -> Flow {
+        if std::mem::replace(&mut self.pane_focus, pane_focus) == pane_focus {
+            Flow::Continue
+        } else {
+            Flow::Redraw
+        }
     }
 
     /// `[theme.palette]`, which recolours every drawn frame.
@@ -313,19 +343,19 @@ impl App {
         &self.sections.theme.palette
     }
 
-    /// The cursor band for a terminal that reports `colours`, under `[theme.palette]`.
-    pub fn band_for(&self, colours: &TerminalColours) -> CursorBand {
-        CursorBand::new(&self.slot_overrides().over(colours))
+    /// The grounds and greys for a terminal that reports `colours`, under `[theme.palette]`.
+    pub fn shades_for(&self, colours: &TerminalColours) -> Shades {
+        Shades::new(&self.slot_overrides().over(colours))
     }
 
-    /// Moves the cursor band to `colours`, redrawing only when that changes it.
+    /// Moves the grounds and greys to `colours`, redrawing only when that changes them.
     fn recolour(&mut self, colours: &TerminalColours) -> Flow {
-        let band = Some(self.band_for(colours));
-        if self.cursor_band == band {
+        let shades = self.shades_for(colours);
+        if self.shades == shades {
             return Flow::Continue;
         }
 
-        self.cursor_band = band;
+        self.shades = shades;
         Flow::Redraw
     }
 
@@ -607,8 +637,8 @@ pub enum Flow {
 }
 
 /// A key press clears the hovered toggle's tip and the notice, and goes to `flow_for_key`; losing
-/// focus clears the tip alone; gaining it requests the terminal's colours, once
-/// `App::reread_colours_on_focus` turned that on; a resize redraws, asking again for a shown diff
+/// focus clears the tip and dims the cursor; gaining it lights the cursor and requests the
+/// terminal's colours, once `App::reread_colours_on_focus` turned that on; a resize redraws, asking again for a shown diff
 /// its pager drew to the old width; anything else, mouse events included (the loop sends those
 /// to `flow_for_mouse`), is ignored.
 pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
@@ -620,10 +650,13 @@ pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
                 flow => flow,
             }
         }
-        Event::FocusLost => app.move_pointer(None),
+        Event::FocusLost => {
+            app.move_pointer(None);
+            app.set_pane_focus(PaneFocus::Unfocused)
+        }
         Event::FocusGained => {
             app.request_colours();
-            Flow::Continue
+            app.set_pane_focus(PaneFocus::Focused)
         }
         Event::Resize(..) => {
             app.refresh_diff();
@@ -710,8 +743,8 @@ pub fn actions() -> Vec<&'static Action> {
 /// changed folder that shows, redrawing only when a listing changed; the parent exiting or a
 /// signal quits; the followed session's news goes to `follow::followed`; a git read of the
 /// shown root stamps its statuses on the tree; a finished context send or clear, or a failed
-/// paste, updates the footer; the terminal's colours move the cursor band, redrawing only when
-/// it changed.
+/// paste, updates the footer; the terminal's colours move the grounds and greys, redrawing only
+/// when they changed.
 pub fn flow_for_event(app: &mut App, event: AppEvent, fs: &impl Fs) -> Flow {
     match event {
         AppEvent::Scanned(batch) => {
@@ -1935,7 +1968,7 @@ mod tests {
 
         let first = flow_for_event(&mut app, AppEvent::TerminalColours(colours), &fs);
         assert_eq!(first, Flow::Redraw);
-        assert_eq!(app.cursor_band(), Some(&CursorBand::new(&colours)));
+        assert_eq!(app.shades(), Shades::new(&colours));
 
         let again = flow_for_event(&mut app, AppEvent::TerminalColours(colours), &fs);
         assert_eq!(again, Flow::Continue);
@@ -1958,7 +1991,7 @@ mod tests {
             let flow = flow_for_event(&mut app, AppEvent::TerminalColours(colours), &fs);
 
             assert_eq!(flow, Flow::Redraw);
-            assert_eq!(app.cursor_band(), Some(&CursorBand::new(&overridden)));
+            assert_eq!(app.shades(), Shades::new(&overridden));
         }
     }
 
