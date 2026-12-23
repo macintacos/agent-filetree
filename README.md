@@ -38,6 +38,10 @@ Claude Code sessions; Claude Code needs its plugin.
 - Keeps a jump list of recent folders.
 - Under `gr`, lists each `file:line` the agent names in its replies, and opens the preview
   at the one you pick.
+- Reveals a file you name with `@` in a prompt, and
+  [puts the tree's cursor on it](docs/keys.md#naming-a-file-in-a-prompt).
+- Counts the files changed while the agent worked, in
+  [OpenCode's own sidebar](docs/keys.md#the-count-in-opencodes-sidebar).
 - Previews the file under the cursor, including inline images.
 - Opens a changed file or folder at its git diff, drawn by your own diff pager, such as
   delta.
@@ -327,12 +331,12 @@ session the row shows the connection to OpenCode and OpenCode's version, flagged
 while no session is open or its file doesn't exist yet. A run without `--pane` follows
 OpenCode only.
 
-`agent-filetree hook` records Claude Code's tool calls. It reads one Claude Code hook
-payload on stdin and appends what the tool call did to
-`$XDG_STATE_HOME/agent-filetree/claude/<session_id>.jsonl` (`~/.local/state` when
-`XDG_STATE_HOME` is unset). It always exits 0. On a `PreToolUse` call a guard covers, it
-prints Claude Code's permission decision, `deny` for an edit or `ask` for a Bash command;
-otherwise it prints nothing. It also records where each turn ends, on `Stop` and
+`agent-filetree hook` records Claude Code's tool calls, and the files your prompts and its
+replies name. It reads one Claude Code hook payload on stdin and appends what the tool
+call did to `$XDG_STATE_HOME/agent-filetree/claude/<session_id>.jsonl` (`~/.local/state`
+when `XDG_STATE_HOME` is unset). It always exits 0. On a `PreToolUse` call a guard covers,
+it prints Claude Code's permission decision, `deny` for an edit or `ask` for a Bash
+command; otherwise it prints nothing. It also records where each turn ends, on `Stop` and
 `UserPromptSubmit`, so a call Claude Code refused or the user interrupted stops reading as
 running at the end of its turn; it prints nothing for those events. On `UserPromptSubmit`
 it also records the paths your prompt names with `@` that exist, and nothing else of the
@@ -499,7 +503,7 @@ position = "below"
 - [`branch_row.upstream`](docs/config.md#config-keys) (default `false`): name the branch's
   upstream, such as `origin/main`, on the branch row.
 - [`palette.spacing`](docs/config.md#config-keys) (default `false`): draw a blank row
-  above and below the filter or query line of the `?`, `g/`, `zi` and `go` palettes.
+  above and below the filter or query line of the `?`, `g/`, `zi`, `go` and `gr` palettes.
 - [`preview.position`](docs/config.md#config-keys) (default `"auto"`): put the preview
   beside the tree or below it.
 - [`preview.diff_groups`](docs/config.md#config-keys) (default `"off"`): list a folder's

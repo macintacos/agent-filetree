@@ -113,7 +113,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use agent_filetree::follow::Followed;
-    use agent_filetree::recent::{Place, Ranking};
+    use agent_filetree::recent::{Place, PlaceKind, Ranking};
     use agent_filetree::theme::GlyphSet;
     use agent_filetree_core::{Activity, Kind, Phase, Reference, Replied};
     use ratatui::Terminal;
@@ -135,7 +135,7 @@ mod tests {
             .iter()
             .map(|label| Place {
                 path: PathBuf::from(label.replace('~', "/home")),
-                line: None,
+                kind: PlaceKind::Folder,
                 label: (*label).to_owned(),
             })
             .collect();

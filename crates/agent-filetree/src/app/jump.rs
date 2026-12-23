@@ -6,7 +6,7 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
 use agent_filetree::keymap::Action;
-use agent_filetree::recent::{Place, Ranking, RecentJob};
+use agent_filetree::recent::{Place, PlaceKind, Ranking, RecentJob};
 use agent_filetree::tree::Fs;
 use agent_filetree_core::Reference;
 use crossterm::event::KeyEvent;
@@ -143,7 +143,7 @@ impl App {
                 let shown = relative.as_deref().unwrap_or(path);
                 Place {
                     path: path.clone(),
-                    line: Some(*line),
+                    kind: PlaceKind::Line(*line),
                     label: format!("{}:{line}", shown.display()),
                 }
             })
@@ -161,7 +161,7 @@ impl App {
             .into_iter()
             .map(|path| Place {
                 path: path.to_path_buf(),
-                line: None,
+                kind: PlaceKind::File,
                 label: path.display().to_string(),
             })
             .collect()
@@ -206,15 +206,14 @@ pub(super) fn type_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
             let Some(place) = jump.matching().nth(jump.cursor()) else {
                 return Flow::Continue;
             };
-            let (path, line) = (place.path.clone(), place.line);
-            let is_file = matches!(jump.offer, Offer::OutsideFiles(_));
+            let (path, kind) = (place.path.clone(), place.kind);
             app.jump = None;
-            if let Some(line) = line {
-                pick_reference(app, path, line, fs);
-            } else if is_file {
-                pick_file(app, &path, fs);
-            } else {
-                pick_folder(app, path, fs);
+            match kind {
+                PlaceKind::Folder => pick_folder(app, path, fs),
+                PlaceKind::File => {
+                    pick_file(app, &path, fs);
+                }
+                PlaceKind::Line(line) => pick_reference(app, path, line, fs),
             }
             return Flow::Redraw;
         }
@@ -257,8 +256,8 @@ fn pick_file(app: &mut App, file: &Path, fs: &impl Fs) -> bool {
 }
 
 /// Shows `file` in the preview at `line` with the tree's cursor on it and the keys in the tree,
-/// re-rooting at its folder when it is outside the root. A file under the root that is gone
-/// changes nothing.
+/// re-rooting at its folder when it is outside the root. For a file under the root that is gone,
+/// the cursor and the preview stay, but the folders above it may open.
 fn pick_reference(app: &mut App, file: PathBuf, line: NonZeroUsize, fs: &impl Fs) {
     match app.open_at(&file, line, fs) {
         Ok(true) => {
@@ -307,18 +306,26 @@ mod tests {
     use crate::app::{AppEvent, Notice, Region, flow_for_event};
     use crate::test_fs::{self, MemFs, ROOT};
 
-    fn place(path: &str) -> Place {
+    fn place(path: &str, kind: PlaceKind) -> Place {
         Place {
             path: PathBuf::from(path),
-            line: None,
+            kind,
             label: path.to_owned(),
         }
+    }
+
+    fn folder(path: &str) -> Place {
+        place(path, PlaceKind::Folder)
+    }
+
+    fn outside_file(path: &str) -> Place {
+        place(path, PlaceKind::File)
     }
 
     fn rank_for(app: &mut App, root: &Path, paths: &[&str]) {
         let ranking = Ranking {
             root: root.to_path_buf(),
-            folders: paths.iter().copied().map(place).collect(),
+            folders: paths.iter().copied().map(folder).collect(),
         };
         flow_for_event(app, AppEvent::Ranked(ranking), &test_fs::fixture_fs());
     }
@@ -358,7 +365,7 @@ mod tests {
 
         assert_eq!(
             app.jump().unwrap().offer(),
-            &Offer::RecentFolders(vec![place(CRATES), place(OTHER)])
+            &Offer::RecentFolders(vec![folder(CRATES), folder(OTHER)])
         );
     }
 
@@ -395,7 +402,7 @@ mod tests {
         let jump = app.jump().unwrap();
         assert_eq!(
             jump.offer(),
-            &Offer::RecentFolders(vec![place(CRATES), place(OTHER)])
+            &Offer::RecentFolders(vec![folder(CRATES), folder(OTHER)])
         );
         assert_eq!(jump.cursor(), 1);
     }
@@ -608,7 +615,7 @@ mod tests {
         assert_eq!(flow, Flow::Redraw);
         assert_eq!(
             app.jump().unwrap().offer(),
-            &Offer::OutsideFiles(vec![place(DRAFT), place(NOTES)])
+            &Offer::OutsideFiles(vec![outside_file(DRAFT), outside_file(NOTES)])
         );
         assert_eq!(app.take_recent_jobs(), []);
     }
@@ -624,7 +631,7 @@ mod tests {
         feed(&mut app, "go", &fs);
         assert_eq!(
             app.jump().unwrap().offer(),
-            &Offer::OutsideFiles(vec![place(real)])
+            &Offer::OutsideFiles(vec![outside_file(real)])
         );
 
         feed(&mut app, "<CR>", &fs);
@@ -803,6 +810,26 @@ mod tests {
 
         assert!(app.jump().is_none());
         assert_eq!(app.root(), Path::new(ROOT));
+        assert_eq!(cursor_path(&app), cursor);
+        assert!(!app.is_preview_visible());
+    }
+
+    #[test]
+    fn enter_on_a_reference_to_a_file_gone_from_a_closed_folder_shows_what_the_folder_holds() {
+        let fs = test_fs::fixture_fs();
+        let gone = format!("{ROOT}/docs/gone.md");
+        let mut app = app_told(&[(&gone, 3)], &fs);
+        feed(&mut app, "G", &fs);
+        let cursor = cursor_path(&app);
+
+        feed(&mut app, "gr<CR>", &fs);
+
+        let config = Path::new(ROOT).join("docs/config.md");
+        assert!(
+            app.rows()
+                .iter()
+                .any(|row| app.tree().path(row.id) == config)
+        );
         assert_eq!(cursor_path(&app), cursor);
         assert!(!app.is_preview_visible());
     }

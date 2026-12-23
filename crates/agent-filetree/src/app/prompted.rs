@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime};
 use agent_filetree::tree::Fs;
 use agent_filetree_core::Prompted;
 
-use super::shimmer::touch_age;
+use super::shimmer::age_at;
 use super::{App, Flow, Region};
 
 /// How old a prompt may be and still move the cursor. Attaching to a Claude Code session reads
@@ -19,12 +19,7 @@ impl App {
             return Flow::Continue;
         }
 
-        self.prompted = self
-            .prompted
-            .take()
-            .into_iter()
-            .chain(prompts)
-            .max_by_key(|prompted| prompted.at);
+        self.prompted = prompts.into_iter().max_by_key(|prompted| prompted.at);
 
         Flow::Redraw
     }
@@ -36,8 +31,8 @@ impl App {
         let Some(prompted) = self.prompted.take() else {
             return;
         };
-        let is_fresh = touch_age(prompted.at, now) <= FRESH_FOR;
-        if !is_fresh || !self.hands_off_in(now).is_zero() || self.is_tree_without_keys() {
+        let is_fresh = age_at(prompted.at, now) <= FRESH_FOR;
+        if !is_fresh || self.hands_on(now) || self.is_tree_without_keys() {
             return;
         }
 
@@ -59,7 +54,9 @@ impl App {
         }
     }
 
-    /// Whether a palette, the search prompt, the feed or the preview has the keys.
+    /// Whether a palette, the search prompt, the feed or the preview has the keys. Unlike
+    /// `is_tree_held`, which guards a re-root, it lets a reveal through while the preview only
+    /// shows or a submitted search is active, because a reveal loses neither.
     fn is_tree_without_keys(&self) -> bool {
         self.is_palette_open()
             || self.search.prompt().is_open()
@@ -156,13 +153,26 @@ mod tests {
 
     #[test]
     fn the_newest_prompt_wins_whatever_order_they_arrive_in() {
-        let mut app = following();
+        let newest = Prompted {
+            at: NOW_MS,
+            paths: vec![under_root("docs/config.md")],
+        };
+        let older = Prompted {
+            at: NOW_MS - 1,
+            paths: vec![under_root("README.md")],
+        };
+        for prompts in [[newest.clone(), older.clone()], [older, newest]] {
+            let mut app = following();
 
-        prompt(&mut app, "ses_a", NOW_MS, &[under_root("docs/config.md")]);
-        prompt(&mut app, "ses_a", NOW_MS - 1, &[under_root("README.md")]);
-        advance(&mut app);
+            let batch = Followed::Prompts {
+                root: "ses_a".into(),
+                prompts: prompts.to_vec(),
+            };
+            flow_for_event(&mut app, AppEvent::Followed(batch), &test_fs::fixture_fs());
+            advance(&mut app);
 
-        assert_eq!(cursor_path(&app), under_root("docs/config.md"));
+            assert_eq!(cursor_path(&app), under_root("docs/config.md"));
+        }
     }
 
     #[test]

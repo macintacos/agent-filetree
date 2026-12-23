@@ -31,9 +31,17 @@ pub enum RecentJob {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Place {
     pub path: PathBuf,
-    /// The line of the file to go to, for a reference.
-    pub line: Option<NonZeroUsize>,
+    pub kind: PlaceKind,
     pub label: String,
+}
+
+/// What a [`Place`]'s path names, which decides what picking it does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlaceKind {
+    Folder,
+    File,
+    /// A file, to open at this line.
+    Line(NonZeroUsize),
 }
 
 /// The folders ranked for a [`RecentJob::Rank`], with that job's `root` as it gave it.
@@ -133,7 +141,7 @@ fn rank(sources: &Sources, root: &Path) -> Vec<Place> {
         .map(|path| Place {
             label: label(&path, sources.home.as_deref()),
             path,
-            line: None,
+            kind: PlaceKind::Folder,
         })
         .collect()
 }

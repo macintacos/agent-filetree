@@ -13,11 +13,29 @@ export function claimSummary(ctx: Plugin.Context): () => void {
     initial: { files: {} },
   });
   const asked = new Set<string>();
+  const failed = new Set<string>();
+  const controller = new AbortController();
+  const { signal } = controller;
+  let warned = false;
 
   const add = (sessionID: string, files: readonly string[] = []) => {
-    if (files.length === 0) return;
+    const known = touched.files[sessionID] ?? [];
+    const all = new Set([...known, ...files]);
+    if (all.size === known.length) return;
+
     setTouched((draft) => {
-      draft.files[sessionID] = [...new Set([...(draft.files[sessionID] ?? []), ...files])];
+      draft.files[sessionID] = [...all];
+    });
+  };
+
+  const warnOnce = (error: unknown) => {
+    if (warned) return;
+    warned = true;
+
+    const detail = error instanceof Error ? error.message : String(error);
+    ctx.ui.toast.show({
+      message: `Couldn't read the session's earlier file changes, so the sidebar's count may be low: ${detail}`,
+      variant: "warning",
     });
   };
 
@@ -31,28 +49,49 @@ export function claimSummary(ctx: Plugin.Context): () => void {
       do {
         const page = await ctx.client.message.list(
           cursor ? { sessionID, ...PAGE, cursor } : { sessionID, ...PAGE, order: "desc" },
+          { signal },
         );
-        for (const message of page.data) {
-          if (message.type === "assistant") add(sessionID, message.snapshot?.files);
-        }
+        if (signal.aborted) return;
+
+        add(
+          sessionID,
+          page.data.flatMap((message) =>
+            message.type === "assistant" ? (message.snapshot?.files ?? []) : [],
+          ),
+        );
         cursor = page.data.length > 0 ? page.cursor.next : undefined;
       } while (cursor);
-    } catch {
-      // The live count stands, and the next count asks again.
-      asked.delete(sessionID);
+    } catch (error) {
+      if (signal.aborted) return;
+      failed.add(sessionID);
+      warnOnce(error);
     }
   };
 
-  const countFor = (sessionID: string) => {
-    const family = ctx.data.session.family(sessionID);
-    for (const id of family) void loadHistory(id);
-    return new Set(family.flatMap((id) => touched.files[id] ?? [])).size;
+  const loadFamily = (sessionID: string) => {
+    for (const id of ctx.data.session.family(sessionID)) void loadHistory(id);
+  };
+
+  const countFor = (sessionID: string) =>
+    new Set(ctx.data.session.family(sessionID).flatMap((id) => touched.files[id] ?? [])).size;
+
+  // Only a step retries a failed read, so a server that keeps failing is never asked in a loop.
+  const onStep = ({ data }: { data: { sessionID: string; files?: readonly string[] } }) => {
+    add(data.sessionID, data.files);
+
+    const retries = [...failed];
+    failed.clear();
+    for (const id of retries) {
+      asked.delete(id);
+      void loadHistory(id);
+    }
   };
 
   const undos = [
     ctx.ui.slot({
       append: "sidebar.content",
       render: (input) => {
+        effect(() => loadFamily(input.sessionID));
         const count = createMemo(() => countFor(input.sessionID));
         return createComponent(Show, {
           keyed: true,
@@ -66,8 +105,9 @@ export function claimSummary(ctx: Plugin.Context): () => void {
         });
       },
     }),
-    ctx.data.on("session.step.ended", ({ data }) => add(data.sessionID, data.files)),
-    ctx.data.on("session.step.failed", ({ data }) => add(data.sessionID, data.files)),
+    ctx.data.on("session.step.ended", onStep),
+    ctx.data.on("session.step.failed", onStep),
+    () => controller.abort(),
   ];
   return () => {
     for (const undo of undos) undo();

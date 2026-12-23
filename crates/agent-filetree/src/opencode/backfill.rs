@@ -97,7 +97,7 @@ impl Message {
                 Some(Reply {
                     session: session.to_owned(),
                     at,
-                    text: content["text"].as_str()?.to_owned(),
+                    text: content["text"].as_str()?.to_owned().into(),
                 })
             })
     }
@@ -146,7 +146,8 @@ struct Part {
     part: ToolPart,
 }
 
-/// The family's newest tool parts as they are collected, session by session.
+/// The family's newest tool parts and its root's replies, as they are collected, session by
+/// session.
 #[derive(Default)]
 struct Collected {
     parts: Vec<Part>,
@@ -191,6 +192,9 @@ pub async fn fetch_backfill(
 
     // ponytail: trimmed after each session, so at most about 2 × cap parts plus one page are
     // held, each with its tool output; strip outputs the adapter doesn't read if memory matters.
+    // The root's reply texts are held too, from every page read and outside the cap, and `replied`
+    // looks up as many as 100 paths in each before the Backfill returns; keep only the newest few
+    // hundred replies if a slow disk delays the feed.
     let mut collected = Collected::default();
     for (index, session) in sessions.iter().enumerate() {
         session_parts(client, (index, &session.id), cap, &mut collected).await?;

@@ -519,6 +519,48 @@ fn a_failed_turns_and_a_subagents_reply_record_no_lines() {
 }
 
 #[test]
+fn a_prompt_or_reply_of_the_wrong_shape_keeps_the_turn_end() {
+    let project = prompt_project();
+
+    for (event, fields) in [
+        (
+            "Stop",
+            json!({ "last_assistant_message": [{ "type": "text", "text": "real.rs:12" }] }),
+        ),
+        (
+            "UserPromptSubmit",
+            json!({ "prompt": { "text": "read @real.rs" } }),
+        ),
+    ] {
+        let written = text_written(project.path(), event, &fields);
+
+        assert_eq!(
+            lines(&written).collect::<Vec<_>>(),
+            [json!({ "turnEndedAt": 42 })],
+            "{event}"
+        );
+    }
+}
+
+#[test]
+fn formatting_a_payload_hides_the_prompt_and_the_reply() {
+    let payload: Payload = serde_json::from_value(json!({
+        "hook_event_name": "Stop",
+        "session_id": "s1",
+        "cwd": "/work",
+        "prompt": "hunter2",
+        "last_assistant_message": "swordfish",
+    }))
+    .unwrap();
+
+    let formatted = format!("{payload:?}");
+
+    for text in ["hunter2", "swordfish"] {
+        assert!(!formatted.contains(text), "{formatted}");
+    }
+}
+
+#[test]
 fn a_tool_event_appends_no_turn_end() {
     let state = tempfile::tempdir().unwrap();
     let payload = post("Read", json!({ "file_path": "/work/a.rs" }), json!({}));

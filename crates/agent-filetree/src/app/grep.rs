@@ -230,7 +230,8 @@ impl App {
     }
 
     /// Reveals the hit under the list's cursor in the tree, shows it in the preview at its line
-    /// and closes the palette; a hit the tree cannot reveal changes nothing.
+    /// and closes the palette. For a hit the tree cannot reveal, the palette, the cursor and the
+    /// preview stay, but the folders above the file may open.
     fn open_hit(&mut self, fs: &impl Fs) -> Flow {
         let Some(list) = &self.grep.list else {
             return Flow::Continue;
@@ -241,17 +242,14 @@ impl App {
         let (path, line) = (hit.path.clone(), hit.line);
 
         match self.open_at(&path, line, fs) {
-            Ok(true) => {}
+            Ok(true) => self.clear_grep(),
             Ok(false) => {
                 tracing::warn!(path = %path.display(), "a hit is not in the tree");
-                return Flow::Continue;
             }
             Err(error) => {
                 tracing::warn!(path = %path.display(), %error, "listing a folder failed");
-                return Flow::Continue;
             }
         }
-        self.clear_grep();
 
         Flow::Redraw
     }
@@ -259,6 +257,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use std::io;
     use std::num::NonZeroUsize;
     use std::sync::Arc;
 
@@ -269,7 +268,7 @@ mod tests {
 
     use super::*;
     use crate::app::preview::tests::launched_edit;
-    use crate::app::tests::{app, feed, relative_cursor_path, summary};
+    use crate::app::tests::{FailingFs, app, feed, relative_cursor_path, summary};
     use crate::app::{AppEvent, Notice, flow_for_event};
     use crate::test_fs::{self, ROOT};
 
@@ -531,9 +530,43 @@ mod tests {
 
         let flow = feed(&mut app, "<CR>", &fs);
 
-        assert_eq!(flow, Flow::Continue);
+        assert_eq!(flow, Flow::Redraw);
         assert!(app.grep().is_list_open());
         assert!(!app.is_preview_visible());
+    }
+
+    #[test]
+    fn a_hit_the_tree_cannot_reveal_shows_what_the_folders_above_it_hold() {
+        let fs = test_fs::fixture_fs();
+        let failing = FailingFs {
+            fs: &fs,
+            failing: &Path::new(ROOT).join("crates/core"),
+            error: io::ErrorKind::PermissionDenied,
+        };
+        // A file gone from a closed folder, then a folder that cannot be listed.
+        for (path, sibling) in [
+            ("docs/gone.md", "docs/config.md"),
+            ("crates/core/lib.rs", "crates/Cargo.toml"),
+        ] {
+            let mut app = app();
+            feed(&mut app, "zMGg/config<CR>", &fs);
+            let cursor = relative_cursor_path(&app);
+            let job = app.take_grep_job().unwrap();
+            inject(&mut app, &job, vec![hit(path, 1)]);
+
+            let flow = feed(&mut app, "<CR>", &failing);
+
+            assert_eq!(flow, Flow::Redraw, "{path}");
+            let sibling = Path::new(ROOT).join(sibling);
+            assert!(
+                app.rows()
+                    .iter()
+                    .any(|row| app.tree().path(row.id) == sibling),
+                "{path}"
+            );
+            assert_eq!(relative_cursor_path(&app), cursor, "{path}");
+            assert!(!app.is_preview_visible(), "{path}");
+        }
     }
 
     #[test]

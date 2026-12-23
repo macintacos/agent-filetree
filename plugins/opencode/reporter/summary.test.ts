@@ -15,6 +15,7 @@ type Page = {
   cursor: { next?: string | null };
 };
 type ListInput = Parameters<Plugin.Context["client"]["message"]["list"]>[0];
+type ListOptions = Parameters<Plugin.Context["client"]["message"]["list"]>[1];
 
 const MUTED = "#808080";
 const FAMILY = ["ses_root", "ses_child"];
@@ -30,11 +31,13 @@ const pageOf = (files: string[], next: string | null = null): Page => ({
 });
 
 /** A TUI plugin context whose memory is a Solid store, as OpenCode's is. */
-function fakeContext(list: (input: ListInput) => Promise<Page> = async () => emptyPage) {
+function fakeContext(
+  list: (input: ListInput, options: ListOptions) => Promise<Page> = async () => emptyPage,
+) {
   const claims = new Set<Claim>();
   const listeners = new Map<string, Set<(event: StepEvent) => void>>();
   const requests: ListInput[] = [];
-  const toasts: { message: string }[] = [];
+  const toasts: { message: string; variant?: string }[] = [];
   const memories = new Map<string, unknown>();
 
   const ctx = {
@@ -42,9 +45,9 @@ function fakeContext(list: (input: ListInput) => Promise<Page> = async () => emp
     theme: { text: { muted: MUTED } },
     client: {
       message: {
-        list: (input: ListInput) => {
+        list: (input: ListInput, options: ListOptions) => {
           requests.push(input);
-          return list(input);
+          return list(input, options);
         },
       },
     },
@@ -203,21 +206,85 @@ describe("claimSummary", () => {
     });
   });
 
-  test("keeps the live count when the history fails, and asks again on the next change", async () => {
-    let failing = true;
-    const { ctx, claims, emit } = fakeContext(async ({ sessionID }) => {
-      if (failing) throw new Error("connection refused");
-      return sessionID === "ses_root" ? pageOf(["old.rs"]) : emptyPage;
+  test.each(["session.step.ended", "session.step.failed"])(
+    "keeps the live count when the history fails, and reads it again on %s",
+    async (type) => {
+      let failing = true;
+      const { ctx, claims, requests, emit } = fakeContext(async ({ sessionID }) => {
+        if (failing) throw new Error("connection refused");
+        return sessionID === "ses_root" ? pageOf(["old.rs"]) : emptyPage;
+      });
+      claimSummary(ctx);
+      emit("session.step.ended", { sessionID: "ses_root", files: ["a.rs"] });
+      const { rows } = await sidebar(claims);
+      expect(await rows()).toEqual(showing("1 file touched"));
+
+      failing = false;
+      emit(type, { sessionID: "ses_root" });
+      await rows();
+      expect(await rows()).toEqual(showing("2 files touched"));
+
+      emit(type, { sessionID: "ses_root" });
+      await rows();
+      expect(requests).toHaveLength(4);
+    },
+  );
+
+  test("waits for a step event before it reads a failed history again", async () => {
+    const { ctx, claims, requests } = fakeContext(async ({ sessionID, cursor }) => {
+      // Uneven answers: one session's page lands after the other's failure.
+      await Bun.sleep(cursor ? 1 : sessionID === "ses_child" ? 30 : 10);
+      if (cursor) throw new Error("connection refused");
+      return pageOf([`${sessionID}.rs`], "page-2");
     });
     claimSummary(ctx);
-    emit("session.step.ended", { sessionID: "ses_root", files: ["a.rs"] });
     const { rows } = await sidebar(claims);
-    expect(await rows()).toEqual(showing("1 file touched"));
+    await Bun.sleep(150);
 
-    failing = false;
-    emit("session.step.ended", { sessionID: "ses_root", files: ["b.rs"] });
+    expect(await rows()).toEqual(showing("2 files touched"));
+    expect(requests).toHaveLength(4);
+  });
+
+  test("warns once, however many history reads fail", async () => {
+    const { ctx, claims, requests, toasts, emit } = fakeContext(async () => {
+      throw new Error("connection refused");
+    });
+    claimSummary(ctx);
+    const { rows } = await sidebar(claims);
     await rows();
-    expect(await rows()).toEqual(showing("3 files touched"));
+    emit("session.step.ended", { sessionID: "ses_root" });
+    await rows();
+
+    expect(requests).toHaveLength(4);
+    expect(toasts).toEqual([
+      { message: expect.stringContaining("connection refused"), variant: "warning" },
+    ]);
+  });
+
+  test("its undo function cancels the history reads in progress", async () => {
+    const cancelled: string[] = [];
+    const root = Promise.withResolvers<Page>();
+    const child = Promise.withResolvers<Page>();
+    const { ctx, claims, requests, toasts } = fakeContext(
+      async ({ sessionID, cursor }, options) => {
+        if (cursor) return emptyPage;
+        options?.signal?.addEventListener("abort", () => {
+          cancelled.push(sessionID);
+          // The root's page is already on its way, so it arrives despite the abort.
+          if (sessionID === "ses_child") child.reject(options.signal?.reason);
+        });
+        return sessionID === "ses_root" ? root.promise : child.promise;
+      },
+    );
+    const undo = claimSummary(ctx);
+    const { rows } = await sidebar(claims);
+    undo();
+    root.resolve(pageOf(["a.rs"], "page-2"));
+
+    expect(await rows()).toEqual(showingNothing);
+    expect(cancelled.toSorted()).toEqual(["ses_child", "ses_root"]);
+    expect(requests).toHaveLength(2);
+    expect(toasts).toEqual([]);
   });
 
   test("its undo function frees the slot and stops listening", () => {
@@ -230,9 +297,12 @@ describe("claimSummary", () => {
 });
 
 describe("the reporter's setup", () => {
-  /** Runs `setup` with `REX_BLOCK` set to `pane` and a scratch state directory, which it returns. */
-  async function setUp(ctx: Plugin.Context, pane: string | undefined) {
-    const state = mkdtempSync(join(tmpdir(), "aft-"));
+  /** Runs `setup` with `REX_BLOCK` set to `pane` and `state`, a scratch directory unless given, as the state directory. */
+  async function setUp(
+    ctx: Plugin.Context,
+    pane: string | undefined,
+    state = mkdtempSync(join(tmpdir(), "aft-")),
+  ) {
     const before = { REX_BLOCK: process.env.REX_BLOCK, XDG_STATE_HOME: process.env.XDG_STATE_HOME };
     const setEnv = (values: Record<string, string | undefined>) => {
       for (const [name, value] of Object.entries(values)) {
@@ -263,6 +333,13 @@ describe("the reporter's setup", () => {
     const { undo } = await setUp(ctx, "block:1");
     expect(claims.size).toBe(1);
     await undo?.();
+    expect([claims.size, listenerCount()]).toEqual([0, 0]);
+  });
+
+  test("claims nothing when the Focus channel can't open", async () => {
+    const { ctx, claims, listenerCount } = fakeContext();
+    const tooLongForASocket = join(tmpdir(), "x".repeat(104));
+    await expect(setUp(ctx, "block:1", tooLongForASocket)).rejects.toThrow("too long");
     expect([claims.size, listenerCount()]).toEqual([0, 0]);
   });
 

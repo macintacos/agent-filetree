@@ -286,7 +286,8 @@ CLAUDE_CONFIG_DIR="$config" mise run try tui -t claude
 
 Its mod writes the pane's Focus to the same state file the reporter does,
 `${XDG_STATE_HOME:-$HOME/.local/state}/agent-filetree/block_<uuid>.json`, on every session
-start, switch and end; the hook appends tool calls to
+start, switch and end; the hook appends tool calls, turn ends, and the files prompts and
+replies name to
 `${XDG_STATE_HOME:-$HOME/.local/state}/agent-filetree/claude/<session_id>.jsonl`.
 
 ## Fixtures

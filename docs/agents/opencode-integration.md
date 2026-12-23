@@ -50,13 +50,16 @@ These rules govern the OpenCode adapter in the Rust crates, the reporter plugin 
   `data.item.payload.text`, and the time is the event's `created`. OpenCode's own `@`
   completion leaves a path with spaces unquoted, so take such a path from
   `payload.files[].mention.text`; `files` and `mention` may each be missing.
-- **Never log or keep a prompt.** Its text is the user's, and each `files[]` entry's
-  `data` is a file's content. Copy out only the text and the mentions, and pass on only
-  paths that exist.
+- **Never log a prompt, or keep it past its lookup.** The one exception is the newest
+  prompt to a session that isn't the root yet, which the follower holds in memory until
+  that session's Focus arrives. A prompt's text is the user's, and each `files[]` entry's
+  `data` is a file's content. Copy out only the text and the mentions, hold them in
+  `mentions::Unlogged`, whose `Debug` hides the text, and pass on only paths that exist.
 - **Read replies from `session.text.ended`.** Its `data.text` is a finished stretch of a
   reply; `session.text.delta` carries pieces that can split a path.
 - **Never log or keep a reply's text**, from `session.text.ended` or from the Backfill's
-  message pages. Pass on only each `file:line` whose file exists.
+  message pages. Hold it in `mentions::Unlogged` until its lookup, and pass on only each
+  `file:line` whose file exists.
 - **Re-root on `session.moved`, unless the user picked a root.** A moved session reports
   its new directory in this event.
 - **Rediscover on every reconnect.** The service's port and password change when it
@@ -72,8 +75,8 @@ These rules govern the OpenCode adapter in the Rust crates, the reporter plugin 
 
 ## Backfill
 
-`opencode::fetch_backfill` loads a session family's earlier calls; `BackfillGate` folds
-them before live events.
+`opencode::fetch_backfill` loads a session family's earlier calls and the lines its root's
+earlier replies named; `BackfillGate` folds the calls before live events.
 
 - **Use the session routes.** All take Basic auth; times are epoch-ms numbers. The message
   routes are experimental in 2.4.5.
@@ -168,9 +171,10 @@ them before live events.
 - **Draw in OpenCode's UI through a slot.**
   `ctx.ui.slot({ append: "sidebar.content", … })` adds to the sidebar and returns its
   remove function. `render` runs once, so read its input and any `ctx.storage.memory`
-  store inside a memo or an inserted function, which rerun when those change. The sidebar
-  puts a gap between its children, so return no element when there is nothing to show; an
-  empty box leaves a blank row.
+  store inside a memo or an inserted function, which rerun when those change. Never start
+  a request or write a store from a memo, because a store write reruns it; use an effect.
+  The sidebar puts a gap between its children, so return no element when there is nothing
+  to show; an empty box leaves a blank row.
 - **Draw from a `.ts` file, not `.tsx`.** Write elements with `createElement` and
   `insert`, because the docs gate and the `pre-push` hook don't match `.tsx`.
 - **At run time, import only packages the plugin loader supplies.** A user's install has

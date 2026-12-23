@@ -14,12 +14,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use agent_filetree_core::{Activity, SessionLine};
 use anyhow::Context;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 
 use super::{Opened, SessionId};
 use crate::git_status::GitRunner;
 use crate::guards::decide::{Decision, Effect};
+use crate::mentions::Unlogged;
 
 /// The fields of a Claude Code hook payload the handlers read; the rest are ignored.
 #[derive(Debug, Clone, Deserialize)]
@@ -38,15 +39,25 @@ pub struct Payload {
     pub tool_response: Value,
     /// The failure; `PostToolUseFailure` only.
     pub error: Option<String>,
-    /// What the user sent; `UserPromptSubmit` only. Never record or log it.
-    pub prompt: Option<String>,
-    /// The turn's final message on `Stop`, or an API error on `StopFailure`. Never record or log
-    /// it.
-    pub last_assistant_message: Option<String>,
+    /// What the user sent; `UserPromptSubmit` only. Never record it.
+    #[serde(default, deserialize_with = "text_if_string")]
+    pub prompt: Option<Unlogged>,
+    /// The turn's final message on `Stop`, or an API error on `StopFailure`. Never record it.
+    #[serde(default, deserialize_with = "text_if_string")]
+    pub last_assistant_message: Option<Unlogged>,
     /// Set only on a subagent's calls, which share the root's `session_id`.
     pub agent_id: Option<String>,
     /// Set only on a subagent's calls, which share the root's `session_id`.
     pub agent_type: Option<String>,
+}
+
+/// Reads any value but a string as absent, so one of another shape doesn't fail the payload and
+/// lose its turn end.
+fn text_if_string<'de, D: Deserializer<'de>>(value: D) -> Result<Option<Unlogged>, D::Error> {
+    Ok(match Value::deserialize(value)? {
+        Value::String(text) => Some(text.into()),
+        _ => None,
+    })
 }
 
 /// One event's mapping, registered by the module that owns the event.
@@ -115,7 +126,8 @@ const GATES: &[&[Gate]] = &[guard::GATES];
 /// Parses `input` as a hook payload, asks its event's gates for a decision, and appends the
 /// Activity (then the gate's, then the turn end a `Stop` or `UserPromptSubmit` marks, then the
 /// files a prompt or the lines a final message names) to its session's file under
-/// `env.state_home`, pruning stale files on creating one. The decision is returned even when the append fails.
+/// `env.state_home`, pruning stale files on creating one. The decision is returned even when the
+/// append fails.
 #[must_use]
 pub fn handle(input: &[u8], env: &Env) -> Handled {
     let payload: Payload = match serde_json::from_slice(input).context("reading the hook payload") {

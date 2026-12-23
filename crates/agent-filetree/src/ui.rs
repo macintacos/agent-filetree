@@ -657,7 +657,7 @@ mod tests {
     use agent_filetree::grep::{Grepped, Hit, Hits, LIMIT, Progress, Tool};
     use agent_filetree::keymap::KeySequence;
     use agent_filetree::preview::PreviewPosition;
-    use agent_filetree::recent::{Place, Ranking};
+    use agent_filetree::recent::{Place, PlaceKind, Ranking};
     use agent_filetree::theme::{CursorBand, GlyphSet, TerminalColours};
     use agent_filetree::tree::{SortOrder, Tree};
     use agent_filetree_core::{Activity, GitAction, Kind, Phase};
@@ -2087,7 +2087,7 @@ mod tests {
             folders: (0..10)
                 .map(|n| Place {
                     path: PathBuf::from(format!("/work/{n}")),
-                    line: None,
+                    kind: PlaceKind::Folder,
                     label: format!("/work/{n}"),
                 })
                 .collect(),

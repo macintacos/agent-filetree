@@ -249,26 +249,14 @@ impl Tail {
         }
         self.offset = chunk.from + chunk.bytes.len() as u64;
 
-        let Split {
-            activity: mut batch,
-            turn_ends,
-            prompts,
-            replies,
-        } = split(complete_lines(&mut self.partial, &chunk.bytes));
-        let mut truncated = false;
+        let mut gained = split(complete_lines(&mut self.partial, &chunk.bytes));
         if !self.attached && !chunk.bytes.is_empty() {
             self.attached = true;
-            (batch, truncated) = newest_calls(batch, cap);
+            (gained.batch, gained.truncated) = newest_calls(gained.batch, cap);
         }
-        batch.sort_by_key(|activity| activity.at);
+        gained.batch.sort_by_key(|activity| activity.at);
 
-        Gained {
-            batch,
-            turn_ends,
-            prompts,
-            replies,
-            truncated,
-        }
+        gained
     }
 }
 
@@ -326,28 +314,19 @@ fn complete_lines(partial: &mut Vec<u8>, bytes: &[u8]) -> Vec<SessionLine> {
         .collect()
 }
 
-/// Session lines sorted by what they record, each kind in file order.
-#[derive(Debug, Default)]
-struct Split {
-    activity: Vec<Activity>,
-    /// Each turn end's `at`.
-    turn_ends: Vec<u64>,
-    prompts: Vec<Prompted>,
-    replies: Vec<Replied>,
-}
-
-fn split(lines: Vec<SessionLine>) -> Split {
-    let mut split = Split::default();
+/// Session lines sorted by what they record, each kind in file order, before the attach cap.
+fn split(lines: Vec<SessionLine>) -> Gained {
+    let mut gained = Gained::default();
     for line in lines {
         match line {
-            SessionLine::Activity(one) => split.activity.push(*one),
-            SessionLine::TurnEnded(end) => split.turn_ends.push(end.at),
-            SessionLine::Prompted(prompted) => split.prompts.push(prompted),
-            SessionLine::Replied(replied) => split.replies.push(replied),
+            SessionLine::Activity(one) => gained.batch.push(*one),
+            SessionLine::TurnEnded(end) => gained.turn_ends.push(end.at),
+            SessionLine::Prompted(prompted) => gained.prompts.push(prompted),
+            SessionLine::Replied(replied) => gained.replies.push(replied),
         }
     }
 
-    split
+    gained
 }
 
 /// The lines of the `cap` calls whose first line is newest, in file order, and whether any
@@ -419,7 +398,7 @@ mod tests {
     }
 
     fn activities(lines: Vec<SessionLine>) -> Vec<Activity> {
-        split(lines).activity
+        split(lines).batch
     }
 
     fn ids(lines: &[Activity]) -> Vec<&str> {

@@ -248,7 +248,11 @@ fn log_followed(followed: &Followed) {
         Followed::Replies { replies, .. } => {
             tracing::debug!(replies = replies.len(), "followed replies");
         }
-        _ => tracing::info!(event = ?followed, "app event"),
+        Followed::Connection(_)
+        | Followed::Target(_)
+        | Followed::EventsLost(_)
+        | Followed::GitRescan
+        | Followed::Truncated(_) => tracing::info!(event = ?followed, "app event"),
     }
 }
 

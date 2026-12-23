@@ -244,7 +244,7 @@ impl App {
 
     /// Shows `path` in the preview with its cursor on `line`, centred, once the file loads.
     /// The preview follows the tree cursor at the next `take_preview_request`, so a caller
-    /// such as content search moves that onto `path` first (`Tree::reveal` gives its row).
+    /// such as `open_at` moves that onto `path` first (`Tree::reveal` gives its row).
     pub fn show_in_preview(&mut self, path: PathBuf, line: Option<NonZeroUsize>) {
         if self.preview.mode == Mode::Hidden {
             self.preview.mode = Mode::Shown;
@@ -263,19 +263,24 @@ impl App {
     }
 
     /// Reveals `path` in the tree with the cursor on it, and shows it in the preview at `line`.
-    /// Returns false, leaving the cursor and the preview, when the tree cannot show it.
+    /// Returns false when the tree cannot show it: the cursor and the preview stay, but the
+    /// folders above it may open.
     ///
     /// # Errors
     ///
-    /// Returns the error from listing a folder above `path`.
+    /// Returns the error from listing a folder above `path`; the folders above that one may
+    /// open.
     pub(super) fn open_at(
         &mut self,
         path: &Path,
         line: NonZeroUsize,
         fs: &impl Fs,
     ) -> io::Result<bool> {
-        if self.tree.reveal(path, fs)?.is_none() {
-            return Ok(false);
+        let revealed = self.tree.reveal(path, fs);
+        if !matches!(revealed, Ok(Some(_))) {
+            // A path the tree can't show may still have opened folders above it.
+            self.refresh_rows(self.cursor_node());
+            return revealed.map(|_| false);
         }
 
         self.refresh_rows(self.tree.find(path));

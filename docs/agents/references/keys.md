@@ -4,7 +4,8 @@
 
 `docs/keys.md` is the keymap reference for people using the companion: every key action
 under the `?` palette's groups, then the keys of counts, the search prompt, the `?` and
-`g/` palettes, the jump picker, the feed, the mouse and OpenCode's toggle.
+`g/` palettes, the jump picker, the feed, the mouse and OpenCode's toggle, what naming a
+file in a prompt does, and the count in OpenCode's sidebar.
 
 When to edit it:
 

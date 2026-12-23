@@ -6,6 +6,17 @@ people who maintain its design direction.*
 Each entry records one design pick: what was asked, what was compared, what won, and why.
 Add new entries at the top, dated.
 
+## 2026-12-23: Lines named in replies in the jump picker
+
+- **Asked:** where the companion lists the lines an agent's replies name (EXC-2507). This
+  was picked while planning the change, with no mockup.
+- **Compared:** a third list in the jump picker, a list drawn in the tree, or a region of
+  its own.
+- **Won:** the jump picker, on `gr`.
+- **Why:** in a narrow split, a list in the tree or a region of its own would take rows
+  from the tree and the feed. A region would also need its own keys, focus and scrolling,
+  while the picker already has its keys and a filter line.
+
 ## 2026-12-23: Search spacing in the palettes only
 
 - **Asked:** where claude-code-filetree's search spacing setting, a blank row above and

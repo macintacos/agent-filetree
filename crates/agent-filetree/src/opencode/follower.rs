@@ -200,16 +200,14 @@ impl Follower {
 
     async fn switch(&mut self, target: Target) -> Sent {
         let target = follow::canonical(target).await;
-        let root_changed = self.root() != target.session.as_ref().map(|ids| ids.root.as_str());
-        self.target = Some(target.clone());
-        self.out.send(Followed::Target(target)).await?;
-        let root = self
-            .target
-            .as_ref()
-            .and_then(|target| target.session.as_ref());
+        let root = target.session.as_ref().map(|ids| ids.root.as_str());
+        let root_changed = self.root() != root;
         let early_prompt = self
             .early_prompt
-            .take_if(|prompt| root.is_some_and(|ids| ids.root == prompt.session));
+            .take_if(|prompt| root == Some(prompt.session.as_str()));
+
+        self.target = Some(target.clone());
+        self.out.send(Followed::Target(target)).await?;
         if let Some(prompt) = early_prompt {
             self.send_prompt(prompt).await?;
         }
@@ -221,45 +219,40 @@ impl Follower {
         Ok(())
     }
 
-    /// Sends the files `prompt`, one to the followed root, names, when any exists; looks them up
-    /// off the loop.
+    /// Sends the files `prompt`, one to the followed root, names, when any exists.
     async fn send_prompt(&self, prompt: Prompt) -> Sent {
-        let Some(target) = &self.target else {
-            return Ok(());
-        };
-        let directory = target.directory.clone();
-
-        let (root, prompted) = off_loop(move || {
-            let prompted = prompt.prompted(&directory, Path::exists);
-            (prompt.session, prompted)
+        self.send_found(move |directory| {
+            let prompts = vec![prompt.prompted(directory, Path::exists)?];
+            let root = prompt.session;
+            Some(Followed::Prompts { root, prompts })
         })
-        .await;
-
-        if let Some(prompted) = prompted {
-            let prompts = vec![prompted];
-            self.out.send(Followed::Prompts { root, prompts }).await?;
-        }
-
-        Ok(())
+        .await
     }
 
     /// Sends the lines `reply`, one in the followed root, names, when any is in a file that
-    /// exists; looks them up off the loop.
+    /// exists.
     async fn send_reply(&self, reply: Reply) -> Sent {
+        self.send_found(move |directory| {
+            let replies = vec![reply.replied(directory, Path::is_file)?];
+            let root = reply.session;
+            Some(Followed::Replies { root, replies })
+        })
+        .await
+    }
+
+    /// Sends what `look_up` finds under the target's directory, if anything; runs it off the
+    /// loop.
+    async fn send_found(
+        &self,
+        look_up: impl FnOnce(&Path) -> Option<Followed> + Send + 'static,
+    ) -> Sent {
         let Some(target) = &self.target else {
             return Ok(());
         };
         let directory = target.directory.clone();
 
-        let (root, named) = off_loop(move || {
-            let named = reply.replied(&directory, Path::is_file);
-            (reply.session, named)
-        })
-        .await;
-
-        if let Some(named) = named {
-            let replies = vec![named];
-            self.out.send(Followed::Replies { root, replies }).await?;
+        if let Some(found) = off_loop(move || look_up(&directory)).await {
+            self.out.send(found).await?;
         }
 
         Ok(())

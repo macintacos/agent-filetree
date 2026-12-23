@@ -1,7 +1,7 @@
 {
   "name": "agent-filetree",
   "version": "0.1.0",
-  "description": "Reports Claude Code's tool calls and its pane's session to the agent-filetree companion, and opens the companion beside the pane with /filetree.",
+  "description": "Reports Claude Code's tool calls, the files your prompts name with @, the lines its replies name and its pane's session to the agent-filetree companion, and opens the companion beside the pane with /filetree.",
   "author": { "name": "agent-filetree" },
   "types": "./types/index.d.ts",
   "userConfig": {

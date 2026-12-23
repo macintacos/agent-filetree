@@ -22,16 +22,15 @@ pub(super) fn line(payload: &Payload, env: &Env, at: u64) -> Option<SessionLine>
 
     match payload.hook_event_name.as_str() {
         "UserPromptSubmit" => {
-            let paths = prompt_paths(payload.prompt.as_deref()?, |path| {
+            let paths = prompt_paths(payload.prompt.as_ref()?.as_str(), |path| {
                 locate(path, &bases, Path::exists)
             });
             (!paths.is_empty()).then_some(SessionLine::Prompted(Prompted { at, paths }))
         }
         // `StopFailure` carries an API error in the same field, so it is left out.
         "Stop" => {
-            let references = references(payload.last_assistant_message.as_deref()?, |path| {
-                locate(path, &bases, Path::is_file)
-            });
+            let reply = payload.last_assistant_message.as_ref()?;
+            let references = references(reply.as_str(), |path| locate(path, &bases, Path::is_file));
             (!references.is_empty()).then_some(SessionLine::Replied(Replied { at, references }))
         }
         _ => None,

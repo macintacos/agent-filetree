@@ -2,6 +2,7 @@
 //! can't say where a path starts or ends, as in `(see @app/[slug]).`, so each function here asks
 //! its caller which spellings name a file.
 
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -18,6 +19,29 @@ const TRAILING: [char; 11] = ['.', ',', ';', ':', '!', '?', ')', ']', '}', '\'',
 
 /// What can stand before a path in prose, or between two of them.
 const LEADING: [char; 9] = ['(', '[', '{', ')', ']', '}', '*', ',', ';'];
+
+/// Text the user or the agent wrote. Its `Debug` hides it, so it can't reach a log.
+#[derive(Clone)]
+pub struct Unlogged(String);
+
+impl Unlogged {
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<String> for Unlogged {
+    fn from(text: String) -> Self {
+        Self(text)
+    }
+}
+
+impl fmt::Debug for Unlogged {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("<unlogged>")
+    }
+}
 
 /// The paths `prompt` names with `@`, in order, each as `find` locates it. A path holding
 /// whitespace must be in double quotes.

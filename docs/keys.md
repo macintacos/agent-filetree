@@ -226,7 +226,9 @@ As soon as a search starts, its hits have the keys, even while more arrive:
 - The Move keys move between hits. `<Down>` and `<Up>`, or `<C-n>` and `<C-p>`, also move
   a row, unless you bind them to an action.
 - `<CR>` closes the palette, reveals the hit's file in the tree and opens the preview at
-  its line. It does nothing on a hit the tree can't show.
+  its line. On a hit the tree can't show, such as a file deleted since the search, the
+  palette stays open and the cursor and the preview stay where they are, though the
+  folders above the file may open.
 - `/` returns to the query line, keeping the query and the hits.
 - `g/` starts over with an empty query.
 - `?`, `q`, `<C-c>`, `<C-x>d` or `<Esc>` closes the palette. After typed keys or a count,
@@ -300,7 +302,8 @@ The filter line always has the keys:
     The keys stay in the tree. For a file outside the tree's root, it first roots the tree
     at the file's folder, and the tree
     [stops following the agent](config.md#following-the-agents-directory). When the file
-    has since been deleted, `<CR>` does nothing under the root, and outside it still roots
+    has since been deleted, `<CR>` under the root leaves the cursor and the preview where
+    they are, though the folders above the file may open. Outside the root, it still roots
     the tree at the folder.
 - `<BS>` deletes a character, and on an empty filter closes the picker.
 - `<Esc>` or `<C-c>` clears the filter. On an empty filter it closes the picker without
@@ -438,6 +441,8 @@ until a file changes.
   agent is working.
 - Files git ignores don't count. Nothing counts outside a git repository, or with
   OpenCode's snapshots, its record of what each step changed, turned off.
+- When the reporter can't read a session's earlier steps, a toast says the count may be
+  low. It shows once, and the reporter tries again after the agent's next step.
 
 OpenCode hides its sidebar when its pane is 120 columns wide or narrower, which is common
 with the companion beside it. Press `ctrl+x`, then `b`, in OpenCode to show it. If the

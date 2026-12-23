@@ -76,10 +76,8 @@ export default {
     }));
     void openOnStart(split);
 
-    const removeSummary = await showSummary(ctx);
-
     // Only Focus needs Rex; the command above registers everywhere so it can toast outside Rex.
-    if (!origin) return removeSummary;
+    if (!origin) return showSummary(ctx);
 
     const [memory, setMemory] = ctx.storage.memory<{ last?: Focus }>("agent-filetree-reporter", {
       initial: {},
@@ -100,6 +98,9 @@ export default {
     publishIfChanged();
     const timer = setInterval(publishIfChanged, POLL_MS);
     const offSessionCreated = ctx.data.on("session.created", publishIfChanged);
+
+    // Last, so the sidebar can't delay Focus, and a channel that fails to open leaves no slot claimed.
+    const removeSummary = await showSummary(ctx);
 
     return () => {
       clearInterval(timer);

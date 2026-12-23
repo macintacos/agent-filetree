@@ -5,17 +5,18 @@ use std::path::Path;
 use agent_filetree_core::{Prompted, Replied};
 use serde_json::Value;
 
-use crate::mentions::{locate, mentioned, prompt_paths, references};
+use crate::mentions::{Unlogged, locate, mentioned, prompt_paths, references};
 
-/// A prompt the user sent. It has no `Debug`, so its text can't reach a log.
+/// A prompt the user sent.
+#[derive(Debug)]
 pub(super) struct Prompt {
     pub session: String,
     /// When the user sent it, in epoch milliseconds.
     at: u64,
-    text: String,
+    text: Unlogged,
     /// Each file mention's text less its `@`. `OpenCode`'s own completion leaves a path with
     /// spaces unquoted, so only these show where such a path ends.
-    mentions: Vec<String>,
+    mentions: Vec<Unlogged>,
 }
 
 impl Prompt {
@@ -34,13 +35,13 @@ impl Prompt {
             .into_iter()
             .flatten()
             .filter_map(|file| file["mention"]["text"].as_str()?.strip_prefix('@'))
-            .map(str::to_owned)
+            .map(|mention| mention.to_owned().into())
             .collect();
 
         Some(Self {
             session: event["data"]["sessionID"].as_str()?.to_owned(),
             at: event["created"].as_u64()?,
-            text: payload["text"].as_str()?.to_owned(),
+            text: payload["text"].as_str()?.to_owned().into(),
             mentions,
         })
     }
@@ -53,8 +54,8 @@ impl Prompt {
         let mentioned = self
             .mentions
             .iter()
-            .filter_map(|mention| mentioned(mention, find));
-        for path in mentioned.chain(prompt_paths(&self.text, find)) {
+            .filter_map(|mention| mentioned(mention.as_str(), find));
+        for path in mentioned.chain(prompt_paths(self.text.as_str(), find)) {
             if !paths.contains(&path) {
                 paths.push(path);
             }
@@ -64,13 +65,13 @@ impl Prompt {
     }
 }
 
-/// A stretch of text the agent wrote in a reply. It has no `Debug`, so its text can't reach a
-/// log.
+/// A stretch of text the agent wrote in a reply.
+#[derive(Debug)]
 pub(super) struct Reply {
     pub session: String,
     /// When the agent wrote it, in epoch milliseconds.
     pub at: u64,
-    pub text: String,
+    pub text: Unlogged,
 }
 
 impl Reply {
@@ -85,13 +86,15 @@ impl Reply {
         Some(Self {
             session: data["sessionID"].as_str()?.to_owned(),
             at: event["created"].as_u64()?,
-            text: data["text"].as_str()?.to_owned(),
+            text: data["text"].as_str()?.to_owned().into(),
         })
     }
 
     /// The lines it names, relative files under `directory`; `None` when `is_file` accepts none.
     pub fn replied(&self, directory: &Path, is_file: fn(&Path) -> bool) -> Option<Replied> {
-        let references = references(&self.text, |path| locate(path, &[directory], is_file));
+        let references = references(self.text.as_str(), |path| {
+            locate(path, &[directory], is_file)
+        });
 
         (!references.is_empty()).then_some(Replied {
             at: self.at,
@@ -244,5 +247,25 @@ mod tests {
         event["type"] = json!("session.reasoning.ended");
 
         assert!(Reply::from_event(&event).is_none());
+    }
+
+    #[test]
+    fn formatting_a_prompt_or_a_reply_hides_its_text() {
+        let prompt = prompt_event(&json!({
+            "text": "hunter2",
+            "files": [{ "mention": { "text": "@swordfish" } }],
+        }));
+        let mut reply = recorded("session.text.ended");
+        reply["data"]["text"] = json!("hunter2");
+
+        let formatted = format!(
+            "{:?} {:?}",
+            Prompt::from_event(&prompt).unwrap(),
+            Reply::from_event(&reply).unwrap()
+        );
+
+        for text in ["hunter2", "swordfish"] {
+            assert!(!formatted.contains(text), "{formatted}");
+        }
     }
 }

@@ -122,7 +122,7 @@ command = "nvim"
 | `auto_collapse.delay_seconds` | `10` | whole seconds, at least 1 | `src/app/shimmer.rs` |
 | `footer.key_hint` | `true` | `true` (the footer shows the first key bound to `help`, `?` by default), `false` (it doesn't; the key still works) | `src/app/help.rs` |
 | `branch_row.upstream` | `false` | `true` (the branch row names the branch's upstream, such as `origin/main`, after the branch name; a branch without one shows none, a row too narrow for the whole name leaves it out, and the agent's last git call shows only if it fits in the room left), `false` (it doesn't) | `src/app/git.rs` |
-| `palette.spacing` | `false` | `true` (the `?`, `g/`, `zi` and `go` palettes draw a blank row above and below their filter or query line, unless the palette is under five rows tall; the `/` prompt in the footer never takes any), `false` (they don't) | `src/app/palette.rs` |
+| `palette.spacing` | `false` | `true` (the `?`, `g/`, `zi`, `go` and `gr` palettes draw a blank row above and below their filter or query line, unless the palette is under five rows tall; the `/` prompt in the footer never takes any), `false` (they don't) | `src/app/palette.rs` |
 | `preview.position` | `"auto"` | `auto` (beside the tree at 100 columns or wider, below otherwise), `below`, `beside` | `src/preview.rs` |
 | `preview.diff_groups` | `"off"` | `off` (a folder's diff lists its files in path order), `kind` ([tests, builds and generated files](keys.md#the-preview) come after the rest) | `src/git_diff.rs` |
 | `editor.command` | `"nvim"` | a program's name or path, never blank, passed as one argument and never split, as `<command> [+<line>] <file>` in a Rex split; Rex starts it with your login shell's environment, so it must be on that `PATH`; put arguments in a wrapper script | `src/launch.rs` |
@@ -350,10 +350,11 @@ moves to. Only the session's own agent moves it, never a subagent.
 - With OpenCode, the tree follows the working directory of each shell call.
 
 A move waits until five seconds have passed since your last key press, click or wheel
-turn. It also waits while the preview shows, the feed holds the keys, a palette is open,
-or a name search is open or kept. When the agent moves several times meanwhile, the tree
-goes only to the last directory. A move keeps the folders you had open, and the cursor on
-its file or the nearest folder above it that the tree still shows.
+turn, or since the tree revealed a file your prompt named. It also waits while the preview
+shows, the feed holds the keys, a palette is open, or a name search is open or kept. When
+the agent moves several times meanwhile, the tree goes only to the last directory. A move
+keeps the folders you had open, and the cursor on its file or the nearest folder above it
+that the tree still shows.
 
 When you pick a root yourself, with `-`, `zi`, `go`, or `gr` on a file outside the root,
 the tree stops following the agent and stays at your root. Press `_` to take the tree to
@@ -418,10 +419,11 @@ hands it back to its resting colour when the colours differ. A row two calls tou
 ripples until the last ends. A call whose end never arrives stops after two minutes. A
 subagent's touches ripple too. A file touched in the last three seconds inside a closed
 folder is revealed, and the newest such row scrolls into view, moving the cursor only as
-far as it must to stay on screen, unless the preview shows or a key, click or wheel turn
-came in the last five seconds. The companion draws about 30 frames a second while a row
-ripples or a denied edit flashes, and none otherwise. `[shimmer] enabled = false` stops
-the ripple; touched files are still revealed and followed.
+far as it must to stay on screen, unless the preview shows, or a key, click, wheel turn or
+a prompt's reveal came in the last five seconds. The companion draws about 30 frames a
+second while a row ripples or a denied edit flashes, and none otherwise.
+`[shimmer] enabled = false` stops the ripple; touched files are still revealed and
+followed.
 
 With `[auto_collapse] enabled = true`, or once `zA` turns it on, a folder that activity
 opened closes `delay_seconds` after the last call below it ends, so it stays open while a
