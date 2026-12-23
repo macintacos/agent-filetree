@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use agent_filetree_core::{Activity, Agent, Focus, Gap};
+use agent_filetree_core::{Activity, Agent, Focus, Gap, Prompted};
 use futures_util::future::BoxFuture;
 use tokio::sync::mpsc::{self, error::SendError};
 use tokio::task::{JoinSet, spawn_blocking};
@@ -158,6 +158,12 @@ pub enum Followed {
     /// The followed family's turns ended at each of `ats`, epoch ms, in file order; the calls
     /// still running then sent no end record.
     TurnEnds { root: String, ats: Vec<u64> },
+    /// The files the user's prompts to the root session named with `@`, one entry per prompt
+    /// that named any; a subagent's prompts are the agent's, so they never count.
+    Prompts {
+        root: String,
+        prompts: Vec<Prompted>,
+    },
     /// A commit's files could not be read.
     GitRescan,
     /// The followed family's history load, `OpenCode`'s Backfill or Claude Code's attach,

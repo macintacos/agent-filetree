@@ -1,4 +1,5 @@
-//! Following the focused session's family from the event stream into Activity.
+//! Following the focused session's family from the event stream into Activity, and its root's
+//! prompts into the files they name.
 
 use std::future::pending;
 use std::path::{Path, PathBuf};
@@ -6,10 +7,11 @@ use std::path::{Path, PathBuf};
 use agent_filetree_core::{Activity, Focus};
 use anyhow::Context as _;
 use tokio::sync::mpsc::{self, error::SendError};
-use tokio::task::JoinSet;
+use tokio::task::{JoinSet, spawn_blocking};
 
 use super::backfill::latest_root_under;
 use super::stream::read_service_file;
+use super::text::Prompt;
 use super::{Adapter, Backfill, BackfillGate, Client, StreamLimits, Update, fetch_backfill};
 use crate::follow::{self, ConnectionState, Followed, SessionIds, Target};
 
@@ -46,6 +48,7 @@ pub async fn follow_session(config: FollowConfig, out: mpsc::Sender<Followed>) {
         adapter: Adapter::default(),
         gate: BackfillGate::default(),
         target: None,
+        early_prompt: None,
         fetches: JoinSet::new(),
     };
     // Returning drops `updates`, which stops the stream.
@@ -59,6 +62,9 @@ struct Follower {
     adapter: Adapter,
     gate: BackfillGate,
     target: Option<Target>,
+    /// The newest prompt to a session other than the followed root. A new session's first prompt
+    /// arrives before its Focus does, and the Backfill reads no prompts.
+    early_prompt: Option<Prompt>,
     /// The followed root's Backfill while it loads, keyed by the root it was asked for; at most
     /// one, though one aborted too late may still finish.
     fetches: JoinSet<(String, anyhow::Result<Backfill>)>,
@@ -118,6 +124,13 @@ impl Follower {
             Update::Event(event) => {
                 // tests/it/lifecycle.rs waits for this line.
                 tracing::debug!(event_type = event["type"].as_str(), "OpenCode event");
+                if let Some(prompt) = Prompt::from_event(&event) {
+                    if self.root() == Some(&prompt.session) {
+                        self.send_prompt(prompt).await?;
+                    } else {
+                        self.early_prompt = Some(prompt);
+                    }
+                }
                 let batch = self.gate.live(&mut self.adapter, event);
                 if let Some(target) = self.newly_active_root(&batch) {
                     // The switch's Backfill carries this batch's calls, keeping them in order.
@@ -184,9 +197,45 @@ impl Follower {
         let root_changed = self.root() != target.session.as_ref().map(|ids| ids.root.as_str());
         self.target = Some(target.clone());
         self.out.send(Followed::Target(target)).await?;
+        let root = self
+            .target
+            .as_ref()
+            .and_then(|target| target.session.as_ref());
+        let early_prompt = self
+            .early_prompt
+            .take_if(|prompt| root.is_some_and(|ids| ids.root == prompt.session));
+        if let Some(prompt) = early_prompt {
+            self.send_prompt(prompt).await?;
+        }
 
         if root_changed {
             self.reload();
+        }
+
+        Ok(())
+    }
+
+    /// Sends the files `prompt`, one to the followed root, names, when any exists; looks them up
+    /// off the loop.
+    async fn send_prompt(&self, prompt: Prompt) -> Sent {
+        let Some(target) = &self.target else {
+            return Ok(());
+        };
+        let directory = target.directory.clone();
+
+        let looked_up = spawn_blocking(move || {
+            let prompted = prompt.prompted(&directory, Path::exists);
+            (prompt.session, prompted)
+        })
+        .await;
+        let (root, prompted) = match looked_up {
+            Ok(done) => done,
+            Err(error) => std::panic::resume_unwind(error.into_panic()),
+        };
+
+        if let Some(prompted) = prompted {
+            let prompts = vec![prompted];
+            self.out.send(Followed::Prompts { root, prompts }).await?;
         }
 
         Ok(())

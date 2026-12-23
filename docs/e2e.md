@@ -165,6 +165,10 @@ command." Look for:
    the tree. Press `<Esc>` to clear the marks, then press `@` on src/main.rs. Look for:
    the prompt reading `can you simplify @src/main.rs`, not sent, and `j` still moving the
    tree's cursor. Clear the prompt before going on.
+5. Collapse `src`, move the cursor to README.md, and move focus back to OpenCode. Leave
+   the companion's keys and mouse alone for five seconds, then send
+   `What does @src/main.rs do?` Look for: `src` open and the cursor on src/main.rs as soon
+   as you send it.
 
 ## Name and content search
 

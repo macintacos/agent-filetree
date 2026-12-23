@@ -20,9 +20,12 @@ read. _Avoid_: Disconnect, missed events
 **Turn end**: A signal that a session's turn ended, so a call it still ran then is taken
 to have ended. _Avoid_: Turn boundary, stop
 
+**Mention**: A file the user named with `@` in a prompt to the root session, which the
+tree reveals and puts its cursor on. _Avoid_: Attachment, reference
+
 **Adapter**: The per-agent code that turns one agent's events into Activity, Gap and Turn
-end for the core. Focus comes from the agent's Reporter instead. _Avoid_: Driver,
-integration, connector
+end for the core, and its prompts into the files they mention. Focus comes from the
+agent's Reporter instead. _Avoid_: Driver, integration, connector
 
 **Backfill**: A session family's earlier tool calls, loaded when the companion focuses the
 family and folded before its live Activity. _Avoid_: History, replay
@@ -59,9 +62,9 @@ starts working. _Avoid_: standalone mode
 URL, version and password, which the companion reads to find it. _Avoid_: Registration
 file, config file
 
-**Session file**: The JSONL file of one Claude Code session's Activity and turn ends, at
-`<state>/agent-filetree/claude/<session_id>.jsonl`, which the hook appends to and the
-Claude Code follower reads. _Avoid_: Session log, activity file
+**Session file**: The JSONL file of one Claude Code session's Activity, turn ends and
+Mentions, at `<state>/agent-filetree/claude/<session_id>.jsonl`, which the hook appends to
+and the Claude Code follower reads. _Avoid_: Session log, activity file
 
 **Connection state**: Whether the companion hears the agent: for OpenCode, connected,
 reconnecting or no service; for Claude Code, following the session file, or waiting while
@@ -158,8 +161,8 @@ gitignored files, `.git/`, `node_modules/` and `target/`, and shows blank when t
 can't be listed or after three timed-out tries. A visible file is scanned the same way,
 for its own bytes and lines. _Avoid_: Folder walk, du
 
-**Reveal**: Expanding every folder above a path so its row shows, as activity and search
-do. _Avoid_: Jump, focus (Focus is already a term)
+**Reveal**: Expanding every folder above a path so its row shows, as activity, search and
+Mentions do. _Avoid_: Jump, focus (Focus is already a term)
 
 **Name search**: The `/` prompt's search over every file and folder name under the root,
 folders not yet opened included; `n` and `N` reveal its matches. _Avoid_: Find, filter

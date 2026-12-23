@@ -493,13 +493,13 @@ fn turn_failure(result: Option<&str>, has_credential: bool) -> String {
     message
 }
 
-/// How many Activity lines `jsonl` holds; fails when it holds none or a line is neither an
-/// Activity nor a turn end.
+/// How many Activity lines `jsonl` holds; fails when it holds none or a line is not a
+/// [`SessionLine`].
 fn activity_lines(jsonl: &str) -> anyhow::Result<usize> {
     let mut count = 0;
     for line in jsonl.lines() {
         let session_line = serde_json::from_str::<SessionLine>(line)
-            .with_context(|| format!("reading an Activity or a turn end from {line:?}"))?;
+            .with_context(|| format!("reading a session line from {line:?}"))?;
         if let SessionLine::Activity(_) = session_line {
             count += 1;
         }

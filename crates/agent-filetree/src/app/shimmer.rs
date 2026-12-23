@@ -80,7 +80,7 @@ pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
 }
 
 /// How long ago a touch at `at`, in epoch milliseconds, was at `now`; zero for one stamped later.
-fn touch_age(at: u64, now: SystemTime) -> Duration {
+pub(super) fn touch_age(at: u64, now: SystemTime) -> Duration {
     now.duration_since(UNIX_EPOCH + Duration::from_millis(at))
         .unwrap_or_default()
 }
@@ -271,18 +271,27 @@ impl App {
             _ => false,
         };
         if is_input {
-            self.shimmer.last_input = Some(now);
-            self.shimmer.cursor_followed = false;
+            self.note_user_move(now);
         }
     }
 
-    /// Brings the live activity up to `now` before a frame: reveals each file touched within
+    /// Records that the user put the view where it is at `now`: activity leaves it alone for
+    /// `HANDS_OFF`, and auto-collapse spares the folder the cursor is in.
+    pub(super) fn note_user_move(&mut self, now: SystemTime) {
+        self.shimmer.last_input = Some(now);
+        self.shimmer.cursor_followed = false;
+    }
+
+    /// Brings the tree up to `now` before a frame: reveals the files the user's newest prompt
+    /// named, then brings the live activity up to date. It reveals each file touched within
     /// `FOLLOW_FOR` of its start, keeping the cursor on its node, then, unless the preview
     /// shows or a key or click came within `HANDS_OFF`, scrolls the newest such row into view,
     /// which drags the cursor only as far as it must to stay on screen; and closes each folder
     /// that activity opened `delay_seconds` after the last call below it ends, unless the user
     /// put the cursor inside it.
     pub fn advance(&mut self, now: SystemTime, fs: &impl Fs) {
+        self.reveal_prompted(now, fs);
+
         let recent = self.recent(now);
 
         self.reveal_recent(&recent, fs);

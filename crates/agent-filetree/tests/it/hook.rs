@@ -376,6 +376,84 @@ fn stop_and_user_prompt_submit_append_a_turn_end() {
     }
 }
 
+/// Runs the hook on a prompt sent from `project`'s `sub` folder, and returns the session file.
+fn prompt_written(project: &Path, fields: &Value) -> String {
+    let state = tempfile::tempdir().unwrap();
+    let mut payload = json!({
+        "hook_event_name": "UserPromptSubmit",
+        "session_id": "s1",
+        "cwd": project.join("sub"),
+    });
+    payload
+        .as_object_mut()
+        .unwrap()
+        .extend(fields.as_object().unwrap().clone());
+    let env = Env {
+        project_dir: Some(project),
+        ..env(
+            state.path(),
+            SystemTime::UNIX_EPOCH + Duration::from_millis(42),
+        )
+    };
+
+    let handled = handle(payload.to_string().as_bytes(), &env);
+    assert!(
+        handled.stdout.is_none() && handled.error.is_none(),
+        "{handled:?}"
+    );
+
+    let id = SessionId::try_from("s1".to_owned()).unwrap();
+    fs::read_to_string(session_file(&sessions_dir(state.path()), &id)).unwrap()
+}
+
+/// A project holding `top.rs` and `sub/real.rs`.
+fn prompt_project() -> TempDir {
+    let project = tempfile::tempdir().unwrap();
+    fs::create_dir(project.path().join("sub")).unwrap();
+    fs::write(project.path().join("sub/real.rs"), "").unwrap();
+    fs::write(project.path().join("top.rs"), "").unwrap();
+    project
+}
+
+#[test]
+fn a_prompt_records_only_the_files_it_names_that_exist() {
+    let project = prompt_project();
+    let prompt = "hunter2 in @real.rs, @top.rs and @secret.rs for @someone";
+
+    let written = prompt_written(project.path(), &json!({ "prompt": prompt }));
+
+    assert_eq!(
+        lines(&written).collect::<Vec<_>>(),
+        [
+            json!({ "turnEndedAt": 42 }),
+            json!({
+                "promptedAt": 42,
+                "paths": [project.path().join("sub/real.rs"), project.path().join("top.rs")],
+            }),
+        ]
+    );
+    for word in ["hunter2", "secret", "someone", " in ", " for "] {
+        assert!(!written.contains(word), "{word:?} in {written}");
+    }
+}
+
+#[test]
+fn a_prompt_that_names_no_file_and_a_subagents_prompt_record_no_files() {
+    let project = prompt_project();
+
+    for fields in [
+        json!({ "prompt": "ask @someone" }),
+        json!({ "prompt": "read @real.rs", "agent_id": "agent_1" }),
+    ] {
+        let written = prompt_written(project.path(), &fields);
+
+        assert_eq!(
+            lines(&written).collect::<Vec<_>>(),
+            [json!({ "turnEndedAt": 42 })]
+        );
+    }
+}
+
 #[test]
 fn a_tool_event_appends_no_turn_end() {
     let state = tempfile::tempdir().unwrap();

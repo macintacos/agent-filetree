@@ -1,9 +1,11 @@
 //! Maps one Claude Code hook payload to Activity through each event module's handlers, asks
-//! its gates for a permission decision, and appends the Activity, and the turn end a `Stop` or
-//! `UserPromptSubmit` marks, to the session's file as session lines. `turn` is the one event
-//! module outside the `MODULES` and `GATES` tables, because a turn end is not Activity.
+//! its gates for a permission decision, and appends the Activity, the turn end a `Stop` or
+//! `UserPromptSubmit` marks, and the files a prompt names to the session's file as session
+//! lines. `turn` and `text` are the event modules outside the `MODULES` and `GATES` tables,
+//! because a turn end and a prompt are not Activity.
 
 mod guard;
+mod text;
 mod tool;
 mod turn;
 
@@ -36,6 +38,8 @@ pub struct Payload {
     pub tool_response: Value,
     /// The failure; `PostToolUseFailure` only.
     pub error: Option<String>,
+    /// What the user sent; `UserPromptSubmit` only. Never record or log it.
+    pub prompt: Option<String>,
     /// Set only on a subagent's calls, which share the root's `session_id`.
     pub agent_id: Option<String>,
     /// Set only on a subagent's calls, which share the root's `session_id`.
@@ -73,7 +77,7 @@ pub struct Env<'a> {
     /// `$HOME`, absolute; expands a Bash word's leading `~/`.
     pub home: Option<&'a Path>,
     /// `$CLAUDE_PROJECT_DIR`, absolute; roots the guards in place of the call's `cwd`, which a
-    /// Bash `cd` moves.
+    /// Bash `cd` moves, and finds a prompt's paths missing under that `cwd`.
     pub project_dir: Option<&'a Path>,
     pub now: SystemTime,
     pub git: GitRunner,
@@ -106,9 +110,9 @@ pub struct Handled {
 const GATES: &[&[Gate]] = &[guard::GATES];
 
 /// Parses `input` as a hook payload, asks its event's gates for a decision, and appends the
-/// Activity (then the gate's, then the turn end a `Stop` or `UserPromptSubmit` marks) to its
-/// session's file under `env.state_home`, pruning stale files on creating one. The decision is
-/// returned even when the append fails.
+/// Activity (then the gate's, then the turn end a `Stop` or `UserPromptSubmit` marks, then the
+/// files a prompt names) to its session's file under `env.state_home`, pruning stale files on
+/// creating one. The decision is returned even when the append fails.
 #[must_use]
 pub fn handle(input: &[u8], env: &Env) -> Handled {
     let payload: Payload = match serde_json::from_slice(input).context("reading the hook payload") {
@@ -138,6 +142,7 @@ pub fn handle(input: &[u8], env: &Env) -> Handled {
         .into_iter()
         .map(SessionLine::from)
         .chain(turn::line(&payload, at))
+        .chain(text::line(&payload, env, at))
         .collect();
 
     Handled {

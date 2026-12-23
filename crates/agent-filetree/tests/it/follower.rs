@@ -6,7 +6,7 @@ use std::time::Duration;
 use agent_filetree::focus::{PaneChannel, follow_pane};
 use agent_filetree::follow::{ConnectionState, Followed, SessionIds, Target};
 use agent_filetree::opencode::{BACKFILL_CAP, Follow, FollowConfig, StreamLimits, follow_session};
-use agent_filetree_core::{Agent, Focus, Gap, channel_paths};
+use agent_filetree_core::{Agent, Focus, Gap, Prompted, channel_paths};
 use serde_json::json;
 use tokio::sync::mpsc;
 use tokio::time::timeout;
@@ -348,6 +348,85 @@ fn root_list(sessions: &[serde_json::Value]) -> (String, String) {
         "/api/session?parentID=null&limit=100".to_owned(),
         json!({ "data": sessions, "cursor": {} }).to_string(),
     )
+}
+
+/// The event of the user sending `text` to `session` at `created`.
+fn prompt_event(session: &str, text: &str, created: u64) -> String {
+    json!({
+        "created": created, "type": "session.inbox.enqueued",
+        "data": {
+            "inboxID": "msg_1", "sessionID": session, "delivery": "steer",
+            "item": { "type": "user", "payload": { "text": text, "files": [] } },
+        },
+    })
+    .to_string()
+}
+
+/// The message for one prompt to session `A`, sent `at`, that named `path`.
+fn prompts(at: u64, path: &str) -> Followed {
+    Followed::Prompts {
+        root: A.to_owned(),
+        prompts: vec![Prompted {
+            at,
+            paths: vec![PathBuf::from(path)],
+        }],
+    }
+}
+
+/// Routes for root sessions `A` and `B`, both in `dir`.
+fn routes_in(dir: &str) -> HashMap<String, String> {
+    [(A, A_CHILD), (B, "ses_b_child")]
+        .into_iter()
+        .flat_map(|(root, child)| family(&FamilyIds { root, child, dir }, &[], None))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_root_sessions_prompt_names_its_files_and_a_subagents_does_not() {
+    let (_dir, _, project) = manual_root();
+    std::fs::write(format!("{project}/a.rs"), "").unwrap();
+    std::fs::write(format!("{project}/child.rs"), "").unwrap();
+    let server = FakeOpenCode::start_with_routes(PASSWORD, b"", routes_in(&project));
+    let (_socket_dir, reporter, follow) = reporter();
+    let mut run = start(&server, follow, unreadable).await;
+    reporter.publish(&focus_line(Some(A), Some(A), &project));
+    next_target(&mut run.out).await;
+
+    server.push(&session_created(A_CHILD, Some(A), &project));
+    server.push(&prompt_event(A_CHILD, "read @child.rs", 10));
+    server.push(&prompt_event(A, "read @missing.rs", 20));
+    server.push(&prompt_event(A, "read @a.rs", 30));
+
+    assert_eq!(
+        next_but_connection(&mut run.out).await,
+        prompts(30, &format!("{project}/a.rs"))
+    );
+}
+
+#[tokio::test]
+async fn a_prompt_sent_before_its_session_shows_follows_the_target() {
+    let (_dir, _, project) = manual_root();
+    std::fs::write(format!("{project}/a.rs"), "").unwrap();
+    let server = FakeOpenCode::start_with_routes(PASSWORD, b"", routes_in(&project));
+    let (_socket_dir, reporter, follow) = reporter();
+    let mut run = start(&server, follow, unreadable).await;
+    reporter.publish(&focus_line(Some(B), Some(B), &project));
+    next_target(&mut run.out).await;
+
+    server.push(&prompt_event(A, "read @a.rs", 10));
+    // The call's Activity shows the follower has read the prompt before it.
+    push_all(&server, &read_call(B, &project, "call_b", 20));
+    activity_until(&mut run.out, "call_b").await;
+    reporter.publish(&focus_line(Some(A), Some(A), &project));
+
+    assert_eq!(
+        next_target(&mut run.out).await,
+        target(&project, Some(A), Some(A))
+    );
+    assert_eq!(
+        next_but_connection(&mut run.out).await,
+        prompts(10, &format!("{project}/a.rs"))
+    );
 }
 
 #[tokio::test]

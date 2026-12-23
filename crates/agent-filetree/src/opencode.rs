@@ -17,6 +17,7 @@ mod context;
 mod follower;
 mod sse;
 mod stream;
+mod text;
 
 pub use adapter::Adapter;
 pub use backfill::{BACKFILL_CAP, Backfill, BackfillGate, Released, fetch_backfill};

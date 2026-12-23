@@ -120,6 +120,28 @@ other actions ignore them. A count moves `j`, `k`, `J` and `K` that many rows, a
 `10G` goes to row 10. On `<C-d>` or `<C-u>`, a count scrolls that many rows for that press
 only. `<Esc>` after typed keys or a count cancels them instead of clearing the marks.
 
+## Naming a file in a prompt
+
+Name a file with `@` in a prompt you send to the agent, such as `fix @src/main.rs`, and
+the tree reveals the file and puts its cursor on it. A preview that shows moves to it too.
+When the prompt names several, the tree reveals each and the cursor goes to the first.
+
+- It works with paths you type, paths the `@` key adds, and OpenCode's own `@` completion.
+- A relative path starts from the session's directory. In Claude Code it starts from the
+  agent's current directory, then the project's.
+- Put double quotes around a path with a space, as in `@"my notes.md"`. The `@` key does
+  this for you.
+- A line range after the path, such as `#12-20`, is ignored.
+
+The tree stays where it is when:
+
+- The file doesn't exist, or is outside the tree's root.
+- You pressed a key or used the mouse in the companion in the last 5 seconds, or the tree
+  revealed another prompt's file in that time.
+- A palette or the search prompt is open, or the feed or the preview has the keys.
+- You sent the prompt more than 10 seconds ago, as when the companion opens later.
+- A subagent got the prompt, because the agent wrote it.
+
 ## The preview
 
 The preview opens each node in the view that fits it. A file or folder git reports changed

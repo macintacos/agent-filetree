@@ -22,6 +22,7 @@ mod outside;
 mod palette;
 mod preview;
 mod prompt;
+mod prompted;
 mod search;
 mod shimmer;
 mod sort;
@@ -67,6 +68,7 @@ use agent_filetree::search::Found;
 use agent_filetree::theme::{CursorBand, GlyphSet, Glyphs, SlotOverrides, TerminalColours, Theme};
 use agent_filetree::tree::{Fs, NodeId, Row, ScanDone, ScanJob, Tree};
 use agent_filetree::watch::Changes;
+use agent_filetree_core::Prompted;
 use crossterm::event::{Event, KeyEvent, KeyEventKind};
 use jiff::tz::TimeZone;
 
@@ -139,6 +141,8 @@ pub struct App {
     session: Option<Focused>,
     /// `None` while no session shows.
     agent_directory: Option<agent_directory::AgentDirectory>,
+    /// The shown session's newest prompt that named files, until the next `App::advance`.
+    prompted: Option<Prompted>,
     git_requested: bool,
     /// `Some` only while the root is in a repo.
     repo: Option<RepoView>,
@@ -214,6 +218,7 @@ impl App {
             connection: None,
             session: None,
             agent_directory: None,
+            prompted: None,
             git_requested: true,
             repo: None,
             context_job: None,

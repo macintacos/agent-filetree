@@ -45,6 +45,14 @@ These rules govern the OpenCode adapter in the Rust crates, the reporter plugin 
   `deleted` or `modified`, and a moved file is listed once, at its destination, as
   `modified`. The adapter pairs it with the `*** Update File:` and `*** Move to:` lines of
   `patchText` to report a move.
+- **Read prompts from `session.inbox.enqueued`.** Only `data.item.type` `user` is a
+  prompt; `synthetic`, `compaction` and `move` items are not. The text is
+  `data.item.payload.text`, and the time is the event's `created`. OpenCode's own `@`
+  completion leaves a path with spaces unquoted, so take such a path from
+  `payload.files[].mention.text`; `files` and `mention` may each be missing.
+- **Never log or keep a prompt.** Its text is the user's, and each `files[]` entry's
+  `data` is a file's content. Copy out only the text and the mentions, and pass on only
+  paths that exist.
 - **Re-root on `session.moved`, unless the user picked a root.** A moved session reports
   its new directory in this event.
 - **Rediscover on every reconnect.** The service's port and password change when it

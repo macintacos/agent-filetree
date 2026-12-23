@@ -1,7 +1,7 @@
 //! Activity, one phase of one tool call, and Gap, the signal that events between two times may
 //! have been lost or a commit's files could not be read; and `TurnEnded`, the signal that a
 //! session's turn ended, so a call it still ran then is taken as refused or interrupted; and
-//! `SessionLine`, one line of a session file.
+//! `Prompted`, the files a prompt named; and `SessionLine`, one line of a session file.
 
 use std::path::{Path, PathBuf};
 
@@ -150,13 +150,25 @@ pub struct TurnEnded {
     pub at: u64,
 }
 
+/// The files a prompt of the root session named with `@`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Prompted {
+    /// When the user sent it, in epoch milliseconds.
+    #[serde(rename = "promptedAt")]
+    pub at: u64,
+    /// Absolute paths that existed then, in the order the prompt names them.
+    pub paths: Vec<PathBuf>,
+}
+
 /// One line of a session file. Untagged: a line is a turn end exactly when it carries
-/// `turnEndedAt`, which no Activity has.
+/// `turnEndedAt`, and a prompt's files exactly when it carries `promptedAt`; no Activity has
+/// either.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum SessionLine {
     Activity(Box<Activity>),
     TurnEnded(TurnEnded),
+    Prompted(Prompted),
 }
 
 impl From<Activity> for SessionLine {
@@ -168,5 +180,11 @@ impl From<Activity> for SessionLine {
 impl From<TurnEnded> for SessionLine {
     fn from(end: TurnEnded) -> Self {
         Self::TurnEnded(end)
+    }
+}
+
+impl From<Prompted> for SessionLine {
+    fn from(prompted: Prompted) -> Self {
+        Self::Prompted(prompted)
     }
 }

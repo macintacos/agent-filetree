@@ -329,8 +329,11 @@ payload on stdin and appends what the tool call did to
 prints Claude Code's permission decision, `deny` for an edit or `ask` for a Bash command;
 otherwise it prints nothing. It also records where each turn ends, on `Stop` and
 `UserPromptSubmit`, so a call Claude Code refused or the user interrupted stops reading as
-running at the end of its turn; it prints nothing for those events. The Claude Code plugin
-registers it; the companion reads them.
+running at the end of its turn; it prints nothing for those events. On `UserPromptSubmit`
+it also records the paths your prompt names with `@` that exist, and nothing else of the
+prompt, so the tree can reveal them
+([Naming a file in a prompt](docs/keys.md#naming-a-file-in-a-prompt)). The Claude Code
+plugin registers it; the companion reads them.
 
 ## Keys
 

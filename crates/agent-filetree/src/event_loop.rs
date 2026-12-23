@@ -213,6 +213,9 @@ pub async fn run(
                     AppEvent::Followed(Followed::TurnEnds { ats, .. }) => {
                         tracing::debug!(turn_ends = ats.len(), "followed turn ends");
                     }
+                    AppEvent::Followed(Followed::Prompts { prompts, .. }) => {
+                        tracing::debug!(prompts = prompts.len(), "followed prompts");
+                    }
                     AppEvent::TerminalColours(_) => tracing::debug!("terminal colours reported"),
                     _ => tracing::info!(?event, "app event"),
                 }

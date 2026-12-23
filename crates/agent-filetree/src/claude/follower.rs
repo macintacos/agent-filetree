@@ -7,7 +7,7 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use agent_filetree_core::{Activity, Focus, SessionLine};
+use agent_filetree_core::{Activity, Focus, Prompted, SessionLine};
 use tokio::sync::mpsc::{self, error::SendError};
 use tokio::task::spawn_blocking;
 use tokio::time::MissedTickBehavior;
@@ -40,7 +40,7 @@ type Sent = Result<(), SendError<Followed>>;
 /// Follows the session the Focus names, tailing its session file, until `out` or the Focus
 /// closes. Sends `Target` per Focus, `Connection(Tailing | NoSessionFile)` on change, each
 /// read's Activity sorted by `at`, then one `TurnEnds` holding the turn ends it read, if any,
-/// and `Truncated` after a capped attach. A Focus with no session drops the tail.
+/// one `Prompts` holding the files its prompts named, if any, and `Truncated` after a capped attach. A Focus with no session drops the tail.
 pub async fn follow_session(config: FollowConfig, out: mpsc::Sender<Followed>) {
     Follower {
         config,
@@ -121,6 +121,10 @@ impl Follower {
             let (root, ats) = (root.clone(), read.turn_ends);
             self.out.send(Followed::TurnEnds { root, ats }).await?;
         }
+        if !read.prompts.is_empty() {
+            let (root, prompts) = (root.clone(), read.prompts);
+            self.out.send(Followed::Prompts { root, prompts }).await?;
+        }
         if read.truncated {
             self.out.send(Followed::Truncated(root)).await?;
         }
@@ -169,6 +173,8 @@ struct Gained {
     batch: Vec<Activity>,
     /// Each turn end's `at`, in file order; the attach cap keeps them all.
     turn_ends: Vec<u64>,
+    /// The files each prompt named, in file order; the attach cap keeps them all.
+    prompts: Vec<Prompted>,
     /// Whether the attach cap dropped any call.
     truncated: bool,
 }
@@ -235,7 +241,11 @@ impl Tail {
         }
         self.offset = chunk.from + chunk.bytes.len() as u64;
 
-        let (mut batch, turn_ends) = split(complete_lines(&mut self.partial, &chunk.bytes));
+        let Split {
+            activity: mut batch,
+            turn_ends,
+            prompts,
+        } = split(complete_lines(&mut self.partial, &chunk.bytes));
         let mut truncated = false;
         if !self.attached && !chunk.bytes.is_empty() {
             self.attached = true;
@@ -246,6 +256,7 @@ impl Tail {
         Gained {
             batch,
             turn_ends,
+            prompts,
             truncated,
         }
     }
@@ -305,18 +316,26 @@ fn complete_lines(partial: &mut Vec<u8>, bytes: &[u8]) -> Vec<SessionLine> {
         .collect()
 }
 
-/// `lines` split into their Activity and their turn ends' `at`, each in file order.
-fn split(lines: Vec<SessionLine>) -> (Vec<Activity>, Vec<u64>) {
-    let mut activity = Vec::new();
-    let mut turn_ends = Vec::new();
+/// Session lines sorted by what they record, each kind in file order.
+#[derive(Debug, Default)]
+struct Split {
+    activity: Vec<Activity>,
+    /// Each turn end's `at`.
+    turn_ends: Vec<u64>,
+    prompts: Vec<Prompted>,
+}
+
+fn split(lines: Vec<SessionLine>) -> Split {
+    let mut split = Split::default();
     for line in lines {
         match line {
-            SessionLine::Activity(one) => activity.push(*one),
-            SessionLine::TurnEnded(end) => turn_ends.push(end.at),
+            SessionLine::Activity(one) => split.activity.push(*one),
+            SessionLine::TurnEnded(end) => split.turn_ends.push(end.at),
+            SessionLine::Prompted(prompted) => split.prompts.push(prompted),
         }
     }
 
-    (activity, turn_ends)
+    split
 }
 
 /// The lines of the `cap` calls whose first line is newest, in file order, and whether any
@@ -388,7 +407,7 @@ mod tests {
     }
 
     fn activities(lines: Vec<SessionLine>) -> Vec<Activity> {
-        split(lines).0
+        split(lines).activity
     }
 
     fn ids(lines: &[Activity]) -> Vec<&str> {

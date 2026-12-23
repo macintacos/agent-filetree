@@ -5,8 +5,8 @@ use agent_filetree::claude::follower::{FollowConfig, follow_session};
 use agent_filetree::claude::{SessionId, append};
 use agent_filetree::follow::{BACKFILL_CAP, ConnectionState, Followed, SessionIds, Target};
 use agent_filetree_core::{
-    Activity, Agent, Badge, Focus, GitAction, Kind, Multiplexer, Phase, SessionLine, Store,
-    TurnEnded, WriteKind,
+    Activity, Agent, Badge, Focus, GitAction, Kind, Multiplexer, Phase, Prompted, SessionLine,
+    Store, TurnEnded, WriteKind,
 };
 use tokio::sync::mpsc;
 
@@ -419,6 +419,42 @@ async fn a_hook_appending_meanwhile_is_never_stalled() {
     }
     assert!(hook.await.unwrap() < WAIT);
     assert_eq!(lines, 501);
+}
+
+#[tokio::test]
+async fn an_attach_sends_every_prompts_files_after_the_turn_ends() {
+    let mut following = start(POLL, unreadable, 1);
+    let prompted = |at, path: &str| Prompted {
+        at,
+        paths: vec![PathBuf::from(path)],
+    };
+    let id = SessionId::try_from(A.to_owned()).unwrap();
+    let lines = [
+        TurnEnded { at: 10 }.into(),
+        prompted(10, "/w/a.rs").into(),
+        record(A, "c1", Phase::Succeeded, 11).into(),
+        record(A, "c2", Phase::Succeeded, 12).into(),
+        prompted(20, "/w/b.rs").into(),
+    ];
+    append(following.sessions.path(), &id, &lines).unwrap();
+
+    following.attach(A).await;
+
+    assert_eq!(calls(&next_batch(&mut following.out).await), ["c2"]);
+    assert_eq!(
+        next_but_connection(&mut following.out).await,
+        Followed::TurnEnds {
+            root: A.to_owned(),
+            ats: vec![10]
+        }
+    );
+    assert_eq!(
+        next_but_connection(&mut following.out).await,
+        Followed::Prompts {
+            root: A.to_owned(),
+            prompts: vec![prompted(10, "/w/a.rs"), prompted(20, "/w/b.rs")],
+        }
+    );
 }
 
 #[tokio::test]
