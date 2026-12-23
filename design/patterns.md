@@ -172,7 +172,7 @@ its whole width, or reversed on a terminal that doesn't report its colours;
 `draw_cursor_row` in `ui/cursor_row.rs` draws it, as it does every view's.
 
 With `[palette] spacing` on, a blank row goes above and below the filter line of every
-palette. A palette under four rows tall leaves both out, to keep its rows for results. The
+palette. A palette under five rows tall leaves both out, to keep its rows for results. The
 name search's `/` prompt is in the footer and takes no blank rows.
 
 `ui/help.rs` builds the `?` palette's rows from the keymap: the keys in the accent, what

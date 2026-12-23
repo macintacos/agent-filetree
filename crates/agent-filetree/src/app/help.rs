@@ -1,4 +1,5 @@
 //! The `?` palette: every key action in one list, which `/` filters and `<CR>` runs from.
+//! Also the `[footer]` section, which says whether the footer hints its key.
 
 use agent_filetree::config::Section;
 use agent_filetree::keymap::{Action, Fired, Keymap, Pending};

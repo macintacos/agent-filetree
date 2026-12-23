@@ -17,7 +17,7 @@ pub type GitRunner = fn(&Path, &[&str]) -> anyhow::Result<Vec<u8>>;
 /// root-relative.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Repo {
-    /// HEAD, its upstream distance and the count of changed entries.
+    /// HEAD, its upstream's name and distance, and the count of changed entries.
     pub branch: Branch,
     /// Root-relative; a folder carries its strongest entry's status.
     pub statuses: HashMap<PathBuf, GitStatus>,

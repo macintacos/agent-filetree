@@ -1,4 +1,5 @@
-//! Git status reads landing in the tree and refreshing a shown diff.
+//! Git status reads landing in the tree and refreshing a shown diff. Also the `[branch_row]`
+//! section.
 
 use std::collections::HashMap;
 use std::path::PathBuf;

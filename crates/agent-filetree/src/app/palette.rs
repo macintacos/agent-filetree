@@ -23,9 +23,9 @@ impl Section for PaletteSection {
 }
 
 impl App {
-    /// Whether `[palette] spacing` sets a palette's filter line apart with blank rows.
-    pub fn is_palette_spaced(&self) -> bool {
-        self.sections.palette.spacing
+    /// The blank rows `[palette] spacing` puts above and below a palette's filter line.
+    pub fn palette_gap(&self) -> u16 {
+        u16::from(self.sections.palette.spacing)
     }
 }
 

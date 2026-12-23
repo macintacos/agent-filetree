@@ -1,4 +1,5 @@
-//! The tree columns the config allows, and which of them the tree may show now.
+//! The tree columns the config allows, and which of them the tree may show now. Also the line
+//! count over which a file is long.
 
 use std::num::NonZeroU64;
 
@@ -37,7 +38,9 @@ impl Section for TreeSection {
 }
 
 /// A count above 0, or `None` for `"off"`.
-fn count_or_off<'de, D: Deserializer<'de>>(value: D) -> Result<Option<NonZeroU64>, D::Error> {
+fn count_or_off<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<NonZeroU64>, D::Error> {
     #[derive(Deserialize)]
     #[serde(untagged, expecting = "expected a whole number above 0, or \"off\"")]
     enum CountOrOff {
@@ -50,7 +53,7 @@ fn count_or_off<'de, D: Deserializer<'de>>(value: D) -> Result<Option<NonZeroU64
         Off,
     }
 
-    Ok(match CountOrOff::deserialize(value)? {
+    Ok(match CountOrOff::deserialize(deserializer)? {
         CountOrOff::Count(count) => Some(count),
         CountOrOff::Off(Off::Off) => None,
     })

@@ -32,7 +32,7 @@ use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Clear, Paragraph};
+use ratatui::widgets::Paragraph;
 use ratatui_image::{FilterType, Resize, StatefulImage};
 
 use crate::app::{self, App, MAX_MARKS, Notice, Region};
@@ -147,7 +147,7 @@ fn override_slots(buf: &mut Buffer, overrides: &SlotOverrides) {
 /// cursor in its focused filter line, recording how many results each shows with
 /// `App::set_help_viewport`, `App::set_grep_viewport` and `App::set_jump_viewport`.
 fn draw_palette(frame: &mut Frame, app: &mut App, area: Rect) {
-    let areas = palette::areas(area, app.is_palette_spaced());
+    let areas = palette::areas(area, app.palette_gap());
     let list_rows = usize::from(areas.list.height);
     let hit_rows = grep::hit_rows(app, areas.list);
     app.set_help_viewport(list_rows);
@@ -167,7 +167,6 @@ fn draw_palette(frame: &mut Frame, app: &mut App, area: Rect) {
     if let Some(cursor) = palette.filter.cursor(areas.filter) {
         frame.set_cursor_position(cursor);
     }
-    frame.render_widget(Clear, area);
     palette.render(areas, frame.buffer_mut());
 }
 
@@ -1369,10 +1368,7 @@ mod tests {
 
     /// The trimmed footer of `app`, drawn 40 columns wide.
     fn footer_text(app: &mut App) -> String {
-        let screen = render(app).backend().to_string();
-        let footer = screen.lines().last().unwrap();
-
-        footer.trim_matches(['"', ' ']).to_owned()
+        row_text(&render(app), 11).trim().to_owned()
     }
 
     #[test]
@@ -2116,6 +2112,32 @@ mod tests {
     }
 
     #[test]
+    fn a_spaced_grep_palette_scrolls_its_last_hit_to_above_the_notice() {
+        let mut app = app_with_full_hits(SPACED);
+        app.set_cursor_band(Some(van_helsing_band()));
+        press(&mut app, "G");
+
+        let terminal = render_sized(&mut app, 60, 12);
+
+        let bottom_row = row_text(&terminal, 10);
+        assert!(bottom_row.contains("only the first"), "{bottom_row:?}");
+        assert_eq!(band_rows(&terminal, 0), [9]);
+    }
+
+    #[test]
+    fn a_spaced_grep_palette_four_rows_tall_shows_hits_above_its_notice() {
+        let mut app = app_with_full_hits(SPACED);
+
+        // The title row and the footer take the other two rows.
+        let terminal = render_sized(&mut app, 60, 6);
+
+        let rows = [2, 3, 4].map(|y| row_text(&terminal, y));
+        assert!(rows[0].contains("README.md:1: x"), "{rows:?}");
+        assert!(rows[1].contains("README.md:1: x"), "{rows:?}");
+        assert!(rows[2].contains("only the first"), "{rows:?}");
+    }
+
+    #[test]
     fn a_spaced_palettes_results_start_under_its_second_blank_row() {
         for (mut app, first) in [
             (app_with_full_hits(SPACED), "README.md:1: x"),
@@ -2241,7 +2263,8 @@ mod tests {
         assert_eq!(root_name(Path::new("/work/evil\u{9b}2Jname")), "evil2Jname");
     }
 
-    /// The fixture app after a read that puts it in a repo on `head`.
+    /// The fixture app after a read that puts it in a repo on `head`. It tracks `origin/main` when
+    /// it has counts, so the snapshots also show that the row doesn't name an upstream by default.
     fn in_repo(head: Head, ahead_behind: Option<(u64, u64)>, dirty: usize) -> App {
         let branch = Branch {
             head,
@@ -2349,19 +2372,24 @@ mod tests {
 
     /// The trimmed branch row of `app`, drawn `width` columns wide.
     fn branch_row_text(app: &mut App, width: u16) -> String {
-        let text = render_at(app, width).backend().to_string();
-        let row = text.lines().nth(1).unwrap();
-        row.trim_matches('"').trim_end().to_owned()
+        row_text(&render_at(app, width), 1).trim_end().to_owned()
     }
 
     #[test]
     fn the_branch_row_names_the_upstream() {
         let mut app = naming_upstream("origin/main");
-        insta::assert_snapshot!(render_at(&mut app, 60).backend());
 
+        insta::assert_snapshot!(render_at(&mut app, 60).backend());
+    }
+
+    /// The drawn screen can't show this: ratatui drops control characters as it draws.
+    #[test]
+    fn the_upstreams_name_is_inert() {
         let app = naming_upstream("origin/\u{1b}[2Jmain");
         let branch = &app.repo().unwrap().branch;
+
         let line = branch_line(app.glyphs(), branch, app.shown_upstream());
+
         assert_eq!(line.spans[1], Span::styled(" origin/[2Jmain", theme::MUTED));
     }
 

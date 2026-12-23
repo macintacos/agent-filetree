@@ -142,8 +142,8 @@ pointer does, and the keys that do the same. _Avoid_: Tooltip, hint
 
 **Branch row**: The row showing the root's branch or detached HEAD, its commits ahead of
 and behind its upstream, the count of changed entries, and the agent's newest `git` or
-`gh` call with its age. `[branch_row] upstream` adds the upstream's name, which gets room
-before the call does. _Avoid_: Status line, git bar
+`gh` call with its age. `[branch_row] upstream` adds the upstream's name. _Avoid_: Status
+line, git bar
 
 **Details**: The tree's Modified, Lines and Size columns, less any that `[tree] columns`
 leaves out. `I` shows or hides them together. _Avoid_: Metadata

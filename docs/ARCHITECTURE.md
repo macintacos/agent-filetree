@@ -465,11 +465,11 @@ rows from the keymap's bindings, and `src/ui/palette.rs` draws them, as it draws
 palette's and the jump picker's rows. `src/app/palette.rs` holds the keys the palettes
 share: moving in all three, and returning to the filter line and closing from the results
 in `?` and `g/`. It also owns the `[palette]` section, whose `spacing` key
-`App::is_palette_spaced` returns. `areas` in `src/ui/palette.rs` places the filter line
-and the results. With `spacing` on, it leaves a blank row above and below the filter line,
-unless the palette is under four rows tall. Before each redraw, the event loop submits the
-tree's new scan requests, so folders a key or event expands get their sizes and line
-counts.
+`App::palette_gap` turns into a number of blank rows. `areas` in `src/ui/palette.rs`
+places the filter line and the results. With `spacing` on, it leaves a blank row above and
+below the filter line, unless the palette is under five rows tall. Before each redraw, the
+event loop submits the tree's new scan requests, so folders a key or event expands get
+their sizes and line counts.
 
 `src/app/help.rs` also owns the `[footer]` section: `ui::draw` asks
 `App::is_key_hint_shown`, which reads `key_hint`, whether to draw the help key in the

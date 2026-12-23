@@ -10,9 +10,9 @@ reviewer read the departure as intended.
 
 - **Key hints: `?` in the footer, not on each control.** The default shows each control's
   key on the control itself. A file tree's rows are its controls, so a key on each would
-  crowd every row. The footer shows `?` alone, which opens every key in the `?` palette.
-  The title row's toggles carry no key either, because six would crowd out the root's
-  name. Resting the pointer on one shows its key in a tip.
+  crowd every row. The footer shows `?` alone, unless `[footer] key_hint` is off, and `?`
+  opens every key in the `?` palette. The title row's toggles carry no key either, because
+  six would crowd out the root's name. Resting the pointer on one shows its key in a tip.
 - **Motion: the touch ripple outlasts `/taste`'s motion timings.** The default gives a
   routine state change 150–300 ms. A ripple runs as long as its call runs, one pass each
   `theme::RIPPLE_PASS`, up to `RIPPLE_CAP`, and a quick call still lights for a full pass,

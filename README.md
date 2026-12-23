@@ -398,12 +398,12 @@ position = "below"
   folders the agent's activity opened, once it stops touching them.
 - [`auto_collapse.delay_seconds`](docs/config.md#config-keys) (default `10`): the seconds
   after the agent's last call below a folder ends before auto-collapse closes it.
-- [`footer.key_hint`](docs/config.md#config-keys) (default `true`): show `?`, the key that
-  opens the list of keys, in the footer.
+- [`footer.key_hint`](docs/config.md#config-keys) (default `true`): show the key that
+  opens the `?` palette in the footer.
 - [`branch_row.upstream`](docs/config.md#config-keys) (default `false`): name the branch's
   upstream, such as `origin/main`, on the branch row.
 - [`palette.spacing`](docs/config.md#config-keys) (default `false`): draw a blank row
-  above and below the filter or query line of the `?`, `g/`, `zi` and `go` lists.
+  above and below the filter or query line of the `?`, `g/`, `zi` and `go` palettes.
 - [`preview.position`](docs/config.md#config-keys) (default `"auto"`): put the preview
   beside the tree or below it.
 - [`preview.diff_groups`](docs/config.md#config-keys) (default `"off"`): list a folder's
