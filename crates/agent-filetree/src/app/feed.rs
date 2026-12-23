@@ -330,10 +330,10 @@ impl App {
             .iter()
             .take(call.index + 1)
             .position(|line| line.call_id == call.id);
-        let new_cursor = index.map_or(0, |index| {
+        let new_cursor = index.map_or(0, |call_index| {
             outside
                 .shown_lines(&family.feed)
-                .take_while(|&(shown, _)| shown <= index)
+                .take_while(|&(shown_index, _)| shown_index <= call_index)
                 .count()
                 .saturating_sub(1)
         });

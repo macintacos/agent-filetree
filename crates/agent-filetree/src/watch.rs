@@ -502,16 +502,16 @@ mod tests {
             Some(start + RESCAN_INTERVAL),
         );
 
-        let mut last = start;
+        let mut last_rescan = start;
         let mut rescans = 0;
         while let Some(batch) = batcher.next_changes() {
             assert_eq!(batch.folders, folders(&["/r/src"]));
             assert!(!batch.git);
             if batch.rescan {
-                let since = now.get() - last;
+                let since = now.get() - last_rescan;
                 assert!(since >= RESCAN_INTERVAL, "{since:?}");
                 assert!(since < RESCAN_INTERVAL + WINDOW * 3, "{since:?}");
-                last = now.get();
+                last_rescan = now.get();
                 rescans += 1;
             }
         }
@@ -551,15 +551,15 @@ mod tests {
         let clock = ticking(&now, Duration::from_millis(1));
         let mut batcher = batcher(queued(1_000), clock, None);
 
-        let mut count = 0;
+        let mut batch_count = 0;
         while let Some(batch) = batcher.next_changes() {
             assert_eq!(batch.folders, folders(&["/r/src"]));
-            count += 1;
+            batch_count += 1;
         }
 
         // The clock ticks once per event, so each full batch holds its first event and the 200
         // of its window: 1,000 events make four full batches and a part.
-        assert_eq!(count, 5);
+        assert_eq!(batch_count, 5);
     }
 
     #[test]
