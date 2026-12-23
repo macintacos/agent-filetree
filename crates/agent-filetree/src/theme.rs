@@ -677,7 +677,18 @@ pub enum Ground {
     Removed,
 }
 
+/// How far the [`Ground::Plain`], [`Ground::Hover`] and [`Ground::Band`] lie from the terminal's
+/// background toward its text colour, in percent.
+const STEPS: [u16; 3] = [0, 7, 10];
+
+/// The slots that tint no line, an added one and a removed one.
+const TINTS: [Option<usize>; 3] = [None, Some(2), Some(1)];
+
+/// How far a tint stands off what it lies on, as a contrast ratio.
+const TINT_CONTRAST: f64 = 1.35;
+
 impl Ground {
+    #[cfg(test)]
     const ALL: [Self; 5] = [
         Self::Plain,
         Self::Hover,
@@ -686,14 +697,14 @@ impl Ground {
         Self::Removed,
     ];
 
-    /// The colour it lies toward from the terminal's background, and how far, in percent.
-    fn mixed_with(self, terminal: &TerminalColours) -> (Rgb, u16) {
+    /// Its places in [`STEPS`] and in [`TINTS`].
+    const fn layers(self) -> (usize, usize) {
         match self {
-            Self::Plain => (terminal.foreground, 0),
-            Self::Hover => (terminal.foreground, 7),
-            Self::Band => (terminal.foreground, 10),
-            Self::Added => (terminal.slots[2], 10),
-            Self::Removed => (terminal.slots[1], 10),
+            Self::Plain => (0, 0),
+            Self::Hover => (1, 0),
+            Self::Band => (2, 0),
+            Self::Added => (0, 1),
+            Self::Removed => (0, 2),
         }
     }
 }
@@ -723,10 +734,10 @@ impl Ink {
 }
 
 /// The colours the companion works out itself, from the terminal's own and any slot overrides:
-/// each [`Ground`], and what every [`Ink`] and slot draws in on it. The default knows no
-/// colours, and falls back to the slots alone.
+/// each [`Ground`], a diff's tints on each step too, and what every [`Ink`] and slot draws in on
+/// it. The default knows no colours, and falls back to the slots alone.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct Shades(Option<[Shade; 5]>);
+pub struct Shades(Option<[[Shade; STEPS.len()]; TINTS.len()]>);
 
 /// The WCAG 2 AA contrast ratio for body text.
 const MIN_CONTRAST: f64 = 4.5;
@@ -734,14 +745,16 @@ const MIN_CONTRAST: f64 = 4.5;
 impl Shades {
     #[must_use]
     pub fn new(terminal: &TerminalColours) -> Self {
-        Self(Some(Ground::ALL.map(|ground| Shade::new(terminal, ground))))
+        Self(Some(TINTS.map(|tint| {
+            STEPS.map(|percent| Shade::new(terminal, percent, tint))
+        })))
     }
 
     /// What `ink` draws in on the terminal's own background.
     #[must_use]
     pub fn ink(&self, ink: Ink) -> Color {
         match (self.0, ink) {
-            (Some([plain, ..]), _) => Color::from(plain.inks[ink as usize]),
+            (Some([[plain, ..], ..]), _) => Color::from(plain.inks[ink as usize]),
             (None, Ink::Rest) => Color::Reset,
             (None, Ink::Quiet | Ink::Faint) => Color::DarkGray,
         }
@@ -752,24 +765,52 @@ impl Shades {
     /// back under. `None` while the terminal's colours are unknown.
     #[must_use]
     pub fn on(&self, ground: Ground, colour: Color) -> Option<Style> {
-        let shades = self.0.as_ref()?;
-        let shade = &shades[ground as usize];
+        self.over(Ground::Plain, ground, colour)
+    }
+
+    /// As [`Shades::on`], where a diff's tint and a step toward the text colour both show, laid
+    /// in either order.
+    #[must_use]
+    pub fn over(&self, under: Ground, ground: Ground, colour: Color) -> Option<Style> {
+        let shade = self.shade(under, ground)?;
+        let plain = self.shade(Ground::Plain, Ground::Plain)?;
 
         Some(
             Style::new()
-                .fg(shade.text(colour, &shades[Ground::Plain as usize]))
+                .fg(shade.text(colour, plain))
                 .bg(Color::from(shade.ground))
                 .remove_modifier(Modifier::DIM),
         )
+    }
+
+    /// The diff's tint in `background`, whatever it lies on, else [`Ground::Plain`].
+    #[must_use]
+    pub fn tint_of(&self, background: Color) -> Ground {
+        let has = |tint: &Ground| {
+            [Ground::Plain, Ground::Hover, Ground::Band]
+                .into_iter()
+                .filter_map(|under| self.shade(under, *tint))
+                .any(|shade| Color::from(shade.ground) == background)
+        };
+
+        [Ground::Added, Ground::Removed]
+            .into_iter()
+            .find(has)
+            .unwrap_or_default()
+    }
+
+    fn shade(&self, under: Ground, ground: Ground) -> Option<&Shade> {
+        let ((low_step, low_tint), (step, tint)) = (under.layers(), ground.layers());
+
+        Some(&self.0.as_ref()?[low_tint.max(tint)][low_step.max(step)])
     }
 
     /// How text of `colour` draws where it matches the search, on a row that lies on `ground`.
     /// `None` while the terminal's colours are unknown.
     #[must_use]
     pub fn matched(&self, ground: Ground, colour: Color) -> Option<Style> {
-        let shades = self.0.as_ref()?;
-        let plain = &shades[Ground::Plain as usize];
-        let patch = shades[ground as usize].match_patch;
+        let plain = self.shade(Ground::Plain, Ground::Plain)?;
+        let patch = self.shade(Ground::Plain, ground)?.match_patch;
         let text = match plain.text(colour, plain) {
             Color::Rgb(red, green, blue) => {
                 Color::from(readable([red, green, blue], plain.text, patch))
@@ -801,14 +842,17 @@ struct Shade {
 }
 
 impl Shade {
-    fn new(terminal: &TerminalColours, ground: Ground) -> Self {
+    fn new(terminal: &TerminalColours, percent: u16, tint: Option<usize>) -> Self {
         let text = terminal.foreground;
-        let (towards, percent) = ground.mixed_with(terminal);
-        let ground = mix(terminal.background, towards, percent);
+        let laid = |percent| {
+            let step = mix(terminal.background, text, percent);
+            tint.map_or(step, |slot| tinted(step, terminal.slots[slot]))
+        };
+        let ground = laid(percent);
 
         Self {
             ground,
-            match_patch: mix(terminal.background, towards, percent + MATCH_PERCENT),
+            match_patch: laid(percent + MATCH_PERCENT),
             text,
             inks: Ink::ALL.map(|ink| {
                 let steps = (0..=100).map(|percent| mix(terminal.background, text, percent));
@@ -834,6 +878,12 @@ impl Shade {
             _ => slot(colour).map_or(colour, |slot| Color::from(self.slots[slot])),
         }
     }
+}
+
+/// `under`, moved toward `slot` until it stands off where it was; `slot` when no step does.
+fn tinted(under: Rgb, slot: Rgb) -> Rgb {
+    let steps = (0..=100).map(|percent| mix(under, slot, percent));
+    first_readable(steps, under, TINT_CONTRAST).unwrap_or(slot)
 }
 
 /// The ANSI slot, 0–15, that `colour` names, if it names one.
@@ -1509,25 +1559,72 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_changed_line_lies_near_its_colour_and_every_slot_reads_on_it() {
-        for (terminal, added, removed) in [
-            (van_helsing(), 0x18_251a, 0x23_1b1a),
-            (alucard(), 0xe0_e8db, 0xf4_dedd),
-        ] {
-            let shades = Shades::new(&terminal);
-            for (ground, background) in [(Ground::Added, added), (Ground::Removed, removed)] {
-                for slot in 0..16 {
-                    let (text, behind) = on(&shades, ground, Color::Indexed(slot));
+    /// The colour of `ground` laid over `under`.
+    fn laid(shades: &Shades, under: Ground, ground: Ground) -> Rgb {
+        channels(
+            shades
+                .over(under, ground, Color::Reset)
+                .unwrap()
+                .bg
+                .unwrap(),
+        )
+    }
 
-                    assert_eq!(behind, Color::from(rgb(background)), "{ground:?}");
+    #[test]
+    fn a_changed_line_stands_off_whatever_it_lies_on_and_every_slot_reads_on_it() {
+        for terminal in [van_helsing(), alucard()] {
+            let shades = Shades::new(&terminal);
+            for under in [Ground::Plain, Ground::Hover, Ground::Band] {
+                for tint in [Ground::Added, Ground::Removed] {
+                    let ground = laid(&shades, under, tint);
+                    let stands_off = contrast(ground, laid(&shades, under, Ground::Plain));
+
                     assert!(
-                        contrast(channels(text), channels(behind)) >= MIN_CONTRAST,
-                        "slot {slot} on {ground:?}"
+                        (1.35..1.39).contains(&stands_off),
+                        "{tint:?} on {under:?}: {stands_off}"
                     );
+                    for slot in 0..16 {
+                        let style = shades.over(under, tint, Color::Indexed(slot)).unwrap();
+                        assert!(
+                            contrast(channels(style.fg.unwrap()), ground) >= MIN_CONTRAST,
+                            "slot {slot} on {tint:?} on {under:?}"
+                        );
+                    }
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_band_steps_as_far_on_a_changed_line_as_on_any_other() {
+        for terminal in [van_helsing(), alucard()] {
+            let shades = Shades::new(&terminal);
+            let step = |line| {
+                contrast(
+                    laid(&shades, line, Ground::Band),
+                    laid(&shades, line, Ground::Plain),
+                )
+            };
+
+            for tint in [Ground::Added, Ground::Removed] {
+                let difference = step(tint) - step(Ground::Plain);
+                assert!(difference.abs() < 0.03, "{tint:?}: {difference}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_ground_is_known_by_its_tint_under_any_step() {
+        let shades = Shades::new(&van_helsing());
+
+        for tint in [Ground::Added, Ground::Removed, Ground::Plain] {
+            for step in [Ground::Plain, Ground::Hover, Ground::Band] {
+                let background = Color::from(laid(&shades, tint, step));
+                assert_eq!(shades.tint_of(background), tint, "{step:?} on {tint:?}");
+            }
+        }
+        assert_eq!(shades.tint_of(Color::Reset), Ground::Plain);
+        assert_eq!(Shades::default().tint_of(Color::Reset), Ground::Plain);
     }
 
     #[test]

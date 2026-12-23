@@ -39,9 +39,8 @@ pub(super) fn draw_sign(buf: &mut Buffer, area: Rect, kind: LineKind) {
     buf.set_span(area.x, area.y, &sign, area.width);
 }
 
-/// Lays the ground of a diff's `kind` of line under what `area` holds, and `rest` under any other
-/// line. While the terminal's colours are unknown a changed line's code takes its sign's colour
-/// instead.
+/// Lays `rest` under what `area` holds, and a diff's tint over it on a changed line. While the
+/// terminal's colours are unknown such a line's code takes its sign's colour instead.
 pub(super) fn lay_kind(
     buf: &mut Buffer,
     area: Rect,
@@ -49,16 +48,61 @@ pub(super) fn lay_kind(
     kind: LineKind,
     rest: Ground,
 ) {
-    let (ground, style) = match kind {
+    let (tint, style) = match kind {
         LineKind::Added => (Ground::Added, theme::DIFF_ADDED),
         LineKind::Removed => (Ground::Removed, theme::DIFF_DELETED),
         LineKind::File | LineKind::Hunk | LineKind::Context | LineKind::Note => {
-            (rest, Style::new())
+            (Ground::Plain, Style::new())
         }
     };
-    if shades.on(ground, Color::Reset).is_none() {
+    if shades.on(tint, Color::Reset).is_none() {
         buf.set_style(area, style);
     } else {
-        ground::tint(buf, area, shades, ground);
+        ground::tint_over(buf, area, shades, rest, tint);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::tests::van_helsing_shades;
+
+    /// The colour a line of `kind` lies on in a view that lies on `rest`, with the cursor's
+    /// `cursor` ground over it when it has one.
+    fn drawn_on(kind: LineKind, rest: Ground, cursor: Option<Ground>) -> Color {
+        let area = Rect::new(0, 0, 3, 1);
+        let mut buf = Buffer::with_lines(["let"]);
+        let shades = van_helsing_shades();
+
+        lay_kind(&mut buf, area, &shades, kind, rest);
+        if let Some(cursor) = cursor {
+            ground::lay(&mut buf, area, &shades, cursor);
+        }
+
+        buf[(0, 0)].bg
+    }
+
+    #[test]
+    fn a_changed_line_keeps_its_hue_in_a_peek_and_under_the_cursor() {
+        let shades = van_helsing_shades();
+        let laid = |tint, step| shades.over(tint, step, Color::Reset).unwrap().bg.unwrap();
+
+        for (kind, tint) in [
+            (LineKind::Added, Ground::Added),
+            (LineKind::Removed, Ground::Removed),
+        ] {
+            for (rest, cursor, step) in [
+                (Ground::Plain, None, Ground::Plain),
+                (Ground::Hover, None, Ground::Hover),
+                (Ground::Plain, Some(Ground::Band), Ground::Band),
+                (Ground::Plain, Some(Ground::Hover), Ground::Hover),
+            ] {
+                assert_eq!(drawn_on(kind, rest, cursor), laid(tint, step), "{kind:?}");
+            }
+        }
+        assert_eq!(
+            drawn_on(LineKind::Context, Ground::Plain, Some(Ground::Band)),
+            laid(Ground::Plain, Ground::Band)
+        );
     }
 }

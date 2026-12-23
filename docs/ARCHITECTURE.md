@@ -473,15 +473,18 @@ applies in two steps that share the slot as their key: `App::shades_for` builds 
 with the overridden slots replaced, and `ui::draw` ends by redrawing every cell drawn in
 an overridden slot. `Shades`, also there, works out from the terminal's own colours each
 `Ground` a row can lie on and each `Ink`, a grey between background and text, on every
-ground. `App` holds it, and `ground::lay` in `src/ui/ground.rs` draws every view's cursor
-row and hover with it; `ground::tint` does the same for a tree row and leaves its weight
-alone. When the terminal doesn't report its colours, the cursor row is reverse video and a
-hovered row is underlined from its icon on. `Ground::Band` means the cursor or a press and
-`Ground::Hover` the pointer: `App::control_ground` picks one for a control, which
-`ground::lay_control` also makes bold. The cursor's ground is the fainter one while the
-pane is out of focus, and in the tree while another region, a palette or the row's menu
-has the keys (`App::tree_cursor_ground`). The tree view, `src/ui/tree_view.rs`, draws only
-the rows on screen, so a large tree scrolls at the same cost as a small one.
+ground. `Ground::Added` and `Ground::Removed` tint what a diff's line lies on, each until
+it stands off that by the same contrast, and `Shades::over` gives a tint together with the
+hover or the band. `App` holds it, and `ground::lay` in `src/ui/ground.rs` draws every
+view's cursor row and hover with it, over any tint already there; `ground::tint` does the
+same for a tree row and leaves its weight alone. When the terminal doesn't report its
+colours, the cursor row is reverse video and a hovered row is underlined from its icon on.
+`Ground::Band` means the cursor or a press and `Ground::Hover` the pointer:
+`App::control_ground` picks one for a control, which `ground::lay_control` also makes
+bold. The cursor's ground is the fainter one while the pane is out of focus, and in the
+tree while another region, a palette or the row's menu has the keys
+(`App::tree_cursor_ground`). The tree view, `src/ui/tree_view.rs`, draws only the rows on
+screen, so a large tree scrolls at the same cost as a small one.
 
 The tree view draws a hue only for what the agent did, and an `Ink` for the rest. For each
 row on screen it gathers a `Subject`, the row with its badge, guard coverage, denial and
