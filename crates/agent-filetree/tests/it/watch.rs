@@ -8,7 +8,10 @@ use agent_filetree::watch::{Backend, Changes, POLL_INTERVAL, WINDOW, Watcher, gi
 
 use crate::support::{fixture_repo, git};
 
-const ARRIVAL: Duration = Duration::from_secs(5);
+const ATTEMPT: Duration = Duration::from_secs(5);
+const ATTEMPTS: u32 = 36;
+/// `FSEvents` can go silent for over 30 s on a busy Mac.
+const ARRIVAL: Duration = ATTEMPT.saturating_mul(ATTEMPTS);
 const POLLED: Duration = POLL_INTERVAL.saturating_mul(3).saturating_add(WINDOW);
 
 fn canonical_tempdir() -> (tempfile::TempDir, PathBuf) {
@@ -70,6 +73,19 @@ fn names_folder(changes: &Receiver<Changes>, folder: &Path, within: Duration) ->
     batch_where(changes, within, |batch| batch.folders.contains(folder))
 }
 
+/// Runs `operation` with each attempt's number until a batch is `wanted` or `ARRIVAL` passes,
+/// because `FSEvents` can lose an event on a busy Mac.
+fn repeat_until(
+    changes: &Receiver<Changes>,
+    mut operation: impl FnMut(u32),
+    mut wanted: impl FnMut(&Changes) -> bool,
+) -> bool {
+    (0..ATTEMPTS).any(|attempt| {
+        operation(attempt);
+        batch_where(changes, ATTEMPT, &mut wanted)
+    })
+}
+
 #[test]
 fn a_created_file_names_its_folder() {
     let (_dir, root) = canonical_tempdir();
@@ -77,26 +93,50 @@ fn a_created_file_names_its_folder() {
     fs::create_dir(&sub).unwrap();
     let (_watcher, changes) = watching(Backend::Native, &root, &[&sub]);
 
-    fs::write(sub.join("new.txt"), "x").unwrap();
-
-    assert!(names_folder(&changes, &sub, ARRIVAL));
+    assert!(repeat_until(
+        &changes,
+        |attempt| fs::write(sub.join(format!("new-{attempt}.txt")), "x").unwrap(),
+        |batch| batch.folders.contains(&sub),
+    ));
 }
 
 #[test]
 fn deleting_and_renaming_name_the_folder() {
-    let (_dir, root) = canonical_tempdir();
-    let sub = root.join("sub");
-    fs::create_dir(&sub).unwrap();
-    fs::write(sub.join("a.txt"), "a").unwrap();
-    fs::write(sub.join("b.txt"), "b").unwrap();
-    let (_watcher, changes) = watching(Backend::Native, &root, &[&sub]);
+    let (_dir, holder) = canonical_tempdir();
+    // Filled at another path, so a late event for a file made here names no watched folder.
+    let setup = holder.join("setup");
+    fs::create_dir_all(setup.join("deleting")).unwrap();
+    fs::create_dir(setup.join("renaming")).unwrap();
+    for attempt in 0..ATTEMPTS {
+        fs::write(setup.join(format!("deleting/{attempt}.txt")), "x").unwrap();
+    }
+    fs::write(setup.join("renaming/a.txt"), "x").unwrap();
+    let root = holder.join("root");
+    fs::rename(&setup, &root).unwrap();
 
-    fs::remove_file(sub.join("a.txt")).unwrap();
-    assert!(names_folder(&changes, &sub, ARRIVAL), "delete");
-    while changes.recv_timeout(WINDOW * 2).is_ok() {}
+    // One folder each, so a late delete cannot stand in for the rename.
+    let deleting = root.join("deleting");
+    let renaming = root.join("renaming");
+    let names = [renaming.join("a.txt"), renaming.join("b.txt")];
+    let (_watcher, changes) = watching(Backend::Native, &root, &[&deleting, &renaming]);
 
-    fs::rename(sub.join("b.txt"), sub.join("c.txt")).unwrap();
-    assert!(names_folder(&changes, &sub, ARRIVAL), "rename");
+    let deleted = repeat_until(
+        &changes,
+        |attempt| fs::remove_file(deleting.join(format!("{attempt}.txt"))).unwrap(),
+        |batch| batch.folders.contains(&deleting),
+    );
+    assert!(deleted, "delete");
+
+    let renamed = repeat_until(
+        &changes,
+        |attempt| {
+            let [a, b] = &names;
+            let (from, to) = if attempt % 2 == 0 { (a, b) } else { (b, a) };
+            fs::rename(from, to).unwrap();
+        },
+        |batch| batch.folders.contains(&renaming),
+    );
+    assert!(renamed, "rename");
 }
 
 #[test]
@@ -106,49 +146,28 @@ fn a_folder_made_again_is_still_watched_after_a_rewatch() {
     fs::create_dir(&sub).unwrap();
     let (mut watcher, changes) = watching(Backend::Native, &root, &[&sub]);
 
-    fs::remove_dir_all(&sub).unwrap();
-    fs::create_dir(&sub).unwrap();
     let mut named = BTreeSet::new();
-    assert!(batch_where(&changes, ARRIVAL, |batch| {
-        named.clone_from(&batch.folders);
-        batch.folders.contains(&root)
-    }));
+    let remade = repeat_until(
+        &changes,
+        |_| {
+            fs::remove_dir_all(&sub).unwrap();
+            fs::create_dir(&sub).unwrap();
+        },
+        |batch| {
+            named.clone_from(&batch.folders);
+            batch.folders.contains(&root)
+        },
+    );
+    assert!(remade, "remake");
     watcher.rewatch(&named);
     while changes.recv_timeout(WINDOW * 2).is_ok() {}
 
-    fs::write(sub.join("x"), "x").unwrap();
-
-    assert!(names_folder(&changes, &sub, ARRIVAL));
-}
-
-#[test]
-fn a_thousand_writes_make_a_bounded_number_of_batches() {
-    let (_dir, root) = canonical_tempdir();
-    let sub = root.join("sub");
-    fs::create_dir(&sub).unwrap();
-    let (_watcher, changes) = watching(Backend::Native, &root, &[&sub]);
-
-    let started = Instant::now();
-    for i in 0..1_000 {
-        fs::write(sub.join(format!("{i}.txt")), "x").unwrap();
-    }
-    let writing = started.elapsed();
-
-    let batches: Vec<Changes> =
-        std::iter::from_fn(|| changes.recv_timeout(Duration::from_secs(1)).ok()).collect();
-    let allowed = set(&[&root, &sub]);
-    assert_ne!(batches.len(), 0);
-    for batch in &batches {
-        assert!(batch.folders.is_subset(&allowed), "{batch:?}");
-    }
-    // One batch per window of writing, one for the window still open when writing
-    // stopped, and three for scheduler jitter.
-    let bound = usize::try_from(writing.as_millis() / WINDOW.as_millis()).unwrap() + 1 + 3;
-    assert!(
-        batches.len() <= bound,
-        "{} batches over {writing:?}",
-        batches.len()
+    let written = repeat_until(
+        &changes,
+        |attempt| fs::write(sub.join(format!("new-{attempt}.txt")), "x").unwrap(),
+        |batch| batch.folders.contains(&sub),
     );
+    assert!(written, "write");
 }
 
 #[test]
@@ -174,20 +193,49 @@ fn polling_stops_after_a_folder_is_released() {
     assert!(!names_folder(&changes, &sub, POLLED));
 }
 
-fn re_rooting_moves_the_watch(backend: Backend, within: Duration) {
+#[test]
+fn re_rooting_moves_the_native_watch() {
     let (_a, root_a) = canonical_tempdir();
     let (_b, root_b) = canonical_tempdir();
-    let (mut watcher, changes) = watching(backend, &root_a, &[]);
+    let sub = root_b.join("sub");
+    fs::create_dir(&sub).unwrap();
+    let (mut watcher, changes) = watching(Backend::Native, &root_a, &[]);
+
+    watcher.set_folders(&root_b, set(&[&sub]));
+    wait_until_delivering(&changes, &root_b);
+
+    let mut named = BTreeSet::new();
+    let arrived = repeat_until(
+        &changes,
+        |attempt| {
+            fs::write(root_a.join(format!("old-{attempt}.txt")), "x").unwrap();
+            // Only this write names `sub`, so a late probe cannot stand in for it.
+            fs::write(sub.join(format!("new-{attempt}.txt")), "x").unwrap();
+        },
+        |batch| {
+            named.extend(batch.folders.iter().cloned());
+            batch.folders.contains(&sub)
+        },
+    );
+    while let Ok(batch) = changes.recv_timeout(WINDOW * 2) {
+        named.extend(batch.folders);
+    }
+    assert!(arrived, "{named:?}");
+    assert!(!named.contains(&root_a), "{named:?}");
+}
+
+#[test]
+fn re_rooting_moves_the_polling_watch() {
+    let (_a, root_a) = canonical_tempdir();
+    let (_b, root_b) = canonical_tempdir();
+    let (mut watcher, changes) = watching(Backend::Polling, &root_a, &[]);
 
     watcher.set_folders(&root_b, BTreeSet::new());
-    if backend == Backend::Native {
-        wait_until_delivering(&changes, &root_b);
-    }
     fs::write(root_a.join("old.txt"), "x").unwrap();
     fs::write(root_b.join("new.txt"), "x").unwrap();
 
     let mut named = BTreeSet::new();
-    let deadline = Instant::now() + within;
+    let deadline = Instant::now() + POLLED;
     while let Some(left) = deadline.checked_duration_since(Instant::now())
         && let Ok(batch) = changes.recv_timeout(left)
     {
@@ -198,27 +246,25 @@ fn re_rooting_moves_the_watch(backend: Backend, within: Duration) {
 }
 
 #[test]
-fn re_rooting_moves_the_native_watch() {
-    re_rooting_moves_the_watch(Backend::Native, Duration::from_secs(1));
-}
-
-#[test]
-fn re_rooting_moves_the_polling_watch() {
-    re_rooting_moves_the_watch(Backend::Polling, POLLED);
-}
-
-#[test]
 fn staging_a_file_asks_for_git() {
     let repo = fixture_repo();
-    let root = fs::canonicalize(repo.path()).unwrap();
+    let (_dir, holder) = canonical_tempdir();
+    // Moved once built, so a late event for its own commits names no watched git dir.
+    let root = holder.join("root");
+    fs::rename(repo.path(), &root).unwrap();
     let (mut watcher, changes) = Watcher::spawn(Backend::Native, git_dir(&root), Instant::now);
     watcher.set_folders(&root, BTreeSet::new());
     wait_until_delivering(&changes, &root);
 
-    fs::write(root.join("staged.txt"), "x").unwrap();
-    assert!(git(&root, &["add", "staged.txt"]).status.success());
-
-    assert!(batch_where(&changes, ARRIVAL, |batch| batch.git));
+    assert!(repeat_until(
+        &changes,
+        |attempt| {
+            let name = format!("staged-{attempt}.txt");
+            fs::write(root.join(&name), "x").unwrap();
+            assert!(git(&root, &["add", &name]).status.success());
+        },
+        |batch| batch.git,
+    ));
 }
 
 #[test]

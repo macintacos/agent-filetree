@@ -421,7 +421,9 @@ mod tests {
             batches += 1;
         }
 
-        assert!(batches > 1, "{batches} batches");
+        // The clock ticks once per event, so each full batch holds its first event and the 200
+        // of its window: 1,000 events make four full batches and a part.
+        assert_eq!(batches, 5);
     }
 
     #[test]
