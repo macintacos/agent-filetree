@@ -91,13 +91,14 @@ impl Marks {
     fn place(&mut self, activity: &Activity) -> Placed {
         let same_at = self.window.partition_point(|mark| mark.at < activity.at);
         let end = self.window.partition_point(|mark| mark.at <= activity.at);
-        if let Some(held) = (same_at..end).find(|&index| redelivers(&self.window[index], activity))
+        if let Some(held_index) =
+            (same_at..end).find(|&index| redelivers(&self.window[index], activity))
         {
-            if held + 1 == end {
+            if held_index + 1 == end {
                 return Placed::Repeat;
             }
 
-            self.window.make_contiguous()[held..end].rotate_left(1);
+            self.window.make_contiguous()[held_index..end].rotate_left(1);
             return Placed::Late;
         }
 
