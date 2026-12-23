@@ -25,6 +25,15 @@ pub enum Command {
     /// exits 1. Exits 1 with an "xtask:" line on stderr when stdin can't be read or
     /// `PR_LABELS` isn't a JSON array of strings.
     DocsGate,
+    /// Print a release's notes, after checking its versions agree.
+    ///
+    /// Prints the section `CHANGELOG.md` has for the version in `Cargo.toml`. Exits 1 with a
+    /// "release-notes:" line on stderr when `TAG` isn't `v<version>`, the Claude Code plugin's
+    /// `plugin.json` has another version or none, or the section is missing or blank.
+    ReleaseNotes {
+        /// The tag being released, such as v0.1.0; with none, no tag is checked
+        tag: Option<String>,
+    },
     /// Run the live `OpenCode` checks inside `try sandbox`; `xtask test opencode` runs it.
     #[command(hide = true)]
     OpencodeChecks,
@@ -84,6 +93,7 @@ impl Command {
     pub const fn label(&self) -> &'static str {
         match self {
             Self::DocsGate | Self::Test { .. } => "xtask",
+            Self::ReleaseNotes { .. } => "release-notes",
             Self::OpencodeChecks => "test opencode",
             Self::Preflight => "preflight",
             Self::Setup => "setup",
@@ -391,6 +401,7 @@ mod tests {
         };
         for (command, label) in [
             (Command::DocsGate, "xtask"),
+            (Command::ReleaseNotes { tag: None }, "release-notes"),
             (Command::OpencodeChecks, "test opencode"),
             (Command::Test { targets: vec![] }, "xtask"),
             (Command::Preflight, "preflight"),

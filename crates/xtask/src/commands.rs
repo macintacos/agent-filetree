@@ -5,6 +5,7 @@ pub mod docs_gate;
 mod format;
 mod lint;
 mod preflight;
+mod release_notes;
 mod setup;
 pub mod test;
 mod r#try;
@@ -32,6 +33,7 @@ pub fn run(command: Command) -> anyhow::Result<ExitCode> {
         Command::Lint => lint::run(&current_root()?),
         Command::OpencodeChecks => opencode::live_test::run_checks(&current_root()?),
         Command::Preflight => preflight::run(&current_root()?),
+        Command::ReleaseNotes { tag } => release_notes::run(&current_root()?, tag.as_deref()),
         Command::Setup => setup::run(&current_root()?),
         Command::Test { targets } => test::run(&current_root()?, &targets),
         Command::Try {
