@@ -278,7 +278,8 @@ fn file_touches<'a>(
         })
 }
 
-fn epoch_millis(at: SystemTime) -> u64 {
+/// `at` as an Activity stamps it.
+pub fn epoch_millis(at: SystemTime) -> u64 {
     let since_epoch = at.duration_since(UNIX_EPOCH).unwrap_or_default();
     u64::try_from(since_epoch.as_millis()).unwrap_or(u64::MAX)
 }

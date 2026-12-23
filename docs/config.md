@@ -452,7 +452,7 @@ to its resting colour when the colours differ. A closed folder ripples for a cal
 anything inside it. A row two calls touch at once ripples until the last ends. A call
 whose end never arrives stops after two minutes. A subagent's touches ripple too. The
 companion draws about 30 frames a second while a row ripples, and none otherwise.
-`[shimmer] enabled = false` stops the ripple.
+`[shimmer] enabled = false` stops the ripple; a row's running seconds still count.
 
 While [the cursor is the agent's](keys.md#following-the-agents-files), it goes to each
 file the agent reads or changes, and one touched in the last three seconds inside a closed

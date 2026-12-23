@@ -106,7 +106,7 @@ impl App {
     // that shows.
     /// The shown family's touches, less those of calls the feed holds and `[activity] kinds`
     /// hides.
-    pub(super) fn shown_touches(&self) -> Option<ShownTouches<'_>> {
+    pub fn shown_touches(&self) -> Option<ShownTouches<'_>> {
         let family = self.shown_family()?;
         let hidden_calls = family
             .feed

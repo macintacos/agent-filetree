@@ -219,10 +219,11 @@ and a broken link. Everything else is grey.
   right end is empty: `ignored`, `untracked`, or how long ago the agent touched it, else
   how long ago it changed.
 
-`I` adds the age of every row, its lines from 44 columns and its size from 52. A name too
-long for the pane loses its middle, and what doesn't fit beside a whole name goes, counts
-first. A thin line runs beside the rows in the cursor's folder while the companion has the
-keys.
+`I` adds the age of every row, its lines from 44 columns and its size from 52. While a
+call runs on a file, or inside a closed folder, the row that would show an age shows how
+long the call has run instead, as in `14s`, in cyan. A name too long for the pane loses
+its middle, and what doesn't fit beside a whole name goes, counts first. A thin line runs
+beside the rows in the cursor's folder while the companion has the keys.
 
 ## The preview
 

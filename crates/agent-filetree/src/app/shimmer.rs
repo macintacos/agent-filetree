@@ -15,7 +15,8 @@ use agent_filetree_core::{Family, Kind, Touch};
 use ratatui::style::Color;
 use serde::Deserialize;
 
-use super::{App, Flow, Notice, ShownTouches};
+use super::corner::next_count;
+use super::{App, Flow, Notice, epoch_millis};
 
 /// `[shimmer]`: whether rows the agent touches shimmer.
 #[derive(Debug, Deserialize, PartialEq, Eq)]
@@ -306,7 +307,8 @@ impl App {
     /// Whether a shown touch under the root, other than one on the root itself, ripples at
     /// `now`.
     pub(super) fn any_lit(&self, now: SystemTime) -> bool {
-        self.touches().is_some_and(|touches| {
+        let touches = self.shown_touches().filter(|_| self.is_shimmer_on());
+        touches.is_some_and(|touches| {
             in_root(touches.rows, self.root())
                 // The root has no row to ripple.
                 .filter(|(path, _)| path.as_path() != self.root())
@@ -366,12 +368,20 @@ impl App {
         }
     }
 
-    /// The touches [`App::shown_touches`] gives, while the shimmer is on.
-    pub fn touches(&self) -> Option<ShownTouches<'_>> {
-        if !self.sections.shimmer.enabled {
-            return None;
-        }
+    /// Whether the rows the agent touches ripple.
+    pub fn is_shimmer_on(&self) -> bool {
+        self.sections.shimmer.enabled
+    }
+
+    /// How long until the seconds, or the minutes, a row counts for a running call go up; `None`
+    /// while none runs, or while the shimmer's own frames keep the count.
+    pub(super) fn next_running_count(&self, now: SystemTime) -> Option<Duration> {
         self.shown_touches()
+            .filter(|_| !self.is_shimmer_on())?
+            .within(self.root())
+            .filter(|touch| touch.is_running(epoch_millis(now)))
+            .map(|touch| next_count(age_at(touch.at, now)))
+            .min()
     }
 }
 
@@ -515,7 +525,22 @@ pub(super) mod tests {
         touch(&mut app, read(NOW_MS));
 
         assert!(!app.is_animating(test_fs::now()));
-        assert!(app.touches().is_none());
+    }
+
+    #[test]
+    fn a_running_calls_seconds_turn_the_loop_with_the_shimmer_off() {
+        let mut app = app_with_config("[shimmer]\nenabled = false\n");
+        touch(&mut app, started_edit_of("README.md", NOW_MS));
+        let wake_after = |app: &App, ms| {
+            let now = test_fs::now() + Duration::from_millis(ms);
+            app.next_wake(now).map(|wait| wait.as_millis())
+        };
+
+        assert_eq!(wake_after(&app, 14_300), Some(700));
+        assert_eq!(wake_after(&app, 70_000), Some(50_000));
+
+        hear(&mut app, ended_edit_of("README.md", NOW_MS + 71_000));
+        assert_eq!(wake_after(&app, 90_000), None);
     }
 
     pub(in crate::app) fn read_of(file: &str, at: u64) -> Activity {

@@ -531,12 +531,13 @@ rows around it. Every jump to a file, here and in the modules below, ends with
 passes after the last call below them ends, by `Touch::ended_at`; a user fold change
 claims a folder for the user, and so does the user's cursor in it, while the agent's
 cursor only puts the close off until it leaves. The tree view draws each row's newest lit
-touch from `App::touches()`, which leaves out the calls `[activity] kinds` hides, as a
-`theme::Ripple` (built by `app::ripple_of`, which the frame tick shares) over its icon and
-name. The frame tick runs only while `App::is_animating(drawn_at)` finds a touch under the
-root, other than on the root itself, that ripples or a denied edit's flash in the frame on
-screen, so the frame that clears them is always drawn, and one sleep wakes the loop at
-`App::next_wake(now)`, the soonest of the next auto-collapse, a due move to the agent's
+touch from `App::shown_touches()`, which leaves out the calls `[activity] kinds` hides, as
+a `theme::Ripple` (built by `app::ripple_of`, which the frame tick shares) over its icon
+and name. The frame tick runs only while `App::is_animating(drawn_at)` finds a touch under
+the root, other than on the root itself, that ripples or a denied edit's flash in the
+frame on screen, so the frame that clears them is always drawn, and one sleep wakes the
+loop at `App::next_wake(now)`, the soonest of the next auto-collapse, the next second a
+row counts for a running call while the shimmer is off, a due move to the agent's
 directory and a file waiting for the cursor, so nothing runs while nothing is lit,
 flashing or waiting.
 

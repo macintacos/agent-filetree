@@ -231,7 +231,8 @@ fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
             long_file_lines: app.long_file_lines(),
             guards: app.guards(),
             flash: app.flashed(now),
-            touches: app.touches(),
+            touches: app.shown_touches(),
+            ripples: app.is_shimmer_on(),
             shades: app.shades(),
             cursor_ground: app.tree_cursor_ground(),
         },
@@ -1022,6 +1023,28 @@ pub(crate) mod tests {
             row.iter()
                 .any(|cell| cell.fg == theme::ripple_color(Some(agent_filetree_core::Badge::Read)))
         );
+    }
+
+    #[test]
+    fn a_row_counts_a_running_call_with_the_shimmer_off() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app_with_config(test_fs::fixture(), "[shimmer]\nenabled = false\n");
+        let touch = Followed::Activity(vec![Activity {
+            paths: vec![Path::new(test_fs::ROOT).join("README.md")],
+            at: test_fs::NOW_MS - 14_000,
+            ..test_fs::activity("call_1", Kind::Read, Phase::Started)
+        }]);
+        for followed in [session(Some("ses_a")), touch] {
+            flow_for_event(&mut app, AppEvent::Followed(followed), &fs);
+        }
+        app.set_viewport(8);
+        app.advance(test_fs::now(), &fs);
+
+        let terminal = render(&mut app);
+
+        let rows: Vec<String> = (0..12).map(|y| row_text(&terminal, y)).collect();
+        let readme = rows.iter().find(|row| row.contains(". README.md"));
+        assert!(readme.is_some_and(|row| row.contains(" 14s")), "{rows:?}");
     }
 
     fn git_push(phase: Phase, reason: Option<&str>) -> Followed {
