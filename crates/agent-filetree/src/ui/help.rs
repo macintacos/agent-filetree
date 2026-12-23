@@ -13,10 +13,8 @@ use crate::ui::search::{Part, PromptLine};
 
 /// Stands for the keys of an action with none.
 const UNBOUND: &str = "unbound";
-/// The blank cells before the keys.
-const INDENT: u16 = 1;
 /// The cells the keys take before the text starts further right.
-const KEY_WIDTH: usize = 8;
+const KEY_WIDTH: usize = 7;
 
 /// The sheet, showing up to `rows` of `help`'s lines from its offset on, the last one blank in place
 /// of a heading whose keys don't show.
@@ -59,12 +57,12 @@ pub(super) fn palette<'a>(app: &'a App, help: &'a Help, rows: usize) -> Palette<
 fn sheet_line(app: &App, line: &SheetLine) -> Line<'static> {
     match line {
         SheetLine::Blank => Line::default(),
-        SheetLine::Heading(name) => Line::styled(format!(" {name}"), Modifier::BOLD),
+        SheetLine::Heading(name) => Line::styled(*name, Modifier::BOLD),
         SheetLine::Keys(row) => row_line(app, row),
     }
 }
 
-/// ` keys     text`, all of it quiet when the keys can't run here.
+/// `keys    text`, all of it quiet when the keys can't run here.
 fn row_line(app: &App, row: &SheetRow) -> Line<'static> {
     let quiet = app.shades().ink(Ink::Quiet);
     let labels: Vec<&str> = row.keys.iter().map(|key| key.label.as_str()).collect();
@@ -75,7 +73,6 @@ fn row_line(app: &App, row: &SheetRow) -> Line<'static> {
     };
 
     let line = Line::from(vec![
-        Span::raw(" ".repeat(usize::from(INDENT))),
         Span::styled(format!("{keys:<KEY_WIDTH$} "), style),
         Span::raw(row.text),
     ]);
@@ -105,7 +102,7 @@ pub(super) fn place_keys(app: &mut App, area: Rect) {
 
 /// The cells each of `keys` is written in, on the line `row`.
 fn key_cells(keys: &[SheetKey], row: Rect) -> Vec<(Rect, &'static Action)> {
-    let mut x = row.x + INDENT;
+    let mut x = row.x;
     keys.iter()
         .map(|key| {
             let width = saturate(Span::raw(&key.label).width());
@@ -135,10 +132,11 @@ mod tests {
     use ratatui::backend::{Backend, TestBackend};
 
     use super::*;
-    use crate::app::mouse::tests::{click_at, move_to, wheel_at};
+    use crate::app::mouse::tests::wheel_at;
     use crate::test_fs;
     use crate::ui::tests::{
-        app_with_config, app_with_glyphs, press, render_sized, row_text, typed, van_helsing_shades,
+        app_with_config, app_with_glyphs, click_at, move_to, press, render_pane, render_sized,
+        row_text, typed, van_helsing_shades,
     };
 
     /// Tall enough for the whole sheet.
@@ -176,12 +174,12 @@ mod tests {
     #[test]
     fn every_line_shows_whole_at_28_columns() {
         let lines = |width| {
-            let terminal = render_sized(&mut typed("?"), width, TALL);
+            let terminal = render_pane(&mut typed("?"), width, TALL);
             let screen = terminal.backend().to_string();
             screen
                 .lines()
                 .skip(2)
-                .map(|line| line.trim_matches('"').trim_end().to_owned())
+                .map(|line| line.trim_matches('"').trim().to_owned())
                 .take_while(|line| !line.starts_with('?'))
                 .collect::<Vec<_>>()
         };
@@ -217,7 +215,7 @@ mod tests {
         for (text, is_quiet) in [("regex, one folder", true), ("between matches", false)] {
             let (y, line) = line_with(&terminal, text);
             let text_x = u16::try_from(line.find(text).unwrap()).unwrap();
-            for x in [INDENT, text_x] {
+            for x in [0, text_x] {
                 assert_eq!(buffer[(x, y)].fg == quiet, is_quiet, "{text} at {x}");
             }
         }
@@ -237,8 +235,8 @@ mod tests {
     fn the_pointer_lights_the_row_or_the_key_under_it_and_a_click_runs_it() {
         for (text, x, lit, action) in [
             ("give to the agent", 20, 0..34, "a"),
-            ("down, up", 1, 1..2, "j"),
-            ("down, up", 3, 3..4, "k"),
+            ("down, up", 0, 0..1, "j"),
+            ("down, up", 2, 2..3, "k"),
             ("down, up", 20, 0..34, "j"),
         ] {
             let mut app = typed("j?G");
@@ -264,7 +262,7 @@ mod tests {
         let mut app = typed("?");
         let (y, _) = line_with(&render_sized(&mut app, 34, TALL), "regex, one folder");
 
-        for x in [1, 20] {
+        for x in [0, 20] {
             click_at(&mut app, (x, y), 0);
             assert!(app.is_help_open(), "{x}");
             assert_eq!((app.lit_key(), app.lit_item(0)), (None, None), "{x}");
@@ -291,12 +289,12 @@ mod tests {
         let mut app = typed("?");
         let sheet = render_sized(&mut app, 34, 24);
         let row = (0..24)
-            .find(|&y| row_text(&sheet, y).starts_with(" P "))
+            .find(|&y| row_text(&sheet, y).starts_with("P "))
             .unwrap();
         let rows = app.rows().len();
 
         for millis in [0, 200] {
-            click_at(&mut app, (1, row), millis);
+            click_at(&mut app, (0, row), millis);
             render_sized(&mut app, 34, 24);
         }
 
@@ -365,7 +363,7 @@ mod tests {
         press(&mut app, "?/give");
 
         let (_, line) = line_with(&render_sized(&mut app, 34, 12), "give to the agent");
-        assert!(line.starts_with(" unbound "), "{line}");
+        assert!(line.starts_with("unbound "), "{line}");
 
         press(&mut app, "<CR>");
         assert!(!app.is_help_open());

@@ -20,7 +20,7 @@ use ratatui_image::{FilterType, Resize, StatefulImage};
 use super::feed::time_ago;
 use super::trail::{reason, trail};
 use super::tree_view::{counts_text, format_size};
-use super::{code, cut_end, ground, inspect, line_context, printable, root_name, saturate};
+use super::{MARGIN, code, cut_end, ground, inspect, line_context, printable, root_name, saturate};
 use crate::app::{App, Body, ChangedFile, DiffBody, NEXT_CHANGED, PageRow, Part, Target};
 
 /// The column a page's header and fields start at, past the back chevron.
@@ -47,9 +47,12 @@ pub(super) enum Spot {
 /// goes back and on each row of the body.
 pub(super) fn draw(frame: &mut Frame, app: &mut App, area: Rect, spot: Spot, now: SystemTime) {
     app.time_page(now);
-    let body = match spot {
-        Spot::Cover => draw_header(frame, app, area, now),
-        Spot::Frame => Block::bordered().inner(area),
+    let (rows, body) = match spot {
+        Spot::Cover => (area, draw_header(frame, app, area, now)),
+        Spot::Frame => {
+            let inside = Block::bordered().inner(area).inner(MARGIN);
+            (inside, inside)
+        }
     };
 
     let fields = fields(app, body.width, now);
@@ -63,6 +66,7 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, area: Rect, spot: Spot, now
         draw_frame(frame, app, area, now);
     }
     draw_rows(frame, app, body, &fields, now);
+    ground::draw_ends(frame.buffer_mut(), rows, &app.shades(), app.glyphs());
     if app.inspected().is_none() && app.shown_content().is_none() && app.is_page_slow(now) {
         draw_loading(frame, app, body);
     }
@@ -622,12 +626,11 @@ mod tests {
     use ratatui::style::Color;
 
     use super::*;
-    use crate::app::mouse::tests::{click_at, move_to};
     use crate::app::{AppEvent, flow_for_event};
     use crate::test_fs::{self, ROOT};
     use crate::ui::tests::{
-        app_with_an_edit, band_rows, press, render_after, render_sized, row_text, typed,
-        van_helsing_shades,
+        app_with_an_edit, band_rows, click_at, move_to, press, render_after, render_pane,
+        render_sized, row_text, typed, van_helsing_shades,
     };
 
     fn line(kind: LineKind, number: usize, text: &str) -> PatchLine {
@@ -1110,7 +1113,7 @@ mod tests {
         read_git(&mut app);
         app.set_shades(&van_helsing_shades());
         let mut title = |width| {
-            let terminal = render_sized(&mut app, width, 20);
+            let terminal = render_pane(&mut app, width, 20);
             let y = (0..4)
                 .find(|&y| row_text(&terminal, y).ends_with('+'))
                 .unwrap();
@@ -1146,7 +1149,7 @@ mod tests {
             },
         );
 
-        let terminal = render_sized(&mut app, 120, 12);
+        let terminal = render_pane(&mut app, 120, 12);
 
         let row = |y| row_text(&terminal, y);
         assert!((0..4).any(|y| row(y).ends_with(" diff +")));

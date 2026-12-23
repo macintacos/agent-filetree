@@ -195,11 +195,10 @@ mod tests {
     use ratatui::style::Color;
 
     use super::*;
-    use crate::app::mouse::tests::move_to;
     use crate::app::{AppEvent, flow_for_event};
     use crate::test_fs;
     use crate::ui::tests::{
-        app_with_an_edit, press, render_sized, row_text, typed, van_helsing_shades,
+        app_with_an_edit, move_to, press, render_sized, row_text, typed, van_helsing_shades,
     };
 
     fn line(kind: LineKind, number: usize, text: &str) -> PatchLine {

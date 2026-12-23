@@ -213,6 +213,11 @@ pub struct Glyphs {
     /// Runs down beside the children of every other open folder; empty where it could not be
     /// fainter than `guide`.
     pub line: &'static str,
+    /// The half of a cell that starts a row's ground left of its text; empty where no glyph fills
+    /// half a cell.
+    pub ground_start: &'static str,
+    /// As `ground_start`, for the ground's end right of the text.
+    pub ground_end: &'static str,
     /// A subagent's first line, on its rail in the feed's gutter.
     pub rail_start: &'static str,
     /// Each later line of the subagent's.
@@ -372,6 +377,8 @@ static NERD: Glyphs = Glyphs {
     asks: "\u{f0f3}",         // nf-fa-bell
     guide: "\u{2502}",        // box drawings light vertical
     line: "\u{2502}",         // box drawings light vertical
+    ground_start: "\u{2590}", // right half block
+    ground_end: "\u{258c}",   // left half block
     rail_start: "\u{256d}",   // box drawings light arc down and right
     rail_call: "\u{251c}",    // box drawings light vertical and right
     rail_through: "\u{2502}", // box drawings light vertical
@@ -475,6 +482,8 @@ static PLAIN: Glyphs = Glyphs {
     asks: "!",                // exclamation mark
     guide: "\u{2502}",        // box drawings light vertical
     line: "\u{2502}",         // box drawings light vertical
+    ground_start: "\u{2590}", // right half block
+    ground_end: "\u{258c}",   // left half block
     rail_start: "\u{256d}",   // box drawings light arc down and right
     rail_call: "\u{251c}",    // box drawings light vertical and right
     rail_through: "\u{2502}", // box drawings light vertical
@@ -553,6 +562,8 @@ static TEXT: Glyphs = Glyphs {
     asks: "!",
     guide: "|",
     line: "",
+    ground_start: "",
+    ground_end: "",
     rail_start: ",",
     rail_call: "+",
     rail_through: "|",
@@ -812,6 +823,22 @@ impl Shades {
             .into_iter()
             .find(has)
             .unwrap_or_default()
+    }
+
+    /// The ground that `background` is, or that a search match in `background` lies on; `None` on
+    /// the terminal's own background.
+    #[must_use]
+    pub fn ground_under(&self, background: Color) -> Option<Color> {
+        let Color::Rgb(red, green, blue) = background else {
+            return None;
+        };
+        let plain = self.shade(Ground::Plain, Ground::Plain)?;
+
+        let shades = self.0.as_ref()?.as_flattened().iter();
+        shades
+            .filter(|shade| shade.ground != plain.ground)
+            .find(|shade| [shade.ground, shade.match_patch].contains(&[red, green, blue]))
+            .map(|shade| Color::from(shade.ground))
     }
 
     fn shade(&self, under: Ground, ground: Ground) -> Option<&Shade> {

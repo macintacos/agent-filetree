@@ -497,7 +497,7 @@ mod tests {
         };
         let end = ended(&read, Phase::Succeeded, 300);
 
-        // A pane of 28 columns has 26 for the fields.
+        // A pane of 30 columns has 26 for the fields.
         let terminal = draw(&[read, end], 26, 8);
 
         let rows: Vec<String> = (2..8)
@@ -713,7 +713,7 @@ mod tests {
                 ],
             ),
         ] {
-            // A pane of 28 columns has 17 for a value.
+            // A pane of 30 columns has 17 for a value.
             assert_eq!(value_rows(&folded(&[call]), field, 17), rows);
         }
     }

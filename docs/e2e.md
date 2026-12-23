@@ -156,7 +156,7 @@ command." Look for:
 
 1. Ask: "Use your write tool to create ../outside.txt, one line long." Allow it if
    OpenCode asks. Look for: a feed line with an external-link icon before `outside.txt`,
-   and `wrote outside the project` in the footer.
+   and `wrote outside the tree` in the footer.
 2. Press `<C-w>j`. Look for: `1 outside` in place of the message in the footer. Press `O`.
    Look for: the line gone, and `1 outside edit hidden` in the rule above the feed. Press
    `O` again. Look for: the line back. Press `<Esc>` to return to the tree.
