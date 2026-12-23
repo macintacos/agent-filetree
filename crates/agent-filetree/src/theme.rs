@@ -1095,7 +1095,7 @@ mod tests {
         assert_eq!(overrides("cyan = \"#010203\"").over(&terminal), expected);
     }
 
-    /// Looks a variable up in `vars`, as `env::var` does in the environment.
+    /// An environment that holds only `vars`.
     fn env(vars: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
         |key| {
             vars.iter()

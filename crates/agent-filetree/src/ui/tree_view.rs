@@ -403,9 +403,8 @@ impl Column {
     }
 }
 
-/// The columns the tree can fill, most important first whatever the order of `columns`: Badge
-/// only while a family shows, and the rest only when `columns` holds them, Git only in a repo
-/// and Diff, which goes with Git, only when some file has line counts.
+/// The columns the tree can fill, most important first whatever the order of `columns`. Badge
+/// never depends on `columns`, and Diff goes with Git.
 fn offered(
     repo: Option<&RepoView>,
     badges: Option<&BTreeMap<PathBuf, FileBadge>>,
@@ -569,8 +568,8 @@ mod tests {
         ColumnChoice::Git,
     ];
 
-    /// A view of `rows` at the top, text glyphs, with only the details columns and no search,
-    /// guards or shimmer.
+    /// A view of `rows` at the top, text glyphs, offering every column but with no repo, badges,
+    /// search, guards or shimmer.
     fn bare<'a>(tree: &'a Tree, rows: &'a [Row], marks: &'a Marks) -> TreeView<'a> {
         TreeView {
             tree,

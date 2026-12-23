@@ -131,7 +131,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     override_slots(frame.buffer_mut(), app.slot_overrides());
 }
 
-/// Redraws every cell drawn in an overridden slot in its override.
+/// Swaps each overridden slot's colour for its override in every cell.
 fn override_slots(buf: &mut Buffer, overrides: &SlotOverrides) {
     if overrides.is_empty() {
         return;
