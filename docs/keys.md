@@ -685,6 +685,11 @@ What the pointer rests on lies on a faint ground, and on the cursor's brighter b
 you press it. The name on a row or an activity line brightens, and a control is bold. It
 stays lit until the pointer moves, you press a key or the pane loses the focus.
 
+The first and the last column of the pane stay free of text. A row's ground runs half a
+column into each, so it never ends right at a letter, and all the way in with
+[`theme.glyphs`](config.md#config-keys) set to `text`, or when the terminal doesn't report
+its colours. A click there counts as one on the row beside it.
+
 The row under the pointer stays there while files come and go above it. When something
 else moves the rows, or a new call moves the feed's lines, the highlight goes until you
 move the pointer, and a press within 200 ms still goes to the row or line that was there.

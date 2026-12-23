@@ -11,7 +11,7 @@ use ratatui::layout::{Constraint, Layout, Margin, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
-use super::{cut_end, printable, saturate};
+use super::{MARGIN, cut_end, printable, saturate};
 use crate::app::{App, GO_TO_AGENT, LOOK, Target};
 
 /// The blank cells before each key.
@@ -22,7 +22,7 @@ const HINT_GAP: u16 = 2;
 pub(super) fn draw_line(frame: &mut Frame, app: &mut App, area: Rect) {
     let shades = app.shades();
     // Lines the text up with what the frame above holds.
-    let mut rest = area.inner(Margin::new(1, 0));
+    let mut rest = area.inner(Margin::new(1, 0)).inner(MARGIN);
 
     for (action, hint) in hints(app, &shades) {
         let [before, cells] = Layout::horizontal([
@@ -164,7 +164,7 @@ mod tests {
 
     use crate::app::{App, AppEvent, flow_for_event, flow_for_input, flow_for_mouse};
     use crate::test_fs;
-    use crate::ui::tests::{app_with_config, press, render_sized, van_helsing_shades};
+    use crate::ui::tests::{app_with_config, press, render_pane, van_helsing_shades};
 
     /// The width of the tree's own pane.
     const PANE: u16 = 34;
@@ -176,12 +176,12 @@ mod tests {
     fn resize(app: &mut App, width: u16) -> Terminal<TestBackend> {
         let resized = Event::Resize(width, 16);
         flow_for_input(app, &resized, &test_fs::fixture_fs());
-        render_sized(app, width, 16)
+        render_pane(app, width, 16)
     }
 
     /// Opens a look in `app` with `key`, from a pane at 70% of a window of 113 columns.
     fn look_with(app: &mut App, key: &str) -> Terminal<TestBackend> {
-        render_sized(app, PANE, 16);
+        render_pane(app, PANE, 16);
         press(app, key);
         hear(
             app,
@@ -234,12 +234,12 @@ mod tests {
     fn a_look_draws_the_preview_beside_an_unmoved_tree() {
         let mut app = app_with_config(test_fs::fixture(), "");
         press(&mut app, "7j");
-        let narrow = render_sized(&mut app, PANE, 16);
+        let narrow = render_pane(&mut app, PANE, 16);
 
         look_with(&mut app, "<Space>");
         app.take_preview_request();
         says(&mut app, AgentState::Working, Some("Reading lib.rs"));
-        let looking = render_sized(&mut app, 113, 16);
+        let looking = render_pane(&mut app, 113, 16);
 
         let (narrow, wide) = (narrow.backend().buffer(), looking.backend().buffer());
         for y in 0..16 {
@@ -253,29 +253,30 @@ mod tests {
     #[test]
     fn the_line_says_what_the_agent_does_or_needs() {
         let cases = [
-            (AgentState::Working, None, " . Claude Code is working"),
+            (AgentState::Working, None, ". Claude Code is working"),
             (
                 AgentState::Working,
                 Some("Reading lib.rs"),
-                " . Claude Code: Reading lib.rs",
+                ". Claude Code: Reading lib.rs",
             ),
             (
                 AgentState::NeedsPermission,
                 Some("Edit Cargo.lock?"),
-                " ! Claude Code needs permission: Edit Cargo.lock?",
+                "! Claude Code needs permission: Edit Cargo.lock?",
             ),
-            (AgentState::NeedsUser, None, " ! Claude Code needs you"),
-            (AgentState::Failed, None, " ! Claude Code hit an error"),
-            (AgentState::Done, None, " Claude Code is done"),
+            (AgentState::NeedsUser, None, "! Claude Code needs you"),
+            (AgentState::Failed, None, "! Claude Code hit an error"),
+            (AgentState::Done, None, "Claude Code is done"),
             (AgentState::Idle, None, ""),
         ];
         for (state, message, expected) in cases {
             let mut app = looking_app();
             says(&mut app, state, message);
 
-            let line = line(&render_sized(&mut app, 113, 16));
+            let line = line(&render_pane(&mut app, 113, 16));
 
-            let said = line.split("  ").next().unwrap();
+            // Past the frame's border and its margin.
+            let said = line[2..].split("  ").next().unwrap();
             assert_eq!(said, expected, "{state:?}");
             let answers = matches!(
                 state,
@@ -292,7 +293,7 @@ mod tests {
         app.set_shades(&van_helsing_shades());
         says(&mut app, AgentState::NeedsPermission, Some("Edit?"));
 
-        let terminal = render_sized(&mut app, 113, 16);
+        let terminal = render_pane(&mut app, 113, 16);
         let cell = &terminal.backend().buffer()[(4, 15)];
 
         assert_eq!(cell.fg, Color::Yellow);
@@ -305,7 +306,7 @@ mod tests {
         let message = format!("\u{1b}[31m{}", "long words ".repeat(20));
         says(&mut app, AgentState::NeedsPermission, Some(&message));
 
-        let line = line(&render_sized(&mut app, 113, 16));
+        let line = line(&render_pane(&mut app, 113, 16));
 
         assert!(line.contains("needs permission: [31mlong words"), "{line}");
         assert!(line.ends_with("~  ga answer  Space back"), "{line}");
@@ -318,7 +319,7 @@ mod tests {
         look_with(&mut app, "<F2>");
         says(&mut app, AgentState::NeedsUser, None);
 
-        let line = line(&render_sized(&mut app, 113, 16));
+        let line = line(&render_pane(&mut app, 113, 16));
 
         assert!(
             line.ends_with(" F2 back") && !line.contains("answer"),
@@ -332,7 +333,7 @@ mod tests {
             let mut app = looking_app();
             press(&mut app, keys);
 
-            let line = line(&render_sized(&mut app, 113, 16));
+            let line = line(&render_pane(&mut app, 113, 16));
 
             assert!(!line.contains("back"), "{keys}: {line}");
         }
@@ -342,7 +343,7 @@ mod tests {
     fn a_key_can_be_pressed_with_the_pointer() {
         let mut app = looking_app();
         says(&mut app, AgentState::NeedsUser, None);
-        let terminal = render_sized(&mut app, 113, 16);
+        let terminal = render_pane(&mut app, 113, 16);
         let line = line(&terminal);
         let mouse = |kind, text: &str| MouseEvent {
             kind,
@@ -354,7 +355,7 @@ mod tests {
         let now = test_fs::now();
 
         flow_for_mouse(&mut app, mouse(MouseEventKind::Moved, "answer"), &fs, now);
-        let hovered = render_sized(&mut app, 113, 16);
+        let hovered = render_pane(&mut app, 113, 16);
         let at = u16::try_from(line.find("answer").unwrap()).unwrap();
         let lit = |terminal: &Terminal<TestBackend>, x| {
             terminal.backend().buffer()[(x, 15)]
@@ -384,7 +385,7 @@ mod tests {
 
                 let resized = Event::Resize(width, height);
                 flow_for_input(&mut app, &resized, &test_fs::fixture_fs());
-                render_sized(&mut app, width, height);
+                render_pane(&mut app, width, height);
             }
         }
     }
@@ -393,7 +394,7 @@ mod tests {
     fn a_frame_drawn_before_the_resize_arrives_shows_no_preview_over_the_tree() {
         let mut app = looking_app();
 
-        let terminal = render_sized(&mut app, PANE, 16);
+        let terminal = render_pane(&mut app, PANE, 16);
 
         assert!(!terminal.backend().to_string().contains(" .git ---"));
     }

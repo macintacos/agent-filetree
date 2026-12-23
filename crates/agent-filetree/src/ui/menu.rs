@@ -69,6 +69,7 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, row: u16, within: Rect) {
         drawn.push((cells, Target::Item(index)));
     }
 
+    ground::draw_ends(frame.buffer_mut(), area, &shades, app.glyphs());
     app.cover_targets(area);
     for (cells, target) in drawn {
         app.place_target(cells, target);

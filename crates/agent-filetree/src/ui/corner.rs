@@ -366,13 +366,11 @@ mod tests {
     use ratatui::buffer::Cell;
     use ratatui::style::{Color, Modifier};
 
-    use crate::app::mouse::tests::click_at;
     use crate::app::{App, AppEvent, Flow, flow_for_event};
     use crate::test_fs::{self, NOW_MS};
-    use crate::ui::draw;
     use crate::ui::tests::{
-        app_with_config, app_with_glyphs, land_diff, mouse_at, press, row_text, typed,
-        van_helsing_shades,
+        app_with_config, app_with_glyphs, click_at, land_diff, mouse_at, press, render_after,
+        row_text, typed, van_helsing_shades,
     };
 
     fn follow(app: &mut App, followed: Followed) {
@@ -400,10 +398,7 @@ mod tests {
 
     /// `app` drawn `width` columns wide, `secs` after `NOW_MS`.
     fn drawn(app: &mut App, width: u16, secs: u64) -> Terminal<TestBackend> {
-        let mut terminal = Terminal::new(TestBackend::new(width, 12)).unwrap();
-        let now = test_fs::now() + Duration::from_secs(secs);
-        terminal.draw(|frame| draw(frame, app, now)).unwrap();
-        terminal
+        render_after(app, (width, 12), Duration::from_secs(secs))
     }
 
     fn footer(app: &mut App, width: u16, secs: u64) -> String {

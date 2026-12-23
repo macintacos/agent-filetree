@@ -678,8 +678,6 @@ pub(super) mod tests {
     use agent_filetree::theme::Ink;
     use agent_filetree_core::{Activity, FEED_LINES, Kind, Outcome, Phase};
     use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
-    use ratatui::Terminal;
-    use ratatui::backend::TestBackend;
     use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
     use ratatui::style::Color;
@@ -690,8 +688,7 @@ pub(super) mod tests {
     use crate::app::tests::{app, app_with_config, feed as press, relative_cursor_path};
     use crate::app::{App, AppEvent, Flow, Notice, flow_for_event, flow_for_mouse};
     use crate::test_fs::{self, ROOT};
-    use crate::ui::draw;
-    use crate::ui::tests::van_helsing_shades;
+    use crate::ui::tests::{render_after, van_helsing_shades};
 
     pub(in crate::app) fn call(id: &str, paths: &[&str]) -> Activity {
         Activity {
@@ -1476,10 +1473,7 @@ pub(super) mod tests {
     const FIRST_LINE: u16 = 20;
 
     fn drawn(app: &mut App) -> Buffer {
-        let mut terminal = Terminal::new(TestBackend::new(34, FRAME_ROWS)).unwrap();
-        terminal
-            .draw(|frame| draw(frame, app, test_fs::now()))
-            .unwrap();
+        let terminal = render_after(app, (34, FRAME_ROWS), Duration::ZERO);
         terminal.backend().buffer().clone()
     }
 

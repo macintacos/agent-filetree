@@ -102,9 +102,9 @@ pub struct TreeView<'a> {
     pub cursor_ground: Ground,
 }
 
-/// How many cells each level of depth indents a row in a pane `width` cells wide.
+/// How many cells each level of depth indents a row whose text has `width` cells.
 pub const fn indent(width: u16) -> u16 {
-    if width < 44 { 1 } else { 2 }
+    if width < 42 { 1 } else { 2 }
 }
 
 impl Widget for TreeView<'_> {
@@ -127,7 +127,7 @@ impl Widget for TreeView<'_> {
     }
 }
 
-/// Where a pane's rows put their parts, in cells from its left.
+/// Where rows put their parts, in cells from the left of their text.
 #[derive(Debug)]
 struct Columns {
     indent: u16,
@@ -140,12 +140,12 @@ impl Columns {
     fn new(width: u16, shown: &[ColumnChoice]) -> Self {
         let mut end = width.min(EDGE_MAX);
         let mut details = Vec::new();
-        for (detail, detail_width, least_pane) in [
-            (ColumnChoice::Modified, 4, 20),
-            (ColumnChoice::Lines, 5, 44),
-            (ColumnChoice::Size, 5, 52),
+        for (detail, detail_width, least_width) in [
+            (ColumnChoice::Modified, 4, 18),
+            (ColumnChoice::Lines, 5, 42),
+            (ColumnChoice::Size, 5, 50),
         ] {
-            if shown.contains(&detail) && width >= least_pane {
+            if shown.contains(&detail) && width >= least_width {
                 details.push((detail, end - detail_width..end));
                 end -= detail_width + 1;
             }

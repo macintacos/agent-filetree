@@ -127,11 +127,10 @@ mod tests {
     use ratatui::style::Modifier;
 
     use super::*;
-    use crate::app::mouse::tests::click_at;
     use crate::app::{AppEvent, flow_for_event};
     use crate::test_fs;
     use crate::ui::tests::{
-        app_with_glyphs, band_rows, press, render_sized, typed, van_helsing_shades,
+        app_with_glyphs, band_rows, click_at, press, render_sized, typed, van_helsing_shades,
     };
 
     const LABELS: [&str; 3] = ["~/code/agent-filetree", "~/code/rex", "/tmp/scratch"];

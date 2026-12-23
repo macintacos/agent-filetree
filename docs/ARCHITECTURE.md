@@ -478,10 +478,14 @@ hover or the band. `App` holds it, and `ground::lay` in `src/ui/ground.rs` draws
 view's cursor row and hover with it, over any tint already there; `ground::tint` does the
 same for a tree row and leaves its weight alone. When the terminal doesn't report its
 colours, the cursor row is reverse video and a hovered row is underlined from its icon on.
-`Ground::Band` means the cursor or a press and `Ground::Hover` the pointer:
-`App::control_ground` picks one for a control, which `ground::lay_control` also makes
-bold. The cursor's ground is the fainter one while the pane is out of focus, and in the
-tree while another region, a palette or the row's menu has the keys
+`ui::draw` keeps a margin of one cell, `MARGIN`, at each side of the pane and of a framed
+page's inside, and every view draws in what is left. Once a region has drawn its rows,
+`ground::draw_ends` ends each row's ground in the margins, with a half block, or a whole
+cell in a glyph set that has none. `Mouse::text_cell` gives a pointer in a margin the cell
+of text beside it. `Ground::Band` means the cursor or a press and `Ground::Hover` the
+pointer: `App::control_ground` picks one for a control, which `ground::lay_control` also
+makes bold. The cursor's ground is the fainter one while the pane is out of focus, and in
+the tree while another region, a palette or the row's menu has the keys
 (`App::tree_cursor_ground`). The tree view, `src/ui/tree_view.rs`, draws only the rows on
 screen, so a large tree scrolls at the same cost as a small one.
 
@@ -596,9 +600,10 @@ and any bad key or value exits 1, naming the file and line. The keys are listed 
 `src/app/columns.rs` owns the `[tree]` section. `App::columns` is what the tree view may
 draw: the columns `[tree] columns` allows, without size, lines and modified until `I`
 shows them. `git` stands for the counts and words git gives a row's right end. The three
-details line up at the right, each from the pane width `Columns::new` in
-`src/ui/tree_view.rs` sets. `App::long_file_lines` returns the `long_file_lines` limit, or
-`None` for `"off"`, and the tree view draws a file's line count over it in bold.
+details line up at the right, each from the width of the rows' text that `Columns::new` in
+`src/ui/tree_view.rs` sets, two cells under the pane's. `App::long_file_lines` returns the
+`long_file_lines` limit, or `None` for `"off"`, and the tree view draws a file's line
+count over it in bold.
 
 `app::actions()` collects each feature module's `ACTIONS` for `Keymap::load`.
 `Keymap::press` matches each key against `App`'s pending keys and count, and fires an

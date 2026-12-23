@@ -166,10 +166,11 @@ mod tests {
     use ratatui::style::Modifier;
 
     use super::*;
-    use crate::app::mouse::tests::click_at;
     use crate::app::{AppEvent, flow_for_event};
     use crate::test_fs::{self, ROOT};
-    use crate::ui::tests::{band_rows, press, render_sized, row_text, typed, van_helsing_shades};
+    use crate::ui::tests::{
+        band_rows, click_at, press, render_sized, row_text, typed, van_helsing_shades,
+    };
 
     /// Text that sets the terminal's title when it is not drawn inert.
     const HOSTILE: &str = "evil\x1b]0;x\x07";

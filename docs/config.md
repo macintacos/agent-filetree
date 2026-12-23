@@ -333,15 +333,15 @@ session on `/clear` or `/resume`, the context moves with it. While the focused s
 holds context sent from this companion, the footer shows "N in context". When a send or
 clear fails, the footer says why: "no session for context" on the home screen, otherwise
 "OpenCode isn't running", "can't reach OpenCode", "OpenCode answered" and the status code,
-or "can't write context file".
+or "can't save the context".
 
 `@` adds the marked paths, or else the cursor row's, to the prompt in the agent's pane,
 the one `--pane` names, each as `@<path>` with a space on either side. It submits nothing,
 and the keys stay in the tree. A path is relative to the focused session's directory, or
 absolute when it is outside that directory or no session is open, and one that contains
 whitespace is quoted, as `@"a b.txt"`. It needs Rex and an attached pane. When adding
-fails, the footer says why: "no agent pane attached", "@ needs Rex", "unsafe character in
-name" or "Rex couldn't send it". A name is unsafe when it holds a control character or a
+fails, the footer says why: "no agent pane attached", "@ needs Rex", "name isn't safe to
+send" or "Rex couldn't send it". A name is unsafe when it holds a control character or a
 double quote, or isn't UTF-8, and one such path keeps every marked path from being added.
 OpenCode shows a path longer than about 150 characters as `[Pasted ~1 lines]`.
 
@@ -375,9 +375,9 @@ that failed, was denied or still runs doesn't count, and neither does a file a s
 command wrote. The agent's own files outside the project, such as Claude Code's plans and
 memory, do count.
 
-The first write that counts also shows "wrote outside the project" in the footer until
-your next key press, click or wheel turn. Each session shows it once while the companion
-runs, even when the write happened before the companion opened.
+The first write that counts also shows "wrote outside the tree" in the footer until your
+next key press, click or wheel turn. Each session shows it once while the companion runs,
+even when the write happened before the companion opened.
 
 `go` lists the files, and `O` in the feed hides the edits: see
 [keys.md § Jump picker](keys.md#jump-picker) and [keys.md § The feed](keys.md#the-feed).

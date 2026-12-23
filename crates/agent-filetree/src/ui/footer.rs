@@ -188,7 +188,7 @@ enum Said {
     Trouble(String),
 }
 
-/// Every text fits the 25 cells a pane of 28 columns has for it.
+/// Every text fits the 23 cells a pane of 28 columns has for it.
 fn say(notice: Notice) -> Said {
     let news = |text: &str| Said::News(text.to_owned());
     let trouble = |text: &str| Said::Trouble(text.to_owned());
@@ -205,19 +205,19 @@ fn say(notice: Notice) -> Said {
         Notice::FollowAgent(false) => news("not following the agent"),
         Notice::Dotfiles(true) => news("dotfiles shown"),
         Notice::Dotfiles(false) => news("dotfiles hidden"),
-        Notice::WroteOutside => news("wrote outside the project"),
+        Notice::WroteOutside => news("wrote outside the tree"),
         Notice::MarkLimit => Said::Trouble(format!("at most {MAX_MARKS} marks")),
         Notice::NoSession => trouble("no session for context"),
         Notice::ContextFailed(error) => match error {
             ContextError::NoService => trouble("OpenCode isn't running"),
             ContextError::Unreachable => trouble("can't reach OpenCode"),
             ContextError::Status(code) => Said::Trouble(format!("OpenCode answered {code}")),
-            ContextError::Write => trouble("can't write context file"),
+            ContextError::Write => trouble("can't save the context"),
         },
         Notice::PasteFailed(error) => trouble(match error {
             PasteError::NoPane => "no agent pane attached",
             PasteError::NotInRex => "@ needs Rex",
-            PasteError::UnsafeName => "unsafe character in name",
+            PasteError::UnsafeName => "name isn't safe to send",
             PasteError::NotSent => "Rex couldn't send it",
         }),
         Notice::NothingToGuard => trouble("nothing here to guard"),
@@ -259,11 +259,11 @@ mod tests {
     use ratatui::style::Color;
 
     use super::{Said, say};
-    use crate::app::mouse::tests::click_at;
     use crate::app::{App, AppEvent, Flow, Notice, flow_for_event};
     use crate::test_fs;
     use crate::ui::tests::{
-        app_with_config, mouse_at, press, render_sized, row_text, typed, van_helsing_shades,
+        app_with_config, click_at, mouse_at, press, render_sized, row_text, typed,
+        van_helsing_shades,
     };
 
     fn footer(app: &mut App, width: u16) -> String {
@@ -403,7 +403,7 @@ mod tests {
             ),
             (
                 Notice::ContextFailed(ContextError::Write),
-                trouble("can't write context file"),
+                trouble("can't save the context"),
             ),
             (
                 Notice::PasteFailed(PasteError::NoPane),
@@ -415,7 +415,7 @@ mod tests {
             ),
             (
                 Notice::PasteFailed(PasteError::UnsafeName),
-                trouble("unsafe character in name"),
+                trouble("name isn't safe to send"),
             ),
             (
                 Notice::PasteFailed(PasteError::NotSent),
@@ -449,7 +449,7 @@ mod tests {
             (Notice::Dotfiles(true), news("dotfiles shown")),
             (Notice::Dotfiles(false), news("dotfiles hidden")),
             (Notice::HiddenName, trouble("hidden by its name")),
-            (Notice::WroteOutside, news("wrote outside the project")),
+            (Notice::WroteOutside, news("wrote outside the tree")),
             (Notice::NoAgentPane, trouble("no agent pane to go to")),
             (Notice::NoAgentFile, news("no agent file here")),
             (Notice::NoRecentFolders, news("no recent folders")),
@@ -460,7 +460,7 @@ mod tests {
 
             assert_eq!(said, expected);
             let (Said::News(text) | Said::Trouble(text)) = said;
-            assert!(text.len() <= 25, "{text}");
+            assert!(text.len() <= 23, "{text}");
         }
     }
 
