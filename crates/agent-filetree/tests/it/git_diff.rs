@@ -504,3 +504,21 @@ fn both_readers_put_tests_and_generated_files_last_by_kind() {
     assert_eq!(read_order(ungrouped(&pkg)), in_path_order);
     assert_eq!(patch_order(ungrouped(&pkg)), in_path_order);
 }
+
+#[test]
+fn a_cut_drops_generated_files_first_by_kind() {
+    let repo = fixture_repo();
+    let dir = repo.path();
+    ok(dir, &["config", "color.diff", "false"]);
+    let pkg = dir.join("pkg");
+    fs::create_dir(&pkg).unwrap();
+    fs::write(pkg.join("Cargo.lock"), "line\n".repeat(MAX_BYTES / 4)).unwrap();
+    fs::write(pkg.join("main.rs"), "x\n").unwrap();
+
+    let by_kind = DiffScope {
+        path: &pkg,
+        groups: DiffGroups::Kind,
+    };
+    assert_eq!(read_order(by_kind), ["pkg/main.rs", "pkg/Cargo.lock"]);
+    assert_eq!(patch_order(by_kind), ["pkg/main.rs", "pkg/Cargo.lock"]);
+}

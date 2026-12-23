@@ -445,8 +445,8 @@ fn spawn_paster(
     paster
 }
 
-/// The preview's diffs: read with the real git and clock, and drawn through `git_pager`, the
-/// `GIT_PAGER` the companion started with, a folder's files in the order `groups` gives.
+/// The preview's diffs: read with the real git and clock, a folder's files in the order
+/// `groups` gives, and drawn through `git_pager`, the `GIT_PAGER` the companion started with.
 fn diff_config(git_pager: Option<String>, groups: DiffGroups) -> DiffConfig {
     DiffConfig {
         git: commits::run_git,

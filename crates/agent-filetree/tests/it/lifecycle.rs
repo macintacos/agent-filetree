@@ -19,7 +19,7 @@ use tempfile::TempDir;
 use agent_filetree::claude::{self, SessionId};
 use agent_filetree_core::{Activity, channel_paths};
 
-use crate::support::{FakeOpenCode, FakeReporter, assert_secret_absent, git};
+use crate::support::{FakeOpenCode, FakeReporter, assert_secret_absent, fixture_repo, git};
 
 const LEAVE_ALTERNATE_SCREEN: &str = "\x1b[?1049l";
 const DISABLE_MOUSE: &str = "\x1b[?1000l";
@@ -484,68 +484,39 @@ fn quits_on_a_remapped_quit_key() {
 
 #[test]
 fn the_configured_diff_groups_reach_the_diff() {
-    let repo = tempfile::tempdir().unwrap();
-    let ok = |args: &[&str]| {
-        assert!(
-            git(repo.path(), args).status.success(),
-            "git {args:?} failed"
-        );
-    };
-    let pkg = repo.path().join("pkg");
-    fs::create_dir(&pkg).unwrap();
-    let write_both = |text: &str| {
-        for file in ["Cargo.lock", "main.rs"] {
-            fs::write(pkg.join(file), text).unwrap();
-        }
-    };
-    ok(&["init", "-q", "."]);
+    let repo = fixture_repo();
+    let src = repo.path().join("src");
+    fs::write(src.join("main.rs"), "fn main() {}\n// edited\n").unwrap();
+    fs::write(src.join("Cargo.lock"), "x\n").unwrap();
     // The companion reads the user's own git config, whose `pager.diff` could be off, and whose
-    // global gitignore could hide untracked files, so both files are committed.
-    ok(&["config", "pager.diff", "true"]);
-    write_both("old\n");
-    ok(&["add", "-A"]);
-    ok(&["commit", "-q", "-m", "base"]);
-    write_both("edited\n");
+    // global gitignore could hide an untracked file, so the new one is staged.
+    let pager_on = git(repo.path(), &["config", "pager.diff", "true"]);
+    let staged = git(repo.path(), &["add", "src/Cargo.lock"]);
+    assert!(pager_on.status.success() && staged.status.success());
 
-    let outside = tempfile::tempdir().unwrap();
-    let config_dir = outside.path().join("agent-filetree");
+    let config_home = tempfile::tempdir().unwrap();
+    let config_dir = config_home.path().join("agent-filetree");
     fs::create_dir(&config_dir).unwrap();
     fs::write(
         config_dir.join("config.toml"),
         "[preview]\ndiff_groups = \"kind\"\n",
     )
     .unwrap();
-    let drawn = outside.path().join("drawn");
-    let pager = format!("tee '{}'", drawn.display());
 
+    // Draws only the first file's header.
     let mut companion = Companion::start_at(
         Some(repo.path()),
         &[],
         &[
-            ("XDG_CONFIG_HOME", outside.path().to_str().unwrap()),
-            ("GIT_PAGER", &pager),
+            ("XDG_CONFIG_HOME", config_home.path().to_str().unwrap()),
+            ("GIT_PAGER", "sed -n 1p"),
         ],
     );
-    // `.git` sorts first, so `pkg` is the row below the cursor.
-    companion.wait_for("pkg");
+    // `.git` sorts first, so `src` is the row below the cursor.
+    companion.wait_for("src");
     companion.press(b"jd");
 
-    let deadline = Instant::now() + LIMIT;
-    let (main, lock) = loop {
-        let text = fs::read_to_string(&drawn).unwrap_or_default();
-        if let (Some(main), Some(lock)) =
-            (text.find("b/pkg/main.rs"), text.find("b/pkg/Cargo.lock"))
-        {
-            break (main, lock);
-        }
-        assert!(
-            Instant::now() < deadline,
-            "the pager never drew both files: {text:?}: {}",
-            companion.log()
-        );
-        thread::sleep(Duration::from_millis(50));
-    };
-    assert!(main < lock, "Cargo.lock comes first");
+    companion.wait_for("b/src/main.rs");
 }
 
 #[test]

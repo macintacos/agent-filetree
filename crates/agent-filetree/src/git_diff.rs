@@ -1,6 +1,7 @@
 //! Reads a file's or folder's git diff against HEAD, with plumbing only so the index stays
 //! untouched.
 
+use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io;
 use std::os::unix::fs::PermissionsExt;
@@ -310,7 +311,7 @@ fn list(scope: DiffScope<'_>, git: GitRunner) -> anyhow::Result<Listing<'_>> {
     entries.sort_by(|a, b| a.0.cmp(&b.0));
     if groups == DiffGroups::Kind {
         // Stable, so each group keeps path order.
-        entries.sort_by_key(|(path, _)| is_test_or_generated(path));
+        entries.sort_by_cached_key(|(path, _)| is_test_or_generated(path));
     }
 
     Ok(Listing::Changes {
@@ -320,42 +321,31 @@ fn list(scope: DiffScope<'_>, git: GitRunner) -> anyhow::Result<Listing<'_>> {
     })
 }
 
-/// Whether the repo-relative `path` names a test, a build output or a generated file.
+/// Whether the repo-relative `path` is a test, a build output or a generated file, by
+/// claude-code-filetree's list of names, matched case-sensitively. `docs/keys.md` § The
+/// preview repeats the list for users, so change both.
 fn is_test_or_generated(path: &Path) -> bool {
-    const FOLDERS: [&str; 7] = [
-        "dist",
-        "build",
-        "out",
-        "test",
-        "tests",
-        "__tests__",
-        "__snapshots__",
-    ];
-    const EXTENSIONS: [&str; 2] = ["lock", "snap"];
-    const NAMES: [&str; 5] = [
-        "package-lock.json",
-        "npm-shrinkwrap.json",
-        "pnpm-lock.yaml",
-        "bun.lockb",
-        "go.sum",
-    ];
-    const INFIXES: [&str; 3] = [".min.", ".test.", "_test."];
-
-    let in_folder = path.parent().is_some_and(|parent| {
-        parent
-            .iter()
-            .any(|folder| FOLDERS.iter().any(|name| folder == *name))
+    let in_folder = path.parent().into_iter().flatten().any(|folder| {
+        matches!(
+            folder.to_str(),
+            Some("dist" | "build" | "out" | "test" | "tests" | "__tests__" | "__snapshots__")
+        )
     });
-    let has_extension = path
-        .extension()
-        .is_some_and(|extension| EXTENSIONS.iter().any(|known| extension == *known));
+    let has_extension = matches!(
+        path.extension().and_then(OsStr::to_str),
+        Some("lock" | "snap")
+    );
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let has_infix = INFIXES.iter().any(|infix| {
+    let is_lockfile = matches!(
+        &*name,
+        "package-lock.json" | "npm-shrinkwrap.json" | "pnpm-lock.yaml" | "bun.lockb" | "go.sum"
+    );
+    let has_infix = [".min.", ".test.", "_test."].iter().any(|infix| {
         name.split_once(infix)
             .is_some_and(|(_, rest)| !rest.is_empty())
     });
 
-    in_folder || has_extension || NAMES.contains(&&*name) || has_infix
+    in_folder || has_extension || is_lockfile || has_infix
 }
 
 /// The changed tracked files at or under `target`, or renamed from under it.
@@ -790,6 +780,15 @@ index 0000000..aa1fcfd\n\
             ("web/app.min.js", true),
             ("web/app.test.ts", true),
             ("pkg/store_test.go", true),
+            ("web/build/app.js", true),
+            ("web/out/app.js", true),
+            ("test/a.rs", true),
+            ("web/__tests__/a.txt", true),
+            ("web/__snapshots__/a.txt", true),
+            ("web/npm-shrinkwrap.json", true),
+            ("web/pnpm-lock.yaml", true),
+            ("web/bun.lockb", true),
+            ("web/app.test.", false),
             ("src/main.rs", false),
             ("src/out.rs", false),
             ("src/contest.rs", false),

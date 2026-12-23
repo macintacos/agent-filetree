@@ -156,7 +156,8 @@ of the pager's output.
 A folder's diff lists its changed files in path order. Set
 [`preview.diff_groups`](config.md#config-keys) to `"kind"` to put tests, builds and
 generated files last, whether the pager or the companion draws the diff. A diff over 1 MiB
-then loses those files first. The files that go last are:
+then loses those files first. Names match exactly, so `Tests` doesn't count. The files
+that go last are:
 
 - Any file under a folder named `test`, `tests`, `__tests__`, `__snapshots__`, `dist`,
   `build` or `out`, at any depth in the repo.

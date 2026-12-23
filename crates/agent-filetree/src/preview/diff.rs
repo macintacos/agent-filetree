@@ -124,11 +124,15 @@ impl DiffReader {
             width,
             reading,
         } = request;
+        let scope = DiffScope {
+            path,
+            groups: self.config.groups,
+        };
         let started = (self.config.now)();
         let dir = git_diff::folder(path);
         let Some(command) = pager::find(dir, self.config.git, self.config.git_pager.as_deref())
         else {
-            return self.built_in(path, None, watch.stop);
+            return self.built_in(scope, None, watch.stop);
         };
         let pager = Pager {
             command,
@@ -141,7 +145,7 @@ impl DiffReader {
             let failure = PagerError::TimedOut {
                 name: pager.name().to_owned(),
             };
-            return self.built_in(path, Some(failure.to_string()), watch.stop);
+            return self.built_in(scope, Some(failure.to_string()), watch.stop);
         }
 
         let slow_reported = Cell::new(false);
@@ -153,10 +157,6 @@ impl DiffReader {
             (watch.stop)()
         };
 
-        let scope = DiffScope {
-            path,
-            groups: self.config.groups,
-        };
         let (text, truncated) = match git_diff::read_patch(scope, self.config.git, &stop) {
             Ok(read) => match read? {
                 RepoPatch::NotARepo => return Some(Arc::new(Content::NotARepo)),
@@ -198,7 +198,7 @@ impl DiffReader {
                 if matches!(error, PagerError::TimedOut { .. }) {
                     self.timed_out.insert(path_and_pager);
                 }
-                self.built_in(path, Some(error.to_string()), watch.stop)?
+                self.built_in(scope, Some(error.to_string()), watch.stop)?
             }
         };
 
@@ -212,17 +212,13 @@ impl DiffReader {
     /// The diff the companion draws itself, noting why the pager didn't.
     fn built_in(
         &self,
-        path: &Path,
+        scope: DiffScope<'_>,
         pager_failed: Option<String>,
         stop: &dyn Fn() -> bool,
     ) -> Option<Arc<Content>> {
-        let scope = DiffScope {
-            path,
-            groups: self.config.groups,
-        };
         let mut content = match git_diff::read(scope, self.config.git, stop) {
             Ok(diff) => Content::from(diff?),
-            Err(error) => diff_failed(path, &error),
+            Err(error) => diff_failed(scope.path, &error),
         };
         if let Content::Diff {
             pager_failed: failed,
