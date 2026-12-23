@@ -338,6 +338,7 @@ does, and the action's name, which you use to remap it.
 | `<C-w>-` | shrink the feed | `feed_shorter` |
 | `<C-w>j` | enter or leave the feed | `enter_feed` |
 | `<Space>` | in the feed: a call, its diff | `inspect` |
+| `O` | in the feed: hide outside edits | `hide_outside` |
 
 ### General
 

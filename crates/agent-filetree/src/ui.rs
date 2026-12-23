@@ -192,6 +192,7 @@ fn draw_feed(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
     frame.render_widget(
         FeedView {
             family: app.shown_family(),
+            outside: app.outside_filter(),
             context: line_context(app, now),
             cursor: app.is_feed_active().then(|| FeedCursor {
                 offset: app.feed_offset(),

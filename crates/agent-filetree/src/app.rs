@@ -35,6 +35,7 @@ pub use inspect::{DiffBody, InspectDiff};
 pub use jump::Jump;
 pub use marks::{MAX_MARKS, Marks};
 pub use mouse::flow_for_mouse;
+pub use outside::OutsideFilter;
 pub use preview::Region;
 pub use prompt::{Prompt, Query};
 pub use search::Search;
@@ -729,6 +730,9 @@ mod tests {
         if app.is_feed_active() {
             out.push_str(" feed-active");
         }
+        if app.outside_filter().hidden {
+            out.push_str(" outside=hidden");
+        }
         if !app.are_details_shown() {
             out.push_str(" details=hidden");
         }
@@ -1256,6 +1260,12 @@ mod tests {
             "Continue agent-filetree cursor=0 .git offset=0 rows=17 feed-active",
         ),
         (
+            "hide_outside",
+            "<C-w>j",
+            "O",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 feed-active outside=hidden",
+        ),
+        (
             "send_context",
             "",
             "a",
@@ -1311,7 +1321,14 @@ mod tests {
             let in_prompt = app.search().prompt().is_open() || app.grep().prompt().is_open();
             if in_prompt
                 || keys.starts_with(|c: char| c.is_ascii_digit())
-                || ["help", "search_regex", "search_folder", "inspect"].contains(&name)
+                || [
+                    "help",
+                    "search_regex",
+                    "search_folder",
+                    "inspect",
+                    "hide_outside",
+                ]
+                .contains(&name)
             {
                 continue;
             }

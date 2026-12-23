@@ -1,0 +1,10 @@
+---
+source: crates/agent-filetree/src/ui/feed.rs
+expression: terminal.backend()
+---
+"── Activity ────────────────────────────────────────────────────"
+" 5m ✎ edited    src/app.rs                                      "
+" 4m ✎ edited    ↗ /home/me/.config/tool/config.toml             "
+" 3m ✎ denied    ↗ /tmp/notes.md: guarded path                   "
+" 2m ✎ edited    ↗ src/lib.rs +1                                 "
+" 1m ✎ edited    src/ui.rs                                       "

@@ -6,9 +6,38 @@ use std::path::{Path, PathBuf};
 
 use agent_filetree::guards::paths::realpath_deep;
 use agent_filetree::tree::Fs;
-use agent_filetree_core::{Activity, Kind, Phase};
+use agent_filetree_core::{Activity, FeedLine, Kind, Phase};
 
 use super::App;
+
+/// How the feed treats the shown family's edits outside its project.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct OutsideFilter<'a> {
+    /// The paths outside its project the family's edits named, whatever became of each edit;
+    /// `None` for a family never followed.
+    pub(crate) files: Option<&'a BTreeMap<PathBuf, Option<u64>>>,
+    pub(crate) hidden: bool,
+}
+
+impl OutsideFilter<'_> {
+    /// Whether `line` is an edit call that names a path outside the project.
+    pub fn marks(self, line: &FeedLine) -> bool {
+        // As in `OutsideWrites::record`, a call with commands is a shell call.
+        line.kind == Kind::Write
+            && line.commands.is_empty()
+            && line.paths.iter().any(|path| self.is_outside(path))
+    }
+
+    /// Whether the feed shows `line`: always, unless outside edits are hidden and every path it
+    /// names is outside.
+    pub fn shows(self, line: &FeedLine) -> bool {
+        !self.hidden || !self.marks(line) || !line.paths.iter().all(|path| self.is_outside(path))
+    }
+
+    fn is_outside(self, path: &Path) -> bool {
+        self.files.is_some_and(|files| files.contains_key(path))
+    }
+}
 
 /// Session families' edits outside their projects, by root session id.
 #[derive(Debug, Default)]
@@ -93,6 +122,18 @@ fn project_of<'a>(directory: &'a Path, fs: &impl Fs) -> &'a Path {
 }
 
 impl App {
+    /// How the feed treats the shown family's edits outside its project.
+    pub fn outside_filter(&self) -> OutsideFilter<'_> {
+        OutsideFilter {
+            files: self
+                .store
+                .shown_root()
+                .and_then(|root| self.outside.families.get(root))
+                .map(|family| &family.files),
+            hidden: self.feed.is_outside_hidden(),
+        }
+    }
+
     /// How many files outside its project the shown family's edits wrote.
     pub fn outside_writes(&self) -> usize {
         self.store
@@ -187,6 +228,50 @@ mod tests {
             fold(&mut app, activity, &fs);
 
             assert_eq!(app.outside_writes(), count, "{case}");
+        }
+    }
+
+    #[test]
+    fn the_filter_marks_edits_that_name_an_outside_path_and_hides_those_that_name_no_other() {
+        let fs = test_fs::fixture_fs();
+        let inside = Path::new(ROOT).join("README.md");
+        let patch = Activity {
+            paths: vec![inside.clone(), OUTSIDE.into()],
+            ..edit("1", OUTSIDE, Phase::Succeeded)
+        };
+        let shell = Activity {
+            commands: vec!["touch /elsewhere/notes.md".into()],
+            ..edit("1", OUTSIDE, Phase::Succeeded)
+        };
+        let read = Activity {
+            kind: Kind::Read,
+            ..edit("1", OUTSIDE, Phase::Succeeded)
+        };
+
+        for (case, activity, marked, shown) in [
+            ("outside", edit("1", OUTSIDE, Phase::Succeeded), true, false),
+            ("running", edit("1", OUTSIDE, Phase::Started), true, false),
+            ("denied", edit("1", OUTSIDE, Phase::Denied), true, false),
+            ("inside too", patch, true, true),
+            ("inside", edit("1", inside, Phase::Succeeded), false, true),
+            ("a shell call's proven write", shell, false, true),
+            ("a read", read, false, true),
+        ] {
+            let mut app = app_in(ROOT, &fs);
+            // Records the path whatever the case's own call is.
+            fold(&mut app, edit("0", OUTSIDE, Phase::Succeeded), &fs);
+            fold(&mut app, activity, &fs);
+
+            let line = app.store.shown().unwrap().feed.back().unwrap();
+            let showing = app.outside_filter();
+            let hiding = OutsideFilter {
+                hidden: true,
+                ..showing
+            };
+
+            assert_eq!(showing.marks(line), marked, "{case}");
+            assert!(showing.shows(line), "{case}");
+            assert_eq!(hiding.shows(line), shown, "{case}");
         }
     }
 

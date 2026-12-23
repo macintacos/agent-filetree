@@ -67,6 +67,8 @@ pub struct Glyphs {
     pub instruction: &'static str,
     /// Marks a path guarded from agent edits.
     pub lock: &'static str,
+    /// Marks an edit outside the session's project in the feed.
+    pub outside: &'static str,
     /// One indent level.
     pub guide: &'static str,
     /// A subagent's first line, on its rail in the feed's gutter.
@@ -197,6 +199,7 @@ static NERD: Glyphs = Glyphs {
     link_arrow: "\u{2192}",    // rightwards arrow
     instruction: "\u{f09d1}",  // nf-md-brain
     lock: "\u{f023}",          // nf-fa-lock
+    outside: "\u{f08e}",       // nf-fa-external_link
     guide: "\u{2502}",         // box drawings light vertical
     rail_start: "\u{256d}",    // box drawings light arc down and right
     rail_call: "\u{251c}",     // box drawings light vertical and right
@@ -286,6 +289,7 @@ static PLAIN: Glyphs = Glyphs {
     link_arrow: "\u{2192}",    // rightwards arrow
     instruction: "\u{2726}",   // black four pointed star
     lock: "\u{26bf}",          // squared key
+    outside: "\u{2197}",       // north east arrow
     guide: "\u{2502}",         // box drawings light vertical
     rail_start: "\u{256d}",    // box drawings light arc down and right
     rail_call: "\u{251c}",     // box drawings light vertical and right
@@ -350,6 +354,7 @@ static TEXT: Glyphs = Glyphs {
     link_arrow: "->",
     instruction: "*",
     lock: "#",
+    outside: "!",
     guide: "|",
     rail_start: ",",
     rail_call: "+",
@@ -907,6 +912,13 @@ mod tests {
     }
 
     #[test]
+    fn the_outside_mark_is_one_cell_wide() {
+        for set in SETS {
+            assert_eq!(Span::raw(set.glyphs().outside).width(), 1, "{set:?}");
+        }
+    }
+
+    #[test]
     fn text_glyphs_are_ascii() {
         let glyphs = GlyphSet::Text.glyphs();
         let mut all = vec![
@@ -917,6 +929,7 @@ mod tests {
             glyphs.link_arrow,
             glyphs.instruction,
             glyphs.lock,
+            glyphs.outside,
             glyphs.guide,
             glyphs.rail_start,
             glyphs.rail_call,

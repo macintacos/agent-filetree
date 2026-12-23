@@ -9,7 +9,7 @@ expression: terminal.backend()
 "| | * CLAUDE.md                600B   100   1w  "
 "| | . lib.rs                    41K     .   2h  "
 "-- Activity ------------------------------------"
-"now > edited    /elsewhere/notes.md             "
+"now > edited    ! /elsewhere/notes.md           "
 "                                                "
 "                                                "
 "                                                "

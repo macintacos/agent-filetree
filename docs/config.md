@@ -60,6 +60,7 @@ feed_taller = ["<C-w>+"]
 feed_shorter = ["<C-w>-"]
 enter_feed = ["<C-w>j"]
 inspect = ["<Space>"]
+hide_outside = ["O"]
 send_context = ["a"]
 clear_context = ["A"]
 insert_path = ["@"]
@@ -164,6 +165,7 @@ default keys; [keys.md](keys.md) lists them under the `?` palette's groups:
 | `feed_shorter` | `<C-w>-` | shrinks a shown feed by the count (default 1), never below one row |
 | `enter_feed` | `<C-w>j` | moves the keys to the feed, or back to the tree, showing a hidden feed first; while the feed holds the keys, `open` reveals the line's first file or folder in the tree, and `close_node`, `clear_marks`, `switch_region` and `quit` hand the keys back, though `clear_marks` only closes inspect while it is open |
 | `inspect` | `<Space>` | works only while the feed holds the keys: opens or closes inspect, which takes the preview's place and shows the details of the cursor line's call, then the current git diff of its first file or folder; while it is open, `half_page_down`, `half_page_up`, `scroll_down` and `scroll_up` scroll inspect, not the feed |
+| `hide_outside` | `O` | works only while the feed holds the keys: hides the lines of edits whose every file is outside the session's project, or shows them again; while they are hidden, the feed's title counts them |
 | `send_context` | `a` | sends the marked paths, or else the cursor row's, to the focused session as context, relative to its directory: to OpenCode after a second's pause, to Claude Code from its next turn |
 | `clear_context` | `A` | removes the context sent to the focused session |
 | `insert_path` | `@` | adds the marked paths, or else the cursor row's, to the prompt in the agent's pane without submitting it, each as `@<path>`: relative to the session's directory, or absolute when outside it or with no session open; needs `--pane` and Rex, and otherwise the footer says why |
@@ -350,11 +352,11 @@ Keys are written in vim's notation, one string per key sequence:
   `<Esc>` instead only cancels the typed keys or count. A sequence that equals or starts
   another bound sequence is an error, since the longer one could never fire, and so is one
   that starts with `1` to `9`, which types a count, or has `<Esc>` after its first key,
-  which cancels it. `inspect` is the exception: its sequence may equal another action's,
-  as it equals `quick_look`'s, start it, or be started by it. While the feed holds the
-  keys, `inspect` takes its sequence and the other action's keys don't fire, so
-  `inspect = ["qq"]` stops `q` leaving the feed. Elsewhere the other action's keys work as
-  usual.
+  which cancels it. `inspect` and `hide_outside` are the exceptions: their sequences may
+  equal another action's, as `inspect`'s equals `quick_look`'s, start it, or be started by
+  it, though not each other's. While the feed holds the keys, these two take their
+  sequences and the other action's keys don't fire, so `inspect = ["qq"]` stops `q`
+  leaving the feed. Elsewhere the other action's keys work as usual.
 - A named key goes in angle brackets, case ignored: `<Esc>`, `<CR>` (or `<Enter>`,
   `<Return>`), `<Tab>`, `<BS>` (or `<Backspace>`), `<Space>`, `<Del>` (or `<Delete>`),
   `<Insert>`, `<Up>`, `<Down>`, `<Left>`, `<Right>`, `<Home>`, `<End>`, `<PageUp>`,

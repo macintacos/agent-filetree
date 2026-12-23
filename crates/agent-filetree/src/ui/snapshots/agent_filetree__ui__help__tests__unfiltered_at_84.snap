@@ -55,6 +55,7 @@ expression: terminal.backend()
 " <C-w>-          shrink the feed                                                Feed"
 " <C-w>j          enter or leave the feed                                        Feed"
 " <Space>         in the feed: a call, its diff                                  Feed"
+" O               in the feed: hide outside edits                                Feed"
 " ?               show the keys                                               General"
 " q <C-c> <C-x>d  quit                                                        General"
 "?                                                                                   "

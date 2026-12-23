@@ -1,0 +1,10 @@
+---
+source: crates/agent-filetree/src/ui/feed.rs
+expression: terminal.backend()
+---
+"── Activity ── 2 outside edits hidden ──"
+" 5m ✎ edited    src/app.rs              "
+" 2m ✎ edited    ↗ src/lib.rs +1         "
+" 1m ✎ edited    src/ui.rs               "
+"                                        "
+"                                        "
