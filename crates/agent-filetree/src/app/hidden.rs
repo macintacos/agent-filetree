@@ -53,7 +53,7 @@ mod tests {
     use std::time::SystemTime;
 
     use agent_filetree::follow::Followed;
-    use agent_filetree::recent::{Place, Ranking};
+    use agent_filetree::recent::{Place, PlaceKind, Ranking};
     use agent_filetree::search::Found;
     use agent_filetree::theme::GlyphSet;
     use agent_filetree::tree::{SortOrder, Tree};
@@ -130,6 +130,7 @@ mod tests {
             folders: vec![Place {
                 path: "/w".into(),
                 label: "/w".into(),
+                kind: PlaceKind::Folder,
             }],
         };
         flow_for_event(app, AppEvent::Ranked(ranking), fs);

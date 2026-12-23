@@ -211,6 +211,30 @@ mod tests {
     }
 
     #[test]
+    fn a_hidden_file_is_passed_over_in_silence() {
+        let hidden = under_root("docs/config.md");
+        let visible = under_root("crates/Cargo.toml");
+        let start = under_root("crates");
+        for (paths, cursor) in [
+            (vec![hidden.clone()], &start),
+            (vec![hidden, visible.clone()], &visible),
+        ] {
+            let mut app = following();
+            press(&mut app, "jzc", &test_fs::fixture_fs());
+            let mut filter = app.tree.name_filter().clone();
+            filter.names = vec!["config.md".into()];
+            app.tree.set_name_filter(filter);
+
+            prompt(&mut app, "ses_a", NOW_MS, &paths);
+            advance(&mut app);
+
+            assert_eq!(cursor_path(&app), *cursor);
+            assert!(!is_open(&app, "docs"));
+            assert_eq!(app.notice(), None);
+        }
+    }
+
+    #[test]
     fn a_prompt_goes_stale_after_ten_seconds() {
         for (age, revealed) in [(10_000, true), (11_000, false)] {
             let mut app = following();

@@ -512,13 +512,13 @@ finds them for both adapters: only the file system knows where the path ends in
 `(see @app/[slug]).`, so it asks its caller which spelling exists, trying the text as
 written first and at most 100 spellings a text. What reaches the app is absolute paths
 that existed. `App::note_prompts` keeps the shown root's newest prompt, and `App::advance`
-takes it before the live activity: it reveals each path and puts the cursor on the first.
-It drops the prompt instead when it is over 10 s old, since a Claude Code attach reads
-every prompt in the file, when the last input is within `HANDS_OFF`, or while a palette,
-the search prompt, the feed or the preview has the keys. The move counts as the user's own
-through `App::note_user_move`, as a key press does, so for `HANDS_OFF` neither activity
-nor the agent's directory moves the tree away, and auto-collapse spares the folder. It
-never re-roots.
+takes it before the live activity: it reveals each path and puts the cursor on the first,
+silently passing over a path the tree hides. It drops the prompt instead when it is over
+10 s old, since a Claude Code attach reads every prompt in the file, when the last input
+is within `HANDS_OFF`, or while a palette, the search prompt, the feed or the preview has
+the keys. The move counts as the user's own through `App::note_user_move`, as a key press
+does, so for `HANDS_OFF` neither activity nor the agent's directory moves the tree away,
+and auto-collapse spares the folder. It never re-roots.
 
 `src/app/references.rs` keeps, for each session family, the lines its root session's
 replies named, newest reply first and at most `REFERENCE_CAP` a family, which `gr` lists.
@@ -774,7 +774,7 @@ Under `gr` it is `References`, a copy of `app/references.rs`'s list. A pick goes
 `App::open_at`, which content search's hits share: it reveals the file and shows it in the
 preview at the line. For a file under the root that the tree can't show, the cursor and
 the preview stay, but the folders above it may open. A file outside the root re-roots as a
-`go` pick does, then shows at the line.
+`go` pick does, then shows at the line unless the tree hides it.
 
 Activity feed: `ui/feed.rs` draws a title rule, then one line per call, newest at the
 bottom, each with the age of its start, its gutter, kind glyph, verb, target, the reason a

@@ -138,6 +138,7 @@ When the prompt names several, the tree reveals each and the cursor goes to the 
 The tree stays where it is when:
 
 - The file doesn't exist, or is outside the tree's root.
+- The tree [hides the file by its name](config.md#config-keys). The footer says nothing.
 - You pressed a key or used the mouse in the companion in the last 5 seconds, or the tree
   revealed another prompt's file in that time.
 - A palette or the search prompt is open, or the feed or the preview has the keys.
@@ -307,7 +308,9 @@ The filter line always has the keys:
     [stops following the agent](config.md#following-the-agents-directory). When the file
     has since been deleted, `<CR>` under the root leaves the cursor and the preview where
     they are, though the folders above the file may open. Outside the root, it still roots
-    the tree at the folder.
+    the tree at the folder. When the tree hides the file by its name, the footer says so
+    and the preview doesn't open. Under the root, the cursor stays where it is. Outside
+    the root, the tree still roots at the folder, with the cursor on the first row.
 - `<BS>` deletes a character, and on an empty filter closes the picker.
 - `<Esc>` or `<C-c>` clears the filter. On an empty filter it closes the picker without
   jumping.
