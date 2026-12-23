@@ -29,6 +29,8 @@ pub struct Env {
     pub opencode_config: Option<PathBuf>,
     /// `$CLAUDE_CONFIG_DIR`, else `~/.claude`.
     pub claude_config: Option<PathBuf>,
+    /// Whether `__MISE_SHIM` is set, which mise does for a program it starts through a shim.
+    pub started_by_shim: bool,
 }
 
 impl Env {
@@ -46,19 +48,32 @@ impl Env {
                 "opencode",
             ),
             claude_config: crate::base_dir(var("CLAUDE_CONFIG_DIR"), var("HOME"), ".claude"),
+            started_by_shim: var("__MISE_SHIM").is_some(),
         }
     }
 
     /// The first executable file named `program` on `PATH`.
     fn find(&self, program: &str) -> Option<PathBuf> {
-        env::split_paths(self.path.as_ref()?)
-            .map(|folder| folder.join(program))
-            .find(|file| {
+        self.find_all(program).next()
+    }
+
+    /// Every executable file named `program` on `PATH`, in its order.
+    fn find_all(&self, program: &str) -> impl Iterator<Item = PathBuf> {
+        self.path
+            .iter()
+            .flat_map(env::split_paths)
+            .map(move |folder| folder.join(program))
+            .filter(|file| {
                 fs::metadata(file).is_ok_and(|metadata| {
                     metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
                 })
             })
     }
+}
+
+/// Whether `file` is a mise shim: a symlink to mise itself.
+fn is_shim(file: &Path) -> bool {
+    fs::canonicalize(file).is_ok_and(|real| real.file_name() == Some(OsStr::new("mise")))
 }
 
 /// Runs a program found on `PATH` with no stdin, and captures its output.
@@ -199,13 +214,25 @@ fn check_path(env: &Env, command: RunCommand) -> anyhow::Result<()> {
     };
     let shown = found.display();
 
-    let is_shim =
-        fs::canonicalize(&found).is_ok_and(|real| real.file_name() == Some(OsStr::new("mise")));
     anyhow::ensure!(
-        !is_shim,
+        !is_shim(&found),
         "the agent-filetree on your PATH is a mise shim:\n  {shown}\n\
          A shim fails in any folder whose mise config isn't trusted.\n{advice}"
     );
+
+    // mise puts the real folders first on the PATH a shim passes on, so `found` is the real binary
+    // even where an agent would find the shim.
+    if env.started_by_shim
+        && let Some(shim) = env.find_all("agent-filetree").find(|file| is_shim(file))
+    {
+        anyhow::bail!(
+            "setup was started through a mise shim:\n  {}\n\
+             A shim fails in any folder whose mise config isn't trusted.\n{advice}\n\
+             If that folder is already first on your PATH, run this instead:\n  \
+             env -u __MISE_SHIM agent-filetree setup",
+            shim.display()
+        );
+    }
 
     let expected = format!("agent-filetree {}", env.version);
     let printed = match command("agent-filetree", &["--version"]) {
@@ -362,5 +389,11 @@ mod tests {
 
         assert_eq!(env.opencode_config.as_deref(), Some(Path::new("/oc")));
         assert_eq!(env.claude_config.as_deref(), Some(Path::new("/cc")));
+    }
+
+    #[test]
+    fn mises_variable_marks_a_start_through_a_shim() {
+        assert!(env(&[("__MISE_SHIM", "1")]).started_by_shim);
+        assert!(!env(&[]).started_by_shim);
     }
 }

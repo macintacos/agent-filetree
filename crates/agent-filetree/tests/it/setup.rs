@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::os::unix::fs::{PermissionsExt, symlink};
@@ -86,6 +87,7 @@ impl Machine {
             path: Some(self.path("bin").into()),
             opencode_config: Some(self.path("config")),
             claude_config: Some(self.path("claude")),
+            started_by_shim: false,
         }
     }
 
@@ -188,6 +190,63 @@ fn stops_when_path_finds_a_mise_shim() {
     assert!(error.contains(machine.path("installs/0.1.0").to_str().unwrap()));
     assert!(ran.commands.iter().all(|command| command == VERSION_CHECK));
     assert!(!machine.path("config").exists());
+}
+
+/// The `PATH` with the binary's folder first and a folder of mise shims behind it.
+fn path_with_shims_behind(machine: &Machine) -> OsString {
+    executable(&machine.path("mise/mise"));
+    fs::create_dir(machine.path("shims")).unwrap();
+    symlink(
+        machine.path("mise/mise"),
+        machine.path("shims/agent-filetree"),
+    )
+    .unwrap();
+
+    std::env::join_paths([machine.path("bin"), machine.path("shims")]).unwrap()
+}
+
+#[test]
+fn stops_when_started_through_a_mise_shim() {
+    let machine = Machine::with(&["opencode"]);
+    let env = Env {
+        path: Some(path_with_shims_behind(&machine)),
+        started_by_shim: true,
+        ..machine.env()
+    };
+
+    let ran = machine.setup_in(&env, "\n\n\n");
+
+    let error = ran.error();
+    let folder = format!("\n  {}\n", machine.path("bin").display());
+    assert!(error.contains(&folder), "{error}");
+    assert!(
+        error.contains("env -u __MISE_SHIM agent-filetree setup"),
+        "{error}"
+    );
+    assert!(ran.commands.iter().all(|command| command == VERSION_CHECK));
+    assert!(!machine.path("config").exists());
+}
+
+#[test]
+fn carries_on_from_a_shim_when_path_holds_none() {
+    let machine = Machine::with(&["opencode"]);
+    let env = Env {
+        started_by_shim: true,
+        ..machine.env()
+    };
+
+    machine.setup_in(&env, "\n\n\n").result.unwrap();
+}
+
+#[test]
+fn carries_on_when_the_shell_finds_the_binary_before_the_shim() {
+    let machine = Machine::with(&["opencode"]);
+    let env = Env {
+        path: Some(path_with_shims_behind(&machine)),
+        ..machine.env()
+    };
+
+    machine.setup_in(&env, "\n\n\n").result.unwrap();
 }
 
 #[test]
