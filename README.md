@@ -383,6 +383,9 @@ position = "below"
 - [`theme.glyphs`](docs/config.md#config-keys) (default `"nerd"`): draw Nerd Font icons,
   plain Unicode symbols or ASCII. Set `"plain"` if the icons show as boxes or blanks,
   which means your terminal has no Nerd Font.
+- [`theme.palette.<colour>`](docs/config.md#palette-overrides) (default: your terminal's
+  own colour): replace one of the terminal's 16 colours inside the companion, as in
+  `cyan = "#8be9fd"` under `[theme.palette]`.
 - [`tree.columns`](docs/config.md#config-keys) (default `size`, `lines`, `modified` and
   `git`): the columns the tree may show. `I` hides and shows the size, lines and modified
   columns you list, and never adds one you left out.

@@ -27,8 +27,9 @@ use agent_filetree::keymap::Keymap;
 use agent_filetree::opencode::{ContextError, TESTED_VERSION};
 use agent_filetree::pane_paste::PasteError;
 use agent_filetree::preview::PreviewPosition;
-use agent_filetree::theme::{self, Glyphs};
+use agent_filetree::theme::{self, Glyphs, SlotOverrides};
 use ratatui::Frame;
+use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
@@ -54,6 +55,8 @@ use crate::ui::tree_view::TreeView;
 /// - The `?` palette, the `g/` palette or the jump picker, when open, over everything between the
 ///   branch row and the footer.
 /// - The hovered toggle's tip, over whatever is on the row under the title row.
+///
+/// `[theme.palette]` replaces its slots' colours last, so nothing drawn escapes it.
 ///
 /// Records the page sizes scrolling needs with `App::set_viewport`, `App::set_feed_viewport`,
 /// `App::set_preview_viewport`, `App::set_inspect_viewport`, `App::set_help_viewport`,
@@ -120,9 +123,23 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
 
     draw_palette(frame, app, body);
 
-    // Last, because outside a repo the tree or a palette has already drawn on this row.
+    // After the tree and the palettes, because outside a repo they have already drawn on this row.
     if let Some(row) = branch.rows().chain(body.rows()).next() {
         toggles::draw_tip(frame, app, row);
+    }
+
+    override_slots(frame.buffer_mut(), app.slot_overrides());
+}
+
+/// Redraws every cell drawn in an overridden slot in its override.
+fn override_slots(buf: &mut Buffer, overrides: &SlotOverrides) {
+    if overrides.is_empty() {
+        return;
+    }
+
+    for cell in &mut buf.content {
+        cell.fg = overrides.colour(cell.fg);
+        cell.bg = overrides.colour(cell.bg);
     }
 }
 
@@ -1746,6 +1763,39 @@ mod tests {
             .filter(|&x| band_rows(&terminal, x).contains(&0))
             .collect();
         assert_eq!(on_band, [18, 19]);
+    }
+
+    /// How many cells of `terminal` draw their text or their fill in `colour`.
+    fn cells_in(terminal: &Terminal<TestBackend>, colour: Color) -> usize {
+        let cells = terminal.backend().buffer().content();
+        cells
+            .iter()
+            .filter(|cell| cell.fg == colour || cell.bg == colour)
+            .count()
+    }
+
+    #[test]
+    fn a_palette_override_replaces_its_slot_in_every_cell() {
+        let config = "[theme.palette]\ncyan = \"#010203\"\nbright_black = \"#040506\"\n";
+        let slots = [Color::Cyan, Color::DarkGray];
+        let overrides = [Color::Rgb(1, 2, 3), Color::Rgb(4, 5, 6)];
+
+        // A marked row's fill is cyan, and so are the keys in the `?` palette.
+        for keys in ["v", "?"] {
+            for (config, drawn, absent) in [("", slots, overrides), (config, overrides, slots)] {
+                let mut app = app_with_config(test_fs::fixture(), config);
+                press(&mut app, keys);
+
+                let terminal = render_at(&mut app, 84);
+
+                for colour in drawn {
+                    assert!(cells_in(&terminal, colour) > 0, "{keys}: no {colour:?}");
+                }
+                for colour in absent {
+                    assert_eq!(cells_in(&terminal, colour), 0, "{keys}: {colour:?}");
+                }
+            }
+        }
     }
 
     #[test]

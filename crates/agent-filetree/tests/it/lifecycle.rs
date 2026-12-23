@@ -332,9 +332,10 @@ fn alucard_replies() -> String {
     )
 }
 
-/// Starts in a terminal that answers in Van Helsing's colours, and waits for their band.
-fn start_in_van_helsing() -> Companion {
-    let mut companion = Companion::start(&[], &[]);
+/// Starts with `env` in a terminal that answers in Van Helsing's colours, and waits for their
+/// band.
+fn start_in_van_helsing(env: &[(&str, &str)]) -> Companion {
+    let mut companion = Companion::start(&[], env);
 
     // Sent before the companion asks: a busy machine could miss its 200 ms limit otherwise.
     companion.press(van_helsing_replies().as_bytes());
@@ -355,12 +356,12 @@ fn gain_focus(companion: &mut Companion) {
 
 #[test]
 fn draws_the_cursor_band_from_the_terminals_colours() {
-    start_in_van_helsing();
+    start_in_van_helsing(&[]);
 }
 
 #[test]
 fn the_cursor_band_follows_a_theme_switch_on_focus() {
-    let mut companion = start_in_van_helsing();
+    let mut companion = start_in_van_helsing(&[]);
 
     gain_focus(&mut companion);
     companion.press(alucard_replies().as_bytes());
@@ -369,6 +370,30 @@ fn the_cursor_band_follows_a_theme_switch_on_focus() {
     companion.press(b"q");
     let status = companion.wait_for_exit(LIMIT);
     assert!(status.success(), "{status:?}");
+}
+
+#[test]
+fn a_palette_override_shows_on_the_cursor_row() {
+    let config_home = config_home("[theme.palette]\nbright_black = \"#f0e0d0\"\n");
+    let config_home = config_home.path().to_str().unwrap();
+
+    let mut companion = start_in_van_helsing(&[("XDG_CONFIG_HOME", config_home)]);
+
+    // The cursor row's column text, on the band.
+    companion.wait_for("38;2;240;224;208;48;2;35;36;38");
+}
+
+#[test]
+fn a_palette_override_survives_a_theme_switch() {
+    let config_home = config_home("[theme.palette]\nbright_black = \"#102030\"\n");
+    let config_home = config_home.path().to_str().unwrap();
+    let mut companion = start_in_van_helsing(&[("XDG_CONFIG_HOME", config_home)]);
+
+    gain_focus(&mut companion);
+    companion.press(alucard_replies().as_bytes());
+
+    // The cursor row's column text, on Alucard's band.
+    companion.wait_for("38;2;16;32;48;48;2;225;224;221");
 }
 
 #[test]
@@ -384,7 +409,7 @@ fn a_silent_start_gets_its_band_on_focus() {
 
 #[test]
 fn an_unanswered_re_read_keeps_the_band_and_the_next_key() {
-    let mut companion = start_in_van_helsing();
+    let mut companion = start_in_van_helsing(&[]);
 
     gain_focus(&mut companion);
     // Whatever the first frame still had to write came before the query, so it goes too.

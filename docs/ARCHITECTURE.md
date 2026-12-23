@@ -400,12 +400,15 @@ The theme tokens live in the library's `src/theme.rs`: the palette, the glyph se
 glyph per activity kind, the badge glyphs, a colour per badge, the touched glyph and the
 ghost row's styles. Every view draws its colours and glyphs from them. The same file's
 `[theme]` config section picks the glyph set with `glyphs`, and `GlyphSet::detect` runs
-only for `auto`. `CursorBand`, also there, works out the background and text colours of a
-cursor row and the title row's hovered toggle from the terminal's own; `App` holds it, and
-`draw_cursor_row` in `src/ui/cursor_row.rs` draws every view's cursor row and the hovered
-toggle with it, or in reverse video when there is none. The tree view,
-`src/ui/tree_view.rs`, draws only the rows on screen, so a large tree scrolls at the same
-cost as a small one.
+only for `auto`. The section's `[theme.palette]` table becomes `SlotOverrides`, a colour
+per overridden ANSI slot, which applies in two steps that share the slot as their key:
+`App::band_for` builds the cursor band with the overridden slots replaced, and `ui::draw`
+ends by redrawing every cell drawn in an overridden slot. `CursorBand`, also there, works
+out the background and text colours of a cursor row and the title row's hovered toggle
+from the terminal's own; `App` holds it, and `draw_cursor_row` in `src/ui/cursor_row.rs`
+draws every view's cursor row and the hovered toggle with it, or in reverse video when
+there is none. The tree view, `src/ui/tree_view.rs`, draws only the rows on screen, so a
+large tree scrolls at the same cost as a small one.
 
 `ui::draw` hands the tree view the shown family's badges (`App::shown_family`), and the
 view adds a rightmost Badge column and draws a badged row's icon and name in its badge's
@@ -519,7 +522,12 @@ isn't a terminal, or when `NO_COLOR` is set. Without an answer for every colour 
 no cursor band, and cursor rows and the hovered toggle draw in reverse video. `main.rs`
 asks before the image query, because a late DA1 reply to the image query could otherwise
 end the colour read early. The image query drops colour replies that arrive while it runs,
-so a terminal that slow gets its band the next time the pane gains focus.
+so a terminal that slow gets its band the next time the pane gains focus. Both this read
+and the one on focus, below, build the band through `App::band_for`, which puts
+`[theme.palette]`'s overrides in place of the reported slots first. The band's contrast
+steps then cover the overrides, and an override survives a theme switch. `ui::draw`'s last
+step can't do this for the band, because band cells already hold RGB values rather than
+slots; it overrides every other cell.
 
 Each time the pane gains focus, the loop asks for the colours again
 (`terminal_colours::ask_again`), unless start-up didn't ask, so the band follows a theme

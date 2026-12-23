@@ -17,11 +17,12 @@ but recedes.
 ## Principles
 
 - **Take every colour from the terminal's ANSI slots.** The terminal's theme then supplies
-  every colour, in dark and light, and agent-filetree ships no theme of its own. Each
-  redesign gives every slot one meaning on its own surface; `decisions.md` lists the
-  collisions still open. The tokens stay in `crates/agent-filetree/src/theme.rs`. The
-  cursor band is an exception: no slot fits it, so it is worked out from the colours the
-  terminal reports ([`exceptions.md`](exceptions.md)).
+  every colour, in dark and light, unless the user's `[theme.palette]` replaces a slot's,
+  and agent-filetree ships no theme of its own. Each redesign gives every slot one meaning
+  on its own surface; `decisions.md` lists the collisions still open. The tokens stay in
+  `crates/agent-filetree/src/theme.rs`. The cursor band is an exception: no slot fits it,
+  so it is worked out from the colours the terminal reports
+  ([`exceptions.md`](exceptions.md)).
 - **Move only to show state.** While a call runs, a light ripples across the touched row's
   icon and name in the colour of the badge the call leaves, or the working colour, cyan,
   for a call that leaves none, with no bar crossing the row.

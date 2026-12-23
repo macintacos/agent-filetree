@@ -1,5 +1,6 @@
 //! Every colour, style, glyph and animation timing a view draws comes from here.
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use agent_filetree_core::{Badge, Kind, RIPPLE_CAP};
@@ -15,10 +16,92 @@ use crate::tree::{GitStatus, SymlinkTarget};
 #[serde(default, deny_unknown_fields)]
 pub struct Theme {
     pub glyphs: GlyphChoice,
+    pub palette: SlotOverrides,
 }
 
 impl Section for Theme {
     const NAME: &'static str = "theme";
+}
+
+/// `[theme.palette]`: colours drawn in place of the terminal's own in ANSI slots 0–15.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(from = "BTreeMap<Slot, Hex>")]
+pub struct SlotOverrides([Option<Rgb>; 16]);
+
+impl From<BTreeMap<Slot, Hex>> for SlotOverrides {
+    fn from(overrides: BTreeMap<Slot, Hex>) -> Self {
+        let mut slots = [None; 16];
+        for (slot, Hex(rgb)) in overrides {
+            slots[slot as usize] = Some(rgb);
+        }
+
+        Self(slots)
+    }
+}
+
+impl SlotOverrides {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.iter().all(Option::is_none)
+    }
+
+    /// `colour`, or its slot's override.
+    #[must_use]
+    pub fn colour(&self, colour: Color) -> Color {
+        slot(colour)
+            .and_then(|slot| self.0[slot])
+            .map_or(colour, Color::from)
+    }
+
+    /// `terminal` with every overridden slot replaced.
+    #[must_use]
+    pub fn over(&self, terminal: &TerminalColours) -> TerminalColours {
+        TerminalColours {
+            slots: std::array::from_fn(|slot| self.0[slot].unwrap_or(terminal.slots[slot])),
+            ..*terminal
+        }
+    }
+}
+
+/// A slot by the name terminal themes give it, in slot order.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+enum Slot {
+    Black,
+    Red,
+    Green,
+    Yellow,
+    Blue,
+    Magenta,
+    Cyan,
+    White,
+    BrightBlack,
+    BrightRed,
+    BrightGreen,
+    BrightYellow,
+    BrightBlue,
+    BrightMagenta,
+    BrightCyan,
+    BrightWhite,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(try_from = "String")]
+struct Hex(Rgb);
+
+impl TryFrom<String> for Hex {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Self, String> {
+        text.strip_prefix('#')
+            .filter(|digits| digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_hexdigit()))
+            .and_then(|digits| u32::from_str_radix(digits, 16).ok())
+            .map(|rgb| {
+                let [_, red, green, blue] = rgb.to_be_bytes();
+                Self([red, green, blue])
+            })
+            .ok_or_else(|| format!("`{text}` is not a `#rrggbb` colour"))
+    }
 }
 
 /// The glyph set the config asks for.
@@ -578,33 +661,38 @@ impl CursorBand {
     /// What text of `colour` draws in on the band. Indexed colours past 15 come back
     /// unchanged, because the terminal can redefine them and was not asked for them.
     fn text(&self, colour: Color) -> Color {
-        let slot = match colour {
-            Color::Reset => return Color::from(self.text),
+        match colour {
+            Color::Reset => Color::from(self.text),
             Color::Rgb(red, green, blue) => {
-                return Color::from(readable([red, green, blue], self.text, self.band));
+                Color::from(readable([red, green, blue], self.text, self.band))
             }
-            Color::Indexed(16..) => return colour,
-            Color::Indexed(index) => usize::from(index),
-            Color::Black => 0,
-            Color::Red => 1,
-            Color::Green => 2,
-            Color::Yellow => 3,
-            Color::Blue => 4,
-            Color::Magenta => 5,
-            Color::Cyan => 6,
-            Color::Gray => 7,
-            Color::DarkGray => 8,
-            Color::LightRed => 9,
-            Color::LightGreen => 10,
-            Color::LightYellow => 11,
-            Color::LightBlue => 12,
-            Color::LightMagenta => 13,
-            Color::LightCyan => 14,
-            Color::White => 15,
-        };
-
-        Color::from(self.slots[slot])
+            _ => slot(colour).map_or(colour, |slot| Color::from(self.slots[slot])),
+        }
     }
+}
+
+/// The ANSI slot, 0–15, that `colour` names, if it names one.
+fn slot(colour: Color) -> Option<usize> {
+    Some(match colour {
+        Color::Reset | Color::Rgb(..) | Color::Indexed(16..) => return None,
+        Color::Indexed(index) => usize::from(index),
+        Color::Black => 0,
+        Color::Red => 1,
+        Color::Green => 2,
+        Color::Yellow => 3,
+        Color::Blue => 4,
+        Color::Magenta => 5,
+        Color::Cyan => 6,
+        Color::Gray => 7,
+        Color::DarkGray => 8,
+        Color::LightRed => 9,
+        Color::LightGreen => 10,
+        Color::LightYellow => 11,
+        Color::LightBlue => 12,
+        Color::LightMagenta => 13,
+        Color::LightCyan => 14,
+        Color::White => 15,
+    })
 }
 
 /// `colour`, moved toward `foreground` in 2% steps until it reads at 4.5:1 on `band`;
@@ -907,6 +995,102 @@ mod tests {
             .to_string();
 
         assert!(error.contains("line 2"), "{error}");
+    }
+
+    /// `[theme.palette]` holding `entries`.
+    fn overrides(entries: &str) -> SlotOverrides {
+        theme(&format!("[theme.palette]\n{entries}\n")).palette
+    }
+
+    #[test]
+    fn each_palette_name_overrides_its_own_slot() {
+        let names = [
+            "black",
+            "red",
+            "green",
+            "yellow",
+            "blue",
+            "magenta",
+            "cyan",
+            "white",
+            "bright_black",
+            "bright_red",
+            "bright_green",
+            "bright_yellow",
+            "bright_blue",
+            "bright_magenta",
+            "bright_cyan",
+            "bright_white",
+        ];
+
+        for (slot, name) in (0..).zip(names) {
+            let overrides = overrides(&format!("{name} = \"#8bE9Fd\""));
+
+            assert!(!overrides.is_empty(), "{name}");
+            for index in 0..=16 {
+                let colour = Color::Indexed(index);
+                let drawn = if index == slot {
+                    Color::Rgb(0x8b, 0xe9, 0xfd)
+                } else {
+                    colour
+                };
+                assert_eq!(overrides.colour(colour), drawn, "{name} on slot {index}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_empty_palette_overrides_nothing() {
+        assert!(theme("").palette.is_empty());
+        assert!(overrides("").is_empty());
+    }
+
+    #[test]
+    fn a_bad_palette_entry_names_its_line() {
+        for entry in [
+            "pink = \"#ff0000\"",
+            "red = \"ff0000\"",
+            "red = \"#fff\"",
+            "red = \"#ff00zz\"",
+            "red = 16711680",
+        ] {
+            let error = Config::new(&format!("[theme.palette]\n{entry}\n"))
+                .section::<Theme>()
+                .unwrap_err()
+                .to_string();
+
+            assert!(error.contains("line 2"), "{entry}: {error}");
+        }
+    }
+
+    #[test]
+    fn an_override_draws_for_every_form_of_its_slot_only() {
+        let overrides = overrides("white = \"#010203\"\nbright_black = \"#040506\"");
+
+        for colour in [Color::Gray, Color::Indexed(7)] {
+            assert_eq!(overrides.colour(colour), Color::Rgb(1, 2, 3));
+        }
+        for colour in [Color::DarkGray, Color::Indexed(8)] {
+            assert_eq!(overrides.colour(colour), Color::Rgb(4, 5, 6));
+        }
+        for colour in [
+            Color::Reset,
+            Color::Rgb(7, 8, 9),
+            Color::Indexed(16),
+            Color::Indexed(255),
+            Color::White,
+        ] {
+            assert_eq!(overrides.colour(colour), colour);
+        }
+    }
+
+    #[test]
+    fn overrides_replace_only_their_slots_of_the_terminals() {
+        let terminal = van_helsing();
+        let mut expected = terminal;
+        expected.slots[6] = [1, 2, 3];
+
+        assert_eq!(overrides("cyan = \"#010203\"").over(&terminal), expected);
     }
 
     /// Looks a variable up in `vars`, as `env::var` does in the environment.

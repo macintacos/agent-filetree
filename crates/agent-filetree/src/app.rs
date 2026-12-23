@@ -63,7 +63,7 @@ use agent_filetree::pane_paste::PasteError;
 use agent_filetree::preview::PreviewDone;
 use agent_filetree::recent::{Ranking, RecentJob};
 use agent_filetree::search::Found;
-use agent_filetree::theme::{CursorBand, GlyphSet, Glyphs, TerminalColours, Theme};
+use agent_filetree::theme::{CursorBand, GlyphSet, Glyphs, SlotOverrides, TerminalColours, Theme};
 use agent_filetree::tree::{Fs, NodeId, Row, ScanDone, ScanJob, Tree};
 use agent_filetree::watch::Changes;
 use crossterm::event::{Event, KeyEvent, KeyEventKind};
@@ -289,9 +289,19 @@ impl App {
         self.cursor_band = cursor_band;
     }
 
+    /// `[theme.palette]`, which recolours every drawn frame.
+    pub fn slot_overrides(&self) -> &SlotOverrides {
+        &self.sections.theme.palette
+    }
+
+    /// The cursor band for a terminal that reports `colours`, under `[theme.palette]`.
+    pub fn band_for(&self, colours: &TerminalColours) -> CursorBand {
+        CursorBand::new(&self.slot_overrides().over(colours))
+    }
+
     /// Moves the cursor band to `colours`, redrawing only when that changes it.
     fn recolour(&mut self, colours: &TerminalColours) -> Flow {
-        let band = Some(CursorBand::new(colours));
+        let band = Some(self.band_for(colours));
         if self.cursor_band == band {
             return Flow::Continue;
         }
@@ -1858,6 +1868,27 @@ mod tests {
 
         let again = flow_for_event(&mut app, AppEvent::TerminalColours(colours), &fs);
         assert_eq!(again, Flow::Continue);
+    }
+
+    #[test]
+    fn a_palette_override_stays_in_the_band_through_new_colours() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app_with_config("[theme.palette]\ncyan = \"#8be9fd\"\n");
+
+        for (foreground, background) in [([0xf8; 3], [0x0b; 3]), ([0x1f; 3], [0xf7; 3])] {
+            let colours = TerminalColours {
+                foreground,
+                background,
+                slots: [[0x80; 3]; 16],
+            };
+            let mut overridden = colours;
+            overridden.slots[6] = [0x8b, 0xe9, 0xfd];
+
+            let flow = flow_for_event(&mut app, AppEvent::TerminalColours(colours), &fs);
+
+            assert_eq!(flow, Flow::Redraw);
+            assert_eq!(app.cursor_band(), Some(&CursorBand::new(&overridden)));
+        }
     }
 
     #[test]

@@ -101,6 +101,10 @@ the subagent's type. _Avoid_: Thread, track
 the call, where a rail is drawn. Rails share the third when more subagents work at once.
 _Avoid_: Column, swimlane
 
+**Slot**: One of the terminal's 16 ANSI colours, numbered 0 to 15. Views name a slot
+rather than a hex value, and `[theme.palette]` can override it. _Avoid_: Palette (Palette
+is already a term), palette index
+
 **Cursor band**: The background a cursor row and the title row's hovered toggle draw on, a
 tenth of the way from the terminal's background to its text colour, worked out from the
 colours the terminal last reported. Without them both draw in reverse video. _Avoid_:

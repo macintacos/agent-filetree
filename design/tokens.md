@@ -15,6 +15,10 @@ cursor row's colours are an exception, worked out from the ones the terminal rep
 ([`exceptions.md`](exceptions.md)). `theme.rs` defines no hex value. `Color::Reset` is the
 terminal's default text colour.
 
+The user's `[theme.palette]` can replace a slot's colour. `SlotOverrides` holds the
+replacements. `App::band_for` applies them to the cursor band, and `ui::draw` applies them
+to everything else after every view has drawn, so tokens still name slots.
+
 - **Styles:** `ACCENT`, the one accent `Color`, and the `Style` consts that follow it
   through `BRANCH_DIRTY`. Each style names its role, such as `FOLDER`, `GHOST`, `MUTED`,
   `SEARCH_MATCH`, `DIFF_HUNK` and `GUARDED`.

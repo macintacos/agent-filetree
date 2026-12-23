@@ -47,7 +47,11 @@ These rules govern the companion's rendering, keymap, theme and view tests in
 - **Take colours and glyphs from the theme tokens.** They live in
   `crates/agent-filetree/src/theme.rs`. Never pick a colour or glyph ad hoc in a view. The
   exception is a diff drawn by the user's diff pager, which keeps its own colours except
-  on the cursor row (`design/exceptions.md`).
+  on the cursor row and where its 16-colour output follows `[theme.palette]`
+  (`design/exceptions.md`).
+- **Name an ANSI slot, never a hex value, and draw before `ui::draw`'s last pass.** That
+  pass, `override_slots`, applies the user's `[theme.palette]` by slot, so it misses a hex
+  value and anything drawn after it.
 - **Draw a cursor row with `draw_cursor_row` in `ui/cursor_row.rs`.** Then every view's
   cursor looks the same, and all fall back to reverse video when the terminal's colours
   are unknown. Call it after the row's own styles, because it recolours what is already

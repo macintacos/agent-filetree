@@ -29,7 +29,7 @@ use agent_filetree::preview::{DiffConfig, DiffGroups, DiffReader, PAGER_TIMEOUT,
 use agent_filetree::recent::{self, Recent, RecentJob, Sources};
 use agent_filetree::rex::OwnBlock;
 use agent_filetree::search::{SearchLimits, Searcher};
-use agent_filetree::theme::{CursorBand, TerminalColours};
+use agent_filetree::theme::TerminalColours;
 use agent_filetree::tree::{RealFs, ScanLimits, Scanner, SortOrder, Tree};
 use agent_filetree::watch::{self, Backend, Watcher};
 use agent_filetree::{claude, commits, follow, opencode, terminal_colours};
@@ -468,7 +468,8 @@ fn start_reading_colours(app: &mut App) {
         return;
     }
 
-    app.set_cursor_band(query_terminal_colours().as_ref().map(CursorBand::new));
+    let band = query_terminal_colours().map(|colours| app.band_for(&colours));
+    app.set_cursor_band(band);
     app.reread_colours_on_focus();
 }
 

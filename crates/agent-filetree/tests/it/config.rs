@@ -39,6 +39,11 @@ fn bad_config_exits_naming_the_key_and_line() {
             "[tree]\ncolumns = [\"size\", \"date\"]\n",
             &["line 2", "columns", "date"],
         ),
+        ("[theme.palette]\npink = \"#ff80bf\"\n", &["line 2", "pink"]),
+        (
+            "[theme.palette]\nred = \"#fff\"\n",
+            &["line 2", "red", "#fff"],
+        ),
         ("[shimer]\nenabled = false\n", &["line 1", "shimer"]),
         ("[keymap]\nqiut = [\"x\"]\n", &["line 2", "qiut"]),
         ("[keymap]\nquit = [\"<C-\"]\n", &["line 2", "<C-"]),
