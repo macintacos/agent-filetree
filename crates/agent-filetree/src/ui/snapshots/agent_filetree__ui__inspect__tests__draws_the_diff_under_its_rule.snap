@@ -2,7 +2,7 @@
 source: crates/agent-filetree/src/ui/inspect.rs
 expression: terminal.backend()
 ---
-"+ > edited app.rs -------------------------------- inspect +"
+"+ E edited app.rs -------------------------------- inspect +"
 "|tool     Edit - write                                     |"
 "|path     src/app.rs                                       |"
 "|outcome  running                                          |"

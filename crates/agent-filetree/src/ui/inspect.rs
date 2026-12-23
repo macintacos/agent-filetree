@@ -16,7 +16,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Widget};
 
-use super::feed::{LineContext, glyph_style, shown_paths, subagent_label, time_ago, verb};
+use super::feed::{LineContext, glyph, glyph_style, shown_paths, subagent_label, time_ago, verb};
 use super::jump::fit;
 use super::preview_view::{self, body, diff_notes, joined_notes};
 use super::{printable, short_id};
@@ -112,7 +112,6 @@ impl InspectView<'_> {
     /// for the mark in `width` columns.
     fn title(&self, width: usize) -> Line<'static> {
         let glyphs = self.context.glyphs;
-        let glyph = glyphs.kind(self.line.kind);
         let verb = verb(self.line);
         let name = shown_paths(self.line, self.context.root)
             .next()
@@ -121,7 +120,7 @@ impl InspectView<'_> {
 
         let mut title = Line::from(vec![
             Span::raw(" "),
-            Span::styled(glyph, glyph_style(self.line)),
+            Span::styled(glyph(self.line, glyphs), glyph_style(self.line)),
             Span::raw(format!(" {verb} ")),
         ]);
         let room = width.saturating_sub(title.width() + 1 + MARK.len());
@@ -869,7 +868,7 @@ mod tests {
         let text = drawn(&[edit], 40, 8);
 
         let title = text.lines().next().unwrap();
-        assert_eq!(title, "\"+ > edited ~that_overflows.rs  inspect +\"");
+        assert_eq!(title, "\"+ E edited ~that_overflows.rs  inspect +\"");
     }
 
     #[test]

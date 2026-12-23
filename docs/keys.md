@@ -340,9 +340,29 @@ The feed is the list of the agent's recent activity below the tree. It starts cl
 or a click on the icon in [the footer's corner](#the-corner) opens and closes it, and
 [`feed.shown`](config.md#config-keys) starts it open. It takes a third of the rows it
 shares with the tree, 12 at most, until you resize it with `<C-w>+` and `<C-w>-`. It holds
-the newest 500 calls, and its title rule shows "older activity not loaded" when the
-session made more or the companion didn't load them all. While the feed holds the keys,
-after `<C-w>j`:
+the newest 500 calls, the newest at the bottom.
+
+Each line is one call. From left to right it shows:
+
+- **What happened**, as a glyph: an edit, a new file, a deletion, a read, a search, a
+  command, a commit, a push, a failure or a denial.
+- **What it happened to**: the file's name, the command, or a commit's subject. `+2` after
+  a name means the call named two more files.
+- **What went wrong**, in red, such as `exit 101`, `guarded` or `denied`. When nothing
+  did, the file's folder, cut from the left to fit, or on a subagent's first line on
+  screen, the subagent's type.
+- **When it started**, or in the working colour, how long it has run so far.
+
+While a subagent's line is on screen, a rail to the left of the lines joins the calls of
+each subagent. A pane under 40 columns has room for one rail, and one under 60 for two, so
+subagents working at the same time share the last one.
+
+The rule above the lines is bare until it has something to say: how many subagents are at
+work, how many edits `O` hides, and, once you scroll to the oldest line,
+`older activity not loaded` when the session made more calls than the feed holds or the
+companion didn't load them all.
+
+While the feed holds the keys, after `<C-w>j`:
 
 - The Move keys move its cursor. While inspect is open, `<C-d>`, `<C-u>`, `<C-e>` and
   `<C-y>` scroll inspect instead.
@@ -359,17 +379,17 @@ Every other key works as usual.
 
 An outside edit is an edit to a file
 [outside the project](config.md#edits-outside-the-project). Its line shows a glyph before
-the path, whether the edit succeeded, failed, was denied or still runs. The glyph depends
+the name, whether the edit succeeded, failed, was denied or still runs. The glyph depends
 on [`theme.glyphs`](config.md#config-keys): a Nerd Font's external-link icon with `nerd`,
 `↗` with `plain`, or `!` with `text`. `auto` picks `nerd` or `text`. A shell command's
 line never shows it.
 
-While `O` hides lines, the feed's title rule counts them, such as
+While `O` hides lines, the rule above the feed counts them, such as
 `2 outside edits hidden`. An edit that also names a file in the project stays on screen.
 The hiding applies to every session until you press `O` again or quit the companion.
 
 [`activity.kinds`](config.md#activity-kinds) picks which kinds of call the feed lists. The
-title rule's count of outside edits leaves out calls of an unlisted kind.
+rule's count of outside edits leaves out calls of an unlisted kind.
 
 Inspect opens where the preview goes, even when the preview is hidden, and follows the
 feed's cursor. It shows the call's tool, its first four paths, its commands, its commit,

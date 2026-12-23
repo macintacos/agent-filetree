@@ -3,7 +3,7 @@ source: crates/agent-filetree/src/ui.rs
 expression: terminal.backend()
 ---
 "agent-filetree                                                                                      "
-"+ .git                              5m  + > edited README.md ----------------------------- inspect +"
+"+ .git                              5m  + E edited README.md ----------------------------- inspect +"
 "- crates                  .     .   2h  |tool     edit - write                                     |"
 "| - core                41K  1.2k   2h  |path     README.md                                        |"
 "| | * CLAUDE.md        600B   100   1w  |outcome  succeeded                                        |"
@@ -12,8 +12,8 @@ expression: terminal.backend()
 "+ docs                 2.8M  2.5M   3d  |-- diff now - README.md --                                |"
 ". a-file-name-longer~   12B   100  40m  |                                                          |"
 "* AGENTS.md            2.3K   100   2w  +----------------------------------------------------------+"
-"-- Activity ----------------------------------------------------------------------------------------"
-"16m > edited    README.md                                                                           "
+"----------------------------------------------------------------------------------------------------"
+"E README.md                                                                                      16m"
 "                                                                                                    "
 "                                                                                                    "
 "                                                                                                    "

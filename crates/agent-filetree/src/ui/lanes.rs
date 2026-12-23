@@ -2,8 +2,15 @@
 
 use agent_filetree::theme::Glyphs;
 
-/// The most lanes the gutter holds; a subagent that finds them all taken shares the last.
-const MAX_LANES: usize = 3;
+/// The most lanes the gutter holds in a feed `width` columns wide; a subagent that finds them all
+/// taken shares the last.
+pub(super) fn most_lanes(width: usize) -> usize {
+    match width {
+        0..40 => 1,
+        40..60 => 2,
+        _ => 3,
+    }
+}
 
 /// The feed lines one subagent's rail covers, as indices into the lines the feed shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,17 +64,17 @@ pub(super) struct Lanes {
 }
 
 impl Lanes {
-    /// Gives each rail the leftmost lane whose rails have all ended above its first line.
+    /// Gives each rail the leftmost of `most` lanes whose rails have all ended above its first line.
     /// `rails` come in the order their subagents first called.
     // ponytail: worked out afresh each frame, so a rail moves left once an earlier subagent
     // stops looking active, and right again if that one resumes; keep the assignment between
     // frames if the jumps distract.
-    pub(super) fn new(rails: impl IntoIterator<Item = Rail>) -> Self {
+    pub(super) fn new(rails: impl IntoIterator<Item = Rail>, most: usize) -> Self {
         let mut lane_ends: Vec<usize> = Vec::new();
         let mut placed = Vec::new();
         for rail in rails {
             let free_lane = lane_ends.iter().position(|&end| end < rail.first);
-            let lane = free_lane.unwrap_or(lane_ends.len().min(MAX_LANES - 1));
+            let lane = free_lane.unwrap_or(lane_ends.len().min(most - 1));
 
             match lane_ends.get_mut(lane) {
                 Some(end) => *end = rail.end().max(*end),
@@ -116,12 +123,12 @@ fn glyph(segment: Segment, glyphs: &Glyphs) -> &'static str {
 mod tests {
     use agent_filetree::theme::GlyphSet;
 
-    use super::{Lanes, Rail};
+    use super::{Lanes, Rail, most_lanes};
 
-    /// Draws `callers`' feed with the Plain glyphs, one line's gutter per entry. Each letter
+    /// Draws `callers`' feed in `most` lanes with the Plain glyphs, one line's gutter per entry. Each letter
     /// is the subagent that made the line's call, `.` the main agent, and `active` the
     /// subagents that look active.
-    fn gutters(callers: &str, active: &str) -> Vec<String> {
+    fn gutters_in(most: usize, callers: &str, active: &str) -> Vec<String> {
         let mut ids: Vec<char> = Vec::new();
         for id in callers.chars().filter(|&id| id != '.') {
             if !ids.contains(&id) {
@@ -133,7 +140,7 @@ mod tests {
             last: callers.rfind(id).unwrap(),
             active: active.contains(id),
         };
-        let lanes = Lanes::new(ids.iter().map(|&id| rail(id)));
+        let lanes = Lanes::new(ids.iter().map(|&id| rail(id)), most);
 
         callers
             .chars()
@@ -143,6 +150,10 @@ mod tests {
                 lanes.gutter(index, caller, GlyphSet::Plain.glyphs())
             })
             .collect()
+    }
+
+    fn gutters(callers: &str, active: &str) -> Vec<String> {
+        gutters_in(3, callers, active)
     }
 
     #[test]
@@ -189,6 +200,19 @@ mod tests {
                 "╭ ╰   ",
                 "╰     ",
             ]
+        );
+    }
+
+    #[test]
+    fn a_narrow_pane_has_fewer_lanes_to_share() {
+        assert_eq!(gutters_in(1, "abab", ""), ["╭ ", "╭ ", "├ ", "├ "]);
+        assert_eq!(
+            gutters_in(2, "abcabc", ""),
+            ["╭   ", "│ ╭ ", "│ ╭ ", "├ │ ", "╰ ├ ", "  ├ "]
+        );
+        assert_eq!(
+            [34, 39, 40, 59, 60, 200].map(most_lanes),
+            [1, 1, 2, 2, 3, 3]
         );
     }
 

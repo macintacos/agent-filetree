@@ -149,8 +149,8 @@ last pass, ripples. The gate de-duplicates only the live events it holds or sees
 release, so the store tolerates a repeated `(callId, phase)`: folding the family's records
 again, in order, changes nothing. When `Released.truncated` is set, `follow_session` sends
 `follow::Followed::Truncated` with the family's root after the batch, `app/follow.rs`
-calls `Store::mark_truncated`, and the feed's title rule shows "older activity not loaded"
-while `Family::truncated` is set.
+calls `Store::mark_truncated`, and while `Family::truncated` is set, the rule above the
+feed shows "older activity not loaded" when the oldest line is on screen.
 
 The adapter splits each `shell` call with `shell::parse`. On success it hands the
 sub-commands, the exit status and the output to `shell::succeeded_activities`, which gives
@@ -799,25 +799,27 @@ preview at the line. For a file under the root that the tree can't show, the cur
 the preview stay, but the folders above it may open. A file outside the root re-roots as a
 `go` pick does, then shows at the line unless the tree hides it.
 
-Activity feed: `ui/feed.rs` draws a title rule, then one line per call, newest at the
-bottom, each with the age of its start, its gutter, kind glyph, verb, target, the reason a
-call was denied or failed, and its subagent's label on that subagent's first line on
-screen; the target and its `+N` count skip the tree's root and its ancestors.
-`ui/lanes.rs` gives each subagent's rail one of the gutter's lanes, worked out each frame
-from every line the feed shows, on screen or not. Every drawn string is stripped of
-control characters. The rule counts the subagents in those lines and their calls; one is
-active while it has a call in progress or one under 60 s old. `feed::last_git_call` words
-the newest git or gh call for the header's hint: its outcome or git action, else `ran`, in
-the feed's outcome style. `app/feed.rs` holds the feed's runtime state, its keys and its
-`[feed]` config section: the feed starts closed, and can be shown, hidden, resized, and
-given the keys with `enter_feed` (`<C-w>j`). Until a resize it takes a third of the rows
-it shares with the tree, `feed.height` at most. While it holds the keys it is the active
-region, and a key reveals the selected line's first path other than the root and its
-ancestors; the feed hands the keys back when the shown family changes.
-`App::keep_feed_cursor` keeps the feed's cursor on the same call when a full feed drops
-its oldest lines or `O` hides or shows lines. When that call's own line is hidden, the
-cursor goes to the nearest shown line before it; when there is none, or the call's line
-dropped, to the oldest line shown.
+Activity feed: `ui/feed.rs` draws a rule, then one line per call, newest at the bottom.
+`CallText` works out what a line names: a path's last part and its folder, skipping the
+tree's root and its ancestors, a command shortened by `ui/command.rs`, or a commit's
+subject. `LineView::fit` gives the row out in order: the gutter, glyph, outside mark, `+N`
+and age keep their cells, trouble shortens the name, and a subagent's label, on its first
+line on screen, or the folder gets what the name leaves. `ui/lanes.rs` gives each
+subagent's rail one of the gutter's lanes, worked out each frame from every line the feed
+shows, on screen or not; the pane's width sets how many lanes there are, and the gutter is
+drawn only while a subagent's line is on screen. Every drawn string is stripped of control
+characters. The rule counts the subagents at work: those with a call in progress or one
+under 60 s old. `feed::last_git_call` words the newest git or gh call for the header's
+hint: its outcome or git action, else `ran`, in the feed's outcome style. `app/feed.rs`
+holds the feed's runtime state, its keys and its `[feed]` config section: the feed starts
+closed, and can be shown, hidden, resized, and given the keys with `enter_feed`
+(`<C-w>j`). Until a resize it takes a third of the rows it shares with the tree,
+`feed.height` at most. While it holds the keys it is the active region, and a key reveals
+the selected line's first path other than the root and its ancestors; the feed hands the
+keys back when the shown family changes. `App::keep_feed_cursor` keeps the feed's cursor
+on the same call when a full feed drops its oldest lines or `O` hides or shows lines. When
+that call's own line is hidden, the cursor goes to the nearest shown line before it; when
+there is none, or the call's line dropped, to the oldest line shown.
 
 Outside edits: `app/outside.rs` records, per session family, each path an edit tool named
 outside the family's project, as its feed line holds it, and the realpath of each file an
@@ -834,9 +836,9 @@ matched by the paths they hold. The record is apart from the feed because the fe
 its oldest lines, and apart from the core's `Store` because the core doesn't know a
 session's project. `FeedFilter`, in the same file, decides which lines the feed shows, by
 `[activity] kinds` first and then by `O`, and which get the outside glyph. Its
-`hidden_edits` counts only the lines `O` hides, for the title rule. The feed's cursor in
-`app/feed.rs` and `ui/feed.rs`'s `FeedView` share it, so the cursor always indexes the
-lines on screen.
+`hidden_edits` counts only the lines `O` hides, for the rule above the feed. The feed's
+cursor in `app/feed.rs` and `ui/feed.rs`'s `FeedView` share it, so the cursor always
+indexes the lines on screen.
 
 Inspect: a mode of the feed, `Mode::Inspecting` in `app/feed.rs`, so whatever hides or
 leaves the feed closes it; any other session switch closes it in `follow.rs`'s `show`.

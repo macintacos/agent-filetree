@@ -279,8 +279,6 @@ struct Badges {
 
 #[derive(Debug)]
 struct Kinds {
-    read: &'static str,
-    write: &'static str,
     search: &'static str,
     shell: &'static str,
     git: &'static str,
@@ -288,12 +286,12 @@ struct Kinds {
 }
 
 impl Glyphs {
-    /// The glyph a feed line draws for its call's kind.
+    /// What a call of `kind` draws while nothing more is known of it.
     #[must_use]
     pub fn kind(&self, kind: Kind) -> &'static str {
         match kind {
-            Kind::Read => self.kinds.read,
-            Kind::Write => self.kinds.write,
+            Kind::Read => self.badges.read,
+            Kind::Write => self.badges.edited,
             Kind::Search => self.kinds.search,
             Kind::Shell => self.kinds.shell,
             Kind::Git => self.kinds.git,
@@ -391,8 +389,6 @@ static NERD: Glyphs = Glyphs {
         pushed: "\u{f062}",    // nf-fa-arrow_up
     },
     kinds: Kinds {
-        read: "\u{f06e}",   // nf-fa-eye
-        write: "\u{f040}",  // nf-fa-pencil
         search: "\u{f002}", // nf-fa-search
         shell: "\u{f489}",  // nf-oct-terminal
         git: "\u{e725}",    // nf-dev-git_branch
@@ -486,8 +482,6 @@ static PLAIN: Glyphs = Glyphs {
         pushed: "\u{2191}",    // upwards arrow
     },
     kinds: Kinds {
-        read: "\u{25cb}",   // white circle
-        write: "\u{270e}",  // lower right pencil
         search: "\u{2315}", // telephone recorder, a magnifier
         shell: "\u{276f}",  // heavy right-pointing angle quotation mark, a prompt
         git: "\u{2387}",    // alternative key symbol, a branch
@@ -556,8 +550,6 @@ static TEXT: Glyphs = Glyphs {
         pushed: "P",
     },
     kinds: Kinds {
-        read: "<",
-        write: ">",
         search: "?",
         shell: "$",
         git: "@",
@@ -591,8 +583,6 @@ pub const ACTIVE_BORDER: Style = Style::new().fg(ACCENT);
 /// Patched over the part of a name that matches the search. It sets no colour, so the
 /// name keeps its own and yellow keeps meaning edited.
 pub const SEARCH_MATCH: Style = Style::new().add_modifier(Modifier::REVERSED);
-/// The feed's title.
-pub const HEADING: Style = Style::new().add_modifier(Modifier::BOLD);
 /// An action's keys in the `?` palette.
 pub const HELP_KEY: Style = Style::new().fg(ACCENT);
 /// Text that reports a mistake, such as a regex that does not compile, and a call that

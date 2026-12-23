@@ -52,6 +52,10 @@ impl CommandName {
         Some(Self(name))
     }
 
+    pub fn whole(&self) -> String {
+        self.0.join(" ")
+    }
+
     /// The whole name, then ever shorter ones, down to the program alone. Each drops whole words
     /// from the end, and a flag goes with the value it lost.
     pub fn forms(&self) -> Vec<String> {
@@ -72,12 +76,80 @@ impl CommandName {
     }
 }
 
+/// The first line of the message that the first `git commit` among `commands` gives; `None` when
+/// the command does not hold it, as when an editor asks for it.
+pub(super) fn commit_subject(commands: &[String]) -> Option<String> {
+    let commit = commands.iter().find(|command| {
+        CommandName::of(command).is_some_and(|CommandName(words)| {
+            words[0] == "git" && words.iter().any(|word| word == "commit")
+        })
+    })?;
+
+    let message =
+        heredoc(commit).map_or_else(|| message_option(commit), |body| Some(body.into()))?;
+
+    message
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(|line| printable(OsStr::new(line)))
+}
+
+/// What follows the first heredoc's opening line in `command`.
+fn heredoc(command: &str) -> Option<&str> {
+    let (_, opening) = command.split_once("<<")?;
+    let (delimiter, body) = opening.split_once('\n')?;
+    let delimiter = delimiter.trim_start_matches('-');
+
+    delimiter
+        .starts_with(|c: char| c.is_ascii_alphanumeric() || matches!(c, '\'' | '"' | '_'))
+        .then_some(body)
+}
+
+/// The value of `command`'s first `-m`, which may end a cluster such as `-am`, or `--message`.
+fn message_option(command: &str) -> Option<String> {
+    let words = words(command);
+    let mut rest = words.iter();
+    while let Some(word) = rest.next() {
+        if let Some(message) = word.strip_prefix("--message=") {
+            return Some(unquoted(message));
+        }
+        let is_short = word.starts_with('-') && !word.starts_with("--") && word.ends_with('m');
+        if is_short || word == "--message" {
+            return rest.next().map(|message| unquoted(message));
+        }
+    }
+
+    None
+}
+
+/// `word` without its quotes and the backslashes that escape a character.
+fn unquoted(word: &str) -> String {
+    let mut text = String::new();
+    let mut quote = None;
+    let mut chars = word.chars();
+    while let Some(c) = chars.next() {
+        match quote {
+            Some(open) if c == open => quote = None,
+            None if matches!(c, '"' | '\'') => quote = Some(c),
+            Some('"') | None if c == '\\' => text.extend(chars.next()),
+            _ => text.push(c),
+        }
+    }
+
+    text
+}
+
 /// `command` split at the blanks outside its quotes, which stay.
 fn words(command: &str) -> Vec<String> {
     let mut words = vec![String::new()];
     let mut quote = None;
+    let mut escaped = false;
     for c in command.chars() {
+        let was_escaped = escaped;
+        escaped = c == '\\' && !was_escaped && quote != Some('\'');
         match quote {
+            _ if was_escaped => {}
             None if c.is_whitespace() => {
                 words.push(String::new());
                 continue;
@@ -112,7 +184,7 @@ fn is_redirect(word: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::CommandName;
+    use super::{CommandName, commit_subject};
 
     fn names(commands: &[&str]) -> Vec<String> {
         let commands: Vec<String> = commands.iter().map(|&c| c.to_owned()).collect();
@@ -182,6 +254,38 @@ mod tests {
             let name = &CommandName::all(&[command.to_owned()])[0];
 
             assert_eq!(name.forms(), forms);
+        }
+    }
+
+    #[test]
+    fn a_commits_subject_is_its_messages_first_line() {
+        for (command, subject) in [
+            ("git commit -m wip", Some("wip")),
+            (
+                r#"git commit -m "fix: hold a  lock""#,
+                Some("fix: hold a  lock"),
+            ),
+            ("git commit -am 'one\n\ntwo'", Some("one")),
+            ("git -C /work commit --message='one' -m two", Some("one")),
+            (
+                r#"git commit -m "say \"a b\" twice""#,
+                Some(r#"say "a b" twice"#),
+            ),
+            (
+                "git commit -m \"$(cat <<'EOF'\nfeat: \"x\" && y\n\nbody\nEOF\n)\"",
+                Some(r#"feat: "x" && y"#),
+            ),
+            ("git commit -F - <<EOF\n\nfix: z\nEOF", Some("fix: z")),
+            ("git commit -m \"a << b\"", Some("a << b")),
+            ("git commit", None),
+            ("git commit --amend --no-edit", None),
+            ("git commit -F message.txt", None),
+            ("git commit -m", None),
+            ("echo commit -m no", None),
+        ] {
+            let commands = ["cd crates".to_owned(), command.to_owned()];
+
+            assert_eq!(commit_subject(&commands).as_deref(), subject, "{command:?}");
         }
     }
 }

@@ -151,7 +151,7 @@ impl Corner {
                 Span::styled(icons.working, busy),
             ),
             AgentState::Working => (
-                wording.plain(agent_count(agents)),
+                wording.plain(feed::agent_count(agents)),
                 Span::styled(icons.working, busy),
             ),
             AgentState::Stopped(line) => (
@@ -198,7 +198,7 @@ impl Wording<'_> {
     fn running(self, line: &FeedLine, agents: usize, now: SystemTime) -> Vec<Line<'static>> {
         let names = subjects(line);
         let time = feed::elapsed(line.started_at, now);
-        let agents = agent_count(agents);
+        let agents = feed::agent_count(agents);
 
         let with_agents = agents
             .iter()
@@ -254,15 +254,6 @@ fn subjects(line: &FeedLine) -> Vec<String> {
         .map(printable)
         .into_iter()
         .collect()
-}
-
-/// `2 agents`; nothing for none.
-fn agent_count(agents: usize) -> Option<String> {
-    match agents {
-        0 => None,
-        1 => Some("1 agent".to_owned()),
-        _ => Some(format!("{agents} agents")),
-    }
 }
 
 fn name(agent: Agent) -> &'static str {

@@ -1,5 +1,5 @@
-//! The activity feed: a title rule, then one line per agent call, newest at the bottom; also
-//! words the header's last git call.
+//! The activity feed: a rule, then one line per agent call, newest at the bottom; also words the
+//! header's last git call.
 
 use std::collections::VecDeque;
 use std::ffi::OsStr;
@@ -7,36 +7,31 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agent_filetree::guards::decide::guarded_path;
-use agent_filetree::theme::{self, Glyphs, Ground, Shades};
-use agent_filetree_core::{Family, FeedLine, GitAction, Kind, Outcome, WriteKind};
+use agent_filetree::theme::{self, Glyphs, Ground, Ink, Shades};
+use agent_filetree_core::{Badge, Family, FeedLine, GitAction, Kind, Outcome, WriteKind};
 use ratatui::buffer::Buffer;
-use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::Style;
+use ratatui::layout::Rect;
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Widget;
 
-use super::ground;
-use super::jump::fit;
-use super::lanes::{Lanes, Rail};
+use super::command::{CommandName, commit_subject};
+use super::lanes::{Lanes, Rail, most_lanes};
 use super::tree_view::format_age;
-use super::{printable, saturate};
+use super::{cut_end, ground, printable};
 use crate::app::FeedFilter;
 
 /// The widest age, such as `16m`.
 const AGE_WIDTH: usize = 3;
 
-/// The widest verb, `committed`, and the space after it.
-const VERB_WIDTH: usize = 10;
+/// The blank cells between a name and what stands beside it.
+const GAP: usize = 2;
 
-/// The kind glyph and its space, then the verb.
-const CALL_PREFIX_WIDTH: usize = 2 + VERB_WIDTH;
+/// The fewest cells a name keeps beside a long trouble.
+const LEAST_NAME: usize = 8;
 
-/// The columns a call with no reason keeps beside its subagent's label: 8 of them for its
-/// target.
-const LABELLED_CALL_WIDTH: usize = CALL_PREFIX_WIDTH + 8;
-
-/// The space between a call and its subagent's label.
-const LABEL_GAP: &str = "  ";
+/// The fewest cells worth giving a subagent's label.
+const LEAST_LABEL: usize = 6;
 
 /// What every feed line is drawn against: the root its paths are shown relative to, the
 /// glyphs, and the instant its age counts back from.
@@ -47,8 +42,8 @@ pub(super) struct LineContext<'a> {
     pub now: SystemTime,
 }
 
-/// The title rule, then the lines that fit: the newest, or from the cursor's offset while the
-/// feed holds the keys; a muted notice when it has none to show.
+/// The rule, then the lines that fit: the newest, or from the cursor's offset while the feed holds
+/// the keys; a quiet notice when it has none to show.
 #[derive(Debug)]
 pub(super) struct FeedView<'a> {
     pub family: Option<&'a Family>,
@@ -57,8 +52,8 @@ pub(super) struct FeedView<'a> {
     pub context: LineContext<'a>,
     /// Some while the feed holds the keys.
     pub cursor: Option<FeedCursor>,
-    /// What the cursor row draws on; `None` draws it in reverse video.
     pub shades: Shades,
+    /// What the cursor row draws on.
     pub cursor_ground: Ground,
 }
 
@@ -71,86 +66,151 @@ pub(super) struct FeedCursor {
 
 impl Widget for FeedView<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
-        if area.height == 0 {
+        if area.is_empty() {
             return;
         }
-        let width = usize::from(area.width);
-        let rule_style = if self.cursor.is_some() {
-            theme::ACTIVE_BORDER
-        } else {
-            theme::MUTED
-        };
         let lines: Vec<&FeedLine> = self
             .family
             .into_iter()
             .flat_map(|family| self.filter.shown_lines(&family.feed))
             .map(|(_, line)| line)
             .collect();
-        let hidden_edit_count = self
-            .family
-            .map_or(0, |family| self.filter.hidden_edits(&family.feed));
-        let notes = TitleNotes {
-            truncated: self.family.is_some_and(|family| family.truncated),
-            hidden_edits: self.filter.hides_outside.then_some(hidden_edit_count),
-        };
-        let subagents = subagents(lines.iter().copied(), self.context.now);
-        title_rule(self.context.glyphs, notes, &subagents, rule_style, width)
-            .render(Rect { height: 1, ..area }, buf);
-
         let body = Rect {
             y: area.y + 1,
             height: area.height - 1,
             ..area
         };
-        if lines.is_empty() {
-            let text = if hidden_edit_count > 0 {
-                "Only outside edits, hidden"
-            } else if self.family.is_some_and(|family| !family.feed.is_empty()) {
-                "Only other kinds, hidden"
-            } else {
-                "No activity yet"
-            };
-            return Line::styled(text, theme::MUTED).render(body, buf);
-        }
         let first_shown = match self.cursor {
             Some(cursor) => cursor.offset,
             None => lines.len().saturating_sub(usize::from(body.height)),
         };
-        let feed_lanes = Lanes::new(subagents.iter().map(|subagent| subagent.rail));
-        let rows = lines.iter().copied().enumerate().skip(first_shown);
-        for (y, (index, line)) in (body.y..body.bottom()).zip(rows) {
-            let row = Rect {
-                y,
-                height: 1,
-                ..body
-            };
+        let subagents = subagents(lines.iter().copied(), self.context.now);
 
+        let notes = self.notes(&subagents, first_shown);
+        self.rule(notes, usize::from(area.width))
+            .render(Rect { height: 1, ..area }, buf);
+
+        if lines.is_empty() {
+            let quiet = Style::new().fg(self.shades.ink(Ink::Quiet));
+            Span::styled(self.empty_text(), quiet).render(body, buf);
+        } else {
+            self.draw_lines(&lines, first_shown, &subagents, body, buf);
+        }
+    }
+}
+
+impl FeedView<'_> {
+    fn hidden_edits(&self) -> usize {
+        self.family
+            .map_or(0, |family| self.filter.hidden_edits(&family.feed))
+    }
+
+    fn empty_text(&self) -> &'static str {
+        if self.hidden_edits() > 0 {
+            "Only outside edits, hidden"
+        } else if self.family.is_some_and(|family| !family.feed.is_empty()) {
+            "Only other kinds, hidden"
+        } else {
+            "No activity yet"
+        }
+    }
+
+    /// What the rule has to say, the most wanted last: that calls older than the first line were
+    /// not loaded, how many subagents are at work, and how many outside edits are hidden.
+    fn notes(&self, subagents: &[Subagent], first_shown: usize) -> Vec<String> {
+        let is_truncated = self.family.is_some_and(|family| family.truncated);
+        let older =
+            (is_truncated && first_shown == 0).then(|| "older activity not loaded".to_owned());
+
+        let hidden = self
+            .filter
+            .hides_outside
+            .then(|| match self.hidden_edits() {
+                1 => "1 outside edit hidden".to_owned(),
+                count => format!("{count} outside edits hidden"),
+            });
+
+        [older, agent_count(count_active(subagents)), hidden]
+            .into_iter()
+            .flatten()
+            .collect()
+    }
+
+    /// A bare rule `width` columns wide, with as many of the last `notes` as fit near its right
+    /// end.
+    fn rule(&self, mut notes: Vec<String>, width: usize) -> Line<'static> {
+        let glyphs = self.context.glyphs;
+        let edge = glyphs.border.horizontal_top;
+        let quiet = Style::new().fg(self.shades.ink(Ink::Quiet));
+        let style = if self.cursor.is_some() {
+            theme::ACTIVE_BORDER
+        } else {
+            Style::new().fg(self.shades.ink(Ink::Faint))
+        };
+
+        let separator = format!(" {} ", glyphs.separator);
+        while !notes.is_empty() {
+            let text = format!(" {} ", notes.join(&separator));
+            let lead = width.saturating_sub(Span::raw(text.as_str()).width() + 1);
+            if lead > 0 {
+                return Line::from(vec![
+                    Span::styled(edge.repeat(lead), style),
+                    Span::styled(text, quiet),
+                    Span::styled(edge, style),
+                ]);
+            }
+            notes.remove(0);
+        }
+
+        Line::from(Span::styled(edge.repeat(width), style))
+    }
+
+    fn draw_lines(
+        &self,
+        lines: &[&FeedLine],
+        first_shown: usize,
+        subagents: &[Subagent],
+        body: Rect,
+        buf: &mut Buffer,
+    ) {
+        let shown = lines
+            .iter()
+            .enumerate()
+            .skip(first_shown)
+            .take(usize::from(body.height));
+        let rails = Lanes::new(
+            subagents.iter().map(|subagent| subagent.rail),
+            most_lanes(usize::from(body.width)),
+        );
+        let has_gutter = shown.clone().any(|(_, line)| line.subagent.is_some());
+
+        let mut labelled: Vec<&str> = Vec::new();
+        for (row, (index, line)) in body.rows().zip(shown) {
             let caller = subagents
                 .iter()
                 .find(|subagent| line.subagent.as_deref() == Some(subagent.id));
-            let labelled_above = lines[first_shown..index]
-                .iter()
-                .any(|above| above.subagent == line.subagent);
+            let rail = caller.map(|subagent| subagent.rail);
+            let gutter = has_gutter.then(|| rails.gutter(index, rail, self.context.glyphs));
 
-            let shown = ShownLine {
+            let view = LineView {
                 line,
                 context: self.context,
-                gutter: feed_lanes.gutter(
-                    index,
-                    caller.map(|subagent| subagent.rail),
-                    self.context.glyphs,
-                ),
+                shades: self.shades,
+                gutter: gutter.unwrap_or_default(),
                 label: caller
-                    .filter(|_| !labelled_above)
+                    .filter(|subagent| !labelled.contains(&subagent.id))
                     .map(|subagent| subagent.label.as_str()),
-                mark: self
-                    .filter
-                    .marks(line)
-                    .then(|| format!("{} ", self.context.glyphs.outside)),
-                reason: reason(&line.outcome).map(|reason| format!(": {reason}")),
+                is_outside: self.filter.marks(line),
             };
-            shown.render(row, buf);
+            let fitted = view.fit(usize::from(row.width));
+            fitted.line.render(row, buf);
+            view.age().right_aligned().render(row, buf);
 
+            if let Some(subagent) = caller
+                && fitted.shows_label
+            {
+                labelled.push(subagent.id);
+            }
             if self.cursor.is_some_and(|cursor| cursor.cursor == index) {
                 ground::lay(buf, row, &self.shades, self.cursor_ground);
             }
@@ -158,219 +218,241 @@ impl Widget for FeedView<'_> {
     }
 }
 
-/// A feed line on screen, with the rails that cross it: the age, the gutter and the call, then
-/// the label at the row's right edge, cut on its right to the room the call leaves.
+/// One feed line: the rails that cross it, a glyph for what happened, what it happened to, then
+/// what went wrong, who called or where the file is, and the age at the right.
 #[derive(Debug)]
-struct ShownLine<'a> {
+struct LineView<'a> {
     line: &'a FeedLine,
     context: LineContext<'a>,
+    shades: Shades,
     gutter: String,
-    /// Its subagent's label, on that subagent's first line on screen.
+    /// Its subagent's label, while no line above it on screen shows it.
     label: Option<&'a str>,
-    /// An outside edit's glyph, with the space after it.
-    mark: Option<String>,
-    /// Its call's reason, with the colon before it.
-    reason: Option<String>,
+    /// Whether it edited files only outside the project.
+    is_outside: bool,
 }
 
-impl Widget for ShownLine<'_> {
-    fn render(self, row: Rect, buf: &mut Buffer) {
-        let age = age_text(self.line, self.context);
-        let age = Line::styled(format!("{age:>AGE_WIDTH$}"), theme::MUTED);
-        let gutter = Line::styled(self.gutter.as_str(), theme::MUTED);
-        let label = self.label.map_or_else(Line::default, |label| {
-            Line::styled(format!("{LABEL_GAP}{label}"), theme::MUTED)
-        });
-
-        let label_room = usize::from(row.width)
-            .saturating_sub(AGE_WIDTH + 1 + gutter.width() + self.kept_call_width());
-        let label_width = if label_room > LABEL_GAP.len() {
-            label.width().min(label_room)
-        } else {
-            0
-        };
-        let [age_area, gutter_area, call_area, label_area] = Layout::horizontal([
-            Constraint::Length(saturate(AGE_WIDTH + 1)),
-            Constraint::Length(saturate(gutter.width())),
-            Constraint::Fill(1),
-            Constraint::Length(saturate(label_width)),
-        ])
-        .areas(row);
-
-        age.render(age_area, buf);
-        gutter.render(gutter_area, buf);
-        self.call_line(usize::from(call_area.width))
-            .render(call_area, buf);
-        label.render(label_area, buf);
-    }
+/// A line without its age, fitted to its row.
+#[derive(Debug)]
+struct Fitted {
+    line: Line<'static>,
+    shows_label: bool,
 }
 
-impl ShownLine<'_> {
-    /// The columns the call keeps before the label gets any: all of its reason, when it has one.
-    fn kept_call_width(&self) -> usize {
-        let unmarked_width = self
-            .reason
-            .as_deref()
-            .map_or(LABELLED_CALL_WIDTH, |reason| {
-                let more_paths_width = self.more_paths().map_or(0, |more_paths| more_paths.len());
-                CALL_PREFIX_WIDTH + MIN_TARGET + more_paths_width + Span::raw(reason).width()
-            });
-
-        unmarked_width + self.mark_width()
-    }
-
-    fn mark_width(&self) -> usize {
-        self.mark
-            .as_deref()
-            .map_or(0, |mark| Span::raw(mark).width())
-    }
-
-    /// ` +2`: how many paths the call names beyond the one shown.
-    fn more_paths(&self) -> Option<String> {
-        let shown_count = shown_paths(self.line, self.context.root).count();
-
-        (!names_command(self.line) && shown_count > 1).then(|| format!(" +{}", shown_count - 1))
-    }
-
-    /// One feed line's call, its target fitted to `width` columns: kind glyph, verb, outside
-    /// mark, target and reason. A long reason runs past `width`, for the drawing area to cut.
-    fn call_line(&self, width: usize) -> Line<'_> {
+impl LineView<'_> {
+    /// Trouble keeps its room and shortens the name; a label or a folder gets what the name
+    /// leaves.
+    fn fit(&self, width: usize) -> Fitted {
         let LineContext { root, glyphs, .. } = self.context;
-        let style = verb_style(&self.line.outcome);
-        let mut spans = vec![
-            Span::styled(glyphs.kind(self.line.kind), glyph_style(self.line)),
-            Span::raw(" "),
-            Span::styled(format!("{:<VERB_WIDTH$}", verb(self.line)), style),
-        ];
-
-        let more_paths = self.more_paths();
-        let reason = self.reason.as_deref();
-        let more_paths_width = more_paths.as_deref().map_or(0, str::len);
-        let room = width.saturating_sub(CALL_PREFIX_WIDTH + self.mark_width() + more_paths_width);
-        let reason_width = reason.map_or(0, |reason| Span::raw(reason).width());
-        let target_width = room.saturating_sub(reason_width).max(MIN_TARGET).min(room);
-
-        if let Some(mark) = self.mark.as_deref() {
-            spans.push(Span::raw(mark));
-        }
-        spans.push(Span::raw(fit(
-            &target(self.line, root),
-            target_width,
-            glyphs.ellipsis,
-        )));
-        if let Some(more_paths) = more_paths {
-            spans.push(Span::styled(more_paths, theme::MUTED));
-        }
-        if let Some(reason) = reason {
-            spans.push(Span::styled(reason, style));
-        }
-
-        Line::from(spans)
-    }
-}
-
-/// How long ago the call started, or the pending glyph while it runs. At most three cells,
-/// which leaves a space before the gutter: ten months up to a year reads `1y`.
-fn age_text(line: &FeedLine, context: LineContext) -> String {
-    if line.outcome == Outcome::InProgress {
-        return context.glyphs.pending.to_owned();
-    }
-
-    let started_at = UNIX_EPOCH + Duration::from_millis(line.started_at);
-    let age = format_age(started_at, context.now);
-    if age.len() > AGE_WIDTH {
-        "1y".to_owned()
-    } else {
-        age
-    }
-}
-
-/// What the title rule says about the lines the feed does not show.
-#[derive(Debug, Clone, Copy)]
-struct TitleNotes {
-    /// Whether the family has older activity that was not loaded.
-    truncated: bool,
-    /// How many outside edits are hidden; `None` while they show.
-    hidden_edits: Option<usize>,
-}
-
-/// `── Activity ───` drawn in `rule_style`, with `notes` on its right, then the subagents'
-/// calls. The calls drop from the right when they do not fit, then the older activity's note
-/// makes room for the hidden edits' count.
-fn title_rule(
-    glyphs: &Glyphs,
-    notes: TitleNotes,
-    subagents: &[SubagentCalls],
-    rule_style: Style,
-    width: usize,
-) -> Line<'static> {
-    let rule = glyphs.border.horizontal_top;
-    let title = " Activity ";
-    let title_width = 2 + title.len() + 2;
-    let older_note = if notes.truncated {
-        " older activity not loaded "
-    } else {
-        ""
-    };
-    let hidden_note = notes.hidden_edits.map_or_default(|count| {
-        let edits = if count == 1 { "edit" } else { "edits" };
-        format!(" {count} outside {edits} hidden ")
-    });
-    let both_notes_fit = title_width + older_note.len() + hidden_note.len() <= width;
-    let note = if hidden_note.is_empty() || both_notes_fit {
-        format!("{older_note}{hidden_note}")
-    } else {
-        hidden_note
-    };
-
-    let mut summary = if both_notes_fit {
-        summary_spans(subagents)
-    } else {
-        Vec::new()
-    };
-    let fixed_width = title_width + note.len();
-    while !summary.is_empty()
-        && fixed_width + summary.iter().map(Span::width).sum::<usize>() + 1 > width
-    {
-        summary.pop();
-    }
-    if !summary.is_empty() {
-        summary.push(Span::raw(" "));
-    }
-    let used = fixed_width + summary.iter().map(Span::width).sum::<usize>();
-    let fill = rule.repeat(width.saturating_sub(used));
-
-    let mut spans = vec![
-        Span::styled(rule.repeat(2), rule_style),
-        Span::styled(title, theme::HEADING),
-        Span::styled(fill, rule_style),
-        Span::styled(note, theme::MUTED),
-    ];
-    spans.extend(summary);
-    spans.push(Span::styled(rule.repeat(2), rule_style));
-    Line::from(spans)
-}
-
-/// ` 1 active  explore 14  general 3`: the active count, then each subagent's calls, active
-/// ones in the accent.
-fn summary_spans(subagents: &[SubagentCalls]) -> Vec<Span<'static>> {
-    if subagents.is_empty() {
-        return Vec::new();
-    }
-    let active = subagents
-        .iter()
-        .filter(|subagent| subagent.rail.active)
-        .count();
-    let mut spans = vec![Span::styled(format!(" {active} active"), theme::MUTED)];
-    spans.extend(subagents.iter().map(|subagent| {
-        let style = if subagent.rail.active {
-            Style::new().fg(theme::ACCENT)
+        let quiet = Style::new().fg(self.shades.ink(Ink::Quiet));
+        let faint = Style::new().fg(self.shades.ink(Ink::Faint));
+        let text = CallText::of(self.line, root);
+        let mark = if self.is_outside {
+            format!("{} ", glyphs.outside)
         } else {
-            theme::MUTED
+            String::new()
         };
-        Span::styled(format!("  {} {}", subagent.label, subagent.calls), style)
-    }));
-    spans
+
+        let mut spans = vec![
+            Span::styled(self.gutter.clone(), faint),
+            Span::styled(glyph(self.line, glyphs), glyph_style(self.line)),
+            Span::raw(" "),
+            Span::raw(mark),
+        ];
+        let more = text.more_paths();
+        let used = cells(&spans) + Span::raw(more.as_str()).width() + 1 + AGE_WIDTH;
+        let room = width.saturating_sub(used);
+
+        let trouble = trouble(&self.line.outcome).map(|trouble| {
+            let most = room.saturating_sub(LEAST_NAME + GAP);
+            cut_end(&trouble, most, glyphs.ellipsis)
+        });
+        let trouble_width = trouble
+            .as_deref()
+            .map_or(0, |trouble| GAP + Span::raw(trouble).width());
+        let name = cut_end(
+            &text.name,
+            room.saturating_sub(trouble_width),
+            glyphs.ellipsis,
+        );
+        let spare = room.saturating_sub(Span::raw(name.as_str()).width() + GAP);
+        let name_style = if self.line.outcome == Outcome::InProgress {
+            Style::new().add_modifier(Modifier::BOLD)
+        } else {
+            Style::new()
+        };
+
+        let label = self
+            .label
+            .filter(|_| trouble.is_none() && spare >= LEAST_LABEL)
+            .map(|label| cut_end(label, spare, glyphs.ellipsis));
+        let shows_label = label.is_some();
+        let beside = match trouble {
+            Some(trouble) => Some(Span::styled(trouble, theme::ERROR)),
+            None => label
+                .or_else(|| fit_folder(text.folder.as_deref()?, spare, glyphs.ellipsis))
+                .map(|text| Span::styled(text, quiet)),
+        };
+
+        spans.extend([Span::styled(name, name_style), Span::styled(more, quiet)]);
+        if let Some(beside) = beside {
+            spans.extend([Span::raw(" ".repeat(GAP)), beside]);
+        }
+
+        Fitted {
+            line: Line::from(spans),
+            shows_label,
+        }
+    }
+
+    /// How long ago the call started, or how long it has run, in the working colour. At most
+    /// three cells: ten months up to a year reads `1y`.
+    fn age(&self) -> Line<'static> {
+        if self.line.outcome == Outcome::InProgress {
+            let running = elapsed(self.line.started_at, self.context.now);
+            return Line::from(Span::styled(running, Style::new().fg(theme::WORKING)));
+        }
+
+        let started_at = UNIX_EPOCH + Duration::from_millis(self.line.started_at);
+        let age = format_age(started_at, self.context.now);
+        let age = if age.len() > AGE_WIDTH {
+            "1y".to_owned()
+        } else {
+            age
+        };
+
+        Line::from(Span::styled(
+            age,
+            Style::new().fg(self.shades.ink(Ink::Quiet)),
+        ))
+    }
+}
+
+fn cells(spans: &[Span]) -> usize {
+    spans.iter().map(Span::width).sum()
+}
+
+/// `folder`, or its longest end cut at a slash behind `ellipsis` that fits `room` columns; `None`
+/// when not even its last part does.
+fn fit_folder(folder: &str, room: usize, ellipsis: &str) -> Option<String> {
+    let fits = |text: &String| Span::raw(text.as_str()).width() <= room;
+    let shorter = folder
+        .match_indices('/')
+        .filter(|&(slash, _)| slash > 0)
+        .map(|(slash, _)| format!("{ellipsis}{}", &folder[slash..]));
+
+    std::iter::once(folder.to_owned()).chain(shorter).find(fits)
+}
+
+/// What a line's call was about.
+#[derive(Debug, PartialEq, Eq)]
+struct CallText {
+    /// The path's last part, the command, a commit's subject, or the tool.
+    name: String,
+    /// The folder of the path `name` comes from, relative to the root when under it; `None` for
+    /// the root itself.
+    folder: Option<String>,
+    /// How many paths the call names beyond that one.
+    more: usize,
+}
+
+impl CallText {
+    fn of(line: &FeedLine, root: &Path) -> Self {
+        let alone = |name| Self {
+            name,
+            folder: None,
+            more: 0,
+        };
+        let command = if commits(line) && trouble(&line.outcome).is_none() {
+            commit_name(line).or_else(|| command_name(line))
+        } else {
+            command_name(line)
+        };
+        let path = shown_paths(line, root)
+            .next()
+            .map(|path| path.strip_prefix(root).unwrap_or(path));
+
+        match (command, path) {
+            (Some(command), _) if names_command(line) => alone(command),
+            (_, Some(path)) => Self {
+                name: printable(path.file_name().unwrap_or(path.as_os_str())),
+                folder: path
+                    .parent()
+                    .filter(|folder| !folder.as_os_str().is_empty())
+                    .map(|folder| printable(folder.as_os_str())),
+                more: if names_command(line) {
+                    0
+                } else {
+                    shown_paths(line, root).count() - 1
+                },
+            },
+            (Some(command), None) => alone(command),
+            (None, None) => alone(printable(OsStr::new(&line.tool))),
+        }
+    }
+
+    /// ` +2`; empty when the call names no other path.
+    fn more_paths(&self) -> String {
+        match self.more {
+            0 => String::new(),
+            more => format!(" +{more}"),
+        }
+    }
+}
+
+fn commits(line: &FeedLine) -> bool {
+    line.git_actions.contains(&GitAction::Commit)
+}
+
+/// A commit's subject, or `commit 1a2b3c4` when its command does not give one.
+fn commit_name(line: &FeedLine) -> Option<String> {
+    commit_subject(&line.commands).or_else(|| {
+        let sha: String = line.commit.as_deref()?.chars().take(7).collect();
+        Some(format!("commit {}", printable(OsStr::new(&sha))))
+    })
+}
+
+/// The call's commands joined with `&&`, only the `git` and `gh` ones for a git call that ran
+/// any; `None` when it ran none.
+fn command_name(line: &FeedLine) -> Option<String> {
+    let names: Vec<String> = CommandName::all(&line.commands)
+        .iter()
+        .map(CommandName::whole)
+        .collect();
+    let git_names: Vec<String> = names
+        .iter()
+        .filter(|name| matches!(name.split_whitespace().next(), Some("git" | "gh")))
+        .cloned()
+        .collect();
+    let shown = if is_git(line) && !git_names.is_empty() {
+        git_names
+    } else {
+        names
+    };
+
+    (!shown.is_empty()).then(|| shown.join(" && "))
+}
+
+/// The glyph for what happened: its trouble, else its git action or write, else its kind.
+pub(super) fn glyph(line: &FeedLine, glyphs: &Glyphs) -> &'static str {
+    match &line.outcome {
+        Outcome::Denied { .. } => return glyphs.denied,
+        Outcome::Failed { .. } => return glyphs.failed,
+        Outcome::InProgress | Outcome::Succeeded | Outcome::Unknown => {}
+    }
+
+    if line.git_actions.contains(&GitAction::Push) {
+        glyphs.badge(Badge::Pushed)
+    } else if commits(line) {
+        glyphs.badge(Badge::Committed)
+    } else {
+        match (line.write_kind, line.kind) {
+            (Some(WriteKind::Created), _) => glyphs.badge(Badge::Created),
+            (Some(WriteKind::Deleted), _) => glyphs.badge(Badge::Deleted),
+            (Some(WriteKind::Modified | WriteKind::Moved), _) => glyphs.badge(Badge::Edited),
+            (None, kind) => glyphs.kind(kind),
+        }
+    }
 }
 
 /// What the call did, in the past tense: its outcome when it did not succeed, then its git
@@ -408,11 +490,14 @@ fn is_git(line: &FeedLine) -> bool {
     line.kind == Kind::Git || !line.git_actions.is_empty()
 }
 
-/// Whether the line names its command rather than its path.
+/// Whether the line names its command rather than its path: a command that wrote a known file, such
+/// as `git rm`, names the file unless it failed.
 fn names_command(line: &FeedLine) -> bool {
-    is_git(line)
+    let wrote = line.write_kind.is_some() && trouble(&line.outcome).is_none();
+
+    !line.git_actions.is_empty()
         || match line.kind {
-            Kind::Shell | Kind::Git | Kind::Other => true,
+            Kind::Shell | Kind::Git | Kind::Other => !wrote,
             Kind::Read | Kind::Write | Kind::Search => false,
         }
 }
@@ -427,54 +512,7 @@ pub(crate) fn shown_paths<'a>(
         .filter(move |path| !root.starts_with(path))
 }
 
-/// The command a shell or git call ran, else its first shown path relative to the root, else
-/// its tool; a read, write or search the other way round.
-fn target(line: &FeedLine, root: &Path) -> String {
-    let path = shown_paths(line, root)
-        .next()
-        .map(|path| printable(path.strip_prefix(root).unwrap_or(path).as_os_str()));
-    let command = command_summary(line);
-    let text = if names_command(line) {
-        command.or(path)
-    } else {
-        path.or(command)
-    };
-
-    text.unwrap_or_else(|| printable(OsStr::new(&line.tool)))
-}
-
-/// The commands' first lines joined with `&&`, only the `git` and `gh` ones for a git call
-/// that ran any.
-fn command_summary(line: &FeedLine) -> Option<String> {
-    let first_lines: Vec<&str> = line
-        .commands
-        .iter()
-        .map(|command| command.lines().next().unwrap_or_default())
-        .collect();
-    let git_lines: Vec<&str> = first_lines
-        .iter()
-        .copied()
-        .filter(|command| matches!(command.split_whitespace().next(), Some("git" | "gh")))
-        .collect();
-    let summarized = if is_git(line) && !git_lines.is_empty() {
-        git_lines
-    } else {
-        first_lines
-    };
-
-    (!summarized.is_empty()).then(|| printable(OsStr::new(&summarized.join(" && "))))
-}
-
-/// The verb's style: muted until the call ends well or badly, error when denied or failed.
-fn verb_style(outcome: &Outcome) -> Style {
-    match outcome {
-        Outcome::Succeeded => Style::new(),
-        Outcome::InProgress | Outcome::Unknown => theme::MUTED,
-        Outcome::Denied { .. } | Outcome::Failed { .. } => theme::ERROR,
-    }
-}
-
-/// The kind glyph's style: working while the call runs, error when denied or failed, else
+/// The glyph's style: working while the call runs, error when denied or failed, else
 /// the colour of its line's badge, which a call cut off by a Gap keeps.
 pub(super) fn glyph_style(line: &FeedLine) -> Style {
     match line.outcome {
@@ -484,18 +522,6 @@ pub(super) fn glyph_style(line: &FeedLine) -> Style {
             Style::new().fg(theme::badge_color(badge))
         }),
     }
-}
-
-/// A denied call's reason or a failed call's error, first line only.
-fn reason(outcome: &Outcome) -> Option<String> {
-    let text = match outcome {
-        Outcome::Denied { reason } => reason.as_deref()?,
-        Outcome::Failed { error } => error.as_deref()?,
-        _ => return None,
-    };
-    Some(printable(OsStr::new(
-        text.lines().next().unwrap_or_default(),
-    )))
 }
 
 /// What went wrong with a call, in at most 16 cells; `None` when nothing did.
@@ -553,15 +579,28 @@ pub(super) fn elapsed(started_at: u64, now: SystemTime) -> String {
     }
 }
 
-/// How many subagents among `lines` are active.
+/// How many subagents among `lines` are at work.
 pub(super) fn active_agents<'a>(
     lines: impl IntoIterator<Item = &'a FeedLine>,
     now: SystemTime,
 ) -> usize {
-    subagents(lines, now)
+    count_active(&subagents(lines, now))
+}
+
+fn count_active(subagents: &[Subagent]) -> usize {
+    subagents
         .iter()
         .filter(|subagent| subagent.rail.active)
         .count()
+}
+
+/// `2 agents`; `None` for none.
+pub(super) fn agent_count(agents: usize) -> Option<String> {
+    match agents {
+        0 => None,
+        1 => Some("1 agent".to_owned()),
+        _ => Some(format!("{agents} agents")),
+    }
 }
 
 /// The label of a subagent's line: its type, else `subagent`.
@@ -572,30 +611,27 @@ pub(super) fn subagent_label(line: &FeedLine) -> String {
     )
 }
 
-/// One subagent's calls in the feed: its id, its label, how many, and the rail they sit on.
+/// A subagent with calls in the feed, and the rail they sit on.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct SubagentCalls<'a> {
+struct Subagent<'a> {
     id: &'a str,
     label: String,
-    calls: usize,
     rail: Rail,
 }
 
 /// How long after its newest call a subagent still counts as active.
 const ACTIVE_FOR: Duration = Duration::from_secs(60);
 
-/// The feed's subagents in the order they first called, each with its call count and rail;
-/// active while it has a call in progress or called within the last minute.
-// ponytail: counts only calls still in the feed (500); per-family counters in core::Family
-// if exact totals matter.
+/// The feed's subagents in the order they first called; active while one has a call in progress or
+/// called within the last minute.
 // ponytail: "active" is a 60 s heuristic, as no child-session lifecycle event reaches the
 // store, and like every age it refreshes only when something redraws, since no timer ticks
 // while idle; use a lifecycle event once the adapter reports one.
 fn subagents<'a>(
     lines: impl IntoIterator<Item = &'a FeedLine>,
     now: SystemTime,
-) -> Vec<SubagentCalls<'a>> {
-    let mut subagents: Vec<SubagentCalls> = Vec::new();
+) -> Vec<Subagent<'a>> {
+    let mut subagents: Vec<Subagent> = Vec::new();
     for (index, line) in lines.into_iter().enumerate() {
         let Some(id) = line.subagent.as_deref() else {
             continue;
@@ -606,14 +642,12 @@ fn subagents<'a>(
                 .is_ok_and(|age| age < ACTIVE_FOR);
         match subagents.iter_mut().find(|subagent| subagent.id == id) {
             Some(subagent) => {
-                subagent.calls += 1;
                 subagent.rail.last = index;
                 subagent.rail.active |= active;
             }
-            None => subagents.push(SubagentCalls {
+            None => subagents.push(Subagent {
                 id,
                 label: subagent_label(line),
-                calls: 1,
                 rail: Rail {
                     first: index,
                     last: index,
@@ -664,28 +698,24 @@ pub(super) fn time_ago(at: u64, now: SystemTime) -> String {
     }
 }
 
-/// The fewest target columns a line keeps before its reason is cut.
-const MIN_TARGET: usize = 16;
-
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
     use std::path::{Path, PathBuf};
     use std::sync::LazyLock;
 
-    use agent_filetree::theme::{self, GlyphSet, Ground, Shades};
+    use agent_filetree::theme::{self, GlyphSet, Ground, Ink, Shades};
     use agent_filetree_core::{Activity, Agent, Badge, GitAction, Kind, Phase, Store, WriteKind};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::style::{Color, Modifier, Style};
 
     use super::{
-        FeedCursor, FeedView, LineContext, Rail, SubagentCalls, last_git_call, subagents, target,
-        verb,
+        CallText, FeedCursor, FeedView, LineContext, Rail, Subagent, last_git_call, subagents, verb,
     };
     use crate::app::{ActivitySection, FeedFilter};
     use crate::test_fs::{self, ROOT};
-    use crate::ui::tests::van_helsing_shades;
+    use crate::ui::tests::{row_text, van_helsing_shades};
 
     const AT: u64 = 1_699_999_000_000;
 
@@ -769,63 +799,56 @@ mod tests {
         draw(&folded(calls), None, width, height)
     }
 
-    fn every_verb() -> Vec<Activity> {
+    /// A call of every kind and with every end, a minute apart, the first 16 minutes old.
+    fn every_call() -> Vec<Activity> {
         let ok = Phase::Succeeded;
-        let mut calls = Vec::new();
+        let wrote = |id, kind, path| Activity {
+            write_kind: Some(kind),
+            paths: at(path),
+            ..call(id, Kind::Write, ok)
+        };
+        let ran = |id, kind, command: &str| Activity {
+            commands: vec![command.into()],
+            ..call(id, kind, ok)
+        };
 
-        let mut read = call("1", Kind::Read, ok);
-        read.paths = at("README.md");
-        calls.push(read);
-
-        let mut edited = call("2", Kind::Write, ok);
-        edited.write_kind = Some(WriteKind::Modified);
-        edited.paths = at("src/app.rs");
-        calls.push(edited);
-
-        let mut created = call("3", Kind::Write, ok);
-        created.write_kind = Some(WriteKind::Created);
-        created.paths = at("src/new.rs");
-        calls.push(created);
-
-        let mut deleted = call("4", Kind::Write, ok);
-        deleted.write_kind = Some(WriteKind::Deleted);
-        deleted.paths = at("src/old.rs");
-        calls.push(deleted);
-
-        let mut searched = call("5", Kind::Search, ok);
-        searched.paths = at("crates");
-        calls.push(searched);
-
-        let mut ran = call("6", Kind::Shell, ok);
-        ran.commands = vec!["cargo test -p core".into()];
-        calls.push(ran);
-
-        let mut committed = call("7", Kind::Git, ok);
-        committed.git_action = Some(GitAction::Commit);
-        committed.commands = vec!["git commit -m wip".into()];
-        committed.paths = [at("src/app.rs"), at("src/new.rs")].concat();
-        calls.push(committed);
-
-        let mut pushed = call("8", Kind::Git, ok);
-        pushed.git_action = Some(GitAction::Push);
-        pushed.commands = vec!["git push".into()];
-        calls.push(pushed);
-
-        calls.push(denied());
-
-        let mut failed = call("10", Kind::Shell, Phase::Failed);
-        failed.commands = vec!["cargo build".into()];
-        failed.error = Some("exit status 101\nmore".into());
-        calls.push(failed);
-
-        for (n, activity) in calls.iter_mut().enumerate() {
-            activity.at = AT + 60_000 * u64::try_from(n).unwrap();
+        let mut calls = [
+            Activity {
+                paths: at("README.md"),
+                ..call("1", Kind::Read, ok)
+            },
+            wrote("2", WriteKind::Modified, "src/app.rs"),
+            wrote("3", WriteKind::Created, "src/new.rs"),
+            wrote("4", WriteKind::Deleted, "src/old.rs"),
+            Activity {
+                paths: at("crates"),
+                ..call("5", Kind::Search, ok)
+            },
+            ran("6", Kind::Shell, "cargo test -p core"),
+            ran("7", Kind::Git, "git status"),
+            Activity {
+                git_action: Some(GitAction::Commit),
+                paths: [at("src/app.rs"), at("src/new.rs")].concat(),
+                ..ran("8", Kind::Git, "git commit -m wip")
+            },
+            push("9", ok),
+            denied(),
+            Activity {
+                phase: Phase::Failed,
+                error: Some("exit status 101\nmore".into()),
+                ..ran("11", Kind::Shell, "cargo build")
+            },
+            call("12", Kind::Other, ok),
+        ];
+        for (activity, minutes) in calls.iter_mut().zip(0u64..) {
+            activity.at = AT + 60_000 * minutes;
         }
-        calls
+
+        calls.into()
     }
 
     fn denied() -> Activity {
-        let mut denied = call("9", Kind::Write, Phase::Denied);
+        let mut denied = call("10", Kind::Write, Phase::Denied);
         denied.paths = at(".env");
         denied.reason = Some("guarded path".into());
         denied.at = AT + 540_000;
@@ -845,26 +868,79 @@ mod tests {
     }
 
     #[test]
-    fn draws_every_verb() {
-        let terminal = render(&every_verb(), 64, 11);
+    fn a_line_says_what_happened_and_to_what() {
+        let rows = drawn(&every_call(), None, (34, 13));
 
-        insta::assert_snapshot!(format!("{:?}", terminal.backend().buffer()));
+        assert_eq!(
+            rows,
+            [
+                row("R README.md", "16m"),
+                row("E app.rs  src", "15m"),
+                row("N new.rs  src", "14m"),
+                row("D old.rs  src", "13m"),
+                row("? crates", "12m"),
+                row("$ cargo test -p core", "11m"),
+                row("@ git status", "10m"),
+                row("C wip", "9m"),
+                row("P git push", "8m"),
+                row("! .env  denied", "7m"),
+                row("x cargo build  exit 101", "6m"),
+                row("* tool", "5m"),
+            ]
+        );
     }
 
     #[test]
-    fn a_running_lines_glyph_is_working_and_its_age_is_pending() {
-        let mut edit = call("1", Kind::Write, Phase::Started);
-        edit.write_kind = Some(WriteKind::Modified);
-        edit.paths = at("src/app.rs");
-        let search = call("2", Kind::Search, Phase::Started);
+    fn only_trouble_and_what_the_agent_touched_are_coloured() {
+        let quiet = Shades::default().ink(Ink::Quiet);
+        let [red, plain] = [theme::ERROR.fg.unwrap(), Color::Reset];
+        let terminal = render(&every_call(), 34, 13);
+        let buffer = terminal.backend().buffer();
 
-        for running in [edit, search] {
-            let terminal = render(&[running], 64, 2);
-
-            let buffer = terminal.backend().buffer();
-            assert_eq!(buffer[(2, 1)].symbol(), GlyphSet::Text.glyphs().pending);
-            assert_eq!(buffer[(4, 1)].fg, theme::WORKING);
+        for (y, glyph, side) in [
+            (2, theme::badge_color(Badge::Edited), Some((10, quiet))),
+            (3, theme::badge_color(Badge::Created), Some((10, quiet))),
+            (4, theme::badge_color(Badge::Deleted), Some((10, quiet))),
+            (6, plain, None),
+            (8, plain, None),
+            (10, red, Some((8, red))),
+            (11, red, Some((15, red))),
+        ] {
+            let colour = |x| buffer[(x, y)].fg;
+            assert_eq!(
+                [colour(0), colour(2), colour(33)],
+                [glyph, plain, quiet],
+                "{y}"
+            );
+            if let Some((x, expected)) = side {
+                assert_eq!(colour(x), expected, "{y}");
+            }
         }
+    }
+
+    #[test]
+    fn a_running_line_is_bold_and_counts_its_seconds_in_the_working_colour() {
+        let edit = Activity {
+            phase: Phase::Started,
+            at: ago(7),
+            ..edit_of("src/app.rs", 0)
+        };
+        let shell = Activity {
+            commands: vec!["cargo test".into()],
+            at: ago(130),
+            ..call("2", Kind::Shell, Phase::Started)
+        };
+
+        let terminal = render(&[edit, shell], 34, 3);
+
+        let buffer = terminal.backend().buffer();
+        assert_eq!(row_text(&terminal, 1), row("E app.rs  src", "7s"));
+        assert_eq!(row_text(&terminal, 2), row("$ cargo test", "2m"));
+        for y in [1, 2] {
+            assert_eq!([0, 32, 33].map(|x| buffer[(x, y)].fg), [theme::WORKING; 3]);
+            assert!(buffer[(2, y)].modifier.contains(Modifier::BOLD));
+        }
+        assert!(!buffer[(10, 1)].modifier.contains(Modifier::BOLD));
     }
 
     #[test]
@@ -876,60 +952,169 @@ mod tests {
         let mut after_turn_end = folded(&[edit]);
         after_turn_end.turn_ended("ses_a", AT);
 
-        let glyph_color = |store| draw(store, None, 64, 2).backend().buffer()[(4, 1)].fg;
+        let glyph_color = |store| draw(store, None, 64, 2).backend().buffer()[(0, 1)].fg;
 
         assert_eq!(glyph_color(&after_gap), theme::badge_color(Badge::Edited));
         assert_eq!(glyph_color(&after_turn_end), Color::Reset);
     }
 
     #[test]
-    fn a_shell_writes_glyph_takes_its_badges_colour() {
-        let terminal = render(&shell_deletion(), 64, 2);
+    fn a_shell_command_that_deleted_a_file_draws_as_a_deletion() {
+        let terminal = render(&shell_deletion(), 34, 2);
 
-        let glyph = &terminal.backend().buffer()[(4, 1)];
-        assert_eq!(glyph.symbol(), GlyphSet::Text.glyphs().kind(Kind::Shell));
+        let glyph = &terminal.backend().buffer()[(0, 1)];
+        assert_eq!(
+            glyph.symbol(),
+            GlyphSet::Text.glyphs().badge(Badge::Deleted)
+        );
         assert_eq!(glyph.fg, theme::badge_color(Badge::Deleted));
+        assert_eq!(row_text(&terminal, 1), row("D foo", "16m"));
     }
 
     #[test]
-    fn a_shell_write_names_its_write() {
+    fn a_failed_shell_write_names_its_command() {
+        let [ran, effect] = shell_deletion();
+        let failed = Activity {
+            phase: Phase::Failed,
+            ..effect
+        };
+
+        assert_eq!(
+            drawn(&[ran, failed], None, (34, 2)),
+            [row("x rm foo  failed", "16m")]
+        );
+    }
+
+    #[test]
+    fn a_shell_writes_verb_is_its_writes() {
         let store = folded(&shell_deletion());
-        let line = &store.family("ses_a").unwrap().feed[0];
 
-        assert_eq!(verb(line), "deleted");
-        assert_eq!(target(line, Path::new(ROOT)), "rm foo");
+        assert_eq!(verb(&store.family("ses_a").unwrap().feed[0]), "deleted");
     }
 
     #[test]
-    fn draws_a_denied_line_with_its_reason() {
-        let terminal = render(&[denied()], 64, 2);
+    fn trouble_keeps_its_room_and_the_name_gives_way() {
+        let guarded = Activity {
+            phase: Phase::Denied,
+            reason: Some(GUARD_REASON.into()),
+            ..edit_of("src/secret/key.pem", 60)
+        };
+        let failed = |error: &str| Activity {
+            phase: Phase::Failed,
+            error: Some(error.into()),
+            commands: vec!["cargo test -p orbit-api --test auth".into()],
+            at: ago(60),
+            ..call("run", Kind::Shell, Phase::Failed)
+        };
+        for (activity, width, expected) in [
+            (guarded, 34, "! key.pem  guarded"),
+            (
+                failed("exit code 101"),
+                34,
+                "x cargo test -p orb~  exit 101",
+            ),
+            (failed("exit code 101"), 28, "x cargo test ~  exit 101"),
+            (
+                failed("No such file or directory"),
+                34,
+                "x cargo test~  No such file or",
+            ),
+            (
+                failed("No such file or directory"),
+                28,
+                "x cargo t~  No such fil~",
+            ),
+            (failed(""), 34, "x cargo test -p orbit~  failed"),
+        ] {
+            let rows = drawn(&[activity], None, (width, 2));
 
-        insta::assert_snapshot!(terminal.backend());
+            let cells = usize::from(width) - 3;
+            assert_eq!(rows, [format!("{expected:<cells$}{:>3}", "1m")], "{width}");
+        }
     }
 
     #[test]
-    fn a_long_reason_leaves_the_target_room_and_keeps_its_start() {
-        let mut denied = call("1", Kind::Write, Phase::Denied);
-        denied.paths = at("src/secret/key.pem");
-        denied.reason = Some(GUARD_REASON.into());
+    fn a_folder_is_cut_at_a_slash_and_never_shortens_the_name() {
+        let edit = edit_of("crates/api/src/auth/session.rs", 60);
+        for (width, expected) in [
+            (37, "E session.rs  crates/api/src/auth"),
+            (36, "E session.rs  ~/api/src/auth"),
+            (32, "E session.rs  ~/api/src/auth"),
+            (31, "E session.rs  ~/src/auth"),
+            (28, "E session.rs  ~/src/auth"),
+            (27, "E session.rs  ~/auth"),
+            (24, "E session.rs  ~/auth"),
+            (23, "E session.rs"),
+            (16, "E session.rs"),
+            (15, "E session.~"),
+        ] {
+            let rows = drawn(std::slice::from_ref(&edit), None, (width, 2));
 
-        let terminal = render(&[denied], 48, 2);
-
-        let text = terminal.backend().to_string();
-        let line = text.lines().nth(1).unwrap();
-        assert!(line.contains("key.pem: agent-filetree"), "{line}");
+            let cells = usize::from(width) - 3;
+            assert_eq!(rows, [format!("{expected:<cells$}{:>3}", "1m")], "{width}");
+        }
     }
 
     #[test]
-    fn draws_a_subagent_line() {
-        let mut read = call("1", Kind::Read, Phase::Succeeded);
-        read.session_id = "ses_child".into();
-        read.agent_type = Some("explore".into());
-        read.paths = at("src/lib.rs");
+    fn a_line_in_a_pane_of_any_width_draws_without_panicking() {
+        for width in 1..20 {
+            for height in 1..4 {
+                render(&every_call(), width, height);
+            }
+        }
+    }
 
-        let terminal = render(&[read], 64, 2);
+    #[test]
+    fn a_file_outside_the_root_shows_where_it_is() {
+        let edit = edit_of("/home/me/.config/tool/config.toml", 60);
 
-        insta::assert_snapshot!(terminal.backend());
+        let rows = drawn(&[edit], None, (48, 2));
+
+        assert_eq!(
+            rows[0].trim_end_matches(" 1m").trim_end(),
+            "E config.toml  /home/me/.config/tool"
+        );
+    }
+
+    #[test]
+    fn more_paths_follow_the_name() {
+        let edit = Activity {
+            paths: [at("src/a.rs"), at("src/b.rs"), at("c.rs")].concat(),
+            ..edit_of("patch", 60)
+        };
+
+        assert_eq!(drawn(&[edit], None, (34, 2)), [row("E a.rs +2  src", "1m")]);
+    }
+
+    #[test]
+    fn a_commit_shows_its_subject_else_its_sha_and_a_refused_one_its_command() {
+        let commit = |id, command: &str, sha: Option<&str>, phase| Activity {
+            git_action: Some(GitAction::Commit),
+            commit: sha.map(Into::into),
+            at: ago(60),
+            ..git(id, phase, &["git add -A", command])
+        };
+        let calls = [
+            commit(
+                "1",
+                "git commit -m 'fix: hold a lock'",
+                Some("1a2b3c4d5e"),
+                Phase::Succeeded,
+            ),
+            commit("2", "git commit", Some("1a2b3c4d5e"), Phase::Succeeded),
+            commit("3", "git commit", None, Phase::Succeeded),
+            commit("4", "git commit -m no", None, Phase::Failed),
+        ];
+
+        assert_eq!(
+            drawn(&calls, None, (48, 5)).map_trimmed(),
+            [
+                "C fix: hold a lock",
+                "C commit 1a2b3c4",
+                "C git add -A && git commit",
+                "x git add -A && git commit -m no  failed",
+            ]
+        );
     }
 
     #[test]
@@ -990,15 +1175,18 @@ mod tests {
     }
 
     #[test]
-    fn draws_older_activity_not_loaded() {
-        let mut read = call("1", Kind::Read, Phase::Started);
-        read.paths = at("README.md");
-        let mut store = folded(&[read]);
+    fn the_rule_says_when_older_activity_was_not_loaded_above_the_first_line() {
+        let calls = [
+            opencode_read("ses_a", "a.rs", 600),
+            opencode_read("ses_a", "b.rs", 540),
+        ];
+        let mut store = folded(&calls);
         store.mark_truncated("ses_a");
 
-        let terminal = draw(&store, None, 64, 2);
+        let rule = |height| row_text(&draw(&store, None, 40, height), 0);
 
-        insta::assert_snapshot!(terminal.backend());
+        assert_eq!(rule(3), "------------ older activity not loaded -");
+        assert_eq!(rule(2), "-".repeat(40));
     }
 
     /// `n` successful reads by the subagent `session`, typed `agent_type`, the last at `last`.
@@ -1021,7 +1209,7 @@ mod tests {
     }
 
     #[test]
-    fn counts_each_subagents_calls() {
+    fn a_subagent_is_labelled_by_its_type_and_active_for_a_minute() {
         let mut calls = reads_by("ses_explore", Some("explore"), 3, ago(10));
         calls.extend(reads_by("ses_general", None, 2, ago(120)));
         let mut own = call("own", Kind::Read, Phase::Succeeded);
@@ -1029,25 +1217,23 @@ mod tests {
         calls.push(own);
         let store = folded(&calls);
 
-        let counted = subagents(&store.family("ses_a").unwrap().feed, test_fs::now());
+        let found = subagents(&store.family("ses_a").unwrap().feed, test_fs::now());
 
         assert_eq!(
-            counted,
+            found,
             [
-                SubagentCalls {
+                Subagent {
                     id: "ses_explore",
                     label: "explore".into(),
-                    calls: 3,
                     rail: Rail {
                         first: 0,
                         last: 2,
                         active: true,
                     },
                 },
-                SubagentCalls {
+                Subagent {
                     id: "ses_general",
                     label: "subagent".into(),
-                    calls: 2,
                     rail: Rail {
                         first: 3,
                         last: 4,
@@ -1067,19 +1253,30 @@ mod tests {
         calls.push(running);
         let store = folded(&calls);
 
-        let counted = subagents(&store.family("ses_a").unwrap().feed, test_fs::now());
+        let found = subagents(&store.family("ses_a").unwrap().feed, test_fs::now());
 
-        assert!(counted[0].rail.active);
+        assert!(found[0].rail.active);
     }
 
     #[test]
-    fn draws_the_subagent_count() {
-        let mut calls = reads_by("ses_explore", Some("explore"), 14, ago(5));
-        calls.extend(reads_by("ses_general", Some("general"), 3, ago(300)));
+    fn the_rule_counts_only_the_subagents_at_work() {
+        let rule = |ages: &[(&str, u64)]| {
+            let calls: Vec<Activity> = ages
+                .iter()
+                .map(|&(id, secs)| claude_read(id, id, secs))
+                .collect();
+            row_text(&render(&calls, 34, 3), 0)
+        };
 
-        let terminal = render(&calls, 64, 3);
-
-        insta::assert_snapshot!(terminal.backend());
+        assert_eq!(rule(&[("a1", 300)]), "-".repeat(34));
+        assert_eq!(
+            rule(&[("a1", 5), ("b2", 300)]),
+            format!("{} 1 agent -", "-".repeat(24))
+        );
+        assert_eq!(
+            rule(&[("a1", 5), ("b2", 6)]),
+            format!("{} 2 agents -", "-".repeat(23))
+        );
     }
 
     /// A read of `path` by the `OpenCode` session `session`, `secs` before the tests' `now`.
@@ -1102,7 +1299,25 @@ mod tests {
         }
     }
 
-    /// The feed's lines as drawn in Text glyphs, without the title rule.
+    /// A line 34 columns wide: `call` at its start and `age` at its end.
+    fn row(call: &str, age: &str) -> String {
+        format!("{call:<31}{age:>3}")
+    }
+
+    /// Drawn rows without their ages and the blanks before them.
+    trait Trimmed {
+        fn map_trimmed(self) -> Vec<String>;
+    }
+
+    impl Trimmed for Vec<String> {
+        fn map_trimmed(self) -> Vec<String> {
+            self.iter()
+                .map(|row| row[..row.len() - 3].trim_end().to_owned())
+                .collect()
+        }
+    }
+
+    /// The feed's lines as drawn in Text glyphs, without the rule.
     fn drawn(
         calls: &[Activity],
         cursor: Option<FeedCursor>,
@@ -1171,7 +1386,7 @@ mod tests {
             let buffer = terminal.backend().buffer();
             let glyphs = set.glyphs();
             assert_eq!(
-                [1, 2, 3, 4].map(|y| buffer[(4, y)].symbol()),
+                [1, 2, 3, 4].map(|y| buffer[(0, y)].symbol()),
                 [
                     glyphs.rail_start,
                     glyphs.rail_through,
@@ -1192,7 +1407,7 @@ mod tests {
                 opencode_read("ses_a", "c.rs", 5),
             ];
             let rows = drawn(&calls, None, (64, 4));
-            [1, 2].map(|row: usize| rows[row].chars().nth(4).unwrap())
+            [1, 2].map(|row: usize| rows[row].chars().next().unwrap())
         };
 
         assert_eq!(rail_below(59), ['|', '|']);
@@ -1200,17 +1415,18 @@ mod tests {
     }
 
     #[test]
-    fn a_label_shows_once_on_its_subagents_first_line_on_screen() {
+    fn a_label_shows_once_on_its_subagents_first_line_on_screen_with_room_for_it() {
         let calls = [
             claude_read("a1", "a.rs", 600),
             opencode_read("ses_a", "b.rs", 540),
             claude_read("a1", "c.rs", 480),
-            claude_read("a1", "d.rs", 420),
+            claude_read("a1", "a-name-too-long-to-leave-room.rs", 420),
+            claude_read("a1", "e.rs", 360),
         ];
         let labelled = |cursor, height| -> Vec<bool> {
-            drawn(&calls, cursor, (64, height))
+            drawn(&calls, cursor, (34, height))
                 .iter()
-                .map(|row| row.ends_with("  explore"))
+                .map(|row| row.contains("  explore"))
                 .collect()
         };
         let scrolled = FeedCursor {
@@ -1218,9 +1434,27 @@ mod tests {
             cursor: 3,
         };
 
-        assert_eq!(labelled(None, 5), [true, false, false, false]);
+        assert_eq!(labelled(None, 6), [true, false, false, false, false]);
         assert_eq!(labelled(Some(scrolled), 4), [false, true, false]);
-        assert_eq!(labelled(None, 3), [true, false]);
+        assert_eq!(labelled(None, 3), [false, true]);
+    }
+
+    #[test]
+    fn the_gutter_shows_only_with_a_subagents_line_on_screen() {
+        let calls = [
+            claude_read("a1", "a.rs", 600),
+            opencode_read("ses_a", "b.rs", 540),
+            opencode_read("ses_a", "c.rs", 480),
+        ];
+
+        assert_eq!(
+            drawn(&calls, None, (34, 4)).map_trimmed(),
+            [", R a.rs  explore", "` R b.rs", "  R c.rs"]
+        );
+        assert_eq!(
+            drawn(&calls, None, (34, 3)).map_trimmed(),
+            ["R b.rs", "R c.rs"]
+        );
     }
 
     #[test]
@@ -1234,52 +1468,25 @@ mod tests {
             })
             .collect();
 
-        let rows = drawn(&calls, None, (64, 9));
+        let rows = drawn(&calls, None, (64, 9)).map_trimmed();
 
-        assert_eq!(rows[2].get(4..10), Some("| | , "));
-        assert_eq!(rows[3].get(4..10), Some("| | , "));
-        assert!(rows[2].ends_with("  type-y"), "{}", rows[2]);
-        assert!(rows[3].ends_with("  type-z"), "{}", rows[3]);
+        assert_eq!(rows[2], "| | , R 2.rs  type-y");
+        assert_eq!(rows[3], "| | , R 3.rs  type-z");
     }
 
     #[test]
-    fn a_narrow_pane_cuts_the_label_and_keeps_the_end_of_the_target() {
-        let read = Activity {
+    fn a_label_is_cut_to_its_room_and_left_out_under_six_cells() {
+        let read = |path| Activity {
             agent_type: Some("general-purpose".into()),
-            ..claude_read("a1", "src/a/long/way/down/lib.rs", 600)
+            ..claude_read("a1", path, 600)
         };
-
-        assert_eq!(
-            drawn(&[read], None, (42, 2)),
-            ["10m , < read      ~/lib.rs  general-purpos"]
-        );
-    }
-
-    #[test]
-    fn a_pane_with_no_room_for_a_label_gives_its_columns_to_the_target() {
-        let read = claude_read("a1", "src/a/long/way/down/lib.rs", 600);
-
-        assert_eq!(
-            drawn(&[read], None, (28, 2)),
-            ["10m , < read      ~wn/lib.rs"]
-        );
-    }
-
-    #[test]
-    fn a_denied_calls_reason_comes_before_its_subagents_label() {
-        let denied = Activity {
-            phase: Phase::Denied,
-            reason: Some("guarded path".into()),
-            ..claude_read("a1", "src/secret/key.pem", 600)
-        };
-        let row = |width| drawn(std::slice::from_ref(&denied), None, (width, 2)).remove(0);
-
-        let narrow = row(42);
-        assert!(narrow.ends_with("key.pem: guarde"), "{narrow}");
-
-        let wide = row(64);
-        assert!(wide.contains("key.pem: guarded path"), "{wide}");
-        assert!(wide.ends_with("  explore"), "{wide}");
+        for (path, expected) in [
+            ("src/a.rs", ", R a.rs  general-purpose"),
+            ("src/a-name-of-eight.rs", ", R a-name-of-eight.rs  gener~"),
+            ("src/a-name-of-nines2.rs", ", R a-name-of-nines2.rs  src"),
+        ] {
+            assert_eq!(drawn(&[read(path)], None, (34, 2)), [row(expected, "10m")]);
+        }
     }
 
     #[test]
@@ -1291,7 +1498,7 @@ mod tests {
 
         let text = draw(&store, None, 64, 3).backend().to_string();
 
-        assert!(text.contains("10m + < read      a.rs"), "{text}");
+        assert!(text.contains("+ R a.rs"), "{text}");
     }
 
     #[test]
@@ -1307,8 +1514,8 @@ mod tests {
             (64, 3),
         );
 
-        assert!(rows[0].starts_with("16m "), "{}", rows[0]);
-        assert!(rows[1].starts_with("10m "), "{}", rows[1]);
+        assert!(rows[0].ends_with(" 16m"), "{}", rows[0]);
+        assert!(rows[1].ends_with(" 10m"), "{}", rows[1]);
     }
 
     #[test]
@@ -1323,9 +1530,9 @@ mod tests {
             (364 * DAY, " 1y"),
             (365 * DAY, " 1y"),
         ] {
-            let rows = drawn(&[opencode_read("ses_b", "a.rs", secs)], None, (64, 2));
+            let rows = drawn(&[opencode_read("ses_a", "a.rs", secs)], None, (34, 2));
 
-            assert_eq!(rows[0].get(..6), Some(format!("{age} , ").as_str()));
+            assert_eq!(rows, [row("R a.rs", age.trim_start())]);
         }
     }
 
@@ -1434,15 +1641,28 @@ mod tests {
     }
 
     #[test]
-    fn a_git_calls_target_keeps_only_its_git_and_gh_sub_commands() {
-        let store = folded(&[git(
-            "1",
-            Phase::Succeeded,
-            &["cd crates", "git add -A", "gh pr view"],
-        )]);
-        let line = &store.family("ses_a").unwrap().feed[0];
+    fn a_git_calls_name_keeps_only_its_git_and_gh_sub_commands() {
+        let ran = |kind| Activity {
+            kind,
+            ..git(
+                "1",
+                Phase::Succeeded,
+                &["cd crates", "make x > log", "git add -A", "gh pr view"],
+            )
+        };
 
-        assert_eq!(target(line, Path::new(ROOT)), "git add -A && gh pr view");
+        assert_eq!(name_of(&ran(Kind::Git)), "git add -A && gh pr view");
+        assert_eq!(
+            name_of(&ran(Kind::Shell)),
+            "make x && git add -A && gh pr view"
+        );
+    }
+
+    /// What the feed calls `activity`'s line.
+    fn name_of(activity: &Activity) -> String {
+        let store = folded(std::slice::from_ref(activity));
+
+        CallText::of(&store.family("ses_a").unwrap().feed[0], Path::new(ROOT)).name
     }
 
     #[test]
@@ -1462,14 +1682,12 @@ mod tests {
         let mut found = call("2", Kind::Search, Phase::Succeeded);
         found.paths = [at("README.md"), at("src/lib.rs")].concat();
 
-        let running = folded(&[scoped, whole.clone()]);
-        let feed = &running.family("ses_a").unwrap().feed;
-        assert_eq!(target(&feed[0], Path::new(ROOT)), "crates");
-        assert_eq!(target(&feed[1], Path::new(ROOT)), "tool");
-
-        let text = render(&[whole, found], 64, 2).backend().to_string();
-        let line = text.lines().nth(1).unwrap();
-        assert!(line.contains("README.md +1"), "{line}");
+        assert_eq!(name_of(&scoped), "crates");
+        assert_eq!(name_of(&whole), "tool");
+        assert_eq!(
+            drawn(&[whole, found], None, (34, 2)),
+            [row("? README.md +1", "16m")]
+        );
     }
 
     #[test]
@@ -1479,9 +1697,10 @@ mod tests {
         let mut found = call("1", Kind::Search, Phase::Succeeded);
         found.paths = [at("crates/a.rs"), at("crates/b.rs")].concat();
 
-        let text = render(&[started, found], 64, 2).backend().to_string();
-        let line = text.lines().nth(1).unwrap();
-        assert!(line.contains("crates +2"), "{line}");
+        assert_eq!(
+            drawn(&[started, found], None, (34, 2)),
+            [row("? crates +2", "16m")]
+        );
     }
 
     #[test]
@@ -1492,7 +1711,8 @@ mod tests {
         let store = folded(&[searched]);
         let line = &store.family("ses_a").unwrap().feed[0];
 
-        assert_eq!(target(line, &Path::new(ROOT).join("crates")), "a.rs");
+        let text = CallText::of(line, &Path::new(ROOT).join("crates"));
+        assert_eq!((text.name.as_str(), text.folder), ("a.rs", None));
     }
 
     /// Paths outside the project, as a `FeedFilter` holds them.
@@ -1584,7 +1804,7 @@ mod tests {
     }
 
     #[test]
-    fn every_glyph_set_marks_an_outside_edit_before_its_path() {
+    fn every_glyph_set_marks_an_outside_edit_before_its_name() {
         let store = folded(&[edit_of("/tmp/notes.md", 60)]);
 
         for (set, mark) in [
@@ -1595,41 +1815,38 @@ mod tests {
             let terminal = draw_outside(set, &store, false, (64, 2));
 
             let text = terminal.backend().to_string();
-            assert!(text.contains(&format!("{mark} /tmp/notes.md")), "{text}");
+            assert!(text.contains(&format!("{mark} notes.md  /tmp")), "{text}");
         }
     }
 
     #[test]
-    fn a_denied_outside_edits_mark_is_plain_and_its_kind_glyph_red() {
+    fn a_denied_outside_edits_mark_is_plain_and_its_glyph_red() {
         let store = folded(&[Activity {
             phase: Phase::Denied,
             ..edit_of("/tmp/notes.md", 60)
         }]);
 
-        let terminal = draw_outside(GlyphSet::Text, &store, false, (64, 2));
+        let terminal = draw_outside(GlyphSet::Text, &store, false, (34, 2));
 
         let buffer = terminal.backend().buffer();
-        assert_eq!(Some(buffer[(4, 1)].fg), theme::ERROR.fg);
-        assert_eq!(buffer[(16, 1)].symbol(), GlyphSet::Text.glyphs().outside);
-        assert_eq!(buffer[(16, 1)].fg, Color::Reset);
+        assert_eq!(row_text(&terminal, 1), row("! ! notes.md  denied", "1m"));
+        assert_eq!(
+            [0, 2].map(|x| buffer[(x, 1)].fg),
+            [theme::ERROR.fg.unwrap(), Color::Reset]
+        );
     }
 
     #[test]
-    fn a_marks_cells_come_out_of_its_targets_room() {
-        let long = "/home/me/.config/tool/config.toml";
-        let edit = Activity {
-            agent_id: Some("a1".into()),
-            agent_type: Some("general-purpose".into()),
-            ..edit_of(long, 600)
+    fn a_marks_cells_come_out_of_its_names_room() {
+        let store = folded(&[edit_of("/tmp/notes.md", 60)]);
+
+        let row = |width| {
+            let terminal = draw_outside(GlyphSet::Text, &store, false, (width, 2));
+            row_text(&terminal, 1)
         };
 
-        let terminal = draw_outside(GlyphSet::Text, &folded(&[edit]), false, (42, 2));
-
-        let text = terminal.backend().to_string();
-        assert!(
-            text.contains("edited    ! ~ig.toml  general-purp"),
-            "{text}"
-        );
+        assert_eq!(row(16), "E ! notes.md  1m");
+        assert_eq!(row(15), "E ! notes.~  1m");
     }
 
     #[test]
@@ -1698,30 +1915,28 @@ mod tests {
     }
 
     #[test]
-    fn a_narrow_title_drops_the_subagents_then_the_older_note_and_keeps_the_hidden_count() {
+    fn a_narrow_rule_drops_the_older_note_then_the_agents_and_keeps_the_hidden_count() {
         let mut calls = reads_by("ses_explore", Some("explore"), 3, ago(5));
         calls.push(edit_of("/tmp/notes.md", 60));
         let mut store = folded(&calls);
         store.mark_truncated("ses_a");
-        let shown = |width| {
-            let terminal = draw_outside(GlyphSet::Text, &store, true, (width, 2));
-            let title = terminal.backend().to_string();
-            [
-                "explore 3",
-                "older activity not loaded",
-                "1 outside edit hidden",
-            ]
-            .map(|part| title.lines().next().unwrap().contains(part))
-        };
+        let rule = |width| row_text(&draw_outside(GlyphSet::Text, &store, true, (width, 6)), 0);
 
-        assert_eq!(shown(90), [true, true, true]);
-        assert_eq!(shown(66), [false, true, true]);
-        assert_eq!(shown(60), [false, false, true]);
-        assert_eq!(shown(40), [false, false, true]);
+        assert_eq!(
+            rule(64),
+            "-- older activity not loaded - 1 agent - 1 outside edit hidden -"
+        );
+        assert_eq!(
+            rule(60),
+            format!("{} 1 agent - 1 outside edit hidden -", "-".repeat(26))
+        );
+        assert_eq!(rule(35), "- 1 agent - 1 outside edit hidden -");
+        assert_eq!(rule(34), "---------- 1 outside edit hidden -");
+        assert_eq!(rule(20), "-".repeat(20));
     }
 
     #[test]
-    fn hidden_edits_leave_the_subagents_rails_and_counts() {
+    fn hidden_edits_leave_the_subagents_rails() {
         let hidden = Activity {
             session_id: "ses_child".into(),
             agent_type: Some("explore".into()),
@@ -1738,10 +1953,8 @@ mod tests {
 
         let terminal = draw_outside(GlyphSet::Text, &folded(&calls), true, (64, 3));
 
-        let text = terminal.backend().to_string();
-        assert!(text.contains("explore 1"), "{text}");
         let buffer = terminal.backend().buffer();
-        assert_eq!([1, 2].map(|y| buffer[(4, y)].symbol()), [" ", ","]);
+        assert_eq!([1, 2].map(|y| buffer[(0, y)].symbol()), [" ", ","]);
     }
 
     #[test]
