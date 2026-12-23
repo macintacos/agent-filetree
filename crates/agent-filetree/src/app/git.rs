@@ -2,16 +2,18 @@
 //! section.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use agent_filetree::config::Section;
 use agent_filetree::git_status::{Branch, GitRead, LineCounts};
+use agent_filetree::tree::Fs;
+use agent_filetree::watch::{common_dir, git_dir};
 use serde::Deserialize;
 
 use super::{App, Flow};
 use crate::ui::diff_line;
 
-/// `[branch_row]`: whether the branch row names the branch's upstream.
+/// `[branch_row]`: whether the header's hint names the branch's upstream.
 #[derive(Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct BranchRowSection {
@@ -47,7 +49,14 @@ impl RepoView {
 }
 
 impl App {
-    /// The upstream's name for the branch row to show; `None` without one, or while
+    /// The folder name of the repo's main checkout while the root is the top of one of its other
+    /// worktrees, whose own folder is named for a branch.
+    pub fn main_checkout(&self) -> Option<&str> {
+        self.repo.as_ref()?;
+        self.main_checkout.as_deref()
+    }
+
+    /// The upstream's name for the header's hint to show; `None` without one, or while
     /// `[branch_row] upstream` is off.
     pub fn shown_upstream(&self) -> Option<&str> {
         let branch = &self.repo.as_ref()?.branch;
@@ -61,7 +70,7 @@ impl App {
 /// Stamps a read of the shown root onto the tree, keeps its branch and line counts, asks
 /// again for a shown diff, and redraws; a read of another root from before a re-root is
 /// ignored, and one matching what is already shown only refreshes the diff.
-pub(super) fn refreshed(app: &mut App, read: GitRead) -> Flow {
+pub(super) fn refreshed(app: &mut App, read: GitRead, fs: &impl Fs) -> Flow {
     if read.root != app.root() {
         return Flow::Continue;
     }
@@ -79,11 +88,33 @@ pub(super) fn refreshed(app: &mut App, read: GitRead) -> Flow {
     }
 
     let keep = app.cursor_node();
+    if app.repo.is_none() {
+        app.main_checkout = main_checkout(app.root(), fs);
+    }
     app.repo = repo;
     app.tree.set_git_statuses(statuses);
     app.refresh_rows(keep);
 
     Flow::Redraw
+}
+
+/// The folder name of the main checkout of the repo that `root` is another worktree's top of.
+fn main_checkout(root: &Path, fs: &impl Fs) -> Option<String> {
+    // A folder in the main checkout; a file at the top of a worktree or a submodule.
+    fs.read_to_string(&root.join(".git")).ok()?;
+    let git_dir = git_dir(root, fs)?;
+    let shared = common_dir(&git_dir, fs)?;
+    if shared == git_dir {
+        return None;
+    }
+
+    let name = shared.file_name()?.to_string_lossy();
+    if name.starts_with('.') {
+        let checkout = shared.parent()?.file_name()?;
+        Some(checkout.to_string_lossy().into_owned())
+    } else {
+        Some(name.strip_suffix(".git").unwrap_or(&name).to_owned())
+    }
 }
 
 #[cfg(test)]

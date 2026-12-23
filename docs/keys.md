@@ -89,7 +89,7 @@ the action's name, which is its key under `[keymap]`.
 | `y` | copy the relative path | `yank_relative` |
 | `Y` | copy the absolute path | `yank_absolute` |
 | `a` | send to the agent as context | `send_context` |
-| `A` | clear the agent's context | `clear_context` |
+| `gc` | clear the agent's context | `clear_context` |
 | `@` | add the path to the prompt | `insert_path` |
 | `x` | guard or unguard from edits | `toggle_guard` |
 
@@ -97,7 +97,7 @@ the action's name, which is its key under `[keymap]`.
 
 | Keys | Does | Action |
 | --- | --- | --- |
-| `F` | show or hide the feed | `toggle_feed` |
+| `A` | show or hide the activity | `toggle_feed` |
 | `<C-w>+` | grow the feed | `feed_taller` |
 | `<C-w>-` | shrink the feed | `feed_shorter` |
 | `<C-w>j` | enter or leave the feed | `enter_feed` |
@@ -210,8 +210,8 @@ prompt move the tree cursor, and the preview follows it.
 
 ## Content search
 
-`g/` opens a palette over everything between the branch row and the footer: a query line,
-then one row per hit. The keys start in the query line. There:
+`g/` opens a palette over everything between the header and the footer: a query line, then
+one row per hit. The keys start in the query line. There:
 
 - Type to edit the query. `q` and `?` are text here. Typing doesn't filter the hits of an
   earlier search.
@@ -240,7 +240,7 @@ As soon as a search starts, its hits have the keys, even while more arrive:
 
 ## The `?` palette
 
-`?` opens the `?` palette over everything between the branch row and the footer: a filter
+`?` opens the `?` palette over everything between the header and the footer: a filter
 line, then one row per key action with its keys and what it does. In a pane at least 60
 columns wide, each row also names its group at the right.
 
@@ -279,8 +279,8 @@ A row that is grey throughout can't run now, so `<CR>` does nothing on it:
 
 ## Jump picker
 
-The jump picker is a palette over everything between the branch row and the footer: a
-filter line, then one row per place to jump to. Three keys open it:
+The jump picker is a palette over everything between the header and the footer: a filter
+line, then one row per place to jump to. Three keys open it:
 
 - `zi` lists recent folders, with `~` for your home folder.
 - `go` lists the files the agent's edits wrote
@@ -336,9 +336,13 @@ the file's path from the tree's root, or its absolute path when it is outside th
 
 ## The feed
 
-The feed is the list of the agent's recent activity below the tree. It holds the newest
-500 calls, and its title rule shows "older activity not loaded" when the session made more
-or the companion didn't load them all. While the feed holds the keys, after `<C-w>j`:
+The feed is the list of the agent's recent activity below the tree. It starts closed: `A`
+or a click on the icon in [the footer's corner](#the-corner) opens and closes it, and
+[`feed.shown`](config.md#config-keys) starts it open. It takes a third of the rows it
+shares with the tree, 12 at most, until you resize it with `<C-w>+` and `<C-w>-`. It holds
+the newest 500 calls, and its title rule shows "older activity not loaded" when the
+session made more or the companion didn't load them all. While the feed holds the keys,
+after `<C-w>j`:
 
 - The Move keys move its cursor. While inspect is open, `<C-d>`, `<C-u>`, `<C-e>` and
   `<C-y>` scroll inspect instead.
@@ -403,27 +407,75 @@ file.
 - The wheel scrolls the tree, the preview or inspect, whichever is under the pointer,
   three rows a turn.
 
-The title row, the companion's top row, holds six toggles beside the root's name. A click
-on a toggle, or on the blank cell after it, runs its key's action. From left to right:
+### The header
+
+The header is the companion's top row. It shows the project's name, the branch, and at the
+right how the branch stands: `⇡1 ⇣2` for the commits ahead of and behind its upstream, and
+`5 changed` for the files git reports changed. The project's name is the root folder's, or
+in a git worktree the main checkout's. A narrow pane shortens `5 changed` to `±5`, then
+leaves out what is left at the right, then cuts the branch.
+
+Rest the pointer on the header to see five toggles in the branch's place. A click on a
+toggle, or on the blank cell on either side of it, runs its key's action. From left to
+right:
 
 | Toggle | Keys | Its icon shows |
 | --- | --- | --- |
 | Sort | `on`, `og`, `om` | the sort order; a click moves from name to git status to modified, then back to name |
 | Folds | `zM`, `zR` | what a click does: collapse all while a folder shown directly under the root is open, otherwise expand all |
-| Auto-collapse | `zA` | on, or off in dark grey |
-| Preview | `P` | on, or off in dark grey |
-| Feed | `F` | on, or off in dark grey |
-| Details | `I` | on, or off in dark grey; always off, and `I` shows nothing, when [`tree.columns`](config.md#config-keys) lists none of `size`, `lines` and `modified` |
+| Auto-collapse | `zA` | on, or off in a faint grey |
+| Preview | `P` | on, or off in a faint grey |
+| Details | `I` | on, or off in a faint grey; always off, and `I` shows nothing, when [`tree.columns`](config.md#config-keys) lists none of `size`, `lines` and `modified` |
 
-Rest the pointer on a toggle to see a tip in the row under the title row: what a click
-does now, then the keys that do the same, such as `sort: name → git (og)`. The tip takes
-the branch row's place, or covers the row below the title row outside a git repository. A
-click rewords it. It clears when the pointer moves elsewhere in the pane, on any key, and
-when the pane loses focus.
+The row under the header then says what a click on the toggle under the pointer does, and
+its key, such as `sort: name → git og`. Elsewhere on the header it shows what the toggles
+cover: the branch's whole name, how it stands, and the agent's last git command, such as
+`committed 16m ago`.
 
-The toggles and their tips also work while a search prompt or a palette is open, and a
-click leaves it open. The mouse does nothing else there. To select text in the pane, hold
-Shift while you drag in most terminals, or Option in iTerm2.
+The toggles leave when the pointer moves off the header, on any key, when the pane loses
+focus, and after 3 seconds without a mouse event, because a pointer that leaves the pane
+says nothing. They also work while a search prompt or a palette is open, and a click
+leaves it open. The mouse does nothing else there.
+
+To select text in the pane, hold Shift while you drag in most terminals, or Option in
+iTerm2.
+
+## The footer
+
+The footer is the companion's last row. From left to right:
+
+- `?`, which opens the `?` palette on a click.
+- How many files are `marked`, `in context`, written `outside` the project and `guarded`,
+  each only when there are any. A narrow pane drops whole counts from the right.
+- The corner.
+
+A message about the key you pressed takes the row up to the corner's icon until your next
+key press, click or wheel turn. It is red when the key could not do what you asked. The
+`/` prompt takes the whole row while you type in it.
+
+### The corner
+
+The icon in the bottom right corner opens and closes the feed, as `A` does. Under the
+pointer it says so. While the feed is closed, the icon and the words before it say what
+the agent is doing:
+
+| When | The corner says |
+| --- | --- |
+| the pane has no Claude Code session to follow yet | `waiting for Claude Code` |
+| the agent's session ended; the tree and the feed stay as they were | `Claude Code has exited` |
+| OpenCode's service is not running | `OpenCode isn't running` |
+| the connection to OpenCode's service broke | `reconnecting to OpenCode` |
+| a guard denied an edit in the agent's current turn | `Cargo.lock · guarded` |
+| a command has run for 2 seconds or longer; `2 agents` counts the subagents at work | `cargo nextest run · 14s · 2 agents` |
+| the agent made a call in the last 10 seconds | the icon alone, in cyan |
+| the agent's last call failed | `cargo test · exit 101` |
+| the companion follows the agent, which has made no call yet | `Claude Code` or `OpenCode` |
+| the same, for an OpenCode version the companion was not tested with | `OpenCode 1.2.3 untested` |
+
+- The first row that applies wins, and a narrow pane shortens the words, then leaves them
+  out.
+- Opening the feed settles a denial or a failure: the corner doesn't repeat it once you
+  close the feed.
 
 ## Opening the companion from OpenCode
 

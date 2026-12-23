@@ -4,6 +4,7 @@ mod activity;
 mod agent_directory;
 mod columns;
 mod context;
+mod corner;
 mod feed;
 mod folds;
 mod follow;
@@ -35,14 +36,15 @@ mod yank;
 
 pub use activity::{ActivitySection, ShownTouches};
 pub use columns::{ColumnChoice, TreeSection};
-pub use feed::{FEED_ONLY, Feed};
+pub use corner::AgentState;
+pub use feed::{FEED_ONLY, Feed, TOGGLE_FEED};
 pub use git::{BranchRowSection, RepoView};
 pub use grep::Grep;
 pub use help::{Entry, FooterSection, Help};
 pub use inspect::{DiffBody, InspectDiff};
 pub use jump::{Jump, Offer};
 pub use marks::{MAX_MARKS, Marks};
-pub use mouse::flow_for_mouse;
+pub use mouse::{Target, flow_for_mouse};
 pub use outside::FeedFilter;
 pub use palette::PaletteSection;
 pub use preview::Region;
@@ -74,7 +76,7 @@ use agent_filetree::theme::{
 };
 use agent_filetree::tree::{Fs, NodeId, Row, ScanDone, ScanJob, Tree};
 use agent_filetree::watch::Changes;
-use agent_filetree_core::Prompted;
+use agent_filetree_core::{Agent, Prompted};
 use crossterm::event::{Event, KeyEvent, KeyEventKind};
 use jiff::tz::TimeZone;
 
@@ -147,6 +149,8 @@ pub struct App {
     store: agent_filetree_core::Store,
     outside: outside::OutsideWrites,
     connection: Option<ConnectionState>,
+    /// The agent that has exited, until another session shows.
+    exited: Option<Agent>,
     session: Option<Focused>,
     /// `None` while no session shows.
     agent_directory: Option<agent_directory::AgentDirectory>,
@@ -156,6 +160,8 @@ pub struct App {
     git_requested: bool,
     /// `Some` only while the root is in a repo.
     repo: Option<RepoView>,
+    /// What `App::main_checkout` returns while `repo` is `Some`.
+    main_checkout: Option<String>,
     context_job: Option<ContextJob>,
     /// The text to paste into the agent's prompt next.
     paste: Option<String>,
@@ -217,7 +223,7 @@ impl App {
             help: None,
             preview: preview::PreviewState::new(Arc::clone(&width)),
             inspect: inspect::InspectState::new(width),
-            feed: feed::FeedState::new(sections.feed.height),
+            feed: feed::FeedState::new(&sections.feed),
             search: Search::default(),
             grep: Grep::default(),
             jump: None,
@@ -237,12 +243,14 @@ impl App {
             store: agent_filetree_core::Store::default(),
             outside: outside::OutsideWrites::default(),
             connection: None,
+            exited: None,
             session: None,
             agent_directory: None,
             prompted: None,
             references: references::References::default(),
             git_requested: true,
             repo: None,
+            main_checkout: None,
             context_job: None,
             paste: None,
             guards: Err(GuardError::Unavailable),
@@ -404,11 +412,6 @@ impl App {
         self.notice
     }
 
-    /// The followed agent's connection state; `None` before the first one arrives.
-    pub fn connection(&self) -> Option<&ConnectionState> {
-        self.connection.as_ref()
-    }
-
     /// The followed session's id; `None` on the agent's home screen.
     pub fn session(&self) -> Option<&str> {
         self.session.as_ref().map(|s| s.id.as_str())
@@ -430,12 +433,18 @@ impl App {
     }
 
     /// How long until the loop must turn without being asked: for the next folder due to close,
-    /// or for the tree's due move to the agent's directory; `None` while neither waits.
+    /// the tree's due move to the agent's directory, the end of a resting pointer's hover, or a
+    /// change in what the corner says; `None` while none waits.
     pub fn next_wake(&self, now: SystemTime) -> Option<Duration> {
-        [self.next_collapse(now), self.next_agent_move(now)]
-            .into_iter()
-            .flatten()
-            .min()
+        [
+            self.next_collapse(now),
+            self.next_agent_move(now),
+            self.next_hover_end(now),
+            self.next_agent_change(now),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     fn perform(&mut self, action: &Action, count: Option<NonZeroUsize>, fs: &impl Fs) -> Flow {
@@ -758,7 +767,7 @@ pub fn flow_for_event(app: &mut App, event: AppEvent, fs: &impl Fs) -> Flow {
         AppEvent::Ranked(ranking) => jump::ranked(app, ranking),
         AppEvent::ParentExited | AppEvent::Terminated => Flow::Quit,
         AppEvent::Followed(followed) => follow::followed(app, followed, fs),
-        AppEvent::GitRead(read) => git::refreshed(app, read),
+        AppEvent::GitRead(read) => git::refreshed(app, read, fs),
         AppEvent::Context(done) => context::done(app, done),
         AppEvent::PasteFailed(error) => insert_path::failed(app, error),
         AppEvent::TerminalColours(colours) => app.recolour(&colours),
@@ -829,7 +838,7 @@ mod tests {
     /// root-relative path, the offset, the visible row count, whether help and the preview
     /// show, whether the diff view shows, and which region is active, the search, the launch
     /// a key asked for, the mark count, queued paste and notice when there are any, the feed's
-    /// state when it isn't the default, and whether the details are hidden.
+    /// state when it shows, with its height once resized, and whether the details are hidden.
     pub(super) fn summary(app: &App, flow: &Flow) -> String {
         let root = app.root().file_name().unwrap().to_string_lossy();
         let path = app.rows().get(app.cursor()).map_or_default(|row| {
@@ -865,10 +874,11 @@ mod tests {
         if let Some(notice) = app.notice() {
             write!(out, " notice={notice:?}").unwrap();
         }
-        if !app.is_feed_shown() {
-            out.push_str(" feed=hidden");
-        } else if app.feed_height() != app.sections.feed.height {
-            write!(out, " feed={}", app.feed_height()).unwrap();
+        if app.is_feed_shown() {
+            out.push_str(" feed=shown");
+        }
+        if let Some(rows) = app.feed.chosen_height() {
+            write!(out, ":{rows}").unwrap();
         }
         if app.is_feed_active() {
             out.push_str(" feed-active");
@@ -1405,39 +1415,39 @@ mod tests {
         (
             "toggle_feed",
             "",
-            "F",
-            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 feed=hidden",
+            "A",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 feed=shown",
         ),
         (
             "feed_taller",
-            "",
+            "A",
             "<C-w>+",
-            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 feed=6",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 feed=shown:13",
         ),
         (
             "feed_shorter",
-            "",
+            "A",
             "<C-w>-",
-            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 feed=4",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 feed=shown:11",
         ),
         (
             "enter_feed",
             "",
             "<C-w>j",
-            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 feed-active",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 feed=shown feed-active",
         ),
         // This app's feed is empty, so there is no line to inspect.
         (
             "inspect",
             "<C-w>j",
             "<Space>",
-            "Continue agent-filetree cursor=0 .git offset=0 rows=17 feed-active",
+            "Continue agent-filetree cursor=0 .git offset=0 rows=17 feed=shown feed-active",
         ),
         (
             "hide_outside",
             "<C-w>j",
             "O",
-            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 feed-active outside=hidden",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 feed=shown feed-active outside=hidden",
         ),
         (
             "send_context",
@@ -1448,7 +1458,7 @@ mod tests {
         (
             "clear_context",
             "",
-            "A",
+            "gc",
             "Redraw agent-filetree cursor=0 .git offset=0 rows=17 notice=NoSession",
         ),
         (

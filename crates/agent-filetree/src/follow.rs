@@ -155,6 +155,8 @@ pub enum Followed {
     Connection(ConnectionState),
     /// The session to show changed, or its directory moved.
     Target(Target),
+    /// The agent exited; its session, if it had one, is no longer shown.
+    Exited(Agent),
     /// The followed family's Activity, oldest first, commits resolved.
     Activity(Vec<Activity>),
     /// The stream reconnected; events in the Gap may be lost.

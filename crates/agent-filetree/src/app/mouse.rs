@@ -1,10 +1,10 @@
-//! Clicks, the wheel and the pointer's moves: what a mouse event does to the title row's toggles,
+//! Clicks, the wheel and the pointer's moves: what a mouse event does to the header's toggles,
 //! the tree, the preview and inspect.
 
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
-use agent_filetree::keymap::Fired;
+use agent_filetree::keymap::{Action, Fired};
 use agent_filetree::tree::Fs;
 use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
@@ -16,7 +16,13 @@ use super::{App, Flow, Toggle, clearing_notice, dispatch};
 /// Something on screen that the pointer can rest on and a click can press.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
+    /// The header, under its toggles while they show.
+    Header,
     Toggle(Toggle),
+    /// The footer's corner, which opens and closes the feed.
+    Corner,
+    /// A control that does what the action's key does.
+    Key(&'static Action),
     /// The tree's row at this index.
     Row(usize),
 }
@@ -33,6 +39,8 @@ pub(super) struct Mouse {
     /// Where the pointer last moved to; `None` until it moves again after a key press or a focus
     /// loss.
     pointer: Option<Position>,
+    /// When the last mouse event came.
+    moved_at: Option<SystemTime>,
     /// The last plain click's row path and time; a second click on it within
     /// `DOUBLE_CLICK` opens it.
     last_click: Option<(PathBuf, Instant)>,
@@ -66,9 +74,12 @@ impl Mouse {
 const DOUBLE_CLICK: Duration = Duration::from_millis(500);
 /// How many rows one turn of the wheel scrolls.
 const WHEEL_ROWS: usize = 3;
+/// How long a control of the header or the footer counts as hovered after the last mouse event,
+/// because a pointer that leaves the pane says nothing.
+const HOVER_FOR: Duration = Duration::from_secs(3);
 
 /// A move, with or without a button held, hovers the target under the pointer, and a left click
-/// on a title-row toggle does what its key does, whatever is open over the tree. A left click on a
+/// on a header toggle does what its key does, whatever is open over the tree. A left click on a
 /// tree row moves the cursor there (Ctrl toggles its mark, Shift extends the range to it, and a
 /// second click within `DOUBLE_CLICK` opens it); the wheel scrolls the region under the pointer.
 /// Anything else, and everything but a move or a toggle click while a search prompt or a palette
@@ -88,6 +99,25 @@ pub fn flow_for_mouse(app: &mut App, event: MouseEvent, fs: &impl Fs, now: Insta
             count: None,
         };
         return clearing_notice(app, |app| dispatch(app, &fired, fs));
+    }
+    if event.kind == MouseEventKind::Down(MouseButton::Left) {
+        match app.mouse.target_at(at) {
+            Some((Target::Header, _)) => return app.move_pointer(Some(at)),
+            Some((Target::Corner, _)) => {
+                return clearing_notice(app, |app| {
+                    app.toggle_feed();
+                    Flow::Redraw
+                });
+            }
+            Some((Target::Key(action), _)) => {
+                let fired = Fired {
+                    action,
+                    count: None,
+                };
+                return clearing_notice(app, |app| dispatch(app, &fired, fs));
+            }
+            _ => {}
+        }
     }
 
     if app.search.prompt().is_open() || app.is_palette_open() {
@@ -135,7 +165,7 @@ impl App {
         }
     }
 
-    /// Places a target on each title-row toggle, drawn side by side in `strip`, which a narrow
+    /// Places a target on each header toggle, drawn side by side in `strip`, which a narrow
     /// pane clips.
     pub fn place_toggles(&mut self, strip: Rect) {
         for (x, toggle) in (strip.x..)
@@ -147,7 +177,49 @@ impl App {
         }
     }
 
-    /// The title-row toggle the pointer rests on, if any, and the cells the last frame drew it in.
+    /// Whether the pointer rests on the header, its toggles included.
+    pub fn is_header_hovered(&self) -> bool {
+        matches!(
+            self.mouse.hovered(),
+            Some((Target::Header | Target::Toggle(_), _))
+        )
+    }
+
+    /// Whether the pointer rests on `target`.
+    pub fn is_hovered(&self, target: Target) -> bool {
+        self.mouse
+            .hovered()
+            .is_some_and(|(hovered, _)| hovered == target)
+    }
+
+    /// Whether the pointer rests on a control of the header or the footer, both of which change
+    /// under it.
+    fn is_control_hovered(&self) -> bool {
+        self.mouse
+            .hovered()
+            .is_some_and(|(target, _)| !matches!(target, Target::Row(_)))
+    }
+
+    pub(super) fn note_mouse(&mut self, now: SystemTime) {
+        self.mouse.moved_at = Some(now);
+    }
+
+    /// How long until a pointer resting on a control stops counting as there.
+    pub(super) fn next_hover_end(&self, now: SystemTime) -> Option<Duration> {
+        let moved_at = self.mouse.moved_at.filter(|_| self.is_control_hovered())?;
+        let rested = now.duration_since(moved_at).unwrap_or_default();
+
+        Some(HOVER_FOR.saturating_sub(rested))
+    }
+
+    /// Forgets a pointer that has rested on a control for `HOVER_FOR`.
+    pub(super) fn end_hover(&mut self, now: SystemTime) {
+        if self.next_hover_end(now) == Some(Duration::ZERO) {
+            self.mouse.pointer = None;
+        }
+    }
+
+    /// The header toggle the pointer rests on, if any, and the cells the last frame drew it in.
     pub fn hovered_toggle(&self) -> Option<(Toggle, Rect)> {
         match self.mouse.hovered()? {
             (Target::Toggle(toggle), cells) => Some((toggle, cells)),
@@ -562,17 +634,16 @@ mod tests {
         assert_eq!(app.hovered_row(), Some(2));
     }
 
-    const STRIP: Rect = Rect::new(16, 0, 12, 1);
+    const STRIP: Rect = Rect::new(16, 0, 15, 1);
 
-    /// What each title-row toggle shows, in [`Toggle::ALL`]'s order.
-    fn toggle_states(app: &App) -> (SortOrder, [bool; 5]) {
+    /// What each header toggle shows, in [`Toggle::ALL`]'s order.
+    fn toggle_states(app: &App) -> (SortOrder, [bool; 4]) {
         (
             app.tree().sort(),
             [
                 app.tree().has_open_folder(),
                 app.is_auto_collapse_on(),
                 app.is_preview_visible(),
-                app.is_feed_shown(),
                 app.are_details_shown(),
             ],
         )
@@ -584,17 +655,17 @@ mod tests {
         let mut app = mouse_app();
         app.place_toggles(STRIP);
         let before = toggle_states(&app);
-        let sort = Some((Toggle::Sort, Rect::new(16, 0, 2, 1)));
-        let folds = Some((Toggle::Folds, Rect::new(18, 0, 2, 1)));
-        let details = Some((Toggle::Details, Rect::new(26, 0, 2, 1)));
+        let sort = Some((Toggle::Sort, Rect::new(16, 0, 3, 1)));
+        let folds = Some((Toggle::Folds, Rect::new(19, 0, 3, 1)));
+        let details = Some((Toggle::Details, Rect::new(28, 0, 3, 1)));
 
         for (column, row, expected_flow, hovered) in [
             (15, 0, Flow::Continue, None),
             (16, 0, Flow::Redraw, sort),
-            (17, 0, Flow::Continue, sort),
-            (18, 0, Flow::Redraw, folds),
-            (27, 0, Flow::Redraw, details),
-            (28, 0, Flow::Redraw, None),
+            (18, 0, Flow::Continue, sort),
+            (19, 0, Flow::Redraw, folds),
+            (30, 0, Flow::Redraw, details),
+            (31, 0, Flow::Redraw, None),
             (16, 6, Flow::Continue, None),
         ] {
             let event = mouse(MouseEventKind::Moved, column, row, KeyModifiers::NONE);
@@ -616,7 +687,7 @@ mod tests {
         flow_for_mouse(&mut app, onto_sort, &fs, Instant::now());
 
         for (column, row, hovered) in [
-            (18, 0, Some((Toggle::Folds, Rect::new(18, 0, 2, 1)))),
+            (19, 0, Some((Toggle::Folds, Rect::new(19, 0, 3, 1)))),
             (18, 1, None),
         ] {
             let drag = MouseEventKind::Drag(MouseButton::Left);
@@ -634,18 +705,18 @@ mod tests {
         let fs = test_fs::fixture_fs();
         let mut app = mouse_app();
         app.place_toggles(STRIP);
-        let onto_folds = mouse(MouseEventKind::Moved, 18, 0, KeyModifiers::NONE);
+        let onto_folds = mouse(MouseEventKind::Moved, 19, 0, KeyModifiers::NONE);
         flow_for_mouse(&mut app, onto_folds, &fs, Instant::now());
 
         for (strip, hovered) in [
-            (STRIP, (Toggle::Folds, Rect::new(18, 0, 2, 1))),
+            (STRIP, (Toggle::Folds, Rect::new(19, 0, 3, 1))),
             (
-                Rect::new(18, 0, 12, 1),
-                (Toggle::Sort, Rect::new(18, 0, 2, 1)),
+                Rect::new(19, 0, 15, 1),
+                (Toggle::Sort, Rect::new(19, 0, 3, 1)),
             ),
             (
-                Rect::new(18, 0, 1, 1),
-                (Toggle::Sort, Rect::new(18, 0, 1, 1)),
+                Rect::new(19, 0, 1, 1),
+                (Toggle::Sort, Rect::new(19, 0, 1, 1)),
             ),
         ] {
             app.place_toggles(strip);

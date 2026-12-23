@@ -271,6 +271,9 @@ impl App {
             Event::Mouse(mouse) => mouse.kind != MouseEventKind::Moved,
             _ => false,
         };
+        if let Event::Mouse(_) = input {
+            self.note_mouse(now);
+        }
         if is_input {
             self.note_user_move(now);
         }
@@ -291,6 +294,7 @@ impl App {
     /// that activity opened `delay_seconds` after the last call below it ends, unless the user
     /// put the cursor inside it.
     pub fn advance(&mut self, now: SystemTime, fs: &impl Fs) {
+        self.end_hover(now);
         self.reveal_prompted(now, fs);
 
         let recent = self.recent(now);

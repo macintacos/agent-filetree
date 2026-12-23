@@ -1,9 +1,0 @@
----
-source: crates/agent-filetree/src/ui.rs
-expression: "render_sized(&mut app, width, 5).backend()"
----
-"agent-filetree  N - a p F I                     "
-"             close folders the agent opened (zA)"
-"-- Activity ------------------------------------"
-"No activity yet                                 "
-"?                                               "

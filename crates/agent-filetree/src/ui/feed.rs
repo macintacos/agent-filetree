@@ -1,11 +1,12 @@
 //! The activity feed: a title rule, then one line per agent call, newest at the bottom; also
-//! words the branch row's last git call.
+//! words the header's last git call.
 
 use std::collections::VecDeque;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use agent_filetree::guards::decide::guarded_path;
 use agent_filetree::theme::{self, Glyphs, Ground, Shades};
 use agent_filetree_core::{Family, FeedLine, GitAction, Kind, Outcome, WriteKind};
 use ratatui::buffer::Buffer;
@@ -497,6 +498,72 @@ fn reason(outcome: &Outcome) -> Option<String> {
     )))
 }
 
+/// What went wrong with a call, in at most 16 cells; `None` when nothing did.
+pub(super) fn trouble(outcome: &Outcome) -> Option<String> {
+    let word = match outcome {
+        Outcome::Denied { reason } if reason.as_deref().and_then(guarded_path).is_some() => {
+            "guarded".to_owned()
+        }
+        Outcome::Denied { .. } => "denied".to_owned(),
+        Outcome::Failed { error } => error
+            .as_deref()
+            .and_then(short_error)
+            .unwrap_or_else(|| "failed".to_owned()),
+        Outcome::InProgress | Outcome::Succeeded | Outcome::Unknown => return None,
+    };
+
+    Some(word)
+}
+
+/// `exit 101` for an error that gives an exit code, otherwise as many of its first words as fit;
+/// `None` when not even one does.
+fn short_error(error: &str) -> Option<String> {
+    const ROOM: usize = 16;
+    let first_line = printable(OsStr::new(error.lines().next()?));
+
+    let lower = first_line.to_ascii_lowercase();
+    let code: Option<String> = ["exit code ", "exit status ", "exited with code "]
+        .into_iter()
+        .find_map(|marker| lower.split_once(marker))
+        .map(|(_, rest)| rest.chars().take_while(char::is_ascii_digit).collect());
+    if let Some(code) = code.filter(|code| !code.is_empty()) {
+        return Some(format!("exit {code}"));
+    }
+
+    let mut words = String::new();
+    for word in first_line.split_whitespace() {
+        let gap = if words.is_empty() { "" } else { " " };
+        if Span::raw(words.as_str()).width() + gap.len() + Span::raw(word).width() > ROOM {
+            break;
+        }
+        words.push_str(gap);
+        words.push_str(word);
+    }
+
+    (!words.is_empty()).then_some(words)
+}
+
+/// How long a call that started at `started_at`, in milliseconds since the epoch, has run: `14s`,
+/// then `2m`.
+pub(super) fn elapsed(started_at: u64, now: SystemTime) -> String {
+    let started = UNIX_EPOCH + Duration::from_millis(started_at);
+    match now.duration_since(started).unwrap_or_default().as_secs() {
+        secs @ 0..60 => format!("{secs}s"),
+        _ => format_age(started, now),
+    }
+}
+
+/// How many subagents among `lines` are active.
+pub(super) fn active_agents<'a>(
+    lines: impl IntoIterator<Item = &'a FeedLine>,
+    now: SystemTime,
+) -> usize {
+    subagents(lines, now)
+        .iter()
+        .filter(|subagent| subagent.rail.active)
+        .count()
+}
+
 /// The label of a subagent's line: its type, else `subagent`.
 pub(super) fn subagent_label(line: &FeedLine) -> String {
     line.agent_type.as_deref().map_or_else(
@@ -559,14 +626,15 @@ fn subagents<'a>(
     subagents
 }
 
-/// The newest git or gh call as the branch row's last segment, such as ` · committed 16m ago`:
-/// a separator, its verb in its outcome's style, and a muted age, or the pending glyph while it
-/// runs. The verb is `ran` unless the call was denied, failed, committed or pushed. `None`
-/// before the agent's first such call.
+/// The newest git or gh call as the header's hint names it, such as `committed 16m ago`: its
+/// verb, then its age, or the pending glyph while it runs. The verb is `ran` unless the call was
+/// denied, failed, committed or pushed, and red after a denial or a failure; the rest is `quiet`.
+/// `None` before the agent's first such call.
 pub(super) fn last_git_call(
     feed: &VecDeque<FeedLine>,
     glyphs: &Glyphs,
     now: SystemTime,
+    quiet: Style,
 ) -> Option<Line<'static>> {
     let line = feed.iter().rev().find(|line| is_git(line))?;
 
@@ -576,13 +644,14 @@ pub(super) fn last_git_call(
         time_ago(line.at, now)
     };
 
+    let verb_style = match line.outcome {
+        Outcome::Denied { .. } | Outcome::Failed { .. } => theme::ERROR,
+        _ => quiet,
+    };
+
     Some(Line::from(vec![
-        Span::styled(format!(" {} ", glyphs.separator), theme::MUTED),
-        Span::styled(
-            outcome_or_git_verb(line).unwrap_or("ran"),
-            verb_style(&line.outcome),
-        ),
-        Span::styled(format!(" {age}"), theme::MUTED),
+        Span::styled(outcome_or_git_verb(line).unwrap_or("ran"), verb_style),
+        Span::styled(format!(" {age}"), quiet),
     ]))
 }
 
@@ -1261,7 +1330,7 @@ mod tests {
     }
 
     #[test]
-    fn a_git_calls_age_on_the_branch_row_counts_from_its_end() {
+    fn the_last_git_calls_age_counts_from_its_end() {
         let mut started = push("1", Phase::Started);
         started.at = ago(960);
         let mut ended = push("1", Phase::Succeeded);
@@ -1269,7 +1338,7 @@ mod tests {
 
         assert_eq!(
             last_git_call_text(&[started, ended]).as_deref(),
-            Some(" - pushed 2m ago")
+            Some("pushed 2m ago")
         );
     }
 
@@ -1286,10 +1355,13 @@ mod tests {
         }
     }
 
+    const QUIET: Style = Style::new().fg(Color::Indexed(8));
+
     fn last_git_call_text(calls: &[Activity]) -> Option<String> {
         let store = folded(calls);
         let feed = &store.family("ses_a").unwrap().feed;
-        last_git_call(feed, GlyphSet::Text.glyphs(), test_fs::now()).map(|line| line.to_string())
+        last_git_call(feed, GlyphSet::Text.glyphs(), test_fs::now(), QUIET)
+            .map(|line| line.to_string())
     }
 
     #[test]
@@ -1304,48 +1376,40 @@ mod tests {
 
         assert_eq!(
             last_git_call_text(&calls).as_deref(),
-            Some(" - failed 16m ago")
+            Some("failed 16m ago")
         );
     }
 
     #[test]
     fn a_git_call_takes_its_outcomes_style_and_age() {
         let table = [
-            (
-                git("1", Phase::Started, &["git push"]),
-                " - ran .",
-                theme::MUTED,
-            ),
-            (
-                push("1", Phase::Succeeded),
-                " - pushed 16m ago",
-                Style::new(),
-            ),
-            (push("1", Phase::Failed), " - failed 16m ago", theme::ERROR),
-            (push("1", Phase::Denied), " - denied 16m ago", theme::ERROR),
+            (git("1", Phase::Started, &["git push"]), "ran .", QUIET),
+            (push("1", Phase::Succeeded), "pushed 16m ago", QUIET),
+            (push("1", Phase::Failed), "failed 16m ago", theme::ERROR),
+            (push("1", Phase::Denied), "denied 16m ago", theme::ERROR),
         ];
 
         for (activity, text, verb_style) in table {
             let store = folded(&[activity]);
             let feed = &store.family("ses_a").unwrap().feed;
 
-            let line = last_git_call(feed, GlyphSet::Text.glyphs(), test_fs::now()).unwrap();
+            let line = last_git_call(feed, GlyphSet::Text.glyphs(), test_fs::now(), QUIET).unwrap();
 
             assert_eq!(line.to_string(), text);
-            assert_eq!(line.spans[1].style, verb_style, "{text}");
+            assert_eq!(line.spans[0].style, verb_style, "{text}");
         }
     }
 
     #[test]
-    fn a_git_call_with_no_end_by_its_turns_end_is_muted_with_its_age() {
+    fn a_git_call_with_no_end_by_its_turns_end_is_quiet_with_its_age() {
         let mut store = folded(&[git("1", Phase::Started, &["git push"])]);
         store.turn_ended("ses_a", AT + 1_000);
         let feed = &store.family("ses_a").unwrap().feed;
 
-        let line = last_git_call(feed, GlyphSet::Text.glyphs(), test_fs::now()).unwrap();
+        let line = last_git_call(feed, GlyphSet::Text.glyphs(), test_fs::now(), QUIET).unwrap();
 
-        assert_eq!(line.to_string(), " - ran 16m ago");
-        assert_eq!(line.spans[1].style, theme::MUTED);
+        assert_eq!(line.to_string(), "ran 16m ago");
+        assert_eq!(line.spans[0].style, QUIET);
     }
 
     #[test]
@@ -1357,7 +1421,7 @@ mod tests {
 
         assert_eq!(
             last_git_call_text(&[started, effect]).as_deref(),
-            Some(" - ran 16m ago")
+            Some("ran 16m ago")
         );
     }
 
@@ -1366,10 +1430,7 @@ mod tests {
         let mut push = push("1", Phase::Succeeded);
         push.at = test_fs::NOW_MS - 1_000;
 
-        assert_eq!(
-            last_git_call_text(&[push]).as_deref(),
-            Some(" - pushed now")
-        );
+        assert_eq!(last_git_call_text(&[push]).as_deref(), Some("pushed now"));
     }
 
     #[test]

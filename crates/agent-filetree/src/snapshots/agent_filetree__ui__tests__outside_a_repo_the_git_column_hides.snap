@@ -1,0 +1,16 @@
+---
+source: crates/agent-filetree/src/ui.rs
+expression: "render_at(&mut app, 60).backend()"
+---
+"agent-filetree                                              "
+"+ .git                                                    5m"
+"- crates                                        .     .   2h"
+"| - core                                      41K  1.2k   2h"
+"| | * CLAUDE.md                              600B   100   1w"
+"| | . lib.rs                                  41K     .   2h"
+"| . Cargo.toml                               900B   100   5d"
+"+ docs                                       2.8M  2.5M   3d"
+". a-file-name-longer-than-thirty-cells.txt    12B   100  40m"
+"* AGENTS.md                                  2.3K   100   2w"
+". CLAUDE.md                                  180B   100  3mo"
+"?                                                          ^"

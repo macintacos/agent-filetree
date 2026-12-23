@@ -17,17 +17,20 @@ use super::view::{Direction, View};
 use super::{App, Flow, Notice, QUIT};
 use crate::ui::shown_paths;
 
-/// `[feed]`: the activity feed's rows.
+/// `[feed]`: whether the activity feed starts open, and how tall it gets.
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Feed {
+    pub shown: bool,
+    /// The most rows an open feed takes until it is resized, its rule and blank row included.
     pub height: NonZeroU16,
 }
 
 impl Default for Feed {
     fn default() -> Self {
         Self {
-            height: const { NonZeroU16::new(5).expect("5 is nonzero") },
+            shown: false,
+            height: const { NonZeroU16::new(12).expect("12 is nonzero") },
         }
     }
 }
@@ -36,11 +39,11 @@ impl Section for Feed {
     const NAME: &'static str = "feed";
 }
 
-pub(super) const TOGGLE_FEED: Action = Action {
+pub const TOGGLE_FEED: Action = Action {
     name: "toggle_feed",
-    default_keys: &["F"],
+    default_keys: &["A"],
     group: "Feed",
-    description: "show or hide the feed",
+    description: "show or hide the activity",
 };
 const FEED_TALLER: Action = Action {
     name: "feed_taller",
@@ -94,24 +97,54 @@ enum Mode {
     Inspecting,
 }
 
-/// Whether the feed shows and holds the keys, its rows, title rule included, its cursor, and
-/// whether outside edits are hidden.
+/// How many rows an open feed takes, its rule and blank row included.
+#[derive(Debug, Clone, Copy)]
+enum Height {
+    /// A third of the rows it shares with the tree, and never over this many.
+    AtMost(NonZeroU16),
+    /// What the user resized it to.
+    Chosen(u16),
+}
+
+impl Height {
+    /// The rows it takes of the `rows` it shares with the tree, which keeps one.
+    fn of(self, rows: u16) -> u16 {
+        match self {
+            Self::AtMost(most) => most.get().min(rows.div_ceil(3)),
+            Self::Chosen(height) => height,
+        }
+        .min(rows.saturating_sub(1))
+    }
+}
+
+/// Whether the feed shows and holds the keys, its height, its cursor, and whether outside edits
+/// are hidden.
 #[derive(Debug)]
 pub(super) struct FeedState {
     mode: Mode,
-    height: NonZeroU16,
+    height: Height,
+    /// The rows the last frame gave it, which a resize starts from.
+    drawn_rows: u16,
     /// Indexes `App::feed_lines`; `App::keep_feed_cursor` keeps it on its call.
     view: View,
     outside_hidden: bool,
+    /// When the newest call the open feed has shown last changed, in epoch milliseconds.
+    shown_until: u64,
 }
 
 impl FeedState {
-    pub(super) fn new(height: NonZeroU16) -> Self {
+    pub(super) fn new(config: &Feed) -> Self {
         Self {
-            mode: Mode::Shown,
-            height,
+            mode: if config.shown {
+                Mode::Shown
+            } else {
+                Mode::Hidden
+            },
+            height: Height::AtMost(config.height),
+            drawn_rows: config.height.get(),
             view: View::new(),
             outside_hidden: false,
+            shown_until: 0,
         }
     }
 
@@ -119,16 +152,21 @@ impl FeedState {
         self.outside_hidden
     }
 
-    /// Moves the feed's edge up `count` rows, never past leaving a tree of `tree_rows` rows one.
-    fn grow(&mut self, count: u16, tree_rows: u16) {
-        let tallest = self.height.saturating_add(tree_rows.saturating_sub(1));
-        self.height = self.height.saturating_add(count).min(tallest);
+    /// Moves the feed's edge so it takes `rows`: at least one, and never past leaving a tree of
+    /// `tree_rows` rows one.
+    fn resize(&mut self, rows: u16, tree_rows: u16) {
+        let tallest = self.drawn_rows.saturating_add(tree_rows.saturating_sub(1));
+        self.drawn_rows = rows.min(tallest).max(1);
+        self.height = Height::Chosen(self.drawn_rows);
     }
 
-    /// Moves the feed's edge down `count` rows, never below one row.
-    fn shrink(&mut self, count: u16) {
-        self.height =
-            NonZeroU16::new(self.height.get().saturating_sub(count)).unwrap_or(NonZeroU16::MIN);
+    /// The rows the user resized it to, if they did.
+    #[cfg(test)]
+    pub(super) fn chosen_height(&self) -> Option<u16> {
+        match self.height {
+            Height::AtMost(_) => None,
+            Height::Chosen(rows) => Some(rows),
+        }
     }
 }
 
@@ -146,14 +184,19 @@ pub(super) fn perform(app: &mut App, action: &Action, count: Option<NonZeroUsize
     let count = count.map_or(1, NonZeroUsize::get);
     let count = u16::try_from(count).unwrap_or(u16::MAX);
     let tree_rows = u16::try_from(app.view.height().get()).unwrap_or(u16::MAX);
+    let drawn_rows = app.feed.drawn_rows;
     let shown = app.is_feed_shown();
     match action {
         a if a == &TOGGLE_FEED => app.toggle_feed(),
         a if a == &ENTER_FEED => app.enter_feed(),
         a if a == &INSPECT => return Some(app.toggle_inspect()),
         a if a == &HIDE_OUTSIDE => app.toggle_outside_edits(),
-        a if a == &FEED_TALLER && shown => app.feed.grow(count, tree_rows),
-        a if a == &FEED_SHORTER && shown => app.feed.shrink(count),
+        a if a == &FEED_TALLER && shown => {
+            app.feed.resize(drawn_rows.saturating_add(count), tree_rows);
+        }
+        a if a == &FEED_SHORTER && shown => {
+            app.feed.resize(drawn_rows.saturating_sub(count), tree_rows);
+        }
         a if a == &FEED_TALLER || a == &FEED_SHORTER => return Some(Flow::Continue),
         _ => return None,
     }
@@ -225,22 +268,35 @@ impl App {
         self.feed_lines().nth(self.feed_cursor())
     }
 
-    /// The feed's rows, title rule included, as resized at runtime.
-    pub fn feed_height(&self) -> NonZeroU16 {
-        self.feed.height
-    }
-
-    /// The rows the feed takes of the `rows` it shares with the tree: none while hidden, else
-    /// its height, cut so the tree keeps one row.
+    /// The rows the feed takes of the `rows` it shares with the tree, its rule and blank row
+    /// included; none while closed.
     pub fn feed_rows(&self, rows: u16) -> u16 {
         if !self.is_feed_shown() {
             return 0;
         }
 
-        self.feed_height().get().min(rows.saturating_sub(1))
+        self.feed.height.of(rows)
     }
 
-    fn toggle_feed(&mut self) {
+    /// Records how many rows an open feed was drawn in.
+    pub fn set_feed_rows(&mut self, rows: u16) {
+        self.feed.drawn_rows = rows;
+    }
+
+    /// Whether the feed was open after `line` last changed.
+    pub(super) fn has_shown(&self, line: &FeedLine) -> bool {
+        line.at <= self.feed.shown_until
+    }
+
+    /// Opens the feed, or closes it, which leaves its trouble so far as seen.
+    pub(super) fn toggle_feed(&mut self) {
+        if self.is_feed_shown()
+            && let Some(family) = self.store.shown()
+        {
+            let newest = family.feed.iter().map(|line| line.at).max();
+            self.feed.shown_until = newest.unwrap_or_default();
+        }
+
         self.feed.mode = match self.feed.mode {
             Mode::Hidden => Mode::Shown,
             Mode::Shown | Mode::Active | Mode::Inspecting => Mode::Hidden,
@@ -451,7 +507,6 @@ pub(super) mod tests {
     use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
     use ratatui::layout::Rect;
     use ratatui::text::Line;
-    use ratatui::{Terminal, backend::TestBackend};
 
     use crate::app::tests::{app, app_with_config, feed as press, relative_cursor_path};
     use crate::app::{App, AppEvent, Flow, Notice, flow_for_event, flow_for_mouse};
@@ -635,7 +690,7 @@ pub(super) mod tests {
         let mut app = app_with(vec![call("1", &["README.md"])]);
         press(&mut app, "<C-w>j", &fs);
 
-        press(&mut app, "F", &fs);
+        press(&mut app, "A", &fs);
 
         assert!(!app.is_feed_active());
         press(&mut app, "<C-w>j", &fs);
@@ -706,7 +761,7 @@ pub(super) mod tests {
     #[test]
     fn hiding_or_leaving_the_feed_and_a_new_family_close_inspect() {
         let fs = test_fs::fixture_fs();
-        for trigger in ["F", "<C-w>j", "<Tab>", "h", "q", "a click", "a new family"] {
+        for trigger in ["A", "<C-w>j", "<Tab>", "h", "q", "a click", "a new family"] {
             let mut app = app_with(vec![call("1", &["README.md"])]);
             app.set_viewport(5);
             app.set_areas(Rect::new(0, 1, 40, 5), None);
@@ -1123,61 +1178,98 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn toggling_hides_and_shows_the_feed() {
+    fn the_feed_starts_closed_and_its_key_opens_and_closes_it() {
         let mut app = app();
         let fs = test_fs::fixture_fs();
-
-        press(&mut app, "F", &fs);
         assert!(!app.is_feed_shown());
 
-        press(&mut app, "F", &fs);
-        assert!(app.is_feed_shown());
+        press(&mut app, "A", &fs);
+        assert!(app.is_feed_shown() && !app.is_feed_active());
+
+        press(&mut app, "A", &fs);
+        assert!(!app.is_feed_shown());
     }
 
     #[test]
-    fn the_feed_grows_and_shrinks_within_bounds() {
-        let mut app = app();
-        let fs = test_fs::fixture_fs();
-        app.set_viewport(5);
-
-        press(&mut app, "9<C-w>-", &fs);
-        assert_eq!(app.feed_height().get(), 1);
-        press(&mut app, "<C-w>-", &fs);
-        assert_eq!(app.feed_height().get(), 1);
-
-        press(&mut app, "2<C-w>+", &fs);
-        assert_eq!(app.feed_height().get(), 3);
-        press(&mut app, "20<C-w>+", &fs);
-        assert_eq!(app.feed_height().get(), 7);
+    fn the_config_can_start_with_the_feed_open() {
+        assert!(app_with_config("[feed]\nshown = true\n").is_feed_shown());
     }
 
     #[test]
-    fn a_hidden_feed_keeps_its_height() {
-        let mut app = app();
+    fn an_open_feed_takes_a_third_of_the_rows_up_to_its_configured_height() {
         let fs = test_fs::fixture_fs();
+        for (config, rows, expected) in [
+            ("", 39, 12),
+            ("", 22, 8),
+            ("", 14, 5),
+            ("", 2, 1),
+            ("", 1, 0),
+            ("", 0, 0),
+            ("[feed]\nheight = 6\n", 39, 6),
+            ("[feed]\nheight = 6\n", 14, 5),
+        ] {
+            let mut app = app_with_config(config);
+            press(&mut app, "A", &fs);
+
+            assert_eq!(app.feed_rows(rows), expected, "{config:?} in {rows} rows");
+        }
+    }
+
+    #[test]
+    fn a_closed_feed_takes_no_rows() {
+        assert_eq!(app().feed_rows(39), 0);
+    }
+
+    /// The app with its feed open, 5 of the 14 rows it shares with the tree.
+    fn app_in_a_short_pane() -> App {
+        let mut app = app();
+        press(&mut app, "A", &test_fs::fixture_fs());
+        app.set_viewport(9);
+        app.set_feed_rows(app.feed_rows(14));
+        app
+    }
+
+    #[test]
+    fn the_feed_grows_and_shrinks_from_the_height_on_screen_and_leaves_the_tree_a_row() {
+        let fs = test_fs::fixture_fs();
+        for (keys, expected) in [
+            ("<C-w>+", 6),
+            ("<C-w>-", 4),
+            ("9<C-w>-", 1),
+            ("20<C-w>+", 13),
+        ] {
+            let mut app = app_in_a_short_pane();
+
+            press(&mut app, keys, &fs);
+
+            assert_eq!(app.feed_rows(14), expected, "{keys}");
+        }
+    }
+
+    #[test]
+    fn a_resized_feed_keeps_its_height_in_a_taller_pane() {
+        let mut app = app_in_a_short_pane();
+
+        press(&mut app, "<C-w>+", &test_fs::fixture_fs());
+
+        assert_eq!(app.feed_rows(39), 6);
+    }
+
+    #[test]
+    fn a_closed_feed_keeps_its_height() {
+        let mut app = app_in_a_short_pane();
+
+        press(&mut app, "A9<C-w>+3<C-w>-A", &test_fs::fixture_fs());
+
+        assert_eq!(app.feed_rows(14), 5);
+    }
+
+    #[test]
+    fn a_feed_resized_taller_than_a_later_pane_leaves_the_tree_a_row() {
+        let mut app = app();
         app.set_viewport(28);
+        press(&mut app, "A20<C-w>+", &test_fs::fixture_fs());
 
-        press(&mut app, "F30<C-w>+3<C-w>-", &fs);
-
-        assert_eq!(app.feed_height().get(), 5);
-    }
-
-    #[test]
-    fn a_feed_taller_than_the_pane_leaves_the_tree_a_row() {
-        let mut app = app();
-        let fs = test_fs::fixture_fs();
-        app.set_viewport(28);
-        press(&mut app, "20<C-w>+", &fs);
-        let mut terminal = Terminal::new(TestBackend::new(40, 12)).unwrap();
-
-        terminal
-            .draw(|frame| crate::ui::draw(frame, &mut app, test_fs::now()))
-            .unwrap();
-
-        assert_eq!(app.feed_height().get(), 25);
         assert_eq!(app.feed_rows(10), 9);
-        let text = terminal.backend().to_string();
-        let first_tree_row = text.lines().nth(1).unwrap();
-        assert!(first_tree_row.contains(".git"), "{text}");
     }
 }
