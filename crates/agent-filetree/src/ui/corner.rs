@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agent_filetree::guards::decide::guarded_path;
-use agent_filetree::keymap::Action;
 use agent_filetree::theme::{self, Glyphs, Ink};
 use agent_filetree_core::{Agent, FeedLine, Outcome};
 use ratatui::Frame;
@@ -33,7 +32,7 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime
     let words_room = room.saturating_sub(GAP);
     let Corner {
         forms,
-        words_action,
+        words_target,
         icon,
     } = Corner::of(app, words_room, now);
     let forms = help::footer(app).map_or(forms, |line| vec![line]);
@@ -45,12 +44,12 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime
     };
     let hint = longest(hints(app), room);
     if !app.is_palette_open() {
-        let width = if let Some(action) = words_action {
+        let width = if let Some(target) = words_target {
             let words_cells = Rect {
                 width: saturate(words.width()),
                 ..right_end(area, 1 + words_width)
             };
-            app.place_target(words_cells, Target::Key(action));
+            app.place_target(words_cells, target);
             1
         } else {
             1 + words_width.max(saturate(hint.width()))
@@ -123,8 +122,8 @@ fn hints(app: &App) -> Vec<Line<'static>> {
 struct Corner {
     /// Its words, from their longest form to their shortest.
     forms: Vec<Line<'static>>,
-    /// What a click on the words does, when that is not what the icon's does.
-    words_action: Option<&'static Action>,
+    /// What the words are to a click, when that is not what the icon is.
+    words_target: Option<Target>,
     icon: Span<'static>,
 }
 
@@ -138,7 +137,7 @@ impl Corner {
         if app.is_feed_shown() {
             return Self {
                 forms: Vec::new(),
-                words_action: None,
+                words_target: None,
                 icon: Span::raw(icons.open),
             };
         }
@@ -216,14 +215,17 @@ impl Corner {
             ),
             AgentState::Idle => (Vec::new(), Span::styled(icons.closed, quiet)),
         };
-        let words_action = match state {
-            _ if pointer.is_some() => Some(&GO_TO_AGENT_FILE),
-            AgentState::Finished { .. } => Some(&NEXT_CHANGED),
+        let words_target = match state {
+            _ if pointer.is_some() => Some(Target::Key(&GO_TO_AGENT_FILE)),
+            AgentState::Finished { .. } => Some(Target::Key(&NEXT_CHANGED)),
+            AgentState::Guarded(line) | AgentState::Running(line) | AgentState::Stopped(line) => {
+                app.feed_line_of(&line.call_id).map(Target::CornerCall)
+            }
             _ => None,
         };
 
         Self {
-            words_action,
+            words_target,
             forms: pointer.map_or(forms, |line| vec![line]),
             icon,
         }
@@ -347,6 +349,7 @@ mod tests {
     use crossterm::event::{MouseButton, MouseEventKind};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+    use ratatui::buffer::Cell;
     use ratatui::style::{Color, Modifier};
 
     use crate::app::mouse::tests::click_at;
@@ -679,13 +682,110 @@ mod tests {
         assert_eq!(footer(&mut app, 34, 14), format!("?{}v", " ".repeat(32)));
     }
 
+    /// An app after 20 reads, `call` and 20 more reads, drawn 34 columns wide 3 s later, and the
+    /// column its corner's words start at.
+    fn amid_reads(call: Activity, config: &str) -> (App, u16) {
+        let reads = |ids: std::ops::Range<u8>| {
+            ids.map(|id| Activity {
+                paths: vec![Path::new(test_fs::ROOT).join("README.md")],
+                at: NOW_MS,
+                ..test_fs::activity(&format!("read {id}"), Kind::Read, Phase::Succeeded)
+            })
+        };
+        let mut app = app_with_config(test_fs::fixture(), config);
+        follow(&mut app, test_fs::shows("ses_a", test_fs::ROOT));
+        for call in reads(0..20).chain([call]).chain(reads(20..40)) {
+            follow(&mut app, Followed::Activity(vec![call]));
+        }
+
+        let row = footer(&mut app, 34, 3);
+        let blank = row.trim_start_matches('?').trim_start().len();
+        (app, 34 - u16::try_from(blank).unwrap())
+    }
+
+    #[test]
+    fn a_click_on_the_words_for_a_call_opens_the_activity_with_the_keys_on_its_line() {
+        let denied = Activity {
+            paths: vec![Path::new(test_fs::ROOT).join("Cargo.lock")],
+            reason: Some("Cargo.lock is guarded".into()),
+            at: NOW_MS,
+            ..test_fs::activity("denied", Kind::Write, Phase::Denied)
+        };
+        for (call, line) in [
+            (denied, "! Cargo.lock  guarded"),
+            (command("cargo test", Phase::Failed), "x cargo test  failed"),
+            (command("cargo test", Phase::Started), "$ cargo test"),
+        ] {
+            let (mut app, words) = amid_reads(call, "");
+
+            click_at(&mut app, (words, 11), 0);
+
+            assert!(app.is_feed_active(), "{line}");
+            assert_eq!(app.shown_feed_cursor(), Some(20), "{line}");
+            let terminal = drawn(&mut app, 34, 3);
+            let on_cursor = (0..12).find(|&y| {
+                let cell = &terminal.backend().buffer()[(5, y)];
+                y > 6 && cell.modifier.contains(Modifier::REVERSED)
+            });
+            let text = row_text(&terminal, on_cursor.unwrap());
+            assert!(text.starts_with(line), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_click_on_the_icon_beside_a_calls_words_only_opens_the_activity() {
+        let (mut app, _) = amid_reads(command("cargo test", Phase::Failed), "");
+
+        click_at(&mut app, (33, 11), 0);
+
+        assert!(app.is_feed_shown() && !app.is_feed_active());
+    }
+
+    #[test]
+    fn the_words_for_a_call_the_activity_leaves_out_do_what_the_icon_does() {
+        let config = "[activity]\nkinds = [\"read\"]\n";
+        let (mut app, words) = amid_reads(command("cargo test", Phase::Failed), config);
+
+        click_at(&mut app, (words, 11), 0);
+
+        assert!(app.is_feed_shown() && !app.is_feed_active());
+    }
+
+    #[test]
+    fn a_double_click_on_a_calls_words_leaves_the_activity_open_at_it() {
+        let (mut app, words) = amid_reads(command("cargo test", Phase::Failed), "");
+
+        click_at(&mut app, (words, 11), 0);
+        footer(&mut app, 34, 3);
+        click_at(&mut app, (words, 11), 200);
+
+        assert_eq!(app.shown_feed_cursor(), Some(20));
+    }
+
+    #[test]
+    fn a_calls_words_light_under_the_pointer_without_the_icon() {
+        let (mut app, words) = amid_reads(command("cargo test", Phase::Failed), "");
+        app.set_shades(van_helsing_shades());
+
+        mouse_at(&mut app, MouseEventKind::Moved, words, 11);
+        let terminal = drawn(&mut app, 34, 3);
+
+        let lit: String = (0..34)
+            .map(|x| &terminal.backend().buffer()[(x, 11)])
+            .filter(|cell| cell.bg == Color::Rgb(0x17, 0x19, 0x1a))
+            .map(Cell::symbol)
+            .collect();
+        assert_eq!(lit, "cargo test - failed");
+    }
+
     #[test]
     fn under_the_pointer_the_corner_says_what_a_click_does() {
-        let mut app = after([command("cargo nextest run", Phase::Started)]);
+        let mut app = after([]);
+        follow(&mut app, Followed::Connection(ConnectionState::Tailing));
         let resting = footer(&mut app, 34, 14);
 
         // Anywhere from the words to the icon.
-        for column in [8, 20, 32, 33] {
+        for column in [14, 20, 32, 33] {
             let flow = mouse_at(&mut app, MouseEventKind::Moved, column, 11);
             let hovered = footer(&mut app, 34, 14);
 

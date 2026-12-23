@@ -565,7 +565,7 @@ To call a click off, let go somewhere else.
 - In the keys sheet, the `g/` palette and the jump picker, a click on a row does what
   `<CR>` does there, and the wheel scrolls the list.
 - A click on the footer's `?` opens the keys sheet, and one on [its corner](#the-corner)
-  opens and closes the activity.
+  opens and closes the activity, or opens it at the call the corner names.
 
 What the pointer rests on lies on a faint ground, and on the cursor's brighter band while
 you press it. A control is bold as well. It stays lit until the pointer moves, you press a
@@ -647,6 +647,8 @@ the agent is doing:
 | the companion follows the agent, which has made no call yet | `Claude Code ready` or `OpenCode ready` |
 | the same, for an OpenCode version the companion was not tested with | `OpenCode 1.2.3 untested` |
 
+- A click on the words for a denial, a failure or a command opens the feed, gives it the
+  keys and puts its cursor on that call. The icon only opens and closes the feed.
 - The first row that applies wins, and a narrow pane shortens the words, then leaves them
   out.
 - A failure gives way early to a command that reaches its 2 seconds after it. The words

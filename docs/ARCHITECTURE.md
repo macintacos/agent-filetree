@@ -646,8 +646,9 @@ another row or feed line there. A press within `SHIFT_GRACE` of that goes to the
 was there before. The wheel scrolls the tree with `View::wheel`, which leaves the cursor
 behind until something moves it. `App::reachable_at` leaves out the targets a palette or
 the menu covers, for a press and for a hover alike, so nothing lights that a click cannot
-use. `Mouse::spent` remembers the last clicked key or list item until the pointer moves,
-so what its click uncovers neither lights nor takes the second click of a double-click.
+use. `Mouse::spent` remembers the last clicked key, list item or corner's words for a call
+until the pointer moves, so what its click uncovers neither lights nor takes the second
+click of a double-click.
 
 What a click, a drag of the rule and the wheel do to the feed is in `src/app/feed.rs`. The
 rule is the one control that acts on the press. A feed that doesn't hold the keys stays on

@@ -39,6 +39,8 @@ pub enum Target {
     FeedRule,
     /// The line at this index of those the feed shows.
     FeedLine(usize),
+    /// The corner's words for the call on that line, while the feed is closed.
+    CornerCall(usize),
 }
 
 impl Target {
@@ -54,7 +56,8 @@ impl Target {
             | Target::Item(_)
             | Target::Feed
             | Target::FeedRule
-            | Target::FeedLine(_) => None,
+            | Target::FeedLine(_)
+            | Target::CornerCall(_) => None,
         }
     }
 }
@@ -80,7 +83,7 @@ pub(super) struct Mouse {
     /// The left press yet to be released.
     press: Option<Press>,
     last_click: Option<LastClick>,
-    /// The key or item last clicked, until the pointer moves.
+    /// The key, item or call's words last clicked, until the pointer moves.
     spent: Option<Spent>,
 }
 
@@ -123,7 +126,7 @@ struct LastClick {
     at: SystemTime,
 }
 
-/// A clicked key or item, whose click can take it away and leave something else in its cells.
+/// A clicked key, item or call's words, whose click can take it away and leave something else in its cells.
 #[derive(Debug)]
 struct Spent {
     target: Target,
@@ -368,12 +371,13 @@ impl App {
         }
     }
 
-    /// The cells of the control under the pointer that does what a key does, and the ground they
-    /// lie on.
+    /// The cells of the control under the pointer that does what a key does or shows a call, and
+    /// the ground they lie on.
     pub fn lit_key(&self) -> Option<(Rect, Ground)> {
         let (target, cells) = self.pressed().or_else(|| self.hovered())?;
 
-        matches!(target, Target::Key(_)).then(|| (cells, self.control_ground(target)))
+        matches!(target, Target::Key(_) | Target::CornerCall(_))
+            .then(|| (cells, self.control_ground(target)))
     }
 
     /// The line of the open palette's list under the pointer, counted from the line at `offset`,
@@ -405,6 +409,9 @@ impl App {
             (Target::Fold(_), Some(Shown::Path(path))) => Target::Fold(self.row_of(path)?),
             (Target::FeedLine(_), Some(Shown::Call(id))) => {
                 Target::FeedLine(self.feed_line_of(id)?)
+            }
+            (Target::CornerCall(_), Some(Shown::Call(id))) => {
+                Target::CornerCall(self.feed_line_of(id)?)
             }
             (target, _) => target,
         };
@@ -461,9 +468,9 @@ impl App {
         self.shown_by(row.or_else(line)?)
     }
 
-    /// What `target` shows, when it is a tree row or a feed line.
+    /// What `target` shows, when it is a tree row or for a call.
     fn shown_by(&self, target: Target) -> Option<Shown> {
-        if let Target::FeedLine(index) = target {
+        if let Target::FeedLine(index) | Target::CornerCall(index) = target {
             return self.feed_call(index).map(Shown::Call);
         }
 
@@ -591,7 +598,10 @@ impl App {
         };
 
         if let Some((target, cells)) = pressed {
-            if matches!(target, Target::Key(_) | Target::Item(_)) {
+            if matches!(
+                target,
+                Target::Key(_) | Target::Item(_) | Target::CornerCall(_)
+            ) {
                 self.mouse.spent = Some(Spent {
                     target,
                     cells,
@@ -618,7 +628,7 @@ impl App {
             Target::Key(action) => return self.click_key(action, fs),
             Target::Item(index) => return self.click_item(index, fs),
             Target::Corner => return self.click_key(&TOGGLE_FEED, fs),
-            Target::FeedLine(index) => {
+            Target::FeedLine(index) | Target::CornerCall(index) => {
                 self.give_to_user();
                 self.keep_search();
                 return self.click_feed_line(index, now, fs);
