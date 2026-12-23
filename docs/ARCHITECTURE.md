@@ -479,9 +479,9 @@ alone. When the terminal doesn't report its colours, the cursor row is reverse v
 hovered row is underlined from its icon on. `Ground::Band` means the cursor or a press and
 `Ground::Hover` the pointer: `App::control_ground` picks one for a control, which
 `ground::lay_control` also makes bold. The cursor's ground is the fainter one while the
-pane is out of focus, and in the tree while another region has the keys
-(`App::tree_cursor_ground`). The tree view, `src/ui/tree_view.rs`, draws only the rows on
-screen, so a large tree scrolls at the same cost as a small one.
+pane is out of focus, and in the tree while another region, a palette or the row's menu
+has the keys (`App::tree_cursor_ground`). The tree view, `src/ui/tree_view.rs`, draws only
+the rows on screen, so a large tree scrolls at the same cost as a small one.
 
 The tree view draws a hue only for what the agent did, and an `Ink` for the rest. For each
 row on screen it gathers a `Subject`, the row with its badge, guard coverage, denial and

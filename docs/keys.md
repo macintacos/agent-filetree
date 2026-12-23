@@ -166,7 +166,8 @@ read when it has changed none. An open preview follows along.
 pointer. It lists what else you can do there, each with its key: open or close, edit, show
 a file across the whole window, Quick Look on macOS, give it to the agent, name it in the
 prompt, guard it, copy its path, or open a shell there. While rows are marked, the four
-that take marks say how many they act on.
+that take marks say how many they act on. The row and its menu lie on one faint ground,
+and the brighter band marks the item `<CR>` runs.
 
 Press an item's key, click it, or press `<CR>` on it to run it. `<Esc>`, `q`, `m` or a
 click elsewhere closes the menu.

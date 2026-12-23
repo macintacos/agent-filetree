@@ -396,10 +396,12 @@ impl App {
         }
     }
 
-    /// What the tree cursor's row lies on: the fainter ground while other keys than the tree's
-    /// are in use, unless a press is on it.
+    /// What the tree cursor's row lies on: the fainter ground while the feed, the preview, a palette
+    /// or the row's menu has the keys, unless a press is on it.
     pub fn tree_cursor_ground(&self) -> Ground {
-        let has_keys = !self.is_feed_active() && self.active_region() == Region::Tree;
+        let has_keys = !self.is_palette_open()
+            && !self.is_feed_active()
+            && self.active_region() == Region::Tree;
         if has_keys || self.is_row_pressed() {
             self.cursor_ground()
         } else {

@@ -104,10 +104,13 @@ fn place(within: Rect, row: u16, len: u16) -> Rect {
 #[cfg(test)]
 mod tests {
     use agent_filetree::launch::Os;
+    use ratatui::style::Color;
 
     use super::*;
     use crate::test_fs;
-    use crate::ui::tests::{app_with_config, press, render_sized};
+    use crate::ui::tests::{
+        app_with_config, band_rows, press, render_sized, typed, van_helsing_shades,
+    };
 
     #[test]
     fn it_opens_under_its_row_or_above_when_only_that_fits() {
@@ -131,6 +134,25 @@ mod tests {
         press(&mut app, "3jm");
 
         insta::assert_snapshot!(render_sized(&mut app, 34, 24).backend());
+    }
+
+    #[test]
+    fn the_row_and_its_menu_are_one_card_with_the_band_under_one_item() {
+        let mut app = typed("3jmj");
+        app.set_shades(van_helsing_shades());
+        let hover = app.shades().on(Ground::Hover, Color::Reset).unwrap().bg;
+        let items = saturate(app.menu().unwrap().items().len());
+
+        let terminal = render_sized(&mut app, 34, 24);
+
+        // The header and a blank row come before the tree, whose fourth row the menu is for.
+        let (row, picked) = (5, 7);
+        assert_eq!(band_rows(&terminal, 0), [picked]);
+        let buffer = terminal.backend().buffer();
+        let card: Vec<u16> = (0..24)
+            .filter(|&y| y == picked || Some(buffer[(0, y)].bg) == hover)
+            .collect();
+        assert_eq!(card, Vec::from_iter(row..=row + items));
     }
 
     #[test]
