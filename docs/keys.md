@@ -353,8 +353,9 @@ The file's page opens in the pane instead when:
 `/` opens the name search's prompt in the footer. In it:
 
 - Type to edit the query. The cursor goes to the first match at or below where it was when
-  you pressed `/`, opening the folders above the match. `<BS>` deletes a character, and on
-  an empty query closes the prompt.
+  you pressed `/`, opening the folders above the match. A file git ignores is found while
+  its row is in the tree. `<BS>` deletes a character, and on an empty query closes the
+  prompt.
 - `<C-r>` switches between literal text and a regex.
 - `<C-f>` limits the search to the folder the cursor was in when you pressed `/`, or lifts
   the limit.

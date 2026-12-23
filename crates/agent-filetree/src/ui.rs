@@ -244,6 +244,7 @@ fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
             glyphs: app.glyphs(),
             now,
             matcher: app.search().matcher(),
+            searched: app.search().folder(),
             marks: app.marks(),
             repo: app.repo(),
             badges: badges.as_deref(),

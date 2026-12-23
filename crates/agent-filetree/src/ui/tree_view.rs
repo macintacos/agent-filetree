@@ -27,7 +27,7 @@ use ratatui::widgets::Widget;
 
 use crate::app::{
     Cascades, ColumnChoice, FLASH, LineAt, Marks, RepoView, RowLines, ShownTouches, epoch_millis,
-    ripple_of,
+    is_searched, ripple_of,
 };
 use crate::ui::feed::elapsed;
 pub(super) use crate::ui::tree_view::name::ShownName;
@@ -65,6 +65,8 @@ pub struct TreeView<'a> {
     pub now: SystemTime,
     /// Highlights the matching parts of names.
     pub matcher: Option<&'a Matcher>,
+    /// The one folder whose names `matcher` highlights; `None` highlights every name.
+    pub searched: Option<&'a Path>,
     /// Checks the marked rows.
     pub marks: &'a Marks,
     /// The last read of the root; `None` outside a repo.
@@ -361,6 +363,7 @@ impl<'a> TreeView<'a> {
 
         let matches: Vec<Rect> = self
             .matcher
+            .filter(|_| is_searched(self.searched, &subject.path))
             .into_iter()
             .flat_map(|matcher| matcher.ranges(&name))
             .map(|range| shown.cells(&range))
@@ -1101,6 +1104,7 @@ mod tests {
                 glyphs: GlyphSet::Text.glyphs(),
                 now: test_fs::now(),
                 matcher: None,
+                searched: None,
                 marks: &self.marks,
                 repo: Some(&self.repo),
                 badges: Some(&self.badges),
@@ -1944,6 +1948,29 @@ mod tests {
             assert!(!cell.modifier.contains(Modifier::UNDERLINED));
             assert_eq!(cell.bg, Color::Rgb(0x23, 0x24, 0x26));
         }
+    }
+
+    #[test]
+    fn a_search_of_one_folder_underlines_no_name_outside_it() {
+        let matcher = literal("s");
+        let folder = at("src/auth");
+
+        let drawn = Scene::new().draw(34, |view| TreeView {
+            matcher: Some(&matcher),
+            searched: Some(&folder),
+            ..view
+        });
+
+        let is_underlined = |path: &str| {
+            let cells = drawn.cells(path);
+            cells
+                .iter()
+                .any(|cell| cell.modifier.contains(Modifier::UNDERLINED))
+        };
+        assert_eq!(
+            ["src/auth/session.rs", "src/main.rs", "docs"].map(is_underlined),
+            [true, false, false]
+        );
     }
 
     #[test]

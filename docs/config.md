@@ -529,8 +529,9 @@ folders on the way and wrapping around at the ends. `n`, `N` and `<CR>` move the
 cursor even while a page is open, and the page follows it. A match the tree cannot show,
 such as a file created after its folder was opened, is skipped and drops out of the count.
 Names the tree hides, as dotfiles or through `tree.ignore`, never match, and neither does
-anything inside a hidden folder. The search honours `.gitignore` and never enters `.git`,
-`node_modules` or `target`.
+anything inside a hidden folder. The search looks in no folder `.gitignore` names, and
+never in `.git`, `node_modules` or `target`, until you open it: every matching name with a
+row in the tree counts, an ignored file's too.
 
 ## Content search
 
