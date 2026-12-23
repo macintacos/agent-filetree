@@ -269,6 +269,7 @@ does, and the action's name, which you use to remap it.
 | `l`, `<CR>` | expand, or preview the file | `open` |
 | `-` | root one folder up | `navigate_up` |
 | `zi` | jump to a recent folder | `jump` |
+| `go` | jump to a file edited outside | `jump_outside` |
 | `e` | edit in a split below | `edit` |
 | `t` | shell in a split below | `shell` |
 | `gx` | open with the default app | `default_app` |

@@ -26,9 +26,9 @@ pub enum RecentJob {
     Record(PathBuf),
 }
 
-/// A folder the picker offers, with the label it shows: the path with the home folder as `~`.
+/// A place the picker offers, with the label it shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RecentFolder {
+pub struct Place {
     pub path: PathBuf,
     pub label: String,
 }
@@ -37,7 +37,7 @@ pub struct RecentFolder {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ranking {
     pub root: PathBuf,
-    pub folders: Vec<RecentFolder>,
+    pub folders: Vec<Place>,
 }
 
 /// Where the worker looks: the zoxide program to run, a name looked up on `PATH` or a path;
@@ -100,7 +100,7 @@ impl Recent {
 }
 
 /// The folders to offer while `root` is shown: zoxide's, else the history file's.
-fn rank(sources: &Sources, root: &Path) -> Vec<RecentFolder> {
+fn rank(sources: &Sources, root: &Path) -> Vec<Place> {
     // zoxide keeps the logical path, so a symlink to the canonical root must not count as
     // another folder.
     let canonical_root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
@@ -127,7 +127,7 @@ fn rank(sources: &Sources, root: &Path) -> Vec<RecentFolder> {
 
     paths
         .into_iter()
-        .map(|path| RecentFolder {
+        .map(|path| Place {
             label: label(&path, sources.home.as_deref()),
             path,
         })
@@ -255,7 +255,7 @@ mod tests {
         }
     }
 
-    fn paths(ranked: Vec<RecentFolder>) -> Vec<PathBuf> {
+    fn paths(ranked: Vec<Place>) -> Vec<PathBuf> {
         ranked.into_iter().map(|folder| folder.path).collect()
     }
 

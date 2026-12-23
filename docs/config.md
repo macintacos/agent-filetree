@@ -25,6 +25,7 @@ close_node = ["h"]
 open = ["l", "<CR>"]
 navigate_up = ["-"]
 jump = ["zi"]
+jump_outside = ["go"]
 edit = ["e"]
 shell = ["t"]
 default_app = ["gx"]
@@ -130,6 +131,7 @@ default keys; [keys.md](keys.md) lists them under the `?` palette's groups:
 | `open` | `l`, `<CR>` | expands the folder under the cursor; on a file or a symlink, shows the preview and moves the keys into it |
 | `navigate_up` | `-` | roots the tree one folder up; does nothing at `/` |
 | `jump` | `zi` | opens the jump picker, a palette that lists up to 10 recent folders and filters them as you type; `<CR>` roots the tree at the one under the cursor; see [Jumping to a recent folder](#jumping-to-a-recent-folder) |
+| `jump_outside` | `go` | opens the jump picker on the files the session's edits wrote outside its project, newest first, and filters them as you type; `<CR>` roots the tree at the folder of the one under the cursor, with the cursor on the file |
 | `edit` | `e` | opens the node under the cursor in `editor.command`, in a Rex split below the companion, at the preview cursor's line while the preview holds the keys on that file, or at the line of the content-search hit `<CR>` just showed; outside Rex it does nothing and logs why |
 | `shell` | `t` | opens a shell in a Rex split below the companion, in the folder under the cursor; on a file or a link, in the folder holding it; outside Rex it does nothing and logs why |
 | `default_app` | `gx` | opens the node under the cursor with the system's default app: `open` on macOS, `xdg-open` on Linux |

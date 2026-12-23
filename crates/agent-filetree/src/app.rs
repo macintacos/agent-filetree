@@ -32,7 +32,7 @@ pub use git::RepoView;
 pub use grep::Grep;
 pub use help::{Entry, Help};
 pub use inspect::{DiffBody, InspectDiff};
-pub use jump::Jump;
+pub use jump::{Jump, Source};
 pub use marks::{MAX_MARKS, Marks};
 pub use mouse::flow_for_mouse;
 pub use outside::OutsideFilter;
@@ -986,6 +986,12 @@ mod tests {
             "jump",
             "",
             "zi",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 jump",
+        ),
+        (
+            "jump_outside",
+            "",
+            "go",
             "Redraw agent-filetree cursor=0 .git offset=0 rows=17 jump",
         ),
         (

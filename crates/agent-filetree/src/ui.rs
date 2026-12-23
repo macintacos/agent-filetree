@@ -621,7 +621,7 @@ mod tests {
     use agent_filetree::keymap::{KeySequence, Keymap};
     use agent_filetree::launch::Editor;
     use agent_filetree::preview::{Preview, PreviewPosition};
-    use agent_filetree::recent::{Ranking, RecentFolder};
+    use agent_filetree::recent::{Place, Ranking};
     use agent_filetree::theme::{CursorBand, GlyphSet, TerminalColours};
     use agent_filetree::tree::{SortOrder, Tree};
     use agent_filetree_core::{Activity, GitAction, Kind, Phase};
@@ -1949,7 +1949,7 @@ mod tests {
         let ranking = Ranking {
             root: app.root().to_path_buf(),
             folders: (0..10)
-                .map(|n| RecentFolder {
+                .map(|n| Place {
                     path: PathBuf::from(format!("/work/{n}")),
                     label: format!("/work/{n}"),
                 })

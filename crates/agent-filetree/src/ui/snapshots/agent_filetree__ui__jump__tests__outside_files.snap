@@ -1,0 +1,16 @@
+---
+source: crates/agent-filetree/src/ui/jump.rs
+expression: "render_sized(&mut app, 60, 12).backend()"
+---
+"agent-filetree  ≡ ⊟ ⧖ ◫ ⬓ ▥                                 "
+"go                                            edited outside"
+" · /tmp/notes.md                                            "
+" · /Users/me/.config/tool/config.toml                       "
+"                                                            "
+"                                                            "
+"                                                            "
+"                                                            "
+"                                                            "
+"                                                            "
+"                                                            "
+"?                                                  2 outside"

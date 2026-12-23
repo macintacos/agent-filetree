@@ -16,6 +16,7 @@ expression: terminal.backend()
 " l <CR>          expand, or preview the file    "
 " -               root one folder up             "
 " zi              jump to a recent folder        "
+" go              jump to a file edited outside  "
 " e               edit in a split below          "
 " t               shell in a split below         "
 " gx              open with the default app      "

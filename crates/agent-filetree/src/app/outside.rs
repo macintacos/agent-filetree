@@ -143,7 +143,7 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use agent_filetree::follow::{Followed, SessionIds, Target};
     use agent_filetree_core::WriteKind;
 
@@ -154,7 +154,7 @@ mod tests {
 
     const OUTSIDE: &str = "/elsewhere/notes.md";
 
-    fn edit(call_id: &str, path: impl Into<PathBuf>, phase: Phase) -> Activity {
+    pub(in crate::app) fn edit(call_id: &str, path: impl Into<PathBuf>, phase: Phase) -> Activity {
         Activity {
             paths: vec![path.into()],
             ..test_fs::activity(call_id, Kind::Write, phase)
@@ -172,13 +172,13 @@ mod tests {
         flow_for_event(app, AppEvent::Followed(Followed::Target(target)), fs);
     }
 
-    fn fold(app: &mut App, activity: Activity, fs: &MemFs) {
+    pub(in crate::app) fn fold(app: &mut App, activity: Activity, fs: &MemFs) {
         let followed = Followed::Activity(vec![activity]);
         flow_for_event(app, AppEvent::Followed(followed), fs);
     }
 
     /// An app showing `ses_a`, which runs in `directory`.
-    fn app_in(directory: impl Into<PathBuf>, fs: &MemFs) -> App {
+    pub(in crate::app) fn app_in(directory: impl Into<PathBuf>, fs: &MemFs) -> App {
         let mut app = app();
         show(&mut app, "ses_a", directory, fs);
         app
