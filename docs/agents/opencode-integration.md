@@ -9,8 +9,8 @@ These rules govern the OpenCode adapter in the Rust crates, the reporter plugin 
 
 - **Target OpenCode 2.4.5.** The adapter and plugins are tested against 2.4.5, and the
   plugins pin `@opencode/plugin` to that version. `opencode::TESTED_VERSION` holds it, and
-  the title row warns when the service file names another. No route reports the version;
-  only the service file does.
+  the footer's corner warns when the service file names another. No route reports the
+  version; only the service file does.
 - **Degrade unknown tools to `other`.** A tool id the adapter doesn't know becomes an
   `other` activity, and an event type it doesn't map is skipped. The adapter logs each
   unknown id or type once, and never crashes the companion.

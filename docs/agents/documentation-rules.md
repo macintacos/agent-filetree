@@ -200,7 +200,8 @@ and a path is reported under the first entry it matches. It gates:
   `crates/core/src/store.rs`
 - the header, the footer and its corner: `crates/agent-filetree/src/ui.rs`,
   `crates/agent-filetree/src/ui/command.rs`, `crates/agent-filetree/src/ui/corner.rs`,
-  `crates/agent-filetree/src/ui/footer.rs`, `crates/agent-filetree/src/ui/header.rs`
+  `crates/agent-filetree/src/ui/footer.rs`, `crates/agent-filetree/src/ui/header.rs`,
+  `crates/agent-filetree/src/ui/pointer.rs`, `crates/agent-filetree/src/ui/search.rs`
 - the look's line, under its preview: `crates/agent-filetree/src/ui/look.rs`
 - the preview's diff, which pager draws it, its timeout, what of its output shows, the
   order of a folder's files, and the notices the preview draws for it:
@@ -208,11 +209,13 @@ and a path is reported under the first entry it matches. It gates:
   `crates/agent-filetree/src/preview/ansi.rs`,
   `crates/agent-filetree/src/preview/diff.rs`,
   `crates/agent-filetree/src/ui/preview_view.rs`
-- the keymap, the palettes, the header's toggles, and each feature's keys and config
-  section: `crates/agent-filetree/src/keymap.rs`, `crates/agent-filetree/src/ui/help.rs`,
-  `crates/agent-filetree/src/ui/grep.rs`, `crates/agent-filetree/src/ui/jump.rs`,
-  `crates/agent-filetree/src/ui/palette.rs`, `crates/agent-filetree/src/ui/toggles.rs`,
-  `crates/agent-filetree/src/app.rs`, `crates/agent-filetree/src/app/**`
+- the keymap, the palettes, the row's menu, the header's toggles, and each feature's keys
+  and config section: `crates/agent-filetree/src/keymap.rs`,
+  `crates/agent-filetree/src/ui/help.rs`, `crates/agent-filetree/src/ui/grep.rs`,
+  `crates/agent-filetree/src/ui/jump.rs`, `crates/agent-filetree/src/ui/menu.rs`,
+  `crates/agent-filetree/src/ui/excerpt.rs`, `crates/agent-filetree/src/ui/palette.rs`,
+  `crates/agent-filetree/src/ui/toggles.rs`, `crates/agent-filetree/src/app.rs`,
+  `crates/agent-filetree/src/app/**`
 
 A file that starts drawing, keying or configuring something a user doc describes joins its
 surface's entry, or a new entry, in the same change.

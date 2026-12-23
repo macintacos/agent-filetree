@@ -79,6 +79,8 @@ pub const USER_VISIBLE: &[Surface] = &[
             "crates/agent-filetree/src/ui/corner.rs",
             "crates/agent-filetree/src/ui/footer.rs",
             "crates/agent-filetree/src/ui/header.rs",
+            "crates/agent-filetree/src/ui/pointer.rs",
+            "crates/agent-filetree/src/ui/search.rs",
         ],
     },
     Surface {
@@ -96,12 +98,14 @@ pub const USER_VISIBLE: &[Surface] = &[
         ],
     },
     Surface {
-        name: "the keymap, the palettes, the header's toggles, and each feature's keys and config section",
+        name: "the keymap, the palettes, the row's menu, the header's toggles, and each feature's keys and config section",
         globs: &[
             "crates/agent-filetree/src/keymap.rs",
             "crates/agent-filetree/src/ui/help.rs",
+            "crates/agent-filetree/src/ui/excerpt.rs",
             "crates/agent-filetree/src/ui/grep.rs",
             "crates/agent-filetree/src/ui/jump.rs",
+            "crates/agent-filetree/src/ui/menu.rs",
             "crates/agent-filetree/src/ui/palette.rs",
             "crates/agent-filetree/src/ui/toggles.rs",
             "crates/agent-filetree/src/app.rs",

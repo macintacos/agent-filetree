@@ -178,9 +178,13 @@ fn each_surface_claims_its_paths() {
         ("crates/agent-filetree/src/ui/ground.rs", "the cursor row"),
         ("crates/agent-filetree/src/ui.rs", "the footer"),
         ("crates/agent-filetree/src/ui/header.rs", "the header"),
+        ("crates/agent-filetree/src/ui/pointer.rs", "its corner"),
+        ("crates/agent-filetree/src/ui/search.rs", "the footer"),
         ("crates/agent-filetree/src/ui/help.rs", "the palettes"),
+        ("crates/agent-filetree/src/ui/excerpt.rs", "the palettes"),
         ("crates/agent-filetree/src/ui/grep.rs", "the palettes"),
         ("crates/agent-filetree/src/ui/jump.rs", "the palettes"),
+        ("crates/agent-filetree/src/ui/menu.rs", "the row's menu"),
         ("crates/agent-filetree/src/ui/palette.rs", "the palettes"),
         (
             "crates/agent-filetree/src/ui/toggles.rs",
