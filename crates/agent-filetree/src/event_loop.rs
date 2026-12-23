@@ -42,7 +42,7 @@ use crate::app::{App, AppEvent, Flow, flow_for_event, flow_for_input, flow_for_m
 use crate::{clipboard, ui};
 
 const FRAME: Duration = Duration::from_millis(33);
-const PARENT_POLL: Duration = Duration::from_millis(500);
+const PARENT_POLL: Duration = Duration::from_secs(2);
 /// How often a pane without the focus asks for the terminal's colours, which can change with the
 /// system's appearance at any moment.
 const COLOUR_POLL: Duration = Duration::from_secs(5);

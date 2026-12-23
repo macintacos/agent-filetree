@@ -396,23 +396,24 @@ queue. Dropping one cancels its token, closes the queue and joins the thread: th
 three stop their running job, and the others ignore the token and finish what is queued.
 
 With `--pane`, `focus::follow_pane` (`src/focus.rs`) reads the pane's Focus from the
-reporter's socket, reconnecting every 300 ms, and between connections falls back to the
-state file while its `pid` runs, or once it records an ended session. It logs and drops a
-Focus that breaks the contract or names another pane, accepts either agent's Focus, and
-sends each new one to `opencode::follow_session` (`src/opencode/follower.rs`), which turns
-it into a `follow::Target`, with no session once the Focus has ended. Without `--pane`, a
-manual run, `follow_session` follows the most recently active root session whose directory
-is under `--root`, and switches when another such root acts. On each switch it sends the
-new `follow::Target`; when the followed root changes it loads the family's Backfill
-through the gate, re-targeting on the Backfill's root when a manual run first saw a
-subagent, and then forwards the family's live Activity. It reports everything as
-`AppEvent::Followed`: `app/follow.rs` shows the root's family, re-rooting the tree on the
-target's directory when the family is new, or when the directory is and the tree follows
-the agent (the home screen keeps the tree), folds Activity into the store and relists the
-folders it rescans, and on a Gap ends lost calls and rescans. The connection state reaches
-the screen through the footer's corner, below. When a Focus's process ends, both followers
-send `Followed::Exited` after the ended Focus's target, and the next shown session clears
-it.
+reporter's socket, and between connections falls back to the state file while its `pid`
+runs, or once it records an ended session. A `FileWatch` (`src/file_watch.rs`) says when
+to look again: at once when either file is written, and otherwise after a wait that
+doubles from 300 ms to 7.5 s, in case an event was lost. It logs and drops a Focus that
+breaks the contract or names another pane, accepts either agent's Focus, and sends each
+new one to `opencode::follow_session` (`src/opencode/follower.rs`), which turns it into a
+`follow::Target`, with no session once the Focus has ended. Without `--pane`, a manual
+run, `follow_session` follows the most recently active root session whose directory is
+under `--root`, and switches when another such root acts. On each switch it sends the new
+`follow::Target`; when the followed root changes it loads the family's Backfill through
+the gate, re-targeting on the Backfill's root when a manual run first saw a subagent, and
+then forwards the family's live Activity. It reports everything as `AppEvent::Followed`:
+`app/follow.rs` shows the root's family, re-rooting the tree on the target's directory
+when the family is new, or when the directory is and the tree follows the agent (the home
+screen keeps the tree), folds Activity into the store and relists the folders it rescans,
+and on a Gap ends lost calls and rescans. The connection state reaches the screen through
+the footer's corner, below. When a Focus's process ends, both followers send
+`Followed::Exited` after the ended Focus's target, and the next shown session clears it.
 
 `app/agent_directory.rs` follows the agent's directory from the `location` of the root
 session's own Activity, never a subagent's, by one rule for both agents. The first record
@@ -1353,13 +1354,14 @@ message that is not a string reads as none, and the turn end is still recorded.
 
 `claude::follower::follow_session` follows one Claude Code session by tailing its session
 file, and sends the same `follow::Followed` messages as the OpenCode adapter. Claude Code
-has no event stream, so the follower polls the file every `POLL`, 200 ms, in one
-`spawn_blocking` task that reads only what the file gained, parses it, caps it and sorts
-it, so nothing is parsed on the UI loop. When the file shrinks it reads from the start
-again, as a fresh attach. It holds `File::lock_shared` only around the read, in
-`read_from`. The hook writes each line under an exclusive `flock`, so the shared lock
-never sees half a line. Releasing it after the read keeps the hooks, which block the
-agent's tool calls, from waiting on the companion.
+has no event stream, so the follower reads the file when a `FileWatch` hears of a write,
+or after a wait that doubles from `POLL`, 200 ms, to 5 s, in one `spawn_blocking` task
+that reads only what the file gained, parses it, caps it and sorts it, so nothing is
+parsed on the UI loop. Until the folder exists it polls every `POLL`. When the file
+shrinks it reads from the start again, as a fresh attach. It holds `File::lock_shared`
+only around the read, in `read_from`. The hook writes each line under an exclusive
+`flock`, so the shared lock never sees half a line. Releasing it after the read keeps the
+hooks, which block the agent's tool calls, from waiting on the companion.
 
 Attaching to a session mid-way folds the newest `follow::BACKFILL_CAP`, 2,000, calls in
 the file, chosen by the `at` of each call's first line, and sends

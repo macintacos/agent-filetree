@@ -10,14 +10,12 @@ use std::time::Duration;
 use agent_filetree_core::{Activity, Focus, Prompted, Replied, SessionLine};
 use tokio::sync::mpsc::{self, error::SendError};
 use tokio::task::spawn_blocking;
-use tokio::time::MissedTickBehavior;
 
 use crate::claude::{SessionId, session_file};
+use crate::file_watch::FileWatch;
 use crate::follow::{self, ConnectionState, Followed, Target};
 
-/// How often the followed session file is checked for new lines.
-// ponytail: polls the session file every POLL; watch it with notify if the latency or the
-// wake-ups matter.
+/// How soon the followed session file is checked again when no event tells of new lines.
 pub const POLL: Duration = Duration::from_millis(200);
 
 /// What [`follow_session`] follows, and the poll, git lookup and attach cap it uses.
@@ -48,6 +46,7 @@ pub async fn follow_session(config: FollowConfig, out: mpsc::Sender<Followed>) {
         config,
         out,
         tail: None,
+        written: None,
         state: None,
     }
     .run()
@@ -58,14 +57,13 @@ struct Follower {
     config: FollowConfig,
     out: mpsc::Sender<Followed>,
     tail: Option<Tail>,
+    /// Hears of writes to `tail`'s file.
+    written: Option<FileWatch>,
     state: Option<ConnectionState>,
 }
 
 impl Follower {
     async fn run(mut self) {
-        let mut tick = tokio::time::interval(self.config.poll);
-        tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
-
         loop {
             tokio::select! {
                 focus = self.config.focus.recv() => {
@@ -74,7 +72,7 @@ impl Follower {
                         return;
                     }
                 }
-                _ = tick.tick() => {}
+                () = written(self.written.as_mut()) => {}
                 () = self.out.closed() => return,
             }
 
@@ -93,9 +91,22 @@ impl Follower {
             self.out.send(Followed::Exited(agent)).await?;
         }
 
-        self.tail = retarget(self.tail.take(), root, &self.config.sessions_dir);
+        self.retarget(root);
 
         Ok(())
+    }
+
+    /// Tails `root`'s file, from its start unless it is the one already tailed.
+    fn retarget(&mut self, root: Option<String>) {
+        if self.tail.as_ref().map(|tail| &tail.root) == root.as_ref() {
+            return;
+        }
+
+        self.tail = root.and_then(|root| tail_of(root, &self.config.sessions_dir));
+        self.written = self
+            .tail
+            .as_ref()
+            .map(|tail| FileWatch::new(&[&tail.path], self.config.poll));
     }
 
     /// Reads what the session file gained since the last read, off the loop, and forwards it.
@@ -153,13 +164,16 @@ impl Follower {
     }
 }
 
-/// The tail for `root`: `tail` itself while its root is unchanged, a fresh one otherwise.
-fn retarget(tail: Option<Tail>, root: Option<String>, sessions_dir: &Path) -> Option<Tail> {
-    let root = root?;
-    if let Some(tail) = tail.filter(|tail| tail.root == root) {
-        return Some(tail);
+/// Waits for a write to the followed file, for ever while there is none.
+async fn written(file: Option<&mut FileWatch>) {
+    match file {
+        Some(file) => file.changed().await,
+        None => std::future::pending().await,
     }
+}
 
+/// A tail at the start of `root`'s session file; `None` when `root` cannot name one.
+fn tail_of(root: String, sessions_dir: &Path) -> Option<Tail> {
     match SessionId::try_from(root.clone()) {
         Ok(id) => Some(Tail::new(root, session_file(sessions_dir, &id))),
         Err(error) => {
