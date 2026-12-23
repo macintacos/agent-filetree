@@ -411,19 +411,24 @@ fn title_row_labels(
     Line::from(spans)
 }
 
-/// Draws the root's branch, then the shown family's newest git call, left out whole when the
-/// row is too narrow for both; nothing outside a repo.
+/// Draws the root's branch, naming its upstream when that is on, then the shown family's newest
+/// git call; nothing outside a repo. In a narrow row the upstream has first claim on the room,
+/// and each of the two is left out whole when it does not fit.
 fn draw_branch_row(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
     let Some(repo) = app.repo() else {
         return;
     };
-    let mut row = branch_line(app.glyphs(), &repo.branch);
+    let width = usize::from(area.width);
+    let mut row = branch_line(app.glyphs(), &repo.branch, app.shown_upstream());
+    if row.width() > width {
+        row = branch_line(app.glyphs(), &repo.branch, None);
+    }
 
     let git_call = app
         .shown_family()
         .and_then(|family| feed::last_git_call(&family.feed, app.glyphs(), now));
     if let Some(git_call) = git_call
-        && row.width() + git_call.width() <= usize::from(area.width)
+        && row.width() + git_call.width() <= width
     {
         row.extend(git_call);
     }
@@ -431,9 +436,10 @@ fn draw_branch_row(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
     frame.render_widget(row, area);
 }
 
-/// The branch name, or the detached marker and short commit; then commits ahead and behind
-/// the upstream and the count of changed entries, each left out when zero.
-fn branch_line(glyphs: &Glyphs, branch: &Branch) -> Line<'static> {
+/// The branch name, or the detached marker and short commit, then `upstream`, if given; then
+/// commits ahead and behind the upstream and the count of changed entries, each left out when
+/// zero.
+fn branch_line(glyphs: &Glyphs, branch: &Branch, upstream: Option<&str>) -> Line<'static> {
     let (mark, name) = match &branch.head {
         Head::Branch(name) => (glyphs.branch, name),
         Head::Detached(commit) => (glyphs.detached, commit),
@@ -442,6 +448,13 @@ fn branch_line(glyphs: &Glyphs, branch: &Branch) -> Line<'static> {
         format!("{mark} {}", printable(OsStr::new(name))),
         theme::BRANCH,
     )];
+
+    if let Some(upstream) = upstream {
+        spans.push(Span::styled(
+            format!(" {}", printable(OsStr::new(upstream))),
+            theme::MUTED,
+        ));
+    }
 
     let (ahead, behind) = branch.ahead_behind.unwrap_or_default();
     for (glyph, count) in [(glyphs.ahead, ahead), (glyphs.behind, behind)] {
@@ -664,8 +677,8 @@ mod tests {
     use ratatui_image::picker::{Picker, ProtocolType};
 
     use super::{
-        ConnectionState, Counts, TESTED_VERSION, draw, root_name, split, status_line, theme,
-        title_row_labels,
+        ConnectionState, Counts, Span, TESTED_VERSION, branch_line, draw, root_name, split,
+        status_line, theme, title_row_labels,
     };
     use agent_filetree::follow::{Followed, SessionIds, Target};
     use agent_filetree::guards::{Change, GuardError, Guards};
@@ -2164,15 +2177,22 @@ mod tests {
 
     /// The fixture app after a read that puts it in a repo on `head`.
     fn in_repo(head: Head, ahead_behind: Option<(u64, u64)>, dirty: usize) -> App {
-        let mut app = app(test_fs::fixture());
+        let branch = Branch {
+            head,
+            upstream: ahead_behind.map(|_| "origin/main".into()),
+            ahead_behind,
+            dirty,
+        };
+        on_branch(branch, "")
+    }
+
+    /// The fixture app with `config`, after a read that puts it in a repo on `branch`.
+    fn on_branch(branch: Branch, config: &str) -> App {
+        let mut app = app_with_config(test_fs::fixture(), config);
         let read = GitRead {
             root: PathBuf::from(test_fs::ROOT),
             repo: Some(Repo {
-                branch: Branch {
-                    head,
-                    ahead_behind,
-                    dirty,
-                },
+                branch,
                 statuses: HashMap::from([(PathBuf::from("modified.rs"), GitStatus::Modified)]),
                 line_counts: HashMap::from([(
                     PathBuf::from("modified.rs"),
@@ -2238,14 +2258,67 @@ mod tests {
     /// The fixture app on a changed `main`, following a session whose only call is a push.
     fn in_repo_after_a_push(phase: Phase, reason: Option<&str>) -> App {
         let mut app = in_repo(Head::Branch("main".into()), Some((2, 1)), 3);
-        for followed in [session(Some("ses_a")), git_push(phase, reason)] {
-            flow_for_event(
-                &mut app,
-                AppEvent::Followed(followed),
-                &test_fs::fixture_fs(),
-            );
-        }
+        follow_a_push(&mut app, phase, reason);
         app
+    }
+
+    /// Follows a session whose only call is a push.
+    fn follow_a_push(app: &mut App, phase: Phase, reason: Option<&str>) {
+        for followed in [session(Some("ses_a")), git_push(phase, reason)] {
+            flow_for_event(app, AppEvent::Followed(followed), &test_fs::fixture_fs());
+        }
+    }
+
+    /// The fixture app with `[branch_row] upstream` on, on a changed `main` that tracks
+    /// `upstream`.
+    fn naming_upstream(upstream: &str) -> App {
+        let branch = Branch {
+            head: Head::Branch("main".into()),
+            upstream: Some(upstream.into()),
+            ahead_behind: Some((2, 1)),
+            dirty: 3,
+        };
+        on_branch(branch, "[branch_row]\nupstream = true\n")
+    }
+
+    /// The trimmed branch row of `app`, drawn `width` columns wide.
+    fn branch_row_text(app: &mut App, width: u16) -> String {
+        let text = render_at(app, width).backend().to_string();
+        let row = text.lines().nth(1).unwrap();
+        row.trim_matches('"').trim_end().to_owned()
+    }
+
+    #[test]
+    fn the_branch_row_names_the_upstream() {
+        let mut app = naming_upstream("origin/main");
+        insta::assert_snapshot!(render_at(&mut app, 60).backend());
+
+        let app = naming_upstream("origin/\u{1b}[2Jmain");
+        let branch = &app.repo().unwrap().branch;
+        let line = branch_line(app.glyphs(), branch, app.shown_upstream());
+        assert_eq!(line.spans[1], Span::styled(" origin/[2Jmain", theme::MUTED));
+    }
+
+    #[test]
+    fn the_upstream_takes_the_branch_rows_room_before_the_git_call() {
+        let mut app = naming_upstream("origin/main");
+        follow_a_push(&mut app, Phase::Succeeded, None);
+
+        for (width, row) in [
+            (54, "git main origin/main ^2 v1 - 3 changed - pushed 2m ago"),
+            (53, "git main origin/main ^2 v1 - 3 changed"),
+            (38, "git main origin/main ^2 v1 - 3 changed"),
+            (37, "git main ^2 v1 - 3 changed"),
+        ] {
+            assert_eq!(branch_row_text(&mut app, width), row, "{width}");
+        }
+
+        let mut app = naming_upstream(&format!("origin/{}", "x".repeat(33)));
+        follow_a_push(&mut app, Phase::Succeeded, None);
+        assert_eq!(
+            branch_row_text(&mut app, 50),
+            "git main ^2 v1 - 3 changed - pushed 2m ago"
+        );
     }
 
     #[test]
@@ -2275,14 +2348,12 @@ mod tests {
     #[test]
     fn a_narrow_branch_row_drops_the_git_call_whole() {
         let mut app = in_repo_after_a_push(Phase::Succeeded, None);
-        let mut branch_row = |width| {
-            let text = render_at(&mut app, width).backend().to_string();
-            let row = text.lines().nth(1).unwrap();
-            row.trim_matches('"').trim_end().to_owned()
-        };
 
-        assert_eq!(branch_row(42), "git main ^2 v1 - 3 changed - pushed 2m ago");
-        assert_eq!(branch_row(41), "git main ^2 v1 - 3 changed");
+        assert_eq!(
+            branch_row_text(&mut app, 42),
+            "git main ^2 v1 - 3 changed - pushed 2m ago"
+        );
+        assert_eq!(branch_row_text(&mut app, 41), "git main ^2 v1 - 3 changed");
     }
 
     #[test]

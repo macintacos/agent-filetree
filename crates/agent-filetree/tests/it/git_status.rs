@@ -80,15 +80,16 @@ fn reports_ahead_behind_and_a_detached_head() {
     ok(&clone, &["add", "ahead.txt"]);
     ok(&clone, &["commit", "-q", "-m", "ahead"]);
 
-    assert_eq!(read_repo(&clone).branch.ahead_behind, Some((1, 0)));
+    let branch = read_repo(&clone).branch;
+    assert_eq!(branch.ahead_behind, Some((1, 0)));
+    assert_eq!(branch.upstream.as_deref(), Some("origin/main"));
 
     ok(&clone, &["checkout", "-q", "--detach"]);
     let sha = String::from_utf8(git(&clone, &["rev-parse", "HEAD"]).stdout).unwrap();
 
-    assert_eq!(
-        read_repo(&clone).branch.head,
-        Head::Detached(sha[..7].to_owned())
-    );
+    let branch = read_repo(&clone).branch;
+    assert_eq!(branch.head, Head::Detached(sha[..7].to_owned()));
+    assert_eq!(branch.upstream, None);
 }
 
 #[test]

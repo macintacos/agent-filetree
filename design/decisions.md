@@ -6,6 +6,19 @@ people who maintain its design direction.*
 Each entry records one design pick: what was asked, what was compared, what won, and why.
 Add new entries at the top, dated.
 
+## 2026-12-23: The upstream before the git call
+
+- **Asked:** which gives way on a narrow branch row, the upstream's name that
+  `[branch_row] upstream` turns on or the agent's last git call (EXC-2519). This was
+  picked while planning the change, with no mockup.
+- **Compared:** the upstream gets the room first, or the git call does.
+- **Won:** the upstream. It shows whole when it fits beside the branch, the arrows and the
+  dirty count, and otherwise not at all. The git call then shows whole if it still fits.
+- **Why:** the user asked for the upstream by turning the setting on. Whether it shows
+  depends only on the pane's width and the branch's state, so it never comes and goes as
+  the agent's calls arrive and age. An upstream too long for the row leaves its room to
+  the git call.
+
 ## 2026-12-23: Palette overrides by slot
 
 - **Asked:** what a `[theme.palette]` key names, and how an override reaches the screen

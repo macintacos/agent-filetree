@@ -31,7 +31,7 @@ mod yank;
 
 pub use columns::{ColumnChoice, TreeSection};
 pub use feed::{FEED_ONLY, Feed};
-pub use git::RepoView;
+pub use git::{BranchRowSection, RepoView};
 pub use grep::Grep;
 pub use help::{Entry, FooterSection, Help};
 pub use inspect::{DiffBody, InspectDiff};
@@ -98,6 +98,7 @@ pub struct Sections {
     pub shimmer: Shimmer,
     pub auto_collapse: AutoCollapse,
     pub footer: FooterSection,
+    pub branch_row: BranchRowSection,
 }
 
 /// The state views read.

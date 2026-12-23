@@ -398,6 +398,8 @@ position = "below"
   after the agent's last call below a folder ends before auto-collapse closes it.
 - [`footer.key_hint`](docs/config.md#config-keys) (default `true`): show `?`, the key that
   opens the list of keys, in the footer.
+- [`branch_row.upstream`](docs/config.md#config-keys) (default `false`): name the branch's
+  upstream, such as `origin/main`, on the branch row.
 - [`preview.position`](docs/config.md#config-keys) (default `"auto"`): put the preview
   beside the tree or below it.
 - [`preview.diff_groups`](docs/config.md#config-keys) (default `"off"`): list a folder's

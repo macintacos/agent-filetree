@@ -606,6 +606,7 @@ mod tests {
     fn repo_view(line_counts: HashMap<PathBuf, LineCounts>) -> RepoView {
         let branch = Branch {
             head: Head::Branch("main".into()),
+            upstream: None,
             ahead_behind: None,
             dirty: 0,
         };

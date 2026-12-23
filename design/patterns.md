@@ -77,6 +77,12 @@ call, such as `main ⇡1 · 4 changed · committed 16m ago`. `last_git_call` in 
 words the call, its verb in the feed's outcome style and its age muted. A row too narrow
 for all of it leaves out the whole git call.
 
+With `[branch_row] upstream` on, the upstream's name follows the branch name, muted, as in
+`main origin/main ⇡1 · 4 changed`. It gets a narrow row's room before the git call does:
+it shows whole when it fits beside the branch, the arrows and the dirty count, and
+otherwise not at all. The git call then shows if it still fits, so an upstream too long
+for the row leaves its room to the git call.
+
 ## Feed
 
 `ui/feed.rs` titles the feed with a `── Activity ──` rule. Each line holds the age, a

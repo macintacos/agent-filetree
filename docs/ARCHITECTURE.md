@@ -631,6 +631,10 @@ newest git or gh call, such as `· committed 16m ago`, left out whole when the r
 narrow) and, when `[tree] columns` lists `git`, the tree view adds a Git column and a Diff
 column of `+added -deleted`. Outside a repo the row and both columns hide.
 
+`src/app/git.rs` also owns the `[branch_row]` section. `App::shown_upstream` returns the
+upstream's name when the `upstream` key is on, and `ui::draw` draws it after the branch.
+The name shows whole or not at all, and gets a narrow row's room before the git call does.
+
 Launching: `app/launch.rs` binds `e`, `t`, `gx` and Space, which store a `Launch` for the
 node under the cursor. Before the next draw, `Workers::submit` hands it to the library's
 `launch::Launcher` (`src/launch.rs`), which resolves it with `launch::argv`: a Rex split

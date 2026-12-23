@@ -91,6 +91,9 @@ delay_seconds = 10
 [footer]
 key_hint = true
 
+[branch_row]
+upstream = false
+
 [preview]
 position = "auto"
 diff_groups = "off"
@@ -112,6 +115,7 @@ command = "nvim"
 | `auto_collapse.enabled` | `false` | `true`, `false` | `src/app/shimmer.rs` |
 | `auto_collapse.delay_seconds` | `10` | whole seconds, at least 1 | `src/app/shimmer.rs` |
 | `footer.key_hint` | `true` | `true` (the footer shows the first key bound to `help`, `?` by default), `false` (it doesn't; the key still works) | `src/app/help.rs` |
+| `branch_row.upstream` | `false` | `true` (the branch row names the branch's upstream, such as `origin/main`, after the branch name; a branch without one shows none, a row too narrow for the whole name leaves it out, and the agent's last git call shows only if it fits in the room left), `false` (it doesn't) | `src/app/git.rs` |
 | `preview.position` | `"auto"` | `auto` (beside the tree at 100 columns or wider, below otherwise), `below`, `beside` | `src/preview.rs` |
 | `preview.diff_groups` | `"off"` | `off` (a folder's diff lists its files in path order), `kind` ([tests, builds and generated files](keys.md#the-preview) come after the rest) | `src/git_diff.rs` |
 | `editor.command` | `"nvim"` | a program's name or path, never blank, passed as one argument and never split, as `<command> [+<line>] <file>` in a Rex split; Rex starts it with your login shell's environment, so it must be on that `PATH`; put arguments in a wrapper script | `src/launch.rs` |
@@ -150,7 +154,7 @@ describes.
 | `magenta` | 5 | the branch row's glyph and branch name |
 | `cyan` | 6 | the accent: running calls, keys in the `?` palette, the active region's border, instruction files, a marked row's fill, and a diff's hunk headers |
 | `white` | 7 | the glyph on a closed folder with a touched file inside |
-| `bright_black` | 8 | muted text: indent guides, sizes, line counts, ages, toggles that are off, ignored files, and the lock on a row under a guarded folder |
+| `bright_black` | 8 | muted text: indent guides, sizes, line counts, ages, the branch row's upstream, toggles that are off, ignored files, and the lock on a row under a guarded folder |
 | `bright_red` | 9 | the bright edges of a red ripple |
 | `bright_green` | 10 | the bright edges of a green ripple |
 | `bright_yellow` | 11 | the bright edges of a yellow ripple |
