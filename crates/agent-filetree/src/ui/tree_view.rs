@@ -688,7 +688,11 @@ mod tests {
         .map(|(path, badge)| {
             (
                 Path::new(test_fs::ROOT).join(path),
-                FileBadge { badge, at: 0 },
+                FileBadge {
+                    badge,
+                    at: 0,
+                    changed_at: (badge != Badge::Read).then_some(0),
+                },
             )
         })
         .collect()
@@ -913,6 +917,7 @@ mod tests {
             FileBadge {
                 badge: Badge::Read,
                 at: 0,
+                changed_at: None,
             },
         );
         let terminal = draw_badged(&tree, &rows, &badges, GlyphSet::Text);
@@ -947,6 +952,7 @@ mod tests {
             FileBadge {
                 badge: Badge::Edited,
                 at: 0,
+                changed_at: Some(0),
             },
         );
         let terminal = draw_badged(&tree, &rows, &badges, GlyphSet::Text);
@@ -973,6 +979,7 @@ mod tests {
             FileBadge {
                 badge: Badge::Edited,
                 at: 0,
+                changed_at: Some(0),
             },
         );
         let marks = Marks::default();
@@ -1122,6 +1129,7 @@ mod tests {
         let deleted = FileBadge {
             badge: Badge::Deleted,
             at: 0,
+            changed_at: Some(0),
         };
         badges.insert(Path::new(test_fs::ROOT).join("image.png"), deleted);
 
