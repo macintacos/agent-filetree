@@ -380,9 +380,11 @@ position = "below"
 
 - [`keymap.<action>`](docs/config.md#config-keys) (default: each action's default keys): a
   list of key sequences for one action.
-- [`theme.glyphs`](docs/config.md#config-keys) (default `"auto"`) and
-  [`tree.columns`](docs/config.md#config-keys) (default `size`, `lines`, `modified` and
-  `git`): accepted and checked, but they change nothing yet.
+- [`theme.glyphs`](docs/config.md#config-keys) (default `"nerd"`): draw Nerd Font icons,
+  plain Unicode symbols or ASCII. Set `"plain"` if the icons show as boxes or blanks,
+  which means your terminal has no Nerd Font.
+- [`tree.columns`](docs/config.md#config-keys) (default `size`, `lines`, `modified` and
+  `git`): accepted and checked, but it changes nothing yet.
 - [`feed.height`](docs/config.md#config-keys) (default `5`): the feed's height in rows.
 - [`shimmer.enabled`](docs/config.md#config-keys) (default `true`): ripple the rows the
   agent is working on.

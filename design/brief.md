@@ -27,9 +27,10 @@ but recedes.
   for a call that leaves none, with no bar crossing the row.
 - **Use vim keys everywhere.** `?` is the footer's only key hint. It opens the `?`
   palette, which lists every key action, filters them and runs one.
-- **Pair each Nerd Font glyph with a word.** The Plain and Text glyph sets stand in on a
-  terminal without a Nerd Font or without UTF-8. The title row's toggles are the
-  exception: they go without words, because six would crowd out the root's name.
+- **Pair each Nerd Font glyph with a word.** The title row's toggles are the exception:
+  they go without words, because six would crowd out the root's name. The Plain and Text
+  glyph sets draw when `[theme] glyphs` asks for them. Its `auto` value picks Text when
+  the locale isn't UTF-8 or `TERM` is `dumb` or `linux`, and Nerd otherwise.
 - **Keep rows compact, with one-cell gutters.**
 - **Frame only a separate pane.** The preview, and inspect in its place, take box-drawing
   frames, and the feed takes a rule above it. The tree and the palettes have no frame.

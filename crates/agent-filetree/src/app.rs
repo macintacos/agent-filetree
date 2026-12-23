@@ -61,7 +61,7 @@ use agent_filetree::pane_paste::PasteError;
 use agent_filetree::preview::PreviewDone;
 use agent_filetree::recent::{Ranking, RecentJob};
 use agent_filetree::search::Found;
-use agent_filetree::theme::{CursorBand, GlyphSet, Glyphs, TerminalColours};
+use agent_filetree::theme::{CursorBand, GlyphSet, Glyphs, TerminalColours, Theme};
 use agent_filetree::tree::{Fs, NodeId, Row, ScanDone, ScanJob, Tree};
 use agent_filetree::watch::Changes;
 use crossterm::event::{Event, KeyEvent, KeyEventKind};
@@ -88,6 +88,7 @@ pub const ACTIONS: &[&Action] = &[&HELP, &QUIT];
 #[derive(Debug, PartialEq, Eq)]
 pub struct Sections {
     pub keymap: Keymap,
+    pub theme: Theme,
     pub feed: Feed,
     pub preview: agent_filetree::preview::Preview,
     pub editor: agent_filetree::launch::Editor,
@@ -700,7 +701,6 @@ mod tests {
 
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
 
-    use agent_filetree::config::Config;
     use agent_filetree::keymap::KeySequence;
     use agent_filetree::preview::PreviewKind;
     use agent_filetree::search::Syntax;
@@ -712,10 +712,6 @@ mod tests {
 
     fn press(code: KeyCode, modifiers: KeyModifiers) -> Event {
         Event::Key(KeyEvent::new(code, modifiers))
-    }
-
-    pub(super) fn keymap(text: &str) -> Keymap {
-        Keymap::load(&mut Config::new(text), &actions(), FEED_ONLY).unwrap()
     }
 
     fn sections(text: &str) -> Sections {
@@ -1453,18 +1449,7 @@ mod tests {
             ..MemFs::default()
         };
         let tree = Tree::new(Path::new("/"), SortOrder::default(), &fs).unwrap();
-        let mut app = App::new(
-            tree,
-            GlyphSet::Nerd,
-            Sections {
-                keymap: keymap(""),
-                feed: Feed::default(),
-                preview: agent_filetree::preview::Preview::default(),
-                editor: agent_filetree::launch::Editor::default(),
-                shimmer: Shimmer::default(),
-                auto_collapse: AutoCollapse::default(),
-            },
-        );
+        let mut app = App::new(tree, GlyphSet::Nerd, sections(""));
 
         feed(&mut app, "-", &fs);
 

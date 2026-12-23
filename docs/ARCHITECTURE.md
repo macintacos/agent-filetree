@@ -398,12 +398,14 @@ lines.
 
 The theme tokens live in the library's `src/theme.rs`: the palette, the glyph sets, a
 glyph per activity kind, the badge glyphs, a colour per badge, the touched glyph and the
-ghost row's styles. Every view draws its colours and glyphs from them. `CursorBand`, also
-there, works out the background and text colours of a cursor row and the title row's
-hovered toggle from the terminal's own; `App` holds it, and `draw_cursor_row` in
-`src/ui/cursor_row.rs` draws every view's cursor row and the hovered toggle with it, or in
-reverse video when there is none. The tree view, `src/ui/tree_view.rs`, draws only the
-rows on screen, so a large tree scrolls at the same cost as a small one.
+ghost row's styles. Every view draws its colours and glyphs from them. The same file's
+`[theme]` config section picks the glyph set with `glyphs`, and `GlyphSet::detect` runs
+only for `auto`. `CursorBand`, also there, works out the background and text colours of a
+cursor row and the title row's hovered toggle from the terminal's own; `App` holds it, and
+`draw_cursor_row` in `src/ui/cursor_row.rs` draws every view's cursor row and the hovered
+toggle with it, or in reverse video when there is none. The tree view,
+`src/ui/tree_view.rs`, draws only the rows on screen, so a large tree scrolls at the same
+cost as a small one.
 
 `ui::draw` hands the tree view the shown family's badges (`App::shown_family`), and the
 view adds a rightmost Badge column and draws a badged row's icon and name in its badge's

@@ -71,7 +71,7 @@ help = ["?"]
 quit = ["q", "<C-c>", "<C-x>d"]
 
 [theme]
-glyphs = "auto"
+glyphs = "nerd"
 
 [tree]
 columns = ["size", "lines", "modified", "git"]
@@ -96,13 +96,13 @@ command = "nvim"
 
 ## Config keys
 
-The companion accepts and checks `theme.glyphs` and `tree.columns`, but nothing reads them
-yet, so they change nothing.
+The companion accepts and checks `tree.columns`, but nothing reads it yet, so it changes
+nothing.
 
 | Key | Default | Values | Read by |
 | --- | --- | --- | --- |
 | `keymap.<action>` | each action's default keys | a list of key sequences | `src/keymap.rs` |
-| `theme.glyphs` | `"auto"` | `auto`, `nerd`, `plain`, `text` | nothing yet |
+| `theme.glyphs` | `"nerd"` | `nerd` (Nerd Font icons), `plain` (Unicode symbols, for a terminal without a Nerd Font), `text` (ASCII), `auto` (`text` when `TERM` is `dumb` or `linux` or the locale isn't UTF-8, otherwise `nerd`) | `src/theme.rs` |
 | `tree.columns` | all four | any of `size`, `lines`, `modified`, `git` | nothing yet |
 | `feed.height` | `5` | a whole number of the feed's rows, its title rule included, at least 1 | `src/app/feed.rs` |
 | `shimmer.enabled` | `true` | `true`, `false` | `src/app/shimmer.rs` |
@@ -111,6 +111,9 @@ yet, so they change nothing.
 | `preview.position` | `"auto"` | `auto` (beside the tree at 100 columns or wider, below otherwise), `below`, `beside` | `src/preview.rs` |
 | `preview.diff_groups` | `"off"` | `off` (a folder's diff lists its files in path order), `kind` ([tests, builds and generated files](keys.md#the-preview) come after the rest) | `src/git_diff.rs` |
 | `editor.command` | `"nvim"` | a program's name or path, never blank, passed as one argument and never split, as `<command> [+<line>] <file>` in a Rex split; Rex starts it with your login shell's environment, so it must be on that `PATH`; put arguments in a wrapper script | `src/launch.rs` |
+
+`theme.glyphs = "auto"` can't tell whether your terminal has a Nerd Font, so set `"plain"`
+if it doesn't.
 
 No config key picks the diff's pager. The preview uses the pager your git config names for
 `git diff`, such as delta, as [keys.md](keys.md#the-preview) describes.

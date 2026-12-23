@@ -103,7 +103,7 @@ values, so a **kept** decision is **done**.
 | **deferred** | 1 | activity | reads and writes, writes, reads, none | **same** | **deferred**: every activity kind shows in the MVP; a per-kind filter waits for post-MVP | EXC-2469; post-MVP ([EXC-2518](https://linear.app/macintacos/issue/EXC-2518)) |
 | **done** | 2 | shimmer | on, off | **same** | **kept**: `[shimmer] enabled`, read by EXC-2479 | EXC-2469 |
 | **deferred** | 3 | hidden | show, hide (eye button) | Button → state file / **same** | **deferred**: no MVP issue hides dotfiles; post-MVP | EXC-2469; post-MVP ([EXC-2518](https://linear.app/macintacos/issue/EXC-2518)) |
-| **deferred** | 4 | glyphs | auto, nerd, plain, text | **adapted** | **deferred**: `[theme] glyphs` is accepted and checked, but nothing reads it yet, so the glyphs are always auto-detected | EXC-2469; post-MVP ([EXC-2517](https://linear.app/macintacos/issue/EXC-2517)) |
+| **adapted** | 4 | glyphs | auto, nerd, plain, text | **adapted** | **adapted**: `[theme] glyphs` picks the set. The default is `nerd`, not `auto`, and `auto` detects the set from `TERM` and the locale | EXC-2469, [EXC-2517](https://linear.app/macintacos/issue/EXC-2517) |
 | **dropped** | 5 | follow | on, off | **same** | **dropped**: following is the companion's job, and EXC-2479 pauses it while the user moves the cursor | EXC-2469 |
 | **deferred** | 6 | jump | tree and Claude, tree | **adapted** | **deferred**: comes with F11's session move, post-MVP ([EXC-2503](https://linear.app/macintacos/issue/EXC-2503)) | EXC-2469; post-MVP ([EXC-2503](https://linear.app/macintacos/issue/EXC-2503)) |
 | **dropped** | 7 | copy | relative, absolute | **same** | **dropped**: `y` copies the relative path and `Y` the absolute one (EXC-2475) | EXC-2469 |

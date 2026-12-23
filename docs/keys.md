@@ -293,9 +293,10 @@ Every other key works as usual.
 
 An outside edit is an edit to a file
 [outside the project](config.md#edits-outside-the-project). Its line shows a glyph before
-the path, whether the edit succeeded, failed, was denied or still runs. The glyph is a
-Nerd Font's external-link icon, or `!` when your locale isn't UTF-8 or `TERM` is `dumb` or
-`linux`. A shell command's line never shows it.
+the path, whether the edit succeeded, failed, was denied or still runs. The glyph depends
+on [`theme.glyphs`](config.md#config-keys): a Nerd Font's external-link icon with `nerd`,
+`↗` with `plain`, or `!` with `text`. `auto` picks `nerd` or `text`. A shell command's
+line never shows it.
 
 While `O` hides lines, the feed's title rule counts them, such as
 `2 outside edits hidden`. An edit that also names a file in the project stays on screen.

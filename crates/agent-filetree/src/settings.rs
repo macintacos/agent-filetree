@@ -5,29 +5,6 @@ use serde::Deserialize;
 
 use crate::config::Section;
 
-/// `[theme]`: the glyph set views draw with. Accepted and checked, but nothing reads it yet;
-/// glyphs are auto-detected (EXC-2517).
-#[derive(Debug, Default, Deserialize, PartialEq, Eq)]
-#[serde(default, deny_unknown_fields)]
-pub struct Theme {
-    pub glyphs: Glyphs,
-}
-
-impl Section for Theme {
-    const NAME: &'static str = "theme";
-}
-
-/// The glyph set views draw with.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum Glyphs {
-    #[default]
-    Auto,
-    Nerd,
-    Plain,
-    Text,
-}
-
 /// `[tree]`: which columns the tree may show, before `toggle_details` or a narrow pane hides
 /// some. Accepted and checked, but nothing reads it yet (EXC-2517).
 #[derive(Debug, Deserialize, PartialEq, Eq)]
@@ -63,26 +40,10 @@ mod tests {
     use super::*;
     use crate::config::Config;
 
-    fn error<T: Section + std::fmt::Debug>(text: &str) -> String {
-        Config::new(text).section::<T>().unwrap_err().to_string()
-    }
-
     #[test]
-    fn reads_every_section() {
-        let text = "\
-[theme]
-glyphs = \"plain\"
-[tree]
-columns = [\"git\", \"size\"]
-";
-        let mut config = Config::new(text);
+    fn reads_the_tree_section() {
+        let mut config = Config::new("[tree]\ncolumns = [\"git\", \"size\"]\n");
 
-        assert_eq!(
-            config.section::<Theme>().unwrap(),
-            Theme {
-                glyphs: Glyphs::Plain
-            }
-        );
         assert_eq!(
             config.section::<Tree>().unwrap(),
             Tree {
@@ -93,14 +54,12 @@ columns = [\"git\", \"size\"]
     }
 
     #[test]
-    fn rejects_bad_values() {
-        let errors = [
-            error::<Theme>("[theme]\nglyphs = \"bogus\"\n"),
-            error::<Tree>("[tree]\ncolumns = [\"date\"]\n"),
-        ];
+    fn a_bad_column_names_its_line() {
+        let error = Config::new("[tree]\ncolumns = [\"date\"]\n")
+            .section::<Tree>()
+            .unwrap_err()
+            .to_string();
 
-        for error in errors {
-            assert!(error.contains("line 2"), "{error}");
-        }
+        assert!(error.contains("line 2"), "{error}");
     }
 }

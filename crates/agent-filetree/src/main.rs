@@ -29,7 +29,7 @@ use agent_filetree::preview::{DiffConfig, DiffGroups, DiffReader, PAGER_TIMEOUT,
 use agent_filetree::recent::{self, Recent, RecentJob, Sources};
 use agent_filetree::rex::OwnBlock;
 use agent_filetree::search::{SearchLimits, Searcher};
-use agent_filetree::theme::{CursorBand, GlyphSet, TerminalColours};
+use agent_filetree::theme::{CursorBand, TerminalColours};
 use agent_filetree::tree::{RealFs, ScanLimits, Scanner, SortOrder, Tree};
 use agent_filetree::watch::{self, Backend, Watcher};
 use agent_filetree::{claude, commits, follow, opencode, settings, terminal_colours};
@@ -166,7 +166,7 @@ fn run(cli: &Cli) -> anyhow::Result<()> {
 
     let tree = Tree::new(&root, SortOrder::default(), &RealFs)
         .with_context(|| format!("--root {}", root.display()))?;
-    let glyphs = GlyphSet::detect(|key| env::var(key).ok());
+    let glyphs = sections.theme.glyphs.resolve(|key| env::var(key).ok());
 
     let pane = cli
         .pane
@@ -538,14 +538,14 @@ fn load_config(text: &str) -> Result<Sections, toml::de::Error> {
     let mut config = Config::new(text);
     let sections = Sections {
         keymap: Keymap::load(&mut config, &app::actions(), app::FEED_ONLY)?,
+        theme: config.section()?,
         feed: config.section()?,
         preview: config.section()?,
         editor: config.section()?,
         shimmer: config.section()?,
         auto_collapse: config.section()?,
     };
-    // Checked now so a typo fails at startup; read once their features land.
-    config.section::<settings::Theme>()?;
+    // Checked now so a typo fails at startup; read once its feature lands.
     config.section::<settings::Tree>()?;
     config.finish()?;
 
@@ -578,7 +578,7 @@ mod tests {
     use std::path::Path;
 
     use agent_filetree::config::{Config, Section};
-    use agent_filetree::settings;
+    use agent_filetree::{settings, theme};
 
     use super::{app, load_config, resolve_root};
 
@@ -610,7 +610,7 @@ mod tests {
         let mut expected = [
             "keymap",
             app::Feed::NAME,
-            settings::Theme::NAME,
+            theme::Theme::NAME,
             settings::Tree::NAME,
             app::Shimmer::NAME,
             app::AutoCollapse::NAME,
@@ -621,7 +621,7 @@ mod tests {
         assert_eq!(tables, expected);
 
         assert_eq!(load_config(defaults).unwrap(), load_config("").unwrap());
-        assert_default::<settings::Theme>(defaults);
+        assert_default::<theme::Theme>(defaults);
         assert_default::<settings::Tree>(defaults);
         assert_default::<app::Shimmer>(defaults);
         assert_default::<app::AutoCollapse>(defaults);

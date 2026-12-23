@@ -464,14 +464,7 @@ fn no_color_leaves_the_terminal_unasked() {
 
 #[test]
 fn quits_on_a_remapped_quit_key() {
-    let config_home = tempfile::tempdir().unwrap();
-    let config_dir = config_home.path().join("agent-filetree");
-    fs::create_dir(&config_dir).unwrap();
-    fs::write(
-        config_dir.join("config.toml"),
-        "[keymap]\nquit = [\"x\"]\ntoggle_guard = []\n",
-    )
-    .unwrap();
+    let config_home = config_home("[keymap]\nquit = [\"x\"]\ntoggle_guard = []\n");
     let config_home = config_home.path().to_str().unwrap();
 
     assert_quits_and_restores(
@@ -480,6 +473,63 @@ fn quits_on_a_remapped_quit_key() {
             c.press(b"x");
         },
     );
+}
+
+/// An `XDG_CONFIG_HOME` whose config file holds `text`.
+fn config_home(text: &str) -> TempDir {
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join("agent-filetree");
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("config.toml"), text).unwrap();
+
+    home
+}
+
+/// The Nerd Font set's closed folder.
+const NERD_FOLDER: &str = "\u{e5ff}";
+/// The Plain set's closed folder.
+const PLAIN_FOLDER: &str = "\u{25b8}";
+
+/// Starts on `config` in a terminal that isn't `dumb` or `linux`, under the locale `lc_all`.
+fn start_with_locale(config: &str, lc_all: &str) -> Companion {
+    let config_home = config_home(config);
+    let mut companion = Companion::start(
+        &[],
+        &[
+            ("XDG_CONFIG_HOME", config_home.path().to_str().unwrap()),
+            ("TERM", "xterm-256color"),
+            ("LC_ALL", lc_all),
+        ],
+    );
+
+    // The config must outlive start-up, and the root file is drawn after the folder.
+    companion.wait_for(ROOT_FILE);
+    companion
+}
+
+#[test]
+fn draws_the_glyph_set_the_config_names() {
+    let mut companion = start_with_locale("[theme]\nglyphs = \"plain\"\n", "en_US.UTF-8");
+
+    let text = companion.text();
+    assert!(text.contains(PLAIN_FOLDER), "{text:?}");
+}
+
+#[test]
+fn draws_nerd_glyphs_with_nothing_set() {
+    let mut companion = Companion::start(&[], &[("TERM", "xterm-256color"), ("LC_ALL", "C")]);
+    companion.wait_for(ROOT_FILE);
+
+    let text = companion.text();
+    assert!(text.contains(NERD_FOLDER), "{text:?}");
+}
+
+#[test]
+fn auto_glyphs_follow_the_locale() {
+    let mut companion = start_with_locale("[theme]\nglyphs = \"auto\"\n", "C");
+
+    let text = companion.text();
+    assert!(!text.contains(NERD_FOLDER), "{text:?}");
 }
 
 #[test]

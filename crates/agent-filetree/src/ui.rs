@@ -622,11 +622,9 @@ mod tests {
     use agent_filetree::git_status::{Branch, GitRead, Head, LineCounts, Repo};
     use agent_filetree::tree::GitStatus;
 
-    use agent_filetree::config::Config;
     use agent_filetree::grep::{Grepped, Hit, Hits, LIMIT, Progress, Tool};
-    use agent_filetree::keymap::{KeySequence, Keymap};
-    use agent_filetree::launch::Editor;
-    use agent_filetree::preview::{Preview, PreviewPosition};
+    use agent_filetree::keymap::KeySequence;
+    use agent_filetree::preview::PreviewPosition;
     use agent_filetree::recent::{Place, Ranking};
     use agent_filetree::theme::{CursorBand, GlyphSet, TerminalColours};
     use agent_filetree::tree::{SortOrder, Tree};
@@ -659,8 +657,7 @@ mod tests {
     use agent_filetree_core::GuardPath;
 
     use crate::app::{
-        App, AppEvent, AutoCollapse, FEED_ONLY, Feed, Flow, Notice, Sections, Shimmer, Toggle,
-        actions, flow_for_event, flow_for_input, flow_for_mouse,
+        App, AppEvent, Flow, Notice, Toggle, flow_for_event, flow_for_input, flow_for_mouse,
     };
     use crate::test_fs::{self, MemFs};
 
@@ -685,19 +682,7 @@ mod tests {
     }
 
     pub(super) fn app_with_glyphs(tree: Tree, glyphs: GlyphSet, text: &str) -> App {
-        let keymap = Keymap::load(&mut Config::new(text), &actions(), FEED_ONLY).unwrap();
-        App::new(
-            tree,
-            glyphs,
-            Sections {
-                keymap,
-                feed: Feed::default(),
-                preview: Preview::default(),
-                editor: Editor::default(),
-                shimmer: Shimmer::default(),
-                auto_collapse: AutoCollapse::default(),
-            },
-        )
+        App::new(tree, glyphs, crate::load_config(text).unwrap())
     }
 
     /// The cursor band on Van Helsing, a dark theme.

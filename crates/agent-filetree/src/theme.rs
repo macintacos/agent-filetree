@@ -5,8 +5,46 @@ use std::time::Duration;
 use agent_filetree_core::{Badge, Kind, RIPPLE_CAP};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::symbols::border;
+use serde::Deserialize;
 
+use crate::config::Section;
 use crate::tree::{GitStatus, SymlinkTarget};
+
+/// `[theme]`: how views draw.
+#[derive(Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Theme {
+    pub glyphs: GlyphChoice,
+}
+
+impl Section for Theme {
+    const NAME: &'static str = "theme";
+}
+
+/// The glyph set the config asks for.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum GlyphChoice {
+    #[default]
+    Nerd,
+    Plain,
+    Text,
+    /// [`GlyphSet::detect`]'s pick.
+    Auto,
+}
+
+impl GlyphChoice {
+    /// The set to draw with. Only `Auto` reads `env`.
+    #[must_use]
+    pub fn resolve(self, env: impl Fn(&str) -> Option<String>) -> GlyphSet {
+        match self {
+            GlyphChoice::Nerd => GlyphSet::Nerd,
+            GlyphChoice::Plain => GlyphSet::Plain,
+            GlyphChoice::Text => GlyphSet::Text,
+            GlyphChoice::Auto => GlyphSet::detect(env),
+        }
+    }
+}
 
 /// Which glyphs the terminal can show.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,7 +60,7 @@ pub enum GlyphSet {
 impl GlyphSet {
     /// `auto`: Text on a `dumb` or `linux` TERM or a non-UTF-8 locale, otherwise Nerd.
     // ponytail: no probe can tell whether a Nerd Font is installed, so a UTF-8 terminal is
-    // assumed to have one; the `glyphs` setting, once read, will be the override.
+    // assumed to have one; `glyphs = "plain"` is the way out.
     #[must_use]
     pub fn detect(env: impl Fn(&str) -> Option<String>) -> GlyphSet {
         if matches!(env("TERM").as_deref(), Some("dumb" | "linux")) {
@@ -771,6 +809,7 @@ mod tests {
     use ratatui::text::Span;
 
     use super::*;
+    use crate::config::Config;
 
     const SETS: [GlyphSet; 3] = [GlyphSet::Nerd, GlyphSet::Plain, GlyphSet::Text];
     const BADGES: [Badge; 6] = [
@@ -837,12 +876,71 @@ mod tests {
         }
     }
 
-    fn detect(vars: &[(&str, &str)]) -> GlyphSet {
-        GlyphSet::detect(|key| {
+    fn theme(text: &str) -> Theme {
+        Config::new(text).section().unwrap()
+    }
+
+    #[test]
+    fn the_config_names_each_glyph_choice() {
+        for (value, choice) in [
+            ("nerd", GlyphChoice::Nerd),
+            ("plain", GlyphChoice::Plain),
+            ("text", GlyphChoice::Text),
+            ("auto", GlyphChoice::Auto),
+        ] {
+            let text = format!("[theme]\nglyphs = \"{value}\"\n");
+            assert_eq!(theme(&text).glyphs, choice);
+        }
+    }
+
+    #[test]
+    fn a_missing_glyph_choice_is_nerd() {
+        assert_eq!(theme("").glyphs, GlyphChoice::Nerd);
+        assert_eq!(theme("[theme]\n").glyphs, GlyphChoice::Nerd);
+    }
+
+    #[test]
+    fn a_bad_glyph_choice_names_its_line() {
+        let error = Config::new("[theme]\nglyphs = \"bogus\"\n")
+            .section::<Theme>()
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("line 2"), "{error}");
+    }
+
+    /// Looks a variable up in `vars`, as `env::var` does in the environment.
+    fn env(vars: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
+        |key| {
             vars.iter()
                 .find(|(name, _)| *name == key)
                 .map(|(_, value)| (*value).to_owned())
-        })
+        }
+    }
+
+    #[test]
+    fn a_named_glyph_set_ignores_the_environment() {
+        let ascii_terminal = [("TERM", "dumb"), ("LC_ALL", "C")];
+
+        for (choice, set) in [
+            (GlyphChoice::Nerd, GlyphSet::Nerd),
+            (GlyphChoice::Plain, GlyphSet::Plain),
+            (GlyphChoice::Text, GlyphSet::Text),
+        ] {
+            assert_eq!(choice.resolve(env(&ascii_terminal)), set);
+        }
+    }
+
+    #[test]
+    fn auto_glyphs_follow_the_environment() {
+        let auto = |vars: &[(&str, &str)]| GlyphChoice::Auto.resolve(env(vars));
+
+        assert_eq!(auto(&[("TERM", "dumb"), ("LC_ALL", "C")]), GlyphSet::Text);
+        assert_eq!(auto(&[("LC_ALL", "en_US.UTF-8")]), GlyphSet::Nerd);
+    }
+
+    fn detect(vars: &[(&str, &str)]) -> GlyphSet {
+        GlyphSet::detect(env(vars))
     }
 
     #[test]
