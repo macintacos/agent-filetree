@@ -45,7 +45,8 @@ These rules govern the OpenCode adapter in the Rust crates, the reporter plugin 
   `deleted` or `modified`, and a moved file is listed once, at its destination, as
   `modified`. The adapter pairs it with the `*** Update File:` and `*** Move to:` lines of
   `patchText` to report a move.
-- **Re-root on `session.moved`.** A moved session reports its new directory in this event.
+- **Re-root on `session.moved`, unless the user picked a root.** A moved session reports
+  its new directory in this event.
 - **Rediscover on every reconnect.** The service's port and password change when it
   restarts. OpenCode doesn't replay events from the gap on resubscribe, so the adapter
   signals a Gap and the tree rescans. While a root is followed, the follower also reloads

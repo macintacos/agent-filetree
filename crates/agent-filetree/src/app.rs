@@ -1,5 +1,6 @@
 //! The companion's state and how inputs and events change the loop's course.
 
+mod agent_directory;
 mod context;
 mod feed;
 mod folds;
@@ -47,7 +48,7 @@ use std::io;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use agent_filetree::follow::{ConnectionState, Followed};
 use agent_filetree::git_status::GitRead;
@@ -128,6 +129,8 @@ pub struct App {
     outside: outside::OutsideWrites,
     connection: Option<ConnectionState>,
     session: Option<Focused>,
+    /// `None` while no session shows.
+    agent_directory: Option<agent_directory::AgentDirectory>,
     git_requested: bool,
     /// `Some` only while the root is in a repo.
     repo: Option<RepoView>,
@@ -201,6 +204,7 @@ impl App {
             outside: outside::OutsideWrites::default(),
             connection: None,
             session: None,
+            agent_directory: None,
             git_requested: true,
             repo: None,
             context_job: None,
@@ -361,6 +365,15 @@ impl App {
         self.any_lit(now) || !self.flashed(now).is_empty()
     }
 
+    /// How long until the loop must turn without being asked: for the next folder due to close,
+    /// or for the tree's due move to the agent's directory; `None` while neither waits.
+    pub fn next_wake(&self, now: SystemTime) -> Option<Duration> {
+        [self.next_collapse(now), self.next_agent_move(now)]
+            .into_iter()
+            .flatten()
+            .min()
+    }
+
     fn perform(&mut self, action: &Action, count: Option<NonZeroUsize>, fs: &impl Fs) -> Flow {
         if action == &QUIT {
             self.quit_by_user = true;
@@ -371,6 +384,7 @@ impl App {
             return Flow::Redraw;
         }
         navigate::perform(self, action, count, fs)
+            .or_else(|| agent_directory::perform(self, action, fs))
             .or_else(|| launch::perform(self, action))
             .or_else(|| jump::perform(self, action))
             .or_else(|| folds::perform(self, action, fs))
@@ -505,6 +519,8 @@ pub enum Notice {
     GuardFailed(GuardError),
     /// Auto-collapse was turned on (`true`) or off.
     AutoCollapse(bool),
+    /// The tree started following the agent's directory (`true`) or stopped.
+    FollowAgent(bool),
     /// The shown family wrote its first file outside its project.
     WroteOutside,
 }
@@ -626,6 +642,7 @@ fn clearing_notice(app: &mut App, act: impl FnOnce(&mut App) -> Flow) -> Flow {
 pub fn actions() -> Vec<&'static Action> {
     [
         navigate::ACTIONS,
+        agent_directory::ACTIONS,
         jump::ACTIONS,
         launch::ACTIONS,
         folds::ACTIONS,
@@ -1039,6 +1056,13 @@ mod tests {
             "",
             "-",
             "Redraw work cursor=1 agent-filetree offset=0 rows=3",
+        ),
+        // No session shows in this app, so there is no agent to follow.
+        (
+            "follow_agent",
+            "",
+            "_",
+            "Continue agent-filetree cursor=0 .git offset=0 rows=17",
         ),
         (
             "jump",
@@ -1630,10 +1654,10 @@ mod tests {
     }
 
     /// Fails to list `failing` with `error`; lists everything else from `fs`.
-    struct FailingFs<'a> {
-        fs: &'a MemFs,
-        failing: &'a Path,
-        error: io::ErrorKind,
+    pub(super) struct FailingFs<'a> {
+        pub(super) fs: &'a MemFs,
+        pub(super) failing: &'a Path,
+        pub(super) error: io::ErrorKind,
     }
 
     impl Fs for FailingFs<'_> {
@@ -1646,6 +1670,10 @@ mod tests {
 
         fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
             self.fs.canonicalize(path)
+        }
+
+        fn read_to_string(&self, path: &Path) -> io::Result<String> {
+            self.fs.read_to_string(path)
         }
     }
 

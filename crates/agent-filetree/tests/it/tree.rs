@@ -38,6 +38,10 @@ impl Fs for RecordingFs {
     fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
         RealFs.canonicalize(path)
     }
+
+    fn read_to_string(&self, path: &Path) -> io::Result<String> {
+        RealFs.read_to_string(path)
+    }
 }
 
 fn names(tree: &Tree) -> Vec<String> {
@@ -483,6 +487,10 @@ impl Fs for FailingFs<'_> {
     fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
         RealFs.canonicalize(path)
     }
+
+    fn read_to_string(&self, path: &Path) -> io::Result<String> {
+        RealFs.read_to_string(path)
+    }
 }
 
 #[test]
@@ -643,6 +651,10 @@ impl Fs for SyntheticFs {
 
     fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
         Ok(path.to_path_buf())
+    }
+
+    fn read_to_string(&self, _path: &Path) -> io::Result<String> {
+        Err(io::ErrorKind::IsADirectory.into())
     }
 }
 

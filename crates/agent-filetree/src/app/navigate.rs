@@ -180,22 +180,25 @@ impl App {
         self.refresh_rows(Some(id));
     }
 
-    /// Re-roots the tree one folder up with the cursor on the old root.
+    /// Re-roots the tree one folder up with the cursor on the old root, and stops following the
+    /// agent.
     fn navigate_up(&mut self, fs: &impl Fs) {
         let old_root = self.tree.root().to_path_buf();
         let Some(parent) = old_root.parent() else {
             return;
         };
 
-        self.re_root(parent, Some(&old_root), fs);
+        if self.re_root(parent, Some(&old_root), fs) {
+            self.claim_root();
+        }
     }
 
     /// Re-roots the tree at `dir`, with the cursor on `keep` when the new tree holds it, else on
     /// the first row; the old tree's expansion and git statuses are not carried over. Logs and
     /// returns false, leaving the tree as it is, when `dir` cannot be listed.
-    // ponytail: graft the old subtree if users miss its expansion. The watcher's git folder
-    // stays the startup repository's, so after a re-root into another repo only the git poll
-    // sees its commits.
+    // ponytail: `root_at_agent` reopens folders for the agent's moves; do the same here if users
+    // miss them. The watcher's git folder stays the startup worktree's, so after a re-root into
+    // another worktree or repo only the git poll sees commits made outside the agent.
     pub(super) fn re_root(&mut self, dir: &Path, keep: Option<&Path>, fs: &impl Fs) -> bool {
         let tree = match Tree::new(dir, self.tree.sort(), fs) {
             Ok(tree) => tree,

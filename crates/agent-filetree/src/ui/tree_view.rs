@@ -1474,6 +1474,7 @@ mod tests {
                 ],
             )]),
             links: HashMap::from([(root.join("AGENTS.md"), Some(root.join("CLAUDE.md")))]),
+            ..MemFs::default()
         };
         let tree = Tree::new(&root, SortOrder::default(), &fs).unwrap();
 
@@ -1666,6 +1667,7 @@ mod tests {
                 ],
             )]),
             links: HashMap::from([(root.join("link"), None)]),
+            ..MemFs::default()
         };
         let tree = Tree::new(&root, SortOrder::default(), &fs).unwrap();
 

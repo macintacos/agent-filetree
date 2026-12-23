@@ -1,11 +1,12 @@
-//! The filesystem seam the tree reads through.
+//! The filesystem seam the tree and the git folder lookup read through.
 
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-/// Directory listing and path resolution, as the tree needs them.
+/// Directory listing, path resolution and small file reads, for the tree and for finding a
+/// folder's repository.
 pub trait Fs {
     /// Lists `dir` without following symlinks.
     ///
@@ -21,6 +22,13 @@ pub trait Fs {
     ///
     /// Returns an error when `path`, or a symlink along it, does not resolve.
     fn canonicalize(&self, path: &Path) -> io::Result<PathBuf>;
+
+    /// Reads the file at `path` as UTF-8.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error from reading `path`, of kind `IsADirectory` when it is a folder.
+    fn read_to_string(&self, path: &Path) -> io::Result<String>;
 }
 
 /// One entry of a directory listing.
@@ -65,6 +73,10 @@ impl Fs for RealFs {
 
     fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
         std::fs::canonicalize(path)
+    }
+
+    fn read_to_string(&self, path: &Path) -> io::Result<String> {
+        std::fs::read_to_string(path)
     }
 }
 

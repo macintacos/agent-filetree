@@ -35,6 +35,10 @@ descends from. _Avoid_: Parent session, main session
 **Session family**: A root session together with every subagent session descended from it.
 _Avoid_: Session tree, thread
 
+**Agent's directory**: Where the root session works now, as its calls show it, and where
+the tree goes. The session's directory is the one its Focus names, which stays the same
+when the agent moves. _Avoid_: Working directory, cwd
+
 ### Processes
 
 **Companion**: The agent-filetree process that draws the tree in its own terminal split
@@ -85,9 +89,9 @@ each call finishes, at the bottom of the companion. _Avoid_: Log, history, timel
 
 **Outside write**: An edit tool's write, by the root session or a subagent, to a path
 outside the session's project, which is the git worktree holding the session's directory,
-or that directory when it is in no git repository. An outside edit is the call itself,
-whatever its outcome. _Avoid_: External edit, outside change (Outside change is already a
-term)
+plus any other worktree of the same repository the agent moves to, or that directory when
+it is in no git repository. An outside edit is the call itself, whatever its outcome.
+_Avoid_: External edit, outside change (Outside change is already a term)
 
 **Rail**: The line through the feed that one subagent's calls sit on, from its first call
 to its last, or on to the newest line while the subagent looks active, labelled once with
@@ -170,8 +174,9 @@ act on them. _Avoid_: Selection, bookmark
 **Recent folder**: A folder the jump picker offers under `zi` to root the tree at, ranked
 by zoxide when it is installed, otherwise by the root history. _Avoid_: Bookmark
 
-**Root history**: The companion's own file of the roots it showed, most recent first,
-which ranks recent folders when zoxide lists none. _Avoid_: Record, recents
+**Root history**: The companion's own file of the root it started at and the folders
+picked under `zi`, most recent first, which ranks recent folders when zoxide lists none.
+_Avoid_: Record, recents
 
 **Context**: The paths `a` sent to the focused session: the marked paths, or else the
 cursor row's. For OpenCode, the instructions entry under the key `agent-filetree`; for

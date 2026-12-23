@@ -2,6 +2,7 @@
 //! inspecting a line's call, and revealing its first file or folder in the tree.
 
 use std::num::{NonZeroU16, NonZeroUsize};
+use std::path::Path;
 
 use agent_filetree::config::Section;
 use agent_filetree::keymap::{Action, Fired};
@@ -268,19 +269,37 @@ impl App {
         }
     }
 
-    /// Folds `batch` into the store and records its edits outside the project, with a notice for
-    /// the shown family's first. The feed's cursor stays on its call.
+    /// Folds `batch` into the store, notes where it shows the agent working, and records its edits
+    /// outside the project, with a notice for the shown family's first. The feed's cursor stays on
+    /// its call.
     pub(super) fn fold_activity(&mut self, batch: &[Activity], fs: &impl Fs) {
-        let cursor_call = self.cursor_call();
-        for activity in batch {
-            self.store.apply(activity);
-        }
+        self.keeping_feed_cursor(|app| {
+            for activity in batch {
+                app.store.apply(activity);
+                app.note_agent_directory(activity, fs);
+            }
 
-        let had_written_outside = self.outside_writes() > 0;
-        self.outside.record(batch, fs);
-        if !had_written_outside && self.outside_writes() > 0 {
-            self.notice = Some(Notice::WroteOutside);
-        }
+            // After the notes above, so an edit in a worktree the agent just entered is inside.
+            app.outside.record(batch, fs);
+            if let Some(root) = app.store.shown_root()
+                && app.outside.announce(root)
+            {
+                app.notice = Some(Notice::WroteOutside);
+            }
+        });
+    }
+
+    /// Records that the shown family of `root` runs in `directory`. A worktree that joins its
+    /// project can bring back lines `O` hid; the feed's cursor stays on its call.
+    pub(super) fn follow_project(&mut self, root: &str, directory: &Path, fs: &impl Fs) {
+        self.keeping_feed_cursor(|app| app.outside.follow(root, directory, fs));
+    }
+
+    /// Runs `change`, the feed's cursor staying on its call.
+    fn keeping_feed_cursor(&mut self, change: impl FnOnce(&mut Self)) {
+        let cursor_call = self.cursor_call();
+
+        change(self);
 
         if let Some(cursor_call) = cursor_call {
             self.keep_feed_cursor(&cursor_call);
@@ -459,6 +478,7 @@ pub(super) mod tests {
                 id: session.into(),
                 root: session.into(),
             }),
+            at: 0,
         };
         follow(app, Followed::Target(target));
     }
@@ -637,6 +657,7 @@ pub(super) mod tests {
                 id: "ses_child".into(),
                 root: "ses_a".into(),
             }),
+            at: 0,
         };
         follow(&mut app, Followed::Target(child));
 
@@ -713,6 +734,7 @@ pub(super) mod tests {
             let target = Target {
                 directory: PathBuf::from(ROOT),
                 session,
+                at: 0,
             };
             follow(&mut app, Followed::Target(target));
             assert_eq!(inspected(&app), None);

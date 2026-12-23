@@ -24,6 +24,7 @@ scroll_up = ["<C-y>"]
 close_node = ["h"]
 open = ["l", "<CR>"]
 navigate_up = ["-"]
+follow_agent = ["_"]
 jump = ["zi"]
 jump_outside = ["go"]
 edit = ["e"]
@@ -132,6 +133,7 @@ default keys; [keys.md](keys.md) lists them under the `?` palette's groups:
 | `close_node` | `h` | collapses the folder under the cursor, or moves to its parent folder; in the preview, returns to the tree |
 | `open` | `l`, `<CR>` | expands the folder under the cursor; on a file or a symlink, shows the preview and moves the keys into it |
 | `navigate_up` | `-` | roots the tree one folder up; does nothing at `/` |
+| `follow_agent` | `_` | roots the tree at the agent's directory and follows it from there, or stops following it; the footer says which; does nothing while no session shows; see [Following the agent's directory](#following-the-agents-directory) |
 | `jump` | `zi` | opens the jump picker, a palette that lists up to 10 recent folders and filters them as you type; `<CR>` roots the tree at the one under the cursor; see [Jumping to a recent folder](#jumping-to-a-recent-folder) |
 | `jump_outside` | `go` | opens the jump picker on the files the session's edits wrote outside its project, newest first, and filters them as you type; `<CR>` roots the tree at the folder of the one under the cursor, with the cursor on the file; see [Edits outside the project](#edits-outside-the-project) |
 | `edit` | `e` | opens the node under the cursor in `editor.command`, in a Rex split below the companion, at the preview cursor's line while the preview holds the keys on that file, or at the line of the content-search hit `<CR>` just showed; outside Rex it does nothing and logs why |
@@ -253,8 +255,10 @@ restart.
 ## Edits outside the project
 
 The project is the git worktree that holds the session's directory, or that directory
-itself when it isn't in a git repository. It stays the same when you root the tree
-elsewhere, and when the session changes directory.
+itself when it isn't in a git repository. When the agent moves to another worktree of the
+same repository, that worktree joins the project, and earlier edits there stop counting as
+outside. The project stays the same when you root the tree elsewhere, and when the agent
+moves to another repository.
 
 The footer shows "N outside" once the agent's edit tools, such as edit and write, have
 written files outside the project: N is how many files, a subagent's included. An edit
@@ -268,6 +272,48 @@ runs, even when the write happened before the companion opened.
 
 `go` lists the files, and `O` in the feed hides the edits: see
 [keys.md § Jump picker](keys.md#jump-picker) and [keys.md § The feed](keys.md#the-feed).
+
+## Following the agent's directory
+
+The tree starts at the session's folder, then roots itself at each directory the agent
+moves to. Only the session's own agent moves it, never a subagent.
+
+- With Claude Code, the tree follows the working directory: a `cd`, or entering or leaving
+  a worktree, moves it.
+- With OpenCode, the tree follows the working directory of each shell call.
+
+A move waits until five seconds have passed since your last key press, click or wheel
+turn. It also waits while the preview shows, the feed holds the keys, a palette is open,
+or a name search is open or kept. When the agent moves several times meanwhile, the tree
+goes only to the last directory. A move keeps the folders you had open, and the cursor on
+its file or the nearest folder above it that the tree still shows.
+
+When you pick a root yourself, with `-`, `zi` or `go`, the tree stops following the agent
+and stays at your root. Press `_` to take the tree to the agent's directory at once and
+follow the agent again. While the tree follows the agent, `_` stops it and leaves the tree
+where it is. The footer says `not following the agent` when you stop it, and
+`following the agent` when `_` resumes it. Switching to another session, other than one of
+its subagents', also makes the tree follow again, without a footer message.
+
+While no session shows, on OpenCode's home screen or after a session ends, the tree stays
+where it is and `_` does nothing. When a session shows again, even the same one, the tree
+goes to its folder and follows the agent, also if you had picked a root.
+
+Moving the tree doesn't change which edits count as
+[outside the project](#edits-outside-the-project), except that another worktree of the
+same repository joins the project once the agent works there.
+
+Three limits:
+
+- OpenCode has no working directory that a `cd` changes. The tree follows the `workdir`
+  the agent gives a shell call, and returns to the session's folder on a shell call
+  without one.
+- While the tree shows another worktree, `x` guards that worktree's files, but Claude Code
+  enforces only the guards of the worktree its session started in.
+- While the tree shows a worktree other than the one the companion started in, of the same
+  repository or of another, a commit made outside the agent can take up to five seconds to
+  show, because the companion watches the git folder of only its starting worktree. A
+  commit the agent makes shows at once.
 
 ## Jumping to a recent folder
 
@@ -286,8 +332,8 @@ companion ranks its root history, most recent first, kept in
 root history holds the startup root and each folder picked in the picker; `-` does not add
 to it.
 
-A jump moves only the tree, never the agent. Switching OpenCode sessions resets the root
-to that session's folder.
+A jump moves only the tree, never the agent. Switching sessions resets the root to that
+session's folder.
 
 ## Shimmer and auto-collapse
 

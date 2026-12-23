@@ -39,7 +39,7 @@ support is post-MVP ([EXC-2501](https://linear.app/macintacos/issue/EXC-2501)) (
 
 | Final | # | Feature | Companion: how / status | Owner |
 | --- | --- | --- | --- | --- |
-| **adapted** | F1 | Tree with columns | Same view in own pane; root from reporter's `directory` / **adapted** | EXC-2472, EXC-2473 |
+| **adapted** | F1 | Tree with columns | Same view in own pane; root from reporter's `directory`, then follows the agent's / **adapted** | EXC-2472, EXC-2473, [EXC-2840](https://linear.app/macintacos/issue/EXC-2840) |
 | **done** | F2 | Background folder scans | **same** | EXC-2472, EXC-2460 |
 | **done** | F3 | Collapse all / expand all | Header button + own key / **same** | EXC-2472, EXC-2474, [EXC-2622](https://linear.app/macintacos/issue/EXC-2622) |
 | **done** | F4 | Symlink arrows | **same** | EXC-2472, EXC-2473 |

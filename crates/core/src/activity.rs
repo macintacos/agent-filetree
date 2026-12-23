@@ -53,7 +53,8 @@ pub struct Activity {
     /// Absolute paths the call touches.
     pub paths: Vec<PathBuf>,
     /// The directory the call's relative paths resolve against. For a shell call's git action,
-    /// the directory git ran in; for every other shell Activity, the directory the call ran in.
+    /// the directory git ran in; for every other shell Activity, the directory the call ran in,
+    /// except that a finished call whose `cd` moved the agent names where it left the agent.
     pub location: PathBuf,
     /// The sub-commands a shell call runs, split on `&&`, `||`, `;`, `|` and newlines, each as
     /// the agent wrote it.

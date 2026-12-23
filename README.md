@@ -8,7 +8,8 @@ Claude Code sessions; Claude Code needs its plugin.
 ## What it does
 
 - Follows the focused OpenCode or Claude Code session, and re-roots the tree when you
-  switch sessions.
+  switch sessions and when the agent moves to
+  [another directory](docs/config.md#following-the-agents-directory).
 - Ripples a light across the icon and name of each file or folder the agent is working on,
   until its call ends, and badges every file it touched. A badged file's name rests in its
   badge's colour: blue for read, yellow for edited, green for created, red for deleted,
@@ -227,14 +228,15 @@ of its width, or focuses the companion when it is already open. In the tree, `q`
 command id `agent-filetree.toggle` in OpenCode's keybind config. If you rebind it or
 OpenCode's leader, remap the companion's `quit` to match.
 
-The companion follows the session its pane shows, and re-roots at that session's folder.
-Its title row, the top row, shows the root folder's name and six clickable toggles, then
-the session's short id (or "no session") and the connection. A narrow pane leaves the
-session and connection out. For an OpenCode session the row shows the connection to
-OpenCode and OpenCode's version, flagged `untested` when it isn't 2.4.5. For a Claude Code
-session it shows `following · Claude Code` while it reads the session's file, and
-`waiting · Claude Code` while no session is open or its file doesn't exist yet. A run
-without `--pane` follows OpenCode only.
+The companion follows the session its pane shows, and re-roots at that session's folder,
+then at each directory its agent moves to. Its title row, the top row, shows the root
+folder's name and six clickable toggles, then the session's short id (or "no session") and
+the connection. A narrow pane leaves the session and connection out. For an OpenCode
+session the row shows the connection to OpenCode and OpenCode's version, flagged
+`untested` when it isn't 2.4.5. For a Claude Code session it shows
+`following · Claude Code` while it reads the session's file, and `waiting · Claude Code`
+while no session is open or its file doesn't exist yet. A run without `--pane` follows
+OpenCode only.
 
 `agent-filetree hook` records Claude Code's tool calls. It reads one Claude Code hook
 payload on stdin and appends what the tool call did to
@@ -271,6 +273,7 @@ does, and the action's name, which you use to remap it.
 | `h` | collapse, or go to parent | `close_node` |
 | `l`, `<CR>` | expand, or preview the file | `open` |
 | `-` | root one folder up | `navigate_up` |
+| `_` | follow the agent's directory, or stop | `follow_agent` |
 | `zi` | jump to a recent folder | `jump` |
 | `go` | jump to a file edited outside | `jump_outside` |
 | `e` | edit in a split below | `edit` |

@@ -146,12 +146,13 @@ one Activity per write or git action the exit status proves: a zero exit proves 
 sub-commands that must have run (`a || b` proves neither, `a | b` only `b`, and after `;`
 only the last list). A commit that printed its SHA counts whatever the exit status. A git
 action sits at the directory git ran in; writes and the call itself sit at the call's
-`workdir`, and the call's plain Activity is added whenever nothing else sits there, so
-every shell call that ran rescans its directory. Activities of one call share their
-`rescan_dir`, so the companion relists each directory once per batch. `commits::resolve`
-fills each commit's files through `git diff-tree` and returns one Gap spanning the commits
-it could not read. `follow_session` runs `commits::resolve` off the loop on each mapped
-batch, in order, before the store, and sends `follow::Followed::GitRescan` for that Gap.
+`workdir`. The call's plain Activity comes first unless the first write or git action
+already sits there, so the first record always names where the call ended, and every shell
+call that ran rescans its directory. Activities of one call share their `rescan_dir`, so
+the companion relists each directory once per batch. `commits::resolve` fills each
+commit's files through `git diff-tree` and returns one Gap spanning the commits it could
+not read. `follow_session` runs `commits::resolve` off the loop on each mapped batch, in
+order, before the store, and sends `follow::Followed::GitRescan` for that Gap.
 
 What `follow_session` sends lives outside the adapter, in the library's agent-neutral
 `follow` module, `src/follow.rs`: `follow::Followed`, and the `follow::Target`,
@@ -346,13 +347,42 @@ is under `--root`, and switches when another such root acts. On each switch it s
 new `follow::Target`; when the followed root changes it loads the family's Backfill
 through the gate, re-targeting on the Backfill's root when a manual run first saw a
 subagent, and then forwards the family's live Activity. It reports everything as
-`AppEvent::Followed`: `app/follow.rs` re-roots the tree on the target's directory and
-shows the root's family (the home screen keeps the tree), folds Activity into the store
-and relists the folders it rescans, and on a Gap ends lost calls and rescans. After the
-root's name and the toggles, the title row shows the session's short id or "no session",
-the connection state, and the OpenCode version, in the warning colour with `untested` when
-it isn't `opencode::TESTED_VERSION`. A row too narrow for everything leaves out the
-session, connection and version together, and keeps the toggles.
+`AppEvent::Followed`: `app/follow.rs` shows the root's family, re-rooting the tree on the
+target's directory when the family is new, or when the directory is and the tree follows
+the agent (the home screen keeps the tree), folds Activity into the store and relists the
+folders it rescans, and on a Gap ends lost calls and rescans. After the root's name and
+the toggles, the title row shows the session's short id or "no session", the connection
+state, and the OpenCode version, in the warning colour with `untested` when it isn't
+`opencode::TESTED_VERSION`. A row too narrow for everything leaves out the session,
+connection and version together, and keeps the toggles.
+
+`app/agent_directory.rs` follows the agent's directory from the `location` of the root
+session's own Activity, never a subagent's, by one rule for both agents. The first record
+of a shell call shows where the agent works. A later record of any call shows it only when
+its location differs from the call's first one, as after a `cd`. A call that ran in
+parallel with a `cd` can end after it and still name the old directory, so an end that
+names the call's own start is ignored. Only the first record of a call's end counts,
+because `shell::succeeded_activities` puts it where the call ended. A record older than
+the last one that counted changes nothing, and nor does one older than the Focus, whose
+`at` the `follow::Target` carries, because a resumed session starts in the Focus's
+directory. A manual run's own targets carry 0. A new directory goes to
+`OutsideWrites::follow` at once, and makes a move of the tree due. The move waits until
+`HANDS_OFF` has passed since the last input, and while the preview shows, the feed holds
+the keys, a palette is open or a name search is active. `event_loop::run` calls
+`App::make_agent_move` at the start of a turn, ahead of the git read and the guards,
+because a re-root asks for both; inside `App::advance` they would wait for the next event.
+`follow.rs`'s `show` re-roots only on a new family or a new session directory, so a
+repeated Focus leaves the tree with the agent, and `Focused.directory` stays the
+session's, which `@` and context sends resolve against. When the user picks a root,
+`navigate_up` and the jump picker call `App::claim_root`. It stops every move, including
+the one to a new session directory, until `_` or another family resumes them. The agent's
+directory is still recorded meanwhile, so `_` goes to where the agent works now. A target
+with no session drops the agent's directory: the tree stays, `_` does nothing, and the
+next session to show, even the same one, starts afresh and is followed. Only a move to the
+agent's directory keeps the user's place: `AgentDirectory` remembers the folders open
+under each root the tree leaves, except those auto-collapse would close, and
+`root_at_agent` opens them again, puts the cursor back, and within one worktree keeps the
+branch until the git read lands.
 
 The `tree` module (`src/tree.rs` and `src/tree/`) holds the file tree model: it loads a
 folder's children as the folder expands, sorts them, expands and collapses all within
@@ -399,8 +429,9 @@ row's newest lit touch from `App::touches()` as a `theme::Ripple` (built by
 `app::ripple_of`, which the frame tick shares) over its icon and name. The frame tick runs
 only while `App::is_animating(drawn_at)` finds a touch under the root, other than on the
 root itself, that ripples or a denied edit's flash in the frame on screen, so the frame
-that clears them is always drawn, and one sleep wakes the loop at
-`App::next_collapse(now)`, so nothing runs while nothing is lit, flashing or waiting.
+that clears them is always drawn, and one sleep wakes the loop at `App::next_wake(now)`,
+the sooner of the next auto-collapse and a due move to the agent's directory, so nothing
+runs while nothing is lit, flashing or waiting.
 
 At startup `main.rs` reads `${XDG_CONFIG_HOME:-~/.config}/agent-filetree/config.toml`.
 Before logging or the terminal starts, it takes each feature's section from
@@ -610,8 +641,9 @@ filters its places, and `ui/jump.rs` builds its rows. The worker runs
 history, the file `roots` under the state folder (`recent::history_file`), then sends up
 to 10 folders back as `AppEvent::Ranked`. `main.rs` records the startup root, and a pick
 queues `RecentJob::Record`, which rewrites the file through a rename. Every root change
-goes through `App::re_root` in `app/navigate.rs`, which `-` and the picker share and
-`app/follow.rs` calls on a session switch.
+goes through `App::re_root` in `app/navigate.rs`, which `-` and the picker share,
+`app/follow.rs` calls on a session switch, and `app/agent_directory.rs` calls on a move to
+the agent's directory.
 
 The picker's `Offer` holds what it lists: `Ranking` until the worker answers `zi`, then
 `RecentFolders`. Under `go` it is `OutsideFiles`: the picker opens already filled from
@@ -640,16 +672,20 @@ line before it; when there is none, or the call's line dropped, to the oldest li
 
 Outside edits: `app/outside.rs` records, per session family, each path an edit tool named
 outside the family's project, as its feed line holds it, and the realpath of each file an
-edit wrote there, with when one last did. The project is the git worktree holding the
-session's directory, or that directory outside git, fixed when the companion first follows
-the family. A path's `..`s are folded, then its symlinks resolved, before it is compared
-with the project. `App::fold_activity` fills the record from every batch. The footer's
-count and `go`'s list read the realpaths, so a file spelled two ways counts once, and the
-feed's lines are matched by the paths they hold. The record is apart from the feed because
-the feed drops its oldest lines, and apart from the core's `Store` because the core
-doesn't know a session's project. `OutsideFilter`, in the same file, decides which feed
-lines get the outside glyph and which `O` hides. The feed's cursor in `app/feed.rs` and
-`ui/feed.rs`'s `FeedView` share it, so the cursor always indexes the lines on screen.
+edit wrote there, with when one last did. The project is the record's `projects`: the git
+worktree holding the session's directory when the companion first follows the family, or
+that directory outside git, then each other worktree of the same `repository` the agent
+moves to. `repository` is the git folder those worktrees share, which `watch::common_dir`
+finds. A worktree that joins drops the edits recorded under it, so a session followed live
+and the same session replayed from its history count the same files. A path's `..`s are
+folded, then its symlinks resolved, before it is compared with `projects`.
+`App::fold_activity` fills the record from every batch. The footer's count and `go`'s list
+read the realpaths, so a file spelled two ways counts once, and the feed's lines are
+matched by the paths they hold. The record is apart from the feed because the feed drops
+its oldest lines, and apart from the core's `Store` because the core doesn't know a
+session's project. `OutsideFilter`, in the same file, decides which feed lines get the
+outside glyph and which `O` hides. The feed's cursor in `app/feed.rs` and `ui/feed.rs`'s
+`FeedView` share it, so the cursor always indexes the lines on screen.
 
 Inspect: a mode of the feed, `Mode::Inspecting` in `app/feed.rs`, so whatever hides or
 leaves the feed closes it; any other session switch closes it in `follow.rs`'s `show`.

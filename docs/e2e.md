@@ -141,6 +141,19 @@ command." Look for:
 4. Press `q`, then type `/filetree` in OpenCode to root the tree at the repo again. Expand
    `src` for the next steps.
 
+## The agent's directory
+
+1. Leave the companion's keys and mouse alone for five seconds, with the preview hidden.
+   Ask, with the repo's own absolute path in place of `/path/to/repo`: "Run `ls` with your
+   shell tool, with its workdir set to /path/to/repo/src." Look for: the tree rooted at
+   `src`, and `src` in the title row.
+2. Ask: "Run `ls` with your shell tool, without a workdir." Look for: the tree rooted at
+   the repo again.
+3. Move focus to the companion and press `-`. Look for: the tree rooted at the folder
+   above the repo, and `not following the agent` in the footer. Press `_`. Look for: the
+   tree rooted at the repo again, and `following the agent` in the footer. Expand `src`
+   for the next steps.
+
 ## Send to the agent
 
 1. Mark README.md and src/lib.rs with `v`, then press `a`. Look for: `context: 2 files` in

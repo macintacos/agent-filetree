@@ -147,6 +147,7 @@ impl Follower {
         Some(Target {
             directory: directory.to_owned(),
             session: Some(SessionIds::root(root.clone())),
+            at: 0,
         })
     }
 
@@ -163,6 +164,7 @@ impl Follower {
                 self.switch(Target {
                     directory,
                     session: Some(SessionIds::root(id)),
+                    at: 0,
                 })
                 .await
             }

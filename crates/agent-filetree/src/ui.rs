@@ -565,6 +565,12 @@ fn status_line(counts: Counts, notice: Option<Notice>) -> Option<Line<'static>> 
         Some(Notice::AutoCollapse(false)) => {
             spans.push(Span::styled(" auto-collapse off", theme::MUTED));
         }
+        Some(Notice::FollowAgent(true)) => {
+            spans.push(Span::styled(" following the agent", theme::MUTED));
+        }
+        Some(Notice::FollowAgent(false)) => {
+            spans.push(Span::styled(" not following the agent", theme::MUTED));
+        }
         Some(Notice::WroteOutside) => spans.push(Span::raw(" wrote outside the project")),
         None => {}
     }
@@ -812,6 +818,7 @@ mod tests {
                 id: "ses_a".into(),
                 root: "ses_a".into(),
             }),
+            at: 0,
         };
         for followed in [Followed::Target(target), Followed::Activity(vec![edit])] {
             flow_for_event(&mut app, AppEvent::Followed(followed), &fs);
@@ -1198,6 +1205,18 @@ mod tests {
     }
 
     #[test]
+    fn the_footer_says_whether_the_tree_follows_the_agent() {
+        let text = |on| {
+            status_line(Counts::default(), Some(Notice::FollowAgent(on)))
+                .unwrap()
+                .to_string()
+        };
+
+        assert_eq!(text(true).trim(), "following the agent");
+        assert_eq!(text(false).trim(), "not following the agent");
+    }
+
+    #[test]
     fn the_footer_counts_the_files_attached_as_context() {
         let text = |n| {
             status_line(
@@ -1273,6 +1292,7 @@ mod tests {
                 id: "ses_a".into(),
                 root: "ses_a".into(),
             }),
+            at: 0,
         };
         flow_for_event(&mut app, AppEvent::Followed(Followed::Target(target)), &fs);
         flow_for_event(
@@ -1506,6 +1526,7 @@ mod tests {
                 id: id.into(),
                 root: id.into(),
             }),
+            at: 0,
         })
     }
 

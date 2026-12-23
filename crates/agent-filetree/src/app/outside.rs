@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use agent_filetree::guards::paths::realpath_deep;
 use agent_filetree::shell::normalize;
 use agent_filetree::tree::Fs;
+use agent_filetree::watch::{common_dir, git_dir};
 use agent_filetree_core::{Activity, FeedLine, Kind, Phase};
 
 use super::App;
@@ -66,30 +67,69 @@ pub(super) struct OutsideWrites {
 
 #[derive(Debug)]
 struct FamilyRecord {
-    /// The git worktree holding the session's directory, or that directory outside git.
-    project: PathBuf,
-    /// Each path outside `project` an edit call named, as its feed line holds it.
+    /// The git worktree holding the session's first directory, or that directory outside git,
+    /// then each other worktree of `repository` the session moved to.
+    projects: Vec<PathBuf>,
+    /// The git folder the worktrees in `projects` share; `None` outside git.
+    repository: Option<PathBuf>,
+    /// Each path outside `projects` an edit call named, as its feed line holds it.
     named: BTreeSet<PathBuf>,
-    /// The realpath of each file outside `project` an edit wrote, and when one last did, in epoch
-    /// milliseconds.
+    /// The realpath of each file outside `projects` an edit wrote, and when one last did, in
+    /// epoch milliseconds.
     written: BTreeMap<PathBuf, u64>,
+    /// Whether the footer has said the family wrote outside.
+    is_announced: bool,
+}
+
+impl FamilyRecord {
+    fn new(directory: &Path, fs: &impl Fs) -> Self {
+        Self {
+            projects: vec![project_of(directory, fs).to_path_buf()],
+            repository: repository_of(directory, fs),
+            named: BTreeSet::new(),
+            written: BTreeMap::new(),
+            is_announced: false,
+        }
+    }
+
+    fn is_inside(&self, real: &Path) -> bool {
+        self.projects
+            .iter()
+            .any(|project| real.starts_with(project))
+    }
+
+    /// Adds the worktree holding `directory` to the project when it is one of `repository`'s.
+    /// Its earlier edits stop being outside, as they are when a history that loads after the
+    /// move records them.
+    fn join(&mut self, directory: &Path, fs: &impl Fs) {
+        if self.is_inside(directory)
+            || self.repository.is_none()
+            || self.repository != repository_of(directory, fs)
+        {
+            return;
+        }
+
+        let project = project_of(directory, fs);
+        self.written.retain(|real, _| !real.starts_with(project));
+        self.named
+            .retain(|path| !realpath(path, fs).starts_with(project));
+        self.projects.push(project.to_path_buf());
+    }
 }
 
 impl OutsideWrites {
     /// Starts a record for the family of `root`, whose session runs in `directory`. A known
-    /// family keeps its project when its session changes directory. `directory` is canonical,
+    /// family keeps its project when its session changes directory, and gains the worktree
+    /// holding `directory` when it is one of the same repository. `directory` is canonical,
     /// because edits are compared with it as realpaths.
     pub(super) fn follow(&mut self, root: &str, directory: &Path, fs: &impl Fs) {
-        if self.families.contains_key(root) {
+        if let Some(family) = self.families.get_mut(root) {
+            family.join(directory, fs);
             return;
         }
 
-        let family = FamilyRecord {
-            project: project_of(directory, fs).to_path_buf(),
-            named: BTreeSet::new(),
-            written: BTreeMap::new(),
-        };
-        self.families.insert(root.to_owned(), family);
+        self.families
+            .insert(root.to_owned(), FamilyRecord::new(directory, fs));
     }
 
     /// Records the paths `batch`'s edit calls name outside their family's project. A family
@@ -107,8 +147,8 @@ impl OutsideWrites {
             };
 
             for path in &edit.paths {
-                let real = realpath_deep(&normalize(path), |path| fs.canonicalize(path));
-                if real.starts_with(&family.project) {
+                let real = realpath(path, fs);
+                if family.is_inside(&real) {
                     continue;
                 }
 
@@ -119,6 +159,20 @@ impl OutsideWrites {
                 }
             }
         }
+    }
+
+    /// Whether to say the family of `root` wrote outside: true only the first time it has a
+    /// written file.
+    pub(super) fn announce(&mut self, root: &str) -> bool {
+        let Some(family) = self.families.get_mut(root) else {
+            return false;
+        };
+        if family.is_announced || family.written.is_empty() {
+            return false;
+        }
+
+        family.is_announced = true;
+        true
     }
 
     /// The realpaths of the files outside its project that the family of `root` wrote, newest
@@ -142,11 +196,22 @@ impl OutsideWrites {
 /// The git worktree holding `directory`, or `directory` itself outside git. A worktree's `.git`
 /// can be a file, so any `.git` that resolves marks one. `guards::paths::worktree_root` runs git,
 /// which would block the UI loop this runs on.
-fn project_of<'a>(directory: &'a Path, fs: &impl Fs) -> &'a Path {
+pub(super) fn project_of<'a>(directory: &'a Path, fs: &impl Fs) -> &'a Path {
     directory
         .ancestors()
         .find(|dir| fs.canonicalize(&dir.join(".git")).is_ok())
         .unwrap_or(directory)
+}
+
+/// The git folder shared by every worktree of the repository holding `directory`; `None` outside
+/// git.
+fn repository_of(directory: &Path, fs: &impl Fs) -> Option<PathBuf> {
+    common_dir(&git_dir(directory, fs)?, fs)
+}
+
+/// The realpath of a path an edit named, its `..`s folded first.
+fn realpath(path: &Path, fs: &impl Fs) -> PathBuf {
+    realpath_deep(&normalize(path), |path| fs.canonicalize(path))
 }
 
 impl App {
@@ -440,6 +505,124 @@ pub(super) mod tests {
         );
 
         assert_eq!(app.outside_writes(), 1);
+    }
+
+    /// The fixture's listings, with `/work/other` a linked worktree of the repository at `ROOT`.
+    pub(in crate::app) fn worktrees_fs() -> MemFs {
+        let repository = Path::new(ROOT).join(".git");
+        let git_dir = repository.join("worktrees/other");
+        let mut fs = linked_fs([
+            (git_dir.join("../.."), Some(repository)),
+            ("/work/other/src/.git".into(), None),
+        ]);
+        fs.files.extend([
+            (
+                "/work/other/.git".into(),
+                format!("gitdir: {}\n", git_dir.display()),
+            ),
+            (git_dir.join("commondir"), "../..\n".into()),
+        ]);
+        fs
+    }
+
+    #[test]
+    fn another_worktree_of_the_repository_joins_the_project() {
+        let fs = worktrees_fs();
+        let mut app = app_in(ROOT, &fs);
+        show(&mut app, "ses_a", "/work/other/src", &fs);
+
+        let readme = Path::new(ROOT).join("README.md");
+        for (path, count) in [
+            (readme, 0),
+            ("/work/other/a.rs".into(), 0),
+            (OUTSIDE.into(), 1),
+        ] {
+            fold(&mut app, edit("1", &path, Phase::Succeeded), &fs);
+            assert_eq!(app.outside_writes(), count, "{}", path.display());
+        }
+    }
+
+    #[test]
+    fn a_worktree_that_joins_takes_its_earlier_edits_with_it() {
+        let fs = worktrees_fs();
+        let mut app = app_in(ROOT, &fs);
+        let is_marked = |app: &App| {
+            let line = app.store.shown().unwrap().feed.back().unwrap();
+            app.outside_filter().marks(line)
+        };
+
+        fold(
+            &mut app,
+            edit("1", "/work/other/a.rs", Phase::Succeeded),
+            &fs,
+        );
+        assert_eq!(app.outside_writes(), 1);
+        assert!(is_marked(&app));
+
+        show(&mut app, "ses_a", "/work/other", &fs);
+        assert_eq!(app.outside_writes(), 0);
+        assert!(!is_marked(&app));
+    }
+
+    #[test]
+    fn outside_git_another_folder_never_joins() {
+        let fs = linked_fs([
+            (Path::new(ROOT).join(".git"), None),
+            ("/work/other/.git".into(), None),
+            ("/work/.git".into(), None),
+            ("/.git".into(), None),
+        ]);
+        let mut app = app_in(ROOT, &fs);
+
+        show(&mut app, "ses_a", "/work/other", &fs);
+        fold(
+            &mut app,
+            edit("1", "/work/other/a.rs", Phase::Succeeded),
+            &fs,
+        );
+
+        assert_eq!(app.outside_writes(), 1);
+    }
+
+    #[test]
+    fn a_worktree_that_joins_brings_no_second_notice() {
+        let fs = worktrees_fs();
+        let mut app = app_in(ROOT, &fs);
+        fold(
+            &mut app,
+            edit("1", "/work/other/a.rs", Phase::Succeeded),
+            &fs,
+        );
+        press(&mut app, "j", &fs);
+
+        show(&mut app, "ses_a", "/work/other", &fs);
+        fold(&mut app, edit("2", OUTSIDE, Phase::Succeeded), &fs);
+
+        assert_eq!(app.outside_writes(), 1);
+        assert_eq!(app.notice(), None);
+    }
+
+    #[test]
+    fn a_worktree_that_joins_keeps_the_feeds_cursor_on_its_call() {
+        let fs = worktrees_fs();
+        let mut app = app_in(ROOT, &fs);
+        fold(
+            &mut app,
+            edit("hidden", "/work/other/a.rs", Phase::Succeeded),
+            &fs,
+        );
+        for call_id in ["older", "newer"] {
+            let read = test_fs::activity(call_id, Kind::Read, Phase::Succeeded);
+            fold(&mut app, read, &fs);
+        }
+        // Following a session into the shown root leaves the feed its keys.
+        assert!(app.re_root(Path::new("/work/other"), None, &fs));
+        press(&mut app, "<C-w>jO<Space>", &fs);
+        assert_eq!(app.inspected().unwrap().call_id, "newer");
+
+        show(&mut app, "ses_a", "/work/other", &fs);
+
+        assert_eq!(app.inspected().unwrap().call_id, "newer");
     }
 
     #[test]

@@ -110,6 +110,7 @@ mod tests {
                 id: session.into(),
                 root: session.into(),
             }),
+            at: 0,
         };
         flow_for_event(app, AppEvent::Followed(Followed::Target(target)), fs);
     }

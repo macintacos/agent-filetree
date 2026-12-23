@@ -76,10 +76,10 @@ pub struct Finish<'a> {
 }
 
 /// The Activities a succeeded shell call is known to have produced, each built from `base`, its
-/// plain Activity at its workdir: one per write or git action of `subs`, after `base` whenever
-/// none of those sits at `base.location`, so the workdir is always rescanned. A commit counts
-/// when it printed its SHA; anything else only when the call exited `0` and that exit proves its
-/// sub-command ran.
+/// plain Activity at its workdir: one per write or git action of `subs`, in order, after `base`
+/// unless the first of those sits at `base.location`. So the first Activity always sits where the
+/// call ended, and the workdir is always rescanned. A commit counts when it printed its SHA;
+/// anything else only when the call exited `0` and that exit proves its sub-command ran.
 #[must_use]
 pub fn succeeded_activities(
     base: Activity,
@@ -151,7 +151,10 @@ pub fn succeeded_activities(
         })
         .collect();
 
-    if produced.iter().any(|activity| activity.location == workdir) {
+    if produced
+        .first()
+        .is_some_and(|first| first.location == workdir)
+    {
         produced
     } else {
         std::iter::once(base).chain(produced).collect()
@@ -748,5 +751,80 @@ fn transfers(
             .collect::<Option<Vec<_>>>()
             .unwrap_or_default(),
         _ => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use agent_filetree_core::{Agent, Phase};
+
+    use super::*;
+
+    const WORKDIR: &str = "/work/repo";
+
+    fn succeeded_shell() -> Activity {
+        Activity {
+            agent: Agent::ClaudeCode,
+            session_id: "s1".into(),
+            root_session_id: "s1".into(),
+            parent_session_id: None,
+            agent_id: None,
+            agent_type: None,
+            call_id: "1".into(),
+            tool: "Bash".into(),
+            kind: Kind::Shell,
+            write_kind: None,
+            git_action: None,
+            commit: None,
+            paths: Vec::new(),
+            location: WORKDIR.into(),
+            commands: Vec::new(),
+            phase: Phase::Succeeded,
+            reason: None,
+            error: None,
+            truncated: None,
+            at: 0,
+        }
+    }
+
+    #[test]
+    fn the_first_activity_sits_where_the_call_ended() {
+        let finish = Finish {
+            exited_cleanly: true,
+            output: Vec::new(),
+        };
+
+        for (command, expected) in [
+            (
+                "git -C /work/other push && git push",
+                vec![
+                    (Kind::Shell, WORKDIR),
+                    (Kind::Git, "/work/other"),
+                    (Kind::Git, WORKDIR),
+                ],
+            ),
+            (
+                "git -C /work/other push && touch notes.md",
+                vec![
+                    (Kind::Shell, WORKDIR),
+                    (Kind::Git, "/work/other"),
+                    (Kind::Write, WORKDIR),
+                ],
+            ),
+            (
+                "git push && git -C /work/other push",
+                vec![(Kind::Git, WORKDIR), (Kind::Git, "/work/other")],
+            ),
+        ] {
+            let subs = parse(command, Path::new(WORKDIR));
+
+            let activities = succeeded_activities(succeeded_shell(), subs, &finish);
+
+            let produced: Vec<_> = activities
+                .iter()
+                .map(|activity| (activity.kind, activity.location.to_str().unwrap()))
+                .collect();
+            assert_eq!(produced, expected, "{command}");
+        }
     }
 }

@@ -4,7 +4,10 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
-use agent_filetree::watch::{Backend, Changes, POLL_INTERVAL, WINDOW, Watcher, git_dir};
+use agent_filetree::tree::RealFs;
+use agent_filetree::watch::{
+    Backend, Changes, POLL_INTERVAL, WINDOW, Watcher, common_dir, git_dir,
+};
 
 use crate::support::{fixture_repo, git};
 
@@ -252,7 +255,8 @@ fn staging_a_file_asks_for_git() {
     // Moved once built, so a late event for its own commits names no watched git dir.
     let root = holder.join("root");
     fs::rename(repo.path(), &root).unwrap();
-    let (mut watcher, changes) = Watcher::spawn(Backend::Native, git_dir(&root), Instant::now);
+    let git_dir = git_dir(&root, &RealFs);
+    let (mut watcher, changes) = Watcher::spawn(Backend::Native, git_dir, Instant::now);
     watcher.set_folders(&root, BTreeSet::new());
     wait_until_delivering(&changes, &root);
 
@@ -286,8 +290,21 @@ fn git_dir_finds_dot_git_above_the_root() {
     let root = fs::canonicalize(repo.path()).unwrap();
     let (_plain, plain) = canonical_tempdir();
 
-    assert_eq!(git_dir(&root.join("src")), Some(root.join(".git")));
-    assert_eq!(git_dir(&plain), None);
+    let git_dir_of_src = git_dir(&root.join("src"), &RealFs);
+    assert_eq!(git_dir_of_src, Some(root.join(".git")));
+    assert_eq!(git_dir(&plain, &RealFs), None);
+}
+
+/// Adds a worktree of the repo at `root`, named `linked`, under `holder`.
+fn add_worktree(root: &Path, holder: &Path) -> PathBuf {
+    let worktree = holder.join("linked");
+    let added = git(
+        root,
+        &["worktree", "add", "-q", worktree.to_str().unwrap(), "HEAD"],
+    );
+    assert!(added.status.success(), "{added:?}");
+
+    worktree
 }
 
 #[test]
@@ -295,12 +312,28 @@ fn git_dir_follows_a_linked_worktrees_gitdir_file() {
     let repo = fixture_repo();
     let root = fs::canonicalize(repo.path()).unwrap();
     let (_holder, holder) = canonical_tempdir();
-    let worktree = holder.join("linked");
-    let added = git(
-        &root,
-        &["worktree", "add", "-q", worktree.to_str().unwrap(), "HEAD"],
-    );
-    assert!(added.status.success(), "{added:?}");
+    let worktree = add_worktree(&root, &holder);
 
-    assert_eq!(git_dir(&worktree), Some(root.join(".git/worktrees/linked")));
+    assert_eq!(
+        git_dir(&worktree, &RealFs),
+        Some(root.join(".git/worktrees/linked"))
+    );
+}
+
+#[test]
+fn common_dir_is_shared_by_a_repositorys_worktrees() {
+    let repo = fixture_repo();
+    let root = fs::canonicalize(repo.path()).unwrap();
+    let (_holder, holder) = canonical_tempdir();
+    let worktree = add_worktree(&root, &holder);
+
+    for folder in [&root, &worktree] {
+        let git_dir = git_dir(folder, &RealFs).unwrap();
+        assert_eq!(
+            common_dir(&git_dir, &RealFs),
+            Some(root.join(".git")),
+            "{}",
+            folder.display()
+        );
+    }
 }
