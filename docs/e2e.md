@@ -214,10 +214,10 @@ command." Look for:
    as you type, and the number of matches at the right end of the line. Press Enter. `n`
    and `N` move between the `.rs` files. Press `/`, type `x`, then `<Esc>`. Look for: the
    cursor back where it was.
-2. Press `g/`, type `println`, then press Enter. Look for: the hits under the name of
-   their file, in a palette over the tree. Move to a hit with `j` and press Enter. Look
-   for: the palette closed, the cursor on the hit's file, and the preview open at that
-   line.
+2. Press `g/`, type `println`, then press Enter. Look for: the tree staying under the
+   query line until the hits cover it, under the name of their file. Move to a hit with
+   `j` and press Enter. Look for: the palette closed, the cursor on the hit's file, and
+   the preview open at that line.
 
 ## Preview and diff
 

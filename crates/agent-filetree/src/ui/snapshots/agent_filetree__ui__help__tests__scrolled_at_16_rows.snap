@@ -4,7 +4,8 @@ expression: terminal.backend()
 ---
 "agent-filetree                    "
 "/ find a key             18 more v"
-" gc       clear what I gave       "
+" x        guard from edits        "
+" gc       take context back       "
 " _        follow its folder       "
 "                                  "
 " Activity                         "
@@ -16,5 +17,4 @@ expression: terminal.backend()
 "                                  "
 " Move                             "
 " } {      past this folder        "
-" gg G     top, bottom             "
 "?           press one to run it  ^"

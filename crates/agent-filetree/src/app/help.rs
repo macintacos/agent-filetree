@@ -81,6 +81,7 @@ const SHEET: &[Group] = &[
                 ],
             ),
             One("send_context", "give to the agent"),
+            One("menu", "menu for this row"),
         ],
     },
     Group {
@@ -105,7 +106,7 @@ const SHEET: &[Group] = &[
                     ("search_prev", "previous match"),
                 ],
             ),
-            One("references", "lines agent named"),
+            One("references", "lines it mentioned"),
             One("jump_outside", "edits outside"),
             One("jump", "recent folders"),
             Many(
@@ -123,7 +124,7 @@ const SHEET: &[Group] = &[
             One("go_to_agent", "go to its pane"),
             One("insert_path", "name in the prompt"),
             One("toggle_guard", "guard from edits"),
-            One("clear_context", "clear what I gave"),
+            One("clear_context", "take context back"),
             Many(
                 "follow its folder",
                 &[("follow_agent", "the agent's folder")],
@@ -183,7 +184,6 @@ const SHEET: &[Group] = &[
                     ("yank_absolute", "copy full path"),
                 ],
             ),
-            One("menu", "menu for this row"),
         ],
     },
     Group {
@@ -636,9 +636,9 @@ pub(super) mod tests {
         assert_eq!(picked(&app), "down");
 
         for (keys, expected) in [
-            ("4j", "send_context"),
+            ("5j", "menu"),
             ("j", "toggle_preview"),
-            ("k", "send_context"),
+            ("k", "menu"),
             ("G", "help"),
             ("gg", "down"),
         ] {
