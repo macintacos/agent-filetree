@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -91,10 +92,47 @@ fn passes_the_same_change_once_docs_not_needed_is_added() {
 }
 
 #[test]
-fn passes_once_a_user_doc_changes_too() {
-    for doc in USER_DOCS {
-        assert_eq!(report(&[KEY_BINDING, doc], &[]), None, "{doc}");
+fn passes_once_a_page_that_describes_the_change_changes_too() {
+    for page in ["docs/reference.md", "docs/behaviour.md", "docs/config.md"] {
+        assert_eq!(report(&[KEY_BINDING, page], &[]), None, "{page}");
     }
+}
+
+#[test]
+fn fails_when_the_only_user_docs_changed_describe_something_else() {
+    for page in ["README.md", "docs/guide.md", "docs/install.md"] {
+        assert!(report(&[KEY_BINDING, page], &[]).is_some(), "{page}");
+    }
+}
+
+#[test]
+fn names_the_pages_to_update_for_each_change_still_without_one() {
+    let changed = [
+        "crates/agent-filetree/src/cli.rs",
+        "crates/agent-filetree/src/setup.rs",
+        "crates/agent-filetree/src/ui/look.rs",
+        "docs/reference.md",
+    ];
+
+    let got = report(&changed, &[]).unwrap();
+
+    let (setup, look) = got
+        .split_once("crates/agent-filetree/src/ui/look.rs")
+        .unwrap();
+    assert!(
+        setup.contains("crates/agent-filetree/src/setup.rs"),
+        "{got}"
+    );
+    assert!(setup.contains("docs/install.md, README.md"), "{got}");
+    assert!(look.contains("docs/behaviour.md"), "{got}");
+    assert!(!got.contains("cli.rs"), "{got}");
+}
+
+#[test]
+fn asks_for_the_guides_walkthroughs_to_be_checked() {
+    let got = report(&[KEY_BINDING], &[]).unwrap();
+
+    assert!(got.contains("docs/guide.md"), "{got}");
 }
 
 #[test]
@@ -231,7 +269,10 @@ fn each_surface_claims_its_paths() {
 
     for (path, want) in cases {
         let got = surface(path);
-        assert!(got.is_some_and(|got| got.contains(want)), "{path}: {got:?}");
+        assert!(
+            got.is_some_and(|got| got.name.contains(want)),
+            "{path}: {got:?}"
+        );
     }
 }
 
@@ -245,15 +286,65 @@ fn every_glob_and_user_doc_names_a_file_in_the_repo() {
     }
 }
 
+/// The section under the heading `The docs gate` of the doc at `path`.
+fn docs_gate_section(path: &str) -> String {
+    let text = fs::read_to_string(repo_root().join(path)).unwrap();
+    let after_heading = text.split_once("# The docs gate\n").unwrap().1;
+
+    after_heading.split("\n## ").next().unwrap().to_owned()
+}
+
 #[test]
 fn documentation_rules_lists_every_glob_and_user_doc() {
-    let rules = fs::read_to_string(repo_root().join("docs/agents/documentation-rules.md")).unwrap();
-    let after_heading = rules.split_once("## The docs gate").unwrap().1;
-    let section = after_heading.split("\n## ").next().unwrap();
+    let section = docs_gate_section("docs/agents/documentation-rules.md");
 
     for path in gated_paths() {
         assert!(section.contains(&format!("`{path}`")), "{path}");
     }
+}
+
+#[test]
+fn documentation_rules_gives_each_surface_the_pages_the_gate_asks_for() {
+    let section = docs_gate_section("docs/agents/documentation-rules.md");
+
+    for surface in USER_VISIBLE {
+        let glob = format!("`{}`", surface.globs[0]);
+        let bullet = section
+            .split("\n- ")
+            .find(|bullet| bullet.contains(&glob))
+            .and_then(|bullet| bullet.split("\n\n").next())
+            .unwrap();
+        let listed: Vec<&str> = USER_DOCS
+            .iter()
+            .copied()
+            .filter(|page| bullet.contains(&format!("`{page}`")))
+            .collect();
+
+        let mut asked_for = surface.docs.to_vec();
+        asked_for.sort_by_key(|page| USER_DOCS.iter().position(|doc| doc == page));
+        assert_eq!(listed, asked_for, "{}", surface.name);
+    }
+}
+
+#[test]
+fn agents_md_lists_every_user_doc() {
+    let section = docs_gate_section("AGENTS.md");
+
+    for page in USER_DOCS {
+        assert!(section.contains(&format!("- `{page}`: ")), "{page}");
+    }
+}
+
+/// The guide repeats facts that live on the other pages, so no surface asks for it alone.
+#[test]
+fn every_user_doc_but_the_guide_describes_a_surface() {
+    let described: BTreeSet<&str> = USER_VISIBLE
+        .iter()
+        .flat_map(|surface| surface.docs.iter().copied())
+        .chain(["docs/guide.md"])
+        .collect();
+
+    assert_eq!(described, USER_DOCS.iter().copied().collect());
 }
 
 #[test]
