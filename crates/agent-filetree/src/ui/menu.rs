@@ -146,6 +146,7 @@ mod tests {
     use agent_filetree::launch::Os;
     use agent_filetree::preview::{Content, Outcome, PreviewDone};
     use agent_filetree::theme::{GlyphSet, MENU_OPENS};
+    use crossterm::event::{MouseButton, MouseEventKind};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::style::{Color, Modifier};
@@ -155,7 +156,7 @@ mod tests {
     use crate::app::{AppEvent, flow_for_event};
     use crate::test_fs;
     use crate::ui::tests::{
-        app_with_config, app_with_glyphs, click_at, move_to, pill, press, render_after,
+        app_with_config, app_with_glyphs, click_at, mouse_at, move_to, pill, press, render_after,
         render_pane, render_pane_after, render_sized, round, row_text, typed, van_helsing_shades,
     };
 
@@ -413,6 +414,24 @@ mod tests {
                 assert_eq!(app.rounded(), expected, "{keys} after {waited} ms");
             }
         }
+    }
+
+    #[test]
+    fn a_menu_covers_nothing_of_the_page_beside_its_tree() {
+        let mut app = coloured("", "3j<CR>");
+        let beside_tree = |terminal: &Terminal<TestBackend>| -> Vec<String> {
+            let page = |y| row_text(terminal, y).chars().skip(48).collect();
+            (0..24).map(page).collect()
+        };
+        let before = render_open_pane(&mut app, 120, 24);
+
+        for press_or_release in [MouseEventKind::Down, MouseEventKind::Up] {
+            mouse_at(&mut app, press_or_release(MouseButton::Right), 9, 6);
+        }
+        let after = render_open_pane(&mut app, 120, 24);
+
+        assert!(app.menu().is_some());
+        assert_eq!(beside_tree(&after), beside_tree(&before));
     }
 
     #[test]

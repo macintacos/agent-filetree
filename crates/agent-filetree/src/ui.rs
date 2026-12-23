@@ -97,7 +97,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     app.set_text_area(text);
     app.clear_targets();
     app.clear_rounded();
-    if app.is_page_covering() {
+    let tree_rows = if app.is_page_covering() {
         let over = Rect {
             height: text.height - footer.height - feed.height,
             ..text
@@ -105,6 +105,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
         // The tree keeps the viewport it had, so going back finds it where it was.
         app.set_areas(Rect::ZERO, Some(over));
         page::draw(frame, app, over, Spot::Cover, now);
+        tree
     } else {
         header::draw(frame, app, header);
 
@@ -126,7 +127,8 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
             page::draw(frame, app, beside, Spot::Frame, now);
         }
         draw_tree(frame, app, rows, now);
-    }
+        rows
+    };
     draw_feed(frame, app, feed, now);
     if let Some(look) = look {
         look::draw_beside(frame, app, look);
@@ -138,7 +140,15 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
         (pane.y, air.union(body))
     } else {
         let line = app.tree_lines().line_of(app.cursor());
-        (tree.y + saturate(line.saturating_sub(app.offset())), body)
+        let columns = Rect {
+            y: body.y,
+            height: body.height,
+            ..tree_rows
+        };
+        (
+            tree.y + saturate(line.saturating_sub(app.offset())),
+            columns,
+        )
     };
     menu::draw(frame, app, row, below, now);
 
