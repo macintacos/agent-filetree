@@ -190,7 +190,7 @@ fn next_age_change(family: &Family, now: SystemTime) -> Option<Duration> {
 }
 
 /// How long until an age counted by the second, then the minute, then the hour goes up.
-fn next_count(age: Duration) -> Duration {
+pub(super) fn next_count(age: Duration) -> Duration {
     let unit = if age < MINUTE {
         Duration::from_secs(1)
     } else if age < HOUR {

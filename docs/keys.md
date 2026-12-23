@@ -134,7 +134,12 @@ only. `<Esc>` after typed keys or a count cancels them instead of clearing the m
 
 The cursor starts on the file the agent is working on, or the last one it touched, and
 goes to each file it reads or changes, opening the folders above it. A search moves
-nothing, because it names no one file.
+nothing and opens nothing, because it names no one file.
+
+When the tree jumps to a file, for the agent or for you, its folder's row shows too,
+whenever the pane is tall enough for both. `f`, `w`, `b`, `n`, `N`, a name search, a hit
+in `g/` or `gr`, a line in the activity and a file named with `@` all jump. `j` and `k`
+scroll a row at a time.
 
 - **You take over** with any key, click or wheel turn. The agent then neither scrolls the
   tree nor opens a folder in it. These leave the cursor to the agent: resting the pointer
@@ -215,10 +220,11 @@ and a broken link. Everything else is grey.
   right end is empty: `ignored`, `untracked`, or how long ago the agent touched it, else
   how long ago it changed.
 
-`I` adds the age of every row, its lines from 44 columns and its size from 52. A name too
-long for the pane loses its middle, and what doesn't fit beside a whole name goes, counts
-first. A thin line runs beside the rows in the cursor's folder while the companion has the
-keys.
+`I` adds the age of every row, its lines from 44 columns and its size from 52. While a
+call runs on a file, or inside a closed folder, the row that would show an age shows how
+long the call has run instead, as in `14s`, in cyan. A name too long for the pane loses
+its middle, and what doesn't fit beside a whole name goes, counts first. A thin line runs
+beside the rows in the cursor's folder while the companion has the keys.
 
 ## The preview
 
@@ -572,8 +578,8 @@ To call a click off, let go somewhere else.
   opens and closes the activity.
 
 What the pointer rests on lies on a faint ground, and on the cursor's brighter band while
-you press it. A control is bold as well. It stays lit until the pointer moves, you press a
-key or the pane loses the focus.
+you press it. The name on a row or an activity line brightens, and a control is bold. It
+stays lit until the pointer moves, you press a key or the pane loses the focus.
 
 The row under the pointer stays there while files come and go above it. When something
 else moves the rows, or a new call moves the feed's lines, the highlight goes until you

@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use agent_filetree::config::Section;
+use agent_filetree::tree::{Kind as NodeKind, Node};
 use agent_filetree_core::{Badge, FeedLine, FileBadge, Kind, Touch};
 use serde::Deserialize;
 
@@ -61,12 +62,15 @@ pub struct ShownTouches<'a> {
 }
 
 impl ShownTouches<'_> {
-    /// The touches shown on `path`.
-    pub fn on(&self, path: &Path) -> impl Iterator<Item = &Touch> {
-        self.rows
-            .get(path)
-            .into_iter()
-            .flatten()
+    /// The touches that light the row of `node`, which is at `path`: those on it, or while it is
+    /// a closed folder, those on everything inside it too.
+    pub fn on_row(&self, node: &Node, path: &Path) -> impl Iterator<Item = &Touch> {
+        let is_closed_folder = matches!(node.kind(), NodeKind::Dir) && !node.is_expanded();
+
+        // The path itself sorts first.
+        in_root(self.rows, path)
+            .take_while(move |(touched, _)| is_closed_folder || *touched == path)
+            .flat_map(|(_, row)| row)
             .filter(|touch| self.shows(touch))
     }
 
@@ -106,7 +110,7 @@ impl App {
     // that shows.
     /// The shown family's touches, less those of calls the feed holds and `[activity] kinds`
     /// hides.
-    pub(super) fn shown_touches(&self) -> Option<ShownTouches<'_>> {
+    pub fn shown_touches(&self) -> Option<ShownTouches<'_>> {
         let family = self.shown_family()?;
         let hidden_calls = family
             .feed
@@ -245,7 +249,7 @@ mod tests {
 
         app.shown_touches()
             .unwrap()
-            .on(&Path::new(ROOT).join("a.rs"))
+            .within(&Path::new(ROOT).join("a.rs"))
             .map(|touch| touch.call_id.clone())
             .collect()
     }

@@ -200,6 +200,14 @@ impl FeedView<'_> {
                 .find(|subagent| line.subagent.as_deref() == Some(subagent.id));
             let rail = caller.map(|subagent| subagent.rail);
             let gutter = has_gutter.then(|| rails.gutter(index, rail, self.context.glyphs));
+            let is_hovered = self.hovered == Some(index);
+            let ground = if self.cursor == Some(index) {
+                self.cursor_ground
+            } else if is_hovered {
+                Ground::Hover
+            } else {
+                Ground::Plain
+            };
 
             let view = LineView {
                 line,
@@ -209,6 +217,7 @@ impl FeedView<'_> {
                     .filter(|subagent| !labelled.contains(&subagent.id))
                     .map(|subagent| subagent.label.as_str()),
                 is_outside: self.filter.marks(line),
+                stands_out: is_hovered || ground == Ground::Band,
             };
             let fitted = view.fit(usize::from(row.width));
             fitted.line.render(row, buf);
@@ -219,11 +228,7 @@ impl FeedView<'_> {
             {
                 labelled.push(subagent.id);
             }
-            if self.cursor == Some(index) {
-                ground::lay(buf, row, &self.context.shades, self.cursor_ground);
-            } else if self.hovered == Some(index) {
-                ground::lay(buf, row, &self.context.shades, Ground::Hover);
-            }
+            ground::lay(buf, row, &self.context.shades, ground);
         }
     }
 }
@@ -239,6 +244,8 @@ struct LineView<'a> {
     label: Option<&'a str>,
     /// Whether it edited files only outside the project.
     is_outside: bool,
+    /// Whether the pointer or the focused cursor is on it, which brightens its name.
+    stands_out: bool,
 }
 
 /// A line without its age, fitted to its row.
@@ -287,6 +294,8 @@ impl LineView<'_> {
         let spare = room.saturating_sub(Span::raw(name.as_str()).width() + GAP);
         let name_style = if self.line.outcome == Outcome::InProgress {
             Style::new().fg(Color::Reset).add_modifier(Modifier::BOLD)
+        } else if self.stands_out {
+            Style::new().fg(Color::Reset)
         } else {
             Style::new()
         };
@@ -825,6 +834,40 @@ mod tests {
             .draw(|frame| frame.render_widget(view, frame.area()))
             .unwrap();
         terminal
+    }
+
+    #[test]
+    fn the_name_under_the_pointer_or_the_focused_cursor_is_bright() {
+        let store = folded(&every_call());
+        let shades = van_helsing_shades();
+        let name_colour = |hovered, cursor, cursor_ground| {
+            let view = view(GlyphSet::Text, &store);
+            let view = FeedView {
+                context: LineContext {
+                    shades,
+                    ..view.context
+                },
+                hovered,
+                cursor,
+                cursor_ground,
+                ..view
+            };
+            // Under the rule, past the glyph and its blank.
+            draw_view(view, (60, 20)).backend().buffer()[(2, 1)].fg
+        };
+        let grey_on = |ground| {
+            let style = shades.on(ground, shades.ink(Ink::Rest));
+            style.and_then(|style| style.fg).unwrap()
+        };
+        let bright = Color::Rgb(0xf8, 0xf8, 0xf2);
+
+        assert_eq!(name_colour(Some(0), None, Ground::Band), bright);
+        assert_eq!(name_colour(None, Some(0), Ground::Band), bright);
+        assert_eq!(
+            name_colour(None, Some(0), Ground::Hover),
+            grey_on(Ground::Hover)
+        );
+        assert_eq!(name_colour(None, None, Ground::Band), shades.ink(Ink::Rest));
     }
 
     fn render(calls: &[Activity], width: u16, height: u16) -> Terminal<TestBackend> {

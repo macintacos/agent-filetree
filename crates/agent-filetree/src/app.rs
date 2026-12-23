@@ -2,6 +2,7 @@
 
 mod activity;
 mod agent_directory;
+mod cascade;
 mod changed;
 mod columns;
 mod context;
@@ -40,13 +41,14 @@ mod view;
 mod yank;
 
 pub use activity::{ActivitySection, ShownTouches};
+pub use cascade::Cascades;
 pub use columns::{ColumnChoice, TreeSection};
 pub use corner::AgentState;
 pub use feed::{FEED_ONLY, Feed, TOGGLE_FEED};
 pub use git::{BranchRowSection, RepoView};
 pub use grep::{Grep, HitLine, HitList};
 pub use guard::FLASH;
-pub use hands::GO_TO_AGENT_FILE;
+pub use hands::{GO_TO_AGENT_FILE, epoch_millis};
 pub use help::{FooterSection, Help, SheetKey, SheetLine, SheetRow};
 pub use inspect::{DiffBody, InspectDiff};
 pub use jump::{Jump, Offer};
@@ -193,6 +195,7 @@ pub struct App {
     /// Rows denied edits flash, each until its own wall-clock end.
     flash: Vec<(PathBuf, SystemTime)>,
     shimmer: shimmer::ShimmerState,
+    cascades: Cascades,
     hands: hands::Hands,
     /// What `I` flips; `App::columns` says which details show.
     details_shown: bool,
@@ -283,6 +286,7 @@ impl App {
             colour_reread: ColourReread::default(),
             colour_output: ColourOutput::default(),
             shimmer: shimmer::ShimmerState::new(sections.auto_collapse.enabled),
+            cascades: Cascades::default(),
             hands: hands::Hands::default(),
             sections,
             launch: None,
@@ -515,7 +519,8 @@ impl App {
 
     /// How long until the loop must turn without being asked: for the next folder due to close,
     /// the tree's due move to the agent's directory, the agent's next file, the end of a
-    /// resting pointer's hover, or a change in what the corner says; `None` while none waits.
+    /// resting pointer's hover, or a change in what the corner or a running call's row says;
+    /// `None` while none waits.
     pub fn next_wake(&self, now: SystemTime) -> Option<Duration> {
         [
             self.next_collapse(now),
@@ -523,6 +528,7 @@ impl App {
             self.next_follow(now),
             self.next_hover_end(now),
             self.next_agent_change(now),
+            self.next_running_count(now),
         ]
         .into_iter()
         .flatten()

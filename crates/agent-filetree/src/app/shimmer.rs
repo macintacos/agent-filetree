@@ -1,7 +1,7 @@
 //! The live activity on the tree: rows the agent is touching shimmer, reveal and scroll into
 //! view, and folders activity opened close again.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::num::NonZeroU64;
 use std::ops::Bound;
 use std::path::{Path, PathBuf};
@@ -11,11 +11,12 @@ use agent_filetree::config::Section;
 use agent_filetree::keymap::Action;
 use agent_filetree::theme;
 use agent_filetree::tree::{Fs, NodeId};
-use agent_filetree_core::{Family, Touch};
+use agent_filetree_core::{Family, Kind, Touch};
 use ratatui::style::Color;
 use serde::Deserialize;
 
-use super::{App, Flow, Notice, ShownTouches};
+use super::corner::next_count;
+use super::{App, Flow, Notice, epoch_millis};
 
 /// `[shimmer]`: whether rows the agent touches shimmer.
 #[derive(Debug, Deserialize, PartialEq, Eq)]
@@ -234,6 +235,9 @@ impl App {
         }
 
         self.refresh_rows(keep);
+        if agents_cursor.is_some() {
+            self.show_folder();
+        }
     }
 
     /// The folders between the root and `path`, as absolute paths, that are collapsed or not
@@ -263,18 +267,30 @@ impl App {
         self.reveal_prompted(now, fs);
         self.follow_agent(now, fs);
         self.collapse_due(now);
+        self.note_cascades(now);
         self.note_shift(now);
     }
 
     /// The shown family's touches under the root that started within `FOLLOW_FOR` of `now`,
-    /// oldest first, whether or not the shimmer draws, less those `[activity] kinds` hides.
+    /// oldest first, whether or not the shimmer draws, less those of searches and those
+    /// `[activity] kinds` hides.
     fn recent(&self, now: SystemTime) -> Vec<(PathBuf, u64)> {
-        let Some(touches) = self.shown_touches() else {
+        let (Some(family), Some(touches)) = (self.shown_family(), self.shown_touches()) else {
             return Vec::new();
         };
+        let searches: HashSet<&str> = family
+            .feed
+            .iter()
+            .filter(|line| line.kind == Kind::Search)
+            .map(|line| line.call_id.as_str())
+            .collect();
+
         let mut recent: Vec<_> = in_root(touches.rows, self.root())
             .filter_map(|(path, row)| {
-                let shown = row.iter().filter(|touch| touches.shows(touch));
+                let shown = row
+                    .iter()
+                    .filter(|touch| touches.shows(touch))
+                    .filter(|touch| !searches.contains(touch.call_id.as_str()));
                 let at = shown.map(|touch| touch.at).max()?;
                 is_followed(at, now).then(|| (path.clone(), at))
             })
@@ -292,17 +308,18 @@ impl App {
     /// Whether a shown touch under the root, other than one on the root itself, ripples at
     /// `now`.
     pub(super) fn any_lit(&self, now: SystemTime) -> bool {
-        self.touches().is_some_and(|touches| {
+        let touches = self.shown_touches().filter(|_| self.is_shimmer_on());
+        touches.is_some_and(|touches| {
             in_root(touches.rows, self.root())
                 // The root has no row to ripple.
                 .filter(|(path, _)| path.as_path() != self.root())
                 .flat_map(|(_, row)| row)
-                .any(|touch| touches.shows(touch) && ripple_of(touch, now, None).is_lit())
+                .any(|touch| touches.shows(touch) && self.cascades().is_lit(touch, now))
         })
     }
 
     /// Reveals each file touched within `FOLLOW_FOR` of its start and not yet revealed for that
-    /// touch, keeping the cursor on its node.
+    /// touch, keeping the cursor on its node. A search names no one file, so it reveals none.
     pub(super) fn reveal_recent(&mut self, now: SystemTime, fs: &impl Fs) {
         for (path, at) in self.recent(now) {
             if self.shimmer.revealed.get(&path) != Some(&at) {
@@ -352,12 +369,20 @@ impl App {
         }
     }
 
-    /// The touches [`App::shown_touches`] gives, while the shimmer is on.
-    pub fn touches(&self) -> Option<ShownTouches<'_>> {
-        if !self.sections.shimmer.enabled {
-            return None;
-        }
+    /// Whether the rows the agent touches ripple.
+    pub fn is_shimmer_on(&self) -> bool {
+        self.sections.shimmer.enabled
+    }
+
+    /// How long until the seconds, or the minutes, a row counts for a running call go up; `None`
+    /// while none runs, or while the shimmer's own frames keep the count.
+    pub(super) fn next_running_count(&self, now: SystemTime) -> Option<Duration> {
         self.shown_touches()
+            .filter(|_| !self.is_shimmer_on())?
+            .within(self.root())
+            .filter(|touch| touch.is_running(epoch_millis(now)))
+            .map(|touch| next_count(age_at(touch.at, now)))
+            .min()
     }
 }
 
@@ -383,7 +408,7 @@ pub(super) mod tests {
 
     use agent_filetree::config::Config;
     use agent_filetree::follow::{Followed, SessionIds, Target};
-    use agent_filetree_core::{Activity, Kind, Phase, RIPPLE_CAP};
+    use agent_filetree_core::{Activity, Phase, RIPPLE_CAP};
 
     use super::*;
 
@@ -501,7 +526,22 @@ pub(super) mod tests {
         touch(&mut app, read(NOW_MS));
 
         assert!(!app.is_animating(test_fs::now()));
-        assert!(app.touches().is_none());
+    }
+
+    #[test]
+    fn a_running_calls_seconds_turn_the_loop_with_the_shimmer_off() {
+        let mut app = app_with_config("[shimmer]\nenabled = false\n");
+        touch(&mut app, started_edit_of("README.md", NOW_MS));
+        let wake_after = |app: &App, ms| {
+            let now = test_fs::now() + Duration::from_millis(ms);
+            app.next_wake(now).map(|wait| wait.as_millis())
+        };
+
+        assert_eq!(wake_after(&app, 14_300), Some(700));
+        assert_eq!(wake_after(&app, 70_000), Some(50_000));
+
+        hear(&mut app, ended_edit_of("README.md", NOW_MS + 71_000));
+        assert_eq!(wake_after(&app, 90_000), None);
     }
 
     pub(in crate::app) fn read_of(file: &str, at: u64) -> Activity {
@@ -780,6 +820,39 @@ pub(super) mod tests {
                 "{}",
                 folder.display()
             );
+        }
+    }
+
+    #[test]
+    fn a_search_opens_no_folder_and_a_read_or_an_edit_does() {
+        let ended = |kind| Activity {
+            paths: vec![Path::new(ROOT).join("docs/config.md")],
+            at: NOW_MS,
+            ..test_fs::activity("call_1", kind, Phase::Succeeded)
+        };
+        for (kind, opens) in [
+            (Kind::Search, false),
+            (Kind::Read, true),
+            (Kind::Write, true),
+        ] {
+            for phase in [Phase::Started, Phase::Succeeded] {
+                let mut app = app();
+                app.set_viewport(20);
+                let rows = app.rows().len();
+                touch(
+                    &mut app,
+                    Activity {
+                        phase,
+                        ..ended(kind)
+                    },
+                );
+
+                app.advance(test_fs::now(), &test_fs::fixture_fs());
+
+                assert_eq!(docs_expanded(&app), opens, "{kind:?} {phase:?}");
+                assert_eq!(app.rows().len() > rows, opens, "{kind:?} {phase:?}");
+                assert!(app.is_animating(test_fs::now()), "{kind:?} {phase:?}");
+            }
         }
     }
 

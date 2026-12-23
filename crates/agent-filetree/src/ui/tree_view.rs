@@ -25,7 +25,10 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
 use ratatui::widgets::Widget;
 
-use crate::app::{ColumnChoice, FLASH, Marks, RepoView, ShownTouches, ripple_of};
+use crate::app::{
+    Cascades, ColumnChoice, FLASH, Marks, RepoView, ShownTouches, epoch_millis, ripple_of,
+};
+use crate::ui::feed::elapsed;
 use crate::ui::tree_view::name::{ShownName, width};
 use crate::ui::tree_view::right_end::{Fact, RightEnd};
 use crate::ui::{ground, printable, saturate};
@@ -80,8 +83,12 @@ pub struct TreeView<'a> {
     /// for a path inside it.
     pub flash: Vec<(&'a Path, Duration)>,
     /// The shown family's touches by absolute path, less those of calls `[activity] kinds` hides;
-    /// `None` while the shimmer is off or no family shows.
+    /// `None` while no family shows.
     pub touches: Option<ShownTouches<'a>>,
+    /// Whether a touched row ripples.
+    pub ripples: bool,
+    /// How long each row of a commit waits for its light.
+    pub cascades: &'a Cascades,
     pub shades: Shades,
     /// What the cursor's row lies on: the band while the pane has the focus.
     pub cursor_ground: Ground,
@@ -445,22 +452,24 @@ impl<'a> TreeView<'a> {
             });
         }
 
-        let newest = |touches: &mut dyn Iterator<Item = &Touch>| {
-            touches
-                .map(|touch| (touch, ripple_of(touch, self.now, Some(rest))))
-                .filter(|(_, ripple)| ripple.is_lit())
-                .max_by_key(|(touch, _)| touch.at)
-                .map(|(touch, ripple)| Lit {
-                    ripple,
-                    badge: touch.badge,
-                })
-        };
-        let touches = self.touches.as_ref()?;
-        if subject.is_closed_folder() {
-            newest(&mut touches.within(&subject.path))
-        } else {
-            newest(&mut touches.on(&subject.path))
-        }
+        self.touches_on(subject)
+            .filter(|_| self.ripples)
+            .filter_map(|touch| {
+                let delay = self.cascades.delay(&touch.call_id, &subject.path);
+                let ripple = ripple_of(touch, self.now, Some(rest)).after(delay)?;
+                ripple.is_lit().then_some((touch, ripple))
+            })
+            .max_by_key(|(touch, _)| touch.at)
+            .map(|(touch, ripple)| Lit {
+                ripple,
+                badge: touch.badge,
+            })
+    }
+
+    fn touches_on(&self, subject: &Subject<'_>) -> impl Iterator<Item = &Touch> {
+        self.touches
+            .iter()
+            .flat_map(|touches| touches.on_row(subject.node, &subject.path))
     }
 
     /// Lit in its badge's colour by a change of this turn, else grey.
@@ -565,7 +574,11 @@ impl<'a> TreeView<'a> {
     }
 
     fn quiet(&self, text: impl Into<Cow<'static, str>>) -> Span<'static> {
-        Span::styled(text, self.shades.ink(Ink::Quiet))
+        Span::styled(text, self.quiet_style())
+    }
+
+    fn quiet_style(&self) -> Style {
+        Style::new().fg(self.shades.ink(Ink::Quiet))
     }
 
     /// The lock of a row that carries a guard, of one a folder's guard covers while it is
@@ -638,7 +651,7 @@ impl<'a> TreeView<'a> {
         (self.says_age && !has_ages)
             .then(|| self.age(subject))
             .flatten()
-            .map(|age| self.quiet(age).into())
+            .map(|(age, style)| Span::styled(age, style).into())
     }
 
     fn shows_git(&self) -> bool {
@@ -665,15 +678,27 @@ impl<'a> TreeView<'a> {
             || (subject.node.git_status() == Some(GitStatus::Untracked) && !holds_changes())
     }
 
-    /// How long since the agent touched it, else since it was last changed on disk.
-    fn age(&self, subject: &Subject<'_>) -> Option<String> {
+    /// How long the newest call still running on it has run, in the working colour, else how long
+    /// since the agent touched it, else since it was last changed on disk.
+    fn age(&self, subject: &Subject<'_>) -> Option<(String, Style)> {
+        let now = epoch_millis(self.now);
+        let running = self
+            .touches_on(subject)
+            .filter(|touch| touch.is_running(now))
+            .map(|touch| touch.at)
+            .max();
+        if let Some(started_at) = running {
+            let style = Style::new().fg(theme::WORKING);
+            return Some((elapsed(started_at, self.now), style));
+        }
+
         let touched = subject
             .file
             .map(|file| UNIX_EPOCH + Duration::from_millis(file.at));
 
         touched
             .or(subject.node.modified())
-            .map(|at| format_age(at, self.now))
+            .map(|at| (format_age(at, self.now), self.quiet_style()))
     }
 
     /// A symlink's arrow and the target it names.
@@ -691,6 +716,10 @@ impl<'a> TreeView<'a> {
     }
 
     fn detail(&self, detail: ColumnChoice, subject: &Subject<'_>) -> (String, Style) {
+        if detail == ColumnChoice::Modified {
+            return self.age(subject).unwrap_or_default();
+        }
+
         let node = subject.node;
         let scanned = |format: fn(&Totals) -> String| match node.scan() {
             ScanState::Done(totals) => format(totals),
@@ -698,8 +727,9 @@ impl<'a> TreeView<'a> {
             ScanState::Unscanned | ScanState::Blank => String::new(),
         };
         let text = match (detail, node.kind()) {
-            (ColumnChoice::Modified, _) => self.age(subject).unwrap_or_default(),
-            (ColumnChoice::Git, _) | (_, Kind::Symlink { .. }) => String::new(),
+            (ColumnChoice::Git | ColumnChoice::Modified, _) | (_, Kind::Symlink { .. }) => {
+                String::new()
+            }
             (_, _) if subject.row.ghost => String::new(),
             (ColumnChoice::Lines, _) => scanned(|totals| format_lines(totals.lines)),
             (ColumnChoice::Size, Kind::File) => format_size(node.size()),
@@ -707,9 +737,9 @@ impl<'a> TreeView<'a> {
         };
 
         let style = if detail == ColumnChoice::Lines && self.is_long_file(node) {
-            Style::new().add_modifier(Modifier::BOLD)
+            self.quiet_style().add_modifier(Modifier::BOLD)
         } else {
-            Style::new().fg(self.shades.ink(Ink::Quiet))
+            self.quiet_style()
         };
         (text, style)
     }
@@ -926,6 +956,7 @@ mod tests {
         repo: RepoView,
         guards: Guards,
         marks: Marks,
+        cascades: Cascades,
     }
 
     impl Scene {
@@ -965,6 +996,7 @@ mod tests {
                     case: PathCase::Sensitive,
                 },
                 marks: Marks::default(),
+                cascades: Cascades::default(),
                 tree,
             }
         }
@@ -1069,6 +1101,8 @@ mod tests {
                     rows: &self.touches,
                     hidden_calls: HashSet::new(),
                 }),
+                ripples: true,
+                cascades: &self.cascades,
                 shades: Shades::default(),
                 cursor_ground: Ground::Band,
             }
@@ -1754,13 +1788,13 @@ mod tests {
         });
 
         assert_eq!(drawn.look(".env", ".env"), (text, Modifier::ITALIC));
-        assert_eq!(drawn.ground(".env"), Color::Rgb(0x17, 0x19, 0x1a));
+        assert_eq!(drawn.ground(".env"), Color::Rgb(0x1c, 0x1d, 0x1f));
     }
 
     #[test]
     fn the_cursor_out_of_focus_is_neither_bold_nor_forward() {
         let scene = Scene::new();
-        let on_hover = Color::Rgb(0xaf, 0xaf, 0xac);
+        let on_hover = Color::Rgb(0xb3, 0xb4, 0xb0);
 
         let drawn = scene.draw(34, |view| TreeView {
             cursor: scene.index("LICENSE"),
@@ -1811,7 +1845,7 @@ mod tests {
     #[test]
     fn a_marked_row_is_checked_and_lies_a_step_up_from_where_it_would() {
         let scene = marked(Scene::new(), "v");
-        let (hover, band) = (Color::Rgb(0x17, 0x19, 0x1a), Color::Rgb(0x23, 0x24, 0x26));
+        let (hover, band) = (Color::Rgb(0x1c, 0x1d, 0x1f), Color::Rgb(0x23, 0x24, 0x26));
         let docs = scene.index("docs");
         let draw = |cursor, hovered, cursor_ground| {
             scene.draw(34, |view| TreeView {
@@ -2028,9 +2062,50 @@ mod tests {
     }
 
     #[test]
-    fn a_long_files_line_count_is_bold() {
+    fn a_running_calls_seconds_take_the_place_of_the_age() {
+        let running = Scene::new().after(&[
+            started("LICENSE", ActivityKind::Read),
+            started("docs/guide.md", ActivityKind::Write),
+        ]);
+        let ended =
+            Scene::new().after(&short_call("LICENSE", ActivityKind::Read, Phase::Succeeded));
+        for (scene, path, ms, said, colour) in [
+            (&running, "LICENSE", 14_000, "14s", theme::WORKING),
+            (&running, "LICENSE", 75_000, "1m", theme::WORKING),
+            (&running, "docs", 14_000, "14s", theme::WORKING),
+            (&ended, "LICENSE", 14_000, "6d", Color::DarkGray),
+        ] {
+            let pointed_at = scene.draw(34, |view| TreeView {
+                now: after_ms(ms),
+                hovered: Some(scene.index(path)),
+                ..view
+            });
+            let in_its_column = scene.draw(34, |view| TreeView {
+                now: after_ms(ms),
+                columns: vec![ColumnChoice::Modified],
+                ..view
+            });
+            let without_ripples = scene.draw(34, |view| TreeView {
+                now: after_ms(ms),
+                columns: vec![ColumnChoice::Modified],
+                ripples: false,
+                ..view
+            });
+
+            for drawn in [pointed_at, in_its_column, without_ripples] {
+                assert!(
+                    drawn.text(path).ends_with(&format!(" {said}")),
+                    "{path} at {ms} ms"
+                );
+                assert_eq!(drawn.colour(path, said), colour, "{path} at {ms} ms");
+            }
+        }
+    }
+
+    #[test]
+    fn a_long_files_line_count_is_bold_and_quiet() {
         let scene = scanned();
-        let bold = (Color::Reset, Modifier::BOLD);
+        let bold = (Color::DarkGray, Modifier::BOLD);
         let quiet = (Color::DarkGray, Modifier::empty());
 
         for (limit, path, lines, look) in [

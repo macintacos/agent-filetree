@@ -84,8 +84,8 @@ Ask: "Use a subagent to read README.md and src/main.rs and summarise them." Look
 ## An agent search
 
 1. Ask: "Use your grep tool to search the src folder for println." Look for: the `src` row
-   rippling cyan while the search runs, then src/main.rs rippling, and a feed line reading
-   `src +1` after the search glyph.
+   rippling cyan while the search runs, then src/main.rs rippling, or `src` again if it is
+   closed, which it stays; and a feed line reading `src +1` after the search glyph.
 2. Ask: "Use your glob tool to find every Markdown file in the repo." Look for: no row
    rippling until the search ends, a `glob` feed line while it runs, then README.md
    rippling and the feed line reading `README.md`; `<CR>` on it reveals README.md.
@@ -127,6 +127,7 @@ Ask: "Commit everything with the message 'Scratch changes', then push in a separ
 command." Look for:
 
 - a feed line reading `Scratch changes` after the commit glyph, then one for the push;
+- the committed files' names rippling one after another from the top of the tree down;
 - in the companion, `<C-w>j`, `k` up to the commit's line, then `<Space>` on it, opening
   inspect with the commit's SHA, when it started on your clock and how long it took,
   `<Esc>` closing it, and a second `<Esc>` handing the keys back to the tree;
@@ -251,9 +252,12 @@ command." Look for:
    its age at the right when nothing else is there. Click `src`. Look for: it opening, or
    closing. Drag over three rows. Look for: all three marked. Click the empty space below
    the rows. Look for: the marks gone.
-2. Right-click README.md. Look for: a menu under it that names each action's key. Press
+2. Press `I`, then ask the agent for an edit it needs your permission for, and wait ten
+   seconds before you allow it. Look for: the file's row counting those seconds in cyan
+   where its age was, then `now`.
+3. Right-click README.md. Look for: a menu under it that names each action's key. Press
    `<Esc>`.
-3. Rest the pointer on the top row. Look for: five toggles in the branch's place. Rest it
+4. Rest the pointer on the top row. Look for: five toggles in the branch's place. Rest it
    on the first. Look for: `sort: name → git og` in the row below. Move the pointer off.
    Look for: the branch back.
 

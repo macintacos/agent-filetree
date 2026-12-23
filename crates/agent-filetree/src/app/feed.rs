@@ -648,6 +648,7 @@ impl App {
             }
         }
         self.refresh_rows(self.tree.find(&path));
+        self.show_folder();
 
         Flow::Redraw
     }
@@ -1668,7 +1669,7 @@ pub(super) mod tests {
         let now = test_fs::now();
         let shades = app.shades();
         let [faint, rest] = [Ink::Faint, Ink::Rest].map(|ink| shades.ink(ink));
-        let hover = Color::Rgb(0x17, 0x19, 0x1a);
+        let hover = Color::Rgb(0x1c, 0x1d, 0x1f);
         let rule = |app: &mut App| drawn(app)[(0, RULE)].fg;
         assert_eq!(rule(&mut app), faint);
 

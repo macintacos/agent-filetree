@@ -130,7 +130,7 @@ command = "nvim"
 | `theme.glyphs` | `"nerd"` | `nerd` (Nerd Font icons), `plain` (Unicode symbols, for a terminal without a Nerd Font), `text` (ASCII), `auto` (`text` when `TERM` is `dumb` or `linux` or the locale isn't UTF-8, otherwise `nerd`) | `src/theme.rs` |
 | `theme.palette.<colour>` | your terminal's own colour | `#` and six hex digits; `<colour>` is one of the 16 names in [Palette overrides](#palette-overrides) | `src/theme.rs` |
 | `tree.columns` | all four | a list of the columns the tree may show: any of `size`, `lines`, `modified`, `git`; `git` covers the counts of added and deleted lines, the letter of a changed file without them, and the words `conflict`, `ignored` and `untracked`; the others start hidden until `I` shows them; without `modified` the row you point at doesn't show its age either; the order you list them in changes nothing; `[]` leaves only what the agent did, guards and marks | `src/app/columns.rs` |
-| `tree.long_file_lines` | `500` | a whole number above 0, or `"off"`; a file with more lines than the number shows its line count in bold, but a folder never does; it needs the `lines` column, which shows while `I` shows the details and the pane is at least 44 columns wide | `src/app/columns.rs` |
+| `tree.long_file_lines` | `500` | a whole number above 0, or `"off"`; a file with more lines than the number shows its line count in bold, in the same grey as the others, but a folder never does; it needs the `lines` column, which shows while `I` shows the details and the pane is at least 44 columns wide | `src/app/columns.rs` |
 | `tree.show_dotfiles` | `true` | `true`, `false` (the companion starts with every file and folder whose name starts with a dot hidden); `H` shows or hides them until the companion quits; hiding removes rows only, so a folder's size, counts and badge still cover what is hidden inside it | `src/app/columns.rs` |
 | `tree.ignore` | `[".git"]` | a list of file and folder names to hide, such as `[".git", "node_modules"]`; your list replaces the default, so `[]` shows `.git`; a name matches exactly, at any depth, with no wildcards, and can't be empty or hold a `/`; `H` doesn't show them; as with dotfiles, only the rows go | `src/app/columns.rs` |
 | `activity.kinds` | all six | a list of the kinds of call the feed and the tree show: any of `read`, `write`, `search`, `shell`, `git`, `other`, in any order; `[]` shows none; see [Activity kinds](#activity-kinds) | `src/app/activity.rs` |
@@ -446,15 +446,18 @@ created, red deleted, your text colour committed or pushed. A search, a shell co
 another call, or a call that failed or was denied, ripples cyan. A search ripples the
 folder it searches while it runs, and its feed line names that folder; a search of the
 root, or of a folder above it, ripples nothing until its found files light, and until then
-its feed line names the tool. The name is bold while the call runs, and one more pass
-hands it back to its resting colour when the colours differ. A closed folder ripples for a
-call on anything inside it. A row two calls touch at once ripples until the last ends. A
-call whose end never arrives stops after two minutes. A subagent's touches ripple too. The
-companion draws about 30 frames a second while a row ripples, and none otherwise.
-`[shimmer] enabled = false` stops the ripple.
+its feed line names the tool. A search opens no folder: what it found inside a closed one
+ripples that folder. The name is bold while the call runs, and one more pass hands it back
+to its resting colour when the colours differ. A closed folder ripples for a call on
+anything inside it. The files of one commit ripple from the top of the tree down, each 120
+ms after the one above, or sooner when that would take the last past 1.2 s. A row two
+calls touch at once ripples until the last ends. A call whose end never arrives stops
+after two minutes. A subagent's touches ripple too. The companion draws about 30 frames a
+second while a row ripples, and none otherwise. `[shimmer] enabled = false` stops the
+ripple; a row's running seconds still count.
 
 While [the cursor is the agent's](keys.md#following-the-agents-files), it goes to each
-file the agent touches, and a file touched in the last three seconds inside a closed
+file the agent reads or changes, and one touched in the last three seconds inside a closed
 folder is revealed, with the shimmer on or off, unless the tree hides its name or
 [`activity.kinds`](#activity-kinds) leaves out the call.
 

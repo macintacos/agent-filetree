@@ -593,7 +593,7 @@ mod tests {
         let mut app = after([]);
         app.set_shades(van_helsing_shades());
         drawn(&mut app, 34, 0);
-        let (hover, band) = (Color::Rgb(0x17, 0x19, 0x1a), Color::Rgb(0x23, 0x24, 0x26));
+        let (hover, band) = (Color::Rgb(0x1c, 0x1d, 0x1f), Color::Rgb(0x23, 0x24, 0x26));
 
         for (kind, ground) in [
             (MouseEventKind::Moved, hover),
