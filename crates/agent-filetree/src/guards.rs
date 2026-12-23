@@ -120,6 +120,15 @@ pub fn guard_dir(state_home: &Path) -> PathBuf {
     state_home.join(GUARD_SUBDIR)
 }
 
+/// Whether the guard directory holds a file, or can't be read to tell.
+#[must_use]
+pub fn has_files(state_home: &Path) -> bool {
+    match fs::read_dir(guard_dir(state_home)) {
+        Ok(mut files) => files.next().is_some(),
+        Err(error) => error.kind() != io::ErrorKind::NotFound,
+    }
+}
+
 /// `<state_home>/agent-filetree/guards/<repo_key(worktree_root)>.json`.
 #[must_use]
 pub fn guard_file(state_home: &Path, worktree_root: &str) -> PathBuf {

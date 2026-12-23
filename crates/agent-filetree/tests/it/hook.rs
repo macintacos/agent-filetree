@@ -6,6 +6,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use agent_filetree::claude::hook::{Env, Payload, activities, handle};
 use agent_filetree::claude::{SessionId, session_file, sessions_dir};
+use agent_filetree::git_status::GitRunner;
 use agent_filetree_core::{Activity, Badge, GitAction, Phase};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -105,6 +106,39 @@ fn env(state_home: &Path, now: SystemTime) -> Env<'_> {
         now,
         git: agent_filetree::commits::run_git,
     }
+}
+
+#[test]
+fn an_edit_asks_git_nothing_until_a_guard_file_exists() {
+    let state = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let guard_dir = agent_filetree::guards::guard_dir(state.path());
+    let decision_on = |file: &Path, git| {
+        let payload = json!({
+            "hook_event_name": "PreToolUse",
+            "session_id": "s1",
+            "cwd": project.path(),
+            "tool_name": "Edit",
+            "tool_use_id": "t1",
+            "tool_input": { "file_path": file },
+        });
+        let env = Env {
+            git,
+            ..env(state.path(), SystemTime::now())
+        };
+        handle(&serde_json::to_vec(&payload).unwrap(), &env).stdout
+    };
+    let unasked: GitRunner = |_, args| panic!("git {args:?}");
+
+    assert_eq!(decision_on(Path::new("/usr/a"), unasked), None);
+    let denied = decision_on(&guard_dir.join("probe.json"), unasked).unwrap();
+    assert!(denied.contains("guard directory"), "{denied}");
+
+    let guards_of_root = agent_filetree::guards::guard_file(state.path(), "/");
+    fs::create_dir_all(&guard_dir).unwrap();
+    fs::write(guards_of_root, r#"{"version":1,"paths":["usr"]}"#).unwrap();
+    let denied = decision_on(Path::new("/usr/a"), |_, _| Ok(b"/\n".to_vec())).unwrap();
+    assert!(denied.contains("is guarded"), "{denied}");
 }
 
 #[test]

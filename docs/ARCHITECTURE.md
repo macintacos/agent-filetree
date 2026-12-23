@@ -1308,8 +1308,9 @@ holding anything but ASCII letters, digits, `-` and `_` fails the payload parse 
 nothing. The hook that creates a session file deletes the session files beside it
 untouched for seven days. Mapping before writing keeps file contents and command output
 off disk. Recording runs no `git`; only the guard gate runs
-`git rev-parse --show-toplevel`, to find the worktree root. The Claude Code follower,
-`claude::follower`, reads these files and resolves commits, as the OpenCode adapter does.
+`git rev-parse --show-toplevel`, to find the worktree root, and only once a guard file
+exists. The Claude Code follower, `claude::follower`, reads these files and resolves
+commits, as the OpenCode adapter does.
 
 Before recording, `claude::hook::handle` asks the event's gates for a decision. Gates
 register as handlers do: an event module exports a `GATES` slice. A gate may read the file
