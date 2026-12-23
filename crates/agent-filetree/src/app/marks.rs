@@ -64,13 +64,13 @@ pub(super) fn perform(app: &mut App, action: &Action, count: Option<NonZeroUsize
 /// The marked paths, at most `MAX_MARKS`, and the range `J`, `K` and Shift-click extend.
 // ponytail: marks of deleted paths stay until cleared; pruning them in App::apply_changes
 // needs an Fs stat, since Tree::find sees only loaded nodes.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Marks {
     paths: BTreeSet<PathBuf>,
     range: Option<Range>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Range {
     anchor: PathBuf,
     /// The marks from before the range started, which it adds to.

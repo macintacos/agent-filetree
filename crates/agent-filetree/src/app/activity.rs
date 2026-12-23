@@ -9,6 +9,7 @@ use agent_filetree_core::{Badge, FeedLine, FileBadge, Kind, Touch};
 use serde::Deserialize;
 
 use super::App;
+use super::shimmer::in_root;
 
 /// `[activity]`: which kinds of call the feed and the tree show.
 #[derive(Debug, Deserialize, PartialEq, Eq)]
@@ -66,6 +67,13 @@ impl ShownTouches<'_> {
             .get(path)
             .into_iter()
             .flatten()
+            .filter(|touch| self.shows(touch))
+    }
+
+    /// The touches shown on `folder` and on every path below it.
+    pub fn within(&self, folder: &Path) -> impl Iterator<Item = &Touch> {
+        in_root(self.rows, folder)
+            .flat_map(|(_, row)| row)
             .filter(|touch| self.shows(touch))
     }
 

@@ -431,9 +431,9 @@ impl App {
 }
 
 /// The `touches` under `root`, which sort together.
-fn in_root<'a>(
+pub(super) fn in_root<'a>(
     touches: &'a BTreeMap<PathBuf, Vec<Touch>>,
-    root: &'a Path,
+    root: &Path,
 ) -> impl Iterator<Item = (&'a PathBuf, &'a Vec<Touch>)> {
     touches
         .range::<Path, _>((Bound::Included(root), Bound::Unbounded))

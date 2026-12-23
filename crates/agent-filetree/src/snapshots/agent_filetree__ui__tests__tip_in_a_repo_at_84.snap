@@ -2,8 +2,8 @@
 source: crates/agent-filetree/src/ui.rs
 expression: "render_sized(&mut app, width, 5).backend()"
 ---
-"agent-filetree  N - a p F I                                                         "
+"agent-filetree  N - a p F i                                                         "
 "                    close folders the agent opened (zA)                             "
-"+ .git                                                                   5m         "
+"+ .git                                                5m                            "
 "-- Activity ------------------------------------------------------------------------"
 "?                                                                                   "

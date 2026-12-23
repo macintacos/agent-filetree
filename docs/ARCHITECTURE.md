@@ -284,7 +284,7 @@ user level, in the global `opencode.json` or `opencode.jsonc`, where
 The companion sets guards from the tree: `crates/agent-filetree/src/guards.rs` opens a
 tree root's guard file, keyed by the worktree root as the plugin keys it, and toggles
 entries with `write_atomic`; § Companion covers how the toggle runs. A denied Activity
-flashes its row.
+ripples its row red.
 
 `crates/agent-filetree/src/guards/paths.rs` and `guards/decide.rs` are the Rust port of
 `paths.ts` and `decide.ts` that the Claude Code hook uses (§ Claude Code hook), and the
@@ -450,39 +450,48 @@ lines. No scan is queued when `[tree] columns` lists neither `size` nor `lines`.
 the exact names in `[tree] ignore`. `Tree` holds it and applies it where it flattens the
 rows, ghost rows included. Hidden nodes stay loaded, so changing the filter lists no
 folder and keeps folds, and a hidden file on disk is never taken for a deleted one. Folder
-totals, git statuses and the touched glyph still count what is hidden. `Tree::reveal`
-returns no row for a hidden path and opens no folder on the way to it. `App::new` sets the
-filter from the config, and `App::re_root` copies it to the new tree, as it does the sort
-order. `src/app/hidden.rs` binds `H`, which shows or hides dotfiles and runs the active
-name search again. When a key asks for a hidden path, its `App::note_hidden` makes the
-footer say that the path's name is hidden.
+totals, git statuses and folder badges still count what is hidden. `Tree::reveal` returns
+no row for a hidden path and opens no folder on the way to it. `App::new` sets the filter
+from the config, and `App::re_root` copies it to the new tree, as it does the sort order.
+`src/app/hidden.rs` binds `H`, which shows or hides dotfiles and runs the active name
+search again. When a key asks for a hidden path, its `App::note_hidden` makes the footer
+say that the path's name is hidden.
 
 The theme tokens live in the library's `src/theme.rs`: the palette, the glyph sets, a
-glyph per activity kind, the badge glyphs, a colour per badge, the touched glyph and the
-ghost row's styles. Every view draws its colours and glyphs from them. The same file's
-`[theme]` config section picks the glyph set with `glyphs`, and `GlyphSet::detect` runs
-only for `auto`. The section's `[theme.palette]` table becomes `SlotOverrides`, a colour
-per overridden ANSI slot, which applies in two steps that share the slot as their key:
-`App::shades_for` builds the shades with the overridden slots replaced, and `ui::draw`
-ends by redrawing every cell drawn in an overridden slot. `Shades`, also there, works out
-from the terminal's own colours each `Ground` a row can lie on and each `Ink`, a grey
-between background and text, on every ground. `App` holds it, and `ground::lay` in
-`src/ui/ground.rs` draws every view's cursor row and hover with it. When the terminal
-doesn't report its colours, the cursor row is reverse video and a hovered row is
-underlined. The cursor's ground is fainter while the pane is out of focus. The tree view,
-`src/ui/tree_view.rs`, draws only the rows on screen, so a large tree scrolls at the same
-cost as a small one.
+glyph per activity kind, the badge glyphs and a colour per badge. Every view draws its
+colours and glyphs from them. The same file's `[theme]` config section picks the glyph set
+with `glyphs`, and `GlyphSet::detect` runs only for `auto`. The section's
+`[theme.palette]` table becomes `SlotOverrides`, a colour per overridden ANSI slot, which
+applies in two steps that share the slot as their key: `App::shades_for` builds the shades
+with the overridden slots replaced, and `ui::draw` ends by redrawing every cell drawn in
+an overridden slot. `Shades`, also there, works out from the terminal's own colours each
+`Ground` a row can lie on and each `Ink`, a grey between background and text, on every
+ground. `App` holds it, and `ground::lay` in `src/ui/ground.rs` draws every view's cursor
+row and hover with it; `ground::tint` does the same for a tree row and leaves its weight
+alone. When the terminal doesn't report its colours, the cursor row is reverse video and a
+hovered row is underlined. The cursor's ground is fainter while the pane is out of focus.
+The tree view, `src/ui/tree_view.rs`, draws only the rows on screen, so a large tree
+scrolls at the same cost as a small one.
+
+The tree view draws a hue only for what the agent did, and an `Ink` for the rest. For each
+row on screen it gathers a `Subject`, the row with its badge, guard coverage, denial and
+whether the user points at it, and decides from that the icon, the name's style and the
+facts at the right end. Two pure modules share the width out: `ui/tree_view/right_end.rs`
+keeps the most important facts that fit beside a whole name, and `ui/tree_view/name.rs`
+cuts the middle out of a name too long for the row and maps a search match through the
+cut.
 
 `ui::draw` hands the tree view the shown family's badges that `[activity] kinds` shows
-(`App::shown_badges`), and the view adds a rightmost Badge column and draws a badged row's
-icon and name in its badge's colour. A collapsed folder with a badge below it shows the
-touched glyph. `App::refresh_rows` builds its rows with `Tree::rows_with_ghosts`, which
-adds a ghost row, a file node outside its folder's children, for each file the shown
-family deleted that its shown folder no longer lists, unless `[activity] kinds` hides its
-badge; the ghost keeps the file's badge through the agent's commit and push. Ghost rows
-trail their folder's listed rows, by name; the tree view draws their names red and struck
-through. Focus switches and folded Activity refresh the rows, so badges and ghosts swap
-with the shown family and come back with it until the store evicts the family.
+(`App::shown_badges`), with its denied files and `Family::turn_start`, which tells this
+turn's changes, lit in their badge's colour, from earlier ones. A closed folder takes its
+badge from the files below it. `App::refresh_rows` builds its rows with
+`Tree::rows_with_ghosts`, which adds a ghost row, a file node outside its folder's
+children, for each file the shown family deleted that its shown folder no longer lists,
+unless `[activity] kinds` hides its badge; the ghost keeps the file's badge through the
+agent's commit and push. Ghost rows trail their folder's listed rows, by name; the tree
+view strikes their names through. Focus switches and folded Activity refresh the rows, so
+badges and ghosts swap with the shown family and come back with it until the store evicts
+the family.
 
 `src/app/shimmer.rs` owns the live activity. The event loop calls `App::advance(now)`
 before every frame, which reveals each file the shown family touched within `FOLLOW_FOR`
@@ -509,13 +518,14 @@ is listed. A read badge shows under `read`, and an edited, created or deleted ba
 `write`. A committed or pushed badge shows under `write` or `git`, because a committed
 file was usually written first. A shell command that writes a file therefore shows under
 `shell` or `git` from its start, and under `write` once it ends. `App::shown_touches`
-returns `ShownTouches`, a borrowed view of the family's touches that finds a touch's feed
-line by call id and skips the touch when that line is hidden, so a hidden call neither
-ripples, opens folders nor scrolls the tree. A touch whose line has left the feed still
-shows, because only the line says what kind of call it was. A badge outlives its call's
-line, so `App::shown_badges` goes by the badge alone. Auto-collapse's timing, the branch
-row, the footer's count of files written outside the project, the `go` palette, following
-the agent's directory and a denied edit's flash read the unfiltered activity.
+returns `ShownTouches`, a borrowed view of the family's touches, on one path or on all
+those within a folder, that finds a touch's feed line by call id and skips the touch when
+that line is hidden, so a hidden call neither ripples, opens folders nor scrolls the tree.
+A touch whose line has left the feed still shows, because only the line says what kind of
+call it was. A badge outlives its call's line, so `App::shown_badges` goes by the badge
+alone. Auto-collapse's timing, the branch row, the footer's count of files written outside
+the project, the `go` palette, following the agent's directory and a denied edit's flash
+read the unfiltered activity.
 
 `src/app/prompted.rs` reveals the files a prompt named. `src/mentions.rs`, in the library,
 finds them for both adapters: only the file system knows where the path ends in
@@ -542,14 +552,12 @@ feature's `keymap::Action` constants. `Config::finish` rejects any table no feat
 and any bad key or value exits 1, naming the file and line. The keys are listed in
 [config.md](config.md).
 
-`src/app/columns.rs` owns the `[tree]` section. `App::columns` is what the tree view
-offers besides badges: the columns `[tree] columns` allows, without size, lines and
-modified while `I` hides them. `offered` in `src/ui/tree_view.rs` adds the badge column
-while a family shows. It draws `git` as two columns: the status, only in a repo, and the
-`+n -n` counts, only when a file has some. The tree view then drops the columns that don't
-fit the pane's width. `App::long_file_lines` returns the `long_file_lines` limit, or
-`None` for `"off"`. The tree view draws a file's line count in red when it is over that
-limit.
+`src/app/columns.rs` owns the `[tree]` section. `App::columns` is what the tree view may
+draw: the columns `[tree] columns` allows, without size, lines and modified until `I`
+shows them. `git` stands for the counts and words git gives a row's right end. The three
+details line up at the right, each from the pane width `Columns::new` in
+`src/ui/tree_view.rs` sets. `App::long_file_lines` returns the `long_file_lines` limit, or
+`None` for `"off"`, and the tree view draws a file's line count over it in bold.
 
 `app::actions()` collects each feature module's `ACTIONS` for `Keymap::load`.
 `Keymap::press` matches each key against `App`'s pending keys and count, and fires an
@@ -737,8 +745,8 @@ raised request at the top of each turn. In a repo, `ui::draw` shows a branch row
 title row (the branch or detached short commit, `⇡N ⇣N` ahead and behind, `· N changed`,
 and the shown family's newest git or gh call, such as `· committed 16m ago`, left out
 whole when the row is too narrow) and, when `[tree] columns` lists `git`, the tree view
-adds a Git column and a Diff column of `+added -deleted`. Outside a repo the row and both
-columns hide.
+ends a changed file's row, and a closed folder's, with its line counts. Outside a repo
+both hide.
 
 `src/app/git.rs` also owns the `[branch_row]` section. `App::shown_upstream` returns the
 upstream's name when the `upstream` key is on, and `ui::draw` draws it after the branch.

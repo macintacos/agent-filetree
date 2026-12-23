@@ -375,25 +375,28 @@ fn the_cursor_band_follows_a_theme_switch_on_focus() {
 
 #[test]
 fn a_palette_override_shows_on_the_cursor_row() {
-    let config_home = config_home("[theme.palette]\nbright_black = \"#f0e0d0\"\n");
+    let config_home = config_home("[theme.palette]\ncyan = \"#f0e0d0\"\n");
     let config_home = config_home.path().to_str().unwrap();
 
     let mut companion = start_in_van_helsing(&[("XDG_CONFIG_HOME", config_home)]);
 
-    // The cursor row's column text, on the band.
+    // The keys on the `?` palette's cursor row, on the band.
+    companion.press(b"?");
     companion.wait_for("38;2;240;224;208;48;2;35;36;38");
 }
 
 #[test]
 fn a_palette_override_survives_a_theme_switch() {
-    let config_home = config_home("[theme.palette]\nbright_black = \"#102030\"\n");
+    let config_home = config_home("[theme.palette]\ncyan = \"#102030\"\n");
     let config_home = config_home.path().to_str().unwrap();
     let mut companion = start_in_van_helsing(&[("XDG_CONFIG_HOME", config_home)]);
 
     gain_focus(&mut companion);
     companion.press(alucard_replies().as_bytes());
 
-    // The cursor row's column text, on Alucard's band.
+    // The keys on the `?` palette's cursor row, on Alucard's band.
+    companion.wait_for("48;2;225;224;221");
+    companion.press(b"?");
     companion.wait_for("38;2;16;32;48;48;2;225;224;221");
 }
 
@@ -512,7 +515,7 @@ fn config_home(text: &str) -> TempDir {
 }
 
 /// The Nerd Font set's closed folder.
-const NERD_FOLDER: &str = "\u{e5ff}";
+const NERD_FOLDER: &str = "\u{eab6}";
 /// The Plain set's closed folder.
 const PLAIN_FOLDER: &str = "\u{25b8}";
 
@@ -616,9 +619,8 @@ fn the_configured_diff_groups_reach_the_diff() {
             ("GIT_PAGER", "sed -n 1p"),
         ],
     );
-    // `.git` sorts first, so `src` is the row below the cursor.
     companion.wait_for("src");
-    companion.press(b"jd");
+    companion.press(b"d");
 
     companion.wait_for("b/src/main.rs");
 }
@@ -701,6 +703,8 @@ fn exits_cleanly_when_its_parent_dies() {
 #[test]
 fn stays_quiet_while_idle() {
     let mut companion = Companion::start(&[], &[]);
+    companion.wait_for_first_frame();
+    companion.press(b"I");
     companion.wait_for("3.0k");
     // The root file's scan has nothing on screen to wait for.
     thread::sleep(Duration::from_millis(500));
@@ -789,14 +793,11 @@ fn a_toggles_tip_shows_under_the_pointer_and_clears_on_focus_loss() {
 /// The 1-based row and column of the last cursor move written before `word` first appears.
 fn cursor_before(output: &str, word: &str) -> (u16, u16) {
     let before = &output[..output.find(word).expect("word should be drawn")];
-    let start = before
-        .rfind("\x1b[")
-        .expect("a cursor move precedes the word")
-        + 2;
-    let (row, column) = before[start..]
-        .strip_suffix('H')
-        .and_then(|position| position.split_once(';'))
-        .expect("the escape before the word should be a cursor move");
+    let (row, column) = before
+        .split("\x1b[")
+        .filter_map(|escape| escape.split_once('H')?.0.split_once(';'))
+        .last()
+        .expect("a cursor move precedes the word");
 
     (row.parse().unwrap(), column.parse().unwrap())
 }
@@ -804,6 +805,8 @@ fn cursor_before(output: &str, word: &str) -> (u16, u16) {
 #[test]
 fn a_folders_scan_fills_in_its_line_count() {
     let mut companion = Companion::start(&[], &[]);
+    companion.wait_for_first_frame();
+    companion.press(b"I");
     companion.wait_for("3.0k");
     companion.press(b"q");
     assert!(companion.wait_for_exit(LIMIT).success());

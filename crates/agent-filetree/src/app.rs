@@ -38,6 +38,7 @@ pub use columns::{ColumnChoice, TreeSection};
 pub use feed::{FEED_ONLY, Feed};
 pub use git::{BranchRowSection, RepoView};
 pub use grep::Grep;
+pub use guard::FLASH;
 pub use help::{Entry, FooterSection, Help};
 pub use inspect::{DiffBody, InspectDiff};
 pub use jump::{Jump, Offer};
@@ -249,7 +250,7 @@ impl App {
             guard_toggle: None,
             attached_by_session: HashMap::new(),
             flash: Vec::new(),
-            details_shown: true,
+            details_shown: false,
             quit_by_user: false,
         }
     }
@@ -786,16 +787,12 @@ mod tests {
         Event::Key(KeyEvent::new(code, modifiers))
     }
 
-    fn sections(text: &str) -> Sections {
-        crate::load_config(text).unwrap()
-    }
-
     pub(super) fn app_with_config(text: &str) -> App {
-        App::new(test_fs::fixture(), GlyphSet::Nerd, sections(text))
+        App::new(test_fs::fixture(), GlyphSet::Nerd, test_fs::sections(text))
     }
 
     pub(super) fn app_with_tree(tree: Tree) -> App {
-        App::new(tree, GlyphSet::Nerd, sections(""))
+        App::new(tree, GlyphSet::Nerd, test_fs::sections(""))
     }
 
     pub(super) fn app() -> App {
@@ -829,7 +826,7 @@ mod tests {
     /// root-relative path, the offset, the visible row count, whether help and the preview
     /// show, whether the diff view shows, and which region is active, the search, the launch
     /// a key asked for, the mark count, queued paste and notice when there are any, the feed's
-    /// state when it isn't the default, and whether the details are hidden.
+    /// state when it isn't the default, and whether the details show.
     pub(super) fn summary(app: &App, flow: &Flow) -> String {
         let root = app.root().file_name().unwrap().to_string_lossy();
         let path = app.rows().get(app.cursor()).map_or_default(|row| {
@@ -876,8 +873,8 @@ mod tests {
         if app.feed_filter().hides_outside {
             out.push_str(" outside=hidden");
         }
-        if !app.are_details_shown() {
-            out.push_str(" details=hidden");
+        if app.are_details_shown() {
+            out.push_str(" details=shown");
         }
 
         out
@@ -1334,7 +1331,7 @@ mod tests {
             "toggle_details",
             "",
             "I",
-            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 details=hidden",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 details=shown",
         ),
         (
             "toggle_dotfiles",
@@ -1539,7 +1536,7 @@ mod tests {
             ..MemFs::default()
         };
         let tree = Tree::new(Path::new("/"), SortOrder::default(), &fs).unwrap();
-        let mut app = App::new(tree, GlyphSet::Nerd, sections(""));
+        let mut app = App::new(tree, GlyphSet::Nerd, test_fs::sections(""));
 
         feed(&mut app, "-", &fs);
 

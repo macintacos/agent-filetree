@@ -62,6 +62,7 @@ pub const USER_VISIBLE: &[Surface] = &[
         name: "what the badges, the feed and the cursor row show",
         globs: &[
             "crates/agent-filetree/src/ui/tree_view.rs",
+            "crates/agent-filetree/src/ui/tree_view/*.rs",
             "crates/agent-filetree/src/ui/feed.rs",
             "crates/agent-filetree/src/ui/inspect.rs",
             "crates/agent-filetree/src/ui/lanes.rs",

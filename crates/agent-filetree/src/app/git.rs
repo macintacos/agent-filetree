@@ -9,7 +9,6 @@ use agent_filetree::git_status::{Branch, GitRead, LineCounts};
 use serde::Deserialize;
 
 use super::{App, Flow};
-use crate::ui::diff_line;
 
 /// `[branch_row]`: whether the branch row names the branch's upstream.
 #[derive(Debug, Default, Deserialize, PartialEq, Eq)]
@@ -26,22 +25,15 @@ impl Section for BranchRowSection {
 #[derive(Debug, PartialEq, Eq)]
 pub struct RepoView {
     pub branch: Branch,
-    /// Root-relative line counts of changed files.
+    /// Root-relative line counts of changed files, and each folder's sum.
     pub line_counts: HashMap<PathBuf, LineCounts>,
-    /// The widest `+added -deleted` text; `None` when no file has counts.
-    pub diff_width: Option<u16>,
 }
 
 impl RepoView {
     pub fn new(branch: Branch, line_counts: HashMap<PathBuf, LineCounts>) -> Self {
-        let diff_width = line_counts
-            .values()
-            .map(|&counts| u16::try_from(diff_line(counts).width()).unwrap_or(u16::MAX))
-            .max();
         Self {
             branch,
             line_counts,
-            diff_width,
         }
     }
 }
@@ -221,26 +213,5 @@ mod tests {
 
         assert_eq!(status(&app, "README.md"), None);
         assert!(app.repo().is_none());
-    }
-
-    #[test]
-    fn the_diff_width_is_the_widest_files_counts() {
-        let branch = Branch {
-            head: Head::Branch("main".into()),
-            upstream: None,
-            ahead_behind: None,
-            dirty: 2,
-        };
-        let counts = |added, deleted| LineCounts { added, deleted };
-        let line_counts = HashMap::from([
-            (PathBuf::from("a"), counts(12, 3)),
-            (PathBuf::from("b"), counts(1, 0)),
-        ]);
-
-        assert_eq!(
-            RepoView::new(branch.clone(), line_counts).diff_width,
-            Some(6)
-        );
-        assert_eq!(RepoView::new(branch, HashMap::new()).diff_width, None);
     }
 }

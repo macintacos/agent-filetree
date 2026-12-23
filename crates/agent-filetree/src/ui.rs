@@ -14,7 +14,6 @@ mod toggles;
 mod tree_view;
 
 pub(crate) use feed::shown_paths;
-pub use tree_view::diff_line;
 
 use std::ffi::OsStr;
 use std::path::Path;
@@ -28,6 +27,7 @@ use agent_filetree::opencode::{ContextError, TESTED_VERSION};
 use agent_filetree::pane_paste::PasteError;
 use agent_filetree::preview::PreviewPosition;
 use agent_filetree::theme::{self, Glyphs, Ground, SlotOverrides};
+use agent_filetree_core::Family;
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -35,7 +35,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui_image::{FilterType, Resize, StatefulImage};
 
-use crate::app::{self, App, MAX_MARKS, Notice, Region};
+use crate::app::{self, App, ColumnChoice, MAX_MARKS, Notice, Region};
 use crate::ui::feed::{FeedCursor, FeedView, LineContext};
 use crate::ui::inspect::InspectView;
 use crate::ui::preview_view::PreviewView;
@@ -179,9 +179,10 @@ fn line_context(app: &App, now: SystemTime) -> LineContext<'_> {
     }
 }
 
-/// Draws the tree in `area`, with the shown family's badges and shimmer, the root's guard locks and
-/// any denied edit's flash.
+/// Draws the tree in `area`, with the shown family's badges, shimmer and denied edits, and the
+/// root's guard locks.
 fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
+    let family = app.shown_family();
     let badges = app.shown_badges();
 
     frame.render_widget(
@@ -197,7 +198,10 @@ fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
             marks: app.marks(),
             repo: app.repo(),
             badges: badges.as_deref(),
+            denied: family.map(|family| &family.denied),
+            turn_start: family.and_then(Family::turn_start),
             columns: app.columns(),
+            says_age: app.allows(ColumnChoice::Modified),
             long_file_lines: app.long_file_lines(),
             guards: app.guards(),
             flash: app.flashed(now),
@@ -737,7 +741,7 @@ mod tests {
     }
 
     pub(super) fn app_with_glyphs(tree: Tree, glyphs: GlyphSet, text: &str) -> App {
-        App::new(tree, glyphs, crate::load_config(text).unwrap())
+        App::new(tree, glyphs, test_fs::sections(text))
     }
 
     /// The grounds and inks on Van Helsing, a dark theme.
@@ -1462,19 +1466,19 @@ mod tests {
     }
 
     #[test]
-    fn i_hides_and_shows_the_details_columns() {
+    fn i_shows_and_hides_the_details_columns() {
         let mut app = app(test_fs::fixture());
         let shows_details = |row: &str| ["5.1K", "2y"].map(|detail| row.contains(detail));
 
-        let shown = readme_row(&mut app);
-        assert_eq!(shows_details(&shown), [true, true], "{shown:?}");
-
-        press(&mut app, "I");
         let hidden = readme_row(&mut app);
         assert_eq!(shows_details(&hidden), [false, false], "{hidden:?}");
 
         press(&mut app, "I");
-        assert_eq!(readme_row(&mut app), shown);
+        let shown = readme_row(&mut app);
+        assert_eq!(shows_details(&shown), [true, true], "{shown:?}");
+
+        press(&mut app, "I");
+        assert_eq!(readme_row(&mut app), hidden);
     }
 
     #[test]
@@ -1486,42 +1490,14 @@ mod tests {
         let shows_details = |row: &str| ["5.1K", "2y"].map(|detail| row.contains(detail));
 
         for (keys, expected) in [
-            ("", [true, false]),
-            ("I", [false, false]),
+            ("", [false, false]),
             ("I", [true, false]),
+            ("I", [false, false]),
         ] {
             press(&mut app, keys);
 
             let row = readme_row(&mut app);
             assert_eq!(shows_details(&row), expected, "after {keys:?}: {row:?}");
-        }
-    }
-
-    #[test]
-    fn a_file_over_the_long_limit_shows_its_lines_in_red() {
-        let muted = theme::MUTED.fg.unwrap();
-        let cases = [
-            ("long_file_lines = 99", "Cargo.toml", "100", Color::Red),
-            ("long_file_lines = 100", "Cargo.toml", "100", muted),
-            ("long_file_lines = \"off\"", "Cargo.toml", "100", muted),
-            ("", "Cargo.toml", "100", muted),
-            ("long_file_lines = 99", "- core", "1.2k", muted),
-            ("long_file_lines = 99", "lib.rs", ".", muted),
-            ("long_file_lines = 99", "ignored.log", "100", muted),
-        ];
-
-        for (setting, name, lines, colour) in cases {
-            let mut app = app_with_config(test_fs::fixture(), &format!("[tree]\n{setting}\n"));
-            let terminal = render_sized(&mut app, 80, 30);
-            let buffer = terminal.backend().buffer();
-            let text = |y, columns: std::ops::Range<u16>| -> String {
-                columns.map(|x| buffer[(x, y)].symbol()).collect()
-            };
-            let y = (0..30).find(|&y| text(y, 0..80).contains(name)).unwrap();
-
-            // The Lines column's five cells, before Modified's gap and four.
-            assert_eq!(text(y, 70..75).trim(), lines, "{name} with {setting:?}");
-            assert_eq!(buffer[(74, y)].fg, colour, "{name} with {setting:?}");
         }
     }
 
@@ -1544,7 +1520,7 @@ mod tests {
             }]),
         );
         let row = readme_row(&mut app);
-        assert!(row.ends_with('E'), "{row:?}");
+        assert!(row.starts_with('E'), "{row:?}");
 
         follow(&mut app, session(Some("ses_b")));
         follow(
@@ -1557,10 +1533,10 @@ mod tests {
                 ..test_fs::activity("call_2", Kind::Read, Phase::Succeeded)
             }]),
         );
-        assert!(readme_row(&mut app).ends_with('R'));
+        assert!(readme_row(&mut app).starts_with('R'));
 
         follow(&mut app, session(Some("ses_a")));
-        assert!(readme_row(&mut app).ends_with('E'));
+        assert!(readme_row(&mut app).starts_with('E'));
     }
 
     #[test]
@@ -1587,7 +1563,7 @@ mod tests {
             }
 
             let row = readme_row(&mut app);
-            assert_eq!(row.ends_with('E'), shown, "{config:?}: {row:?}");
+            assert_eq!(row.starts_with('E'), shown, "{config:?}: {row:?}");
             let has_ghost = app
                 .rows()
                 .iter()
@@ -1784,11 +1760,11 @@ mod tests {
         for (root, row) in [
             (
                 "/work/a-root-name-that-is-forty-cells-long-xxx",
-                "a-root-name-tha~  N + a p F I ",
+                "a-root-name-tha~  N + a p F i ",
             ),
             (
                 "/work/日本語のプロジェクト名前です",
-                "日 本 語 の プ ロ ジ  ~  N + a p F I ",
+                "日 本 語 の プ ロ ジ  ~  N + a p F i ",
             ),
         ] {
             let tree = Tree::new(Path::new(root), SortOrder::default(), &MemFs::default()).unwrap();
@@ -2004,7 +1980,8 @@ mod tests {
         let mut app = typed("");
         app.set_shades(van_helsing_shades());
         let cursor_row = |app: &mut App| {
-            let cell = render_at(app, 84).backend().buffer()[(0, 1)].clone();
+            // The first letter of the name, past its icon and a blank.
+            let cell = render_at(app, 84).backend().buffer()[(2, 1)].clone();
             (cell.bg, cell.modifier.contains(Modifier::BOLD))
         };
         let (hover, band) = (Color::Rgb(0x17, 0x19, 0x1a), Color::Rgb(0x23, 0x24, 0x26));

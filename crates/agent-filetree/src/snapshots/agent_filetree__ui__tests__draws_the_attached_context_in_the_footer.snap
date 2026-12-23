@@ -2,10 +2,10 @@
 source: crates/agent-filetree/src/ui.rs
 expression: terminal.backend()
 ---
-"w  N + a p F I                                  "
-". f000                             1B        now"
-". f001                             1B        now"
-". f002                             1B        now"
+"w  N + a p F i                                  "
+". f000                                       now"
+". f001                                          "
+". f002                                          "
 "                                                "
 "                                                "
 "-- Activity ------------------------------------"

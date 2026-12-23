@@ -2,12 +2,12 @@
 source: crates/agent-filetree/src/ui.rs
 expression: terminal.backend()
 ---
-"agent-filetree  N - a p F I                                     "
-"+ .git                                                      5m  "
-"- crates                                          .     .   2h  "
-"| - core                                        41K  1.2k   2h  "
-"| | * CLAUDE.md                                600B   100   1w  "
-"| | . lib.rs                                    41K     .   2h  "
+"agent-filetree  N - a p F i                                     "
+"+ .git                                                5m        "
+"- crates                                                        "
+"  - core                                                        "
+"    * CLAUDE.md                                                 "
+"    . lib.rs                                                    "
 "-- Activity ----------------------------------------------------"
 " 2m < read      README.md                                       "
 "                                                                "

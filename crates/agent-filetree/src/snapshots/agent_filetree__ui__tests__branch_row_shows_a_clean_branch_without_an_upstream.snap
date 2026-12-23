@@ -2,12 +2,12 @@
 source: crates/agent-filetree/src/ui.rs
 expression: "render_at(&mut app, 60).backend()"
 ---
-"agent-filetree  N - a p F I                                 "
+"agent-filetree  N - a p F i                                 "
 "git feature/x[2J                                            "
-"+ .git                                           5m         "
-"- crates                               .     .   2h         "
-"| - core                             41K  1.2k   2h         "
-"| | * CLAUDE.md                     600B   100   1w         "
+"+ .git                                                5m    "
+"- crates                                                    "
+"  - core                                                    "
+"    * CLAUDE.md                                             "
 "-- Activity ------------------------------------------------"
 "No activity yet                                             "
 "                                                            "

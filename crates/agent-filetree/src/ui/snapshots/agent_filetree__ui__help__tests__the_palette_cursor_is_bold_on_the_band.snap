@@ -5,7 +5,7 @@ expression: terminal.backend().buffer()
 Buffer {
     area: Rect { x: 0, y: 0, width: 60, height: 6 },
     content: [
-        "agent-filetree  N - a p F I                                 ",
+        "agent-filetree  N - a p F i                                 ",
         "/                                                           ",
         " k               move up                                Move",
         " gg              go to the first row                    Move",
@@ -18,6 +18,8 @@ Buffer {
         x: 21, y: 0, fg: Reset, bg: Reset, underline: Reset, modifier: NONE,
         x: 22, y: 0, fg: DarkGray, bg: Reset, underline: Reset, modifier: NONE,
         x: 23, y: 0, fg: Reset, bg: Reset, underline: Reset, modifier: NONE,
+        x: 26, y: 0, fg: DarkGray, bg: Reset, underline: Reset, modifier: NONE,
+        x: 27, y: 0, fg: Reset, bg: Reset, underline: Reset, modifier: NONE,
         x: 0, y: 2, fg: Rgb(248, 248, 242), bg: Rgb(35, 36, 38), underline: Reset, modifier: BOLD,
         x: 1, y: 2, fg: Rgb(128, 255, 234), bg: Rgb(35, 36, 38), underline: Reset, modifier: BOLD,
         x: 15, y: 2, fg: Rgb(248, 248, 242), bg: Rgb(35, 36, 38), underline: Reset, modifier: BOLD,

@@ -2,7 +2,7 @@
 source: crates/agent-filetree/src/ui/jump.rs
 expression: "render_sized(&mut app, 30, 12).backend()"
 ---
-"agent-filetree  ≡ ⊟ ⧖ ◫ ⬓ ▥   "
+"agent-filetree  ≡ ⊟ ⧖ ◫ ⬓ □   "
 "gr            named in replies"
 " · …src/app/references.rs:1234"
 "                              "

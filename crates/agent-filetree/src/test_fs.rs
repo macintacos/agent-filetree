@@ -10,6 +10,8 @@ use agent_filetree::follow::{Followed, SessionIds, Target};
 use agent_filetree::tree::{DirEntry, EntryKind, Fs, GitStatus, ScanDone, SortOrder, Totals, Tree};
 use agent_filetree_core::{Activity, Agent, Kind, Phase};
 
+use crate::app::Sections;
+
 /// Folders mapped to their listings, symlinks to their resolved target (`None` when broken), and
 /// files to their text. Unlisted folders list empty; any other path canonicalizes to itself and
 /// reads as a folder.
@@ -212,6 +214,16 @@ pub fn fixture_fs() -> MemFs {
         ]),
         ..MemFs::default()
     }
+}
+
+/// The settings `text` holds. Unless it says which names the tree hides, the tree hides none, so
+/// the fixture's `.git` keeps its row.
+pub fn sections(text: &str) -> Sections {
+    let mut sections = crate::load_config(text).unwrap();
+    if !text.contains("ignore") {
+        sections.tree.ignore.clear();
+    }
+    sections
 }
 
 /// A small repo with every symlink state, both instruction-file cases, an ignored and a

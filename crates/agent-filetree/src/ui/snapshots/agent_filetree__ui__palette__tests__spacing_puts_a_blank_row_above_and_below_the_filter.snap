@@ -2,7 +2,7 @@
 source: crates/agent-filetree/src/ui/palette.rs
 expression: terminal.backend()
 ---
-"agent-filetree  N - a p F I                                 "
+"agent-filetree  N - a p F i                                 "
 "                                                            "
 "/fold                                                       "
 "                                                            "

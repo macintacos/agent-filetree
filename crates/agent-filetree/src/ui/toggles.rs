@@ -157,8 +157,8 @@ mod tests {
             ("", Toggle::Preview, "show the preview (P)"),
             ("", Toggle::Feed, "hide the feed (F)"),
             ("F", Toggle::Feed, "show the feed (F)"),
-            ("", Toggle::Details, "hide size, lines and modified (I)"),
-            ("I", Toggle::Details, "show size, lines and modified (I)"),
+            ("", Toggle::Details, "show size, lines and modified (I)"),
+            ("I", Toggle::Details, "hide size, lines and modified (I)"),
         ] {
             let mut app = app_with_glyphs(test_fs::fixture(), GlyphSet::Plain, "");
             press(&mut app, keys);
@@ -186,22 +186,22 @@ mod tests {
             (
                 r#"["size", "lines", "modified", "git"]"#,
                 [
-                    ("hide size, lines and modified (I)", Color::Reset),
                     ("show size, lines and modified (I)", Color::DarkGray),
+                    ("hide size, lines and modified (I)", Color::Reset),
                 ],
             ),
             (
                 r#"["lines", "size"]"#,
                 [
-                    ("hide size and lines (I)", Color::Reset),
                     ("show size and lines (I)", Color::DarkGray),
+                    ("hide size and lines (I)", Color::Reset),
                 ],
             ),
             (
                 r#"["git", "modified"]"#,
                 [
-                    ("hide modified (I)", Color::Reset),
                     ("show modified (I)", Color::DarkGray),
+                    ("hide modified (I)", Color::Reset),
                 ],
             ),
             (
@@ -244,7 +244,7 @@ mod tests {
                     (t.auto_collapse.off, true),
                     (t.preview.off, true),
                     (t.feed.on, false),
-                    (t.details.on, false),
+                    (t.details.off, true),
                 ]
             }),
             ("ogzMzAPFI", |t| {
@@ -254,7 +254,7 @@ mod tests {
                     (t.auto_collapse.on, false),
                     (t.preview.on, false),
                     (t.feed.off, true),
-                    (t.details.off, true),
+                    (t.details.on, false),
                 ]
             }),
             ("om", |t| {
@@ -264,7 +264,7 @@ mod tests {
                     (t.auto_collapse.off, true),
                     (t.preview.off, true),
                     (t.feed.on, false),
-                    (t.details.on, false),
+                    (t.details.off, true),
                 ]
             }),
         ];

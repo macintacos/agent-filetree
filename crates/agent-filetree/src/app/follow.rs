@@ -320,9 +320,9 @@ mod tests {
 
         follow(&mut app, denied(path.clone(), at));
 
-        assert_eq!(app.flashed(start), [path.as_path()]);
+        assert_eq!(app.flashed(start), [(path.as_path(), Duration::ZERO)]);
         assert!(app.is_animating(start));
-        assert_eq!(app.flashed(start + FLASH), [] as [&Path; 0]);
+        assert_eq!(app.flashed(start + FLASH), []);
         assert!(!app.is_animating(start + FLASH));
         let feed = &app.store.family("ses_a").unwrap().feed;
         assert_eq!(
@@ -340,10 +340,7 @@ mod tests {
 
         follow(&mut app, denied(PathBuf::from("/elsewhere/a.rs"), at));
 
-        assert_eq!(
-            app.flashed(UNIX_EPOCH + Duration::from_millis(at)),
-            [] as [&Path; 0]
-        );
+        assert_eq!(app.flashed(UNIX_EPOCH + Duration::from_millis(at)), []);
     }
 
     #[test]
@@ -352,7 +349,7 @@ mod tests {
 
         follow(&mut app, denied(Path::new(ROOT).join("modified.rs"), 1_000));
 
-        assert_eq!(app.flashed(SystemTime::now()), [] as [&Path; 0]);
+        assert_eq!(app.flashed(SystemTime::now()), []);
     }
 
     #[test]
@@ -371,7 +368,7 @@ mod tests {
 
         follow(&mut app, Followed::Activity(batch));
 
-        assert_eq!(app.flashed(now), [] as [&Path; 0]);
+        assert_eq!(app.flashed(now), []);
     }
 
     #[test]
@@ -387,9 +384,15 @@ mod tests {
 
         assert_eq!(
             app.flashed(start + Duration::from_millis(1_500)),
-            [first.as_path(), second.as_path()]
+            [
+                (first.as_path(), Duration::from_millis(1_500)),
+                (second.as_path(), Duration::from_millis(500)),
+            ]
         );
-        assert_eq!(app.flashed(start + FLASH), [second.as_path()]);
+        assert_eq!(
+            app.flashed(start + FLASH),
+            [(second.as_path(), Duration::from_secs(1))]
+        );
     }
 
     #[test]
@@ -404,7 +407,10 @@ mod tests {
 
         assert_eq!(
             app.flashed(UNIX_EPOCH + Duration::from_millis(at)),
-            [Path::new(ROOT).join("crates/core").as_path()]
+            [(
+                Path::new(ROOT).join("crates/core").as_path(),
+                Duration::ZERO
+            )]
         );
     }
 
@@ -419,7 +425,7 @@ mod tests {
 
         assert_eq!(
             app.flashed(UNIX_EPOCH + Duration::from_millis(at)),
-            [gone.as_path()]
+            [(gone.as_path(), Duration::ZERO)]
         );
     }
 

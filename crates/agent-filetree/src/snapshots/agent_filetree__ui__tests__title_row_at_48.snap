@@ -2,7 +2,7 @@
 source: crates/agent-filetree/src/ui.rs
 expression: "render_sized(&mut app, width, 4).backend()"
 ---
-"agent-filetree  N - a p F I                     "
+"agent-filetree  N - a p F i                     "
 "+ .git                                        5m"
 "-- Activity ------------------------------------"
 "?                                               "
