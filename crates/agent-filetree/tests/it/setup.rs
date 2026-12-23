@@ -337,13 +337,13 @@ fn stops_when_there_is_no_agent_to_set_up() {
 
 #[test]
 fn warns_without_rex_and_carries_on() {
-    let without = Machine::with(&["opencode"]).setup("\n\n\n");
-    let with = Machine::with(&["opencode", "rex"]).setup("\n\n\n");
+    let without_rex = Machine::with(&["opencode"]).setup("\n\n\n");
+    let with_rex = Machine::with(&["opencode", "rex"]).setup("\n\n\n");
 
-    without.result.unwrap();
-    with.result.unwrap();
-    assert!(without.screen.contains("only inside Rex"));
-    assert!(!with.screen.contains("only inside Rex"));
+    without_rex.result.unwrap();
+    with_rex.result.unwrap();
+    assert!(without_rex.screen.contains("only inside Rex"));
+    assert!(!with_rex.screen.contains("only inside Rex"));
 }
 
 #[test]

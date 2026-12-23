@@ -122,8 +122,8 @@ impl Terminal<'_> {
             self.output.flush()?;
 
             let mut answer = String::new();
-            let read = self.input.read_line(&mut answer)?;
-            anyhow::ensure!(read > 0, "the input ended early, so nothing changed");
+            let bytes_read = self.input.read_line(&mut answer)?;
+            anyhow::ensure!(bytes_read > 0, "the input ended early, so nothing changed");
 
             match answer.trim().to_lowercase().as_str() {
                 "" => return Ok(default == DefaultAnswer::Yes),
@@ -186,19 +186,19 @@ pub fn run(env: &Env, command: RunCommand, terminal: &mut Terminal) -> anyhow::R
     };
 
     writeln!(terminal.output)?;
-    let mut next = Vec::new();
+    let mut next_steps = Vec::new();
     for plugin in &opencode {
-        next.extend(failures.keep(OPENCODE, plugin.apply(auto_open, terminal.output)));
+        next_steps.extend(failures.keep(OPENCODE, plugin.apply(auto_open, terminal.output)));
     }
     if let Some(plugin) = claude {
         let install = claude::Install { version, auto_open };
         let applied = plugin.apply(install, command, terminal.output);
-        next.extend(failures.keep(CLAUDE_CODE, applied));
+        next_steps.extend(failures.keep(CLAUDE_CODE, applied));
     }
 
     // A failed half may have changed something, so only its error can say what.
-    if failures.0.is_empty() || !next.is_empty() {
-        report_next(&next, terminal.output)?;
+    if failures.0.is_empty() || !next_steps.is_empty() {
+        report_next(&next_steps, terminal.output)?;
     }
     anyhow::ensure!(failures.0.is_empty(), failures.0.join("\n"));
 

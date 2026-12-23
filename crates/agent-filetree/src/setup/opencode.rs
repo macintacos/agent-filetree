@@ -213,8 +213,8 @@ fn register(text: &str, dir: &str, spec: &str, auto_open: AutoOpen) -> anyhow::R
     let spec_value = CstInputValue::from(spec);
 
     match find(&plugins, dir)? {
-        Some((name, _)) => {
-            name.replace_with(spec_value);
+        Some((package_literal, _)) => {
+            package_literal.replace_with(spec_value);
         }
         None if auto_open == AutoOpen::On => {
             plugins.append(json!({ "package": spec, "options": { "autoOpen": true } }));
@@ -253,14 +253,14 @@ fn find(plugins: &CstArray, dir: &str) -> anyhow::Result<Option<(CstStringLit, S
 /// The package an entry of `plugins` names, as the file holds it and decoded. The entry is a
 /// string or an object.
 fn package(entry: CstNode) -> Option<(CstStringLit, String)> {
-    let name = match entry.as_object() {
+    let package_literal = match entry.as_object() {
         Some(object) => object.get("package")?.value()?,
         None => entry,
     }
     .as_string_lit()?;
-    let decoded = name.decoded_value().ok()?;
+    let decoded = package_literal.decoded_value().ok()?;
 
-    Some((name, decoded))
+    Some((package_literal, decoded))
 }
 
 /// Whether `package` loads this repo's plugin at `dir`, from Git at any ref or from a clone.
