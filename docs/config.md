@@ -268,6 +268,10 @@ half the view again, unlike vim's `'scroll'` option.
 An entry under `[keymap]` replaces that action's default keys rather than adding to them,
 so `quit = ["x"]` makes `x` the only quit key, and `quit = []` unbinds it.
 
+The companion doesn't start when two actions would share a key, or when one's keys start
+another's, such as `g` and `gg`. The error names both actions and the change that fixes
+it: give your action another key, or unbind the other one with `[]`.
+
 ## Marks, copying and the mouse
 
 A mark is a path, not a row, so it stays through folds, sorts and `-`, even while its row
