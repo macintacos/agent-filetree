@@ -1,5 +1,5 @@
-//! Loading a session family's earlier tool calls and its root's earlier replies, and folding the
-//! calls before live events.
+//! Loading a session family's earlier tool calls and its root's earlier replies and turn ends, and
+//! folding the calls before live events.
 
 use std::cmp::Reverse;
 use std::collections::HashSet;
@@ -14,7 +14,7 @@ use serde_json::{Map, Value, json};
 use tokio::task::spawn_blocking;
 
 use super::text::Reply;
-use super::{Adapter, Client};
+use super::{Adapter, Client, TurnEnd};
 use crate::follow::REFERENCE_CAP;
 
 pub use crate::follow::BACKFILL_CAP;
@@ -26,8 +26,8 @@ const PAGE_SIZE: usize = 200;
 /// gate's live events forever.
 pub(super) const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// A session family's earlier tool calls, mapped to Activity, and the lines its root's replies
-/// named.
+/// A session family's earlier tool calls, mapped to Activity, the lines its root's replies named,
+/// and where its root's turns ended.
 #[derive(Debug, Default)]
 pub struct Backfill {
     /// The family's root: the session asked for, or its topmost ancestor.
@@ -39,6 +39,8 @@ pub struct Backfill {
     activity: Vec<Activity>,
     /// The lines the root session's replies named, newest reply first.
     replies: Vec<Replied>,
+    /// The root session's newest turn ends.
+    turn_ends: Vec<TurnEnd>,
     /// Whether older calls were left out.
     truncated: bool,
 }
@@ -172,13 +174,13 @@ impl Collected {
 
 /// Fetches the family `session` belongs to, keeping its `cap` newest calls and the lines its
 /// root's replies name in files that exist; the Backfill names the family's root, `session`'s
-/// topmost ancestor. Makes one request per ancestor, one per session-list page and up to
-/// `cap.div_ceil(200) + 1` message pages per session, one at a time.
+/// topmost ancestor. Makes one request per ancestor, one per session-list page, one for the root's
+/// turn ends and up to `cap.div_ceil(200) + 1` message pages per session, one at a time.
 ///
 /// # Errors
 ///
-/// When any request fails, times out, gets a non-2xx status, or returns a body that doesn't
-/// decode as the route's shape.
+/// When any request but the one for turn ends fails, times out, gets a non-2xx status, or returns
+/// a body that doesn't decode as the route's shape.
 pub async fn fetch_backfill(
     client: &Client,
     session: &str,
@@ -190,6 +192,16 @@ pub async fn fetch_backfill(
         Body { data: info } = get(client, &format!("/api/session/{parent}"), &[]).await?;
     }
     let sessions = family(client, info).await?;
+    let turn_ends = turn_ends(client, &sessions[0].id)
+        .await
+        .unwrap_or_else(|error| {
+            tracing::warn!(
+                session,
+                error = format!("{error:#}"),
+                "loading the session's turn ends failed"
+            );
+            Vec::new()
+        });
 
     // ponytail: trimmed after each session, so at most about 2 × cap parts plus one page are
     // held, each with its tool output; strip outputs the adapter doesn't read if memory matters.
@@ -215,9 +227,26 @@ pub async fn fetch_backfill(
         ..build(&sessions, collected.parts)
     })
     .await?;
+    backfill.turn_ends = turn_ends;
     backfill.truncated = truncated;
 
     Ok(backfill)
+}
+
+/// The newest turn ends of session `id`, newest first.
+// ponytail: one page, so a session whose newest call came more than 200 turns ago counts as in its
+// first turn; follow the cursor if that shows.
+async fn turn_ends(client: &Client, id: &str) -> anyhow::Result<Vec<TurnEnd>> {
+    let path = format!("/api/session/{id}/message");
+    let limit = PAGE_SIZE.to_string();
+    let query = [("type", "idle"), ("order", "desc"), ("limit", &limit)];
+    let page: Page<Value> = get(client, &path, &query).await?;
+
+    let ends = page
+        .data
+        .iter()
+        .filter_map(|message| TurnEnd::from_message(id, message));
+    Ok(ends.collect())
 }
 
 /// `root`'s Info followed by every descendant's, breadth-first, so parents precede children.
@@ -409,6 +438,7 @@ fn build(sessions: &[Info], parts: Vec<Part>) -> Backfill {
         seed,
         activity,
         replies: Vec::new(),
+        turn_ends: Vec::new(),
         truncated: false,
     }
 }
@@ -527,6 +557,10 @@ pub struct Released {
     pub backfill: Vec<Activity>,
     /// Live events that arrived while the Backfill loaded, minus phases it already held.
     pub live: Vec<Activity>,
+    /// The root session's turn ends the Backfill holds, then every session's that arrived while
+    /// it loaded: fold the root's after both lists of Activity, because the store drops a turn
+    /// end of a family with none.
+    pub turn_ends: Vec<TurnEnd>,
     /// Older calls were left out: the feed shows "older activity not loaded".
     pub truncated: bool,
 }
@@ -550,6 +584,12 @@ impl BackfillGate {
     /// rather than releasing it.
     pub fn hold(&mut self) {
         self.held.get_or_insert_default();
+    }
+
+    /// Whether a Backfill loads, so `release` will hand over what arrives meanwhile.
+    #[must_use]
+    pub fn is_holding(&self) -> bool {
+        self.held.is_some()
     }
 
     /// Maps one live event, or holds it while a Backfill loads (then returns `[]`).
@@ -576,17 +616,18 @@ impl BackfillGate {
             adapter.event(envelope);
         }
 
-        let live = self
-            .held
-            .take()
-            .unwrap_or_default()
+        let held = self.held.take().unwrap_or_default();
+        let live = held
             .iter()
             .flat_map(|event| self.map(adapter, event))
             .collect();
+        let mut turn_ends = backfill.turn_ends;
+        turn_ends.extend(held.iter().filter_map(TurnEnd::from_event));
 
         Released {
             backfill: backfill.activity,
             live,
+            turn_ends,
             truncated: backfill.truncated,
         }
     }

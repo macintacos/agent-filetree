@@ -266,12 +266,13 @@ mod tests {
     }
 
     #[test]
-    fn a_turn_end_ends_its_familys_running_calls() {
+    fn a_claude_code_turn_end_ends_its_familys_running_calls() {
         let mut app = app();
-        follow(
-            &mut app,
-            Followed::Activity(vec![activity(Kind::Read, Phase::Started)]),
-        );
+        let running = Activity {
+            agent: Agent::ClaudeCode,
+            ..activity(Kind::Read, Phase::Started)
+        };
+        follow(&mut app, Followed::Activity(vec![running]));
         let at = 5_000;
 
         let flow = follow(

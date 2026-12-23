@@ -1002,6 +1002,7 @@ mod tests {
     #[test]
     fn a_cut_off_calls_glyph_takes_the_badge_its_line_kept() {
         let mut edit = call("1", Kind::Write, Phase::Started);
+        edit.agent = Agent::ClaudeCode;
         edit.paths = at("src/app.rs");
         let mut after_gap = folded(&[edit.clone()]);
         after_gap.events_lost(edit.agent);
@@ -1665,7 +1666,10 @@ mod tests {
 
     #[test]
     fn a_git_call_with_no_end_by_its_turns_end_is_quiet_with_its_age() {
-        let mut store = folded(&[git("1", Phase::Started, &["git push"])]);
+        let mut store = folded(&[Activity {
+            agent: Agent::ClaudeCode,
+            ..git("1", Phase::Started, &["git push"])
+        }]);
         store.turn_ended("ses_a", AT + 1_000);
         let feed = &store.family("ses_a").unwrap().feed;
 

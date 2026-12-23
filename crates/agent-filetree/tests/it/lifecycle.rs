@@ -143,6 +143,18 @@ impl Companion {
         );
     }
 
+    /// Waits until `word` was last drawn in the foreground the SGR code `colour` sets.
+    fn wait_for_colour(&mut self, word: &str, colour: &str) {
+        let deadline = Instant::now() + LIMIT;
+        while foreground_of_last(&self.text(), word) != Some(colour) {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            let Ok(chunk) = self.chunks.recv_timeout(remaining) else {
+                panic!("{word:?} never drawn in {colour}: {:?}", self.text());
+            };
+            self.output.extend(chunk);
+        }
+    }
+
     /// Whether one word is drawn within `within`.
     fn shows_within(&mut self, word: &str, within: Duration) -> bool {
         let deadline = Instant::now() + within;
@@ -868,6 +880,17 @@ fn cursor_before(output: &str, word: &str) -> (u16, u16) {
     (row.parse().unwrap(), column.parse().unwrap())
 }
 
+/// The SGR code of the foreground in force where `output` last draws `word`, less the background
+/// set with it.
+fn foreground_of_last<'a>(output: &'a str, word: &str) -> Option<&'a str> {
+    output[..output.rfind(word)?]
+        .split("\x1b[")
+        .filter_map(|escape| escape.split_once('m'))
+        .map(|(code, _)| code.trim_end_matches(";49"))
+        .filter(|code| *code == "39" || code.starts_with("38;"))
+        .last()
+}
+
 #[test]
 fn a_folders_scan_fills_in_its_line_count() {
     let mut companion = Companion::start(&[], &[]);
@@ -1443,6 +1466,107 @@ fn shows_the_files_an_opencode_prompt_and_reply_name_without_logging_either() {
     let log = companion.log();
     assert!(log.contains("followed prompts"), "{log}");
     assert!(!log.contains("sentinel"), "{log}");
+}
+
+/// A turn recorded from `OpenCode` 2.4.5 as one of `session` in `directory` whose last event was
+/// `ended_ago`; the recording is of `recorded_session` in `recorded_directory`.
+fn replayed(
+    recording: &str,
+    (recorded_session, session): (&str, &str),
+    (recorded_directory, directory): (&str, &str),
+    ended_ago: Duration,
+) -> Vec<String> {
+    let moved = recording
+        .replace(recorded_session, session)
+        .replace(recorded_directory, directory);
+    let mut events: Vec<serde_json::Value> = moved
+        .lines()
+        .map(|line| line.strip_prefix("data: ").unwrap_or(line))
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect();
+
+    let last = events
+        .iter()
+        .filter_map(|event| event["created"].as_u64())
+        .max();
+    let ended = SystemTime::now().checked_sub(ended_ago).unwrap();
+    let ended_ms = ended.duration_since(UNIX_EPOCH).unwrap().as_millis();
+    let shift = u64::try_from(ended_ms).unwrap() - last.unwrap();
+    for event in &mut events {
+        if let Some(created) = event["created"].as_u64() {
+            event["created"] = (created + shift).into();
+        }
+    }
+
+    events.iter().map(ToString::to_string).collect()
+}
+
+#[test]
+fn an_opencode_turns_edit_and_denial_lose_their_colour_at_the_next_turns_first_call() {
+    const SESSION: &str = "ses_db328cbb8ffe3kPUAr32xnJO0p";
+    const PLAIN: &str = "39";
+    const YELLOW: &str = "38;5;3";
+    let state = tempfile::tempdir().unwrap();
+    let project = state.path().canonicalize().unwrap().join("project");
+    let directory = project.to_str().unwrap();
+    for file in ["src/a.ts", "secret/new.txt", "note.txt"] {
+        fs::create_dir_all(project.join(file).parent().unwrap()).unwrap();
+        fs::write(project.join(file), "x\n").unwrap();
+    }
+    let guard_file = agent_filetree::guards::guard_file(state.path(), directory);
+    fs::create_dir_all(guard_file.parent().unwrap()).unwrap();
+    fs::write(&guard_file, r#"{"version":1,"paths":["secret"]}"#).unwrap();
+    let paths = channel_paths(&state.path().join("agent-filetree"), "test-pane").unwrap();
+    let reporter = FakeReporter::bind(&paths.socket);
+    reporter.publish(
+        &serde_json::json!({
+            "agent": "opencode", "pane": "test-pane", "sessionId": SESSION,
+            "rootSessionId": SESSION, "directory": directory, "pid": std::process::id(), "at": 1,
+            "multiplexer": "rex",
+        })
+        .to_string(),
+    );
+    let server = FakeOpenCode::start("password", b"");
+    let service_file = state.path().join("service.json");
+    server.write_service_file(&service_file);
+
+    let mut companion = Companion::start_at(
+        Some(&project),
+        &[
+            "--pane",
+            "test-pane",
+            "--service-file",
+            service_file.to_str().unwrap(),
+        ],
+        &[("XDG_STATE_HOME", state.path().to_str().unwrap())],
+    );
+    companion.wait_for("project");
+    companion.wait_for_log("Connected", LIMIT);
+    let first_turn = replayed(
+        include_str!("../../../../tests/fixtures/opencode/control/s5-write-shell.jsonl"),
+        (SESSION, SESSION),
+        ("/work/control/sandbox", directory),
+        Duration::from_mins(5),
+    );
+    for event in &first_turn {
+        server.push(event);
+    }
+    companion.press(b"zR");
+    companion.wait_for_colour("a.ts", YELLOW);
+    companion.wait_for("denied");
+    let (row, column) = cursor_before(&companion.text(), "denied");
+
+    let next_turn = replayed(
+        include_str!("../../../../tests/fixtures/opencode/tool-turn.sse"),
+        ("ses_db225e4beffevm305I0GqXDDD4", SESSION),
+        ("/tmp/sandbox/project", directory),
+        Duration::from_mins(1),
+    );
+    for event in &next_turn {
+        server.push(event);
+    }
+    companion.wait_for_colour("a.ts", PLAIN);
+    companion.wait_for(&format!("\x1b[{row};{column}H{:6}", ""));
 }
 
 /// Writes `test-pane`'s state file under `state`, naming a Claude Code `session` in `directory`.

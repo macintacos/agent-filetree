@@ -168,9 +168,8 @@ and a broken link. Everything else is grey.
 
 `I` adds the age of every row, its lines from 44 columns and its size from 52. A name too
 long for the pane loses its middle, and what doesn't fit beside a whole name goes, counts
-first. OpenCode doesn't report when a turn ends, so there the latest turn is the whole
-session. A thin line runs beside the rows in the cursor's folder while the companion has
-the keys.
+first. A thin line runs beside the rows in the cursor's folder while the companion has the
+keys.
 
 ## The preview
 

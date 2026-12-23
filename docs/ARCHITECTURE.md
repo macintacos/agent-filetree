@@ -112,15 +112,16 @@ While the call runs its touch carries the badge it would leave, and a failed or 
 call leaves none. A replayed start of a call that already finished adds no touch. A
 succeeded, failed or denied record ends every touch of its call at the record's time, and
 a Gap or a switch ends a running touch at its start. A touch whose call has not ended
-reads as ended `RIPPLE_CAP`, 2 minutes, after its start. A turn end ends the family's
-calls still running at its time, at that time and with no badge, and their feed lines read
-unknown.
+reads as ended `RIPPLE_CAP`, 2 minutes, after its start. A turn end ends a Claude Code
+family's calls still running at its time, at that time and with no badge, and their feed
+lines read unknown. It leaves an OpenCode family's running, because OpenCode ends every
+call itself and a root's turn can end before its background subagents do.
 
-`Family::turn_start` says when the newest call's turn began: at the last turn end before
-that call, so the last turn's work still counts while the agent is idle. It is `None` when
-no turn ended before the newest call, as in every OpenCode family, whose adapter sends no
-turn ends, and then the whole session counts as one turn. `Family::last_turn_end` is the
-newest turn end alone.
+`Family::turn_start` says when the turn of the root session's newest call began: at the
+last turn end before that call, so the last turn's work still counts while the agent is
+idle, and a subagent working past its root's turn starts none. It is `None` when no turn
+ended before that call, and then the whole session counts as one turn.
+`Family::last_turn_end` is the newest turn end alone.
 
 ## OpenCode adapter
 
@@ -172,10 +173,10 @@ the gate. For a prompt to the followed root, it looks up the paths named with `@
 the target's directory in `spawn_blocking`, and sends those that exist as
 `follow::Followed::Prompts`. The session check needs neither the adapter's session table
 nor the gate. A new session's first prompt arrives before the pane's Focus names the
-session, and the Backfill reads assistant messages only, so the follower keeps the newest
-prompt to any other session and sends it right after the `Target` if that session becomes
-the root. `Prompt` holds its text in `mentions::Unlogged`, whose `Debug` hides it, so the
-text can't reach the log.
+session, and the Backfill reads no prompts, so the follower keeps the newest prompt to any
+other session and sends it right after the `Target` if that session becomes the root.
+`Prompt` holds its text in `mentions::Unlogged`, whose `Debug` hides it, so the text can't
+reach the log.
 
 It reads the agent's replies there too. `follow_session` takes a `Reply` from each
 `session.text.ended` event of the followed root, looks up the files it names as
@@ -185,6 +186,13 @@ because the root's earlier replies come from its Backfill, which reads the text 
 the message pages it already fetches, newest first, and stops once it has
 `follow::REFERENCE_CAP`, 200, references. `follow_session` sends them after the Backfill's
 Activity. `Reply` holds its text in `Unlogged` too.
+
+`opencode::turn` reads where turns end. `follow_session` takes a `TurnEnd` from each
+`session.execution` end event of the followed root and sends it as
+`follow::Followed::TurnEnds`. The Backfill holds the root's earlier ones, from its `idle`
+messages. `BackfillGate::release` returns them with those that arrived while it loaded,
+and `follow_session` sends them after the calls, because the store drops a turn end of a
+family with no activity. A Backfill whose turn ends can't be read still brings its calls.
 
 What `follow_session` sends lives outside the adapter, in the library's agent-neutral
 `follow` module, `src/follow.rs`: `follow::Followed`, and the `follow::Target`,
@@ -198,7 +206,7 @@ the tested 2.4.5: both send `session.tool.failed`, which the adapter maps to fai
 refused permission carries `error.type: "aborted"` and the message
 `The user declined this tool call`; an interrupt carries `error.type: "tool.execution"`
 and `metadata.interrupted: true`. Either way `session.execution.interrupted` follows, and
-the adapter leaves it unmapped.
+ends the turn.
 
 ## Reporter plugin: `plugins/opencode/reporter`
 

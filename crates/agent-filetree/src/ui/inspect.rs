@@ -438,7 +438,10 @@ mod tests {
     /// The line of `call`, whose turn ended before the call did.
     fn cut_off(call: &Activity) -> FeedLine {
         let mut store = Store::default();
-        store.apply(call);
+        store.apply(&Activity {
+            agent: Agent::ClaudeCode,
+            ..call.clone()
+        });
         store.turn_ended("ses_a", call.at + 300);
         store.family("ses_a").unwrap().feed[0].clone()
     }

@@ -334,7 +334,8 @@ impl Store {
     }
 
     /// Records that a turn of the family rooted at `root_session_id` ended at `at`, in epoch
-    /// milliseconds, and ends the calls it left running; a no-op until the family has activity.
+    /// milliseconds, and ends the calls a Claude Code turn left running; a no-op until the family
+    /// has activity.
     pub fn turn_ended(&mut self, root_session_id: &str, at: u64) {
         if let Some(family) = self.families.get_mut(root_session_id) {
             family.end_turn(at);
@@ -384,13 +385,21 @@ impl Store {
 }
 
 impl Family {
-    /// When the turn of the family's newest call began: at the last turn end before that call, in
-    /// epoch milliseconds, so the last turn's work still counts while the agent is idle. `None`
-    /// while that turn is the family's first, or its agent reports no turn ends.
+    /// When the turn of the root session's newest call began: at the last turn end before that
+    /// call, in epoch milliseconds, so the last turn's work still counts while the agent is idle.
+    /// `None` while that turn is the family's first. A subagent can work past the end of the turn
+    /// that started it, so its calls count only while the feed holds none of the root's.
     #[must_use]
     pub fn turn_start(&self) -> Option<u64> {
-        let newest_call = self.feed.iter().map(|line| line.started_at).max()?;
-        self.turn_ends.range(..newest_call).next_back().copied()
+        let newest_call = self
+            .feed
+            .iter()
+            .max_by_key(|line| (line.subagent.is_none(), line.started_at))?;
+
+        self.turn_ends
+            .range(..newest_call.started_at)
+            .next_back()
+            .copied()
     }
 
     /// When the family's last turn ended, in epoch milliseconds.
@@ -424,14 +433,21 @@ impl Family {
         }
     }
 
-    /// Records the turn's end, sets every call still in progress that started by `at` to
-    /// `Unknown` with no badge, and ends each touch with no recorded end that started by `at` and
-    /// still runs at `at`, at `at`, with no badge: a call with no end record by its turn's end is
-    /// taken as refused or interrupted; a late end record still sets its outcome and badge.
+    /// Records the turn's end. In a Claude Code family it also sets every call still in progress
+    /// that started by `at` to `Unknown` with no badge, and ends each touch with no recorded end
+    /// that started by `at` and still runs at `at`, at `at`, with no badge: a call with no end
+    /// record by its turn's end is taken as refused or interrupted; a late end record still sets
+    /// its outcome and badge.
     // ponytail: also ends a background subagent's call in flight at the boundary; scope it by
     // agent if that shows.
     fn end_turn(&mut self, at: u64) {
         self.turn_ends.insert(at);
+
+        // OpenCode ends a refused or interrupted call itself, so one still running at its root's
+        // turn end is a background subagent's.
+        if self.agent == Agent::Opencode {
+            return;
+        }
 
         for line in &mut self.feed {
             if line.outcome == Outcome::InProgress && line.at <= at {

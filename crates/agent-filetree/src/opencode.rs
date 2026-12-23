@@ -5,11 +5,11 @@
 //! every attempt, subscribes to its event stream, and sends every event and each
 //! [`ConnectionState`](crate::follow::ConnectionState) change as an [`Update`]. An [`Adapter`]
 //! turns the stream's events into Activity, and each reconnect into a Gap. [`fetch_backfill`]
-//! loads a session family's earlier calls, and the lines its root's replies named, as a
-//! [`Backfill`], and a [`BackfillGate`] folds the calls before the live events that arrive
-//! meanwhile. [`follow_session`] runs them for the followed session family and sends each change
-//! as [`Followed`](crate::follow::Followed); [`TESTED_VERSION`] is the version the title row
-//! doesn't warn about.
+//! loads a session family's earlier calls, the lines its root's replies named and its root's
+//! [`TurnEnd`]s as a [`Backfill`], and a [`BackfillGate`] folds the calls before the live events
+//! that arrive meanwhile. [`follow_session`] runs them for the followed session family and sends
+//! each change as [`Followed`](crate::follow::Followed); [`TESTED_VERSION`] is the version the
+//! title row doesn't warn about.
 //! [`send_context`] puts or removes a session's instructions entry listing the user's picked files.
 
 mod adapter;
@@ -19,6 +19,7 @@ mod follower;
 mod sse;
 mod stream;
 mod text;
+mod turn;
 
 pub use adapter::Adapter;
 pub use backfill::{BACKFILL_CAP, Backfill, BackfillGate, Released, fetch_backfill};
@@ -27,6 +28,7 @@ pub use context::{
 };
 pub use follower::{Follow, FollowConfig, follow_session};
 pub use stream::{StreamLimits, Update, follow};
+pub use turn::TurnEnd;
 
 /// The `OpenCode` version the adapter is tested against.
 pub const TESTED_VERSION: &str = "2.4.5";

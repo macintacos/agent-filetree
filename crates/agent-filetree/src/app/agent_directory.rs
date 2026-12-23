@@ -54,8 +54,6 @@ pub(super) struct AgentDirectory {
     /// When the Focus, or the newest record since, showed where it works, in epoch milliseconds.
     /// An older record shows nothing.
     shown_at: u64,
-    // ponytail: OpenCode sends no turn ends, so its calls stay as long as the session shows; drop
-    // the oldest past a cap if a long session's ever weigh.
     /// The root session's calls since its last turn end, by call id.
     calls: HashMap<String, Call>,
     /// Whether the tree has yet to go to `current`.
