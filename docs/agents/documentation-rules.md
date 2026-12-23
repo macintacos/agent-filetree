@@ -11,11 +11,12 @@ docs: Edit every doc the change affects
   agent entry file: rules every change needs > agents-md
   domain terms > context
   what the project is, install, keys, config, troubleshooting > readme
+  what each release does, and its release notes > changelog
   the contributor front door > contributing
   the docs index > docs-readme
   design direction: brief, tokens, patterns, departures from the /taste defaults, dated picks > design
   the system map and its modules > architecture
-  setup, tasks, private servers, fixtures > development
+  setup, tasks, private servers, fixtures, cutting a release > development
   config file keys and defaults > config
   every key and what it does > keys
   feature parity rows > parity
@@ -31,6 +32,8 @@ agents-md: Edit AGENTS.md
 context: Edit CONTEXT.md
   > done
 readme: Edit README.md
+  > done
+changelog: Edit CHANGELOG.md
   > done
 contributing: Edit CONTRIBUTING.md
   > done
@@ -83,6 +86,10 @@ change with it. Its pointer file says when and how to edit it.
   install step, key action or config key changes it alongside `docs/keys.md` or
   `docs/config.md`, and so does a change to a message its Troubleshooting quotes. See
   [readme](references/readme.md).
+- **`CHANGELOG.md`**: what each release does, read by people installing or upgrading. It
+  holds one section per version, which the release workflow publishes as that version's
+  GitHub release notes. A new version in `Cargo.toml` changes it, alongside `version` in
+  `plugins/claude/.claude-plugin/plugin.json`. See [changelog](references/changelog.md).
 - **`CONTRIBUTING.md`**: the contributor front door, for anyone about to change the repo.
   It holds the setup commands, the everyday tasks and links into `docs/`. A changed setup
   command or everyday task changes it alongside `docs/DEVELOPMENT.md`, and so does moving
@@ -101,11 +108,12 @@ change with it. Its pointer file says when and how to edit it.
   change a component. It holds one section per component, naming its module or the phase
   it lands in. A new crate or plugin changes it, and so does `docs/adr/` when a decision
   reshapes a component. See [architecture](references/architecture.md).
-- **`docs/DEVELOPMENT.md`**: setup, mise tasks, private OpenCode servers and fixtures, for
-  contributors. It holds the commands and environment a contributor runs. A new or renamed
-  mise task changes it, the `## Verifying changes` list in `AGENTS.md`, `CONTRIBUTING.md`
-  § Everyday tasks when the task is one, and `README.md` when it is `build` or `try`. See
-  [development](references/development.md).
+- **`docs/DEVELOPMENT.md`**: setup, mise tasks, private OpenCode servers, fixtures and
+  cutting a release, for contributors. It holds the commands and environment a contributor
+  runs. A change to `.github/workflows/release.yml` or `xtask release-notes` changes it. A
+  new or renamed mise task changes it, the `## Verifying changes` list in `AGENTS.md`,
+  `CONTRIBUTING.md` § Everyday tasks when the task is one, and `README.md` when it is
+  `try`. See [development](references/development.md).
 - **`docs/config.md`**: the config file reference, read by users tuning the companion and
   by agents adding a setting or key action. It holds every section, key and default, and
   the key notation, and the Claude Code plugin's options. A feature that adds a config key
@@ -180,6 +188,8 @@ and a path is reported under the first entry it matches. It gates:
 - the Claude Code plugin, `/filetree`, its options, its hooks, its Focus mod and its
   marketplace entry: `plugins/claude/*.ts`, `plugins/claude/hooks/*`,
   `plugins/claude/.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`
+- the installer, what `agent-filetree setup` checks, asks and writes:
+  `crates/agent-filetree/src/setup.rs`, `crates/agent-filetree/src/setup/*.rs`
 - what the badges, the feed and the cursor row show:
   `crates/agent-filetree/src/ui/tree_view.rs`, `crates/agent-filetree/src/ui/feed.rs`,
   `crates/agent-filetree/src/ui/inspect.rs`, `crates/agent-filetree/src/ui/lanes.rs`,

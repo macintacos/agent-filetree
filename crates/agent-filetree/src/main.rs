@@ -13,7 +13,7 @@ use std::env;
 use std::fs;
 use std::io::{self, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::process::{ExitCode, Stdio};
 use std::time::{Duration, Instant, SystemTime};
 
 use agent_filetree::config::{self, Config};
@@ -32,7 +32,7 @@ use agent_filetree::search::{SearchLimits, Searcher};
 use agent_filetree::theme::TerminalColours;
 use agent_filetree::tree::{RealFs, ScanLimits, Scanner, SortOrder, Tree};
 use agent_filetree::watch::{self, Backend, Watcher};
-use agent_filetree::{claude, commits, follow, opencode, terminal_colours};
+use agent_filetree::{claude, commits, follow, opencode, setup, terminal_colours};
 use agent_filetree_core::Agent;
 use anyhow::Context;
 use clap::Parser;
@@ -75,18 +75,51 @@ fn main() -> ExitCode {
         }
         Err(e) => e.exit(),
     };
-    if let Some(Command::Hook) = cli.command {
-        return hook();
-    }
+    let (name, result) = match cli.command {
+        Some(Command::Hook) => return hook(),
+        Some(Command::Setup) => ("agent-filetree setup", setup()),
+        None => ("agent-filetree", run(&cli)),
+    };
 
-    match run(&cli) {
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             // Not eprintln!, which panics when the pane, and so stderr, is gone.
-            let _ = writeln!(io::stderr(), "agent-filetree: {e:#}");
+            let _ = writeln!(io::stderr(), "{name}: {e:#}");
             ExitCode::FAILURE
         }
     }
+}
+
+/// Runs `agent-filetree setup` on the user's terminal and environment.
+fn setup() -> anyhow::Result<()> {
+    let (stdin, stdout) = (io::stdin(), io::stdout());
+    anyhow::ensure!(
+        stdin.is_terminal() && stdout.is_terminal(),
+        "setup asks questions, so run it in a terminal"
+    );
+
+    let exe = env::current_exe().context("finding the running binary")?;
+    let env = setup::Env::new(|key| env::var_os(key), env!("CARGO_PKG_VERSION"), exe);
+
+    setup::run(
+        &env,
+        &|program, args| {
+            std::process::Command::new(program)
+                .args(args)
+                // git asks for a login on the terminal itself, not stdin.
+                .env("GIT_TERMINAL_PROMPT", "0")
+                // Without a limit, git waits forever on a server that stops answering.
+                .env("GIT_HTTP_LOW_SPEED_LIMIT", "1")
+                .env("GIT_HTTP_LOW_SPEED_TIME", "30")
+                .stdin(Stdio::null())
+                .output()
+        },
+        &mut setup::Terminal {
+            input: &mut stdin.lock(),
+            output: &mut stdout.lock(),
+        },
+    )
 }
 
 /// Runs `agent-filetree hook`. Always exits 0: `PreToolUse` runs with `onFailure: "block"`, so

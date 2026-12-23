@@ -121,15 +121,22 @@ them before live events.
 ## Plugins
 
 - **Ship plugins as directories.** A `plugins` entry must name a directory; OpenCode
-  rejects a file path. The directory's `package.json` `exports` maps `"."` to a server
-  entry and `"./tui"` to a TUI entry, as `plugins/opencode/guards` (`index.ts`) and
-  `plugins/opencode/reporter` (`tui.ts`) do.
+  rejects a file path. A Git specifier names one with `::path:`, as in
+  `github:macintacos/agent-filetree#v<version>::path:plugins/opencode/reporter`. The
+  directory's `package.json` `exports` maps `"."` to a server entry and `"./tui"` to a TUI
+  entry, as `plugins/opencode/guards` (`index.ts`) and `plugins/opencode/reporter`
+  (`tui.ts`) do.
 - **Install the reporter through the global `cli.json`.** A TUI plugin loads from the
   `plugins` list in the user's global `cli.json` or in `OPENCODE_CLI_CONFIG_CONTENT`. A
   project-level `cli.json` is ignored. Server plugins, such as guards, load from the
-  `plugins` list in `opencode.jsonc`. Install guards in the global one,
-  `${XDG_CONFIG_HOME:-~/.config}/opencode/opencode.jsonc`, because OpenCode gives each
-  directory its own plugin instance and a project's plugins see only sessions there.
+  `plugins` list in `opencode.json` or `opencode.jsonc`. Install guards in a global one,
+  under `${XDG_CONFIG_HOME:-~/.config}/opencode/`, because OpenCode gives each directory
+  its own plugin instance and a project's plugins see only sessions there.
+- **Register both plugins through `agent-filetree setup`.** It edits those global files,
+  and moves an existing entry to the binary's version with its options kept.
+  `opencode plugin add` suits only a first install: on an upgrade it appends a second
+  entry instead of moving the first. With two guards entries OpenCode runs the first and
+  ignores the second, so the old version keeps running.
 - **Survive hot reload.** OpenCode reloads a plugin when its source or options change:
   `setup` runs again and closures reset. Keep state that must outlive a reload, such as
   the companion's pane handle, in `ctx.storage.memory`.

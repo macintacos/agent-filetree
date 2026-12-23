@@ -1,6 +1,7 @@
 mod docs_gate;
 mod docs_map;
 mod preflight;
+mod release;
 mod scrub;
 mod setup;
 mod support;

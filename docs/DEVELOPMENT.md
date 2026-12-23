@@ -84,6 +84,22 @@ directory, as § Loading the plugins shows. Without `ANTHROPIC_API_KEY` or
 `CLAUDE_CODE_OAUTH_TOKEN` exported, that session has no login, so `/filetree` works but a
 turn doesn't.
 
+## Building from source
+
+To install the companion from your checkout instead of a release, run this from the repo
+root:
+
+```bash
+mise run build
+```
+
+It runs `cargo install` and prints both OpenCode plugin directories. Without mise, run
+`cargo install --locked --path crates/agent-filetree`. Either way the binary lands in
+cargo's bin directory, `$CARGO_INSTALL_ROOT/bin` when that is set and `~/.cargo/bin`
+otherwise. Put that directory on your `PATH` ahead of any released copy.
+[README.md § From a clone](../README.md#from-a-clone) says how to register the checkout's
+plugins.
+
 ## Tasks
 
 | Task | What it runs |
@@ -254,8 +270,9 @@ plugin describes. The companion reads both through `focus::follow_pane`, and
 TypeScript sides.
 
 The guards plugin is a server plugin. To install it at user level, add its directory to
-the `plugins` list in `${XDG_CONFIG_HOME:-~/.config}/opencode/opencode.jsonc`. The private
-server loads it from its own `opencode.jsonc` the same way.
+the `plugins` list in the global `opencode.json` or `opencode.jsonc`, under
+`${XDG_CONFIG_HOME:-~/.config}/opencode/`. The private server loads it from its own
+`opencode.jsonc` the same way.
 
 To check the Claude Code plugin by hand without touching your Claude Code configuration,
 run `try tui -t claude` (§ Try it) in a Rex pane with a throwaway config directory, seeded
@@ -319,3 +336,44 @@ Tests that need a git repo build one with `fixture_repo()` in
 `crates/agent-filetree/tests/it/support.rs`, which ignores your git config and any `GIT_*`
 variables a git hook sets, and uses a neutral identity. It needs `git` 2.28 or later on
 `PATH`.
+
+## Cutting a release
+
+Pushing a `v<version>` tag publishes a release. Every release needs a new version, because
+Claude Code keeps its cached copy of the plugin while the version stays the same.
+
+1. Set `version` under `[workspace.package]` in `Cargo.toml`, then update `Cargo.lock` to
+   match:
+
+   ```bash
+   cargo update --workspace
+   ```
+
+2. Set the same `version` in `plugins/claude/.claude-plugin/plugin.json`.
+
+3. Add a `## <version>` section to `CHANGELOG.md`. It becomes the release notes.
+
+4. Check that the versions agree and the changelog has the section, and read the notes it
+   prints:
+
+   ```bash
+   cargo run -q --locked -p xtask -- release-notes
+   ```
+
+5. Open a PR. Its `Release` workflow builds and packs all four targets, macOS and Linux on
+   arm64 and x86_64, and publishes nothing. When the PR changes only versions and the
+   changelog, add the `docs-not-needed` label, because the docs gate counts `plugin.json`
+   as user-visible.
+
+6. After the merge, tag the merge commit and push the tag:
+
+   ```bash
+   git tag -a v<version> -m v<version> <merge commit>
+   git push origin v<version>
+   ```
+
+The tag runs `.github/workflows/release.yml` again. The workflow fails if the tag,
+`Cargo.toml` and `plugin.json` name different versions, if the changelog has no section
+for the version, or if a build fails. Otherwise it publishes a GitHub release with one
+archive per target, their checksums in `SHA256SUMS`, and the changelog section as its
+notes.
