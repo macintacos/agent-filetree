@@ -6,6 +6,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agent_filetree::guards::{Change, GuardError, GuardToggle, Guards};
 use agent_filetree::keymap::Action;
+use agent_filetree::theme::shimmer::FLASH;
 use agent_filetree_core::{Activity, GuardPath, Phase};
 
 use super::corner::is_guard_denial;
@@ -16,8 +17,6 @@ pub(super) const TOGGLE_GUARD: Action = Action {
     default_keys: &["x"],
     description: "guard or unguard from edits",
 };
-/// How long a denied edit's row flashes.
-pub const FLASH: Duration = Duration::from_secs(2);
 /// The key actions this module performs.
 pub(super) const ACTIONS: &[&Action] = &[&TOGGLE_GUARD];
 

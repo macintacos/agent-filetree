@@ -2,6 +2,7 @@
 //! view, and folders activity opened close again.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ffi::OsStr;
 use std::num::NonZeroU64;
 use std::ops::Bound;
 use std::path::{Path, PathBuf};
@@ -12,11 +13,10 @@ use agent_filetree::keymap::Action;
 use agent_filetree::theme;
 use agent_filetree::tree::{Fs, NodeId};
 use agent_filetree_core::{Family, Kind, Touch};
-use ratatui::style::Color;
 use serde::Deserialize;
 
 use super::corner::next_count;
-use super::{App, Flow, Notice, epoch_millis};
+use super::{App, Flow, Notice, ShownTouches, epoch_millis};
 
 /// `[shimmer]`: whether rows the agent touches shimmer.
 #[derive(Debug, Deserialize, PartialEq, Eq)]
@@ -84,15 +84,25 @@ pub(super) fn age_at(at: u64, now: SystemTime) -> Duration {
         .unwrap_or_default()
 }
 
-/// `touch`'s ripple at `now`, coloured by the badge its call leaves and handing back to
-/// `rest`.
-pub fn ripple_of(touch: &Touch, now: SystemTime, rest: Option<Color>) -> theme::Ripple {
-    theme::Ripple {
-        colour: theme::ripple_color(touch.badge),
+/// `touch`'s shimmer at `now`, in the colour of the badge its call leaves.
+pub fn shimmer_of(touch: &Touch, now: SystemTime) -> theme::shimmer::Shimmer {
+    theme::shimmer::Shimmer {
+        colour: theme::call_color(touch.badge),
         age: age_at(touch.at, now),
         ran: Duration::from_millis(touch.ended_at().saturating_sub(touch.at)),
-        rest,
     }
+}
+
+/// The most cells the icon and name of a row that `path` lights can take: a closed folder stands
+/// for what it holds, so the longest name on the way from `root` counts.
+fn widest_row(root: &Path, path: &Path) -> u16 {
+    let names = path.strip_prefix(root).unwrap_or(path).iter();
+    // No name takes more cells than bytes.
+    let longest = names.map(OsStr::len).max().unwrap_or_default();
+
+    u16::try_from(longest)
+        .unwrap_or(u16::MAX)
+        .saturating_add(theme::ICON_WIDTH)
 }
 
 /// How long from its start a touch can still open the folders above its file.
@@ -304,19 +314,32 @@ impl App {
 
     // ponytail: scans the shown family's touches under the root each turn of the loop; keep a
     // newest-touch time in the store if a family's touched files ever make that slow.
-    // ponytail: counts a hand-back pass every ripple may not need, so the tick can run up to
-    // one `RIPPLE_PASS` past a ripple; read each row's resting colour if those frames matter.
-    /// Whether a shown touch under the root, other than one on the root itself, ripples at
+    // ponytail: a quick call's frames run on for as long as the longest name on its path would
+    // take, past the shorter or cut one a row shows; time the drawn row if those matter.
+    /// Those of `touches` under the root, other than on the root itself, that still light a row at
     /// `now`.
+    pub(super) fn lit_touches<'a>(
+        &'a self,
+        touches: &'a ShownTouches<'a>,
+        now: SystemTime,
+    ) -> impl Iterator<Item = &'a Touch> {
+        in_root(touches.rows, self.root())
+            // The root has no row to light.
+            .filter(|(path, _)| path.as_path() != self.root())
+            .flat_map(|(path, row)| {
+                let width = widest_row(self.root(), path);
+                row.iter().map(move |touch| (touch, width))
+            })
+            .filter(move |&(touch, width)| self.cascades().is_lit(touch, width, now))
+            .map(|(touch, _)| touch)
+            .filter(|touch| touches.shows(touch) && !touches.is_denied(touch))
+    }
+
+    /// Whether a touch lights a row at `now`.
     pub(super) fn any_lit(&self, now: SystemTime) -> bool {
-        let touches = self.shown_touches().filter(|_| self.is_shimmer_on());
-        touches.is_some_and(|touches| {
-            in_root(touches.rows, self.root())
-                // The root has no row to ripple.
-                .filter(|(path, _)| path.as_path() != self.root())
-                .flat_map(|(_, row)| row)
-                .any(|touch| touches.shows(touch) && self.cascades().is_lit(touch, now))
-        })
+        self.shown_touches()
+            .filter(|_| self.is_shimmer_on())
+            .is_some_and(|touches| self.lit_touches(&touches, now).next().is_some())
     }
 
     /// Reveals each file touched within `FOLLOW_FOR` of its start and not yet revealed for that
@@ -370,7 +393,7 @@ impl App {
         }
     }
 
-    /// Whether the rows the agent touches ripple.
+    /// Whether the rows the agent touches shimmer.
     pub fn is_shimmer_on(&self) -> bool {
         self.sections.shimmer.enabled
     }
@@ -409,7 +432,7 @@ pub(super) mod tests {
 
     use agent_filetree::config::Config;
     use agent_filetree::follow::{Followed, SessionIds, Target};
-    use agent_filetree_core::{Activity, Phase, RIPPLE_CAP};
+    use agent_filetree_core::{Activity, Phase, RUN_CAP};
 
     use super::*;
 
@@ -455,19 +478,47 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_call_animates_until_its_last_pass_and_hand_back_end() {
+    fn a_call_animates_until_its_light_is_out_and_the_name_at_rest() {
         let now = test_fs::now();
         let mut ended = app();
         touch(&mut ended, started_edit_of("README.md", NOW_MS));
         touch(&mut ended, ended_edit_of("README.md", NOW_MS + 4_000));
 
-        assert!(ended.is_animating(now + Duration::from_millis(4_999)));
-        assert!(!ended.is_animating(now + Duration::from_millis(5_000)));
+        assert!(ended.is_animating(now + Duration::from_millis(4_740)));
+        assert!(!ended.is_animating(now + Duration::from_millis(4_760)));
 
         let mut running = app();
         touch(&mut running, started_edit_of("README.md", NOW_MS));
 
         assert!(running.is_animating(now + secs(60)));
+    }
+
+    #[test]
+    fn a_quick_call_animates_until_its_light_has_crossed_the_name() {
+        let now = test_fs::now();
+        let mut app = app();
+        touch(&mut app, read(NOW_MS));
+
+        // `README.md` and its icon are 11 cells, so the light is over them for 1.28 s.
+        assert!(app.is_animating(now + Duration::from_millis(1_700)));
+        assert!(!app.is_animating(now + Duration::from_millis(1_740)));
+    }
+
+    #[test]
+    fn a_denied_call_animates_only_while_its_row_flashes() {
+        let now = test_fs::now();
+        let mut app = app();
+        touch(
+            &mut app,
+            Activity {
+                kind: Kind::Write,
+                phase: Phase::Denied,
+                ..read(NOW_MS)
+            },
+        );
+
+        assert!(app.is_animating(now + Duration::from_millis(690)));
+        assert!(!app.is_animating(now + Duration::from_millis(700)));
     }
 
     #[test]
@@ -484,9 +535,9 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_touch_past_the_ripple_cap_never_animates() {
+    fn a_call_that_never_ends_stops_animating_after_two_minutes() {
         let mut app = app();
-        touch(&mut app, started_edit_of("README.md", NOW_MS - 120_000));
+        touch(&mut app, started_edit_of("README.md", NOW_MS - 121_000));
 
         assert!(!app.is_animating(test_fs::now()));
     }
@@ -800,7 +851,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_running_search_ripples_its_folder_but_not_the_root() {
+    fn a_running_search_lights_its_folder_but_not_the_root() {
         for (folder, animates) in [
             (Path::new(ROOT).join("docs"), true),
             (PathBuf::from(ROOT), false),
@@ -999,7 +1050,7 @@ pub(super) mod tests {
         assert!(docs_expanded(&app));
         assert_eq!(
             app.next_collapse(now + secs(30)),
-            Some((RIPPLE_CAP + secs(10)).saturating_sub(secs(30)))
+            Some((RUN_CAP + secs(10)).saturating_sub(secs(30)))
         );
 
         flow_for_event(
@@ -1059,9 +1110,9 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn an_unended_call_closes_its_folder_its_delay_after_the_ripple_cap() {
+    fn an_unended_call_closes_its_folder_its_delay_after_the_run_cap() {
         let fs = test_fs::fixture_fs();
-        let closes = test_fs::now() + RIPPLE_CAP + secs(10);
+        let closes = test_fs::now() + RUN_CAP + secs(10);
         let mut app = docs_opened_by(AUTO_COLLAPSE_ON, started_edit_of("docs/config.md", NOW_MS));
 
         app.advance(closes - Duration::from_millis(1), &fs);

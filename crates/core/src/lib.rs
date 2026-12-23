@@ -18,8 +18,7 @@ pub use activity::{
 pub use focus::{ChannelPaths, Focus, MAX_SOCKET_PATH_BYTES, Multiplexer, Source, channel_paths};
 pub use guard::{GuardFile, GuardPath, repo_key};
 pub use store::{
-    Badge, FAMILIES, FEED_LINES, Family, FeedLine, FileBadge, MARKS, Outcome, RIPPLE_CAP, Store,
-    Touch,
+    Badge, FAMILIES, FEED_LINES, Family, FeedLine, FileBadge, MARKS, Outcome, RUN_CAP, Store, Touch,
 };
 
 /// The lowercase hex SHA-256 of `bytes`.

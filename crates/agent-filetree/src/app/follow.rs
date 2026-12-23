@@ -146,10 +146,10 @@ mod tests {
     use agent_filetree_core::{Agent, Gap, Outcome};
 
     use super::*;
-    use crate::app::guard::FLASH;
     use crate::app::tests::app;
     use crate::app::{AppEvent, flow_for_event};
     use crate::test_fs::{self, ROOT};
+    use agent_filetree::theme::shimmer::FLASH;
 
     fn activity(kind: Kind, phase: Phase) -> Activity {
         let tool = match kind {
@@ -389,18 +389,21 @@ mod tests {
         let start = UNIX_EPOCH + Duration::from_millis(at);
 
         follow(&mut app, denied(first.clone(), at));
-        follow(&mut app, denied(second.clone(), at + 1_000));
+        follow(&mut app, denied(second.clone(), at + 400));
 
         assert_eq!(
-            app.flashed(start + Duration::from_millis(1_500)),
+            app.flashed(start + Duration::from_millis(600)),
             [
-                (first.as_path(), Duration::from_millis(1_500)),
-                (second.as_path(), Duration::from_millis(500)),
+                (first.as_path(), Duration::from_millis(600)),
+                (second.as_path(), Duration::from_millis(200)),
             ]
         );
         assert_eq!(
             app.flashed(start + FLASH),
-            [(second.as_path(), Duration::from_secs(1))]
+            [(
+                second.as_path(),
+                FLASH.saturating_sub(Duration::from_millis(400))
+            )]
         );
     }
 
