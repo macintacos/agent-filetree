@@ -491,7 +491,10 @@ whether the user points at it, and decides from that the icon, the name's style 
 facts at the right end. Two pure modules share the width out: `ui/tree_view/right_end.rs`
 keeps the most important facts that fit beside a whole name, and `ui/tree_view/name.rs`
 cuts the middle out of a name too long for the row and maps a search match through the
-cut.
+cut. A row's depth alone says which columns hold its folders' lines, because every folder
+above a row on screen is open, so `TreeView::draw_lines` looks at no other row. A line
+draws in `Ink::Line`, or in `Ink::Faint` for the cursor's folder. Beside a row that
+ripples (`Subject::lit`), the line of the folder that holds it takes the ripple's colour.
 
 `ui::draw` hands the tree view the shown family's badges that `[activity] kinds` shows
 (`App::shown_badges`), with the files a guard denied this turn (`App::denied_files`, from

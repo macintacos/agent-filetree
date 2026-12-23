@@ -118,17 +118,11 @@ impl Widget for TreeView<'_> {
                 Some(LineAt::Block(_)) => continue,
                 None => break,
             };
-            let row = &self.rows[index];
+            let subject = self.subject(index, &self.rows[index]);
+            let guide = guide.as_ref().filter(|guide| guide.rows.contains(&index));
 
-            if let Some(guide) = &guide
-                && guide.rows.contains(&index)
-                && guide.x < area.width
-            {
-                buf[(area.x + guide.x, row_area.y)]
-                    .set_symbol(self.glyphs.guide)
-                    .set_fg(self.shades.ink(Ink::Faint));
-            }
-            self.draw_row(&self.subject(index, row), &columns, row_area, buf);
+            self.draw_lines(&subject, guide, &columns, row_area, buf);
+            self.draw_row(&subject, &columns, row_area, buf);
         }
     }
 }
@@ -184,6 +178,7 @@ struct Subject<'a> {
     file: Option<FileBadge>,
     coverage: Coverage,
     denial: Option<Denial>,
+    lit: Option<Lit>,
 }
 
 /// Whether the user is on a row, and how.
@@ -306,10 +301,47 @@ impl<'a> TreeView<'a> {
             file: self.badges.and_then(|badges| badges.get(&path)).copied(),
             coverage,
             denial: None,
+            lit: None,
             path,
         };
         subject.denial = self.denial(&subject);
+        subject.lit = self.lit(&subject);
         subject
+    }
+
+    /// Draws the lines down from the chevrons of the folders a row is in. What ripples along the
+    /// row colours the line of the folder that holds it, and no other. `guide` is the line of the
+    /// cursor's folder, the only one to show where the rest could not be fainter.
+    fn draw_lines(
+        &self,
+        subject: &Subject<'_>,
+        guide: Option<&Guide>,
+        columns: &Columns,
+        area: Rect,
+        buf: &mut Buffer,
+    ) {
+        let has_lines = self.knows_colours() && !self.glyphs.line.is_empty();
+
+        for folder in 0..subject.row.depth {
+            let x = columns.indent.saturating_mul(saturate(folder));
+            if x >= columns.facts_end {
+                break;
+            }
+            let lit = subject
+                .lit
+                .as_ref()
+                .filter(|_| has_lines && folder + 1 == subject.row.depth);
+            let (glyph, colour) = if let Some(lit) = lit {
+                (self.glyphs.line, lit.ripple.colour)
+            } else if guide.is_some_and(|guide| guide.x == x) {
+                (self.glyphs.guide, self.shades.ink(Ink::Faint))
+            } else if has_lines {
+                (self.glyphs.line, self.shades.ink(Ink::Line))
+            } else {
+                continue;
+            };
+            buf[(area.x + x, area.y)].set_symbol(glyph).set_fg(colour);
+        }
     }
 
     fn draw_row(&self, subject: &Subject<'_>, columns: &Columns, area: Rect, buf: &mut Buffer) {
@@ -324,8 +356,7 @@ impl<'a> TreeView<'a> {
 
         let name = printable(subject.node.name());
         let name_style = self.name_style(subject);
-        let lit = self.lit(subject, name_style.fg.unwrap_or_default());
-        let (icon, icon_color) = self.icon(subject, lit.as_ref());
+        let (icon, icon_color) = self.icon(subject);
         let end = RightEnd::fit(self.facts(subject), width(&name), room);
         let shown = ShownName::new(&name, room - end.width, self.glyphs.ellipsis);
         if icon_x < columns.facts_end {
@@ -356,7 +387,7 @@ impl<'a> TreeView<'a> {
         }
 
         let icon_and_name = clamped(area, icon_x..name_end);
-        if let Some(lit) = &lit {
+        if let Some(lit) = &subject.lit {
             draw_ripple(buf, icon_and_name, &lit.ripple);
         }
 
@@ -447,7 +478,7 @@ impl<'a> TreeView<'a> {
 
     /// What ripples along the row: a denial while it flashes, else the newest call that still
     /// lights it, or that lights something inside it while it is a closed folder.
-    fn lit(&self, subject: &Subject<'_>, rest: Color) -> Option<Lit> {
+    fn lit(&self, subject: &Subject<'_>) -> Option<Lit> {
         if let Some(Denial::Flashing(age)) = subject.denial {
             // Resting in its own colour, it has no third pass to outlast the flash.
             let ripple = theme::Ripple {
@@ -462,6 +493,7 @@ impl<'a> TreeView<'a> {
             });
         }
 
+        let rest = self.name_style(subject).fg.unwrap_or_default();
         self.touches_on(subject)
             .filter(|_| self.ripples)
             .filter_map(|touch| {
@@ -511,7 +543,8 @@ impl<'a> TreeView<'a> {
 
     /// A folder's chevron; on a file, the badge of the call that lights it, else its own, else
     /// its type.
-    fn icon(&self, subject: &Subject<'_>, lit: Option<&Lit>) -> (&'static str, Color) {
+    fn icon(&self, subject: &Subject<'_>) -> (&'static str, Color) {
+        let lit = subject.lit.as_ref();
         let badge = lit.and_then(|lit| lit.badge).or(subject.badge());
         if subject.is_folder() {
             let chevron = if subject.node.is_expanded() {
@@ -1305,6 +1338,7 @@ mod tests {
             let drawn = scene.draw(34, |view| TreeView {
                 glyphs: set.glyphs(),
                 cursor: scene.index("src/auth/session.rs"),
+                shades: van_helsing_shades(),
                 ..view
             });
             insta::assert_snapshot!(name, screen(&drawn));
@@ -1770,6 +1804,139 @@ mod tests {
 
         assert_eq!(guided("LICENSE", Ground::Band), []);
         assert_eq!(guided("src/main.rs", Ground::Hover), []);
+    }
+
+    impl Scene {
+        /// It with icons on Van Helsing's colours, `ms` after `NOW_MS`, the cursor on `cursor`.
+        fn with_icons(&self, cursor: &str, ms: u64, cursor_ground: Ground) -> Drawn {
+            self.draw(34, |view| TreeView {
+                glyphs: GlyphSet::Nerd.glyphs(),
+                now: after_ms(ms),
+                cursor: self.index(cursor),
+                cursor_ground,
+                shades: van_helsing_shades(),
+                ..view
+            })
+        }
+    }
+
+    impl Drawn {
+        /// The colours of the lines beside a row, from the left.
+        #[track_caller]
+        fn lines(&self, path: &str) -> Vec<Color> {
+            let cells = self.cells(path).into_iter();
+            cells
+                .take_while(|cell| cell.symbol() == GlyphSet::Nerd.glyphs().line)
+                .map(|cell| cell.fg)
+                .collect()
+        }
+    }
+
+    #[test]
+    fn a_row_has_a_faint_line_for_each_folder_it_is_in() {
+        let scene = busy();
+        let line = van_helsing_shades().ink(Ink::Line);
+
+        for cursor_ground in [Ground::Band, Ground::Hover] {
+            let drawn = scene.with_icons("LICENSE", 0, cursor_ground);
+
+            for (path, folders) in [
+                ("src", 0),
+                ("src/auth", 1),
+                ("src/auth/mod.rs", 2),
+                ("src/auth/token.rs", 2),
+                ("src/main.rs", 1),
+                ("target", 0),
+            ] {
+                assert_eq!(drawn.lines(path), vec![line; folders], "{path}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_line_of_the_cursors_folder_is_stronger_while_the_tree_has_the_keys() {
+        let scene = Scene::new();
+        let shades = van_helsing_shades();
+        let [faint, line] = [Ink::Faint, Ink::Line].map(|ink| shades.ink(ink));
+
+        for (cursor_ground, own) in [(Ground::Band, faint), (Ground::Hover, line)] {
+            let drawn = scene.with_icons("src/main.rs", 0, cursor_ground);
+
+            assert_eq!(drawn.lines("src/auth"), [own]);
+            assert_eq!(drawn.lines("src/auth/mod.rs"), [own, line]);
+        }
+    }
+
+    #[test]
+    fn a_call_colours_the_line_beside_its_row_while_it_ripples() {
+        let scene = Scene::new()
+            .changed("src/auth/session.rs", Badge::Edited, THIS_TURN)
+            .after(&short_call(
+                "src/auth/session.rs",
+                ActivityKind::Write,
+                Phase::Succeeded,
+            ));
+        let shades = van_helsing_shades();
+        let on = |ground, colour| shades.on(ground, colour).unwrap().fg.unwrap();
+        let yellow = on(Ground::Plain, Color::Yellow);
+        let [faint, line] = [Ink::Faint, Ink::Line].map(|ink| shades.ink(ink));
+
+        let rippling = scene.with_icons("LICENSE", 550, Ground::Band);
+        assert_eq!(rippling.lines("src/auth/session.rs"), [line, yellow]);
+        assert_eq!(rippling.lines("src/auth/mod.rs"), [line, line]);
+        assert_eq!(rippling.lines("src/auth"), [line]);
+
+        let under_the_cursor = scene.with_icons("src/auth/session.rs", 550, Ground::Band);
+        assert_eq!(
+            under_the_cursor.lines("src/auth/session.rs"),
+            [line, Color::Yellow].map(|colour| on(Ground::Band, colour))
+        );
+        assert_eq!(under_the_cursor.lines("src/auth/mod.rs"), [line, faint]);
+
+        let at_rest = scene.with_icons("LICENSE", 2_000, Ground::Band);
+        assert_eq!(at_rest.lines("src/auth/session.rs"), [line, line]);
+    }
+
+    #[test]
+    fn a_call_inside_a_closed_folder_colours_the_line_beside_that_folder() {
+        let fs = project_fs();
+        let mut tree = Tree::new(Path::new(ROOT), SortOrder::default(), &fs).unwrap();
+        let src = tree.find(Path::new("src")).unwrap();
+        tree.expand(src, &fs).unwrap();
+        let scene = Scene::of(tree).after(&[started("src/auth/session.rs", ActivityKind::Read)]);
+
+        let drawn = scene.with_icons("LICENSE", 550, Ground::Band);
+
+        let blue = van_helsing_shades().on(Ground::Plain, Color::Blue).unwrap();
+        assert_eq!(drawn.lines("src/auth"), [blue.fg.unwrap()]);
+        assert_eq!(
+            drawn.lines("src/main.rs"),
+            [van_helsing_shades().ink(Ink::Line)]
+        );
+    }
+
+    #[test]
+    fn only_the_cursors_folder_has_a_line_where_none_can_be_fainter() {
+        let scene = Scene::new().after(&[started("src/auth/session.rs", ActivityKind::Write)]);
+
+        for (set, shades) in [
+            (GlyphSet::Nerd, Shades::default()),
+            (GlyphSet::Text, van_helsing_shades()),
+        ] {
+            let glyphs = set.glyphs();
+            let drawn = scene.draw(34, |view| TreeView {
+                glyphs,
+                cursor: scene.index("src/main.rs"),
+                now: after_ms(550),
+                shades,
+                ..view
+            });
+
+            let cells = drawn.cells("src/auth/session.rs");
+            let grey = shades.ink(Ink::Faint);
+            assert_eq!((cells[0].symbol(), cells[0].fg), (glyphs.guide, grey));
+            assert_eq!(cells[1].symbol(), " ", "{set:?}");
+        }
     }
 
     #[test]
