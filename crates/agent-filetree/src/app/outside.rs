@@ -15,8 +15,8 @@ use super::App;
 /// How the feed treats the shown family's edits outside its project.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct OutsideFilter<'a> {
-    /// The paths outside its project the family's edits named, as its feed line holds them
-    /// and whatever became of it; `None` for a family never followed.
+    /// The paths outside its project the family's edits named, as their feed lines hold them
+    /// and whatever became of the edits; `None` for a family never followed.
     pub(crate) files: Option<&'a BTreeSet<PathBuf>>,
     pub(crate) hidden: bool,
 }
