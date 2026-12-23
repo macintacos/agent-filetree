@@ -35,9 +35,10 @@ the action's name, which is its key under `[keymap]`.
 | `e` | edit in a split below | `edit` |
 | `t` | shell in a split below | `shell` |
 | `gx` | open with the default app | `default_app` |
-| `<Space>` | Quick Look | `quick_look` |
+| `gq` | Quick Look | `quick_look` |
 | `I` | show or hide details: size, lines, age | `toggle_details` |
 | `H` | show or hide dotfiles | `toggle_dotfiles` |
+| `ga` | go to the agent's pane | `go_to_agent` |
 
 ## Folds
 
@@ -62,6 +63,7 @@ the action's name, which is its key under `[keymap]`.
 
 | Keys | Does | Action |
 | --- | --- | --- |
+| `<Space>` | show the file across the window, or go back | `look` |
 | `P` | show or hide the preview | `toggle_preview` |
 | `d` | switch the preview between the diff and the file | `toggle_diff` |
 | `<Tab>`, `<C-w>w` | switch tree and preview | `switch_region` |
@@ -196,6 +198,26 @@ that go last are:
 While the preview is the active region, the Move actions move its cursor and scroll it.
 `h` returns to the tree, as `<Tab>` does. Even then, `n`, `N`, and `<CR>` in the `/`
 prompt move the tree cursor, and the preview follows it.
+
+## The look
+
+In a narrow pane a line of code doesn't fit, so `<Space>` lends the preview the whole Rex
+window. The tree keeps its width, its side and its scroll, and the preview fills the rest.
+The keys stay in the tree, so moving the cursor changes the file you see.
+
+- `<Space>`, `<Esc>` or `q` goes back to the panes as they were. So does `P`, which also
+  hides the preview if it showed before.
+- The line under the preview says what the agent in the covered pane is doing, or what it
+  needs from you. `ga` goes to its pane, which ends the look.
+- A click on a key in that line presses it.
+- If you had zoomed the companion's pane yourself, it stays zoomed when you go back.
+- Anything that makes the pane narrow again, such as zooming out in Rex, ends the look.
+
+The preview opens inside the pane instead, as `P` shows it, when:
+
+- The companion isn't running in Rex, or its pane floats.
+- The pane is the only one in its window.
+- The window would leave the preview fewer than 60 columns.
 
 ## Search prompt
 
@@ -343,7 +365,7 @@ or the companion didn't load them all. While the feed holds the keys, after `<C-
 - The Move keys move its cursor. While inspect is open, `<C-d>`, `<C-u>`, `<C-e>` and
   `<C-y>` scroll inspect instead.
 - `<Space>` opens inspect, a view of the line's call, and closes it again. Outside the
-  feed, `<Space>` is Quick Look.
+  feed, `<Space>` opens [the look](#the-look).
 - `O` hides the lines of edits that name only files outside the project, or shows them
   again.
 - `l` or `<CR>` reveals the line's first file or folder in the tree. When the tree

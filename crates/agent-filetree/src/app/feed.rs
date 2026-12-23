@@ -447,6 +447,7 @@ pub(super) mod tests {
 
     use agent_filetree::follow::{Followed, SessionIds, Target};
     use agent_filetree::preview::{self, Content, PreviewDone, PreviewKind};
+    use agent_filetree::rex::Request;
     use agent_filetree_core::{Activity, FEED_LINES, Kind, Outcome, Phase};
     use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
     use ratatui::layout::Rect;
@@ -825,15 +826,15 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn space_in_the_feed_opens_nothing_in_quick_look() {
+    fn space_in_the_feed_opens_no_look() {
         let fs = test_fs::fixture_fs();
         let mut app = app_with(vec![call("1", &["README.md"])]);
 
         press(&mut app, "<C-w>j<Space>", &fs);
-        assert!(app.launch.is_none());
+        assert_eq!(app.take_rex_requests(), []);
 
         press(&mut app, "<Esc><Esc>5j<Space>", &fs);
-        assert!(app.launch.is_some());
+        assert_eq!(app.take_rex_requests(), [Request::Locate]);
         assert_eq!(inspected(&app), None);
     }
 

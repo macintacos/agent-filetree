@@ -30,7 +30,8 @@ const DISABLE_FOCUS: &str = "\x1b[?1004l";
 const ROOT_NAME: &str = "tree-root";
 /// A file in the root, which the tree lists.
 const ROOT_FILE: &str = "root-file.txt";
-/// The ground of an unfocused pane's cursor row in Alucard.
+/// The ground of an unfocused pane's cursor row in Van Helsing, and in Alucard.
+const VAN_HELSING_HOVER: &str = "48;2;23;25;26";
 const ALUCARD_HOVER: &str = "48;2;236;234;231";
 /// How long to wait for something that must happen; long, because a busy machine is slow.
 const LIMIT: Duration = Duration::from_secs(30);
@@ -157,6 +158,18 @@ impl Companion {
 
     fn press(&mut self, bytes: &[u8]) {
         self.terminal.as_ref().unwrap().write_all(bytes).unwrap();
+    }
+
+    /// Makes the terminal `columns` wide.
+    fn resize(&self, columns: u16) {
+        let resized = Command::new("stty")
+            .args(["cols", &columns.to_string()])
+            .stdin(self.terminal.as_ref().unwrap().try_clone().unwrap())
+            .status()
+            .unwrap();
+        assert!(resized.success());
+        // The pty is not the companion's controlling terminal, so nothing signals it.
+        self.signal(Signal::SIGWINCH);
     }
 
     fn signal(&self, signal: Signal) {
@@ -893,6 +906,64 @@ fn e_opens_the_file_under_the_cursor_in_a_rex_split_below() {
 }
 
 #[test]
+fn space_shows_the_file_across_the_window_and_exiting_puts_the_layout_back() {
+    let bin = tempfile::tempdir().unwrap();
+    let view = bin.path().join("view");
+    fs::write(&view, rex_view("block:T", None)).unwrap();
+    fs::write(
+        bin.path().join("status"),
+        r#"{"records":[{"state":"blocked","kind":"permission","effective_app":"claude-code"}]}"#,
+    )
+    .unwrap();
+    let (mut companion, calls) = start_from_origin_pane(bin.path(), "block:T");
+    companion.wait_for(ROOT_FILE);
+    let zoom = |on: bool| {
+        [
+            "--autostart=false".to_owned(),
+            "api".to_owned(),
+            "call".to_owned(),
+            "session.zoom_block".to_owned(),
+            format!(r#"{{"session_id":"session:S","window_id":"window:W","zoom":{on}}}"#),
+        ]
+    };
+
+    companion.press(b"j ");
+    assert_eq!(wait_for_recorded(&companion, &calls, 5), zoom(true));
+
+    fs::write(&view, rex_view("block:T", Some("block:T"))).unwrap();
+    companion.resize(200);
+    companion.wait_for("permission");
+
+    companion.signal(Signal::SIGTERM);
+    assert!(companion.wait_for_exit(LIMIT).success());
+    assert_eq!(recorded(&calls)[5..], zoom(false));
+}
+
+#[test]
+fn ga_focuses_the_agents_pane() {
+    let bin = tempfile::tempdir().unwrap();
+    let (mut companion, calls) = start_from_origin_pane(bin.path(), "block:T");
+
+    companion.press(b"ga");
+
+    assert_eq!(
+        wait_for_recorded(&companion, &calls, 3),
+        ["block", "focus", "block:O"]
+    );
+}
+
+#[test]
+fn a_tree_opened_without_the_focus_starts_dimmed() {
+    let bin = tempfile::tempdir().unwrap();
+    fs::write(bin.path().join("view"), rex_view("block:O", None)).unwrap();
+    let (search_path, _) = recording_rex(bin.path());
+
+    let mut companion = start_in_van_helsing(&[("PATH", &search_path), ("REX_BLOCK", "block:T")]);
+
+    companion.wait_for(VAN_HELSING_HOVER);
+}
+
+#[test]
 fn at_pastes_each_path_into_the_origin_pane_in_order() {
     let bin = tempfile::tempdir().unwrap();
     let (mut companion, calls) = start_from_origin_pane(bin.path(), "block:T");
@@ -1029,18 +1100,62 @@ fn start_from_origin_pane(bin: &Path, own_block: &str) -> (Companion, PathBuf) {
     (companion, calls)
 }
 
-/// A `PATH` whose `rex` appends each argument to the returned file, one per line.
+/// A `PATH` whose `rex` appends each argument to the returned file, one per line. It prints the
+/// files `view` and `status` in `bin` for a session's layout and an agent's status instead, and
+/// fails when there is no such file.
 fn recording_rex(bin: &Path) -> (String, PathBuf) {
     let calls = bin.join("rex-calls");
     let search_path = path_with_fake(
         bin,
         "rex",
         &format!(
-            "for arg in \"$@\"; do echo \"$arg\" >> '{}'; done",
+            "case \"$*\" in\n*session.view*) exec cat '{0}/view';;\n\
+             *program_status*) exec cat '{0}/status';;\nesac\n\
+             for arg in \"$@\"; do echo \"$arg\" >> '{1}'; done",
+            bin.display(),
             calls.display()
         ),
     );
     (search_path, calls)
+}
+
+/// What Rex says of a window with `block:O` on the left and `block:T`, 40% wide, on the right:
+/// `focused` has the focus, and `zoomed` fills the window.
+fn rex_view(focused: &str, zoomed: Option<&str>) -> String {
+    let leaf = |block: &str, left: f64, width: f64| serde_json::json!({"rect": [left, 0.0, width, 1.0], "block_id": block});
+    serde_json::json!({
+        "session_id": "session:S",
+        "active_window_id": "window:W",
+        "windows": [{
+            "window_id": "window:W",
+            "focused_block_id": focused,
+            "tiled_zoomed_block_id": zoomed,
+            "layers": [{"kind": "tiled", "layout": {
+                "rect": [0.0, 0.0, 1.0, 1.0],
+                "split": {
+                    "before": leaf("block:O", 0.0, 0.6),
+                    "after": leaf("block:T", 0.6, 0.4),
+                },
+            }}],
+        }],
+    })
+    .to_string()
+}
+
+/// Waits until the fake `rex` has recorded `count` arguments, and returns them.
+fn wait_for_recorded(companion: &Companion, calls: &Path, count: usize) -> Vec<String> {
+    let deadline = Instant::now() + LIMIT;
+    while recorded(calls).len() < count {
+        assert!(
+            Instant::now() < deadline,
+            "rex ran with only {:?}: {}",
+            recorded(calls),
+            companion.log()
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+
+    recorded(calls)
 }
 
 /// The arguments the fake `rex` recorded, in order; empty when it never ran.

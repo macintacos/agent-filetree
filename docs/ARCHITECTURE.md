@@ -548,18 +548,17 @@ limit.
 `Keymap::press` matches each key against `App`'s pending keys and count, and fires an
 action once a sequence completes; `App::perform` hands the action to each feature module
 in turn. While the feed holds the keys, `Keymap::press_in_feed` matches the actions in
-`app::FEED_ONLY` first, so `inspect` can share `<Space>` with Quick Look.
-`src/app/help.rs` holds the `?` palette's state and runs the picked entry through the
-dispatch a key press takes, except `quit`, which always quits. `src/ui/help.rs` builds its
-rows from the keymap's bindings, and `src/ui/palette.rs` draws them, as it draws the `g/`
-palette's and the jump picker's rows. `src/app/palette.rs` holds the keys the palettes
-share: moving in all three, and returning to the filter line and closing from the results
-in `?` and `g/`. It also owns the `[palette]` section, whose `spacing` key
-`App::palette_gap` turns into a number of blank rows. `areas` in `src/ui/palette.rs`
-places the filter line and the results. With `spacing` on, it leaves a blank row above and
-below the filter line, unless the palette is under five rows tall. Before each redraw, the
-event loop submits the tree's new scan requests, so folders a key or event expands get
-their sizes and line counts.
+`app::FEED_ONLY` first, so `inspect` can share `<Space>` with the look. `src/app/help.rs`
+holds the `?` palette's state and runs the picked entry through the dispatch a key press
+takes, except `quit`, which always quits. `src/ui/help.rs` builds its rows from the
+keymap's bindings, and `src/ui/palette.rs` draws them, as it draws the `g/` palette's and
+the jump picker's rows. `src/app/palette.rs` holds the keys the palettes share: moving in
+all three, and returning to the filter line and closing from the results in `?` and `g/`.
+It also owns the `[palette]` section, whose `spacing` key `App::palette_gap` turns into a
+number of blank rows. `areas` in `src/ui/palette.rs` places the filter line and the
+results. With `spacing` on, it leaves a blank row above and below the filter line, unless
+the palette is under five rows tall. Before each redraw, the event loop submits the tree's
+new scan requests, so folders a key or event expands get their sizes and line counts.
 
 `src/app/help.rs` also owns the `[footer]` section: `ui::draw` asks
 `App::is_key_hint_shown`, which reads `key_hint`, whether to draw the help key in the
@@ -736,7 +735,7 @@ column of `+added -deleted`. Outside a repo the row and both columns hide.
 upstream's name when the `upstream` key is on, and `ui::draw` draws it after the branch.
 The name shows whole or not at all, and gets a narrow row's room before the git call does.
 
-Launching: `app/launch.rs` binds `e`, `t`, `gx` and Space, which store a `Launch` for the
+Launching: `app/launch.rs` binds `e`, `t`, `gx` and `gq`, which store a `Launch` for the
 node under the cursor. Before the next draw, `Workers::submit` hands it to the library's
 `launch::Launcher` (`src/launch.rs`), which resolves it with `launch::argv`: a Rex split
 below the companion's own block; `open` or `xdg-open`; or `qlmanage -p`. The companion's
@@ -772,6 +771,14 @@ program in a shell that focuses the companion's pane once the program is done, b
 picks the next pane by its place in the layout. While a look is open, the thread reads the
 agent's `program_status` every second (`STATUS_POLL`), and `src/rex/status.rs` picks the
 record to show.
+
+The look: `src/app/look.rs` binds Space and `ga` and holds the look's stage. Space asks
+where the pane sits, then asks for the zoom, and the look opens on the `Event::Resize`
+that widens the pane; closing asks for the zoom's end and keeps the tree in its column
+until the pane narrows, so no frame shows the tree elsewhere. `App::look_areas` gives
+`ui::draw` the tree's column, the preview's place beside it and the row `src/ui/look.rs`
+draws the agent's status in. A pane that narrows by itself, as when Rex focuses another
+pane, closes the look. `run_tui` closes it on the way out, before the focus goes back.
 
 Recent folders: `zi` opens the jump picker and queues a `recent::RecentJob::Rank` for the
 library's `recent` worker (`src/recent.rs`). `app/jump.rs` holds the picker's palette and

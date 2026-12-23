@@ -28,7 +28,7 @@ const DEFAULT_APP: Action = Action {
 };
 const QUICK_LOOK: Action = Action {
     name: "quick_look",
-    default_keys: &["<Space>"],
+    default_keys: &["gq"],
     group: "Tree",
     description: "Quick Look",
 };

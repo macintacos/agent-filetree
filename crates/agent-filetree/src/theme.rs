@@ -191,6 +191,8 @@ pub struct Glyphs {
     pub lock: &'static str,
     /// Marks an edit outside the session's project in the feed.
     pub outside: &'static str,
+    /// An agent that waits for the user.
+    pub asks: &'static str,
     /// One indent level.
     pub guide: &'static str,
     /// A subagent's first line, on its rail in the feed's gutter.
@@ -322,6 +324,7 @@ static NERD: Glyphs = Glyphs {
     instruction: "\u{f09d1}",  // nf-md-brain
     lock: "\u{f023}",          // nf-fa-lock
     outside: "\u{f08e}",       // nf-fa-external_link
+    asks: "\u{f0f3}",          // nf-fa-bell
     guide: "\u{2502}",         // box drawings light vertical
     rail_start: "\u{256d}",    // box drawings light arc down and right
     rail_call: "\u{251c}",     // box drawings light vertical and right
@@ -412,6 +415,7 @@ static PLAIN: Glyphs = Glyphs {
     instruction: "\u{2726}",   // black four pointed star
     lock: "\u{26bf}",          // squared key
     outside: "\u{2197}",       // north east arrow
+    asks: "!",                 // exclamation mark
     guide: "\u{2502}",         // box drawings light vertical
     rail_start: "\u{256d}",    // box drawings light arc down and right
     rail_call: "\u{251c}",     // box drawings light vertical and right
@@ -477,6 +481,7 @@ static TEXT: Glyphs = Glyphs {
     instruction: "*",
     lock: "#",
     outside: "!",
+    asks: "!",
     guide: "|",
     rail_start: ",",
     rail_call: "+",

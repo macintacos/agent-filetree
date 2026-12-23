@@ -31,9 +31,10 @@ references = ["gr"]
 edit = ["e"]
 shell = ["t"]
 default_app = ["gx"]
-quick_look = ["<Space>"]
+quick_look = ["gq"]
 toggle_details = ["I"]
 toggle_dotfiles = ["H"]
+go_to_agent = ["ga"]
 fold_close = ["zc"]
 fold_open = ["zo"]
 fold_toggle = ["za"]
@@ -43,6 +44,7 @@ toggle_auto_collapse = ["zA"]
 sort_by_name = ["on"]
 sort_by_git_status = ["og"]
 sort_by_modified = ["om"]
+look = ["<Space>"]
 toggle_preview = ["P"]
 toggle_diff = ["d"]
 switch_region = ["<Tab>", "<C-w>w"]
@@ -215,9 +217,10 @@ default keys; [keys.md](keys.md) lists them under the `?` palette's groups:
 | `edit` | `e` | opens the node under the cursor in `editor.command`, in a Rex split below the companion, at the preview cursor's line while the preview holds the keys on that file, or at the line of the content-search hit `<CR>` just showed; outside Rex it does nothing and logs why |
 | `shell` | `t` | opens a shell in a Rex split below the companion, in the folder under the cursor; on a file or a link, in the folder holding it; outside Rex it does nothing and logs why |
 | `default_app` | `gx` | opens the node under the cursor with the system's default app: `open` on macOS, `xdg-open` on Linux |
-| `quick_look` | `<Space>` | shows the node under the cursor in Quick Look; macOS only |
+| `quick_look` | `gq` | shows the node under the cursor in Quick Look; macOS only |
 | `toggle_details` | `I` | shows or hides whichever of the tree's Size, Lines and Modified columns `tree.columns` allows, until the companion quits; they start shown, and a pane too narrow for them still leaves them out |
 | `toggle_dotfiles` | `H` | shows or hides files and folders whose names start with a dot, until the companion quits; the footer says which; `tree.show_dotfiles` sets how they start |
+| `go_to_agent` | `ga` | goes to the pane the companion was opened from; with none, or outside Rex, the footer says so |
 | `fold_close` | `zc` | collapses the folder under the cursor, or its parent folder and moves there |
 | `fold_open` | `zo` | expands the folder under the cursor |
 | `fold_toggle` | `za` | expands or collapses the folder under the cursor; on a file, as `zc` |
@@ -227,6 +230,7 @@ default keys; [keys.md](keys.md) lists them under the `?` palette's groups:
 | `sort_by_name` | `on` | sorts by name |
 | `sort_by_git_status` | `og` | sorts by git status |
 | `sort_by_modified` | `om` | sorts by modified time |
+| `look` | `<Space>` | shows the node under the cursor across the whole Rex window, beside the tree, or goes back; without room for that, shows the preview in the pane; see [keys.md § The look](keys.md#the-look) |
 | `toggle_preview` | `P` | shows the preview of the node under the cursor beside or below the tree, or hides it |
 | `toggle_diff` | `d` | switches the preview of the node under the cursor between its git diff against HEAD (staged and unstaged changes together; on a folder, the diffs of every changed file under it) and its file; when the preview is hidden, shows it at the diff |
 | `switch_region` | `<Tab>`, `<C-w>w` | moves the keys between the tree and the shown preview; does nothing while it is hidden |
@@ -254,7 +258,7 @@ default keys; [keys.md](keys.md) lists them under the `?` palette's groups:
 | `insert_path` | `@` | adds the marked paths, or else the cursor row's, to the prompt in the agent's pane without submitting it, each as `@<path>`: relative to the session's directory, or absolute when outside it or with no session open; needs `--pane` and Rex, and otherwise the footer says why |
 | `toggle_guard` | `x` | guards the marked paths, or else the cursor row's, from agent edits by writing the worktree's guard file; unguards them when every one is already guarded |
 | `help` | `?` | opens the `?` palette, which lists every key action by group: `search` filters it, `<CR>` runs the action under the cursor, and `help`, `quit` or `<Esc>` closes it; see [keys.md](keys.md#the--palette) |
-| `quit` | `q`, `<C-c>`, `<C-x>d` | leaves the companion and focuses the pane it opened from |
+| `quit` | `q`, `<C-c>`, `<C-x>d` | leaves the companion and focuses the pane it opened from; during a look, only goes back from it |
 
 While the preview is the active region, the Move actions move its cursor and scroll it.
 
@@ -535,8 +539,8 @@ Keys are written in vim's notation, one string per key sequence:
   another bound sequence is an error, since the longer one could never fire, and so is one
   that starts with `1` to `9`, which types a count, or has `<Esc>` after its first key,
   which cancels it. `inspect` and `hide_outside` are the exceptions: their sequences may
-  equal another action's, as `inspect`'s equals `quick_look`'s, start it, or be started by
-  it. Neither may equal or start the other. While the feed holds the keys, these two take
+  equal another action's, as `inspect`'s equals `look`'s, start it, or be started by it.
+  Neither may equal or start the other. While the feed holds the keys, these two take
   their sequences and the other action's keys don't fire, so `inspect = ["qq"]` stops `q`
   leaving the feed. Elsewhere the other action's keys work as usual.
 - A named key goes in angle brackets, case ignored: `<Esc>`, `<CR>` (or `<Enter>`,

@@ -75,6 +75,10 @@ pub const USER_VISIBLE: &[Surface] = &[
         globs: &["crates/agent-filetree/src/ui.rs"],
     },
     Surface {
+        name: "the look's line, under its preview",
+        globs: &["crates/agent-filetree/src/ui/look.rs"],
+    },
+    Surface {
         name: "the preview's diff: which pager draws it, its timeout, what of its output shows, the order of a folder's files, and the notices the preview draws for it",
         globs: &[
             "crates/agent-filetree/src/git_diff.rs",

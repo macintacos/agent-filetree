@@ -52,7 +52,7 @@ pub enum Region {
 
 /// Whether the preview shows, and whether it holds the keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Mode {
+pub(super) enum Mode {
     Hidden,
     Shown,
     Active,
@@ -70,7 +70,7 @@ impl fmt::Debug for ImageState {
 
 #[derive(Debug)]
 pub(super) struct PreviewState {
-    mode: Mode,
+    pub(super) mode: Mode,
     /// Names the tree cursor's node, or `show_in_preview`'s file.
     pub(super) loader: Loader,
     view: View,
@@ -93,6 +93,12 @@ impl PreviewState {
             picker: Picker::halfblocks(),
             image: None,
         }
+    }
+
+    /// Hides the preview and forgets its file.
+    pub(super) fn hide(&mut self) {
+        self.clear(self.loader.kind());
+        self.mode = Mode::Hidden;
     }
 
     /// Forgets the file shown, stops any job in flight, and shows `kind` from here on; the
@@ -127,8 +133,7 @@ pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
         if preview.mode == Mode::Hidden {
             preview.mode = Mode::Shown;
         } else {
-            preview.clear(preview.loader.kind());
-            preview.mode = Mode::Hidden;
+            preview.hide();
         }
         return Some(Flow::Redraw);
     }

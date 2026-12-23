@@ -16,6 +16,7 @@ use agent_filetree::opencode::{self, ContextJob};
 use agent_filetree::pane_paste::Paster;
 use agent_filetree::preview::Previewer;
 use agent_filetree::recent::Recent;
+use agent_filetree::rex::{Link, News};
 use agent_filetree::search::Searcher;
 use agent_filetree::terminal_colours::{self, ReplyFilter};
 use agent_filetree::tree::{RealFs, ScanDone, Scanner};
@@ -56,6 +57,7 @@ pub struct Workers {
     pub git: GitReader,
     pub context: ContextSinks,
     pub paster: Paster,
+    pub rex: Link,
     /// Where `guards::open` finds guard files.
     pub state_home: PathBuf,
 }
@@ -64,8 +66,8 @@ impl Workers {
     /// Queues what `app` asked for since the last call: the tree's new scans, the file or diff
     /// the preview or inspect waits on, the name search's new walk, the content search's job
     /// and the recent-folder work, points the watcher at the folders whose listings show, and
-    /// queues the launch, the context send or clear and the paste a key asked for, and tells the
-    /// context sinks which session shows.
+    /// queues the launch, the context send or clear, the paste and the Rex requests a key asked
+    /// for, and tells the context sinks which session shows.
     fn submit(&mut self, app: &mut App) {
         // ponytail: walks every visible row per redraw; queue jobs where rows change if slow.
         for job in app.take_scan_requests() {
@@ -94,7 +96,15 @@ impl Workers {
         if let Some(text) = app.take_paste() {
             self.paster.submit(text);
         }
+        self.submit_rex(app);
         self.context.show(app.session());
+    }
+
+    /// Queues what `app` asks of Rex.
+    pub fn submit_rex(&self, app: &mut App) {
+        for request in app.take_rex_requests() {
+            self.rex.submit(request);
+        }
     }
 
     /// Starts a turn of the loop: takes the tree to the agent's directory when that is due, then
@@ -219,6 +229,8 @@ pub async fn run(
                         "git status read"
                     ),
                     AppEvent::Followed(followed) => log_followed(followed),
+                    // Its message can quote the user's prompt.
+                    AppEvent::Rex(News::Agent(_)) => tracing::debug!("agent status changed"),
                     AppEvent::TerminalColours(_) => tracing::debug!("terminal colours reported"),
                     _ => tracing::info!(?event, "app event"),
                 }

@@ -7,6 +7,7 @@ mod help;
 mod inspect;
 mod jump;
 mod lanes;
+mod look;
 mod palette;
 mod preview_view;
 mod search;
@@ -51,6 +52,8 @@ use crate::ui::tree_view::TreeView;
 ///   is active, with the terminal cursor in its open prompt, else the key hint, if it is on.
 /// - The preview beside or below the tree while it shows, a loaded picture drawn into its body;
 ///   inspect in the preview's place while it is open.
+/// - During a look, all of the above but the preview in the tree's own column, and the preview over
+///   the rest of the frame, with the agent's status under it.
 /// - The `?` palette, the `g/` palette or the jump picker, when open, over everything between the
 ///   branch row and the footer.
 /// - The hovered toggle's tip, over whatever is on the row under the title row.
@@ -63,13 +66,15 @@ use crate::ui::tree_view::TreeView;
 /// `App::set_areas`, and every row and control drawn with `App::place_target`, so a click and the
 /// pointer know what they hit.
 pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
+    let look = app.look_areas(frame.area());
+    let pane = look.map_or(frame.area(), |look| look.tree);
     let [title_row, branch, body, footer] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(u16::from(app.repo().is_some())),
         Constraint::Fill(1),
         Constraint::Length(1),
     ])
-    .areas(frame.area());
+    .areas(pane);
     let [tree, feed] = Layout::vertical([
         Constraint::Fill(1),
         Constraint::Length(app.feed_rows(body.height)),
@@ -80,15 +85,20 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     draw_title_row(frame, app, title_row);
     draw_branch_row(frame, app, branch, now);
 
+    let beside_tree = |app: &App| match look {
+        Some(look) => [tree, look.preview],
+        None => split(tree, app.preview_position()),
+    };
     let (tree, preview) = if app.inspected().is_some() {
-        let [tree, inspect] = split(tree, app.preview_position());
+        let [tree, inspect] = beside_tree(app);
         draw_inspect(frame, app, inspect, now);
         (tree, Some(inspect))
-    } else if app.is_preview_visible() {
-        let [tree, preview] = split(tree, app.preview_position());
+    } else if app.is_preview_visible() && (look.is_some() || !app.is_look_across_window()) {
+        let [tree, preview] = beside_tree(app);
         draw_preview(frame, app, preview);
         (tree, Some(preview))
     } else {
+        // Also in the frame between a look's pane narrowing and the resize that closes the look.
         (tree, None)
     };
 
@@ -96,6 +106,9 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     app.set_areas(tree, preview);
     draw_tree(frame, app, tree, now);
     draw_feed(frame, app, feed, now);
+    if let Some(look) = look.filter(|_| app.is_look_open()) {
+        look::draw_line(frame, app, look.line);
+    }
 
     let footer = match status_line(Counts::of(app), app.notice()) {
         Some(status) => {
@@ -622,6 +635,9 @@ fn status_line(counts: Counts, notice: Option<Notice>) -> Option<Line<'static>> 
         }
         Some(Notice::Dotfiles(false)) => {
             spans.push(Span::styled(" dotfiles hidden", theme::MUTED));
+        }
+        Some(Notice::NoAgentPane) => {
+            spans.push(Span::styled(" no agent pane to go to", theme::ERROR));
         }
         Some(Notice::HiddenName) => spans.push(Span::styled(
             " not in the tree: its name is hidden",

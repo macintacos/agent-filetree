@@ -198,6 +198,7 @@ and a path is reported under the first entry it matches. It gates:
   `crates/agent-filetree/src/ui/ground.rs`, `crates/agent-filetree/src/theme.rs`,
   `crates/core/src/store.rs`
 - the title row, the branch row and the footer: `crates/agent-filetree/src/ui.rs`
+- the look's line, under its preview: `crates/agent-filetree/src/ui/look.rs`
 - the preview's diff, which pager draws it, its timeout, what of its output shows, the
   order of a folder's files, and the notices the preview draws for it:
   `crates/agent-filetree/src/git_diff.rs`, `crates/agent-filetree/src/preview/pager.rs`,
