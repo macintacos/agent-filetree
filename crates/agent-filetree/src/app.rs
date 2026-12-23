@@ -16,6 +16,7 @@ mod loader;
 mod marks;
 mod mouse;
 mod navigate;
+mod outside;
 mod palette;
 mod preview;
 mod prompt;
@@ -122,6 +123,7 @@ pub struct App {
     sections: Sections,
     launch: Option<Launch>,
     store: agent_filetree_core::Store,
+    outside: outside::OutsideWrites,
     connection: Option<ConnectionState>,
     session: Option<Focused>,
     git_requested: bool,
@@ -181,6 +183,7 @@ impl App {
             sections,
             launch: None,
             store: agent_filetree_core::Store::default(),
+            outside: outside::OutsideWrites::default(),
             connection: None,
             session: None,
             git_requested: true,
@@ -452,6 +455,8 @@ pub enum Notice {
     GuardFailed(GuardError),
     /// Auto-collapse was turned on (`true`) or off.
     AutoCollapse(bool),
+    /// The shown family wrote its first file outside its project.
+    WroteOutside,
 }
 
 /// What the loop hears besides terminal input.

@@ -457,6 +457,8 @@ fn short_id(id: &str) -> String {
 struct Counts {
     marked: usize,
     guarded: usize,
+    /// Files the shown family's edits wrote outside its project.
+    outside: usize,
     /// Files attached as context to the focused session; `None` without one.
     attached: Option<usize>,
 }
@@ -466,17 +468,20 @@ impl Counts {
         Self {
             marked: app.marks().len(),
             guarded: app.guards().map_or(0, |guards| guards.paths.len()),
+            outside: app.outside_writes(),
             attached: app.attached_files(),
         }
     }
 }
 
 /// The footer's right-hand status: the mark count, shaded like marked rows, the guard count,
-/// the files attached as context, then the notice; `None` when there is none of them.
+/// the files written outside the project, the files attached as context, then the notice; `None`
+/// when there is none of them.
 fn status_line(counts: Counts, notice: Option<Notice>) -> Option<Line<'static>> {
     let Counts {
         marked,
         guarded,
+        outside,
         attached,
     } = counts;
     let mut spans = Vec::new();
@@ -485,6 +490,9 @@ fn status_line(counts: Counts, notice: Option<Notice>) -> Option<Line<'static>> 
     }
     if guarded > 0 {
         spans.push(Span::styled(format!(" {guarded} guarded"), theme::GUARDED));
+    }
+    if outside > 0 {
+        spans.push(Span::raw(format!(" {outside} outside")));
     }
     match attached {
         Some(1) => spans.push(Span::styled(" context: 1 file", theme::MUTED)),
@@ -556,6 +564,7 @@ fn status_line(counts: Counts, notice: Option<Notice>) -> Option<Line<'static>> 
         Some(Notice::AutoCollapse(false)) => {
             spans.push(Span::styled(" auto-collapse off", theme::MUTED));
         }
+        Some(Notice::WroteOutside) => spans.push(Span::raw(" wrote outside the project")),
         None => {}
     }
 
@@ -1127,6 +1136,52 @@ mod tests {
             &Event::Key(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::NONE)),
             &fs,
         );
+
+        let terminal = render_at(&mut app, 48);
+
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn the_footer_counts_outside_files_between_the_guards_and_the_context() {
+        let text = |outside| {
+            status_line(
+                Counts {
+                    guarded: 3,
+                    outside,
+                    attached: Some(4),
+                    ..Counts::default()
+                },
+                None,
+            )
+            .unwrap()
+            .to_string()
+        };
+
+        assert_eq!(text(0).trim(), "3 guarded context: 4 files");
+        assert_eq!(text(1).trim(), "3 guarded 1 outside context: 4 files");
+        assert_eq!(text(2).trim(), "3 guarded 2 outside context: 4 files");
+    }
+
+    #[test]
+    fn draws_the_outside_count_and_the_first_writes_notice_in_the_footer() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app(test_fs::fixture());
+        let target = Target {
+            directory: PathBuf::from(test_fs::ROOT),
+            session: Some(SessionIds {
+                id: "ses_a".into(),
+                root: "ses_a".into(),
+            }),
+        };
+        let write = Activity {
+            paths: vec![PathBuf::from("/elsewhere/notes.md")],
+            at: test_fs::NOW_MS,
+            ..test_fs::activity("call_1", Kind::Write, Phase::Succeeded)
+        };
+        for followed in [Followed::Target(target), Followed::Activity(vec![write])] {
+            flow_for_event(&mut app, AppEvent::Followed(followed), &fs);
+        }
 
         let terminal = render_at(&mut app, 48);
 

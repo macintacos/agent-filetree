@@ -1,0 +1,390 @@
+//! Which files the agent's edit tools wrote outside the session's project.
+
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+
+use agent_filetree::guards::paths::realpath_deep;
+use agent_filetree::tree::Fs;
+use agent_filetree_core::{Activity, Kind, Phase};
+
+use super::App;
+
+/// Session families' edits outside their projects, by root session id.
+#[derive(Debug, Default)]
+pub(super) struct OutsideWrites {
+    families: HashMap<String, FamilyRecord>,
+}
+
+#[derive(Debug)]
+struct FamilyRecord {
+    /// The git worktree holding the session's directory, or that directory outside git.
+    project: PathBuf,
+    /// Each path outside `project` an edit call named, as the call spelled it, and when a call
+    /// last wrote it, in epoch milliseconds; `None` while none has succeeded.
+    files: BTreeMap<PathBuf, Option<u64>>,
+}
+
+impl OutsideWrites {
+    /// Starts a record for the family of `root`, whose session runs in `directory`. A known
+    /// family keeps its project when its session changes directory.
+    pub(super) fn follow(&mut self, root: &str, directory: &Path, fs: &impl Fs) {
+        if self.families.contains_key(root) {
+            return;
+        }
+
+        let family = FamilyRecord {
+            project: project_of(directory, fs).to_path_buf(),
+            files: BTreeMap::new(),
+        };
+        self.families.insert(root.to_owned(), family);
+    }
+
+    /// Records the paths `batch`'s edit calls name outside their family's project. A family
+    /// never followed has no project, so its calls are skipped.
+    // ponytail: one realpath per path an edit names, on the loop, including a Backfill's up to
+    // 2,000 calls; cache verdicts per path if attaching ever hitches.
+    pub(super) fn record(&mut self, batch: &[Activity], fs: &impl Fs) {
+        // A shell call's proven write is a `Kind::Write` too, told apart by its commands.
+        let edits = batch
+            .iter()
+            .filter(|activity| activity.kind == Kind::Write && activity.commands.is_empty());
+        for edit in edits {
+            let Some(family) = self.families.get_mut(&edit.root_session_id) else {
+                continue;
+            };
+
+            for path in &edit.paths {
+                let real = realpath_deep(path, |path| fs.canonicalize(path));
+                if real.starts_with(&family.project) {
+                    continue;
+                }
+
+                let written = family.files.entry(path.clone()).or_default();
+                if edit.phase == Phase::Succeeded {
+                    *written = (*written).max(Some(edit.at));
+                }
+            }
+        }
+    }
+
+    /// The files outside its project that the family of `root` wrote, newest first.
+    pub(super) fn written(&self, root: &str) -> Vec<&Path> {
+        let mut written: Vec<(u64, &Path)> = self
+            .families
+            .get(root)
+            .into_iter()
+            .flat_map(|family| &family.files)
+            .filter_map(|(path, at)| Some(((*at)?, path.as_path())))
+            .collect();
+        written.sort_by_key(|&(at, _)| Reverse(at));
+
+        written.into_iter().map(|(_, path)| path).collect()
+    }
+}
+
+/// The git worktree holding `directory`, or `directory` itself outside git. A worktree's `.git`
+/// can be a file, so any `.git` that resolves marks one.
+fn project_of<'a>(directory: &'a Path, fs: &impl Fs) -> &'a Path {
+    directory
+        .ancestors()
+        .find(|dir| fs.canonicalize(&dir.join(".git")).is_ok())
+        .unwrap_or(directory)
+}
+
+impl App {
+    /// How many files outside its project the shown family's edits wrote.
+    pub fn outside_writes(&self) -> usize {
+        self.store
+            .shown_root()
+            .map_or(0, |root| self.outside.written(root).len())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use agent_filetree::follow::{Followed, SessionIds, Target};
+    use agent_filetree_core::WriteKind;
+
+    use super::*;
+    use crate::app::tests::{app, feed as press};
+    use crate::app::{AppEvent, Notice, flow_for_event};
+    use crate::test_fs::{self, MemFs, ROOT};
+
+    const OUTSIDE: &str = "/elsewhere/notes.md";
+
+    fn edit(call_id: &str, path: impl Into<PathBuf>, phase: Phase) -> Activity {
+        Activity {
+            paths: vec![path.into()],
+            ..test_fs::activity(call_id, Kind::Write, phase)
+        }
+    }
+
+    fn show(app: &mut App, session: &str, directory: impl Into<PathBuf>, fs: &MemFs) {
+        let target = Target {
+            directory: directory.into(),
+            session: Some(SessionIds {
+                id: session.into(),
+                root: session.into(),
+            }),
+        };
+        flow_for_event(app, AppEvent::Followed(Followed::Target(target)), fs);
+    }
+
+    fn fold(app: &mut App, activity: Activity, fs: &MemFs) {
+        let followed = Followed::Activity(vec![activity]);
+        flow_for_event(app, AppEvent::Followed(followed), fs);
+    }
+
+    /// An app showing `ses_a`, which runs in `directory`.
+    fn app_in(directory: impl Into<PathBuf>, fs: &MemFs) -> App {
+        let mut app = app();
+        show(&mut app, "ses_a", directory, fs);
+        app
+    }
+
+    /// The fixture's listings, with `links` added.
+    fn linked_fs<const N: usize>(links: [(PathBuf, Option<PathBuf>); N]) -> MemFs {
+        let mut fs = test_fs::fixture_fs();
+        fs.links.extend(links);
+        fs
+    }
+
+    #[test]
+    fn only_an_edit_that_wrote_outside_the_project_counts() {
+        let fs = test_fs::fixture_fs();
+        let inside = Path::new(ROOT).join("README.md");
+        let shell = Activity {
+            commands: vec!["touch /elsewhere/notes.md".into()],
+            ..edit("1", OUTSIDE, Phase::Succeeded)
+        };
+        let subagent = Activity {
+            session_id: "ses_child".into(),
+            ..edit("1", OUTSIDE, Phase::Succeeded)
+        };
+        let read = Activity {
+            kind: Kind::Read,
+            ..edit("1", OUTSIDE, Phase::Succeeded)
+        };
+
+        for (case, activity, count) in [
+            ("outside", edit("1", OUTSIDE, Phase::Succeeded), 1),
+            ("a subagent's", subagent, 1),
+            (
+                "a sibling sharing the project's prefix",
+                edit("1", format!("{ROOT}-old/a.rs"), Phase::Succeeded),
+                1,
+            ),
+            ("inside", edit("1", inside, Phase::Succeeded), 0),
+            ("a shell call's proven write", shell, 0),
+            ("a read", read, 0),
+            ("running", edit("1", OUTSIDE, Phase::Started), 0),
+            ("failed", edit("1", OUTSIDE, Phase::Failed), 0),
+            ("denied", edit("1", OUTSIDE, Phase::Denied), 0),
+        ] {
+            let mut app = app_in(ROOT, &fs);
+
+            fold(&mut app, activity, &fs);
+
+            assert_eq!(app.outside_writes(), count, "{case}");
+        }
+    }
+
+    #[test]
+    fn a_file_written_twice_counts_once() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app_in(ROOT, &fs);
+
+        fold(&mut app, edit("1", OUTSIDE, Phase::Succeeded), &fs);
+        fold(&mut app, edit("2", OUTSIDE, Phase::Succeeded), &fs);
+
+        assert_eq!(app.outside_writes(), 1);
+    }
+
+    #[test]
+    fn a_later_refusal_keeps_a_written_file_counted() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app_in(ROOT, &fs);
+
+        fold(&mut app, edit("1", OUTSIDE, Phase::Succeeded), &fs);
+        fold(&mut app, edit("2", OUTSIDE, Phase::Denied), &fs);
+
+        assert_eq!(app.outside_writes(), 1);
+    }
+
+    #[test]
+    fn a_move_out_of_the_project_counts_its_destination() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app_in(ROOT, &fs);
+
+        fold(
+            &mut app,
+            Activity {
+                write_kind: Some(WriteKind::Moved),
+                paths: vec![Path::new(ROOT).join("README.md"), OUTSIDE.into()],
+                ..test_fs::activity("1", Kind::Write, Phase::Succeeded)
+            },
+            &fs,
+        );
+
+        assert_eq!(app.outside_writes(), 1);
+    }
+
+    #[test]
+    fn a_new_file_under_a_symlink_to_the_project_is_inside() {
+        let fs = linked_fs([
+            ("/alias".into(), Some(ROOT.into())),
+            ("/alias/new.rs".into(), None),
+        ]);
+        let mut app = app_in(ROOT, &fs);
+
+        fold(&mut app, edit("1", "/alias/new.rs", Phase::Succeeded), &fs);
+
+        assert_eq!(app.outside_writes(), 0);
+    }
+
+    #[test]
+    fn a_link_in_the_project_that_leads_out_is_outside() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app_in(ROOT, &fs);
+        let link = Path::new(ROOT).join("link-out");
+
+        fold(&mut app, edit("1", link, Phase::Succeeded), &fs);
+
+        assert_eq!(app.outside_writes(), 1);
+    }
+
+    #[test]
+    fn a_session_in_a_subfolder_takes_the_repo_as_its_project() {
+        let crates = Path::new(ROOT).join("crates");
+        let fs = linked_fs([(crates.join(".git"), None)]);
+        let mut app = app_in(crates, &fs);
+
+        let readme = Path::new(ROOT).join("README.md");
+        fold(&mut app, edit("1", readme, Phase::Succeeded), &fs);
+        assert_eq!(app.outside_writes(), 0);
+
+        fold(&mut app, edit("2", OUTSIDE, Phase::Succeeded), &fs);
+        assert_eq!(app.outside_writes(), 1);
+    }
+
+    #[test]
+    fn outside_git_the_sessions_directory_is_its_project() {
+        let fs = linked_fs([
+            (Path::new(ROOT).join(".git"), None),
+            ("/work/.git".into(), None),
+            ("/.git".into(), None),
+        ]);
+        let mut app = app_in(ROOT, &fs);
+
+        let inside = Path::new(ROOT).join("README.md");
+        fold(&mut app, edit("1", inside, Phase::Succeeded), &fs);
+        assert_eq!(app.outside_writes(), 0);
+
+        fold(&mut app, edit("2", "/work/a.rs", Phase::Succeeded), &fs);
+        assert_eq!(app.outside_writes(), 1);
+    }
+
+    #[test]
+    fn a_session_that_changes_directory_keeps_its_project() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app_in(ROOT, &fs);
+
+        show(&mut app, "ses_a", "/work/other", &fs);
+        fold(
+            &mut app,
+            edit("1", "/work/other/a.rs", Phase::Succeeded),
+            &fs,
+        );
+
+        assert_eq!(app.outside_writes(), 1);
+    }
+
+    #[test]
+    fn re_rooting_the_tree_changes_no_count() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app_in(ROOT, &fs);
+        fold(
+            &mut app,
+            edit("1", "/work/other/a.rs", Phase::Succeeded),
+            &fs,
+        );
+
+        press(&mut app, "-", &fs);
+        assert_eq!(app.root(), Path::new("/work"));
+        assert_eq!(app.outside_writes(), 1);
+
+        fold(
+            &mut app,
+            edit("2", "/work/other/b.rs", Phase::Succeeded),
+            &fs,
+        );
+        assert_eq!(app.outside_writes(), 2);
+    }
+
+    #[test]
+    fn the_first_write_shows_a_notice_until_the_next_key() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app_in(ROOT, &fs);
+        fold(&mut app, edit("1", OUTSIDE, Phase::Started), &fs);
+        assert_eq!(app.notice(), None);
+
+        fold(&mut app, edit("1", OUTSIDE, Phase::Succeeded), &fs);
+        assert_eq!(app.notice(), Some(Notice::WroteOutside));
+
+        press(&mut app, "j", &fs);
+        assert_eq!(app.notice(), None);
+    }
+
+    #[test]
+    fn a_family_shows_the_notice_once() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app_in(ROOT, &fs);
+        fold(&mut app, edit("1", OUTSIDE, Phase::Succeeded), &fs);
+        press(&mut app, "j", &fs);
+
+        fold(
+            &mut app,
+            edit("2", "/elsewhere/b.md", Phase::Succeeded),
+            &fs,
+        );
+        assert_eq!(app.notice(), None);
+
+        show(&mut app, "ses_b", ROOT, &fs);
+        assert_eq!(app.outside_writes(), 0);
+        show(&mut app, "ses_a", ROOT, &fs);
+        // Following a session again loads its history again.
+        fold(&mut app, edit("1", OUTSIDE, Phase::Succeeded), &fs);
+
+        assert_eq!(app.outside_writes(), 2);
+        assert_eq!(app.notice(), None);
+    }
+
+    #[test]
+    fn written_files_come_newest_first() {
+        let fs = test_fs::fixture_fs();
+        let mut outside = OutsideWrites::default();
+        outside.follow("ses_a", Path::new(ROOT), &fs);
+        let at = |path: &str, phase, at| Activity {
+            at,
+            ..edit("1", path, phase)
+        };
+
+        outside.record(
+            &[
+                at("/elsewhere/a", Phase::Succeeded, 30),
+                at("/elsewhere/b", Phase::Succeeded, 20),
+                at("/elsewhere/refused", Phase::Denied, 50),
+                at("/elsewhere/c", Phase::Succeeded, 40),
+                // An older record arriving late.
+                at("/elsewhere/a", Phase::Succeeded, 10),
+            ],
+            &fs,
+        );
+
+        assert_eq!(
+            outside.written("ses_a"),
+            ["/elsewhere/c", "/elsewhere/a", "/elsewhere/b"].map(Path::new)
+        );
+    }
+}

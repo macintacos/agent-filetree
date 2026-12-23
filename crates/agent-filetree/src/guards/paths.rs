@@ -90,7 +90,10 @@ fn swap_case(text: &str) -> String {
 /// The realpath of `path`'s deepest existing ancestor, with the missing rest rejoined.
 // keep in sync with realpathDeep in plugins/opencode/guards/paths.ts
 #[must_use]
-pub fn realpath_deep(path: &Path, realpath: Realpath) -> PathBuf {
+pub fn realpath_deep(
+    path: &Path,
+    realpath: impl Fn(&Path) -> io::Result<PathBuf> + Copy,
+) -> PathBuf {
     if let Ok(real) = realpath(path) {
         return real;
     }

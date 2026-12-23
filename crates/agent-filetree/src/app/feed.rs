@@ -13,7 +13,7 @@ use super::marks::CLEAR_MARKS;
 use super::navigate::{CLOSE_NODE, OPEN};
 use super::preview::{self, SWITCH_REGION};
 use super::view::{Direction, View};
-use super::{App, Flow, QUIT};
+use super::{App, Flow, Notice, QUIT};
 use crate::ui::shown_paths;
 
 /// `[feed]`: the activity feed's rows.
@@ -234,12 +234,19 @@ impl App {
         }
     }
 
-    /// Folds `batch` into the store. Lines that drop off the front of a full feed leave its
+    /// Folds `batch` into the store and records its edits outside the project, with a notice for
+    /// the shown family's first. Lines that drop off the front of a full feed leave its
     /// cursor on the same call, or on the oldest line left once that call's own line drops.
-    pub(super) fn fold_activity(&mut self, batch: &[Activity]) {
+    pub(super) fn fold_activity(&mut self, batch: &[Activity], fs: &impl Fs) {
         let call_id = self.feed_line().map(|line| line.call_id.clone());
         for activity in batch {
             self.store.apply(activity);
+        }
+
+        let had_written_outside = self.outside_writes() > 0;
+        self.outside.record(batch, fs);
+        if !had_written_outside && self.outside_writes() > 0 {
+            self.notice = Some(Notice::WroteOutside);
         }
 
         let (Some(call_id), Some(family)) = (call_id, self.store.shown()) else {
