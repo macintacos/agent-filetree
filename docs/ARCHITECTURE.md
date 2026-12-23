@@ -319,15 +319,15 @@ over terminal input, an `AppEvent` channel and a frame tick that runs only while
 animates. SIGTERM, SIGHUP and the `--parent-pid` watch quit through that channel. Terminal
 input comes from a thread of its own (`event_loop::spawn_input`), because crossterm's read
 spins once the terminal hangs up and would starve that channel. crossterm reads a colour
-reply that arrives late as key presses, so when the terminal's colours are unknown, that
-thread also passes each event through `terminal_colours::LateReplies`, which drops those
-keys (see Terminal colours below). `opencode::follow_session`, following `--service-file`
-or the default service file, reports what it hears through it as `AppEvent::Followed`,
-wrapping a `follow::Followed` from `src/follow.rs`, connection changes included. A new
-event source adds an `AppEvent` variant, spawns its producer into the loop's `JoinSet`
-holding a `Sender` clone, and maps the variant in `flow_for_event`; a producer that fails
-ends the loop with an error. The log goes to
-`${XDG_STATE_HOME:-~/.local/state}/agent-filetree/logs/`.
+reply as key presses, so that thread also passes every event through
+`terminal_colours::ReplyFilter`, which takes those keys out of the input and gives the
+colours they carry, sent on as `AppEvent::TerminalColours` (see Terminal colours below).
+`opencode::follow_session`, following `--service-file` or the default service file,
+reports what it hears through it as `AppEvent::Followed`, wrapping a `follow::Followed`
+from `src/follow.rs`, connection changes included. A new event source adds an `AppEvent`
+variant, spawns its producer into the loop's `JoinSet` holding a `Sender` clone, and maps
+the variant in `flow_for_event`; a producer that fails ends the loop with an error. The
+log goes to `${XDG_STATE_HOME:-~/.local/state}/agent-filetree/logs/`.
 
 `Previewer`, `Searcher`, `Grepper`, `GitReader`, `Recent` and `Paster`, described below,
 each own a `Worker` (`src/worker.rs`), one background thread and its job queue. Dropping
@@ -480,6 +480,15 @@ no cursor band, and cursor rows and the hovered toggle draw in reverse video. `m
 asks before the image query for two reasons. If it asked after, a late DA1 reply to the
 image query could end the colour read early. Asking first also lets the image query drop
 colour replies that arrive just after the colour read stops.
+
+Each time the pane gains focus, the loop asks a terminal that was asked at start-up again
+(`terminal_colours::ask_again`), so the band follows a theme switch. It writes the queries
+between frames, where they can't land inside an escape sequence ratatui is writing, and
+without DA1, whose reply crossterm would keep queued. `ReplyFilter` reads the answer from
+its key presses, rather than `terminal_colours::read` from the terminal, so no key or
+click is lost. Without an answer the band stays as it was. Focus is the only trigger: the
+terminal's own notice of a colour-scheme change (mode 2031) stays off, because crossterm
+0.29 can't read its report and swallows the keys typed after it.
 
 Diffs: a node the tree's git status marks changed opens in its git diff against HEAD.
 `PreviewKind::opening` decides from that status alone, with no git call of its own. The
