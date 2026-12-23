@@ -215,10 +215,11 @@ to load it.
 
 ### The Claude Code plugin
 
-The Claude Code plugin records each tool call Claude Code makes, and which session each
-Rex pane shows, for the companion to read. A companion started with `--pane` naming a
-Claude Code pane (its `$REX_BLOCK`) follows the session that pane shows. To install it by
-hand, run these inside Claude Code:
+The Claude Code plugin records each tool call Claude Code makes, the files your prompts
+name with `@`, the lines its replies name as `file:line`, and which session each Rex pane
+shows, for the companion to read. A companion started with `--pane` naming a Claude Code
+pane (its `$REX_BLOCK`) follows the session that pane shows. To install it by hand, run
+these inside Claude Code:
 
 ```text
 /plugin marketplace add macintacos/agent-filetree#v<version>
