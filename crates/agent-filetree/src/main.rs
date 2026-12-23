@@ -32,7 +32,7 @@ use agent_filetree::search::{SearchLimits, Searcher};
 use agent_filetree::theme::{CursorBand, TerminalColours};
 use agent_filetree::tree::{RealFs, ScanLimits, Scanner, SortOrder, Tree};
 use agent_filetree::watch::{self, Backend, Watcher};
-use agent_filetree::{claude, commits, follow, opencode, settings, terminal_colours};
+use agent_filetree::{claude, commits, follow, opencode, terminal_colours};
 use agent_filetree_core::Agent;
 use anyhow::Context;
 use clap::Parser;
@@ -539,14 +539,13 @@ fn load_config(text: &str) -> Result<Sections, toml::de::Error> {
     let sections = Sections {
         keymap: Keymap::load(&mut config, &app::actions(), app::FEED_ONLY)?,
         theme: config.section()?,
+        tree: config.section()?,
         feed: config.section()?,
         preview: config.section()?,
         editor: config.section()?,
         shimmer: config.section()?,
         auto_collapse: config.section()?,
     };
-    // Checked now so a typo fails at startup; read once its feature lands.
-    config.section::<settings::Tree>()?;
     config.finish()?;
 
     Ok(sections)
@@ -578,7 +577,7 @@ mod tests {
     use std::path::Path;
 
     use agent_filetree::config::{Config, Section};
-    use agent_filetree::{settings, theme};
+    use agent_filetree::theme;
 
     use super::{app, load_config, resolve_root};
 
@@ -611,7 +610,7 @@ mod tests {
             "keymap",
             app::Feed::NAME,
             theme::Theme::NAME,
-            settings::Tree::NAME,
+            app::TreeSection::NAME,
             app::Shimmer::NAME,
             app::AutoCollapse::NAME,
             agent_filetree::preview::Preview::NAME,
@@ -622,7 +621,7 @@ mod tests {
 
         assert_eq!(load_config(defaults).unwrap(), load_config("").unwrap());
         assert_default::<theme::Theme>(defaults);
-        assert_default::<settings::Tree>(defaults);
+        assert_default::<app::TreeSection>(defaults);
         assert_default::<app::Shimmer>(defaults);
         assert_default::<app::AutoCollapse>(defaults);
         assert_default::<agent_filetree::preview::Preview>(defaults);

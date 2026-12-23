@@ -439,9 +439,15 @@ At startup `main.rs` reads `${XDG_CONFIG_HOME:-~/.config}/agent-filetree/config.
 Before logging or the terminal starts, it takes each feature's section from
 `config::Config` (`src/config.rs`) and builds the `Keymap` (`src/keymap.rs`) from each
 feature's `keymap::Action` constants. `Config::finish` rejects any table no feature took,
-and any bad key or value exits 1, naming the file and line. Sections of features not built
-yet live in `src/settings.rs` until their features land. The keys are listed in
+and any bad key or value exits 1, naming the file and line. The keys are listed in
 [config.md](config.md).
+
+`src/app/columns.rs` owns the `[tree]` section. `App::columns` is what the tree view
+offers besides badges: the columns `[tree] columns` allows, without size, lines and
+modified while `I` hides them. `offered` in `src/ui/tree_view.rs` adds the badge column
+while a family shows. It draws `git` as two columns: the status, only in a repo, and the
+`+n -n` counts, only when a file has some. The tree view then drops the columns that don't
+fit the pane's width.
 
 `app::actions()` collects each feature module's `ACTIONS` for `Keymap::load`.
 `Keymap::press` matches each key against `App`'s pending keys and count, and fires an

@@ -348,7 +348,7 @@ on a toggle, or on the blank cell after it, runs its key's action. From left to 
 | Auto-collapse | `zA` | on, or off in dark grey |
 | Preview | `P` | on, or off in dark grey |
 | Feed | `F` | on, or off in dark grey |
-| Details | `I` | on, or off in dark grey |
+| Details | `I` | on, or off in dark grey; always off, and `I` shows nothing, when [`tree.columns`](config.md#config-keys) lists none of `size`, `lines` and `modified` |
 
 Rest the pointer on a toggle to see a tip in the row under the title row: what a click
 does now, then the keys that do the same, such as `sort: name → git (og)`. The tip takes

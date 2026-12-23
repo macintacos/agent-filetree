@@ -160,7 +160,7 @@ fn fails_empty_input_labelled_or_not() {
 fn each_surface_claims_its_paths() {
     let cases = [
         ("crates/agent-filetree/src/cli.rs", "CLI flags"),
-        ("crates/agent-filetree/src/settings.rs", "config keys"),
+        ("crates/agent-filetree/src/config.rs", "config keys"),
         ("plugins/opencode/reporter/tui.ts", "the OpenCode plugins"),
         (
             "plugins/opencode/guards/guard-file.ts",

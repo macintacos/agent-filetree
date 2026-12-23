@@ -140,8 +140,8 @@ pointer does, and the keys that do the same. _Avoid_: Tooltip, hint
 and behind its upstream, the count of changed entries, and the agent's newest `git` or
 `gh` call with its age. _Avoid_: Status line, git bar
 
-**Details**: The tree's Modified, Lines and Size columns, which `I` shows or hides
-together. _Avoid_: Metadata
+**Details**: The tree's Modified, Lines and Size columns, less any that `[tree] columns`
+leaves out. `I` shows or hides them together. _Avoid_: Metadata
 
 ### Tree
 

@@ -17,7 +17,7 @@ use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Widget;
 
-use crate::app::{Marks, RepoView, ripple_of};
+use crate::app::{ColumnChoice, Marks, RepoView, ripple_of};
 use crate::ui::cursor_row::draw_cursor_row;
 use crate::ui::printable;
 
@@ -41,8 +41,8 @@ pub struct TreeView<'a> {
     /// The shown family's badges by absolute path; `None` while no family shows, which hides
     /// the Badge column.
     pub badges: Option<&'a BTreeMap<PathBuf, FileBadge>>,
-    /// Whether to offer the Modified, Lines and Size columns.
-    pub details: bool,
+    /// The columns to offer beside Badge, in any order; `Git` stands for Git and Diff.
+    pub columns: Vec<ColumnChoice>,
     /// Locks the guarded rows; `None` draws no locks.
     pub guards: Option<&'a Guards>,
     /// Rows a denied edit flashes; a collapsed folder flashes for a path inside it.
@@ -56,7 +56,7 @@ pub struct TreeView<'a> {
 
 impl Widget for TreeView<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
-        let offered = offered(self.repo, self.badges, self.details);
+        let offered = offered(self.repo, self.badges, &self.columns);
         let columns = columns_for_width(area.width, &offered);
         let columns_width: u16 = columns.iter().map(|column| column.width() + 1).sum();
         let name_width = area.width.saturating_sub(columns_width);
@@ -403,25 +403,35 @@ impl Column {
     }
 }
 
-/// The columns the tree can fill, most important first: Badge only while a family shows, Git
-/// only in a repo, Diff only when some file has line counts, and the rest only with `details`.
+/// The columns the tree can fill, most important first whatever the order of `columns`: Badge
+/// only while a family shows, and the rest only when `columns` holds them, Git only in a repo
+/// and Diff, which goes with Git, only when some file has line counts.
 fn offered(
     repo: Option<&RepoView>,
     badges: Option<&BTreeMap<PathBuf, FileBadge>>,
-    details: bool,
+    columns: &[ColumnChoice],
 ) -> Vec<Column> {
-    let mut columns = Vec::new();
+    let mut offered = Vec::new();
     if badges.is_some() {
-        columns.push(Column::Badge);
+        offered.push(Column::Badge);
     }
-    if let Some(repo) = repo {
-        columns.push(Column::Git);
-        columns.extend(repo.diff_width.map(Column::Diff));
+    if let Some(repo) = repo
+        && columns.contains(&ColumnChoice::Git)
+    {
+        offered.push(Column::Git);
+        offered.extend(repo.diff_width.map(Column::Diff));
     }
-    if details {
-        columns.extend([Column::Modified, Column::Lines, Column::Size]);
+    for (choice, column) in [
+        (ColumnChoice::Modified, Column::Modified),
+        (ColumnChoice::Lines, Column::Lines),
+        (ColumnChoice::Size, Column::Size),
+    ] {
+        if columns.contains(&choice) {
+            offered.push(column);
+        }
     }
-    columns
+
+    offered
 }
 
 /// `+added -deleted`, each side left out when zero.
@@ -551,6 +561,14 @@ mod tests {
     use crate::test_fs::{self, MemFs, SyntheticFs};
     use crate::ui::tests::{typed, van_helsing_band};
 
+    /// Every column the config can name.
+    const ALL: [ColumnChoice; 4] = [
+        ColumnChoice::Size,
+        ColumnChoice::Lines,
+        ColumnChoice::Modified,
+        ColumnChoice::Git,
+    ];
+
     /// A view of `rows` at the top, text glyphs, with only the details columns and no search,
     /// guards or shimmer.
     fn bare<'a>(tree: &'a Tree, rows: &'a [Row], marks: &'a Marks) -> TreeView<'a> {
@@ -565,7 +583,7 @@ mod tests {
             marks,
             repo: None,
             badges: None,
-            details: true,
+            columns: ALL.to_vec(),
             guards: None,
             flash: Vec::new(),
             touches: None,
@@ -1573,7 +1591,7 @@ mod tests {
         assert_eq!(columns_for_width(37, &outside), [Size, Lines, Modified]);
         assert_eq!(columns_for_width(36, &outside), [Lines, Modified]);
 
-        let with_badge = offered(None, Some(&BTreeMap::new()), true);
+        let with_badge = offered(None, Some(&BTreeMap::new()), &ALL);
         assert_eq!(columns_for_width(22, &with_badge), [Column::Badge]);
     }
 
@@ -1582,32 +1600,61 @@ mod tests {
         use Column::{Diff, Git, Lines, Modified, Size};
         let (_, counts) = git_fixture();
 
-        assert_eq!(offered(None, None, true), [Modified, Lines, Size]);
+        assert_eq!(offered(None, None, &ALL), [Modified, Lines, Size]);
         assert_eq!(
-            offered(Some(&repo_view(HashMap::new())), None, true),
+            offered(Some(&repo_view(HashMap::new())), None, &ALL),
             [Git, Modified, Lines, Size]
         );
         assert_eq!(
-            offered(Some(&repo_view(counts)), None, true),
+            offered(Some(&repo_view(counts)), None, &ALL),
             [Git, Diff(6), Modified, Lines, Size]
         );
         assert_eq!(
-            offered(None, Some(&BTreeMap::new()), true),
+            offered(None, Some(&BTreeMap::new()), &ALL),
             [Column::Badge, Modified, Lines, Size]
         );
     }
 
     #[test]
-    fn details_off_offers_only_the_badge_and_git_columns() {
-        use Column::{Badge, Diff, Git};
+    fn offers_the_allowed_columns_by_importance_whatever_their_order() {
+        use Column::{Badge, Diff, Git, Lines, Modified, Size};
+        use ColumnChoice as Choice;
         let (_, counts) = git_fixture();
+        let repo = repo_view(counts);
+        let badges = BTreeMap::new();
 
-        assert_eq!(
-            offered(Some(&repo_view(counts)), None, false),
-            [Git, Diff(6)]
-        );
-        assert_eq!(offered(None, Some(&BTreeMap::new()), false), [Badge]);
-        assert_eq!(offered(None, None, false), []);
+        let cases: [(&[ColumnChoice], &[Column]); 8] = [
+            (&ALL, &[Badge, Git, Diff(6), Modified, Lines, Size]),
+            (
+                &[Choice::Git, Choice::Modified, Choice::Size, Choice::Lines],
+                &[Badge, Git, Diff(6), Modified, Lines, Size],
+            ),
+            (
+                &[Choice::Size, Choice::Lines, Choice::Modified],
+                &[Badge, Modified, Lines, Size],
+            ),
+            (
+                &[Choice::Lines, Choice::Modified, Choice::Git],
+                &[Badge, Git, Diff(6), Modified, Lines],
+            ),
+            (
+                &[Choice::Size, Choice::Modified, Choice::Git],
+                &[Badge, Git, Diff(6), Modified, Size],
+            ),
+            (
+                &[Choice::Size, Choice::Lines, Choice::Git],
+                &[Badge, Git, Diff(6), Lines, Size],
+            ),
+            (&[Choice::Git], &[Badge, Git, Diff(6)]),
+            (&[], &[Badge]),
+        ];
+        for (columns, expected) in cases {
+            assert_eq!(
+                offered(Some(&repo), Some(&badges), columns),
+                expected,
+                "{columns:?}"
+            );
+        }
     }
 
     #[test]

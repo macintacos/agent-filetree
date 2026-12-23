@@ -175,7 +175,7 @@ fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
             marks: app.marks(),
             repo: app.repo(),
             badges: app.shown_family().map(|family| &family.badges),
-            details: app.are_details_shown(),
+            columns: app.columns(),
             guards: app.guards(),
             flash: app.flashed(now),
             touches: app.touches(),
@@ -1390,6 +1390,26 @@ mod tests {
 
         press(&mut app, "I");
         assert_eq!(readme_row(&mut app), shown);
+    }
+
+    #[test]
+    fn i_never_restores_a_column_the_config_leaves_out() {
+        let mut app = app_with_config(
+            test_fs::fixture(),
+            "[tree]\ncolumns = [\"size\", \"git\"]\n",
+        );
+        let shows_details = |row: &str| ["5.1K", "2y"].map(|detail| row.contains(detail));
+
+        for (keys, expected) in [
+            ("", [true, false]),
+            ("I", [false, false]),
+            ("I", [true, false]),
+        ] {
+            press(&mut app, keys);
+
+            let row = readme_row(&mut app);
+            assert_eq!(shows_details(&row), expected, "after {keys:?}: {row:?}");
+        }
     }
 
     #[test]

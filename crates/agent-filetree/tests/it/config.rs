@@ -35,6 +35,10 @@ fn bad_config_exits_naming_the_key_and_line() {
             "\n[theme]\nglyphs = \"bogus\"\n",
             &["line 3", "glyphs", "bogus"],
         ),
+        (
+            "[tree]\ncolumns = [\"size\", \"date\"]\n",
+            &["line 2", "columns", "date"],
+        ),
         ("[shimer]\nenabled = false\n", &["line 1", "shimer"]),
         ("[keymap]\nqiut = [\"x\"]\n", &["line 2", "qiut"]),
         ("[keymap]\nquit = [\"<C-\"]\n", &["line 2", "<C-"]),

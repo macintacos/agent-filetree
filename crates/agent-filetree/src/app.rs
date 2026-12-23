@@ -1,6 +1,7 @@
 //! The companion's state and how inputs and events change the loop's course.
 
 mod agent_directory;
+mod columns;
 mod context;
 mod feed;
 mod folds;
@@ -28,6 +29,7 @@ mod toggles;
 mod view;
 mod yank;
 
+pub use columns::{ColumnChoice, TreeSection};
 pub use feed::{FEED_ONLY, Feed};
 pub use git::RepoView;
 pub use grep::Grep;
@@ -89,6 +91,7 @@ pub const ACTIONS: &[&Action] = &[&HELP, &QUIT];
 pub struct Sections {
     pub keymap: Keymap,
     pub theme: Theme,
+    pub tree: TreeSection,
     pub feed: Feed,
     pub preview: agent_filetree::preview::Preview,
     pub editor: agent_filetree::launch::Editor,
@@ -149,6 +152,7 @@ pub struct App {
     /// Rows denied edits flash, each until its own wall-clock end.
     flash: Vec<(PathBuf, SystemTime)>,
     shimmer: shimmer::ShimmerState,
+    /// What `I` flips; `App::columns` says which details show.
     details_shown: bool,
     quit_by_user: bool,
 }
@@ -316,11 +320,6 @@ impl App {
         if self.colour_reread == ColourReread::OnFocus {
             self.colour_reread = ColourReread::Requested;
         }
-    }
-
-    /// Whether the tree offers its Modified, Lines and Size columns.
-    pub fn are_details_shown(&self) -> bool {
-        self.details_shown
     }
 
     pub fn is_help_open(&self) -> bool {

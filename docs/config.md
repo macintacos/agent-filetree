@@ -96,14 +96,11 @@ command = "nvim"
 
 ## Config keys
 
-The companion accepts and checks `tree.columns`, but nothing reads it yet, so it changes
-nothing.
-
 | Key | Default | Values | Read by |
 | --- | --- | --- | --- |
 | `keymap.<action>` | each action's default keys | a list of key sequences | `src/keymap.rs` |
 | `theme.glyphs` | `"nerd"` | `nerd` (Nerd Font icons), `plain` (Unicode symbols, for a terminal without a Nerd Font), `text` (ASCII), `auto` (`text` when `TERM` is `dumb` or `linux` or the locale isn't UTF-8, otherwise `nerd`) | `src/theme.rs` |
-| `tree.columns` | all four | any of `size`, `lines`, `modified`, `git` | nothing yet |
+| `tree.columns` | all four | a list of the columns the tree may show: any of `size`, `lines`, `modified`, `git`; `git` covers the git status and the `+n -n` counts of added and deleted lines; the order you list them in changes nothing; `[]` hides all four and leaves only the badges beside the name | `src/app/columns.rs` |
 | `feed.height` | `5` | a whole number of the feed's rows, its title rule included, at least 1 | `src/app/feed.rs` |
 | `shimmer.enabled` | `true` | `true`, `false` | `src/app/shimmer.rs` |
 | `auto_collapse.enabled` | `false` | `true`, `false` | `src/app/shimmer.rs` |
@@ -143,7 +140,7 @@ default keys; [keys.md](keys.md) lists them under the `?` palette's groups:
 | `shell` | `t` | opens a shell in a Rex split below the companion, in the folder under the cursor; on a file or a link, in the folder holding it; outside Rex it does nothing and logs why |
 | `default_app` | `gx` | opens the node under the cursor with the system's default app: `open` on macOS, `xdg-open` on Linux |
 | `quick_look` | `<Space>` | shows the node under the cursor in Quick Look; macOS only |
-| `toggle_details` | `I` | shows or hides the tree's Size, Lines and Modified columns until the companion quits; they start shown, and a pane too narrow for them still leaves them out |
+| `toggle_details` | `I` | shows or hides whichever of the tree's Size, Lines and Modified columns `tree.columns` allows, until the companion quits; they start shown, and a pane too narrow for them still leaves them out |
 | `fold_close` | `zc` | collapses the folder under the cursor, or its parent folder and moves there |
 | `fold_open` | `zo` | expands the folder under the cursor |
 | `fold_toggle` | `za` | expands or collapses the folder under the cursor; on a file, as `zc` |
