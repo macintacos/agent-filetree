@@ -4,6 +4,7 @@ mod code;
 mod command;
 mod corner;
 mod excerpt;
+mod expander;
 mod feed;
 mod footer;
 mod grep;
@@ -24,8 +25,9 @@ mod toggles;
 mod trail;
 mod tree_view;
 
+pub(crate) use expander::target as expander_target;
 pub(crate) use feed::shown_paths;
-pub(crate) use tree_view::{ICON_WIDTH, indent};
+pub(crate) use tree_view::{ICON_WIDTH, indent, menu_button_target};
 
 use std::ffi::OsStr;
 use std::path::Path;
@@ -126,8 +128,8 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
         draw_tree(frame, app, rows, now);
     }
     draw_feed(frame, app, feed, now);
-    if let Some(look) = look.filter(|_| app.is_look_open()) {
-        look::draw_line(frame, app, look.line);
+    if let Some(look) = look {
+        look::draw_beside(frame, app, look);
     }
 
     footer::draw(frame, app, footer, now);
@@ -138,7 +140,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
         let line = app.tree_lines().line_of(app.cursor());
         (tree.y + saturate(line.saturating_sub(app.offset())), body)
     };
-    menu::draw(frame, app, row, below);
+    menu::draw(frame, app, row, below, now);
 
     if let Some((cells, ground)) = app.lit_key() {
         ground::lay_control(frame.buffer_mut(), cells, &app.shades(), ground);
@@ -254,9 +256,9 @@ fn draw_tree(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
             rows: app.rows(),
             offset: app.offset(),
             lines: app.tree_lines(),
-            peeked: app.peek_row(),
             cursor,
             hovered: app.hovered_row(),
+            menu_button: app.menu_button(),
             glyphs: app.glyphs(),
             now,
             matcher: app.search().matcher(),
@@ -415,6 +417,7 @@ pub(crate) mod tests {
     use agent_filetree::keymap::KeySequence;
     use agent_filetree::preview::PreviewPosition;
     use agent_filetree::recent::{Place, PlaceKind, Ranking};
+    use agent_filetree::rex;
     use agent_filetree::theme::{self, GlyphSet, Ground, Shades, TerminalColours};
     use agent_filetree::tree::Tree;
     use agent_filetree_core::{Activity, GitAction, Kind, Phase};
@@ -437,7 +440,7 @@ pub(crate) mod tests {
     use ratatui_image::picker::{Picker, ProtocolType};
 
     use super::{MARGIN, draw, split};
-    use agent_filetree::corners::Rounded;
+    use agent_filetree::corners::{Rounded, Sides};
     use agent_filetree::follow::{Followed, SessionIds, Target};
 
     use crate::app::{App, AppEvent, Flow, flow_for_event, flow_for_input, flow_for_mouse, mouse};
@@ -454,6 +457,31 @@ pub(crate) mod tests {
     /// Draws `app` in a pane with room for `width` cells of text, and returns the text alone.
     pub(super) fn render_sized(app: &mut App, width: u16, height: u16) -> Terminal<TestBackend> {
         render_after(app, (width, height), Duration::ZERO)
+    }
+
+    /// Tells `app` that its pane is at the right of a window with room for more, as Rex does.
+    pub(super) fn locate(app: &mut App) {
+        let share = rex::Share {
+            left: 0.7,
+            width: 0.3,
+        };
+        locate_at(app, share);
+    }
+
+    /// Tells `app` that its pane takes `share` of its window, as Rex does.
+    pub(super) fn locate_at(app: &mut App, share: rex::Share) {
+        let place = rex::Place {
+            window: rex::Window {
+                session: "session:s".into(),
+                id: "window:w".into(),
+            },
+            focus: rex::Focus::Own,
+            has_window_focus: true,
+            is_zoomed: false,
+            share: Some(share),
+        };
+        let news = AppEvent::Rex(rex::News::Place(Some(place)));
+        flow_for_event(app, news, &test_fs::fixture_fs());
     }
 
     /// As [`render_sized`] at `size`, once `waited` has passed.
@@ -484,7 +512,7 @@ pub(crate) mod tests {
         render_pane_after(app, (width, height), Duration::ZERO)
     }
 
-    fn render_pane_after(
+    pub(super) fn render_pane_after(
         app: &mut App,
         size: (u16, u16),
         waited: Duration,
@@ -526,6 +554,32 @@ pub(crate) mod tests {
                 [0xff, 0x99, 0xcc],
                 [0x99, 0xff, 0xee],
                 [0xff, 0xff, 0xff],
+            ],
+        })
+    }
+
+    /// The grounds and inks on Alucard, a light theme.
+    pub(super) fn alucard_shades() -> Shades {
+        Shades::new(&TerminalColours {
+            foreground: [0x1f, 0x1f, 0x1f],
+            background: [0xf7, 0xf5, 0xf2],
+            slots: [
+                [0xf7, 0xf5, 0xf2],
+                [0xde, 0x12, 0x1d],
+                [0x14, 0x71, 0x0a],
+                [0xc0, 0x25, 0xba],
+                [0x77, 0x4c, 0xfb],
+                [0xc7, 0x0f, 0x6f],
+                [0x0c, 0x77, 0xa7],
+                [0x1f, 0x1f, 0x1f],
+                [0x63, 0x5d, 0x97],
+                [0xf8, 0x16, 0x22],
+                [0x19, 0x8d, 0x0c],
+                [0xdb, 0x44, 0xd3],
+                [0x86, 0x6e, 0xfc],
+                [0xe4, 0x13, 0x80],
+                [0x11, 0x8d, 0xc5],
+                [0x2c, 0x2b, 0x31],
             ],
         })
     }
@@ -1307,6 +1361,27 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_lit_button_reaches_the_edge_of_its_row() {
+        let menu = van_helsing_shades().on(Ground::Menu, Color::Reset);
+        let menu = menu.unwrap().bg.unwrap();
+        for (keys, row, is_row_lit) in [("", 3, true), ("G<CR>", 0, false)] {
+            let mut app = app_with_glyphs(test_fs::fixture(), GlyphSet::Plain, "");
+            app.set_shades(&van_helsing_shades());
+            press(&mut app, keys);
+            render_pane(&mut app, 34, 12);
+            locate(&mut app);
+            render_pane(&mut app, 34, 12);
+
+            pane_mouse_at(&mut app, MouseEventKind::Moved, 33, row);
+            let terminal = render_pane(&mut app, 34, 12);
+
+            let edge = ("▌".to_owned(), menu, Color::Reset, false);
+            assert_eq!(margins(&terminal, row)[1], edge, "{keys}");
+            assert_eq!(app.rounded().contains(&round(row, row)), is_row_lit);
+        }
+    }
+
+    #[test]
     fn a_margin_belongs_to_the_row_beside_it() {
         for (width, column) in [(34, 0), (34, 33), (120, 0)] {
             let mut app = typed("");
@@ -1343,8 +1418,17 @@ pub(crate) mod tests {
     }
 
     /// A round ground from row `first` to row `last` of a pane 34 columns wide.
-    fn round(first: u16, last: u16) -> Rounded {
+    pub(super) fn round(first: u16, last: u16) -> Rounded {
         Rounded::rows(Rect::new(1, first, 32, last + 1 - first), Ground::Plain)
+    }
+
+    /// The round ground of a menu's picked item on row `y` of the same pane.
+    pub(super) fn pill(y: u16) -> Rounded {
+        Rounded {
+            cells: Rect::new(1, y, 32, 1),
+            sides: Sides::Flush,
+            outside: Ground::Menu,
+        }
     }
 
     /// The fixture app in a pane 34 columns wide, drawn before `keys` and after.
@@ -1370,12 +1454,19 @@ pub(crate) mod tests {
 
     #[test]
     fn a_row_keeps_its_ends_and_corners_in_every_frame_of_a_light() {
-        let band = Color::Rgb(0x23, 0x24, 0x26);
-        let ends = ["▐", "▌"].map(|half| (half.to_owned(), band, Color::Reset, false));
         // One starts at the pane's left edge, and the other reaches its right one too.
-        for name in ["AGENTS.md", "a-file-name-longer-than-thirty-cells.txt"] {
+        let names = ["AGENTS.md", "a-file-name-longer-than-thirty-cells.txt"];
+        for (name, shades, (keys, ground)) in names
+            .into_iter()
+            .flat_map(|name| [van_helsing_shades(), alucard_shades()].map(|shades| (name, shades)))
+            .flat_map(|(name, shades)| {
+                [("", Ground::Band), ("m", Ground::Open)].map(|menu| (name, shades, menu))
+            })
+        {
+            let ground = Color::from(shades.colour(Ground::Plain, ground).unwrap());
+            let ends = ["▐", "▌"].map(|half| (half.to_owned(), ground, Color::Reset, false));
             let mut app = app_with_glyphs(test_fs::fixture(), GlyphSet::Plain, "");
-            app.set_shades(&van_helsing_shades());
+            app.set_shades(&shades);
             let touch = Followed::Activity(vec![Activity {
                 paths: vec![Path::new(test_fs::ROOT).join(name)],
                 at: test_fs::NOW_MS,
@@ -1391,13 +1482,15 @@ pub(crate) mod tests {
             let terminal = render_pane(&mut app, 34, 16);
             let y = (0..16).find(|&y| row_text(&terminal, y).contains(&name[..9]));
             let y = y.expect("the file's row");
-            press(&mut app, &format!("{}j", y - 1));
+            press(&mut app, &format!("{}j{keys}", y - 1));
 
             for ms in (0..2_000).step_by(33) {
                 let terminal = render_pane_after(&mut app, (34, 16), Duration::from_millis(ms));
 
-                assert_eq!(margins(&terminal, y), ends, "{name} at {ms} ms");
-                assert_eq!(app.rounded(), [round(y, y)], "{name} at {ms} ms");
+                let context = format!("{name} on {ground:?} at {ms} ms");
+                assert_eq!(margins(&terminal, y), ends, "{context}");
+                let on_row = |shape: &&Rounded| shape.cells.contains((1, y).into());
+                assert_eq!(app.rounded().iter().filter(on_row).count(), 1, "{context}");
             }
         }
     }
@@ -1413,30 +1506,26 @@ pub(crate) mod tests {
     fn a_menu_over_marks_leaves_what_shows_of_them_round() {
         let app = drawn("vjvjvj2km");
 
-        assert_eq!(app.rounded(), [round(1, 1), round(2, 9)]);
+        assert_eq!(app.rounded(), [round(1, 1), round(2, 3), pill(3)]);
     }
 
     #[test]
-    fn a_row_and_what_opened_from_it_are_one_card() {
-        for (keys, card) in [("jm", round(2, 9)), ("7jl", round(8, 10))] {
-            let mut app = drawn(keys);
-            if let Some(job) = app.take_preview_request() {
-                let lines = vec![Line::raw("one")];
-                let done = PreviewDone {
-                    path: job.path,
-                    kind: job.kind,
-                    outcome: Outcome::Loaded(Arc::new(Content::Text {
-                        lines,
-                        truncated: None,
-                    })),
-                };
-                flow_for_event(&mut app, AppEvent::Previewed(done), &test_fs::fixture_fs());
-            }
+    fn a_row_and_its_peek_are_one_card() {
+        let mut app = drawn("7jl");
+        let job = app.take_preview_request().expect("a request");
+        let done = PreviewDone {
+            path: job.path,
+            kind: job.kind,
+            outcome: Outcome::Loaded(Arc::new(Content::Text {
+                lines: vec![Line::raw("one")],
+                truncated: None,
+            })),
+        };
+        flow_for_event(&mut app, AppEvent::Previewed(done), &test_fs::fixture_fs());
 
-            render_pane(&mut app, 34, 16);
+        render_pane(&mut app, 34, 16);
 
-            assert_eq!(app.rounded(), [card], "{keys}");
-        }
+        assert_eq!(app.rounded(), [round(8, 10)]);
     }
 
     #[test]

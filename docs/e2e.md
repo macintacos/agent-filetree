@@ -117,7 +117,8 @@ naming one of them.
    notes.txt left as a ghost row, its name red and struck through, with the deleted badge.
    Look for the names from step 1 too: no longer yellow, though their pencils still are.
 5. With a model whose tools include `patch`, ask for a patch that only adds src/util.rs.
-   Look for: a feed line with the created glyph, in green, and src/util.rs badged.
+   Look for: a feed line with the created glyph, in green, and src/util.rs badged, with
+   the tree's cursor on it.
 6. Ask for one patch that changes both README.md and src/lib.rs. Look for: one feed line
    naming one of them with `+1`, and both files badged.
 7. In the same OpenCode session, press `ctrl+x`, then `b`, if the sidebar is hidden. Look
@@ -274,9 +275,14 @@ command." Look for:
 2. Press `I`, then ask the agent for an edit it needs your permission for, and wait ten
    seconds before you allow it. Look for: the file's row counting those seconds in cyan
    where its age was, then `now`.
-3. Right-click README.md. Look for: a menu under it that names each action's key. Press
-   `<Esc>`.
-4. Rest the pointer on the top row. Look for: five toggles in the branch's place. Rest it
+3. Rest the pointer on `src`. Look for: a `⋮` at the row's right end, and its age two
+   cells further left. Click the `⋮`. Look for: a menu that names each action's key
+   growing out of the row, and `right-click or m opens it` in the footer. Click the `⋮`
+   again. Look for: the menu gone.
+4. Right-click README.md. Look for: its menu. Press `<Esc>`, then click the `⋮` of
+   README.md. Look for: its menu again, and nothing in the footer about other ways to open
+   it. Press `<Esc>`.
+5. Rest the pointer on the top row. Look for: five toggles in the branch's place. Rest it
    on the first. Look for: `sort: name → git og` in the row below. Move the pointer off.
    Look for: the branch back.
 
@@ -284,9 +290,17 @@ command." Look for:
 
 1. On src/main.rs, press `<Space>`. Look for: the companion filling the window, the tree
    where it was, and src/main.rs beside it. Move the cursor. Look for: the other file.
-   Press `<Space>`. Look for: every pane back as it was.
-2. Press `ga`. Look for: the focus in OpenCode's pane.
-3. Press `?`. Look for: a sheet of keys in groups. Press `G`. Look for: the sheet
+   Press `<Space>`. Look for: every pane back as it was, and the file in view until then.
+2. On README.md, press `l` twice. Look for: a sign like a full-screen button at the end of
+   the peek's last row, then of the page's header. Move down a few lines and press `l`.
+   Look for: the companion filling the window, the keys on the page, on the same line, and
+   a matching sign at the end of the frame's title. Press `h`. Look for: every pane back,
+   and the page on that line. Press `h`, then click the sign on the peek. Look for: the
+   whole window again. Click the sign in the frame's title. Look for: the peek.
+3. Zoom the companion's pane in Rex yourself, then press `<Space>` twice. Look for: the
+   file beside the tree, then the tree alone with the pane still zoomed. Zoom out again.
+4. Press `ga`. Look for: the focus in OpenCode's pane.
+5. Press `?`. Look for: a sheet of keys in groups. Press `G`. Look for: the sheet
    scrolling to its last row. Press `H`. Look for: the sheet closed, and `dotfiles hidden`
    in the footer. Press `H` again.
 

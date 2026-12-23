@@ -105,12 +105,13 @@ fn widest_row(root: &Path, path: &Path) -> u16 {
         .saturating_add(theme::ICON_WIDTH)
 }
 
-/// How long from its start a touch can still open the folders above its file.
+/// How long after its call ends a touch can still open the folders above its file, and take the
+/// cursor to a row that has yet to come.
 const FOLLOW_FOR: Duration = Duration::from_secs(3);
 
-/// Whether a touch at `at` still opens folders at `now`.
-fn is_followed(at: u64, now: SystemTime) -> bool {
-    age_at(at, now) < FOLLOW_FOR
+/// Whether `touch` still opens folders at `now`.
+fn is_followed(touch: &Touch, now: SystemTime) -> bool {
+    !due_in(touch.ended_at(), FOLLOW_FOR, now).is_zero()
 }
 
 /// How long from `now` until `delay` past `at`, an epoch-milliseconds stamp; zero once that
@@ -138,7 +139,8 @@ fn last_end_below(family: Option<&Family>, folder: &Path, last_touch: u64) -> u6
 #[derive(Debug)]
 pub(super) struct ShimmerState {
     /// Each recent path revealed, with the `at` of the touch that revealed it; dropped once
-    /// `FOLLOW_FOR` passes, or when the tree moves to the agent's directory.
+    /// `FOLLOW_FOR` passes, or when the tree moves to the agent's directory. One whose row has yet
+    /// to come is not in it.
     pub(super) revealed: HashMap<PathBuf, u64>,
     /// `Some` while auto-collapse is on: each folder activity opened, with the `at` of the
     /// last touch revealed below it, which times its close once the shown family no longer
@@ -252,7 +254,7 @@ impl App {
 
     /// The folders between the root and `path`, as absolute paths, that are collapsed or not
     /// loaded.
-    fn closed_ancestors(&self, path: &Path) -> Vec<PathBuf> {
+    pub(super) fn closed_ancestors(&self, path: &Path) -> Vec<PathBuf> {
         let Ok(relative) = path.strip_prefix(self.root()) else {
             return Vec::new();
         };
@@ -282,9 +284,9 @@ impl App {
         self.note_named(now);
     }
 
-    /// The shown family's touches under the root that started within `FOLLOW_FOR` of `now`,
-    /// oldest first, whether or not the shimmer draws, less those of searches and those
-    /// `[activity] kinds` hides.
+    /// The shown family's touches under the root whose calls run at `now` or ended within
+    /// `FOLLOW_FOR` of it, oldest first, whether or not the shimmer draws, less those of searches
+    /// and those `[activity] kinds` hides.
     fn recent(&self, now: SystemTime) -> Vec<(PathBuf, u64)> {
         let (Some(family), Some(touches)) = (self.shown_family(), self.shown_touches()) else {
             return Vec::new();
@@ -302,8 +304,8 @@ impl App {
                     .iter()
                     .filter(|touch| touches.shows(touch))
                     .filter(|touch| !searches.contains(touch.call_id.as_str()));
-                let at = shown.map(|touch| touch.at).max()?;
-                is_followed(at, now).then(|| (path.clone(), at))
+                let newest = shown.max_by_key(|touch| touch.at)?;
+                is_followed(newest, now).then(|| (path.clone(), newest.at))
             })
             .collect();
 
@@ -342,24 +344,38 @@ impl App {
             .is_some_and(|touches| self.lit_touches(&touches, now).next().is_some())
     }
 
-    /// Reveals each file touched within `FOLLOW_FOR` of its start and not yet revealed for that
-    /// touch, keeping the cursor on its node. A search names no one file, so it reveals none.
+    /// Reveals each file touched until `FOLLOW_FOR` after its call ends and not yet revealed for
+    /// that touch, keeping the cursor on its node. A search names no one file, so it reveals none.
     pub(super) fn reveal_recent(&mut self, now: SystemTime, fs: &impl Fs) {
+        let revealed = std::mem::take(&mut self.shimmer.revealed);
         for (path, at) in self.recent(now) {
-            if self.shimmer.revealed.get(&path) != Some(&at) {
+            if revealed.get(&path) != Some(&at) {
                 self.reveal_touched(&path, at, fs);
-                self.shimmer.revealed.insert(path, at);
+                if self.lacks_row(&path) {
+                    continue;
+                }
             }
+            self.shimmer.revealed.insert(path, at);
         }
+    }
 
-        self.shimmer.revealed.retain(|_, at| is_followed(*at, now));
+    /// Whether `touch` waits at `now` for the row of `path`: its call has yet to create the file,
+    /// or the watcher to say that it did. A file that went again is given up after `FOLLOW_FOR`.
+    pub(super) fn awaits_row(&self, path: &Path, touch: &Touch, now: SystemTime) -> bool {
+        is_followed(touch, now) && self.lacks_row(path)
+    }
+
+    /// Whether the open folders above `path` show neither the file nor, once it is deleted, the
+    /// row that stands for it.
+    pub(super) fn lacks_row(&self, path: &Path) -> bool {
+        self.tree.lacks(path) && self.row_of(path).is_none()
     }
 
     /// Opens the folders above `path`, which a call touched at `at`, keeping the cursor on its
     /// node, and records them while auto-collapse is on.
     pub(super) fn reveal_touched(&mut self, path: &Path, at: u64, fs: &impl Fs) {
         let closed = self.closed_ancestors(path);
-        if !closed.is_empty() {
+        if !closed.is_empty() && !self.tree.lacks(path) {
             if let Err(error) = self.tree.reveal(path, fs) {
                 tracing::warn!(path = %path.display(), %error, "revealing a touched file failed");
             }
@@ -436,6 +452,7 @@ pub(super) mod tests {
 
     use super::*;
 
+    use crate::app::hands::tests::{creation_of, fs_with, rescan};
     use crate::app::tests::{app, app_with_config, feed};
     use crate::app::{AppEvent, flow_for_event};
     use crate::test_fs::{self, NOW_MS, ROOT};
@@ -670,6 +687,30 @@ pub(super) mod tests {
         app.advance(test_fs::now() + Duration::from_secs(1), &fs);
 
         assert!(!docs_expanded(&app));
+    }
+
+    #[test]
+    fn a_new_folder_opens_once_its_row_comes_for_a_file_created_in_it() {
+        let files = ["one/a.rs", "two/deep/b.rs"];
+        let fs = fs_with(&files);
+        let mut app = app();
+        app.set_viewport(20);
+        touch(&mut app, creation_of(&files, Phase::Started, NOW_MS));
+        app.advance(test_fs::now(), &test_fs::fixture_fs());
+        hear(
+            &mut app,
+            creation_of(&files, Phase::Succeeded, NOW_MS + 60_000),
+        );
+
+        rescan(&mut app, &fs, 60_250);
+        for file in files {
+            assert!(row_of(&app, file).is_some(), "{file}");
+        }
+
+        // As a click on the folder's icon does, which leaves the cursor to the agent.
+        app.flip_fold(row_of(&app, "two").unwrap(), &fs);
+        app.advance(test_fs::now() + secs(61), &fs);
+        assert!(!expanded(&app, "two"));
     }
 
     #[test]

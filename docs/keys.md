@@ -28,7 +28,7 @@ its key under `[keymap]`.
 | Keys | Does | Action |
 | --- | --- | --- |
 | `h` | go back, collapse, or go to parent | `close_node` |
-| `l` | expand, or peek at the file, then its page | `open` |
+| `l` | expand, or peek, then page, then window | `open` |
 | `<CR>` | the file's page, or open and close a folder | `open_page` |
 | `-` | root one folder up | `navigate_up` |
 | `f` | follow the agent | `go_to_agent_file` |
@@ -137,8 +137,9 @@ instead. On `<C-d>` or `<C-u>`, a count scrolls that many rows for that press on
 ## Following the agent's files
 
 The cursor starts on the file the agent is working on, or the last one it touched, and
-goes to each file it reads or changes, opening the folders above it. A search moves
-nothing and opens nothing, because it names no one file.
+goes to each file it reads or changes, opening the folders above it. It goes to a file the
+agent creates as soon as the file has a row, usually a quarter of a second later. A search
+moves nothing and opens nothing, because it names no one file.
 
 When the tree jumps to a file, for the agent or for you, its folder's row shows too,
 whenever the pane is tall enough for both. `f`, `w`, `b`, `n`, `N`, a name search, a hit
@@ -159,7 +160,8 @@ scroll a row at a time.
 
 While the cursor is yours, the feed is closed and the agent works on a file off screen,
 [the footer's corner](#the-corner) points at it, as in `↑ ✎ session.rs  f`. Click it, or
-press `f`, to go there. When the agent has touched no file in the tree, `f` says
+press `f`, to go there. When the last file the agent touched has no row, because it is
+gone or hidden, `f` goes to the newest one that has. When none has, `f` says
 `no agent file here`.
 
 The agent also waits while a mouse button is down, and for two seconds after the pointer
@@ -172,12 +174,21 @@ read when it has changed none. An open page follows along.
 ## The menu for a row
 
 `m` opens a menu for the cursor's row, and a right-click opens it for the row under the
-pointer. It lists what else you can do there, each with its key: open or close, edit, show
-a file across the whole window, Quick Look on macOS, give it to the agent, name it in the
-prompt, guard it, copy its path, or open a shell there. While rows are marked, the four
-that take marks say how many they act on. The row and its menu lie on one faint ground,
-and the brighter band marks the item `<CR>` runs. A peek under the row folds until the
-menu closes.
+pointer. So does a click on the `⋮` that row shows at its right end; a second click on it
+closes the menu. The menu lists what else you can do there, each with its key: open or
+close, edit, show a file across the whole window, Quick Look on macOS, give it to the
+agent, name it in the prompt, guard it, copy its path, or open a shell there. While rows
+are marked, the four that take marks say how many they act on.
+
+The menu opens out of its row, downward or, near the bottom of the pane, upward. It takes
+keys and clicks from its first frame. Its row lies on a faint ground, the menu a step
+above that, and the strongest patch marks the item `<CR>` runs. A peek under the row folds
+until the menu closes.
+
+The row's facts, such as its line counts, move two cells left to make room for the `⋮`.
+Where the name needs that room, the facts go first, then two more cells from the name's
+middle, never from its end. While a menu it opened is up, the footer says
+`right-click or m opens it`, until you have opened one either way.
 
 On [a page](#the-page), `m` opens the menu under the page's header, for its file, and the
 first item closes the page. Closing the menu leaves you on the same line.
@@ -242,8 +253,14 @@ its colours, only the cursor's folder has a line, and it stays grey.
 
 ## A file's peek and page
 
-A file opens the way a folder does. `l` unfolds a peek under its row, and `l` again gives
-the file the whole pane. `h` goes back a step each time.
+A file opens the way a folder does, a step at a time. `l` unfolds a peek under its row,
+`l` again gives the file the whole pane, and a third `l` [the whole window](#the-look).
+`h` goes back a step each time.
+
+The `⤢` at the end of a peek's last row and of a page's header goes straight to the whole
+window. It is a different sign in a Nerd Font, and `<>` with
+[`theme.glyphs`](config.md#config-keys) set to `text`. It shows only where the window has
+more room than the pane, as [the look](#the-look) says.
 
 ### The peek
 
@@ -282,6 +299,7 @@ pane of 16 rows or fewer shows only the header.
   one, and a click on it goes there.
 - The page on screen stays until the next one is ready. When that takes over 200 ms, the
   next one's header shows over `loading…`.
+- `l`, `<Space>` or a click on the `⤢` shows the file across the window.
 - `h`, `<Esc>`, `q` or `<Tab>` goes back to the tree, which has kept its scroll, or to the
   peek the page came from. A changed file's peek then shows its diff, at the change
   nearest the line you were on.
@@ -371,24 +389,38 @@ On a page, `n` and `N` still move the tree's cursor, and the page follows it.
 
 ## The look
 
-In a narrow pane a line of code doesn't fit, so `<Space>` lends the file the whole Rex
+In a narrow pane a line of code doesn't fit, so the look lends the file the whole Rex
 window. The tree keeps its width, its side and its scroll, and the file fills the rest.
-The keys stay in the tree, so moving the cursor changes the file you see. `<CR>` or
-`<Tab>` moves them to the file.
 
-- `<Space>`, `<Esc>` or `q` goes back to the panes as they were. So does `P`, which then
-  keeps a peek open or stops.
-- The line under the file says what the agent in the covered pane is doing, or what it
-  needs from you. `ga` goes to its pane, which ends the look.
-- A click on a key in that line presses it.
-- If you had zoomed the companion's pane yourself, it stays zoomed when you go back.
-- Anything that makes the pane narrow again, such as zooming out in Rex, ends the look.
+There are two ways in:
 
-The file's page opens in the pane instead when:
+- `l` on the file's page, or a click on the `⤢` of its page or its peek. The page has the
+  keys, on the line you were on, and `h` goes back to what you came from.
+- `<Space>`, from anywhere. In the tree the keys stay there, so moving the cursor changes
+  the file you see. `l`, `<CR>` or `<Tab>` moves them to the file, and `h` moves them back
+  to the tree. On a page, `<Space>` does what `l` does.
+
+Going back always puts the panes back as they were. A pane you had zoomed yourself stays
+zoomed. These end the look:
+
+- `<Space>`, `<Esc>`, `q` or a click on the `⤡` in the frame's title.
+- `P`, which then keeps a peek open or stops.
+- Something deleting the file you are looking at.
+- Anything that makes the pane narrow again, such as zooming out in Rex.
+
+The line under the file says what the agent in the covered pane is doing, or what it needs
+from you. `ga` goes to its pane, which ends the look. A click on a key in that line
+presses it.
+
+There is no `⤢`, `l` does nothing on a page, and `<Space>` opens the file's page in the
+pane instead, when:
 
 - The companion isn't running in Rex, or its pane floats.
 - The pane is the only one in its window.
 - The window would leave the file fewer than 60 columns.
+
+In a pane you zoomed yourself there is no `⤢` either, and `<Space>` shows the file beside
+the tree.
 
 ## Search prompt
 
@@ -662,6 +694,8 @@ To call a click off, let go somewhere else.
   double-click counts as one click.
 - A click on a folder's icon, or left of it, opens or closes the folder and leaves the
   cursor where it is.
+- A click on the `⋮` at the right end of the row under the pointer opens
+  [the row's menu](#the-menu-for-a-row), and so does a right-click anywhere on the row.
 - A drag marks the rows from the one you pressed to the one under the pointer.
 - A Ctrl-click marks or unmarks the row.
 - A Shift-click extends the marked range to the row, though your terminal may keep
@@ -692,8 +726,8 @@ its colours. A click there counts as one on the row beside it.
 
 In a terminal that shows pictures through the Kitty graphics protocol, as Rex does, the
 corners of these grounds are slightly round. Marked rows that touch are one shape, and so
-are a row and the menu or the peek it opened. The corners are square in tmux, and wherever
-the grounds end at a whole column.
+are a row and the menu or the peek it opened. The menu's marked item is round too. The
+corners are square in tmux, and wherever the grounds end at a whole column.
 
 The row under the pointer stays there while files come and go above it. When something
 else moves the rows, or a new call moves the feed's lines, the highlight goes until you

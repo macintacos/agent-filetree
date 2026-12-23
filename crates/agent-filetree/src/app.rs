@@ -58,8 +58,9 @@ pub use help::{FooterSection, Help, SheetKey, SheetLine, SheetRow};
 pub use indent::Indent;
 pub use inspect::DiffBody;
 pub use jump::{Jump, Offer};
-pub use look::{GO_TO_AGENT, LOOK};
+pub use look::{Expander, GO_TO_AGENT, LOOK, LookAreas};
 pub use marks::{MAX_MARKS, Marks};
+pub use menu::{MENU, MenuButton};
 pub use mouse::{Target, flow_for_mouse};
 pub use outside::FeedFilter;
 pub use page::{Body, PageRow, Part};
@@ -160,6 +161,7 @@ pub struct App {
     jump: Option<jump::Jump>,
     /// `None` while the row's menu is closed.
     menu: Option<menu::Menu>,
+    menu_shortcuts: menu::Shortcuts,
     recent_jobs: Vec<RecentJob>,
     marks: Marks,
     notice: Option<Notice>,
@@ -287,6 +289,7 @@ impl App {
             grep: Grep::default(),
             jump: None,
             menu: None,
+            menu_shortcuts: menu::Shortcuts::default(),
             recent_jobs: Vec::new(),
             marks: Marks::default(),
             notice: None,
@@ -449,9 +452,13 @@ impl App {
         }
     }
 
-    /// What the tree cursor's row lies on: the fainter ground while the feed, the preview, a palette
-    /// or the row's menu has the keys, unless a press is on it.
+    /// What the tree cursor's row lies on: its own ground while its menu is open, else the fainter
+    /// one while the feed, the preview or a palette has the keys, unless a press is on it.
     pub fn tree_cursor_ground(&self) -> Ground {
+        if self.menu.is_some() {
+            return Ground::Open;
+        }
+
         let has_keys = !self.is_palette_shown()
             && !self.is_feed_active()
             && self.active_region() == Region::Tree;
@@ -579,10 +586,10 @@ impl App {
         self.tree.take_scan_requests()
     }
 
-    /// Whether a row shimmers or a denied edit flashes at `now`, which is what arms the frame
-    /// tick.
+    /// Whether a row shimmers, a denied edit flashes or a menu opens at `now`, which is what arms
+    /// the frame tick.
     pub fn is_animating(&self, now: SystemTime) -> bool {
-        self.any_lit(now) || !self.flashed(now).is_empty()
+        self.any_lit(now) || !self.flashed(now).is_empty() || self.is_menu_opening(now)
     }
 
     /// How long until the loop must turn without being asked: for the next folder due to close,
@@ -781,6 +788,7 @@ impl App {
             return Flow::Continue;
         }
         self.refresh_rows(keep);
+        self.end_look_at_gone_file();
         Flow::Redraw
     }
 }
@@ -800,7 +808,7 @@ pub enum Notice {
     PasteFailed(PasteError),
     /// A toggle guarded or unguarded paths.
     GuardsChanged(Change),
-    /// The agent touched no file under the root to go to.
+    /// The agent touched no file the tree has a row for.
     NoAgentFile,
     /// Nothing picked maps to a guard entry.
     NothingToGuard,
@@ -1492,7 +1500,7 @@ mod tests {
             "go_to_agent_file",
             "Gl",
             "f",
-            "Redraw agent-filetree cursor=16 README.md offset=12 rows=17 notice=NoAgentFile",
+            "Redraw agent-filetree cursor=16 README.md offset=12 rows=17",
         ),
         (
             "next_change",

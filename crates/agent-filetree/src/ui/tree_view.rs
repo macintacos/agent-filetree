@@ -27,8 +27,8 @@ use ratatui::text::Span;
 use ratatui::widgets::Widget;
 
 use crate::app::{
-    Cascades, ColumnChoice, LineAt, Marks, RepoView, RowLines, ShownTouches, epoch_millis,
-    is_searched,
+    Cascades, ColumnChoice, LineAt, Marks, MenuButton, RepoView, RowLines, ShownTouches,
+    epoch_millis, is_searched,
 };
 use crate::ui::feed::elapsed;
 pub(super) use crate::ui::tree_view::name::ShownName;
@@ -41,6 +41,13 @@ use crate::ui::{ground, printable, saturate};
 const EDGE_MAX: u16 = 56;
 
 pub use agent_filetree::theme::ICON_WIDTH;
+
+/// The button for a row's menu, and the blank before it.
+const MENU_BUTTON: u16 = 2;
+
+/// How many of a row's last cells press its button: a fact's last one too, because a lone glyph is
+/// hard to hit.
+const MENU_BUTTON_TARGET: u16 = 3;
 
 /// The least room, in cells, a symlink's arrow and link text are worth drawing in.
 const LINK_MIN: u16 = 5;
@@ -55,12 +62,12 @@ pub struct TreeView<'a> {
     pub offset: usize,
     /// The lines the rows take, with a file's peek under its own.
     pub lines: RowLines,
-    /// The row whose peek is open.
-    pub peeked: Option<usize>,
     /// The highlighted row.
     pub cursor: usize,
     /// The row under the pointer.
     pub hovered: Option<usize>,
+    /// The row that ends with the button for its menu, and whether that is lit.
+    pub menu_button: Option<(usize, MenuButton)>,
     pub glyphs: &'static Glyphs,
     pub now: SystemTime,
     /// Highlights the matching parts of names.
@@ -105,6 +112,17 @@ pub struct TreeView<'a> {
 /// How many cells each level of depth indents a row whose text has `width` cells.
 pub const fn indent(width: u16) -> u16 {
     if width < 42 { 1 } else { 2 }
+}
+
+/// The cells of the row in `area` that press the button for its menu.
+pub fn menu_button_target(area: Rect) -> Rect {
+    row_end(area, MENU_BUTTON_TARGET)
+}
+
+/// The last `cells` of the row in `area`, where a wide pane's row ends too.
+fn row_end(area: Rect, cells: u16) -> Rect {
+    let end = area.width.min(EDGE_MAX);
+    clamped(area, end.saturating_sub(cells)..end)
 }
 
 impl Widget for TreeView<'_> {
@@ -157,6 +175,20 @@ impl Columns {
             details,
         }
     }
+
+    /// These, `cells` further left at the right end.
+    fn stepped_aside(&self, cells: u16) -> Self {
+        let details = self.details.iter().map(|(detail, at)| {
+            let start = at.start.saturating_sub(cells);
+            (*detail, start..at.end.saturating_sub(cells))
+        });
+
+        Self {
+            indent: self.indent,
+            facts_end: self.facts_end.saturating_sub(cells),
+            details: details.collect(),
+        }
+    }
 }
 
 /// The line down beside the children of the cursor's folder.
@@ -173,8 +205,8 @@ struct Subject<'a> {
     node: &'a Node,
     path: PathBuf,
     pointed: Pointed,
+    menu_button: Option<MenuButton>,
     is_marked: bool,
-    is_peeked: bool,
     file: Option<FileBadge>,
     coverage: Coverage,
     denial: Option<Denial>,
@@ -216,13 +248,19 @@ impl Subject<'_> {
 
     /// Whether its uncoloured text comes forward to the terminal's text colour.
     fn stands_out(&self) -> bool {
-        matches!(self.pointed, Pointed::Hover | Pointed::Cursor(Ground::Band))
+        self.pointed == Pointed::Hover || self.has_keys()
+    }
+
+    /// Whether the cursor is on it and the keys act on it, or on its open menu.
+    fn has_keys(&self) -> bool {
+        matches!(self.pointed, Pointed::Cursor(Ground::Band | Ground::Open))
     }
 
     /// A mark lies on the pointer's ground, and on the band once it is pointed at, so the cursor
     /// still shows among marks.
     fn ground(&self) -> Ground {
         match (self.is_marked, self.pointed) {
+            (_, Pointed::Cursor(Ground::Open)) => Ground::Open,
             (true, Pointed::No) => Ground::Hover,
             (true, Pointed::Hover | Pointed::Cursor(_)) => Ground::Band,
             (false, _) => self.unmarked_ground(),
@@ -244,7 +282,7 @@ impl<'a> TreeView<'a> {
     /// The guide of the cursor's folder: the one it is on when that is open, else the one that
     /// holds it. `None` at the root, which has no row, and while keys go to another pane.
     fn guide(&self, indent: u16) -> Option<Guide> {
-        if self.cursor_ground != Ground::Band {
+        if self.cursor_ground == Ground::Hover {
             return None;
         }
         let row = self.rows.get(self.cursor)?;
@@ -288,8 +326,10 @@ impl<'a> TreeView<'a> {
             row,
             node,
             pointed,
+            menu_button: self
+                .menu_button
+                .and_then(|(row, button)| (row == index).then_some(button)),
             is_marked: self.marks.contains(&path),
-            is_peeked: Some(index) == self.peeked,
             file: self.badges.and_then(|badges| badges.get(&path)).copied(),
             coverage,
             denial: None,
@@ -333,6 +373,11 @@ impl<'a> TreeView<'a> {
     fn draw_row(&self, subject: &Subject<'_>, columns: &Columns, area: Rect, buf: &mut Buffer) {
         let icon_x = columns.indent.saturating_mul(saturate(subject.row.depth));
         let name_x = icon_x.saturating_add(ICON_WIDTH);
+        let name = printable(subject.node.name());
+        let beside_button = subject
+            .menu_button
+            .map(|_| columns.stepped_aside(MENU_BUTTON));
+        let columns = beside_button.as_ref().unwrap_or(columns);
         let room = columns.facts_end.saturating_sub(name_x);
         let mut put = |x: u16, text: &str, style: Style| {
             if x < area.width {
@@ -340,11 +385,14 @@ impl<'a> TreeView<'a> {
             }
         };
 
-        let name = printable(subject.node.name());
-        let end = RightEnd::fit(self.facts(subject), width(&name), room);
+        let mut end = RightEnd::fit(self.facts(subject), width(&name), room);
+        // The button takes a fact's cells before the name's.
+        if beside_button.is_some() && width(&name).saturating_add(end.width) > room {
+            end = RightEnd::default();
+        }
         let shown = ShownName::new(&name, room - end.width, self.glyphs.ellipsis);
         let lights = self.lights(subject, ICON_WIDTH + shown.width());
-        let name_style = self.styled_name(subject, lights.hue(self.hue(subject)));
+        let name_style = self.name_style(subject, lights.hue(self.hue(subject)));
         let (icon, icon_color) = self.icon(subject, lights.badge());
         if icon_x < columns.facts_end {
             put(icon_x, icon, Style::new().fg(icon_color));
@@ -373,6 +421,12 @@ impl<'a> TreeView<'a> {
             put(cells.end.saturating_sub(width(&text)), &text, style);
         }
 
+        let button = row_end(area, MENU_BUTTON);
+        if subject.menu_button.is_some() {
+            let text = format!(" {}", self.glyphs.menu);
+            put(button.x - area.x, &text, self.quiet_style());
+        }
+
         let matches: Vec<Rect> = self
             .matcher
             .filter(|_| is_searched(self.searched, &subject.path))
@@ -382,7 +436,7 @@ impl<'a> TreeView<'a> {
             .map(|cells| clamped(area, name_x + cells.start..name_x + cells.end))
             .collect();
         self.lay_ground(subject, area, icon_x, &matches, buf);
-        if subject.pointed == Pointed::Cursor(Ground::Band) && self.knows_colours() {
+        if subject.has_keys() && self.knows_colours() {
             buf.set_style(
                 clamped(area, name_x..name_end),
                 Style::new().add_modifier(Modifier::BOLD),
@@ -390,6 +444,9 @@ impl<'a> TreeView<'a> {
         }
 
         self.draw_lights(&lights, subject, columns, area, buf);
+        if subject.menu_button == Some(MenuButton::Lit) {
+            ground::light_button(buf, button, &self.shades);
+        }
     }
 
     /// Lays the ground of a row whose icon is at `icon_x` under what it holds, and a lighter one
@@ -476,12 +533,8 @@ impl<'a> TreeView<'a> {
             .map(theme::badge_color)
     }
 
-    fn name_style(&self, subject: &Subject<'_>) -> Style {
-        self.styled_name(subject, self.hue(subject))
-    }
-
     /// The name in `hue`, else grey.
-    fn styled_name(&self, subject: &Subject<'_>, hue: Option<Color>) -> Style {
+    fn name_style(&self, subject: &Subject<'_>, hue: Option<Color>) -> Style {
         let is_ignored = subject.row.dimmed && !subject.row.ghost;
         let grey = if subject.stands_out() {
             Color::Reset
@@ -524,10 +577,6 @@ impl<'a> TreeView<'a> {
         }
 
         match lit.or(subject.badge()) {
-            _ if subject.is_peeked => {
-                let name = self.name_style(subject).fg.unwrap_or_default();
-                (self.glyphs.chevron_open, name)
-            }
             Some(badge) => (self.glyphs.badge(badge), self.badge_ink(badge)),
             None => (self.type_icon(subject), self.shades.ink(Ink::Faint)),
         }
@@ -872,7 +921,7 @@ mod tests {
     use agent_filetree::git_status::{Branch, Head};
     use agent_filetree::guards::paths::PathCase;
     use agent_filetree::search::Syntax;
-    use agent_filetree::theme::{GlyphSet, TerminalColours};
+    use agent_filetree::theme::GlyphSet;
     use agent_filetree::tree::{ScanDone, SortOrder};
     use agent_filetree_core::{Activity, FeedLine, GuardPath, Kind as ActivityKind, Phase, Store};
     use agent_filetree_core::{GitAction, WriteKind};
@@ -882,7 +931,7 @@ mod tests {
     use super::*;
     use crate::app::flow_for_input;
     use crate::test_fs::{self, MemFs, NOW_MS, SyntheticFs, dir, file, link};
-    use crate::ui::tests::{app_with_config, van_helsing_shades};
+    use crate::ui::tests::{alucard_shades, app_with_config, van_helsing_shades};
 
     const ROOT: &str = "/w";
     const MINUTE_MS: u64 = 60_000;
@@ -1079,9 +1128,9 @@ mod tests {
                 rows: &self.rows,
                 offset: 0,
                 lines: self.rows.len().into(),
-                peeked: None,
                 cursor: usize::MAX,
                 hovered: None,
+                menu_button: None,
                 glyphs: GlyphSet::Text.glyphs(),
                 now: test_fs::now(),
                 matcher: None,
@@ -1226,32 +1275,6 @@ mod tests {
 
     fn after_ms(ms: u64) -> SystemTime {
         test_fs::now() + Duration::from_millis(ms)
-    }
-
-    /// The shades on Alucard, a light theme.
-    fn alucard_shades() -> Shades {
-        Shades::new(&TerminalColours {
-            foreground: [0x1f, 0x1f, 0x1f],
-            background: [0xf7, 0xf5, 0xf2],
-            slots: [
-                [0xf7, 0xf5, 0xf2],
-                [0xde, 0x12, 0x1d],
-                [0x14, 0x71, 0x0a],
-                [0xc0, 0x25, 0xba],
-                [0x77, 0x4c, 0xfb],
-                [0xc7, 0x0f, 0x6f],
-                [0x0c, 0x77, 0xa7],
-                [0x1f, 0x1f, 0x1f],
-                [0x63, 0x5d, 0x97],
-                [0xf8, 0x16, 0x22],
-                [0x19, 0x8d, 0x0c],
-                [0xdb, 0x44, 0xd3],
-                [0x86, 0x6e, 0xfc],
-                [0xe4, 0x13, 0x80],
-                [0x11, 0x8d, 0xc5],
-                [0x2c, 0x2b, 0x31],
-            ],
-        })
     }
 
     /// The agent has edited, created, deleted, read and committed; a merge has stopped; and
@@ -1725,6 +1748,130 @@ mod tests {
         }
     }
 
+    /// The text of `path`'s row with its menu's button, in a pane `width` columns wide.
+    fn with_button(scene: &Scene, path: &str, width: u16, button: MenuButton) -> String {
+        let row = scene.index(path);
+        let drawn = scene.draw(width, |view| TreeView {
+            hovered: Some(row),
+            menu_button: Some((row, button)),
+            ..view
+        });
+        drawn.text(path)
+    }
+
+    #[test]
+    fn a_rows_facts_step_aside_for_its_menus_button() {
+        let scene = Scene::new()
+            .changed("src/main.rs", Badge::Edited, THIS_TURN)
+            .counted("src/main.rs", counts(6, 1))
+            .guarded("Cargo.lock");
+
+        for (path, text) in [
+            ("docs", "+ docs            6d :"),
+            ("src/main.rs", " E main.rs     +6 -1 :"),
+            ("Cargo.lock", ". Cargo.lock       # :"),
+            (".env", ". .env       ignored :"),
+        ] {
+            assert_eq!(with_button(&scene, path, 22, MenuButton::Resting), text);
+        }
+    }
+
+    #[test]
+    fn a_name_loses_its_middle_to_the_button_once_no_fact_can_give_way() {
+        let scene = Scene::new().guarded("Cargo.lock");
+
+        for (path, width, expected) in [
+            ("Cargo.lock", 16, ". Cargo.lock # :"),
+            ("Cargo.lock", 15, ". Cargo.lock  :"),
+            ("Cargo.lock", 14, ". Cargo.lock :"),
+            ("Cargo.lock", 13, ". Carg~lock :"),
+            ("AGENTS.md", 13, "* AGENTS.md :"),
+            ("AGENTS.md", 12, "* AGEN~.md :"),
+            ("AGENTS.md", 11, "* AGE~.md :"),
+            ("AGENTS.md", 10, "* AGE~md :"),
+        ] {
+            for button in [MenuButton::Resting, MenuButton::Lit] {
+                assert_eq!(with_button(&scene, path, width, button), expected);
+            }
+        }
+
+        let at_rest = scene.draw(12, |view| view).text("Cargo.lock");
+        assert_eq!(at_rest, ". Carg~ock #", "a lone fact stays");
+    }
+
+    #[test]
+    fn the_details_step_aside_for_the_button_too() {
+        let scene = Scene::new();
+        let row = scene.index("LICENSE");
+        let text = |menu_button| {
+            let drawn = scene.draw(22, |view| TreeView {
+                columns: vec![ColumnChoice::Modified],
+                menu_button,
+                ..view
+            });
+            drawn.text("LICENSE")
+        };
+
+        assert_eq!(text(None), ". LICENSE           6d");
+        let button = Some((row, MenuButton::Resting));
+        assert_eq!(text(button), ". LICENSE         6d :");
+    }
+
+    #[test]
+    fn a_wide_panes_button_stands_where_its_facts_end() {
+        let text = with_button(&Scene::new(), "LICENSE", 100, MenuButton::Resting);
+
+        assert_eq!(text.len(), usize::from(EDGE_MAX));
+        assert!(text.ends_with(" 6d :"), "{text}");
+    }
+
+    #[test]
+    fn the_button_is_quiet_until_it_lights() {
+        let scene = Scene::new();
+        let row = scene.index("LICENSE");
+        let draw = |button| {
+            scene.draw(34, |view| TreeView {
+                hovered: Some(row),
+                menu_button: Some((row, button)),
+                shades: van_helsing_shades(),
+                ..view
+            })
+        };
+        let look = |drawn: &Drawn, x: usize| {
+            let cell = drawn.cells("LICENSE")[x];
+            (cell.fg, cell.bg, cell.modifier)
+        };
+        let (hover, menu) = (Color::Rgb(0x1c, 0x1d, 0x1f), Color::Rgb(0x2c, 0x2e, 0x2f));
+        let text = Color::Rgb(0xf8, 0xf8, 0xf2);
+
+        let resting = draw(MenuButton::Resting);
+        let (age, _, _) = look(&resting, 31);
+        assert_eq!(look(&resting, 33), (age, hover, Modifier::empty()));
+
+        let lit = draw(MenuButton::Lit);
+        assert_eq!(look(&lit, 33), (text, menu, Modifier::BOLD));
+        assert_eq!(look(&lit, 32).1, menu);
+        assert_eq!(look(&lit, 31), (age, hover, Modifier::empty()));
+    }
+
+    #[test]
+    fn without_colours_a_lit_button_is_reversed() {
+        let scene = Scene::new();
+        let row = scene.index("LICENSE");
+
+        let drawn = scene.draw(34, |view| TreeView {
+            hovered: Some(row),
+            menu_button: Some((row, MenuButton::Lit)),
+            ..view
+        });
+
+        let is_reversed = |x: usize| {
+            let modifier = drawn.cells("LICENSE")[x].modifier;
+            modifier.contains(Modifier::REVERSED)
+        };
+        assert_eq!([31, 32, 33].map(is_reversed), [false, true, true]);
+    }
+
     #[test]
     fn the_guide_runs_beside_the_cursors_folder() {
         let scene = busy();
@@ -1903,6 +2050,40 @@ mod tests {
         assert_eq!(drawn.look("src/main.rs", "main.rs"), (text, Modifier::BOLD));
         assert_eq!(drawn.look("src/main.rs", "+6 -1").1, Modifier::empty());
         assert_eq!(drawn.ground("src/main.rs"), Color::Rgb(0x23, 0x24, 0x26));
+    }
+
+    #[test]
+    fn a_row_with_its_menu_open_is_bold_on_a_ground_of_its_own_marked_or_not() {
+        let scene = marked(Scene::new(), "v");
+        let (text, open) = (Color::Rgb(0xf8, 0xf8, 0xf2), Color::Rgb(0x1c, 0x1d, 0x1f));
+
+        for path in ["docs", "LICENSE"] {
+            let drawn = scene.draw(34, |view| TreeView {
+                cursor: scene.index(path),
+                cursor_ground: Ground::Open,
+                shades: van_helsing_shades(),
+                ..view
+            });
+
+            assert_eq!(drawn.ground(path), open, "{path}");
+            let name = Path::new(path).file_name().unwrap().to_str().unwrap();
+            assert_eq!(drawn.look(path, name), (text, Modifier::BOLD), "{path}");
+        }
+    }
+
+    #[test]
+    fn without_colours_a_row_with_its_menu_open_is_bold_on_a_rule() {
+        let scene = Scene::new();
+
+        let drawn = scene.draw(34, |view| TreeView {
+            cursor: scene.index("LICENSE"),
+            cursor_ground: Ground::Open,
+            ..view
+        });
+
+        for cell in drawn.cells("LICENSE") {
+            assert_eq!(cell.modifier, Modifier::BOLD | Modifier::UNDERLINED);
+        }
     }
 
     #[test]
@@ -2436,16 +2617,19 @@ mod tests {
             for records in &calls {
                 let scene = Scene::new().after(records);
                 let row = scene.index("LICENSE");
-                for (ground, is_denied) in [Ground::Plain, Ground::Hover, Ground::Band]
-                    .into_iter()
-                    .flat_map(|ground| is_denied.map(|is_denied| (ground, is_denied)))
+                for (ground, is_denied) in
+                    [Ground::Plain, Ground::Hover, Ground::Band, Ground::Open]
+                        .into_iter()
+                        .flat_map(|ground| is_denied.map(|is_denied| (ground, is_denied)))
                 {
+                    let has_cursor = matches!(ground, Ground::Band | Ground::Open);
                     for ms in (0..2_600).step_by(33) {
                         let is_flashing = is_denied && ms < 700;
                         let drawn = scene.draw(34, |view| TreeView {
                             now: after_ms(ms),
                             hovered: (ground == Ground::Hover).then_some(row),
-                            cursor: if ground == Ground::Band { row } else { 0 },
+                            cursor: if has_cursor { row } else { 0 },
+                            cursor_ground: if has_cursor { ground } else { Ground::Band },
                             flash: is_flashing
                                 .then_some((denied.as_path(), Duration::from_millis(ms)))
                                 .into_iter()

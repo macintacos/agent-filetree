@@ -30,10 +30,7 @@ pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
     }
     app.close_file();
     app.leave_feed();
-    app.give_to_agent(Next::Current);
-    if !app.has_agent_file() {
-        app.notice = Some(Notice::NoAgentFile);
-    }
+    app.give_to_agent(Next::Asked);
 
     Some(Flow::Redraw)
 }
@@ -82,10 +79,23 @@ pub(super) enum Next {
     /// The one a call runs on, else the newest.
     #[default]
     Current,
+    /// The same, for a key press, which hears when there is none.
+    Asked,
     /// The one a call runs on, else the next one touched.
     Running,
     /// The newest one touched after this, in epoch milliseconds.
     After(u64),
+}
+
+impl Next {
+    /// Whether the file of `touch` may take the cursor at `now`.
+    fn takes(self, touch: &Touch, now: SystemTime) -> bool {
+        match self {
+            Self::Current | Self::Asked => true,
+            Self::Running => touch.is_running(epoch_millis(now)),
+            Self::After(at) => touch.at > at,
+        }
+    }
 }
 
 impl App {
@@ -207,11 +217,12 @@ impl App {
     /// waits for the clock alone.
     pub(super) fn next_follow(&self, now: SystemTime) -> Option<Duration> {
         self.agent_turn_in(now)
-            .filter(|wait| !wait.is_zero() && self.next_agent_file(now).is_some())
+            .filter(|wait| !wait.is_zero() && !self.next_agent_files(now).is_empty())
     }
 
-    /// Reveals the files the agent touched and takes the cursor to the next of them, when the
-    /// tree is the agent's to move at `now`.
+    /// Reveals the files the agent touched and takes the cursor to the next of them that has a
+    /// row, when the tree is the agent's to move at `now`. One whose row has yet to come keeps its
+    /// turn.
     pub(super) fn follow_agent(&mut self, now: SystemTime, fs: &impl Fs) {
         self.hand_back_when_idle(now);
         if self.agent_turn_in(now) != Some(Duration::ZERO) {
@@ -220,34 +231,74 @@ impl App {
 
         self.reveal_recent(now, fs);
 
-        let file = self.next_agent_file(now);
-        self.hands.next = self.newest_touch().map_or(Next::Current, Next::After);
-        if let Some((path, at)) = file {
-            self.reveal_touched(&path, at, fs);
-            if let Some(row) = self.row_of(&path) {
-                self.view.move_near(row, CONTEXT, self.tree_lines());
-                self.show_folder();
-            }
+        let files = self.next_agent_files(now);
+        let is_asked = self.hands.next == Next::Asked;
+        self.hands.next = self.newest_met(now).map_or(Next::Current, Next::After);
+
+        let row = files
+            .into_iter()
+            .find_map(|(path, at)| self.open_to(&path, at, fs));
+        if let Some(row) = row {
+            self.view.move_near(row, CONTEXT, self.tree_lines());
+            self.show_folder();
+            self.notice.take_if(|notice| *notice == Notice::NoAgentFile);
+        } else if is_asked {
+            self.notice = Some(Notice::NoAgentFile);
         }
     }
 
-    /// The path and start of the touch that takes the cursor next, if one does.
-    fn next_agent_file(&self, now: SystemTime) -> Option<(PathBuf, u64)> {
-        let now = epoch_millis(now);
+    /// The paths and starts of the touches that may take the cursor next, the first choice first.
+    /// One in a closed folder may turn out to have no row.
+    fn next_agent_files(&self, now: SystemTime) -> Vec<(PathBuf, u64)> {
+        let next = self.hands.next;
+        let Some(touches) = self.shown_touches() else {
+            return Vec::new();
+        };
+
+        let mut files: Vec<_> = file_touches(&touches, self.root())
+            .filter(|(path, touch)| next.takes(touch, now) && !self.lacks_row(path))
+            .collect();
+        files.sort_by_key(|&(path, touch)| {
+            let is_running =
+                matches!(next, Next::Current | Next::Asked) && touch.is_running(epoch_millis(now));
+            (Reverse((is_running, touch.at)), path)
+        });
+
+        files
+            .into_iter()
+            .map(|(path, touch)| (path.clone(), touch.at))
+            .collect()
+    }
+
+    /// Opens the folders above `path`, which a call touched at `at`, and returns its row. They
+    /// close again when it has none.
+    fn open_to(&mut self, path: &Path, at: u64, fs: &impl Fs) -> Option<usize> {
+        let closed = self.closed_ancestors(path);
+        self.reveal_touched(path, at, fs);
+
+        let row = self.row_of(path);
+        if row.is_none() && !closed.is_empty() {
+            for folder in closed {
+                if let Some(id) = self.tree.find(&folder) {
+                    self.tree.collapse(id);
+                }
+            }
+            self.refresh_rows(self.cursor_node());
+        }
+
+        row
+    }
+
+    /// The start of the newest touch that had its turn with the cursor at `now`: every one but
+    /// those the cursor goes to once their rows come.
+    fn newest_met(&self, now: SystemTime) -> Option<u64> {
         let next = self.hands.next;
         let touches = self.shown_touches()?;
 
         file_touches(&touches, self.root())
-            .filter(|(_, touch)| match next {
-                Next::Current => true,
-                Next::Running => touch.is_running(now),
-                Next::After(at) => touch.at > at,
-            })
-            .max_by_key(|(path, touch)| {
-                let is_running = next == Next::Current && touch.is_running(now);
-                (is_running, touch.at, Reverse(*path))
-            })
-            .map(|(path, touch)| (path.clone(), touch.at))
+            .filter(|(path, touch)| !(next.takes(touch, now) && self.awaits_row(path, touch, now)))
+            .map(|(_, touch)| touch.at)
+            .max()
     }
 
     /// The file a call runs on while the cursor is the user's and neither a row on screen nor the
@@ -290,21 +341,10 @@ impl App {
             None
         }
     }
-
-    fn newest_touch(&self) -> Option<u64> {
-        let touches = self.shown_touches()?;
-        file_touches(&touches, self.root())
-            .map(|(_, touch)| touch.at)
-            .max()
-    }
-
-    fn has_agent_file(&self) -> bool {
-        self.newest_touch().is_some()
-    }
 }
 
 /// The shown touches under `root` whose calls read or changed a file, by path.
-fn file_touches<'a>(
+pub(super) fn file_touches<'a>(
     touches: &'a ShownTouches<'_>,
     root: &'a Path,
 ) -> impl Iterator<Item = (&'a PathBuf, &'a Touch)> {
@@ -332,7 +372,8 @@ pub(crate) mod tests {
     use agent_filetree::follow::{Followed, SessionIds, Target};
     use agent_filetree::rex::News;
     use agent_filetree::theme::GlyphSet;
-    use agent_filetree_core::Activity;
+    use agent_filetree::watch::Changes;
+    use agent_filetree_core::{Activity, Kind, Phase, WriteKind};
     use crossterm::event::{Event, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
     use ratatui::layout::Rect;
 
@@ -340,7 +381,7 @@ pub(crate) mod tests {
     use crate::app::shimmer::tests::{ended_edit_of, hear, read_of, started_edit_of, touch};
     use crate::app::tests::{app, app_with_tree, feed, relative_cursor_path};
     use crate::app::{self, App, AppEvent, Notice, flow_for_event, flow_for_input, flow_for_mouse};
-    use crate::test_fs::{self, NOW_MS, ROOT};
+    use crate::test_fs::{self, MemFs, NOW_MS, ROOT};
 
     const SECOND: Duration = Duration::from_secs(1);
 
@@ -450,8 +491,6 @@ pub(crate) mod tests {
 
     #[test]
     fn a_folder_the_agent_searches_never_takes_the_cursor() {
-        use agent_filetree_core::{Kind, Phase};
-
         let mut app = following();
         hear(
             &mut app,
@@ -576,6 +615,7 @@ pub(crate) mod tests {
         let mut app = app();
 
         press(&mut app, "f");
+        advance(&mut app, 0);
 
         assert_eq!(app.notice(), Some(Notice::NoAgentFile));
     }
@@ -805,8 +845,6 @@ pub(crate) mod tests {
 
     #[test]
     fn a_deleted_file_takes_the_cursor_on_its_row() {
-        use agent_filetree_core::WriteKind;
-
         let mut app = app_with_tree(test_fs::fixture());
         app.set_viewport(12);
         touch(
@@ -821,5 +859,265 @@ pub(crate) mod tests {
         advance(&mut app, 0);
 
         assert_cursor(&app, "gone.rs");
+    }
+
+    /// The fixture's folders once `files` are in them, each with the folders above it.
+    pub(in crate::app) fn fs_with(files: &[&str]) -> MemFs {
+        let mut fs = test_fs::fixture_fs();
+        for file in files {
+            let mut entry = test_fs::file("", 1, 0);
+            for path in Path::new(file).ancestors() {
+                let (Some(name), Some(folder)) = (path.file_name(), path.parent()) else {
+                    break;
+                };
+                entry.name = name.to_owned();
+                let listing = fs.dirs.entry(Path::new(ROOT).join(folder)).or_default();
+                if listing.iter().all(|listed| listed.name != entry.name) {
+                    listing.push(entry);
+                }
+                entry = test_fs::dir("", 0);
+            }
+        }
+        fs
+    }
+
+    /// A call that creates `files`, in `phase` since `at`.
+    pub(in crate::app) fn creation_of(files: &[&str], phase: Phase, at: u64) -> Activity {
+        Activity {
+            write_kind: Some(WriteKind::Created),
+            paths: files
+                .iter()
+                .map(|file| Path::new(ROOT).join(file))
+                .collect(),
+            at,
+            ..test_fs::activity(&format!("call_{files:?}"), Kind::Write, phase)
+        }
+    }
+
+    /// Brings `app` up to `millis` after the fixture's now, as the watcher reports what `fs` holds.
+    pub(in crate::app) fn rescan(app: &mut App, fs: &MemFs, millis: u64) {
+        let changes = Changes {
+            rescan: true,
+            ..Changes::default()
+        };
+        flow_for_event(app, AppEvent::Changed(changes), fs);
+        app.advance(test_fs::now() + Duration::from_millis(millis), fs);
+    }
+
+    /// Hears a call that creates `files` start and end, `millis` after the fixture's now, each
+    /// followed by a frame that has yet to hear from the watcher.
+    fn create(app: &mut App, files: &[&str], [start, end]: [u64; 2]) {
+        for (phase, millis) in [(Phase::Started, start), (Phase::Succeeded, end)] {
+            hear(app, creation_of(files, phase, NOW_MS + millis));
+            advance(app, millis);
+        }
+    }
+
+    #[test]
+    fn the_cursor_goes_to_a_created_file_when_its_row_comes() {
+        for file in ["new.rs", "crates/new.rs", "src/parser/new.rs"] {
+            for [start, end] in [[1_000, 1_050], [1_000, 60_000]] {
+                let mut app = following();
+                create(&mut app, &[file], [start, end]);
+                assert_cursor(&app, "modified.rs");
+
+                rescan(&mut app, &fs_with(&[file]), end + 250);
+
+                assert_cursor(&app, file);
+            }
+        }
+    }
+
+    #[test]
+    fn the_cursor_starts_on_the_file_a_session_creates_first() {
+        let mut app = app();
+        app.set_viewport(12);
+        let start = creation_of(&["src/new.rs"], Phase::Started, NOW_MS);
+        touch(&mut app, start);
+        advance(&mut app, 0);
+
+        rescan(&mut app, &fs_with(&["src/new.rs"]), 250);
+
+        assert_cursor(&app, "src/new.rs");
+    }
+
+    #[test]
+    fn the_cursor_ends_on_the_newest_of_the_files_created_whichever_row_comes_first() {
+        for (first, last) in [("a/old.rs", "b/new.rs"), ("b/new.rs", "a/old.rs")] {
+            let mut app = following();
+            create(&mut app, &["a/old.rs"], [1_000, 1_050]);
+            create(&mut app, &["b/new.rs"], [1_100, 1_150]);
+
+            rescan(&mut app, &fs_with(&[first]), 1_300);
+            assert_cursor(&app, first);
+
+            rescan(&mut app, &fs_with(&[first, last]), 1_500);
+            assert_cursor(&app, "b/new.rs");
+        }
+    }
+
+    #[test]
+    fn a_call_that_creates_several_files_takes_the_cursor_to_the_first() {
+        let files = ["src/b.rs", "src/a.rs", "tests/c.rs"];
+        let mut app = following();
+        create(&mut app, &files, [1_000, 1_050]);
+
+        rescan(&mut app, &fs_with(&files), 1_300);
+
+        assert_cursor(&app, "src/a.rs");
+        for file in files {
+            assert!(app.row_of(&Path::new(ROOT).join(file)).is_some(), "{file}");
+        }
+    }
+
+    #[test]
+    fn a_file_that_goes_before_its_row_comes_is_waited_for_no_longer_than_three_seconds() {
+        let mut app = following();
+        create(&mut app, &["src/scratch.rs"], [1_000, 1_050]);
+
+        rescan(&mut app, &test_fs::fixture_fs(), 1_300);
+        advance(&mut app, 4_050);
+        let now = test_fs::now() + Duration::from_millis(4_050);
+        assert!(!app.is_animating(now));
+
+        rescan(&mut app, &fs_with(&["src/scratch.rs"]), 4_100);
+        assert_cursor(&app, "modified.rs");
+
+        hear(&mut app, read_of("README.md", NOW_MS + 5_000));
+        advance(&mut app, 5_000);
+        assert_cursor(&app, "README.md");
+    }
+
+    #[test]
+    fn a_missing_file_leaves_the_cursor_to_the_other_files_touched() {
+        let mut app = following();
+        hear(&mut app, read_of("README.md", NOW_MS + 1_000));
+        create(&mut app, &["scratch.rs"], [1_010, 1_050]);
+
+        assert_cursor(&app, "README.md");
+    }
+
+    #[test]
+    fn a_user_who_takes_the_cursor_before_the_row_comes_keeps_it() {
+        for leaves in [false, true] {
+            let mut app = following();
+            create(&mut app, &["src/new.rs"], [1_000, 1_050]);
+            press(&mut app, "gg");
+            let cursor = relative_cursor_path(&app);
+            if leaves {
+                blur(&mut app);
+                advance(&mut app, 1_200);
+            }
+
+            rescan(&mut app, &fs_with(&["src/new.rs"]), 1_300);
+
+            assert_eq!(relative_cursor_path(&app), cursor, "leaves: {leaves}");
+        }
+    }
+
+    #[test]
+    fn leaving_the_pane_goes_to_the_file_a_call_is_creating_when_its_row_comes() {
+        let mut app = following();
+        press(&mut app, "gg");
+        let start = creation_of(&["src/new.rs"], Phase::Started, NOW_MS + 1_000);
+        hear(&mut app, start);
+        advance(&mut app, 1_000);
+
+        blur(&mut app);
+        advance(&mut app, 2_000);
+        rescan(&mut app, &fs_with(&["src/new.rs"]), 3_000);
+
+        assert_cursor(&app, "src/new.rs");
+    }
+
+    #[test]
+    fn f_goes_to_the_file_being_created_when_its_row_comes() {
+        let mut app = following();
+        create(&mut app, &["src/new.rs"], [1_000, 1_050]);
+        press(&mut app, "gg");
+
+        press(&mut app, "f");
+        advance(&mut app, 1_100);
+        assert_cursor(&app, "modified.rs");
+
+        rescan(&mut app, &fs_with(&["src/new.rs"]), 1_300);
+        assert_cursor(&app, "src/new.rs");
+    }
+
+    #[test]
+    fn f_goes_to_the_newest_file_that_has_a_row() {
+        for (newest, keys) in [
+            ("scratch.rs", "gg"),
+            ("scratch/new.rs", "gg"),
+            ("docs/scratch.md", "gg"),
+            (".git/config", "Hgg"),
+        ] {
+            let mut app = following();
+            hear(&mut app, read_of(newest, NOW_MS + 1_000));
+            press(&mut app, keys);
+
+            press(&mut app, "f");
+            advance(&mut app, 60_000);
+
+            assert_cursor(&app, "modified.rs");
+            assert_eq!(app.notice(), None, "{newest}");
+        }
+    }
+
+    #[test]
+    fn f_leaves_a_folder_closed_that_holds_none_of_the_files_touched() {
+        let mut app = following();
+        hear(&mut app, read_of("docs/scratch.md", NOW_MS + 1_000));
+
+        press(&mut app, "ggf");
+        advance(&mut app, 60_000);
+
+        let docs = app.tree().find(Path::new("docs")).unwrap();
+        assert!(!app.tree().node(docs).is_expanded());
+        let config = Path::new(ROOT).join("docs/config.md");
+        assert_eq!(app.row_of(&config), None);
+    }
+
+    #[test]
+    fn f_goes_to_the_file_a_call_runs_on_before_a_newer_one() {
+        let mut app = following();
+        hear(&mut app, started_edit_of("README.md", NOW_MS));
+        hear(&mut app, read_of("docs/config.md", NOW_MS + 1_000));
+
+        press(&mut app, "ggf");
+        advance(&mut app, 1_000);
+
+        assert_cursor(&app, "README.md");
+    }
+
+    #[test]
+    fn f_says_when_no_file_touched_has_a_row() {
+        for file in ["scratch.rs", "docs/scratch.md"] {
+            let mut app = app();
+            touch(&mut app, read_of(file, NOW_MS));
+            advance(&mut app, 60_000);
+            assert_eq!(app.notice(), None, "{file} before f");
+
+            press(&mut app, "f");
+            advance(&mut app, 60_000);
+
+            assert_eq!(app.notice(), Some(Notice::NoAgentFile), "{file}");
+        }
+    }
+
+    #[test]
+    fn the_word_that_there_is_no_file_goes_when_the_cursor_reaches_one() {
+        let mut app = app();
+        app.set_viewport(12);
+        let start = creation_of(&["src/new.rs"], Phase::Started, NOW_MS);
+        touch(&mut app, start);
+
+        press(&mut app, "f");
+        advance(&mut app, 1_000);
+        assert_eq!(app.notice(), Some(Notice::NoAgentFile));
+
+        rescan(&mut app, &fs_with(&["src/new.rs"]), 2_000);
+        assert_cursor(&app, "src/new.rs");
+        assert_eq!(app.notice(), None);
     }
 }

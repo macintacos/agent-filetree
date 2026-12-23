@@ -1,0 +1,28 @@
+---
+source: crates/agent-filetree/src/ui/menu.rs
+expression: terminal.backend()
+---
+"agent-filetree                    "
+"                                  "
+"+ .git                            "
+"- crates                          "
+" - core                           "
+" |* CLAUDE.md                   1w"
+"  open the page            enter  "
+"  edit                         e  "
+"  the whole window         space  "
+"  Quick Look                  gq  "
+"  give to the agent            a  "
+". CLAUDE.md                       "
+". ignored.log                    !"
+". image.png                       "
+"@ link-broken -> missing.txt      "
+"@ link-in-root -> README.md       "
+"@ link-out -> /etc/hosts          "
+". modified.rs                     "
+". README.md                       "
+"                                  "
+"                                  "
+"                                  "
+"                                  "
+"?                                ^"

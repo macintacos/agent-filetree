@@ -34,11 +34,11 @@ Claude Code sessions; Claude Code needs its plugin.
 - Searches file names as you type, and file contents. In the tree, the part of a name that
   matches is underlined on a lighter patch.
 - Works with the mouse: rows light under the pointer, one click opens a folder, a drag
-  marks files, and a right-click opens a row's menu. The tree's toggles appear when the
-  pointer is on the top row.
-- Shows a file across the whole Rex window with `<Space>`, beside a tree that stays where
-  it was, with a line that says what the agent is doing meanwhile. `ga` goes to the
-  agent's pane.
+  marks files, and a right-click, or a click on the `⋮` a row shows under the pointer,
+  opens the row's menu. The tree's toggles appear when the pointer is on the top row.
+- Shows a file across the whole Rex window with `<Space>`, or with `l` or a click from its
+  peek or page, beside a tree that stays where it was, with a line that says what the
+  agent is doing meanwhile. `ga` goes to the agent's pane.
 - Takes every colour from your terminal's theme, light or dark. It works out its greys
   from the terminal's background and text colours, which it reads when it starts, when its
   pane gains the focus, and every 5 seconds while you are in another pane. On a terminal
@@ -382,7 +382,7 @@ does, and the action's name, which you use to remap it.
 | Keys | Does | Action |
 | --- | --- | --- |
 | `h` | go back, collapse, or go to parent | `close_node` |
-| `l` | expand, or peek at the file, then its page | `open` |
+| `l` | expand, or peek, then page, then window | `open` |
 | `<CR>` | the file's page, or open and close a folder | `open_page` |
 | `-` | root one folder up | `navigate_up` |
 | `f` | follow the agent | `go_to_agent_file` |
@@ -521,7 +521,8 @@ position = "below"
 - [`feed.height`](docs/config.md#config-keys) (default `12`): the most rows the activity
   takes. It never starts with more than a third of the pane.
 - [`shimmer.enabled`](docs/config.md#config-keys) (default `true`): run a shimmer of light
-  over the rows the agent is working on.
+  over the rows the agent is working on, and open a row's menu in steps rather than at
+  once.
 - [`auto_collapse.enabled`](docs/config.md#config-keys) (default `false`): close the
   folders the agent's activity opened, once it stops touching them.
 - [`auto_collapse.delay_seconds`](docs/config.md#config-keys) (default `10`): the seconds

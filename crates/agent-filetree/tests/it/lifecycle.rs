@@ -27,6 +27,10 @@ const LEAVE_ALTERNATE_SCREEN: &str = "\x1b[?1049l";
 const DISABLE_MOUSE: &str = "\x1b[?1000l";
 const ENABLE_FOCUS: &str = "\x1b[?1004h";
 const DISABLE_FOCUS: &str = "\x1b[?1004l";
+/// What holds the terminal's picture until the frame is whole, and what shows it.
+const HOLD: &str = "\x1b[?2026h";
+const SHOW: &str = "\x1b[?2026l";
+const WIPE: &str = "\x1b[2J";
 /// The header shows the root directory's name once the first frame is drawn.
 const ROOT_NAME: &str = "tree-root";
 /// A file in the root, which the tree lists.
@@ -336,6 +340,22 @@ fn the_pane_is_titled_with_the_projects_name_until_it_quits() {
 }
 
 #[test]
+fn a_new_size_never_shows_the_wiped_screen() {
+    let mut companion = Companion::start(&[], &[]);
+    companion.wait_for(ROOT_FILE);
+    companion.text();
+    companion.output.clear();
+
+    companion.resize(60);
+    companion.wait_for(ROOT_FILE);
+
+    let text = companion.text();
+    let frame = text.split(SHOW).find(|frame| frame.contains(WIPE)).unwrap();
+    let [held, wiped, drawn] = [HOLD, WIPE, ROOT_FILE].map(|part| frame.find(part));
+    assert!(held.is_some() && held < wiped && wiped < drawn, "{text:?}");
+}
+
+#[test]
 fn falls_back_to_halfblocks_when_the_terminal_does_not_answer() {
     assert_quits_and_restores(Companion::start(&[], &[]), |c| {
         c.wait_for_log("protocol=Halfblocks", LIMIT);
@@ -413,22 +433,19 @@ fn output_with_pictures(colours: &str, env: &[(&str, &str)]) -> String {
     companion.text()
 }
 
-const BEGIN_UPDATE: &str = "\x1b[?2026h";
-const END_UPDATE: &str = "\x1b[?2026l";
-
 #[test]
 fn round_corners_show_with_their_frame_and_go_when_it_quits() {
     let output = output_with_pictures(&van_helsing_replies(), &[]);
 
-    let mut updates = output.split(BEGIN_UPDATE);
+    let mut updates = output.split(HOLD);
     let before = updates.next().unwrap();
     assert!(!before.contains("\x1b_Ga="), "{before:?}");
     let first = updates.next().unwrap();
-    let (frame, _) = first.split_once(END_UPDATE).unwrap();
+    let (frame, _) = first.split_once(SHOW).unwrap();
     assert!(frame.contains("48;2;35;36;38"), "the band: {frame:?}");
     assert_eq!(frame.matches("\x1b_Ga=p").count(), 2, "each end: {frame:?}");
 
-    let (shown, after) = output.rsplit_once(END_UPDATE).unwrap();
+    let (shown, after) = output.rsplit_once(SHOW).unwrap();
     let (cleared, _) = after.split_once("\x1b[?1049l").unwrap();
     assert_eq!(
         cleared.matches("\x1b_Ga=d,d=I").count(),
@@ -450,18 +467,14 @@ fn nothing_is_sent_for_corners_that_cannot_be_round() {
         (colours.as_str(), ("TERM_PROGRAM", "tmux")),
     ] {
         let output = output_with_pictures(colours, &[env]);
-        for sent in [BEGIN_UPDATE, END_UPDATE, "\x1b_Ga="] {
-            assert!(!output.contains(sent), "{sent:?} with {env:?}: {output:?}");
-        }
+        assert!(!output.contains("\x1b_Ga="), "{env:?}: {output:?}");
     }
 
     let mut without_pictures = start_in_van_helsing(&[]);
     without_pictures.press(b"jq");
     without_pictures.wait_for_exit(LIMIT);
     let output = without_pictures.text();
-    for sent in [BEGIN_UPDATE, END_UPDATE, "\x1b_Ga="] {
-        assert!(!output.contains(sent), "{sent:?}: {output:?}");
-    }
+    assert!(!output.contains("\x1b_Ga="), "{output:?}");
 }
 
 /// Clears `output`, reports a focus gain, and waits for the last colour query it brings.

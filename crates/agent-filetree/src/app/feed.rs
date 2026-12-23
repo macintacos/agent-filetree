@@ -577,6 +577,10 @@ impl App {
     }
 
     /// Takes hold of the feed's rule, for the pointer's next moves to drag.
+    pub(super) fn is_feed_rule_held(&self) -> bool {
+        self.feed.is_rule_held
+    }
+
     pub(super) fn hold_feed_rule(&mut self) -> Flow {
         self.feed.is_rule_held = true;
         Flow::Redraw
@@ -1691,6 +1695,26 @@ pub(super) mod tests {
 
         assert!(!app.is_feed_rule_lit());
         assert_eq!(app.feed_rows(28), 10);
+    }
+
+    #[test]
+    fn a_drag_of_the_rule_past_its_end_shows_no_menu_button_on_the_row_there() {
+        const FIRST_ROW: u16 = 2;
+        let mut app = app_with_open_feed(12);
+        let now = test_fs::now();
+        mouse(&mut app, MouseEventKind::Moved, FIRST_ROW, now);
+        assert!(app.menu_button().is_some());
+
+        mouse(&mut app, MouseEventKind::Down(MouseButton::Left), RULE, now);
+        mouse(
+            &mut app,
+            MouseEventKind::Drag(MouseButton::Left),
+            FIRST_ROW,
+            now,
+        );
+
+        assert!(app.is_feed_rule_lit());
+        assert_eq!(app.menu_button(), None);
     }
 
     #[test]

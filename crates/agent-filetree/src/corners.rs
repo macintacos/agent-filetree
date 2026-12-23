@@ -19,7 +19,7 @@ const CHUNK: usize = 3072;
 
 /// A corner of a ground.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Corner {
+enum Corner {
     TopLeft,
     TopRight,
     BottomLeft,
@@ -27,7 +27,7 @@ pub enum Corner {
 }
 
 impl Corner {
-    pub const ALL: &[Self] = &[
+    const ALL: [Self; 4] = [
         Self::TopLeft,
         Self::TopRight,
         Self::BottomLeft,
@@ -52,25 +52,23 @@ pub enum Sides {
     HalfOut,
 }
 
-/// One ground with round corners.
+/// One ground, round at its four corners.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rounded {
     /// The cells the ground lies under.
     pub cells: Rect,
     pub sides: Sides,
-    pub corners: &'static [Corner],
     /// What it lies on, which shows outside its corners.
     pub outside: Ground,
 }
 
 impl Rounded {
-    /// The ground of whole rows, round at every corner.
+    /// The ground of whole rows.
     #[must_use]
     pub fn rows(cells: Rect, outside: Ground) -> Self {
         Self {
             cells,
             sides: Sides::HalfOut,
-            corners: Corner::ALL,
             outside,
         }
     }
@@ -183,7 +181,7 @@ fn place(rounded: &[Rounded], shades: &Shades) -> Placements {
         let Some(outside) = shades.colour(Ground::Plain, ground.outside) else {
             continue;
         };
-        for &corner in ground.corners {
+        for corner in Corner::ALL {
             let picture = cells.entry(ground.cell_of(corner)).or_insert(Picture {
                 outside,
                 sides: ground.sides,
@@ -268,9 +266,9 @@ impl Picture {
         };
 
         Corner::ALL
-            .iter()
-            .filter(|&&corner| self.corners & 1 << corner as u8 != 0)
-            .filter_map(|&corner| cut(corner))
+            .into_iter()
+            .filter(|&corner| self.corners & 1 << corner as u8 != 0)
+            .filter_map(cut)
             .max()
             .unwrap_or_default()
     }
@@ -501,13 +499,22 @@ mod tests {
     }
 
     #[test]
-    fn only_the_corners_it_names_are_round() {
-        let top = Rounded {
-            corners: &[Corner::TopLeft, Corner::TopRight],
-            ..row(5)
-        };
-        let tips = tips((9, 33 * 19 + 9), (5 * 38, 6 * 38 - 1));
-        assert_round(&shown(&[top], DARK, CELL), &tips[..2], tips, 10.0);
+    fn a_pill_at_the_edge_of_its_card_leaves_the_cards_outline_whole() {
+        for cell in [CELL, (8, 16)] {
+            let card = Rounded::rows(Rect::new(1, 5, 32, 3), Ground::Plain);
+            let pill = Rounded {
+                cells: Rect::new(1, 7, 32, 1),
+                sides: Sides::Flush,
+                outside: Ground::Menu,
+            };
+
+            let [card_alone, pill_alone] =
+                [card, pill].map(|shape| shown(&[shape], DARK, cell).covered());
+            let both = shown(&[card, pill], DARK, cell).covered();
+
+            assert!(pill_alone.keys().all(|at| !card_alone.contains_key(at)));
+            assert_eq!(both, card_alone.into_iter().chain(pill_alone).collect());
+        }
     }
 
     #[test]

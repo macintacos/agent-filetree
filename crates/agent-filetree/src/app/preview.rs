@@ -83,6 +83,8 @@ pub(super) enum Back {
     Peek,
     /// A look, which keeps the page beside the tree until it closes.
     Look,
+    /// What showed before the look the page is in, which going back closes.
+    BeforeLook,
 }
 
 /// What picked the view, diff or lines, the open file shows.
@@ -589,9 +591,14 @@ impl App {
 
         self.show_in(Mode::Page { back });
         if is_new {
-            let preview = &mut self.preview;
-            preview.page.land(Landing::Change(preview.change));
+            self.land_on_peeks_change();
         }
+    }
+
+    /// Starts the page at the change its file's peek is at.
+    pub(super) fn land_on_peeks_change(&mut self) {
+        let preview = &mut self.preview;
+        preview.page.land(Landing::Change(preview.change));
     }
 
     /// Shows the file in `mode`, keeping the cursor's row where it is on screen.
@@ -600,8 +607,9 @@ impl App {
     }
 
     /// Shows the file as it did `before`, on the cursor's node, which may have moved since; a folder
-    /// has no peek.
+    /// has no peek, and a file's is at the change nearest the page's line.
     pub(super) fn show_as_before(&mut self, before: Mode) {
+        let line = self.shown_line();
         let is_on_folder = self
             .cursor_node()
             .is_none_or(|id| self.tree.node(id).kind() == &Kind::Dir);
@@ -613,6 +621,10 @@ impl App {
                 self.show_in(Mode::Peek);
             }
             mode => self.show_in(mode),
+        }
+
+        if self.preview.mode == Mode::Peek {
+            self.peek_near(line);
         }
     }
 
@@ -627,16 +639,11 @@ impl App {
     }
 
     fn go_back(&mut self, back: Back) {
-        let line = self.shown_line();
-
-        self.show_as_before(match back {
-            Back::Tree => Mode::Hidden,
-            Back::Peek => Mode::Peek,
-            Back::Look => Mode::Beside { back },
-        });
-
-        if self.preview.mode == Mode::Peek {
-            self.peek_near(line);
+        match back {
+            Back::Tree => self.show_as_before(Mode::Hidden),
+            Back::Peek => self.show_as_before(Mode::Peek),
+            Back::Look => self.show_as_before(Mode::Beside { back }),
+            Back::BeforeLook => self.close_look(),
         }
     }
 
@@ -689,7 +696,12 @@ impl App {
 
     /// Opens the page that was set aside, at the line it was on.
     pub(super) fn return_to_page(&mut self, aside: PageAside) {
-        self.show_in(Mode::Page { back: aside.back });
+        let back = match aside.back {
+            // The look has closed since.
+            Back::Look | Back::BeforeLook if !self.is_look_open() => Back::Tree,
+            back => back,
+        };
+        self.show_in(Mode::Page { back });
         if let Some(shown) = aside.shown {
             self.preview.restore(shown);
         }
@@ -724,7 +736,9 @@ impl App {
     pub(super) fn close_file(&mut self) {
         match self.preview.mode {
             Mode::Hidden | Mode::Beside { .. } => {}
-            Mode::Page { back: Back::Look } => self.release_page(),
+            Mode::Page {
+                back: Back::Look | Back::BeforeLook,
+            } => self.release_page(),
             Mode::Peek | Mode::Page { .. } => self.reflow(|app| app.preview.hide()),
         }
     }

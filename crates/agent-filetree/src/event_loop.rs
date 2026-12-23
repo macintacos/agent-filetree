@@ -244,30 +244,30 @@ pub async fn run(
     }
 }
 
-/// Draws `app`, and its round corners in the same update, so neither shows without the other. They
-/// stay square while the terminal's colours are unknown.
+/// Draws a frame that the terminal shows only once it is whole, because a new size wipes the screen
+/// before the frame is laid out. Its round corners come in the same update, so neither shows without
+/// the other. They stay square while the terminal's colours are unknown.
 fn draw(
     terminal: &mut DefaultTerminal,
     app: &mut App,
     corners: Option<&mut Corners>,
     now: SystemTime,
 ) -> io::Result<()> {
-    let knows_colours = app.shades().colour(Ground::Plain, Ground::Plain).is_some();
-    let Some(corners) = corners.filter(|_| knows_colours) else {
-        terminal.draw(|frame| ui::draw(frame, app, now))?;
-        return Ok(());
-    };
-
     queue!(terminal.backend_mut(), BeginSynchronizedUpdate)?;
-    terminal.draw(|frame| ui::draw(frame, app, now))?;
-    let pictures =
-        window_size().map_or_default(|window| corners.show(app.rounded(), &app.shades(), &window));
+    let drawn = terminal.draw(|frame| ui::draw(frame, app, now)).map(drop);
 
+    let knows_colours = app.shades().colour(Ground::Plain, Ground::Plain).is_some();
+    let pictures = corners
+        .filter(|_| knows_colours)
+        .zip(window_size().ok())
+        .map(|(corners, window)| corners.show(app.rounded(), &app.shades(), &window));
     execute!(
         terminal.backend_mut(),
-        Print(pictures),
+        Print(pictures.unwrap_or_default()),
         EndSynchronizedUpdate
-    )
+    )?;
+
+    drawn
 }
 
 /// Titles the pane with the name of `root`, when that is not the title `shown`.

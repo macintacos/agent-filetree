@@ -17,10 +17,13 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Block;
 use ratatui_image::{FilterType, Resize, StatefulImage};
 
+use super::expander::Glyph;
 use super::feed::time_ago;
 use super::trail::{reason, trail};
 use super::tree_view::{counts_text, format_size};
-use super::{MARGIN, code, cut_end, ground, inspect, line_context, printable, root_name, saturate};
+use super::{
+    MARGIN, code, cut_end, expander, ground, inspect, line_context, printable, root_name, saturate,
+};
 use crate::app::{App, Body, ChangedFile, DiffBody, NEXT_CHANGED, PageRow, Part, Target};
 
 /// The column a page's header and fields start at, past the back chevron.
@@ -64,6 +67,15 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, area: Rect, spot: Spot, now
     // Its bottom says which line the cursor is on, which only the layout knows.
     if spot == Spot::Frame {
         draw_frame(frame, app, area, now);
+        let title = Rect {
+            width: area.width.saturating_sub(1),
+            height: area.height.min(1),
+            ..area
+        };
+        if let Some(control) = expander::target(app, title) {
+            app.place_target(control, Target::Expander);
+            expander::light(frame.buffer_mut(), app, control, Glyph::Centred);
+        }
     }
     draw_rows(frame, app, body, &fields, now);
     ground::draw_ends(frame, app, rows);
@@ -97,11 +109,19 @@ fn draw_header(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) ->
     }
 
     app.place_target(name, Target::PageHeader);
+    let control = expander::target(app, name);
+    if let Some(control) = control {
+        app.place_target(control, Target::Expander);
+    }
+
     if app.menu().is_some() {
-        ground::lay(frame.buffer_mut(), name, &app.shades(), Ground::Hover);
+        ground::lay(frame.buffer_mut(), name, &app.shades(), Ground::Open);
     } else if app.is_hovered(Target::PageHeader) {
         let ground = app.control_ground(Target::PageHeader);
         ground::lay(frame.buffer_mut(), name, &app.shades(), ground);
+    }
+    if let Some(control) = control {
+        expander::light(frame.buffer_mut(), app, control, Glyph::Last);
     }
 
     body
@@ -116,11 +136,12 @@ fn past_chevron(row: Rect) -> Rect {
     }
 }
 
-/// Draws the back chevron, what the page is of, and for a file its line counts and its place among
-/// the files the agent changed.
+/// Draws the back chevron, what the page is of, for a file its line counts and its place among the
+/// files the agent changed, and the control that shows it larger.
 fn draw_name(frame: &mut Frame, app: &App, row: Rect, now: SystemTime) {
     let glyphs = app.glyphs();
     let quiet = Style::new().fg(app.shades().ink(Ink::Quiet));
+    let row = expander::draw(frame.buffer_mut(), app, row);
     let text = past_chevron(row);
     let width = usize::from(text.width);
     frame.render_widget(Span::styled(glyphs.back, quiet), row);
@@ -239,8 +260,10 @@ fn draw_frame(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
         (ink(Ink::Faint), ink(Ink::Rest))
     };
 
-    // The corners, and a blank at each end of the title.
-    let room = usize::from(area.width).saturating_sub(4);
+    // The corners, a blank at each end of the title, and the control after it.
+    let control = expander::line(app, Glyph::Centred);
+    let taken = 4 + control.as_ref().map_or(0, Line::width);
+    let room = usize::from(area.width).saturating_sub(taken);
     let (title, mark) = if let Some(line) = app.inspected() {
         let title = inspect::title(line, &line_context(app, now), room);
         (title, None)
@@ -269,6 +292,9 @@ fn draw_frame(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
         .title(padded);
     if let Some(mark) = mark.filter(|mark| mark.width() > 0) {
         block = block.title(mark.right_aligned());
+    }
+    if let Some(control) = control {
+        block = block.title(control.right_aligned());
     }
     let status: Vec<String> = shortfalls(app).into_iter().chain(line(app)).collect();
     if !status.is_empty() {
@@ -618,6 +644,7 @@ mod tests {
     use agent_filetree::preview::{
         Highlighter, Outcome, Patch, PatchLine, Picture, PreviewDone, PreviewJob,
     };
+    use agent_filetree::rex::Request;
     use agent_filetree::tree::GitStatus;
     use agent_filetree_core::{Activity, GitAction, Kind, Phase, WriteKind};
     use image::DynamicImage;
@@ -629,7 +656,7 @@ mod tests {
     use crate::app::{AppEvent, flow_for_event};
     use crate::test_fs::{self, ROOT};
     use crate::ui::tests::{
-        app_with_an_edit, band_rows, click_at, move_to, press, render_after, render_pane,
+        app_with_an_edit, band_rows, click_at, locate, move_to, press, render_after, render_pane,
         render_sized, row_text, typed, van_helsing_shades,
     };
 
@@ -1132,6 +1159,84 @@ mod tests {
             let x = u16::try_from(row.find(text).unwrap()).unwrap() + 1;
             assert_eq!(buffer[(x, y)].fg, quiet, "{text}");
         }
+    }
+
+    #[test]
+    fn the_header_ends_in_its_control_and_the_counts_give_way_to_it() {
+        let mut app = on_readme_of_two(edited());
+        read_git(&mut app);
+        render_sized(&mut app, 34, 20);
+        assert_eq!(
+            row_text(&render_sized(&mut app, 34, 20), 0),
+            "< README.md             +2 -1  2/2"
+        );
+
+        locate(&mut app);
+        for (width, expected) in [
+            (34, "< README.md         +2 -1  2/2  <>"),
+            (28, "< README.md   +2 -1  2/2  <>"),
+        ] {
+            let terminal = render_sized(&mut app, width, 20);
+
+            assert_eq!(row_text(&terminal, 0), expected);
+        }
+    }
+
+    #[test]
+    fn the_headers_control_lights_alone_and_takes_the_page_to_the_window() {
+        let mut app = on_readme(edited());
+        app.set_shades(&van_helsing_shades());
+        render_sized(&mut app, 34, 20);
+        locate(&mut app);
+        render_sized(&mut app, 34, 20);
+
+        move_to(&mut app, (30, 0));
+        let terminal = render_sized(&mut app, 34, 20);
+        let shades = app.shades();
+        let ground = |x: u16| terminal.backend().buffer()[(x, 0)].bg;
+        let lit = shades.on(Ground::Menu, Color::Reset).unwrap().bg.unwrap();
+        assert_eq!(
+            [5, 30, 31, 32, 33].map(|x| ground(x) == lit),
+            [false, false, true, true, true],
+            "its target starts a cell before what lights"
+        );
+        assert_eq!(ground(5), Color::Reset);
+
+        press(&mut app, "m");
+        let terminal = render_sized(&mut app, 34, 20);
+        let under_menu = |x: u16| terminal.backend().buffer()[(x, 0)].bg;
+        assert_eq!(under_menu(33), under_menu(5), "while a menu has the keys");
+        press(&mut app, "<Esc>");
+        render_sized(&mut app, 34, 20);
+
+        click_at(&mut app, (30, 0), 0);
+        assert_eq!(app.take_rex_requests(), [Request::Locate]);
+        assert!(app.is_page_covering());
+    }
+
+    #[test]
+    fn a_frame_beside_the_tree_ends_in_the_control_too() {
+        let mut app = on_readme(edited());
+        render_pane(&mut app, 110, 20);
+        locate(&mut app);
+
+        let terminal = render_pane(&mut app, 110, 20);
+
+        let title = (0..4)
+            .map(|y| row_text(&terminal, y))
+            .find(|row| row.ends_with('+'))
+            .unwrap();
+        assert!(title.ends_with("-- diff - <> +"), "{title}");
+    }
+
+    #[test]
+    fn draws_a_page_that_can_expand() {
+        let mut app = on_readme_of_two(edited());
+        read_git(&mut app);
+        render_sized(&mut app, 28, 20);
+        locate(&mut app);
+
+        insta::assert_snapshot!(render_sized(&mut app, 28, 20).backend());
     }
 
     #[test]

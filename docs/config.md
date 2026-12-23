@@ -225,7 +225,7 @@ default keys; [keys.md](keys.md) lists them in groups:
 | `open` | `l` | expands the folder under the cursor; on a file or a symlink, unfolds [a peek](keys.md#the-peek) under its row, or opens its page when the peek is open |
 | `open_page` | `<CR>` | opens [the page](keys.md#the-page) of the file under the cursor; on a folder, expands or collapses it; in the feed, opens the page of the line's call |
 | `navigate_up` | `-` | roots the tree one folder up; does nothing at `/` |
-| `go_to_agent_file` | `f` | puts the cursor on the file the agent is working on, or the last one it touched, and lets it follow the agent from there; see [Following the agent's files](keys.md#following-the-agents-files) |
+| `go_to_agent_file` | `f` | puts the cursor on the file the agent is working on, or the last one it touched that still has a row, and lets it follow the agent from there; see [Following the agent's files](keys.md#following-the-agents-files) |
 | `next_changed` | `w` | goes to the next file the agent changed, opening the folders above it, and from the last to the first; steps through the files it read when it changed none; takes a count |
 | `prev_changed` | `b` | goes to the previous one |
 | `next_change` | `]c` | goes to the next change in the open peek or page, then to the first change of the next file the agent changed; with neither open, starts at the cursor's file when it has changes, as a peek; ignores a count |
@@ -451,9 +451,10 @@ While the focused session family's agent reads, writes, searches, runs a command
 commits, each row it touches shimmers: a soft light crosses the icon and name, lifting the
 ground under them, and starts again until the call ends. It moves at one speed, so it
 crosses a three-letter name in just under a second and a ten-letter one in 1.3 seconds.
-The first crossing always finishes, however quick the call. After that, the light fades
-where it is within 0.3 seconds of the call's end, and the name settles into its resting
-colour. While the call runs, the name is bold and in the colour of the light.
+The first crossing always finishes, however quick the call, and on a new file it starts
+when the file's row appears. After that, the light fades where it is within 0.3 seconds of
+the call's end, and the name settles into its resting colour. While the call runs, the
+name is bold and in the colour of the light.
 
 The light takes the colour of the badge the call leaves: blue read, yellow edited, green
 created, red deleted, your text colour committed or pushed. A search, a shell command or
@@ -473,14 +474,15 @@ When your terminal doesn't report its colours, or `NO_COLOR` is set, nothing can
 name turns bold instead, and an underline three letters wide moves along it. A denied
 edit's name is then reversed for its 0.7 seconds.
 
-The companion draws about 30 frames a second while a row is lit, and none otherwise.
-`[shimmer] enabled = false` stops the shimmer, and a denied edit's flash then holds still
-for its 0.7 seconds. A row's running seconds still count.
+The companion draws about 30 frames a second while a row is lit or
+[a row's menu](keys.md#the-menu-for-a-row) opens, and none otherwise.
+`[shimmer] enabled = false` stops the shimmer and shows a menu whole at once, and a denied
+edit's flash then holds still for its 0.7 seconds. A row's running seconds still count.
 
 While [the cursor is the agent's](keys.md#following-the-agents-files), it goes to each
-file the agent reads or changes, and one touched in the last three seconds inside a closed
-folder is revealed, with the shimmer on or off, unless the tree hides its name or
-[`activity.kinds`](#activity-kinds) leaves out the call.
+file the agent reads or changes. A file inside a closed folder is revealed while its call
+runs and for three seconds after, with the shimmer on or off, unless the tree hides its
+name or [`activity.kinds`](#activity-kinds) leaves out the call.
 
 With `[auto_collapse] enabled = true`, or once `zA` turns it on, a folder that activity
 opened closes `delay_seconds` after the last call below it ends, so it stays open while a
