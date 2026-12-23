@@ -82,8 +82,8 @@ impl Widget for FeedView<'_> {
         let lines: Vec<&FeedLine> = self
             .family
             .into_iter()
-            .flat_map(|family| &family.feed)
-            .filter(|line| self.outside.shows(line))
+            .flat_map(|family| self.outside.shown_lines(&family.feed))
+            .map(|(_, line)| line)
             .collect();
         let hidden_count = call_count - lines.len();
         let notes = TitleNotes {

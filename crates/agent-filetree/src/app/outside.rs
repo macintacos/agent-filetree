@@ -2,7 +2,7 @@
 //! name one.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 
 use agent_filetree::guards::paths::realpath_deep;
@@ -15,8 +15,8 @@ use super::App;
 /// How the feed treats the shown family's edits outside its project.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct OutsideFilter<'a> {
-    /// The paths outside its project the family's edits named, as each call spelled them and
-    /// whatever became of it; `None` for a family never followed.
+    /// The paths outside its project the family's edits named, as its feed line holds them
+    /// and whatever became of it; `None` for a family never followed.
     pub(crate) files: Option<&'a BTreeSet<PathBuf>>,
     pub(crate) hidden: bool,
 }
@@ -27,9 +27,20 @@ impl OutsideFilter<'_> {
         is_edit(line.kind, &line.commands) && line.paths.iter().any(|path| self.is_outside(path))
     }
 
+    /// The lines of a family's `feed` that the feed shows, oldest first, each with its index in
+    /// the whole feed.
+    pub fn shown_lines(
+        self,
+        feed: &VecDeque<FeedLine>,
+    ) -> impl Iterator<Item = (usize, &FeedLine)> {
+        feed.iter()
+            .enumerate()
+            .filter(move |(_, line)| self.shows(line))
+    }
+
     /// Whether the feed shows `line`: always, unless outside edits are hidden and every path it
     /// names is outside.
-    pub fn shows(self, line: &FeedLine) -> bool {
+    fn shows(self, line: &FeedLine) -> bool {
         let only_outside = self.marks(line) && line.paths.iter().all(|path| self.is_outside(path));
 
         !(self.hidden && only_outside)
@@ -57,7 +68,7 @@ pub(super) struct OutsideWrites {
 struct FamilyRecord {
     /// The git worktree holding the session's directory, or that directory outside git.
     project: PathBuf,
-    /// Each path outside `project` an edit call named, as the call spelled it.
+    /// Each path outside `project` an edit call named, as its feed line holds it.
     named: BTreeSet<PathBuf>,
     /// The realpath of each file outside `project` an edit wrote, and when one last did, in epoch
     /// milliseconds.

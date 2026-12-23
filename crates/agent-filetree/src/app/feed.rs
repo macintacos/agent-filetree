@@ -215,8 +215,8 @@ impl App {
         self.store
             .shown()
             .into_iter()
-            .flat_map(|family| &family.feed)
-            .filter(move |line| outside.shows(line))
+            .flat_map(move |family| outside.shown_lines(&family.feed))
+            .map(|(_, line)| line)
     }
 
     /// The line under the feed's cursor; `None` when the feed shows none.
@@ -303,14 +303,10 @@ impl App {
 
     /// The call under the feed's cursor; `None` when the feed shows no line.
     fn cursor_call(&self) -> Option<CursorCall> {
-        let outside = self.outside_filter();
+        let family = self.store.shown()?;
         let (index, line) = self
-            .store
-            .shown()?
-            .feed
-            .iter()
-            .enumerate()
-            .filter(|(_, line)| outside.shows(line))
+            .outside_filter()
+            .shown_lines(&family.feed)
             .nth(self.feed_cursor())?;
 
         Some(CursorCall {
@@ -335,9 +331,9 @@ impl App {
             .take(call.index + 1)
             .position(|line| line.call_id == call.id);
         let new_cursor = index.map_or(0, |index| {
-            let up_to_call = family.feed.iter().take(index + 1);
-            up_to_call
-                .filter(|line| outside.shows(line))
+            outside
+                .shown_lines(&family.feed)
+                .take_while(|&(shown, _)| shown <= index)
                 .count()
                 .saturating_sub(1)
         });
