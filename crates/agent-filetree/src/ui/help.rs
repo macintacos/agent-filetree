@@ -18,7 +18,8 @@ const INDENT: u16 = 1;
 /// The cells the keys take before the text starts further right.
 const KEY_WIDTH: usize = 8;
 
-/// The sheet, showing up to `rows` of `help`'s lines from its offset on.
+/// The sheet, showing up to `rows` of `help`'s lines from its offset on, the last one blank in place
+/// of a heading whose keys don't show.
 pub(super) fn palette<'a>(app: &'a App, help: &'a Help, rows: usize) -> Palette<'a> {
     let quiet = app.shades().ink(Ink::Quiet);
     let lines: Vec<Line> = help
@@ -26,7 +27,11 @@ pub(super) fn palette<'a>(app: &'a App, help: &'a Help, rows: usize) -> Palette<
         .iter()
         .skip(help.offset())
         .take(rows)
-        .map(|line| sheet_line(app, line))
+        .enumerate()
+        .map(|(row, line)| match line {
+            SheetLine::Heading(_) if row + 1 == rows => Line::default(),
+            line => sheet_line(app, line),
+        })
         .collect();
 
     let below = (help.offset() + lines.len()..help.lines().len())
@@ -182,6 +187,22 @@ mod tests {
         };
 
         assert_eq!(lines(28), lines(84));
+    }
+
+    #[test]
+    fn a_heading_never_ends_the_sheet() {
+        for height in 8..60 {
+            let mut app = typed("?");
+
+            let terminal = render_sized(&mut app, 34, height);
+
+            let last = row_text(&terminal, height - 2);
+            let lines = app.help().unwrap().lines();
+            let is_heading = lines
+                .iter()
+                .any(|line| matches!(line, SheetLine::Heading(name) if *name == last.trim()));
+            assert!(!is_heading, "{height}: {last}");
+        }
     }
 
     #[test]

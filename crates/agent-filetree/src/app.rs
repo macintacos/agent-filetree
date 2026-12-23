@@ -907,7 +907,7 @@ pub fn flow_for_event(app: &mut App, event: AppEvent, fs: &impl Fs) -> Flow {
         }
         AppEvent::Previewed(done) => app.apply_preview(done),
         AppEvent::Found(found) => search::found(app, found, fs),
-        AppEvent::Grepped(grepped) => grep::grepped(app, grepped),
+        AppEvent::Grepped(grepped) => grep::grepped(app, grepped, fs),
         AppEvent::Changed(changes) => app.apply_changes(changes, fs),
         AppEvent::Ranked(ranking) => jump::ranked(app, ranking),
         AppEvent::ParentExited | AppEvent::Terminated => Flow::Quit,

@@ -540,7 +540,9 @@ The palette checks a regex as Rust syntax; under `git grep` and `grep`, escapes 
 
 Each skips binary files and never enters `.git`, `node_modules` or `target`. The query is
 always passed as a pattern, never run by a shell or read as a flag. The palette keeps the
-first 200 hits and says so when there were more.
+first 200 hits and says so when there were more. `rg` and `git grep` search by path, so
+the same search keeps the same hits. The files the agent changed this session are listed
+first, then the rest in the tree's order.
 
 Once the search has started, the Move keys move between hits. `<CR>` closes the palette,
 reveals the hit's file in the tree and opens the preview at its line, so `e` then opens

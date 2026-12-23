@@ -1,12 +1,14 @@
 //! Content search: the `g/` palette, whose query runs through `rg`, `git grep` or `grep` on
 //! `<CR>`, and whose hits then take the keys until `/` returns to the query or it closes.
 
+use std::mem;
 use std::path::Path;
 
 use agent_filetree::grep::{GrepJob, Grepped, Hit, Hits, Progress};
 use agent_filetree::keymap::{Action, Pending};
 use agent_filetree::search::Matcher;
 use agent_filetree::tree::{CancelToken, Fs};
+use agent_filetree_core::Badge;
 use crossterm::event::{KeyCode, KeyEvent};
 
 use super::palette::{Lines, List, Pressed};
@@ -99,10 +101,32 @@ impl HitList {
         }
     }
 
-    /// Lists what `progress` holds, leaving the cursor on its line.
+    /// Lists what `progress` holds, leaving the cursor on its hit and what shows where it is, as far
+    /// as the lines allow.
     fn show(&mut self, progress: Progress) {
-        self.progress = progress;
+        let progress_before = mem::replace(&mut self.progress, progress);
+        let lines_before = mem::take(&mut self.lines);
+        self.lay_out();
 
+        let line_now = |before: usize| {
+            let wanted = line_of(hits_of(&progress_before), *lines_before.get(before)?);
+            self.lines().position(|line| line == wanted)
+        };
+        let (cursor, offset) = (self.cursor(), self.offset());
+        let is_cursor_shown = (offset..offset + self.view.height().get()).contains(&cursor);
+        let held = if is_cursor_shown { cursor } else { offset };
+
+        let len = self.lines.len();
+        if let (Some(cursor), Some(row)) = (line_now(cursor), line_now(held)) {
+            self.view.keep(cursor, len);
+            self.view.hold(row, held - offset, len);
+        } else {
+            self.palette_list().settle();
+        }
+    }
+
+    /// Lines the hits up, each file's under its heading.
+    fn lay_out(&mut self) {
         self.lines.clear();
         self.stops.clear();
         let mut file: Option<&Path> = None;
@@ -114,8 +138,6 @@ impl HitList {
             self.stops.push(self.lines.len());
             self.lines.push(Slot::Hit(index));
         }
-
-        self.palette_list().settle();
     }
 
     pub fn progress(&self) -> &Progress {
@@ -132,10 +154,7 @@ impl HitList {
 
     pub fn lines(&self) -> impl Iterator<Item = HitLine<'_>> {
         let hits = self.hits();
-        self.lines.iter().map(|&slot| match slot {
-            Slot::File(index) => HitLine::File(&hits[index].path),
-            Slot::Hit(index) => HitLine::Hit(&hits[index]),
-        })
+        self.lines.iter().map(|&slot| line_of(hits, slot))
     }
 
     /// The hit on the line at `index`, unless that is a file's heading.
@@ -169,6 +188,14 @@ fn hits_of(progress: &Progress) -> &[Hit] {
     match progress {
         Progress::Searching(hits) | Progress::Done(Ok(Hits { hits, .. })) => hits,
         Progress::Done(Err(_)) => &[],
+    }
+}
+
+/// What the line `slot` over `hits` shows.
+fn line_of(hits: &[Hit], slot: Slot) -> HitLine<'_> {
+    match slot {
+        Slot::File(index) => HitLine::File(&hits[index].path),
+        Slot::Hit(index) => HitLine::Hit(&hits[index]),
     }
 }
 
@@ -262,17 +289,20 @@ fn type_over_hits(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     Flow::Redraw
 }
 
-/// Shows what the current search has found so far in the open list, leaving the cursor on its
-/// row; a stale search's message is dropped.
-pub(super) fn grepped(app: &mut App, grepped: Grepped) -> Flow {
+/// Shows what the current search has found so far in the open list; a stale search's message is
+/// dropped.
+pub(super) fn grepped(app: &mut App, mut grepped: Grepped, fs: &impl Fs) -> Flow {
     if grepped.generation != app.grep.generation {
         return Flow::Continue;
     }
-    let Some(list) = &mut app.grep.list else {
-        return Flow::Continue;
-    };
 
-    list.show(grepped.progress);
+    if let Progress::Searching(hits) | Progress::Done(Ok(Hits { hits, .. })) = &mut grepped.progress
+    {
+        app.sort_hits(hits, fs);
+    }
+    if let Some(list) = &mut app.grep.list {
+        list.show(grepped.progress);
+    }
 
     Flow::Redraw
 }
@@ -305,7 +335,7 @@ impl App {
 
     /// Drops the hits and any search, leaving the prompt as it is.
     fn drop_hits(&mut self) {
-        let prompt = std::mem::take(&mut self.grep.prompt);
+        let prompt = mem::take(&mut self.grep.prompt);
         self.clear_grep();
         self.grep.prompt = prompt;
     }
@@ -329,6 +359,29 @@ impl App {
             cancel: grep.cancel.clone(),
         });
         grep.list = Some(HitList::new(matcher));
+    }
+
+    /// Orders `hits` by file, those the agent changed first and each part as the tree orders its
+    /// rows, then by line. Lists the folders above them, because only a listed one has an order.
+    fn sort_hits(&mut self, hits: &mut [Hit], fs: &impl Fs) {
+        for file in hits.chunk_by(|a, b| a.path == b.path) {
+            let path = &file[0].path;
+            if let Err(error) = self.tree.load_ancestors(path, fs) {
+                tracing::warn!(path = %path.display(), %error, "listing a folder failed");
+            }
+        }
+
+        let badges = self.shown_badges().unwrap_or_default();
+        let is_unchanged = |path: &Path| {
+            let file = badges.get(path);
+            file.is_none_or(|file| file.badge == Badge::Read)
+        };
+        hits.sort_by(|a, b| {
+            is_unchanged(&a.path)
+                .cmp(&is_unchanged(&b.path))
+                .then_with(|| self.tree.row_order(&a.path, &b.path))
+                .then_with(|| a.line.cmp(&b.line))
+        });
     }
 
     /// Reveals the hit on the list's line at `index` in the tree, shows it in the preview and closes
@@ -367,13 +420,16 @@ mod tests {
     use agent_filetree::grep::Tool;
     use agent_filetree::preview::{Content, Outcome, PreviewDone, PreviewKind};
     use agent_filetree::search::Syntax;
+    use agent_filetree::tree::{SortOrder, Tree};
     use ratatui::text::Line;
 
     use super::*;
     use crate::app::preview::tests::launched_edit;
-    use crate::app::tests::{FailingFs, app, feed, relative_cursor_path, summary};
+    use crate::app::shimmer::tests::{ended_edit_of, hear, read_of, touch};
+    use crate::app::tests::{FailingFs, app, app_with_tree, feed, relative_cursor_path, summary};
+    use crate::app::view::Direction;
     use crate::app::{AppEvent, Notice, flow_for_event};
-    use crate::test_fs::{self, ROOT};
+    use crate::test_fs::{self, NOW_MS, ROOT};
 
     fn hit(relative: &str, line: usize) -> Hit {
         Hit {
@@ -514,6 +570,79 @@ mod tests {
     }
 
     #[test]
+    fn the_files_the_agent_changed_come_first_and_the_rest_follow_the_tree() {
+        let fs = test_fs::fixture_fs();
+        let mut found = [
+            "modified.rs",
+            "crates/Cargo.toml",
+            "README.md",
+            "crates/core/lib.rs",
+            "docs/config.md",
+        ];
+
+        for arrival in ["as found", "the other way round"] {
+            let tree = Tree::new(Path::new(ROOT), SortOrder::Name, &fs).unwrap();
+            let mut app = app_with_tree(tree);
+            touch(&mut app, ended_edit_of("README.md", NOW_MS));
+            hear(&mut app, ended_edit_of("docs/config.md", NOW_MS));
+            hear(&mut app, read_of("modified.rs", NOW_MS));
+            feed(&mut app, "g/a<CR>", &fs);
+            let job = app.take_grep_job().unwrap();
+
+            let hits = found.iter().flat_map(|file| [hit(file, 1), hit(file, 2)]);
+            inject(&mut app, &job, hits.collect());
+
+            let lines = app.grep().list().unwrap().lines();
+            let files: Vec<_> = lines
+                .filter_map(|line| match line {
+                    HitLine::File(path) => path.strip_prefix(ROOT).unwrap().to_str(),
+                    HitLine::Hit(_) => None,
+                })
+                .collect();
+            assert_eq!(
+                files,
+                [
+                    "docs/config.md",
+                    "README.md",
+                    "crates/core/lib.rs",
+                    "crates/Cargo.toml",
+                    "modified.rs",
+                ],
+                "{arrival}"
+            );
+            found.reverse();
+        }
+    }
+
+    #[test]
+    fn a_file_that_arrives_above_what_shows_moves_nothing_on_screen() {
+        let fs = test_fs::fixture_fs();
+        let ten_in = |file: &str| -> Vec<Hit> { (1..=10).map(|n| hit(file, n)).collect() };
+
+        for wheel_rows in [0, 5] {
+            let mut app = app();
+            feed(&mut app, "g/a<CR>", &fs);
+            let job = app.take_grep_job().unwrap();
+            inject_progress(&mut app, &job, Progress::Searching(ten_in("modified.rs")));
+            app.set_grep_viewport(6);
+            feed(&mut app, "3j", &fs);
+            app.wheel_list(Direction::Down, wheel_rows);
+            let shown = |app: &App| -> Vec<Hit> {
+                let list = app.grep().list().unwrap();
+                (list.offset()..list.offset() + 6)
+                    .filter_map(|line| list.hit_at(line).cloned())
+                    .collect()
+            };
+            let before = (shown(&app), picked(&app).clone());
+
+            let both = [ten_in("AGENTS.md"), ten_in("modified.rs")].concat();
+            inject_progress(&mut app, &job, Progress::Searching(both));
+
+            assert_eq!((shown(&app), picked(&app).clone()), before, "{wheel_rows}");
+        }
+    }
+
+    #[test]
     fn move_keys_move_the_list() {
         let fs = test_fs::fixture_fs();
         let mut app = app_with_hits(&fs, (1..=10).map(|n| hit("README.md", n)).collect());
@@ -647,7 +776,7 @@ mod tests {
     #[test]
     fn enter_on_a_hit_closes_the_palette_and_shows_the_file() {
         let fs = test_fs::fixture_fs();
-        let hits = vec![hit("README.md", 1), hit("docs/config.md", 50)];
+        let hits = vec![hit("crates/Cargo.toml", 1), hit("docs/config.md", 50)];
         let mut app = app_with_hits(&fs, hits);
 
         feed(&mut app, "j<CR>", &fs);

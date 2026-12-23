@@ -318,7 +318,8 @@ does.
 ## Content search
 
 `g/` opens a query line under the header. The tree stays on screen below it until a search
-finds something, then the hits cover it, under the name of each file. A hit shows its line
+finds something, then the hits cover it, under the name of each file. The files the agent
+changed this session come first, then the rest in the tree's order. A hit shows its line
 number and the line, with what matched underlined. When the match is too far right to fit,
 the line starts later, after a `…`. The query line's right end shows the same two options
 as the `/` prompt, then the count, such as `7 in 3 files`. The keys start in the query
@@ -335,7 +336,8 @@ line. There:
 - `<Esc>` or `<C-c>` clears the query and any hits, and turns the regex and the folder
   limit off. On an empty query it closes the palette.
 
-As soon as a search starts, its hits have the keys, even while more arrive:
+As soon as a search starts, its hits have the keys, even while more arrive. A file that
+arrives late takes its place in the order, and the cursor stays on its hit:
 
 - The Move keys move between hits, passing over the file names. `<Down>` and `<Up>`, or
   `<C-n>` and `<C-p>`, also move a row, unless you bind them to an action.

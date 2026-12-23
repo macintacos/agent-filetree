@@ -41,5 +41,5 @@ expression: terminal.backend()
 " space    a call, its diff        "
 " O        hide edits outside      "
 "                                  "
-" Move                             "
+"                                  "
 "?           press one to run it  ^"

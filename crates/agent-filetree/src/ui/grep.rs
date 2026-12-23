@@ -24,17 +24,20 @@ pub(super) fn hit_rows(app: &App, list_area: Rect) -> usize {
     usize::from(list_area.height).saturating_sub(usize::from(notice(app).is_some()))
 }
 
-/// The `g/` palette: the query, then the lines that `list_area` fits from the list's offset on. No
-/// line is the cursor's while the query has the keys, so a marked one always means `<CR>` acts on
+/// The `g/` palette: the query, then the lines that `list_area` fits from the list's offset on, the
+/// last one blank in place of a heading whose hits don't show. No line is the cursor's while the query has the keys, so a marked one always means `<CR>` acts on
 /// it.
 pub(super) fn palette(app: &App, list_area: Rect) -> Palette<'_> {
     let grep = app.grep();
+    let rows = hit_rows(app, list_area);
     let (lines, offset, cursor) = grep.list().map_or((Vec::new(), 0, 0), |list| {
         let lines = list
             .lines()
             .skip(list.offset())
-            .take(hit_rows(app, list_area))
-            .map(|line| match line {
+            .take(rows)
+            .enumerate()
+            .map(|(row, line)| match line {
+                HitLine::File(_) if row + 1 == rows => Line::default(),
                 HitLine::File(path) => heading(app, path, usize::from(list_area.width)),
                 HitLine::Hit(hit) => hit_line(app, list, hit, usize::from(list_area.width)),
             })
@@ -259,6 +262,27 @@ mod tests {
 
             press(&mut app, "/<Esc>");
             assert_eq!(rows_under_the_query(&mut app, height), tree, "cleared");
+        }
+    }
+
+    #[test]
+    fn a_heading_never_ends_the_list() {
+        let in_file =
+            |file: &str, count| -> Vec<Hit> { (1..=count).map(|n| hit(file, n, "x")).collect() };
+        for first in 1..=9 {
+            let found = [in_file("AGENTS.md", first), in_file("README.md", 9)].concat();
+            for progress in [
+                Progress::Done(Ok(hits(found.clone()))),
+                Progress::Searching(found.clone()),
+            ] {
+                let mut app = typed("g/x<CR>");
+                grepped(&mut app, progress);
+
+                let rows = list_rows(&mut app, 34);
+
+                let last = rows.iter().rfind(|row| !row.contains("searching")).unwrap();
+                assert!(!last.contains("README.md"), "{rows:?}");
+            }
         }
     }
 

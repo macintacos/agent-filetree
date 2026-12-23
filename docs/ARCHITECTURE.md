@@ -763,8 +763,12 @@ tagged with a new generation; `Grepper` (`src/grep.rs`) runs one tool per job on
 thread, `rg`, else `git grep`, else `grep`, found on the `PATH` it was given, and kills it
 on cancel or past 200 hits. `Grepped` messages come back through `event_loop::forward`
 while the search runs. Each is `Progress::Searching` with every hit so far, and the last
-is `Progress::Done` with the search's result. Opening a hit calls `App::open_at`, which
-reveals its file and shows it in the preview at its line, and closes the palette.
+is `Progress::Done` with the search's result. `App::sort_hits` puts the hits of each in
+order before `HitList::show` lists them: the files with a badge other than a read first,
+then `Tree::row_order`, which needs the folders above each hit listed. `show` finds the
+cursor's hit again by its path and line, and holds it on its screen row as far as the
+lines allow. Opening a hit calls `App::open_at`, which reveals its file and shows it in
+the preview at its line, and closes the palette.
 
 Outside changes: the library's `watch` module (`src/watch.rs`) watches the folders whose
 listings show, plus the git dir's `HEAD` and `index`. On FSEvents it watches the root
