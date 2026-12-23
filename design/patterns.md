@@ -171,6 +171,10 @@ label. A narrower pane drops the labels. The cursor row is bold on the cursor ba
 its whole width, or reversed on a terminal that doesn't report its colours;
 `draw_cursor_row` in `ui/cursor_row.rs` draws it, as it does every view's.
 
+With `[palette] spacing` on, a blank row goes above and below the filter line of every
+palette. A palette under four rows tall leaves both out, to keep its rows for results. The
+name search's `/` prompt is in the footer and takes no blank rows.
+
 `ui/help.rs` builds the `?` palette's rows from the keymap: the keys in the accent, what
 the action does in the default text colour, and its group as a muted label. The keys
 column fits the widest keys of every action, so filtering never shifts it. An action with

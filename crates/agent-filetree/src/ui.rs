@@ -32,7 +32,7 @@ use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
+use ratatui::widgets::{Clear, Paragraph};
 use ratatui_image::{FilterType, Resize, StatefulImage};
 
 use crate::app::{self, App, MAX_MARKS, Notice, Region};
@@ -147,8 +147,9 @@ fn override_slots(buf: &mut Buffer, overrides: &SlotOverrides) {
 /// cursor in its focused filter line, recording how many results each shows with
 /// `App::set_help_viewport`, `App::set_grep_viewport` and `App::set_jump_viewport`.
 fn draw_palette(frame: &mut Frame, app: &mut App, area: Rect) {
-    let list_rows = palette::list_height(area);
-    let hit_rows = grep::hit_rows(app, area);
+    let areas = palette::areas(area, app.is_palette_spaced());
+    let list_rows = usize::from(areas.list.height);
+    let hit_rows = grep::hit_rows(app, areas.list);
     app.set_help_viewport(list_rows);
     app.set_grep_viewport(hit_rows);
     app.set_jump_viewport(list_rows);
@@ -158,15 +159,16 @@ fn draw_palette(frame: &mut Frame, app: &mut App, area: Rect) {
     } else if app.grep().is_active() {
         grep::palette(app, hit_rows)
     } else if let Some(jump) = app.jump() {
-        jump::palette(app, jump, area)
+        jump::palette(app, jump, areas.list)
     } else {
         return;
     };
 
-    if let Some(cursor) = palette.filter.cursor(area) {
+    if let Some(cursor) = palette.filter.cursor(areas.filter) {
         frame.set_cursor_position(cursor);
     }
-    frame.render_widget(palette, area);
+    frame.render_widget(Clear, area);
+    palette.render(areas, frame.buffer_mut());
 }
 
 fn line_context(app: &App, now: SystemTime) -> LineContext<'_> {
@@ -760,6 +762,9 @@ mod tests {
             flow_for_input(app, &Event::Key(key), &test_fs::fixture_fs());
         }
     }
+
+    /// Turns the palettes' spacing on.
+    pub(super) const SPACED: &str = "[palette]\nspacing = true\n";
 
     /// The fixture app after `keys`.
     pub(super) fn typed(keys: &str) -> App {
@@ -1736,7 +1741,7 @@ mod tests {
     }
 
     /// The cells of row `y`, trailing blanks included.
-    fn row_text(terminal: &Terminal<TestBackend>, y: u16) -> String {
+    pub(super) fn row_text(terminal: &Terminal<TestBackend>, y: u16) -> String {
         let buffer = terminal.backend().buffer();
         (0..buffer.area.width)
             .map(|x| buffer[(x, y)].symbol())
@@ -2057,9 +2062,10 @@ mod tests {
         }
     }
 
-    /// The app with the `g/` palette full of hits.
-    fn app_with_full_hits() -> App {
-        let mut app = typed("g/x<CR>");
+    /// The app on `config` with the `g/` palette full of hits.
+    fn app_with_full_hits(config: &str) -> App {
+        let mut app = app_with_config(test_fs::fixture(), config);
+        press(&mut app, "g/x<CR>");
         let hit = Hit {
             path: Path::new(test_fs::ROOT).join("README.md"),
             line: NonZeroUsize::MIN,
@@ -2077,9 +2083,10 @@ mod tests {
         app
     }
 
-    /// The app with ten folders in the `zi` palette.
-    fn app_with_ten_folders() -> App {
-        let mut app = typed("zi");
+    /// The app on `config` with ten folders in the `zi` palette.
+    fn app_with_ten_folders(config: &str) -> App {
+        let mut app = app_with_config(test_fs::fixture(), config);
+        press(&mut app, "zi");
         let ranking = Ranking {
             root: app.root().to_path_buf(),
             folders: (0..10)
@@ -2094,12 +2101,42 @@ mod tests {
     }
 
     #[test]
+    fn a_spaced_palette_scrolls_its_last_result_into_view() {
+        let mut help = app_with_config(test_fs::fixture(), SPACED);
+        press(&mut help, "?G");
+        let mut jump = app_with_ten_folders(SPACED);
+        press(&mut jump, &"<Down>".repeat(9));
+
+        for (mut app, last) in [(help, " quit "), (jump, "/work/9")] {
+            let terminal = render_sized(&mut app, 60, 12);
+
+            let bottom_row = row_text(&terminal, 10);
+            assert!(bottom_row.contains(last), "{bottom_row:?}");
+        }
+    }
+
+    #[test]
+    fn a_spaced_palettes_results_start_under_its_second_blank_row() {
+        for (mut app, first) in [
+            (app_with_full_hits(SPACED), "README.md:1: x"),
+            (app_with_ten_folders(SPACED), "/work/0"),
+        ] {
+            let terminal = render_sized(&mut app, 60, 12);
+
+            let blank = " ".repeat(60);
+            assert_eq!([1, 3].map(|y| row_text(&terminal, y)), [&*blank, &*blank]);
+            let first_row = row_text(&terminal, 4);
+            assert!(first_row.contains(first), "{first_row:?}");
+        }
+    }
+
+    #[test]
     fn a_palette_in_a_short_pane_leaves_the_title_row_and_takes_the_clicks_under_it() {
         type Open = fn() -> App;
         let palettes: [(&str, Open); 3] = [
             ("?", || typed("?")),
-            ("g/", app_with_full_hits),
-            ("zi", app_with_ten_folders),
+            ("g/", || app_with_full_hits("")),
+            ("zi", || app_with_ten_folders("")),
         ];
 
         for (name, open) in palettes {

@@ -6,6 +6,20 @@ people who maintain its design direction.*
 Each entry records one design pick: what was asked, what was compared, what won, and why.
 Add new entries at the top, dated.
 
+## 2026-12-23: Search spacing in the palettes only
+
+- **Asked:** where claude-code-filetree's search spacing setting, a blank row above and
+  below its search bar, applies here, and whether it is on by default (EXC-2519). This was
+  picked while planning the change, with no mockup.
+- **Compared:** spacing the palettes alone, or the footer's `/` prompt too; and on by
+  default, as in claude-code-filetree, or off.
+- **Won:** `[palette] spacing`, off by default. On, it spaces the filter line of the `?`,
+  `g/`, `zi` and `go` palettes. The name search's `/` prompt takes no blank rows.
+- **Why:** a palette's filter line sits above its results, as claude-code-filetree's
+  search bar sits above its tree. The `/` prompt is in the one-row footer, so blank rows
+  around it would shift the tree each time the prompt opened. Off keeps the look the
+  maintainer already picked for the palettes, and leaves two more rows for results.
+
 ## 2026-12-23: A long file's line count in red
 
 - **Asked:** how the tree flags a file with more lines than `[tree] long_file_lines`

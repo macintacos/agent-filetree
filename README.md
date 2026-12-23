@@ -402,6 +402,8 @@ position = "below"
   opens the list of keys, in the footer.
 - [`branch_row.upstream`](docs/config.md#config-keys) (default `false`): name the branch's
   upstream, such as `origin/main`, on the branch row.
+- [`palette.spacing`](docs/config.md#config-keys) (default `false`): draw a blank row
+  above and below the filter or query line of the `?`, `g/`, `zi` and `go` lists.
 - [`preview.position`](docs/config.md#config-keys) (default `"auto"`): put the preview
   beside the tree or below it.
 - [`preview.diff_groups`](docs/config.md#config-keys) (default `"off"`): list a folder's

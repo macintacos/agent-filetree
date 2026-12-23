@@ -9,12 +9,13 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use crate::app::{App, Jump, Offer};
-use crate::ui::palette::{self, Palette, Row};
+use crate::ui::palette::{Palette, Row};
 use crate::ui::printable;
 use crate::ui::search::PromptLine;
 
-/// The jump picker over `area`: the filter, then the matching places from `jump`'s offset on.
-pub(super) fn palette<'a>(app: &'a App, jump: &'a Jump, area: Rect) -> Palette<'a> {
+/// The jump picker: the filter, then as many matching places from `jump`'s offset on as
+/// `list_area` fits.
+pub(super) fn palette<'a>(app: &'a App, jump: &'a Jump, list_area: Rect) -> Palette<'a> {
     let glyphs = app.glyphs();
     let (sigil, status) = match jump.offer() {
         Offer::Ranking | Offer::RecentFolders(_) => ("zi ", "recent folders"),
@@ -23,7 +24,7 @@ pub(super) fn palette<'a>(app: &'a App, jump: &'a Jump, area: Rect) -> Palette<'
     let rows: Vec<Row> = jump
         .matching()
         .skip(jump.offset())
-        .take(palette::list_height(area))
+        .take(usize::from(list_area.height))
         .map(|place| {
             let label = printable(OsStr::new(&place.label));
             let (icon, style) = match jump.offer() {
@@ -38,7 +39,7 @@ pub(super) fn palette<'a>(app: &'a App, jump: &'a Jump, area: Rect) -> Palette<'
                     &Span::styled(icon, style),
                     &label,
                     glyphs.ellipsis,
-                    usize::from(area.width),
+                    usize::from(list_area.width),
                 ),
                 label: Span::raw(""),
             }
