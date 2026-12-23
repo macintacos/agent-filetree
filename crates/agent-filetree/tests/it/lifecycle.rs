@@ -388,12 +388,14 @@ fn an_unanswered_re_read_keeps_the_band_and_the_next_key() {
     let mut companion = start_in_van_helsing();
 
     gain_focus(&mut companion);
-    companion.press(b"q");
+    // Whatever the first frame still had to write came before the query, so it goes too.
+    companion.output.clear();
+    companion.press(b"j");
+    companion.wait_for("48;2;35;36;38");
 
+    companion.press(b"q");
     let status = companion.wait_for_exit(LIMIT);
     assert!(status.success(), "{status:?}");
-    let text = companion.text();
-    assert!(!text.contains("\x1b[7m"), "{text:?}");
 }
 
 #[test]

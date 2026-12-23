@@ -364,8 +364,9 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, stores: Stores) -> anyhow
 
     let mut terminal = ratatui::try_init().context("setting up the terminal")?;
     logging::log_panics();
-    // Before the image query, whose own late DA1 reply would end this read early, and which
-    // drops the colour replies that come just after this read stops.
+    // Before the image query, whose own late DA1 reply would end this read early. The image
+    // query drops colour replies that miss this read, so their band waits for the next focus
+    // gain.
     start_reading_colours(app);
     // After try_init: on a timeout ratatui-image's query leaves ICANON and ECHO off, which raw
     // mode already has off and the exit restore turns back on. Before the input thread, which
@@ -455,8 +456,8 @@ fn diff_config(git_pager: Option<String>) -> DiffConfig {
     }
 }
 
-/// Sets the cursor band from the terminal's colours, and has `app` ask for them again on each
-/// focus gain, answered now or not. The terminal is never asked when stdin or stdout isn't one,
+/// Sets the cursor band from the terminal's colours, and has `app` ask again on each focus gain,
+/// even if the terminal didn't answer now. Does neither when stdin or stdout isn't a terminal,
 /// or under `NO_COLOR`, when crossterm writes no colours.
 fn start_reading_colours(app: &mut App) {
     if !io::stdin().is_terminal()

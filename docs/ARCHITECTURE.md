@@ -327,7 +327,8 @@ reports what it hears through it as `AppEvent::Followed`, wrapping a `follow::Fo
 from `src/follow.rs`, connection changes included. A new event source adds an `AppEvent`
 variant, spawns its producer into the loop's `JoinSet` holding a `Sender` clone, and maps
 the variant in `flow_for_event`; a producer that fails ends the loop with an error. The
-log goes to `${XDG_STATE_HOME:-~/.local/state}/agent-filetree/logs/`.
+input thread is the exception: it can't be joined, so it sends to the channel directly.
+The log goes to `${XDG_STATE_HOME:-~/.local/state}/agent-filetree/logs/`.
 
 `Previewer`, `Searcher`, `Grepper`, `GitReader`, `Recent` and `Paster`, described below,
 each own a `Worker` (`src/worker.rs`), one background thread and its job queue. Dropping
@@ -477,18 +478,19 @@ background and ANSI slots 0–15, and `src/terminal_colours.rs` reads the replie
 answers, so its reply ends the read early. `main.rs` doesn't ask when stdin or stdout
 isn't a terminal, or when `NO_COLOR` is set. Without an answer for every colour there is
 no cursor band, and cursor rows and the hovered toggle draw in reverse video. `main.rs`
-asks before the image query for two reasons. If it asked after, a late DA1 reply to the
-image query could end the colour read early. Asking first also lets the image query drop
-colour replies that arrive just after the colour read stops.
+asks before the image query, because a late DA1 reply to the image query could otherwise
+end the colour read early. The image query drops colour replies that arrive while it runs,
+so a terminal that slow gets its band the next time the pane gains focus.
 
-Each time the pane gains focus, the loop asks a terminal that was asked at start-up again
-(`terminal_colours::ask_again`), so the band follows a theme switch. It writes the queries
-between frames, where they can't land inside an escape sequence ratatui is writing, and
-without DA1, whose reply crossterm would keep queued. `ReplyFilter` reads the answer from
-its key presses, rather than `terminal_colours::read` from the terminal, so no key or
-click is lost. Without an answer the band stays as it was. Focus is the only trigger: the
-terminal's own notice of a colour-scheme change (mode 2031) stays off, because crossterm
-0.29 can't read its report and swallows the keys typed after it.
+Each time the pane gains focus, the loop asks for the colours again
+(`terminal_colours::ask_again`), unless start-up didn't ask, so the band follows a theme
+switch. It writes the queries between frames, where they can't land inside an escape
+sequence ratatui is writing, and without DA1, whose reply crossterm would keep queued.
+`ReplyFilter` reads the answer from its key presses, rather than `terminal_colours::read`
+from the terminal, so no key or click is lost. Without an answer the band stays as it was.
+Focus is the only trigger: the terminal's own notice of a colour-scheme change (mode 2031)
+stays off, because crossterm 0.29 can't read its report and swallows the keys typed after
+it.
 
 Diffs: a node the tree's git status marks changed opens in its git diff against HEAD.
 `PreviewKind::opening` decides from that status alone, with no git call of its own. The

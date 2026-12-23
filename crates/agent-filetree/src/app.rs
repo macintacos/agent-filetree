@@ -152,6 +152,7 @@ pub struct App {
 /// Whether gaining focus asks the terminal for its colours again.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 enum ColourReread {
+    /// Start-up didn't ask either: there is no terminal, or `NO_COLOR` is set.
     #[default]
     Never,
     /// The next focus gain asks.
@@ -279,7 +280,18 @@ impl App {
         self.cursor_band = cursor_band;
     }
 
-    /// Asks for the terminal's colours again each time the pane gains focus.
+    /// Moves the cursor band to `colours`, redrawing only when that changes it.
+    fn recolour(&mut self, colours: &TerminalColours) -> Flow {
+        let band = Some(CursorBand::new(colours));
+        if self.cursor_band == band {
+            return Flow::Continue;
+        }
+
+        self.cursor_band = band;
+        Flow::Redraw
+    }
+
+    /// Turns on asking for the terminal's colours each time the pane gains focus.
     pub fn reread_colours_on_focus(&mut self) {
         self.colour_reread = ColourReread::OnFocus;
     }
@@ -292,6 +304,13 @@ impl App {
         }
 
         requested
+    }
+
+    /// Queues a request for the terminal's colours, unless re-reading is off.
+    fn request_colours(&mut self) {
+        if self.colour_reread == ColourReread::OnFocus {
+            self.colour_reread = ColourReread::Requested;
+        }
     }
 
     /// Whether the tree offers its Modified, Lines and Size columns.
@@ -548,9 +567,7 @@ pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
         }
         Event::FocusLost => app.move_pointer(None),
         Event::FocusGained => {
-            if app.colour_reread == ColourReread::OnFocus {
-                app.colour_reread = ColourReread::Requested;
-            }
+            app.request_colours();
             Flow::Continue
         }
         Event::Resize(..) => {
@@ -654,15 +671,7 @@ pub fn flow_for_event(app: &mut App, event: AppEvent, fs: &impl Fs) -> Flow {
         AppEvent::GitRead(read) => git::refreshed(app, read),
         AppEvent::Context(done) => context::done(app, done),
         AppEvent::PasteFailed(error) => insert_path::failed(app, error),
-        AppEvent::TerminalColours(colours) => {
-            let band = CursorBand::new(&colours);
-            if app.cursor_band() == Some(&band) {
-                return Flow::Continue;
-            }
-
-            app.set_cursor_band(Some(band));
-            Flow::Redraw
-        }
+        AppEvent::TerminalColours(colours) => app.recolour(&colours),
     }
 }
 
