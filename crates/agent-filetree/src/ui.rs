@@ -91,12 +91,11 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     app.clear_targets();
     if app.is_page_covering() {
         let over = Rect {
-            height: pane.height - footer.height,
+            height: pane.height - footer.height - feed.height,
             ..pane
         };
         // The tree keeps the viewport it had, so going back finds it where it was.
         app.set_areas(Rect::ZERO, Some(over));
-        app.place_feed_lines(Rect::ZERO);
         page::draw(frame, app, over, Spot::Cover, now);
     } else {
         header::draw(frame, app, header);
@@ -119,8 +118,8 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
             page::draw(frame, app, beside, Spot::Frame, now);
         }
         draw_tree(frame, app, rows, now);
-        draw_feed(frame, app, feed, now);
     }
+    draw_feed(frame, app, feed, now);
     if let Some(look) = look.filter(|_| app.is_look_open()) {
         look::draw_line(frame, app, look.line);
     }
@@ -293,11 +292,11 @@ fn draw_feed(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
             filter: app.feed_filter(),
             context: line_context(app, now),
             offset: app.feed_offset(),
-            is_active: app.is_feed_active(),
+            is_active: app.are_keys_on_feed_lines(),
             cursor: app.shown_feed_cursor(),
             hovered: app.hovered_feed_line(),
             is_rule_lit: app.is_feed_rule_lit(),
-            cursor_ground: app.cursor_ground(),
+            cursor_ground: app.feed_cursor_ground(),
         },
         area,
     );

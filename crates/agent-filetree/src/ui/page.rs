@@ -1,5 +1,5 @@
-//! A page: one file, its diff, or a feed line's call, over everything but the footer, or in a frame
-//! beside the tree where there is room for both.
+//! A page: one file, its diff, or a feed line's call, over everything but the open feed and the
+//! footer, or in a frame beside the tree where there is room for both.
 
 use std::path::Path;
 use std::time::SystemTime;
@@ -212,7 +212,7 @@ fn shown_name(app: &App) -> String {
 fn draw_frame(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
     let glyphs = app.glyphs();
     let ink = |ink| Style::new().fg(app.shades().ink(ink));
-    let (border, name) = if app.is_page_open() {
+    let (border, name) = if app.is_page_open() && !app.are_keys_on_feed_lines() {
         (theme::ACTIVE_BORDER, theme::ACTIVE_BORDER)
     } else {
         (ink(Ink::Faint), ink(Ink::Rest))
@@ -286,7 +286,8 @@ fn draw_rows(frame: &mut Frame, app: &mut App, body: Rect, fields: &[Line<'stati
         };
         draw_row(frame, app, &row, area, fields);
         if shows_cursor && index == app.page_cursor() {
-            ground::lay(frame.buffer_mut(), area, &app.shades(), app.cursor_ground());
+            let ground = app.page_cursor_ground();
+            ground::lay(frame.buffer_mut(), area, &app.shades(), ground);
         }
         app.place_target(area, target);
     }
@@ -522,7 +523,7 @@ mod tests {
     use crate::app::{AppEvent, flow_for_event};
     use crate::test_fs::{self, ROOT};
     use crate::ui::tests::{
-        app_with_an_edit, press, render_sized, row_text, typed, van_helsing_shades,
+        app_with_an_edit, band_rows, press, render_sized, row_text, typed, van_helsing_shades,
     };
 
     fn line(kind: LineKind, number: usize, text: &str) -> PatchLine {
@@ -800,6 +801,79 @@ mod tests {
         land(&mut app, edited());
 
         insta::assert_snapshot!(render_sized(&mut app, 34, 30).backend());
+    }
+
+    /// The first row of the feed, its rule.
+    fn feed_top(terminal: &Terminal<TestBackend>) -> Option<u16> {
+        let height = terminal.backend().buffer().area.height;
+        (1..height).find(|&y| row_text(terminal, y).starts_with("----"))
+    }
+
+    #[test]
+    fn draws_the_activity_under_a_page_and_the_band_where_the_keys_are() {
+        let mut app = on_readme(edited());
+        render_sized(&mut app, 34, 30);
+        press(&mut app, "2jA<C-w>j");
+        insta::assert_snapshot!(render_sized(&mut app, 34, 30).backend());
+
+        app.set_shades(&van_helsing_shades());
+        let terminal = render_sized(&mut app, 34, 30);
+        let feed = feed_top(&terminal).unwrap();
+        assert_eq!(band_rows(&terminal, 5), [feed + 1]);
+
+        press(&mut app, "<C-w>j");
+        let terminal = render_sized(&mut app, 34, 30);
+        let cursor = cell_row(&terminal, "let session =");
+        assert_eq!(band_rows(&terminal, 5), [cursor]);
+
+        press(&mut app, "<C-w>j<Space>");
+        let terminal = render_sized(&mut app, 34, 30);
+        assert!(row_text(&terminal, 0).starts_with("< E README.md"));
+        assert_eq!(band_rows(&terminal, 5), [0; 0]);
+    }
+
+    #[test]
+    fn a_click_on_the_corner_or_a_line_leaves_a_page_over_the_activity() {
+        let mut app = on_readme(edited());
+        render_sized(&mut app, 34, 30);
+        press(&mut app, "2j");
+        let line = app.page_line();
+
+        click_at(&mut app, (33, 29), 0);
+        let feed = feed_top(&render_sized(&mut app, 34, 30)).unwrap();
+        assert!(app.is_page_covering() && !app.is_feed_active());
+        assert_eq!(app.page_line(), line);
+
+        click_at(&mut app, (5, feed + 1), 1_000);
+        assert!(app.is_page_covering() && app.is_feed_active());
+
+        // A row of the page takes the keys back, and its header closes it.
+        let terminal = render_sized(&mut app, 34, 30);
+        click_at(&mut app, (5, cell_row(&terminal, "}")), 2_000);
+        assert!(app.is_page_covering() && !app.is_feed_active());
+
+        press(&mut app, "<C-w>j");
+        render_sized(&mut app, 34, 30);
+        click_at(&mut app, (5, 0), 3_000);
+        assert!(!app.is_page_covering());
+        assert!(app.is_feed_shown() && !app.is_feed_active());
+    }
+
+    #[test]
+    fn the_activity_under_a_page_resizes_as_far_as_it_does_under_the_tree() {
+        let mut app = on_readme(edited());
+        press(&mut app, "A");
+        let feed = feed_top(&render_sized(&mut app, 34, 30));
+
+        press(&mut app, "2<C-w>+");
+        assert_eq!(
+            feed_top(&render_sized(&mut app, 34, 30)),
+            feed.map(|y| y - 2)
+        );
+
+        // The header, the blank row under it and one more stay.
+        press(&mut app, "99<C-w>+");
+        assert_eq!(feed_top(&render_sized(&mut app, 34, 30)), Some(3));
     }
 
     #[test]

@@ -253,10 +253,10 @@ stops that. While the cursor follows the agent, the kept peek shows each edit as
 
 ### The page
 
-The page covers everything but the footer. Its header takes the place of the project's:
-the file's name, the lines added and deleted, and the file's place among those `w` visits.
-Its folder and the calls on it come next. A pane of 16 rows or fewer shows only the
-header.
+The page covers everything but the footer and, while it's open, [the activity](#the-feed).
+Its header takes the place of the project's: the file's name, the lines added and deleted,
+and the file's place among those `w` visits. Its folder and the calls on it come next. A
+pane of 16 rows or fewer shows only the header.
 
 - The Move keys move the page's cursor and scroll it. The footer gives the line it is on,
   as in `line 8`, and `e` edits the file there.
@@ -266,6 +266,10 @@ header.
   one, and a click on it goes there.
 - `h`, `<Esc>`, `q` or `<Tab>` goes back to the tree, which has kept its scroll, or to the
   peek the page came from.
+- `A`, or a click on [the corner's](#the-corner) icon, opens the activity below the page,
+  which keeps its line. `<C-w>j` moves the keys to the activity, and again back to the
+  page. `<Space>` on a line there opens [the call's page](#a-calls-page), and going back
+  from that shows the file's page again.
 
 From 100 columns the page sits in a frame beside the tree, or below it when
 [`preview.position`](config.md#config-keys) is `"below"`. `<CR>` on a folder opens and
@@ -557,7 +561,7 @@ While the feed holds the keys, after `<C-w>j`:
 - `l` reveals the line's first file or folder in the tree. When the tree
   [hides it by its name](config.md#config-keys), the footer says so instead.
 - `h`, `<Esc>`, `<Tab>`, `<C-w>w`, `<C-w>j`, `q`, `<C-c>` or `<C-x>d` hands the keys back
-  to the tree, rather than quitting.
+  to the tree or the page above, rather than quitting.
 
 Every other key works as usual.
 
@@ -595,10 +599,11 @@ tree's root or a folder above it, there is no diff. `outside the tree` means the
 isn't under the tree's root, or is behind a symlinked folder.
 
 The cursor shows only on the diff. `j` scrolls the call's rows until the diff is in view,
-then puts the cursor on it, and `]c` and `[c` go between the changes. `h`, `<Esc>`, `q` or
-`<Space>` goes back to the feed, and `l` to the file in the tree. Hiding or leaving the
-feed closes the page, and so does switching sessions. `P` and `d` close it too, then do
-what they always do.
+then puts the cursor on it, and `]c` and `[c` go between the changes. The feed stays below
+the page, and a click on another of its lines shows that call instead. `h`, `<Esc>`, `q`,
+`<Space>` or `<C-w>j` goes back to the feed, and `l` to the file in the tree. Hiding or
+leaving the feed closes the page, and so does switching sessions. `P` and `d` close it
+too, then do what they always do.
 
 ## The mouse
 

@@ -714,8 +714,10 @@ a page out: `Rows` wraps a file's lines or a `Patch` to a width as `PageRow`s, r
 where each change starts, and `Page` keeps the cursor on its line when the width or the
 content changes. `ui/peek.rs` and `ui/page.rs` draw them, `ui/trail.rs` draws the calls on
 the file, and `ui/code.rs` slices a styled line and puts a changed line on its ground.
-While a page covers the pane, `ui::draw` draws neither the tree nor the header, and leaves
-the tree's height alone, so going back finds its scroll. From `BESIDE_MIN_WIDTH`, 100
+While a page covers the pane, `ui::draw` draws neither the tree nor the header, only the
+open feed under the page, and leaves the tree's height alone, so going back finds its
+scroll. The feed can hold the keys under a page: `App::are_keys_on_feed_lines` says so,
+and the page's cursor then lies on the fainter ground. From `BESIDE_MIN_WIDTH`, 100
 columns, the page draws in a frame that `ui::split` puts beside or below the tree.
 
 Pictures: PNG and JPEG files, spotted by their magic bytes, become pictures instead of
@@ -979,12 +981,12 @@ cursor in `app/feed.rs` and `ui/feed.rs`'s `FeedView` share it, so the cursor al
 indexes the lines on screen.
 
 Inspect, the page of a feed line: a mode of the feed, `Mode::Inspecting` in `app/feed.rs`,
-so whatever hides or leaves the feed closes it; any other session switch closes it in
-`follow.rs`'s `show`. `App::inspected` gives the line under the feed's cursor, and while
-there is one `ui::draw` draws it with `ui/page.rs` in place of a file's page: the details
-`ui/inspect.rs` builds, as the page's first rows, then the current git diff of the call's
-first path other than the root and its ancestors. Both share one recorded width, which the
-diff is drawn to.
+which stays under it, so whatever hides or leaves the feed closes it; any other session
+switch closes it in `follow.rs`'s `show`. `App::inspected` gives the line under the feed's
+cursor, and while there is one `ui::draw` draws it with `ui/page.rs` in place of a file's
+page: the details `ui/inspect.rs` builds, as the page's first rows, then the current git
+diff of the call's first path other than the root and its ancestors. Both share one
+recorded width, which the diff is drawn to.
 
 `app/inspect.rs` holds inspect's `Page` and its diff, and `app/preview.rs` the file's.
 Each loads through a `Loader` of its own (`app/loader.rs`), which asks for one path's file

@@ -164,13 +164,13 @@ impl FeedState {
         self.outside_hidden
     }
 
-    /// Moves the feed's edge so it takes `rows`: at least one, and never past leaving a tree of
-    /// `tree_rows` rows one.
-    fn resize(&mut self, rows: u16, tree_rows: u16) {
+    /// Moves the feed's edge so it takes `rows`: at least one, and never past leaving what is above
+    /// it, which has `rows_above`, one.
+    fn resize(&mut self, rows: u16, rows_above: u16) {
         let tallest = self
             .drawn
             .height
-            .saturating_add(tree_rows.saturating_sub(1));
+            .saturating_add(rows_above.saturating_sub(1));
         let rows = rows.min(tallest).max(1);
 
         self.drawn.y = self.drawn.bottom().saturating_sub(rows);
@@ -201,7 +201,7 @@ struct CursorCall {
 pub(super) fn perform(app: &mut App, action: &Action, count: Option<NonZeroUsize>) -> Option<Flow> {
     let count = count.map_or(1, NonZeroUsize::get);
     let count = u16::try_from(count).unwrap_or(u16::MAX);
-    let tree_rows = app.tree_rows();
+    let rows_above = app.rows_above();
     let drawn_rows = app.feed.drawn.height;
     let shown = app.is_feed_shown();
     match action {
@@ -209,10 +209,12 @@ pub(super) fn perform(app: &mut App, action: &Action, count: Option<NonZeroUsize
         a if a == &ENTER_FEED => app.enter_feed(),
         a if a == &HIDE_OUTSIDE => app.toggle_outside_edits(),
         a if a == &FEED_TALLER && shown => {
-            app.feed.resize(drawn_rows.saturating_add(count), tree_rows);
+            app.feed
+                .resize(drawn_rows.saturating_add(count), rows_above);
         }
         a if a == &FEED_SHORTER && shown => {
-            app.feed.resize(drawn_rows.saturating_sub(count), tree_rows);
+            app.feed
+                .resize(drawn_rows.saturating_sub(count), rows_above);
         }
         a if a == &FEED_TALLER || a == &FEED_SHORTER => return Some(Flow::Continue),
         _ => return None,
@@ -223,8 +225,9 @@ pub(super) fn perform(app: &mut App, action: &Action, count: Option<NonZeroUsize
 
 /// Performs `fired` while the feed holds the keys. `open` reveals the feed line's file rather
 /// than acting on the tree's cursor, and `open_page` and `inspect` open the line's page. On that
-/// page the actions that go back or quit only close it. In the feed, those that would quit, close a
-/// node, clear marks, switch region or enter the feed hand the keys back to the tree.
+/// page the actions that go back, quit or enter the feed only close it. In the feed, those that
+/// would quit, close a node, clear marks, switch region or enter the feed hand the keys back to
+/// what is above it, the tree or a page.
 pub(super) fn dispatch(app: &mut App, fired: &Fired, fs: &impl Fs) -> Flow {
     let inspecting = app.feed.mode == Mode::Inspecting;
     match fired.action {
@@ -232,7 +235,9 @@ pub(super) fn dispatch(app: &mut App, fired: &Fired, fs: &impl Fs) -> Flow {
             app.close_inspect();
             app.open_feed_line(fs)
         }
-        a if inspecting && [&QUIT, &CLOSE_NODE, &CLEAR_MARKS, &INSPECT].contains(&a) => {
+        a if inspecting
+            && [&QUIT, &CLOSE_NODE, &CLEAR_MARKS, &INSPECT, &ENTER_FEED].contains(&a) =>
+        {
             app.close_inspect();
             Flow::Redraw
         }
@@ -262,9 +267,14 @@ impl App {
         self.feed.mode != Mode::Hidden
     }
 
-    /// Whether the feed holds the keys.
+    /// Whether the feed holds the keys, or the page of one of its lines does.
     pub fn is_feed_active(&self) -> bool {
         matches!(self.feed.mode, Mode::Active | Mode::Inspecting)
+    }
+
+    /// Whether the keys move the feed's cursor.
+    pub fn are_keys_on_feed_lines(&self) -> bool {
+        self.feed.mode == Mode::Active
     }
 
     /// The line whose page is open, the one under the feed's cursor; `None` while none is.
@@ -351,9 +361,13 @@ impl App {
         self.feed.is_rule_held || self.is_hovered(Target::FeedRule)
     }
 
-    /// The rows the last frame gave the tree.
-    fn tree_rows(&self) -> u16 {
-        u16::try_from(self.view.height().get()).unwrap_or(u16::MAX)
+    /// The rows above the feed in the last frame, the tree's or those of a page over it.
+    fn rows_above(&self) -> u16 {
+        if self.is_page_covering() {
+            self.feed.drawn.y
+        } else {
+            u16::try_from(self.view.height().get()).unwrap_or(u16::MAX)
+        }
     }
 
     /// Whether the feed was open after `line` last changed.
@@ -504,7 +518,8 @@ impl App {
         self.feed.view.move_to(len.saturating_sub(1), len);
     }
 
-    /// Closes inspect and hands the keys back to the tree; returns whether the feed held them.
+    /// Closes inspect and hands the keys back to the tree or the page above the feed; returns
+    /// whether the feed held them.
     pub(super) fn leave_feed(&mut self) -> bool {
         if !self.is_feed_active() {
             return false;
@@ -523,7 +538,6 @@ impl App {
     /// Puts the feed's cursor on the line at `index` and hands the feed the keys, opening it when
     /// it is closed; the second click on a line within `DOUBLE_CLICK` opens its page.
     pub(super) fn click_feed_line(&mut self, index: usize, now: SystemTime) -> Flow {
-        self.leave_page();
         if !self.is_feed_active() {
             self.feed.mode = Mode::Active;
         }
@@ -585,8 +599,8 @@ impl App {
         }
 
         let rows = self.feed.drawn.bottom().saturating_sub(y);
-        let tree_rows = self.tree_rows();
-        self.feed.resize(rows, tree_rows);
+        let rows_above = self.rows_above();
+        self.feed.resize(rows, rows_above);
 
         Some(Flow::Redraw)
     }
@@ -672,6 +686,7 @@ pub(super) mod tests {
     use ratatui::text::Line;
 
     use crate::app::mouse::tests::click_at;
+    use crate::app::preview::Region;
     use crate::app::tests::{app, app_with_config, feed as press, relative_cursor_path};
     use crate::app::{App, AppEvent, Flow, Notice, flow_for_event, flow_for_mouse};
     use crate::test_fs::{self, ROOT};
@@ -900,7 +915,7 @@ pub(super) mod tests {
     fn enter_or_space_opens_the_lines_page_and_every_back_key_returns_to_the_line() {
         let fs = test_fs::fixture_fs();
         for open in ["<CR>", "<Space>"] {
-            for close in ["<Space>", "<Esc>", "h", "q"] {
+            for close in ["<Space>", "<Esc>", "h", "q", "<C-w>j"] {
                 let calls = (1..=3).map(|n| call(&n.to_string(), &["README.md"]));
                 let mut app = app_with(calls.collect());
 
@@ -919,9 +934,39 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_page_stays_over_the_feed_while_the_keys_go_between_them() {
+        let fs = test_fs::fixture_fs();
+        for back in ["<C-w>j", "<Tab>", "<Esc>", "h", "q"] {
+            let calls = (1..=3).map(|n| call(&n.to_string(), &["README.md"]));
+            let mut app = app_with(calls.collect());
+            press(&mut app, "7j<CR>", &fs);
+
+            press(&mut app, "A", &fs);
+            assert!(app.is_feed_shown() && !app.is_feed_active(), "{back}");
+            press(&mut app, "<C-w>jk", &fs);
+            assert!(app.is_feed_active(), "{back}");
+            assert_eq!(app.feed_cursor(), 1, "{back}");
+
+            press(&mut app, "<Space>", &fs);
+            assert_eq!(inspected(&app), Some("2"), "{back}");
+            press(&mut app, "h", &fs);
+            assert_eq!(inspected(&app), None, "{back}");
+
+            assert_eq!(app.active_region(), Region::Page, "{back}");
+            press(&mut app, back, &fs);
+            assert!(app.is_feed_shown() && !app.is_feed_active(), "{back}");
+            assert_eq!(app.active_region(), Region::Page, "{back}");
+
+            press(&mut app, "A", &fs);
+            assert!(!app.is_feed_shown(), "{back}");
+            assert_eq!(app.active_region(), Region::Page, "{back}");
+        }
+    }
+
+    #[test]
     fn hiding_or_leaving_the_feed_and_a_new_family_close_inspect() {
         let fs = test_fs::fixture_fs();
-        for trigger in ["A", "<C-w>j", "<Tab>", "a click", "a new family"] {
+        for trigger in ["A", "<Tab>", "a click", "a new family"] {
             let mut app = app_with(vec![call("1", &["README.md"])]);
             app.set_viewport(5);
             app.set_areas(Rect::new(0, 1, 40, 5), None);
