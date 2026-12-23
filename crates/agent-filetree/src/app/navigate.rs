@@ -424,6 +424,17 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_too_far_above_the_agents_file_to_fit_leaves_the_scroll_alone() {
+        let fs = tall_fs();
+        let mut app = tall_app(&fs);
+
+        agent_edits(&mut app, &fs, "big/f07");
+
+        // Scrolled up to it from below, with two rows of context.
+        assert_eq!(app.offset(), app.cursor() - 2);
+    }
+
+    #[test]
     fn moving_a_row_scrolls_by_that_row_alone() {
         let fs = tall_fs();
         let mut app = tall_app(&fs);
