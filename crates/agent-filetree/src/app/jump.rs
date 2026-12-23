@@ -1,10 +1,10 @@
-//! The `zi` palette, the jump picker: recent folders, which typing filters and whose pick
-//! re-roots the tree.
+//! The jump picker: recent folders under `zi`, or files edited outside the project under `go`,
+//! which typing filters and whose pick re-roots the tree.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use agent_filetree::keymap::Action;
-use agent_filetree::recent::{Ranking, RecentFolder, RecentJob};
+use agent_filetree::recent::{Place, Ranking, RecentJob};
 use agent_filetree::tree::Fs;
 use crossterm::event::KeyEvent;
 
@@ -19,37 +19,51 @@ const JUMP: Action = Action {
     group: "Tree",
     description: "jump to a recent folder",
 };
+const JUMP_OUTSIDE: Action = Action {
+    name: "jump_outside",
+    default_keys: &["go"],
+    group: "Tree",
+    description: "jump to a file edited outside",
+};
 /// The key actions this module performs.
-pub(super) const ACTIONS: &[&Action] = &[&JUMP];
+pub(super) const ACTIONS: &[&Action] = &[&JUMP, &JUMP_OUTSIDE];
 
-/// The open `zi` palette: its folders (`None` while ranking), its filter line, which always has
-/// focus, and the view over the folders that match it.
+/// What the open picker offers.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Offer {
+    /// Recent folders, still being ranked.
+    Ranking,
+    RecentFolders(Vec<Place>),
+    OutsideFiles(Vec<Place>),
+}
+
+/// The open picker: what it offers, its filter line, which always has focus, and the view over
+/// the places that match it.
 #[derive(Debug)]
 pub struct Jump {
-    folders: Option<Vec<RecentFolder>>,
+    offer: Offer,
     filter: Prompt,
     view: View,
 }
 
 impl Jump {
-    fn new() -> Self {
+    fn new(offer: Offer) -> Self {
         Self {
-            folders: None,
+            offer,
             filter: empty_filter(),
             view: View::new(),
         }
     }
 
-    /// Every folder, before the filter, or `None` while they are being ranked.
-    pub fn folders(&self) -> Option<&[RecentFolder]> {
-        self.folders.as_deref()
+    pub fn offer(&self) -> &Offer {
+        &self.offer
     }
 
     pub fn filter(&self) -> &Prompt {
         &self.filter
     }
 
-    /// The cursor's index into the matching folders.
+    /// The cursor's index into the matching places.
     pub fn cursor(&self) -> usize {
         self.view.cursor()
     }
@@ -58,16 +72,20 @@ impl Jump {
         self.view.offset()
     }
 
-    /// The folders whose label the filter finds, in the order the cursor indexes them; none
-    /// while they are being ranked.
-    pub fn matching(&self) -> impl Iterator<Item = &RecentFolder> {
-        self.folders
+    /// The places whose label the filter finds, in the order the cursor indexes them; none
+    /// while recent folders are being ranked.
+    pub fn matching(&self) -> impl Iterator<Item = &Place> {
+        let places: &[Place] = match &self.offer {
+            Offer::Ranking => &[],
+            Offer::RecentFolders(places) | Offer::OutsideFiles(places) => places,
+        };
+
+        places
             .iter()
-            .flatten()
-            .filter(|folder| self.filter.query().admits(&folder.label))
+            .filter(|place| self.filter.query().admits(&place.label))
     }
 
-    /// The matching folders, as the shared keys move over them.
+    /// The matching places, as the shared keys move over them.
     fn palette_list(&mut self) -> List<'_> {
         let len = self.matching().count();
         List::new(&mut self.view, len)
@@ -82,12 +100,12 @@ fn empty_filter() -> Prompt {
 }
 
 impl App {
-    /// The open `zi` palette.
+    /// The open jump picker.
     pub fn jump(&self) -> Option<&Jump> {
         self.jump.as_ref()
     }
 
-    /// Records how many folders the palette shows, scrolling so its cursor stays on screen.
+    /// Records how many places the palette shows, scrolling so its cursor stays on screen.
     pub fn set_jump_viewport(&mut self, rows: usize) {
         if let Some(jump) = &mut self.jump {
             jump.palette_list().set_height(rows);
@@ -98,23 +116,42 @@ impl App {
     pub fn take_recent_jobs(&mut self) -> Vec<RecentJob> {
         std::mem::take(&mut self.recent_jobs)
     }
+
+    /// The files the shown family's edits wrote outside its project, newest first.
+    fn outside_places(&self) -> Vec<Place> {
+        let written = self
+            .store
+            .shown_root()
+            .map_or_else(Vec::new, |root| self.outside.written(root));
+
+        written
+            .into_iter()
+            .map(|path| Place {
+                path: path.to_path_buf(),
+                label: path.display().to_string(),
+            })
+            .collect()
+    }
 }
 
-/// Opens the palette and asks for its folders when `action` is the jump action.
+/// Opens the picker when `action` is one of this module's: recent folders still to be ranked, or
+/// the files written outside so far.
 pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
-    if action != &JUMP {
+    if action == &JUMP {
+        app.jump = Some(Jump::new(Offer::Ranking));
+        app.recent_jobs.push(RecentJob::Rank {
+            root: app.root().to_path_buf(),
+        });
+    } else if action == &JUMP_OUTSIDE {
+        app.jump = Some(Jump::new(Offer::OutsideFiles(app.outside_places())));
+    } else {
         return None;
     }
-
-    app.jump = Some(Jump::new());
-    app.recent_jobs.push(RecentJob::Rank {
-        root: app.root().to_path_buf(),
-    });
 
     Some(Flow::Redraw)
 }
 
-/// Takes `key` while the palette is open: edits the filter, picks the folder under the cursor,
+/// Takes `key` while the palette is open: edits the filter, picks the place under the cursor,
 /// or moves the cursor on a key the filter has no use for. Clearing an empty filter closes the
 /// palette.
 pub(super) fn type_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
@@ -130,12 +167,17 @@ pub(super) fn type_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
         }
         Edit::Cleared => jump.filter = empty_filter(),
         Edit::Submitted => {
-            let Some(folder) = jump.matching().nth(jump.cursor()) else {
+            let Some(place) = jump.matching().nth(jump.cursor()) else {
                 return Flow::Continue;
             };
-            let dir = folder.path.clone();
+            let path = place.path.clone();
+            let is_file = matches!(jump.offer, Offer::OutsideFiles(_));
             app.jump = None;
-            pick(app, dir, fs);
+            if is_file {
+                pick_file(app, &path, fs);
+            } else {
+                pick_folder(app, path, fs);
+            }
             return Flow::Redraw;
         }
         Edit::FolderToggled | Edit::Ignored => {
@@ -150,7 +192,7 @@ pub(super) fn type_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
 
 /// Re-roots at `dir`; on success drops the old root's searches, returns the keys to the tree
 /// and records `dir` in the history.
-fn pick(app: &mut App, dir: PathBuf, fs: &impl Fs) {
+fn pick_folder(app: &mut App, dir: PathBuf, fs: &impl Fs) {
     if !app.re_root(&dir, None, fs) {
         return;
     }
@@ -159,32 +201,45 @@ fn pick(app: &mut App, dir: PathBuf, fs: &impl Fs) {
     app.recent_jobs.push(RecentJob::Record(dir));
 }
 
+/// Re-roots at `file`'s folder with the cursor on `file`; on success drops the old root's
+/// searches and returns the keys to the tree.
+fn pick_file(app: &mut App, file: &Path, fs: &impl Fs) {
+    let Some(parent) = file.parent() else {
+        return;
+    };
+
+    if app.re_root(parent, Some(file), fs) {
+        app.clear_root_views();
+    }
+}
+
 /// Fills the palette still ranking for the shown root; any other ranking is stale and dropped.
 pub(super) fn ranked(app: &mut App, ranking: Ranking) -> Flow {
     let root_matches = ranking.root == app.root();
     let Some(jump) = &mut app.jump else {
         return Flow::Continue;
     };
-    if !root_matches || jump.folders.is_some() {
+    if !root_matches || jump.offer != Offer::Ranking {
         return Flow::Continue;
     }
 
-    jump.folders = Some(ranking.folders);
+    jump.offer = Offer::RecentFolders(ranking.folders);
 
     Flow::Redraw
 }
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
+    use agent_filetree_core::{Activity, Phase};
 
     use super::*;
+    use crate::app::outside::tests::{app_in, edit, fold};
     use crate::app::tests::{app, app_with_config, feed};
     use crate::app::{AppEvent, Region, flow_for_event};
-    use crate::test_fs::{self, ROOT};
+    use crate::test_fs::{self, MemFs, ROOT};
 
-    fn folder(path: &str) -> RecentFolder {
-        RecentFolder {
+    fn place(path: &str) -> Place {
+        Place {
             path: PathBuf::from(path),
             label: path.to_owned(),
         }
@@ -193,7 +248,7 @@ mod tests {
     fn rank_for(app: &mut App, root: &Path, paths: &[&str]) {
         let ranking = Ranking {
             root: root.to_path_buf(),
-            folders: paths.iter().copied().map(folder).collect(),
+            folders: paths.iter().copied().map(place).collect(),
         };
         flow_for_event(app, AppEvent::Ranked(ranking), &test_fs::fixture_fs());
     }
@@ -215,7 +270,7 @@ mod tests {
         let flow = feed(&mut app, "zi", &test_fs::fixture_fs());
 
         assert_eq!(flow, Flow::Redraw);
-        assert!(app.jump().unwrap().folders().is_none());
+        assert_eq!(app.jump().unwrap().offer(), &Offer::Ranking);
         assert_eq!(
             app.take_recent_jobs(),
             [RecentJob::Rank {
@@ -232,8 +287,8 @@ mod tests {
         rank(&mut app, &[CRATES, OTHER]);
 
         assert_eq!(
-            app.jump().unwrap().folders().unwrap(),
-            [folder(CRATES), folder(OTHER)]
+            app.jump().unwrap().offer(),
+            &Offer::RecentFolders(vec![place(CRATES), place(OTHER)])
         );
     }
 
@@ -254,7 +309,7 @@ mod tests {
 
         rank_for(&mut app, Path::new(CRATES), &[OTHER]);
 
-        assert!(app.jump().unwrap().folders().is_none());
+        assert_eq!(app.jump().unwrap().offer(), &Offer::Ranking);
     }
 
     #[test]
@@ -268,7 +323,10 @@ mod tests {
         rank(&mut app, &[OTHER]);
 
         let jump = app.jump().unwrap();
-        assert_eq!(jump.folders().unwrap(), [folder(CRATES), folder(OTHER)]);
+        assert_eq!(
+            jump.offer(),
+            &Offer::RecentFolders(vec![place(CRATES), place(OTHER)])
+        );
         assert_eq!(jump.cursor(), 1);
     }
 
@@ -436,6 +494,141 @@ mod tests {
 
         assert_eq!(flow, Flow::Continue);
         assert!(app.jump().is_some());
+    }
+
+    const NOTES: &str = "/elsewhere/notes.md";
+    const DRAFT: &str = "/elsewhere/draft.md";
+
+    /// The fixture's listings, with [`NOTES`] and [`DRAFT`] in a folder of their own.
+    fn elsewhere_fs() -> MemFs {
+        let mut fs = test_fs::fixture_fs();
+        let files = vec![
+            test_fs::file("draft.md", 1, 1),
+            test_fs::file("notes.md", 1, 1),
+        ];
+        fs.dirs.insert("/elsewhere".into(), files);
+        fs
+    }
+
+    /// An app whose agent wrote `paths` outside its project, oldest first.
+    fn app_that_wrote(paths: &[&str], fs: &MemFs) -> App {
+        let mut app = app_in(ROOT, fs);
+        for (path, at) in paths.iter().zip(1..) {
+            let write = Activity {
+                at,
+                ..edit(path, *path, Phase::Succeeded)
+            };
+            fold(&mut app, write, fs);
+        }
+        app
+    }
+
+    #[test]
+    fn go_lists_the_written_files_newest_first() {
+        let fs = elsewhere_fs();
+        let mut app = app_that_wrote(&[NOTES, DRAFT], &fs);
+        fold(
+            &mut app,
+            edit("3", "/elsewhere/refused", Phase::Denied),
+            &fs,
+        );
+
+        let flow = feed(&mut app, "go", &fs);
+
+        assert_eq!(flow, Flow::Redraw);
+        assert_eq!(
+            app.jump().unwrap().offer(),
+            &Offer::OutsideFiles(vec![place(DRAFT), place(NOTES)])
+        );
+        assert_eq!(app.take_recent_jobs(), []);
+    }
+
+    #[test]
+    fn an_outside_file_spelled_with_dots_lists_once_and_roots_at_its_real_folder() {
+        let real = "/work/outside.txt";
+        let climbing = format!("{ROOT}/../outside.txt");
+        let mut fs = test_fs::fixture_fs();
+        fs.links.insert(climbing.clone().into(), Some(real.into()));
+        let mut app = app_that_wrote(&[&climbing, real], &fs);
+
+        feed(&mut app, "go", &fs);
+        assert_eq!(
+            app.jump().unwrap().offer(),
+            &Offer::OutsideFiles(vec![place(real)])
+        );
+
+        feed(&mut app, "<CR>", &fs);
+        assert_eq!(app.root(), Path::new("/work"));
+
+        feed(&mut app, "-", &fs);
+        assert_eq!(app.root(), Path::new("/"));
+    }
+
+    #[test]
+    fn typing_filters_the_outside_files() {
+        let fs = elsewhere_fs();
+        let mut app = app_that_wrote(&[NOTES, DRAFT], &fs);
+
+        feed(&mut app, "gonotes", &fs);
+
+        assert_eq!(matched(&app), [Path::new(NOTES)]);
+    }
+
+    #[test]
+    fn the_open_list_keeps_its_files_when_a_write_or_a_ranking_lands() {
+        let fs = elsewhere_fs();
+        let mut app = app_that_wrote(&[NOTES], &fs);
+        // The ranking `zi` asked for is still on its way when `go` opens.
+        feed(&mut app, "zi<Esc>go", &fs);
+
+        fold(&mut app, edit("2", DRAFT, Phase::Succeeded), &fs);
+        rank(&mut app, &[OTHER]);
+
+        assert_eq!(matched(&app), [Path::new(NOTES)]);
+    }
+
+    #[test]
+    fn enter_on_an_outside_file_re_roots_at_its_folder_with_the_cursor_on_it() {
+        let fs = elsewhere_fs();
+        let mut app = app_that_wrote(&[NOTES], &fs);
+        feed(&mut app, "/a<CR><C-w>j", &fs);
+        assert!(app.search().is_active());
+        assert!(app.is_feed_active());
+
+        let flow = feed(&mut app, "go<CR>", &fs);
+
+        assert_eq!(flow, Flow::Redraw);
+        assert!(app.jump().is_none());
+        assert_eq!(app.root(), Path::new("/elsewhere"));
+        assert_eq!(app.cursor(), 1);
+        assert!(!app.search().is_active());
+        assert!(!app.is_feed_active());
+        assert_eq!(app.take_recent_jobs(), []);
+        assert_eq!(app.outside_writes(), 1);
+    }
+
+    #[test]
+    fn enter_on_a_deleted_outside_file_puts_the_cursor_on_the_first_row() {
+        let fs = elsewhere_fs();
+        let mut app = app_that_wrote(&["/elsewhere/deleted.md"], &fs);
+
+        feed(&mut app, "jgo<CR>", &fs);
+
+        assert_eq!(app.root(), Path::new("/elsewhere"));
+        assert_eq!(app.cursor(), 0);
+    }
+
+    #[test]
+    fn enter_on_an_outside_file_whose_folder_is_gone_keeps_the_tree() {
+        let mut fs = elsewhere_fs();
+        fs.links.insert("/gone".into(), None);
+        let mut app = app_that_wrote(&["/gone/a.md"], &fs);
+
+        feed(&mut app, "/a<CR>go<CR>", &fs);
+
+        assert!(app.jump().is_none());
+        assert_eq!(app.root(), Path::new(ROOT));
+        assert!(app.search().is_active());
     }
 
     #[test]

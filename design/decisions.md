@@ -6,6 +6,20 @@ people who maintain its design direction.*
 Each entry records one design pick: what was asked, what was compared, what won, and why.
 Add new entries at the top, dated.
 
+## 2026-12-22: The feed's outside glyph
+
+- **Asked:** how a feed line shows that its edit names a file outside the session's
+  project (EXC-2506). This was picked while planning the change, with no mockup.
+- **Compared:** recolouring the kind's glyph; drawing the path yellow, as the tree draws a
+  link that leads out of the root; a word, such as `outside`; or a glyph of its own before
+  the path, in the default text colour.
+- **Won:** the glyph before the path: an external-link icon with a Nerd Font, `↗` in the
+  Plain set and `!` in the Text set.
+- **Why:** the kind's glyph already says by its colour what the call did, so a recoloured
+  one would hide a denied edit's red. Yellow already means edited in the feed. A word
+  takes more of the path's room, which is short because the companion takes only 35% of
+  the window by default. A glyph costs two cells and gives no colour a second meaning.
+
 ## 2026-12-22: The title row's hover tips
 
 - **Asked:** what the 2026-12-09 entry "Toggles in the title row, one palette for keys,

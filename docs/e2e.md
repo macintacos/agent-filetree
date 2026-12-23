@@ -127,6 +127,20 @@ command." Look for:
    and a `denied` feed line with the guards plugin's reason.
 3. Press `x` again to unguard it.
 
+## An edit outside the project
+
+1. Ask: "Use your write tool to create ../outside.txt, one line long." Allow it if
+   OpenCode asks. Look for: an `edited` feed line with an external-link icon before its
+   path, and `1 outside wrote outside the project` in the footer.
+2. Press `<C-w>j`. Look for: `wrote outside the project` gone, and `1 outside` still in
+   the footer. Press `O`. Look for: the line gone, and `1 outside edit hidden` in the
+   feed's title rule. Press `O` again. Look for: the line back. Press `<Esc>` to return to
+   the tree.
+3. Press `go`. Look for: a palette listing outside.txt by its absolute path. Press Enter.
+   Look for: the tree rooted at the folder above the repo, with the cursor on outside.txt.
+4. Press `q`, then type `/filetree` in OpenCode to root the tree at the repo again. Expand
+   `src` for the next steps.
+
 ## Send to the agent
 
 1. Mark README.md and src/lib.rs with `v`, then press `a`. Look for: `context: 2 files` in

@@ -40,8 +40,8 @@ _Avoid_: Session tree, thread
 **Companion**: The agent-filetree process that draws the tree in its own terminal split
 beside the agent's UI. _Avoid_: Panel, sidebar, app
 
-**Reporter**: The OpenCode TUI plugin that publishes its pane's Focus to the companion and
-relays the companion's requests back to the TUI. _Avoid_: TUI plugin, bridge
+**Reporter**: The OpenCode TUI plugin that publishes its pane's Focus to the companion.
+_Avoid_: TUI plugin, bridge
 
 **Pane**: One terminal split running an agent's UI, identified by the id its terminal
 multiplexer (such as Rex or tmux) gives it. A companion started with `--pane` follows
@@ -82,6 +82,12 @@ crossing the row's icon and name once each pass. _Avoid_: Highlight, flash, glow
 
 **Feed**: The list of the agent's recent tool calls, one line each, updated in place as
 each call finishes, at the bottom of the companion. _Avoid_: Log, history, timeline
+
+**Outside write**: An edit tool's write, by the root session or a subagent, to a path
+outside the session's project, which is the git worktree holding the session's directory,
+or that directory when it is in no git repository. An outside edit is the call itself,
+whatever its outcome. _Avoid_: External edit, outside change (Outside change is already a
+term)
 
 **Rail**: The line through the feed that one subagent's calls sit on, from its first call
 to its last, or on to the newest line while the subagent looks active, labelled once with
@@ -161,8 +167,8 @@ changes. _Avoid_: Open folder, visible folder, watched folder
 cleared; yank copies the marked paths, and guards, the context send and the prompt paste
 act on them. _Avoid_: Selection, bookmark
 
-**Recent folder**: A folder the `zi` palette offers to root the tree at, ranked by zoxide
-when it is installed, otherwise by the root history. _Avoid_: Bookmark
+**Recent folder**: A folder the jump picker offers under `zi` to root the tree at, ranked
+by zoxide when it is installed, otherwise by the root history. _Avoid_: Bookmark
 
 **Root history**: The companion's own file of the roots it showed, most recent first,
 which ranks recent folders when zoxide lists none. _Avoid_: Record, recents
@@ -200,8 +206,8 @@ remap it. _Avoid_: Command, shortcut
 
 **Palette**: A list under the branch row with a filter line and a cursor, which runs the
 row it picks. The `?` palette lists every key action, the `g/` palette lists a content
-search's hits, and the `zi` palette, also called the jump picker, lists recent folders.
-_Avoid_: Help overlay, cheat sheet, help screen
+search's hits, and the jump picker lists recent folders under `zi` or the files of outside
+writes under `go`. _Avoid_: Help overlay, cheat sheet, help screen
 
 **Launch**: Opening the node under the cursor outside the companion: in the editor or a
 shell in a Rex split below it, with the default app, or in Quick Look. _Avoid_: Open (the

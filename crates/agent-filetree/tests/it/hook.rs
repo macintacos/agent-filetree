@@ -6,10 +6,11 @@ use std::time::{Duration, Instant, SystemTime};
 
 use agent_filetree::claude::hook::{Env, Payload, activities, handle};
 use agent_filetree::claude::{SessionId, session_file, sessions_dir};
-use agent_filetree_core::{Activity, GitAction, Phase};
+use agent_filetree_core::{Activity, Badge, GitAction, Phase};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
+use crate::adapter::row_badge;
 use crate::support::lines;
 
 const HOOKS: &str = include_str!("../../../../tests/fixtures/claude/hooks.jsonl");
@@ -175,6 +176,43 @@ fn reads_a_notebook_path() {
     }));
 
     assert_eq!(paths(&mapped), [PathBuf::from("/work/nb.ipynb")]);
+}
+
+#[test]
+fn a_call_names_its_files_with_dots_folded() {
+    let file = json!({ "file_path": "src/../lib.rs" });
+    let absolute = json!({ "file_path": "/work/src/../lib.rs" });
+    let notebook = json!({ "notebook_path": "src/../lib.rs" });
+    let search = json!({ "pattern": "x" });
+    let found = json!({ "filenames": ["src/../lib.rs"] });
+
+    for payload in [
+        pre("Read", file.clone()),
+        pre("Edit", file.clone()),
+        pre("Edit", absolute),
+        pre("NotebookEdit", notebook),
+        post("Read", file.clone(), json!({})),
+        post("Edit", file, json!({})),
+        post("Grep", search.clone(), found.clone()),
+        post("Glob", search, found),
+    ] {
+        let mapped = map(payload.clone());
+
+        assert_eq!(paths(&mapped), [PathBuf::from("/work/lib.rs")], "{payload}");
+    }
+}
+
+#[test]
+fn an_edit_through_a_dotted_path_badges_its_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    fs::write(root.join("lib.rs"), "").unwrap();
+    let mut payload = post("Edit", json!({ "file_path": "src/../lib.rs" }), json!({}));
+    payload["cwd"] = json!(root);
+
+    let mapped = map(payload);
+
+    assert_eq!(row_badge(&root, "lib.rs", &mapped), Some(Badge::Edited));
 }
 
 #[test]

@@ -51,8 +51,8 @@ use crate::ui::tree_view::TreeView;
 ///   is active, with the terminal cursor in its open prompt, else the key hint.
 /// - The preview beside or below the tree while it shows, a loaded picture drawn into its body;
 ///   inspect in the preview's place while it is open.
-/// - The `?`, `g/` or `zi` palette, when open, over everything between the branch row and the
-///   footer.
+/// - The `?` palette, the `g/` palette or the jump picker, when open, over everything between the
+///   branch row and the footer.
 /// - The hovered toggle's tip, over whatever is on the row under the title row.
 ///
 /// Records the page sizes scrolling needs with `App::set_viewport`, `App::set_feed_viewport`,
@@ -126,9 +126,9 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     }
 }
 
-/// Draws the open palette over `area`, `?`, else `g/`, else `zi`, with the terminal cursor in
-/// its focused filter line, recording how many results each shows with `App::set_help_viewport`,
-/// `App::set_grep_viewport` and `App::set_jump_viewport`.
+/// Draws the open palette over `area`, `?`, else `g/`, else the jump picker, with the terminal
+/// cursor in its focused filter line, recording how many results each shows with
+/// `App::set_help_viewport`, `App::set_grep_viewport` and `App::set_jump_viewport`.
 fn draw_palette(frame: &mut Frame, app: &mut App, area: Rect) {
     let list_rows = palette::list_height(area);
     let hit_rows = grep::hit_rows(app, area);
@@ -192,6 +192,7 @@ fn draw_feed(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
     frame.render_widget(
         FeedView {
             family: app.shown_family(),
+            outside: app.outside_filter(),
             context: line_context(app, now),
             cursor: app.is_feed_active().then(|| FeedCursor {
                 offset: app.feed_offset(),
@@ -457,6 +458,8 @@ fn short_id(id: &str) -> String {
 struct Counts {
     marked: usize,
     guarded: usize,
+    /// Files the shown family's edits wrote outside its project.
+    outside: usize,
     /// Files attached as context to the focused session; `None` without one.
     attached: Option<usize>,
 }
@@ -466,17 +469,20 @@ impl Counts {
         Self {
             marked: app.marks().len(),
             guarded: app.guards().map_or(0, |guards| guards.paths.len()),
+            outside: app.outside_writes(),
             attached: app.attached_files(),
         }
     }
 }
 
 /// The footer's right-hand status: the mark count, shaded like marked rows, the guard count,
-/// the files attached as context, then the notice; `None` when there is none of them.
+/// the files written outside the project, the files attached as context, then the notice; `None`
+/// when there is none of them.
 fn status_line(counts: Counts, notice: Option<Notice>) -> Option<Line<'static>> {
     let Counts {
         marked,
         guarded,
+        outside,
         attached,
     } = counts;
     let mut spans = Vec::new();
@@ -485,6 +491,9 @@ fn status_line(counts: Counts, notice: Option<Notice>) -> Option<Line<'static>> 
     }
     if guarded > 0 {
         spans.push(Span::styled(format!(" {guarded} guarded"), theme::GUARDED));
+    }
+    if outside > 0 {
+        spans.push(Span::raw(format!(" {outside} outside")));
     }
     match attached {
         Some(1) => spans.push(Span::styled(" context: 1 file", theme::MUTED)),
@@ -556,6 +565,7 @@ fn status_line(counts: Counts, notice: Option<Notice>) -> Option<Line<'static>> 
         Some(Notice::AutoCollapse(false)) => {
             spans.push(Span::styled(" auto-collapse off", theme::MUTED));
         }
+        Some(Notice::WroteOutside) => spans.push(Span::raw(" wrote outside the project")),
         None => {}
     }
 
@@ -611,7 +621,7 @@ mod tests {
     use agent_filetree::keymap::{KeySequence, Keymap};
     use agent_filetree::launch::Editor;
     use agent_filetree::preview::{Preview, PreviewPosition};
-    use agent_filetree::recent::{Ranking, RecentFolder};
+    use agent_filetree::recent::{Place, Ranking};
     use agent_filetree::theme::{CursorBand, GlyphSet, TerminalColours};
     use agent_filetree::tree::{SortOrder, Tree};
     use agent_filetree_core::{Activity, GitAction, Kind, Phase};
@@ -1127,6 +1137,48 @@ mod tests {
             &Event::Key(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::NONE)),
             &fs,
         );
+
+        let terminal = render_at(&mut app, 48);
+
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn the_footer_counts_outside_files_between_the_guards_and_the_context() {
+        let text = |outside| {
+            status_line(
+                Counts {
+                    guarded: 3,
+                    outside,
+                    attached: Some(4),
+                    ..Counts::default()
+                },
+                None,
+            )
+            .unwrap()
+            .to_string()
+        };
+
+        assert_eq!(text(0).trim(), "3 guarded context: 4 files");
+        assert_eq!(text(1).trim(), "3 guarded 1 outside context: 4 files");
+        assert_eq!(text(2).trim(), "3 guarded 2 outside context: 4 files");
+    }
+
+    #[test]
+    fn draws_the_outside_count_and_the_first_writes_notice_in_the_footer() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app(test_fs::fixture());
+        let write = Activity {
+            paths: vec![PathBuf::from("/elsewhere/notes.md")],
+            at: test_fs::NOW_MS,
+            ..test_fs::activity("call_1", Kind::Write, Phase::Succeeded)
+        };
+        for followed in [
+            test_fs::shows("ses_a", test_fs::ROOT),
+            Followed::Activity(vec![write]),
+        ] {
+            flow_for_event(&mut app, AppEvent::Followed(followed), &fs);
+        }
 
         let terminal = render_at(&mut app, 48);
 
@@ -1893,7 +1945,7 @@ mod tests {
         let ranking = Ranking {
             root: app.root().to_path_buf(),
             folders: (0..10)
-                .map(|n| RecentFolder {
+                .map(|n| Place {
                     path: PathBuf::from(format!("/work/{n}")),
                     label: format!("/work/{n}"),
                 })

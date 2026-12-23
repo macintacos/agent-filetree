@@ -1,5 +1,5 @@
-//! Showing, hiding and resizing the activity feed, handing it the keys, inspecting a line's
-//! call, and revealing its first file or folder in the tree.
+//! Showing, hiding and resizing the activity feed, handing it the keys, hiding its outside edits,
+//! inspecting a line's call, and revealing its first file or folder in the tree.
 
 use std::num::{NonZeroU16, NonZeroUsize};
 
@@ -13,7 +13,7 @@ use super::marks::CLEAR_MARKS;
 use super::navigate::{CLOSE_NODE, OPEN};
 use super::preview::{self, SWITCH_REGION};
 use super::view::{Direction, View};
-use super::{App, Flow, QUIT};
+use super::{App, Flow, Notice, QUIT};
 use crate::ui::shown_paths;
 
 /// `[feed]`: the activity feed's rows.
@@ -65,6 +65,12 @@ const INSPECT: Action = Action {
     group: "Feed",
     description: "in the feed: a call, its diff",
 };
+const HIDE_OUTSIDE: Action = Action {
+    name: "hide_outside",
+    default_keys: &["O"],
+    group: "Feed",
+    description: "in the feed: hide outside edits",
+};
 /// The key actions this module performs.
 pub(super) const ACTIONS: &[&Action] = &[
     &TOGGLE_FEED,
@@ -72,9 +78,10 @@ pub(super) const ACTIONS: &[&Action] = &[
     &FEED_SHORTER,
     &ENTER_FEED,
     &INSPECT,
+    &HIDE_OUTSIDE,
 ];
 /// Those of [`ACTIONS`] whose keys work only while the feed holds the keys.
-pub const FEED_ONLY: &[&Action] = &[&INSPECT];
+pub const FEED_ONLY: &[&Action] = &[&INSPECT, &HIDE_OUTSIDE];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -86,13 +93,15 @@ enum Mode {
     Inspecting,
 }
 
-/// Whether the feed shows and holds the keys, its rows, title rule included, and its cursor.
+/// Whether the feed shows and holds the keys, its rows, title rule included, its cursor, and
+/// whether outside edits are hidden.
 #[derive(Debug)]
 pub(super) struct FeedState {
     mode: Mode,
     height: NonZeroU16,
-    /// Indexes the shown family's feed, oldest first; `App::fold_activity` keeps it on its call.
+    /// Indexes `App::feed_lines`; `App::keep_feed_cursor` keeps it on its call.
     view: View,
+    outside_hidden: bool,
 }
 
 impl FeedState {
@@ -101,7 +110,12 @@ impl FeedState {
             mode: Mode::Shown,
             height,
             view: View::new(),
+            outside_hidden: false,
         }
+    }
+
+    pub(super) fn is_outside_hidden(&self) -> bool {
+        self.outside_hidden
     }
 
     /// Moves the feed's edge up `count` rows, never past leaving a tree of `tree_rows` rows one.
@@ -117,6 +131,14 @@ impl FeedState {
     }
 }
 
+/// The call the feed's cursor is on, found again once the feed's lines change.
+#[derive(Debug)]
+struct CursorCall {
+    /// Its line's index in the family's whole feed, hidden lines included.
+    index: usize,
+    id: String,
+}
+
 /// Performs `action` when it is one of this module's. A resize moves a shown feed's edge by
 /// `count` rows; a hidden feed keeps its height.
 pub(super) fn perform(app: &mut App, action: &Action, count: Option<NonZeroUsize>) -> Option<Flow> {
@@ -128,6 +150,7 @@ pub(super) fn perform(app: &mut App, action: &Action, count: Option<NonZeroUsize
         a if a == &TOGGLE_FEED => app.toggle_feed(),
         a if a == &ENTER_FEED => app.enter_feed(),
         a if a == &INSPECT => return Some(app.toggle_inspect()),
+        a if a == &HIDE_OUTSIDE => app.toggle_outside_edits(),
         a if a == &FEED_TALLER && shown => app.feed.grow(count, tree_rows),
         a if a == &FEED_SHORTER && shown => app.feed.shrink(count),
         a if a == &FEED_TALLER || a == &FEED_SHORTER => return Some(Flow::Continue),
@@ -185,9 +208,20 @@ impl App {
             .filter(|_| self.feed.mode == Mode::Inspecting)
     }
 
-    /// The line under the feed's cursor; `None` when the shown family has none.
+    /// The shown family's lines that the feed shows, oldest first.
+    fn feed_lines(&self) -> impl Iterator<Item = &FeedLine> {
+        let outside = self.outside_filter();
+
+        self.store
+            .shown()
+            .into_iter()
+            .flat_map(move |family| outside.shown_lines(&family.feed))
+            .map(|(_, line)| line)
+    }
+
+    /// The line under the feed's cursor; `None` when the feed shows none.
     fn feed_line(&self) -> Option<&FeedLine> {
-        self.store.shown()?.feed.get(self.feed_cursor())
+        self.feed_lines().nth(self.feed_cursor())
     }
 
     /// The feed's rows, title rule included, as resized at runtime.
@@ -234,24 +268,89 @@ impl App {
         }
     }
 
-    /// Folds `batch` into the store. Lines that drop off the front of a full feed leave its
-    /// cursor on the same call, or on the oldest line left once that call's own line drops.
-    pub(super) fn fold_activity(&mut self, batch: &[Activity]) {
-        let call_id = self.feed_line().map(|line| line.call_id.clone());
+    /// Folds `batch` into the store and records its edits outside the project, with a notice for
+    /// the shown family's first. The feed's cursor stays on its call.
+    pub(super) fn fold_activity(&mut self, batch: &[Activity], fs: &impl Fs) {
+        let cursor_call = self.cursor_call();
         for activity in batch {
             self.store.apply(activity);
         }
 
-        let (Some(call_id), Some(family)) = (call_id, self.store.shown()) else {
+        let had_written_outside = self.outside_writes() > 0;
+        self.outside.record(batch, fs);
+        if !had_written_outside && self.outside_writes() > 0 {
+            self.notice = Some(Notice::WroteOutside);
+        }
+
+        if let Some(cursor_call) = cursor_call {
+            self.keep_feed_cursor(&cursor_call);
+        }
+    }
+
+    /// Hides the family's edits outside its project, or shows them again, the feed's cursor
+    /// staying on its call, or landing on the newest line when none was shown.
+    fn toggle_outside_edits(&mut self) {
+        let cursor_call = self.cursor_call();
+        self.feed.outside_hidden = !self.feed.outside_hidden;
+
+        if let Some(cursor_call) = cursor_call {
+            self.keep_feed_cursor(&cursor_call);
+        } else {
+            let len = self.feed_len();
+            self.feed.view.move_to(len.saturating_sub(1), len);
+        }
+    }
+
+    /// The call under the feed's cursor; `None` when the feed shows no line.
+    fn cursor_call(&self) -> Option<CursorCall> {
+        let family = self.store.shown()?;
+        let (index, line) = self
+            .outside_filter()
+            .shown_lines(&family.feed)
+            .nth(self.feed_cursor())?;
+
+        Some(CursorCall {
+            index,
+            id: line.call_id.clone(),
+        })
+    }
+
+    /// Moves the feed's cursor back to `call` after its lines changed: to the nearest shown line
+    /// before it when its own is hidden, or the oldest shown when there is none or its own
+    /// dropped. Closes inspect when no line is left.
+    fn keep_feed_cursor(&mut self, call: &CursorCall) {
+        let Some(family) = self.store.shown() else {
             return;
         };
-        let cursor = self.feed_cursor();
-        let index = family.feed.iter().position(|line| line.call_id == call_id);
+        let outside = self.outside_filter();
+
         // A line further back is a new one: the call's own dropped before a later record of it.
-        let new_cursor = index.filter(|&index| index <= cursor).unwrap_or(0);
+        let index = family
+            .feed
+            .iter()
+            .take(call.index + 1)
+            .position(|line| line.call_id == call.id);
+        let new_cursor = index.map_or(0, |call_index| {
+            outside
+                .shown_lines(&family.feed)
+                .take_while(|&(shown_index, _)| shown_index <= call_index)
+                .count()
+                .saturating_sub(1)
+        });
+
+        let cursor = self.feed_cursor();
+        let len = self.feed_len();
+        let direction = if new_cursor < cursor {
+            Direction::Up
+        } else {
+            Direction::Down
+        };
         self.feed
             .view
-            .page(Direction::Up, cursor - new_cursor, family.feed.len());
+            .page(direction, new_cursor.abs_diff(cursor), len);
+        if len == 0 {
+            self.close_inspect();
+        }
     }
 
     /// Shows the feed and hands it the keys, its cursor on the newest line.
@@ -276,7 +375,7 @@ impl App {
         (&mut self.feed.view, len)
     }
 
-    /// The feed cursor's index into the shown family's feed, oldest first.
+    /// The feed cursor's index into the lines the feed shows, oldest first.
     pub fn feed_cursor(&self) -> usize {
         self.feed.view.cursor()
     }
@@ -292,7 +391,7 @@ impl App {
     }
 
     pub(super) fn feed_len(&self) -> usize {
-        self.store.shown().map_or(0, |family| family.feed.len())
+        self.feed_lines().count()
     }
 
     /// Reveals in the tree the first path the line under the feed's cursor names other than the
@@ -760,6 +859,191 @@ pub(super) mod tests {
 
         assert_eq!(app.feed_line().unwrap().call_id, "6");
         assert_eq!(app.feed_cursor(), 0);
+    }
+
+    fn outside_edit(id: &str) -> Activity {
+        Activity {
+            paths: vec![PathBuf::from("/elsewhere/notes.md")],
+            ..test_fs::activity(id, Kind::Write, Phase::Succeeded)
+        }
+    }
+
+    /// Calls named by their first index, an outside edit for each `o` in `kinds` and otherwise a
+    /// read in the project.
+    fn calls(kinds: &str) -> Vec<Activity> {
+        kinds
+            .char_indices()
+            .map(|(n, kind)| match kind {
+                'o' => outside_edit(&n.to_string()),
+                _ => call(&n.to_string(), &["README.md"]),
+            })
+            .collect()
+    }
+
+    fn shown_calls(app: &App) -> Vec<&str> {
+        app.feed_lines().map(|line| line.call_id.as_str()).collect()
+    }
+
+    fn cursor_call_id(app: &App) -> Option<&str> {
+        app.feed_line().map(|line| line.call_id.as_str())
+    }
+
+    #[test]
+    fn the_hide_key_hides_outside_edits_and_shows_them_again() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app_with(calls("rorro"));
+
+        press(&mut app, "<C-w>jO", &fs);
+        assert_eq!(shown_calls(&app), ["0", "2", "3"]);
+
+        press(&mut app, "O", &fs);
+        assert_eq!(shown_calls(&app), ["0", "1", "2", "3", "4"]);
+    }
+
+    #[test]
+    fn the_hide_key_does_nothing_outside_the_feed() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app_with(calls("ro"));
+
+        press(&mut app, "O", &fs);
+
+        assert_eq!(shown_calls(&app), ["0", "1"]);
+    }
+
+    #[test]
+    fn the_cursor_stays_on_its_call_as_outside_edits_hide_and_show() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app_with(calls("ororo"));
+        press(&mut app, "<C-w>jk", &fs);
+        assert_eq!(cursor_call_id(&app), Some("3"));
+
+        for index in [1, 3] {
+            press(&mut app, "O", &fs);
+
+            assert_eq!(cursor_call_id(&app), Some("3"));
+            assert_eq!(app.feed_cursor(), index);
+        }
+    }
+
+    #[test]
+    fn a_cursor_on_a_hidden_edit_moves_to_the_nearest_line_before_it() {
+        let fs = test_fs::fixture_fs();
+        for (kinds, to_cursor, lands_on) in [
+            ("rrooor", "k", "1"),
+            ("rroorr", "gg2j", "1"),
+            // None before it, so the oldest line left.
+            ("oorr", "ggj", "2"),
+        ] {
+            let mut app = app_with(calls(kinds));
+            press(&mut app, &format!("<C-w>j{to_cursor}"), &fs);
+
+            press(&mut app, "O", &fs);
+
+            assert_eq!(cursor_call_id(&app), Some(lands_on), "{kinds}");
+        }
+    }
+
+    #[test]
+    fn new_lines_keep_the_cursor_on_its_call_while_outside_edits_are_hidden() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app_with(calls("roror"));
+        press(&mut app, "<C-w>jOk", &fs);
+
+        let newer = vec![outside_edit("new 1"), call("new 2", &["README.md"])];
+        follow(&mut app, Followed::Activity(newer));
+
+        assert_eq!(shown_calls(&app), ["0", "2", "4", "new 2"]);
+        assert_eq!(cursor_call_id(&app), Some("2"));
+    }
+
+    #[test]
+    fn dropped_lines_keep_the_cursor_on_its_call_while_outside_edits_are_hidden() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app_with(calls(&"or".repeat(FEED_LINES / 2)));
+        press(&mut app, "<C-w>jO5gg", &fs);
+        assert_eq!(cursor_call_id(&app), Some("9"));
+
+        let newer = (0..4).map(|n| outside_edit(&format!("new {n}"))).collect();
+        follow(&mut app, Followed::Activity(newer));
+
+        assert_eq!(cursor_call_id(&app), Some("9"));
+        assert_eq!(app.feed_cursor(), 2);
+    }
+
+    #[test]
+    fn a_line_that_names_its_outside_path_late_hands_the_cursor_to_the_line_before() {
+        let fs = test_fs::fixture_fs();
+        let started = test_fs::activity("2", Kind::Write, Phase::Started);
+        let mut app = app_with([calls("rr"), vec![started]].concat());
+        press(&mut app, "<C-w>jO", &fs);
+        assert_eq!(cursor_call_id(&app), Some("2"));
+
+        follow(&mut app, Followed::Activity(vec![outside_edit("2")]));
+
+        assert_eq!(cursor_call_id(&app), Some("1"));
+    }
+
+    #[test]
+    fn an_earlier_edit_that_also_names_a_project_file_shows_without_moving_the_cursor() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app_with(calls("orr"));
+        press(&mut app, "<C-w>jO", &fs);
+        assert_eq!(app.feed_cursor(), 1);
+
+        let also_inside = Activity {
+            kind: Kind::Write,
+            ..call("0", &["README.md"])
+        };
+        follow(&mut app, Followed::Activity(vec![also_inside]));
+
+        assert_eq!(shown_calls(&app), ["0", "1", "2"]);
+        assert_eq!(cursor_call_id(&app), Some("2"));
+    }
+
+    #[test]
+    fn hiding_every_line_closes_inspect() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app_with(calls("oo"));
+        press(&mut app, "<C-w>jk<Space>", &fs);
+        assert_eq!(inspected(&app), Some("0"));
+
+        press(&mut app, "O", &fs);
+        assert_eq!(inspected(&app), None);
+
+        follow(
+            &mut app,
+            Followed::Activity(vec![call("new", &["README.md"])]),
+        );
+        assert_eq!(inspected(&app), None);
+        assert!(app.is_feed_active());
+    }
+
+    #[test]
+    fn showing_edits_again_after_hiding_every_line_lands_on_the_newest() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app_with(calls("ooo"));
+
+        press(&mut app, "<C-w>jggOO", &fs);
+
+        assert_eq!(cursor_call_id(&app), Some("2"));
+    }
+
+    #[test]
+    fn the_last_shown_line_dropping_closes_inspect() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app_with(calls("r"));
+        press(&mut app, "<C-w>jO<Space>", &fs);
+        assert_eq!(inspected(&app), Some("0"));
+
+        let newer = (0..FEED_LINES).map(|n| outside_edit(&format!("new {n}")));
+        follow(&mut app, Followed::Activity(newer.collect()));
+        follow(
+            &mut app,
+            Followed::Activity(vec![call("last", &["README.md"])]),
+        );
+
+        assert_eq!(shown_calls(&app), ["last"]);
+        assert_eq!(inspected(&app), None);
     }
 
     #[test]

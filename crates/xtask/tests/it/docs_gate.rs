@@ -175,6 +175,7 @@ fn each_surface_claims_its_paths() {
             "crates/agent-filetree/src/ui/cursor_row.rs",
             "the cursor row",
         ),
+        ("crates/agent-filetree/src/ui.rs", "the branch row"),
         ("crates/agent-filetree/src/ui/help.rs", "the palettes"),
         ("crates/agent-filetree/src/ui/grep.rs", "the palettes"),
         ("crates/agent-filetree/src/ui/jump.rs", "the palettes"),

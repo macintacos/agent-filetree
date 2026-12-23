@@ -19,6 +19,7 @@ use super::jump::fit;
 use super::lanes::{Lanes, Rail};
 use super::tree_view::format_age;
 use super::{printable, saturate};
+use crate::app::OutsideFilter;
 
 /// The widest age, such as `16m`.
 const AGE_WIDTH: usize = 3;
@@ -46,10 +47,12 @@ pub(super) struct LineContext<'a> {
 }
 
 /// The title rule, then the lines that fit: the newest, or from the cursor's offset while the
-/// feed holds the keys; a muted empty state before the family has any.
+/// feed holds the keys; a muted notice when it has none to show.
 #[derive(Debug)]
 pub(super) struct FeedView<'a> {
     pub family: Option<&'a Family>,
+    /// Which lines are marked as outside edits, and which are hidden.
+    pub outside: OutsideFilter<'a>,
     pub context: LineContext<'a>,
     /// Some while the feed holds the keys.
     pub cursor: Option<FeedCursor>,
@@ -57,7 +60,7 @@ pub(super) struct FeedView<'a> {
     pub band: Option<&'a CursorBand>,
 }
 
-/// The active feed's first shown line and cursor, as indices into the family's feed.
+/// The active feed's first shown line and cursor, as indices into the lines `outside` shows.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct FeedCursor {
     pub offset: usize,
@@ -75,13 +78,20 @@ impl Widget for FeedView<'_> {
         } else {
             theme::MUTED
         };
-        let lines = self.family.map(|family| &family.feed);
-        let note = self
+        let call_count = self.family.map_or(0, |family| family.feed.len());
+        let lines: Vec<&FeedLine> = self
             .family
-            .is_some_and(|family| family.truncated)
-            .then_some(" older activity not loaded ");
-        let subagents = lines.map_or_else(Vec::new, |lines| subagents(lines, self.context.now));
-        title_rule(self.context.glyphs, note, &subagents, rule_style, width)
+            .into_iter()
+            .flat_map(|family| self.outside.shown_lines(&family.feed))
+            .map(|(_, line)| line)
+            .collect();
+        let hidden_count = call_count - lines.len();
+        let notes = TitleNotes {
+            truncated: self.family.is_some_and(|family| family.truncated),
+            hidden_edits: self.outside.hidden.then_some(hidden_count),
+        };
+        let subagents = subagents(lines.iter().copied(), self.context.now);
+        title_rule(self.context.glyphs, notes, &subagents, rule_style, width)
             .render(Rect { height: 1, ..area }, buf);
 
         let body = Rect {
@@ -89,15 +99,20 @@ impl Widget for FeedView<'_> {
             height: area.height - 1,
             ..area
         };
-        let Some(lines) = lines.filter(|lines| !lines.is_empty()) else {
-            return Line::styled("No activity yet", theme::MUTED).render(body, buf);
-        };
+        if lines.is_empty() {
+            let text = if hidden_count > 0 {
+                "Only outside edits, hidden"
+            } else {
+                "No activity yet"
+            };
+            return Line::styled(text, theme::MUTED).render(body, buf);
+        }
         let first_shown = match self.cursor {
             Some(cursor) => cursor.offset,
             None => lines.len().saturating_sub(usize::from(body.height)),
         };
         let feed_lanes = Lanes::new(subagents.iter().map(|subagent| subagent.rail));
-        let rows = lines.iter().enumerate().skip(first_shown);
+        let rows = lines.iter().copied().enumerate().skip(first_shown);
         for (y, (index, line)) in (body.y..body.bottom()).zip(rows) {
             let row = Rect {
                 y,
@@ -108,8 +123,8 @@ impl Widget for FeedView<'_> {
             let caller = subagents
                 .iter()
                 .find(|subagent| line.subagent.as_deref() == Some(subagent.id));
-            let labelled_above = lines
-                .range(first_shown..index)
+            let labelled_above = lines[first_shown..index]
+                .iter()
                 .any(|above| above.subagent == line.subagent);
 
             let shown = ShownLine {
@@ -123,6 +138,10 @@ impl Widget for FeedView<'_> {
                 label: caller
                     .filter(|_| !labelled_above)
                     .map(|subagent| subagent.label.as_str()),
+                mark: self
+                    .outside
+                    .marks(line)
+                    .then(|| format!("{} ", self.context.glyphs.outside)),
                 reason: reason(&line.outcome).map(|reason| format!(": {reason}")),
             };
             shown.render(row, buf);
@@ -143,6 +162,8 @@ struct ShownLine<'a> {
     gutter: String,
     /// Its subagent's label, on that subagent's first line on screen.
     label: Option<&'a str>,
+    /// An outside edit's glyph, with the space after it.
+    mark: Option<String>,
     /// Its call's reason, with the colon before it.
     reason: Option<String>,
 }
@@ -182,12 +203,21 @@ impl Widget for ShownLine<'_> {
 impl ShownLine<'_> {
     /// The columns the call keeps before the label gets any: all of its reason, when it has one.
     fn kept_call_width(&self) -> usize {
-        self.reason
+        let unmarked_width = self
+            .reason
             .as_deref()
             .map_or(LABELLED_CALL_WIDTH, |reason| {
                 let more_paths_width = self.more_paths().map_or(0, |more_paths| more_paths.len());
                 CALL_PREFIX_WIDTH + MIN_TARGET + more_paths_width + Span::raw(reason).width()
-            })
+            });
+
+        unmarked_width + self.mark_width()
+    }
+
+    fn mark_width(&self) -> usize {
+        self.mark
+            .as_deref()
+            .map_or(0, |mark| Span::raw(mark).width())
     }
 
     /// ` +2`: how many paths the call names beyond the one shown.
@@ -197,8 +227,8 @@ impl ShownLine<'_> {
         (!names_command(self.line) && shown_count > 1).then(|| format!(" +{}", shown_count - 1))
     }
 
-    /// One feed line's call, its target fitted to `width` columns: kind glyph, verb, target and
-    /// reason. A long reason runs past `width`, for the drawing area to cut.
+    /// One feed line's call, its target fitted to `width` columns: kind glyph, verb, outside
+    /// mark, target and reason. A long reason runs past `width`, for the drawing area to cut.
     fn call_line(&self, width: usize) -> Line<'_> {
         let LineContext { root, glyphs, .. } = self.context;
         let style = verb_style(&self.line.outcome);
@@ -210,11 +240,14 @@ impl ShownLine<'_> {
 
         let more_paths = self.more_paths();
         let reason = self.reason.as_deref();
-        let room =
-            width.saturating_sub(CALL_PREFIX_WIDTH + more_paths.as_deref().map_or(0, str::len));
+        let more_paths_width = more_paths.as_deref().map_or(0, str::len);
+        let room = width.saturating_sub(CALL_PREFIX_WIDTH + self.mark_width() + more_paths_width);
         let reason_width = reason.map_or(0, |reason| Span::raw(reason).width());
         let target_width = room.saturating_sub(reason_width).max(MIN_TARGET).min(room);
 
+        if let Some(mark) = self.mark.as_deref() {
+            spans.push(Span::raw(mark));
+        }
         spans.push(Span::raw(fit(
             &target(self.line, root),
             target_width,
@@ -247,20 +280,50 @@ fn age_text(line: &FeedLine, context: LineContext) -> String {
     }
 }
 
-/// `── Activity ───` drawn in `rule_style`, with `note` on its right, then the subagents'
-/// calls, dropped from the right when they do not fit.
+/// What the title rule says about the lines the feed does not show.
+#[derive(Debug, Clone, Copy)]
+struct TitleNotes {
+    /// Whether the family has older activity that was not loaded.
+    truncated: bool,
+    /// How many outside edits are hidden; `None` while they show.
+    hidden_edits: Option<usize>,
+}
+
+/// `── Activity ───` drawn in `rule_style`, with `notes` on its right, then the subagents'
+/// calls. The calls drop from the right when they do not fit, then the older activity's note
+/// makes room for the hidden edits' count.
 fn title_rule(
     glyphs: &Glyphs,
-    note: Option<&'static str>,
+    notes: TitleNotes,
     subagents: &[SubagentCalls],
     rule_style: Style,
     width: usize,
 ) -> Line<'static> {
     let rule = glyphs.border.horizontal_top;
     let title = " Activity ";
-    let note = note.unwrap_or_default();
-    let mut summary = summary_spans(subagents);
-    let fixed_width = 2 + title.len() + note.len() + 2;
+    let title_width = 2 + title.len() + 2;
+    let older_note = if notes.truncated {
+        " older activity not loaded "
+    } else {
+        ""
+    };
+    let hidden_note = notes.hidden_edits.map_or_default(|count| {
+        let edits = if count == 1 { "edit" } else { "edits" };
+        format!(" {count} outside {edits} hidden ")
+    });
+    let both_notes_fit = title_width + older_note.len() + hidden_note.len() <= width;
+    let note = if hidden_note.is_empty() || both_notes_fit {
+        format!("{older_note}{hidden_note}")
+    } else {
+        hidden_note
+    };
+
+    let mut summary = if both_notes_fit {
+        summary_spans(subagents)
+    } else {
+        Vec::new()
+    };
+    let fixed_width = title_width + note.len();
     while !summary.is_empty()
         && fixed_width + summary.iter().map(Span::width).sum::<usize>() + 1 > width
     {
@@ -457,9 +520,12 @@ const ACTIVE_FOR: Duration = Duration::from_secs(60);
 // ponytail: "active" is a 60 s heuristic, as no child-session lifecycle event reaches the
 // store, and like every age it refreshes only when something redraws, since no timer ticks
 // while idle; use a lifecycle event once the adapter reports one.
-fn subagents(feed: &VecDeque<FeedLine>, now: SystemTime) -> Vec<SubagentCalls<'_>> {
+fn subagents<'a>(
+    lines: impl IntoIterator<Item = &'a FeedLine>,
+    now: SystemTime,
+) -> Vec<SubagentCalls<'a>> {
     let mut subagents: Vec<SubagentCalls> = Vec::new();
-    for (index, line) in feed.iter().enumerate() {
+    for (index, line) in lines.into_iter().enumerate() {
         let Some(id) = line.subagent.as_deref() else {
             continue;
         };
@@ -530,6 +596,7 @@ const MIN_TARGET: usize = 16;
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
     use std::path::{Path, PathBuf};
 
     use agent_filetree::theme::{self, GlyphSet};
@@ -542,6 +609,7 @@ mod tests {
         FeedCursor, FeedView, LineContext, Rail, SubagentCalls, last_git_call, subagents, target,
         verb,
     };
+    use crate::app::OutsideFilter;
     use crate::test_fs::{self, ROOT};
     use crate::ui::tests::van_helsing_band;
 
@@ -597,6 +665,7 @@ mod tests {
     fn view(set: GlyphSet, store: &Store) -> FeedView<'_> {
         FeedView {
             family: store.family("ses_a"),
+            outside: OutsideFilter::default(),
             context: LineContext {
                 root: Path::new(ROOT),
                 glyphs: set.glyphs(),
@@ -1350,6 +1419,199 @@ mod tests {
         let line = &store.family("ses_a").unwrap().feed[0];
 
         assert_eq!(target(line, &Path::new(ROOT).join("crates")), "a.rs");
+    }
+
+    /// Paths outside the project, as an `OutsideFilter` holds them.
+    fn outside_files() -> BTreeSet<PathBuf> {
+        ["/home/me/.config/tool/config.toml", "/tmp/notes.md"]
+            .map(PathBuf::from)
+            .into()
+    }
+
+    /// An edit of `path`, `secs` before the tests' `now`.
+    fn edit_of(path: &str, secs: u64) -> Activity {
+        Activity {
+            write_kind: Some(WriteKind::Modified),
+            paths: at(path),
+            at: ago(secs),
+            ..call(path, Kind::Write, Phase::Succeeded)
+        }
+    }
+
+    /// Two edits in the project, around three outside it: one succeeded, one denied and one that
+    /// also edits a project file.
+    fn edits_in_and_out() -> Store {
+        folded(&[
+            edit_of("src/app.rs", 300),
+            edit_of("/home/me/.config/tool/config.toml", 240),
+            Activity {
+                phase: Phase::Denied,
+                reason: Some("guarded path".into()),
+                ..edit_of("/tmp/notes.md", 180)
+            },
+            Activity {
+                paths: [at("src/lib.rs"), at("/tmp/notes.md")].concat(),
+                ..edit_of("patch", 120)
+            },
+            edit_of("src/ui.rs", 60),
+        ])
+    }
+
+    fn draw_outside(
+        set: GlyphSet,
+        store: &Store,
+        hidden: bool,
+        size: (u16, u16),
+    ) -> Terminal<TestBackend> {
+        let files = outside_files();
+        let outside = OutsideFilter {
+            files: Some(&files),
+            hidden,
+        };
+
+        draw_view(
+            FeedView {
+                outside,
+                ..view(set, store)
+            },
+            size,
+        )
+    }
+
+    #[test]
+    fn draws_marked_outside_edits() {
+        let terminal = draw_outside(GlyphSet::Plain, &edits_in_and_out(), false, (64, 6));
+
+        insta::assert_snapshot!(terminal.backend());
+    }
+
+    #[test]
+    fn draws_hidden_outside_edits() {
+        for width in [64, 40] {
+            let terminal = draw_outside(GlyphSet::Plain, &edits_in_and_out(), true, (width, 6));
+
+            insta::assert_snapshot!(
+                format!("hidden_outside_edits_at_{width}"),
+                terminal.backend()
+            );
+        }
+    }
+
+    #[test]
+    fn every_glyph_set_marks_an_outside_edit_before_its_path() {
+        let store = folded(&[edit_of("/tmp/notes.md", 60)]);
+
+        for (set, mark) in [
+            (GlyphSet::Nerd, "\u{f08e}"),
+            (GlyphSet::Plain, "\u{2197}"),
+            (GlyphSet::Text, "!"),
+        ] {
+            let terminal = draw_outside(set, &store, false, (64, 2));
+
+            let text = terminal.backend().to_string();
+            assert!(text.contains(&format!("{mark} /tmp/notes.md")), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_denied_outside_edits_mark_is_plain_and_its_kind_glyph_red() {
+        let store = folded(&[Activity {
+            phase: Phase::Denied,
+            ..edit_of("/tmp/notes.md", 60)
+        }]);
+
+        let terminal = draw_outside(GlyphSet::Text, &store, false, (64, 2));
+
+        let buffer = terminal.backend().buffer();
+        assert_eq!(Some(buffer[(4, 1)].fg), theme::ERROR.fg);
+        assert_eq!(buffer[(16, 1)].symbol(), GlyphSet::Text.glyphs().outside);
+        assert_eq!(buffer[(16, 1)].fg, Color::Reset);
+    }
+
+    #[test]
+    fn a_marks_cells_come_out_of_its_targets_room() {
+        let long = "/home/me/.config/tool/config.toml";
+        let edit = Activity {
+            agent_id: Some("a1".into()),
+            agent_type: Some("general-purpose".into()),
+            ..edit_of(long, 600)
+        };
+
+        let terminal = draw_outside(GlyphSet::Text, &folded(&[edit]), false, (42, 2));
+
+        let text = terminal.backend().to_string();
+        assert!(
+            text.contains("edited    ! ~ig.toml  general-purp"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_feed_of_only_hidden_edits_says_so() {
+        let store = folded(&[edit_of("/tmp/notes.md", 60)]);
+
+        let terminal = draw_outside(GlyphSet::Text, &store, true, (64, 2));
+
+        let text = terminal.backend().to_string();
+        assert!(text.contains("1 outside edit hidden"), "{text}");
+        assert!(text.contains("Only outside edits, hidden"), "{text}");
+    }
+
+    #[test]
+    fn hiding_with_nothing_to_hide_counts_zero() {
+        let store = folded(&[edit_of("src/app.rs", 60)]);
+
+        let terminal = draw_outside(GlyphSet::Text, &store, true, (64, 2));
+
+        let text = terminal.backend().to_string();
+        assert!(text.contains("0 outside edits hidden"), "{text}");
+    }
+
+    #[test]
+    fn a_narrow_title_drops_the_subagents_then_the_older_note_and_keeps_the_hidden_count() {
+        let mut calls = reads_by("ses_explore", Some("explore"), 3, ago(5));
+        calls.push(edit_of("/tmp/notes.md", 60));
+        let mut store = folded(&calls);
+        store.mark_truncated("ses_a");
+        let shown = |width| {
+            let terminal = draw_outside(GlyphSet::Text, &store, true, (width, 2));
+            let title = terminal.backend().to_string();
+            [
+                "explore 3",
+                "older activity not loaded",
+                "1 outside edit hidden",
+            ]
+            .map(|part| title.lines().next().unwrap().contains(part))
+        };
+
+        assert_eq!(shown(90), [true, true, true]);
+        assert_eq!(shown(66), [false, true, true]);
+        assert_eq!(shown(60), [false, false, true]);
+        assert_eq!(shown(40), [false, false, true]);
+    }
+
+    #[test]
+    fn hidden_edits_leave_the_subagents_rails_and_counts() {
+        let hidden = Activity {
+            session_id: "ses_child".into(),
+            agent_type: Some("explore".into()),
+            ..edit_of("/tmp/notes.md", 5)
+        };
+        let calls = [
+            hidden,
+            opencode_read("ses_a", "a.rs", 600),
+            Activity {
+                agent_type: Some("explore".into()),
+                ..opencode_read("ses_child", "b.rs", 5)
+            },
+        ];
+
+        let terminal = draw_outside(GlyphSet::Text, &folded(&calls), true, (64, 3));
+
+        let text = terminal.backend().to_string();
+        assert!(text.contains("explore 1"), "{text}");
+        let buffer = terminal.backend().buffer();
+        assert_eq!([1, 2].map(|y| buffer[(4, y)].symbol()), [" ", ","]);
     }
 
     #[test]

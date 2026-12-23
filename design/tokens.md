@@ -53,12 +53,12 @@ terminal's default text colour.
 ## Glyphs
 
 The `Glyphs` struct holds every glyph a view draws, such as file-type icons, folders,
-links, the lock, guides, the feed's rails, the branch row's arrows, each badge, each
-activity kind and each state of the title row's toggles. Its `Toggles` struct holds the
-toggles' glyphs, with a `Switch` pairing the on and off glyphs of each toggle that has
-them; an off glyph takes `MUTED`. Three sets fill it: `NERD` for Nerd Font icons, `PLAIN`
-for Unicode symbols, and `TEXT` for ASCII. `GlyphSet::detect` picks one from the
-terminal's environment.
+links, the lock, the feed's outside glyph (`outside`), guides, the feed's rails, the
+branch row's arrows, each badge, each activity kind and each state of the title row's
+toggles. Its `Toggles` struct holds the toggles' glyphs, with a `Switch` pairing the on
+and off glyphs of each toggle that has them; an off glyph takes `MUTED`. Three sets fill
+it: `NERD` for Nerd Font icons, `PLAIN` for Unicode symbols, and `TEXT` for ASCII.
+`GlyphSet::detect` picks one from the terminal's environment.
 
 ## Pending
 

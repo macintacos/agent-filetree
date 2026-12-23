@@ -6,6 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use agent_filetree::follow::{Followed, SessionIds, Target};
 use agent_filetree::tree::{DirEntry, EntryKind, Fs, GitStatus, ScanDone, SortOrder, Totals, Tree};
 use agent_filetree_core::{Activity, Agent, Kind, Phase};
 
@@ -116,6 +117,18 @@ pub fn activity(call_id: &str, kind: Kind, phase: Phase) -> Activity {
         at: 0,
     }
 }
+
+/// The event that shows root session `id`, running in `directory`.
+pub fn shows(id: &str, directory: impl Into<PathBuf>) -> Followed {
+    Followed::Target(Target {
+        directory: directory.into(),
+        session: Some(SessionIds {
+            id: id.into(),
+            root: id.into(),
+        }),
+    })
+}
+
 const MINUTE: u64 = 60;
 const HOUR: u64 = 60 * MINUTE;
 const DAY: u64 = 24 * HOUR;

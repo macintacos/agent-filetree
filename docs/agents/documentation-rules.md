@@ -186,6 +186,7 @@ and a path is reported under the first entry it matches. It gates:
   `crates/agent-filetree/src/ui/inspect.rs`, `crates/agent-filetree/src/ui/lanes.rs`,
   `crates/agent-filetree/src/ui/cursor_row.rs`, `crates/agent-filetree/src/theme.rs`,
   `crates/core/src/store.rs`
+- the title row, the branch row and the footer: `crates/agent-filetree/src/ui.rs`
 - the preview's diff, which pager draws it, its timeout, what of its output shows, and the
   notices the preview draws for it: `crates/agent-filetree/src/preview/pager.rs`,
   `crates/agent-filetree/src/preview/ansi.rs`,

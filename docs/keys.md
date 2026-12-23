@@ -29,6 +29,7 @@ the action's name, which is its key under `[keymap]`.
 | `l`, `<CR>` | expand, or preview the file | `open` |
 | `-` | root one folder up | `navigate_up` |
 | `zi` | jump to a recent folder | `jump` |
+| `go` | jump to a file edited outside | `jump_outside` |
 | `e` | edit in a split below | `edit` |
 | `t` | shell in a split below | `shell` |
 | `gx` | open with the default app | `default_app` |
@@ -98,6 +99,7 @@ the action's name, which is its key under `[keymap]`.
 | `<C-w>-` | shrink the feed | `feed_shorter` |
 | `<C-w>j` | enter or leave the feed | `enter_feed` |
 | `<Space>` | in the feed: a call, its diff | `inspect` |
+| `O` | in the feed: hide outside edits | `hide_outside` |
 
 ## General
 
@@ -229,21 +231,28 @@ action you unbound shows `unbound` in place of its keys, and still runs.
 A row that is grey throughout can't run now, so `<CR>` does nothing on it:
 
 - `<C-r>` and `<C-f>` work only while you type a `/` or `g/` query.
-- The feed's `<Space>`, which opens inspect, runs only when you open the palette while the
-  feed holds the keys.
+- The feed's `<Space>`, which opens inspect, and `O`, which hides outside edits, run only
+  when you open the palette while the feed holds the keys.
 
 ## Jump picker
 
-`zi` opens the jump picker, a palette over everything between the branch row and the
-footer: a filter line, then one row per recent folder. The filter line always has the
-keys:
+The jump picker is a palette over everything between the branch row and the footer: a
+filter line, then one row per place to jump to. Two keys open it:
 
-- Type to keep only the folders whose path, with `~` for your home folder, contains the
-  text. Every letter is text, `j`, `k` and `q` included. The filter ignores case unless
-  you type a capital letter, and each change puts the cursor back on the first match.
+- `zi` lists recent folders, with `~` for your home folder.
+- `go` lists the files the agent's edits wrote
+  [outside the project](config.md#edits-outside-the-project), newest first, by their
+  absolute paths with symlinks resolved.
+
+The filter line always has the keys:
+
+- Type to keep only the rows whose path contains the text. Every letter is text, `j`, `k`
+  and `q` included. The filter ignores case unless you type a capital letter, and each
+  change puts the cursor back on the first match.
 - `<Down>` and `<Up>`, or `<C-n>` and `<C-p>`, move the cursor a row. A Move action's
   single key works too when it types no character, such as `<C-d>`.
-- `<CR>` closes the picker and roots the tree at the folder under the cursor.
+- `<CR>` closes the picker and roots the tree at the folder under the cursor. On a file,
+  it roots the tree at the file's folder, with the tree's cursor on the file.
 - `<BS>` deletes a character, and on an empty filter closes the picker.
 - `<Esc>` or `<C-c>` clears the filter. On an empty filter it closes the picker without
   jumping.
@@ -260,11 +269,23 @@ or the companion didn't load them all. While the feed holds the keys, after `<C-
   `<C-y>` scroll inspect instead.
 - `<Space>` opens inspect, a view of the line's call, and closes it again. Outside the
   feed, `<Space>` is Quick Look.
+- `O` hides the lines of edits that name only files outside the project, or shows them
+  again.
 - `l` or `<CR>` reveals the line's first file or folder in the tree.
 - `h`, `<Esc>`, `<Tab>`, `<C-w>w`, `<C-w>j`, `q`, `<C-c>` or `<C-x>d` hands the keys back
   to the tree, rather than quitting. While inspect is open, `<Esc>` only closes inspect.
 
 Every other key works as usual.
+
+An outside edit is an edit to a file
+[outside the project](config.md#edits-outside-the-project). Its line shows a glyph before
+the path, whether the edit succeeded, failed, was denied or still runs. The glyph is a
+Nerd Font's external-link icon, or `!` when your locale isn't UTF-8 or `TERM` is `dumb` or
+`linux`. A shell command's line never shows it.
+
+While `O` hides lines, the feed's title rule counts them, such as
+`2 outside edits hidden`. An edit that also names a file in the project stays on screen.
+The hiding applies to every session until you press `O` again or quit the companion.
 
 Inspect opens where the preview goes, even when the preview is hidden, and follows the
 feed's cursor. It shows the call's tool, its first four paths, its commands, its commit,

@@ -456,8 +456,12 @@ fn hung_up(terminal: impl AsFd) -> bool {
 #[cfg(test)]
 mod tests {
     use std::assert_matches;
+    use std::mem::DropGuard;
     use std::path::PathBuf;
+    use std::process::Command;
     use std::sync::Arc;
+    use std::thread;
+    use std::time::{Duration, Instant};
 
     use agent_filetree::preview::{Content, Outcome, PreviewDone, PreviewKind};
     use agent_filetree::search::Found;
@@ -465,14 +469,19 @@ mod tests {
     use agent_filetree::tree::ScanDone;
     use crossterm::event::{Event, KeyCode, KeyEvent};
     use nix::pty::openpty;
+    use nix::unistd::Pid;
     use tokio::sync::mpsc;
     use tokio::task::JoinSet;
+    use tokio::time::timeout;
 
     use agent_filetree::opencode::ContextJob;
     use agent_filetree_core::Agent;
     use tokio::sync::watch;
 
-    use super::{ContextSinks, forward, hung_up, next_events, spawn_scan_results};
+    use super::{
+        ContextSinks, PARENT_POLL, forward, hung_up, next_events, spawn_parent_watch,
+        spawn_scan_results,
+    };
     use crate::app::AppEvent;
 
     struct Rig {
@@ -628,6 +637,29 @@ mod tests {
         assert!(producers.join_next().await.unwrap().is_ok());
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn reports_a_dead_parent_within_one_poll() {
+        let child = Command::new("sleep").arg("30").spawn().unwrap();
+        let mut parent = DropGuard::new(child, |mut child| {
+            let _ = child.kill();
+            let _ = child.wait();
+        });
+        let pid = Pid::from_raw(i32::try_from(parent.id()).unwrap());
+        let (events_tx, mut events) = mpsc::channel(4);
+        let mut producers = JoinSet::new();
+        spawn_parent_watch(&mut producers, pid, events_tx);
+
+        // Ends midway between two polls, so the next one falls clear of the deadline below.
+        let while_alive = timeout(PARENT_POLL * 5 / 2, events.recv()).await;
+        assert!(while_alive.is_err(), "{while_alive:?}");
+
+        parent.kill().unwrap();
+        parent.wait().unwrap();
+
+        let once_dead = timeout(PARENT_POLL, events.recv()).await;
+        assert_matches!(once_dead, Ok(Some(AppEvent::ParentExited)));
+    }
+
     #[test]
     fn a_pty_hangs_up_once_its_terminal_end_closes() {
         let pty = openpty(None, None).unwrap();
@@ -635,6 +667,11 @@ mod tests {
 
         drop(pty.master);
 
-        assert!(hung_up(&pty.slave));
+        // A child another test spawned meanwhile may hold a copy of the master until it exits.
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !hung_up(&pty.slave) {
+            assert!(Instant::now() < deadline, "the terminal never hung up");
+            thread::sleep(Duration::from_millis(10));
+        }
     }
 }

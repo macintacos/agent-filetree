@@ -1,27 +1,45 @@
-//! The `zi` palette's rows: the recent folders its filter finds, or why there are none.
+//! The jump picker's rows: the recent folders (`zi`) or outside files (`go`) its filter finds, or
+//! why there are none.
 
 use std::ffi::OsStr;
 
 use agent_filetree::theme::{self, Glyphs};
 use ratatui::layout::Rect;
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
-use crate::app::{App, Jump};
+use crate::app::{App, Jump, Offer};
 use crate::ui::palette::{self, Palette, Row};
 use crate::ui::printable;
 use crate::ui::search::PromptLine;
 
-/// The `zi` palette over `area`: the filter, then the matching folders from `jump`'s offset on.
+/// The jump picker over `area`: the filter, then the matching places from `jump`'s offset on.
 pub(super) fn palette<'a>(app: &'a App, jump: &'a Jump, area: Rect) -> Palette<'a> {
     let glyphs = app.glyphs();
+    let (sigil, status) = match jump.offer() {
+        Offer::Ranking | Offer::RecentFolders(_) => ("zi ", "recent folders"),
+        Offer::OutsideFiles(_) => ("go ", "edited outside"),
+    };
     let rows: Vec<Row> = jump
         .matching()
         .skip(jump.offset())
         .take(palette::list_height(area))
-        .map(|folder| {
-            let label = printable(OsStr::new(&folder.label));
+        .map(|place| {
+            let label = printable(OsStr::new(&place.label));
+            let (icon, style) = match jump.offer() {
+                Offer::Ranking | Offer::RecentFolders(_) => (glyphs.folder_closed, theme::FOLDER),
+                Offer::OutsideFiles(_) => {
+                    let name = printable(place.path.file_name().unwrap_or_default());
+                    (glyphs.file_icon(&name), Style::new())
+                }
+            };
             Row {
-                line: row_line(glyphs, &label, usize::from(area.width)),
+                line: row_line(
+                    &Span::styled(icon, style),
+                    &label,
+                    glyphs.ellipsis,
+                    usize::from(area.width),
+                ),
                 label: Span::raw(""),
             }
         })
@@ -29,9 +47,9 @@ pub(super) fn palette<'a>(app: &'a App, jump: &'a Jump, area: Rect) -> Palette<'
 
     Palette {
         filter: PromptLine {
-            sigil: "zi ",
+            sigil,
             prompt: jump.filter(),
-            status: vec![Span::styled("recent folders", theme::MUTED)],
+            status: vec![Span::styled(status, theme::MUTED)],
         },
         notice: rows.is_empty().then(|| notice(glyphs, jump)),
         cursor: jump.cursor().checked_sub(jump.offset()),
@@ -40,30 +58,32 @@ pub(super) fn palette<'a>(app: &'a App, jump: &'a Jump, area: Rect) -> Palette<'
     }
 }
 
-/// Why no folder shows.
+/// Why no place shows.
 fn notice(glyphs: &Glyphs, jump: &Jump) -> Line<'static> {
-    let text = match jump.folders() {
-        None => format!("ranking{}", glyphs.ellipsis),
-        Some([]) => "no recent folders".to_owned(),
-        Some(_) => "no matches".to_owned(),
+    let text = match jump.offer() {
+        Offer::Ranking => format!("ranking{}", glyphs.ellipsis),
+        Offer::RecentFolders(places) if places.is_empty() => "no recent folders".to_owned(),
+        Offer::OutsideFiles(places) if places.is_empty() => "no files edited outside".to_owned(),
+        Offer::RecentFolders(_) | Offer::OutsideFiles(_) => "no matches".to_owned(),
     };
 
     Line::styled(text, theme::MUTED)
 }
 
-/// ` <glyph> <parent/><name>` in at most `width` columns, the label cut from the left behind
-/// the ellipsis when it does not fit so the folder's name stays.
-fn row_line(glyphs: &Glyphs, label: &str, width: usize) -> Line<'static> {
-    let prefix = format!(" {} ", glyphs.folder_closed);
+/// ` <icon> <parent/><name>` in at most `width` columns, the name in the icon's style, and the
+/// label cut from the left behind `ellipsis` when it does not fit so the name stays.
+fn row_line(icon: &Span, label: &str, ellipsis: &str, width: usize) -> Line<'static> {
+    let style = icon.style;
+    let prefix = format!(" {} ", icon.content);
     let room = width.saturating_sub(Span::raw(&prefix).width());
-    let label = fit(label, room, glyphs.ellipsis);
+    let label = fit(label, room, ellipsis);
     let name_start = label.rfind('/').map_or(0, |i| i + 1);
     let (parent, name) = label.split_at(name_start);
 
     Line::from(vec![
-        Span::styled(prefix, theme::FOLDER),
+        Span::styled(prefix, style),
         Span::styled(parent.to_owned(), theme::MUTED),
-        Span::styled(name.to_owned(), theme::FOLDER),
+        Span::styled(name.to_owned(), style),
     ])
 }
 
@@ -86,14 +106,19 @@ pub(super) fn fit(label: &str, room: usize, ellipsis: &str) -> String {
 mod tests {
     use std::path::PathBuf;
 
-    use agent_filetree::recent::{Ranking, RecentFolder};
+    use agent_filetree::follow::Followed;
+    use agent_filetree::recent::{Place, Ranking};
+    use agent_filetree::theme::GlyphSet;
+    use agent_filetree_core::{Activity, Kind, Phase};
     use ratatui::Terminal;
     use ratatui::backend::{Backend, TestBackend};
 
     use super::*;
     use crate::app::{AppEvent, flow_for_event};
     use crate::test_fs;
-    use crate::ui::tests::{band_rows, press, render_sized, typed, van_helsing_band};
+    use crate::ui::tests::{
+        app_with_glyphs, band_rows, press, render_sized, typed, van_helsing_band,
+    };
 
     const LABELS: [&str; 3] = ["~/code/agent-filetree", "~/code/rex", "/tmp/scratch"];
 
@@ -102,7 +127,7 @@ mod tests {
         let mut app = typed("zi");
         let folders = labels
             .iter()
-            .map(|label| RecentFolder {
+            .map(|label| Place {
                 path: PathBuf::from(label.replace('~', "/home")),
                 label: (*label).to_owned(),
             })
@@ -151,6 +176,62 @@ mod tests {
     #[test]
     fn says_when_there_is_nothing_to_offer() {
         insta::assert_snapshot!("no_folders", draw_frame(&[], 0, 60, 12).backend());
+    }
+
+    /// The app after `keys`, following a session whose agent wrote `paths` in order.
+    fn wrote_outside(paths: &[&str], glyphs: GlyphSet, keys: &str) -> App {
+        let mut app = app_with_glyphs(test_fs::fixture(), glyphs, "");
+        let writes = paths
+            .iter()
+            .zip(1..)
+            .map(|(path, at)| Activity {
+                paths: vec![PathBuf::from(path)],
+                at,
+                ..test_fs::activity(path, Kind::Write, Phase::Succeeded)
+            })
+            .collect();
+        for followed in [
+            test_fs::shows("ses_a", test_fs::ROOT),
+            Followed::Activity(writes),
+        ] {
+            flow_for_event(
+                &mut app,
+                AppEvent::Followed(followed),
+                &test_fs::fixture_fs(),
+            );
+        }
+
+        press(&mut app, keys);
+        app
+    }
+
+    #[test]
+    fn draws_the_files_edited_outside() {
+        let paths = ["/Users/me/.config/tool/config.toml", "/tmp/notes.md"];
+
+        let mut app = wrote_outside(&paths, GlyphSet::Plain, "go");
+
+        insta::assert_snapshot!("outside_files", render_sized(&mut app, 60, 12).backend());
+    }
+
+    #[test]
+    fn says_when_no_file_was_edited_outside() {
+        let mut app = wrote_outside(&[], GlyphSet::Plain, "go");
+
+        insta::assert_snapshot!("no_outside_files", render_sized(&mut app, 60, 12).backend());
+    }
+
+    #[test]
+    fn an_outside_file_takes_its_own_types_icon() {
+        let app = wrote_outside(&["/tmp/main.rs"], GlyphSet::Nerd, "go");
+
+        let palette = palette(&app, app.jump().unwrap(), Rect::new(0, 0, 60, 10));
+
+        let icon = app.glyphs().file_icon("main.rs");
+        assert_eq!(
+            palette.rows[0].line.to_string(),
+            format!(" {icon} /tmp/main.rs")
+        );
     }
 
     #[test]

@@ -16,6 +16,7 @@ mod loader;
 mod marks;
 mod mouse;
 mod navigate;
+mod outside;
 mod palette;
 mod preview;
 mod prompt;
@@ -31,9 +32,10 @@ pub use git::RepoView;
 pub use grep::Grep;
 pub use help::{Entry, Help};
 pub use inspect::{DiffBody, InspectDiff};
-pub use jump::Jump;
+pub use jump::{Jump, Offer};
 pub use marks::{MAX_MARKS, Marks};
 pub use mouse::flow_for_mouse;
+pub use outside::OutsideFilter;
 pub use preview::Region;
 pub use prompt::{Prompt, Query};
 pub use search::Search;
@@ -122,6 +124,7 @@ pub struct App {
     sections: Sections,
     launch: Option<Launch>,
     store: agent_filetree_core::Store,
+    outside: outside::OutsideWrites,
     connection: Option<ConnectionState>,
     session: Option<Focused>,
     git_requested: bool,
@@ -181,6 +184,7 @@ impl App {
             sections,
             launch: None,
             store: agent_filetree_core::Store::default(),
+            outside: outside::OutsideWrites::default(),
             connection: None,
             session: None,
             git_requested: true,
@@ -271,7 +275,7 @@ impl App {
         self.help.is_some()
     }
 
-    /// Whether the `?`, `g/` or `zi` palette is open.
+    /// Whether the `?` palette, the `g/` palette or the jump picker is open.
     pub fn is_palette_open(&self) -> bool {
         self.is_help_open() || self.grep.is_active() || self.jump.is_some()
     }
@@ -398,8 +402,10 @@ impl App {
 
     /// Lists again each changed folder whose listing shows — every shown folder after a rescan —
     /// and redraws when a listing changed, keeping the cursor on its node or, if that went, its
-    /// nearest visible ancestor; any change, a rescan or a git signal asks for a git read.
+    /// nearest visible ancestor. A git signal, a named folder or a changed listing asks for a git
+    /// read.
     fn apply_changes(&mut self, changes: Changes, fs: &impl Fs) -> Flow {
+        let names_folder = !changes.folders.is_empty();
         let folders = if changes.rescan {
             self.tree.shown_folders()
         } else {
@@ -420,7 +426,7 @@ impl App {
             }
         }
 
-        if changes.git || changes.rescan || !folders.is_empty() {
+        if changes.git || names_folder || relisted {
             self.request_git();
         }
         if !relisted {
@@ -452,6 +458,8 @@ pub enum Notice {
     GuardFailed(GuardError),
     /// Auto-collapse was turned on (`true`) or off.
     AutoCollapse(bool),
+    /// The shown family wrote its first file outside its project.
+    WroteOutside,
 }
 
 /// What the loop hears besides terminal input.
@@ -724,6 +732,9 @@ mod tests {
         if app.is_feed_active() {
             out.push_str(" feed-active");
         }
+        if app.outside_filter().hidden {
+            out.push_str(" outside=hidden");
+        }
         if !app.are_details_shown() {
             out.push_str(" details=hidden");
         }
@@ -977,6 +988,12 @@ mod tests {
             "jump",
             "",
             "zi",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 jump",
+        ),
+        (
+            "jump_outside",
+            "",
+            "go",
             "Redraw agent-filetree cursor=0 .git offset=0 rows=17 jump",
         ),
         (
@@ -1251,6 +1268,12 @@ mod tests {
             "Continue agent-filetree cursor=0 .git offset=0 rows=17 feed-active",
         ),
         (
+            "hide_outside",
+            "<C-w>j",
+            "O",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 feed-active outside=hidden",
+        ),
+        (
             "send_context",
             "",
             "a",
@@ -1306,7 +1329,14 @@ mod tests {
             let in_prompt = app.search().prompt().is_open() || app.grep().prompt().is_open();
             if in_prompt
                 || keys.starts_with(|c: char| c.is_ascii_digit())
-                || ["help", "search_regex", "search_folder", "inspect"].contains(&name)
+                || [
+                    "help",
+                    "search_regex",
+                    "search_folder",
+                    "inspect",
+                    "hide_outside",
+                ]
+                .contains(&name)
             {
                 continue;
             }
@@ -1610,11 +1640,33 @@ mod tests {
             ..Changes::default()
         });
 
-        for event in [git, changed(&[ROOT])] {
+        let rescan_and_folder = AppEvent::Changed(Changes {
+            folders: [PathBuf::from(ROOT)].into(),
+            rescan: true,
+            ..Changes::default()
+        });
+
+        for event in [git, changed(&[ROOT]), rescan_and_folder] {
             flow_for_event(&mut app, event, &fs);
 
             assert_eq!(app.take_git_request(), Some(PathBuf::from(ROOT)));
         }
+    }
+
+    #[test]
+    fn a_periodic_rescan_that_finds_nothing_neither_redraws_nor_asks_for_git() {
+        let fs = test_fs::fixture_fs();
+        let (mut app, _) = crates_app(&fs);
+        app.take_git_request();
+        let rescan = AppEvent::Changed(Changes {
+            rescan: true,
+            ..Changes::default()
+        });
+
+        let flow = flow_for_event(&mut app, rescan, &fs);
+
+        assert_eq!(flow, Flow::Continue);
+        assert_eq!(app.take_git_request(), None);
     }
 
     #[test]
@@ -1688,6 +1740,7 @@ mod tests {
         let (mut app, crates) = crates_app(&fs);
         add(&mut fs, ROOT, test_fs::file("new-root.txt", 1, 1));
         add(&mut fs, &crates, test_fs::file("new-crate.txt", 1, 1));
+        app.take_git_request();
 
         let rescan = AppEvent::Changed(Changes {
             rescan: true,
@@ -1698,6 +1751,7 @@ mod tests {
         let rows = shown(&app);
         assert!(rows.contains(&Path::new(ROOT).join("new-root.txt")));
         assert!(rows.contains(&Path::new(&crates).join("new-crate.txt")));
+        assert_eq!(app.take_git_request(), Some(PathBuf::from(ROOT)));
     }
 
     #[test]

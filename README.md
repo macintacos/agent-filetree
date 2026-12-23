@@ -23,6 +23,8 @@ Claude Code sessions; Claude Code needs its plugin.
   call's commands, paths, commit, full failure reason, start time and duration in the
   preview's place. Below those details is the current git diff of the call's first file or
   folder. `<C-d>`, `<C-u>`, `<C-e>`, `<C-y>` or the wheel scrolls both.
+- Shows a glyph in the feed on the agent's edits outside the project, where `O` hides
+  them, counts the files they wrote, and lists those files with `go`.
 - Shows each file's git status, and a row for the current branch that ends with the
   agent's last git call, `gh` included, such as `committed 16m ago`.
 - Searches file names and file contents. In the tree, the part of a name that matches
@@ -269,6 +271,7 @@ does, and the action's name, which you use to remap it.
 | `l`, `<CR>` | expand, or preview the file | `open` |
 | `-` | root one folder up | `navigate_up` |
 | `zi` | jump to a recent folder | `jump` |
+| `go` | jump to a file edited outside | `jump_outside` |
 | `e` | edit in a split below | `edit` |
 | `t` | shell in a split below | `shell` |
 | `gx` | open with the default app | `default_app` |
@@ -338,6 +341,7 @@ does, and the action's name, which you use to remap it.
 | `<C-w>-` | shrink the feed | `feed_shorter` |
 | `<C-w>j` | enter or leave the feed | `enter_feed` |
 | `<Space>` | in the feed: a call, its diff | `inspect` |
+| `O` | in the feed: hide outside edits | `hide_outside` |
 
 ### General
 
@@ -348,8 +352,8 @@ does, and the action's name, which you use to remap it.
 
 In the companion, the `?` palette lists these keys, `/` filters them, and `<CR>` runs the
 one under the cursor. [docs/keys.md](docs/keys.md) adds the keys outside these tables:
-counts, the search prompt, the `?`, `g/` and `zi` palettes, the feed and the mouse.
-[Key actions](docs/config.md#key-actions) shows how to remap them.
+counts, the search prompt, the `?` and `g/` palettes, the jump picker, the feed and the
+mouse. [Key actions](docs/config.md#key-actions) shows how to remap them.
 
 A click on a toggle in the title row does the same as its key: `on`, `og` or `om` for
 sort, `zR` or `zM` for folds, `zA` for auto-collapse, `P` for the preview, `F` for the

@@ -42,6 +42,11 @@ and draws each frame.
   `guards::toggle` on each `x`, one small file write and rename. Both are rare and small;
   the `ponytail:` note on `submit_guards` names the move to a worker thread if a slow disk
   or git stalls the UI.
+- **Resolving edited paths may run on the loop.** `OutsideWrites::record` resolves each
+  path an edit names, up to 2,000 calls each time a session's history loads, and `follow`
+  looks for a `.git` in each folder above a new session's directory. The `ponytail:` note
+  on `record` names the move into `follow::forward`'s `spawn_blocking` if it ever stalls
+  the UI.
 - **Always restore the terminal.** Every exit path, including errors and panics, calls
   `ratatui::try_restore()` so the user's shell gets its normal mode back. Never
   `restore()`, which panics once the pane is gone.

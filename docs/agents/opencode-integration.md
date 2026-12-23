@@ -113,6 +113,9 @@ them before live events.
   and `glob` output. `shell`'s `input.workdir` is already absolute. Never call
   `location.get()` without a directory header: it returns the server process's own working
   directory.
+- **Fold every path a call names.** Join it with `shell::join_normalized`, which folds `.`
+  and `..` without resolving symlinks. The tree finds a row's badge by exact path, so an
+  unfolded `src/../lib.rs` badges nothing.
 
 ## Plugins
 

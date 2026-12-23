@@ -185,7 +185,8 @@ fn proven_by_exit(segments: &[Segment]) -> Vec<bool> {
 }
 
 /// `path` with `.` and `..` folded lexically, as the shell's own `cd` folds them.
-pub(crate) fn normalize(path: &Path) -> PathBuf {
+#[must_use]
+pub fn normalize(path: &Path) -> PathBuf {
     let mut folded = PathBuf::new();
     for component in path.components() {
         match component {
@@ -198,6 +199,12 @@ pub(crate) fn normalize(path: &Path) -> PathBuf {
     }
 
     folded
+}
+
+/// `path` against `dir`, folded as [`normalize`] folds it. An absolute `path` ignores `dir`.
+#[must_use]
+pub fn join_normalized(dir: &Path, path: &str) -> PathBuf {
+    normalize(&dir.join(path))
 }
 
 #[derive(Debug)]
@@ -595,7 +602,7 @@ fn resolve(dir: Option<&Path>, word: &Word) -> Option<PathBuf> {
     if path.is_absolute() {
         Some(normalize(path))
     } else {
-        dir.map(|dir| normalize(&dir.join(path)))
+        dir.map(|dir| join_normalized(dir, &word.text))
     }
 }
 

@@ -64,6 +64,10 @@ pub const USER_VISIBLE: &[Surface] = &[
         ],
     },
     Surface {
+        name: "the title row, the branch row and the footer",
+        globs: &["crates/agent-filetree/src/ui.rs"],
+    },
+    Surface {
         name: "the preview's diff: which pager draws it, its timeout, what of its output shows, and the notices the preview draws for it",
         globs: &[
             "crates/agent-filetree/src/preview/pager.rs",
