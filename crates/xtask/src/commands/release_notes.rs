@@ -46,7 +46,6 @@ fn check_tag(version: &str, tag: Option<&str>) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Checks that the plugin manifest `manifest` has `version`.
 fn check_plugin(version: &str, manifest: &str) -> anyhow::Result<()> {
     let manifest: Value =
         serde_json::from_str(manifest).with_context(|| format!("parsing {PLUGIN}"))?;
