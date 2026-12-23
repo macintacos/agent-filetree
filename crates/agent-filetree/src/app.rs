@@ -33,7 +33,7 @@ pub use columns::{ColumnChoice, TreeSection};
 pub use feed::{FEED_ONLY, Feed};
 pub use git::RepoView;
 pub use grep::Grep;
-pub use help::{Entry, Help};
+pub use help::{Entry, FooterSection, Help};
 pub use inspect::{DiffBody, InspectDiff};
 pub use jump::{Jump, Offer};
 pub use marks::{MAX_MARKS, Marks};
@@ -97,6 +97,7 @@ pub struct Sections {
     pub editor: agent_filetree::launch::Editor,
     pub shimmer: Shimmer,
     pub auto_collapse: AutoCollapse,
+    pub footer: FooterSection,
 }
 
 /// The state views read.

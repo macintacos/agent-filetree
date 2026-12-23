@@ -49,7 +49,7 @@ use crate::ui::tree_view::TreeView;
 ///   while the root is in a repo (ending with the agent's last git call), the tree (with its git
 ///   columns only in a repo and its badge column while a family shows), the activity feed (the
 ///   shown family's calls, while the feed shows) and the footer: the `/` line while a name search
-///   is active, with the terminal cursor in its open prompt, else the key hint.
+///   is active, with the terminal cursor in its open prompt, else the key hint, if it is on.
 /// - The preview beside or below the tree while it shows, a loaded picture drawn into its body;
 ///   inspect in the preview's place while it is open.
 /// - The `?` palette, the `g/` palette or the jump picker, when open, over everything between the
@@ -117,7 +117,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
             frame.set_cursor_position(cursor);
         }
         frame.render_widget(line, footer);
-    } else {
+    } else if app.is_key_hint_shown() {
         frame.render_widget(Paragraph::new(key_hint(app.keymap())), footer);
     }
 
@@ -1330,12 +1330,30 @@ mod tests {
             ("[keymap]\nhelp = [\"H\"]\n", "H"),
             ("[keymap]\nhelp = []\n", ""),
         ] {
-            let terminal = render(&mut app_with_config(test_fs::fixture(), config));
+            let mut app = app_with_config(test_fs::fixture(), config);
 
-            let screen = terminal.backend().to_string();
-            let footer = screen.lines().last().unwrap();
-            assert_eq!(footer.trim_matches(['"', ' ']), hint, "{config:?}");
+            assert_eq!(footer_text(&mut app), hint, "{config:?}");
         }
+    }
+
+    #[test]
+    fn hints_off_leaves_the_footer_without_the_help_key() {
+        let mut app = app_with_config(test_fs::fixture(), "[footer]\nkey_hint = false\n");
+        assert_eq!(footer_text(&mut app), "");
+
+        press(&mut app, "/");
+        assert_eq!(footer_text(&mut app), "/");
+
+        press(&mut app, "<Esc>?");
+        assert!(app.is_help_open());
+    }
+
+    /// The trimmed footer of `app`, drawn 40 columns wide.
+    fn footer_text(app: &mut App) -> String {
+        let screen = render(app).backend().to_string();
+        let footer = screen.lines().last().unwrap();
+
+        footer.trim_matches(['"', ' ']).to_owned()
     }
 
     #[test]

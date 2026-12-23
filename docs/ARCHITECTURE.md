@@ -465,6 +465,10 @@ share: moving in all three, and returning to the filter line and closing from th
 in `?` and `g/`. Before each redraw, the event loop submits the tree's new scan requests,
 so folders a key or event expands get their sizes and line counts.
 
+`src/app/help.rs` also owns the `[footer]` section: `ui::draw` asks
+`App::is_key_hint_shown`, which reads `key_hint`, whether to draw the help key in the
+footer.
+
 Marks, copying and the mouse: `src/app/marks.rs` holds `Marks`, the marked absolute paths,
 which `App::marks()` exposes to the tree view and the footer. `App::picked_paths()` gives
 the marked paths, or the cursor row's when nothing is marked, to `src/app/context.rs`,

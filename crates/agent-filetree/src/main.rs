@@ -546,6 +546,7 @@ fn load_config(text: &str) -> Result<Sections, toml::de::Error> {
         editor: config.section()?,
         shimmer: config.section()?,
         auto_collapse: config.section()?,
+        footer: config.section()?,
     };
     config.finish()?;
 
@@ -614,6 +615,7 @@ mod tests {
             app::TreeSection::NAME,
             app::Shimmer::NAME,
             app::AutoCollapse::NAME,
+            app::FooterSection::NAME,
             agent_filetree::preview::Preview::NAME,
             agent_filetree::launch::Editor::NAME,
         ];
@@ -625,6 +627,7 @@ mod tests {
         assert_default::<app::TreeSection>(defaults);
         assert_default::<app::Shimmer>(defaults);
         assert_default::<app::AutoCollapse>(defaults);
+        assert_default::<app::FooterSection>(defaults);
         assert_default::<agent_filetree::preview::Preview>(defaults);
         assert_default::<agent_filetree::launch::Editor>(defaults);
     }

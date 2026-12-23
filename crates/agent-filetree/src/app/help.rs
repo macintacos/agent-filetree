@@ -1,13 +1,32 @@
 //! The `?` palette: every key action in one list, which `/` filters and `<CR>` runs from.
 
+use agent_filetree::config::Section;
 use agent_filetree::keymap::{Action, Fired, Keymap, Pending};
 use agent_filetree::tree::Fs;
 use crossterm::event::{KeyCode, KeyEvent};
+use serde::Deserialize;
 
 use super::palette::{List, Pressed};
 use super::prompt::{self, Edit, Prompt};
 use super::view::View;
 use super::{App, FEED_ONLY, Flow, HELP, QUIT, dispatch};
+
+/// `[footer]`: whether the footer shows the help action's first key.
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct FooterSection {
+    pub key_hint: bool,
+}
+
+impl Default for FooterSection {
+    fn default() -> Self {
+        Self { key_hint: true }
+    }
+}
+
+impl Section for FooterSection {
+    const NAME: &'static str = "footer";
+}
 
 /// The open `?` palette: every entry, its filter line, which has focus while the prompt is open,
 /// and the view over the entries that match it.
@@ -183,6 +202,11 @@ impl App {
     /// The open `?` palette.
     pub fn help(&self) -> Option<&Help> {
         self.help.as_ref()
+    }
+
+    /// Whether `[footer] key_hint` lets the footer show the help key.
+    pub fn is_key_hint_shown(&self) -> bool {
+        self.sections.footer.key_hint
     }
 
     /// Records how many entries the palette shows, scrolling so its cursor stays on screen.

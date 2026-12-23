@@ -396,6 +396,8 @@ position = "below"
   folders the agent's activity opened, once it stops touching them.
 - [`auto_collapse.delay_seconds`](docs/config.md#config-keys) (default `10`): the seconds
   after the agent's last call below a folder ends before auto-collapse closes it.
+- [`footer.key_hint`](docs/config.md#config-keys) (default `true`): show `?`, the key that
+  opens the list of keys, in the footer.
 - [`preview.position`](docs/config.md#config-keys) (default `"auto"`): put the preview
   beside the tree or below it.
 - [`preview.diff_groups`](docs/config.md#config-keys) (default `"off"`): list a folder's

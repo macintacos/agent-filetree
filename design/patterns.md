@@ -203,5 +203,7 @@ reversed bar.
 ## Footer
 
 `ui.rs` draws the footer: `?` alone on the left, then marks, the guard count, the outside
-count, the attached context, and notices. The outside count, such as `2 outside`, and the
-first outside write's notice, `wrote outside the project`, take the default text colour.
+count, the attached context, and notices. With `[footer] key_hint` off, the left is blank
+except while a name search is active, when it holds the search line. The outside count,
+such as `2 outside`, and the first outside write's notice, `wrote outside the project`,
+take the default text colour.
