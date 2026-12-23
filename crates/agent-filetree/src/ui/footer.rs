@@ -206,6 +206,9 @@ fn say(notice: Notice) -> Said {
         Notice::HiddenName => trouble("hidden by its name"),
         Notice::NoAgentPane => trouble("no agent pane to go to"),
         Notice::NoAgentFile => news("no agent file here"),
+        Notice::NoRecentFolders => news("no recent folders"),
+        Notice::NoOutsideEdits => news("no edits outside"),
+        Notice::NoNamedLines => news("no lines mentioned yet"),
     }
 }
 
@@ -426,6 +429,9 @@ mod tests {
             (Notice::WroteOutside, news("wrote outside the project")),
             (Notice::NoAgentPane, trouble("no agent pane to go to")),
             (Notice::NoAgentFile, news("no agent file here")),
+            (Notice::NoRecentFolders, news("no recent folders")),
+            (Notice::NoOutsideEdits, news("no edits outside")),
+            (Notice::NoNamedLines, news("no lines mentioned yet")),
         ] {
             let said = say(notice);
 

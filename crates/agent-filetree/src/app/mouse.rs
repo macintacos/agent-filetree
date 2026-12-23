@@ -1547,25 +1547,17 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_tree_ignores_the_mouse_while_the_grep_prompt_or_list_shows() {
+    fn the_tree_ignores_clicks_while_the_grep_prompt_shows_or_a_search_runs() {
         let fs = test_fs::fixture_fs();
-        let t0 = test_fs::now();
-        let events = [
-            mouse(PRESS, NAME, 3, KeyModifiers::NONE),
-            mouse(MouseEventKind::ScrollDown, 2, 2, KeyModifiers::NONE),
-        ];
 
         for keys in ["g/a", "g/a<CR>"] {
-            for event in events {
-                let mut app = mouse_app();
-                feed(&mut app, keys, &fs);
+            let mut app = mouse_app();
+            feed(&mut app, keys, &fs);
 
-                let flow = flow_for_mouse(&mut app, event, &fs, t0);
+            let flow = click_with(&mut app, 3, KeyModifiers::NONE, &fs);
 
-                assert_eq!(flow, Flow::Continue, "{keys}");
-                assert_eq!((app.cursor(), app.offset()), (0, 0), "{keys}");
-                assert_eq!(app.active_region(), Region::Tree, "{keys}");
-            }
+            assert_eq!(flow, Flow::Continue, "{keys}");
+            assert_eq!(app.cursor(), 0, "{keys}");
         }
     }
 }

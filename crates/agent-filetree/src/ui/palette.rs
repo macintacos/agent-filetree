@@ -62,6 +62,29 @@ pub(super) fn areas(area: Rect, gap: u16) -> Areas {
     }
 }
 
+impl Areas {
+    /// These while there is nothing to list: what lies under the filter line stays, but for a
+    /// notice on the row after it.
+    pub(super) fn without_list(self) -> Self {
+        let below = self.filter.bottom();
+        let whole = Rect {
+            height: below - self.whole.y,
+            ..self.whole
+        };
+        let list = Rect {
+            y: below,
+            height: (self.whole.bottom() - below).min(1),
+            ..self.whole
+        };
+
+        Self {
+            whole,
+            list,
+            ..self
+        }
+    }
+}
+
 impl Palette<'_> {
     /// Draws the filter, then the lines and the notice under them.
     pub(super) fn render(self, areas: Areas, buf: &mut Buffer) {
@@ -82,6 +105,7 @@ impl Palette<'_> {
         }
 
         if let (Some(notice), Some(line_area)) = (self.notice, line_areas.next()) {
+            Clear.render(line_area, buf);
             notice.render(line_area, buf);
         }
     }
@@ -89,11 +113,13 @@ impl Palette<'_> {
 
 #[cfg(test)]
 mod tests {
+    use crossterm::event::MouseEventKind;
     use ratatui::backend::Backend;
 
     use super::*;
+    use crate::app::mouse::tests::wheel_at;
     use crate::test_fs;
-    use crate::ui::tests::{SPACING_ON, app_with_config, press, render_sized};
+    use crate::ui::tests::{SPACING_ON, app_with_config, press, render_sized, typed};
 
     #[test]
     fn spacing_puts_a_blank_row_above_and_below_the_filter() {
@@ -105,6 +131,18 @@ mod tests {
         insta::assert_snapshot!(terminal.backend());
         let cursor = terminal.backend_mut().get_cursor_position().unwrap();
         assert_eq!((cursor.x, cursor.y), (5, 2));
+    }
+
+    #[test]
+    fn the_wheel_scrolls_the_tree_that_shows_under_a_filter_line() {
+        for keys in ["g/", "zi"] {
+            let mut app = typed(keys);
+            render_sized(&mut app, 34, 12);
+
+            wheel_at(&mut app, (5, 6), MouseEventKind::ScrollDown);
+
+            assert_eq!(app.offset(), 3, "{keys}");
+        }
     }
 
     #[test]

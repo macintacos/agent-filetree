@@ -317,11 +317,12 @@ does.
 
 ## Content search
 
-`g/` opens a palette over everything between the header and the footer: a query line, then
-the hits under the name of each file. A hit shows its line number and the line, with what
-matched underlined. When the match is too far right to fit, the line starts later, after a
-`…`. The query line's right end shows the same two options as the `/` prompt, then the
-count, such as `7 in 3 files`. The keys start in the query line. There:
+`g/` opens a query line under the header. The tree stays on screen below it until a search
+finds something, then the hits cover it, under the name of each file. A hit shows its line
+number and the line, with what matched underlined. When the match is too far right to fit,
+the line starts later, after a `…`. The query line's right end shows the same two options
+as the `/` prompt, then the count, such as `7 in 3 files`. The keys start in the query
+line. There:
 
 - Type to edit the query. `q` and `?` are text here. Typing doesn't filter the hits of an
   earlier search.
@@ -329,7 +330,8 @@ count, such as `7 in 3 files`. The keys start in the query line. There:
 - `<C-f>` limits the search to the folder under the tree cursor, or lifts the limit.
 - `<CR>` runs the search and moves the keys to its hits. On an invalid regex it does
   nothing, and on an empty query it closes the palette.
-- `<BS>` deletes a character, and on an empty query closes the palette.
+- `<BS>` deletes a character, and on an empty query closes the palette. Deleting the last
+  one also drops the hits, so the tree shows again.
 - `<Esc>` or `<C-c>` clears the query and any hits, and turns the regex and the folder
   limit off. On an empty query it closes the palette.
 
@@ -405,6 +407,10 @@ is in, which loses its start when the pane is narrow. Three keys open it:
 - `gr` lists the lines the agent named in its replies as `file:line`, such as
   `src/main.rs:12`. The newest reply comes first, and each reply keeps its own order.
   [Lines named in replies](#lines-named-in-replies) says which ones it leaves out.
+
+A key with nothing to list opens no picker, and the footer says `no recent folders`,
+`no edits outside` or `no lines mentioned yet`. While `zi` ranks the folders, only its
+filter line shows, over the tree.
 
 The filter line always has the keys:
 

@@ -91,8 +91,12 @@ fn hit_line(app: &App, list: &HitList, hit: &Hit, width: usize) -> Line<'static>
     line
 }
 
-/// The line under the hits: why the query can't run or its search failed, else that the search
-/// still runs, found nothing or stopped at [`LIMIT`].
+fn searching(app: &App) -> String {
+    format!("{} searching", app.glyphs().pending)
+}
+
+/// The line under the hits, or under the query while there are none: why the query can't run or its
+/// search failed, else that the search has more to find, found nothing or stopped at [`LIMIT`].
 fn notice(app: &App) -> Option<Line<'static>> {
     let grep = app.grep();
     if grep.prompt().is_open()
@@ -102,7 +106,8 @@ fn notice(app: &App) -> Option<Line<'static>> {
     }
 
     let text = match grep.list()?.progress() {
-        Progress::Searching(_) => format!("{} searching", app.glyphs().pending),
+        Progress::Searching(hits) if hits.is_empty() => return None,
+        Progress::Searching(_) => searching(app),
         Progress::Done(Err(error)) => {
             let error = printable(OsStr::new(&error.to_string()));
             return Some(Line::styled(error, theme::ERROR));
@@ -115,13 +120,21 @@ fn notice(app: &App) -> Option<Line<'static>> {
     Some(Line::styled(text, app.shades().ink(Ink::Quiet)))
 }
 
-/// The query line's status: the query's options, then how many hits there are in how many files.
+/// The query line's status: the query's options, then how many hits there are in how many files, or
+/// that the search has found none yet.
 fn status(app: &App) -> Vec<Part> {
     let grep = app.grep();
     let mut parts = options(app, grep.prompt());
-    let Some(list) = grep.list().filter(|list| !list.hits().is_empty()) else {
+    let quiet = app.shades().ink(Ink::Quiet);
+    let Some(list) = grep.list() else {
         return parts;
     };
+    if list.hits().is_empty() {
+        if let Progress::Searching(_) = list.progress() {
+            parts.push(Span::styled(searching(app), quiet).into());
+        }
+        return parts;
+    }
 
     let (pending, more) = match list.progress() {
         Progress::Searching(_) => (format!("{} ", app.glyphs().pending), ""),
@@ -133,7 +146,7 @@ fn status(app: &App) -> Vec<Part> {
         n => format!("{n} files"),
     };
     let count = format!("{pending}{}{more} in {files}", list.hits().len());
-    parts.push(Span::styled(count, app.shades().ink(Ink::Quiet)).into());
+    parts.push(Span::styled(count, quiet).into());
 
     parts
 }
@@ -220,6 +233,33 @@ mod tests {
         grepped(&mut app, Progress::Searching(found));
 
         insta::assert_snapshot!("searching", draw(&mut app).backend());
+    }
+
+    /// The rows under the query line, which is on the row after the header.
+    fn rows_under_the_query(app: &mut App, height: u16) -> Vec<String> {
+        let terminal = render_sized(app, 34, height);
+        (2..height - 1).map(|y| row_text(&terminal, y)).collect()
+    }
+
+    #[test]
+    fn the_tree_stays_under_the_query_until_the_first_hits() {
+        for height in [12, 20, 30] {
+            let tree = rows_under_the_query(&mut typed(""), height);
+            for keys in ["g/", "g/main", "g/main<CR>"] {
+                let mut app = typed(keys);
+                assert_eq!(rows_under_the_query(&mut app, height), tree, "{keys}");
+            }
+
+            let mut app = typed("g/main<CR>");
+            let found = vec![hit("crates/core/lib.rs", 12, "fn main() {")];
+            grepped(&mut app, Progress::Searching(found));
+            let list = rows_under_the_query(&mut app, height).join("\n");
+            assert!(list.contains("fn main() {"), "{list}");
+            assert!(!list.contains("README.md"), "{list}");
+
+            press(&mut app, "/<Esc>");
+            assert_eq!(rows_under_the_query(&mut app, height), tree, "cleared");
+        }
     }
 
     #[test]

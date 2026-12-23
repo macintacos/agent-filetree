@@ -9,6 +9,7 @@ use agent_filetree::tree::Fs;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde::Deserialize;
 
+use super::jump::Offer;
 use super::navigate::{BOTTOM, DOWN, TOP, UP, move_view};
 use super::search::SEARCH;
 use super::view::{Direction, View};
@@ -33,9 +34,16 @@ impl App {
 }
 
 impl App {
-    /// Whether a palette's list covers the tree.
+    /// Whether a palette's list covers the tree. Until there is something to list, `g/` and `zi`
+    /// draw only their filter line, over the tree.
     pub fn is_list_shown(&self) -> bool {
-        self.help.is_some() || self.grep.is_active() || self.jump.is_some()
+        let has_hits = self.grep.list().is_some_and(|list| !list.hits().is_empty());
+        let has_places = self
+            .jump
+            .as_ref()
+            .is_some_and(|jump| jump.offer() != &Offer::Ranking);
+
+        self.help.is_some() || has_hits || has_places
     }
 
     /// For each of the open list's lines from the first one shown, its index when a click runs it.

@@ -522,11 +522,11 @@ and never enters `.git`, `node_modules` or `target`.
 
 ## Content search
 
-`g/` opens a palette whose first line is the query. It takes the editing keys and the
-`<C-r>` and `<C-f>` toggles of the `/` prompt, and ignores case as `/` does. Typing only
-checks the query, so an invalid regex shows at once. `<CR>` runs the search, and its hits
-fill in under the query while it runs, grouped under each file's name, each with its line
-number and the line's text.
+`g/` opens a query line over the tree, which stays on screen until the first hits arrive.
+The query line takes the editing keys and the `<C-r>` and `<C-f>` toggles of the `/`
+prompt, and ignores case as `/` does. Typing only checks the query, so an invalid regex
+shows at once. `<CR>` runs the search, and its hits fill in under the query while it runs,
+grouped under each file's name, each with its line number and the line's text.
 
 The search runs the first tool installed, in this order:
 

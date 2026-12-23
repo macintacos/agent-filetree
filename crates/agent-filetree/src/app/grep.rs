@@ -195,8 +195,9 @@ pub(super) fn type_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     }
 }
 
-/// Edits the query as `/` does. `<CR>` runs a valid one and hands the keys to its hits; clearing
-/// a typed query drops its options and hits too, and clearing an empty one closes the palette.
+/// Edits the query as `/` does. `<CR>` runs a valid one and hands the keys to its hits; deleting
+/// all of a query drops its hits, clearing a typed one drops its options too, and clearing an empty
+/// one closes the palette.
 fn type_in_query(app: &mut App, key: &KeyEvent) -> Flow {
     let edit = prompt::edit(&mut app.grep.prompt, key, &app.sections.keymap);
     apply(app, &edit)
@@ -210,6 +211,7 @@ pub(super) fn toggle(app: &mut App, action: &Action) -> Flow {
 
 fn apply(app: &mut App, edit: &Edit) -> Flow {
     match edit {
+        Edit::Changed if app.grep.prompt.text().is_empty() => app.drop_hits(),
         Edit::Changed => {}
         Edit::FolderToggled => {
             let folder = app.folder_to_search();
@@ -299,6 +301,13 @@ impl App {
             generation: self.grep.generation + 1,
             ..Grep::default()
         };
+    }
+
+    /// Drops the hits and any search, leaving the prompt as it is.
+    fn drop_hits(&mut self) {
+        let prompt = std::mem::take(&mut self.grep.prompt);
+        self.clear_grep();
+        self.grep.prompt = prompt;
     }
 
     /// Closes the prompt, queues a search of its folder or the tree root, and opens the list.
@@ -604,6 +613,23 @@ mod tests {
         feed(&mut app, "<CR>", &fs);
 
         assert_eq!(app.take_grep_job().unwrap().query, "configj");
+    }
+
+    #[test]
+    fn deleting_the_whole_query_drops_its_hits_and_keeps_its_options() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        feed(&mut app, "g/<C-r>ab<CR>", &fs);
+        let job = app.take_grep_job().unwrap();
+        inject(&mut app, &job, vec![hit("README.md", 1)]);
+
+        feed(&mut app, "/<BS>", &fs);
+        assert!(app.grep().is_list_open());
+        feed(&mut app, "<BS>", &fs);
+
+        assert!(!app.grep().is_list_open());
+        let prompt = app.grep().prompt();
+        assert_eq!((prompt.is_open(), prompt.syntax()), (true, Syntax::Regex));
     }
 
     #[test]

@@ -1,10 +1,10 @@
 //! The jump picker's rows: the recent folders (`zi`), outside files (`go`) or named lines (`gr`)
-//! its filter finds, or why there are none.
+//! its filter finds.
 
 use std::ffi::OsStr;
 use std::ops::Range;
 
-use agent_filetree::theme::{self, Glyphs, Ink};
+use agent_filetree::theme::{self, Ink};
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
@@ -13,7 +13,7 @@ use crate::app::{App, Jump, Offer, Query};
 use crate::ui::excerpt::Excerpt;
 use crate::ui::palette::Palette;
 use crate::ui::printable;
-use crate::ui::search::PromptLine;
+use crate::ui::search::{Part, PromptLine};
 
 /// The jump picker: the filter, then as many matching places from `jump`'s offset on as
 /// `list_area` fits.
@@ -49,34 +49,22 @@ pub(super) fn palette<'a>(app: &'a App, jump: &'a Jump, list_area: Rect) -> Pale
         })
         .collect();
 
+    let is_ranking = jump.offer() == &Offer::Ranking;
+    let ranking = is_ranking.then(|| Span::styled(format!("ranking{}", glyphs.ellipsis), quiet));
+
     Palette {
         filter: PromptLine {
             sigil,
             hint: Span::styled(title, quiet),
             prompt: jump.filter(),
-            status: Vec::new(),
+            status: ranking.map(Part::from).into_iter().collect(),
         },
-        notice: lines
-            .is_empty()
-            .then(|| Line::styled(notice(glyphs, jump), quiet)),
+        notice: (lines.is_empty() && !is_ranking).then(|| Line::styled("no matches", quiet)),
         cursor: jump.cursor().checked_sub(jump.offset()),
         lit: app.lit_item(jump.offset()),
         lines,
         shades: app.shades(),
         cursor_ground: app.cursor_ground(),
-    }
-}
-
-/// Why no place shows.
-fn notice(glyphs: &Glyphs, jump: &Jump) -> String {
-    match jump.offer() {
-        Offer::Ranking => format!("ranking{}", glyphs.ellipsis),
-        Offer::RecentFolders(places) if places.is_empty() => "no recent folders".to_owned(),
-        Offer::OutsideFiles(places) if places.is_empty() => "no files edited outside".to_owned(),
-        Offer::References(places) if places.is_empty() => "no lines named in replies".to_owned(),
-        Offer::RecentFolders(_) | Offer::OutsideFiles(_) | Offer::References(_) => {
-            "no matches".to_owned()
-        }
     }
 }
 
@@ -203,11 +191,6 @@ mod tests {
         insta::assert_snapshot!("ranking", terminal.backend());
     }
 
-    #[test]
-    fn says_when_there_is_nothing_to_offer() {
-        insta::assert_snapshot!("no_folders", draw_frame(&[], 0, 60, 12).backend());
-    }
-
     /// The app after `keys`, following a session whose agent wrote `paths` in order.
     fn wrote_outside(paths: &[&str], glyphs: GlyphSet, keys: &str) -> App {
         let mut app = app_with_glyphs(test_fs::fixture(), glyphs, "");
@@ -242,13 +225,6 @@ mod tests {
         let mut app = wrote_outside(&paths, GlyphSet::Plain, "go");
 
         insta::assert_snapshot!("outside_files", render_sized(&mut app, 60, 12).backend());
-    }
-
-    #[test]
-    fn says_when_no_file_was_edited_outside() {
-        let mut app = wrote_outside(&[], GlyphSet::Plain, "go");
-
-        insta::assert_snapshot!("no_outside_files", render_sized(&mut app, 60, 12).backend());
     }
 
     #[test]
@@ -307,13 +283,6 @@ mod tests {
         let mut app = named_in_replies(&lines);
 
         insta::assert_snapshot!("references", render_sized(&mut app, 60, 12).backend());
-    }
-
-    #[test]
-    fn says_when_no_reply_named_a_line() {
-        let mut app = named_in_replies(&[]);
-
-        insta::assert_snapshot!("no_references", render_sized(&mut app, 60, 12).backend());
     }
 
     #[test]

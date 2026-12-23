@@ -711,6 +711,12 @@ pub enum Notice {
     WroteOutside,
     /// There is no agent's pane to go to.
     NoAgentPane,
+    /// `zi` has no folder to offer.
+    NoRecentFolders,
+    /// `go` has no file to offer.
+    NoOutsideEdits,
+    /// `gr` has no line to offer.
+    NoNamedLines,
 }
 
 /// What the loop hears besides terminal input.
@@ -1358,13 +1364,13 @@ mod tests {
             "jump_outside",
             "",
             "go",
-            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 jump",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 notice=NoOutsideEdits",
         ),
         (
             "references",
             "",
             "gr",
-            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 jump",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 notice=NoNamedLines",
         ),
         (
             "fold_close",

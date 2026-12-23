@@ -14,7 +14,7 @@ use crossterm::event::KeyEvent;
 use super::palette::{Lines, List};
 use super::prompt::{self, Edit, Prompt};
 use super::view::View;
-use super::{App, Flow};
+use super::{App, Flow, Notice};
 
 const JUMP: Action = Action {
     name: "jump",
@@ -144,6 +144,15 @@ impl App {
         Flow::Redraw
     }
 
+    /// Opens the picker on `places`, or shows `none` when there are none.
+    fn offer(&mut self, places: Vec<Place>, offer: fn(Vec<Place>) -> Offer, none: Notice) {
+        if places.is_empty() {
+            self.notice = Some(none);
+        } else {
+            self.jump = Some(Jump::new(offer(places)));
+        }
+    }
+
     /// The recent-folder work asked for since the last call.
     pub fn take_recent_jobs(&mut self) -> Vec<RecentJob> {
         std::mem::take(&mut self.recent_jobs)
@@ -188,7 +197,8 @@ impl App {
 }
 
 /// Opens the picker when `action` is one of this module's: recent folders still to be ranked, or
-/// the files written outside or the lines named in replies so far.
+/// the files written outside or the lines named in replies so far. The footer says so when there
+/// are none.
 pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
     if action == &JUMP {
         app.jump = Some(Jump::new(Offer::Ranking));
@@ -196,9 +206,17 @@ pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
             root: app.root().to_path_buf(),
         });
     } else if action == &JUMP_OUTSIDE {
-        app.jump = Some(Jump::new(Offer::OutsideFiles(app.outside_places())));
+        app.offer(
+            app.outside_places(),
+            Offer::OutsideFiles,
+            Notice::NoOutsideEdits,
+        );
     } else if action == &REFERENCES {
-        app.jump = Some(Jump::new(Offer::References(app.reference_places())));
+        app.offer(
+            app.reference_places(),
+            Offer::References,
+            Notice::NoNamedLines,
+        );
     } else {
         return None;
     }
@@ -294,7 +312,8 @@ fn pick_reference(app: &mut App, file: PathBuf, line: NonZeroUsize, fs: &impl Fs
     }
 }
 
-/// Fills the palette still ranking for the shown root; any other ranking is stale and dropped.
+/// Fills the palette still ranking for the shown root, or closes it when there is no folder; any
+/// other ranking is stale and dropped.
 pub(super) fn ranked(app: &mut App, ranking: Ranking) -> Flow {
     let root_matches = ranking.root == app.root();
     let Some(jump) = &mut app.jump else {
@@ -304,7 +323,12 @@ pub(super) fn ranked(app: &mut App, ranking: Ranking) -> Flow {
         return Flow::Continue;
     }
 
-    jump.offer = Offer::RecentFolders(ranking.folders);
+    if ranking.folders.is_empty() {
+        app.jump = None;
+        app.notice = Some(Notice::NoRecentFolders);
+    } else {
+        jump.offer = Offer::RecentFolders(ranking.folders);
+    }
 
     Flow::Redraw
 }
@@ -319,7 +343,7 @@ mod tests {
     use crate::app::preview::tests::cursor_path;
     use crate::app::references::tests::reference;
     use crate::app::tests::{app, app_with_config, feed};
-    use crate::app::{AppEvent, Notice, Region, flow_for_event};
+    use crate::app::{AppEvent, Region, flow_for_event};
     use crate::test_fs::{self, MemFs, ROOT};
 
     fn place(path: &str, kind: PlaceKind) -> Place {
@@ -383,6 +407,26 @@ mod tests {
             app.jump().unwrap().offer(),
             &Offer::RecentFolders(vec![folder(CRATES), folder(OTHER)])
         );
+    }
+
+    #[test]
+    fn a_key_with_nothing_to_list_says_so_and_leaves_the_keys_with_the_tree() {
+        let fs = test_fs::fixture_fs();
+        for (keys, notice) in [
+            ("zi", Notice::NoRecentFolders),
+            ("go", Notice::NoOutsideEdits),
+            ("gr", Notice::NoNamedLines),
+        ] {
+            let mut app = app();
+
+            feed(&mut app, keys, &fs);
+            rank(&mut app, &[]);
+
+            assert!(app.jump().is_none(), "{keys}");
+            assert_eq!(app.notice(), Some(notice), "{keys}");
+            feed(&mut app, "j", &fs);
+            assert_eq!(app.cursor(), 1, "{keys}");
+        }
     }
 
     #[test]

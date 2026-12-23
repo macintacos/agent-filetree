@@ -154,9 +154,10 @@ fn override_slots(buf: &mut Buffer, overrides: &SlotOverrides) {
     }
 }
 
-/// Draws the open palette over `area`, `?`, else `g/`, else the jump picker, with the terminal
-/// cursor in its focused filter line, recording how many results each shows with
-/// `App::set_help_viewport`, `App::set_grep_viewport` and `App::set_jump_viewport`.
+/// Draws the open palette over `area`, `?`, else `g/`, else the jump picker, or only its filter
+/// line while it has nothing to list, with the terminal cursor in the focused filter line. Records
+/// how many results each shows with `App::set_help_viewport`, `App::set_grep_viewport` and
+/// `App::set_jump_viewport`.
 fn draw_palette(frame: &mut Frame, app: &mut App, area: Rect) {
     let areas = palette::areas(area, app.palette_gap());
     let list_rows = usize::from(areas.list.height);
@@ -165,9 +166,12 @@ fn draw_palette(frame: &mut Frame, app: &mut App, area: Rect) {
     app.set_jump_viewport(list_rows);
 
     let items = app.palette_items();
-    if app.is_list_shown() {
+    let areas = if app.is_list_shown() {
         app.cover_targets(area);
-    }
+        areas
+    } else {
+        areas.without_list()
+    };
     for (index, cells) in items.into_iter().zip(areas.list.rows()) {
         if let Some(index) = index {
             app.place_target(cells, Target::Item(index));

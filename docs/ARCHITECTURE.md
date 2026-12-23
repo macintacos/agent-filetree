@@ -597,7 +597,9 @@ takes, except `quit` from its row, which always quits. `src/ui/help.rs` draws it
 and `src/ui/palette.rs` lays them out, as it does the `g/` palette's and the jump
 picker's. `src/app/palette.rs` holds what the three share: moving over the lines a cursor
 can be on, clicking and scrolling them, and returning to the filter line and closing from
-the results in `?` and `g/`. It also owns the `[palette]` section, whose `spacing` key
+the results in `?` and `g/`. While `App::is_list_shown` says there is nothing to list, as
+before the first hits of `g/`, only the filter line is drawn, over the tree, which the
+wheel then scrolls. It also owns the `[palette]` section, whose `spacing` key
 `App::palette_gap` turns into a number of blank rows. `areas` in `src/ui/palette.rs`
 places the filter line and the results. With `spacing` on, it leaves a blank row above and
 below the filter line, unless the palette is under five rows tall; with it off, a palette
@@ -875,12 +877,13 @@ goes through `App::re_root` in `app/navigate.rs`, which `-` and the picker share
 the agent's directory.
 
 The picker's `Offer` holds what it lists: `Ranking` until the worker answers `zi`, then
-`RecentFolders`. Under `go` it is `OutsideFiles`: the picker opens already filled from
-`app/outside.rs`'s record, with no job for the worker. The list is a copy, so a write that
-lands while the picker is open doesn't move its rows. A pick re-roots at the file's
-folder, because the tree can't reveal a path outside its root, with the cursor on the
-file, or on the first row when the tree hides it. The root history doesn't record the
-pick.
+`RecentFolders`. With nothing to list the picker closes, or never opens under `go` and
+`gr`, and the footer shows a `Notice`. Under `go` it is `OutsideFiles`: the picker opens
+already filled from `app/outside.rs`'s record, with no job for the worker. The list is a
+copy, so a write that lands while the picker is open doesn't move its rows. A pick
+re-roots at the file's folder, because the tree can't reveal a path outside its root, with
+the cursor on the file, or on the first row when the tree hides it. The root history
+doesn't record the pick.
 
 Under `gr` it is `References`, a copy of `app/references.rs`'s list. A pick goes through
 `App::open_at`, which content search's hits share: it reveals the file and shows it in the
