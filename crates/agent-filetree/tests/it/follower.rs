@@ -262,6 +262,26 @@ async fn follows_focus_changes_including_a_subagent() {
 }
 
 #[tokio::test]
+async fn an_ended_focus_drops_the_session_and_says_the_agent_exited() {
+    let server = FakeOpenCode::start_with_routes(PASSWORD, b"", routes_for_a_and_b());
+    let (_socket_dir, reporter, follow) = reporter();
+    let mut run = start(&server, follow, unreadable).await;
+    reporter.publish(&focus_line(Some(A), Some(A), DIR_A));
+    next_target(&mut run.out).await;
+
+    let mut ended: serde_json::Value =
+        serde_json::from_str(&focus_line(Some(A), Some(A), DIR_A)).unwrap();
+    ended["ended"] = json!(true);
+    reporter.publish(&ended.to_string());
+
+    assert_eq!(next_target(&mut run.out).await, target(DIR_A, None, None));
+    assert_eq!(
+        next_but_connection(&mut run.out).await,
+        Followed::Exited(Agent::Opencode)
+    );
+}
+
+#[tokio::test]
 async fn folds_the_backfill_before_live_events() {
     let routes = family(
         &FamilyIds {

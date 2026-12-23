@@ -2,11 +2,11 @@
 source: crates/agent-filetree/src/ui/feed.rs
 expression: terminal.backend()
 ---
-"── Activity ────────────────── 0 active  explore 2  explore 3 ──"
-"15m     ○ read      README.md                                   "
-"10m ╭   ○ read      src/app.rs                           explore"
-" 9m │ ╭ ○ read      src/ui.rs                            explore"
-" 8m ├ │ ○ read      src/tree.rs                                 "
-" 7m ╰ ├ ○ read      src/theme.rs                                "
-" 6m   ├ ○ read      src/main.rs                                 "
-" 5m   ╰ ○ read      Cargo.toml                                  "
+"────────────────────────────────────────────────────────────────"
+"    ○ README.md                                              15m"
+"╭   ○ app.rs  explore                                        10m"
+"│ ╭ ○ ui.rs  explore                                          9m"
+"╰ │ ○ tree.rs  src                                            8m"
+"  ├ ○ theme.rs  src                                           7m"
+"  ╰ ○ main.rs  src                                            6m"
+"    ○ Cargo.toml                                              5m"

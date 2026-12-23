@@ -18,6 +18,7 @@ use nix::unistd::Pid;
 use tempfile::TempDir;
 
 use agent_filetree::claude::{self, SessionId};
+use agent_filetree::theme;
 use agent_filetree_core::{Activity, Prompted, Reference, Replied, channel_paths};
 
 use crate::support::{FakeOpenCode, FakeReporter, assert_secret_absent, fixture_repo, git};
@@ -26,7 +27,7 @@ const LEAVE_ALTERNATE_SCREEN: &str = "\x1b[?1049l";
 const DISABLE_MOUSE: &str = "\x1b[?1000l";
 const ENABLE_FOCUS: &str = "\x1b[?1004h";
 const DISABLE_FOCUS: &str = "\x1b[?1004l";
-/// The title row shows the root directory's name once the first frame is drawn.
+/// The header shows the root directory's name once the first frame is drawn.
 const ROOT_NAME: &str = "tree-root";
 /// A file in the root, which the tree lists.
 const ROOT_FILE: &str = "root-file.txt";
@@ -784,19 +785,21 @@ fn a_ctrl_click_on_a_tree_row_marks_it() {
 }
 
 #[test]
-fn a_toggles_tip_shows_under_the_pointer_and_clears_on_focus_loss() {
+fn the_header_shows_its_toggles_under_the_pointer_and_drops_them_on_focus_loss() {
     let mut companion = Companion::start(&[], &[]);
     companion.wait_for(ROOT_FILE);
+    let sort = theme::GlyphSet::Nerd.glyphs().toggles.sort_name;
 
-    // 1-based: the sort toggle follows the root's name and two blank cells.
-    let column = ROOT_NAME.len() + 3;
-    companion.press(format!("\x1b[<35;{column};1M").as_bytes());
+    companion.press(b"\x1b[<35;1;1M");
+    companion.wait_for(sort);
+    let (row, column) = cursor_before(&companion.text(), sort);
+    companion.press(format!("\x1b[<35;{column};{row}M").as_bytes());
     companion.wait_for("sort:");
 
-    // The tip covered the tree's first row, which only a redraw writes again.
+    // The hint takes blank cells, so all that a redraw writes over it are blanks.
     companion.output.clear();
     companion.press(b"\x1b[O");
-    companion.wait_for("folder");
+    companion.wait_for("          ");
 
     companion.press(b"q");
     assert!(companion.wait_for_exit(LIMIT).success());
@@ -1172,7 +1175,7 @@ fn streams_live_events_from_a_private_server() {
     );
     companion.wait_for(&project.file_name().unwrap().to_string_lossy());
     // Subscribed before the turn creates its session, so the live switch sees it.
-    companion.wait_for("connected");
+    companion.wait_for_log("Connected", LIMIT);
 
     let turn = Command::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -1218,7 +1221,7 @@ fn follows_the_panes_focus() {
     );
 
     companion.wait_for("followed-root");
-    companion.wait_for("abcd5678");
+    companion.wait_for("OpenCode isn't running");
 }
 
 #[test]
@@ -1349,11 +1352,11 @@ fn follows_a_claude_code_panes_session_file() {
     .unwrap();
 
     companion.wait_for("followed-root");
-    companion.wait_for("Claude Code");
     companion.wait_for_log("folded activity", LIMIT);
 
-    // `<C-w>j` enters the feed and `<Space>` inspects the call, made 1 ms after the epoch.
-    companion.press(b"\x17j ");
+    // `<C-w>j` enters the feed, `<Space>` inspects the call, made 1 ms after the epoch, and
+    // `<C-e>` scrolls to its time.
+    companion.press(b"\x17j 9\x05");
     companion.wait_for("05:30:00");
 }
 
@@ -1425,7 +1428,8 @@ fn follows_the_agent_into_the_folder_a_cd_left_it_in() {
         "at": 1,
     }));
     focus_claude_pane(&state, session, &followed);
-    companion.wait_for("ROOT_MARK.txt");
+    // The row before it also ended in `.txt`, which the frame does not write again.
+    companion.wait_for("ROOT_MARK");
 
     for (phase, location, at) in [("started", &followed, 2), ("succeeded", &api, 3)] {
         append(serde_json::json!({
@@ -1462,14 +1466,14 @@ fn sends_context_to_a_claude_code_panes_session() {
     companion.wait_for("Claude Code");
 
     companion.press(b"a");
-    companion.wait_for("context: 1 file");
+    companion.wait_for("1 in context");
     let written = fs::read_to_string(&context_file).unwrap();
     assert_eq!(
         written.lines().next(),
         Some(companion.child.id().to_string().as_str())
     );
 
-    companion.press(b"A");
+    companion.press(b"gc");
     let deadline = Instant::now() + LIMIT;
     while context_file.exists() {
         assert!(

@@ -2,15 +2,15 @@
 source: crates/agent-filetree/src/ui.rs
 expression: terminal.backend()
 ---
-"agent-filetree  N - a p F i                                     "
+"agent-filetree                                                  "
 "+ .git                                                5m        "
 "- crates                                                        "
 "  - core                                                        "
 "    * CLAUDE.md                                                 "
 "    . lib.rs                                                    "
-"-- Activity ----------------------------------------------------"
-" 2m < read      README.md                                       "
+"  . Cargo.toml                                                  "
+"----------------------------------------------------------------"
+"R README.md                                                   2m"
 "                                                                "
 "                                                                "
-"                                                                "
-"?                                                               "
+"?                                                              v"

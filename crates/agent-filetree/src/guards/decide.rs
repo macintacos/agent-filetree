@@ -192,3 +192,38 @@ fn shown(real: &Path, scope: &Scope) -> String {
         .collect();
     relative.display().to_string()
 }
+
+/// The path a guard kept an edit from, when `reason` is a denied call's and says so. The user's
+/// refusal of a command that names a guarded path is not the guard's.
+#[must_use]
+pub fn guarded_path(reason: &str) -> Option<&str> {
+    let (path, rest) = reason.split_once(" is guarded")?;
+    if rest.starts_with(',') {
+        return None;
+    }
+
+    Some(path.strip_prefix("agent-filetree: ").unwrap_or(path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::guarded_path;
+
+    #[test]
+    fn only_a_guards_own_denial_names_the_path_it_kept() {
+        for (reason, path) in [
+            (
+                "agent-filetree: src/a.rs is guarded; ask the user before changing it",
+                Some("src/a.rs"),
+            ),
+            ("Cargo.lock is guarded", Some("Cargo.lock")),
+            (
+                "agent-filetree: src/a.rs is guarded, and this command names it",
+                None,
+            ),
+            ("The user doesn't want to proceed", None),
+        ] {
+            assert_eq!(guarded_path(reason), path, "{reason}");
+        }
+    }
+}

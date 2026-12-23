@@ -433,7 +433,7 @@ does, and the action's name, which you use to remap it.
 | `y` | copy the relative path | `yank_relative` |
 | `Y` | copy the absolute path | `yank_absolute` |
 | `a` | send to the agent as context | `send_context` |
-| `A` | clear the agent's context | `clear_context` |
+| `gc` | clear the agent's context | `clear_context` |
 | `@` | add the path to the prompt | `insert_path` |
 | `x` | guard or unguard from edits | `toggle_guard` |
 
@@ -441,7 +441,7 @@ does, and the action's name, which you use to remap it.
 
 | Keys | Does | Action |
 | --- | --- | --- |
-| `F` | show or hide the feed | `toggle_feed` |
+| `A` | show or hide the activity | `toggle_feed` |
 | `<C-w>+` | grow the feed | `feed_taller` |
 | `<C-w>-` | shrink the feed | `feed_shorter` |
 | `<C-w>j` | enter or leave the feed | `enter_feed` |

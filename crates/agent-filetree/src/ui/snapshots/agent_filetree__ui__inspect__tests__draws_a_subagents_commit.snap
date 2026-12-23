@@ -2,7 +2,7 @@
 source: crates/agent-filetree/src/ui/inspect.rs
 expression: "drawn(&[commit, end], 60, 15)"
 ---
-"+ @ committed a.rs ------------------------------- inspect +"
+"+ C committed a.rs ------------------------------- inspect +"
 "|tool     Bash - git                                       |"
 "|path     a.rs                                             |"
 "|         /tmp/outside.rs                                  |"

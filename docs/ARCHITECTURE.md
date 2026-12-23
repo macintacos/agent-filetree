@@ -149,8 +149,8 @@ last pass, ripples. The gate de-duplicates only the live events it holds or sees
 release, so the store tolerates a repeated `(callId, phase)`: folding the family's records
 again, in order, changes nothing. When `Released.truncated` is set, `follow_session` sends
 `follow::Followed::Truncated` with the family's root after the batch, `app/follow.rs`
-calls `Store::mark_truncated`, and the feed's title rule shows "older activity not loaded"
-while `Family::truncated` is set.
+calls `Store::mark_truncated`, and while `Family::truncated` is set, the rule above the
+feed shows "older activity not loaded" when the oldest line is on screen.
 
 The adapter splits each `shell` call with `shell::parse`. On success it hands the
 sub-commands, the exit status and the output to `shell::succeeded_activities`, which gives
@@ -400,11 +400,10 @@ subagent, and then forwards the family's live Activity. It reports everything as
 `AppEvent::Followed`: `app/follow.rs` shows the root's family, re-rooting the tree on the
 target's directory when the family is new, or when the directory is and the tree follows
 the agent (the home screen keeps the tree), folds Activity into the store and relists the
-folders it rescans, and on a Gap ends lost calls and rescans. After the root's name and
-the toggles, the title row shows the session's short id or "no session", the connection
-state, and the OpenCode version, in the warning colour with `untested` when it isn't
-`opencode::TESTED_VERSION`. A row too narrow for everything leaves out the session,
-connection and version together, and keeps the toggles.
+folders it rescans, and on a Gap ends lost calls and rescans. The connection state reaches
+the screen through the footer's corner, below. When a Focus's process ends, both followers
+send `Followed::Exited` after the ended Focus's target, and the next shown session clears
+it.
 
 `app/agent_directory.rs` follows the agent's directory from the `location` of the root
 session's own Activity, never a subagent's, by one rule for both agents. The first record
@@ -576,9 +575,19 @@ below the filter line, unless the palette is under five rows tall. Before each r
 event loop submits the tree's new scan requests, so folders a key or event expands get
 their sizes and line counts.
 
-`src/app/help.rs` also owns the `[footer]` section: `ui::draw` asks
-`App::is_key_hint_shown`, which reads `key_hint`, whether to draw the help key in the
-footer.
+`src/app/help.rs` also owns the `[footer]` section: `ui/footer.rs` asks
+`App::is_key_hint_shown`, which reads `key_hint`, whether to draw the help key.
+
+The header, the footer and the corner: `ui/header.rs` draws the project and its branch, or
+the toggles of `ui/toggles.rs` while the pointer is on it, then its hint over the row
+below. `ui/footer.rs` draws the help key and the counts, or the notice or the search in
+their place, and words every `Notice`. `ui/corner.rs` draws the icon at the footer's right
+end and what the agent is doing beside it, which `App::agent_state` in `app/corner.rs`
+works out from the connection and the shown family's feed; `ui/command.rs` shortens the
+command it names. Each control draws within cells that do not depend on what it says, so
+nothing moves under the pointer. `App::next_agent_change` and the 3 s limit on a resting
+pointer join `App::next_wake`, so the loop redraws when a running command's seconds or a
+line's age change and nothing else would wake it.
 
 Marks, copying and the mouse: `src/app/marks.rs` holds `Marks`, the marked absolute paths,
 which `App::marks()` exposes to the tree view and the footer. `App::picked_paths()` gives
@@ -588,26 +597,30 @@ fills `App::take_clipboard`, which the loop writes as OSC 52 through `src/clipbo
 `main.rs` turns mouse capture and focus reporting on, and every restore path, normal exit
 and the panic hook in `logging.rs`, turns both off. The loop routes `Event::Mouse` to
 `app::flow_for_mouse` with its clock and every other input to `flow_for_input`; `ui::draw`
-records the areas it hit-tests with `App::set_areas`, and the title row's toggles with
-`App::set_toggle_area`. `flow_for_mouse` tests the toggles' area before it ignores clicks
-under a prompt or a palette, and runs a clicked toggle's action through the dispatch a key
-press takes. `src/app/toggles.rs` holds what each toggle runs and the `toggle_details`
-action, and `src/ui/toggles.rs` draws the toggles. `Mouse` in `src/app/mouse.rs` keeps the
-pointer's last position until a key press or until the terminal reports that the pane lost
-focus. A move redraws only when the hovered toggle changes. `draw_tip` in
-`src/ui/toggles.rs` words that toggle's tip at each draw. `src/app/context.rs` queues a
-`ContextJob` that `event_loop::spawn_context` starts both sinks and returns
-`ContextSinks`, which routes each job by the agent watch `main.rs::spawn_follower` sets
-whenever the pane's Focus changes agent. For OpenCode, `opencode::send_context` debounces
-the job and puts or removes the session's `agent-filetree` instructions entry. For Claude
-Code, `claude::context::write_context` writes
-`<state>/agent-filetree/claude/<session_id>.context`, atomically at mode 0600, holding the
-companion's pid on the first line and `context_entry`'s text after it. Its file I/O runs
-in `spawn_blocking`, off the UI loop's thread. A clear removes the held context whichever
-session it names; when the shown session changes it moves the held context to the new
-session's file and removes the old one; on quit it removes the held file, so the pid check
-covers only a crash. `src/app/guard.rs` binds `x`, queues a `GuardToggle` and a guards
-open on each re-root for the loop, and holds the guards and a denied edit's flash.
+records the areas it hit-tests with `App::set_areas`, and each control's cells with
+`App::place_target`, as a `Target`. `flow_for_mouse` tests the targets before it ignores
+clicks under a prompt or a palette, and runs a clicked control's action through the
+dispatch a key press takes. `src/app/toggles.rs` holds what each toggle runs and the
+`toggle_details` action, and `src/ui/toggles.rs` draws the toggles. `Mouse` in
+`src/app/mouse.rs` keeps the pointer's last position until a key press or until the
+terminal reports that the pane lost focus. A move redraws only when the hovered target
+changes. What a click, a drag of the rule and the wheel do to the feed is in
+`src/app/feed.rs`; a feed that doesn't hold the keys stays on its newest line at each draw
+until the wheel scrolls it back, which is its `Mode::Scrolled`. `hint` in
+`src/ui/toggles.rs` words what a click on the hovered toggle does at each draw.
+`src/app/context.rs` queues a `ContextJob` that `event_loop::spawn_context` starts both
+sinks and returns `ContextSinks`, which routes each job by the agent watch
+`main.rs::spawn_follower` sets whenever the pane's Focus changes agent. For OpenCode,
+`opencode::send_context` debounces the job and puts or removes the session's
+`agent-filetree` instructions entry. For Claude Code, `claude::context::write_context`
+writes `<state>/agent-filetree/claude/<session_id>.context`, atomically at mode 0600,
+holding the companion's pid on the first line and `context_entry`'s text after it. Its
+file I/O runs in `spawn_blocking`, off the UI loop's thread. A clear removes the held
+context whichever session it names; when the shown session changes it moves the held
+context to the new session's file and removes the old one; on quit it removes the held
+file, so the pid check covers only a crash. `src/app/guard.rs` binds `x`, queues a
+`GuardToggle` and a guards open on each re-root for the loop, and holds the guards and a
+denied edit's flash.
 
 The preview's core is the library's `preview` module (`src/preview.rs` and
 `src/preview/`). It reads at most the first 1 MiB of a file, spots binaries by a NUL in
@@ -741,16 +754,17 @@ only when it changed. Results come back as `AppEvent::GitRead` tagged with the r
 read, and `app/git.rs` drops one for another root and ignores one that matches what is
 already shown. Reads are asked for at startup, on a re-root, on outside changes, a `Gap`
 or a git rescan, and when a write, shell or git Activity ends; the event loop submits a
-raised request at the top of each turn. In a repo, `ui::draw` shows a branch row under the
-title row (the branch or detached short commit, `⇡N ⇣N` ahead and behind, `· N changed`,
-and the shown family's newest git or gh call, such as `· committed 16m ago`, left out
-whole when the row is too narrow) and, when `[tree] columns` lists `git`, the tree view
-ends a changed file's row, and a closed folder's, with its line counts. Outside a repo
-both hide.
+raised request at the top of each turn. In a repo, the header shows the branch or detached
+short commit, `⇡N ⇣N` ahead and behind and `N changed`, its hint adds the shown family's
+newest git or gh call, such as `committed 16m ago`, and, when `[tree] columns` lists
+`git`, the tree view ends a changed file's row, and a closed folder's, with its line
+counts. Outside a repo all of these hide. `App::main_checkout` names the project by its
+main checkout's folder when the root is in a linked worktree.
 
 `src/app/git.rs` also owns the `[branch_row]` section. `App::shown_upstream` returns the
-upstream's name when the `upstream` key is on, and `ui::draw` draws it after the branch.
-The name shows whole or not at all, and gets a narrow row's room before the git call does.
+upstream's name when the `upstream` key is on, and the header's hint draws it after the
+branch. The name shows whole or not at all, and gets a narrow row's room before the git
+call does.
 
 Launching: `app/launch.rs` binds `e`, `t`, `gx` and Space, which store a `Launch` for the
 node under the cursor. Before the next draw, `Workers::submit` hands it to the library's
@@ -800,23 +814,27 @@ preview at the line. For a file under the root that the tree can't show, the cur
 the preview stay, but the folders above it may open. A file outside the root re-roots as a
 `go` pick does, then shows at the line unless the tree hides it.
 
-Activity feed: `ui/feed.rs` draws a title rule, then one line per call, newest at the
-bottom, each with the age of its start, its gutter, kind glyph, verb, target, the reason a
-call was denied or failed, and its subagent's label on that subagent's first line on
-screen; the target and its `+N` count skip the tree's root and its ancestors.
-`ui/lanes.rs` gives each subagent's rail one of the gutter's lanes, worked out each frame
-from every line the feed shows, on screen or not. Every drawn string is stripped of
-control characters. The rule counts the subagents in those lines and their calls; one is
-active while it has a call in progress or one under 60 s old. `feed::last_git_call` words
-the newest git or gh call for the branch row: its outcome or git action, else `ran`, in
-the feed's outcome style. `app/feed.rs` holds the feed's runtime state, its keys and its
-`[feed]` config section: the feed can be shown, hidden, resized, and given the keys with
-`enter_feed` (`<C-w>j`). While it holds the keys it is the active region, and a key
-reveals the selected line's first path other than the root and its ancestors; the feed
-hands the keys back when the shown family changes. `App::keep_feed_cursor` keeps the
-feed's cursor on the same call when a full feed drops its oldest lines or `O` hides or
-shows lines. When that call's own line is hidden, the cursor goes to the nearest shown
-line before it; when there is none, or the call's line dropped, to the oldest line shown.
+Activity feed: `ui/feed.rs` draws a rule, then one line per call, newest at the bottom.
+`CallText` works out what a line names: a path's last part and its folder, skipping the
+tree's root and its ancestors, a command shortened by `ui/command.rs`, or a commit's
+subject. `LineView::fit` gives the row out in order: the gutter, glyph, outside mark, `+N`
+and age keep their cells, trouble shortens the name, and a subagent's label, on its first
+line on screen, or the folder gets what the name leaves. `ui/lanes.rs` gives each
+subagent's rail one of the gutter's lanes, worked out each frame from every line the feed
+shows, on screen or not; the pane's width sets how many lanes there are, and the gutter is
+drawn only while a subagent's line is on screen. Every drawn string is stripped of control
+characters. The rule counts the subagents at work: those with a call in progress or one
+under 60 s old. `feed::last_git_call` words the newest git or gh call for the header's
+hint: its outcome or git action, else `ran`, in the feed's outcome style. `app/feed.rs`
+holds the feed's runtime state, its keys and its `[feed]` config section: the feed starts
+closed, and can be shown, hidden, resized, and given the keys with `enter_feed`
+(`<C-w>j`). Until a resize it takes a third of the rows it shares with the tree,
+`feed.height` at most. While it holds the keys it is the active region, and a key reveals
+the selected line's first path other than the root and its ancestors; the feed hands the
+keys back when the shown family changes. `App::keep_feed_cursor` keeps the feed's cursor
+on the same call when a full feed drops its oldest lines or `O` hides or shows lines. When
+that call's own line is hidden, the cursor goes to the nearest shown line before it; when
+there is none, or the call's line dropped, to the oldest line shown.
 
 Outside edits: `app/outside.rs` records, per session family, each path an edit tool named
 outside the family's project, as its feed line holds it, and the realpath of each file an
@@ -833,9 +851,9 @@ matched by the paths they hold. The record is apart from the feed because the fe
 its oldest lines, and apart from the core's `Store` because the core doesn't know a
 session's project. `FeedFilter`, in the same file, decides which lines the feed shows, by
 `[activity] kinds` first and then by `O`, and which get the outside glyph. Its
-`hidden_edits` counts only the lines `O` hides, for the title rule. The feed's cursor in
-`app/feed.rs` and `ui/feed.rs`'s `FeedView` share it, so the cursor always indexes the
-lines on screen.
+`hidden_edits` counts only the lines `O` hides, for the rule above the feed. The feed's
+cursor in `app/feed.rs` and `ui/feed.rs`'s `FeedView` share it, so the cursor always
+indexes the lines on screen.
 
 Inspect: a mode of the feed, `Mode::Inspecting` in `app/feed.rs`, so whatever hides or
 leaves the feed closes it; any other session switch closes it in `follow.rs`'s `show`.
@@ -1157,11 +1175,11 @@ The `{"promptedAt":…}` lines go the same way: after any `TurnEnds`, the follow
 order, and the attach cap drops none. After those, the `{"repliedAt":…}` lines go in one
 `Followed::Replies { root, replies }`, which the attach cap leaves whole too.
 
-The title row's connection state is `ConnectionState::Tailing`, `following · Claude Code`,
-while the follower reads the session file, and `ConnectionState::NoSessionFile`,
-`waiting · Claude Code`, while no session is open or its file doesn't exist yet. Any other
-error reading the file leaves the state `Tailing` and is logged once per kind of error,
-until a read succeeds.
+The connection state is `ConnectionState::Tailing` while the follower reads the session
+file, and `ConnectionState::NoSessionFile`, `waiting for Claude Code` in the footer's
+corner, while no session is open or its file doesn't exist yet. Any other error reading
+the file leaves the state `Tailing` and is logged once per kind of error, until a read
+succeeds.
 
 `follow::by_agent(focus, start)` routes the pane's Focus. It hands each Focus to the
 running follower. On the first Focus, or one naming another agent, it aborts that follower

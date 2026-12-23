@@ -59,14 +59,14 @@ extend_up = ["K"]
 clear_marks = ["<Esc>"]
 yank_relative = ["y"]
 yank_absolute = ["Y"]
-toggle_feed = ["F"]
+toggle_feed = ["A"]
 feed_taller = ["<C-w>+"]
 feed_shorter = ["<C-w>-"]
 enter_feed = ["<C-w>j"]
 inspect = ["<Space>"]
 hide_outside = ["O"]
 send_context = ["a"]
-clear_context = ["A"]
+clear_context = ["gc"]
 insert_path = ["@"]
 toggle_guard = ["x"]
 help = ["?"]
@@ -87,7 +87,8 @@ ignore = [".git"]
 kinds = ["read", "write", "search", "shell", "git", "other"]
 
 [feed]
-height = 5
+shown = false
+height = 12
 
 [shimmer]
 enabled = true
@@ -125,12 +126,13 @@ command = "nvim"
 | `tree.show_dotfiles` | `true` | `true`, `false` (the companion starts with every file and folder whose name starts with a dot hidden); `H` shows or hides them until the companion quits; hiding removes rows only, so a folder's size, counts and badge still cover what is hidden inside it | `src/app/columns.rs` |
 | `tree.ignore` | `[".git"]` | a list of file and folder names to hide, such as `[".git", "node_modules"]`; your list replaces the default, so `[]` shows `.git`; a name matches exactly, at any depth, with no wildcards, and can't be empty or hold a `/`; `H` doesn't show them; as with dotfiles, only the rows go | `src/app/columns.rs` |
 | `activity.kinds` | all six | a list of the kinds of call the feed and the tree show: any of `read`, `write`, `search`, `shell`, `git`, `other`, in any order; `[]` shows none; see [Activity kinds](#activity-kinds) | `src/app/activity.rs` |
-| `feed.height` | `5` | a whole number of the feed's rows, its title rule included, at least 1 | `src/app/feed.rs` |
+| `feed.shown` | `false` | `true` (the feed is open when the companion starts), `false` (it is closed) | `src/app/feed.rs` |
+| `feed.height` | `12` | the most rows an open feed takes, the rule above it included, at least 1; it takes a third of the rows it shares with the tree when that is fewer, until you resize it | `src/app/feed.rs` |
 | `shimmer.enabled` | `true` | `true`, `false` | `src/app/shimmer.rs` |
 | `auto_collapse.enabled` | `false` | `true`, `false` | `src/app/shimmer.rs` |
 | `auto_collapse.delay_seconds` | `10` | whole seconds, at least 1 | `src/app/shimmer.rs` |
 | `footer.key_hint` | `true` | `true` (the footer shows the first key bound to `help`, `?` by default), `false` (it doesn't; the key still works) | `src/app/help.rs` |
-| `branch_row.upstream` | `false` | `true` (the branch row names the branch's upstream, such as `origin/main`, after the branch name; a branch without one shows none, a row too narrow for the whole name leaves it out, and the agent's last git call shows only if it fits in the room left), `false` (it doesn't) | `src/app/git.rs` |
+| `branch_row.upstream` | `false` | `true` (the row under the header names the branch's upstream, such as `origin/main`, while the pointer rests on the header; a branch without one shows none, a row too narrow for the whole name leaves it out, and the agent's last git call shows only if it fits in the room left), `false` (it doesn't) | `src/app/git.rs` |
 | `palette.spacing` | `false` | `true` (the `?`, `g/`, `zi`, `go` and `gr` palettes draw a blank row above and below their filter or query line, unless the palette is under five rows tall; the `/` prompt in the footer never takes any), `false` (they don't) | `src/app/palette.rs` |
 | `preview.position` | `"auto"` | `auto` (beside the tree at 100 columns or wider, below otherwise), `below`, `beside` | `src/preview.rs` |
 | `preview.diff_groups` | `"off"` | `off` (a folder's diff lists its files in path order), `kind` ([tests, builds and generated files](keys.md#the-preview) come after the rest) | `src/git_diff.rs` |
@@ -162,33 +164,32 @@ describes.
 
 | Key | ANSI slot | What the companion draws in it |
 | --- | --- | --- |
-| `black` | 0 | text on the footer's mark count |
-| `red` | 1 | deleted files and lines, denied edits, errors, conflicts and broken links |
+| `black` | 0 | nothing of its own; syntax highlighting and pagers may use it |
+| `red` | 1 | deleted files and lines, denied edits, errors, conflicts, broken links, and the footer's messages about what a key could not do |
 | `green` | 2 | created, added and untracked files, and added lines |
-| `yellow` | 3 | edited, modified and renamed files, warnings, and the branch row's changed count |
+| `yellow` | 3 | edited, modified and renamed files, and warnings |
 | `blue` | 4 | read files |
-| `magenta` | 5 | the branch row's glyph and branch name |
-| `cyan` | 6 | the accent: running calls, keys in the `?` palette, the active region's border, the fill of the footer's mark count, and a diff's hunk headers |
+| `magenta` | 5 | syntax highlighting in the preview |
+| `cyan` | 6 | the accent: running calls, the corner's icon while the agent works, keys in the `?` palette, the active region's border, and a diff's hunk headers |
 | `white` | 7 | nothing of its own; syntax highlighting and pagers may use it |
-| `bright_black` | 8 | muted text outside the tree: the feed's ages, the branch row's upstream and toggles that are off; in the tree too, when your terminal doesn't report its colours |
+| `bright_black` | 8 | muted text, when your terminal doesn't report its colours |
 | `bright_red` | 9 | the bright edges of a red ripple |
 | `bright_green` | 10 | the bright edges of a green ripple |
 | `bright_yellow` | 11 | the bright edges of a yellow ripple |
 | `bright_blue` | 12 | the bright edges of a blue ripple |
-| `bright_magenta` | 13 | the guard count and guard notices |
+| `bright_magenta` | 13 | nothing of its own; syntax highlighting and pagers may use it |
 | `bright_cyan` | 14 | the bright edges of a cyan ripple |
 | `bright_white` | 15 | the brightest part of a ripple where it crosses the icon, and the bright edges of a ripple in your text colour |
 
 - Syntax highlighting in the preview uses these colours too, so it follows your overrides.
   So does a diff pager's output in the 16 colours. A pager's 24-bit colours don't change,
   and neither do its 256-colour ones (indexes 16–255).
-- You can't override the default text and background colours. The tree's greys are steps
-  between the two: names, counts and icons the agent left alone, and the committed and
-  pushed badges.
+- You can't override the default text and background colours. The companion's greys are
+  steps between the two: names, counts and icons the agent left alone, the committed and
+  pushed badges, and the header's and footer's quiet text.
 - The companion adjusts a colour's contrast only in the tree, on the cursor row and on the
-  title row's toggle under the pointer, and only when your terminal reports its colours.
-  Elsewhere, pick a colour that reads on your terminal's background. `black` must instead
-  read on `cyan`, which fills the mark count.
+  control under the pointer, and only when your terminal reports its colours. Elsewhere,
+  pick a colour that reads on your terminal's background.
 - `NO_COLOR` turns overrides off, along with every other colour.
 
 ## Key actions
@@ -244,14 +245,14 @@ default keys; [keys.md](keys.md) lists them under the `?` palette's groups:
 | `clear_marks` | `<Esc>` | clears every mark; after typed keys or a count it only cancels them |
 | `yank_relative` | `y` | copies the marked paths, one per line, or else the cursor row's, relative to the root, through OSC 52 |
 | `yank_absolute` | `Y` | copies the marked paths, one per line, or else the cursor row's, as absolute paths, through OSC 52 |
-| `toggle_feed` | `F` | shows or hides the activity feed |
+| `toggle_feed` | `A` | shows or hides the activity feed, as a click on the footer's corner does |
 | `feed_taller` | `<C-w>+` | grows a shown feed by the count (default 1), always leaving the tree one row |
 | `feed_shorter` | `<C-w>-` | shrinks a shown feed by the count (default 1), never below one row |
 | `enter_feed` | `<C-w>j` | moves the keys to the feed, or back to the tree, showing a hidden feed first; while the feed holds the keys, `open` reveals the line's first file or folder in the tree, and `close_node`, `clear_marks`, `switch_region` and `quit` hand the keys back, though `clear_marks` only closes inspect while it is open |
 | `inspect` | `<Space>` | works only while the feed holds the keys: opens or closes inspect, which takes the preview's place and shows the details of the cursor line's call, then the current git diff of its first file or folder; while it is open, `half_page_down`, `half_page_up`, `scroll_down` and `scroll_up` scroll inspect, not the feed |
-| `hide_outside` | `O` | works only while the feed holds the keys: hides the lines of edits that name only files outside the session's project, or shows them again; while they are hidden, the feed's title counts them; see [Edits outside the project](#edits-outside-the-project) |
+| `hide_outside` | `O` | works only while the feed holds the keys: hides the lines of edits that name only files outside the session's project, or shows them again; while they are hidden, the rule above the feed counts them; see [Edits outside the project](#edits-outside-the-project) |
 | `send_context` | `a` | sends the marked paths, or else the cursor row's, to the focused session as context, relative to its directory: to OpenCode after a second's pause, to Claude Code from its next turn |
-| `clear_context` | `A` | removes the context sent to the focused session |
+| `clear_context` | `gc` | removes the context sent to the focused session |
 | `insert_path` | `@` | adds the marked paths, or else the cursor row's, to the prompt in the agent's pane without submitting it, each as `@<path>`: relative to the session's directory, or absolute when outside it or with no session open; needs `--pane` and Rex, and otherwise the footer says why |
 | `toggle_guard` | `x` | guards the marked paths, or else the cursor row's, from agent edits by writing the worktree's guard file; unguards them when every one is already guarded |
 | `help` | `?` | opens the `?` palette, which lists every key action by group: `search` filters it, `<CR>` runs the action under the cursor, and `help`, `quit` or `<Esc>` closes it; see [keys.md](keys.md#the--palette) |
@@ -273,7 +274,7 @@ so `quit = ["x"]` makes `x` the only quit key, and `quit = []` unbinds it.
 
 A mark is a path, not a row, so it stays through folds, sorts and `-`, even while its row
 is hidden. At most 100 paths can be marked at once; a mark past that is refused, and the
-footer shows "at most 100 marks" beside the "N marked" count.
+footer says "at most 100 marks".
 
 `v` marks or unmarks the cursor row and makes it the range's anchor, as does a Ctrl-click.
 `V` starts a new range at the cursor row, keeping the marks already made. `J` and `K` move
@@ -288,49 +289,50 @@ through OSC 52, so it needs a terminal that allows OSC 52 clipboard writes.
 With the mouse, a click on a tree row moves the cursor there, a Ctrl-click marks or
 unmarks the row, and a Shift-click extends the range to it, though the terminal may keep
 Shift-click for its own selection. A second click on the same row within 500 ms opens it,
-as `l` does. The wheel scrolls the tree, the preview or inspect, whichever is under the
-pointer, three rows a turn. A click on [a toggle](keys.md#the-mouse) in the title row, the
-companion's top row, runs its key's action. Resting the pointer on one shows what a click
-does and the keys that do the same. The toggles and their tips also work while a search
+as `l` does. A click on an activity line moves the feed's cursor there, a second one
+reveals its file, and a drag of the rule above the lines resizes the feed. The wheel
+scrolls the tree, the preview, inspect or the feed, whichever is under the pointer, three
+rows a turn. The pointer on [the header](keys.md#the-header), the companion's top row,
+shows the tree's toggles there: a click on one runs its key's action, and resting the
+pointer on one shows what a click does and its key. The toggles also work while a search
 prompt or a palette is open, and a click leaves it open; the mouse does nothing else
 there. To select text in the pane anyway, hold Shift while dragging in most terminals, or
 Option in iTerm2.
 
 `a` sends the marked paths, or else the cursor row's, to the focused session, OpenCode or
-Claude Code, as context the agent sees on its next turn, and `A` removes it. For Claude
+Claude Code, as context the agent sees on its next turn, and `gc` removes it. For Claude
 Code the companion writes the context to the session's context file, which the plugin adds
 to every turn's system prompt while this companion runs; when the pane moves to a new
 session on `/clear` or `/resume`, the context moves with it. While the focused session
-holds context sent from this companion, the footer shows "context: N files". When a send
-or clear fails, the footer says why: "no session to send context to" on the home screen,
-or "context not updated:" followed by "OpenCode isn't running", "can't reach OpenCode",
-"OpenCode answered" and the status code, or "can't write the context file".
+holds context sent from this companion, the footer shows "N in context". When a send or
+clear fails, the footer says why: "no session for context" on the home screen, otherwise
+"OpenCode isn't running", "can't reach OpenCode", "OpenCode answered" and the status code,
+or "can't write context file".
 
 `@` adds the marked paths, or else the cursor row's, to the prompt in the agent's pane,
 the one `--pane` names, each as `@<path>` with a space on either side. It submits nothing,
 and the keys stay in the tree. A path is relative to the focused session's directory, or
 absolute when it is outside that directory or no session is open, and one that contains
 whitespace is quoted, as `@"a b.txt"`. It needs Rex and an attached pane. When adding
-fails, the footer says why: "path not added:" followed by "no agent pane attached", "it
-needs Rex", "unsafe character in a name" or "Rex couldn't send it". A name is unsafe when
-it holds a control character or a double quote, or isn't UTF-8, and one such path keeps
-every marked path from being added. OpenCode shows a path longer than about 150 characters
-as `[Pasted ~1 lines]`.
+fails, the footer says why: "no agent pane attached", "@ needs Rex", "unsafe character in
+name" or "Rex couldn't send it". A name is unsafe when it holds a control character or a
+double quote, or isn't UTF-8, and one such path keeps every marked path from being added.
+OpenCode shows a path longer than about 150 characters as `[Pasted ~1 lines]`.
 
 `x` guards the marked paths, or else the cursor row's, so the agent's edits there are
 denied, by the guards plugin in OpenCode and by the Claude Code plugin in Claude Code;
 pressing it again when every one is guarded unguards them. A guarded row ends with a lock,
 a row under a guarded folder shows one while you point at it, and the footer shows "N
 guarded". The footer then says "guarded N paths" or "unguarded N paths". When `x` fails,
-it says why instead: "guards not changed: the guard file is invalid", "guards not changed:
-can't read them here", "guards not saved" or "guards not changed: nothing here to guard".
-A guard file that can't be opened shows no count and no locks until `x` says why. When the
-agent's edit is denied, its row ripples red for two seconds, or the nearest folder shown
-when the edit would have created a file, and the feed shows the reason. A guarded file
-then ends with "denied" and a red lock until the agent's next turn. When the tree hides
-the file by its name, the nearest folder shown ripples instead, and nothing ripples for a
-hidden file directly under the root. Guards live in the guards plugin's guard file, one
-per worktree outside the worktree, so they survive a companion restart.
+it says why instead: "guard file is invalid", "can't read guards here", "guards not saved"
+or "nothing here to guard". A guard file that can't be opened shows no count and no locks
+until `x` says why. When the agent's edit is denied, its row ripples red for two seconds,
+or the nearest folder shown when the edit would have created a file, the footer's corner
+names the file, and the feed shows the reason. A guarded file then ends with "denied" and
+a red lock until the agent's next turn. When the tree hides the file by its name, the
+nearest folder shown ripples instead, and nothing ripples for a hidden file directly under
+the root. Guards live in the guards plugin's guard file, one per worktree outside the
+worktree, so they survive a companion restart.
 
 ## Edits outside the project
 
@@ -471,8 +473,8 @@ kinds = ["write"]
 - An unlisted call has no feed line, badge, ghost row or ripple, and doesn't open folders
   or scroll the tree. A ghost row is the row a deleted file keeps in the tree.
 - A file keeps one badge, so with `["read"]` a file read and then edited shows none.
-- The branch row, the footer's `N outside`, `go`, following the agent's directory and what
-  a row shows of a denied edit ignore this setting.
+- The header, the footer's `N outside`, `go`, following the agent's directory and what a
+  row shows of a denied edit ignore this setting.
 
 When the feed has calls but none of a listed kind, it reads `Only other kinds, hidden`.
 
@@ -521,10 +523,10 @@ first 200 hits and says so when there were more.
 Once the search has started, the Move keys move between hits. `<CR>` closes the palette,
 reveals the hit's file in the tree and opens the preview at its line, so `e` then opens
 the file at that line. Hits in files the tree hides are listed, but `<CR>` can't open one:
-the palette stays open and the footer says `not in the tree: its name is hidden`. `/`
-returns to the query, `g/` starts over, and `?`, `q` or `<Esc>` closes the palette. Every
-other key does nothing. [keys.md § Content search](keys.md#content-search) lists the keys
-of the query line and the hits.
+the palette stays open and the footer says `hidden by its name`. `/` returns to the query,
+`g/` starts over, and `?`, `q` or `<Esc>` closes the palette. Every other key does
+nothing. [keys.md § Content search](keys.md#content-search) lists the keys of the query
+line and the hits.
 
 ## Key notation
 

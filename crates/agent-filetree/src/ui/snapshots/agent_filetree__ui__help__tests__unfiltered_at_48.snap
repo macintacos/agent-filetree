@@ -2,7 +2,7 @@
 source: crates/agent-filetree/src/ui/help.rs
 expression: terminal.backend()
 ---
-"agent-filetree  N - a p F i                     "
+"agent-filetree                                  "
 "/                                               "
 " j               move down                      "
 " k               move up                        "
@@ -51,10 +51,10 @@ expression: terminal.backend()
 " y               copy the relative path         "
 " Y               copy the absolute path         "
 " a               send to the agent as context   "
-" A               clear the agent's context      "
+" gc              clear the agent's context      "
 " @               add the path to the prompt     "
 " x               guard or unguard from edits    "
-" F               show or hide the feed          "
+" A               show or hide the activity      "
 " <C-w>+          grow the feed                  "
 " <C-w>-          shrink the feed                "
 " <C-w>j          enter or leave the feed        "
@@ -62,4 +62,4 @@ expression: terminal.backend()
 " O               in the feed: hide outside edits"
 " ?               show the keys                  "
 " q <C-c> <C-x>d  quit                           "
-"?                                               "
+"?                                              ^"

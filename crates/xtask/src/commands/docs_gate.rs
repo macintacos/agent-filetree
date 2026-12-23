@@ -72,8 +72,14 @@ pub const USER_VISIBLE: &[Surface] = &[
         ],
     },
     Surface {
-        name: "the title row, the branch row and the footer",
-        globs: &["crates/agent-filetree/src/ui.rs"],
+        name: "the header, the footer and its corner",
+        globs: &[
+            "crates/agent-filetree/src/ui.rs",
+            "crates/agent-filetree/src/ui/command.rs",
+            "crates/agent-filetree/src/ui/corner.rs",
+            "crates/agent-filetree/src/ui/footer.rs",
+            "crates/agent-filetree/src/ui/header.rs",
+        ],
     },
     Surface {
         name: "the preview's diff: which pager draws it, its timeout, what of its output shows, the order of a folder's files, and the notices the preview draws for it",
@@ -86,7 +92,7 @@ pub const USER_VISIBLE: &[Surface] = &[
         ],
     },
     Surface {
-        name: "the keymap, the palettes, the title row's toggles, and each feature's keys and config section",
+        name: "the keymap, the palettes, the header's toggles, and each feature's keys and config section",
         globs: &[
             "crates/agent-filetree/src/keymap.rs",
             "crates/agent-filetree/src/ui/help.rs",

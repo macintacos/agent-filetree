@@ -81,6 +81,10 @@ pub(super) fn followed(app: &mut App, followed: Followed, fs: &impl Fs) -> Flow 
             app.store.mark_truncated(&root);
             Flow::Redraw
         }
+        Followed::Exited(agent) => {
+            app.exited = Some(agent);
+            Flow::Redraw
+        }
         Followed::Connection(state) => {
             app.connection = Some(state);
             Flow::Redraw
@@ -98,6 +102,8 @@ fn changes_git(activity: &Activity) -> bool {
 /// directory is and the tree follows the agent; the home screen keeps the tree. A switch to
 /// either closes inspect.
 fn show(app: &mut App, target: Target, fs: &impl Fs) {
+    app.exited = None;
+
     // A switch inside a family keeps the feed's cursor and keys, so nothing else closes inspect.
     if app.session() != target.session.as_ref().map(|session| session.id.as_str()) {
         app.close_inspect();
@@ -113,9 +119,10 @@ fn show(app: &mut App, target: Target, fs: &impl Fs) {
         id: session.id,
         directory: target.directory.clone(),
     });
-    // Feed lines are indexed per family, so a new family hands the keys back.
+    // Feed lines are indexed per family, so a new family hands the keys back and starts at its
+    // newest line.
     if app.store.shown_root() != Some(session.root.as_str()) {
-        app.leave_feed();
+        app.show_newest_activity();
     }
 
     // A repeated Focus leaves the tree where the agent took it.

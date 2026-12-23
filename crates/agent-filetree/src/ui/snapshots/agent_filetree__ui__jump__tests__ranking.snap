@@ -2,7 +2,7 @@
 source: crates/agent-filetree/src/ui/jump.rs
 expression: terminal.backend()
 ---
-"agent-filetree  N - a p F i                                 "
+"agent-filetree                                              "
 "zi                                            recent folders"
 "ranking~                                                    "
 "                                                            "
@@ -13,4 +13,4 @@ expression: terminal.backend()
 "                                                            "
 "                                                            "
 "                                                            "
-"?                                                           "
+"?                                                          ^"

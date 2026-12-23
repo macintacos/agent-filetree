@@ -250,6 +250,7 @@ fn log_followed(followed: &Followed) {
         }
         Followed::Connection(_)
         | Followed::Target(_)
+        | Followed::Exited(_)
         | Followed::EventsLost(_)
         | Followed::GitRescan
         | Followed::Truncated(_) => tracing::info!(event = ?followed, "app event"),

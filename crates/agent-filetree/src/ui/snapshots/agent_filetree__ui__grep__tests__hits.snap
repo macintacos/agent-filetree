@@ -2,7 +2,7 @@
 source: crates/agent-filetree/src/ui/grep.rs
 expression: terminal.backend()
 ---
-"agent-filetree  N - a p F i                                 "
+"agent-filetree                                              "
 "g/main                         regex  in crates/  2 hits  rg"
 " crates/core/lib.rs:12: fn main() {                         "
 " docs/config.md:3: the main loop                            "
@@ -13,4 +13,4 @@ expression: terminal.backend()
 "                                                            "
 "                                                            "
 "                                                            "
-"?                                                           "
+"?                                                          ^"

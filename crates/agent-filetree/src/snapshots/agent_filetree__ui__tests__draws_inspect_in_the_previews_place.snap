@@ -2,8 +2,8 @@
 source: crates/agent-filetree/src/ui.rs
 expression: terminal.backend()
 ---
-"agent-filetree  N - a p F i                                                                         "
-"+ .git                                5m+ > edited README.md ----------------------------- inspect +"
+"agent-filetree                                                                                      "
+"+ .git                                5m+ E edited README.md ----------------------------- inspect +"
 "- crates                                |tool     edit - write                                     |"
 " - core                                 |path     README.md                                        |"
 "  * CLAUDE.md                           |outcome  succeeded                                        |"
@@ -12,9 +12,9 @@ expression: terminal.backend()
 "+ docs                                  |-- diff now - README.md --                                |"
 ". a-file-name-longer-~n-thirty-cells.txt|                                                          |"
 "* AGENTS.md                             +----------------------------------------------------------+"
-"-- Activity ----------------------------------------------------------------------------------------"
-"16m > edited    README.md                                                                           "
+"----------------------------------------------------------------------------------------------------"
+"E README.md                                                                                      16m"
 "                                                                                                    "
 "                                                                                                    "
 "                                                                                                    "
-"?                                                                                                   "
+"?                                                                                                  v"

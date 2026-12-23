@@ -2,7 +2,7 @@
 source: crates/agent-filetree/src/ui/help.rs
 expression: terminal.backend()
 ---
-"agent-filetree  N - a p F i                                                         "
+"agent-filetree                                                                      "
 "/                                                                                   "
 " j               move down                                                      Move"
 " k               move up                                                        Move"
@@ -51,10 +51,10 @@ expression: terminal.backend()
 " y               copy the relative path                                        Marks"
 " Y               copy the absolute path                                        Marks"
 " a               send to the agent as context                                  Marks"
-" A               clear the agent's context                                     Marks"
+" gc              clear the agent's context                                     Marks"
 " @               add the path to the prompt                                    Marks"
 " x               guard or unguard from edits                                   Marks"
-" F               show or hide the feed                                          Feed"
+" A               show or hide the activity                                      Feed"
 " <C-w>+          grow the feed                                                  Feed"
 " <C-w>-          shrink the feed                                                Feed"
 " <C-w>j          enter or leave the feed                                        Feed"
@@ -62,4 +62,4 @@ expression: terminal.backend()
 " O               in the feed: hide outside edits                                Feed"
 " ?               show the keys                                               General"
 " q <C-c> <C-x>d  quit                                                        General"
-"?                                                                                   "
+"?                                                                                  ^"

@@ -1,0 +1,449 @@
+//! The footer: the help key and the counts, or the notice or the search in their place, and the
+//! corner.
+
+use std::time::SystemTime;
+
+use agent_filetree::guards::{Change, GuardError};
+use agent_filetree::opencode::ContextError;
+use agent_filetree::pane_paste::PasteError;
+use agent_filetree::theme::{self, Ground, Ink};
+use ratatui::Frame;
+use ratatui::layout::Rect;
+use ratatui::style::Style;
+use ratatui::text::{Line, Span};
+
+use super::search::{self, PromptLine};
+use super::{corner, cut_end, ground, join, saturate};
+use crate::app::{App, HELP, MAX_MARKS, Notice, Target};
+
+/// The blank cells after the help key and before the corner's words.
+const GAP: u16 = 2;
+
+/// Draws the footer in `row`. An open search prompt has it whole; everything else leaves its last
+/// cell to the corner's icon.
+pub(super) fn draw(frame: &mut Frame, app: &mut App, row: Rect, now: SystemTime) {
+    if app.search().prompt().is_open() {
+        draw_search(frame, app, row);
+        return;
+    }
+
+    let beside_icon = Rect {
+        width: row.width.saturating_sub(2),
+        ..row
+    };
+    let used = if let Some(notice) = app.notice() {
+        frame.render_widget(notice_line(app, notice, beside_icon.width), beside_icon);
+        row.width.saturating_sub(1)
+    } else if app.search().is_active() {
+        draw_search(frame, app, beside_icon);
+        row.width.saturating_sub(1)
+    } else {
+        draw_resting(frame, app, row)
+    };
+
+    let corner = Rect {
+        x: row.x + used,
+        width: row.width - used,
+        ..row
+    };
+    corner::draw(frame, app, corner, now);
+}
+
+fn draw_search(frame: &mut Frame, app: &App, area: Rect) {
+    let line = PromptLine {
+        sigil: "/",
+        prompt: app.search().prompt(),
+        status: search::search_status(app.search(), app.glyphs()),
+    };
+
+    if let Some(cursor) = line.cursor(area) {
+        frame.set_cursor_position(cursor);
+    }
+    frame.render_widget(line, area);
+}
+
+/// Draws the help key and as many whole counts as fit, and returns the cells they take, the blank
+/// ones after them included.
+fn draw_resting(frame: &mut Frame, app: &mut App, row: Rect) -> u16 {
+    let quiet = Style::new().fg(app.shades().ink(Ink::Quiet));
+    let room = usize::from(row.width.saturating_sub(1 + GAP));
+    let key = help_key(app).filter(|key| Span::raw(key.as_str()).width() <= room);
+    let key_width = key.as_deref().map_or(0, |key| Span::raw(key).width());
+
+    let counts_start = if key.is_some() {
+        key_width + usize::from(GAP)
+    } else {
+        0
+    };
+    let mut counts = counts(app, quiet);
+    let counts = loop {
+        let line = join(counts.clone(), app.glyphs(), quiet);
+        if counts.pop().is_none() || counts_start + line.width() <= room {
+            break line;
+        }
+    };
+
+    if let Some(key) = key {
+        let area = Rect {
+            width: saturate(key_width),
+            ..row
+        };
+        draw_help_key(frame, app, area, Span::styled(key, quiet));
+    }
+    if counts.width() == 0 {
+        return saturate(key_width) + u16::from(key_width > 0);
+    }
+
+    let counts_end = saturate(counts_start + counts.width());
+    let area = Rect {
+        x: row.x + saturate(counts_start),
+        width: saturate(counts.width()),
+        ..row
+    };
+    frame.render_widget(counts, area);
+
+    counts_end + GAP
+}
+
+/// Draws the help key in `area`, on the band under the pointer; a palette takes its clicks.
+fn draw_help_key(frame: &mut Frame, app: &mut App, area: Rect, key: Span<'static>) {
+    let target = Target::Key(&HELP);
+    if !app.is_palette_open() {
+        app.place_target(area, target);
+    }
+
+    if app.is_hovered(target) {
+        frame.render_widget(Span::raw(key.content), area);
+        ground::lay(frame.buffer_mut(), area, &app.shades(), Ground::Band);
+    } else {
+        frame.render_widget(key, area);
+    }
+}
+
+/// The help action's first key; `None` when it has none or `[footer]` leaves it out.
+fn help_key(app: &App) -> Option<String> {
+    let key = app.keymap().keys(&HELP).first()?;
+
+    app.is_key_hint_shown().then(|| key.to_string())
+}
+
+/// The marks, the files sent as context, those written outside the project and the guards,
+/// leaving out those with nothing to count.
+fn counts(app: &App, quiet: Style) -> Vec<Span<'static>> {
+    let counts = [
+        (app.marks().len(), "marked", Style::new()),
+        (app.attached_files().unwrap_or(0), "in context", quiet),
+        (app.outside_writes(), "outside", quiet),
+        (
+            app.guards().map_or(0, |guards| guards.paths.len()),
+            "guarded",
+            quiet,
+        ),
+    ];
+
+    counts
+        .into_iter()
+        .filter(|&(count, ..)| count > 0)
+        .map(|(count, noun, style)| Span::styled(format!("{count} {noun}"), style))
+        .collect()
+}
+
+fn notice_line(app: &App, notice: Notice, width: u16) -> Line<'static> {
+    let (text, style) = match say(notice) {
+        Said::News(text) => (text, Style::new().fg(app.shades().ink(Ink::Quiet))),
+        Said::Trouble(text) => (text, theme::ERROR),
+    };
+    let text = cut_end(&text, usize::from(width), app.glyphs().ellipsis);
+
+    Line::from(Span::styled(text, style))
+}
+
+/// A notice's words, by whether what the key asked for happened.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Said {
+    News(String),
+    Trouble(String),
+}
+
+/// Every text fits the 25 cells a pane of 28 columns has for it.
+fn say(notice: Notice) -> Said {
+    let news = |text: &str| Said::News(text.to_owned());
+    let trouble = |text: &str| Said::Trouble(text.to_owned());
+
+    match notice {
+        Notice::Copied(n) => Said::News(format!("copied {}", paths(n))),
+        Notice::GuardsChanged(Change::Guarded(n)) => Said::News(format!("guarded {}", paths(n))),
+        Notice::GuardsChanged(Change::Unguarded(n)) => {
+            Said::News(format!("unguarded {}", paths(n)))
+        }
+        Notice::AutoCollapse(true) => news("auto-collapse on"),
+        Notice::AutoCollapse(false) => news("auto-collapse off"),
+        Notice::FollowAgent(true) => news("following the agent"),
+        Notice::FollowAgent(false) => news("not following the agent"),
+        Notice::Dotfiles(true) => news("dotfiles shown"),
+        Notice::Dotfiles(false) => news("dotfiles hidden"),
+        Notice::WroteOutside => news("wrote outside the project"),
+        Notice::MarkLimit => Said::Trouble(format!("at most {MAX_MARKS} marks")),
+        Notice::NoSession => trouble("no session for context"),
+        Notice::ContextFailed(error) => match error {
+            ContextError::NoService => trouble("OpenCode isn't running"),
+            ContextError::Unreachable => trouble("can't reach OpenCode"),
+            ContextError::Status(code) => Said::Trouble(format!("OpenCode answered {code}")),
+            ContextError::Write => trouble("can't write context file"),
+        },
+        Notice::PasteFailed(error) => trouble(match error {
+            PasteError::NoPane => "no agent pane attached",
+            PasteError::NotInRex => "@ needs Rex",
+            PasteError::UnsafeName => "unsafe character in name",
+            PasteError::NotSent => "Rex couldn't send it",
+        }),
+        Notice::NothingToGuard => trouble("nothing here to guard"),
+        Notice::GuardFailed(error) => trouble(match error {
+            GuardError::Invalid => "guard file is invalid",
+            GuardError::Unavailable => "can't read guards here",
+            GuardError::NotSaved => "guards not saved",
+        }),
+        Notice::HiddenName => trouble("hidden by its name"),
+    }
+}
+
+/// `n` paths, as "1 path" or "n paths".
+fn paths(n: usize) -> String {
+    if n == 1 {
+        "1 path".to_owned()
+    } else {
+        format!("{n} paths")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use agent_filetree::follow::Followed;
+    use agent_filetree::guards::{Change, GuardError, Guards};
+    use agent_filetree::opencode::{ContextDone, ContextError};
+    use agent_filetree::pane_paste::PasteError;
+    use agent_filetree::theme::Ink;
+    use agent_filetree_core::{Activity, GuardPath, Kind, Phase};
+    use crossterm::event::{MouseButton, MouseEventKind};
+    use ratatui::style::Color;
+
+    use super::{Said, say};
+    use crate::app::{App, AppEvent, Flow, Notice, flow_for_event};
+    use crate::test_fs;
+    use crate::ui::tests::{
+        app_with_config, mouse_at, press, render_sized, row_text, typed, van_helsing_shades,
+    };
+
+    fn footer(app: &mut App, width: u16) -> String {
+        row_text(&render_sized(app, width, 12), 11)
+    }
+
+    /// An app that counts two marks, three files sent as context, one outside edit and one guard.
+    fn counting() -> App {
+        let fs = test_fs::fixture_fs();
+        let mut app = typed("vjv");
+        app.guards_opened(Ok(Guards {
+            dir: PathBuf::from(test_fs::ROOT),
+            prefix: PathBuf::new(),
+            file: PathBuf::from("/state/g.json"),
+            paths: [GuardPath::try_from("README.md".to_owned()).unwrap()].into(),
+            case: agent_filetree::guards::paths::PathCase::Sensitive,
+        }));
+        let outside = Activity {
+            paths: vec![PathBuf::from("/elsewhere/notes.md")],
+            ..test_fs::activity("1", Kind::Write, Phase::Succeeded)
+        };
+        let attached = ContextDone::Attached {
+            session: "ses_a".into(),
+            files: 3,
+        };
+        for event in [
+            AppEvent::Followed(test_fs::shows("ses_a", test_fs::ROOT)),
+            AppEvent::Followed(Followed::Activity(vec![outside])),
+            AppEvent::Context(attached),
+        ] {
+            flow_for_event(&mut app, event, &fs);
+        }
+        // Any key clears the first outside edit's notice.
+        press(&mut app, "<F12>");
+        app
+    }
+
+    #[test]
+    fn the_counts_follow_the_help_key_and_drop_whole_from_the_right() {
+        let mut app = counting();
+        for (width, expected) in [
+            (53, "?  2 marked - 3 in context - 1 outside - 1 guarded  ^"),
+            (52, "?  2 marked - 3 in context - 1 outside             ^"),
+            (28, "?  2 marked                ^"),
+            (14, "?  2 marked  ^"),
+            (13, "?           ^"),
+            (4, "?  ^"),
+            (1, "^"),
+        ] {
+            assert_eq!(footer(&mut app, width), expected, "{width}");
+        }
+    }
+
+    #[test]
+    fn only_the_marks_are_as_plain_as_the_tree() {
+        let mut app = counting();
+        app.set_shades(van_helsing_shades());
+        let quiet = app.shades().ink(Ink::Quiet);
+
+        let terminal = render_sized(&mut app, 60, 12);
+
+        let colour_at = |x: u16| terminal.backend().buffer()[(x, 11)].fg;
+        assert_eq!(colour_at(0), quiet, "the help key");
+        assert_eq!(colour_at(3), Color::Reset, "the marks");
+        assert_eq!(colour_at(15), quiet, "the context");
+    }
+
+    #[test]
+    fn the_help_key_shows_when_it_is_bound_and_wanted() {
+        for (config, hint) in [
+            ("", "?"),
+            ("[keymap]\nhelp = [\"W\"]\n", "W"),
+            ("[keymap]\nhelp = []\n", ""),
+            ("[footer]\nkey_hint = false\n", ""),
+        ] {
+            let mut app = app_with_config(test_fs::fixture(), config);
+
+            let row = footer(&mut app, 40);
+
+            assert_eq!(row.trim_end_matches('^').trim(), hint, "{config:?}");
+        }
+    }
+
+    #[test]
+    fn a_click_on_the_help_key_opens_the_palette() {
+        let left = MouseEventKind::Down(MouseButton::Left);
+        let mut app = typed("");
+        footer(&mut app, 40);
+
+        assert_eq!(mouse_at(&mut app, left, 0, 11), Flow::Redraw);
+
+        assert!(app.is_help_open());
+    }
+
+    #[test]
+    fn a_notice_has_the_row_up_to_the_icon() {
+        let mut app = counting();
+        press(&mut app, "y");
+
+        assert_eq!(footer(&mut app, 28), "copied 2 paths             ^");
+        assert_eq!(footer(&mut app, 12), "copied 2 ~ ^");
+    }
+
+    #[test]
+    fn every_notice_says_what_happened_in_a_pane_of_28_columns() {
+        let news = |text: &str| Said::News(text.to_owned());
+        let trouble = |text: &str| Said::Trouble(text.to_owned());
+        for (notice, expected) in [
+            (Notice::Copied(1), news("copied 1 path")),
+            (Notice::Copied(3), news("copied 3 paths")),
+            (Notice::MarkLimit, trouble("at most 100 marks")),
+            (Notice::NoSession, trouble("no session for context")),
+            (
+                Notice::ContextFailed(ContextError::NoService),
+                trouble("OpenCode isn't running"),
+            ),
+            (
+                Notice::ContextFailed(ContextError::Unreachable),
+                trouble("can't reach OpenCode"),
+            ),
+            (
+                Notice::ContextFailed(ContextError::Status(500)),
+                trouble("OpenCode answered 500"),
+            ),
+            (
+                Notice::ContextFailed(ContextError::Write),
+                trouble("can't write context file"),
+            ),
+            (
+                Notice::PasteFailed(PasteError::NoPane),
+                trouble("no agent pane attached"),
+            ),
+            (
+                Notice::PasteFailed(PasteError::NotInRex),
+                trouble("@ needs Rex"),
+            ),
+            (
+                Notice::PasteFailed(PasteError::UnsafeName),
+                trouble("unsafe character in name"),
+            ),
+            (
+                Notice::PasteFailed(PasteError::NotSent),
+                trouble("Rex couldn't send it"),
+            ),
+            (
+                Notice::GuardsChanged(Change::Guarded(1)),
+                news("guarded 1 path"),
+            ),
+            (
+                Notice::GuardsChanged(Change::Unguarded(2)),
+                news("unguarded 2 paths"),
+            ),
+            (Notice::NothingToGuard, trouble("nothing here to guard")),
+            (
+                Notice::GuardFailed(GuardError::Invalid),
+                trouble("guard file is invalid"),
+            ),
+            (
+                Notice::GuardFailed(GuardError::Unavailable),
+                trouble("can't read guards here"),
+            ),
+            (
+                Notice::GuardFailed(GuardError::NotSaved),
+                trouble("guards not saved"),
+            ),
+            (Notice::AutoCollapse(true), news("auto-collapse on")),
+            (Notice::AutoCollapse(false), news("auto-collapse off")),
+            (Notice::FollowAgent(true), news("following the agent")),
+            (Notice::FollowAgent(false), news("not following the agent")),
+            (Notice::Dotfiles(true), news("dotfiles shown")),
+            (Notice::Dotfiles(false), news("dotfiles hidden")),
+            (Notice::HiddenName, trouble("hidden by its name")),
+            (Notice::WroteOutside, news("wrote outside the project")),
+        ] {
+            let said = say(notice);
+
+            assert_eq!(said, expected);
+            let (Said::News(text) | Said::Trouble(text)) = said;
+            assert!(text.len() <= 25, "{text}");
+        }
+    }
+
+    #[test]
+    fn an_open_search_prompt_has_the_whole_footer_and_a_kept_one_leaves_the_icon() {
+        let mut app = counting();
+
+        press(&mut app, "/docs");
+        assert_eq!(
+            footer(&mut app, 28).trim_end(),
+            "/docs                    . 0"
+        );
+
+        press(&mut app, "<CR>");
+        assert_eq!(footer(&mut app, 28), "/docs                  . 0 ^");
+    }
+
+    #[test]
+    fn neither_control_takes_a_click_while_something_is_open_over_the_tree() {
+        let left = MouseEventKind::Down(MouseButton::Left);
+        for keys in ["/", "?", "zi", "g/"] {
+            for column in [0, 39] {
+                let mut app = typed(keys);
+                footer(&mut app, 40);
+                let is_help_open = app.is_help_open();
+
+                mouse_at(&mut app, left, column, 11);
+
+                assert!(!app.is_feed_shown(), "{keys} at {column}");
+                assert_eq!(app.is_help_open(), is_help_open, "{keys} at {column}");
+            }
+        }
+    }
+}

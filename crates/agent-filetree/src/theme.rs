@@ -219,22 +219,41 @@ pub struct Glyphs {
     pub separator: &'static str,
     /// Every frame's edges and corners, and the rules.
     pub border: border::Set<'static>,
-    /// Leads the branch row's branch name.
+    /// Leads the header's branch name.
     pub branch: &'static str,
-    /// Leads the branch row's commit when HEAD is detached.
+    /// Leads the header's commit when HEAD is detached.
     pub detached: &'static str,
     /// Commits ahead of the upstream.
     pub ahead: &'static str,
     /// Commits behind the upstream.
     pub behind: &'static str,
+    /// Entries the repo has changed.
+    pub changed: &'static str,
+    /// A call that was denied.
+    pub denied: &'static str,
+    /// A call that failed.
+    pub failed: &'static str,
     pub toggles: Toggles,
+    pub corner: Corner,
     badges: Badges,
     kinds: Kinds,
     /// File name or extension, then its icon.
     file_types: &'static [(&'static str, &'static str)],
 }
 
-/// The title row's toggle glyphs, one per state.
+/// The icons of the footer's corner, beside `Glyphs::denied` and `Glyphs::failed`.
+#[derive(Debug)]
+pub struct Corner {
+    /// The activity is open.
+    pub open: &'static str,
+    /// The activity is closed and the agent idle.
+    pub closed: &'static str,
+    pub working: &'static str,
+    /// No agent can be heard.
+    pub away: &'static str,
+}
+
+/// The header's toggle glyphs, one per state.
 #[derive(Debug)]
 pub struct Toggles {
     pub sort_name: &'static str,
@@ -246,7 +265,6 @@ pub struct Toggles {
     pub expand_all: &'static str,
     pub auto_collapse: Switch,
     pub preview: Switch,
-    pub feed: Switch,
     pub details: Switch,
 }
 
@@ -269,8 +287,6 @@ struct Badges {
 
 #[derive(Debug)]
 struct Kinds {
-    read: &'static str,
-    write: &'static str,
     search: &'static str,
     shell: &'static str,
     git: &'static str,
@@ -278,12 +294,12 @@ struct Kinds {
 }
 
 impl Glyphs {
-    /// The glyph a feed line draws for its call's kind.
+    /// What a call of `kind` draws while nothing more is known of it.
     #[must_use]
     pub fn kind(&self, kind: Kind) -> &'static str {
         match kind {
-            Kind::Read => self.kinds.read,
-            Kind::Write => self.kinds.write,
+            Kind::Read => self.badges.read,
+            Kind::Write => self.badges.edited,
             Kind::Search => self.kinds.search,
             Kind::Shell => self.kinds.shell,
             Kind::Git => self.kinds.git,
@@ -347,6 +363,9 @@ static NERD: Glyphs = Glyphs {
     detached: "\u{f417}", // nf-oct-git_commit
     ahead: "\u{21e1}",    // upwards dashed arrow
     behind: "\u{21e3}",   // downwards dashed arrow
+    changed: "\u{b1}",    // plus-minus sign
+    denied: "\u{f05e}",   // nf-fa-ban
+    failed: "\u{ea87}",   // nf-cod-error
     toggles: Toggles {
         sort_name: "\u{f15d}",     // nf-fa-sort_alpha_asc
         sort_git: "\u{e725}",      // nf-dev-git_branch
@@ -361,14 +380,16 @@ static NERD: Glyphs = Glyphs {
             on: "\u{ebf4}",  // nf-cod-layout_sidebar_right
             off: "\u{ec00}", // nf-cod-layout_sidebar_right_off
         },
-        feed: Switch {
-            on: "\u{ebf2}",  // nf-cod-layout_panel
-            off: "\u{ec01}", // nf-cod-layout_panel_off
-        },
         details: Switch {
             on: "\u{f02fc}",  // nf-md-information
             off: "\u{f178c}", // nf-md-information_off
         },
+    },
+    corner: Corner {
+        open: "\u{ebf2}",    // nf-cod-layout_panel
+        closed: "\u{ec01}",  // nf-cod-layout_panel_off
+        working: "\u{eb31}", // nf-cod-pulse
+        away: "\u{ead0}",    // nf-cod-debug_disconnect
     },
     badges: Badges {
         read: "\u{f06e}",      // nf-fa-eye
@@ -379,8 +400,6 @@ static NERD: Glyphs = Glyphs {
         pushed: "\u{f062}",    // nf-fa-arrow_up
     },
     kinds: Kinds {
-        read: "\u{f06e}",   // nf-fa-eye
-        write: "\u{f040}",  // nf-fa-pencil
         search: "\u{f002}", // nf-fa-search
         shell: "\u{f489}",  // nf-oct-terminal
         git: "\u{e725}",    // nf-dev-git_branch
@@ -440,6 +459,9 @@ static PLAIN: Glyphs = Glyphs {
     detached: "@",      // commercial at
     ahead: "\u{2191}",  // upwards arrow
     behind: "\u{2193}", // downwards arrow
+    changed: "\u{b1}",  // plus-minus sign
+    denied: "\u{2298}", // circled division slash
+    failed: "\u{2717}", // ballot x
     toggles: Toggles {
         sort_name: "\u{2261}",     // identical to
         sort_git: "\u{2387}",      // alternative key symbol, a branch
@@ -454,14 +476,16 @@ static PLAIN: Glyphs = Glyphs {
             on: "\u{25e8}",  // square with right half black
             off: "\u{25eb}", // white square with vertical bisecting line
         },
-        feed: Switch {
-            on: "\u{2b13}",  // square with bottom half black
-            off: "\u{25ad}", // white rectangle
-        },
         details: Switch {
             on: "\u{25a5}",  // square with vertical fill
             off: "\u{25a1}", // white square
         },
+    },
+    corner: Corner {
+        open: "\u{25be}",    // black down-pointing small triangle
+        closed: "\u{25b4}",  // black up-pointing small triangle
+        working: "\u{2022}", // bullet
+        away: "\u{25cb}",    // white circle
     },
     badges: Badges {
         read: "\u{25cb}",      // white circle
@@ -472,8 +496,6 @@ static PLAIN: Glyphs = Glyphs {
         pushed: "\u{2191}",    // upwards arrow
     },
     kinds: Kinds {
-        read: "\u{25cb}",   // white circle
-        write: "\u{270e}",  // lower right pencil
         search: "\u{2315}", // telephone recorder, a magnifier
         shell: "\u{276f}",  // heavy right-pointing angle quotation mark, a prompt
         git: "\u{2387}",    // alternative key symbol, a branch
@@ -517,6 +539,9 @@ static TEXT: Glyphs = Glyphs {
     detached: "HEAD",
     ahead: "^",
     behind: "v",
+    changed: "*",
+    denied: "!",
+    failed: "x",
     toggles: Toggles {
         sort_name: "N",
         sort_git: "G",
@@ -525,8 +550,13 @@ static TEXT: Glyphs = Glyphs {
         expand_all: "+",
         auto_collapse: Switch { on: "A", off: "a" },
         preview: Switch { on: "P", off: "p" },
-        feed: Switch { on: "F", off: "f" },
         details: Switch { on: "I", off: "i" },
+    },
+    corner: Corner {
+        open: "v",
+        closed: "^",
+        working: "*",
+        away: "-",
     },
     badges: Badges {
         read: "R",
@@ -537,8 +567,6 @@ static TEXT: Glyphs = Glyphs {
         pushed: "P",
     },
     kinds: Kinds {
-        read: "<",
-        write: ">",
         search: "?",
         shell: "$",
         git: "@",
@@ -553,14 +581,10 @@ pub const ACCENT: Color = Color::Cyan;
 pub const FOLDER: Style = Style::new().fg(Color::Reset);
 /// Text to read only when looked for, while [`Shades`] knows no colours.
 pub const MUTED: Style = Style::new().fg(Color::DarkGray);
-/// The footer's mark count.
-pub const MARKED: Style = Style::new().fg(Color::Black).bg(ACCENT);
 /// The fallback for a cursor row and the hovered toggle while [`Shades`] knows no colours.
 pub const CURSOR_ROW: Style = Style::new().add_modifier(Modifier::REVERSED);
 /// The border of the region the Move keys act on.
 pub const ACTIVE_BORDER: Style = Style::new().fg(ACCENT);
-/// The feed's title.
-pub const HEADING: Style = Style::new().add_modifier(Modifier::BOLD);
 /// An action's keys in the `?` palette.
 pub const HELP_KEY: Style = Style::new().fg(ACCENT);
 /// Text that reports a mistake, such as a regex that does not compile, and a call that
@@ -577,12 +601,6 @@ pub const DIFF_DELETED: Style = Style::new().fg(Color::Red);
 pub const DIFF_HUNK: Style = Style::new().fg(Color::Cyan);
 /// A diff's file path, above its hunks.
 pub const DIFF_FILE: Style = Style::new().add_modifier(Modifier::BOLD);
-/// The footer's guard count and guard notices.
-pub const GUARDED: Style = Style::new().fg(Color::LightMagenta);
-/// The branch row's branch glyph and name.
-pub const BRANCH: Style = Style::new().fg(Color::Magenta);
-/// The branch row's count of changed entries, coloured like a modified file.
-pub const BRANCH_DIRTY: Style = Style::new().fg(Color::Yellow);
 
 /// An ANSI palette index as a colour: 0–7 as the named colours, the rest `Color::Indexed`.
 #[must_use]
@@ -1267,7 +1285,7 @@ mod tests {
         }
     }
 
-    fn toggle_glyphs(glyphs: &Glyphs) -> [&'static str; 13] {
+    fn toggle_glyphs(glyphs: &Glyphs) -> [&'static str; 11] {
         let toggles = &glyphs.toggles;
         [
             toggles.sort_name,
@@ -1279,8 +1297,6 @@ mod tests {
             toggles.auto_collapse.off,
             toggles.preview.on,
             toggles.preview.off,
-            toggles.feed.on,
-            toggles.feed.off,
             toggles.details.on,
             toggles.details.off,
         ]

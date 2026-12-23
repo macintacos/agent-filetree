@@ -175,14 +175,15 @@ fn each_surface_claims_its_paths() {
         ("crates/agent-filetree/src/ui/tree_view.rs", "the badges"),
         ("crates/agent-filetree/src/ui/feed.rs", "the feed"),
         ("crates/agent-filetree/src/ui/ground.rs", "the cursor row"),
-        ("crates/agent-filetree/src/ui.rs", "the branch row"),
+        ("crates/agent-filetree/src/ui.rs", "the footer"),
+        ("crates/agent-filetree/src/ui/header.rs", "the header"),
         ("crates/agent-filetree/src/ui/help.rs", "the palettes"),
         ("crates/agent-filetree/src/ui/grep.rs", "the palettes"),
         ("crates/agent-filetree/src/ui/jump.rs", "the palettes"),
         ("crates/agent-filetree/src/ui/palette.rs", "the palettes"),
         (
             "crates/agent-filetree/src/ui/toggles.rs",
-            "the title row's toggles",
+            "the header's toggles",
         ),
         ("crates/agent-filetree/src/keymap.rs", "the keymap"),
         (

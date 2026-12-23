@@ -13,7 +13,7 @@ const SEND_CONTEXT: Action = Action {
 };
 const CLEAR_CONTEXT: Action = Action {
     name: "clear_context",
-    default_keys: &["A"],
+    default_keys: &["gc"],
     group: "Marks",
     description: "clear the agent's context",
 };
@@ -180,7 +180,7 @@ mod tests {
         let mut app = flat_app(&fs);
         focus(&mut app, "ses_a", "/w", &fs);
 
-        feed(&mut app, "A", &fs);
+        feed(&mut app, "gc", &fs);
 
         assert_eq!(
             app.take_context_job(),
@@ -195,7 +195,7 @@ mod tests {
         let fs = test_fs::flat_fs(1);
         let mut app = flat_app(&fs);
 
-        for key in ["a", "A"] {
+        for key in ["a", "gc"] {
             feed(&mut app, key, &fs);
 
             assert_eq!(app.take_context_job(), None);
