@@ -10,15 +10,20 @@ Walk this router as a checklist: edit every doc whose exit matches your change.
 docs: Edit every doc the change affects
   agent entry file: rules every change needs > agents-md
   domain terms > context
-  what the project is, install, keys, config, troubleshooting > readme
+  what the project is, and the install steps > readme
+  the recommended setup, or a walkthrough's steps > guide
+  an action's default keys > reference
+  an action's default keys > config
+  a click, a sign, a corner message, a flag or a file's path > reference
+  what a part of the companion does > behaviour
+  other ways to install, upgrading, the installer, a plugin, troubleshooting > install
   what each release does, and its release notes > changelog
   the contributor front door > contributing
   the docs index > docs-readme
   design direction: brief, tokens, patterns, departures from the /taste defaults, dated picks > design
   the system map and its modules > architecture
   setup, tasks, private servers, fixtures, cutting a release > development
-  config file keys and defaults > config
-  every key and what it does > keys
+  config file keys and defaults, remapping, plugin options > config
   feature parity rows > parity
   end-to-end hand check > e2e
   settled decisions > adr
@@ -33,6 +38,14 @@ context: Edit CONTEXT.md
   > done
 readme: Edit README.md
   > done
+guide: Edit docs/guide.md
+  > done
+reference: Edit docs/reference.md
+  > done
+behaviour: Edit docs/behaviour.md
+  > done
+install: Edit docs/install.md
+  > done
 changelog: Edit CHANGELOG.md
   > done
 contributing: Edit CONTRIBUTING.md
@@ -46,8 +59,6 @@ architecture: Edit docs/ARCHITECTURE.md
 development: Edit docs/DEVELOPMENT.md
   > done
 config: Edit docs/config.md
-  > done
-keys: Edit docs/keys.md
   > done
 parity: Edit docs/parity.md
   > done
@@ -80,12 +91,28 @@ change with it. Its pointer file says when and how to edit it.
 - **`CONTEXT.md`**: the domain glossary, read by agents and contributors. It holds the
   project's own terms, one or two sentences each, and the words to avoid. Code, docs and
   ADRs that use a new term change with it. See [context](references/context.md).
-- **`README.md`**: the front page and user guide, for anyone landing on the repo or
-  installing the companion. It holds what agent-filetree is, install and plugin
-  registration, the try-it route, every key, every config key, and troubleshooting. A new
-  install step, key action or config key changes it alongside `docs/keys.md` or
-  `docs/config.md`, and so does a change to a message its Troubleshooting quotes. See
-  [readme](references/readme.md).
+- **`README.md`**: the front page, for anyone landing on the repo. It holds what
+  agent-filetree is, a link to the guide, the requirements and the install steps, and
+  links to everything else. A changed requirement or install step changes it, alongside
+  `docs/install.md`. See [readme](references/readme.md).
+- **`docs/guide.md`**: the user guide, for someone who has never used the companion. It
+  holds the recommended setup and a walkthrough of each common task, with its pictures in
+  `docs/images/`. A change to a key, a message or a default that a step names changes it,
+  alongside the page that holds the fact. See [guide](references/guide.md).
+- **`docs/reference.md`**: the facts a user looks up. It holds every key action in groups,
+  counts, the mouse, the signs and colours, the corner's messages, the command line and
+  the files. A new or changed key action, click, sign, message or flag changes it,
+  alongside `docs/behaviour.md` when what it does changes too. See
+  [reference](references/reference.md).
+- **`docs/behaviour.md`**: what each part of the companion does, for users it surprises
+  and for agents about to change it. It holds the rules of following, the tree, marks, the
+  peek, the page, the look, the searches, the feed, the header and the footer. A change to
+  what any of them does changes it. See [behaviour](references/behaviour.md).
+- **`docs/install.md`**: the rest of installing, for users the README's steps don't fit.
+  It holds installing without mise, `PATH`, upgrading, what `setup` does, each plugin and
+  registering it by hand, what the Claude Code hook records, and troubleshooting. A change
+  to `agent-filetree setup`, a plugin's registration or a message its Troubleshooting
+  quotes changes it. See [install](references/install.md).
 - **`CHANGELOG.md`**: what each release does, read by people installing or upgrading. It
   holds one section per version, which the release workflow publishes as that version's
   GitHub release notes. A new version in `Cargo.toml` changes it, alongside `version` in
@@ -112,20 +139,14 @@ change with it. Its pointer file says when and how to edit it.
   cutting a release, for contributors. It holds the commands and environment a contributor
   runs. A change to `.github/workflows/release.yml` or `xtask release-notes` changes it. A
   new or renamed mise task changes it, the `## Verifying changes` list in `AGENTS.md`,
-  `CONTRIBUTING.md` § Everyday tasks when the task is one, and `README.md` when it is
-  `try`. See [development](references/development.md).
+  `CONTRIBUTING.md` § Everyday tasks when the task is one, and its § Try your change when
+  it is `try`. See [development](references/development.md).
 - **`docs/config.md`**: the config file reference, read by users tuning the companion and
-  by agents adding a setting or key action. It holds every section, key and default, and
-  the key notation, and the Claude Code plugin's options. A feature that adds a config key
-  or a key action changes it, and so does a plugin option that is added, renamed or
-  changes its default. See [config](references/config.md).
-- **`docs/keys.md`**: the keymap reference, read by users looking up a key and by agents
-  adding a key action. It holds every key action in groups, and the keys of counts, the
-  search prompt, the palettes, the feed, the mouse and OpenCode's toggle, what naming a
-  file in a prompt does, and the count in OpenCode's sidebar. A feature that adds or
-  changes a key action changes it alongside `docs/config.md`, and so does one that changes
-  the keys of a prompt, a palette, a list or mode, or the mouse. See
-  [keys](references/keys.md).
+  by agents adding a setting. It holds every section, key and default, remapping and the
+  key notation, the kinds of call, and both plugins' options. A feature that adds a config
+  key or a key action, or changes the default of either, changes it, and so does a plugin
+  option that is added, renamed or changes its default. See
+  [config](references/config.md).
 - **`docs/parity.md`**: the parity checklist against claude-code-filetree, the Claude Code
   file tree this project ports, read by reviewers and by anyone shipping or changing a
   row. It holds one row per feature and setting, with its final status and owner. A PR
@@ -134,8 +155,8 @@ change with it. Its pointer file says when and how to edit it.
 - **`docs/e2e.md`**: the end-to-end hand check, run by the user before merging a stack and
   edited by agents changing a key, message or behaviour a step names. It holds one step
   per user-visible area, each an action and what to look for. A change to a key, feed
-  verb, footer text or toast a step names changes it, alongside `docs/keys.md` or
-  `README.md` for a key. See [e2e](references/e2e.md).
+  verb, footer text or toast a step names changes it, alongside the user doc that holds
+  the fact. See [e2e](references/e2e.md).
 - **`docs/adr/`**: architecture decision records, read by anyone questioning why the
   project is built this way. It holds one numbered file per settled decision. A new ADR
   can change `docs/ARCHITECTURE.md` and the rule file the decision governs. See
@@ -174,36 +195,60 @@ reader task also gets a row in `docs/README.md`. `mise run preflight` fails unti
 bullet and pointer exist. It doesn't read either `router` fence, so add the exit here and
 the `AGENTS.md` `Load` step by hand.
 
+## One home for each fact
+
+A fact about the companion lives in one user doc, and the others link to it. Choose the
+page by what the reader is doing:
+
+- learning the companion, or following steps: `docs/guide.md`
+- looking something up, in a table or a list: `docs/reference.md`
+- asking why it did that, or what happens when: `docs/behaviour.md`
+- changing a setting: `docs/config.md`
+- installing, upgrading or fixing an install: `docs/install.md`
+- deciding whether to try it: `README.md`
+
+The guide is the exception that repeats: a step names its key and what the reader sees.
+`main.rs`'s `the_guide_names_each_key_by_its_default` checks those keys. Before you add a
+fact, search the other pages for it, with `git grep -n "<the words>" README.md docs/`.
+
 ## The docs gate
 
 The `docs gate` PR check keeps the user docs in step with the code. `xtask docs-gate`
-(`crates/xtask/src/commands/docs_gate.rs`) reads the PR's changed paths and fails when one
-is user-visible and no user doc changed. Its `USER_VISIBLE` table is the source of truth,
-and a path is reported under the first entry it matches. It gates:
+(`crates/xtask/src/commands/docs_gate.rs`) reads the PR's changed paths. It fails when one
+is user-visible and none of the pages that describe it changed, and names those pages. Its
+`USER_VISIBLE` table is the source of truth, and a path is reported under the first entry
+it matches. It gates:
 
-- CLI flags: `crates/agent-filetree/src/cli.rs`
+- CLI flags: `crates/agent-filetree/src/cli.rs`. Described in `docs/reference.md`
 - config keys and defaults: `crates/agent-filetree/src/config.rs`,
   `crates/agent-filetree/src/launch.rs`, `crates/agent-filetree/src/preview.rs`,
-  `crates/agent-filetree/src/tree/filter.rs`
+  `crates/agent-filetree/src/tree/filter.rs`. Described in `docs/config.md`
 - the OpenCode plugins, `/filetree`, its keybind, plugin options and the guard file
-  format: `plugins/opencode/*/*.ts`, `crates/core/src/guard.rs`
+  format: `plugins/opencode/*/*.ts`, `crates/core/src/guard.rs`. Described in
+  `docs/reference.md`, `docs/behaviour.md`, `docs/config.md`, `docs/install.md`
 - the Claude Code plugin, `/filetree`, its options, its hooks, its Focus mod and its
   marketplace entry: `plugins/claude/*.ts`, `plugins/claude/hooks/*`,
-  `plugins/claude/.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`
+  `plugins/claude/.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`.
+  Described in `docs/reference.md`, `docs/behaviour.md`, `docs/config.md`,
+  `docs/install.md`
 - the installer, what `agent-filetree setup` checks, asks and writes:
-  `crates/agent-filetree/src/setup.rs`, `crates/agent-filetree/src/setup/*.rs`
+  `crates/agent-filetree/src/setup.rs`, `crates/agent-filetree/src/setup/*.rs`. Described
+  in `docs/install.md`, `README.md`
 - what the badges, the feed and the cursor row show:
   `crates/agent-filetree/src/ui/tree_view.rs`,
   `crates/agent-filetree/src/ui/tree_view/*.rs`, `crates/agent-filetree/src/ui/feed.rs`,
   `crates/agent-filetree/src/ui/inspect.rs`, `crates/agent-filetree/src/ui/lanes.rs`,
   `crates/agent-filetree/src/ui/ground.rs`, `crates/agent-filetree/src/corners.rs`,
   `crates/agent-filetree/src/theme.rs`, `crates/agent-filetree/src/theme/*.rs`,
-  `crates/core/src/store.rs`
+  `crates/core/src/store.rs`. Described in `docs/reference.md`, `docs/behaviour.md`,
+  `docs/config.md`
 - the header, the footer and its corner: `crates/agent-filetree/src/ui.rs`,
   `crates/agent-filetree/src/ui/command.rs`, `crates/agent-filetree/src/ui/corner.rs`,
   `crates/agent-filetree/src/ui/footer.rs`, `crates/agent-filetree/src/ui/header.rs`,
-  `crates/agent-filetree/src/ui/pointer.rs`, `crates/agent-filetree/src/ui/search.rs`
-- the look's line, under its preview: `crates/agent-filetree/src/ui/look.rs`
+  `crates/agent-filetree/src/ui/pointer.rs`, `crates/agent-filetree/src/ui/search.rs`.
+  Described in `docs/reference.md`, `docs/behaviour.md`
+- the look's line, under its preview: `crates/agent-filetree/src/ui/look.rs`. Described in
+  `docs/behaviour.md`
 - a file's peek and page, and its diff, which pager draws it, its timeout, what of its
   output shows, the order of a folder's files, and the notices drawn for it:
   `crates/agent-filetree/src/git_diff.rs`, `crates/agent-filetree/src/preview/pager.rs`,
@@ -211,22 +256,27 @@ and a path is reported under the first entry it matches. It gates:
   `crates/agent-filetree/src/preview/diff.rs`,
   `crates/agent-filetree/src/preview/patch.rs`, `crates/agent-filetree/src/ui/code.rs`,
   `crates/agent-filetree/src/ui/expander.rs`, `crates/agent-filetree/src/ui/page.rs`,
-  `crates/agent-filetree/src/ui/peek.rs`, `crates/agent-filetree/src/ui/trail.rs`
+  `crates/agent-filetree/src/ui/peek.rs`, `crates/agent-filetree/src/ui/trail.rs`.
+  Described in `docs/behaviour.md`, `docs/config.md`
 - the keymap, the palettes, the row's menu, the header's toggles, and each feature's keys
   and config section: `crates/agent-filetree/src/keymap.rs`,
   `crates/agent-filetree/src/ui/help.rs`, `crates/agent-filetree/src/ui/grep.rs`,
   `crates/agent-filetree/src/ui/jump.rs`, `crates/agent-filetree/src/ui/menu.rs`,
   `crates/agent-filetree/src/ui/excerpt.rs`, `crates/agent-filetree/src/ui/palette.rs`,
   `crates/agent-filetree/src/ui/toggles.rs`, `crates/agent-filetree/src/app.rs`,
-  `crates/agent-filetree/src/app/**`
+  `crates/agent-filetree/src/app/**`. Described in `docs/reference.md`,
+  `docs/behaviour.md`, `docs/config.md`
 
 A file that starts drawing, keying or configuring something a user doc describes joins its
 surface's entry, or a new entry, in the same change.
 
-The user docs are the gate's `USER_DOCS`: `README.md`, `docs/keys.md` and
-`docs/config.md`. A new user page joins that list. `AGENTS.md`, `docs/DEVELOPMENT.md` and
-every other doc on the landscape is for agents or contributors, so changing one doesn't
-satisfy the gate.
+The user docs are the gate's `USER_DOCS`: `README.md`, `docs/guide.md`,
+`docs/reference.md`, `docs/behaviour.md`, `docs/config.md` and `docs/install.md`. A new
+user page joins that list and the entry of each surface it describes. `docs/guide.md` is
+in no entry, because its steps repeat facts that live elsewhere, so changing it alone
+doesn't satisfy the gate: the message asks you to check it as well. `AGENTS.md`,
+`docs/DEVELOPMENT.md` and every other doc on the landscape are for agents or contributors,
+so changing one doesn't satisfy the gate either.
 
 `*.test.ts` files never count, and nor does a path outside the table: integration tests,
 snapshots, fixtures, or a dependency-only bump (`Cargo.toml`, `Cargo.lock`, `mise.toml`,

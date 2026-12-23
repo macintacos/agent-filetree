@@ -5,8 +5,10 @@ people who maintain its design direction.*
 
 Each pattern names the module that builds it. Build a new element by extending that
 module's pattern, so the companion keeps one way of doing each thing. Module paths are
-relative to `crates/agent-filetree/src/`. [`docs/keys.md`](../docs/keys.md) says what each
-key and click does; this file says how the result looks and why it gives way as it does.
+relative to `crates/agent-filetree/src/`. [`docs/reference.md`](../docs/reference.md)
+lists what each key and click does, and [`docs/behaviour.md`](../docs/behaviour.md) says
+how each part behaves; this file says how the result looks and why it gives way as it
+does.
 
 From top to bottom, the pane holds the header, a blank row, the tree, the activity feed
 while it is open, another blank row, and the footer. The blank rows need a pane of 24

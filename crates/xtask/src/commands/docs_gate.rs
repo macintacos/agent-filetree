@@ -12,7 +12,14 @@ const SKIP_LABEL: &str = "docs-not-needed";
 
 /// The docs a user reads. Keep in sync with docs/agents/documentation-rules.md § The docs
 /// gate and AGENTS.md § The docs gate.
-pub const USER_DOCS: &[&str] = &["README.md", "docs/keys.md", "docs/config.md"];
+pub const USER_DOCS: &[&str] = &[
+    "README.md",
+    "docs/guide.md",
+    "docs/reference.md",
+    "docs/behaviour.md",
+    "docs/config.md",
+    "docs/install.md",
+];
 
 /// A part of what a user sees, and the paths that define it.
 #[derive(Debug)]
