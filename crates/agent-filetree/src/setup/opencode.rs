@@ -9,9 +9,7 @@ use anyhow::Context;
 use jsonc_parser::cst::{CstArray, CstInputValue, CstNode, CstRootNode};
 use jsonc_parser::{ParseOptions, json};
 
-use super::{Default, Terminal};
-
-const REPO: &str = "macintacos/agent-filetree";
+use super::{DefaultAnswer, REPO, Terminal};
 
 /// What sets one `OpenCode` plugin apart from the other.
 #[derive(Debug)]
@@ -83,7 +81,7 @@ impl Plugin {
             None => format!("Add {name}, {purpose}, to {file}?"),
         };
 
-        terminal.ask(&question, Default::Yes)
+        terminal.ask(&question, DefaultAnswer::Yes)
     }
 
     fn register(&self, auto_open: bool) -> anyhow::Result<()> {

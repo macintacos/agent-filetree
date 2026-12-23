@@ -12,8 +12,10 @@ use std::process::Output;
 
 use anyhow::Context;
 
+mod claude;
 mod opencode;
 
+const REPO: &str = "macintacos/agent-filetree";
 const REPO_URL: &str = "https://github.com/macintacos/agent-filetree";
 
 /// What `setup` reads from its surroundings.
@@ -76,17 +78,17 @@ impl fmt::Debug for Terminal<'_> {
 
 /// The answer Enter gives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Default {
+enum DefaultAnswer {
     Yes,
     No,
 }
 
 impl Terminal<'_> {
     /// Asks `question` until the answer is yes or no.
-    fn ask(&mut self, question: &str, default: Default) -> anyhow::Result<bool> {
+    fn ask(&mut self, question: &str, default: DefaultAnswer) -> anyhow::Result<bool> {
         let hint = match default {
-            Default::Yes => "[Y/n]",
-            Default::No => "[y/N]",
+            DefaultAnswer::Yes => "[Y/n]",
+            DefaultAnswer::No => "[y/N]",
         };
 
         loop {
@@ -98,7 +100,7 @@ impl Terminal<'_> {
             anyhow::ensure!(read > 0, "the input ended early, so nothing changed");
 
             match answer.trim().to_lowercase().as_str() {
-                "" => return Ok(default == Default::Yes),
+                "" => return Ok(default == DefaultAnswer::Yes),
                 "y" | "yes" => return Ok(true),
                 "n" | "no" => return Ok(false),
                 _ => writeln!(self.output, "Answer y or n.")?,
@@ -123,14 +125,21 @@ pub fn run(env: &Env, command: RunCommand, terminal: &mut Terminal) -> anyhow::R
         "Checking GitHub for the v{version} release"
     )?;
     check_release(version, command)?;
-    let has_opencode = report_programs(env, terminal.output)?;
+    let agents = report_programs(env, terminal.output)?;
 
     let mut failures = Vec::new();
     let mut opencode = None;
-    if has_opencode {
+    if agents.opencode {
         match opencode::read(env.opencode_config.as_deref(), version) {
             Ok(plugins) => opencode = Some(plugins),
             Err(e) => failures.push(e.context("OpenCode")),
+        }
+    }
+    let mut claude = None;
+    if agents.claude {
+        match claude::read(env.claude_config.as_deref(), command) {
+            Ok(plugin) => claude = Some(plugin),
+            Err(e) => failures.push(e.context("Claude Code")),
         }
     }
 
@@ -138,20 +147,41 @@ pub fn run(env: &Env, command: RunCommand, terminal: &mut Terminal) -> anyhow::R
         Some(plugins) => plugins.ask(version, terminal)?,
         None => Vec::new(),
     };
-    let auto_open = opencode.iter().any(opencode::Plugin::takes_auto_open)
-        && terminal.ask("Open the file tree when an agent starts?", Default::No)?;
+    let claude = match claude {
+        Some(plugin) if plugin.ask(version, terminal)? => Some(plugin),
+        _ => None,
+    };
+    let takes_auto_open = opencode.iter().any(opencode::Plugin::takes_auto_open)
+        || claude.as_ref().is_some_and(claude::Plugin::takes_auto_open);
+    let auto_open = takes_auto_open
+        && terminal.ask(
+            "Open the file tree when an agent starts?",
+            DefaultAnswer::No,
+        )?;
 
     writeln!(terminal.output)?;
     let mut next = Vec::new();
     if let Err(e) = opencode::apply(&opencode, auto_open, &mut next, terminal.output) {
         failures.push(e.context("OpenCode"));
     }
-
-    report_next(&next, terminal.output)?;
-    if failures.is_empty() {
-        return Ok(());
+    if let Some(plugin) = claude {
+        let install = claude::Install {
+            version,
+            auto_open: auto_open && plugin.takes_auto_open(),
+        };
+        if let Err(e) = plugin.apply(install, command, &mut next, terminal.output) {
+            failures.push(e.context("Claude Code"));
+        }
     }
 
+    if failures.is_empty() {
+        return Ok(report_next(&next, terminal.output)?);
+    }
+
+    // A failed half may have changed something, so only its error can say what.
+    if !next.is_empty() {
+        report_next(&next, terminal.output)?;
+    }
     let failures: Vec<_> = failures.iter().map(|e| format!("{e:#}")).collect();
     anyhow::bail!(failures.join("\n"))
 }
@@ -230,9 +260,14 @@ fn check_release(version: &str, command: RunCommand) -> anyhow::Result<()> {
     }
 }
 
-/// Prints which of the programs `setup` cares about are on `PATH`, and returns whether
-/// `OpenCode` is.
-fn report_programs(env: &Env, output: &mut dyn Write) -> anyhow::Result<bool> {
+/// Which agents are on `PATH`.
+struct Agents {
+    opencode: bool,
+    claude: bool,
+}
+
+/// Prints which of the programs `setup` cares about are on `PATH`, and returns the agents.
+fn report_programs(env: &Env, output: &mut dyn Write) -> anyhow::Result<Agents> {
     let [rex, opencode, claude] = ["rex", "opencode", "claude"].map(|name| (name, env.find(name)));
 
     writeln!(output, "\nOn your PATH:")?;
@@ -254,7 +289,10 @@ fn report_programs(env: &Env, output: &mut dyn Write) -> anyhow::Result<bool> {
         "neither opencode nor claude is on your PATH, so there is no agent to set up"
     );
 
-    Ok(opencode.1.is_some())
+    Ok(Agents {
+        opencode: opencode.1.is_some(),
+        claude: claude.1.is_some(),
+    })
 }
 
 fn report_next(steps: &[&str], output: &mut dyn Write) -> io::Result<()> {

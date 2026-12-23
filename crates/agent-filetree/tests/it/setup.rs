@@ -9,11 +9,13 @@ use std::process::{Command, ExitStatus, Output, Stdio};
 use agent_filetree::setup::{self, Env, Terminal};
 use tempfile::TempDir;
 
+mod claude;
 mod opencode;
 
 const VERSION_CHECK: &str = "agent-filetree --version";
 
-/// A machine to run `setup` on: `bin` is its whole `PATH` and `config` its `OpenCode` folder.
+/// A machine to run `setup` on: `bin` is its whole `PATH`, `config` its `OpenCode` folder and
+/// `claude` its Claude Code folder.
 struct Machine {
     temp: TempDir,
     exe: PathBuf,
@@ -21,6 +23,7 @@ struct Machine {
     version_output: String,
     /// How `git ls-remote` exits, and its stderr.
     git: (i32, &'static str),
+    claude: RefCell<claude::Claude>,
 }
 
 /// What one run of `setup` did.
@@ -50,6 +53,7 @@ impl Machine {
             temp,
             version_output: "agent-filetree 0.1.0\n".into(),
             git: (0, ""),
+            claude: RefCell::default(),
         };
         for program in ["agent-filetree"].iter().chain(programs) {
             executable(&machine.path("bin").join(program));
@@ -98,6 +102,7 @@ impl Machine {
             match program {
                 "agent-filetree" => Ok(output(0, &self.version_output, "")),
                 "git" => Ok(output(self.git.0, "", self.git.1)),
+                "claude" => Ok(self.claude.borrow_mut().run(args, &self.path("claude"))),
                 _ => Err(io::Error::other(format!("{program} was run"))),
             }
         };
