@@ -254,7 +254,17 @@ fn draw(
     now: SystemTime,
 ) -> io::Result<()> {
     queue!(terminal.backend_mut(), BeginSynchronizedUpdate)?;
-    let drawn = terminal.draw(|frame| ui::draw(frame, app, now)).map(drop);
+    let drawn = terminal
+        .draw(|frame| {
+            ui::draw(frame, app, now);
+            // Lets tests/it/lifecycle.rs force a panic in the middle of a frame.
+            #[cfg(debug_assertions)]
+            assert!(
+                std::env::var_os("AGENT_FILETREE_TEST_PANIC").is_none(),
+                "AGENT_FILETREE_TEST_PANIC is set"
+            );
+        })
+        .map(drop);
 
     let knows_colours = app.shades().colour(Ground::Plain, Ground::Plain).is_some();
     let pictures = corners

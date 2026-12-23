@@ -832,6 +832,8 @@ fn restores_the_terminal_after_a_forced_panic() {
     let focus_released = text
         .find(DISABLE_FOCUS)
         .expect("focus reporting not released");
+    let held = text.rfind(HOLD).expect("no frame begun");
+    let shown = text.rfind(SHOW).expect("the frame still holds the screen");
     let panicked = text
         .find("AGENT_FILETREE_TEST_PANIC is set")
         .expect("panic message missing");
@@ -839,6 +841,7 @@ fn restores_the_terminal_after_a_forced_panic() {
     assert!(restored < panicked, "{text:?}");
     assert!(mouse_released < panicked, "{text:?}");
     assert!(focus_released < panicked, "{text:?}");
+    assert!(held < shown && shown < panicked, "{text:?}");
     let log = companion.log();
     assert!(log.contains("AGENT_FILETREE_TEST_PANIC is set"), "{log}");
 }

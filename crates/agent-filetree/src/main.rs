@@ -423,13 +423,6 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, stores: Stores) -> anyhow
     // After focus reporting is on, so a change of focus after Rex answers is always heard.
     workers.rex.submit(rex::Request::Locate);
 
-    // Lets tests/it/lifecycle.rs force a panic while the terminal is raw.
-    #[cfg(debug_assertions)]
-    assert!(
-        env::var_os("AGENT_FILETREE_TEST_PANIC").is_none(),
-        "AGENT_FILETREE_TEST_PANIC is set"
-    );
-
     let result = runtime.block_on(event_loop::run(
         &mut terminal,
         app,

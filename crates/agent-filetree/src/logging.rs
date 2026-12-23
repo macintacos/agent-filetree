@@ -57,6 +57,11 @@ pub fn log_panics() {
             crossterm::terminal::SetTitle("")
         );
         let _ = ratatui::try_restore();
+        // A panic in the middle of a frame leaves the terminal holding the picture before it.
+        let _ = crossterm::execute!(
+            std::io::stdout(),
+            crossterm::terminal::EndSynchronizedUpdate
+        );
         default_hook(info);
     }));
 }
