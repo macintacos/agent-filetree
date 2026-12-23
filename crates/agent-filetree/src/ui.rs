@@ -762,7 +762,6 @@ mod tests {
         }
     }
 
-    /// Turns the palettes' spacing on.
     pub(super) const SPACED: &str = "[palette]\nspacing = true\n";
 
     /// The fixture app after `keys`.
