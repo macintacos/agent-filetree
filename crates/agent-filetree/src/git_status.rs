@@ -1,6 +1,6 @@
 //! Reads git status for the tree: each path's status, line counts and the branch.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
@@ -62,12 +62,22 @@ pub struct LineCounts {
     pub deleted: u64,
 }
 
-/// `git status --porcelain=v2 -z --branch` output: the branch and each entry, repo-relative.
+/// What `git status` prints, every path repo-relative.
+#[derive(Debug)]
+pub struct Status {
+    pub branch: Branch,
+    pub entries: Vec<(PathBuf, GitStatus)>,
+    /// Where each renamed entry was.
+    pub renamed_from: Vec<PathBuf>,
+}
+
+/// Parses `git status --porcelain=v2 -z --branch` output.
 #[must_use]
-pub fn parse_status(porcelain: &[u8]) -> (Branch, Vec<(PathBuf, GitStatus)>) {
+pub fn parse_status(porcelain: &[u8]) -> Status {
     let (mut oid, mut branch_name) = (String::new(), None);
     let (mut upstream, mut ahead_behind) = (None, None);
     let mut entries = Vec::new();
+    let mut renamed_from = Vec::new();
     let mut dirty = 0;
 
     let mut records = porcelain.split(|&b| b == 0);
@@ -92,7 +102,7 @@ pub fn parse_status(porcelain: &[u8]) -> (Branch, Vec<(PathBuf, GitStatus)>) {
             Some(b'1') => xy_and_path(record, 9).map(|(xy, path)| (ordinary_status(xy), path)),
             Some(b'2') => {
                 // A rename's original path follows as its own field.
-                records.next();
+                renamed_from.extend(records.next().map(path_from));
                 xy_and_path(record, 10).map(|(_, path)| (GitStatus::Renamed, path))
             }
             Some(b'u') => xy_and_path(record, 11).map(|(_, path)| (GitStatus::Conflicted, path)),
@@ -114,15 +124,16 @@ pub fn parse_status(porcelain: &[u8]) -> (Branch, Vec<(PathBuf, GitStatus)>) {
         _ => Head::Detached(oid),
     };
 
-    (
-        Branch {
+    Status {
+        branch: Branch {
             head,
             upstream,
             ahead_behind,
             dirty,
         },
         entries,
-    )
+        renamed_from,
+    }
 }
 
 /// `git diff --numstat -z` output, repo-relative; a rename keys by its new path, and
@@ -194,11 +205,18 @@ pub fn root_statuses(
     statuses
 }
 
+/// Every read's first arguments. A rewritten index reaches the watcher as a git change and asks
+/// for another read. The threads git looks at the index with take twice the CPU time of doing
+/// without, to save tens of milliseconds nobody waits for.
+const QUIETLY: [&str; 3] = ["--no-optional-locks", "-c", "core.preloadIndex=false"];
+
+/// The most paths a command is asked about by name. git compares each with every file it knows,
+/// so past it asking about everything costs less.
+const MAX_NAMED: usize = 100;
+
 /// `dir`'s path from its work tree's root; `None` when `dir` is in no work tree.
 pub(crate) fn show_prefix(dir: &Path, git: GitRunner) -> Option<PathBuf> {
-    // --no-optional-locks: a rewritten index reaches the watcher as a git change and asks for
-    // another read.
-    let prefix = git(dir, &["--no-optional-locks", "rev-parse", "--show-prefix"]).ok()?;
+    let prefix = git(dir, &["rev-parse", "--show-prefix"]).ok()?;
     Some(path_from(prefix.strip_suffix(b"\n").unwrap_or(&prefix)))
 }
 
@@ -215,73 +233,110 @@ pub fn read(root: &Path, git: GitRunner) -> anyhow::Result<Option<Repo>> {
     let porcelain = git(
         root,
         &[
-            "--no-optional-locks",
-            "status",
-            "--porcelain=v2",
-            "-z",
-            "--branch",
-            // Explicit, to override the user's status.* config.
-            "--untracked-files=normal",
-            "--ignored=matching",
-            "--renames",
-        ],
+            &QUIETLY[..],
+            &[
+                "status",
+                "--porcelain=v2",
+                "-z",
+                "--branch",
+                // Explicit, to override the user's status.* config.
+                "--untracked-files=normal",
+                "--ignored=matching",
+                "--renames",
+            ],
+        ]
+        .concat(),
     )?;
-    let (branch, entries) = parse_status(&porcelain);
+    let Status {
+        branch,
+        entries,
+        renamed_from,
+    } = parse_status(&porcelain);
 
     let unborn = porcelain
         .split(|&b| b == 0)
         .any(|record| record == b"# branch.oid (initial)");
-    let numstat = if unborn {
+    let (untracked, tracked): (Vec<_>, Vec<_>) = entries
+        .iter()
+        .filter(|(_, status)| *status != GitStatus::Ignored)
+        .partition(|(_, status)| *status == GitStatus::Untracked);
+    let tracked: Vec<&Path> = tracked
+        .into_iter()
+        .map(|(path, _)| path)
+        .chain(&renamed_from)
+        .map(PathBuf::as_path)
+        .collect();
+    let numstat = if unborn || tracked.is_empty() {
         Vec::new()
     } else {
         // Plumbing: porcelain diff refreshes the index even under --no-optional-locks.
-        git(
-            root,
-            &[
-                "--no-optional-locks",
-                "diff-index",
-                "--numstat",
-                "-z",
-                "-M",
-                "HEAD",
-                "--",
-            ],
-        )?
+        let command = ["diff-index", "--numstat", "-z", "-M", "HEAD", "--"];
+        ask_about(root, &command, &tracked, git)?
     };
     let mut line_counts: HashMap<PathBuf, LineCounts> = parse_numstat(&numstat)
         .into_iter()
         .filter_map(|(path, counts)| Some((path.strip_prefix(&prefix).ok()?.to_path_buf(), counts)))
         .collect();
 
-    let statuses = root_statuses(&prefix, entries);
-    if statuses.values().any(|&s| s == GitStatus::Untracked) {
-        line_counts.extend(untracked_counts(root, git)?);
-    }
+    let untracked: Vec<&Path> = untracked
+        .into_iter()
+        .filter_map(|(path, _)| path.strip_prefix(&prefix).ok())
+        .collect();
+    line_counts.extend(untracked_counts(root, &prefix, &untracked, git)?);
 
     Ok(Some(Repo {
         branch,
-        statuses,
+        statuses: root_statuses(&prefix, entries),
         line_counts: with_folder_sums(&line_counts),
     }))
 }
 
-/// Each untracked file under `root`, root-relative, with every line of it added.
-fn untracked_counts(root: &Path, git: GitRunner) -> anyhow::Result<Vec<(PathBuf, LineCounts)>> {
+/// Runs `command`, which ends in `--`, on `paths`, repo-relative; on everything when they are too
+/// many to name, or one is not UTF-8.
+fn ask_about(
+    root: &Path,
+    command: &[&str],
+    paths: &[impl AsRef<Path>],
+    git: GitRunner,
+) -> anyhow::Result<Vec<u8>> {
+    let named: Option<Vec<String>> = paths
+        .iter()
+        .map(|path| Some(format!(":(top,literal){}", path.as_ref().to_str()?)))
+        .collect();
+    let named = named
+        .filter(|named| named.len() <= MAX_NAMED)
+        .unwrap_or_default();
+    let named: Vec<&str> = named.iter().map(String::as_str).collect();
+
+    git(root, &[&QUIETLY[..], command, &named].concat())
+}
+
+/// Each file at or below `untracked`, the paths `git status` names, with every line of it added; all
+/// are relative to `root`, which is at `prefix` in its repo.
+fn untracked_counts(
+    root: &Path,
+    prefix: &Path,
+    untracked: &[&Path],
+    git: GitRunner,
+) -> anyhow::Result<Vec<(PathBuf, LineCounts)>> {
     // `git status` names a wholly untracked folder, not the files in it.
-    let listing = git(
-        root,
-        &[
-            "--no-optional-locks",
-            "ls-files",
-            "--others",
-            "--exclude-standard",
-            "-z",
-        ],
-    )?;
-    let files: Vec<PathBuf> = listing
+    let (folders, files): (Vec<&Path>, Vec<&Path>) = untracked.iter().partition(|path| {
+        fs::symlink_metadata(root.join(path)).is_ok_and(|metadata| metadata.is_dir())
+    });
+    let listing = if folders.is_empty() {
+        Vec::new()
+    } else {
+        let command = ["ls-files", "--others", "--exclude-standard", "-z", "--"];
+        let folders: Vec<PathBuf> = folders.iter().map(|path| prefix.join(path)).collect();
+        ask_about(root, &command, &folders, git)?
+    };
+
+    // A set, because a listing of everything names the single files again.
+    let files: HashSet<PathBuf> = listing
         .split(|&b| b == 0)
         .filter(|path| !path.is_empty())
         .map(path_from)
+        .chain(files.into_iter().map(Path::to_path_buf))
         .collect();
     if files.len() > MAX_COUNTED_FILES {
         return Ok(Vec::new());
@@ -446,7 +501,7 @@ u UU N... 100644 100644 100644 100644 eeee ffff 0000 conflict.txt\0\
 0\t2\t\0old name.txt\0new name.txt\0";
 
     fn entries(porcelain: &[u8]) -> HashMap<PathBuf, GitStatus> {
-        parse_status(porcelain).1.into_iter().collect()
+        parse_status(porcelain).entries.into_iter().collect()
     }
 
     fn replace(haystack: &[u8], from: &str, to: &str) -> Vec<u8> {
@@ -490,7 +545,7 @@ u UU N... 100644 100644 100644 100644 eeee ffff 0000 conflict.txt\0\
     #[test]
     fn parses_the_branch_headers() {
         assert_eq!(
-            parse_status(SAMPLE).0,
+            parse_status(SAMPLE).branch,
             Branch {
                 head: Head::Branch("main".into()),
                 upstream: Some("origin/main".into()),
@@ -501,17 +556,17 @@ u UU N... 100644 100644 100644 100644 eeee ffff 0000 conflict.txt\0\
 
         let detached = replace(SAMPLE, "# branch.head main", "# branch.head (detached)");
         assert_eq!(
-            parse_status(&detached).0.head,
+            parse_status(&detached).branch.head,
             Head::Detached("1234567".into())
         );
 
         let upstream_gone = replace(SAMPLE, "# branch.ab +2 -1\0", "");
-        let branch = parse_status(&upstream_gone).0;
+        let branch = parse_status(&upstream_gone).branch;
         assert_eq!(branch.upstream.as_deref(), Some("origin/main"));
         assert_eq!(branch.ahead_behind, None);
 
         let no_upstream = replace(&upstream_gone, "# branch.upstream origin/main\0", "");
-        let branch = parse_status(&no_upstream).0;
+        let branch = parse_status(&no_upstream).branch;
         assert_eq!(branch.upstream, None);
         assert_eq!(branch.ahead_behind, None);
     }
@@ -555,7 +610,7 @@ u UU N... 100644 100644 100644 100644 eeee ffff 0000 conflict.txt\0\
         #[test]
         fn any_path_survives_an_ordinary_record(path in path_bytes()) {
             let record = [b"1 .M N... 100644 100644 100644 aaaa aaaa ".as_slice(), &path].concat();
-            prop_assert_eq!(parse_status(&record).1, vec![(path_from(&path), GitStatus::Modified)]);
+            prop_assert_eq!(parse_status(&record).entries, vec![(path_from(&path), GitStatus::Modified)]);
         }
 
         #[test]
@@ -566,7 +621,7 @@ u UU N... 100644 100644 100644 100644 eeee ffff 0000 conflict.txt\0\
                 b"\0old",
             ]
             .concat();
-            prop_assert_eq!(parse_status(&record).1, vec![(path_from(&path), GitStatus::Renamed)]);
+            prop_assert_eq!(parse_status(&record).entries, vec![(path_from(&path), GitStatus::Renamed)]);
         }
 
         #[test]
