@@ -398,7 +398,7 @@ mod tests {
 
         let cursor = terminal.backend_mut().get_cursor_position().unwrap();
 
-        // Under the title row; the fixture is in no repo, so there is no branch row.
+        // Under the header, in a pane too short for the blank row after it.
         assert_eq!((cursor.x, cursor.y), (4, 1));
     }
 }

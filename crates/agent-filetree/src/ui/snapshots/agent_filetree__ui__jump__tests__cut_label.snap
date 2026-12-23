@@ -2,7 +2,7 @@
 source: crates/agent-filetree/src/ui/jump.rs
 expression: "draw_frame(&labels, 0, 40, 12).backend()"
 ---
-"agent-filetree  N - a p F I             "
+"agent-filetree                          "
 "zi recent folders                       "
 "+ a-folder-named-target  ~nested/path/to"
 "                                        "
@@ -13,4 +13,4 @@ expression: "draw_frame(&labels, 0, 40, 12).backend()"
 "                                        "
 "                                        "
 "                                        "
-"?                                       "
+"?                                      ^"

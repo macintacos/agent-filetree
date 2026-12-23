@@ -81,6 +81,10 @@ pub(super) fn followed(app: &mut App, followed: Followed, fs: &impl Fs) -> Flow 
             app.store.mark_truncated(&root);
             Flow::Redraw
         }
+        Followed::Exited(agent) => {
+            app.exited = Some(agent);
+            Flow::Redraw
+        }
         Followed::Connection(state) => {
             app.connection = Some(state);
             Flow::Redraw
@@ -98,6 +102,8 @@ fn changes_git(activity: &Activity) -> bool {
 /// directory is and the tree follows the agent; the home screen keeps the tree. A switch to
 /// either closes inspect.
 fn show(app: &mut App, target: Target, fs: &impl Fs) {
+    app.exited = None;
+
     // A switch inside a family keeps the feed's cursor and keys, so nothing else closes inspect.
     if app.session() != target.session.as_ref().map(|session| session.id.as_str()) {
         app.close_inspect();
@@ -113,9 +119,10 @@ fn show(app: &mut App, target: Target, fs: &impl Fs) {
         id: session.id,
         directory: target.directory.clone(),
     });
-    // Feed lines are indexed per family, so a new family hands the keys back.
+    // Feed lines are indexed per family, so a new family hands the keys back and starts at its
+    // newest line.
     if app.store.shown_root() != Some(session.root.as_str()) {
-        app.leave_feed();
+        app.show_newest_activity();
         app.start_with_agent();
     }
 
@@ -321,9 +328,9 @@ mod tests {
 
         follow(&mut app, denied(path.clone(), at));
 
-        assert_eq!(app.flashed(start), [path.as_path()]);
+        assert_eq!(app.flashed(start), [(path.as_path(), Duration::ZERO)]);
         assert!(app.is_animating(start));
-        assert_eq!(app.flashed(start + FLASH), [] as [&Path; 0]);
+        assert_eq!(app.flashed(start + FLASH), []);
         assert!(!app.is_animating(start + FLASH));
         let feed = &app.store.family("ses_a").unwrap().feed;
         assert_eq!(
@@ -341,10 +348,7 @@ mod tests {
 
         follow(&mut app, denied(PathBuf::from("/elsewhere/a.rs"), at));
 
-        assert_eq!(
-            app.flashed(UNIX_EPOCH + Duration::from_millis(at)),
-            [] as [&Path; 0]
-        );
+        assert_eq!(app.flashed(UNIX_EPOCH + Duration::from_millis(at)), []);
     }
 
     #[test]
@@ -353,7 +357,7 @@ mod tests {
 
         follow(&mut app, denied(Path::new(ROOT).join("modified.rs"), 1_000));
 
-        assert_eq!(app.flashed(SystemTime::now()), [] as [&Path; 0]);
+        assert_eq!(app.flashed(SystemTime::now()), []);
     }
 
     #[test]
@@ -372,7 +376,7 @@ mod tests {
 
         follow(&mut app, Followed::Activity(batch));
 
-        assert_eq!(app.flashed(now), [] as [&Path; 0]);
+        assert_eq!(app.flashed(now), []);
     }
 
     #[test]
@@ -388,9 +392,15 @@ mod tests {
 
         assert_eq!(
             app.flashed(start + Duration::from_millis(1_500)),
-            [first.as_path(), second.as_path()]
+            [
+                (first.as_path(), Duration::from_millis(1_500)),
+                (second.as_path(), Duration::from_millis(500)),
+            ]
         );
-        assert_eq!(app.flashed(start + FLASH), [second.as_path()]);
+        assert_eq!(
+            app.flashed(start + FLASH),
+            [(second.as_path(), Duration::from_secs(1))]
+        );
     }
 
     #[test]
@@ -405,7 +415,10 @@ mod tests {
 
         assert_eq!(
             app.flashed(UNIX_EPOCH + Duration::from_millis(at)),
-            [Path::new(ROOT).join("crates/core").as_path()]
+            [(
+                Path::new(ROOT).join("crates/core").as_path(),
+                Duration::ZERO
+            )]
         );
     }
 
@@ -420,7 +433,7 @@ mod tests {
 
         assert_eq!(
             app.flashed(UNIX_EPOCH + Duration::from_millis(at)),
-            [gone.as_path()]
+            [(gone.as_path(), Duration::ZERO)]
         );
     }
 

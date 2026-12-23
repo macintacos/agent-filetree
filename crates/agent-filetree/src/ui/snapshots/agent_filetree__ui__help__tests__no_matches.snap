@@ -2,7 +2,7 @@
 source: crates/agent-filetree/src/ui/help.rs
 expression: terminal.backend()
 ---
-"agent-filetree  N - a p F I       "
+"agent-filetree                    "
 "/zzz                              "
 "no matches                        "
 "                                  "
@@ -17,4 +17,4 @@ expression: terminal.backend()
 "                                  "
 "                                  "
 "                                  "
-"?                    enter runs it"
+"?                 enter runs it  ^"

@@ -20,7 +20,6 @@ use super::{App, Flow, dispatch};
 pub(super) const MENU: Action = Action {
     name: "menu",
     default_keys: &["m"],
-    group: "Tree",
     description: "menu for this row",
 };
 /// The key actions this module performs.

@@ -2,10 +2,13 @@
 source: crates/agent-filetree/src/ui/help.rs
 expression: terminal.backend()
 ---
-"agent-filetree  N - a p F I       "
-"/ find a key             16 more v"
+"agent-filetree                    "
+"/ find a key             18 more v"
+" gc       clear what I gave       "
+" _        follow its folder       "
+"                                  "
 " Activity                         "
-" F        show or hide            "
+" A        show or hide            "
 " ^wj      go in, come out         "
 " ^w+ ^w-  taller, shorter         "
 " space    a call, its diff        "
@@ -14,7 +17,4 @@ expression: terminal.backend()
 " Move                             "
 " } {      past this folder        "
 " gg G     top, bottom             "
-" ^d ^u    half a page             "
-" ^e ^y    scroll                  "
-"                                  "
-"?              press one to run it"
+"?           press one to run it  ^"

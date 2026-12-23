@@ -1,0 +1,791 @@
+//! The header: the project and its branch. While the pointer is on it, the tree's toggles take the
+//! branch's place, and the row below says what the hovered one does, or what the header had no
+//! room for.
+
+use std::ffi::OsStr;
+use std::time::SystemTime;
+
+use agent_filetree::git_status::{Branch, Head};
+use agent_filetree::theme::{Glyphs, Ink};
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::Style;
+use ratatui::text::{Line, Span};
+use ratatui::widgets::Clear;
+
+use super::{cut_end, feed, printable, root_name, saturate, toggles};
+use crate::app::{App, Target, Toggle};
+
+/// The fewest cells of a cut branch's name worth showing.
+const LEAST_BRANCH: usize = 6;
+
+/// The blank cells kept before whatever sits at the header's right end.
+const GAP: usize = 2;
+
+/// Draws the header in `row` and places what the pointer can rest on there: the project, then
+/// its branch and the repo's state, or the toggles while the pointer is on the row.
+pub(super) fn draw(frame: &mut Frame, app: &mut App, row: Rect) {
+    let project = app
+        .main_checkout()
+        .map_or_else(|| root_name(app.root()), |name| printable(OsStr::new(name)));
+    app.place_target(row, Target::Header);
+
+    if app.is_header_hovered() {
+        draw_toggles(frame, app, &project, row);
+    } else {
+        draw_resting(frame, app, &project, row);
+    }
+}
+
+fn draw_toggles(frame: &mut Frame, app: &mut App, project: &str, row: Rect) {
+    let strip_width = Toggle::CELLS * saturate(Toggle::ALL.len());
+    let [project_area, _, strip] = Layout::horizontal([
+        Constraint::Fill(1),
+        Constraint::Length(saturate(GAP)),
+        Constraint::Length(strip_width),
+    ])
+    .areas(row);
+
+    let room = usize::from(project_area.width);
+    let project = cut_end(project, room, app.glyphs().ellipsis);
+    frame.render_widget(Span::raw(project), project_area);
+
+    toggles::draw(frame, app, strip);
+}
+
+// tests/it/lifecycle.rs waits for the project's name as its first-frame signal.
+fn draw_resting(frame: &mut Frame, app: &App, project: &str, row: Rect) {
+    let branch = app.repo().map(|repo| &repo.branch);
+    let text = Resting::fit(project, branch, app.glyphs(), usize::from(row.width));
+    let quiet = Style::new().fg(app.shades().ink(Ink::Quiet));
+
+    let place = Line::from(vec![
+        Span::raw(text.project),
+        Span::styled(text.branch, quiet),
+    ]);
+    frame.render_widget(place, row);
+    // A line's own style would colour its whole area, the project's name too.
+    let state = Line::from(Span::styled(text.state, quiet));
+    frame.render_widget(state.right_aligned(), row);
+}
+
+/// The header's text at rest, fitted to its row.
+#[derive(Debug, Default)]
+struct Resting {
+    project: String,
+    /// The branch's mark and name, with the blank before them; empty without room for it.
+    branch: String,
+    /// The repo's state, for the row's right end; empty without room for it.
+    state: String,
+}
+
+impl Resting {
+    /// Shows the state in its longest form that leaves the branch whole. A branch too long for
+    /// `width` is cut, then left out, and then the project is cut.
+    fn fit(project: &str, branch: Option<&Branch>, glyphs: &Glyphs, width: usize) -> Self {
+        let project_alone = || Self {
+            project: cut_end(project, width, glyphs.ellipsis),
+            ..Self::default()
+        };
+        let Some(branch) = branch else {
+            return project_alone();
+        };
+
+        let (mark, name) = head(branch, glyphs);
+        let name_start = cells(project) + 1 + cells(mark) + 1;
+        let name_room = width.saturating_sub(name_start);
+        let name_width = cells(&name);
+        if name_width > name_room && name_room < LEAST_BRANCH {
+            return project_alone();
+        }
+
+        let state = [Form::Words, Form::Signs, Form::ChangesAlone]
+            .into_iter()
+            .map(|form| state(branch, glyphs, form))
+            .find(|state| name_start + name_width + GAP + cells(state) <= width)
+            .unwrap_or_default();
+
+        Self {
+            project: project.to_owned(),
+            branch: format!(" {mark} {}", cut_end(&name, name_room, glyphs.ellipsis)),
+            state,
+        }
+    }
+}
+
+/// The mark that says what HEAD points at, and its branch's or commit's name.
+fn head(branch: &Branch, glyphs: &Glyphs) -> (&'static str, String) {
+    let (mark, name) = match &branch.head {
+        Head::Branch(name) => (glyphs.branch, name),
+        Head::Detached(commit) => (glyphs.detached, commit),
+    };
+
+    (mark, printable(OsStr::new(name)))
+}
+
+/// How the header words the repo's state.
+#[derive(Debug, Clone, Copy)]
+enum Form {
+    /// `⇡1 · 5 changed`
+    Words,
+    /// `⇡1 ±5`
+    Signs,
+    /// `±5`
+    ChangesAlone,
+}
+
+/// The commits ahead of and behind the upstream, and the changed entries, leaving out zeros.
+fn state(branch: &Branch, glyphs: &Glyphs, form: Form) -> String {
+    let commits = commits_apart(branch, glyphs);
+    let signed = |count| format!("{}{count}", glyphs.changed);
+
+    match (branch.dirty, form) {
+        (0, Form::Words | Form::Signs) => commits,
+        (0, Form::ChangesAlone) => String::new(),
+        (dirty, Form::ChangesAlone) => signed(dirty),
+        (dirty, Form::Words) if commits.is_empty() => format!("{dirty} changed"),
+        (dirty, Form::Signs) if commits.is_empty() => signed(dirty),
+        (dirty, Form::Words) => format!("{commits} {} {dirty} changed", glyphs.separator),
+        (dirty, Form::Signs) => format!("{commits} {}", signed(dirty)),
+    }
+}
+
+/// `⇡1 ⇣2`: the commits ahead of and behind the upstream, leaving out zeros.
+fn commits_apart(branch: &Branch, glyphs: &Glyphs) -> String {
+    let (ahead, behind) = branch.ahead_behind.unwrap_or_default();
+    let counts: Vec<String> = [(glyphs.ahead, ahead), (glyphs.behind, behind)]
+        .into_iter()
+        .filter(|&(_, count)| count > 0)
+        .map(|(mark, count)| format!("{mark}{count}"))
+        .collect();
+
+    counts.join(" ")
+}
+
+/// While the pointer is on the header, draws its hint in `below`: what a click on the hovered
+/// toggle does, at the right, or what the toggles cover, at the left.
+pub(super) fn draw_hint(frame: &mut Frame, app: &App, below: Rect, now: SystemTime) {
+    if !app.is_header_hovered() {
+        return;
+    }
+
+    let width = usize::from(below.width);
+    let hint = match app.hovered_toggle() {
+        Some((toggle, _)) => toggles::hint(app, toggle, width).right_aligned(),
+        None => covered(app, width, now),
+    };
+    if hint.width() == 0 {
+        return;
+    }
+
+    frame.render_widget(Clear, below);
+    frame.render_widget(hint, below);
+}
+
+/// The branch, then as much as fits of the repo's state, the upstream when the config asks for
+/// it, and the agent's last git call; nothing outside a repo.
+fn covered(app: &App, width: usize, now: SystemTime) -> Line<'static> {
+    let Some(repo) = app.repo() else {
+        return Line::default();
+    };
+    let glyphs = app.glyphs();
+    let quiet = Style::new().fg(app.shades().ink(Ink::Quiet));
+
+    let state = Line::styled(state(&repo.branch, glyphs, Form::Words), quiet);
+    let upstream = app.shown_upstream().map_or_else(Line::default, |name| {
+        Line::styled(printable(OsStr::new(name)), quiet)
+    });
+    let git_call = app
+        .shown_family()
+        .and_then(|family| feed::last_git_call(&family.feed, glyphs, now, quiet))
+        .unwrap_or_default();
+
+    let (_, name) = head(&repo.branch, glyphs);
+    let mut line = Line::raw(cut_end(&name, width, glyphs.ellipsis));
+    let separator = Span::styled(format!(" {} ", glyphs.separator), quiet);
+    for fact in [state, upstream, git_call] {
+        let fact_width = fact.width();
+        if fact_width == 0 {
+            continue;
+        }
+        if line.width() + separator.width() + fact_width > width {
+            break;
+        }
+        line.push_span(separator.clone());
+        // A line's style is not its spans', which are all that joins another line.
+        let style = fact.style;
+        line.extend(fact.spans.into_iter().map(|span| span.patch_style(style)));
+    }
+
+    line
+}
+
+fn cells(text: &str) -> usize {
+    Span::raw(text).width()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::path::{Path, PathBuf};
+    use std::time::Duration;
+
+    use agent_filetree::git_status::{Branch, GitRead, Head, Repo};
+    use agent_filetree::theme::{GlyphSet, Ink};
+    use agent_filetree::tree::{SortOrder, Tree};
+    use agent_filetree_core::Phase;
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEventKind};
+    use ratatui::style::{Color, Modifier};
+
+    use crate::app::mouse::tests::click_at;
+    use crate::app::{App, AppEvent, Flow, Toggle, flow_for_event, flow_for_input};
+    use crate::test_fs::{self, MemFs};
+    use crate::ui::tests::{
+        app_with_an_edit, app_with_config, app_with_glyphs, auto_reveal, band_rows, follow_a_push,
+        in_repo, mouse_at, on_branch, press, render_sized, row_text, typed, van_helsing_shades,
+    };
+
+    fn on_main(ahead_behind: Option<(u64, u64)>, dirty: usize) -> App {
+        in_repo(Head::Branch("main".into()), ahead_behind, dirty)
+    }
+
+    /// The header of `app`, drawn `width` columns wide, its trailing blanks trimmed.
+    fn header(app: &mut App, width: u16) -> String {
+        row_text(&render_sized(app, width, 12), 0)
+            .trim_end()
+            .to_owned()
+    }
+
+    /// The row under the header of `app` in a pane 24 rows tall, where it covers nothing.
+    fn hint(app: &mut App, width: u16) -> String {
+        row_text(&render_sized(app, width, 24), 1)
+    }
+
+    #[test]
+    fn the_state_takes_its_longest_form_that_leaves_the_branch_whole() {
+        let mut app = on_main(Some((1, 2)), 5);
+        for (width, expected) in [
+            (44, "agent-filetree git main    ^1 v2 - 5 changed"),
+            (42, "agent-filetree git main  ^1 v2 - 5 changed"),
+            (41, "agent-filetree git main          ^1 v2 *5"),
+            (33, "agent-filetree git main  ^1 v2 *5"),
+            (32, "agent-filetree git main       *5"),
+            (27, "agent-filetree git main  *5"),
+            (26, "agent-filetree git main"),
+        ] {
+            assert_eq!(header(&mut app, width), expected, "{width}");
+        }
+    }
+
+    #[test]
+    fn the_state_leaves_out_what_is_zero() {
+        for (ahead_behind, dirty, expected) in [
+            (None, 0, "agent-filetree git main"),
+            (Some((0, 0)), 0, "agent-filetree git main"),
+            (Some((3, 0)), 0, "agent-filetree git main               ^3"),
+            (None, 1, "agent-filetree git main        1 changed"),
+        ] {
+            let mut app = on_main(ahead_behind, dirty);
+
+            assert_eq!(header(&mut app, 40), expected, "{ahead_behind:?} {dirty}");
+        }
+    }
+
+    #[test]
+    fn a_narrow_header_cuts_the_branch_then_drops_it_then_cuts_the_project() {
+        let mut app = in_repo(Head::Branch("feat/session-refresh".into()), Some((1, 0)), 5);
+        for (width, expected) in [
+            (39, "agent-filetree git feat/session-refresh"),
+            (38, "agent-filetree git feat/session-refre~"),
+            (25, "agent-filetree git feat/~"),
+            (24, "agent-filetree"),
+            (10, "agent-fil~"),
+            (1, "~"),
+        ] {
+            assert_eq!(header(&mut app, width), expected, "{width}");
+        }
+    }
+
+    #[test]
+    fn a_detached_head_shows_its_commit() {
+        let mut app = in_repo(Head::Detached("1a2b3c4".into()), None, 0);
+
+        assert_eq!(header(&mut app, 40), "agent-filetree HEAD 1a2b3c4");
+    }
+
+    #[test]
+    fn outside_a_repo_the_header_is_the_root_folders_name() {
+        for (root, width, expected) in [
+            ("/work/orbit", 40, "orbit"),
+            ("/", 40, "/"),
+            ("/work/evil\u{1b}[2J\u{9b}name", 40, "evil[2Jname"),
+            // Each of these characters is two cells wide, and the buffer pads each with a blank.
+            ("/work/日本語のプロジェクト", 10, "日 本 語 の ~"),
+        ] {
+            let tree = Tree::new(Path::new(root), SortOrder::default(), &MemFs::default()).unwrap();
+
+            let row = header(&mut app_with_config(tree, ""), width);
+
+            assert_eq!(row, expected);
+        }
+    }
+
+    #[test]
+    fn the_branch_and_the_state_are_quiet_beside_the_project() {
+        let mut app = on_main(None, 5);
+        app.set_shades(van_helsing_shades());
+        let quiet = app.shades().ink(Ink::Quiet);
+
+        let terminal = render_sized(&mut app, 40, 12);
+
+        let colour_at = |x: u16| terminal.backend().buffer()[(x, 0)].fg;
+        assert_eq!(colour_at(0), Color::Reset, "the project");
+        assert_eq!(colour_at(19), quiet, "the branch");
+        assert_eq!(colour_at(39), quiet, "the state");
+    }
+
+    /// The fixture's root as a worktree of the checkout at `/src/orbit`, whose shared git folder is
+    /// `common`.
+    fn worktree_of(common: &str) -> MemFs {
+        let mut fs = test_fs::fixture_fs();
+        let git_dir = Path::new(common).join("worktrees/wt");
+        fs.files.insert(
+            Path::new(test_fs::ROOT).join(".git"),
+            format!("gitdir: {}\n", git_dir.display()),
+        );
+        fs.files
+            .insert(git_dir.join("commondir"), "../..\n".to_owned());
+        fs.links
+            .insert(git_dir.join("../.."), Some(PathBuf::from(common)));
+        fs
+    }
+
+    #[test]
+    fn a_worktree_shows_its_main_checkouts_name() {
+        let mut submodule = test_fs::fixture_fs();
+        submodule.files.insert(
+            Path::new(test_fs::ROOT).join(".git"),
+            "gitdir: /src/orbit/.git/modules/wt\n".to_owned(),
+        );
+        for (fs, project) in [
+            (worktree_of("/src/orbit/.git"), "orbit"),
+            (worktree_of("/src/orbit/.bare"), "orbit"),
+            (worktree_of("/src/orbit.git"), "orbit"),
+            (submodule, "agent-filetree"),
+            (test_fs::fixture_fs(), "agent-filetree"),
+        ] {
+            let mut app = typed("");
+            let read = GitRead {
+                root: PathBuf::from(test_fs::ROOT),
+                repo: Some(on_branch_repo("main")),
+            };
+
+            flow_for_event(&mut app, AppEvent::GitRead(read), &fs);
+
+            assert_eq!(header(&mut app, 60), format!("{project} git main"));
+        }
+    }
+
+    fn on_branch_repo(name: &str) -> Repo {
+        Repo {
+            branch: Branch {
+                head: Head::Branch(name.into()),
+                upstream: None,
+                ahead_behind: None,
+                dirty: 0,
+            },
+            statuses: HashMap::new(),
+            line_counts: HashMap::new(),
+        }
+    }
+
+    #[test]
+    fn a_pane_of_24_rows_puts_a_blank_row_under_the_header() {
+        let first_rows = |height| {
+            let terminal = render_sized(&mut typed(""), 40, height);
+            [1, 2].map(|y| row_text(&terminal, y).contains(".git"))
+        };
+
+        assert_eq!(first_rows(23), [true, false]);
+        assert_eq!(first_rows(24), [false, true]);
+    }
+
+    /// Moves the pointer to `column` of the header of `app`, drawn `width` columns and 24 rows.
+    fn hover(app: &mut App, width: u16, column: u16) -> Flow {
+        render_sized(app, width, 24);
+        mouse_at(app, MouseEventKind::Moved, column, 0)
+    }
+
+    fn hide_details(app: &mut App) {
+        if app.are_details_shown() {
+            press(app, "I");
+        }
+    }
+
+    /// The column of `toggle`'s glyph in a header `width` columns wide.
+    fn column_of(toggle: Toggle, width: u16) -> u16 {
+        let index = Toggle::ALL.iter().position(|&t| t == toggle).unwrap();
+        width - 14 + 3 * u16::try_from(index).unwrap()
+    }
+
+    #[test]
+    fn under_the_pointer_the_toggles_take_the_branchs_place() {
+        let mut app = on_main(None, 5);
+        hide_details(&mut app);
+
+        assert_eq!(hover(&mut app, 40, 0), Flow::Redraw);
+
+        assert_eq!(
+            row_text(&render_sized(&mut app, 40, 24), 0),
+            "agent-filetree            N  -  a  p  i "
+        );
+        assert_eq!(
+            row_text(&render_sized(&mut app, 28, 24), 0),
+            "agent-file~   N  -  a  p  i "
+        );
+    }
+
+    #[test]
+    fn a_toggle_that_is_off_is_faint() {
+        let mut app = typed("P");
+        app.set_shades(van_helsing_shades());
+        hover(&mut app, 40, 0);
+
+        let terminal = render_sized(&mut app, 40, 24);
+
+        let faint = app.shades().ink(Ink::Faint);
+        let colour_of = |toggle| terminal.backend().buffer()[(column_of(toggle, 40), 0)].fg;
+        assert_eq!(colour_of(Toggle::AutoCollapse), faint);
+        assert_eq!(colour_of(Toggle::Preview), Color::Reset);
+    }
+
+    #[test]
+    fn the_hovered_toggle_lies_on_the_band_or_in_reverse_video() {
+        let mut app = typed("");
+        hover(&mut app, 40, column_of(Toggle::Folds, 40));
+
+        let terminal = render_sized(&mut app, 40, 24);
+        let reversed: Vec<u16> = (0..40)
+            .filter(|&x| {
+                let cell = &terminal.backend().buffer()[(x, 0)];
+                cell.modifier.contains(Modifier::REVERSED)
+            })
+            .collect();
+        assert_eq!(reversed, [28, 29, 30]);
+
+        app.set_shades(van_helsing_shades());
+        let terminal = render_sized(&mut app, 40, 24);
+        let on_band: Vec<u16> = (0..40)
+            .filter(|&x| band_rows(&terminal, x).contains(&0))
+            .collect();
+        assert_eq!(on_band, [28, 29, 30]);
+    }
+
+    #[test]
+    fn the_row_below_says_what_a_click_does_and_its_key() {
+        for (keys, toggle, expected) in [
+            ("", Toggle::Sort, "             sort: name -> git og"),
+            ("og", Toggle::Sort, "         sort: git -> modified om"),
+            ("om", Toggle::Sort, "        sort: modified -> name on"),
+            ("", Toggle::Folds, "         collapse every folder zM"),
+            ("zM", Toggle::Folds, "           expand every folder zR"),
+            (
+                "",
+                Toggle::AutoCollapse,
+                "close folders the agent opened zA",
+            ),
+            (
+                "zA",
+                Toggle::AutoCollapse,
+                " keep folders the agent opened zA",
+            ),
+            ("", Toggle::Preview, "               show the preview P"),
+            ("P", Toggle::Preview, "               hide the preview P"),
+        ] {
+            let mut app = typed(keys);
+            hover(&mut app, 33, column_of(toggle, 33));
+
+            assert_eq!(hint(&mut app, 33), expected, "{toggle:?} after {keys:?}");
+        }
+    }
+
+    #[test]
+    fn a_hint_follows_what_the_agent_opens_and_auto_collapse_closes() {
+        let mut app = typed("zMzA");
+        hover(&mut app, 40, column_of(Toggle::Folds, 40));
+        assert_eq!(hint(&mut app, 40).trim(), "expand every folder zR");
+
+        auto_reveal(&mut app);
+        assert_eq!(hint(&mut app, 40).trim(), "collapse every folder zM");
+
+        let later = test_fs::now() + Duration::from_secs(60);
+        app.advance(later, &test_fs::fixture_fs());
+        hover(&mut app, 40, column_of(Toggle::Folds, 40));
+        assert_eq!(hint(&mut app, 40).trim(), "expand every folder zR");
+    }
+
+    #[test]
+    fn a_hint_too_wide_for_the_pane_drops_its_key_then_cuts_its_words() {
+        for (width, expected) in [
+            (32, "  close folders the agent opened"),
+            (30, "close folders the agent opened"),
+            (28, "close folders the agent ope~"),
+        ] {
+            let mut app = typed("");
+            hover(&mut app, width, column_of(Toggle::AutoCollapse, width));
+
+            assert_eq!(hint(&mut app, width), expected);
+        }
+    }
+
+    #[test]
+    fn a_hint_shows_the_first_of_a_rebound_actions_keys_and_none_when_unbound() {
+        let config = "[keymap]\nsort_by_git_status = [\"og\", \"gs\"]\ncollapse_all = []\n";
+        let mut app = app_with_config(test_fs::fixture(), config);
+
+        hover(&mut app, 40, column_of(Toggle::Sort, 40));
+        assert_eq!(hint(&mut app, 40).trim(), "sort: name -> git og");
+        hover(&mut app, 40, column_of(Toggle::Folds, 40));
+        assert_eq!(hint(&mut app, 40).trim(), "collapse every folder");
+    }
+
+    #[test]
+    fn beside_the_toggles_the_row_below_says_what_they_cover() {
+        let mut app = in_repo(Head::Branch("feat/session-refresh".into()), Some((1, 0)), 5);
+        follow_a_push(&mut app, Phase::Succeeded, None);
+        for (width, expected) in [
+            (53, "feat/session-refresh - ^1 - 5 changed - pushed 2m ago"),
+            (52, "feat/session-refresh - ^1 - 5 changed"),
+            (36, "feat/session-refresh"),
+            (20, "feat/session-refresh"),
+            (18, "feat/session-refr~"),
+        ] {
+            hover(&mut app, width, 0);
+
+            assert_eq!(hint(&mut app, width).trim_end(), expected, "{width}");
+        }
+    }
+
+    #[test]
+    fn the_row_below_names_the_upstream_when_the_config_asks() {
+        let branch = Branch {
+            head: Head::Branch("main".into()),
+            upstream: Some("origin/\u{1b}[2Jmain".into()),
+            ahead_behind: Some((2, 0)),
+            dirty: 0,
+        };
+        let mut app = on_branch(branch, "[branch_row]\nupstream = true\n");
+
+        hover(&mut app, 60, 0);
+
+        assert_eq!(hint(&mut app, 60).trim_end(), "main - ^2 - origin/[2Jmain");
+    }
+
+    #[test]
+    fn a_short_pane_shows_the_hint_over_the_trees_first_row() {
+        let mut app = typed("");
+        let first_row = row_text(&render_sized(&mut app, 40, 12), 1);
+
+        mouse_at(
+            &mut app,
+            MouseEventKind::Moved,
+            column_of(Toggle::Folds, 40),
+            0,
+        );
+        let hinted = row_text(&render_sized(&mut app, 40, 12), 1);
+        assert_eq!(hinted.trim(), "collapse every folder zM");
+
+        press(&mut app, "<F12>");
+        assert_eq!(row_text(&render_sized(&mut app, 40, 12), 1), first_row);
+    }
+
+    #[test]
+    fn the_toggles_leave_with_the_pointer_on_any_key_and_on_a_focus_loss() {
+        type Leave = fn(&mut App) -> Flow;
+        let leaves: [(&str, Leave); 3] = [
+            ("the pointer moves to the tree", |app| {
+                mouse_at(app, MouseEventKind::Moved, 20, 5)
+            }),
+            ("a key that does nothing", |app| {
+                let key = Event::Key(KeyEvent::new(KeyCode::F(12), KeyModifiers::NONE));
+                flow_for_input(app, &key, &test_fs::fixture_fs())
+            }),
+            ("a focus loss", |app| {
+                flow_for_input(app, &Event::FocusLost, &test_fs::fixture_fs())
+            }),
+        ];
+
+        for (name, leave) in leaves {
+            let mut app = on_main(None, 5);
+            let resting = header(&mut app, 40);
+            hover(&mut app, 40, column_of(Toggle::Folds, 40));
+            assert_ne!(header(&mut app, 40), resting, "{name}");
+
+            assert_eq!(leave(&mut app), Flow::Redraw, "{name}");
+
+            assert_eq!(header(&mut app, 40), resting, "{name}");
+            assert_eq!(hint(&mut app, 40).trim(), "", "{name}");
+        }
+    }
+
+    #[test]
+    fn the_toggles_leave_three_seconds_after_the_last_mouse_event() {
+        let fs = test_fs::fixture_fs();
+        let mut app = on_main(None, 5);
+        let resting = header(&mut app, 40);
+        let start = test_fs::now();
+        let seconds = Duration::from_secs;
+
+        hover(&mut app, 40, 0);
+        assert_eq!(app.next_wake(start + seconds(1)), Some(seconds(2)));
+        app.advance(start + Duration::from_millis(2_999), &fs);
+        assert_ne!(header(&mut app, 40), resting);
+
+        app.advance(start + seconds(3), &fs);
+
+        assert_eq!(header(&mut app, 40), resting);
+        assert_eq!(app.next_wake(start + seconds(3)), None);
+    }
+
+    #[test]
+    fn the_toggles_stay_while_a_button_is_held_on_one() {
+        let mut app = typed("");
+        hover(&mut app, 40, column_of(Toggle::Folds, 40));
+        let hovered = header(&mut app, 40);
+        let press = MouseEventKind::Down(MouseButton::Left);
+        mouse_at(&mut app, press, column_of(Toggle::Folds, 40), 0);
+
+        let later = test_fs::now() + Duration::from_secs(10);
+        app.advance(later, &test_fs::fixture_fs());
+
+        assert_eq!(header(&mut app, 40), hovered);
+    }
+
+    /// Clicks `toggle` of a header 40 columns wide.
+    fn click_toggle(app: &mut App, toggle: Toggle) -> Flow {
+        click_at(app, (column_of(toggle, 40), 0), 0)
+    }
+
+    #[test]
+    fn a_click_where_no_toggle_was_drawn_only_shows_them() {
+        let mut app = typed("");
+        render_sized(&mut app, 40, 24);
+
+        assert_eq!(click_toggle(&mut app, Toggle::Folds), Flow::Redraw);
+        assert!(app.tree().has_open_folder());
+        assert!(header(&mut app, 40).contains("N  -  a  p"));
+
+        click_toggle(&mut app, Toggle::Folds);
+        assert!(!app.tree().has_open_folder());
+    }
+
+    /// Asserts that a click on `toggle` and the key `key` take two apps from `start` to the same
+    /// screen.
+    #[track_caller]
+    fn assert_click_matches_key(start: impl Fn() -> App, toggle: Toggle, key: &str) {
+        let [mut clicked, mut pressed] = [start(), start()];
+        for app in [&mut clicked, &mut pressed] {
+            hover(app, 40, column_of(toggle, 40));
+            render_sized(app, 40, 24);
+        }
+
+        click_toggle(&mut clicked, toggle);
+        press(&mut pressed, key);
+        // The key also put the toggles away.
+        mouse_at(
+            &mut pressed,
+            MouseEventKind::Moved,
+            column_of(toggle, 40),
+            0,
+        );
+
+        let [clicked, pressed] = [clicked, pressed].map(|mut app| render_sized(&mut app, 40, 24));
+        assert_eq!(
+            clicked.backend().buffer(),
+            pressed.backend().buffer(),
+            "{toggle:?} against {key}"
+        );
+    }
+
+    #[test]
+    fn a_press_on_a_toggle_does_what_its_key_does() {
+        for (setup, toggle, key) in [
+            ("", Toggle::Sort, "og"),
+            ("og", Toggle::Sort, "om"),
+            ("om", Toggle::Sort, "on"),
+            ("", Toggle::Folds, "zM"),
+            ("zM", Toggle::Folds, "zR"),
+            ("", Toggle::AutoCollapse, "zA"),
+            ("zA", Toggle::AutoCollapse, "zA"),
+            ("", Toggle::Preview, "P"),
+            ("P", Toggle::Preview, "P"),
+            ("", Toggle::Details, "I"),
+            ("I", Toggle::Details, "I"),
+        ] {
+            assert_click_matches_key(|| typed(setup), toggle, key);
+        }
+
+        // Over inspect, which the preview replaces.
+        assert_click_matches_key(|| app_with_an_edit("<C-w>j<Space>"), Toggle::Preview, "P");
+    }
+
+    #[test]
+    fn the_toggles_and_their_hints_work_above_every_prompt_and_palette() {
+        type IsOpen = fn(&App) -> bool;
+        let overlays: [(&str, IsOpen); 5] = [
+            ("?", App::is_help_open),
+            ("/", |app| app.search().prompt().is_open()),
+            ("g/", |app| app.grep().prompt().is_open()),
+            ("g/x<CR>", |app| app.grep().is_list_open()),
+            ("zi", |app| app.jump().is_some()),
+        ];
+
+        for (keys, is_open) in overlays {
+            let mut app = typed(keys);
+            hover(&mut app, 40, column_of(Toggle::Sort, 40));
+            assert_eq!(hint(&mut app, 40).trim(), "sort: name -> git og", "{keys}");
+
+            click_toggle(&mut app, Toggle::Sort);
+
+            assert_eq!(app.tree().sort(), SortOrder::GitStatus, "{keys}");
+            assert!(is_open(&app), "{keys}");
+        }
+    }
+
+    #[test]
+    fn a_header_under_the_pointer_draws_in_a_pane_of_any_size() {
+        for mut app in [on_main(Some((1, 1)), 5), typed("")] {
+            for (width, height) in (1..=40).flat_map(|w| (1..=5).map(move |h| (w, h))) {
+                render_sized(&mut app, width, height);
+                for column in 0..width {
+                    mouse_at(&mut app, MouseEventKind::Moved, column, 0);
+                    render_sized(&mut app, width, height);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn draws_the_header_at_rest_and_under_the_pointer_in_every_glyph_set() {
+        for (set, name) in [
+            (GlyphSet::Nerd, "nerd"),
+            (GlyphSet::Plain, "plain"),
+            (GlyphSet::Text, "text"),
+        ] {
+            let mut app = app_with_glyphs(test_fs::fixture(), set, "");
+            let read = GitRead {
+                root: PathBuf::from(test_fs::ROOT),
+                repo: Some(on_branch_repo("main")),
+            };
+            flow_for_event(&mut app, AppEvent::GitRead(read), &test_fs::fixture_fs());
+            hide_details(&mut app);
+
+            let resting = row_text(&render_sized(&mut app, 40, 24), 0);
+            hover(&mut app, 40, column_of(Toggle::Sort, 40));
+            let terminal = render_sized(&mut app, 40, 24);
+
+            let rows = [resting, row_text(&terminal, 0), row_text(&terminal, 1)];
+            insta::assert_debug_snapshot!(format!("header_in_{name}_glyphs"), rows);
+        }
+    }
+}

@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use agent_filetree::commits::run_git;
-use agent_filetree::git_status::{GitRead, GitReader, Head, LineCounts, Repo, read};
+use agent_filetree::git_status::{
+    GitRead, GitReader, Head, LineCounts, MAX_COUNTED_FILES, Repo, read,
+};
 use agent_filetree::tree::GitStatus;
 
 use crate::support::{fixture_repo, git};
@@ -51,6 +53,88 @@ fn reads_every_status_in_the_fixture_repo() {
     );
     assert_eq!(repo.branch.head, Head::Branch("main".into()));
     assert_eq!(repo.branch.ahead_behind, None);
+}
+
+fn counts_of(repo: &Repo, path: &str) -> Option<(u64, u64)> {
+    let counts = repo.line_counts.get(Path::new(path))?;
+    Some((counts.added, counts.deleted))
+}
+
+#[test]
+fn an_untracked_file_counts_each_of_its_lines_as_added() {
+    let repo = fixture_repo();
+    let dir = repo.path();
+    fs::create_dir_all(dir.join("src/new/deep")).unwrap();
+    for (path, content) in [
+        ("src/new/ended.rs", "a\nb\n"),
+        ("src/new/deep/unended.rs", "a\nb\nc"),
+        ("src/new/empty.rs", ""),
+        ("src/new/binary.bin", "a\0b\n"),
+        ("src/new/debug.log", "ignored\n"),
+    ] {
+        fs::write(dir.join(path), content).unwrap();
+    }
+
+    for (root, prefix) in [(dir.to_path_buf(), "src/"), (dir.join("src"), "")] {
+        let repo = read_repo(&root);
+
+        for (path, counts) in [
+            ("new/ended.rs", Some((2, 0))),
+            ("new/deep/unended.rs", Some((3, 0))),
+            ("new/empty.rs", None),
+            ("new/binary.bin", None),
+            ("new/debug.log", None),
+        ] {
+            let path = format!("{prefix}{path}");
+            assert_eq!(counts_of(&repo, &path), counts, "{path}");
+        }
+    }
+}
+
+#[test]
+fn a_folder_counts_the_lines_of_every_file_below_it() {
+    let repo = fixture_repo();
+    let dir = repo.path();
+    fs::write(dir.join("src/main.rs"), "fn main() { }\n").unwrap();
+    fs::create_dir_all(dir.join("src/new/deep")).unwrap();
+    fs::write(dir.join("src/new/a.rs"), "a\n").unwrap();
+    fs::write(dir.join("src/new/deep/b.rs"), "a\nb\n").unwrap();
+
+    let repo = read_repo(dir);
+
+    for (folder, counts) in [
+        ("src/new/deep", Some((2, 0))),
+        ("src/new", Some((3, 0))),
+        ("src", Some((4, 1))),
+        ("", None),
+    ] {
+        assert_eq!(counts_of(&repo, folder), counts, "{folder:?}");
+    }
+}
+
+#[test]
+fn a_flood_of_untracked_files_is_left_uncounted() {
+    let repo = fixture_repo();
+    let dir = repo.path();
+    fs::write(dir.join("README.md"), "hello\nworld\n").unwrap();
+    fs::create_dir(dir.join("flood")).unwrap();
+    for i in 0..MAX_COUNTED_FILES {
+        fs::write(dir.join(format!("flood/{i}")), "a\n").unwrap();
+    }
+
+    let repo = read_repo(dir);
+
+    assert_eq!(counts_of(&repo, "flood"), None);
+    assert_eq!(counts_of(&repo, "README.md"), Some((1, 0)));
+}
+
+#[test]
+fn an_untracked_symlink_has_no_line_count() {
+    let repo = fixture_repo();
+    let dir = repo.path();
+    std::os::unix::fs::symlink("README.md", dir.join("link-new")).unwrap();
+
+    assert_eq!(counts_of(&read_repo(dir), "link-new"), None);
 }
 
 #[test]
@@ -112,7 +196,7 @@ fn a_repo_with_no_commits_reads_its_branch_and_entries() {
         repo.statuses.get(Path::new("a.txt")),
         Some(&GitStatus::Untracked)
     );
-    assert!(repo.line_counts.is_empty());
+    assert_eq!(counts_of(&repo, "a.txt"), Some((1, 0)));
 }
 
 #[test]

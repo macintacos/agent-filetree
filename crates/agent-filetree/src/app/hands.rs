@@ -18,7 +18,6 @@ use super::{App, Flow, Notice, PaneFocus};
 pub const GO_TO_AGENT_FILE: Action = Action {
     name: "go_to_agent_file",
     default_keys: &["f"],
-    group: "Tree",
     description: "follow the agent",
 };
 /// The key actions this module performs.
@@ -289,6 +288,7 @@ pub(crate) mod tests {
     use std::time::Duration;
 
     use agent_filetree::follow::{Followed, SessionIds, Target};
+    use agent_filetree::rex::News;
     use agent_filetree::theme::GlyphSet;
     use agent_filetree_core::Activity;
     use crossterm::event::{Event, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -572,6 +572,34 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn leaving_the_pane_keeps_the_cursor_while_a_look_is_open() {
+        let fs = test_fs::fixture_fs();
+        let mut app = following();
+        press(&mut app, "gg<Space>");
+        flow_for_event(&mut app, AppEvent::Rex(News::Place(None)), &fs);
+        assert!(app.is_look_open());
+        let cursor = relative_cursor_path(&app);
+
+        blur(&mut app);
+        hear(&mut app, read_of("README.md", NOW_MS + 60_000));
+        advance(&mut app, 60_000);
+
+        assert_eq!(relative_cursor_path(&app), cursor);
+    }
+
+    #[test]
+    fn a_press_whose_release_never_came_ends_at_the_next_plain_move() {
+        let mut app = following();
+        hear(&mut app, read_of("README.md", NOW_MS + 10_000));
+        mouse(&mut app, MouseEventKind::Down(MouseButton::Left), (0, 1), 0);
+
+        mouse(&mut app, MouseEventKind::Moved, (0, 1), 1_000);
+        advance(&mut app, 10_000);
+
+        assert_cursor(&app, "README.md");
+    }
+
+    #[test]
     fn the_cursor_stays_the_users_as_long_as_the_pane_is_focused() {
         let fs = test_fs::fixture_fs();
         let mut app = following();
@@ -610,12 +638,12 @@ pub(crate) mod tests {
 
         advance(&mut app, 1_000);
         assert_cursor(&app, "modified.rs");
-        let wake = app.next_wake(test_fs::now() + SECOND);
+        let wake = app.next_follow(test_fs::now() + SECOND);
         assert_eq!(wake, Some(Duration::from_millis(1_500)));
 
         advance(&mut app, 2_500);
         assert_cursor(&app, "README.md");
-        assert_eq!(app.next_wake(test_fs::now() + 3 * SECOND), None);
+        assert_eq!(app.next_follow(test_fs::now() + 3 * SECOND), None);
     }
 
     #[test]
@@ -626,7 +654,7 @@ pub(crate) mod tests {
         mouse(&mut app, MouseEventKind::Down(MouseButton::Left), (0, 1), 0);
         advance(&mut app, 10_000);
         assert_cursor(&app, "modified.rs");
-        assert_eq!(app.next_wake(test_fs::now() + 10 * SECOND), None);
+        assert_eq!(app.next_follow(test_fs::now() + 10 * SECOND), None);
         mouse(&mut app, MouseEventKind::Up(MouseButton::Left), (0, 9), 0);
 
         press(&mut app, "?");

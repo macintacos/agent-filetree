@@ -155,6 +155,8 @@ pub enum Followed {
     Connection(ConnectionState),
     /// The session to show changed, or its directory moved.
     Target(Target),
+    /// The agent exited; its session, if it had one, is no longer shown.
+    Exited(Agent),
     /// The followed family's Activity, oldest first, commits resolved.
     Activity(Vec<Activity>),
     /// The stream reconnected; events in the Gap may be lost.
@@ -182,8 +184,8 @@ pub enum Followed {
 /// file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConnectionState {
-    /// Subscribed to a service running agent version `version`. The title row labels it
-    /// `OpenCode` and warns unless it is [`crate::opencode::TESTED_VERSION`].
+    /// Subscribed to a service running agent version `version`. The footer's corner
+    /// calls it untested unless it is [`crate::opencode::TESTED_VERSION`].
     Connected { version: String },
     /// `OpenCode`: the service file names a service, but its stream is down; retrying.
     Reconnecting,

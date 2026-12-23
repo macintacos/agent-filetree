@@ -1,39 +1,20 @@
-//! The footer's pointer to the agent's file while its row is off the user's screen.
+//! The corner's pointer to the agent's file while its row is off the user's screen.
 
 use std::ffi::OsStr;
 use std::time::SystemTime;
 
 use agent_filetree::theme::{self, Ink};
-use ratatui::Frame;
-use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 
-use crate::app::{App, Direction, GO_TO_AGENT_FILE, Target};
-use crate::ui::jump::cut_end;
-use crate::ui::printable;
+use super::{cut_end, printable};
+use crate::app::{App, Direction, GO_TO_AGENT_FILE};
 
-/// Draws `<arrow> <badge> <name>  <key>` at the right of `area`, for a click to do what the key
-/// does, and returns whether there was anything to point at.
-pub(super) fn draw(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) -> bool {
-    let Some(line) = line(app, usize::from(area.width), now) else {
-        return false;
-    };
+/// The fewest cells of a cut name worth showing.
+const LEAST_NAME: usize = 6;
 
-    let width = u16::try_from(line.width())
-        .unwrap_or(area.width)
-        .min(area.width);
-    let cells = Rect {
-        x: area.right() - width,
-        width,
-        ..area
-    };
-    frame.render_widget(line, cells);
-    app.place_target(cells, Target::Key(&GO_TO_AGENT_FILE));
-
-    true
-}
-
-fn line(app: &App, width: usize, now: SystemTime) -> Option<Line<'static>> {
+/// `<arrow> <badge> <name>  <key>` in at most `room` cells, where the key goes to the file; `None`
+/// when there is nothing to point at or no room to name it.
+pub(super) fn line(app: &App, room: usize, now: SystemTime) -> Option<Line<'static>> {
     let pointer = app.agent_pointer(now)?;
     let glyphs = app.glyphs();
     let arrow = match pointer.direction {
@@ -47,28 +28,35 @@ fn line(app: &App, width: usize, now: SystemTime) -> Option<Line<'static>> {
         .first()
         .map_or_default(|key| format!("  {key}"));
 
-    let room = width.saturating_sub(Span::raw(&lead).width() + Span::raw(&key).width());
-    let name = cut_end(&printable(OsStr::new(&pointer.name)), room, glyphs.ellipsis);
+    let name = printable(OsStr::new(&pointer.name));
+    let room = room.saturating_sub(Span::raw(&lead).width() + Span::raw(&key).width());
+    if room < LEAST_NAME.min(Span::raw(&name).width()) {
+        return None;
+    }
 
     Some(Line::from(vec![
-        Span::styled(lead + &name, theme::ACCENT),
+        Span::styled(lead + &cut_end(&name, room, glyphs.ellipsis), theme::ACCENT),
         Span::styled(key, app.shades().ink(Ink::Quiet)),
     ]))
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
+    use agent_filetree::follow::Followed;
     use agent_filetree::theme::GlyphSet;
+    use agent_filetree_core::{Activity, Kind, Phase};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
-    use crate::app::App;
     use crate::app::hands::tests::working_below;
     use crate::app::mouse::tests::click_at;
+    use crate::app::{App, AppEvent, flow_for_event};
     use crate::test_fs;
     use crate::ui;
 
-    const HEIGHT: u16 = 12;
+    const HEIGHT: u16 = 8;
 
     /// The footer of `app` drawn `width` columns wide.
     fn footer(app: &mut App, width: u16) -> String {
@@ -84,23 +72,53 @@ mod tests {
     }
 
     #[test]
-    fn the_footer_points_at_the_agents_file_and_cuts_a_long_name() {
-        let mut app = working_below("README.md", GlyphSet::Text);
-        assert_eq!(footer(&mut app, 34), "?                 v E README.md  f");
+    fn the_corner_points_at_the_agents_file_and_cuts_a_long_name() {
+        let long = "a-file-name-longer-than-thirty-cells.txt";
+        for (file, width, expected) in [
+            ("README.md", 34, "?              v E README.md  f  *"),
+            (long, 28, "? v E a-file-name-lon~  f  *"),
+            (long, 18, "? v E a-fil~  f  *"),
+            (long, 17, "?               *"),
+        ] {
+            let mut app = working_below(file, GlyphSet::Text);
 
-        let mut app = working_below("a-file-name-longer-than-thirty-cells.txt", GlyphSet::Text);
-        assert_eq!(footer(&mut app, 28), "?  v E a-file-name-longe~  f");
+            assert_eq!(footer(&mut app, width), expected, "{width}");
+        }
     }
 
     #[test]
-    fn a_click_on_the_pointer_goes_there() {
+    fn a_click_on_the_words_goes_to_the_file_and_one_on_the_icon_opens_the_activity() {
+        for (column, goes_there) in [(16, true), (30, true), (33, false)] {
+            let mut app = working_below("README.md", GlyphSet::Text);
+            footer(&mut app, 34);
+
+            click_at(&mut app, (column, HEIGHT - 1), 0);
+            app.advance(test_fs::now(), &test_fs::fixture_fs());
+
+            let cursor = app.tree().path(app.rows()[app.cursor()].id);
+            let is_there = cursor.ends_with("README.md");
+            assert_eq!(
+                (is_there, app.is_feed_shown()),
+                (goes_there, !goes_there),
+                "column {column}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_denied_edit_has_the_corner_before_the_agents_file() {
         let mut app = working_below("README.md", GlyphSet::Text);
-        footer(&mut app, 34);
+        let denied = Activity {
+            paths: vec![Path::new(test_fs::ROOT).join("Cargo.lock")],
+            reason: Some("Cargo.lock is guarded".into()),
+            at: test_fs::NOW_MS,
+            ..test_fs::activity("denied", Kind::Write, Phase::Denied)
+        };
 
-        click_at(&mut app, (30, HEIGHT - 1), 0);
-        app.advance(test_fs::now(), &test_fs::fixture_fs());
+        let heard = AppEvent::Followed(Followed::Activity(vec![denied]));
+        flow_for_event(&mut app, heard, &test_fs::fixture_fs());
 
-        assert_eq!(footer(&mut app, 34).trim_end(), "?");
+        assert_eq!(footer(&mut app, 34), "?          Cargo.lock - guarded  !");
     }
 
     #[test]

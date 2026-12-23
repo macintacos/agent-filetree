@@ -230,6 +230,10 @@ async fn switches_when_the_focus_moves_and_stops_when_it_ends() {
     );
     assert_eq!(
         next(&mut following.out).await,
+        Followed::Exited(Agent::ClaudeCode)
+    );
+    assert_eq!(
+        next(&mut following.out).await,
         Followed::Connection(ConnectionState::NoSessionFile)
     );
 }

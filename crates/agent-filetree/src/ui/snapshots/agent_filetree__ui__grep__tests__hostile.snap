@@ -2,7 +2,7 @@
 source: crates/agent-filetree/src/ui/grep.rs
 expression: draw(&mut app).backend()
 ---
-"agent-filetree  N - a p F I       "
+"agent-filetree                    "
 "g/x                    1 in 1 file"
 ". evil]0;x.rs                     "
 "  1  evil]0;x                     "
@@ -13,4 +13,4 @@ expression: draw(&mut app).backend()
 "                                  "
 "                                  "
 "                                  "
-"?                                 "
+"?                                ^"

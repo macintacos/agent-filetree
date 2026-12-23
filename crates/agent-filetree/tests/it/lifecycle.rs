@@ -18,6 +18,7 @@ use nix::unistd::Pid;
 use tempfile::TempDir;
 
 use agent_filetree::claude::{self, SessionId};
+use agent_filetree::theme;
 use agent_filetree_core::{Activity, Prompted, Reference, Replied, channel_paths};
 
 use crate::support::{FakeOpenCode, FakeReporter, assert_secret_absent, fixture_repo, git};
@@ -26,12 +27,20 @@ const LEAVE_ALTERNATE_SCREEN: &str = "\x1b[?1049l";
 const DISABLE_MOUSE: &str = "\x1b[?1000l";
 const ENABLE_FOCUS: &str = "\x1b[?1004h";
 const DISABLE_FOCUS: &str = "\x1b[?1004l";
-/// The title row shows the root directory's name once the first frame is drawn.
+/// The header shows the root directory's name once the first frame is drawn.
 const ROOT_NAME: &str = "tree-root";
 /// A file in the root, which the tree lists.
 const ROOT_FILE: &str = "root-file.txt";
+/// The ground of an unfocused pane's cursor row in Van Helsing, and in Alucard.
+const VAN_HELSING_HOVER: &str = "48;2;23;25;26";
+const ALUCARD_HOVER: &str = "48;2;236;234;231";
 /// How long to wait for something that must happen; long, because a busy machine is slow.
 const LIMIT: Duration = Duration::from_secs(30);
+
+/// The sequence that sets the terminal's title to `text`.
+fn title(text: &str) -> String {
+    format!("\x1b]0;{text}\x07")
+}
 
 /// The companion running under a pseudo-terminal, with everything it writes collected.
 struct Companion {
@@ -150,6 +159,18 @@ impl Companion {
 
     fn press(&mut self, bytes: &[u8]) {
         self.terminal.as_ref().unwrap().write_all(bytes).unwrap();
+    }
+
+    /// Makes the terminal `columns` wide.
+    fn resize(&self, columns: u16) {
+        let resized = Command::new("stty")
+            .args(["cols", &columns.to_string()])
+            .stdin(self.terminal.as_ref().unwrap().try_clone().unwrap())
+            .status()
+            .unwrap();
+        assert!(resized.success());
+        // The pty is not the companion's controlling terminal, so nothing signals it.
+        self.signal(Signal::SIGWINCH);
     }
 
     fn signal(&self, signal: Signal) {
@@ -288,6 +309,21 @@ fn quits_on_q_and_restores_the_terminal() {
 }
 
 #[test]
+fn the_pane_is_titled_with_the_projects_name_until_it_quits() {
+    let mut companion = Companion::start(&[], &[]);
+    companion.wait_for(&title(ROOT_NAME));
+
+    companion.press(b"q");
+
+    assert!(companion.wait_for_exit(LIMIT).success());
+    let text = companion.text();
+    assert!(
+        text.rfind(&title("")) > text.rfind(&title(ROOT_NAME)),
+        "{text:?}"
+    );
+}
+
+#[test]
 fn falls_back_to_halfblocks_when_the_terminal_does_not_answer() {
     assert_quits_and_restores(Companion::start(&[], &[]), |c| {
         c.wait_for_log("protocol=Halfblocks", LIMIT);
@@ -374,26 +410,43 @@ fn the_cursor_band_follows_a_theme_switch_on_focus() {
 }
 
 #[test]
+fn an_unfocused_tree_keeps_asking_for_the_colours() {
+    let mut companion = start_in_van_helsing(&[]);
+
+    companion.press(b"\x1b[O");
+    for _ in 0..2 {
+        companion.wait_for("\x1b]4;15;?");
+        companion.output.clear();
+    }
+    companion.press(alucard_replies().as_bytes());
+
+    companion.wait_for(ALUCARD_HOVER);
+}
+
+#[test]
 fn a_palette_override_shows_on_the_cursor_row() {
-    let config_home = config_home("[theme.palette]\nbright_black = \"#f0e0d0\"\n");
+    let config_home = config_home("[theme.palette]\ncyan = \"#f0e0d0\"\n");
     let config_home = config_home.path().to_str().unwrap();
 
     let mut companion = start_in_van_helsing(&[("XDG_CONFIG_HOME", config_home)]);
 
-    // The cursor row's column text, on the band.
+    // The keys on the `?` palette's cursor row, on the band.
+    companion.press(b"?");
     companion.wait_for("38;2;240;224;208;48;2;35;36;38");
 }
 
 #[test]
 fn a_palette_override_survives_a_theme_switch() {
-    let config_home = config_home("[theme.palette]\nbright_black = \"#102030\"\n");
+    let config_home = config_home("[theme.palette]\ncyan = \"#102030\"\n");
     let config_home = config_home.path().to_str().unwrap();
     let mut companion = start_in_van_helsing(&[("XDG_CONFIG_HOME", config_home)]);
 
     gain_focus(&mut companion);
     companion.press(alucard_replies().as_bytes());
 
-    // The cursor row's column text, on Alucard's band.
+    // The keys on the `?` palette's cursor row, on Alucard's band.
+    companion.wait_for("48;2;225;224;221");
+    companion.press(b"?");
     companion.wait_for("38;2;16;32;48;48;2;225;224;221");
 }
 
@@ -489,6 +542,18 @@ fn no_color_leaves_the_terminal_unasked() {
 }
 
 #[test]
+fn no_color_keeps_the_cursor_row_in_reverse_video() {
+    let mut companion = Companion::start(&[], &[("NO_COLOR", "1")]);
+    companion.wait_for("\x1b[7m");
+    companion.wait_for(ROOT_FILE);
+
+    let text = companion.text();
+    let (_, reversed) = text.split_once("\x1b[7m").unwrap();
+    let (reversed, _) = reversed.split_once('\x1b').unwrap();
+    assert!(reversed.contains("folder"), "{text:?}");
+}
+
+#[test]
 fn quits_on_a_remapped_quit_key() {
     let config_home = config_home("[keymap]\nquit = [\"x\"]\ntoggle_guard = []\n");
     let config_home = config_home.path().to_str().unwrap();
@@ -512,7 +577,7 @@ fn config_home(text: &str) -> TempDir {
 }
 
 /// The Nerd Font set's closed folder.
-const NERD_FOLDER: &str = "\u{e5ff}";
+const NERD_FOLDER: &str = "\u{eab6}";
 /// The Plain set's closed folder.
 const PLAIN_FOLDER: &str = "\u{25b8}";
 
@@ -616,9 +681,8 @@ fn the_configured_diff_groups_reach_the_diff() {
             ("GIT_PAGER", "sed -n 1p"),
         ],
     );
-    // `.git` sorts first, so `src` is the row below the cursor.
     companion.wait_for("src");
-    companion.press(b"jd");
+    companion.press(b"d");
 
     companion.wait_for("b/src/main.rs");
 }
@@ -665,6 +729,7 @@ fn restores_the_terminal_after_a_forced_panic() {
     assert!(!companion.wait_for_exit(LIMIT).success());
 
     let text = companion.text();
+    let untitled = text.find(&title("")).expect("title not cleared");
     let restored = text
         .find(LEAVE_ALTERNATE_SCREEN)
         .expect("terminal not restored");
@@ -677,6 +742,7 @@ fn restores_the_terminal_after_a_forced_panic() {
     let panicked = text
         .find("AGENT_FILETREE_TEST_PANIC is set")
         .expect("panic message missing");
+    assert!(untitled < panicked, "{text:?}");
     assert!(restored < panicked, "{text:?}");
     assert!(mouse_released < panicked, "{text:?}");
     assert!(focus_released < panicked, "{text:?}");
@@ -701,6 +767,8 @@ fn exits_cleanly_when_its_parent_dies() {
 #[test]
 fn stays_quiet_while_idle() {
     let mut companion = Companion::start(&[], &[]);
+    companion.wait_for_first_frame();
+    companion.press(b"I");
     companion.wait_for("3.0k");
     // The root file's scan has nothing on screen to wait for.
     thread::sleep(Duration::from_millis(500));
@@ -768,19 +836,21 @@ fn a_ctrl_click_on_a_tree_row_marks_it() {
 }
 
 #[test]
-fn a_toggles_tip_shows_under_the_pointer_and_clears_on_focus_loss() {
+fn the_header_shows_its_toggles_under_the_pointer_and_drops_them_on_focus_loss() {
     let mut companion = Companion::start(&[], &[]);
     companion.wait_for(ROOT_FILE);
+    let sort = theme::GlyphSet::Nerd.glyphs().toggles.sort_name;
 
-    // 1-based: the sort toggle follows the root's name and two blank cells.
-    let column = ROOT_NAME.len() + 3;
-    companion.press(format!("\x1b[<35;{column};1M").as_bytes());
+    companion.press(b"\x1b[<35;1;1M");
+    companion.wait_for(sort);
+    let (row, column) = cursor_before(&companion.text(), sort);
+    companion.press(format!("\x1b[<35;{column};{row}M").as_bytes());
     companion.wait_for("sort:");
 
-    // The tip covered the tree's first row, which only a redraw writes again.
+    // The hint takes blank cells, so all that a redraw writes over it are blanks.
     companion.output.clear();
     companion.press(b"\x1b[O");
-    companion.wait_for("folder");
+    companion.wait_for("          ");
 
     companion.press(b"q");
     assert!(companion.wait_for_exit(LIMIT).success());
@@ -789,14 +859,11 @@ fn a_toggles_tip_shows_under_the_pointer_and_clears_on_focus_loss() {
 /// The 1-based row and column of the last cursor move written before `word` first appears.
 fn cursor_before(output: &str, word: &str) -> (u16, u16) {
     let before = &output[..output.find(word).expect("word should be drawn")];
-    let start = before
-        .rfind("\x1b[")
-        .expect("a cursor move precedes the word")
-        + 2;
-    let (row, column) = before[start..]
-        .strip_suffix('H')
-        .and_then(|position| position.split_once(';'))
-        .expect("the escape before the word should be a cursor move");
+    let (row, column) = before
+        .split("\x1b[")
+        .filter_map(|escape| escape.split_once('H')?.0.split_once(';'))
+        .last()
+        .expect("a cursor move precedes the word");
 
     (row.parse().unwrap(), column.parse().unwrap())
 }
@@ -804,6 +871,8 @@ fn cursor_before(output: &str, word: &str) -> (u16, u16) {
 #[test]
 fn a_folders_scan_fills_in_its_line_count() {
     let mut companion = Companion::start(&[], &[]);
+    companion.wait_for_first_frame();
+    companion.press(b"I");
     companion.wait_for("3.0k");
     companion.press(b"q");
     assert!(companion.wait_for_exit(LIMIT).success());
@@ -823,35 +892,89 @@ fn reveals_a_name_search_match_in_a_never_opened_folder() {
 }
 
 #[test]
-fn e_opens_the_file_under_the_cursor_in_a_rex_split_below() {
+fn e_opens_the_file_under_the_cursor_over_the_rex_window() {
     let bin = tempfile::tempdir().unwrap();
-    let (search_path, calls) = recording_rex(bin.path());
-    let mut companion = Companion::start(&[], &[("PATH", &search_path), ("REX_BLOCK", "block:T")]);
-    companion.wait_for_first_frame();
+    fs::write(bin.path().join("view"), rex_view("block:T", None)).unwrap();
+    let (mut companion, calls) = start_from_origin_pane(bin.path(), "block:T");
+    companion.wait_for(ROOT_FILE);
 
     // Folders sort first, so the root file is the row below the cursor.
-    companion.wait_for(ROOT_FILE);
     companion.press(b"je");
 
-    let deadline = Instant::now() + LIMIT;
-    while !fs::read_to_string(&calls)
-        .is_ok_and(|text| text.ends_with('\n') && text.contains(ROOT_FILE))
-    {
-        assert!(
-            Instant::now() < deadline,
-            "rex never ran: {}",
-            companion.log()
-        );
-        thread::sleep(Duration::from_millis(50));
-    }
-    let file = fs::canonicalize(companion.sandbox.path().join(ROOT_NAME).join(ROOT_FILE)).unwrap();
-    let file = file.to_str().unwrap();
+    let arguments = wait_for_recorded(&companion, &calls, 5);
+    let (json, call) = arguments.split_last().unwrap();
     assert_eq!(
-        recorded(&calls),
-        [
-            "split", "-b", "block:T", "--split", "below", "--", "nvim", file
-        ]
+        call,
+        ["--autostart=false", "api", "call", "session.new_layer"]
     );
+    let request: serde_json::Value = serde_json::from_str(json).unwrap();
+    let root = fs::canonicalize(companion.sandbox.path().join(ROOT_NAME)).unwrap();
+    let options = &request["layout"]["block"]["options"];
+    let command = options["command"].as_array().unwrap();
+    assert_eq!(
+        command[command.len() - 3..],
+        ["block:T", "nvim", root.join(ROOT_FILE).to_str().unwrap()]
+    );
+    assert_eq!(options["cwd"], root.to_str().unwrap());
+    assert_eq!(request["window_id"], "window:W");
+}
+
+#[test]
+fn space_shows_the_file_across_the_window_and_exiting_puts_the_layout_back() {
+    let bin = tempfile::tempdir().unwrap();
+    let view = bin.path().join("view");
+    fs::write(&view, rex_view("block:T", None)).unwrap();
+    fs::write(
+        bin.path().join("status"),
+        r#"{"records":[{"state":"blocked","kind":"permission","effective_app":"claude-code"}]}"#,
+    )
+    .unwrap();
+    let (mut companion, calls) = start_from_origin_pane(bin.path(), "block:T");
+    companion.wait_for(ROOT_FILE);
+    let zoom = |on: bool| {
+        [
+            "--autostart=false".to_owned(),
+            "api".to_owned(),
+            "call".to_owned(),
+            "session.zoom_block".to_owned(),
+            format!(r#"{{"session_id":"session:S","window_id":"window:W","zoom":{on}}}"#),
+        ]
+    };
+
+    companion.press(b"j ");
+    assert_eq!(wait_for_recorded(&companion, &calls, 5), zoom(true));
+
+    fs::write(&view, rex_view("block:T", Some("block:T"))).unwrap();
+    companion.resize(200);
+    companion.wait_for("permission");
+
+    companion.signal(Signal::SIGTERM);
+    assert!(companion.wait_for_exit(LIMIT).success());
+    assert_eq!(recorded(&calls)[5..], zoom(false));
+}
+
+#[test]
+fn ga_focuses_the_agents_pane() {
+    let bin = tempfile::tempdir().unwrap();
+    let (mut companion, calls) = start_from_origin_pane(bin.path(), "block:T");
+
+    companion.press(b"ga");
+
+    assert_eq!(
+        wait_for_recorded(&companion, &calls, 3),
+        ["block", "focus", "block:O"]
+    );
+}
+
+#[test]
+fn a_tree_opened_without_the_focus_starts_dimmed() {
+    let bin = tempfile::tempdir().unwrap();
+    fs::write(bin.path().join("view"), rex_view("block:O", None)).unwrap();
+    let (search_path, _) = recording_rex(bin.path());
+
+    let mut companion = start_in_van_helsing(&[("PATH", &search_path), ("REX_BLOCK", "block:T")]);
+
+    companion.wait_for(VAN_HELSING_HOVER);
 }
 
 #[test]
@@ -991,18 +1114,62 @@ fn start_from_origin_pane(bin: &Path, own_block: &str) -> (Companion, PathBuf) {
     (companion, calls)
 }
 
-/// A `PATH` whose `rex` appends each argument to the returned file, one per line.
+/// A `PATH` whose `rex` appends each argument to the returned file, one per line. It prints the
+/// files `view` and `status` in `bin` for a session's layout and an agent's status instead, and
+/// fails when there is no such file.
 fn recording_rex(bin: &Path) -> (String, PathBuf) {
     let calls = bin.join("rex-calls");
     let search_path = path_with_fake(
         bin,
         "rex",
         &format!(
-            "for arg in \"$@\"; do echo \"$arg\" >> '{}'; done",
+            "case \"$*\" in\n*session.view*) exec cat '{0}/view';;\n\
+             *program_status*) exec cat '{0}/status';;\nesac\n\
+             for arg in \"$@\"; do echo \"$arg\" >> '{1}'; done",
+            bin.display(),
             calls.display()
         ),
     );
     (search_path, calls)
+}
+
+/// What Rex says of a window with `block:O` on the left and `block:T`, 40% wide, on the right:
+/// `focused` has the focus, and `zoomed` fills the window.
+fn rex_view(focused: &str, zoomed: Option<&str>) -> String {
+    let leaf = |block: &str, left: f64, width: f64| serde_json::json!({"rect": [left, 0.0, width, 1.0], "block_id": block});
+    serde_json::json!({
+        "session_id": "session:S",
+        "active_window_id": "window:W",
+        "windows": [{
+            "window_id": "window:W",
+            "focused_block_id": focused,
+            "tiled_zoomed_block_id": zoomed,
+            "layers": [{"kind": "tiled", "layout": {
+                "rect": [0.0, 0.0, 1.0, 1.0],
+                "split": {
+                    "before": leaf("block:O", 0.0, 0.6),
+                    "after": leaf("block:T", 0.6, 0.4),
+                },
+            }}],
+        }],
+    })
+    .to_string()
+}
+
+/// Waits until the fake `rex` has recorded `count` arguments, and returns them.
+fn wait_for_recorded(companion: &Companion, calls: &Path, count: usize) -> Vec<String> {
+    let deadline = Instant::now() + LIMIT;
+    while recorded(calls).len() < count {
+        assert!(
+            Instant::now() < deadline,
+            "rex ran with only {:?}: {}",
+            recorded(calls),
+            companion.log()
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+
+    recorded(calls)
 }
 
 /// The arguments the fake `rex` recorded, in order; empty when it never ran.
@@ -1157,7 +1324,7 @@ fn streams_live_events_from_a_private_server() {
     );
     companion.wait_for(&project.file_name().unwrap().to_string_lossy());
     // Subscribed before the turn creates its session, so the live switch sees it.
-    companion.wait_for("connected");
+    companion.wait_for_log("Connected", LIMIT);
 
     let turn = Command::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -1203,7 +1370,7 @@ fn follows_the_panes_focus() {
     );
 
     companion.wait_for("followed-root");
-    companion.wait_for("abcd5678");
+    companion.wait_for("OpenCode isn't running");
 }
 
 #[test]
@@ -1228,7 +1395,7 @@ fn shows_the_files_an_opencode_prompt_and_reply_name_without_logging_either() {
     let closed = sandbox.join("followed-root/closed");
     fs::create_dir_all(&closed).unwrap();
     fs::write(closed.join("NAMED_MARK.txt"), "").unwrap();
-    fs::write(closed.join("REPLY_MARK.txt"), "").unwrap();
+    fs::write(closed.join("REPLY.txt"), "").unwrap();
     let paths = channel_paths(&sandbox.join("state/agent-filetree"), "test-pane").unwrap();
     let reporter = FakeReporter::bind(&paths.socket);
     let focus = serde_json::json!({
@@ -1263,13 +1430,14 @@ fn shows_the_files_an_opencode_prompt_and_reply_name_without_logging_either() {
         "type": "session.text.ended",
         "data": {
             "sessionID": "ses_new",
-            "text": "sentinel-reply closed/REPLY_MARK.txt:7 sentinel-gone.rs:8",
+            "text": "sentinel-reply closed/REPLY.txt:7 sentinel-gone.rs:8",
         },
     });
     server.push(&reply.to_string());
     companion.wait_for_log("followed replies", LIMIT);
     companion.press(b"gr");
-    companion.wait_for("REPLY_MARK.txt:7");
+    // It draws over `NAMED_MARK.txt`, and a letter both had in one cell would split the word.
+    companion.wait_for("REPLY.txt:7");
     // Backspace on the empty filter closes the picker.
     companion.press(b"\x7fq");
     assert!(companion.wait_for_exit(LIMIT).success());
@@ -1334,11 +1502,11 @@ fn follows_a_claude_code_panes_session_file() {
     .unwrap();
 
     companion.wait_for("followed-root");
-    companion.wait_for("Claude Code");
     companion.wait_for_log("folded activity", LIMIT);
 
-    // `<C-w>j` enters the feed and `<Space>` inspects the call, made 1 ms after the epoch.
-    companion.press(b"\x17j ");
+    // `<C-w>j` enters the feed, `<Space>` inspects the call, made 1 ms after the epoch, and
+    // `<C-e>` scrolls to its time.
+    companion.press(b"\x17j 9\x05");
     companion.wait_for("05:30:00");
 }
 
@@ -1410,7 +1578,8 @@ fn follows_the_agent_into_the_folder_a_cd_left_it_in() {
         "at": 1,
     }));
     focus_claude_pane(&state, session, &followed);
-    companion.wait_for("ROOT_MARK.txt");
+    // The row before it also ended in `.txt`, which the frame does not write again.
+    companion.wait_for("ROOT_MARK");
 
     for (phase, location, at) in [("started", &followed, 2), ("succeeded", &api, 3)] {
         append(serde_json::json!({
@@ -1447,14 +1616,14 @@ fn sends_context_to_a_claude_code_panes_session() {
     companion.wait_for("Claude Code");
 
     companion.press(b"a");
-    companion.wait_for("context: 1 file");
+    companion.wait_for("1 in context");
     let written = fs::read_to_string(&context_file).unwrap();
     assert_eq!(
         written.lines().next(),
         Some(companion.child.id().to_string().as_str())
     );
 
-    companion.press(b"A");
+    companion.press(b"gc");
     let deadline = Instant::now() + LIMIT;
     while context_file.exists() {
         assert!(

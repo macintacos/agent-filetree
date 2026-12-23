@@ -2,7 +2,7 @@
 source: crates/agent-filetree/src/ui/jump.rs
 expression: terminal.backend()
 ---
-"agent-filetree  N - a p F I   "
+"agent-filetree                "
 "zi recent folders             "
 "+ 長いフォルダの名前  ~ェクト " Hidden by multi-width symbols: [(3, " "), (5, " "), (7, " "), (9, " "), (11, " "), (13, " "), (15, " "), (17, " "), (19, " "), (24, " "), (26, " "), (28, " ")]
 "                              "
@@ -13,4 +13,4 @@ expression: terminal.backend()
 "                              "
 "                              "
 "                              "
-"?                             "
+"?                            ^"

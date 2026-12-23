@@ -13,13 +13,11 @@ use super::{App, Flow, Notice};
 pub(super) const NEXT_CHANGED: Action = Action {
     name: "next_changed",
     default_keys: &["w"],
-    group: "Tree",
     description: "next file the agent changed",
 };
 pub(super) const PREV_CHANGED: Action = Action {
     name: "prev_changed",
     default_keys: &["b"],
-    group: "Tree",
     description: "previous file the agent changed",
 };
 /// The key actions this module performs.

@@ -8,7 +8,6 @@ use super::{App, Flow, Notice};
 pub(super) const INSERT_PATH: Action = Action {
     name: "insert_path",
     default_keys: &["@"],
-    group: "Marks",
     description: "add the path to the prompt",
 };
 /// The key actions this module performs.

@@ -89,6 +89,7 @@ const SHEET: &[Group] = &[
             One("toggle_preview", "preview on or off"),
             One("toggle_diff", "diff or whole file"),
             One("switch_region", "tree or preview"),
+            One("look", "the whole window"),
             One("quick_look", "Quick Look"),
         ],
     },
@@ -119,6 +120,7 @@ const SHEET: &[Group] = &[
     Group {
         name: "Agent",
         rows: &[
+            One("go_to_agent", "go to its pane"),
             One("insert_path", "name in the prompt"),
             One("toggle_guard", "guard from edits"),
             One("clear_context", "clear what I gave"),
@@ -171,7 +173,7 @@ const SHEET: &[Group] = &[
     Group {
         name: "Open",
         rows: &[
-            One("edit", "edit in a split"),
+            One("edit", "edit over window"),
             One("shell", "shell here"),
             One("default_app", "default app"),
             Many(
@@ -658,7 +660,7 @@ pub(super) mod tests {
             ("<C-d>", &["half_page_down"]),
             ("feed_", &["feed_taller", "feed_shorter"]),
             // Words that only the action's longer description holds.
-            ("in a split below", &["edit", "shell"]),
+            ("over the window", &["edit"]),
         ] {
             let mut app = app();
             feed(&mut app, &format!("?/{}", filter.replace('<', "<lt>")), &fs);

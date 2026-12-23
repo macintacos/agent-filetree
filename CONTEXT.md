@@ -82,15 +82,20 @@ no session is open or its file doesn't exist yet. _Avoid_: Status, online
 ### Display
 
 **Badge**: The persistent per-file mark that records what the session family did to that
-file, such as read, edited, created, deleted, committed or pushed. A collapsed folder with
-a badge below it shows the touched glyph instead. _Avoid_: Tag, status icon
+file, such as read, edited, created, deleted, committed or pushed, drawn in the place of
+the file's icon. A closed folder ends its row with the badge that sums up those below it.
+_Avoid_: Tag, status icon
 
-**Ghost row**: A row whose name rests red and struck through, standing in for a file the
-session family deleted, with its badge, until the file is back on disk. _Avoid_:
-Tombstone, phantom row
+**Ghost row**: A row whose name is struck through, standing in for a file the session
+family deleted, with its badge, until the file is back on disk. _Avoid_: Tombstone,
+phantom row
 
-**Resting colour**: The colour a row's icon and name keep while no shimmer lights them:
-its badge's colour, or a ghost's red. _Avoid_: Idle colour, base colour
+**This turn**: Everything since the agent's latest turn began, until its next one does.
+Only a file changed this turn keeps its badge's colour in its name. _Avoid_: Current turn,
+recent
+
+**Resting colour**: The colour a row's icon and name keep while no shimmer lights them: a
+grey, or its badge's colour. _Avoid_: Idle colour, base colour
 
 **Shimmer**: The transient animation on a row while activity on it is live, coloured by
 the badge its call leaves, or cyan for a call that leaves none, drawn as a ripple: a light
@@ -117,7 +122,7 @@ _Avoid_: Column, swimlane
 rather than a hex value, and `[theme.palette]` can override it. _Avoid_: Palette (Palette
 is already a term), palette index
 
-**Cursor band**: The background a cursor row and the title row's hovered toggle draw on, a
+**Cursor band**: The background a cursor row and the header's hovered toggle draw on, a
 tenth of the way from the terminal's background to its text colour, worked out from the
 colours the terminal last reported. Without them both draw in reverse video. _Avoid_:
 Highlight, selection, cursor bar
@@ -143,19 +148,20 @@ git setting)
 **Active region**: The tree, the preview or the entered feed, whichever the Move keys act
 on. _Avoid_: Focus (Focus is already a term), active pane, current window
 
-**Title row**: The companion's top row: the root's name, the toggles, then the session and
-the connection state. _Avoid_: Header, title bar
+**Header**: The companion's top row: the project's name, the branch or detached HEAD, its
+commits ahead of and behind its upstream, and the count of changed entries. While the
+pointer is on it, the toggles take the branch's place. _Avoid_: Title row, branch row
+(though `[branch_row] upstream` keeps the name), title bar
 
-**Toggle**: One of the six clickable glyphs in the title row, which runs a key action and
+**Toggle**: One of the five clickable glyphs in the header, which runs a key action and
 shows its state. _Avoid_: Button
 
-**Tip**: The text under the title row that says what a click on the toggle under the
-pointer does, and the keys that do the same. _Avoid_: Tooltip, hint
+**Hint**: The text a control shows while the pointer is on it, saying what a click does
+and its key: under the header for a toggle, in place for the corner. _Avoid_: Tooltip, tip
 
-**Branch row**: The row showing the root's branch or detached HEAD, its commits ahead of
-and behind its upstream, the count of changed entries, and the agent's newest `git` or
-`gh` call with its age. `[branch_row] upstream` adds the upstream's name. _Avoid_: Status
-line, git bar
+**Corner**: The icon at the footer's right end, which opens and closes the feed, and the
+words before it: what the agent is doing, or where its file is while that is off screen.
+_Avoid_: Status line, badge (Badge is already a term)
 
 **Details**: The tree's Modified, Lines and Size columns, less any that `[tree] columns`
 leaves out. `I` shows or hides them together. _Avoid_: Metadata
@@ -233,11 +239,11 @@ remap it. _Avoid_: Command, shortcut
 **Count**: Digits typed before a key action's keys, which repeat it or target a row, as in
 `5j` or `10G`. _Avoid_: Repeat, prefix
 
-**Palette**: A list under the branch row with a filter line and a cursor, which runs the
-row it picks. The keys sheet, on `?`, lists every key action, the `g/` palette lists a
-content search's hits, and the jump picker lists recent folders under `zi`, the files of
-outside writes under `go`, or References under `gr`. _Avoid_: Help overlay, cheat sheet,
-help screen
+**Palette**: A list under the header with a filter line and a cursor, which runs the row
+it picks. The keys sheet, on `?`, lists every key action, the `g/` palette lists a content
+search's hits, and the jump picker lists recent folders under `zi`, the files of outside
+writes under `go`, or References under `gr`. _Avoid_: Help overlay, cheat sheet, help
+screen
 
 **Launch**: Opening the node under the cursor outside the companion: in the editor or a
 shell in a Rex split below it, with the default app, or in Quick Look. _Avoid_: Open (the

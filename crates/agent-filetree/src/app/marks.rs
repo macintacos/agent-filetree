@@ -11,31 +11,26 @@ use super::{App, Flow, Notice};
 const MARK: Action = Action {
     name: "mark",
     default_keys: &["v"],
-    group: "Marks",
     description: "mark or unmark the row",
 };
 const MARK_RANGE: Action = Action {
     name: "mark_range",
     default_keys: &["V"],
-    group: "Marks",
     description: "start a marked range",
 };
 const EXTEND_DOWN: Action = Action {
     name: "extend_down",
     default_keys: &["J"],
-    group: "Marks",
     description: "extend the range down",
 };
 const EXTEND_UP: Action = Action {
     name: "extend_up",
     default_keys: &["K"],
-    group: "Marks",
     description: "extend the range up",
 };
 pub(super) const CLEAR_MARKS: Action = Action {
     name: "clear_marks",
     default_keys: &["<Esc>"],
-    group: "Marks",
     description: "clear every mark",
 };
 /// The key actions this module performs.
@@ -64,13 +59,13 @@ pub(super) fn perform(app: &mut App, action: &Action, count: Option<NonZeroUsize
 /// The marked paths, at most `MAX_MARKS`, and the range `J`, `K` and Shift-click extend.
 // ponytail: marks of deleted paths stay until cleared; pruning them in App::apply_changes
 // needs an Fs stat, since Tree::find sees only loaded nodes.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Marks {
     paths: BTreeSet<PathBuf>,
     range: Option<Range>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Range {
     anchor: PathBuf,
     /// The marks from before the range started, which it adds to.

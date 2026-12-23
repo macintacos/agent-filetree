@@ -1,5 +1,5 @@
-//! Clicks, drags, the wheel and the pointer's moves: what a mouse event does to the title row's
-//! toggles, the tree, the preview and inspect.
+//! Clicks, drags, the wheel and the pointer's moves: what a mouse event does to the header's
+//! toggles, the tree, the preview, inspect and the feed.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -12,12 +12,17 @@ use ratatui::layout::{Position, Rect};
 
 use super::preview::Region;
 use super::view::Direction;
-use super::{App, Flow, Toggle, clearing_notice, dispatch, prompt};
+use super::{App, Flow, TOGGLE_FEED, Toggle, clearing_notice, dispatch, prompt};
+use crate::ui::{ICON_WIDTH, indent};
 
 /// Something on screen that the pointer can rest on and a click can press.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
+    /// The header, under its toggles while they show.
+    Header,
     Toggle(Toggle),
+    /// The footer's corner, which opens and closes the feed.
+    Corner,
     /// Something that does what this action's key does.
     Key(&'static Action),
     /// The tree's area, which shows where no row lies over it.
@@ -28,6 +33,12 @@ pub enum Target {
     Fold(usize),
     /// The item at this index of the open menu, or the line at it of the open palette's list.
     Item(usize),
+    /// The open feed, which shows where no line lies over it.
+    Feed,
+    /// The rule above the feed, which a drag moves.
+    FeedRule,
+    /// The line at this index of those the feed shows.
+    FeedLine(usize),
 }
 
 impl Target {
@@ -35,7 +46,15 @@ impl Target {
     fn row(self) -> Option<usize> {
         match self {
             Target::Row(index) | Target::Fold(index) => Some(index),
-            Target::Toggle(_) | Target::Key(_) | Target::Tree | Target::Item(_) => None,
+            Target::Header
+            | Target::Toggle(_)
+            | Target::Corner
+            | Target::Key(_)
+            | Target::Tree
+            | Target::Item(_)
+            | Target::Feed
+            | Target::FeedRule
+            | Target::FeedLine(_) => None,
         }
     }
 }
@@ -52,7 +71,7 @@ pub(super) struct Mouse {
     /// Where the pointer last moved to; `None` until it moves again after a key press, a focus
     /// loss, or a change that put another row under it.
     pointer: Option<Position>,
-    /// When the pointer last moved.
+    /// When the last mouse event came.
     moved_at: Option<SystemTime>,
     /// The path of the row the pointer came to rest on.
     rested_on: Option<PathBuf>,
@@ -111,36 +130,43 @@ impl Mouse {
         let (area, target) = self.targets.iter().rfind(|(area, _)| area.contains(at))?;
         Some((*target, *area))
     }
-
-    /// The target the pointer rests on, if any, and the cells it was drawn in.
-    fn hovered(&self) -> Option<(Target, Rect)> {
-        self.target_at(self.pointer?)
-    }
 }
 
 /// The longest gap between two clicks on one row that pairs them.
-const DOUBLE_CLICK: Duration = Duration::from_millis(500);
+pub(super) const DOUBLE_CLICK: Duration = Duration::from_millis(500);
 /// How long after the rows moved under the pointer a press still goes to the row that was there:
 /// too short a time to have seen the change and aimed again.
 const SHIFT_GRACE: Duration = Duration::from_millis(200);
 /// How many rows one turn of the wheel scrolls.
 const WHEEL_ROWS: usize = 3;
+/// How long a control of the header or the footer counts as hovered after the last mouse event,
+/// because a pointer that leaves the pane says nothing.
+const HOVER_FOR: Duration = Duration::from_secs(3);
 
 /// A move, with or without a button held, hovers the target under the pointer; a drag from a tree
-/// row marks the rows it crosses. A left press lights its target, and releasing it over the same
-/// cells clicks it, whatever is open over the tree when that is a title-row toggle. The wheel
-/// scrolls the open palette's list, or else the region under the pointer. A right press opens the
-/// menu for its row. A click, a drag or the menu on the tree closes the search prompt and keeps its
-/// query. Anything else, and everything on the tree while a palette is open, is ignored. A press or a
-/// wheel turn also clears the notice.
+/// row marks the rows it crosses, and one from the feed's rule moves it. A left press lights its
+/// target, and releasing it over the same cells clicks it, whatever is open over the tree when that
+/// is a header toggle. The wheel scrolls the open palette's list, or else the region under the
+/// pointer. A right press opens the menu for its row. A click, a drag or the menu on the tree, and a
+/// click on the feed, close the search prompt and keep its query. Anything else, and everything on
+/// the tree and the feed while a palette is open, is ignored. A press or a wheel turn also clears
+/// the notice.
 pub fn flow_for_mouse(app: &mut App, event: MouseEvent, fs: &impl Fs, now: SystemTime) -> Flow {
     let at = Position::new(event.column, event.row);
-    if let MouseEventKind::Moved | MouseEventKind::Drag(_) = event.kind {
-        app.mouse.moved_at = Some(now);
-    }
+    app.mouse.moved_at = Some(now);
 
     match event.kind {
-        MouseEventKind::Moved => app.move_pointer(Some(at)),
+        MouseEventKind::Moved => {
+            // A release outside the pane is never reported, but no button is down by now.
+            let had_press = app.mouse.press.take().is_some();
+            let release_flow = app.release_feed_rule();
+            let pointer_flow = app.move_pointer(Some(at));
+            if had_press || release_flow == Flow::Redraw {
+                Flow::Redraw
+            } else {
+                pointer_flow
+            }
+        }
         MouseEventKind::Drag(_) => app.drag(at),
         MouseEventKind::Down(MouseButton::Left) => {
             clearing_notice(app, |app| app.press(at, event.modifiers, now))
@@ -187,7 +213,7 @@ impl App {
             let row = self.rows[index];
             if self.tree.node(row.id).kind() == &Kind::Dir {
                 let icon = Rect {
-                    width: icon_end(row.depth).min(area.width),
+                    width: icon_end(row.depth, tree.width).min(area.width),
                     ..area
                 };
                 self.place_target(icon, Target::Fold(index));
@@ -195,7 +221,7 @@ impl App {
         }
     }
 
-    /// Places a target on each title-row toggle, drawn side by side in `strip`, which a narrow
+    /// Places a target on each header toggle, drawn side by side in `strip`, which a narrow
     /// pane clips.
     pub fn place_toggles(&mut self, strip: Rect) {
         for (x, toggle) in (strip.x..)
@@ -207,21 +233,96 @@ impl App {
         }
     }
 
-    /// The title-row toggle the pointer rests on, if any, and the cells the last frame drew it in.
+    /// The target a press at `at` can reach, if any, and the cells it was drawn in: while a
+    /// palette or the menu is open, only the header's and those drawn over the tree.
+    fn reachable_at(&self, at: Position) -> Option<(Target, Rect)> {
+        let is_tree_covered = self.is_palette_open();
+
+        self.mouse.target_at(at).filter(|(target, _)| {
+            !is_tree_covered
+                || matches!(
+                    target,
+                    Target::Header | Target::Toggle(_) | Target::Key(_) | Target::Item(_)
+                )
+        })
+    }
+
+    /// The target under the pointer that a press can reach, if any, and the cells it was drawn in.
+    fn hovered(&self) -> Option<(Target, Rect)> {
+        self.reachable_at(self.mouse.pointer?)
+    }
+
+    /// Whether the pointer rests on the header, its toggles included.
+    pub fn is_header_hovered(&self) -> bool {
+        matches!(
+            self.hovered(),
+            Some((Target::Header | Target::Toggle(_), _))
+        )
+    }
+
+    /// What the pointer rests on, if anything.
+    pub(super) fn hovered_target(&self) -> Option<Target> {
+        self.hovered().map(|(target, _)| target)
+    }
+
+    /// Whether the pointer rests on `target`.
+    pub fn is_hovered(&self, target: Target) -> bool {
+        self.hovered_target() == Some(target)
+    }
+
+    /// Whether the pointer rests on something that is not a row of a list, and so changes under
+    /// it.
+    fn is_control_hovered(&self) -> bool {
+        match self.hovered_target() {
+            Some(
+                Target::Header
+                | Target::Toggle(_)
+                | Target::Corner
+                | Target::Key(_)
+                | Target::FeedRule,
+            ) => true,
+            Some(
+                Target::Tree
+                | Target::Row(_)
+                | Target::Fold(_)
+                | Target::Item(_)
+                | Target::Feed
+                | Target::FeedLine(_),
+            )
+            | None => false,
+        }
+    }
+
+    /// How long until a pointer resting on a control stops counting as there; `None` while a
+    /// held button says it still is.
+    pub(super) fn next_hover_end(&self, now: SystemTime) -> Option<Duration> {
+        if self.is_button_down() {
+            return None;
+        }
+        let moved_at = self.mouse.moved_at.filter(|_| self.is_control_hovered())?;
+        let rested = now.duration_since(moved_at).unwrap_or_default();
+
+        Some(HOVER_FOR.saturating_sub(rested))
+    }
+
+    /// Forgets a pointer that has rested on a control for `HOVER_FOR`.
+    pub(super) fn end_hover(&mut self, now: SystemTime) {
+        if self.next_hover_end(now) == Some(Duration::ZERO) {
+            self.mouse.pointer = None;
+        }
+    }
+
+    /// The header toggle the pointer rests on, if any, and the cells the last frame drew it in.
     pub fn hovered_toggle(&self) -> Option<(Toggle, Rect)> {
-        match self.mouse.hovered()? {
+        match self.hovered()? {
             (Target::Toggle(toggle), cells) => Some((toggle, cells)),
             _ => None,
         }
     }
 
-    /// The index of the tree row the pointer rests on, if any; none while the menu is open,
-    /// because a click would only close it.
+    /// The index of the tree row the pointer rests on, if any.
     pub fn hovered_row(&self) -> Option<usize> {
-        if self.menu.is_some() {
-            return None;
-        }
-        self.mouse.hovered()?.0.row()
+        self.hovered()?.0.row()
     }
 
     /// The row to draw the cursor on: the one a press is moving it to, else its own.
@@ -229,6 +330,15 @@ impl App {
         match self.pressed() {
             Some((Target::Row(index), _)) => index,
             _ => self.cursor(),
+        }
+    }
+
+    /// The feed line to draw the cursor on, if any: the one a press is moving it to, else its own
+    /// while the feed holds the keys.
+    pub fn shown_feed_cursor(&self) -> Option<usize> {
+        match self.pressed() {
+            Some((Target::FeedLine(index), _)) => Some(index),
+            _ => self.is_feed_active().then(|| self.feed_cursor()),
         }
     }
 
@@ -247,7 +357,7 @@ impl App {
             return Some((cells, Ground::Band));
         }
 
-        match self.mouse.hovered()? {
+        match self.hovered()? {
             (Target::Key(_), cells) => Some((cells, Ground::Hover)),
             _ => None,
         }
@@ -256,7 +366,7 @@ impl App {
     /// The line of the open palette's list under the pointer, counted from the line at `offset`,
     /// and the ground it lies on.
     pub fn lit_item(&self, offset: usize) -> Option<(usize, Ground)> {
-        let (index, ground) = match (self.pressed(), self.mouse.hovered()?) {
+        let (index, ground) = match (self.pressed(), self.hovered()?) {
             (Some((Target::Item(index), _)), _) => (index, Ground::Band),
             (_, (Target::Item(index), _)) => (index, Ground::Hover),
             _ => return None,
@@ -288,10 +398,10 @@ impl App {
 
     /// Puts the pointer at `to`, or nowhere, redrawing only when that changes the hovered target.
     pub(super) fn move_pointer(&mut self, to: Option<Position>) -> Flow {
-        let before = self.mouse.hovered();
+        let before = self.hovered();
         self.mouse.pointer = to;
         self.rest_pointer();
-        let hovered = self.mouse.hovered();
+        let hovered = self.hovered();
         if let Some((Target::Item(index), _)) = hovered {
             self.point_menu_at(index);
         }
@@ -307,7 +417,7 @@ impl App {
         self.mouse.press.is_some()
     }
 
-    /// When the pointer last moved, while it is over the tree.
+    /// When the last mouse event came, while the pointer is over the tree.
     pub(super) fn pointer_moved_over_tree(&self) -> Option<SystemTime> {
         self.mouse.moved_at.filter(|_| {
             self.mouse
@@ -360,11 +470,7 @@ impl App {
         });
         self.move_pointer(Some(at));
 
-        let is_tree_covered = self.is_palette_open();
-        let on_control = self.mouse.target_at(at).filter(|(target, _)| {
-            !is_tree_covered
-                || matches!(target, Target::Toggle(_) | Target::Key(_) | Target::Item(_))
-        });
+        let on_control = self.reachable_at(at);
         let is_on_item = matches!(on_control, Some((Target::Item(_), _)));
         let has_closed_menu = !is_on_item && self.menu.take().is_some();
         let Some((target, cells)) = on_control else {
@@ -374,6 +480,10 @@ impl App {
                 Flow::Continue
             };
         };
+
+        if target == Target::FeedRule {
+            return self.hold_feed_rule();
+        }
 
         let path = target.row().and_then(|row| self.row_path(row));
         self.mouse.press = Some(Press {
@@ -413,18 +523,21 @@ impl App {
     /// Runs the menu's item at `at`, where a press that opened the menu was dragged to.
     fn release_menu(&mut self, at: Position, fs: &impl Fs) -> Flow {
         let pointer_flow = self.move_pointer(Some(at));
-        match self.mouse.hovered() {
+        match self.hovered() {
             Some((Target::Item(index), _)) => self.run_item(index, fs),
             _ => pointer_flow,
         }
     }
 
-    /// Clicks the pressed target when `at` is still over it.
+    /// Clicks the pressed target when `at` is still over it, or lets go of the feed's rule.
     fn release(&mut self, at: Position, fs: &impl Fs, now: SystemTime) -> Flow {
         let pointer_flow = self.move_pointer(Some(at));
         let pressed = self.pressed();
         let Some(press) = self.mouse.press.take() else {
-            return pointer_flow;
+            return match self.release_feed_rule() {
+                Flow::Continue => pointer_flow,
+                flow => flow,
+            };
         };
 
         if let Some((target, _)) = pressed {
@@ -447,6 +560,14 @@ impl App {
             Target::Key(action) if self.is_help_open() => return self.run_from_sheet(action, fs),
             Target::Key(action) => return self.click_key(action, fs),
             Target::Item(index) => return self.click_item(index, fs),
+            Target::Corner => return self.click_key(&TOGGLE_FEED, fs),
+            Target::FeedLine(index) => {
+                self.give_to_user();
+                self.keep_search();
+                return self.click_feed_line(index, now, fs);
+            }
+            // The rule acts on the press, and the other two only show where the pointer is.
+            Target::Header | Target::Feed | Target::FeedRule => {}
             Target::Tree => {
                 self.give_to_user();
                 self.take_keys_to_tree();
@@ -552,9 +673,13 @@ impl App {
         click
     }
 
-    /// Moves the hover to `at`, and marks the rows from the pressed one to the one there.
+    /// Moves the hover to `at`, and the feed's rule when the pointer holds it, or marks the rows from
+    /// the pressed one to the one there.
     fn drag(&mut self, at: Position) -> Flow {
         let pointer_flow = self.move_pointer(Some(at));
+        if let Some(flow) = self.drag_feed_rule(at.y) {
+            return flow;
+        }
         let Some(Press {
             path: Some(path),
             has_marked,
@@ -587,6 +712,11 @@ impl App {
     fn wheel(&mut self, at: Position, direction: Direction) -> Flow {
         if self.is_list_shown() {
             return self.wheel_list(direction, WHEEL_ROWS);
+        }
+        if let Some((Target::Feed | Target::FeedRule | Target::FeedLine(_), _)) =
+            self.mouse.target_at(at)
+        {
+            return self.wheel_feed(direction, WHEEL_ROWS);
         }
         let Some(region) = self.mouse.region_at(at) else {
             return Flow::Continue;
@@ -624,11 +754,13 @@ enum Click {
     SecondOnFile,
 }
 
-/// The column after the icon, and the blank that follows it, of a row at `depth`.
-fn icon_end(depth: usize) -> u16 {
-    // Keep in sync with the indent `ui::tree_view` draws.
-    let end = depth.saturating_mul(2).saturating_add(2);
-    u16::try_from(end).unwrap_or(u16::MAX)
+/// The column after the icon, and the blank that follows it, of a row at `depth` in a tree `width`
+/// cells wide.
+fn icon_end(depth: usize, width: u16) -> u16 {
+    let depth = u16::try_from(depth).unwrap_or(u16::MAX);
+    indent(width)
+        .saturating_mul(depth)
+        .saturating_add(ICON_WIDTH)
 }
 
 #[cfg(test)]
@@ -855,18 +987,26 @@ pub(crate) mod tests {
 
     #[test]
     fn a_click_on_a_folders_icon_flips_it_and_leaves_the_cursor() {
-        // `crates/core` is one level in, so its icon and the guide before it end at column 3.
-        for (column, cursor) in [(0, ".git"), (2, ".git"), (3, ".git"), (4, "crates/core")] {
+        // `crates/core` is one level in, which a wider tree indents by one cell more.
+        for (width, column, cursor) in [
+            (43, 0, ".git"),
+            (43, 2, ".git"),
+            (43, 3, "crates/core"),
+            (44, 3, ".git"),
+            (44, 4, "crates/core"),
+        ] {
             let mut app = mouse_app();
+            app.clear_targets();
+            app.set_areas(Rect { width, ..TREE }, None);
             assert!(is_open(&app, "crates/core"));
 
             click_at(&mut app, (column, 3), 0);
 
-            assert!(!is_open(&app, "crates/core"), "column {column}");
+            assert!(!is_open(&app, "crates/core"), "column {column} of {width}");
             assert_eq!(
                 relative_cursor_path(&app),
                 Path::new(cursor),
-                "column {column}"
+                "column {column} of {width}"
             );
         }
     }
@@ -1190,17 +1330,16 @@ pub(crate) mod tests {
         assert_eq!(app.hovered_row(), Some(2));
     }
 
-    const STRIP: Rect = Rect::new(16, 0, 12, 1);
+    const STRIP: Rect = Rect::new(16, 0, 15, 1);
 
-    /// What each title-row toggle shows, in [`Toggle::ALL`]'s order.
-    fn toggle_states(app: &App) -> (SortOrder, [bool; 5]) {
+    /// What each header toggle shows, in [`Toggle::ALL`]'s order.
+    fn toggle_states(app: &App) -> (SortOrder, [bool; 4]) {
         (
             app.tree().sort(),
             [
                 app.tree().has_open_folder(),
                 app.is_auto_collapse_on(),
                 app.is_preview_visible(),
-                app.is_feed_shown(),
                 app.are_details_shown(),
             ],
         )
@@ -1212,17 +1351,17 @@ pub(crate) mod tests {
         let mut app = mouse_app();
         app.place_toggles(STRIP);
         let before = toggle_states(&app);
-        let sort = Some((Toggle::Sort, Rect::new(16, 0, 2, 1)));
-        let folds = Some((Toggle::Folds, Rect::new(18, 0, 2, 1)));
-        let details = Some((Toggle::Details, Rect::new(26, 0, 2, 1)));
+        let sort = Some((Toggle::Sort, Rect::new(16, 0, 3, 1)));
+        let folds = Some((Toggle::Folds, Rect::new(19, 0, 3, 1)));
+        let details = Some((Toggle::Details, Rect::new(28, 0, 3, 1)));
 
         for (column, row, expected_flow, hovered) in [
             (15, 0, Flow::Continue, None),
             (16, 0, Flow::Redraw, sort),
-            (17, 0, Flow::Continue, sort),
-            (18, 0, Flow::Redraw, folds),
-            (27, 0, Flow::Redraw, details),
-            (28, 0, Flow::Redraw, None),
+            (18, 0, Flow::Continue, sort),
+            (19, 0, Flow::Redraw, folds),
+            (30, 0, Flow::Redraw, details),
+            (31, 0, Flow::Redraw, None),
             (16, 6, Flow::Continue, None),
         ] {
             let event = mouse(MouseEventKind::Moved, column, row, KeyModifiers::NONE);
@@ -1244,7 +1383,7 @@ pub(crate) mod tests {
         flow_for_mouse(&mut app, onto_sort, &fs, test_fs::now());
 
         for (column, row, hovered) in [
-            (18, 0, Some((Toggle::Folds, Rect::new(18, 0, 2, 1)))),
+            (19, 0, Some((Toggle::Folds, Rect::new(19, 0, 3, 1)))),
             (18, 1, None),
         ] {
             let drag = MouseEventKind::Drag(MouseButton::Left);
@@ -1262,18 +1401,18 @@ pub(crate) mod tests {
         let fs = test_fs::fixture_fs();
         let mut app = mouse_app();
         app.place_toggles(STRIP);
-        let onto_folds = mouse(MouseEventKind::Moved, 18, 0, KeyModifiers::NONE);
+        let onto_folds = mouse(MouseEventKind::Moved, 19, 0, KeyModifiers::NONE);
         flow_for_mouse(&mut app, onto_folds, &fs, test_fs::now());
 
         for (strip, hovered) in [
-            (STRIP, (Toggle::Folds, Rect::new(18, 0, 2, 1))),
+            (STRIP, (Toggle::Folds, Rect::new(19, 0, 3, 1))),
             (
-                Rect::new(18, 0, 12, 1),
-                (Toggle::Sort, Rect::new(18, 0, 2, 1)),
+                Rect::new(19, 0, 15, 1),
+                (Toggle::Sort, Rect::new(19, 0, 3, 1)),
             ),
             (
-                Rect::new(18, 0, 1, 1),
-                (Toggle::Sort, Rect::new(18, 0, 1, 1)),
+                Rect::new(19, 0, 1, 1),
+                (Toggle::Sort, Rect::new(19, 0, 1, 1)),
             ),
         ] {
             app.place_toggles(strip);

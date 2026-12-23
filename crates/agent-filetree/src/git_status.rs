@@ -2,13 +2,21 @@
 
 use std::collections::HashMap;
 use std::ffi::OsStr;
+use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::Duration;
 
-use crate::tree::{GitStatus, status_rank};
+use crate::tree::{GitStatus, looks_binary, status_rank};
 use crate::worker::Worker;
+
+/// The most untracked files a read counts the lines of; past it none is counted, since part of
+/// a folder's sum would read as the whole.
+pub const MAX_COUNTED_FILES: usize = 1_000;
+
+/// The largest untracked file, in bytes, whose lines are counted.
+const MAX_COUNTED_BYTES: u64 = 1 << 20;
 
 /// Runs git in a folder and returns its stdout, as [`crate::commits::run_git`] does.
 pub type GitRunner = fn(&Path, &[&str]) -> anyhow::Result<Vec<u8>>;
@@ -21,11 +29,12 @@ pub struct Repo {
     pub branch: Branch,
     /// Root-relative; a folder carries its strongest entry's status.
     pub statuses: HashMap<PathBuf, GitStatus>,
-    /// Root-relative files changed against HEAD; binary files are left out.
+    /// Root-relative files changed against HEAD, an untracked one with every line added, and
+    /// each folder above them with their sum. Binary files are left out.
     pub line_counts: HashMap<PathBuf, LineCounts>,
 }
 
-/// The repo state the branch row shows.
+/// The repo state the header shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Branch {
     pub head: Head,
@@ -46,8 +55,8 @@ pub enum Head {
     Detached(String),
 }
 
-/// Lines a file adds and deletes against HEAD.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Lines a file, or every file in a folder, adds and deletes against HEAD.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct LineCounts {
     pub added: u64,
     pub deleted: u64,
@@ -197,7 +206,7 @@ pub(crate) fn show_prefix(dir: &Path, git: GitRunner) -> Option<PathBuf> {
 ///
 /// # Errors
 ///
-/// When `git status` or `git diff-index` fails inside a work tree.
+/// When `git status`, `git diff-index` or `git ls-files` fails inside a work tree.
 pub fn read(root: &Path, git: GitRunner) -> anyhow::Result<Option<Repo>> {
     let Some(prefix) = show_prefix(root, git) else {
         return Ok(None);
@@ -239,16 +248,84 @@ pub fn read(root: &Path, git: GitRunner) -> anyhow::Result<Option<Repo>> {
             ],
         )?
     };
-    let line_counts = parse_numstat(&numstat)
+    let mut line_counts: HashMap<PathBuf, LineCounts> = parse_numstat(&numstat)
         .into_iter()
         .filter_map(|(path, counts)| Some((path.strip_prefix(&prefix).ok()?.to_path_buf(), counts)))
         .collect();
 
+    let statuses = root_statuses(&prefix, entries);
+    if statuses.values().any(|&s| s == GitStatus::Untracked) {
+        line_counts.extend(untracked_counts(root, git)?);
+    }
+
     Ok(Some(Repo {
         branch,
-        statuses: root_statuses(&prefix, entries),
-        line_counts,
+        statuses,
+        line_counts: with_folder_sums(&line_counts),
     }))
+}
+
+/// Each untracked file under `root`, root-relative, with every line of it added.
+fn untracked_counts(root: &Path, git: GitRunner) -> anyhow::Result<Vec<(PathBuf, LineCounts)>> {
+    // `git status` names a wholly untracked folder, not the files in it.
+    let listing = git(
+        root,
+        &[
+            "--no-optional-locks",
+            "ls-files",
+            "--others",
+            "--exclude-standard",
+            "-z",
+        ],
+    )?;
+    let files: Vec<PathBuf> = listing
+        .split(|&b| b == 0)
+        .filter(|path| !path.is_empty())
+        .map(path_from)
+        .collect();
+    if files.len() > MAX_COUNTED_FILES {
+        return Ok(Vec::new());
+    }
+
+    Ok(files
+        .into_iter()
+        .filter_map(|path| {
+            let added = lines_in(&root.join(&path))?;
+            Some((path, LineCounts { added, deleted: 0 }))
+        })
+        .collect())
+}
+
+/// The lines git would count in the file at `path`, a last one with no newline included; `None`
+/// when it is empty, binary, too large, unreadable or not a regular file.
+fn lines_in(path: &Path) -> Option<u64> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > MAX_COUNTED_BYTES {
+        return None;
+    }
+
+    let content = fs::read(path).ok()?;
+    if content.is_empty() || looks_binary(&content) {
+        return None;
+    }
+
+    u64::try_from(content.split_inclusive(|&b| b == b'\n').count()).ok()
+}
+
+/// `files`, with each folder above one given the sum of the files below it.
+fn with_folder_sums(files: &HashMap<PathBuf, LineCounts>) -> HashMap<PathBuf, LineCounts> {
+    let mut counts = files.clone();
+
+    for (path, file) in files {
+        let folders = path.ancestors().skip(1);
+        for folder in folders.filter(|folder| !folder.as_os_str().is_empty()) {
+            let sum = counts.entry(folder.to_path_buf()).or_default();
+            sum.added += file.added;
+            sum.deleted += file.deleted;
+        }
+    }
+
+    counts
 }
 
 /// What one read found for `root`; `repo` is `None` outside a work tree.

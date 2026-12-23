@@ -128,11 +128,6 @@ pub(super) fn fit(label: &str, room: usize, ellipsis: &str) -> String {
     Excerpt::to_end(label, room, ellipsis).to_string()
 }
 
-/// `text`, or its longest start before `ellipsis` that fits `room` columns when it is wider.
-pub(super) fn cut_end(text: &str, room: usize, ellipsis: &str) -> String {
-    Excerpt::from_start(text, room, ellipsis).to_string()
-}
-
 #[cfg(test)]
 mod tests {
     use std::num::NonZeroUsize;
@@ -382,7 +377,7 @@ mod tests {
                 .count()
         };
 
-        // The folders start under the title row and the filter line.
+        // The folders start under the header and the filter line.
         assert_eq!([2, 3, 4].map(highlighted_columns), [0, 60, 0]);
     }
 
@@ -420,7 +415,7 @@ mod tests {
 
         let cursor = terminal.backend_mut().get_cursor_position().unwrap();
 
-        // Under the title row; the fixture is in no repo, so there is no branch row.
+        // Under the header, in a pane too short for the blank row after it.
         assert_eq!((cursor.x, cursor.y), (5, 1));
     }
 }

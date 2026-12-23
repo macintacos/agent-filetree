@@ -17,7 +17,6 @@ use super::{App, Flow};
 const GREP: Action = Action {
     name: "grep",
     default_keys: &["g/"],
-    group: "Search",
     description: "search contents",
 };
 /// The key actions this module performs.

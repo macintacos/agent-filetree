@@ -2,7 +2,7 @@
 source: crates/agent-filetree/src/ui/grep.rs
 expression: terminal.backend()
 ---
-"agent-filetree  N - a p F I       "
+"agent-filetree                    "
 "g/main    in crates/  2 in 2 files"
 ". lib.rs  crates/core             "
 " 12  fn main() {                  "
@@ -13,4 +13,4 @@ expression: terminal.backend()
 "                                  "
 "                                  "
 "                                  "
-"?                                 "
+"?                                ^"

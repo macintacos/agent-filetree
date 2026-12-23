@@ -3,6 +3,7 @@
 use agent_filetree::keymap::Action;
 use agent_filetree::theme::{self, Ink};
 use ratatui::layout::Rect;
+use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 
 use crate::app::{App, Help, SheetKey, SheetLine, SheetRow, Target};
@@ -53,7 +54,7 @@ pub(super) fn palette<'a>(app: &'a App, help: &'a Help, rows: usize) -> Palette<
 fn sheet_line(app: &App, line: &SheetLine) -> Line<'static> {
     match line {
         SheetLine::Blank => Line::default(),
-        SheetLine::Heading(name) => Line::styled(format!(" {name}"), theme::HEADING),
+        SheetLine::Heading(name) => Line::styled(format!(" {name}"), Modifier::BOLD),
         SheetLine::Keys(row) => row_line(app, row),
     }
 }
@@ -132,7 +133,7 @@ mod tests {
     use crate::app::mouse::tests::{click_at, move_to, wheel_at};
     use crate::test_fs;
     use crate::ui::tests::{
-        app_with_config, app_with_glyphs, press, render_sized, typed, van_helsing_shades,
+        app_with_config, app_with_glyphs, press, render_sized, row_text, typed, van_helsing_shades,
     };
 
     /// Tall enough for the whole sheet.
@@ -265,12 +266,27 @@ mod tests {
     }
 
     #[test]
+    fn the_footer_says_how_to_run_a_key_in_place_of_the_counts() {
+        let mut app = typed("vjv?");
+        for (keys, expected) in [
+            ("j", "?     press one to run it  ^"),
+            ("/", "?           enter runs it  ^"),
+        ] {
+            press(&mut app, keys);
+
+            let terminal = render_sized(&mut app, 28, 12);
+
+            assert_eq!(row_text(&terminal, 11), expected, "after {keys}");
+        }
+    }
+
+    #[test]
     fn the_terminal_cursor_sits_in_the_focused_filter() {
         let mut terminal = render_sized(&mut typed("?/ab"), 60, 12);
 
         let cursor = terminal.backend_mut().get_cursor_position().unwrap();
 
-        // Under the title row; the fixture is in no repo, so there is no branch row.
+        // Under the header, in a pane too short for the blank row after it.
         assert_eq!((cursor.x, cursor.y), (3, 1));
     }
 

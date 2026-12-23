@@ -19,19 +19,16 @@ use super::{App, Flow};
 const JUMP: Action = Action {
     name: "jump",
     default_keys: &["zi"],
-    group: "Tree",
     description: "jump to a recent folder",
 };
 const JUMP_OUTSIDE: Action = Action {
     name: "jump_outside",
     default_keys: &["go"],
-    group: "Tree",
     description: "jump to a file edited outside",
 };
 const REFERENCES: Action = Action {
     name: "references",
     default_keys: &["gr"],
-    group: "Tree",
     description: "go to a line the agent named",
 };
 /// The key actions this module performs.

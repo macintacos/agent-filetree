@@ -9,7 +9,7 @@ use ratatui::symbols::border;
 use serde::Deserialize;
 
 use crate::config::Section;
-use crate::tree::{GitStatus, SymlinkTarget};
+use crate::tree::GitStatus;
 
 /// `[theme]`: the glyph set views draw with, and the colours that replace the terminal's.
 #[derive(Debug, Default, Deserialize, PartialEq, Eq)]
@@ -178,8 +178,12 @@ fn names_utf8(locale: &str) -> bool {
 /// One glyph set's tokens.
 #[derive(Debug)]
 pub struct Glyphs {
+    /// A folder in a list of folders.
     pub folder_closed: &'static str,
-    pub folder_open: &'static str,
+    /// A closed folder in the tree.
+    pub chevron_closed: &'static str,
+    /// An open folder in the tree.
+    pub chevron_open: &'static str,
     /// The generic file icon, and the fallback for unknown file types.
     pub file: &'static str,
     pub symlink: &'static str,
@@ -189,9 +193,17 @@ pub struct Glyphs {
     pub instruction: &'static str,
     /// Marks a path guarded from agent edits.
     pub lock: &'static str,
+    /// A row the user marked.
+    pub check: &'static str,
+    /// Leads a count of deleted lines.
+    pub minus: &'static str,
+    /// Ends a git-ignored row; empty where its slant sets the row apart.
+    pub ignored: &'static str,
     /// Marks an edit outside the session's project in the feed.
     pub outside: &'static str,
-    /// One indent level.
+    /// An agent that waits for the user.
+    pub asks: &'static str,
+    /// Runs down beside the children of the cursor's folder.
     pub guide: &'static str,
     /// A subagent's first line, on its rail in the feed's gutter.
     pub rail_start: &'static str,
@@ -217,24 +229,41 @@ pub struct Glyphs {
     pub one_folder: &'static str,
     /// Every frame's edges and corners, and the rules.
     pub border: border::Set<'static>,
-    /// Leads the branch row's branch name.
+    /// Leads the header's branch name.
     pub branch: &'static str,
-    /// Leads the branch row's commit when HEAD is detached.
+    /// Leads the header's commit when HEAD is detached.
     pub detached: &'static str,
     /// Commits ahead of the upstream.
     pub ahead: &'static str,
     /// Commits behind the upstream.
     pub behind: &'static str,
-    /// A collapsed folder with a badge somewhere below it.
-    pub touched: &'static str,
+    /// Entries the repo has changed.
+    pub changed: &'static str,
+    /// A call that was denied.
+    pub denied: &'static str,
+    /// A call that failed.
+    pub failed: &'static str,
     pub toggles: Toggles,
+    pub corner: Corner,
     badges: Badges,
     kinds: Kinds,
     /// File name or extension, then its icon.
     file_types: &'static [(&'static str, &'static str)],
 }
 
-/// The title row's toggle glyphs, one per state.
+/// The icons of the footer's corner, beside `Glyphs::denied` and `Glyphs::failed`.
+#[derive(Debug)]
+pub struct Corner {
+    /// The activity is open.
+    pub open: &'static str,
+    /// The activity is closed and the agent idle.
+    pub closed: &'static str,
+    pub working: &'static str,
+    /// No agent can be heard.
+    pub away: &'static str,
+}
+
+/// The header's toggle glyphs, one per state.
 #[derive(Debug)]
 pub struct Toggles {
     pub sort_name: &'static str,
@@ -246,7 +275,6 @@ pub struct Toggles {
     pub expand_all: &'static str,
     pub auto_collapse: Switch,
     pub preview: Switch,
-    pub feed: Switch,
     pub details: Switch,
 }
 
@@ -269,8 +297,6 @@ struct Badges {
 
 #[derive(Debug)]
 struct Kinds {
-    read: &'static str,
-    write: &'static str,
     search: &'static str,
     shell: &'static str,
     git: &'static str,
@@ -278,12 +304,12 @@ struct Kinds {
 }
 
 impl Glyphs {
-    /// The glyph a feed line draws for its call's kind.
+    /// What a call of `kind` draws while nothing more is known of it.
     #[must_use]
     pub fn kind(&self, kind: Kind) -> &'static str {
         match kind {
-            Kind::Read => self.kinds.read,
-            Kind::Write => self.kinds.write,
+            Kind::Read => self.badges.read,
+            Kind::Write => self.badges.edited,
             Kind::Search => self.kinds.search,
             Kind::Shell => self.kinds.shell,
             Kind::Git => self.kinds.git,
@@ -322,32 +348,39 @@ impl Glyphs {
 }
 
 static NERD: Glyphs = Glyphs {
-    folder_closed: "\u{e5ff}", // nf-custom-folder
-    folder_open: "\u{e5fe}",   // nf-custom-folder_open
-    file: "\u{f016}",          // nf-fa-file_o
-    symlink: "\u{eaee}",       // nf-cod-file_symlink_file
-    link_arrow: "\u{2192}",    // rightwards arrow
-    instruction: "\u{f09d1}",  // nf-md-brain
-    lock: "\u{f023}",          // nf-fa-lock
-    outside: "\u{f08e}",       // nf-fa-external_link
-    guide: "\u{2502}",         // box drawings light vertical
-    rail_start: "\u{256d}",    // box drawings light arc down and right
-    rail_call: "\u{251c}",     // box drawings light vertical and right
-    rail_through: "\u{2502}",  // box drawings light vertical
-    rail_end: "\u{2570}",      // box drawings light arc up and right
-    pending: "\u{2026}",       // horizontal ellipsis
-    ellipsis: "\u{2026}",      // horizontal ellipsis
-    separator: "\u{b7}",       // middle dot
-    above: "\u{2191}",         // upwards arrow
-    below: "\u{2193}",         // downwards arrow
-    enter: "\u{21b5}",         // downwards arrow with corner leftwards
-    one_folder: "\u{e5ff}",    // nf-custom-folder
+    folder_closed: "\u{e5ff}",  // nf-custom-folder
+    chevron_closed: "\u{eab6}", // nf-cod-chevron_right
+    chevron_open: "\u{eab4}",   // nf-cod-chevron_down
+    file: "\u{f016}",           // nf-fa-file_o
+    symlink: "\u{eaee}",        // nf-cod-file_symlink_file
+    link_arrow: "\u{2192}",     // rightwards arrow
+    instruction: "\u{f09d1}",   // nf-md-brain
+    lock: "\u{f023}",           // nf-fa-lock
+    check: "\u{f00c}",          // nf-fa-check
+    minus: "\u{2212}",          // minus sign
+    ignored: "",
+    outside: "\u{f08e}",      // nf-fa-external_link
+    asks: "\u{f0f3}",         // nf-fa-bell
+    guide: "\u{2502}",        // box drawings light vertical
+    rail_start: "\u{256d}",   // box drawings light arc down and right
+    rail_call: "\u{251c}",    // box drawings light vertical and right
+    rail_through: "\u{2502}", // box drawings light vertical
+    rail_end: "\u{2570}",     // box drawings light arc up and right
+    pending: "\u{2026}",      // horizontal ellipsis
+    ellipsis: "\u{2026}",     // horizontal ellipsis
+    separator: "\u{b7}",      // middle dot
+    above: "\u{2191}",        // upwards arrow
+    below: "\u{2193}",        // downwards arrow
+    enter: "\u{21b5}",        // downwards arrow with corner leftwards
+    one_folder: "\u{e5ff}",   // nf-custom-folder
     border: border::ROUNDED,
     branch: "\u{e0a0}",   // powerline branch
     detached: "\u{f417}", // nf-oct-git_commit
     ahead: "\u{21e1}",    // upwards dashed arrow
     behind: "\u{21e3}",   // downwards dashed arrow
-    touched: "\u{f444}",  // nf-oct-dot_fill
+    changed: "\u{b1}",    // plus-minus sign
+    denied: "\u{f05e}",   // nf-fa-ban
+    failed: "\u{ea87}",   // nf-cod-error
     toggles: Toggles {
         sort_name: "\u{f15d}",     // nf-fa-sort_alpha_asc
         sort_git: "\u{e725}",      // nf-dev-git_branch
@@ -362,14 +395,16 @@ static NERD: Glyphs = Glyphs {
             on: "\u{ebf4}",  // nf-cod-layout_sidebar_right
             off: "\u{ec00}", // nf-cod-layout_sidebar_right_off
         },
-        feed: Switch {
-            on: "\u{ebf2}",  // nf-cod-layout_panel
-            off: "\u{ec01}", // nf-cod-layout_panel_off
-        },
         details: Switch {
             on: "\u{f02fc}",  // nf-md-information
             off: "\u{f178c}", // nf-md-information_off
         },
+    },
+    corner: Corner {
+        open: "\u{ebf2}",    // nf-cod-layout_panel
+        closed: "\u{ec01}",  // nf-cod-layout_panel_off
+        working: "\u{eb31}", // nf-cod-pulse
+        away: "\u{ead0}",    // nf-cod-debug_disconnect
     },
     badges: Badges {
         read: "\u{f06e}",      // nf-fa-eye
@@ -380,8 +415,6 @@ static NERD: Glyphs = Glyphs {
         pushed: "\u{f062}",    // nf-fa-arrow_up
     },
     kinds: Kinds {
-        read: "\u{f06e}",   // nf-fa-eye
-        write: "\u{f040}",  // nf-fa-pencil
         search: "\u{f002}", // nf-fa-search
         shell: "\u{f489}",  // nf-oct-terminal
         git: "\u{e725}",    // nf-dev-git_branch
@@ -416,32 +449,39 @@ static NERD: Glyphs = Glyphs {
 };
 
 static PLAIN: Glyphs = Glyphs {
-    folder_closed: "\u{25b8}", // black right-pointing small triangle
-    folder_open: "\u{25be}",   // black down-pointing small triangle
-    file: "\u{b7}",            // middle dot
-    symlink: "\u{21aa}",       // rightwards arrow with hook
-    link_arrow: "\u{2192}",    // rightwards arrow
-    instruction: "\u{2726}",   // black four pointed star
-    lock: "\u{26bf}",          // squared key
-    outside: "\u{2197}",       // north east arrow
-    guide: "\u{2502}",         // box drawings light vertical
-    rail_start: "\u{256d}",    // box drawings light arc down and right
-    rail_call: "\u{251c}",     // box drawings light vertical and right
-    rail_through: "\u{2502}",  // box drawings light vertical
-    rail_end: "\u{2570}",      // box drawings light arc up and right
-    pending: "\u{2026}",       // horizontal ellipsis
-    ellipsis: "\u{2026}",      // horizontal ellipsis
-    separator: "\u{b7}",       // middle dot
-    above: "\u{2191}",         // upwards arrow
-    below: "\u{2193}",         // downwards arrow
-    enter: "\u{21b5}",         // downwards arrow with corner leftwards
+    folder_closed: "\u{25b8}",  // black right-pointing small triangle
+    chevron_closed: "\u{25b8}", // black right-pointing small triangle
+    chevron_open: "\u{25be}",   // black down-pointing small triangle
+    file: "\u{b7}",             // middle dot
+    symlink: "\u{21aa}",        // rightwards arrow with hook
+    link_arrow: "\u{2192}",     // rightwards arrow
+    instruction: "\u{2726}",    // black four pointed star
+    lock: "\u{26bf}",           // squared key
+    check: "\u{2713}",          // check mark
+    minus: "\u{2212}",          // minus sign
+    ignored: "",
+    outside: "\u{2197}",      // north east arrow
+    asks: "!",                // exclamation mark
+    guide: "\u{2502}",        // box drawings light vertical
+    rail_start: "\u{256d}",   // box drawings light arc down and right
+    rail_call: "\u{251c}",    // box drawings light vertical and right
+    rail_through: "\u{2502}", // box drawings light vertical
+    rail_end: "\u{2570}",     // box drawings light arc up and right
+    pending: "\u{2026}",      // horizontal ellipsis
+    ellipsis: "\u{2026}",     // horizontal ellipsis
+    separator: "\u{b7}",      // middle dot
+    above: "\u{2191}",        // upwards arrow
+    below: "\u{2193}",        // downwards arrow
+    enter: "\u{21b5}",        // downwards arrow with corner leftwards
     one_folder: "dir",
     border: border::ROUNDED,
-    branch: "\u{2387}",  // alternative key symbol
-    detached: "@",       // commercial at
-    ahead: "\u{2191}",   // upwards arrow
-    behind: "\u{2193}",  // downwards arrow
-    touched: "\u{2022}", // bullet
+    branch: "\u{2387}", // alternative key symbol
+    detached: "@",      // commercial at
+    ahead: "\u{2191}",  // upwards arrow
+    behind: "\u{2193}", // downwards arrow
+    changed: "\u{b1}",  // plus-minus sign
+    denied: "\u{2298}", // circled division slash
+    failed: "\u{2717}", // ballot x
     toggles: Toggles {
         sort_name: "\u{2261}",     // identical to
         sort_git: "\u{2387}",      // alternative key symbol, a branch
@@ -456,14 +496,16 @@ static PLAIN: Glyphs = Glyphs {
             on: "\u{25e8}",  // square with right half black
             off: "\u{25eb}", // white square with vertical bisecting line
         },
-        feed: Switch {
-            on: "\u{2b13}",  // square with bottom half black
-            off: "\u{25ad}", // white rectangle
-        },
         details: Switch {
             on: "\u{25a5}",  // square with vertical fill
             off: "\u{25a1}", // white square
         },
+    },
+    corner: Corner {
+        open: "\u{25be}",    // black down-pointing small triangle
+        closed: "\u{25b4}",  // black up-pointing small triangle
+        working: "\u{2022}", // bullet
+        away: "\u{25cb}",    // white circle
     },
     badges: Badges {
         read: "\u{25cb}",      // white circle
@@ -474,8 +516,6 @@ static PLAIN: Glyphs = Glyphs {
         pushed: "\u{2191}",    // upwards arrow
     },
     kinds: Kinds {
-        read: "\u{25cb}",   // white circle
-        write: "\u{270e}",  // lower right pencil
         search: "\u{2315}", // telephone recorder, a magnifier
         shell: "\u{276f}",  // heavy right-pointing angle quotation mark, a prompt
         git: "\u{2387}",    // alternative key symbol, a branch
@@ -486,13 +526,18 @@ static PLAIN: Glyphs = Glyphs {
 
 static TEXT: Glyphs = Glyphs {
     folder_closed: "+",
-    folder_open: "-",
+    chevron_closed: "+",
+    chevron_open: "-",
     file: ".",
     symlink: "@",
     link_arrow: "->",
     instruction: "*",
     lock: "#",
+    check: "*",
+    minus: "-",
+    ignored: "!",
     outside: "!",
+    asks: "!",
     guide: "|",
     rail_start: ",",
     rail_call: "+",
@@ -519,7 +564,9 @@ static TEXT: Glyphs = Glyphs {
     detached: "HEAD",
     ahead: "^",
     behind: "v",
-    touched: "*",
+    changed: "*",
+    denied: "!",
+    failed: "x",
     toggles: Toggles {
         sort_name: "N",
         sort_git: "G",
@@ -528,8 +575,13 @@ static TEXT: Glyphs = Glyphs {
         expand_all: "+",
         auto_collapse: Switch { on: "A", off: "a" },
         preview: Switch { on: "P", off: "p" },
-        feed: Switch { on: "F", off: "f" },
         details: Switch { on: "I", off: "i" },
+    },
+    corner: Corner {
+        open: "v",
+        closed: "^",
+        working: "*",
+        away: "-",
     },
     badges: Badges {
         read: "R",
@@ -540,8 +592,6 @@ static TEXT: Glyphs = Glyphs {
         pushed: "P",
     },
     kinds: Kinds {
-        read: "<",
-        write: ">",
         search: "?",
         shell: "$",
         git: "@",
@@ -554,29 +604,12 @@ static TEXT: Glyphs = Glyphs {
 pub const ACCENT: Color = Color::Cyan;
 /// A folder's icon and name: the terminal's default text colour.
 pub const FOLDER: Style = Style::new().fg(Color::Reset);
-pub const INSTRUCTION: Style = Style::new().fg(ACCENT);
-/// Guides, column text and pending scans.
+/// Text to read only when looked for, while [`Shades`] knows no colours.
 pub const MUTED: Style = Style::new().fg(Color::DarkGray);
-/// Patched over a git-ignored row; over one whose name rests in a colour, only past its
-/// name line.
-pub const DIMMED: Style = Style::new().fg(Color::DarkGray).add_modifier(Modifier::DIM);
-/// The touched glyph on a collapsed folder.
-pub const TOUCHED: Style = Style::new().fg(Color::Gray);
-/// A ghost row's icon, in a deleted file's red.
-pub const GHOST_ICON: Style = Style::new().fg(Color::Red);
-/// A ghost row's name: red and struck through, never dimmed.
-pub const GHOST: Style = GHOST_ICON.add_modifier(Modifier::CROSSED_OUT);
-/// Patched over a marked row, and the footer's mark count.
-pub const MARKED: Style = Style::new().fg(Color::Black).bg(ACCENT);
 /// The fallback for a cursor row and the hovered toggle while [`Shades`] knows no colours.
 pub const CURSOR_ROW: Style = Style::new().add_modifier(Modifier::REVERSED);
 /// The border of the region the Move keys act on.
 pub const ACTIVE_BORDER: Style = Style::new().fg(ACCENT);
-/// Patched over the part of a name that matches the search. It sets no colour, so the
-/// name keeps its own and yellow keeps meaning edited.
-pub const SEARCH_MATCH: Style = Style::new().add_modifier(Modifier::REVERSED);
-/// The feed's title.
-pub const HEADING: Style = Style::new().add_modifier(Modifier::BOLD);
 /// The part of a list's text that its query matches.
 pub const LIST_MATCH: Style = Style::new().fg(ACCENT).add_modifier(Modifier::UNDERLINED);
 /// A search option that is on.
@@ -589,27 +622,14 @@ pub const ERROR: Style = Style::new().fg(Color::Red);
 /// Text that flags something that may not work, such as an untested `OpenCode` version.
 pub const WARNING: Style = Style::new().fg(Color::Yellow);
 
-/// The Diff column's added count and a diff's added lines.
+/// A diff's added lines.
 pub const DIFF_ADDED: Style = Style::new().fg(Color::Green);
-/// The Diff column's deleted count and a diff's deleted lines.
+/// A diff's deleted lines.
 pub const DIFF_DELETED: Style = Style::new().fg(Color::Red);
-/// The Lines column's count for a file over `[tree] long_file_lines`.
-pub const LONG_FILE: Style = Style::new().fg(Color::Red);
 /// A diff's `@@` hunk header.
 pub const DIFF_HUNK: Style = Style::new().fg(Color::Cyan);
 /// A diff's file path, above its hunks.
 pub const DIFF_FILE: Style = Style::new().add_modifier(Modifier::BOLD);
-/// A guarded row's lock, the footer's guard count and guard notices.
-pub const GUARDED: Style = Style::new().fg(Color::LightMagenta);
-/// A row whose agent edit a guard just denied.
-pub const GUARD_FLASH: Style = Style::new()
-    .fg(Color::Black)
-    .bg(Color::Red)
-    .add_modifier(Modifier::BOLD);
-/// The branch row's branch glyph and name.
-pub const BRANCH: Style = Style::new().fg(Color::Magenta);
-/// The branch row's count of changed entries, coloured like a modified file.
-pub const BRANCH_DIRTY: Style = Style::new().fg(Color::Yellow);
 
 /// An ANSI palette index as a colour: 0–7 as the named colours, the rest `Color::Indexed`.
 #[must_use]
@@ -729,7 +749,31 @@ impl Shades {
                 .remove_modifier(Modifier::DIM),
         )
     }
+
+    /// How text of `colour` draws where it matches the search, on a row that lies on `ground`.
+    /// `None` while the terminal's colours are unknown.
+    #[must_use]
+    pub fn matched(&self, ground: Ground, colour: Color) -> Option<Style> {
+        let plain = &self.0.as_ref()?[Ground::Plain as usize];
+        let patch = mix(plain.ground, plain.text, ground.percent() + MATCH_PERCENT);
+        let text = match plain.text(colour, plain) {
+            Color::Rgb(red, green, blue) => {
+                Color::from(readable([red, green, blue], plain.text, patch))
+            }
+            indexed => indexed,
+        };
+
+        Some(
+            Style::new()
+                .fg(text)
+                .bg(Color::from(patch))
+                .add_modifier(Modifier::UNDERLINED),
+        )
+    }
 }
+
+/// How far a search match lies above its row's ground, in percent of the way to the text colour.
+const MATCH_PERCENT: u16 = 18;
 
 /// One ground, and the colours that read on it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -976,16 +1020,6 @@ fn bright(colour: Color) -> Color {
     }
 }
 
-/// A symlink's arrow and link text: muted in the root, yellow outside it, red when broken.
-#[must_use]
-pub fn symlink_style(target: SymlinkTarget) -> Style {
-    match target {
-        SymlinkTarget::InRoot => MUTED,
-        SymlinkTarget::OutOfRoot => Style::new().fg(Color::Yellow),
-        SymlinkTarget::Broken => Style::new().fg(Color::Red),
-    }
-}
-
 /// The porcelain letter for a git status, and its style.
 #[must_use]
 pub fn git_status_glyph(status: GitStatus) -> (&'static str, Style) {
@@ -1063,12 +1097,20 @@ mod tests {
     }
 
     #[test]
-    fn the_touched_glyph_differs_from_every_badge() {
+    fn every_tree_mark_is_one_cell_wide() {
         for set in SETS {
             let glyphs = set.glyphs();
-            assert!(!glyphs.touched.is_empty(), "{set:?}");
-            for badge in BADGES {
-                assert_ne!(glyphs.touched, glyphs.badge(badge), "{set:?} {badge:?}");
+            assert_ne!(glyphs.chevron_closed, glyphs.chevron_open, "{set:?}");
+            for glyph in [
+                glyphs.chevron_closed,
+                glyphs.chevron_open,
+                glyphs.check,
+                glyphs.lock,
+                glyphs.minus,
+                glyphs.guide,
+                glyphs.ellipsis,
+            ] {
+                assert_eq!(Span::raw(glyph).width(), 1, "{set:?} {glyph:?}");
             }
         }
     }
@@ -1272,7 +1314,7 @@ mod tests {
         }
     }
 
-    fn toggle_glyphs(glyphs: &Glyphs) -> [&'static str; 13] {
+    fn toggle_glyphs(glyphs: &Glyphs) -> [&'static str; 11] {
         let toggles = &glyphs.toggles;
         [
             toggles.sort_name,
@@ -1284,8 +1326,6 @@ mod tests {
             toggles.auto_collapse.off,
             toggles.preview.on,
             toggles.preview.off,
-            toggles.feed.on,
-            toggles.feed.off,
             toggles.details.on,
             toggles.details.off,
         ]
@@ -1314,7 +1354,11 @@ mod tests {
         let glyphs = GlyphSet::Text.glyphs();
         let mut all = vec![
             glyphs.folder_closed,
-            glyphs.folder_open,
+            glyphs.chevron_closed,
+            glyphs.chevron_open,
+            glyphs.check,
+            glyphs.minus,
+            glyphs.ignored,
             glyphs.file,
             glyphs.symlink,
             glyphs.link_arrow,
@@ -1332,7 +1376,6 @@ mod tests {
             glyphs.detached,
             glyphs.ahead,
             glyphs.behind,
-            glyphs.touched,
         ];
         all.extend(BADGES.iter().map(|&badge| glyphs.badge(badge)));
         all.extend(KINDS.iter().map(|&kind| glyphs.kind(kind)));
@@ -1352,6 +1395,15 @@ mod tests {
 
     fn rgb(hex: u32) -> Rgb {
         let [_, red, green, blue] = hex.to_be_bytes();
+        [red, green, blue]
+    }
+
+    #[track_caller]
+    fn channels(colour: Color) -> Rgb {
+        let Color::Rgb(red, green, blue) = colour else {
+            panic!("{colour:?} should be a true colour");
+        };
+
         [red, green, blue]
     }
 
@@ -1418,6 +1470,26 @@ mod tests {
     }
 
     #[test]
+    fn a_match_reads_on_a_patch_that_stands_off_its_ground() {
+        for terminal in [van_helsing(), alucard()] {
+            let shades = Shades::new(&terminal);
+            for ground in Ground::ALL {
+                for colour in [Color::Reset, Color::Red, Color::Yellow, Color::Blue] {
+                    let style = shades.matched(ground, colour).unwrap();
+                    let patch = channels(style.bg.unwrap());
+                    let (_, ground_colour) = on(&shades, ground, colour);
+
+                    assert!(
+                        contrast(channels(style.fg.unwrap()), patch) >= MIN_CONTRAST,
+                        "{colour:?} on {ground:?}"
+                    );
+                    assert!(contrast(patch, channels(ground_colour)) > 1.3, "{ground:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn unknown_colours_fall_back_to_the_slots() {
         let shades = Shades::default();
 
@@ -1425,6 +1497,7 @@ mod tests {
         assert_eq!(shades.ink(Ink::Quiet), Color::DarkGray);
         assert_eq!(shades.ink(Ink::Faint), Color::DarkGray);
         assert_eq!(shades.on(Ground::Band, Color::Red), None);
+        assert_eq!(shades.matched(Ground::Band, Color::Red), None);
     }
 
     #[test]

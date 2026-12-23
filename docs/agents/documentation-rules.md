@@ -193,18 +193,22 @@ and a path is reported under the first entry it matches. It gates:
 - the installer, what `agent-filetree setup` checks, asks and writes:
   `crates/agent-filetree/src/setup.rs`, `crates/agent-filetree/src/setup/*.rs`
 - what the badges, the feed and the cursor row show:
-  `crates/agent-filetree/src/ui/tree_view.rs`, `crates/agent-filetree/src/ui/feed.rs`,
+  `crates/agent-filetree/src/ui/tree_view.rs`,
+  `crates/agent-filetree/src/ui/tree_view/*.rs`, `crates/agent-filetree/src/ui/feed.rs`,
   `crates/agent-filetree/src/ui/inspect.rs`, `crates/agent-filetree/src/ui/lanes.rs`,
   `crates/agent-filetree/src/ui/ground.rs`, `crates/agent-filetree/src/theme.rs`,
   `crates/core/src/store.rs`
-- the title row, the branch row and the footer: `crates/agent-filetree/src/ui.rs`
+- the header, the footer and its corner: `crates/agent-filetree/src/ui.rs`,
+  `crates/agent-filetree/src/ui/command.rs`, `crates/agent-filetree/src/ui/corner.rs`,
+  `crates/agent-filetree/src/ui/footer.rs`, `crates/agent-filetree/src/ui/header.rs`
+- the look's line, under its preview: `crates/agent-filetree/src/ui/look.rs`
 - the preview's diff, which pager draws it, its timeout, what of its output shows, the
   order of a folder's files, and the notices the preview draws for it:
   `crates/agent-filetree/src/git_diff.rs`, `crates/agent-filetree/src/preview/pager.rs`,
   `crates/agent-filetree/src/preview/ansi.rs`,
   `crates/agent-filetree/src/preview/diff.rs`,
   `crates/agent-filetree/src/ui/preview_view.rs`
-- the keymap, the palettes, the title row's toggles, and each feature's keys and config
+- the keymap, the palettes, the header's toggles, and each feature's keys and config
   section: `crates/agent-filetree/src/keymap.rs`, `crates/agent-filetree/src/ui/help.rs`,
   `crates/agent-filetree/src/ui/grep.rs`, `crates/agent-filetree/src/ui/jump.rs`,
   `crates/agent-filetree/src/ui/palette.rs`, `crates/agent-filetree/src/ui/toggles.rs`,

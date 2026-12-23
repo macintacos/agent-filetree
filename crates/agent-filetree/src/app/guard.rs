@@ -13,11 +13,10 @@ use super::{App, Flow, Notice};
 pub(super) const TOGGLE_GUARD: Action = Action {
     name: "toggle_guard",
     default_keys: &["x"],
-    group: "Marks",
     description: "guard or unguard from edits",
 };
 /// How long a denied edit's row flashes.
-pub(super) const FLASH: Duration = Duration::from_secs(2);
+pub const FLASH: Duration = Duration::from_secs(2);
 /// The key actions this module performs.
 pub(super) const ACTIONS: &[&Action] = &[&TOGGLE_GUARD];
 
@@ -57,12 +56,17 @@ impl App {
         }));
     }
 
-    /// The rows denied edits flash at `now`.
-    pub fn flashed(&self, now: SystemTime) -> Vec<&Path> {
+    /// The rows denied edits flash at `now`, each with how long ago its edit was denied.
+    pub fn flashed(&self, now: SystemTime) -> Vec<(&Path, Duration)> {
         self.flash
             .iter()
-            .filter(|(_, until)| now < *until)
-            .map(|(path, _)| path.as_path())
+            .filter_map(|(path, until)| {
+                let left = until
+                    .duration_since(now)
+                    .ok()
+                    .filter(|left| !left.is_zero())?;
+                Some((path.as_path(), FLASH.saturating_sub(left)))
+            })
             .collect()
     }
 
@@ -178,7 +182,7 @@ mod tests {
 
         // The root has no row to flash.
         for (denied, flashed) in [
-            ("/w/src/.env", vec![Path::new("/w/src")]),
+            ("/w/src/.env", vec![(Path::new("/w/src"), Duration::ZERO)]),
             ("/w/.env", vec![]),
         ] {
             let tree = Tree::new(Path::new("/w"), SortOrder::default(), &fs).unwrap();

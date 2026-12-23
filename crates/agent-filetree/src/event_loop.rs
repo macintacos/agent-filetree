@@ -2,7 +2,7 @@
 
 use std::io;
 use std::os::fd::AsFd;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use agent_filetree::claude::{self, context::ContextFile};
@@ -16,6 +16,7 @@ use agent_filetree::opencode::{self, ContextJob};
 use agent_filetree::pane_paste::Paster;
 use agent_filetree::preview::Previewer;
 use agent_filetree::recent::Recent;
+use agent_filetree::rex::{Link, News};
 use agent_filetree::search::Searcher;
 use agent_filetree::terminal_colours::{self, ReplyFilter};
 use agent_filetree::tree::{RealFs, ScanDone, Scanner};
@@ -23,6 +24,8 @@ use agent_filetree::watch::Watcher;
 use agent_filetree_core::Agent;
 use anyhow::Context;
 use crossterm::event::{self, Event};
+use crossterm::execute;
+use crossterm::terminal::SetTitle;
 use futures_util::{Stream, StreamExt};
 use nix::errno::Errno;
 use nix::unistd::Pid;
@@ -37,6 +40,9 @@ use crate::{clipboard, ui};
 
 const FRAME: Duration = Duration::from_millis(33);
 const PARENT_POLL: Duration = Duration::from_millis(500);
+/// How often a pane without the focus asks for the terminal's colours, which can change with the
+/// system's appearance at any moment.
+const COLOUR_POLL: Duration = Duration::from_secs(5);
 
 /// The background workers the loop queues the app's requests on.
 #[derive(Debug)]
@@ -51,6 +57,7 @@ pub struct Workers {
     pub git: GitReader,
     pub context: ContextSinks,
     pub paster: Paster,
+    pub rex: Link,
     /// Where `guards::open` finds guard files.
     pub state_home: PathBuf,
 }
@@ -59,8 +66,8 @@ impl Workers {
     /// Queues what `app` asked for since the last call: the tree's new scans, the file or diff
     /// the preview or inspect waits on, the name search's new walk, the content search's job
     /// and the recent-folder work, points the watcher at the folders whose listings show, and
-    /// queues the launch, the context send or clear and the paste a key asked for, and tells the
-    /// context sinks which session shows.
+    /// queues the launch, the context send or clear, the paste and the Rex requests a key asked
+    /// for, and tells the context sinks which session shows.
     fn submit(&mut self, app: &mut App) {
         // ponytail: walks every visible row per redraw; queue jobs where rows change if slow.
         for job in app.take_scan_requests() {
@@ -89,7 +96,15 @@ impl Workers {
         if let Some(text) = app.take_paste() {
             self.paster.submit(text);
         }
+        self.submit_rex(app);
         self.context.show(app.session());
+    }
+
+    /// Queues what `app` asks of Rex.
+    pub fn submit_rex(&self, app: &mut App) {
+        for request in app.take_rex_requests() {
+            self.rex.submit(request);
+        }
     }
 
     /// Starts a turn of the loop: takes the tree to the agent's directory when that is due, then
@@ -130,7 +145,9 @@ impl Workers {
 /// app's new requests, a reveal's included, are queued on `workers`; at the top of every turn
 /// a due move re-roots the tree, then a git read request goes out, and guards are opened and
 /// toggled. A yank goes to the terminal as OSC 52, and a request for its colours as queries, as
-/// soon as the input that made it.
+/// soon as the input that made it; the colours are also asked for every `COLOUR_POLL` while the
+/// pane is out of focus. The pane's title is the root's name, set after the frame that first shows
+/// it.
 pub async fn run(
     terminal: &mut DefaultTerminal,
     app: &mut App,
@@ -141,6 +158,9 @@ pub async fn run(
 ) -> anyhow::Result<()> {
     let mut frame_tick = interval(FRAME);
     frame_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    let mut colour_tick = interval(COLOUR_POLL);
+    colour_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    let mut title = String::new();
     let mut needs_redraw = true;
     // The tick keys off the last drawn frame's time, not the clock's, so a frame that showed a
     // flash or a lit row always gets one more tick to clear it.
@@ -160,6 +180,7 @@ pub async fn run(
                 Err(error) => return Err(error).context("drawing the frame"),
             }
             needs_redraw = false;
+            show_title(terminal.backend_mut(), &mut title, app.root());
         }
         let wake_in = app.next_wake(SystemTime::now());
         let flow = tokio::select! {
@@ -176,41 +197,9 @@ pub async fn run(
                 None => Flow::Quit,
             },
             Some(event) = events.recv() => {
-                match &event {
-                    AppEvent::Scanned(batch) => tracing::debug!(scans = batch.len(), "scans finished"),
-                    AppEvent::Previewed(done) => tracing::debug!(path = %done.path.display(), "preview loaded"),
-                    AppEvent::Found(found) => tracing::debug!(
-                        generation = found.generation,
-                        paths = found.paths.len(),
-                        done = found.done,
-                        "search found"
-                    ),
-                    AppEvent::Grepped(grepped) => tracing::debug!(
-                        generation = grepped.generation,
-                        ok = !matches!(grepped.progress, Progress::Done(Err(_))),
-                        done = matches!(grepped.progress, Progress::Done(_)),
-                        "content search found"
-                    ),
-                    // ponytail: with the root at or above the log dir, each debug line about a
-                    // batch is itself an outside change; ignore the log dir in `note` as the
-                    // git dir is if that loop matters.
-                    AppEvent::Changed(changes) => {
-                        tracing::debug!(
-                            folders = changes.folders.len(),
-                            git = changes.git,
-                            rescan = changes.rescan,
-                            "outside changes"
-                        );
-                        workers.watcher.rewatch(&changes.folders);
-                    }
-                    AppEvent::GitRead(read) => tracing::debug!(
-                        root = %read.root.display(),
-                        repo = read.repo.is_some(),
-                        "git status read"
-                    ),
-                    AppEvent::Followed(followed) => log_followed(followed),
-                    AppEvent::TerminalColours(_) => tracing::debug!("terminal colours reported"),
-                    _ => tracing::info!(?event, "app event"),
+                log_event(&event);
+                if let AppEvent::Changed(changes) = &event {
+                    workers.watcher.rewatch(&changes.folders);
                 }
                 flow_for_event(app, event, &RealFs)
             }
@@ -220,6 +209,10 @@ pub async fn run(
             _ = frame_tick.tick(), if app.is_animating(drawn_at) => Flow::Redraw,
             () = tokio::time::sleep(wake_in.unwrap_or_default()), if wake_in.is_some() => {
                 Flow::Redraw
+            }
+            _ = colour_tick.tick(), if app.polls_colours() => {
+                app.request_colours();
+                Flow::Continue
             }
         };
         if let Some(text) = app.take_clipboard() {
@@ -233,6 +226,60 @@ pub async fn run(
             Flow::Redraw => needs_redraw = true,
             Flow::Continue => {}
         }
+    }
+}
+
+/// Titles the pane with the name of `root`, when that is not the title `shown`.
+fn show_title(out: &mut impl io::Write, shown: &mut String, root: &Path) {
+    let title = ui::root_name(root);
+    if *shown == title {
+        return;
+    }
+
+    if let Err(error) = execute!(out, SetTitle(&title)) {
+        tracing::warn!(%error, "pane not titled");
+    }
+    *shown = title;
+}
+
+/// Logs that `event` came: its size where it holds many things, and never what a user wrote.
+fn log_event(event: &AppEvent) {
+    match event {
+        AppEvent::Scanned(batch) => tracing::debug!(scans = batch.len(), "scans finished"),
+        AppEvent::Previewed(done) => tracing::debug!(path = %done.path.display(), "preview loaded"),
+        AppEvent::Found(found) => tracing::debug!(
+            generation = found.generation,
+            paths = found.paths.len(),
+            done = found.done,
+            "search found"
+        ),
+        AppEvent::Grepped(grepped) => tracing::debug!(
+            generation = grepped.generation,
+            ok = !matches!(grepped.progress, Progress::Done(Err(_))),
+            done = matches!(grepped.progress, Progress::Done(_)),
+            "content search found"
+        ),
+        // ponytail: with the root at or above the log dir, each debug line about a
+        // batch is itself an outside change; ignore the log dir in `note` as the
+        // git dir is if that loop matters.
+        AppEvent::Changed(changes) => {
+            tracing::debug!(
+                folders = changes.folders.len(),
+                git = changes.git,
+                rescan = changes.rescan,
+                "outside changes"
+            );
+        }
+        AppEvent::GitRead(read) => tracing::debug!(
+            root = %read.root.display(),
+            repo = read.repo.is_some(),
+            "git status read"
+        ),
+        AppEvent::Followed(followed) => log_followed(followed),
+        // Its message can quote the user's prompt.
+        AppEvent::Rex(News::Agent(_)) => tracing::debug!("agent status changed"),
+        AppEvent::TerminalColours(_) => tracing::debug!("terminal colours reported"),
+        _ => tracing::info!(?event, "app event"),
     }
 }
 
@@ -251,6 +298,7 @@ fn log_followed(followed: &Followed) {
         }
         Followed::Connection(_)
         | Followed::Target(_)
+        | Followed::Exited(_)
         | Followed::EventsLost(_)
         | Followed::GitRescan
         | Followed::Truncated(_) => tracing::info!(event = ?followed, "app event"),

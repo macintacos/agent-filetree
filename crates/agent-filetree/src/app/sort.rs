@@ -8,19 +8,16 @@ use super::{App, Flow};
 pub(super) const SORT_BY_NAME: Action = Action {
     name: "sort_by_name",
     default_keys: &["on"],
-    group: "Sort",
     description: "sort by name",
 };
 pub(super) const SORT_BY_GIT_STATUS: Action = Action {
     name: "sort_by_git_status",
     default_keys: &["og"],
-    group: "Sort",
     description: "sort by git status",
 };
 pub(super) const SORT_BY_MODIFIED: Action = Action {
     name: "sort_by_modified",
     default_keys: &["om"],
-    group: "Sort",
     description: "sort by modified",
 };
 /// The key actions this module performs.

@@ -38,7 +38,7 @@ pub struct FollowConfig {
 type Sent = Result<(), SendError<Followed>>;
 
 /// Follows the session the Focus names, tailing its session file, until `out` or the Focus
-/// closes. Sends `Target` per Focus, `Connection(Tailing | NoSessionFile)` on change, each
+/// closes. Sends `Target` per Focus, `Exited` after an ended one's, `Connection(Tailing | NoSessionFile)` on change, each
 /// read's Activity sorted by `at`, then one `TurnEnds` holding the turn ends it read, if any,
 /// one `Prompts` holding the files its prompts named, if any, one `Replies` holding the lines its
 /// replies named, if any, and `Truncated` after a capped attach. A Focus with no session drops
@@ -85,9 +85,13 @@ impl Follower {
     }
 
     async fn switch(&mut self, focus: Focus) -> Sent {
+        let exited = focus.ended.then_some(focus.agent);
         let target = follow::canonical(Target::from(focus)).await;
         let root = target.session.as_ref().map(|session| session.root.clone());
         self.out.send(Followed::Target(target)).await?;
+        if let Some(agent) = exited {
+            self.out.send(Followed::Exited(agent)).await?;
+        }
 
         self.tail = retarget(self.tail.take(), root, &self.config.sessions_dir);
 

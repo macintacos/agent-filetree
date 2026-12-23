@@ -248,8 +248,6 @@ pub struct Action {
     pub name: &'static str,
     /// The keys bound to it when the config file doesn't remap it, in vim notation.
     pub default_keys: &'static [&'static str],
-    /// The section `docs/keys.md` lists it in, such as "Move".
-    pub group: &'static str,
     /// What it does, as the docs word it and the keys sheet's filter finds it, such as "move down".
     pub description: &'static str,
 }
@@ -618,13 +616,11 @@ mod tests {
     const QUIT: Action = Action {
         name: "quit",
         default_keys: &["q", "<C-c>"],
-        group: "General",
         description: "quit",
     };
     const TOP: Action = Action {
         name: "top",
         default_keys: &["gg"],
-        group: "Move",
         description: "go to the first row",
     };
 
@@ -730,7 +726,6 @@ mod tests {
         const CLEAR: Action = Action {
             name: "clear",
             default_keys: &["<Esc>"],
-            group: "Move",
             description: "clear",
         };
         let keymap = Keymap::load(&mut Config::new(""), &[&TOP, &CLEAR], &[]).unwrap();
@@ -847,7 +842,6 @@ mod tests {
         const REGEX: Action = Action {
             name: "regex",
             default_keys: &["<C-r>", "gr"],
-            group: "Search",
             description: "toggle regex",
         };
         let keymap = Keymap::load(&mut Config::new(""), &[&QUIT, &REGEX], &[]).unwrap();
@@ -880,7 +874,6 @@ mod tests {
     const PEEK: Action = Action {
         name: "peek",
         default_keys: &["gg"],
-        group: "Feed",
         description: "peek",
     };
 
@@ -997,7 +990,6 @@ mod tests {
         let again = Action {
             name: "quit",
             default_keys: &[],
-            group: "General",
             description: "quit",
         };
         let again: &'static Action = Box::leak(Box::new(again));

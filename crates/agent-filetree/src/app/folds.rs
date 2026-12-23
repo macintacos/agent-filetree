@@ -8,31 +8,26 @@ use super::{App, Flow};
 const FOLD_CLOSE: Action = Action {
     name: "fold_close",
     default_keys: &["zc"],
-    group: "Folds",
     description: "close the fold",
 };
 const FOLD_OPEN: Action = Action {
     name: "fold_open",
     default_keys: &["zo"],
-    group: "Folds",
     description: "open the fold",
 };
 const FOLD_TOGGLE: Action = Action {
     name: "fold_toggle",
     default_keys: &["za"],
-    group: "Folds",
     description: "toggle the fold",
 };
 pub(super) const EXPAND_ALL: Action = Action {
     name: "expand_all",
     default_keys: &["zR"],
-    group: "Folds",
     description: "expand all",
 };
 pub(super) const COLLAPSE_ALL: Action = Action {
     name: "collapse_all",
     default_keys: &["zM"],
-    group: "Folds",
     description: "collapse all",
 };
 /// The key actions this module performs.

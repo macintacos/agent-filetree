@@ -13,13 +13,11 @@ use super::{App, Flow, grep, search};
 pub const SEARCH_REGEX: Action = Action {
     name: "search_regex",
     default_keys: &["<C-r>"],
-    group: "Search",
     description: "in / and g/: toggle regex",
 };
 pub const SEARCH_FOLDER: Action = Action {
     name: "search_folder",
     default_keys: &["<C-f>"],
-    group: "Search",
     description: "in / and g/: only this folder",
 };
 /// The key actions this module declares; the prompts apply them in [`edit`].

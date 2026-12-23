@@ -2,7 +2,7 @@
 source: crates/agent-filetree/src/ui/inspect.rs
 expression: "drawn(&[shell, end], 40, 17)"
 ---
-"+ $ failed Bash -------------- inspect +"
+"+ x failed Bash -------------- inspect +"
 "|tool     Bash - shell                 |"
 "|command  cargo test -p agent-filetree |"
 "|             cargo clippy             |"

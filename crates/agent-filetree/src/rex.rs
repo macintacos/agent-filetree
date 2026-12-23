@@ -1,9 +1,18 @@
-//! The companion's own Rex block, and running `rex` to completion.
+//! The companion's own Rex block, running `rex` to completion, and the [`Link`] that asks Rex
+//! for things off the UI loop.
 
 use std::ffi::{OsStr, OsString};
 use std::process::{Command, Stdio};
 
 use anyhow::Context;
+
+mod link;
+mod place;
+mod status;
+
+pub use link::{Blocks, Float, Link, News, Request};
+pub use place::{Focus, Place, Share, Side, Window};
+pub use status::{AgentState, AgentStatus};
 
 /// The Rex block the companion runs in, never empty.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,6 +40,15 @@ impl OwnBlock {
 /// When it can't start, or exits with a failure; the latter's text holds the exit status and
 /// rex's stderr.
 pub(crate) fn run(rex: &OsStr, args: &[&str]) -> anyhow::Result<()> {
+    output(rex, args).map(drop)
+}
+
+/// Does what [`run`] does, and returns what `rex` printed.
+///
+/// # Errors
+///
+/// As [`run`].
+fn output(rex: &OsStr, args: &[&str]) -> anyhow::Result<Vec<u8>> {
     let output = Command::new(rex)
         .args(args)
         .stdin(Stdio::null())
@@ -43,7 +61,7 @@ pub(crate) fn run(rex: &OsStr, args: &[&str]) -> anyhow::Result<()> {
         String::from_utf8_lossy(&output.stderr).trim()
     );
 
-    Ok(())
+    Ok(output.stdout)
 }
 
 #[cfg(test)]

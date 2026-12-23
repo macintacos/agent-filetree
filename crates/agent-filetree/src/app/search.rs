@@ -16,19 +16,16 @@ use super::{App, Flow};
 pub(super) const SEARCH: Action = Action {
     name: "search",
     default_keys: &["/"],
-    group: "Search",
     description: "search names",
 };
 const SEARCH_NEXT: Action = Action {
     name: "search_next",
     default_keys: &["n"],
-    group: "Search",
     description: "next match",
 };
 const SEARCH_PREV: Action = Action {
     name: "search_prev",
     default_keys: &["N"],
-    group: "Search",
     description: "previous match",
 };
 /// The key actions this module performs.

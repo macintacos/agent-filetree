@@ -80,7 +80,7 @@ impl Follower {
                     Some(update) => self.update(update).await,
                     None => return,
                 },
-                focus = next_focus(&mut self.config.follow) => self.switch(focus.into()).await,
+                focus = next_focus(&mut self.config.follow) => self.focus(focus).await,
                 Some(joined) = self.fetches.join_next() => match joined {
                     Ok((root, backfill)) => self.release(&root, backfill).await,
                     Err(error) if error.is_cancelled() => Ok(()),
@@ -92,6 +92,17 @@ impl Follower {
                 return;
             }
         }
+    }
+
+    async fn focus(&mut self, focus: Focus) -> Sent {
+        let exited = focus.ended.then_some(focus.agent);
+        self.switch(focus.into()).await?;
+
+        if let Some(agent) = exited {
+            self.out.send(Followed::Exited(agent)).await?;
+        }
+
+        Ok(())
     }
 
     fn root(&self) -> Option<&str> {

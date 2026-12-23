@@ -1,29 +1,42 @@
-//! The title row's toggles: a glyph each for the state it is in, and the hovered one's tip.
+//! The header's toggles: a glyph each for the state it is in, and what a click on one does.
 
-use agent_filetree::theme::{self, Switch};
+use agent_filetree::theme::{Ground, Ink, Switch};
 use agent_filetree::tree::SortOrder;
 use ratatui::Frame;
 use ratatui::layout::Rect;
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::Clear;
 
-use super::{draw_cut, saturate};
+use super::{cut_end, ground};
 use crate::app::{App, ColumnChoice, Toggle};
 
-/// Each toggle's glyph, blank-padded to [`Toggle::CELLS`], in the order of [`Toggle::ALL`]; a
-/// switch that is off is muted.
-pub(super) fn strip(app: &App) -> Line<'static> {
-    // Every glyph is one cell wide.
-    let gap = " ".repeat(usize::from(Toggle::CELLS) - 1);
-
-    Toggle::ALL
+/// Draws the toggles side by side in `strip`, which a narrow pane clips, the hovered one on the
+/// cursor's band, and places a target on each.
+pub(super) fn draw(frame: &mut Frame, app: &mut App, strip: Rect) {
+    let glyphs: Line = Toggle::ALL
         .into_iter()
-        .flat_map(|toggle| [glyph(app, toggle), Span::raw(gap.clone())])
-        .collect()
+        .flat_map(|toggle| [Span::raw(" "), glyph(app, toggle), Span::raw(" ")])
+        .collect();
+    frame.render_widget(glyphs, strip);
+    app.place_toggles(strip);
+
+    if let Some((_, cells)) = app.hovered_toggle() {
+        ground::lay(frame.buffer_mut(), cells, &app.shades(), Ground::Band);
+    }
 }
 
+/// `toggle`'s glyph, one cell wide; a switch that is off is faint.
 fn glyph(app: &App, toggle: Toggle) -> Span<'static> {
     let glyphs = &app.glyphs().toggles;
+    let switch = |glyphs: &Switch, is_on| {
+        if is_on {
+            Span::raw(glyphs.on)
+        } else {
+            let faint = Style::new().fg(app.shades().ink(Ink::Faint));
+            Span::styled(glyphs.off, faint)
+        }
+    };
+
     match toggle {
         Toggle::Sort => Span::raw(match app.tree().sort() {
             SortOrder::Name => glyphs.sort_name,
@@ -34,42 +47,36 @@ fn glyph(app: &App, toggle: Toggle) -> Span<'static> {
         Toggle::Folds => Span::raw(glyphs.expand_all),
         Toggle::AutoCollapse => switch(&glyphs.auto_collapse, app.is_auto_collapse_on()),
         Toggle::Preview => switch(&glyphs.preview, app.is_preview_visible()),
-        Toggle::Feed => switch(&glyphs.feed, app.is_feed_shown()),
         Toggle::Details => switch(&glyphs.details, app.are_details_shown()),
     }
 }
 
-fn switch(glyphs: &Switch, is_on: bool) -> Span<'static> {
-    if is_on {
-        Span::raw(glyphs.on)
-    } else {
-        Span::styled(glyphs.off, theme::MUTED)
-    }
+/// What a click on `toggle` does now, then its first key, in `width` columns: the key is left out
+/// when both do not fit, and then the words are cut.
+pub(super) fn hint(app: &App, toggle: Toggle, width: usize) -> Line<'static> {
+    let effect = click_effect(app, toggle);
+    let key = app
+        .keymap()
+        .keys(toggle.action(app))
+        .first()
+        .map(ToString::to_string);
+
+    let quiet = Style::new().fg(app.shades().ink(Ink::Quiet));
+    let with_key = key.map(|key| {
+        Line::from(vec![
+            Span::raw(format!("{effect} ")),
+            Span::styled(key, quiet),
+        ])
+    });
+
+    with_key
+        .filter(|hint| hint.width() <= width)
+        .unwrap_or_else(|| cut_end(&effect, width, app.glyphs().ellipsis).into())
 }
 
-/// Draws the hovered toggle's tip in `row`'s place: from under the toggle, or from as far left of
-/// it as the tip needs to fit. A tip wider than the row is cut. Draws nothing while no toggle is
-/// hovered.
-pub(super) fn draw_tip(frame: &mut Frame, app: &App, row: Rect) {
-    let Some((toggle, cells)) = app.hovered_toggle() else {
-        return;
-    };
-    let text = Span::raw(tip(app, toggle));
-    let width = saturate(text.width()).min(row.width);
-    let area = Rect {
-        x: cells.x.min(row.right() - width),
-        width,
-        ..row
-    };
-
-    frame.render_widget(Clear, row);
-    draw_cut(frame, text, app.glyphs(), area);
-}
-
-/// What a click on `toggle` does now, then its keys in parentheses when it has any.
-fn tip(app: &App, toggle: Toggle) -> String {
+fn click_effect(app: &App, toggle: Toggle) -> String {
     let arrow = app.glyphs().link_arrow;
-    let click_effect = match toggle {
+    match toggle {
         Toggle::Sort => match app.tree().sort() {
             SortOrder::Name => format!("sort: name {arrow} git"),
             SortOrder::GitStatus => format!("sort: git {arrow} modified"),
@@ -82,20 +89,7 @@ fn tip(app: &App, toggle: Toggle) -> String {
         }
         Toggle::AutoCollapse => "close folders the agent opened".to_owned(),
         Toggle::Preview => show_or_hide("the preview", app.is_preview_visible()),
-        Toggle::Feed => show_or_hide("the feed", app.is_feed_shown()),
         Toggle::Details => details_effect(app),
-    };
-
-    let keys: Vec<String> = app
-        .keymap()
-        .keys(toggle.action(app))
-        .iter()
-        .map(ToString::to_string)
-        .collect();
-    if keys.is_empty() {
-        click_effect
-    } else {
-        format!("{click_effect} ({})", keys.join(" "))
     }
 }
 
@@ -112,7 +106,7 @@ fn details_effect(app: &App) -> String {
     .collect();
 
     let names = match allowed.as_slice() {
-        [] => return "nothing to show: tree.columns lists no details".to_owned(),
+        [] => return "tree.columns has no details".to_owned(),
         [only] => (*only).to_owned(),
         [others @ .., last] => format!("{} and {last}", others.join(", ")),
     };
@@ -130,169 +124,94 @@ mod tests {
     use agent_filetree::theme::{GlyphSet, Toggles};
     use ratatui::style::Color;
 
-    use super::{glyph, tip};
-    use crate::app::Toggle;
+    use super::{glyph, hint};
+    use crate::app::{App, Toggle};
     use crate::test_fs;
-    use crate::ui::tests::{app_with_config, app_with_glyphs, press, render_sized};
+    use crate::ui::tests::{app_with_config, app_with_glyphs, press};
 
-    #[test]
-    fn a_tip_says_what_a_click_does_now_and_its_keys() {
-        for (keys, toggle, expected) in [
-            ("", Toggle::Sort, "sort: name → git (og)"),
-            ("og", Toggle::Sort, "sort: git → modified (om)"),
-            ("om", Toggle::Sort, "sort: modified → name (on)"),
-            ("zM", Toggle::Folds, "expand every folder (zR)"),
-            ("", Toggle::Folds, "collapse every folder (zM)"),
-            (
-                "",
-                Toggle::AutoCollapse,
-                "close folders the agent opened (zA)",
-            ),
-            (
-                "zA",
-                Toggle::AutoCollapse,
-                "keep folders the agent opened (zA)",
-            ),
-            ("P", Toggle::Preview, "hide the preview (P)"),
-            ("", Toggle::Preview, "show the preview (P)"),
-            ("", Toggle::Feed, "hide the feed (F)"),
-            ("F", Toggle::Feed, "show the feed (F)"),
-            ("", Toggle::Details, "hide size, lines and modified (I)"),
-            ("I", Toggle::Details, "show size, lines and modified (I)"),
-        ] {
-            let mut app = app_with_glyphs(test_fs::fixture(), GlyphSet::Plain, "");
-            press(&mut app, keys);
-
-            assert_eq!(tip(&app, toggle), expected, "{toggle:?} after {keys:?}");
+    fn set_details(app: &mut App, shown: bool) {
+        if app.are_details_shown() != shown {
+            press(app, "I");
         }
     }
 
     #[test]
-    fn a_tip_shows_rebound_keys_and_none_when_unbound() {
-        let app = app_with_config(
-            test_fs::fixture(),
-            "[keymap]\nsort_by_git_status = [\"og\", \"gs\"]\ntoggle_feed = []\n",
-        );
-
-        assert_eq!(tip(&app, Toggle::Sort), "sort: name -> git (og gs)");
-        assert_eq!(tip(&app, Toggle::Feed), "hide the feed");
-    }
-
-    #[test]
     fn the_details_toggle_follows_the_columns_the_config_allows() {
-        const NOTHING: &str = "nothing to show: tree.columns lists no details (I)";
-        // (columns, each state's tip and glyph colour: at the start, then after `I`)
-        let cases = [
+        const ON: Color = Color::Reset;
+        const OFF: Color = Color::DarkGray;
+        for (columns, is_shown, expected_hint, expected_colour) in [
             (
                 r#"["size", "lines", "modified", "git"]"#,
-                [
-                    ("hide size, lines and modified (I)", Color::Reset),
-                    ("show size, lines and modified (I)", Color::DarkGray),
-                ],
+                true,
+                "hide size, lines and modified I",
+                ON,
             ),
             (
-                r#"["lines", "size"]"#,
-                [
-                    ("hide size and lines (I)", Color::Reset),
-                    ("show size and lines (I)", Color::DarkGray),
-                ],
+                r#"["size", "lines", "modified", "git"]"#,
+                false,
+                "show size, lines and modified I",
+                OFF,
             ),
-            (
-                r#"["git", "modified"]"#,
-                [
-                    ("hide modified (I)", Color::Reset),
-                    ("show modified (I)", Color::DarkGray),
-                ],
-            ),
-            (
-                r#"["git"]"#,
-                [(NOTHING, Color::DarkGray), (NOTHING, Color::DarkGray)],
-            ),
-        ];
+            (r#"["lines", "size"]"#, true, "hide size and lines I", ON),
+            (r#"["git", "modified"]"#, false, "show modified I", OFF),
+            (r#"["git"]"#, false, "tree.columns has no details I", OFF),
+        ] {
+            let config = format!("[tree]\ncolumns = {columns}\n");
+            let mut app = app_with_config(test_fs::fixture(), &config);
+            set_details(&mut app, is_shown);
 
-        for (columns, states) in cases {
-            let mut app = app_with_config(
-                test_fs::fixture(),
-                &format!("[tree]\ncolumns = {columns}\n"),
-            );
-
-            for (keys, (expected_tip, expected_colour)) in ["", "I"].into_iter().zip(states) {
-                press(&mut app, keys);
-
-                let glyph = glyph(&app, Toggle::Details);
-                assert_eq!(
-                    (
-                        tip(&app, Toggle::Details).as_str(),
-                        glyph.style.fg.unwrap_or_default()
-                    ),
-                    (expected_tip, expected_colour),
-                    "{columns} after {keys:?}"
-                );
-            }
+            let colour = glyph(&app, Toggle::Details).style.fg.unwrap_or_default();
+            assert_eq!(hint(&app, Toggle::Details, 40).to_string(), expected_hint);
+            assert_eq!(colour, expected_colour, "{expected_hint}");
         }
     }
 
     #[test]
     fn each_state_draws_its_own_glyph_in_every_set() {
-        /// Each toggle's glyph, and whether it is muted.
-        type Expected = fn(&Toggles) -> [(&'static str, bool); 6];
-        let cases: [(&str, Expected); 3] = [
-            ("", |t| {
+        type Expected = fn(&Toggles) -> [&'static str; 5];
+        let cases: [(&str, bool, Expected); 3] = [
+            ("", true, |t| {
                 [
-                    (t.sort_name, false),
-                    (t.collapse_all, false),
-                    (t.auto_collapse.off, true),
-                    (t.preview.off, true),
-                    (t.feed.on, false),
-                    (t.details.on, false),
+                    t.sort_name,
+                    t.collapse_all,
+                    t.auto_collapse.off,
+                    t.preview.off,
+                    t.details.on,
                 ]
             }),
-            ("ogzMzAPFI", |t| {
+            ("ogzMzAP", false, |t| {
                 [
-                    (t.sort_git, false),
-                    (t.expand_all, false),
-                    (t.auto_collapse.on, false),
-                    (t.preview.on, false),
-                    (t.feed.off, true),
-                    (t.details.off, true),
+                    t.sort_git,
+                    t.expand_all,
+                    t.auto_collapse.on,
+                    t.preview.on,
+                    t.details.off,
                 ]
             }),
-            ("om", |t| {
+            ("om", true, |t| {
                 [
-                    (t.sort_modified, false),
-                    (t.collapse_all, false),
-                    (t.auto_collapse.off, true),
-                    (t.preview.off, true),
-                    (t.feed.on, false),
-                    (t.details.on, false),
+                    t.sort_modified,
+                    t.collapse_all,
+                    t.auto_collapse.off,
+                    t.preview.off,
+                    t.details.on,
                 ]
             }),
         ];
 
         for set in [GlyphSet::Nerd, GlyphSet::Plain, GlyphSet::Text] {
-            for (keys, expected_glyphs) in cases {
+            for (keys, details, expected) in cases {
                 let mut app = app_with_glyphs(test_fs::fixture(), set, "");
                 press(&mut app, keys);
+                set_details(&mut app, details);
 
-                let terminal = render_sized(&mut app, 84, 12);
+                let drawn = Toggle::ALL.map(|toggle| glyph(&app, toggle).content.into_owned());
 
-                // The name's 14 cells and 2 blank ones come first.
-                let drawn: Vec<(&str, Color)> = terminal.backend().buffer().content()[16..28]
-                    .iter()
-                    .map(|cell| (cell.symbol(), cell.fg))
-                    .collect();
-                let expected: Vec<(&str, Color)> = expected_glyphs(&set.glyphs().toggles)
-                    .into_iter()
-                    .flat_map(|(glyph, is_muted)| {
-                        let colour = if is_muted {
-                            Color::DarkGray
-                        } else {
-                            Color::Reset
-                        };
-                        [(glyph, colour), (" ", Color::Reset)]
-                    })
-                    .collect();
-                assert_eq!(drawn, expected, "{set:?} after {keys:?}");
+                assert_eq!(
+                    drawn,
+                    expected(&set.glyphs().toggles),
+                    "{set:?} after {keys:?}"
+                );
             }
         }
     }

@@ -9,7 +9,6 @@ use super::{App, Flow, Notice};
 const TOGGLE_DOTFILES: Action = Action {
     name: "toggle_dotfiles",
     default_keys: &["H"],
-    group: "Tree",
     description: "show or hide dotfiles",
 };
 /// The key actions this module performs.

@@ -1,0 +1,669 @@
+//! The footer's corner: an icon that opens and closes the activity, and beside it what the agent
+//! is doing, or where the file it works on is.
+
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use agent_filetree::guards::decide::guarded_path;
+use agent_filetree::keymap::Action;
+use agent_filetree::theme::{self, Glyphs, Ground, Ink};
+use agent_filetree_core::{Agent, FeedLine, Outcome};
+use ratatui::Frame;
+use ratatui::layout::Rect;
+use ratatui::style::Style;
+use ratatui::text::{Line, Span};
+
+use super::command::CommandName;
+use super::{feed, ground, help, join, pointer, printable, saturate};
+use crate::app::{AgentState, App, GO_TO_AGENT_FILE, TOGGLE_FEED, Target};
+
+/// The blank cells between the words and the icon.
+const GAP: u16 = 2;
+
+/// Draws the corner at the right end of `area`, in its longest words that fit, or what a click
+/// does while the pointer is on it. Its target covers whichever of the two is wider, so it stays
+/// under a resting pointer, or only the icon beside words with a click of their own; a palette
+/// takes the clicks on both, and the keys sheet the words' place.
+pub(super) fn draw(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
+    if area.is_empty() {
+        return;
+    }
+    let room = area.width - 1;
+    let words_room = room.saturating_sub(GAP);
+    let Corner {
+        forms,
+        words_action,
+        icon,
+    } = Corner::of(app, words_room, now);
+    let forms = help::footer(app).map_or(forms, |line| vec![line]);
+
+    let words = longest(forms, words_room);
+    let words_width = match saturate(words.width()) {
+        0 => 0,
+        width => width + GAP,
+    };
+    let hint = longest(hints(app), room);
+    if !app.is_palette_open() {
+        let width = if let Some(action) = words_action {
+            let words_cells = Rect {
+                width: saturate(words.width()),
+                ..right_end(area, 1 + words_width)
+            };
+            app.place_target(words_cells, Target::Key(action));
+            1
+        } else {
+            1 + words_width.max(saturate(hint.width()))
+        };
+        app.place_target(right_end(area, width), Target::Corner);
+    }
+
+    if app.is_hovered(Target::Corner) {
+        let cells = right_end(area, 1 + saturate(hint.width()));
+        let icons = &app.glyphs().corner;
+        let mut hint = hint;
+        hint.push_span(Span::raw(if app.is_feed_shown() {
+            icons.open
+        } else {
+            icons.closed
+        }));
+        frame.render_widget(hint, cells);
+        ground::lay(frame.buffer_mut(), cells, &app.shades(), Ground::Band);
+    } else {
+        frame.render_widget(words, right_end(area, 1 + words_width));
+        frame.render_widget(icon, right_end(area, 1));
+    }
+}
+
+/// The last `width` cells of `area`.
+fn right_end(area: Rect, width: u16) -> Rect {
+    let width = width.min(area.width);
+    Rect {
+        x: area.right() - width,
+        width,
+        ..area
+    }
+}
+
+/// The first of `forms`, longest first, that fits `room`; blank when none does.
+fn longest(forms: Vec<Line<'static>>, room: u16) -> Line<'static> {
+    forms
+        .into_iter()
+        .find(|form| form.width() <= usize::from(room))
+        .unwrap_or_default()
+}
+
+/// What a click on the corner does and its key, ending in the blank before the icon.
+fn hints(app: &App) -> Vec<Line<'static>> {
+    let effect = if app.is_feed_shown() { "hide" } else { "show" };
+    let words = [format!(" {effect} activity "), " activity ".to_owned()];
+    let key = app
+        .keymap()
+        .keys(&TOGGLE_FEED)
+        .first()
+        .map(|key| format!("{key} "));
+    let quiet = Style::new().fg(app.shades().ink(Ink::Quiet));
+
+    let mut hints: Vec<Line> = words
+        .into_iter()
+        .map(|words| {
+            let mut hint = Line::raw(words);
+            hint.extend(key.clone().map(|key| Span::styled(key, quiet)));
+            hint
+        })
+        .collect();
+    hints.extend(key.map(|key| Line::styled(format!(" {key}"), quiet)));
+
+    hints
+}
+
+/// What the corner says at rest.
+#[derive(Debug)]
+struct Corner {
+    /// Its words, from their longest form to their shortest.
+    forms: Vec<Line<'static>>,
+    /// What a click on the words does, when that is not what the icon's does.
+    words_action: Option<&'static Action>,
+    icon: Span<'static>,
+}
+
+impl Corner {
+    /// The corner at `now`, whose words have `room` cells.
+    fn of(app: &App, room: u16, now: SystemTime) -> Self {
+        let glyphs = app.glyphs();
+        let quiet = Style::new().fg(app.shades().ink(Ink::Quiet));
+        let wording = Wording { glyphs, quiet };
+        let icons = &glyphs.corner;
+        if app.is_feed_shown() {
+            return Self {
+                forms: Vec::new(),
+                words_action: None,
+                icon: Span::raw(icons.open),
+            };
+        }
+
+        let agents = app
+            .shown_family()
+            .map_or(0, |family| feed::active_agents(&family.feed, now));
+        let busy = Style::new().fg(theme::WORKING);
+        let state = app.agent_state(now);
+        let pointer = match state {
+            AgentState::Waiting(_)
+            | AgentState::Exited(_)
+            | AgentState::ServiceDown
+            | AgentState::Reconnecting
+            | AgentState::Guarded(_) => None,
+            AgentState::Running(_)
+            | AgentState::Working
+            | AgentState::Stopped(_)
+            | AgentState::Ready { .. }
+            | AgentState::Idle => pointer::line(app, usize::from(room), now),
+        };
+        let (forms, icon) = match state {
+            AgentState::Waiting(agent) => (
+                wording.plain([format!("waiting for {}", name(agent)), "waiting".to_owned()]),
+                Span::styled(icons.away, quiet),
+            ),
+            AgentState::Exited(agent) => (
+                wording.plain([format!("{} has exited", name(agent)), "exited".to_owned()]),
+                Span::styled(icons.away, quiet),
+            ),
+            AgentState::ServiceDown => (
+                wording.plain(["OpenCode isn't running", "not running"]),
+                Span::styled(icons.away, quiet),
+            ),
+            AgentState::Reconnecting => (
+                wording.plain(["reconnecting to OpenCode", "reconnecting"]),
+                Span::styled(icons.away, quiet),
+            ),
+            AgentState::Guarded(line) => (
+                wording.trouble(line),
+                Span::styled(glyphs.denied, theme::ERROR),
+            ),
+            AgentState::Running(line) => (
+                wording.running(line, agents, now),
+                Span::styled(icons.working, busy),
+            ),
+            AgentState::Working => (
+                wording.plain(feed::agent_count(agents)),
+                Span::styled(icons.working, busy),
+            ),
+            AgentState::Stopped(line) => (
+                wording.trouble(line),
+                Span::styled(glyphs.failed, theme::ERROR),
+            ),
+            AgentState::Ready { agent, untested } => (
+                match untested {
+                    Some(version) => wording.plain([
+                        format!(
+                            "{} {} untested",
+                            name(agent),
+                            printable(OsStr::new(version))
+                        ),
+                        "untested".to_owned(),
+                    ]),
+                    None => wording.plain([name(agent)]),
+                },
+                Span::styled(icons.closed, quiet),
+            ),
+            AgentState::Idle => (Vec::new(), Span::styled(icons.closed, quiet)),
+        };
+
+        Self {
+            words_action: pointer.is_some().then_some(&GO_TO_AGENT_FILE),
+            forms: pointer.map_or(forms, |line| vec![line]),
+            icon,
+        }
+    }
+}
+
+/// How the corner puts words together.
+#[derive(Debug, Clone, Copy)]
+struct Wording<'a> {
+    glyphs: &'a Glyphs,
+    quiet: Style,
+}
+
+impl Wording<'_> {
+    fn plain(self, forms: impl IntoIterator<Item = impl Into<String>>) -> Vec<Line<'static>> {
+        forms
+            .into_iter()
+            .map(|form| Line::from(Span::styled(form.into(), self.quiet)))
+            .collect()
+    }
+
+    /// `cargo test · 9s · 2 agents`: the program is named even where the agents have no room.
+    fn running(self, line: &FeedLine, agents: usize, now: SystemTime) -> Vec<Line<'static>> {
+        let names = subjects(line);
+        let time = feed::elapsed(line.started_at, now);
+        let agents = feed::agent_count(agents);
+
+        let with_agents = agents
+            .iter()
+            .flat_map(|agents| names.iter().map(move |name| (name, Some(agents))));
+        with_agents
+            .chain(names.iter().map(|name| (name, None)))
+            .map(|(name, agents)| {
+                let facts = [Some(name), Some(&time), agents].into_iter().flatten();
+                join(
+                    facts.map(|fact| Span::styled(fact.clone(), self.quiet)),
+                    self.glyphs,
+                    self.quiet,
+                )
+            })
+            .collect()
+    }
+
+    /// `cargo test · exit 101`, down to what went wrong alone.
+    fn trouble(self, line: &FeedLine) -> Vec<Line<'static>> {
+        let word = Span::styled(
+            feed::trouble(&line.outcome).unwrap_or_default(),
+            theme::ERROR,
+        );
+        let mut forms: Vec<Line> = subjects(line)
+            .into_iter()
+            .map(|subject| {
+                let subject = Span::styled(subject, self.quiet);
+                join([subject, word.clone()], self.glyphs, self.quiet)
+            })
+            .collect();
+        forms.push(Line::from(word));
+
+        forms
+    }
+}
+
+/// What `line`'s call was about, from its longest form to its shortest: its command, else its
+/// file's name.
+fn subjects(line: &FeedLine) -> Vec<String> {
+    if let Some(command) = CommandName::all(&line.commands).first() {
+        return command.forms();
+    }
+
+    let guarded = match &line.outcome {
+        Outcome::Denied { reason } => reason.as_deref().and_then(guarded_path).map(Path::new),
+        _ => None,
+    };
+    line.paths
+        .first()
+        .map(PathBuf::as_path)
+        .or(guarded)
+        .and_then(Path::file_name)
+        .map(printable)
+        .into_iter()
+        .collect()
+}
+
+fn name(agent: Agent) -> &'static str {
+    match agent {
+        Agent::Opencode => "OpenCode",
+        Agent::ClaudeCode => "Claude Code",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::time::Duration;
+
+    use agent_filetree::follow::{ConnectionState, Followed};
+    use agent_filetree::opencode::TESTED_VERSION;
+    use agent_filetree::theme::{GlyphSet, Ink};
+    use agent_filetree_core::{Activity, Agent, Kind, Phase};
+    use crossterm::event::MouseEventKind;
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    use ratatui::style::{Color, Modifier};
+
+    use crate::app::mouse::tests::click_at;
+    use crate::app::{App, AppEvent, Flow, flow_for_event};
+    use crate::test_fs::{self, NOW_MS};
+    use crate::ui::draw;
+    use crate::ui::tests::{
+        app_with_config, app_with_glyphs, mouse_at, press, row_text, typed, van_helsing_shades,
+    };
+
+    fn follow(app: &mut App, followed: Followed) {
+        flow_for_event(app, AppEvent::Followed(followed), &test_fs::fixture_fs());
+    }
+
+    /// An app that follows a session after `calls`.
+    fn after(calls: impl IntoIterator<Item = Activity>) -> App {
+        let mut app = typed("");
+        follow(&mut app, test_fs::shows("ses_a", test_fs::ROOT));
+        for call in calls {
+            follow(&mut app, Followed::Activity(vec![call]));
+        }
+        app
+    }
+
+    /// A shell call at `NOW_MS` that runs `command`.
+    fn command(command: &str, phase: Phase) -> Activity {
+        Activity {
+            commands: vec![command.into()],
+            at: NOW_MS,
+            ..test_fs::activity("1", Kind::Shell, phase)
+        }
+    }
+
+    /// `app` drawn `width` columns wide, `secs` after `NOW_MS`.
+    fn drawn(app: &mut App, width: u16, secs: u64) -> Terminal<TestBackend> {
+        let mut terminal = Terminal::new(TestBackend::new(width, 12)).unwrap();
+        let now = test_fs::now() + Duration::from_secs(secs);
+        terminal.draw(|frame| draw(frame, app, now)).unwrap();
+        terminal
+    }
+
+    fn footer(app: &mut App, width: u16, secs: u64) -> String {
+        row_text(&drawn(app, width, secs), 11)
+    }
+
+    /// What the footer says between its help key and its last column, and the icon there.
+    fn words(app: &mut App, width: u16, secs: u64) -> (String, String) {
+        let row = footer(app, width, secs);
+        let row = row.trim_start_matches('?').trim_start();
+        let icon = row.len() - 1;
+        (row[..icon].trim_end().to_owned(), row[icon..].to_owned())
+    }
+
+    #[test]
+    fn a_long_command_shows_as_much_of_its_name_as_fits_and_its_time() {
+        let mut call = command(
+            "cargo nextest run --workspace --all-features",
+            Phase::Started,
+        );
+        call.commands.insert(0, "cd /w".into());
+        let mut app = after([call]);
+        for (width, expected) in [
+            (55, "cargo nextest run --workspace --all-features - 14s"),
+            (54, "cargo nextest run --workspace - 14s"),
+            (39, "cargo nextest run - 14s"),
+            (28, "cargo nextest run - 14s"),
+            (27, "cargo nextest - 14s"),
+            (16, "cargo - 14s"),
+            (15, ""),
+            (1, ""),
+        ] {
+            let expected = (expected.to_owned(), "*".to_owned());
+
+            assert_eq!(words(&mut app, width, 14), expected, "{width}");
+        }
+        assert_eq!(footer(&mut app, 28, 14), "? cargo nextest run - 14s  *");
+        assert_eq!(footer(&mut app, 28, 61), "?  cargo nextest run - 1m  *");
+    }
+
+    #[test]
+    fn a_working_agent_shows_its_icon_alone() {
+        let mut app = after([command("cargo test", Phase::Started)]);
+
+        assert_eq!(words(&mut app, 34, 1), (String::new(), "*".to_owned()));
+    }
+
+    #[test]
+    fn the_agents_active_with_it_are_counted_nearest_the_icon() {
+        let by = |id: &str, agent: &str| Activity {
+            agent_id: Some(agent.into()),
+            session_id: format!("ses_a/{agent}"),
+            at: NOW_MS,
+            ..test_fs::activity(id, Kind::Read, Phase::Succeeded)
+        };
+        let mut one = after([by("2", "x")]);
+        let mut two = after([
+            command("cargo nextest run", Phase::Started),
+            by("2", "x"),
+            by("3", "y"),
+        ]);
+
+        assert_eq!(words(&mut one, 34, 1).0, "1 agent");
+        for (width, expected) in [
+            (38, "cargo nextest run - 9s - 2 agents"),
+            (37, "cargo nextest - 9s - 2 agents"),
+            (28, "cargo - 9s - 2 agents"),
+            (25, "cargo nextest - 9s"),
+        ] {
+            assert_eq!(words(&mut two, width, 9).0, expected, "{width}");
+        }
+    }
+
+    #[test]
+    fn trouble_shows_what_it_struck_and_keeps_its_own_word_longest() {
+        let mut denial = Activity {
+            paths: vec![Path::new(test_fs::ROOT).join("api/Cargo.lock")],
+            reason: Some("api/Cargo.lock is guarded".into()),
+            at: NOW_MS,
+            ..test_fs::activity("1", Kind::Write, Phase::Denied)
+        };
+        let mut guarded = after([denial.clone()]);
+        assert_eq!(words(&mut guarded, 34, 20).0, "Cargo.lock - guarded");
+        assert_eq!(words(&mut guarded, 24, 20).0, "guarded");
+        denial.paths.clear();
+        assert_eq!(
+            words(&mut after([denial]), 34, 20).0,
+            "Cargo.lock - guarded"
+        );
+
+        let failed = |error: Option<&str>| {
+            let mut call = command("cargo test -p orbit --locked", Phase::Failed);
+            call.error = error.map(Into::into);
+            after([call])
+        };
+        for (error, wide, narrow) in [
+            (Some("exit code 101"), "cargo test - exit 101", "exit 101"),
+            (
+                Some("No such file or directory"),
+                "cargo test - No such file or",
+                "",
+            ),
+            (None, "cargo test -p orbit - failed", "failed"),
+        ] {
+            let mut app = failed(error);
+
+            assert_eq!(words(&mut app, 34, 20), (wide.to_owned(), "x".to_owned()));
+            assert_eq!(words(&mut app, 15, 20).0, narrow);
+        }
+    }
+
+    #[test]
+    fn the_corner_says_who_is_followed_or_why_no_one_is() {
+        let connected = |version: &str| {
+            Followed::Connection(ConnectionState::Connected {
+                version: version.into(),
+            })
+        };
+        for (event, wide, narrow, icon) in [
+            (
+                Followed::Connection(ConnectionState::Tailing),
+                "Claude Code",
+                "",
+                "^",
+            ),
+            (connected(TESTED_VERSION), "OpenCode", "OpenCode", "^"),
+            (
+                connected("0.0.1"),
+                "OpenCode 0.0.1 untested",
+                "untested",
+                "^",
+            ),
+            (
+                Followed::Connection(ConnectionState::NoService),
+                "OpenCode isn't running",
+                "",
+                "-",
+            ),
+            (
+                Followed::Connection(ConnectionState::Reconnecting),
+                "reconnecting to OpenCode",
+                "",
+                "-",
+            ),
+            (
+                Followed::Exited(Agent::ClaudeCode),
+                "Claude Code has exited",
+                "exited",
+                "-",
+            ),
+        ] {
+            let mut app = after([]);
+            follow(&mut app, event);
+
+            let icon = icon.to_owned();
+            assert_eq!(words(&mut app, 34, 0), (wide.to_owned(), icon.clone()));
+            assert_eq!(words(&mut app, 15, 0), (narrow.to_owned(), icon));
+        }
+    }
+
+    #[test]
+    fn the_words_are_quiet_and_only_trouble_and_work_are_coloured() {
+        let quiet = van_helsing_shades().ink(Ink::Quiet);
+        let mut failed = command("cargo test", Phase::Failed);
+        failed.error = Some("exit code 101".into());
+        for (call, secs, spans) in [
+            (
+                command("cargo test", Phase::Started),
+                14,
+                [("cargo test - 14s", quiet), ("*", Color::Cyan)],
+            ),
+            (failed, 20, [("exit 101", Color::Red), ("x", Color::Red)]),
+        ] {
+            let mut app = after([call]);
+            app.set_shades(van_helsing_shades());
+
+            let terminal = drawn(&mut app, 34, secs);
+
+            let row = row_text(&terminal, 11);
+            for (text, colour) in spans {
+                let start = u16::try_from(row.find(text).unwrap()).unwrap();
+                let cells = start..start + u16::try_from(text.len()).unwrap();
+                for x in cells {
+                    let cell = &terminal.backend().buffer()[(x, 11)];
+                    assert_eq!(cell.fg, colour, "{text} at {x}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_open_feed_has_the_words_place() {
+        let mut app = after([command("cargo test", Phase::Started)]);
+        press(&mut app, "A");
+
+        assert_eq!(footer(&mut app, 34, 14), format!("?{}v", " ".repeat(32)));
+    }
+
+    #[test]
+    fn under_the_pointer_the_corner_says_what_a_click_does() {
+        let mut app = after([command("cargo nextest run", Phase::Started)]);
+        let resting = footer(&mut app, 34, 14);
+
+        // Anywhere from the words to the icon.
+        for column in [8, 20, 32, 33] {
+            let flow = mouse_at(&mut app, MouseEventKind::Moved, column, 11);
+            let hovered = footer(&mut app, 34, 14);
+
+            assert_eq!(flow, Flow::Redraw, "{column}");
+            assert_eq!(hovered, format!("?{} show activity A ^", " ".repeat(15)));
+            assert_eq!(
+                footer(&mut app, 34, 14),
+                hovered,
+                "a second frame at {column}"
+            );
+            mouse_at(&mut app, MouseEventKind::Moved, 4, 5);
+        }
+
+        mouse_at(&mut app, MouseEventKind::Moved, 3, 11);
+        assert_eq!(footer(&mut app, 34, 14), resting);
+    }
+
+    #[test]
+    fn a_click_on_the_corner_opens_and_closes_the_feed() {
+        let mut app = after([]);
+        for is_shown in [true, false] {
+            drawn(&mut app, 34, 0);
+
+            assert_eq!(click_at(&mut app, (33, 11), 0), Flow::Redraw);
+
+            assert_eq!(app.is_feed_shown(), is_shown);
+            assert!(!app.is_feed_active());
+        }
+    }
+
+    #[test]
+    fn the_hovered_corner_is_bold_on_the_band() {
+        let mut app = after([]);
+        app.set_shades(van_helsing_shades());
+        drawn(&mut app, 34, 0);
+        mouse_at(&mut app, MouseEventKind::Moved, 33, 11);
+
+        let terminal = drawn(&mut app, 34, 0);
+
+        let on_band = |x: u16| {
+            let cell = &terminal.backend().buffer()[(x, 11)];
+            (
+                cell.bg == Color::Rgb(0x23, 0x24, 0x26),
+                cell.modifier.contains(Modifier::BOLD),
+            )
+        };
+        assert_eq!(on_band(15), (false, false));
+        assert_eq!(on_band(16), (true, true), "the blank before the words");
+        assert_eq!(on_band(33), (true, true), "the icon");
+    }
+
+    #[test]
+    fn a_corner_whose_key_is_unbound_names_none() {
+        let config = "[keymap]\ntoggle_feed = []\n";
+        let mut app = app_with_config(test_fs::fixture(), config);
+        footer(&mut app, 34, 0);
+        mouse_at(&mut app, MouseEventKind::Moved, 33, 11);
+
+        assert!(footer(&mut app, 34, 0).ends_with("  show activity ^"));
+    }
+
+    #[test]
+    fn draws_the_icon_of_every_state_in_every_glyph_set() {
+        let failed = command("cargo test", Phase::Failed);
+        let denied = Activity {
+            reason: Some("a is guarded".into()),
+            at: NOW_MS,
+            ..test_fs::activity("1", Kind::Write, Phase::Denied)
+        };
+        for (set, expected) in [
+            (
+                GlyphSet::Nerd,
+                [
+                    "\u{ebf2}", "\u{ec01}", "\u{eb31}", "\u{ead0}", "\u{f05e}", "\u{ea87}",
+                ],
+            ),
+            (GlyphSet::Plain, ["▾", "▴", "•", "○", "⊘", "✗"]),
+            (GlyphSet::Text, ["v", "^", "*", "-", "!", "x"]),
+        ] {
+            let app = |events: Vec<Followed>, keys: &str| {
+                let mut app = app_with_glyphs(test_fs::fixture(), set, "");
+                follow(&mut app, test_fs::shows("ses_a", test_fs::ROOT));
+                for event in events {
+                    follow(&mut app, event);
+                }
+                press(&mut app, keys);
+                app
+            };
+            let call = |call: &Activity| Followed::Activity(vec![call.clone()]);
+            let states = vec![
+                app(vec![], "A"),
+                app(vec![], ""),
+                app(vec![call(&command("a", Phase::Started))], ""),
+                app(vec![Followed::Connection(ConnectionState::NoService)], ""),
+                app(vec![call(&denied)], ""),
+                app(vec![call(&failed)], ""),
+            ];
+
+            let icons: Vec<String> = states
+                .into_iter()
+                .map(|mut app| {
+                    let terminal = drawn(&mut app, 34, 20);
+                    terminal.backend().buffer()[(33, 11)].symbol().to_owned()
+                })
+                .collect();
+
+            assert_eq!(icons, expected);
+        }
+    }
+}

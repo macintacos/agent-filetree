@@ -38,12 +38,13 @@ its key under `[keymap]`.
 | `zi` | jump to a recent folder | `jump` |
 | `go` | jump to a file edited outside | `jump_outside` |
 | `gr` | go to a line the agent named | `references` |
-| `e` | edit in a split below | `edit` |
+| `e` | edit over the window | `edit` |
 | `t` | shell in a split below | `shell` |
 | `gx` | open with the default app | `default_app` |
-| `<Space>` | Quick Look | `quick_look` |
+| `gq` | Quick Look | `quick_look` |
 | `I` | show or hide details: size, lines, age | `toggle_details` |
 | `H` | show or hide dotfiles | `toggle_dotfiles` |
+| `ga` | go to the agent's pane | `go_to_agent` |
 
 ## Folds
 
@@ -68,6 +69,7 @@ its key under `[keymap]`.
 
 | Keys | Does | Action |
 | --- | --- | --- |
+| `<Space>` | show the file across the window, or go back | `look` |
 | `P` | show or hide the preview | `toggle_preview` |
 | `d` | switch the preview between the diff and the file | `toggle_diff` |
 | `<Tab>`, `<C-w>w` | switch tree and preview | `switch_region` |
@@ -95,7 +97,7 @@ its key under `[keymap]`.
 | `y` | copy the relative path | `yank_relative` |
 | `Y` | copy the absolute path | `yank_absolute` |
 | `a` | send to the agent as context | `send_context` |
-| `A` | clear the agent's context | `clear_context` |
+| `gc` | clear the agent's context | `clear_context` |
 | `@` | add the path to the prompt | `insert_path` |
 | `x` | guard or unguard from edits | `toggle_guard` |
 
@@ -103,7 +105,7 @@ its key under `[keymap]`.
 
 | Keys | Does | Action |
 | --- | --- | --- |
-| `F` | show or hide the feed | `toggle_feed` |
+| `A` | show or hide the activity | `toggle_feed` |
 | `<C-w>+` | grow the feed | `feed_taller` |
 | `<C-w>-` | shrink the feed | `feed_shorter` |
 | `<C-w>j` | enter or leave the feed | `enter_feed` |
@@ -145,9 +147,10 @@ nothing, because it names no one file.
 - In a terminal that doesn't report when a pane loses focus, the cursor goes back after 30
   seconds without input.
 
-While the cursor is yours and the agent works on a file off screen, the footer points at
-it, as in `↑ ✎ session.rs  f`. Click it, or press `f`, to go there. When the agent has
-touched no file in the tree, `f` says `no agent file here`.
+While the cursor is yours, the feed is closed and the agent works on a file off screen,
+[the footer's corner](#the-corner) points at it, as in `↑ ✎ session.rs  f`. Click it, or
+press `f`, to go there. When the agent has touched no file in the tree, `f` says
+`no agent file here`.
 
 The agent also waits while a mouse button is down, and for two seconds after the pointer
 moves over the tree.
@@ -189,6 +192,31 @@ The tree stays where it is when:
 - A palette or the search prompt is open, or the feed or the preview has the keys.
 - You sent the prompt more than 10 seconds ago, as when the companion opens later.
 - A subagent got the prompt, because the agent wrote it.
+
+## What a tree row shows
+
+A colour in the tree means the agent did it, except red, which also marks a merge conflict
+and a broken link. Everything else is grey.
+
+- **The icon** is the file's type until the agent touches the file, then the badge of what
+  it did: read, edited, created, deleted, committed or pushed. A folder keeps its chevron.
+- **The name** takes the badge's colour when the agent edited, created or deleted the file
+  in its latest turn. A deleted file keeps a row, struck through. An ignored one is
+  slanted.
+- **The right end** shows the lines added and deleted since the last commit, `conflict`
+  while a merge is stopped there, or git's letter for a changed file whose lines aren't
+  counted. A lock marks a guard, and a check a [mark](#marks). A closed folder shows the
+  sum of its files' counts, and the badge of what the agent did inside: a pencil when it
+  changed files in more than one way.
+- **The row you point at**, with the cursor or the mouse, says one more thing when its
+  right end is empty: `ignored`, `untracked`, or how long ago the agent touched it, else
+  how long ago it changed.
+
+`I` adds the age of every row, its lines from 44 columns and its size from 52. A name too
+long for the pane loses its middle, and what doesn't fit beside a whole name goes, counts
+first. OpenCode doesn't report when a turn ends, so there the latest turn is the whole
+session. A thin line runs beside the rows in the cursor's folder while the companion has
+the keys.
 
 ## The preview
 
@@ -242,6 +270,26 @@ While the preview is the active region, the Move actions move its cursor and scr
 `h` returns to the tree, as `<Tab>` does. Even then, `n`, `N`, and `<CR>` in the `/`
 prompt move the tree cursor, and the preview follows it.
 
+## The look
+
+In a narrow pane a line of code doesn't fit, so `<Space>` lends the preview the whole Rex
+window. The tree keeps its width, its side and its scroll, and the preview fills the rest.
+The keys stay in the tree, so moving the cursor changes the file you see.
+
+- `<Space>`, `<Esc>` or `q` goes back to the panes as they were. So does `P`, which also
+  hides the preview if it showed before.
+- The line under the preview says what the agent in the covered pane is doing, or what it
+  needs from you. `ga` goes to its pane, which ends the look.
+- A click on a key in that line presses it.
+- If you had zoomed the companion's pane yourself, it stays zoomed when you go back.
+- Anything that makes the pane narrow again, such as zooming out in Rex, ends the look.
+
+The preview opens inside the pane instead, as `P` shows it, when:
+
+- The companion isn't running in Rex, or its pane floats.
+- The pane is the only one in its window.
+- The window would leave the preview fewer than 60 columns.
+
 ## Search prompt
 
 `/` opens the name search's prompt in the footer. In it:
@@ -262,15 +310,16 @@ grey `.*` stands for the regex and a grey folder for the folder limit. An option
 on shows as `regex` or `in src/`, in colour. Click either to turn it on or off. In a
 narrow pane the grey ones go first, and the count stays longest.
 
-A click on a row, or a drag, keeps the search and acts on the tree as usual.
+A click on a row or an activity line, or a drag, keeps the search and does what it always
+does.
 
 ## Content search
 
-`g/` opens a palette over everything between the branch row and the footer: a query line,
-then the hits under the name of each file. A hit shows its line number and the line, with
-what matched underlined. When the match is too far right to fit, the line starts later,
-after a `…`. The query line's right end shows the same two options as the `/` prompt, then
-the count, such as `7 in 3 files`. The keys start in the query line. There:
+`g/` opens a palette over everything between the header and the footer: a query line, then
+the hits under the name of each file. A hit shows its line number and the line, with what
+matched underlined. When the match is too far right to fit, the line starts later, after a
+`…`. The query line's right end shows the same two options as the `/` prompt, then the
+count, such as `7 in 3 files`. The keys start in the query line. There:
 
 - Type to edit the query. `q` and `?` are text here. Typing doesn't filter the hits of an
   earlier search.
@@ -299,10 +348,10 @@ As soon as a search starts, its hits have the keys, even while more arrive:
 
 ## The keys sheet
 
-`?` opens the keys sheet over everything between the branch row and the footer. It lists
-every key action in groups, the ones you need most first. Keys that belong together share
-a row, such as `j k` for down and up. The sheet writes `<C-d>` as `^d`, `<Space>` as
-`space` and `<CR>` as `↵`.
+`?` opens the keys sheet over everything between the header and the footer. It lists every
+key action in groups, the ones you need most first. Keys that belong together share a row,
+such as `j k` for down and up. The sheet writes `<C-d>` as `^d`, `<Space>` as `space` and
+`<CR>` as `↵`.
 
 Press a key on the sheet to close it and do what the key does, count included. A few keys
 work on the sheet itself:
@@ -343,9 +392,9 @@ A row that is grey throughout can't run now, so `<CR>` and a click do nothing on
 
 ## Jump picker
 
-The jump picker is a palette over everything between the branch row and the footer: a
-filter line, then one row per place to jump to. A row shows the place's name, then the
-folder it is in, which loses its start when the pane is narrow. Three keys open it:
+The jump picker is a palette over everything between the header and the footer: a filter
+line, then one row per place to jump to. A row shows the place's name, then the folder it
+is in, which loses its start when the pane is narrow. Three keys open it:
 
 - `zi` lists recent folders, with `~` for your home folder.
 - `go` lists the files the agent's edits wrote
@@ -402,14 +451,38 @@ when it is outside the root.
 
 ## The feed
 
-The feed is the list of the agent's recent activity below the tree. It holds the newest
-500 calls, and its title rule shows "older activity not loaded" when the session made more
-or the companion didn't load them all. While the feed holds the keys, after `<C-w>j`:
+The feed is the list of the agent's recent activity below the tree. It starts closed: `A`
+or a click on the icon in [the footer's corner](#the-corner) opens and closes it, and
+[`feed.shown`](config.md#config-keys) starts it open. It takes a third of the rows it
+shares with the tree, 12 at most, until you resize it with `<C-w>+` and `<C-w>-`. It holds
+the newest 500 calls, the newest at the bottom.
+
+Each line is one call. From left to right it shows:
+
+- **What happened**, as a glyph: an edit, a new file, a deletion, a read, a search, a
+  command, a commit, a push, a failure or a denial.
+- **What it happened to**: the file's name, the command, or a commit's subject. `+2` after
+  a name means the call named two more files.
+- **What went wrong**, in red, such as `exit 101`, `guarded` or `denied`. When nothing
+  did, the file's folder, cut from the left to fit, or on a subagent's first line on
+  screen, the subagent's type.
+- **When it started**, or in the working colour, how long it has run so far.
+
+While a subagent's line is on screen, a rail to the left of the lines joins the calls of
+each subagent. A pane under 40 columns has room for one rail, and one under 60 for two, so
+subagents working at the same time share the last one.
+
+The rule above the lines is bare until it has something to say: how many subagents are at
+work, how many edits `O` hides, and, once you scroll to the oldest line,
+`older activity not loaded` when the session made more calls than the feed holds or the
+companion didn't load them all.
+
+While the feed holds the keys, after `<C-w>j`:
 
 - The Move keys move its cursor. While inspect is open, `<C-d>`, `<C-u>`, `<C-e>` and
   `<C-y>` scroll inspect instead.
 - `<Space>` opens inspect, a view of the line's call, and closes it again. Outside the
-  feed, `<Space>` is Quick Look.
+  feed, `<Space>` opens [the look](#the-look).
 - `O` hides the lines of edits that name only files outside the project, or shows them
   again.
 - `l` or `<CR>` reveals the line's first file or folder in the tree. When the tree
@@ -421,17 +494,17 @@ Every other key works as usual.
 
 An outside edit is an edit to a file
 [outside the project](config.md#edits-outside-the-project). Its line shows a glyph before
-the path, whether the edit succeeded, failed, was denied or still runs. The glyph depends
+the name, whether the edit succeeded, failed, was denied or still runs. The glyph depends
 on [`theme.glyphs`](config.md#config-keys): a Nerd Font's external-link icon with `nerd`,
 `↗` with `plain`, or `!` with `text`. `auto` picks `nerd` or `text`. A shell command's
 line never shows it.
 
-While `O` hides lines, the feed's title rule counts them, such as
+While `O` hides lines, the rule above the feed counts them, such as
 `2 outside edits hidden`. An edit that also names a file in the project stays on screen.
 The hiding applies to every session until you press `O` again or quit the companion.
 
 [`activity.kinds`](config.md#activity-kinds) picks which kinds of call the feed lists. The
-title rule's count of outside edits leaves out calls of an unlisted kind.
+rule's count of outside edits leaves out calls of an unlisted kind.
 
 Inspect opens where the preview goes, even when the preview is hidden, and follows the
 feed's cursor. It shows the call's tool, its first four paths, its commands, its commit,
@@ -475,37 +548,94 @@ To call a click off, let go somewhere else.
 - A Shift-click extends the marked range to the row, though your terminal may keep
   Shift-click for its own selection.
 - A click on the empty space below the rows clears the marks.
-- The wheel scrolls the tree, the preview or inspect, whichever is under the pointer,
-  three rows a turn. In the tree the cursor stays on its row, even off screen, and the
-  next key that moves it scrolls back to it.
+- A click on [an activity line](#the-feed) moves the feed's cursor there and gives the
+  feed the keys. A second click on it within 500 ms reveals the call's file, as `l` does.
+- A drag of the rule above the activity resizes it, as `<C-w>+` and `<C-w>-` do. The rule
+  brightens under the pointer.
+- The wheel scrolls the tree, the preview, inspect or the activity, whichever is under the
+  pointer, three rows a turn. In the tree the cursor stays on its row, even off screen,
+  and the next key that moves it scrolls back to it. Activity scrolled back stays there as
+  new calls arrive, until you scroll to its newest line again or close it.
 - In the keys sheet, the `g/` palette and the jump picker, a click on a row does what
   `<CR>` does there, and the wheel scrolls the list.
+- A click on the footer's `?` opens the keys sheet, and one on [its corner](#the-corner)
+  opens and closes the activity.
 
 The row under the pointer stays there while files come and go above it. When something
 else moves the rows, the highlight goes until you move the pointer, and a press within 200
 ms still goes to the row that was there.
 
-The title row, the companion's top row, holds six toggles beside the root's name. A click
-on a toggle, or on the blank cell after it, runs its key's action. From left to right:
+### The header
+
+The header is the companion's top row. It shows the project's name, the branch, and at the
+right how the branch stands: `⇡1 ⇣2` for the commits ahead of and behind its upstream, and
+`5 changed` for the files git reports changed. The project's name is the root folder's, or
+in a git worktree the main checkout's. A narrow pane shortens `5 changed` to `±5`, then
+leaves out what is left at the right, then cuts the branch.
+
+Rest the pointer on the header to see five toggles in the branch's place. A click on a
+toggle, or on the blank cell on either side of it, runs its key's action. From left to
+right:
 
 | Toggle | Keys | Its icon shows |
 | --- | --- | --- |
 | Sort | `on`, `og`, `om` | the sort order; a click moves from name to git status to modified, then back to name |
 | Folds | `zM`, `zR` | what a click does: collapse all while a folder shown directly under the root is open, otherwise expand all |
-| Auto-collapse | `zA` | on, or off in dark grey |
-| Preview | `P` | on, or off in dark grey |
-| Feed | `F` | on, or off in dark grey |
-| Details | `I` | on, or off in dark grey; always off, and `I` shows nothing, when [`tree.columns`](config.md#config-keys) lists none of `size`, `lines` and `modified` |
+| Auto-collapse | `zA` | on, or off in a faint grey |
+| Preview | `P` | on, or off in a faint grey |
+| Details | `I` | on, or off in a faint grey; always off, and `I` shows nothing, when [`tree.columns`](config.md#config-keys) lists none of `size`, `lines` and `modified` |
 
-Rest the pointer on a toggle to see a tip in the row under the title row: what a click
-does now, then the keys that do the same, such as `sort: name → git (og)`. The tip takes
-the branch row's place, or covers the row below the title row outside a git repository. A
-click rewords it. It clears when the pointer moves elsewhere in the pane, on any key, and
-when the pane loses focus.
+The row under the header then says what a click on the toggle under the pointer does, and
+its key, such as `sort: name → git og`. Elsewhere on the header it shows what the toggles
+cover: the branch's whole name, how it stands, and the agent's last git command, such as
+`committed 16m ago`.
 
-The toggles and their tips also work while a search prompt or a palette is open, and a
-click leaves it open. To select text in the pane, hold Shift while you drag in most
-terminals, or Option in iTerm2.
+The toggles leave when the pointer moves off the header, on any key, when the pane loses
+focus, and after 3 seconds without a mouse event, because a pointer that leaves the pane
+says nothing. They also work while a search prompt or a palette is open, and a click
+leaves it open.
+
+To select text in the pane, hold Shift while you drag in most terminals, or Option in
+iTerm2.
+
+## The footer
+
+The footer is the companion's last row. From left to right:
+
+- `?`, which opens [the keys sheet](#the-keys-sheet) on a click.
+- How many files are `marked`, `in context`, written `outside` the project and `guarded`,
+  each only when there are any. A narrow pane drops whole counts from the right.
+- The corner.
+
+A message about the key you pressed takes the row up to the corner's icon until your next
+key press, click or wheel turn. It is red when the key could not do what you asked. The
+`/` prompt takes the whole row while you type in it.
+
+### The corner
+
+The icon in the bottom right corner opens and closes the feed, as `A` does. Under the
+pointer it says so. While the feed is closed, the icon and the words before it say what
+the agent is doing:
+
+| When | The corner says |
+| --- | --- |
+| the pane has no Claude Code session to follow yet | `waiting for Claude Code` |
+| the agent's session ended; the tree and the feed stay as they were | `Claude Code has exited` |
+| OpenCode's service is not running | `OpenCode isn't running` |
+| the connection to OpenCode's service broke | `reconnecting to OpenCode` |
+| a guard denied an edit in the agent's current turn | `Cargo.lock · guarded` |
+| the cursor is yours and a call runs on a file off screen; a click on the words, or `f`, [goes there](#following-the-agents-files) | `↑ ✎ session.rs  f` |
+| a command has run for 2 seconds or longer; `2 agents` counts the subagents at work | `cargo nextest run · 14s · 2 agents` |
+| the agent made a call in the last 10 seconds | the icon alone, in cyan |
+| the agent's last call failed | `cargo test · exit 101` |
+| the companion follows the agent, which has made no call yet | `Claude Code` or `OpenCode` |
+| the same, for an OpenCode version the companion was not tested with | `OpenCode 1.2.3 untested` |
+
+- The first row that applies wins, and a narrow pane shortens the words, then leaves them
+  out.
+- While the keys sheet is open, the words say how to run a key instead.
+- Opening the feed settles a denial or a failure: the corner doesn't repeat it once you
+  close the feed.
 
 ## Opening the companion from OpenCode
 

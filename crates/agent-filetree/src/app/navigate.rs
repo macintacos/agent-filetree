@@ -15,79 +15,66 @@ use super::{App, Flow};
 pub(super) const DOWN: Action = Action {
     name: "down",
     default_keys: &["j"],
-    group: "Move",
     description: "move down",
 };
 pub(super) const UP: Action = Action {
     name: "up",
     default_keys: &["k"],
-    group: "Move",
     description: "move up",
 };
 pub(super) const TOP: Action = Action {
     name: "top",
     default_keys: &["gg"],
-    group: "Move",
     description: "go to the first row",
 };
 pub(super) const BOTTOM: Action = Action {
     name: "bottom",
     default_keys: &["G"],
-    group: "Move",
     description: "go to the last row",
 };
 pub(super) const HALF_PAGE_DOWN: Action = Action {
     name: "half_page_down",
     default_keys: &["<C-d>"],
-    group: "Move",
     description: "half a page down",
 };
 pub(super) const HALF_PAGE_UP: Action = Action {
     name: "half_page_up",
     default_keys: &["<C-u>"],
-    group: "Move",
     description: "half a page up",
 };
 const SCROLL_DOWN: Action = Action {
     name: "scroll_down",
     default_keys: &["<C-e>"],
-    group: "Move",
     description: "scroll down",
 };
 const SCROLL_UP: Action = Action {
     name: "scroll_up",
     default_keys: &["<C-y>"],
-    group: "Move",
     description: "scroll up",
 };
 pub(super) const CLOSE_NODE: Action = Action {
     name: "close_node",
     default_keys: &["h"],
-    group: "Tree",
     description: "collapse, or go to parent",
 };
 pub(super) const OPEN: Action = Action {
     name: "open",
     default_keys: &["l", "<CR>"],
-    group: "Tree",
     description: "expand, or preview the file",
 };
 const NAVIGATE_UP: Action = Action {
     name: "navigate_up",
     default_keys: &["-"],
-    group: "Tree",
     description: "root one folder up",
 };
 const NEXT_SIBLING: Action = Action {
     name: "next_sibling",
     default_keys: &["}"],
-    group: "Move",
     description: "next row at this level",
 };
 const PREV_SIBLING: Action = Action {
     name: "prev_sibling",
     default_keys: &["{"],
-    group: "Move",
     description: "previous row at this level",
 };
 /// The key actions this module performs.

@@ -16,7 +16,6 @@ use super::{App, Flow, Notice, RepoView};
 const FOLLOW_AGENT: Action = Action {
     name: "follow_agent",
     default_keys: &["_"],
-    group: "Tree",
     description: "follow the agent's directory, or stop",
 };
 /// The key actions this module performs.
@@ -205,7 +204,7 @@ impl App {
     }
 
     /// Roots the tree at the agent's directory, keeping the open folders, the cursor and, within
-    /// a worktree, the branch row. Returns whether it re-rooted.
+    /// a worktree, the branch. Returns whether it re-rooted.
     fn root_at_agent(&mut self, fs: &impl Fs) -> bool {
         let Some(agent) = &mut self.agent_directory else {
             return false;
@@ -219,7 +218,7 @@ impl App {
 
         self.note_folds();
         let cursor = self.row_path(self.cursor());
-        // The branch row would otherwise go until the git read lands, shifting every row twice.
+        // The header would otherwise lose the branch until the git read lands.
         let branch = self
             .repo
             .as_ref()

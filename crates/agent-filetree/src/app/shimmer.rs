@@ -58,7 +58,6 @@ impl Section for AutoCollapse {
 pub(super) const TOGGLE_AUTO_COLLAPSE: Action = Action {
     name: "toggle_auto_collapse",
     default_keys: &["zA"],
-    group: "Folds",
     description: "toggle auto-collapse",
 };
 /// The key actions this module performs.
@@ -260,6 +259,7 @@ impl App {
     /// named, follows the agent while the cursor is its own, and closes each folder that activity
     /// opened `delay_seconds` after the last call below it ends.
     pub fn advance(&mut self, now: SystemTime, fs: &impl Fs) {
+        self.end_hover(now);
         self.reveal_prompted(now, fs);
         self.follow_agent(now, fs);
         self.collapse_due(now);
@@ -369,7 +369,7 @@ fn is_inside(path: Option<&Path>, folder: &Path) -> bool {
 /// The `touches` under `root`, which sort together.
 pub(super) fn in_root<'a>(
     touches: &'a BTreeMap<PathBuf, Vec<Touch>>,
-    root: &'a Path,
+    root: &Path,
 ) -> impl Iterator<Item = (&'a PathBuf, &'a Vec<Touch>)> {
     touches
         .range::<Path, _>((Bound::Included(root), Bound::Unbounded))
