@@ -36,6 +36,12 @@ Claude Code sessions; Claude Code needs its plugin.
   next move to the pane. On a terminal that doesn't report its colours, or with `NO_COLOR`
   set, the row shows in reverse video.
 - Keeps a jump list of recent folders.
+- Under `gr`, lists each `file:line` the agent names in its replies, and opens the preview
+  at the one you pick.
+- Reveals a file you name with `@` in a prompt, and
+  [puts the tree's cursor on it](docs/keys.md#naming-a-file-in-a-prompt).
+- Counts the files changed while the agent worked, in
+  [OpenCode's own sidebar](docs/keys.md#the-count-in-opencodes-sidebar).
 - Previews the file under the cursor, including inline images.
 - Opens a changed file or folder at its git diff, drawn by your own diff pager, such as
   delta.
@@ -153,8 +159,10 @@ download a plugin.
 ### The reporter
 
 The reporter is an OpenCode TUI plugin, which the OpenCode terminal UI (TUI) loads. It is
-required with OpenCode: it gives you `/filetree`. To register it by hand, add its package
-specifier to `plugins` in your global `cli.json`,
+required with OpenCode: it gives you `/filetree`. It also adds a line to OpenCode's own
+sidebar showing how many files the session has touched
+([what it counts](docs/keys.md#the-count-in-opencodes-sidebar)). To register it by hand,
+add its package specifier to `plugins` in your global `cli.json`,
 `${XDG_CONFIG_HOME:-~/.config}/opencode/cli.json`:
 
 ```json
@@ -211,10 +219,11 @@ to load it.
 
 ### The Claude Code plugin
 
-The Claude Code plugin records each tool call Claude Code makes, and which session each
-Rex pane shows, for the companion to read. A companion started with `--pane` naming a
-Claude Code pane (its `$REX_BLOCK`) follows the session that pane shows. To install it by
-hand, run these inside Claude Code:
+The Claude Code plugin records each tool call Claude Code makes, the files your prompts
+name with `@`, the lines its replies name as `file:line`, and which session each Rex pane
+shows, for the companion to read. A companion started with `--pane` naming a Claude Code
+pane (its `$REX_BLOCK`) follows the session that pane shows. To install it by hand, run
+these inside Claude Code:
 
 ```text
 /plugin marketplace add macintacos/agent-filetree#v<version>
@@ -322,15 +331,21 @@ session the row shows the connection to OpenCode and OpenCode's version, flagged
 while no session is open or its file doesn't exist yet. A run without `--pane` follows
 OpenCode only.
 
-`agent-filetree hook` records Claude Code's tool calls. It reads one Claude Code hook
-payload on stdin and appends what the tool call did to
-`$XDG_STATE_HOME/agent-filetree/claude/<session_id>.jsonl` (`~/.local/state` when
-`XDG_STATE_HOME` is unset). It always exits 0. On a `PreToolUse` call a guard covers, it
-prints Claude Code's permission decision, `deny` for an edit or `ask` for a Bash command;
-otherwise it prints nothing. It also records where each turn ends, on `Stop` and
+`agent-filetree hook` records Claude Code's tool calls, and the files your prompts and its
+replies name. It reads one Claude Code hook payload on stdin and appends what the tool
+call did to `$XDG_STATE_HOME/agent-filetree/claude/<session_id>.jsonl` (`~/.local/state`
+when `XDG_STATE_HOME` is unset). It always exits 0. On a `PreToolUse` call a guard covers,
+it prints Claude Code's permission decision, `deny` for an edit or `ask` for a Bash
+command; otherwise it prints nothing. It also records where each turn ends, on `Stop` and
 `UserPromptSubmit`, so a call Claude Code refused or the user interrupted stops reading as
-running at the end of its turn; it prints nothing for those events. The Claude Code plugin
-registers it; the companion reads them.
+running at the end of its turn; it prints nothing for those events. On `UserPromptSubmit`
+it also records the paths your prompt names with `@` that exist, and nothing else of the
+prompt, so the tree can reveal them
+([Naming a file in a prompt](docs/keys.md#naming-a-file-in-a-prompt)). On `Stop` it also
+records each `file:line` that the turn's final message names in a file that exists, and
+nothing else of the message, so `gr` can list it
+([Lines named in replies](docs/keys.md#lines-named-in-replies)). The Claude Code plugin
+registers the hook; the companion reads what it records.
 
 ## Keys
 
@@ -360,6 +375,7 @@ does, and the action's name, which you use to remap it.
 | `_` | follow the agent's directory, or stop | `follow_agent` |
 | `zi` | jump to a recent folder | `jump` |
 | `go` | jump to a file edited outside | `jump_outside` |
+| `gr` | go to a line the agent named | `references` |
 | `e` | edit in a split below | `edit` |
 | `t` | shell in a split below | `shell` |
 | `gx` | open with the default app | `default_app` |
@@ -487,7 +503,7 @@ position = "below"
 - [`branch_row.upstream`](docs/config.md#config-keys) (default `false`): name the branch's
   upstream, such as `origin/main`, on the branch row.
 - [`palette.spacing`](docs/config.md#config-keys) (default `false`): draw a blank row
-  above and below the filter or query line of the `?`, `g/`, `zi` and `go` palettes.
+  above and below the filter or query line of the `?`, `g/`, `zi`, `go` and `gr` palettes.
 - [`preview.position`](docs/config.md#config-keys) (default `"auto"`): put the preview
   beside the tree or below it.
 - [`preview.diff_groups`](docs/config.md#config-keys) (default `"off"`): list a folder's

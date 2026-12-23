@@ -1,9 +1,11 @@
 //! Maps one Claude Code hook payload to Activity through each event module's handlers, asks
-//! its gates for a permission decision, and appends the Activity, and the turn end a `Stop` or
-//! `UserPromptSubmit` marks, to the session's file as session lines. `turn` is the one event
-//! module outside the `MODULES` and `GATES` tables, because a turn end is not Activity.
+//! its gates for a permission decision, and appends the Activity, the turn end a `Stop` or
+//! `UserPromptSubmit` marks, and the files a prompt or the lines a final message names to the
+//! session's file as session lines. `turn` and `text` are the event modules outside the
+//! `MODULES` and `GATES` tables, because a turn end, a prompt and a reply are not Activity.
 
 mod guard;
+mod text;
 mod tool;
 mod turn;
 
@@ -12,12 +14,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use agent_filetree_core::{Activity, SessionLine};
 use anyhow::Context;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 
 use super::{Opened, SessionId};
 use crate::git_status::GitRunner;
 use crate::guards::decide::{Decision, Effect};
+use crate::mentions::Unlogged;
 
 /// The fields of a Claude Code hook payload the handlers read; the rest are ignored.
 #[derive(Debug, Clone, Deserialize)]
@@ -36,10 +39,27 @@ pub struct Payload {
     pub tool_response: Value,
     /// The failure; `PostToolUseFailure` only.
     pub error: Option<String>,
+    /// What the user sent; `UserPromptSubmit` only. Never record it.
+    #[serde(default, deserialize_with = "text_if_string")]
+    pub prompt: Option<Unlogged>,
+    /// The turn's final message on `Stop`, or an API error on `StopFailure`. Never record it.
+    #[serde(default, deserialize_with = "text_if_string")]
+    pub last_assistant_message: Option<Unlogged>,
     /// Set only on a subagent's calls, which share the root's `session_id`.
     pub agent_id: Option<String>,
     /// Set only on a subagent's calls, which share the root's `session_id`.
     pub agent_type: Option<String>,
+}
+
+/// Reads any value but a string as absent, so one of another shape doesn't fail the payload and
+/// lose its turn end.
+fn text_if_string<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Unlogged>, D::Error> {
+    Ok(match Value::deserialize(deserializer)? {
+        Value::String(text) => Some(text.into()),
+        _ => None,
+    })
 }
 
 /// One event's mapping, registered by the module that owns the event.
@@ -73,7 +93,7 @@ pub struct Env<'a> {
     /// `$HOME`, absolute; expands a Bash word's leading `~/`.
     pub home: Option<&'a Path>,
     /// `$CLAUDE_PROJECT_DIR`, absolute; roots the guards in place of the call's `cwd`, which a
-    /// Bash `cd` moves.
+    /// Bash `cd` moves; a prompt's or a reply's relative paths are looked up here after `cwd`.
     pub project_dir: Option<&'a Path>,
     pub now: SystemTime,
     pub git: GitRunner,
@@ -106,9 +126,10 @@ pub struct Handled {
 const GATES: &[&[Gate]] = &[guard::GATES];
 
 /// Parses `input` as a hook payload, asks its event's gates for a decision, and appends the
-/// Activity (then the gate's, then the turn end a `Stop` or `UserPromptSubmit` marks) to its
-/// session's file under `env.state_home`, pruning stale files on creating one. The decision is
-/// returned even when the append fails.
+/// Activity (then the gate's, then the turn end a `Stop` or `UserPromptSubmit` marks, then the
+/// files a prompt or the lines a final message names) to its session's file under
+/// `env.state_home`, pruning stale files on creating one. The decision is returned even when the
+/// append fails.
 #[must_use]
 pub fn handle(input: &[u8], env: &Env) -> Handled {
     let payload: Payload = match serde_json::from_slice(input).context("reading the hook payload") {
@@ -138,6 +159,7 @@ pub fn handle(input: &[u8], env: &Env) -> Handled {
         .into_iter()
         .map(SessionLine::from)
         .chain(turn::line(&payload, at))
+        .chain(text::line(&payload, env, at))
         .collect();
 
     Handled {

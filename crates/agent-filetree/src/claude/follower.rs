@@ -7,7 +7,7 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use agent_filetree_core::{Activity, Focus, SessionLine};
+use agent_filetree_core::{Activity, Focus, Prompted, Replied, SessionLine};
 use tokio::sync::mpsc::{self, error::SendError};
 use tokio::task::spawn_blocking;
 use tokio::time::MissedTickBehavior;
@@ -40,7 +40,9 @@ type Sent = Result<(), SendError<Followed>>;
 /// Follows the session the Focus names, tailing its session file, until `out` or the Focus
 /// closes. Sends `Target` per Focus, `Connection(Tailing | NoSessionFile)` on change, each
 /// read's Activity sorted by `at`, then one `TurnEnds` holding the turn ends it read, if any,
-/// and `Truncated` after a capped attach. A Focus with no session drops the tail.
+/// one `Prompts` holding the files its prompts named, if any, one `Replies` holding the lines its
+/// replies named, if any, and `Truncated` after a capped attach. A Focus with no session drops
+/// the tail.
 pub async fn follow_session(config: FollowConfig, out: mpsc::Sender<Followed>) {
     Follower {
         config,
@@ -121,6 +123,14 @@ impl Follower {
             let (root, ats) = (root.clone(), read.turn_ends);
             self.out.send(Followed::TurnEnds { root, ats }).await?;
         }
+        if !read.prompts.is_empty() {
+            let (root, prompts) = (root.clone(), read.prompts);
+            self.out.send(Followed::Prompts { root, prompts }).await?;
+        }
+        if !read.replies.is_empty() {
+            let (root, replies) = (root.clone(), read.replies);
+            self.out.send(Followed::Replies { root, replies }).await?;
+        }
         if read.truncated {
             self.out.send(Followed::Truncated(root)).await?;
         }
@@ -169,6 +179,10 @@ struct Gained {
     batch: Vec<Activity>,
     /// Each turn end's `at`, in file order; the attach cap keeps them all.
     turn_ends: Vec<u64>,
+    /// The files each prompt named, in file order; the attach cap keeps them all.
+    prompts: Vec<Prompted>,
+    /// The lines each reply named, in file order; the attach cap keeps them all.
+    replies: Vec<Replied>,
     /// Whether the attach cap dropped any call.
     truncated: bool,
 }
@@ -235,19 +249,14 @@ impl Tail {
         }
         self.offset = chunk.from + chunk.bytes.len() as u64;
 
-        let (mut batch, turn_ends) = split(complete_lines(&mut self.partial, &chunk.bytes));
-        let mut truncated = false;
+        let mut gained = split(complete_lines(&mut self.partial, &chunk.bytes));
         if !self.attached && !chunk.bytes.is_empty() {
             self.attached = true;
-            (batch, truncated) = newest_calls(batch, cap);
+            (gained.batch, gained.truncated) = newest_calls(gained.batch, cap);
         }
-        batch.sort_by_key(|activity| activity.at);
+        gained.batch.sort_by_key(|activity| activity.at);
 
-        Gained {
-            batch,
-            turn_ends,
-            truncated,
-        }
+        gained
     }
 }
 
@@ -305,18 +314,19 @@ fn complete_lines(partial: &mut Vec<u8>, bytes: &[u8]) -> Vec<SessionLine> {
         .collect()
 }
 
-/// `lines` split into their Activity and their turn ends' `at`, each in file order.
-fn split(lines: Vec<SessionLine>) -> (Vec<Activity>, Vec<u64>) {
-    let mut activity = Vec::new();
-    let mut turn_ends = Vec::new();
+/// Session lines sorted by what they record, each kind in file order, before the attach cap.
+fn split(lines: Vec<SessionLine>) -> Gained {
+    let mut gained = Gained::default();
     for line in lines {
         match line {
-            SessionLine::Activity(one) => activity.push(*one),
-            SessionLine::TurnEnded(end) => turn_ends.push(end.at),
+            SessionLine::Activity(one) => gained.batch.push(*one),
+            SessionLine::TurnEnded(end) => gained.turn_ends.push(end.at),
+            SessionLine::Prompted(prompted) => gained.prompts.push(prompted),
+            SessionLine::Replied(replied) => gained.replies.push(replied),
         }
     }
 
-    (activity, turn_ends)
+    gained
 }
 
 /// The lines of the `cap` calls whose first line is newest, in file order, and whether any
@@ -388,7 +398,7 @@ mod tests {
     }
 
     fn activities(lines: Vec<SessionLine>) -> Vec<Activity> {
-        split(lines).0
+        split(lines).batch
     }
 
     fn ids(lines: &[Activity]) -> Vec<&str> {

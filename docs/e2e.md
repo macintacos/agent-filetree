@@ -104,6 +104,11 @@ patch that touches several files draws one feed line, naming one of them.
    Look for: a `created` line, and src/util.rs badged.
 6. Ask for one patch that changes both README.md and src/lib.rs. Look for: one feed line
    naming one of them with `+1`, and both files badged.
+7. In the same OpenCode session, press `ctrl+x`, then `b`, if the sidebar is hidden. Look
+   for: a muted `4 files touched` line in the sidebar, or `2 files touched` if you skipped
+   the patch steps.
+8. Ask the agent to create src/extra.rs with its write tool. Look for: the sidebar's count
+   going up by one.
 
 ## A shell commit and push
 
@@ -165,6 +170,18 @@ command." Look for:
    the tree. Press `<Esc>` to clear the marks, then press `@` on src/main.rs. Look for:
    the prompt reading `can you simplify @src/main.rs`, not sent, and `j` still moving the
    tree's cursor. Clear the prompt before going on.
+5. Collapse `src`, move the cursor to README.md, and move focus back to OpenCode. Leave
+   the companion's keys and mouse alone for five seconds, then send
+   `What does @src/main.rs do?` Look for: `src` open and the cursor on src/main.rs as soon
+   as you send it.
+
+## A line the agent names
+
+1. Ask: "Where is the main function? Answer with its file and line, written as file:line."
+   Then press `gr` in the companion. Look for: a palette whose filter line ends in
+   `named in replies`, listing src/main.rs with the line the agent gave.
+2. Press Enter. Look for: the palette closed, the cursor on src/main.rs, and the preview
+   open at that line. Press `P` to hide the preview.
 
 ## Name and content search
 

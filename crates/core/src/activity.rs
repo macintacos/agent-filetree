@@ -1,8 +1,10 @@
 //! Activity, one phase of one tool call, and Gap, the signal that events between two times may
 //! have been lost or a commit's files could not be read; and `TurnEnded`, the signal that a
 //! session's turn ended, so a call it still ran then is taken as refused or interrupted; and
+//! `Prompted`, the files a prompt named; and `Replied`, the lines a reply named; and
 //! `SessionLine`, one line of a session file.
 
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -150,13 +152,45 @@ pub struct TurnEnded {
     pub at: u64,
 }
 
+/// The files a prompt of the root session named with `@`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Prompted {
+    /// When the user sent it, in epoch milliseconds.
+    #[serde(rename = "promptedAt")]
+    pub at: u64,
+    /// Absolute paths that existed then, in the order the prompt names them.
+    pub paths: Vec<PathBuf>,
+}
+
+/// A line of a file a reply named as `file:line`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Reference {
+    /// Absolute.
+    pub path: PathBuf,
+    /// Counted from 1.
+    pub line: NonZeroUsize,
+}
+
+/// The references in a reply of the root session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Replied {
+    /// When, in epoch milliseconds.
+    #[serde(rename = "repliedAt")]
+    pub at: u64,
+    /// To files that existed then, in the order the reply names them.
+    pub references: Vec<Reference>,
+}
+
 /// One line of a session file. Untagged: a line is a turn end exactly when it carries
-/// `turnEndedAt`, which no Activity has.
+/// `turnEndedAt`, a prompt's files exactly when it carries `promptedAt`, and a reply's
+/// references exactly when it carries `repliedAt`; no Activity has any of them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum SessionLine {
     Activity(Box<Activity>),
     TurnEnded(TurnEnded),
+    Prompted(Prompted),
+    Replied(Replied),
 }
 
 impl From<Activity> for SessionLine {
@@ -168,5 +202,17 @@ impl From<Activity> for SessionLine {
 impl From<TurnEnded> for SessionLine {
     fn from(end: TurnEnded) -> Self {
         Self::TurnEnded(end)
+    }
+}
+
+impl From<Prompted> for SessionLine {
+    fn from(prompted: Prompted) -> Self {
+        Self::Prompted(prompted)
+    }
+}
+
+impl From<Replied> for SessionLine {
+    fn from(replied: Replied) -> Self {
+        Self::Replied(replied)
     }
 }

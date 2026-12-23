@@ -20,12 +20,19 @@ read. _Avoid_: Disconnect, missed events
 **Turn end**: A signal that a session's turn ended, so a call it still ran then is taken
 to have ended. _Avoid_: Turn boundary, stop
 
-**Adapter**: The per-agent code that turns one agent's events into Activity, Gap and Turn
-end for the core. Focus comes from the agent's Reporter instead. _Avoid_: Driver,
-integration, connector
+**Mention**: A file the user named with `@` in a prompt to the root session, which the
+tree reveals and puts its cursor on. _Avoid_: Attachment, reference
 
-**Backfill**: A session family's earlier tool calls, loaded when the companion focuses the
-family and folded before its live Activity. _Avoid_: History, replay
+**Reference**: A line of an existing file that the agent named as `file:line` in a reply
+in the root session, which `gr` lists. _Avoid_: Link, citation, mention
+
+**Adapter**: The per-agent code that turns one agent's events into Activity, Gap and Turn
+end for the core, its prompts into Mentions, and its replies into References. Focus comes
+from the agent's Reporter instead. _Avoid_: Driver, integration, connector
+
+**Backfill**: A session family's earlier tool calls and its root session's earlier
+References, loaded when the companion focuses the family. The calls are folded before its
+live Activity. _Avoid_: History, replay
 
 ### Sessions
 
@@ -44,7 +51,8 @@ when the agent moves. _Avoid_: Working directory, cwd
 **Companion**: The agent-filetree process that draws the tree in its own terminal split
 beside the agent's UI. _Avoid_: Panel, sidebar, app
 
-**Reporter**: The OpenCode TUI plugin that publishes its pane's Focus to the companion.
+**Reporter**: The OpenCode TUI plugin that publishes its pane's Focus to the companion. It
+also opens the companion and shows the session's touched-file count in OpenCode's sidebar.
 _Avoid_: TUI plugin, bridge
 
 **Pane**: One terminal split running an agent's UI, identified by the id its terminal
@@ -59,9 +67,9 @@ starts working. _Avoid_: standalone mode
 URL, version and password, which the companion reads to find it. _Avoid_: Registration
 file, config file
 
-**Session file**: The JSONL file of one Claude Code session's Activity and turn ends, at
-`<state>/agent-filetree/claude/<session_id>.jsonl`, which the hook appends to and the
-Claude Code follower reads. _Avoid_: Session log, activity file
+**Session file**: The JSONL file of one Claude Code session's Activity, turn ends,
+Mentions and References, at `<state>/agent-filetree/claude/<session_id>.jsonl`, which the
+hook appends to and the Claude Code follower reads. _Avoid_: Session log, activity file
 
 **Connection state**: Whether the companion hears the agent: for OpenCode, connected,
 reconnecting or no service; for Claude Code, following the session file, or waiting while
@@ -158,8 +166,8 @@ gitignored files, `.git/`, `node_modules/` and `target/`, and shows blank when t
 can't be listed or after three timed-out tries. A visible file is scanned the same way,
 for its own bytes and lines. _Avoid_: Folder walk, du
 
-**Reveal**: Expanding every folder above a path so its row shows, as activity and search
-do. _Avoid_: Jump, focus (Focus is already a term)
+**Reveal**: Expanding every folder above a path so its row shows, as activity, search and
+Mentions do. _Avoid_: Jump, focus (Focus is already a term)
 
 **Name search**: The `/` prompt's search over every file and folder name under the root,
 folders not yet opened included; `n` and `N` reveal its matches. _Avoid_: Find, filter
@@ -216,8 +224,9 @@ remap it. _Avoid_: Command, shortcut
 
 **Palette**: A list under the branch row with a filter line and a cursor, which runs the
 row it picks. The `?` palette lists every key action, the `g/` palette lists a content
-search's hits, and the jump picker lists recent folders under `zi` or the files of outside
-writes under `go`. _Avoid_: Help overlay, cheat sheet, help screen
+search's hits, and the jump picker lists recent folders under `zi`, the files of outside
+writes under `go`, or References under `gr`. _Avoid_: Help overlay, cheat sheet, help
+screen
 
 **Launch**: Opening the node under the cursor outside the companion: in the editor or a
 shell in a Rex split below it, with the default app, or in Quick Look. _Avoid_: Open (the

@@ -55,10 +55,10 @@ support is post-MVP ([EXC-2501](https://linear.app/macintacos/issue/EXC-2501)) (
 | **adapted** | F14 | Activity shimmer | SSE, filtered to session family / **adapted** | EXC-2479, [EXC-2608](https://linear.app/macintacos/issue/EXC-2608), [EXC-2609](https://linear.app/macintacos/issue/EXC-2609), [EXC-2610](https://linear.app/macintacos/issue/EXC-2610) |
 | **done** | F15 | Auto-collapse | **same** | EXC-2479, EXC-2607 |
 | **dropped** | F16 | Clawd button | **dropped (obsolete)** | dropped (obsolete) |
-| **deferred**: as N3 | F17 | `file:line` links under replies | **dropped (no equivalent)** | post-MVP ([EXC-2507](https://linear.app/macintacos/issue/EXC-2507)) |
+| **adapted** | F17 | `file:line` links under replies | The list in N3, in place of links under each reply / **adapted** | [EXC-2507](https://linear.app/macintacos/issue/EXC-2507) |
 | **deferred** | F18 | Follow work | Same via client / **adapted** | post-MVP ([EXC-2503](https://linear.app/macintacos/issue/EXC-2503)) |
 | **adapted** | F19 | Selection as context | OpenCode's instructions entry; Claude Code's context file and mod section / **adapted** | EXC-2492, EXC-2586 |
-| **deferred** | F20 | `@path` reveal | Same from SSE / **adapted** | post-MVP ([EXC-2507](https://linear.app/macintacos/issue/EXC-2507)) |
+| **adapted** | F20 | `@path` reveal | Same from SSE, or Claude Code's prompt hook; skipped while the companion is in use / **adapted** | [EXC-2507](https://linear.app/macintacos/issue/EXC-2507) |
 | **adapted**: tree rows and the title row's toggles take clicks, resting the pointer on a toggle shows its tip, and the wheel scrolls | F21 | Mouse selection | **adapted** | EXC-2475, [EXC-2622](https://linear.app/macintacos/issue/EXC-2622), [EXC-2624](https://linear.app/macintacos/issue/EXC-2624) |
 | **done** | F22 | Keyboard marking | Own key handling / **same** | EXC-2475 |
 | **done** | F23 | Clearing marks | **same** | EXC-2475 |
@@ -81,9 +81,9 @@ support is post-MVP ([EXC-2501](https://linear.app/macintacos/issue/EXC-2501)) (
 | **dropped** | F40 | VS16 emoji narrowing | **dropped (obsolete)** | dropped (obsolete) |
 | **dropped** | F41 | Transparent-background version toast | **dropped (obsolete)** | dropped (obsolete) |
 | **adapted**: Rex only | F42 | Platforms | Needs Rex; tmux and herdr are post-MVP; macOS and Linux only, Windows out of scope / **degraded** | EXC-2450; post-MVP ([EXC-2501](https://linear.app/macintacos/issue/EXC-2501)) |
-| **deferred** | N1 | Sidebar summary | n/a | post-MVP ([EXC-2507](https://linear.app/macintacos/issue/EXC-2507)) |
+| **done** | N1 | Sidebar summary | The reporter shows `N files touched` in OpenCode's sidebar, counted over the session family; OpenCode only / **new** | [EXC-2507](https://linear.app/macintacos/issue/EXC-2507) |
 | **done** | N2 | Palette entries | n/a | EXC-2464 |
-| **deferred** | N3 | References list | Same from SSE / **new** | post-MVP ([EXC-2507](https://linear.app/macintacos/issue/EXC-2507)) |
+| **done** | N3 | References list | `gr` lists each `file:line` the replies named, from SSE and the Backfill, or from Claude Code's `Stop` hook, which gives each turn's final message only / **new** | [EXC-2507](https://linear.app/macintacos/issue/EXC-2507) |
 | **done** | N4 | Multi-file `patch` | **new** | EXC-2459 |
 | **done** | N5 | Follow any session | Can follow a session open in another TUI / **new** | EXC-2468 |
 | **done** | N6 | Rex targets | **new** | EXC-2493 |

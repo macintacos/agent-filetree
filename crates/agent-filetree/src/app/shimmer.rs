@@ -79,8 +79,8 @@ pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
     Some(Flow::Redraw)
 }
 
-/// How long ago a touch at `at`, in epoch milliseconds, was at `now`; zero for one stamped later.
-fn touch_age(at: u64, now: SystemTime) -> Duration {
+/// How long ago `at`, in epoch milliseconds, was at `now`; zero for a later stamp.
+pub(super) fn age_at(at: u64, now: SystemTime) -> Duration {
     now.duration_since(UNIX_EPOCH + Duration::from_millis(at))
         .unwrap_or_default()
 }
@@ -90,7 +90,7 @@ fn touch_age(at: u64, now: SystemTime) -> Duration {
 pub fn ripple_of(touch: &Touch, now: SystemTime, rest: Option<Color>) -> theme::Ripple {
     theme::Ripple {
         colour: theme::ripple_color(touch.badge),
-        age: touch_age(touch.at, now),
+        age: age_at(touch.at, now),
         ran: Duration::from_millis(touch.ended_at().saturating_sub(touch.at)),
         rest,
     }
@@ -102,7 +102,7 @@ const FOLLOW_FOR: Duration = Duration::from_secs(3);
 
 /// Whether a touch at `at` is still revealed and followed at `now`.
 fn is_followed(at: u64, now: SystemTime) -> bool {
-    touch_age(at, now) < FOLLOW_FOR
+    age_at(at, now) < FOLLOW_FOR
 }
 
 /// How long from `now` until `delay` past `at`, an epoch-milliseconds stamp; zero once that
@@ -126,8 +126,8 @@ fn last_end_below(family: Option<&Family>, folder: &Path, last_touch: u64) -> u6
         .fold(last_touch, u64::max)
 }
 
-/// How long after a key press or click the tree leaves the view where the user put it and keeps
-/// its root.
+/// How long after a key press, a click or a prompt's reveal the tree leaves the view where the
+/// user put it and keeps its root.
 const HANDS_OFF: Duration = Duration::from_secs(5);
 
 /// What the live activity remembers between frames.
@@ -136,13 +136,14 @@ pub(super) struct ShimmerState {
     /// Each recent path revealed, with the `at` of the touch that revealed it; dropped once
     /// `FOLLOW_FOR` passes, or when the tree moves to the agent's directory.
     pub(super) revealed: HashMap<PathBuf, u64>,
-    /// The last key press, click, drag or wheel turn.
+    /// The last key press, click, drag or wheel turn, or the last prompt's reveal, which counts
+    /// as one.
     last_input: Option<SystemTime>,
     /// `Some` while auto-collapse is on: each folder activity opened, with the `at` of the
     /// last touch revealed below it, which times its close once the shown family no longer
     /// holds that touch. Starts from `[auto_collapse] enabled`.
     collapsing: Option<HashMap<PathBuf, u64>>,
-    /// Whether `follow` moved the cursor since the last key press or click.
+    /// Whether `follow` moved the cursor since `last_input`.
     cursor_followed: bool,
 }
 
@@ -271,18 +272,27 @@ impl App {
             _ => false,
         };
         if is_input {
-            self.shimmer.last_input = Some(now);
-            self.shimmer.cursor_followed = false;
+            self.note_user_move(now);
         }
     }
 
-    /// Brings the live activity up to `now` before a frame: reveals each file touched within
+    /// Records that the user put the view where it is at `now`: activity leaves it alone for
+    /// `HANDS_OFF`, and auto-collapse spares the folder the cursor is in.
+    pub(super) fn note_user_move(&mut self, now: SystemTime) {
+        self.shimmer.last_input = Some(now);
+        self.shimmer.cursor_followed = false;
+    }
+
+    /// Brings the tree up to `now` before a frame: reveals the files the user's newest prompt
+    /// named, then brings the live activity up to date. It reveals each file touched within
     /// `FOLLOW_FOR` of its start, keeping the cursor on its node, then, unless the preview
     /// shows or a key or click came within `HANDS_OFF`, scrolls the newest such row into view,
     /// which drags the cursor only as far as it must to stay on screen; and closes each folder
     /// that activity opened `delay_seconds` after the last call below it ends, unless the user
     /// put the cursor inside it.
     pub fn advance(&mut self, now: SystemTime, fs: &impl Fs) {
+        self.reveal_prompted(now, fs);
+
         let recent = self.recent(now);
 
         self.reveal_recent(&recent, fs);
@@ -379,7 +389,7 @@ impl App {
         }
     }
 
-    fn hands_on(&self, now: SystemTime) -> bool {
+    pub(super) fn hands_on(&self, now: SystemTime) -> bool {
         !self.hands_off_in(now).is_zero()
     }
 

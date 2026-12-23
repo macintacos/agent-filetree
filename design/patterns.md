@@ -204,6 +204,12 @@ the default text colour. The filter line starts with `go` and a space, and its r
 reads `edited outside`, muted. With no row to show, the notice reads
 `no files edited outside` or `no matches`.
 
+Under `gr` they list the lines named in replies, drawn as under `go`, with `:line` after
+the file's name in the same colour, so a cut row keeps both. The path starts from the
+tree's root, or is absolute for a file outside it. The filter line starts with `gr` and a
+space, and its right end reads `named in replies`, muted. With no row to show, the notice
+reads `no lines named in replies` or `no matches`.
+
 ## Prompts
 
 `ui/search.rs` draws the name search's prompt in the footer, and the line every palette

@@ -24,6 +24,24 @@ const runRex: Rex = (args) =>
     });
   });
 
+/**
+ * Claims the sidebar's file count and returns its undo function. Only this import needs OpenTUI, so it is
+ * dynamic: an OpenCode that lacks OpenTUI or slots loses the count, never Focus.
+ */
+async function showSummary(ctx: Plugin.Context): Promise<() => void> {
+  try {
+    const { claimSummary } = await import("./summary.ts");
+    return claimSummary(ctx);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    ctx.ui.toast.show({
+      message: `Couldn't show the touched files in the sidebar: ${detail}`,
+      variant: "warning",
+    });
+    return () => {};
+  }
+}
+
 export default {
   id: "agent-filetree-reporter",
   async setup(ctx) {
@@ -59,7 +77,7 @@ export default {
     void openOnStart(split);
 
     // Only Focus needs Rex; the command above registers everywhere so it can toast outside Rex.
-    if (!origin) return;
+    if (!origin) return showSummary(ctx);
 
     const [memory, setMemory] = ctx.storage.memory<{ last?: Focus }>("agent-filetree-reporter", {
       initial: {},
@@ -81,10 +99,14 @@ export default {
     const timer = setInterval(publishIfChanged, POLL_MS);
     const offSessionCreated = ctx.data.on("session.created", publishIfChanged);
 
+    // Last, so the sidebar can't delay Focus, and a channel that fails to open leaves no slot claimed.
+    const removeSummary = await showSummary(ctx);
+
     return () => {
       clearInterval(timer);
       offSessionCreated();
       channel.close();
+      removeSummary();
     };
   },
 } satisfies Plugin.Definition;

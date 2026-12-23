@@ -382,6 +382,10 @@ impl FakeOpenCode {
                         return;
                     }
                     let Ok(conn) = conn else { continue };
+                    // A test can end after its follower connects but before it sends a request;
+                    // without a timeout, this read would block the accept loop, and `drop` with
+                    // it.
+                    let _ = conn.set_read_timeout(Some(WAIT));
                     if answer(&conn, &service) {
                         open_connections.lock().unwrap().push(conn);
                     }

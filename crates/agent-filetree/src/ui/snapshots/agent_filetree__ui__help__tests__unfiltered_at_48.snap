@@ -18,6 +18,7 @@ expression: terminal.backend()
 " _               follow the agent's directory, o"
 " zi              jump to a recent folder        "
 " go              jump to a file edited outside  "
+" gr              go to a line the agent named   "
 " e               edit in a split below          "
 " t               shell in a split below         "
 " gx              open with the default app      "

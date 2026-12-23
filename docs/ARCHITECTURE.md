@@ -3,10 +3,11 @@
 agent-filetree is a companion process that follows one OpenCode or Claude Code pane. For
 OpenCode it learns which session the pane shows from the reporter plugin, and what the
 agent does from OpenCode's event stream. For Claude Code it learns both from files: the
-session from the Focus mod's pane state file, and the tool calls from the hook's session
-file. Each component below has its own section; a PR that changes a component extends that
-section and leaves the others alone. "Phase N" names a phase of the MVP epic, EXC-2448,
-and the issues listed with it build that component.
+session from the Focus mod's pane state file, and the tool calls and the files its prompts
+and replies name from the hook's session file. Each component below has its own section; a
+PR that changes a component extends that section and leaves the others alone. "Phase N"
+names a phase of the MVP epic, EXC-2448, and the issues listed with it build that
+component.
 
 ## System map
 
@@ -29,8 +30,8 @@ Claude Code pane
 
 The reporter sends its pane's Focus over a per-pane socket. The companion reads raw tool
 and session events from the server-sent events (SSE) stream, and the OpenCode adapter
-turns them into Activity and Gap. The guards plugin and the Claude Code plugin's
-`PreToolUse` hook read the guard file the companion writes.
+turns them into Activity, Gap, and the files prompts and replies name. The guards plugin
+and the Claude Code plugin's `PreToolUse` hook read the guard file the companion writes.
 
 ## Core model: `crates/core`
 
@@ -40,13 +41,17 @@ async runtime, filesystem-watching, network or terminal crate.
 
 `src/activity.rs` defines Activity, one phase of one tool call, and Gap, the signal that
 events between two times may have been lost or a commit's files could not be read. It also
-defines `TurnEnded`, a turn end serialized as `{"turnEndedAt":<ms>}`, and `SessionLine`,
-one line of a Claude Code session file: an untagged Activity or `TurnEnded`, which is a
-turn end exactly when it carries `turnEndedAt`. `src/focus.rs` defines Focus, the session
-a pane shows, with `ended` set on its last record. Both serialize as camelCase JSON and
-ignore unknown fields. `src/guard.rs` defines the guard file,
-`{"version": 1, "paths": [...]}`, whose paths are relative to the worktree root,
-`/`-separated, with no empty, `.` or `..` segment and no trailing `/`. The companion
+defines `TurnEnded`, a turn end serialized as `{"turnEndedAt":<ms>}`, `Prompted`, the
+files a prompt to the root session named with `@`, serialized as
+`{"promptedAt":<ms>,"paths":[…]}`, `Replied`, the lines a reply in the root session named
+as `file:line`, serialized as `{"repliedAt":<ms>,"references":[{"path":…,"line":…}]}`, and
+`SessionLine`, one line of a Claude Code session file: an untagged Activity, `TurnEnded`,
+`Prompted` or `Replied`, told apart by `turnEndedAt`, `promptedAt` and `repliedAt`. A
+`Prompted` or a `Replied` never reaches the store: it adds no feed line and no badge.
+`src/focus.rs` defines Focus, the session a pane shows, with `ended` set on its last
+record. Both serialize as camelCase JSON and ignore unknown fields. `src/guard.rs` defines
+the guard file, `{"version": 1, "paths": [...]}`, whose paths are relative to the worktree
+root, `/`-separated, with no empty, `.` or `..` segment and no trailing `/`. The companion
 writes it, and the guards plugin and the Claude Code hook read it; all find it the same
 way:
 
@@ -154,6 +159,26 @@ commit's files through `git diff-tree` and returns one Gap spanning the commits 
 not read. `follow_session` runs `commits::resolve` off the loop on each mapped batch, in
 order, before the store, and sends `follow::Followed::GitRescan` for that Gap.
 
+`opencode::text` reads the user's prompts from the same stream. `follow_session` takes a
+`Prompt` from each `session.inbox.enqueued` event of type `user` before the event goes to
+the gate. For a prompt to the followed root, it looks up the paths named with `@` under
+the target's directory in `spawn_blocking`, and sends those that exist as
+`follow::Followed::Prompts`. The session check needs neither the adapter's session table
+nor the gate. A new session's first prompt arrives before the pane's Focus names the
+session, and the Backfill reads assistant messages only, so the follower keeps the newest
+prompt to any other session and sends it right after the `Target` if that session becomes
+the root. `Prompt` holds its text in `mentions::Unlogged`, whose `Debug` hides it, so the
+text can't reach the log.
+
+It reads the agent's replies there too. `follow_session` takes a `Reply` from each
+`session.text.ended` event of the followed root, looks up the files it names as
+`file:line` in `spawn_blocking`, and sends the references whose file exists as
+`follow::Followed::Replies`. It holds no reply from before the session became the root,
+because the root's earlier replies come from its Backfill, which reads the text parts of
+the message pages it already fetches, newest first, and stops once it has
+`follow::REFERENCE_CAP`, 200, references. `follow_session` sends them after the Backfill's
+Activity. `Reply` holds its text in `Unlogged` too.
+
 What `follow_session` sends lives outside the adapter, in the library's agent-neutral
 `follow` module, `src/follow.rs`: `follow::Followed`, and the `follow::Target`,
 `follow::SessionIds` and `follow::ConnectionState` it carries. The Claude Code follower,
@@ -213,6 +238,18 @@ focuses it with `rex block focus` on the next toggle, and opens a fresh split wh
 focus fails, taking the block as already gone. `autoOpen` opens it once per TUI,
 unfocused. Cleanup never closes it, because the companion exits with the TUI through
 `--parent-pid`.
+
+`summary.ts` draws `N files touched` in OpenCode's sidebar, whether or not `REX_BLOCK` is
+set. The count is the number of distinct paths across the session family. The paths come
+from the `files` of each `session.step.ended` and `session.step.failed` event, and from
+each family session's message history, which an effect reads the first time the sidebar
+counts that session after the plugin loads. When a history read fails, the count keeps the
+paths it has and the next step event retries the read. The first failure shows one toast
+saying the count may be low. The paths are kept in `ctx.storage.memory`, so they survive a
+reload, and the plugin's cleanup cancels the reads in progress. In Rex, `tui.ts` claims
+the summary once Focus is publishing. It imports `summary.ts` dynamically and shows a
+toast when the import or the slot claim fails, so an OpenCode without slots still gets
+Focus.
 
 OpenCode installs the reporter from a release's Git tag, through the entry
 `agent-filetree setup` writes in the global `cli.json` (§ Companion, Setup).
@@ -431,8 +468,8 @@ the family.
 before every frame, which reveals each file the shown family touched within `FOLLOW_FOR`
 (3 s) of the touch's start, keeping the cursor on its node; scrolls the newest such row
 into view with `View::show`, which drags the cursor only as far as it must to stay on
-screen, unless the preview shows or `App::note_input` saw a key press, click or wheel turn
-in the last 5 s. It closes the folders activity opened once
+screen, unless the preview shows, or a key press, click, wheel turn or prompt's reveal
+came in the last 5 s (`App::note_user_move`). It closes the folders activity opened once
 `[auto_collapse] delay_seconds` passes after the last call below them ends, by
 `Touch::ended_at`; a user fold change claims a folder for the user. Only a cursor the user
 placed keeps its folder open; one follow dragged there does not. The tree view draws each
@@ -443,6 +480,24 @@ root itself, that ripples or a denied edit's flash in the frame on screen, so th
 that clears them is always drawn, and one sleep wakes the loop at `App::next_wake(now)`,
 the sooner of the next auto-collapse and a due move to the agent's directory, so nothing
 runs while nothing is lit, flashing or waiting.
+
+`src/app/prompted.rs` reveals the files a prompt named. `src/mentions.rs`, in the library,
+finds them for both adapters: only the file system knows where the path ends in
+`(see @app/[slug]).`, so it asks its caller which spelling exists, trying the text as
+written first and at most 100 spellings a text. What reaches the app is absolute paths
+that existed. `App::note_prompts` keeps the shown root's newest prompt, and `App::advance`
+takes it before the live activity: it reveals each path and puts the cursor on the first.
+It drops the prompt instead when it is over 10 s old, since a Claude Code attach reads
+every prompt in the file, when the last input is within `HANDS_OFF`, or while a palette,
+the search prompt, the feed or the preview has the keys. The move counts as the user's own
+through `App::note_user_move`, as a key press does, so for `HANDS_OFF` neither activity
+nor the agent's directory moves the tree away, and auto-collapse spares the folder. It
+never re-roots.
+
+`src/app/references.rs` keeps, for each session family, the lines its root session's
+replies named, newest reply first and at most `REFERENCE_CAP` a family, which `gr` lists.
+`mentions::references` finds them for both adapters, under the same limit of 100 lookups a
+text.
 
 At startup `main.rs` reads `${XDG_CONFIG_HOME:-~/.config}/agent-filetree/config.toml`.
 Before logging or the terminal starts, it takes each feature's section from
@@ -520,7 +575,8 @@ folder or a broken symlink names nothing to load unless the preview shows diffs 
 below). The loop submits the request before drawing, and results come back as
 `AppEvent::Previewed`. `src/ui/preview_view.rs` draws it beside or below the tree.
 `src/app/preview.rs` holds the active region and `App::show_in_preview(path, line)`, which
-content search calls after moving the tree cursor onto the hit.
+`App::open_at` calls after moving the tree cursor onto the file, for content search and
+`gr`, and `gr` calls after re-rooting at the folder of a file outside the root.
 
 Pictures: PNG and JPEG files, spotted by their magic bytes, become pictures instead of
 text. `src/preview/picture.rs` refuses one over 50 MiB, or over 50 MP by its header,
@@ -596,9 +652,9 @@ queues a `GrepJob` tagged with a new generation; `Grepper` (`src/grep.rs`) runs 
 per job on its own thread, `rg`, else `git grep`, else `grep`, found on the `PATH` it was
 given, and kills it on cancel or past 200 hits. `Grepped` messages come back through
 `event_loop::forward` while the search runs. Each is `Progress::Searching` with every hit
-so far, and the last is `Progress::Done` with the search's result. Opening a hit reveals
-its file with `Tree::reveal`, calls `App::show_in_preview` at its line and closes the
-palette.
+so far, and the last is `Progress::Done` with the search's result. Opening a hit calls
+`App::open_at`, which reveals its file and shows it in the preview at its line, and closes
+the palette.
 
 Outside changes: the library's `watch` module (`src/watch.rs`) watches the folders whose
 listings show, plus the git dir's `HEAD` and `index`. On FSEvents it watches the root
@@ -687,6 +743,12 @@ The picker's `Offer` holds what it lists: `Ranking` until the worker answers `zi
 lands while the picker is open doesn't move its rows. A pick re-roots at the file's folder
 with the cursor on the file, because the tree can't reveal a path outside its root. The
 root history doesn't record the pick.
+
+Under `gr` it is `References`, a copy of `app/references.rs`'s list. A pick goes through
+`App::open_at`, which content search's hits share: it reveals the file and shows it in the
+preview at the line. For a file under the root that the tree can't show, the cursor and
+the preview stay, but the folders above it may open. A file outside the root re-roots as a
+`go` pick does, then shows at the line.
 
 Activity feed: `ui/feed.rs` draws a title rule, then one line per call, newest at the
 bottom, each with the age of its start, its gutter, kind glyph, verb, target, the reason a
@@ -930,34 +992,36 @@ dependency.
 
 ## Claude Code hook
 
-`agent-filetree hook` is how Claude Code reports tool calls, since it has no event stream
-like OpenCode's. Claude Code runs it once per hook event with the event's JSON payload on
-stdin. `main` branches to it before any of the companion's startup work: it loads no
-config, scans no tree, starts no tokio runtime, sets up no terminal and looks up no
-OpenCode service. It prints nothing on stdout but a guard decision, and on any error, an
-argument it does not know included, it reports the error on stderr and still exits 0,
-because `PreToolUse` runs with `onFailure: "block"`, so any non-zero exit blocks Claude
-Code's tool call.
+`agent-filetree hook` is how Claude Code reports tool calls, turn ends, and the files
+prompts and replies name, since it has no event stream like OpenCode's. Claude Code runs
+it once per hook event with the event's JSON payload on stdin. `main` branches to it
+before any of the companion's startup work: it loads no config, scans no tree, starts no
+tokio runtime, sets up no terminal and looks up no OpenCode service. It prints nothing on
+stdout but a guard decision, and on any error, an argument it does not know included, it
+reports the error on stderr and still exits 0, because `PreToolUse` runs with
+`onFailure: "block"`, so any non-zero exit blocks Claude Code's tool call.
 
 `claude::hook` parses the payload and dispatches on its `hook_event_name` through a table:
 each event module exports a `HANDLERS` slice and `hook::MODULES` lists the slices, as
-`app::actions()` collects each feature's `ACTIONS`. `claude::hook::turn` is the one module
-outside the `MODULES` and `GATES` tables, because a turn end is not Activity: `handle`
-appends its line after the Activity. A handler maps the payload to Activity and does no
-I/O. `claude::hook::tool` maps `PreToolUse` to started, `PostToolUse` to succeeded and
-`PostToolUseFailure` to failed, each carrying `tool_use_id` as its call id and stamped
-with the hook's clock. File tools read `tool_input.file_path`; Glob and Grep name their
-search root, `tool_input.path` joined onto `cwd` (else `cwd`) with `.` and `..` folded
-lexically, in their started and failed records; a succeeded one names the files
-`tool_response.filenames` lists under that root, and Grep falls back to the `file:line:`
-prefixes of `tool_response.content`; Bash goes through `shell::parse` with the payload's
-`cwd` and shares `shell::succeeded_activities` with the OpenCode adapter. A Bash
-`PostToolUse` counts as a clean exit only when it was not interrupted, not run in the
-background, and carries no `returnCodeInterpretation`; otherwise only a commit that
-printed its SHA counts. A subagent's calls keep its `agent_id` and `agent_type`, under the
-session id `<session_id>/<agent_id>`.
+`app::actions()` collects each feature's `ACTIONS`. `claude::hook::turn` and
+`claude::hook::text` are the modules outside the `MODULES` and `GATES` tables, because a
+turn end, a prompt and a reply are not Activity: `handle` appends their lines after the
+Activity. A handler maps the payload to Activity and does no I/O. `claude::hook::tool`
+maps `PreToolUse` to started, `PostToolUse` to succeeded and `PostToolUseFailure` to
+failed, each carrying `tool_use_id` as its call id and stamped with the hook's clock. File
+tools read `tool_input.file_path`; Glob and Grep name their search root, `tool_input.path`
+joined onto `cwd` (else `cwd`) with `.` and `..` folded lexically, in their started and
+failed records; a succeeded one names the files `tool_response.filenames` lists under that
+root, and Grep falls back to the `file:line:` prefixes of `tool_response.content`; Bash
+goes through `shell::parse` with the payload's `cwd` and shares
+`shell::succeeded_activities` with the OpenCode adapter. A Bash `PostToolUse` counts as a
+clean exit only when it was not interrupted, not run in the background, and carries no
+`returnCodeInterpretation`; otherwise only a commit that printed its SHA counts. A
+subagent's calls keep its `agent_id` and `agent_type`, under the session id
+`<session_id>/<agent_id>`.
 
-`claude::append` writes each `SessionLine`, an Activity or a turn end, as one JSON line to
+`claude::append` writes each `SessionLine`, an Activity, a turn end, a prompt's files or a
+reply's references, as one JSON line to
 `<state>/agent-filetree/claude/<session_id>.jsonl`, the session file, with the folder at
 mode 0700 and the file at 0600. Each line goes out in one `write_all` while the hook holds
 an exclusive `flock` on the file, so concurrent hooks never interleave. A `session_id`
@@ -994,7 +1058,18 @@ stoppage occurred due to a user interrupt". So `claude::hook::turn` maps `Stop` 
 `UserPromptSubmit` to a `{"turnEndedAt":<ms>}` line, the core's `TurnEnded`, written after
 any Activity of the same payload: `Stop` ends a turn that carried on past a refusal, and
 the next `UserPromptSubmit` ends one an interrupt cut short. Its `line` is pure; the
-session file's lines are the core's `SessionLine`, an untagged Activity or `TurnEnded`.
+session file's lines are the core's `SessionLine`, an untagged Activity, `TurnEnded`,
+`Prompted` or `Replied`.
+
+`claude::hook::text` maps a `UserPromptSubmit` without an `agent_id` to a `Prompted` line,
+written after the turn end. Its `line` reads the file system: it looks each `@` path up
+under the payload's `cwd`, then the project directory, and keeps only those that exist. An
+`@word` can be any text, so checking before writing keeps the rest of the prompt off disk.
+It maps a `Stop` without an `agent_id` to a `Replied` record the same way, from each
+`file:line` in `last_assistant_message` whose file exists. That field holds the turn's
+final message only, so what the agent wrote before its last tool call is never read. On
+`StopFailure` it holds an API error, so `text` ignores that event. A prompt or final
+message that is not a string reads as none, and the turn end is still recorded.
 
 ## Claude Code adapter
 
@@ -1018,12 +1093,17 @@ off the event loop before the store, as the OpenCode adapter does.
 
 The session file also holds the turn-end lines the `Stop` and `UserPromptSubmit` hooks
 append, `{"turnEndedAt":…}`. The follower parses each line as a `SessionLine` and splits
-the read into its Activity and its turn ends; the attach cap drops only calls, never a
-turn end. After the batch's Activity, and before any `Truncated`, it sends one
+the read into its Activity, turn ends, prompts and replies; the attach cap drops only
+calls. After the batch's Activity, and before any `Truncated`, it sends one
 `Followed::TurnEnds { root, ats }` holding every turn end the read found, in file order,
 when there is at least one. The App folds each `at` through `Store::turn_ended`, which
 ends the family's calls still running at `at`, and redraws once, since Claude Code sends
 no end record for a refused or interrupted call.
+
+The `{"promptedAt":…}` lines go the same way: after any `TurnEnds`, the follower sends one
+`Followed::Prompts { root, prompts }` holding every prompt's files the read found, in file
+order, and the attach cap drops none. After those, the `{"repliedAt":…}` lines go in one
+`Followed::Replies { root, replies }`, which the attach cap leaves whole too.
 
 The title row's connection state is `ConnectionState::Tailing`, `following · Claude Code`,
 while the follower reads the session file, and `ConnectionState::NoSessionFile`,

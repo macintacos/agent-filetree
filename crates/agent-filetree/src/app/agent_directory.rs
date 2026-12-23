@@ -282,7 +282,9 @@ impl App {
     }
 
     /// Whether something the user opened would be lost or moved by a re-root. Only input closes
-    /// each of these, and input always turns the loop, so none needs a timer.
+    /// each of these, and input always turns the loop, so none needs a timer. Unlike
+    /// `is_tree_without_keys`, which guards a reveal, it also holds while the preview only shows
+    /// or a submitted search is active.
     fn is_tree_held(&self) -> bool {
         self.is_preview_visible()
             || self.is_feed_active()
@@ -295,7 +297,7 @@ impl App {
 mod tests {
     use agent_filetree::follow::{Followed, SessionIds, Target};
     use agent_filetree::git_status::{Branch, GitRead, Head, LineCounts, Repo};
-    use agent_filetree::recent::{Place, Ranking};
+    use agent_filetree::recent::{Place, PlaceKind, Ranking};
     use agent_filetree::shell::{Finish, parse, succeeded_activities};
     use agent_filetree_core::{GitAction, Kind};
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
@@ -895,6 +897,7 @@ mod tests {
                     root: ROOT.into(),
                     folders: vec![Place {
                         path: picked.into(),
+                        kind: PlaceKind::Folder,
                         label: picked.into(),
                     }],
                 };

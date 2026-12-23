@@ -1,3 +1,4 @@
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -5,8 +6,8 @@ use agent_filetree::claude::follower::{FollowConfig, follow_session};
 use agent_filetree::claude::{SessionId, append};
 use agent_filetree::follow::{BACKFILL_CAP, ConnectionState, Followed, SessionIds, Target};
 use agent_filetree_core::{
-    Activity, Agent, Badge, Focus, GitAction, Kind, Multiplexer, Phase, SessionLine, Store,
-    TurnEnded, WriteKind,
+    Activity, Agent, Badge, Focus, GitAction, Kind, Multiplexer, Phase, Prompted, Reference,
+    Replied, SessionLine, Store, TurnEnded, WriteKind,
 };
 use tokio::sync::mpsc;
 
@@ -419,6 +420,58 @@ async fn a_hook_appending_meanwhile_is_never_stalled() {
     }
     assert!(hook.await.unwrap() < WAIT);
     assert_eq!(lines, 501);
+}
+
+#[tokio::test]
+async fn an_attach_sends_every_prompts_files_then_every_replys_lines_after_the_turn_ends() {
+    let mut following = start(POLL, unreadable, 1);
+    let prompted = |at, path: &str| Prompted {
+        at,
+        paths: vec![PathBuf::from(path)],
+    };
+    let replied = |at, path: &str| Replied {
+        at,
+        references: vec![Reference {
+            path: PathBuf::from(path),
+            line: NonZeroUsize::MIN,
+        }],
+    };
+    let id = SessionId::try_from(A.to_owned()).unwrap();
+    let lines = [
+        TurnEnded { at: 10 }.into(),
+        prompted(10, "/w/a.rs").into(),
+        record(A, "c1", Phase::Succeeded, 11).into(),
+        replied(11, "/w/c.rs").into(),
+        record(A, "c2", Phase::Succeeded, 12).into(),
+        prompted(20, "/w/b.rs").into(),
+        replied(21, "/w/d.rs").into(),
+    ];
+    append(following.sessions.path(), &id, &lines).unwrap();
+
+    following.attach(A).await;
+
+    assert_eq!(calls(&next_batch(&mut following.out).await), ["c2"]);
+    assert_eq!(
+        next_but_connection(&mut following.out).await,
+        Followed::TurnEnds {
+            root: A.to_owned(),
+            ats: vec![10]
+        }
+    );
+    assert_eq!(
+        next_but_connection(&mut following.out).await,
+        Followed::Prompts {
+            root: A.to_owned(),
+            prompts: vec![prompted(10, "/w/a.rs"), prompted(20, "/w/b.rs")],
+        }
+    );
+    assert_eq!(
+        next_but_connection(&mut following.out).await,
+        Followed::Replies {
+            root: A.to_owned(),
+            replies: vec![replied(11, "/w/c.rs"), replied(21, "/w/d.rs")],
+        }
+    );
 }
 
 #[tokio::test]

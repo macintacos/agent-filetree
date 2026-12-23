@@ -376,6 +376,190 @@ fn stop_and_user_prompt_submit_append_a_turn_end() {
     }
 }
 
+/// Runs the hook on a prompt sent from `project`'s `sub` folder, and returns the session file.
+fn prompt_written(project: &Path, fields: &Value) -> String {
+    text_written(project, "UserPromptSubmit", fields)
+}
+
+/// Runs the hook on `event` in `project`'s `sub` folder with `fields`, and returns the session
+/// file, empty when the hook wrote none.
+fn text_written(project: &Path, event: &str, fields: &Value) -> String {
+    let state = tempfile::tempdir().unwrap();
+    let mut payload = json!({
+        "hook_event_name": event,
+        "session_id": "s1",
+        "cwd": project.join("sub"),
+    });
+    payload
+        .as_object_mut()
+        .unwrap()
+        .extend(fields.as_object().unwrap().clone());
+    let env = Env {
+        project_dir: Some(project),
+        ..env(
+            state.path(),
+            SystemTime::UNIX_EPOCH + Duration::from_millis(42),
+        )
+    };
+
+    let handled = handle(payload.to_string().as_bytes(), &env);
+    assert!(
+        handled.stdout.is_none() && handled.error.is_none(),
+        "{handled:?}"
+    );
+
+    let id = SessionId::try_from("s1".to_owned()).unwrap();
+    let file = session_file(&sessions_dir(state.path()), &id);
+    if file.exists() {
+        fs::read_to_string(file).unwrap()
+    } else {
+        String::new()
+    }
+}
+
+/// A project holding `top.rs` and `sub/real.rs`.
+fn prompt_project() -> TempDir {
+    let project = tempfile::tempdir().unwrap();
+    fs::create_dir(project.path().join("sub")).unwrap();
+    fs::write(project.path().join("sub/real.rs"), "").unwrap();
+    fs::write(project.path().join("top.rs"), "").unwrap();
+    project
+}
+
+#[test]
+fn a_prompt_records_only_the_files_it_names_that_exist() {
+    let project = prompt_project();
+    let prompt = "hunter2 in @real.rs, @top.rs and @secret.rs for @someone";
+
+    let written = prompt_written(project.path(), &json!({ "prompt": prompt }));
+
+    assert_eq!(
+        lines(&written).collect::<Vec<_>>(),
+        [
+            json!({ "turnEndedAt": 42 }),
+            json!({
+                "promptedAt": 42,
+                "paths": [project.path().join("sub/real.rs"), project.path().join("top.rs")],
+            }),
+        ]
+    );
+    for word in ["hunter2", "secret", "someone", " in ", " for "] {
+        assert!(!written.contains(word), "{word:?} in {written}");
+    }
+}
+
+#[test]
+fn a_prompt_that_names_no_file_and_a_subagents_prompt_record_no_files() {
+    let project = prompt_project();
+
+    for fields in [
+        json!({ "prompt": "ask @someone" }),
+        json!({ "prompt": "read @real.rs", "agent_id": "agent_1" }),
+    ] {
+        let written = prompt_written(project.path(), &fields);
+
+        assert_eq!(
+            lines(&written).collect::<Vec<_>>(),
+            [json!({ "turnEndedAt": 42 })]
+        );
+    }
+}
+
+#[test]
+fn a_stop_records_only_the_lines_its_reply_names_in_files_that_exist() {
+    let project = prompt_project();
+    let reply = "hunter2: fixed `real.rs:12`, top.rs:3 and secret.rs:4, not ../sub:5 at 12:30.";
+
+    let written = text_written(
+        project.path(),
+        "Stop",
+        &json!({ "last_assistant_message": reply }),
+    );
+
+    assert_eq!(
+        lines(&written).collect::<Vec<_>>(),
+        [
+            json!({ "turnEndedAt": 42 }),
+            json!({
+                "repliedAt": 42,
+                "references": [
+                    { "path": project.path().join("sub/real.rs"), "line": 12 },
+                    { "path": project.path().join("top.rs"), "line": 3 },
+                ],
+            }),
+        ]
+    );
+    for word in ["hunter2", "secret", "fixed"] {
+        assert!(!written.contains(word), "{word:?} in {written}");
+    }
+}
+
+#[test]
+fn a_failed_turns_and_a_subagents_reply_record_no_lines() {
+    let project = prompt_project();
+    let reply = "real.rs:12";
+
+    for (event, fields) in [
+        ("StopFailure", json!({ "last_assistant_message": reply })),
+        (
+            "SubagentStop",
+            json!({ "last_assistant_message": reply, "agent_id": "agent_1" }),
+        ),
+        (
+            "Stop",
+            json!({ "last_assistant_message": reply, "agent_id": "agent_1" }),
+        ),
+        ("Stop", json!({ "last_assistant_message": "all done" })),
+        ("Stop", json!({ "last_assistant_message": null })),
+    ] {
+        let written = text_written(project.path(), event, &fields);
+
+        assert!(!written.contains("repliedAt"), "{event}: {written}");
+    }
+}
+
+#[test]
+fn a_prompt_or_reply_of_the_wrong_shape_keeps_the_turn_end() {
+    let project = prompt_project();
+
+    for (event, fields) in [
+        (
+            "Stop",
+            json!({ "last_assistant_message": [{ "type": "text", "text": "real.rs:12" }] }),
+        ),
+        (
+            "UserPromptSubmit",
+            json!({ "prompt": { "text": "read @real.rs" } }),
+        ),
+    ] {
+        let written = text_written(project.path(), event, &fields);
+
+        assert_eq!(
+            lines(&written).collect::<Vec<_>>(),
+            [json!({ "turnEndedAt": 42 })],
+            "{event}"
+        );
+    }
+}
+
+#[test]
+fn formatting_a_payload_hides_the_prompt_and_the_reply() {
+    let payload: Payload = serde_json::from_value(json!({
+        "hook_event_name": "Stop",
+        "session_id": "s1",
+        "cwd": "/work",
+        "prompt": "hunter2",
+        "last_assistant_message": "swordfish",
+    }))
+    .unwrap();
+
+    let formatted = format!("{payload:?}");
+
+    for text in ["hunter2", "swordfish"] {
+        assert!(!formatted.contains(text), "{formatted}");
+    }
+}
+
 #[test]
 fn a_tool_event_appends_no_turn_end() {
     let state = tempfile::tempdir().unwrap();

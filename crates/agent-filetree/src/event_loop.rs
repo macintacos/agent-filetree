@@ -207,12 +207,7 @@ pub async fn run(
                         repo = read.repo.is_some(),
                         "git status read"
                     ),
-                    AppEvent::Followed(Followed::Activity(batch)) => {
-                        tracing::debug!(activity = batch.len(), "followed activity");
-                    }
-                    AppEvent::Followed(Followed::TurnEnds { ats, .. }) => {
-                        tracing::debug!(turn_ends = ats.len(), "followed turn ends");
-                    }
+                    AppEvent::Followed(followed) => log_followed(followed),
                     AppEvent::TerminalColours(_) => tracing::debug!("terminal colours reported"),
                     _ => tracing::info!(?event, "app event"),
                 }
@@ -237,6 +232,27 @@ pub async fn run(
             Flow::Redraw => needs_redraw = true,
             Flow::Continue => {}
         }
+    }
+}
+
+/// Logs what the follower sent, and only the size of a batch.
+fn log_followed(followed: &Followed) {
+    match followed {
+        Followed::Activity(batch) => tracing::debug!(activity = batch.len(), "followed activity"),
+        Followed::TurnEnds { ats, .. } => {
+            tracing::debug!(turn_ends = ats.len(), "followed turn ends");
+        }
+        Followed::Prompts { prompts, .. } => {
+            tracing::debug!(prompts = prompts.len(), "followed prompts");
+        }
+        Followed::Replies { replies, .. } => {
+            tracing::debug!(replies = replies.len(), "followed replies");
+        }
+        Followed::Connection(_)
+        | Followed::Target(_)
+        | Followed::EventsLost(_)
+        | Followed::GitRescan
+        | Followed::Truncated(_) => tracing::info!(event = ?followed, "app event"),
     }
 }
 

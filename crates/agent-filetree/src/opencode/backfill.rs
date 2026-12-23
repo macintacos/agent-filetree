@@ -1,18 +1,21 @@
-//! Loading a session family's earlier tool calls, and folding them before live events.
+//! Loading a session family's earlier tool calls and its root's earlier replies, and folding the
+//! calls before live events.
 
 use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use agent_filetree_core::{Activity, Phase};
+use agent_filetree_core::{Activity, Phase, Replied};
 use anyhow::Context as _;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 use tokio::task::spawn_blocking;
 
+use super::text::Reply;
 use super::{Adapter, Client};
+use crate::follow::REFERENCE_CAP;
 
 pub use crate::follow::BACKFILL_CAP;
 
@@ -23,7 +26,8 @@ const PAGE_SIZE: usize = 200;
 /// gate's live events forever.
 pub(super) const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// A session family's earlier tool calls, mapped to Activity.
+/// A session family's earlier tool calls, mapped to Activity, and the lines its root's replies
+/// named.
 #[derive(Debug, Default)]
 pub struct Backfill {
     /// The family's root: the session asked for, or its topmost ancestor.
@@ -33,6 +37,8 @@ pub struct Backfill {
     seed: Vec<Value>,
     /// The kept calls' Activity, oldest first, `at` as recorded.
     activity: Vec<Activity>,
+    /// The lines the root session's replies named, newest reply first.
+    replies: Vec<Replied>,
     /// Whether older calls were left out.
     truncated: bool,
 }
@@ -73,6 +79,28 @@ struct Location {
 #[derive(Deserialize)]
 struct Message {
     content: Vec<Value>,
+    /// Undecoded, so one of another shape doesn't fail the page and lose its calls.
+    #[serde(default)]
+    time: Value,
+}
+
+impl Message {
+    /// Its text parts as replies in `session`, last first.
+    fn replies(&self, session: &str) -> impl Iterator<Item = Reply> {
+        let at = self.time["created"].as_u64().unwrap_or_default();
+
+        self.content
+            .iter()
+            .rev()
+            .filter(|content| content["type"] == "text")
+            .filter_map(move |content| {
+                Some(Reply {
+                    session: session.to_owned(),
+                    at,
+                    text: content["text"].as_str()?.to_owned().into(),
+                })
+            })
+    }
 }
 
 /// A message's `tool` part.
@@ -118,10 +146,13 @@ struct Part {
     part: ToolPart,
 }
 
-/// The family's newest tool parts as they are collected, session by session.
+/// The family's newest tool parts and its root's replies, as they are collected, session by
+/// session.
 #[derive(Default)]
 struct Collected {
     parts: Vec<Part>,
+    /// The root session's, newest first.
+    replies: Vec<Reply>,
     /// Tool parts that didn't decode.
     skipped: usize,
     /// Whether older parts were dropped or left unread.
@@ -139,9 +170,10 @@ impl Collected {
     }
 }
 
-/// Fetches the family `session` belongs to, keeping its `cap` newest calls; the Backfill names
-/// the family's root, `session`'s topmost ancestor. Makes one request per ancestor, one per
-/// session-list page and up to `cap.div_ceil(200) + 1` message pages per session, one at a time.
+/// Fetches the family `session` belongs to, keeping its `cap` newest calls and the lines its
+/// root's replies name in files that exist; the Backfill names the family's root, `session`'s
+/// topmost ancestor. Makes one request per ancestor, one per session-list page and up to
+/// `cap.div_ceil(200) + 1` message pages per session, one at a time.
 ///
 /// # Errors
 ///
@@ -161,6 +193,9 @@ pub async fn fetch_backfill(
 
     // ponytail: trimmed after each session, so at most about 2 × cap parts plus one page are
     // held, each with its tool output; strip outputs the adapter doesn't read if memory matters.
+    // The root's reply texts are held too, from every page read and outside the cap, and `replied`
+    // looks up as many as 100 paths in each before the Backfill returns; keep only the newest few
+    // hundred replies if a slow disk delays the feed.
     let mut collected = Collected::default();
     for (index, session) in sessions.iter().enumerate() {
         session_parts(client, (index, &session.id), cap, &mut collected).await?;
@@ -175,7 +210,11 @@ pub async fn fetch_backfill(
     }
 
     let truncated = collected.truncated;
-    let mut backfill = spawn_blocking(move || build(&sessions, collected.parts)).await?;
+    let mut backfill = spawn_blocking(move || Backfill {
+        replies: replied(&sessions[0], &collected.replies),
+        ..build(&sessions, collected.parts)
+    })
+    .await?;
     backfill.truncated = truncated;
 
     Ok(backfill)
@@ -248,7 +287,8 @@ pub(super) async fn latest_root_under(
 }
 
 /// Adds the newest tool parts of session `id`, at `index` in the family, to `collected`,
-/// stopping once it has `cap` of them or has read `cap.div_ceil(PAGE_SIZE) + 1` pages.
+/// stopping once it has `cap` of them or has read `cap.div_ceil(PAGE_SIZE) + 1` pages. The root
+/// session, at 0, adds the replies on those pages too.
 async fn session_parts(
     client: &Client,
     (index, id): (usize, &str),
@@ -274,6 +314,10 @@ async fn session_parts(
         cursor = page.cursor.next;
 
         let empty = page.data.is_empty();
+        if index == 0 {
+            let replies = page.data.iter().flat_map(|message| message.replies(id));
+            collected.replies.extend(replies);
+        }
         let tool_contents = page
             .data
             .into_iter()
@@ -315,6 +359,29 @@ async fn get<T: DeserializeOwned + Send + 'static>(
     fetch.await.with_context(|| format!("GET {path}"))
 }
 
+/// The lines `replies`, newest first, name in files under `root`'s directory, stopping once it
+/// has [`REFERENCE_CAP`] of them. Blocking: it looks each file up.
+fn replied(root: &Info, replies: &[Reply]) -> Vec<Replied> {
+    let directory = Path::new(&root.location.directory);
+    let directory = directory
+        .canonicalize()
+        .unwrap_or_else(|_| directory.to_path_buf());
+
+    let mut references_found = 0;
+    let mut named = Vec::new();
+    for reply in replies {
+        if references_found >= REFERENCE_CAP {
+            break;
+        }
+        if let Some(one) = reply.replied(&directory, Path::is_file) {
+            references_found += one.references.len();
+            named.push(one);
+        }
+    }
+
+    named
+}
+
 /// Maps `parts` through a fresh [`Adapter`] as the live stream would have sent them.
 fn build(sessions: &[Info], parts: Vec<Part>) -> Backfill {
     let session_envelopes: Vec<Value> = sessions.iter().map(session_created).collect();
@@ -341,6 +408,7 @@ fn build(sessions: &[Info], parts: Vec<Part>) -> Backfill {
         root: sessions[0].id.clone(),
         seed,
         activity,
+        replies: Vec::new(),
         truncated: false,
     }
 }
@@ -468,6 +536,11 @@ impl Backfill {
     #[must_use]
     pub fn root(&self) -> &str {
         &self.root
+    }
+
+    /// Takes the lines the root session's replies named, newest reply first.
+    pub fn take_replies(&mut self) -> Vec<Replied> {
+        std::mem::take(&mut self.replies)
     }
 }
 

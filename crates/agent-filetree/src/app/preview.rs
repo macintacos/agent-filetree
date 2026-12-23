@@ -4,6 +4,7 @@
 //! ask the `Previewer`.
 
 use std::fmt;
+use std::io;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -13,7 +14,7 @@ use agent_filetree::keymap::Action;
 use agent_filetree::preview::{
     Content, DiffGroups, PreviewDone, PreviewJob, PreviewKind, PreviewPosition,
 };
-use agent_filetree::tree::{GitStatus, Kind, NodeId, SymlinkTarget};
+use agent_filetree::tree::{Fs, GitStatus, Kind, NodeId, SymlinkTarget};
 use ratatui_image::picker::Picker;
 use ratatui_image::protocol::StatefulProtocol;
 
@@ -243,7 +244,7 @@ impl App {
 
     /// Shows `path` in the preview with its cursor on `line`, centred, once the file loads.
     /// The preview follows the tree cursor at the next `take_preview_request`, so a caller
-    /// such as content search moves that onto `path` first (`Tree::reveal` gives its row).
+    /// such as `open_at` moves that onto `path` first (`Tree::reveal` gives its row).
     pub fn show_in_preview(&mut self, path: PathBuf, line: Option<NonZeroUsize>) {
         if self.preview.mode == Mode::Hidden {
             self.preview.mode = Mode::Shown;
@@ -259,6 +260,33 @@ impl App {
 
         preview.clear(PreviewKind::File);
         preview.loader.request(path, line);
+    }
+
+    /// Reveals `path` in the tree with the cursor on it, and shows it in the preview at `line`.
+    /// Returns false when the tree cannot show it: the cursor and the preview stay, but the
+    /// folders above it may open.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error from listing a folder above `path`; the folders above that one may
+    /// open.
+    pub(super) fn open_at(
+        &mut self,
+        path: &Path,
+        line: NonZeroUsize,
+        fs: &impl Fs,
+    ) -> io::Result<bool> {
+        let revealed = self.tree.reveal(path, fs);
+        if !matches!(revealed, Ok(Some(_))) {
+            // A path the tree can't show may still have opened folders above it.
+            self.refresh_rows(self.cursor_node());
+            return revealed.map(|_| false);
+        }
+
+        self.refresh_rows(self.tree.find(path));
+        self.show_in_preview(path.to_path_buf(), Some(line));
+
+        Ok(true)
     }
 
     /// Shows the preview and moves the keys into it.

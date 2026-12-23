@@ -27,6 +27,7 @@ navigate_up = ["-"]
 follow_agent = ["_"]
 jump = ["zi"]
 jump_outside = ["go"]
+references = ["gr"]
 edit = ["e"]
 shell = ["t"]
 default_app = ["gx"]
@@ -121,7 +122,7 @@ command = "nvim"
 | `auto_collapse.delay_seconds` | `10` | whole seconds, at least 1 | `src/app/shimmer.rs` |
 | `footer.key_hint` | `true` | `true` (the footer shows the first key bound to `help`, `?` by default), `false` (it doesn't; the key still works) | `src/app/help.rs` |
 | `branch_row.upstream` | `false` | `true` (the branch row names the branch's upstream, such as `origin/main`, after the branch name; a branch without one shows none, a row too narrow for the whole name leaves it out, and the agent's last git call shows only if it fits in the room left), `false` (it doesn't) | `src/app/git.rs` |
-| `palette.spacing` | `false` | `true` (the `?`, `g/`, `zi` and `go` palettes draw a blank row above and below their filter or query line, unless the palette is under five rows tall; the `/` prompt in the footer never takes any), `false` (they don't) | `src/app/palette.rs` |
+| `palette.spacing` | `false` | `true` (the `?`, `g/`, `zi`, `go` and `gr` palettes draw a blank row above and below their filter or query line, unless the palette is under five rows tall; the `/` prompt in the footer never takes any), `false` (they don't) | `src/app/palette.rs` |
 | `preview.position` | `"auto"` | `auto` (beside the tree at 100 columns or wider, below otherwise), `below`, `beside` | `src/preview.rs` |
 | `preview.diff_groups` | `"off"` | `off` (a folder's diff lists its files in path order), `kind` ([tests, builds and generated files](keys.md#the-preview) come after the rest) | `src/git_diff.rs` |
 | `editor.command` | `"nvim"` | a program's name or path, never blank, passed as one argument and never split, as `<command> [+<line>] <file>` in a Rex split; Rex starts it with your login shell's environment, so it must be on that `PATH`; put arguments in a wrapper script | `src/launch.rs` |
@@ -201,6 +202,7 @@ default keys; [keys.md](keys.md) lists them under the `?` palette's groups:
 | `follow_agent` | `_` | roots the tree at the agent's directory and follows it from there, or stops following it; the footer says which; does nothing while no session shows; see [Following the agent's directory](#following-the-agents-directory) |
 | `jump` | `zi` | opens the jump picker, a palette that lists up to 10 recent folders and filters them as you type; `<CR>` roots the tree at the one under the cursor; see [Jumping to a recent folder](#jumping-to-a-recent-folder) |
 | `jump_outside` | `go` | opens the jump picker on the files the session's edits wrote outside its project, newest first, and filters them as you type; `<CR>` roots the tree at the folder of the one under the cursor, with the cursor on the file; see [Edits outside the project](#edits-outside-the-project) |
+| `references` | `gr` | opens the jump picker on the lines the agent's replies named as `file:line`, newest reply first, and filters them as you type; `<CR>` opens the preview at the one under the cursor; see [keys.md § Lines named in replies](keys.md#lines-named-in-replies) |
 | `edit` | `e` | opens the node under the cursor in `editor.command`, in a Rex split below the companion, at the preview cursor's line while the preview holds the keys on that file, or at the line of the content-search hit `<CR>` just showed; outside Rex it does nothing and logs why |
 | `shell` | `t` | opens a shell in a Rex split below the companion, in the folder under the cursor; on a file or a link, in the folder holding it; outside Rex it does nothing and logs why |
 | `default_app` | `gx` | opens the node under the cursor with the system's default app: `open` on macOS, `xdg-open` on Linux |
@@ -348,17 +350,19 @@ moves to. Only the session's own agent moves it, never a subagent.
 - With OpenCode, the tree follows the working directory of each shell call.
 
 A move waits until five seconds have passed since your last key press, click or wheel
-turn. It also waits while the preview shows, the feed holds the keys, a palette is open,
-or a name search is open or kept. When the agent moves several times meanwhile, the tree
-goes only to the last directory. A move keeps the folders you had open, and the cursor on
-its file or the nearest folder above it that the tree still shows.
+turn, or since the tree revealed a file your prompt named. It also waits while the preview
+shows, the feed holds the keys, a palette is open, or a name search is open or kept. When
+the agent moves several times meanwhile, the tree goes only to the last directory. A move
+keeps the folders you had open, and the cursor on its file or the nearest folder above it
+that the tree still shows.
 
-When you pick a root yourself, with `-`, `zi` or `go`, the tree stops following the agent
-and stays at your root. Press `_` to take the tree to the agent's directory at once and
-follow the agent again. While the tree follows the agent, `_` stops it and leaves the tree
-where it is. The footer says `not following the agent` when you stop it, and
-`following the agent` when `_` resumes it. Switching to another session, other than one of
-its subagents', also makes the tree follow again, without a footer message.
+When you pick a root yourself, with `-`, `zi`, `go`, or `gr` on a file outside the root,
+the tree stops following the agent and stays at your root. Press `_` to take the tree to
+the agent's directory at once and follow the agent again. While the tree follows the
+agent, `_` stops it and leaves the tree where it is. The footer says
+`not following the agent` when you stop it, and `following the agent` when `_` resumes it.
+Switching to another session, other than one of its subagents', also makes the tree follow
+again, without a footer message.
 
 While no session shows, on OpenCode's home screen or after a session ends, the tree stays
 where it is and `_` does nothing. When a session shows again, even the same one, the tree
@@ -415,10 +419,11 @@ hands it back to its resting colour when the colours differ. A row two calls tou
 ripples until the last ends. A call whose end never arrives stops after two minutes. A
 subagent's touches ripple too. A file touched in the last three seconds inside a closed
 folder is revealed, and the newest such row scrolls into view, moving the cursor only as
-far as it must to stay on screen, unless the preview shows or a key, click or wheel turn
-came in the last five seconds. The companion draws about 30 frames a second while a row
-ripples or a denied edit flashes, and none otherwise. `[shimmer] enabled = false` stops
-the ripple; touched files are still revealed and followed.
+far as it must to stay on screen, unless the preview shows, or a key, click, wheel turn or
+a prompt's reveal came in the last five seconds. The companion draws about 30 frames a
+second while a row ripples or a denied edit flashes, and none otherwise.
+`[shimmer] enabled = false` stops the ripple; touched files are still revealed and
+followed.
 
 With `[auto_collapse] enabled = true`, or once `zA` turns it on, a folder that activity
 opened closes `delay_seconds` after the last call below it ends, so it stays open while a

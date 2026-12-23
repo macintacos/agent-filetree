@@ -4,6 +4,7 @@
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
+use std::num::NonZeroUsize;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -30,7 +31,17 @@ pub enum RecentJob {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Place {
     pub path: PathBuf,
+    pub kind: PlaceKind,
     pub label: String,
+}
+
+/// What a [`Place`]'s path names, which decides what picking it does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlaceKind {
+    Folder,
+    File,
+    /// A file, to open at this line.
+    Line(NonZeroUsize),
 }
 
 /// The folders ranked for a [`RecentJob::Rank`], with that job's `root` as it gave it.
@@ -130,6 +141,7 @@ fn rank(sources: &Sources, root: &Path) -> Vec<Place> {
         .map(|path| Place {
             label: label(&path, sources.home.as_deref()),
             path,
+            kind: PlaceKind::Folder,
         })
         .collect()
 }

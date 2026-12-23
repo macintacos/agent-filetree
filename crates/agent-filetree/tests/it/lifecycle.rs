@@ -1,13 +1,14 @@
 use std::env;
 use std::fs::{self, File};
 use std::io::{PipeReader, PipeWriter, Read, Write};
+use std::num::NonZeroUsize;
 use std::os::fd::AsFd;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use nix::fcntl::{FcntlArg, FdFlag, fcntl};
 use nix::pty::{Winsize, openpty};
@@ -17,7 +18,7 @@ use nix::unistd::Pid;
 use tempfile::TempDir;
 
 use agent_filetree::claude::{self, SessionId};
-use agent_filetree_core::{Activity, channel_paths};
+use agent_filetree_core::{Activity, Prompted, Reference, Replied, channel_paths};
 
 use crate::support::{FakeOpenCode, FakeReporter, assert_secret_absent, fixture_repo, git};
 
@@ -1177,6 +1178,78 @@ fn follows_the_panes_focus() {
     companion.wait_for("abcd5678");
 }
 
+#[test]
+fn shows_the_files_an_opencode_prompt_and_reply_name_without_logging_either() {
+    let server = FakeOpenCode::start("password", b"");
+    let dir = tempfile::tempdir().unwrap();
+    let service_file = dir.path().join("service.json");
+    server.write_service_file(&service_file);
+    let service_file = service_file.to_str().unwrap();
+    let mut companion = Companion::start(
+        &[
+            "--pane",
+            "test-pane",
+            "--service-file",
+            service_file,
+            "--log-level",
+            "trace",
+        ],
+        &[],
+    );
+    let sandbox = companion.sandbox.path().canonicalize().unwrap();
+    let closed = sandbox.join("followed-root/closed");
+    fs::create_dir_all(&closed).unwrap();
+    fs::write(closed.join("NAMED_MARK.txt"), "").unwrap();
+    fs::write(closed.join("REPLY_MARK.txt"), "").unwrap();
+    let paths = channel_paths(&sandbox.join("state/agent-filetree"), "test-pane").unwrap();
+    let reporter = FakeReporter::bind(&paths.socket);
+    let focus = serde_json::json!({
+        "agent": "opencode", "pane": "test-pane", "sessionId": null, "rootSessionId": null,
+        "directory": sandbox.join("followed-root"), "pid": std::process::id(), "at": 1,
+        "multiplexer": "rex",
+    });
+    // The first Focus starts the follower, and the home screen keeps the tree where it is.
+    reporter.publish(&focus.to_string());
+    companion.wait_for_first_frame();
+    companion.wait_for_log("Connected", LIMIT);
+
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    let prompt = serde_json::json!({
+        "created": u64::try_from(now.as_millis()).unwrap(),
+        "type": "session.inbox.enqueued",
+        "data": { "sessionID": "ses_new", "item": { "type": "user", "payload": {
+            "text": "sentinel-text @closed/NAMED_MARK.txt @sentinel-missing",
+            "files": [{ "data": "sentinel-data", "mention": { "text": "@sentinel-mention" } }],
+        } } },
+    });
+    server.push(&prompt.to_string());
+    companion.wait_for_log("session.inbox.enqueued", LIMIT);
+    let mut shown = focus;
+    shown["sessionId"] = "ses_new".into();
+    shown["rootSessionId"] = "ses_new".into();
+    reporter.publish(&shown.to_string());
+    companion.wait_for("NAMED_MARK.txt");
+
+    let reply = serde_json::json!({
+        "created": 2,
+        "type": "session.text.ended",
+        "data": {
+            "sessionID": "ses_new",
+            "text": "sentinel-reply closed/REPLY_MARK.txt:7 sentinel-gone.rs:8",
+        },
+    });
+    server.push(&reply.to_string());
+    companion.wait_for_log("followed replies", LIMIT);
+    companion.press(b"gr");
+    companion.wait_for("REPLY_MARK.txt:7");
+    // Backspace on the empty filter closes the picker.
+    companion.press(b"\x7fq");
+    assert!(companion.wait_for_exit(LIMIT).success());
+    let log = companion.log();
+    assert!(log.contains("followed prompts"), "{log}");
+    assert!(!log.contains("sentinel"), "{log}");
+}
+
 /// Writes `test-pane`'s state file under `state`, naming a Claude Code `session` in `directory`.
 fn focus_claude_pane(state: &Path, session: &str, directory: &Path) {
     let state_file = channel_paths(state, "test-pane").unwrap().state_file;
@@ -1239,6 +1312,35 @@ fn follows_a_claude_code_panes_session_file() {
     // `<C-w>j` enters the feed and `<Space>` inspects the call, made 1 ms after the epoch.
     companion.press(b"\x17j ");
     companion.wait_for("05:30:00");
+}
+
+#[test]
+fn reveals_the_file_a_claude_code_prompt_names() {
+    let mut companion = Companion::start(&["--pane", "test-pane", "--log-level", "debug"], &[]);
+    let sandbox = companion.sandbox.path().canonicalize().unwrap();
+    let followed = sandbox.join("followed-root");
+    let named = followed.join("closed/NAMED_MARK.txt");
+    fs::create_dir_all(named.parent().unwrap()).unwrap();
+    fs::write(&named, "").unwrap();
+    let state = sandbox.join("state/agent-filetree");
+    let session = "0123abcd-5678-4ef0-9abc-def012345678";
+    focus_claude_pane(&state, session, &followed);
+    companion.wait_for("followed-root");
+    assert!(!companion.text().contains("NAMED_MARK"));
+
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    let prompted = Prompted {
+        at: u64::try_from(now.as_millis()).unwrap(),
+        paths: vec![named],
+    };
+    claude::append(
+        &state.join("claude"),
+        &SessionId::try_from(session.to_owned()).unwrap(),
+        &[prompted.into()],
+    )
+    .unwrap();
+
+    companion.wait_for("NAMED_MARK.txt");
 }
 
 #[test]
@@ -1352,4 +1454,36 @@ fn follows_a_live_claude_code_session() {
 
     fs::write(ready, "").unwrap();
     companion.wait_for_log("folded activity", Duration::from_secs(120));
+}
+
+#[test]
+fn lists_the_line_a_claude_code_reply_names() {
+    let mut companion = Companion::start(&["--pane", "test-pane", "--log-level", "debug"], &[]);
+    let sandbox = companion.sandbox.path().canonicalize().unwrap();
+    let followed = sandbox.join("followed-root");
+    fs::create_dir(&followed).unwrap();
+    let named = followed.join("NAMED_MARK.txt");
+    fs::write(&named, "").unwrap();
+    let state = sandbox.join("state/agent-filetree");
+    let session = "0123abcd-5678-4ef0-9abc-def012345678";
+    focus_claude_pane(&state, session, &followed);
+    companion.wait_for("followed-root");
+
+    let replied = Replied {
+        at: 1,
+        references: vec![Reference {
+            path: named,
+            line: NonZeroUsize::new(12).unwrap(),
+        }],
+    };
+    claude::append(
+        &state.join("claude"),
+        &SessionId::try_from(session.to_owned()).unwrap(),
+        &[replied.into()],
+    )
+    .unwrap();
+    companion.wait_for_log("followed replies", LIMIT);
+    companion.press(b"gr");
+
+    companion.wait_for("NAMED_MARK.txt:12");
 }
