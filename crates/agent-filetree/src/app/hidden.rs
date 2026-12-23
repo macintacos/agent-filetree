@@ -23,13 +23,13 @@ pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
     }
     let keep = app.cursor_node();
     let mut filter = app.tree.name_filter().clone();
-    let shown = filter.hides_dotfiles;
-    filter.hides_dotfiles = !shown;
+    let will_show = filter.hides_dotfiles;
+    filter.hides_dotfiles = !will_show;
     app.tree.set_name_filter(filter);
 
     app.refresh_rows(keep);
     app.repeat_search();
-    app.notice = Some(Notice::Dotfiles(shown));
+    app.notice = Some(Notice::Dotfiles(will_show));
 
     Some(Flow::Redraw)
 }

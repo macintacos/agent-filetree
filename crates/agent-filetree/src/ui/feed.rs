@@ -84,12 +84,12 @@ impl Widget for FeedView<'_> {
             .flat_map(|family| self.filter.shown_lines(&family.feed))
             .map(|(_, line)| line)
             .collect();
-        let hidden_count = self
+        let hidden_edit_count = self
             .family
             .map_or(0, |family| self.filter.hidden_edits(&family.feed));
         let notes = TitleNotes {
             truncated: self.family.is_some_and(|family| family.truncated),
-            hidden_edits: self.filter.hides_outside.then_some(hidden_count),
+            hidden_edits: self.filter.hides_outside.then_some(hidden_edit_count),
         };
         let subagents = subagents(lines.iter().copied(), self.context.now);
         title_rule(self.context.glyphs, notes, &subagents, rule_style, width)
@@ -101,7 +101,7 @@ impl Widget for FeedView<'_> {
             ..area
         };
         if lines.is_empty() {
-            let text = if hidden_count > 0 {
+            let text = if hidden_edit_count > 0 {
                 "Only outside edits, hidden"
             } else if self.family.is_some_and(|family| !family.feed.is_empty()) {
                 "Only other kinds, hidden"
@@ -1470,17 +1470,17 @@ mod tests {
     fn draw_outside(
         set: GlyphSet,
         store: &Store,
-        hidden: bool,
+        hide_outside: bool,
         size: (u16, u16),
     ) -> Terminal<TestBackend> {
-        draw_listing(set, store, hidden, &EVERY_KIND, size)
+        draw_listing(set, store, hide_outside, &EVERY_KIND, size)
     }
 
     /// Draws `store`'s feed with only the `activity` kinds listed.
     fn draw_listing(
         set: GlyphSet,
         store: &Store,
-        hidden: bool,
+        hide_outside: bool,
         activity: &ActivitySection,
         size: (u16, u16),
     ) -> Terminal<TestBackend> {
@@ -1488,7 +1488,7 @@ mod tests {
         let filter = FeedFilter {
             activity,
             outside: Some(&files),
-            hides_outside: hidden,
+            hides_outside: hide_outside,
         };
 
         draw_view(
@@ -1587,7 +1587,7 @@ mod tests {
         };
         let outside = edit_of("/tmp/notes.md", 60);
 
-        for (calls, kinds, hidden, title, body) in [
+        for (calls, kinds, hide_outside, title, body) in [
             (
                 vec![read.clone(), outside.clone()],
                 vec![Kind::Write],
@@ -1606,7 +1606,13 @@ mod tests {
         ] {
             let section = ActivitySection { kinds };
 
-            let terminal = draw_listing(GlyphSet::Text, &folded(&calls), hidden, &section, (64, 2));
+            let terminal = draw_listing(
+                GlyphSet::Text,
+                &folded(&calls),
+                hide_outside,
+                &section,
+                (64, 2),
+            );
 
             let text = terminal.backend().to_string();
             assert!(text.contains(body), "{section:?}: {text}");

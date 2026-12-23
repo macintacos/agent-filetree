@@ -993,11 +993,16 @@ pub(super) mod tests {
     fn only_a_call_of_a_listed_kind_opens_folders_scrolls_and_animates() {
         let now = test_fs::now();
         let writes = "[activity]\nkinds = [\"write\"]\n";
-        let still = format!("{writes}[shimmer]\nenabled = false\n");
+        let writes_without_shimmer = format!("{writes}[shimmer]\nenabled = false\n");
 
         for (config, activity, moves, animates) in [
             (writes, read_of("docs/config.md", NOW_MS), false, false),
-            (&still, read_of("docs/config.md", NOW_MS), false, false),
+            (
+                &writes_without_shimmer,
+                read_of("docs/config.md", NOW_MS),
+                false,
+                false,
+            ),
             (
                 writes,
                 started_edit_of("docs/config.md", NOW_MS),
@@ -1005,7 +1010,7 @@ pub(super) mod tests {
                 true,
             ),
             (
-                &still,
+                &writes_without_shimmer,
                 started_edit_of("docs/config.md", NOW_MS),
                 true,
                 false,

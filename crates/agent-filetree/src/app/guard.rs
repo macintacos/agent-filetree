@@ -184,12 +184,12 @@ mod tests {
             let tree = Tree::new(Path::new("/w"), SortOrder::default(), &fs).unwrap();
             let mut app = app_with_tree(tree);
             feed(&mut app, "jlH", &fs);
-            let edit = Activity {
+            let denied_edit = Activity {
                 at: test_fs::NOW_MS,
                 ..edit("1", denied, Phase::Denied)
             };
 
-            fold(&mut app, edit, &fs);
+            fold(&mut app, denied_edit, &fs);
 
             assert_eq!(app.flashed(test_fs::now()), flashed, "{denied}");
         }
