@@ -54,6 +54,8 @@ pub(super) struct Hands {
     next: Next,
     /// The last key press, click, drag or wheel turn.
     last_input: Option<SystemTime>,
+    /// The last key press or button release.
+    last_act: Option<SystemTime>,
     /// Until when the agent leaves the cursor where a prompt put it.
     held_until: Option<SystemTime>,
 }
@@ -87,8 +89,9 @@ pub(super) enum Next {
 }
 
 impl App {
-    /// Records `input` at `now` when it is a key press or a mouse event other than a move.
-    pub fn note_input(&mut self, input: &Event, now: SystemTime) {
+    /// Records `input` at `now` when it is a key press or a mouse event other than a move, redrawing
+    /// when that ends the corner's word on the files the last turn changed.
+    pub fn note_input(&mut self, input: &Event, now: SystemTime) -> Flow {
         let is_input = match input {
             Event::Key(key) => key.kind == KeyEventKind::Press,
             Event::Mouse(mouse) => mouse.kind != MouseEventKind::Moved,
@@ -97,6 +100,28 @@ impl App {
         if is_input {
             self.hands.last_input = Some(now);
         }
+
+        let before = self.changed_last_turn();
+        let is_act = match input {
+            Event::Mouse(mouse) => matches!(mouse.kind, MouseEventKind::Up(_)),
+            _ => is_input,
+        };
+        if is_act {
+            self.hands.last_act = Some(now);
+        }
+
+        if self.changed_last_turn() == before {
+            Flow::Continue
+        } else {
+            Flow::Redraw
+        }
+    }
+
+    /// Whether the user has pressed a key or clicked since `at`, in epoch milliseconds.
+    pub(super) fn has_acted_since(&self, at: u64) -> bool {
+        self.hands
+            .last_act
+            .is_some_and(|last_act| epoch_millis(last_act) >= at)
     }
 
     /// How long ago the last input was at `now`; `None` before the first.

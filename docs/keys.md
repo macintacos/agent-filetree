@@ -639,6 +639,7 @@ the agent is doing:
 | the cursor is yours and a call runs on a file off screen; a click on the words, or `f`, [goes there](#following-the-agents-files) | `↑ ✎ session.rs  f` |
 | a command has run for 2 seconds or longer; `2 subagents` counts those at work | `cargo nextest run · 14s · 2 subagents` |
 | the agent made a call in the last 10 seconds | the icon alone, in cyan |
+| the agent's turn has ended and it changed files, until your next key or click or its next call; a click on the words, or `w`, goes to the next of them | `4 files changed  w` |
 | the companion follows the agent, which has made no call yet | `Claude Code ready` or `OpenCode ready` |
 | the same, for an OpenCode version the companion was not tested with | `OpenCode 1.2.3 untested` |
 

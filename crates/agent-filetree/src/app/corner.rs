@@ -46,6 +46,10 @@ pub enum AgentState<'a> {
         /// Its version, when the companion was not tested with it.
         untested: Option<&'a str>,
     },
+    /// Its turn ended after it changed this many files, and the user has not acted since.
+    Finished {
+        changed: usize,
+    },
     Idle,
 }
 
@@ -84,6 +88,8 @@ impl App {
             }
         } else if is_running || settles_in(family, now).is_some() {
             AgentState::Working
+        } else if let Some(changed) = self.changed_last_turn() {
+            AgentState::Finished { changed }
         } else {
             AgentState::Idle
         }
@@ -315,10 +321,14 @@ fn is_guard_denial(outcome: &Outcome) -> bool {
 mod tests {
     use agent_filetree::follow::Followed;
     use agent_filetree_core::{Activity, Kind, Phase};
+    use crossterm::event::{
+        Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+    };
 
     use super::*;
+    use crate::app::shimmer::tests::ended_edit_of;
     use crate::app::tests::{app, feed};
-    use crate::app::{AppEvent, flow_for_event};
+    use crate::app::{AppEvent, Flow, flow_for_event};
     use crate::test_fs::{self, NOW_MS};
 
     const GUARD: &str = "agent-filetree: Cargo.lock is guarded; ask the user before changing it";
@@ -358,6 +368,13 @@ mod tests {
         }])
     }
 
+    fn edited(file: &str, ms: u64) -> Followed {
+        Followed::Activity(vec![Activity {
+            call_id: format!("{file} {ms}"),
+            ..ended_edit_of(file, NOW_MS + ms)
+        }])
+    }
+
     fn turn_end(ms: u64) -> Followed {
         Followed::TurnEnds {
             root: "ses_a".into(),
@@ -375,6 +392,7 @@ mod tests {
             AgentState::Guarded(line) => format!("guarded {}", line.call_id),
             AgentState::Running(line) => format!("running {}", line.call_id),
             AgentState::Stopped(line) => format!("stopped {}", line.call_id),
+            AgentState::Finished { changed } => format!("changed {changed}"),
             other => format!("{other:?}").to_lowercase(),
         }
     }
@@ -505,6 +523,91 @@ mod tests {
         assert_eq!(state(&app, 2_100), "stopped 1");
         assert_eq!(state(&app, 3_599), "stopped 1");
         assert_eq!(state(&app, 3_600), "running 2");
+    }
+
+    /// A turn that edits one file, then one that edits two more, one of them twice.
+    fn two_turns() -> Vec<Followed> {
+        vec![
+            edited("modified.rs", 0),
+            turn_end(100),
+            edited("README.md", 1_000),
+            edited("docs/config.md", 1_100),
+            edited("README.md", 1_200),
+            edited("/elsewhere/notes.md", 1_300),
+            call("read", Kind::Read, Phase::Succeeded, 1_400),
+        ]
+    }
+
+    #[test]
+    fn a_turns_end_leaves_how_many_files_it_changed_until_the_next_turns_first_call() {
+        let mut app = after(two_turns());
+        assert_eq!(state(&app, 20_000), "idle");
+
+        follow(&mut app, turn_end(1_500));
+        assert_eq!(state(&app, 1_600), "changed 2");
+        assert_eq!(state(&app, 600_000), "changed 2");
+
+        follow(
+            &mut app,
+            call("next", Kind::Read, Phase::Succeeded, 700_000),
+        );
+        assert_eq!(state(&app, 700_100), "working");
+        assert_eq!(state(&app, 800_000), "idle");
+
+        follow(&mut app, turn_end(800_000));
+        assert_eq!(state(&app, 800_100), "idle");
+    }
+
+    #[test]
+    fn a_turns_trouble_is_told_before_the_files_it_changed() {
+        for (trouble, expected) in [
+            (denied("1", GUARD, 1_450), "guarded 1"),
+            (call("1", Kind::Shell, Phase::Failed, 1_450), "stopped 1"),
+        ] {
+            let mut app = after(two_turns());
+            follow(&mut app, trouble);
+            follow(&mut app, turn_end(1_500));
+
+            assert_eq!(state(&app, 60_000), expected);
+        }
+    }
+
+    #[test]
+    fn a_key_or_a_click_after_the_turn_ends_the_word_of_its_files() {
+        let mouse = |kind| {
+            Event::Mouse(MouseEvent {
+                kind,
+                column: 0,
+                row: 0,
+                modifiers: KeyModifiers::NONE,
+            })
+        };
+        let key = || Event::Key(KeyEvent::from(KeyCode::Char('j')));
+        for (input, ms, expected) in [
+            (key(), 1_400, "changed 2"),
+            (key(), 1_600, "idle"),
+            (mouse(MouseEventKind::Up(MouseButton::Left)), 1_600, "idle"),
+            // Its words are still there to be clicked.
+            (
+                mouse(MouseEventKind::Down(MouseButton::Left)),
+                1_600,
+                "changed 2",
+            ),
+            (mouse(MouseEventKind::ScrollDown), 1_600, "changed 2"),
+            (mouse(MouseEventKind::Moved), 1_600, "changed 2"),
+        ] {
+            let mut app = after(two_turns());
+            follow(&mut app, turn_end(1_500));
+
+            let flow = app.note_input(&input, at(ms));
+
+            assert_eq!(state(&app, 2_000), expected, "{input:?} at {ms}");
+            assert_eq!(
+                flow == Flow::Redraw,
+                expected == "idle",
+                "{input:?} at {ms}"
+            );
+        }
     }
 
     #[test]

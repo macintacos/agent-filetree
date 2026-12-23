@@ -70,6 +70,9 @@ git push -u origin HEAD
    and its running time in the bottom right corner, beside a cyan icon, and both gone soon
    after the command ends. Then ask: "Run `false` with your shell tool, then read
    README.md." Look for: `false · exit 1`, its end in red, in the corner for five seconds.
+   Then ask for a one-line edit to two files and touch no key. Look for:
+   `2 files changed  w` in the corner once the turn ends, and a click on it taking the
+   cursor to one of them.
 2. In the companion, press `A`. Look for: the activity open below the tree, in no more
    than a third of the pane, with a line for the command. Press `A` again, and it closes.
    Click the icon in the corner, and it opens. Leave it open for the steps below.

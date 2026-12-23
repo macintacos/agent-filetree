@@ -188,10 +188,14 @@ pub async fn run(
                 Some(input) => {
                     let input = input.context("reading terminal input")?;
                     let now = SystemTime::now();
-                    app.note_input(&input, now);
-                    match input {
+                    let noted = app.note_input(&input, now);
+                    let flow = match input {
                         Event::Mouse(mouse) => flow_for_mouse(app, mouse, &RealFs, now),
                         input => flow_for_input(app, &input, &RealFs),
+                    };
+                    match flow {
+                        Flow::Continue => noted,
+                        flow => flow,
                     }
                 }
                 None => Flow::Quit,

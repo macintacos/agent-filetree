@@ -40,6 +40,7 @@ mod view;
 mod yank;
 
 pub use activity::{ActivitySection, ShownTouches};
+pub use changed::NEXT_CHANGED;
 pub use columns::{ColumnChoice, TreeSection};
 pub use corner::AgentState;
 pub use feed::{FEED_ONLY, Feed, TOGGLE_FEED};

@@ -16,7 +16,7 @@ use ratatui::text::{Line, Span};
 
 use super::command::CommandName;
 use super::{feed, ground, help, join, pointer, printable, saturate};
-use crate::app::{AgentState, App, GO_TO_AGENT_FILE, TOGGLE_FEED, Target};
+use crate::app::{AgentState, App, GO_TO_AGENT_FILE, NEXT_CHANGED, TOGGLE_FEED, Target};
 
 /// The blank cells between the words and the icon.
 const GAP: u16 = 2;
@@ -154,7 +154,8 @@ impl Corner {
             | AgentState::ServiceDown
             | AgentState::Reconnecting
             | AgentState::Guarded(_)
-            | AgentState::Stopped(_) => None,
+            | AgentState::Stopped(_)
+            | AgentState::Finished { .. } => None,
             AgentState::Running(_)
             | AgentState::Working
             | AgentState::Ready { .. }
@@ -209,11 +210,20 @@ impl Corner {
                 },
                 Span::styled(icons.closed, quiet),
             ),
+            AgentState::Finished { changed } => (
+                wording.changed(changed, app),
+                Span::styled(icons.closed, quiet),
+            ),
             AgentState::Idle => (Vec::new(), Span::styled(icons.closed, quiet)),
+        };
+        let words_action = match state {
+            _ if pointer.is_some() => Some(&GO_TO_AGENT_FILE),
+            AgentState::Finished { .. } => Some(&NEXT_CHANGED),
+            _ => None,
         };
 
         Self {
-            words_action: pointer.is_some().then_some(&GO_TO_AGENT_FILE),
+            words_action,
             forms: pointer.map_or(forms, |line| vec![line]),
             icon,
         }
@@ -261,6 +271,21 @@ impl Wording<'_> {
                 )
             })
             .collect()
+    }
+
+    /// `4 files changed  w`, where the key goes to the next of them.
+    fn changed(self, files: usize, app: &App) -> Vec<Line<'static>> {
+        let noun = if files == 1 { "file" } else { "files" };
+        let key = app
+            .keymap()
+            .keys(&NEXT_CHANGED)
+            .first()
+            .map_or_default(|key| format!("  {key}"));
+
+        self.plain([
+            format!("{files} {noun} changed{key}"),
+            format!("{files} {noun}{key}"),
+        ])
     }
 
     /// `cargo test · exit 101`, down to what went wrong alone.
@@ -318,7 +343,7 @@ mod tests {
     use agent_filetree::follow::{ConnectionState, Followed};
     use agent_filetree::opencode::TESTED_VERSION;
     use agent_filetree::theme::{GlyphSet, Ink};
-    use agent_filetree_core::{Activity, Agent, Kind, Phase};
+    use agent_filetree_core::{Activity, Agent, Kind, Phase, WriteKind};
     use crossterm::event::{MouseButton, MouseEventKind};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
@@ -571,6 +596,78 @@ mod tests {
                     assert_eq!(cell.fg, colour, "{text} at {x}");
                 }
             }
+        }
+    }
+
+    /// An app whose agent ended its turn after it edited `files`.
+    fn finished(files: &[&str], config: &str) -> App {
+        let mut app = app_with_config(test_fs::fixture(), config);
+        follow(&mut app, test_fs::shows("ses_a", test_fs::ROOT));
+        for file in files {
+            let edit = Activity {
+                paths: vec![Path::new(test_fs::ROOT).join(file)],
+                write_kind: Some(WriteKind::Modified),
+                at: NOW_MS,
+                ..test_fs::activity(file, Kind::Write, Phase::Succeeded)
+            };
+            follow(&mut app, Followed::Activity(vec![edit]));
+        }
+        follow(
+            &mut app,
+            Followed::TurnEnds {
+                root: "ses_a".into(),
+                ats: vec![NOW_MS + 1],
+            },
+        );
+        app
+    }
+
+    #[test]
+    fn a_finished_turn_rests_on_its_changed_files_and_the_key_to_them() {
+        let two = ["README.md", "docs/config.md"];
+        let unbound = "[keymap]\nnext_changed = []\n";
+        for (files, config, width, expected) in [
+            (&two[..], "", 34, "2 files changed  w"),
+            (&two[..], "", 22, "2 files  w"),
+            (&two[..], "", 14, ""),
+            (&two[..1], "", 34, "1 file changed  w"),
+            (&two[..1], "", 20, "1 file  w"),
+            (&two[..], unbound, 34, "2 files changed"),
+        ] {
+            let mut app = finished(files, config);
+            app.set_shades(van_helsing_shades());
+
+            let terminal = drawn(&mut app, width, 1);
+
+            let row = row_text(&terminal, 11);
+            assert_eq!(
+                row.trim_matches(['?', '^', ' ']),
+                expected,
+                "{files:?} at {width}"
+            );
+            let quiet = van_helsing_shades().ink(Ink::Quiet);
+            for x in 2..width - 1 {
+                let cell = &terminal.backend().buffer()[(x, 11)];
+                assert!(cell.symbol() == " " || cell.fg == quiet, "{x} at {width}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_click_on_the_changed_files_goes_to_the_first_and_one_on_the_icon_opens_the_activity() {
+        for (column, goes_there) in [(20, true), (33, false)] {
+            let mut app = finished(&["README.md"], "");
+            drawn(&mut app, 34, 1);
+
+            click_at(&mut app, (column, 11), 0);
+
+            let cursor = app.tree().path(app.rows()[app.cursor()].id);
+            let is_there = cursor.ends_with("README.md");
+            assert_eq!(
+                (is_there, app.is_feed_shown()),
+                (goes_there, !goes_there),
+                "column {column}"
+            );
         }
     }
 
