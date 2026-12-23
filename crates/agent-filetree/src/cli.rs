@@ -1,4 +1,4 @@
-//! The companion's command-line flags and its `hook` subcommand.
+//! The companion's command-line flags and its `hook` and `setup` subcommands.
 
 use std::path::PathBuf;
 
@@ -39,6 +39,9 @@ pub struct Cli {
 pub enum Command {
     /// Read one Claude Code hook payload on stdin and record the tool call it describes
     Hook,
+    // Not a doc comment, for the same reason as `service_file`'s help.
+    #[command(about = "Register the plugins with OpenCode and Claude Code, asking first")]
+    Setup,
 }
 
 #[cfg(test)]

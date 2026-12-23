@@ -18,6 +18,7 @@ mod opencode;
 mod preview;
 mod scan;
 mod search;
+mod setup;
 mod shell;
 mod support;
 mod tree;
