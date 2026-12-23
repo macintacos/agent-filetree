@@ -7,7 +7,7 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use agent_filetree_core::{Activity, Focus, Prompted, Replied, SessionLine};
+use agent_filetree_core::{Activity, Focus, Phase, Prompted, Replied, SessionLine};
 use tokio::sync::mpsc::{self, error::SendError};
 use tokio::task::spawn_blocking;
 
@@ -32,6 +32,9 @@ pub struct FollowConfig {
     /// The most calls an attach folds; [`crate::follow::BACKFILL_CAP`] outside tests.
     pub backfill_cap: usize,
 }
+
+/// The most bytes read at once.
+const PIECE: usize = 1 << 20;
 
 type Sent = Result<(), SendError<Followed>>;
 
@@ -203,6 +206,37 @@ struct Gained {
     replies: Vec<Replied>,
     /// Whether the attach cap dropped any call.
     truncated: bool,
+    /// The calls it dropped before their end, which a later piece may hold.
+    unended: HashSet<String>,
+}
+
+impl Gained {
+    /// Adds what a later piece of the same read gained.
+    fn append(&mut self, later: Gained) {
+        self.batch.extend(later.batch);
+        self.turn_ends.extend(later.turn_ends);
+        self.prompts.extend(later.prompts);
+        self.replies.extend(later.replies);
+        self.truncated |= later.truncated;
+        self.unended.extend(later.unended);
+    }
+
+    /// Drops all but the newest `cap` calls.
+    fn keep_newest(&mut self, cap: usize) {
+        self.batch
+            .retain(|activity| !self.unended.contains(&activity.call_id));
+        let (kept, dropped) = newest_calls(std::mem::take(&mut self.batch), cap);
+
+        self.batch = kept;
+        self.truncated |= !dropped.is_empty();
+        for activity in dropped {
+            if activity.phase == Phase::Started {
+                self.unended.insert(activity.call_id);
+            } else {
+                self.unended.remove(&activity.call_id);
+            }
+        }
+    }
 }
 
 /// Where the followed session file has been read to.
@@ -231,29 +265,54 @@ impl Tail {
         }
     }
 
-    /// Reads and folds what the file gained. Blocking: runs off the UI loop.
+    /// Reads and folds what the file gained, a piece at a time, so that a long session never sits
+    /// in memory whole. Blocking: runs off the UI loop.
     fn poll(&mut self, cap: usize) -> Polled {
-        let read = std::fs::metadata(&self.path).and_then(|metadata| {
-            if metadata.len() == self.offset {
-                return Ok(Some(None));
-            }
-            read_from(&self.path, self.offset).map(|chunk| chunk.map(Some))
-        });
-
-        match read {
-            Ok(None) => Polled::NoSessionFile,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Polled::NoSessionFile,
-            Ok(Some(chunk)) => {
-                self.failure = None;
-                Polled::Read(chunk.map_or_else(Gained::default, |chunk| self.take(&chunk, cap)))
-            }
-            Err(error) => {
-                if self.failure != Some(error.kind()) {
-                    self.failure = Some(error.kind());
-                    tracing::warn!(%error, path = %self.path.display(), "reading a session file failed");
+        let is_attach = !self.attached;
+        let mut gained = Gained::default();
+        loop {
+            let chunk = match self.next_chunk() {
+                Ok(Some(chunk)) => chunk,
+                Ok(None) => return Polled::NoSessionFile,
+                Err(error) => {
+                    self.note_failure(&error);
+                    return Polled::Read(gained);
                 }
-                Polled::Read(Gained::default())
+            };
+            self.failure = None;
+
+            let is_last = chunk.bytes.len() < PIECE;
+            gained.append(self.take(&chunk, cap));
+            if is_attach {
+                gained.keep_newest(cap);
             }
+            if is_last {
+                return Polled::Read(gained);
+            }
+        }
+    }
+
+    /// The next piece of the file, empty when it gained nothing; `None` when there is no file.
+    fn next_chunk(&self) -> io::Result<Option<Chunk>> {
+        let metadata = match std::fs::metadata(&self.path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        if metadata.len() == self.offset {
+            return Ok(Some(Chunk {
+                from: self.offset,
+                bytes: Vec::new(),
+            }));
+        }
+
+        read_from(&self.path, self.offset)
+    }
+
+    fn note_failure(&mut self, error: &io::Error) {
+        if self.failure != Some(error.kind()) {
+            self.failure = Some(error.kind());
+            tracing::warn!(%error, path = %self.path.display(), "reading a session file failed");
         }
     }
 
@@ -270,7 +329,7 @@ impl Tail {
         let mut gained = split(complete_lines(&mut self.partial, &chunk.bytes));
         if !self.attached && !chunk.bytes.is_empty() {
             self.attached = true;
-            (gained.batch, gained.truncated) = newest_calls(gained.batch, cap);
+            gained.keep_newest(cap);
         }
         gained.batch.sort_by_key(|activity| activity.at);
 
@@ -278,14 +337,14 @@ impl Tail {
     }
 }
 
-/// The bytes of a session file from `from` to its end.
+/// The bytes of a session file from `from` on, at most a [`PIECE`].
 #[derive(Debug)]
 struct Chunk {
     from: u64,
     bytes: Vec<u8>,
 }
 
-/// The file at `path` from `offset` to its end, or from 0 when it is now shorter than
+/// The next [`PIECE`] of the file at `path` from `offset`, or from 0 when it is now shorter than
 /// `offset`; `None` when there is no file. Holds a shared lock only while reading, since the
 /// hook's `append` waits on the exclusive lock in Claude Code's synchronous `PreToolUse`.
 fn read_from(path: &Path, offset: u64) -> io::Result<Option<Chunk>> {
@@ -303,7 +362,7 @@ fn read_from(path: &Path, offset: u64) -> io::Result<Option<Chunk>> {
     };
     file.seek(SeekFrom::Start(from))?;
     let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)?;
+    file.by_ref().take(PIECE as u64).read_to_end(&mut bytes)?;
     drop(file);
 
     Ok(Some(Chunk { from, bytes }))
@@ -347,9 +406,8 @@ fn split(lines: Vec<SessionLine>) -> Gained {
     gained
 }
 
-/// The lines of the `cap` calls whose first line is newest, in file order, and whether any
-/// call was dropped.
-fn newest_calls(lines: Vec<Activity>, cap: usize) -> (Vec<Activity>, bool) {
+/// The lines of the `cap` calls whose first line is newest, and the others, each in file order.
+fn newest_calls(lines: Vec<Activity>, cap: usize) -> (Vec<Activity>, Vec<Activity>) {
     let mut seen = HashSet::new();
     let mut firsts: Vec<(u64, &str)> = lines
         .iter()
@@ -357,7 +415,7 @@ fn newest_calls(lines: Vec<Activity>, cap: usize) -> (Vec<Activity>, bool) {
         .map(|activity| (activity.at, activity.call_id.as_str()))
         .collect();
     if firsts.len() <= cap {
-        return (lines, false);
+        return (lines, Vec::new());
     }
 
     firsts.select_nth_unstable_by_key(cap, |&(at, _)| Reverse(at));
@@ -366,17 +424,16 @@ fn newest_calls(lines: Vec<Activity>, cap: usize) -> (Vec<Activity>, bool) {
         .map(|&(_, call)| call.to_owned())
         .collect();
 
-    let lines = lines
+    lines
         .into_iter()
-        .filter(|activity| kept.contains(&activity.call_id))
-        .collect();
-
-    (lines, true)
+        .partition(|activity| kept.contains(&activity.call_id))
 }
 
 #[cfg(test)]
 mod tests {
-    use agent_filetree_core::{Agent, Kind, Phase};
+    use std::assert_matches;
+
+    use agent_filetree_core::{Agent, Kind};
 
     use super::*;
 
@@ -491,7 +548,7 @@ mod tests {
         let (kept, dropped) = newest_calls(lines, 2);
 
         assert_eq!(ids(&kept), ["a", "b"]);
-        assert!(!dropped);
+        assert_eq!(ids(&dropped), [] as [&str; 0]);
     }
 
     #[test]
@@ -506,7 +563,7 @@ mod tests {
         let (kept, dropped) = newest_calls(lines, 2);
 
         assert_eq!(ids(&kept), ["late", "mid"]);
-        assert!(dropped);
+        assert_eq!(ids(&dropped), ["old", "old"]);
     }
 
     #[test]
@@ -562,5 +619,53 @@ mod tests {
         assert_eq!((ids(&batch), truncated), (vec!["y"], true));
         assert_eq!(tail.offset, shorter.bytes.len() as u64);
         assert_eq!(tail.partial, [] as [u8; 0]);
+    }
+
+    /// A session file of `calls` whose every line is a tenth of a piece.
+    fn long_session(calls: &[(&str, Phase)]) -> tempfile::NamedTempFile {
+        let long = "x".repeat(PIECE / 10);
+        let activities: Vec<Activity> = (1..)
+            .zip(calls)
+            .map(|(at, &(call, phase))| Activity {
+                phase,
+                commands: vec![long.clone()],
+                ..activity(call, at)
+            })
+            .collect();
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(&file, lines(&activities)).unwrap();
+
+        file
+    }
+
+    #[test]
+    fn a_read_holds_the_lock_for_one_piece_of_a_long_file() {
+        let file = long_session(&[("c", Phase::Started); 25]);
+
+        let chunk = read_from(file.path(), 0).unwrap().unwrap();
+
+        assert_eq!(chunk.bytes.len(), PIECE);
+    }
+
+    #[test]
+    fn an_attach_keeps_the_newest_calls_across_pieces() {
+        let mut calls = vec![("background", Phase::Started)];
+        calls.extend([("older", Phase::Succeeded); 12]);
+        calls.extend([("old", Phase::Succeeded); 13]);
+        calls.extend([
+            ("a", Phase::Started),
+            ("background", Phase::Succeeded),
+            ("b", Phase::Started),
+        ]);
+        let file = long_session(&calls);
+        let mut tail = Tail::new("s".into(), file.path().to_path_buf());
+
+        let polled = tail.poll(2);
+
+        assert_matches!(polled, Polled::Read(gained) if {
+            assert_eq!(ids(&gained.batch), ["a", "b"]);
+            gained.truncated
+        });
+        assert_eq!(tail.offset, file.as_file().metadata().unwrap().len());
     }
 }

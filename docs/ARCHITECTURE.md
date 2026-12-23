@@ -1358,10 +1358,12 @@ has no event stream, so the follower reads the file when a `FileWatch` hears of 
 or after a wait that doubles from `POLL`, 200 ms, to 5 s, in one `spawn_blocking` task
 that reads only what the file gained, parses it, caps it and sorts it, so nothing is
 parsed on the UI loop. Until the folder exists it polls every `POLL`. When the file
-shrinks it reads from the start again, as a fresh attach. It holds `File::lock_shared`
-only around the read, in `read_from`. The hook writes each line under an exclusive
-`flock`, so the shared lock never sees half a line. Releasing it after the read keeps the
-hooks, which block the agent's tool calls, from waiting on the companion.
+shrinks it reads from the start again, as a fresh attach. It reads at most 1 MiB at a time
+(`PIECE`) and drops the older calls after each piece, so a long session never sits in
+memory whole. It holds `File::lock_shared` only around each read, in `read_from`. The hook
+writes each line under an exclusive `flock`, so the shared lock never sees half a line.
+Releasing it after the read keeps the hooks, which block the agent's tool calls, from
+waiting on the companion.
 
 Attaching to a session mid-way folds the newest `follow::BACKFILL_CAP`, 2,000, calls in
 the file, chosen by the `at` of each call's first line, and sends
