@@ -1,24 +1,23 @@
 //! What a page shows, row by row: a file's lines or its diff, wrapped to the page's width, or a
 //! call's fields with its diff under them; and the view over those rows.
 
-use std::iter;
 use std::num::NonZeroUsize;
 use std::ops::Range;
 
 use agent_filetree::preview::{Content, LineKind, PAGER_MIN_WIDTH, PatchLine};
-use ratatui::buffer::CellWidth;
-use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
+use super::indent::{Depths, Unit, shared_indent};
 use super::step::Direction;
 use super::view::View;
+use super::wrap::wrap;
 
 /// The fewest columns the line numbers take, so short files keep a steady gutter.
 const MIN_NUMBER_WIDTH: usize = 3;
 /// A change's sign and the blank after it, which every line of a narrow page leaves room for.
 const SIGN_WIDTH: u16 = 2;
-/// How far a wrapped line's later rows hang past its own indent.
-const HANG: usize = 4;
+/// How far a wrapped line's later rows hang past its first.
+const HANG: usize = 2;
 /// How many rows above a change show, when there are as many.
 const LEAD: usize = 3;
 
@@ -109,8 +108,10 @@ pub struct Part {
     pub line: usize,
     /// The bytes of its text.
     pub text: Range<usize>,
-    /// How far in the text starts; 0 on the line's first row.
-    pub hang: u16,
+    /// The blank columns before the text.
+    pub indent: u16,
+    /// Whether the row is the line's first.
+    pub is_first: bool,
     /// The line's number in the file.
     pub number: Option<NonZeroUsize>,
 }
@@ -125,6 +126,26 @@ pub(super) struct Shape {
     pub(super) has_next: bool,
 }
 
+/// How a page sets its lines of code.
+struct Setting {
+    /// The columns the code has.
+    width: usize,
+    /// Whether the page has no columns to spare for the file's own indents.
+    is_narrow: bool,
+    depths: Depths,
+}
+
+impl Setting {
+    /// For `body` on a page `width` columns wide, each line at its own indent.
+    fn of(body: Body<'_>, width: u16) -> Self {
+        Self {
+            width: usize::from(width.saturating_sub(body.code_x(width))),
+            is_narrow: width < PAGER_MIN_WIDTH,
+            depths: Depths::new(Unit::KEPT, 0),
+        }
+    }
+}
+
 /// A page's rows, and which of them start a change.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Rows {
@@ -133,8 +154,8 @@ struct Rows {
 }
 
 impl Rows {
-    // ponytail: lays out all of the body at once, 15 ms for a 1 MiB diff; lay out only what shows
-    // if longer ones turn up.
+    // ponytail: lays out all of the body at once, 35 ms for 1 MiB; lay out only what shows if
+    // longer ones turn up.
     fn new(body: Body<'_>, shape: Shape) -> Self {
         let mut rows = Self {
             rows: (0..shape.fields).map(PageRow::Field).collect(),
@@ -147,14 +168,9 @@ impl Rows {
             rows.rows.push(PageRow::DiffNow);
         }
 
-        let code_width = usize::from(shape.width.saturating_sub(body.code_x(shape.width)));
         match body {
-            Body::Text(lines) => {
-                for (line, text) in lines.iter().enumerate() {
-                    rows.push_wrapped(line, text, NonZeroUsize::new(line + 1), code_width);
-                }
-            }
-            Body::Patch(lines) => rows.push_patch(lines, code_width),
+            Body::Text(lines) => rows.push_file(lines, Setting::of(body, shape.width)),
+            Body::Patch(lines) => rows.push_patch(lines, Setting::of(body, shape.width)),
             Body::Paged(lines) => {
                 for (line, text) in lines.iter().enumerate() {
                     rows.push_whole(line, text, None);
@@ -171,15 +187,36 @@ impl Rows {
         rows
     }
 
+    fn push_file(&mut self, lines: &[Line<'_>], mut setting: Setting) {
+        if setting.is_narrow {
+            setting.depths = Depths::new(Unit::of_file(lines), 0);
+        }
+
+        for (line, text) in lines.iter().enumerate() {
+            self.push_code(line, text, NonZeroUsize::new(line + 1), &mut setting);
+        }
+    }
+
     /// Pushes a diff's lines, with a blank row above each hunk and file but the first. A lone file
     /// has no header, because the page names it, and a hunk at the file's start none either.
-    fn push_patch(&mut self, lines: &[PatchLine], code_width: usize) {
+    fn push_patch(&mut self, lines: &[PatchLine], mut setting: Setting) {
         let files = lines.iter().filter(|line| line.kind == LineKind::File);
         let has_one_file = files.count() == 1;
         let start = self.rows.len();
         let mut waits_for_change = false;
+        let mut unit = Unit::KEPT;
 
         for (index, line) in lines.iter().enumerate() {
+            if setting.is_narrow && line.kind == LineKind::File {
+                unit = Unit::of_diff(run(lines, index, |kind| kind == LineKind::File));
+            }
+            if setting.is_narrow && line.kind == LineKind::Hunk {
+                let hunk = run(lines, index, |kind| {
+                    matches!(kind, LineKind::File | LineKind::Hunk)
+                });
+                setting.depths = Depths::new(unit, shared_indent(hunk));
+            }
+
             match line.kind {
                 LineKind::File if has_one_file => {}
                 LineKind::Hunk if has_one_file && self.rows.len() == start && is_at_start(line) => {
@@ -198,7 +235,7 @@ impl Rows {
                     if line.kind.is_change() && std::mem::take(&mut waits_for_change) {
                         self.changes.push(self.rows.len());
                     }
-                    self.push_wrapped(index, &line.text, line.number, code_width);
+                    self.push_code(index, &line.text, line.number, &mut setting);
                 }
             }
         }
@@ -208,27 +245,44 @@ impl Rows {
         self.rows.push(PageRow::Line(Part {
             line,
             text: 0..text.spans.iter().map(|span| span.content.len()).sum(),
-            hang: 0,
+            indent: 0,
+            is_first: true,
             number,
         }));
     }
 
-    fn push_wrapped(
+    /// Pushes the rows of a line of code. One that has to wrap keeps half the page's columns for its
+    /// code, however deep it is.
+    fn push_code(
         &mut self,
         line: usize,
         text: &Line<'_>,
         number: Option<NonZeroUsize>,
-        width: usize,
+        setting: &mut Setting,
     ) {
         let text: String = text.spans.iter().map(|span| &*span.content).collect();
-        let hang = hang(&text, width);
+        let code = text.trim_start_matches(' ');
+        let start = text.len() - code.len();
+        let width = setting.width;
 
-        for text in wrap(&text, width, hang) {
-            let hang = if text.start == 0 { 0 } else { hang };
+        let mut indent = match code {
+            "" => 0,
+            _ => setting.depths.draw(start),
+        };
+        if indent + Span::raw(code).width() > width {
+            indent = indent.min(width / 2);
+        }
+        let hang = (indent + HANG).min(width / 2);
+
+        let rows = wrap(code, width - indent, width - hang);
+        for (index, row) in rows.into_iter().enumerate() {
+            let is_first = index == 0;
+            let indent = if is_first { indent } else { hang };
             self.rows.push(PageRow::Line(Part {
                 line,
-                text,
-                hang: u16::try_from(hang).unwrap_or(u16::MAX),
+                text: start + row.start..start + row.end,
+                indent: u16::try_from(indent).unwrap_or(u16::MAX),
+                is_first,
                 number,
             }));
         }
@@ -260,57 +314,12 @@ fn is_at_start(header: &PatchLine) -> bool {
     header.number == Some(NonZeroUsize::MIN) && header.text.spans.is_empty()
 }
 
-/// How far the later rows of `text` hang: past its own indent, but never past half of `width`.
-fn hang(text: &str, width: usize) -> usize {
-    let indent = text.len() - text.trim_start_matches(' ').len();
-    (indent + HANG).min(width / 2)
-}
+/// The lines after the one at `index`, up to the next of a kind that `ends` them.
+fn run(lines: &[PatchLine], index: usize, ends: fn(LineKind) -> bool) -> &[PatchLine] {
+    let after = &lines[index + 1..];
+    let len = after.iter().position(|line| ends(line.kind));
 
-/// The byte ranges of `text`'s rows: the first at most `width` columns wide and the rest `hang`
-/// fewer, broken after the last space that fits, or inside a word longer than a row. The spaces at
-/// a break belong to neither row. Measured with `cell_width`, as ratatui places text.
-fn wrap(text: &str, width: usize, hang: usize) -> Vec<Range<usize>> {
-    // No text takes more columns than bytes.
-    if text.len() <= width || width == 0 {
-        return iter::once(0..text.len()).collect();
-    }
-
-    let line = Span::raw(text);
-    let graphemes = line
-        .styled_graphemes(Style::new())
-        .scan(0, |end, grapheme| {
-            let start = *end;
-            *end += grapheme.symbol.len();
-            Some((start..*end, usize::from(grapheme.symbol.cell_width())))
-        });
-    let mut rows = Vec::new();
-    let mut start = 0;
-    let mut used = 0;
-    // Where the row can end, the start of what follows, and the columns up to there.
-    let mut space: Option<(usize, usize, usize)> = None;
-
-    for (at, columns) in graphemes {
-        let is_space = &text[at.clone()] == " ";
-        let room = if rows.is_empty() { width } else { width - hang };
-
-        if used + columns > room && !is_space && at.start > start {
-            let (end, next, taken) = space.take().unwrap_or((at.start, at.start, used));
-            rows.push(start..end);
-            start = next;
-            used -= taken;
-        }
-
-        let is_indent = text[start..at.start].trim_start_matches(' ').is_empty();
-        if is_space && !is_indent {
-            let end = space.filter(|&(_, next, _)| next == at.start);
-            let end = end.map_or(at.start, |(end, ..)| end);
-            space = Some((end, at.end, used + columns));
-        }
-        used += columns;
-    }
-    rows.push(start..text.len());
-
-    rows
+    &after[..len.unwrap_or(after.len())]
 }
 
 /// Where a page opens.
@@ -441,7 +450,7 @@ impl Page {
 
 #[cfg(test)]
 mod tests {
-    use agent_filetree::preview::Patch;
+    use agent_filetree::preview::{Highlighter, Patch};
 
     use super::*;
 
@@ -475,48 +484,262 @@ mod tests {
         }
     }
 
-    /// The lines `text` wraps to in `width` columns, each row past the first behind its hang.
-    fn wrapped(text: &str, width: usize) -> Vec<String> {
-        let hang = hang(text, width);
+    /// The rows of code of a page `width` columns wide, each as it draws past the column of the
+    /// signs.
+    fn drawn(body: Body<'_>, width: u16) -> Vec<String> {
+        let text_of = |line: usize| match body {
+            Body::Text(lines) => lines[line].to_string(),
+            Body::Patch(lines) => lines[line].text.to_string(),
+            _ => panic!("{body:?} has no code"),
+        };
 
-        wrap(text, width, hang)
+        Rows::new(body, shape(width))
+            .rows
             .into_iter()
+            .filter_map(|row| match row {
+                PageRow::Line(part) => Some(part),
+                _ => None,
+            })
             .map(|part| {
-                let hang = if part.start == 0 { 0 } else { hang };
-                format!("{}{}", " ".repeat(hang), &text[part])
+                let indent = " ".repeat(usize::from(part.indent));
+                format!("{indent}{}", &text_of(part.line)[part.text])
             })
             .collect()
     }
 
+    /// The rows `source` takes as the whole file `name`.
+    fn drawn_file(name: &str, source: &str, width: u16) -> Vec<String> {
+        let lines = Highlighter::load()
+            .highlight(name, source, &|| false)
+            .expect("never stopped");
+
+        drawn(Body::Text(&lines), width)
+    }
+
+    /// The rows of a diff of `hunks`, each a header and its lines.
+    fn drawn_diff(hunks: &[(&str, &[(LineKind, &str)])], width: u16) -> Vec<String> {
+        let mut lines = vec![line(LineKind::File, 0, "M a.rs")];
+        for (number, (scope, body)) in (10..).step_by(100).zip(hunks) {
+            lines.push(line(LineKind::Hunk, number, scope));
+            lines.extend(body.iter().map(|(kind, text)| line(*kind, number, text)));
+        }
+
+        drawn(Body::Patch(&lines), width)
+    }
+
     #[test]
-    fn long_lines_wrap_between_words_and_hang_past_their_indent() {
-        assert_eq!(
-            wrapped(
-                "  pub async fn load(&self, id: Id) -> Result<Session> {",
-                32
+    fn a_hunk_drops_the_indent_its_lines_share_and_draws_levels_at_two_columns() {
+        let method: &[(LineKind, &str)] = &[
+            (
+                LineKind::Context,
+                "        let row = self.store.session(id).await?;",
             ),
+            (
+                LineKind::Context,
+                "        let session = Session::from(row.ok_or(AuthError::NoSession)?);",
+            ),
+            (LineKind::Context, ""),
+            (LineKind::Context, "        if session.is_expired(now) {"),
+            (
+                LineKind::Removed,
+                "            let pair = token::rotate(&self.store, session.id).await?;",
+            ),
+            (
+                LineKind::Removed,
+                "            self.store.touch(session.id, now).await?;",
+            ),
+            (LineKind::Added, "            return Err(Expired);"),
+            (LineKind::Context, "        }"),
+        ];
+
+        assert_eq!(
+            drawn_diff(&[("impl Sessions {", method)], 34),
             [
-                "  pub async fn load(&self, id:",
-                "      Id) -> Result<Session> {"
+                "impl Sessions {",
+                "let row =",
+                "  self.store.session(id).await?;",
+                "let session =",
+                "  Session::from(row.ok_or(",
+                "  AuthError::NoSession)?);",
+                "",
+                "if session.is_expired(now) {",
+                "  let pair =",
+                "    token::rotate(&self.store,",
+                "    session.id).await?;",
+                "  self.store.touch(session.id,",
+                "    now).await?;",
+                "  return Err(Expired);",
+                "}",
             ]
         );
-        assert_eq!(wrapped("abcdefghij", 4), ["abcd", "  ef", "  gh", "  ij"]);
-        assert_eq!(wrapped("a b", 3), ["a b"]);
-        assert_eq!(wrapped("", 0), [""]);
+    }
+
+    #[test]
+    fn a_hunk_takes_its_levels_from_the_rest_of_its_file() {
+        let deep: &[(LineKind, &str)] = &[
+            (LineKind::Context, "    fn load() {"),
+            (LineKind::Added, "            .await"),
+        ];
+        let method: &[(LineKind, &str)] = &[
+            (LineKind::Context, "    fn end() {"),
+            (LineKind::Added, "        Ok(())"),
+            (LineKind::Context, "    }"),
+        ];
+
+        assert_eq!(
+            drawn_diff(&[("a", deep), ("b", method)], 34),
+            [
+                "a",
+                "fn load() {",
+                "    .await",
+                "b",
+                "fn end() {",
+                "  Ok(())",
+                "}"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_tab_draws_as_one_level() {
+        let source = "\
+func (s *Store) Load(id string) (*Session, error) {
+\trow, err := s.db.Query(id)
+\tif err != nil {
+\t\treturn nil, err
+\t}
+}
+";
+
+        assert_eq!(
+            drawn_file("store.go", source, 34),
+            [
+                "func (s *Store) Load(id string)",
+                "  (*Session, error) {",
+                "  row, err := s.db.Query(id)",
+                "  if err != nil {",
+                "    return nil, err",
+                "  }",
+                "}",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_file_that_indents_by_two_keeps_its_indents() {
+        let source = "\
+export function useSession() {
+  useEffect(() => {
+    if (!session) return;
+    return () => clearTimeout(timer);
+  }, [session]);
+}
+";
+
+        assert_eq!(
+            drawn_file("use-session.ts", source, 34),
+            [
+                "export function useSession() {",
+                "  useEffect(() => {",
+                "    if (!session) return;",
+                "    return () =>",
+                "      clearTimeout(timer);",
+                "  }, [session]);",
+                "}",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_line_between_levels_keeps_its_offset_from_the_line_it_is_in() {
+        let source = "\
+class Store {
+    /**
+     * Loads one.
+     */
+    load() {
+        return `
+          a:
+            b: 1
+        `;
+    }
+}
+";
+
+        assert_eq!(
+            drawn_file("store.js", source, 34),
+            [
+                "class Store {",
+                "  /**",
+                "   * Loads one.",
+                "   */",
+                "  load() {",
+                "    return `",
+                "      a:",
+                "        b: 1",
+                "    `;",
+                "  }",
+                "}",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_wide_page_keeps_the_files_indents_and_hangs_two_columns_past_them() {
+        let source = "\
+impl Sessions {
+        let session = Session::from(row.ok_or(AuthError::NoSession)?);
+}
+";
+
+        assert_eq!(
+            drawn_file("session.rs", source, 64),
+            [
+                "impl Sessions {",
+                "        let session =",
+                "          Session::from(row.ok_or(AuthError::NoSession)?);",
+                "}",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_long_lines_rows_keep_half_the_page() {
+        let source = format!("{}one two three four", " ".repeat(30));
+
+        assert_eq!(
+            drawn(Body::Text(&[Line::raw(source)]), 22),
+            ["          one two", "          three four"]
+        );
     }
 
     #[test]
     fn wide_characters_wrap_by_the_columns_they_take() {
-        assert_eq!(wrapped("日本語日本語", 8), ["日本語日", "    本語"]);
+        assert_eq!(
+            drawn(Body::Text(&[Line::raw("日本語日本語")]), 10),
+            ["日本語日", "  本語"]
+        );
     }
 
     #[test]
-    fn a_rows_text_is_never_wider_than_the_page() {
-        let source = "    let value = some.call(with, several, arguments)?.and_then(more);";
-        for width in 1..80 {
-            for row in wrapped(source, width) {
-                assert!(row.trim_end().len() <= width, "{width}: {row:?}");
+    fn real_code_fits_the_page_and_loses_nothing() {
+        let source = include_str!("page.rs");
+        let lines: Vec<Line> = source.lines().map(Line::raw).collect();
+        let bare = |text: &str| -> String { text.split(' ').collect() };
+
+        for width in 6..90 {
+            let body = Body::Text(&lines);
+            let room = usize::from(width - body.code_x(width));
+            let rows = drawn(body, width);
+
+            for row in &rows {
+                assert!(Span::raw(row).width() <= room, "{width}: {row:?}");
             }
+            assert_eq!(
+                bare(&rows.concat()),
+                bare(&source.replace('\n', "")),
+                "{width}"
+            );
         }
     }
 

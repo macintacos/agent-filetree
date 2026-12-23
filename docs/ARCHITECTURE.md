@@ -711,11 +711,15 @@ cursor's row on its line of the screen.
 `src/app/peek.rs` picks which lines a peek shows in its height, and `src/app/page.rs` lays
 a page out: `Rows` wraps a file's lines or a `Patch` to a width as `PageRow`s, remembers
 where each change starts, and `Page` keeps the cursor on its line when the width or the
-content changes. `ui/peek.rs` and `ui/page.rs` draw them, `ui/trail.rs` draws the calls on
-the file, and `ui/code.rs` slices a styled line and puts a changed line on its ground.
-While a page covers the pane, `ui::draw` draws neither the tree nor the header, and leaves
-the tree's height alone, so going back finds its scroll. From `BESIDE_MIN_WIDTH`, 100
-columns, the page draws in a frame that `ui::split` puts beside or below the tree.
+content changes. `src/app/wrap.rs` picks where a long line breaks, and `src/app/indent.rs`
+tells a file's indent unit from its lines and how deep a page under 60 columns draws each
+one. A row says which bytes of its line it shows and at which column, so the content stays
+the file's own text. `ui/peek.rs` and `ui/page.rs` draw them, `ui/trail.rs` draws the
+calls on the file, and `ui/code.rs` slices a styled line and puts a changed line on its
+ground. While a page covers the pane, `ui::draw` draws neither the tree nor the header,
+and leaves the tree's height alone, so going back finds its scroll. From
+`BESIDE_MIN_WIDTH`, 100 columns, the page draws in a frame that `ui::split` puts beside or
+below the tree.
 
 Pictures: PNG and JPEG files, spotted by their magic bytes, become pictures instead of
 text. `src/preview/picture.rs` refuses one over 50 MiB, or over 50 MP by its header,
