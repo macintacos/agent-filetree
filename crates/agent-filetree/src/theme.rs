@@ -809,26 +809,14 @@ impl Shades {
         )
     }
 
-    /// The diff's tint in `background`, whatever it lies on, else [`Ground::Plain`].
-    #[must_use]
-    pub fn tint_of(&self, background: Color) -> Ground {
-        let has = |tint: &Ground| {
-            [Ground::Plain, Ground::Hover, Ground::Band]
-                .into_iter()
-                .filter_map(|under| self.shade(under, *tint))
-                .any(|shade| Color::from(shade.ground) == background)
-        };
-
-        [Ground::Added, Ground::Removed]
-            .into_iter()
-            .find(has)
-            .unwrap_or_default()
-    }
-
     /// The step toward the text colour and the diff's tint that `background` shows, or the ground a
-    /// search match in it lies on, each [`Ground::Plain`] where it has none.
+    /// search match in it lies on, each [`Ground::Plain`] where it has none. `None` for any other
+    /// colour, such as a light's.
     #[must_use]
-    pub fn layers_of(&self, background: Color) -> (Ground, Ground) {
+    pub fn layers_of(&self, background: Color) -> Option<(Ground, Ground)> {
+        if background == Color::Reset {
+            return Some((Ground::Plain, Ground::Plain));
+        }
         let shows = |&(step, tint): &(Ground, Ground)| {
             self.shade(step, tint).is_some_and(|shade| {
                 [shade.ground, shade.match_patch]
@@ -843,23 +831,12 @@ impl Shades {
                 [Ground::Plain, Ground::Added, Ground::Removed].map(|tint| (step, tint))
             })
             .find(shows)
-            .unwrap_or_default()
     }
 
-    /// What `ground` draws in. `None` while the terminal's colours are unknown.
+    /// What `ground` draws in over `under`. `None` while the terminal's colours are unknown.
     #[must_use]
-    pub fn colour_of(&self, ground: Ground) -> Option<Rgb> {
-        Some(self.shade(Ground::Plain, ground)?.ground)
-    }
-
-    /// The ground that `background` is, or that a search match in `background` lies on; `None` on
-    /// the terminal's own background.
-    #[must_use]
-    pub fn ground_under(&self, background: Color) -> Option<Color> {
-        match self.layers_of(background) {
-            (Ground::Plain, Ground::Plain) => None,
-            (step, tint) => Some(Color::from(self.shade(step, tint)?.ground)),
-        }
+    pub fn colour(&self, under: Ground, ground: Ground) -> Option<Rgb> {
+        Some(self.shade(under, ground)?.ground)
     }
 
     fn shade(&self, under: Ground, ground: Ground) -> Option<&Shade> {
@@ -1586,17 +1563,18 @@ mod tests {
     }
 
     #[test]
-    fn a_ground_is_known_by_its_tint_under_any_step() {
+    fn a_ground_is_known_by_its_step_and_its_tint() {
         let shades = Shades::new(&van_helsing());
 
         for tint in [Ground::Added, Ground::Removed, Ground::Plain] {
             for step in [Ground::Plain, Ground::Hover, Ground::Band] {
                 let background = Color::from(laid(&shades, tint, step));
-                assert_eq!(shades.tint_of(background), tint, "{step:?} on {tint:?}");
+                assert_eq!(shades.layers_of(background), Some((step, tint)));
             }
         }
-        assert_eq!(shades.tint_of(Color::Reset), Ground::Plain);
-        assert_eq!(Shades::default().tint_of(Color::Reset), Ground::Plain);
+        let plain = Some((Ground::Plain, Ground::Plain));
+        assert_eq!(shades.layers_of(Color::Reset), plain);
+        assert_eq!(Shades::default().layers_of(Color::Reset), plain);
     }
 
     #[test]

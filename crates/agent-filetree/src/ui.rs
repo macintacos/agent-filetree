@@ -1369,6 +1369,40 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_row_keeps_its_ends_and_corners_in_every_frame_of_a_light() {
+        let band = Color::Rgb(0x23, 0x24, 0x26);
+        let ends = ["▐", "▌"].map(|half| (half.to_owned(), band, Color::Reset, false));
+        // One starts at the pane's left edge, and the other reaches its right one too.
+        for name in ["AGENTS.md", "a-file-name-longer-than-thirty-cells.txt"] {
+            let mut app = app_with_glyphs(test_fs::fixture(), GlyphSet::Plain, "");
+            app.set_shades(&van_helsing_shades());
+            let touch = Followed::Activity(vec![Activity {
+                paths: vec![Path::new(test_fs::ROOT).join(name)],
+                at: test_fs::NOW_MS,
+                ..test_fs::activity("call_1", Kind::Write, Phase::Started)
+            }]);
+            for followed in [session(Some("ses_a")), touch] {
+                flow_for_event(
+                    &mut app,
+                    AppEvent::Followed(followed),
+                    &test_fs::fixture_fs(),
+                );
+            }
+            let terminal = render_pane(&mut app, 34, 16);
+            let y = (0..16).find(|&y| row_text(&terminal, y).contains(&name[..9]));
+            let y = y.expect("the file's row");
+            press(&mut app, &format!("{}j", y - 1));
+
+            for ms in (0..2_000).step_by(33) {
+                let terminal = render_pane_after(&mut app, (34, 16), Duration::from_millis(ms));
+
+                assert_eq!(margins(&terminal, y), ends, "{name} at {ms} ms");
+                assert_eq!(app.rounded(), [round(y, y)], "{name} at {ms} ms");
+            }
+        }
+    }
+
+    #[test]
     fn marks_in_a_row_are_one_ground() {
         let app = drawn("vjvjvj");
 

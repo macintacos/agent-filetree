@@ -252,7 +252,7 @@ fn draw(
     corners: Option<&mut Corners>,
     now: SystemTime,
 ) -> io::Result<()> {
-    let knows_colours = app.shades().colour_of(Ground::Plain).is_some();
+    let knows_colours = app.shades().colour(Ground::Plain, Ground::Plain).is_some();
     let Some(corners) = corners.filter(|_| knows_colours) else {
         terminal.draw(|frame| ui::draw(frame, app, now))?;
         return Ok(());

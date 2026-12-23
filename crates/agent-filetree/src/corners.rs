@@ -154,7 +154,7 @@ impl Corners {
 fn place(rounded: &[Rounded], shades: &Shades, scale: Scale) -> Placements {
     let mut placed = Placements::new();
     for ground in rounded {
-        let Some(outside) = shades.colour_of(ground.outside) else {
+        let Some(outside) = shades.colour(Ground::Plain, ground.outside) else {
             continue;
         };
         for &corner in ground.corners {
