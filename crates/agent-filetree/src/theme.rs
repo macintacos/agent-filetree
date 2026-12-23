@@ -191,6 +191,10 @@ pub struct Glyphs {
     pub pill: [&'static str; 2],
     /// Opens a row's menu. Upright, because a cut name has the dots that lie down.
     pub menu: &'static str,
+    /// Shows an open file across the window.
+    pub expand: &'static str,
+    /// Puts the panes back after `expand`.
+    pub restore: &'static str,
     /// The generic file icon, and the fallback for unknown file types.
     pub file: &'static str,
     pub symlink: &'static str,
@@ -366,6 +370,8 @@ static NERD: Glyphs = Glyphs {
     chevron_open: "\u{eab4}",   // nf-cod-chevron_down
     back: "\u{eab5}",           // nf-cod-chevron_left
     menu: "\u{f142}",           // nf-fa-ellipsis_v
+    expand: "\u{eb4c}",         // nf-cod-screen_full
+    restore: "\u{eb4d}",        // nf-cod-screen_normal
     file: "\u{f016}",           // nf-fa-file_o
     symlink: "\u{eaee}",        // nf-cod-file_symlink_file
     link_arrow: "\u{2192}",     // rightwards arrow
@@ -471,6 +477,8 @@ static PLAIN: Glyphs = Glyphs {
     chevron_open: "\u{25be}",   // black down-pointing small triangle
     back: "\u{25c2}",           // black left-pointing small triangle
     menu: "\u{22ee}",           // vertical ellipsis
+    expand: "\u{2922}",         // north east and south west arrow
+    restore: "\u{2921}",        // north west and south east arrow
     file: "\u{b7}",             // middle dot
     symlink: "\u{21aa}",        // rightwards arrow with hook
     link_arrow: "\u{2192}",     // rightwards arrow
@@ -551,6 +559,8 @@ static TEXT: Glyphs = Glyphs {
     chevron_open: "-",
     back: "<",
     menu: ":",
+    expand: "<>",
+    restore: "><",
     pill: [" ", " "],
     file: ".",
     symlink: "@",
@@ -1534,6 +1544,9 @@ mod tests {
             glyphs.instruction,
             glyphs.lock,
             glyphs.outside,
+            glyphs.menu,
+            glyphs.expand,
+            glyphs.restore,
             glyphs.guide,
             glyphs.rail_start,
             glyphs.rail_call,

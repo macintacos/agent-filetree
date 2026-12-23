@@ -2,7 +2,7 @@
 source: crates/agent-filetree/src/ui/look.rs
 expression: looking.backend()
 ---
-"+ a-file-name-longer-than-thirty-cells.txt ---------------------------------+  agent-filetree                    "
+"+ a-file-name-longer-than-thirty-cells.txt ----------------------------- >< +  agent-filetree                    "
 "|                                                                           |    * CLAUDE.md                     "
 "|                                                                           |    . lib.rs                        "
 "|                                                                           |   . Cargo.toml                     "

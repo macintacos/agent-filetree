@@ -28,7 +28,7 @@ its key under `[keymap]`.
 | Keys | Does | Action |
 | --- | --- | --- |
 | `h` | go back, collapse, or go to parent | `close_node` |
-| `l` | expand, or peek at the file, then its page | `open` |
+| `l` | expand, or peek, then page, then window | `open` |
 | `<CR>` | the file's page, or open and close a folder | `open_page` |
 | `-` | root one folder up | `navigate_up` |
 | `f` | follow the agent | `go_to_agent_file` |
@@ -251,8 +251,14 @@ its colours, only the cursor's folder has a line, and it stays grey.
 
 ## A file's peek and page
 
-A file opens the way a folder does. `l` unfolds a peek under its row, and `l` again gives
-the file the whole pane. `h` goes back a step each time.
+A file opens the way a folder does, a step at a time. `l` unfolds a peek under its row,
+`l` again gives the file the whole pane, and a third `l` [the whole window](#the-look).
+`h` goes back a step each time.
+
+The `⤢` at the end of a peek's last row and of a page's header goes straight to the whole
+window. It is a different sign in a Nerd Font, and `<>` with
+[`theme.glyphs`](config.md#config-keys) set to `text`. It shows only where the window has
+more room than the pane, as [the look](#the-look) says.
 
 ### The peek
 
@@ -291,6 +297,7 @@ pane of 16 rows or fewer shows only the header.
   one, and a click on it goes there.
 - The page on screen stays until the next one is ready. When that takes over 200 ms, the
   next one's header shows over `loading…`.
+- `l`, `<Space>` or a click on the `⤢` shows the file across the window.
 - `h`, `<Esc>`, `q` or `<Tab>` goes back to the tree, which has kept its scroll, or to the
   peek the page came from. A changed file's peek then shows its diff, at the change
   nearest the line you were on.
@@ -380,24 +387,38 @@ On a page, `n` and `N` still move the tree's cursor, and the page follows it.
 
 ## The look
 
-In a narrow pane a line of code doesn't fit, so `<Space>` lends the file the whole Rex
+In a narrow pane a line of code doesn't fit, so the look lends the file the whole Rex
 window. The tree keeps its width, its side and its scroll, and the file fills the rest.
-The keys stay in the tree, so moving the cursor changes the file you see. `<CR>` or
-`<Tab>` moves them to the file.
 
-- `<Space>`, `<Esc>` or `q` goes back to the panes as they were. So does `P`, which then
-  keeps a peek open or stops.
-- The line under the file says what the agent in the covered pane is doing, or what it
-  needs from you. `ga` goes to its pane, which ends the look.
-- A click on a key in that line presses it.
-- If you had zoomed the companion's pane yourself, it stays zoomed when you go back.
-- Anything that makes the pane narrow again, such as zooming out in Rex, ends the look.
+There are two ways in:
 
-The file's page opens in the pane instead when:
+- `l` on the file's page, or a click on the `⤢` of its page or its peek. The page has the
+  keys, on the line you were on, and `h` goes back to what you came from.
+- `<Space>`, from anywhere. In the tree the keys stay there, so moving the cursor changes
+  the file you see. `l`, `<CR>` or `<Tab>` moves them to the file, and `h` moves them back
+  to the tree. On a page, `<Space>` does what `l` does.
+
+Going back always puts the panes back as they were. A pane you had zoomed yourself stays
+zoomed. These end the look:
+
+- `<Space>`, `<Esc>`, `q` or a click on the `⤡` in the frame's title.
+- `P`, which then keeps a peek open or stops.
+- Something deleting the file you are looking at.
+- Anything that makes the pane narrow again, such as zooming out in Rex.
+
+The line under the file says what the agent in the covered pane is doing, or what it needs
+from you. `ga` goes to its pane, which ends the look. A click on a key in that line
+presses it.
+
+There is no `⤢`, `l` does nothing on a page, and `<Space>` opens the file's page in the
+pane instead, when:
 
 - The companion isn't running in Rex, or its pane floats.
 - The pane is the only one in its window.
 - The window would leave the file fewer than 60 columns.
+
+In a pane you zoomed yourself there is no `⤢` either, and `<Space>` shows the file beside
+the tree.
 
 ## Search prompt
 

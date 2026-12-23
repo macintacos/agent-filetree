@@ -4,6 +4,7 @@ mod code;
 mod command;
 mod corner;
 mod excerpt;
+mod expander;
 mod feed;
 mod footer;
 mod grep;
@@ -24,6 +25,7 @@ mod toggles;
 mod trail;
 mod tree_view;
 
+pub(crate) use expander::target as expander_target;
 pub(crate) use feed::shown_paths;
 pub(crate) use tree_view::{ICON_WIDTH, indent, menu_button_target};
 
@@ -399,6 +401,7 @@ pub(crate) mod tests {
     use agent_filetree::keymap::KeySequence;
     use agent_filetree::preview::PreviewPosition;
     use agent_filetree::recent::{Place, PlaceKind, Ranking};
+    use agent_filetree::rex;
     use agent_filetree::theme::{self, GlyphSet, Ground, Shades, TerminalColours};
     use agent_filetree::tree::Tree;
     use agent_filetree_core::{Activity, GitAction, Kind, Phase};
@@ -436,6 +439,31 @@ pub(crate) mod tests {
 
     pub(super) fn render_sized(app: &mut App, width: u16, height: u16) -> Terminal<TestBackend> {
         render_after(app, (width, height), Duration::ZERO)
+    }
+
+    /// Tells `app` that its pane is at the right of a window with room for more, as Rex does.
+    pub(super) fn locate(app: &mut App) {
+        let share = rex::Share {
+            left: 0.7,
+            width: 0.3,
+        };
+        locate_at(app, share);
+    }
+
+    /// Tells `app` that its pane takes `share` of its window, as Rex does.
+    pub(super) fn locate_at(app: &mut App, share: rex::Share) {
+        let place = rex::Place {
+            window: rex::Window {
+                session: "session:s".into(),
+                id: "window:w".into(),
+            },
+            focus: rex::Focus::Own,
+            has_window_focus: true,
+            is_zoomed: false,
+            share: Some(share),
+        };
+        let news = AppEvent::Rex(rex::News::Place(Some(place)));
+        flow_for_event(app, news, &test_fs::fixture_fs());
     }
 
     /// Draws `app` at `size` once `waited` has passed.

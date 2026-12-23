@@ -255,7 +255,11 @@ impl App {
             return Vec::new();
         };
         let node = self.tree.node(row.id);
+        let is_across_window = self.is_look_across_window();
         let (open, open_label) = match node.kind() {
+            _ if self.active_region() == Region::Page && is_across_window => {
+                (&CLOSE_NODE, "go back")
+            }
             _ if self.active_region() == Region::Page => (&CLOSE_NODE, "close the page"),
             Kind::Dir if node.is_expanded() => (&CLOSE_NODE, "close"),
             Kind::Dir => (&OPEN, "open"),
@@ -271,6 +275,11 @@ impl App {
             1 => "copy 1 path".to_owned(),
             count => format!("copy {count} paths"),
         };
+        let look = if is_across_window {
+            "put the panes back"
+        } else {
+            "the whole window"
+        };
         let guard = if self.are_picked_guarded() {
             format!("stop guarding{marked}")
         } else {
@@ -281,7 +290,7 @@ impl App {
         [
             Some((open, open_label.to_owned())),
             is_file.then(|| (&EDIT, "edit".to_owned())),
-            is_file.then(|| (&LOOK, "the whole window".to_owned())),
+            is_file.then(|| (&LOOK, look.to_owned())),
             (!row.ghost && self.os == Os::MacOs).then(|| (&QUICK_LOOK, "Quick Look".to_owned())),
             Some((&SEND_CONTEXT, format!("give{marked} to the agent"))),
             Some((&INSERT_PATH, format!("name{marked} in the prompt"))),

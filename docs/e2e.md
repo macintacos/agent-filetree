@@ -290,8 +290,16 @@ command." Look for:
 1. On src/main.rs, press `<Space>`. Look for: the companion filling the window, the tree
    where it was, and src/main.rs beside it. Move the cursor. Look for: the other file.
    Press `<Space>`. Look for: every pane back as it was.
-2. Press `ga`. Look for: the focus in OpenCode's pane.
-3. Press `?`. Look for: a sheet of keys in groups. Press `G`. Look for: the sheet
+2. On README.md, press `l` twice. Look for: a sign like a full-screen button at the end of
+   the peek's last row, then of the page's header. Move down a few lines and press `l`.
+   Look for: the companion filling the window, the keys on the page, on the same line, and
+   a matching sign at the end of the frame's title. Press `h`. Look for: every pane back,
+   and the page on that line. Press `h`, then click the sign on the peek. Look for: the
+   whole window again. Click the sign in the frame's title. Look for: the peek.
+3. Zoom the companion's pane in Rex yourself, then press `<Space>` twice. Look for: the
+   file beside the tree, then the tree alone with the pane still zoomed. Zoom out again.
+4. Press `ga`. Look for: the focus in OpenCode's pane.
+5. Press `?`. Look for: a sheet of keys in groups. Press `G`. Look for: the sheet
    scrolling to its last row. Press `H`. Look for: the sheet closed, and `dotfiles hidden`
    in the footer. Press `H` again.
 

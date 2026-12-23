@@ -16,7 +16,7 @@ use super::navigate::CLOSE_NODE;
 use super::preview::Region;
 use super::view::Direction;
 use super::{App, Flow, LineAt, TOGGLE_FEED, Toggle, clearing_notice, dispatch, prompt};
-use crate::ui::{ICON_WIDTH, indent, menu_button_target};
+use crate::ui::{ICON_WIDTH, expander_target, indent, menu_button_target};
 
 /// Something on screen that the pointer can rest on and a click can press.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,6 +52,8 @@ pub enum Target {
     PageHeader,
     /// The row at this index of the page.
     PageRow(usize),
+    /// The control that shows the open file across the window, or puts the panes back.
+    Expander,
 }
 
 impl Target {
@@ -71,6 +73,7 @@ impl Target {
             | Target::Peek
             | Target::PageHeader
             | Target::PageRow(_)
+            | Target::Expander
             | Target::CornerCall(_) => None,
         }
     }
@@ -256,8 +259,12 @@ impl App {
         for (line, area) in (self.offset()..lines.len()).zip(tree.rows()) {
             let index = match lines.at(line) {
                 Some(LineAt::Row(index)) => index,
-                Some(LineAt::Block(_)) => {
+                Some(LineAt::Block(row)) => {
                     self.place_target(area, Target::Peek);
+                    let is_last = self.peek().is_some_and(|peek| row + 1 == peek.height());
+                    if is_last && let Some(control) = expander_target(self, area) {
+                        self.place_target(control, Target::Expander);
+                    }
                     continue;
                 }
                 None => break,
@@ -654,6 +661,7 @@ impl App {
                     | Target::CornerCall(_)
                     | Target::Peek
                     | Target::PageHeader
+                    | Target::Expander
             ) {
                 self.mouse.spent = Some(Spent {
                     target,
@@ -698,6 +706,18 @@ impl App {
                 return self.click_key(&CLOSE_NODE, fs);
             }
             Target::PageRow(row) => return self.click_page_row(row, now, fs),
+            Target::Expander => {
+                self.give_to_user();
+                if self.is_look_open() {
+                    self.close_look();
+                } else {
+                    if let Some(row) = self.peek_row() {
+                        self.view.move_to(row, self.tree_lines());
+                    }
+                    self.take_keys_to_page();
+                    self.climb();
+                }
+            }
             // The rule acts on the press, and the other two only show where the pointer is.
             Target::Header | Target::Feed | Target::FeedRule => {}
             Target::Tree => {

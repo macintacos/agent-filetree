@@ -209,8 +209,8 @@ and a path is reported under the first entry it matches. It gates:
   `crates/agent-filetree/src/preview/ansi.rs`,
   `crates/agent-filetree/src/preview/diff.rs`,
   `crates/agent-filetree/src/preview/patch.rs`, `crates/agent-filetree/src/ui/code.rs`,
-  `crates/agent-filetree/src/ui/page.rs`, `crates/agent-filetree/src/ui/peek.rs`,
-  `crates/agent-filetree/src/ui/trail.rs`
+  `crates/agent-filetree/src/ui/expander.rs`, `crates/agent-filetree/src/ui/page.rs`,
+  `crates/agent-filetree/src/ui/peek.rs`, `crates/agent-filetree/src/ui/trail.rs`
 - the keymap, the palettes, the row's menu, the header's toggles, and each feature's keys
   and config section: `crates/agent-filetree/src/keymap.rs`,
   `crates/agent-filetree/src/ui/help.rs`, `crates/agent-filetree/src/ui/grep.rs`,

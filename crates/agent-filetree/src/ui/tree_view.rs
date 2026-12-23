@@ -463,13 +463,7 @@ impl<'a> TreeView<'a> {
             );
         }
         if subject.menu_button == Some(MenuButton::Lit) {
-            buf.set_style(button, Style::new().fg(Color::Reset));
-            let ground = if self.knows_colours() {
-                Ground::Menu
-            } else {
-                Ground::Picked
-            };
-            ground::lay_control(buf, button, &self.shades, ground);
+            ground::light_button(buf, button, &self.shades);
         }
     }
 

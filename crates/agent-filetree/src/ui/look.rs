@@ -154,17 +154,19 @@ fn app_name(app: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use agent_filetree::rex::{
-        AgentState, AgentStatus, Focus, News, Place, Request, Share, Window,
-    };
+    use agent_filetree::rex::{AgentState, AgentStatus, News, Request};
+    use agent_filetree::theme::{self, Ground};
     use crossterm::event::{Event, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::style::{Color, Modifier};
 
+    use crate::app::mouse::tests::{click_at, move_to};
     use crate::app::{App, AppEvent, flow_for_event, flow_for_input, flow_for_mouse};
     use crate::test_fs;
-    use crate::ui::tests::{app_with_config, press, render_sized, van_helsing_shades};
+    use crate::ui::tests::{
+        app_with_config, locate, press, render_after, render_sized, row_text, van_helsing_shades,
+    };
 
     /// The width of the tree's own pane.
     const PANE: u16 = 34;
@@ -183,22 +185,7 @@ mod tests {
     fn look_with(app: &mut App, key: &str) -> Terminal<TestBackend> {
         render_sized(app, PANE, 16);
         press(app, key);
-        hear(
-            app,
-            News::Place(Some(Place {
-                window: Window {
-                    session: "session:s".into(),
-                    id: "window:w".into(),
-                },
-                focus: Focus::Own,
-                has_window_focus: true,
-                is_zoomed: false,
-                share: Some(Share {
-                    left: 0.7,
-                    width: 0.3,
-                }),
-            })),
-        );
+        locate(app);
         resize(app, 113)
     }
 
@@ -373,6 +360,50 @@ mod tests {
 
         click(&mut app, "Space");
         assert!(!app.is_look_open());
+    }
+
+    #[test]
+    fn the_frames_title_ends_in_the_control_that_puts_the_panes_back() {
+        let mut app = looking_app();
+        app.set_shades(&van_helsing_shades());
+        let terminal = render_sized(&mut app, 113, 16);
+        let title = row_text(&terminal, 0);
+        let frame = &title[..usize::from(113 - PANE - 2)];
+        assert!(frame.ends_with("- >< +"), "{frame}");
+        let restore = u16::try_from(frame.rfind("><").unwrap()).unwrap();
+        let ground = |terminal: &Terminal<TestBackend>, x| terminal.backend().buffer()[(x, 0)].bg;
+
+        move_to(&mut app, (restore, 0));
+        let lit = render_sized(&mut app, 113, 16);
+        let menu = app.shades().on(Ground::Menu, Color::Reset).unwrap().bg;
+        let cells = [restore - 2, restore - 1, restore, restore + 1, restore + 2];
+        assert_eq!(
+            cells.map(|x| Some(ground(&lit, x)) == menu),
+            [false, true, true, true, true]
+        );
+        assert_eq!(ground(&lit, restore + 3), ground(&terminal, restore + 3));
+
+        click_at(&mut app, (restore, 0), 0);
+        assert!(!app.is_look_open());
+        assert_eq!(
+            app.take_rex_requests(),
+            [Request::UnwatchAgent, Request::Unzoom]
+        );
+    }
+
+    #[test]
+    fn a_rows_menu_offers_the_way_back() {
+        for (keys, first) in [("Gm", "open the page"), ("Glm", "go back")] {
+            let mut app = looking_app();
+            press(&mut app, keys);
+            render_sized(&mut app, 113, 16);
+
+            let opened = render_after(&mut app, (113, 16), theme::MENU_OPENS);
+            let screen = opened.backend().to_string();
+
+            assert!(screen.contains(first), "{keys}:\n{screen}");
+            assert!(screen.contains("put the panes back"), "{keys}:\n{screen}");
+        }
     }
 
     #[test]

@@ -3,7 +3,7 @@
 use agent_filetree::theme::{self, Ground, Shades};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Margin, Rect};
-use ratatui::style::{Color, Modifier};
+use ratatui::style::{Color, Modifier, Style};
 
 /// Lays `ground` under what `area` already holds, in bold on the band and on a picked item, keeping
 /// the tint of a diff's changed line. While the terminal's colours are unknown, those two are
@@ -60,6 +60,17 @@ pub(super) fn lay_pill(buf: &mut Buffer, area: Rect, shades: &Shades, ends: [&'s
 pub(super) fn lay_control(buf: &mut Buffer, area: Rect, shades: &Shades, ground: Ground) {
     lay(buf, area, shades, ground);
     buf.set_style(area, Modifier::BOLD);
+}
+
+/// Lights a button in `area`, whatever that lies on.
+pub(super) fn light_button(buf: &mut Buffer, area: Rect, shades: &Shades) {
+    let ground = if shades.on(Ground::Plain, Color::Reset).is_some() {
+        Ground::Menu
+    } else {
+        Ground::Picked
+    };
+    buf.set_style(area, Style::new().fg(Color::Reset));
+    lay_control(buf, area, shades, ground);
 }
 
 /// Lays `ground` under what `area` already holds and steps its colours until they read there,

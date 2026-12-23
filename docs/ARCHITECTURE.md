@@ -936,7 +936,13 @@ that widens the pane; closing asks for the zoom's end and keeps the tree in its 
 until the pane narrows, so no frame shows the tree elsewhere. `App::look_areas` gives
 `ui::draw` the tree's column, the file's place beside it and the row `src/ui/look.rs`
 draws the agent's status in. A pane that narrows by itself, as when Rex focuses another
-pane, closes the look. `run_tui` closes it on the way out, before the focus goes back.
+pane, closes the look. `Asked` says who asked: Space leaves the keys where they are and
+falls back to the pane, while the rung above a page (`App::climb`) gives the page the keys
+and does nothing without room. Such a page's `Back::BeforeLook` makes going back from it
+close the look. `App::expander` says what the control on an open file does, from the last
+place Rex gave, which a new width of the pane asks for again, and `src/ui/expander.rs`
+draws that control on a page's header, its frame and a peek's last row. `run_tui` closes a
+look on the way out, before the focus goes back.
 
 Recent folders: `zi` opens the jump picker and queues a `recent::RecentJob::Rank` for the
 library's `recent` worker (`src/recent.rs`). `app/jump.rs` holds the picker's palette and

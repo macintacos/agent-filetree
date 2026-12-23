@@ -59,7 +59,7 @@ pub use help::{FooterSection, Help, SheetKey, SheetLine, SheetRow};
 pub use indent::Indent;
 pub use inspect::DiffBody;
 pub use jump::{Jump, Offer};
-pub use look::{GO_TO_AGENT, LOOK};
+pub use look::{Expander, GO_TO_AGENT, LOOK};
 pub use marks::{MAX_MARKS, Marks};
 pub use menu::{MENU, MenuButton};
 pub use mouse::{Target, flow_for_mouse};
@@ -753,6 +753,7 @@ impl App {
             return Flow::Continue;
         }
         self.refresh_rows(keep);
+        self.end_look_at_gone_file();
         Flow::Redraw
     }
 }

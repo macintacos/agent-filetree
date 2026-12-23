@@ -11,8 +11,9 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
+use super::expander::Glyph;
 use super::trail::{reason, trail};
-use super::{code, cut_end, page, saturate};
+use super::{code, cut_end, expander, page, saturate};
 use crate::app::{App, Indent, LineAt, PeekRow, Place, Target};
 
 /// The blank cell before everything but code.
@@ -49,8 +50,14 @@ pub(super) fn draw(frame: &mut Frame, app: &App, tree: Rect, now: SystemTime) {
             && let Some(&(row, indent)) = rows.get(index)
         {
             view.draw_row(row, indent, area, frame.buffer_mut());
-            if index + 1 == rows.len() && app.is_hovered(Target::Peek) {
+            if index + 1 < rows.len() {
+                continue;
+            }
+            if app.is_hovered(Target::Peek) {
                 frame.buffer_mut().set_style(area, Modifier::BOLD);
+            }
+            if let Some(control) = expander::target(app, area) {
+                expander::light(frame.buffer_mut(), app, control, Glyph::Centred);
             }
         }
     }
@@ -68,11 +75,15 @@ impl PeekView<'_> {
         let shades = self.app.shades();
         let glyphs = self.app.glyphs();
         let quiet = Style::new().fg(shades.ink(Ink::Quiet));
-        let text = Rect {
+        let mut text = Rect {
             x: area.x + MARGIN.min(area.width),
             width: area.width.saturating_sub(MARGIN),
             ..area
         };
+        // Either is the last row.
+        if matches!(row, PeekRow::Place(_) | PeekRow::Notice) {
+            text = expander::draw(buf, self.app, text, Glyph::Centred);
+        }
         let room = usize::from(text.width);
         let mut kind = LineKind::Context;
 
@@ -189,17 +200,19 @@ mod tests {
     use std::sync::Arc;
 
     use agent_filetree::preview::{Outcome, Patch, PreviewDone};
+    use agent_filetree::rex::Request;
     use agent_filetree::theme::{GlyphSet, Shades};
+    use crossterm::event::Event;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::style::Color;
 
     use super::*;
-    use crate::app::mouse::tests::move_to;
-    use crate::app::{AppEvent, flow_for_event};
+    use crate::app::mouse::tests::{click_at, move_to};
+    use crate::app::{AppEvent, flow_for_event, flow_for_input};
     use crate::test_fs;
     use crate::ui::tests::{
-        app_with_an_edit, press, render_sized, row_text, typed, van_helsing_shades,
+        app_with_an_edit, locate, press, render_sized, row_text, typed, van_helsing_shades,
     };
 
     fn line(kind: LineKind, number: usize, text: &str) -> PatchLine {
@@ -349,6 +362,72 @@ mod tests {
             let (_, last) = rows.last().unwrap();
             assert!(last.starts_with(expected), "{last}");
         }
+    }
+
+    /// The last row of the peek, and where it is.
+    fn last_row(app: &mut App, width: u16) -> (u16, String) {
+        let terminal = render_sized(app, width, 30);
+        peek_rows(app, &terminal).pop().unwrap()
+    }
+
+    #[test]
+    fn the_last_row_ends_in_the_control_where_the_window_has_room() {
+        let mut app = peeking(edited());
+        let (_, without) = last_row(&mut app, 34);
+        assert!(without.ends_with(" enter "), "{without}");
+
+        locate(&mut app);
+
+        for (width, expected) in [
+            (34, " line 42 - 1 of 2       enter  <> "),
+            (28, " line 42 - 1 of 2 enter  <> "),
+        ] {
+            assert_eq!(last_row(&mut app, width).1, expected);
+        }
+    }
+
+    #[test]
+    fn the_last_rows_control_goes_to_the_window_and_the_rest_to_the_page() {
+        for (x, asks) in [
+            (30, vec![Request::Locate]),
+            (33, vec![Request::Locate]),
+            (29, vec![]),
+        ] {
+            let mut app = peeking(edited());
+            app.set_shades(&van_helsing_shades());
+            render_sized(&mut app, 34, 30);
+            locate(&mut app);
+            let (y, _) = last_row(&mut app, 34);
+
+            move_to(&mut app, (x, y));
+            let terminal = render_sized(&mut app, 34, 30);
+            let menu = app.shades().on(Ground::Menu, Color::Reset).unwrap().bg;
+            let is_lit = Some(terminal.backend().buffer()[(33, y)].bg) == menu;
+            assert_eq!(is_lit, !asks.is_empty(), "{x}");
+
+            click_at(&mut app, (x, y), 0);
+            assert_eq!(app.take_rex_requests(), asks, "{x}");
+            assert_eq!(app.is_page_covering(), asks.is_empty(), "{x}");
+        }
+    }
+
+    #[test]
+    fn the_control_opens_the_window_on_the_change_the_peek_is_at() {
+        let mut app = peeking(edited());
+        render_sized(&mut app, 34, 30);
+        locate(&mut app);
+        press(&mut app, "]c");
+        let (y, last) = last_row(&mut app, 34);
+        assert!(last.starts_with(" line 90 - 2 of 2"), "{last}");
+
+        click_at(&mut app, (32, y), 0);
+        locate(&mut app);
+        let widened = Event::Resize(113, 30);
+        flow_for_input(&mut app, &widened, &test_fs::fixture_fs());
+        render_sized(&mut app, 113, 30);
+
+        assert!(app.is_look_across_window());
+        assert_eq!(app.page_line(), NonZeroUsize::new(90));
     }
 
     #[test]
