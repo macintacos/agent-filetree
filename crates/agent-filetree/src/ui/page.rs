@@ -390,16 +390,13 @@ fn draw_line(frame: &mut Frame, app: &App, part: &Part, area: Rect) {
     let shades = app.shades();
     let quiet = Style::new().fg(shades.ink(Ink::Quiet));
     let buf = frame.buffer_mut();
-    let (kind, line) = match body {
-        Body::Text(lines) => (LineKind::Context, lines.get(part.line)),
-        Body::Paged(lines) => (LineKind::Note, lines.get(part.line)),
-        Body::Patch(lines) => match lines.get(part.line) {
-            Some(line) => (line.kind, Some(&line.text)),
-            None => return,
-        },
-        Body::Empty | Body::Notice | Body::Loading => return,
+    let line = match body {
+        Body::Text(lines) | Body::Paged(lines) => lines.get(part.line),
+        Body::Patch(lines) => lines.get(part.line).map(|line| &line.text),
+        Body::Empty | Body::Notice | Body::Loading => None,
     };
     let Some(line) = line else { return };
+    let kind = part.kind;
 
     let shown = code::slice(line, &part.text);
     let numbers = body.number_width(area.width);
@@ -867,7 +864,7 @@ mod tests {
 
     #[test]
     fn the_line_above_a_hunk_is_one_quiet_grey_cut_where_the_page_ends() {
-        let mut hunk = line(LineKind::Hunk, 48, "pub fn session_for(id: SessionId)");
+        let mut hunk = line(LineKind::Hunk, 48, "fn session_for(id: SessionId)");
         hunk.text = hunk.text.patch_style(Color::Blue);
         let mut app = on_readme(diff(vec![
             line(LineKind::File, 0, "M README.md"),
@@ -878,10 +875,39 @@ mod tests {
 
         let terminal = render_sized(&mut app, 28, 16);
 
-        assert_eq!(row_text(&terminal, 1), "line 48 - pub fn session_fo~");
+        assert_eq!(row_text(&terminal, 1), "line 48 - fn session_for(id~");
         let quiet = app.shades().ink(Ink::Quiet);
         let buffer = terminal.backend().buffer();
         assert!((0..28).all(|x| buffer[(x, 1)].fg == quiet));
+    }
+
+    #[test]
+    fn a_count_sends_the_top_and_bottom_keys_to_that_line_of_the_file() {
+        let mut app = on_readme(edited());
+        render_sized(&mut app, 34, 30);
+
+        for (keys, line) in [("43gg", 43), ("41G", 41), ("70G", 90), ("2gg", 41)] {
+            press(&mut app, keys);
+            assert_eq!(app.page_line(), NonZeroUsize::new(line), "{keys}");
+        }
+    }
+
+    #[test]
+    fn a_count_goes_by_rows_where_a_pager_drew_the_diff() {
+        let drawn = Content::Diff {
+            patch: Patch {
+                lines: vec![line(LineKind::Added, 1, "new")],
+            },
+            paged: Some(vec![Line::raw("from delta"); 5]),
+            truncated: false,
+            pager_failed: None,
+        };
+        let mut app = on_readme(drawn);
+        render_sized(&mut app, 72, 30);
+
+        press(&mut app, "3G");
+
+        assert_eq!(app.page_cursor_rows(), 2..3);
     }
 
     #[test]

@@ -728,15 +728,16 @@ content changes. `src/app/wrap.rs` picks where a long line breaks, and a long va
 call's page, and `src/app/indent.rs` tells a file's indent unit from its lines and how
 deep a peek, or a page under 60 columns, draws each one, so a line keeps its column when
 its peek becomes a page. `src/preview/scope.rs` picks the functions and types out of the
-lines git names hunks after, by the words that open one in the languages it knows. A row
-says which bytes of its line it shows and at which column, so the content stays the file's
-own text. `ui/peek.rs` and `ui/page.rs` draw them, `ui/trail.rs` draws the calls on the
-file, and `ui/code.rs` slices a styled line and puts a changed line on its ground. While a
-page covers the pane, `ui::draw` draws neither the tree nor the header, only the open feed
-under the page, and leaves the tree's height alone, so going back finds its scroll. The
-feed can hold the keys under a page: `App::are_keys_on_feed_lines` says so, and the page's
-cursor then lies on the fainter ground. From `BESIDE_MIN_WIDTH`, 100 columns, the page
-draws in a frame that `ui::split` puts beside or below the tree.
+lines git names hunks after, by the words that open one in the languages it knows, and
+drops the modifiers before that word. A row says which bytes of its line it shows and at
+which column, so the content stays the file's own text. `ui/peek.rs` and `ui/page.rs` draw
+them, `ui/trail.rs` draws the calls on the file, and `ui/code.rs` slices a styled line and
+puts a changed line on its ground. While a page covers the pane, `ui::draw` draws neither
+the tree nor the header, only the open feed under the page, and leaves the tree's height
+alone, so going back finds its scroll. The feed can hold the keys under a page:
+`App::are_keys_on_feed_lines` says so, and the page's cursor then lies on the fainter
+ground. From `BESIDE_MIN_WIDTH`, 100 columns, the page draws in a frame that `ui::split`
+puts beside or below the tree.
 
 Pictures: PNG and JPEG files, spotted by their magic bytes, become pictures instead of
 text. `src/preview/picture.rs` refuses one over 50 MiB, or over 50 MP by its header,

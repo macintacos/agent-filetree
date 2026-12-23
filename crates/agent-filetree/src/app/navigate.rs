@@ -8,6 +8,7 @@ use std::path::Path;
 use agent_filetree::keymap::Action;
 use agent_filetree::tree::{Fs, Kind, Row, Tree};
 
+use super::page::Page;
 use super::preview::Region;
 use super::row_lines::RowLines;
 use super::step;
@@ -132,14 +133,8 @@ pub(super) fn perform(
         return Some(Flow::Redraw);
     }
 
-    let line_step = match action {
-        a if a == &DOWN => Some(step::Direction::Next),
-        a if a == &UP => Some(step::Direction::Prev),
-        _ => None,
-    };
-    let is_page_moving = app.is_page_open() && !app.are_keys_on_feed_lines();
-    if let Some(direction) = line_step.filter(|_| is_page_moving) {
-        app.page_mut().step_lines(direction, step);
+    let has_page_keys = app.is_page_open() && !app.are_keys_on_feed_lines();
+    if has_page_keys && move_by_lines(app.page_mut(), action, count) {
         return Some(Flow::Redraw);
     }
 
@@ -159,6 +154,20 @@ pub(super) fn perform(
     }
 
     Some(Flow::Redraw)
+}
+
+/// Moves the cursor of `page` when `action` goes by the file's lines there and not by the page's
+/// rows, and says whether it did.
+fn move_by_lines(page: &mut Page, action: &Action, count: Option<NonZeroUsize>) -> bool {
+    let step = count.map_or(1, NonZeroUsize::get);
+    match (action, count) {
+        (a, _) if a == &DOWN => page.step_lines(step::Direction::Next, step),
+        (a, _) if a == &UP => page.step_lines(step::Direction::Prev, step),
+        (a, Some(number)) if a == &TOP || a == &BOTTOM => return page.go_to_line(number),
+        _ => return false,
+    }
+
+    true
 }
 
 /// Moves or scrolls `view` over `lines` when `action` is a Move action, and says whether it was

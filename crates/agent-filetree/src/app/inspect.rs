@@ -425,6 +425,10 @@ mod tests {
             ("5k", None),
             ("<C-d><C-d>", Some(16)),
             ("gg", None),
+            // Each change is a line of the file ten after the last, under a heading of its own.
+            ("11gg", Some(11)),
+            ("1G", Some(8)),
+            ("gg", None),
             ("G", Some(app.page_rows().len() - 1)),
         ] {
             press(&mut app, keys);

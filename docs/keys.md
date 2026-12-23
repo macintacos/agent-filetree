@@ -130,8 +130,9 @@ starts with `1` to `9`, so `0` alone is a key.
 Counts apply to the Move actions, `n` and `N`, `J` and `K`, and `<C-w>+` and `<C-w>-`;
 other actions ignore them. A count moves `j`, `k`, `J` and `K` that many rows, and makes
 `<C-e>` and `<C-y>` scroll that many rows. A count sends `gg` and `G` to that row, so
-`10G` goes to row 10. On `<C-d>` or `<C-u>`, a count scrolls that many rows for that press
-only. `<Esc>` after typed keys or a count cancels them instead of clearing the marks.
+`10G` goes to row 10; on [a page](#the-page) it sends them to that line of the file
+instead. On `<C-d>` or `<C-u>`, a count scrolls that many rows for that press only.
+`<Esc>` after typed keys or a count cancels them instead of clearing the marks.
 
 ## Following the agent's files
 
@@ -267,6 +268,9 @@ pane of 16 rows or fewer shows only the header.
 - The Move keys move the page's cursor and scroll it, and `j` and `k` take a wrapped line
   as one. The footer gives the line it is on, as in `line 8`, and `e` edits the file
   there.
+- `42gg` and `42G` go to line 42 of the file, or in a diff without that line to the
+  nearest one it shows. A folder's diff goes by the file the cursor is in, and a diff the
+  pager draws by its rows.
 - `]c` and `[c` go to the next and previous change, then on to the next and previous
   changed file. In a diff the pager draws they go from file to file.
 - `w` and `b` go to the next and previous changed file. The page's last row names the next
@@ -303,10 +307,10 @@ The diff is what `git diff HEAD` shows, untracked files included. In a peek, and
 narrower than 60 columns, the companion draws it itself: added and deleted lines lie on a
 green and a red ground, and a grey line above each group of changes says where it is, as
 in `line 48 · impl Sessions`. The second part is the function or type around it, when git
-finds one. On a page of 60 columns or more each line has its number beside it instead,
-except a deleted one, which has no line in the file now. The cursor's band keeps the green
-or the red of the line under it. Where the terminal doesn't report its colours, the lines'
-text is green and red instead.
+finds one, without words such as `pub` and `async`. On a page of 60 columns or more each
+line has its number beside it instead, except a deleted one, which has no line in the file
+now. The cursor's band keeps the green or the red of the line under it. Where the terminal
+doesn't report its colours, the lines' text is green and red instead.
 
 A file whose changes the agent has committed opens on its lines, under `committed 2m ago`.
 
@@ -631,11 +635,11 @@ tree's root or a folder above it, there is no diff. `outside the tree` means the
 isn't under the tree's root, or is behind a symlinked folder.
 
 The cursor shows only on the diff. `j` scrolls the call's rows until the diff is in view,
-then puts the cursor on it, and `]c` and `[c` go between the changes. The feed stays below
-the page, and a click on another of its lines shows that call instead. `h`, `<Esc>`, `q`,
-`<Space>` or `<C-w>j` goes back to the feed, and `l` to the file in the tree. Hiding or
-leaving the feed closes the page, and so does switching sessions. `P` and `d` close it
-too, then do what they always do.
+then puts the cursor on it, `]c` and `[c` go between the changes, and `42G` goes to line
+42 of the diff's file. The feed stays below the page, and a click on another of its lines
+shows that call instead. `h`, `<Esc>`, `q`, `<Space>` or `<C-w>j` goes back to the feed,
+and `l` to the file in the tree. Hiding or leaving the feed closes the page, and so does
+switching sessions. `P` and `d` close it too, then do what they always do.
 
 ## The mouse
 

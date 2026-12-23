@@ -522,9 +522,9 @@ impl App {
         self.preview.loader.take_request()
     }
 
-    /// Shows `path` on its page, or on the one beside the tree, with the cursor on `line`, centred, once the file loads. The page follows the tree cursor at the next
-    /// `take_preview_request`, so a caller such as `open_at` moves that onto `path` first
-    /// (`Tree::reveal` gives its row).
+    /// Shows `path` on its page, or on the one beside the tree, with the cursor on `line`, centred,
+    /// once the file loads. The page follows the tree cursor at the next `take_preview_request`, so
+    /// a caller such as `open_at` moves that onto `path` first (`Tree::reveal` gives its row).
     pub fn show_on_page(&mut self, path: PathBuf, line: Option<NonZeroUsize>) {
         if !self.is_page_shown() {
             self.enter_page();

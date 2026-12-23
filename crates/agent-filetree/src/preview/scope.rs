@@ -62,8 +62,9 @@ const STATEMENTS: [&str; 14] = [
 ];
 
 /// The function, type, impl or module that `line`, the text git gives after a hunk's marks, opens,
-/// without the bracket or colon that opens its body; `None` for any other line, such as an import.
-/// Git takes the nearest line above the hunk that starts with a letter, whatever it says.
+/// from the word that opens it and without the bracket or colon that opens its body; the whole of a
+/// function without such a word, and `None` for any other line, such as an import. Git takes the
+/// nearest line above the hunk that starts with a letter, whatever it says.
 pub(super) fn opened_by(line: &str) -> Option<&str> {
     let line = line.trim();
     // What it opens it also ends, or it is prose.
@@ -72,30 +73,41 @@ pub(super) fn opened_by(line: &str) -> Option<&str> {
     }
 
     let opened = line.trim_end_matches(['{', ':', '(']).trim_end();
-    let is_scope = first_word(opened).is_some_and(|word| OPENERS.contains(&word))
-        || is_function_value(opened)
-        || is_bare_function(opened, line.ends_with('{'));
+    let unmodified = past_modifiers(opened);
+    if OPENERS.contains(&first_word(unmodified)) {
+        return Some(unmodified);
+    }
 
-    is_scope.then_some(opened)
+    let is_function = is_function_value(opened) || is_bare_function(opened, line.ends_with('{'));
+    is_function.then_some(opened)
 }
 
-/// The first word of `line` past its modifiers.
-fn first_word(line: &str) -> Option<&str> {
-    let line = match line.strip_prefix("pub(") {
-        Some(scoped) => scoped.split_once(')')?.1,
-        None => line,
-    };
+/// `line` from its first word that is no modifier.
+fn past_modifiers(line: &str) -> &str {
+    let scoped = line.strip_prefix("pub(").and_then(|it| it.split_once(')'));
+    let mut rest = scoped.map_or(line, |(_, rest)| rest).trim_start();
 
-    line.split_whitespace()
-        .map(|word| word.split(['<', '(', '!', ':']).next().unwrap_or(word))
-        .find(|word| !MODIFIERS.contains(word))
+    while MODIFIERS.contains(&first_word(rest))
+        && let Some((_, after)) = rest.split_once(char::is_whitespace)
+    {
+        rest = after.trim_start();
+    }
+
+    rest
+}
+
+/// The first word of `line`, without the brackets or marks that follow it.
+fn first_word(line: &str) -> &str {
+    let is_end = |c: char| c.is_whitespace() || matches!(c, '<' | '(' | '!' | ':');
+
+    line.split(is_end).next().unwrap_or(line)
 }
 
 /// Whether `line` ends in an arrow, or gives a name to a `function`.
 fn is_function_value(line: &str) -> bool {
     let is_named_function = line
         .split_once('=')
-        .is_some_and(|(_, value)| first_word(value) == Some("function"));
+        .is_some_and(|(_, value)| first_word(past_modifiers(value)) == "function");
 
     line.ends_with("=>") || is_named_function
 }
@@ -121,7 +133,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_line_that_opens_a_body_names_the_scope() {
+    fn a_scope_starts_at_the_word_that_opens_it_or_is_the_whole_line() {
         for (line, scope) in [
             ("impl Sessions {", "impl Sessions"),
             (
@@ -130,18 +142,15 @@ mod tests {
             ),
             (
                 "pub(crate) async fn load(id: Id) -> Row {",
-                "pub(crate) async fn load(id: Id) -> Row",
+                "fn load(id: Id) -> Row",
             ),
-            (
-                "pub(in crate::app) const fn len(&self)",
-                "pub(in crate::app) const fn len(&self)",
-            ),
+            ("pub(in crate::app) const fn len(&self)", "fn len(&self)"),
             ("mod tests {", "mod tests"),
-            ("pub struct Session {", "pub struct Session"),
-            (
-                "export default function App() {",
-                "export default function App()",
-            ),
+            ("pub struct Session {", "struct Session"),
+            ("unsafe impl Send for Store {", "impl Send for Store"),
+            ("extern \"C\" fn load(id: u8) {", "fn load(id: u8)"),
+            ("abstract class Store {", "class Store"),
+            ("export default function App() {", "function App()"),
             (
                 "export const useSession = () => {",
                 "export const useSession = () =>",
@@ -151,7 +160,7 @@ mod tests {
                 "export const load = async function (id)",
             ),
             ("class Store(Base):", "class Store(Base)"),
-            ("async def load(self, id):", "async def load(self, id)"),
+            ("async def load(self, id):", "def load(self, id)"),
             (
                 "func (s *Store) Load(id string) (*Session, error) {",
                 "func (s *Store) Load(id string) (*Session, error)",

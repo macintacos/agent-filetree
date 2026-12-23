@@ -121,6 +121,8 @@ pub enum PageRow {
 pub struct Part {
     /// The line's index in the body.
     pub line: usize,
+    /// What the line is: a file's are all context, and a pager's all notes.
+    pub kind: LineKind,
     /// The bytes of its text.
     pub text: Range<usize>,
     /// The blank columns before the text.
@@ -166,6 +168,17 @@ impl Setting {
     }
 }
 
+/// A line of a body.
+#[derive(Clone, Copy)]
+struct Source<'a> {
+    /// Its index in the body.
+    index: usize,
+    kind: LineKind,
+    /// Its number in the file.
+    number: Option<NonZeroUsize>,
+    text: &'a Line<'a>,
+}
+
 /// A page's rows, and which of them start a change.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Rows {
@@ -195,8 +208,13 @@ impl Rows {
             Body::Text(lines) => rows.push_file(lines, Setting::of(body, shape.width)),
             Body::Patch(lines) => rows.push_patch(lines, Setting::of(body, shape.width)),
             Body::Paged(lines) => {
-                for (line, text) in lines.iter().enumerate() {
-                    rows.push_whole(line, text, None);
+                for (index, text) in lines.iter().enumerate() {
+                    rows.push_whole(Source {
+                        index,
+                        kind: LineKind::Note,
+                        number: None,
+                        text,
+                    });
                 }
             }
             Body::Notice => rows.rows.push(PageRow::Notice),
@@ -215,8 +233,14 @@ impl Rows {
             setting.depths = Depths::of_file(Unit::of_file(lines));
         }
 
-        for (line, text) in lines.iter().enumerate() {
-            self.push_code(line, text, NonZeroUsize::new(line + 1), &mut setting);
+        for (index, text) in lines.iter().enumerate() {
+            let line = Source {
+                index,
+                kind: LineKind::Context,
+                number: NonZeroUsize::new(index + 1),
+                text,
+            };
+            self.push_code(line, &mut setting);
         }
     }
 
@@ -241,6 +265,12 @@ impl Rows {
                 setting.depths = Depths::of_hunk(unit, hunk);
             }
 
+            let source = Source {
+                index,
+                kind: line.kind,
+                number: line.number,
+                text: &line.text,
+            };
             match line.kind {
                 LineKind::File if has_one_file => {}
                 LineKind::Hunk if has_one_file && self.rows.len() == start && is_at_start(line) => {
@@ -256,40 +286,37 @@ impl Rows {
                         && setting.is_numbered
                         && line.text.spans.is_empty();
                     if !says_nothing {
-                        self.push_whole(index, &line.text, line.number);
+                        self.push_whole(source);
                     }
                 }
-                LineKind::Note => self.push_whole(index, &line.text, None),
+                LineKind::Note => self.push_whole(source),
                 LineKind::Context | LineKind::Added | LineKind::Removed => {
                     if line.kind.is_change() && std::mem::take(&mut waits_for_change) {
                         self.changes.push(self.rows.len());
                     }
-                    self.push_code(index, &line.text, line.number, &mut setting);
+                    self.push_code(source, &mut setting);
                 }
             }
         }
     }
 
-    fn push_whole(&mut self, line: usize, text: &Line<'_>, number: Option<NonZeroUsize>) {
+    fn push_whole(&mut self, line: Source<'_>) {
+        let spans = line.text.spans.iter();
         self.rows.push(PageRow::Line(Part {
-            line,
-            text: 0..text.spans.iter().map(|span| span.content.len()).sum(),
+            line: line.index,
+            kind: line.kind,
+            text: 0..spans.map(|span| span.content.len()).sum(),
             indent: 0,
             is_first: true,
-            number,
+            number: line.number,
         }));
     }
 
     /// Pushes the rows of a line of code. One that has to wrap keeps half the page's columns for its
     /// code, however deep it is.
-    fn push_code(
-        &mut self,
-        line: usize,
-        text: &Line<'_>,
-        number: Option<NonZeroUsize>,
-        setting: &mut Setting,
-    ) {
-        let text: String = text.spans.iter().map(|span| &*span.content).collect();
+    fn push_code(&mut self, line: Source<'_>, setting: &mut Setting) {
+        let spans = line.text.spans.iter();
+        let text: String = spans.map(|span| &*span.content).collect();
         let code = text.trim_start_matches(' ');
         let start = text.len() - code.len();
         let width = setting.width;
@@ -308,11 +335,12 @@ impl Rows {
             let is_first = index == 0;
             let indent = if is_first { indent } else { hang };
             self.rows.push(PageRow::Line(Part {
-                line,
+                line: line.index,
+                kind: line.kind,
                 text: start + row.start..start + row.end,
                 indent: u16::try_from(indent).unwrap_or(u16::MAX),
                 is_first,
-                number,
+                number: line.number,
             }));
         }
     }
@@ -352,6 +380,33 @@ impl Rows {
             _ => false,
         })
     }
+
+    /// The first row of line `number` of the file that `row` is in, or of the nearest of its lines
+    /// that shows; above every file, that of the first. A deleted line stands only for a file with no
+    /// other, because it has the number of the line that took its place.
+    fn row_nearest(&self, number: NonZeroUsize, row: usize) -> Option<usize> {
+        let rows = self.rows.iter();
+        let above = rows.clone().take(row + 1).rposition(is_file_name);
+        let name = above.or_else(|| rows.clone().position(is_file_name));
+        let start = name.map_or(0, |name| name + 1);
+        let file = rows.enumerate().skip(start);
+
+        file.take_while(|(_, row)| !is_file_name(row))
+            .filter_map(|(index, row)| match row {
+                PageRow::Line(part) if part.kind != LineKind::Hunk => {
+                    let distance = part.number?.get().abs_diff(number.get());
+                    Some((index, (part.kind == LineKind::Removed, distance)))
+                }
+                _ => None,
+            })
+            .min_by_key(|&(_, rank)| rank)
+            .map(|(index, _)| index)
+    }
+}
+
+/// Whether `row` names the file whose lines follow.
+fn is_file_name(row: &PageRow) -> bool {
+    matches!(row, PageRow::Line(part) if part.kind == LineKind::File)
 }
 
 /// Whether a hunk's header says nothing but that it starts the file.
@@ -487,6 +542,31 @@ impl Page {
         self.rows.line_around(self.view.cursor())
     }
 
+    /// Moves the cursor to line `number` of the file it is in, or to the nearest that shows, centred
+    /// when it was off screen; says whether there was one, which what a pager drew never has.
+    pub(super) fn go_to_line(&mut self, number: NonZeroUsize) -> bool {
+        let Some(row) = self.rows.row_nearest(number, self.view.cursor()) else {
+            return false;
+        };
+        let shown = self.view.offset()..self.view.offset() + self.view.height().get();
+        let len = self.rows.rows.len();
+
+        self.view.move_to(row, len);
+        if !shown.contains(&row) {
+            self.view.center(len);
+        }
+        self.show_line(self.cursor_rows());
+
+        true
+    }
+
+    /// Puts the cursor on the first row of `line`, with as many of the others on screen as fit.
+    fn show_line(&mut self, line: Range<usize>) {
+        let len = self.rows.rows.len();
+        self.view.move_to(line.end - 1, len);
+        self.view.move_to(line.start, len);
+    }
+
     /// Moves the cursor `count` lines, showing all of the one it gets to; a line taller than the
     /// view first scrolls by a row until its end shows.
     pub(super) fn step_lines(&mut self, direction: Direction, count: usize) {
@@ -505,9 +585,7 @@ impl Page {
                     self.view.scroll(view::Direction::Up, 1, len);
                 }
                 Direction::Next if line.end < len => {
-                    let next = self.rows.line_around(line.end);
-                    self.view.move_to(next.end - 1, len);
-                    self.view.move_to(next.start, len);
+                    self.show_line(self.rows.line_around(line.end));
                 }
                 Direction::Prev if line.start > 0 => {
                     let before = self.rows.line_around(line.start - 1);
@@ -1008,6 +1086,102 @@ impl Sessions {
         assert_eq!(steps(Direction::Prev), (0..3, 2));
         assert_eq!(steps(Direction::Prev), (0..3, 1));
         assert_eq!(steps(Direction::Prev), (0..3, 0));
+    }
+
+    /// The row a count of `number` goes to from the row `from` of a narrow page of `body`.
+    fn row_of_line(body: Body<'_>, shape: Shape, from: usize, number: usize) -> Option<usize> {
+        let mut page = Page::new();
+        page.lay_out(body, shape, 5);
+        page.view.move_to(from, page.rows.rows.len());
+
+        let went = page.go_to_line(NonZeroUsize::new(number).unwrap());
+        went.then(|| page.view.cursor())
+    }
+
+    #[test]
+    fn a_diffs_line_is_the_one_the_file_has_now_or_the_nearest_that_shows() {
+        let lines = patch();
+
+        for (number, row) in [
+            (1, 1),
+            (41, 1),
+            (43, 4),
+            (60, 4),
+            (80, 7),
+            (90, 7),
+            (999, 7),
+        ] {
+            let went = row_of_line(Body::Patch(&lines), shape(34), 0, number);
+            assert_eq!(went, Some(row), "line {number}");
+        }
+    }
+
+    #[test]
+    fn a_deleted_files_lines_are_those_it_had() {
+        let lines = [
+            line(LineKind::File, 0, "D a.rs"),
+            line(LineKind::Hunk, 1, ""),
+            line(LineKind::Removed, 1, "a"),
+            line(LineKind::Removed, 2, "b"),
+        ];
+        let first = row_of_line(Body::Patch(&lines), shape(34), 0, 1).unwrap();
+
+        assert_eq!(
+            row_of_line(Body::Patch(&lines), shape(34), 0, 2),
+            Some(first + 1)
+        );
+    }
+
+    #[test]
+    fn a_folders_diff_goes_by_the_lines_of_the_file_the_cursor_is_in() {
+        let file = |name, first| {
+            [
+                line(LineKind::File, 0, name),
+                line(LineKind::Hunk, first, "impl Store"),
+                line(LineKind::Added, first, "new"),
+                line(LineKind::Context, first + 1, "old"),
+            ]
+        };
+        let lines = [file("M a.rs", 5), file("M b.rs", 40)].concat();
+        let body = Body::Patch(&lines);
+        // A blank row comes before the second file.
+        for (from, number, row) in [(0, 41, 3), (3, 5, 2), (5, 41, 8), (8, 5, 7)] {
+            let went = row_of_line(body, shape(34), from, number);
+            assert_eq!(went, Some(row), "line {number} from {from}");
+        }
+
+        let under_fields = Shape {
+            fields: 2,
+            ..shape(34)
+        };
+        // Two fields, a blank row and the diff's heading come before the first.
+        assert_eq!(row_of_line(body, under_fields, 0, 41), Some(7));
+    }
+
+    #[test]
+    fn what_a_pager_drew_has_no_lines_to_go_to() {
+        let lines = [Line::raw("from delta"), Line::raw("more")];
+
+        assert_eq!(row_of_line(Body::Paged(&lines), shape(60), 0, 2), None);
+    }
+
+    #[test]
+    fn going_to_a_line_shows_all_of_it_and_centres_one_off_screen() {
+        let long = "one two three four five six";
+        let text: Vec<Line> = (1..=20)
+            .map(|number| Line::raw(if number == 6 { long } else { "short" }))
+            .collect();
+        let mut page = Page::new();
+        page.lay_out(Body::Text(&text), shape(14), 6);
+        let mut goes = |number| {
+            page.go_to_line(NonZeroUsize::new(number).unwrap());
+            (page.cursor_rows(), page.view.offset())
+        };
+
+        assert_eq!(goes(5), (4..5, 0));
+        assert_eq!(goes(6), (5..8, 2));
+        assert_eq!(goes(14), (15..16, 12));
+        assert_eq!(goes(99), (21..22, 16));
     }
 
     #[test]
