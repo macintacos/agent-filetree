@@ -57,7 +57,7 @@ pub(super) fn draw(frame: &mut Frame, app: &App, tree: Rect, now: SystemTime) {
                 frame.buffer_mut().set_style(area, Modifier::BOLD);
             }
             if let Some(control) = expander::target(app, area) {
-                expander::light(frame.buffer_mut(), app, control, Glyph::Centred);
+                expander::light(frame.buffer_mut(), app, control, Glyph::Last);
             }
         }
     }
@@ -82,7 +82,7 @@ impl PeekView<'_> {
         };
         // Either is the last row.
         if matches!(row, PeekRow::Place(_) | PeekRow::Notice) {
-            text = expander::draw(buf, self.app, text, Glyph::Centred);
+            text = expander::draw(buf, self.app, text);
         }
         let room = usize::from(text.width);
         let mut kind = LineKind::Context;
@@ -155,11 +155,11 @@ impl PeekView<'_> {
     }
 }
 
-/// Draws where the peek is in its file, and the enter key's glyph one cell from the right.
+/// Draws where the peek is in its file, and the enter key's glyph at the right.
 fn draw_place(place: Place, glyphs: &Glyphs, quiet: Style, area: Rect, buf: &mut Buffer) {
     let enter = Span::styled(glyphs.enter, quiet);
     let enter_width = saturate(enter.width());
-    let room = usize::from(area.width.saturating_sub(enter_width + 2));
+    let room = usize::from(area.width.saturating_sub(enter_width + 1));
 
     let words = place_forms(place, glyphs);
     let text = words
@@ -168,8 +168,8 @@ fn draw_place(place: Place, glyphs: &Glyphs, quiet: Style, area: Rect, buf: &mut
         .cloned()
         .unwrap_or_else(|| cut_end(&words[words.len() - 1], room, glyphs.ellipsis));
     buf.set_span(area.x, area.y, &Span::styled(text, quiet), area.width);
-    if area.width > enter_width {
-        let x = area.right() - enter_width - 1;
+    if area.width >= enter_width {
+        let x = area.right() - enter_width;
         buf.set_span(x, area.y, &enter, enter_width);
     }
 }
@@ -211,8 +211,8 @@ mod tests {
     use crate::app::{AppEvent, flow_for_event, flow_for_input};
     use crate::test_fs;
     use crate::ui::tests::{
-        app_with_an_edit, click_at, locate, move_to, press, render_sized, row_text, typed,
-        van_helsing_shades,
+        app_with_an_edit, click_at, locate, move_to, press, render_pane, render_sized, row_text,
+        typed, van_helsing_shades,
     };
 
     fn line(kind: LineKind, number: usize, text: &str) -> PatchLine {
@@ -374,13 +374,13 @@ mod tests {
     fn the_last_row_ends_in_the_control_where_the_window_has_room() {
         let mut app = peeking(edited());
         let (_, without) = last_row(&mut app, 34);
-        assert!(without.ends_with(" enter "), "{without}");
+        assert!(without.ends_with(" enter"), "{without}");
 
         locate(&mut app);
 
         for (width, expected) in [
-            (34, " line 42 - 1 of 2       enter  <> "),
-            (28, " line 42 - 1 of 2 enter  <> "),
+            (34, " line 42 - 1 of 2        enter  <>"),
+            (28, " line 42 - 1 of 2  enter  <>"),
         ] {
             assert_eq!(last_row(&mut app, width).1, expected);
         }
@@ -400,9 +400,10 @@ mod tests {
             let (y, _) = last_row(&mut app, 34);
 
             move_to(&mut app, (x, y));
-            let terminal = render_sized(&mut app, 34, 30);
+            let terminal = render_pane(&mut app, 36, 30);
             let menu = app.shades().on(Ground::Menu, Color::Reset).unwrap().bg;
-            let is_lit = Some(terminal.backend().buffer()[(33, y)].bg) == menu;
+            let right_margin = &terminal.backend().buffer()[(35, y)];
+            let is_lit = Some(right_margin.bg) == menu;
             assert_eq!(is_lit, !asks.is_empty(), "{x}");
 
             click_at(&mut app, (x, y), 0);

@@ -183,9 +183,9 @@ keys and clicks from its first frame. Its row lies on a faint ground, the menu a
 above that, and the strongest patch marks the item `<CR>` runs. A peek under the row folds
 until the menu closes.
 
-The row's facts, such as its line counts, move two cells left to make room for the `⋮`. A
-name that needs those two cells keeps them, and the `⋮` shows only once the pointer is
-over the row's last three cells. While a menu it opened is up, the footer says
+The row's facts, such as its line counts, move two cells left to make room for the `⋮`.
+Where the name needs that room, the facts go first, then two more cells from the name's
+middle, never from its end. While a menu it opened is up, the footer says
 `right-click or m opens it`, until you have opened one either way.
 
 On [a page](#the-page), `m` opens the menu under the page's header, for its file, and the

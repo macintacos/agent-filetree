@@ -2,7 +2,7 @@
 
 use agent_filetree::theme::{self, Glyphs, Ground, Shades};
 use ratatui::buffer::Buffer;
-use ratatui::layout::{Margin, Rect};
+use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 
 /// Lays `ground` under what `area` already holds, in bold on the band and on a picked item, keeping
@@ -29,29 +29,6 @@ pub(super) fn lay(buf: &mut Buffer, area: Rect, shades: &Shades, ground: Ground)
             (None, Ground::Band | Ground::Picked) => {
                 cell.modifier ^= theme::CURSOR_ROW.add_modifier;
             }
-        }
-    }
-}
-
-/// Lays the ground of a menu's picked item under what `area` already holds, from half a cell in at
-/// each side: `ends` draw the halves. A side starts a whole cell in where a mark has its place.
-pub(super) fn lay_pill(buf: &mut Buffer, area: Rect, shades: &Shades, ends: [&'static str; 2]) {
-    let pill = area.inner(Margin::new(1, 0));
-    lay(buf, area, shades, Ground::Menu);
-    lay(buf, pill, shades, Ground::Picked);
-
-    // While the colours are unknown the pill is reverse video, so its fill is the text's colour.
-    let fill = shades
-        .on(Ground::Picked, Color::Reset)
-        .and_then(|style| style.bg)
-        .unwrap_or_default();
-    let sides = [(area.x, ends[0]), (pill.right(), ends[1])];
-    for (x, end) in sides {
-        if let Some(cell) = buf.cell_mut((x, area.y))
-            && area.contains((x, area.y).into())
-            && cell.symbol() == " "
-        {
-            cell.set_symbol(end).set_fg(fill);
         }
     }
 }

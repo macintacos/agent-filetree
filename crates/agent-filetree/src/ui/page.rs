@@ -141,7 +141,7 @@ fn past_chevron(row: Rect) -> Rect {
 fn draw_name(frame: &mut Frame, app: &App, row: Rect, now: SystemTime) {
     let glyphs = app.glyphs();
     let quiet = Style::new().fg(app.shades().ink(Ink::Quiet));
-    let row = expander::draw(frame.buffer_mut(), app, row, Glyph::Last);
+    let row = expander::draw(frame.buffer_mut(), app, row);
     let text = past_chevron(row);
     let width = usize::from(text.width);
     frame.render_widget(Span::styled(glyphs.back, quiet), row);

@@ -507,7 +507,7 @@ pub(crate) mod tests {
         render_pane_after(app, (width, height), Duration::ZERO)
     }
 
-    fn render_pane_after(
+    pub(super) fn render_pane_after(
         app: &mut App,
         size: (u16, u16),
         waited: Duration,
@@ -1327,6 +1327,26 @@ pub(crate) mod tests {
         let coloured = render_pane(&mut app, 34, 12);
         let band = Color::Rgb(0x23, 0x24, 0x26);
         assert_eq!(margins(&coloured, 1), [(); 2].map(|()| whole(band, false)));
+    }
+
+    #[test]
+    fn a_lit_button_reaches_the_edge_of_its_row() {
+        let menu = van_helsing_shades().on(Ground::Menu, Color::Reset);
+        let menu = menu.unwrap().bg.unwrap();
+        for (keys, row) in [("", 3), ("G<CR>", 0)] {
+            let mut app = app_with_glyphs(test_fs::fixture(), GlyphSet::Plain, "");
+            app.set_shades(&van_helsing_shades());
+            press(&mut app, keys);
+            render_pane(&mut app, 34, 12);
+            locate(&mut app);
+            render_pane(&mut app, 34, 12);
+
+            pane_mouse_at(&mut app, MouseEventKind::Moved, 33, row);
+            let terminal = render_pane(&mut app, 34, 12);
+
+            let edge = ("▌".to_owned(), menu, Color::Reset, false);
+            assert_eq!(margins(&terminal, row)[1], edge, "{keys}");
+        }
     }
 
     #[test]

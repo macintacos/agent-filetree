@@ -30,6 +30,7 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, row: u16, within: Rect, now
     let open = opened(area, row, age);
     frame.render_widget(Clear, open);
     let mut targets = Vec::new();
+    let mut picked = None;
     for ((index, item), cells) in menu
         .items()
         .iter()
@@ -69,14 +70,17 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, row: u16, within: Rect, now
         };
         frame.render_widget(Span::styled(cue, shades.ink(Ink::Quiet)), cells);
 
+        ground::lay(frame.buffer_mut(), cells, &shades, Ground::Menu);
         if index == menu.cursor() {
-            ground::lay_pill(frame.buffer_mut(), cells, &shades, app.glyphs().pill);
-        } else {
-            ground::lay(frame.buffer_mut(), cells, &shades, Ground::Menu);
+            picked = Some(cells);
         }
     }
 
-    ground::draw_ends(frame.buffer_mut(), area, &shades, app.glyphs());
+    // First the menu's ends, so its own ground shows past the picked item's.
+    ground::draw_ends(frame.buffer_mut(), open, &shades, app.glyphs());
+    if let Some(cells) = picked {
+        ground::lay(frame.buffer_mut(), cells, &shades, Ground::Picked);
+    }
     app.cover_targets(area);
     for (cells, target) in targets {
         app.place_target(cells, target);
@@ -129,7 +133,7 @@ mod tests {
 
     use agent_filetree::launch::Os;
     use agent_filetree::preview::{Content, Outcome, PreviewDone};
-    use agent_filetree::theme::MENU_OPENS;
+    use agent_filetree::theme::{GlyphSet, MENU_OPENS};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::style::{Color, Modifier};
@@ -139,14 +143,20 @@ mod tests {
     use crate::app::{AppEvent, flow_for_event};
     use crate::test_fs;
     use crate::ui::tests::{
-        app_with_config, click_at, move_to, press, render_after, render_sized, row_text, typed,
-        van_helsing_shades,
+        app_with_config, app_with_glyphs, click_at, move_to, press, render_after, render_pane,
+        render_pane_after, render_sized, row_text, typed, van_helsing_shades,
     };
 
-    /// Draws `app` in a pane of this size once its menu is open.
+    /// Draws `app` with room for this much text once its menu is open.
     fn render_open(app: &mut App, width: u16, height: u16) -> Terminal<TestBackend> {
         render_sized(app, width, height);
         render_after(app, (width, height), MENU_OPENS)
+    }
+
+    /// As [`render_open`], in a pane `width` cells wide, margins and all.
+    fn render_open_pane(app: &mut App, width: u16, height: u16) -> Terminal<TestBackend> {
+        render_pane(app, width, height);
+        render_pane_after(app, (width, height), MENU_OPENS)
     }
 
     #[test]
@@ -198,11 +208,11 @@ mod tests {
         };
         flow_for_event(&mut app, AppEvent::Previewed(done), &test_fs::fixture_fs());
         app.set_shades(&van_helsing_shades());
-        render_sized(&mut app, 34, 24);
+        render_pane(&mut app, 34, 24);
         press(&mut app, "20jmj");
         let items = saturate(app.menu().unwrap().items().len());
 
-        let terminal = render_open(&mut app, 34, 24);
+        let terminal = render_open_pane(&mut app, 34, 24);
 
         let mut expected = vec![Area::Row];
         expected.extend(body(items, 1));
@@ -211,14 +221,15 @@ mod tests {
 
     #[test]
     fn a_row_and_its_menu_share_both_edges() {
-        for (width, keys, first, is_under) in [
-            (34, "3jmj", 5, true),
-            (34, "Gmj", 9, false),
-            (90, "3jmj", 5, true),
+        for (glyphs, width, keys, first, is_under) in [
+            (GlyphSet::Nerd, 34, "3jmj", 5, true),
+            (GlyphSet::Text, 34, "3jmj", 5, true),
+            (GlyphSet::Nerd, 34, "Gmj", 9, false),
+            (GlyphSet::Nerd, 90, "3jmj", 5, true),
         ] {
-            let mut app = coloured("", keys);
+            let mut app = coloured_with(glyphs, "", keys);
 
-            let terminal = render_open(&mut app, width, 24);
+            let terminal = render_open_pane(&mut app, width, 24);
 
             let mut expected = body(9, 1);
             if is_under {
@@ -229,7 +240,7 @@ mod tests {
             assert_eq!(
                 card(&app, &terminal),
                 (first, expected),
-                "{keys} at {width}"
+                "{glyphs:?} {keys} at {width}"
             );
         }
     }
@@ -242,20 +253,6 @@ mod tests {
 
         let item = row_text(&terminal, 7);
         assert_eq!(item.trim_end().len(), usize::from(ITEM_MAX - PADDING));
-    }
-
-    #[test]
-    fn the_picked_item_starts_a_whole_cell_in_where_there_are_no_half_blocks() {
-        let mut app = coloured("[theme]\nglyphs = \"text\"\n", "3jm");
-
-        let terminal = render_open(&mut app, 34, 24);
-
-        let cell = |x| terminal.backend().buffer()[(x, 6)].clone();
-        let ground = |ground| app.shades().on(ground, Color::Reset).unwrap().bg.unwrap();
-        for x in [0, 33] {
-            assert_eq!((cell(x).symbol(), cell(x).bg), (" ", ground(Ground::Menu)));
-        }
-        assert_eq!([cell(1).bg, cell(32).bg], [ground(Ground::Picked); 2]);
     }
 
     #[test]
@@ -272,7 +269,11 @@ mod tests {
 
     /// The fixture app in colour, on macOS, after `keys`.
     fn coloured(config: &str, keys: &str) -> App {
-        let mut app = app_with_config(test_fs::fixture(), config);
+        coloured_with(GlyphSet::Text, config, keys)
+    }
+
+    fn coloured_with(glyphs: GlyphSet, config: &str, keys: &str) -> App {
+        let mut app = app_with_glyphs(test_fs::fixture(), glyphs, config);
         app.set_os(Os::MacOs);
         app.set_shades(&van_helsing_shades());
         press(&mut app, keys);
@@ -282,7 +283,7 @@ mod tests {
     /// The rows on a card, the menu's own row with those that have opened `waited` milliseconds
     /// after its first frame, in a pane of 24.
     fn open_rows(app: &mut App, waited: u64) -> Vec<u16> {
-        let terminal = render_after(app, (34, 24), Duration::from_millis(waited));
+        let terminal = render_pane_after(app, (34, 24), Duration::from_millis(waited));
         let is_open = |&(_, area): &(u16, Area)| area != Area::Elsewhere;
         areas(app, &terminal)
             .into_iter()
@@ -297,43 +298,41 @@ mod tests {
         /// The row the menu is for.
         Row,
         Item,
-        /// The item under the cursor, a pill half a cell in from each side.
+        /// The item under the cursor, whose own ground stops at the text, inside the menu's.
         Picked,
         Elsewhere,
     }
 
-    /// The area each row of `terminal` belongs to, the same from its left edge to its right.
+    /// The area each row of `terminal` belongs to, the same from one margin to the other.
     fn areas(app: &App, terminal: &Terminal<TestBackend>) -> Vec<(u16, Area)> {
         let ground = |ground| app.shades().on(ground, Color::Reset).unwrap().bg.unwrap();
         let [row, menu, picked] = [Ground::Open, Ground::Menu, Ground::Picked].map(ground);
-        let [left_end, right_end] = app.glyphs().pill;
+        let ends = [app.glyphs().ground_start, app.glyphs().ground_end];
         let buffer = terminal.backend().buffer();
         let right = buffer.area.right() - 1;
 
         let area = |y| {
-            let grounds: Vec<Color> = (0..=right).map(|x| buffer[(x, y)].bg).collect();
-            let ends = [(0, left_end), (right, right_end)];
-            let is_pill = ends.iter().all(|&(x, end)| {
+            let [start, end] = [(0, ends[0]), (right, ends[1])].map(|(x, half)| {
                 let cell = &buffer[(x, y)];
-                (cell.symbol(), cell.fg, cell.bg) == (end, picked, menu)
+                if half.is_empty() {
+                    cell.bg
+                } else if cell.symbol() == half {
+                    cell.fg
+                } else {
+                    Color::Reset
+                }
             });
-            let is_all = |ground| grounds.iter().all(|&under| under == ground);
+            let text: Vec<Color> = (1..right).map(|x| buffer[(x, y)].bg).collect();
+            let is_all = |ground| text.iter().all(|&under| under == ground);
 
-            if is_all(row) {
+            if [start, end] == [row; 2] && is_all(row) {
                 Area::Row
-            } else if is_all(menu) {
+            } else if [start, end] == [menu; 2] && is_all(menu) {
                 Area::Item
-            } else if is_pill
-                && grounds[1..usize::from(right)]
-                    .iter()
-                    .all(|&under| under == picked)
-            {
+            } else if [start, end] == [menu; 2] && is_all(picked) {
                 Area::Picked
             } else {
-                assert!(
-                    !grounds.contains(&menu) && !grounds.contains(&picked),
-                    "row {y}"
-                );
+                assert!(!text.contains(&menu) && !text.contains(&picked), "row {y}");
                 Area::Elsewhere
             }
         };

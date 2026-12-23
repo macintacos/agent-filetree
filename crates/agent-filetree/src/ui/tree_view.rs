@@ -374,12 +374,9 @@ impl<'a> TreeView<'a> {
         let icon_x = columns.indent.saturating_mul(saturate(subject.row.depth));
         let name_x = icon_x.saturating_add(ICON_WIDTH);
         let name = printable(subject.node.name());
-        // The name comes first: where it needs the button's cells, the button waits for the pointer.
         let beside_button = subject
             .menu_button
-            .map(|_| columns.stepped_aside(MENU_BUTTON))
-            .filter(|columns| name_x.saturating_add(width(&name)) <= columns.facts_end);
-        let shows_button = beside_button.is_some() || subject.menu_button == Some(MenuButton::Lit);
+            .map(|_| columns.stepped_aside(MENU_BUTTON));
         let columns = beside_button.as_ref().unwrap_or(columns);
         let room = columns.facts_end.saturating_sub(name_x);
         let mut put = |x: u16, text: &str, style: Style| {
@@ -389,7 +386,8 @@ impl<'a> TreeView<'a> {
         };
 
         let mut end = RightEnd::fit(self.facts(subject), width(&name), room);
-        if beside_button.is_some() && width(&name) + end.width > room {
+        // The button takes a fact's cells before the name's.
+        if beside_button.is_some() && width(&name).saturating_add(end.width) > room {
             end = RightEnd::default();
         }
         let shown = ShownName::new(&name, room - end.width, self.glyphs.ellipsis);
@@ -424,7 +422,7 @@ impl<'a> TreeView<'a> {
         }
 
         let button = row_end(area, MENU_BUTTON);
-        if shows_button {
+        if subject.menu_button.is_some() {
             let text = format!(" {}", self.glyphs.menu);
             put(button.x - area.x, &text, self.quiet_style());
         }
@@ -1805,29 +1803,26 @@ mod tests {
     }
 
     #[test]
-    fn the_button_gives_way_to_a_name_that_needs_its_cells_until_the_pointer_is_on_it() {
+    fn a_name_loses_its_middle_to_the_button_once_no_fact_can_give_way() {
         let scene = Scene::new().guarded("Cargo.lock");
 
-        for (width, resting, lit) in [
-            (16, ". Cargo.lock # :", ". Cargo.lock # :"),
-            (15, ". Cargo.lock  :", ". Cargo.lock  :"),
-            (14, ". Cargo.lock :", ". Cargo.lock :"),
-            (13, ". Carg~lock #", ". Carg~lock :"),
+        for (path, width, expected) in [
+            ("Cargo.lock", 16, ". Cargo.lock # :"),
+            ("Cargo.lock", 15, ". Cargo.lock  :"),
+            ("Cargo.lock", 14, ". Cargo.lock :"),
+            ("Cargo.lock", 13, ". Carg~lock :"),
+            ("AGENTS.md", 13, "* AGENTS.md :"),
+            ("AGENTS.md", 12, "* AGEN~.md :"),
+            ("AGENTS.md", 11, "* AGE~.md :"),
+            ("AGENTS.md", 10, "* AGE~md :"),
         ] {
-            let text = |button| with_button(&scene, "Cargo.lock", width, button);
-            assert_eq!(text(MenuButton::Resting), resting, "{width}");
-            assert_eq!(text(MenuButton::Lit), lit, "{width}");
+            for button in [MenuButton::Resting, MenuButton::Lit] {
+                assert_eq!(with_button(&scene, path, width, button), expected);
+            }
         }
-        for (width, resting, lit) in [
-            (13, "* AGENTS.md :", "* AGENTS.md :"),
-            (12, "* AGENTS.md", "* AGENTS.m :"),
-            (11, "* AGENTS.md", "* AGENTS. :"),
-            (10, "* AGEN~.md", "* AGEN~. :"),
-        ] {
-            let text = |button| with_button(&scene, "AGENTS.md", width, button);
-            assert_eq!(text(MenuButton::Resting), resting, "{width}");
-            assert_eq!(text(MenuButton::Lit), lit, "{width}");
-        }
+
+        let at_rest = scene.draw(12, |view| view).text("Cargo.lock");
+        assert_eq!(at_rest, ". Carg~ock #", "a lone fact stays");
     }
 
     #[test]
@@ -2648,16 +2643,19 @@ mod tests {
             for records in &calls {
                 let scene = Scene::new().after(records);
                 let row = scene.index("LICENSE");
-                for (ground, is_denied) in [Ground::Plain, Ground::Hover, Ground::Band]
-                    .into_iter()
-                    .flat_map(|ground| is_denied.map(|is_denied| (ground, is_denied)))
+                for (ground, is_denied) in
+                    [Ground::Plain, Ground::Hover, Ground::Band, Ground::Open]
+                        .into_iter()
+                        .flat_map(|ground| is_denied.map(|is_denied| (ground, is_denied)))
                 {
+                    let has_cursor = matches!(ground, Ground::Band | Ground::Open);
                     for ms in (0..2_600).step_by(33) {
                         let is_flashing = is_denied && ms < 700;
                         let drawn = scene.draw(34, |view| TreeView {
                             now: after_ms(ms),
                             hovered: (ground == Ground::Hover).then_some(row),
-                            cursor: if ground == Ground::Band { row } else { 0 },
+                            cursor: if has_cursor { row } else { 0 },
+                            cursor_ground: if has_cursor { ground } else { Ground::Band },
                             flash: is_flashing
                                 .then_some((denied.as_path(), Duration::from_millis(ms)))
                                 .into_iter()

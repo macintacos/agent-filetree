@@ -189,9 +189,6 @@ pub struct Glyphs {
     pub chevron_open: &'static str,
     /// Goes back from a page.
     pub back: &'static str,
-    /// The ends of a menu's picked item, half a cell of its ground each; blank where the set has no
-    /// half blocks.
-    pub pill: [&'static str; 2],
     /// Opens a row's menu. Upright, because a cut name has the dots that lie down.
     pub menu: &'static str,
     /// Shows an open file across the window.
@@ -369,9 +366,6 @@ impl Glyphs {
     }
 }
 
-/// The right and the left half of a cell.
-const HALF_BLOCKS: [&str; 2] = ["\u{2590}", "\u{258c}"];
-
 static NERD: Glyphs = Glyphs {
     folder_closed: "\u{e5ff}",  // nf-custom-folder
     chevron_closed: "\u{eab6}", // nf-cod-chevron_right
@@ -406,7 +400,6 @@ static NERD: Glyphs = Glyphs {
     enter: "\u{21b5}",        // downwards arrow with corner leftwards
     one_folder: "\u{e5ff}",   // nf-custom-folder
     border: border::ROUNDED,
-    pill: HALF_BLOCKS,
     branch: "\u{e0a0}",   // powerline branch
     detached: "\u{f417}", // nf-oct-git_commit
     ahead: "\u{21e1}",    // upwards dashed arrow
@@ -515,7 +508,6 @@ static PLAIN: Glyphs = Glyphs {
     enter: "\u{21b5}",        // downwards arrow with corner leftwards
     one_folder: "dir",
     border: border::ROUNDED,
-    pill: HALF_BLOCKS,
     branch: "\u{2387}", // alternative key symbol
     detached: "@",      // commercial at
     ahead: "\u{2191}",  // upwards arrow
@@ -573,7 +565,6 @@ static TEXT: Glyphs = Glyphs {
     menu: ":",
     expand: "<>",
     restore: "><",
-    pill: [" ", " "],
     file: ".",
     symlink: "@",
     link_arrow: "->",

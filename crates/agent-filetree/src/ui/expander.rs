@@ -12,9 +12,9 @@ use crate::app::{App, Expander, Target};
 /// Where its glyph lies in the cells that press it, two wider than the glyph.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Glyph {
-    /// At their end, in line with what else ends at the pane's edge.
+    /// At their end, in line with what else ends at a row's right end.
     Last,
-    /// Between two blanks, inside something with an edge of its own.
+    /// Between two blanks, in a frame's title.
     Centred,
 }
 
@@ -43,8 +43,8 @@ pub fn target(app: &App, row: Rect) -> Option<Rect> {
 }
 
 /// Draws it at the end of `row` and returns what that leaves of the row.
-pub(super) fn draw(buf: &mut Buffer, app: &App, row: Rect, glyph: Glyph) -> Rect {
-    let (Some(line), Some(target)) = (line(app, glyph), target(app, row)) else {
+pub(super) fn draw(buf: &mut Buffer, app: &App, row: Rect) -> Rect {
+    let (Some(line), Some(target)) = (line(app, Glyph::Last), target(app, row)) else {
         return row;
     };
     line.right_aligned().render(target, buf);
