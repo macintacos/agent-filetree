@@ -36,13 +36,9 @@ pub(super) fn followed(app: &mut App, followed: Followed, fs: &impl Fs) -> Flow 
                 .filter(|dir| dir.starts_with(app.root()))
                 .map(Path::to_path_buf)
                 .collect();
-            let changes = Changes {
-                folders,
-                ..Default::default()
-            };
 
             // A folded call can add a badge or a ghost row without changing a listing.
-            if app.apply_changes(changes, fs) == Flow::Continue {
+            if app.relist(&folders, fs).is_empty() {
                 app.refresh_rows(app.cursor_node());
             }
             Flow::Redraw
@@ -50,7 +46,7 @@ pub(super) fn followed(app: &mut App, followed: Followed, fs: &impl Fs) -> Flow 
         Followed::EventsLost(gap) => {
             app.store.events_lost(gap.agent);
             app.apply_changes(
-                Changes {
+                &Changes {
                     git: true,
                     rescan: true,
                     ..Default::default()
@@ -59,7 +55,7 @@ pub(super) fn followed(app: &mut App, followed: Followed, fs: &impl Fs) -> Flow 
             )
         }
         Followed::GitRescan => app.apply_changes(
-            Changes {
+            &Changes {
                 git: true,
                 ..Default::default()
             },

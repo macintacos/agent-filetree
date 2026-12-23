@@ -74,7 +74,7 @@ pub use shimmer::{AutoCollapse, Shimmer, shimmer_of};
 pub use toggles::Toggle;
 pub use view::Direction;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::io;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
@@ -757,22 +757,39 @@ impl App {
         }
     }
 
-    /// Lists again each changed folder whose listing shows — every shown folder after a rescan —
-    /// and redraws when a listing changed, keeping the cursor on its node or, if that went, its
-    /// nearest visible ancestor. A git signal, a named folder or a changed listing asks for a git
-    /// read.
-    fn apply_changes(&mut self, changes: Changes, fs: &impl Fs) -> Flow {
-        let names_folder = !changes.folders.is_empty();
+    /// Lists again each folder holding a changed path — every shown folder after a rescan — and
+    /// redraws when a listing changed. A git signal, or a path or a listing that changed and that
+    /// git does not ignore, asks for a git read.
+    fn apply_changes(&mut self, changes: &Changes, fs: &impl Fs) -> Flow {
         let folders = if changes.rescan {
             self.tree.shown_folders()
         } else {
-            changes.folders
+            changes.folders()
         };
+        let relisted = self.relist(&folders, fs);
+
+        let paths = changes.paths.iter().map(PathBuf::as_path);
+        let is_seen_by_git = |path| !self.tree.is_ignored(path);
+        if changes.git || paths.chain(relisted.iter().copied()).any(is_seen_by_git) {
+            self.request_git();
+        }
+
+        if relisted.is_empty() {
+            Flow::Continue
+        } else {
+            Flow::Redraw
+        }
+    }
+
+    /// Lists again each of `folders` whose listing shows and returns those that changed, keeping
+    /// the cursor on its node or, if that went, its nearest visible ancestor.
+    fn relist<'a>(&mut self, folders: &'a BTreeSet<PathBuf>, fs: &impl Fs) -> Vec<&'a Path> {
         let keep = self.cursor_node();
-        let mut relisted = false;
-        for folder in &folders {
+        let mut relisted = Vec::new();
+        for folder in folders {
             match self.tree.relist(folder, fs) {
-                Ok(listed) => relisted |= listed,
+                Ok(true) => relisted.push(folder.as_path()),
+                Ok(false) => {}
                 // A folder deleted with its parent's event still to come.
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {
                     tracing::debug!(path = %folder.display(), "a changed folder went");
@@ -783,15 +800,12 @@ impl App {
             }
         }
 
-        if changes.git || names_folder || relisted {
-            self.request_git();
+        if !relisted.is_empty() {
+            self.refresh_rows(keep);
+            self.end_look_at_gone_file();
         }
-        if !relisted {
-            return Flow::Continue;
-        }
-        self.refresh_rows(keep);
-        self.end_look_at_gone_file();
-        Flow::Redraw
+
+        relisted
     }
 }
 
@@ -1042,7 +1056,7 @@ pub fn flow_for_event(app: &mut App, event: AppEvent, fs: &impl Fs) -> Flow {
         AppEvent::Previewed(done) => app.apply_preview(done),
         AppEvent::Found(found) => search::found(app, found, fs),
         AppEvent::Grepped(grepped) => grep::grepped(app, grepped, fs),
-        AppEvent::Changed(changes) => app.apply_changes(changes, fs),
+        AppEvent::Changed(changes) => app.apply_changes(&changes, fs),
         AppEvent::Ranked(ranking) => jump::ranked(app, ranking),
         AppEvent::ParentExited | AppEvent::Terminated => Flow::Quit,
         AppEvent::Followed(followed) => follow::followed(app, followed, fs),
@@ -1065,7 +1079,7 @@ mod tests {
     use agent_filetree::keymap::KeySequence;
     use agent_filetree::preview::PreviewKind;
     use agent_filetree::search::Syntax;
-    use agent_filetree::tree::{ScanState, SortOrder, Totals};
+    use agent_filetree::tree::{GitStatus, ScanState, SortOrder, Totals};
 
     use super::*;
     use crate::app::help::tests::run_entry;
@@ -2172,9 +2186,13 @@ mod tests {
         }
     }
 
+    /// A file changed in each of `folders`.
     fn changed(folders: &[&str]) -> AppEvent {
+        let paths = folders
+            .iter()
+            .map(|folder| Path::new(folder).join("changed.txt"));
         AppEvent::Changed(Changes {
-            folders: folders.iter().map(PathBuf::from).collect(),
+            paths: paths.collect(),
             ..Changes::default()
         })
     }
@@ -2220,7 +2238,7 @@ mod tests {
         });
 
         let rescan_and_folder = AppEvent::Changed(Changes {
-            folders: [PathBuf::from(ROOT)].into(),
+            paths: [Path::new(ROOT).join("changed.txt")].into(),
             rescan: true,
             ..Changes::default()
         });
@@ -2229,6 +2247,55 @@ mod tests {
             flow_for_event(&mut app, event, &fs);
 
             assert_eq!(app.take_git_request(), Some(PathBuf::from(ROOT)));
+        }
+    }
+
+    #[test]
+    fn a_change_git_ignores_does_not_ask_for_git() {
+        let fs = test_fs::fixture_fs();
+        let mut app = fixture_app(&fs);
+        let ignored = ["target", "dev.log"].map(|path| (path.into(), GitStatus::Ignored));
+        app.tree.set_git_statuses(ignored.into());
+        app.take_git_request();
+
+        for (paths, asks) in [
+            (&["target/debug/a.o", "target/debug", "dev.log"][..], false),
+            (&["dev.log", "src/main.rs"], true),
+            (&["dev.log.1"], true),
+            (&[".gitignore"], true),
+        ] {
+            let paths = paths.iter().map(|path| Path::new(ROOT).join(path));
+            let change = AppEvent::Changed(Changes {
+                paths: paths.collect(),
+                ..Changes::default()
+            });
+
+            flow_for_event(&mut app, change, &fs);
+
+            assert_eq!(app.take_git_request().is_some(), asks, "{asks}");
+        }
+    }
+
+    #[test]
+    fn a_rescan_asks_for_git_when_a_listing_git_reads_changed() {
+        let rescan = || {
+            AppEvent::Changed(Changes {
+                rescan: true,
+                ..Changes::default()
+            })
+        };
+
+        for (status, asks) in [(GitStatus::Ignored, false), (GitStatus::Modified, true)] {
+            let mut fs = test_fs::fixture_fs();
+            let (mut app, crates) = crates_app(&fs);
+            app.tree
+                .set_git_statuses([("crates".into(), status)].into());
+            app.take_git_request();
+            add(&mut fs, &crates, test_fs::file("new.txt", 1, 1));
+
+            flow_for_event(&mut app, rescan(), &fs);
+
+            assert_eq!(app.take_git_request().is_some(), asks, "{status:?}");
         }
     }
 

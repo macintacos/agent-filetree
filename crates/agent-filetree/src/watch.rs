@@ -27,8 +27,8 @@ type RawEvent = notify::Result<notify::Event>;
 /// What changed in one window.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Changes {
-    /// The folder holding each changed path outside the git dir.
-    pub folders: BTreeSet<PathBuf>,
+    /// Each changed path outside the git dir.
+    pub paths: BTreeSet<PathBuf>,
     /// The git dir's `HEAD` or `index` changed, or events are known to be lost. A periodic
     /// rescan alone leaves it unset.
     pub git: bool,
@@ -37,8 +37,15 @@ pub struct Changes {
 }
 
 impl Changes {
+    /// The folder holding each changed path.
+    #[must_use]
+    pub fn folders(&self) -> BTreeSet<PathBuf> {
+        let folders = self.paths.iter().filter_map(|path| path.parent());
+        folders.map(Path::to_path_buf).collect()
+    }
+
     fn is_empty(&self) -> bool {
-        self.folders.is_empty() && !self.git && !self.rescan
+        self.paths.is_empty() && !self.git && !self.rescan
     }
 }
 
@@ -290,7 +297,7 @@ impl Drop for Watcher {
     }
 }
 
-/// Adds what `event` changed: the folder holding each path outside `git_dir`; `git` for
+/// Adds what `event` changed: each path outside `git_dir`; `git` for
 /// `HEAD` or `index` directly in `git_dir`; `rescan` and `git` for a rescan. Access events
 /// and other paths under `git_dir` change nothing; an error is logged.
 fn note(changes: &mut Changes, event: RawEvent, git_dir: Option<&Path>) {
@@ -321,10 +328,7 @@ fn note(changes: &mut Changes, event: RawEvent, git_dir: Option<&Path>) {
                 changes.git |= head_or_index;
             }
             _ => {
-                let mut folder = path;
-                if folder.pop() {
-                    changes.folders.insert(folder);
-                }
+                changes.paths.insert(path);
             }
         }
     }
@@ -485,7 +489,7 @@ mod tests {
 
         let batch = batcher.next_changes().unwrap();
 
-        assert_eq!(batch.folders, folders(&["/r/src"]));
+        assert_eq!(batch.folders(), folders(&["/r/src"]));
         assert_eq!(batcher.next_changes(), None);
     }
 
@@ -520,7 +524,7 @@ mod tests {
         let mut last_rescan = start;
         let mut rescans = 0;
         while let Some(batch) = batcher.next_changes() {
-            assert_eq!(batch.folders, folders(&["/r/src"]));
+            assert_eq!(batch.folders(), folders(&["/r/src"]));
             assert!(!batch.git);
             if batch.rescan {
                 let since = now.get() - last_rescan;
@@ -568,7 +572,7 @@ mod tests {
 
         let mut batch_count = 0;
         while let Some(batch) = batcher.next_changes() {
-            assert_eq!(batch.folders, folders(&["/r/src"]));
+            assert_eq!(batch.folders(), folders(&["/r/src"]));
             batch_count += 1;
         }
 

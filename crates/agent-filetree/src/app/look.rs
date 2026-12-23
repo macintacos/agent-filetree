@@ -1160,7 +1160,7 @@ mod tests {
         entries.retain(|entry| gone.file_name() != Some(&entry.name));
 
         let changes = Changes {
-            folders: [folder].into(),
+            paths: [gone.clone()].into(),
             ..Changes::default()
         };
         flow_for_event(app, AppEvent::Changed(changes), &fs);

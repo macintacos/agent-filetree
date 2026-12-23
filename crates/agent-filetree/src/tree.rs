@@ -717,6 +717,16 @@ impl Tree {
             })
     }
 
+    /// Whether git ignores the absolute `path`, or a folder above it, by the snapshot.
+    #[must_use]
+    pub fn is_ignored(&self, path: &Path) -> bool {
+        path.strip_prefix(&self.root).is_ok_and(|relative| {
+            relative
+                .ancestors()
+                .any(|path| self.statuses.get(path) == Some(&GitStatus::Ignored))
+        })
+    }
+
     /// Replaces the git status snapshot, keyed by root-relative path.
     pub fn set_git_statuses(&mut self, statuses: HashMap<PathBuf, GitStatus>) {
         self.statuses = statuses;

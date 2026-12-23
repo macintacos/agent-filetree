@@ -42,7 +42,7 @@ fn wait_until_delivering(changes: &Receiver<Changes>, folder: &Path) {
     let deadline = Instant::now() + ARRIVAL;
     let mut probe = 0;
     while !batch_where(changes, Duration::from_millis(50), |batch| {
-        batch.folders.contains(folder)
+        batch.folders().contains(folder)
     }) {
         assert!(
             Instant::now() < deadline,
@@ -73,7 +73,7 @@ fn batch_where(
 }
 
 fn names_folder(changes: &Receiver<Changes>, folder: &Path, within: Duration) -> bool {
-    batch_where(changes, within, |batch| batch.folders.contains(folder))
+    batch_where(changes, within, |batch| batch.folders().contains(folder))
 }
 
 /// Runs `operation` with each attempt's number until a batch is `wanted` or `ARRIVAL` passes,
@@ -99,7 +99,7 @@ fn a_created_file_names_its_folder() {
     assert!(repeat_until(
         &changes,
         |attempt| fs::write(sub.join(format!("new-{attempt}.txt")), "x").unwrap(),
-        |batch| batch.folders.contains(&sub),
+        |batch| batch.folders().contains(&sub),
     ));
 }
 
@@ -126,7 +126,7 @@ fn deleting_and_renaming_name_the_folder() {
     let deleted = repeat_until(
         &changes,
         |attempt| fs::remove_file(deleting.join(format!("{attempt}.txt"))).unwrap(),
-        |batch| batch.folders.contains(&deleting),
+        |batch| batch.folders().contains(&deleting),
     );
     assert!(deleted, "delete");
 
@@ -137,7 +137,7 @@ fn deleting_and_renaming_name_the_folder() {
             let (from, to) = if attempt % 2 == 0 { (a, b) } else { (b, a) };
             fs::rename(from, to).unwrap();
         },
-        |batch| batch.folders.contains(&renaming),
+        |batch| batch.folders().contains(&renaming),
     );
     assert!(renamed, "rename");
 }
@@ -157,8 +157,8 @@ fn a_folder_made_again_is_still_watched_after_a_rewatch() {
             fs::create_dir(&sub).unwrap();
         },
         |batch| {
-            named.clone_from(&batch.folders);
-            batch.folders.contains(&root)
+            named = batch.folders();
+            batch.folders().contains(&root)
         },
     );
     assert!(remade, "remake");
@@ -168,7 +168,7 @@ fn a_folder_made_again_is_still_watched_after_a_rewatch() {
     let written = repeat_until(
         &changes,
         |attempt| fs::write(sub.join(format!("new-{attempt}.txt")), "x").unwrap(),
-        |batch| batch.folders.contains(&sub),
+        |batch| batch.folders().contains(&sub),
     );
     assert!(written, "write");
 }
@@ -216,12 +216,12 @@ fn re_rooting_moves_the_native_watch() {
             fs::write(sub.join(format!("new-{attempt}.txt")), "x").unwrap();
         },
         |batch| {
-            named.extend(batch.folders.iter().cloned());
-            batch.folders.contains(&sub)
+            named.extend(batch.folders());
+            batch.folders().contains(&sub)
         },
     );
     while let Ok(batch) = changes.recv_timeout(WINDOW * 2) {
-        named.extend(batch.folders);
+        named.extend(batch.folders());
     }
     assert!(arrived, "{named:?}");
     assert!(!named.contains(&root_a), "{named:?}");
@@ -242,7 +242,7 @@ fn re_rooting_moves_the_polling_watch() {
     while let Some(left) = deadline.checked_duration_since(Instant::now())
         && let Ok(batch) = changes.recv_timeout(left)
     {
-        named.extend(batch.folders);
+        named.extend(batch.folders());
     }
     assert!(named.contains(&root_b), "{named:?}");
     assert!(!named.contains(&root_a), "{named:?}");

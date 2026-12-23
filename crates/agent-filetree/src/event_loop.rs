@@ -214,7 +214,7 @@ pub async fn run(
             Some(event) = events.recv() => {
                 log_event(&event);
                 if let AppEvent::Changed(changes) = &event {
-                    workers.watcher.rewatch(&changes.folders);
+                    workers.watcher.rewatch(&changes.folders());
                 }
                 flow_for_event(app, event, &RealFs)
             }
@@ -315,7 +315,7 @@ fn log_event(event: &AppEvent) {
         // git dir is if that loop matters.
         AppEvent::Changed(changes) => {
             tracing::debug!(
-                folders = changes.folders.len(),
+                paths = changes.paths.len(),
                 git = changes.git,
                 rescan = changes.rescan,
                 "outside changes"
