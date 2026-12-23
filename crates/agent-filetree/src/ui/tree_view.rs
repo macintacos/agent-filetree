@@ -921,7 +921,7 @@ mod tests {
     use agent_filetree::git_status::{Branch, Head};
     use agent_filetree::guards::paths::PathCase;
     use agent_filetree::search::Syntax;
-    use agent_filetree::theme::{GlyphSet, TerminalColours};
+    use agent_filetree::theme::GlyphSet;
     use agent_filetree::tree::{ScanDone, SortOrder};
     use agent_filetree_core::{Activity, FeedLine, GuardPath, Kind as ActivityKind, Phase, Store};
     use agent_filetree_core::{GitAction, WriteKind};
@@ -931,7 +931,7 @@ mod tests {
     use super::*;
     use crate::app::flow_for_input;
     use crate::test_fs::{self, MemFs, NOW_MS, SyntheticFs, dir, file, link};
-    use crate::ui::tests::{app_with_config, van_helsing_shades};
+    use crate::ui::tests::{alucard_shades, app_with_config, van_helsing_shades};
 
     const ROOT: &str = "/w";
     const MINUTE_MS: u64 = 60_000;
@@ -1275,32 +1275,6 @@ mod tests {
 
     fn after_ms(ms: u64) -> SystemTime {
         test_fs::now() + Duration::from_millis(ms)
-    }
-
-    /// The shades on Alucard, a light theme.
-    fn alucard_shades() -> Shades {
-        Shades::new(&TerminalColours {
-            foreground: [0x1f, 0x1f, 0x1f],
-            background: [0xf7, 0xf5, 0xf2],
-            slots: [
-                [0xf7, 0xf5, 0xf2],
-                [0xde, 0x12, 0x1d],
-                [0x14, 0x71, 0x0a],
-                [0xc0, 0x25, 0xba],
-                [0x77, 0x4c, 0xfb],
-                [0xc7, 0x0f, 0x6f],
-                [0x0c, 0x77, 0xa7],
-                [0x1f, 0x1f, 0x1f],
-                [0x63, 0x5d, 0x97],
-                [0xf8, 0x16, 0x22],
-                [0x19, 0x8d, 0x0c],
-                [0xdb, 0x44, 0xd3],
-                [0x86, 0x6e, 0xfc],
-                [0xe4, 0x13, 0x80],
-                [0x11, 0x8d, 0xc5],
-                [0x2c, 0x2b, 0x31],
-            ],
-        })
     }
 
     /// The agent has edited, created, deleted, read and committed; a merge has stopped; and

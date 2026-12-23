@@ -2,6 +2,7 @@
 
 use std::time::{Duration, SystemTime};
 
+use agent_filetree::corners::{Rounded, Sides};
 use agent_filetree::theme::{Ground, Ink, menu_opened};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Margin, Rect};
@@ -77,9 +78,20 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, row: u16, within: Rect, now
     }
 
     // First the menu's ends, so its own ground shows past the picked item's.
-    ground::draw_ends(frame.buffer_mut(), open, &shades, app.glyphs());
+    ground::draw_ends(frame, app, open);
+    let row = Rect {
+        y: row,
+        height: 1,
+        ..area
+    };
+    ground::round_card(app, open.union(row));
     if let Some(cells) = picked {
         ground::lay(frame.buffer_mut(), cells, &shades, Ground::Picked);
+        app.round(Rounded {
+            cells,
+            sides: Sides::Flush,
+            outside: Ground::Menu,
+        });
     }
     app.cover_targets(area);
     for (cells, target) in targets {
@@ -134,6 +146,7 @@ mod tests {
     use agent_filetree::launch::Os;
     use agent_filetree::preview::{Content, Outcome, PreviewDone};
     use agent_filetree::theme::{GlyphSet, MENU_OPENS};
+    use crossterm::event::{MouseButton, MouseEventKind};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::style::{Color, Modifier};
@@ -143,8 +156,8 @@ mod tests {
     use crate::app::{AppEvent, flow_for_event};
     use crate::test_fs;
     use crate::ui::tests::{
-        app_with_config, app_with_glyphs, click_at, move_to, press, render_after, render_pane,
-        render_pane_after, render_sized, row_text, typed, van_helsing_shades,
+        app_with_config, app_with_glyphs, click_at, mouse_at, move_to, pill, press, render_after,
+        render_pane, render_pane_after, render_sized, round, row_text, typed, van_helsing_shades,
     };
 
     /// Draws `app` with room for this much text once its menu is open.
@@ -385,6 +398,40 @@ mod tests {
             let rows = open_rows(&mut app, waited);
             assert_eq!(rows, Vec::from_iter(first..=row), "after {waited} ms");
         }
+    }
+
+    #[test]
+    fn in_every_frame_a_row_and_its_menu_are_round_as_one_and_the_picked_item_within() {
+        for keys in ["3jm", "3jmG", "Gm", "GmG"] {
+            let mut app = coloured("", keys);
+            for waited in (0..=198).step_by(33) {
+                let terminal = render_pane_after(&mut app, (34, 24), Duration::from_millis(waited));
+
+                let (first, rows) = card(&app, &terminal);
+                let mut expected = vec![round(first, first + saturate(rows.len()) - 1)];
+                let picked = rows.iter().position(|&area| area == Area::Picked);
+                expected.extend(picked.map(|row| pill(first + saturate(row))));
+                assert_eq!(app.rounded(), expected, "{keys} after {waited} ms");
+            }
+        }
+    }
+
+    #[test]
+    fn a_menu_covers_nothing_of_the_page_beside_its_tree() {
+        let mut app = coloured("", "3j<CR>");
+        let beside_tree = |terminal: &Terminal<TestBackend>| -> Vec<String> {
+            let page = |y| row_text(terminal, y).chars().skip(48).collect();
+            (0..24).map(page).collect()
+        };
+        let before = render_open_pane(&mut app, 120, 24);
+
+        for press_or_release in [MouseEventKind::Down, MouseEventKind::Up] {
+            mouse_at(&mut app, press_or_release(MouseButton::Right), 9, 6);
+        }
+        let after = render_open_pane(&mut app, 120, 24);
+
+        assert!(app.menu().is_some());
+        assert_eq!(beside_tree(&after), beside_tree(&before));
     }
 
     #[test]

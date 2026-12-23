@@ -180,7 +180,7 @@ pub(super) fn draw_folder(frame: &mut Frame, app: &App, air: Rect) {
 
 /// While the pointer is on the header, draws its hint in `below`: what a click on the hovered
 /// toggle does, at the right, or what the toggles cover, at the left.
-pub(super) fn draw_hint(frame: &mut Frame, app: &App, below: Rect, now: SystemTime) {
+pub(super) fn draw_hint(frame: &mut Frame, app: &mut App, below: Rect, now: SystemTime) {
     if !app.is_header_hovered() {
         return;
     }
@@ -196,7 +196,7 @@ pub(super) fn draw_hint(frame: &mut Frame, app: &App, below: Rect, now: SystemTi
 
     frame.render_widget(Clear, below);
     frame.render_widget(hint, below);
-    ground::draw_ends(frame.buffer_mut(), below, &app.shades(), app.glyphs());
+    ground::draw_ends(frame, app, below);
 }
 
 /// The branch, then as much as fits of the repo's state, the upstream when the config asks for

@@ -484,13 +484,22 @@ colours, the cursor row is reverse video and a hovered row is underlined from it
 page's inside, and every view draws in what is left. Once a region has drawn its rows,
 `ground::draw_ends` ends each row's ground in the margins, with a half block, or a whole
 cell in a glyph set that has none. `Mouse::text_cell` gives a pointer in a margin the cell
-of text beside it. `Ground::Band` means the cursor or a press and `Ground::Hover` the
-pointer: `App::control_ground` picks one for a control, which `ground::lay_control` also
-makes bold. The cursor's ground is the fainter one while the pane is out of focus, and in
-the tree while another region or a palette has the keys (`App::tree_cursor_ground`). A row
-with its menu open lies on `Ground::Open`, the menu on `Ground::Menu` and the item under
-its cursor on `Ground::Picked`, each a step above the last. Their steps are smaller on a
-light background. The tree view, `src/ui/tree_view.rs`, draws only the rows on screen, so
+of text beside it. `draw_ends` also gives `App` each run of lit rows as a `Rounded`, and
+`ground::round_card` makes one of a row and what opened from it. After each frame,
+`event_loop::draw` asks `Corners::show`, in `src/corners.rs`, for the Kitty graphics
+commands that round them, and writes those in the frame's own synchronized update, so
+neither shows without the other. Each picture fills one cell and is clear except outside
+the corner. Its size is given in cells, because Rex tells the companion the cell size of
+one screen only, and another may show the same pane with cells of another size. `main.rs`
+leaves the corners square where the terminal takes no Kitty pictures, in tmux, and in a
+glyph set without half blocks. `Ground::Band` means the cursor or a press and
+`Ground::Hover` the pointer: `App::control_ground` picks one for a control, which
+`ground::lay_control` also makes bold. The cursor's ground is the fainter one while the
+pane is out of focus, and in the tree while another region or a palette has the keys
+(`App::tree_cursor_ground`). A row with its menu open lies on `Ground::Open`, the menu on
+`Ground::Menu` and the item under its cursor on `Ground::Picked`, each a step above the
+last. Their steps are smaller on a light background. The picked item is a `Rounded` too,
+inside the menu's. The tree view, `src/ui/tree_view.rs`, draws only the rows on screen, so
 a large tree scrolls at the same cost as a small one.
 
 The tree view draws a hue only for what the agent did, and an `Ink` for the rest. For each
@@ -952,18 +961,19 @@ The look: `src/app/look.rs` binds Space and `ga` and holds the look's stage. Spa
 where the pane sits, then asks for the zoom, and the look opens on the `Event::Resize`
 that widens the pane; closing asks for the zoom's end and keeps the tree in its column
 until the pane narrows, so no frame shows the tree elsewhere. The file stays drawn beside
-it for as long: `App::keep_look` holds the cells of the look's last frame, which
-`src/ui/look.rs` draws again. No resize comes when Rex refuses or has nothing to undo, so
-the place that answers `Unzoom` also ends the wait, unless it says the pane is now only
-part of the window. `App::look_areas` gives `ui::draw` the tree's column, the file's place
-beside it and the row `src/ui/look.rs` draws the agent's status in. A pane that narrows by
-itself, as when Rex focuses another pane, closes the look. `Asked` says who asked: Space
-leaves the keys where they are and falls back to the pane, while the rung above a page
-(`App::climb`) gives the page the keys and does nothing without room. Such a page's
-`Back::BeforeLook` makes going back from it close the look. `App::expander` says what the
-control on an open file does, from the last place Rex gave, which a new width of the pane
-asks for again, and `src/ui/expander.rs` draws that control on a page's header, its frame
-and a peek's last row. `run_tui` closes a look on the way out, before the focus goes back.
+it for as long: `App::keep_look` holds the cells and the round grounds of the look's last
+frame, which `App::show_kept_look` draws again. No resize comes when Rex refuses or has
+nothing to undo, so the place that answers `Unzoom` also ends the wait, unless it says the
+pane is now only part of the window. `App::look_areas` gives `ui::draw` the tree's column,
+the file's place beside it and the row `src/ui/look.rs` draws the agent's status in. A
+pane that narrows by itself, as when Rex focuses another pane, closes the look. `Asked`
+says who asked: Space leaves the keys where they are and falls back to the pane, while the
+rung above a page (`App::climb`) gives the page the keys and does nothing without room.
+Such a page's `Back::BeforeLook` makes going back from it close the look. `App::expander`
+says what the control on an open file does, from the last place Rex gave, which a new
+width of the pane asks for again, and `src/ui/expander.rs` draws that control on a page's
+header, its frame and a peek's last row. `run_tui` closes a look on the way out, before
+the focus goes back.
 
 Recent folders: `zi` opens the jump picker and queues a `recent::RecentJob::Rank` for the
 library's `recent` worker (`src/recent.rs`). `app/jump.rs` holds the picker's palette and

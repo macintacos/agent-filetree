@@ -78,7 +78,7 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, area: Rect, spot: Spot, now
         }
     }
     draw_rows(frame, app, body, &fields, now);
-    ground::draw_ends(frame.buffer_mut(), rows, &app.shades(), app.glyphs());
+    ground::draw_ends(frame, app, rows);
     if app.inspected().is_none() && app.shown_content().is_none() && app.is_page_slow(now) {
         draw_loading(frame, app, body);
     }
