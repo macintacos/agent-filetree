@@ -152,6 +152,10 @@ impl Adapter {
             "session.tool.called" => self.tool_called(data, at).into_iter().collect(),
             "session.tool.success" => self.tool_ended(data, at, succeeded),
             "session.tool.failed" => self.tool_ended(data, at, failed),
+            // The follower reads these as a `TurnEnd`.
+            "session.execution.succeeded"
+            | "session.execution.failed"
+            | "session.execution.interrupted" => Vec::new(),
             _ => {
                 if self.first_report(event_type) {
                     tracing::info!(event_type, "unmapped OpenCode event type");

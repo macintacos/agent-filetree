@@ -21,8 +21,8 @@ session's root. _Avoid_: Selection, current session
 between two times were lost, such as during a reconnect, or a commit's files could not be
 read. _Avoid_: Disconnect, missed events
 
-**Turn end**: A signal that a session's turn ended, so a call it still ran then is taken
-to have ended. _Avoid_: Turn boundary, stop
+**Turn end**: A signal that a root session's turn ended. A call Claude Code still ran then
+is taken to have ended. _Avoid_: Turn boundary, stop
 
 **Mention**: A file the user named with `@` in a prompt to the root session, which the
 tree reveals and puts its cursor on. _Avoid_: Attachment, reference
@@ -35,8 +35,8 @@ end for the core, its prompts into Mentions, and its replies into References. Fo
 from the agent's Reporter instead. _Avoid_: Driver, integration, connector
 
 **Backfill**: A session family's earlier tool calls and its root session's earlier
-References, loaded when the companion focuses the family. The calls are folded before its
-live Activity. _Avoid_: History, replay
+References and Turn ends, loaded when the companion focuses the family. The calls are
+folded before its live Activity. _Avoid_: History, replay
 
 ### Sessions
 

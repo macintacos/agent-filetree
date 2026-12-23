@@ -161,8 +161,7 @@ pub enum Followed {
     Activity(Vec<Activity>),
     /// The stream reconnected; events in the Gap may be lost.
     EventsLost(Gap),
-    /// The followed family's turns ended at each of `ats`, epoch ms, in file order; the calls
-    /// still running then sent no end record.
+    /// The followed root session's turns ended at each of `ats`, epoch ms, in no set order.
     TurnEnds { root: String, ats: Vec<u64> },
     /// The files the user's prompts to the root session named with `@`, one entry per prompt
     /// that named any; a subagent's prompts are the agent's, so they never count.

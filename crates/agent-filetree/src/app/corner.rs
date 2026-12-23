@@ -18,9 +18,6 @@ const LONG_COMMAND: Duration = Duration::from_secs(2);
 /// How long after its last call the agent still counts as working, so the corner holds steady
 /// between quick calls.
 const WORKING_FOR: Duration = Duration::from_secs(10);
-/// How long after a denial a new call is taken as a new turn's, for an agent that reports no turn
-/// ends.
-const NEW_TURN: Duration = MINUTE;
 
 /// What the agent is doing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,13 +105,7 @@ impl App {
             .iter()
             .rev()
             .find(|line| is_guard_denial(&line.outcome) && !self.has_shown(line))?;
-        let is_from_an_earlier_turn = match self.connection {
-            Some(ConnectionState::Connected { .. }) => family
-                .feed
-                .iter()
-                .any(|later| later.started_at >= line.at + millis(NEW_TURN)),
-            _ => family.turn_start().is_some_and(|start| line.at <= start),
-        };
+        let is_from_an_earlier_turn = family.turn_start().is_some_and(|start| line.at <= start);
 
         (!is_from_an_earlier_turn).then_some(line)
     }
@@ -222,10 +213,6 @@ fn is_guard_denial(outcome: &Outcome) -> bool {
         Outcome::Denied { reason } => reason.as_deref().and_then(guarded_path).is_some(),
         _ => false,
     }
-}
-
-fn millis(duration: Duration) -> u64 {
-    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
 #[cfg(test)]
@@ -349,41 +336,33 @@ mod tests {
 
     #[test]
     fn a_guards_denial_shows_until_the_next_turns_first_call() {
-        let tailing = || Followed::Connection(ConnectionState::Tailing);
-        let denied = || denied("1", GUARD, 0);
-        let same_turn = after([
-            tailing(),
-            denied(),
-            call("2", Kind::Read, Phase::Succeeded, 90_000),
-        ]);
-        let between_turns = after([tailing(), denied(), turn_end(500)]);
-        let next_turn = after([
-            tailing(),
-            denied(),
-            turn_end(500),
-            call("2", Kind::Read, Phase::Succeeded, 700),
-        ]);
-
-        assert_eq!(state(&same_turn, 200_000), "guarded 1");
-        assert_eq!(state(&between_turns, 200_000), "guarded 1");
-        assert_eq!(state(&next_turn, 200_000), "idle");
-    }
-
-    #[test]
-    fn without_turn_ends_a_call_a_minute_after_a_denial_starts_a_new_turn() {
-        let connected = || {
-            Followed::Connection(ConnectionState::Connected {
+        for connection in [
+            ConnectionState::Tailing,
+            ConnectionState::Connected {
                 version: TESTED_VERSION.into(),
-            })
-        };
-        for (ms, expected) in [(59_999, "guarded 1"), (60_000, "idle")] {
-            let app = after([
-                connected(),
-                denied("1", GUARD, 0),
-                call("2", Kind::Read, Phase::Succeeded, ms),
+            },
+        ] {
+            let after = |later: Vec<Followed>| {
+                let first = [
+                    Followed::Connection(connection.clone()),
+                    denied("1", GUARD, 0),
+                ];
+                after(first.into_iter().chain(later))
+            };
+            let same_turn = after(vec![call("2", Kind::Read, Phase::Succeeded, 90_000)]);
+            let between_turns = after(vec![turn_end(500)]);
+            let next_turn = after(vec![
+                turn_end(500),
+                call("2", Kind::Read, Phase::Succeeded, 700),
             ]);
 
-            assert_eq!(state(&app, 200_000), expected, "{ms}");
+            assert_eq!(state(&same_turn, 200_000), "guarded 1", "{connection:?}");
+            assert_eq!(
+                state(&between_turns, 200_000),
+                "guarded 1",
+                "{connection:?}"
+            );
+            assert_eq!(state(&next_turn, 200_000), "idle", "{connection:?}");
         }
     }
 

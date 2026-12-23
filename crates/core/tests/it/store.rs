@@ -525,8 +525,10 @@ fn lost_events_end_every_running_touch() {
     assert_eq!(touch_of(&store, "a", "/w/a").ended_at(), 6);
 }
 
+/// Claude Code's, which sends no end record for a call that is refused or interrupted.
 fn started_write(root: &str, call: &str, path: &str, at: u64) -> Activity {
     Activity {
+        agent: Agent::ClaudeCode,
         kind: Kind::Write,
         paths: paths(&[path]),
         at,
@@ -584,6 +586,53 @@ fn a_call_after_a_turn_end_starts_the_next_turn() {
     store.apply(&read("/w/b", 9));
 
     assert_eq!(family(&store).turn_start(), Some(5));
+}
+
+/// `activity`, made by a subagent in a session of its own.
+fn in_subagent(activity: Activity) -> Activity {
+    Activity {
+        session_id: "child".into(),
+        parent_session_id: Some(activity.root_session_id.clone()),
+        ..activity
+    }
+}
+
+#[test]
+fn a_subagent_working_past_its_roots_turn_starts_no_turn() {
+    let mut store = fold(&[read("/w/a", 1), read("/w/b", 7)]);
+    store.turn_ended("r", 5);
+    store.turn_ended("r", 9);
+
+    store.apply(&in_subagent(write("/w/c", 12)));
+    assert_eq!(family(&store).turn_start(), Some(5));
+
+    store.apply(&read("/w/d", 15));
+    assert_eq!(family(&store).turn_start(), Some(9));
+}
+
+#[test]
+fn a_feed_of_only_subagents_calls_takes_its_turn_from_the_newest() {
+    let mut store = fold(&[in_subagent(read("/w/a", 1)), in_subagent(read("/w/b", 7))]);
+
+    store.turn_ended("r", 5);
+
+    assert_eq!(family(&store).turn_start(), Some(5));
+}
+
+#[test]
+fn an_opencode_turn_end_leaves_a_background_subagents_call_running() {
+    let started = in_subagent(Activity {
+        agent: Agent::Opencode,
+        ..started_write("r", "c1", "/w/a", 1)
+    });
+    let mut store = fold(&[started]);
+
+    store.turn_ended("r", 5);
+
+    let touch = touch_of(&store, "r", "/w/a");
+    assert!(touch.is_running(5));
+    assert_eq!(touch.badge, Some(Badge::Edited));
+    assert_eq!(outcomes(&store, "r"), [Outcome::InProgress]);
 }
 
 #[test]

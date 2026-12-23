@@ -14,7 +14,8 @@ use tokio::time::timeout;
 
 use crate::support::{
     FakeOpenCode, FakeReporter, FamilyIds, WAIT, activity_until, assert_no_activity, calls, family,
-    info, messages_path, next, next_but_connection, settled,
+    info, messages_path, next, next_but_connection, settled, turn_ended, turn_ends_page,
+    turn_ends_path,
 };
 
 const PASSWORD: &str = "follower-secret";
@@ -523,6 +524,68 @@ async fn a_familys_earlier_replies_follow_its_earlier_calls() {
         next_but_connection(&mut run.out).await,
         replies(7, &format!("{project}/a.rs"), 3)
     );
+}
+
+/// The message for turns of session `A` that ended at `ats`.
+fn turn_ends(ats: &[u64]) -> Followed {
+    Followed::TurnEnds {
+        root: A.to_owned(),
+        ats: ats.to_vec(),
+    }
+}
+
+#[tokio::test]
+async fn each_end_of_the_root_sessions_turn_is_sent_and_a_subagents_is_not() {
+    let server = FakeOpenCode::start_with_routes(PASSWORD, b"", routes_for_a_and_b());
+    let (_socket_dir, reporter, follow) = reporter();
+    let mut run = start(&server, follow, unreadable).await;
+    reporter.publish(&focus_line(Some(A), Some(A), DIR_A));
+    next_target(&mut run.out).await;
+    // The call's Activity shows the Backfill has been released.
+    push_all(&server, &read_call(A, DIR_A, "call_a", 10));
+    activity_until(&mut run.out, "call_a").await;
+
+    server.push(&session_created(A_CHILD, Some(A), DIR_A));
+    server.push(&turn_ended(A_CHILD, "succeeded", 20));
+    server.push(&turn_ended(B, "succeeded", 30));
+    for (outcome, at) in [("succeeded", 40), ("failed", 50), ("interrupted", 60)] {
+        server.push(&turn_ended(A, outcome, at));
+
+        assert_eq!(next_but_connection(&mut run.out).await, turn_ends(&[at]));
+    }
+}
+
+#[tokio::test]
+async fn a_familys_turn_ends_follow_its_calls() {
+    let mut routes = family(
+        &FamilyIds {
+            root: A,
+            child: A_CHILD,
+            dir: DIR_A,
+        },
+        &[settled("call_old", 1)],
+        None,
+    );
+    routes.insert(turn_ends_path(A), turn_ends_page(&[5]));
+    let server = FakeOpenCode::start_with_routes(PASSWORD, b"", routes);
+    let release = server.hold_route(&messages_path(A));
+    let (_socket_dir, reporter, follow) = reporter();
+    let mut run = start(&server, follow, unreadable).await;
+    reporter.publish(&focus_line(Some(A), Some(A), DIR_A));
+    next_target(&mut run.out).await;
+
+    push_all(&server, &read_call(A, DIR_A, "call_live", 10));
+    server.push(&turn_ended(A, "succeeded", 20));
+    // A prompt goes past the gate, so its message shows the follower has read the turn end.
+    server.push(&prompt_event(A, "read @/", 30));
+    assert_eq!(next_but_connection(&mut run.out).await, prompts(30, "/"));
+    drop(release);
+
+    assert_eq!(
+        calls(&activity_until(&mut run.out, "call_live").await),
+        ["call_old", "call_live"]
+    );
+    assert_eq!(next_but_connection(&mut run.out).await, turn_ends(&[5, 20]));
 }
 
 #[tokio::test]
