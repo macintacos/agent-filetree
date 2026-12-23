@@ -24,7 +24,7 @@ fn canonical_tempdir() -> (tempfile::TempDir, PathBuf) {
 }
 
 fn watching(backend: Backend, root: &Path, folders: &[&Path]) -> (Watcher, Receiver<Changes>) {
-    let (mut watcher, changes) = Watcher::spawn(backend, None, Instant::now);
+    let (mut watcher, changes) = Watcher::spawn(backend, Instant::now);
     watcher.set_folders(root, set(folders));
     if backend == Backend::Native {
         wait_until_delivering(&changes, root);
@@ -255,10 +255,7 @@ fn staging_a_file_asks_for_git() {
     // Moved once built, so a late event for its own commits names no watched git dir.
     let root = holder.join("root");
     fs::rename(repo.path(), &root).unwrap();
-    let git_dir = git_dir(&root, &RealFs);
-    let (mut watcher, changes) = Watcher::spawn(Backend::Native, git_dir, Instant::now);
-    watcher.set_folders(&root, BTreeSet::new());
-    wait_until_delivering(&changes, &root);
+    let (_watcher, changes) = watching(Backend::Native, &root, &[]);
 
     assert!(repeat_until(
         &changes,
@@ -271,11 +268,70 @@ fn staging_a_file_asks_for_git() {
     ));
 }
 
+/// A repo at `root` with two commits, which `main` can be moved between without a file changing.
+fn two_commits(root: &Path) {
+    let commit = ["commit", "-q", "--allow-empty", "-m", "x"];
+    for args in [&["init", "-q", "-b", "main"][..], &commit, &commit] {
+        assert!(git(root, args).status.success());
+    }
+}
+
+/// Whether moving the branch of the work tree at `root` back and forth asks for git.
+fn moving_its_branch_asks_for_git(root: &Path, changes: &Receiver<Changes>) -> bool {
+    let log = String::from_utf8(git(root, &["log", "--format=%H"]).stdout).unwrap();
+    let mut commits = log.lines().cycle();
+
+    repeat_until(
+        changes,
+        |_| {
+            let commit = commits.next().expect("the repo has commits");
+            assert!(
+                git(root, &["reset", "-q", "--soft", commit])
+                    .status
+                    .success()
+            );
+        },
+        |batch| batch.git,
+    )
+}
+
+#[test]
+fn moving_a_branch_with_no_file_changed_asks_for_git() {
+    let (_dir, holder) = canonical_tempdir();
+    let root = holder.join("root");
+    fs::create_dir(&root).unwrap();
+    two_commits(&root);
+    let worktree = add_worktree(&root, &holder);
+
+    for root in [root, worktree] {
+        let (_watcher, changes) = watching(Backend::Native, &root, &[]);
+
+        assert!(
+            moving_its_branch_asks_for_git(&root, &changes),
+            "{}",
+            root.display()
+        );
+    }
+}
+
+#[test]
+fn re_rooting_watches_the_other_repo() {
+    let (_plain, plain) = canonical_tempdir();
+    let (_repo, repo) = canonical_tempdir();
+    two_commits(&repo);
+    let (mut watcher, changes) = watching(Backend::Native, &plain, &[]);
+
+    watcher.set_folders(&repo, BTreeSet::new());
+    wait_until_delivering(&changes, &repo);
+
+    assert!(moving_its_branch_asks_for_git(&repo, &changes));
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn a_native_watcher_asks_for_a_rescan_with_no_file_changed() {
     let (_dir, root) = canonical_tempdir();
-    let (mut watcher, changes) = Watcher::spawn(Backend::Native, None, Instant::now);
+    let (mut watcher, changes) = Watcher::spawn(Backend::Native, Instant::now);
     watcher.set_folders(&root, BTreeSet::new());
 
     // A rescan notice from `FSEvents` itself sets `git` too.

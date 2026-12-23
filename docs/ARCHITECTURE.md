@@ -870,24 +870,26 @@ lines allow. Opening a hit calls `App::open_at`, which reveals its file and open
 at the line, and closes the palette.
 
 Outside changes: the library's `watch` module (`src/watch.rs`) watches the folders whose
-listings show, plus the git dir's `HEAD` and `index`. On FSEvents it watches the root
-once, recursively; on inotify and polling it watches each folder on its own and releases
-it when the folder collapses. On inotify `Watcher::rewatch`, which `event_loop::run` calls
-before applying a batch, watches a folder again when the batch names its parent, because a
-folder deleted and made again at the same path is a new inode. A `Watcher` polls instead
-when the native backend cannot start or inotify runs out of watches. One thread batches
-events for 200 ms from the first and sends `Changes`, naming each changed path, back
-through `event_loop::forward` as `AppEvent::Changed`. `App::apply_changes` lists the
-folder of each path again with `Tree::relist`, which skips a folder whose listing doesn't
-show and keeps the nodes of entries still there; after lost events it lists every shown
-folder. Before each draw `Workers::submit` hands the watcher `Tree::shown_folders`, and
-expanding a collapsed folder lists it again. On a git change, a changed path or a rescan
-that changes a listing, `App::apply_changes` asks `GitReader` for a fresh read, unless
-`Tree::is_ignored` says that git ignores everything that changed, as during a build or an
-install. FSEvents can lose an event without saying so, so on FSEvents the batching thread
-also asks for a rescan every 10 s (`RESCAN_INTERVAL`), alone or on the batch it is
-sending. That rescan leaves `Changes::git` unset, so one that finds nothing new neither
-redraws nor reads git.
+listings show, plus the git files a read of git depends on, which `GitDirs::is_read`
+names: the work tree's `HEAD`, its log and its `index`, and the remotes' branches, which
+the worktrees of a repo share. Each new root brings its own git dirs. On FSEvents it
+watches the root once, recursively; on inotify and polling it watches each folder on its
+own and releases it when the folder collapses. On inotify `Watcher::rewatch`, which
+`event_loop::run` calls before applying a batch, watches a folder again when the batch
+names its parent, because a folder deleted and made again at the same path is a new inode.
+A `Watcher` polls instead when the native backend cannot start or inotify runs out of
+watches. One thread batches events for 200 ms from the first and sends `Changes`, naming
+each changed path, back through `event_loop::forward` as `AppEvent::Changed`.
+`App::apply_changes` lists the folder of each path again with `Tree::relist`, which skips
+a folder whose listing doesn't show and keeps the nodes of entries still there; after lost
+events it lists every shown folder. Before each draw `Workers::submit` hands the watcher
+`Tree::shown_folders`, and expanding a collapsed folder lists it again. On a git change, a
+changed path or a rescan that changes a listing, `App::apply_changes` asks `GitReader` for
+a fresh read, unless `Tree::is_ignored` says that git ignores everything that changed, as
+during a build or an install. FSEvents can lose an event without saying so, so on FSEvents
+the batching thread also asks for a rescan every 10 s (`RESCAN_INTERVAL`), alone or on the
+batch it is sending. That rescan leaves `Changes::git` unset, so one that finds nothing
+new neither redraws nor reads git.
 
 Git status: the library's `git_status` module (`src/git_status.rs`) runs up to four git
 calls through `commits::run_git`, which strips inherited `GIT_*` variables.

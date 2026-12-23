@@ -32,7 +32,7 @@ use agent_filetree::rex::{self, OwnBlock};
 use agent_filetree::search::{SearchLimits, Searcher};
 use agent_filetree::theme::{Glyphs, TerminalColours};
 use agent_filetree::tree::{RealFs, ScanLimits, Scanner, SortOrder, Tree};
-use agent_filetree::watch::{self, Backend, Watcher};
+use agent_filetree::watch::{Backend, Watcher};
 use agent_filetree::{claude, commits, follow, opencode, setup, terminal_colours};
 use agent_filetree_core::Agent;
 use anyhow::Context;
@@ -370,8 +370,7 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, stores: Stores) -> anyhow
         AppEvent::Ranked,
     ));
     recent.submit(RecentJob::Record(app.root().to_path_buf()));
-    let git_dir = watch::git_dir(app.root(), &RealFs);
-    let (watcher, changes) = Watcher::spawn(Backend::Native, git_dir, Instant::now);
+    let (watcher, changes) = Watcher::spawn(Backend::Native, Instant::now);
     producers.spawn_blocking(event_loop::forward(
         changes,
         events_tx.clone(),
