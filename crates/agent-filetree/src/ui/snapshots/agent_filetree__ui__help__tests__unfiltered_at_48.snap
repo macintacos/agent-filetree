@@ -24,6 +24,7 @@ expression: terminal.backend()
 " gx              open with the default app      "
 " <Space>         Quick Look                     "
 " I               show or hide details: size, lin"
+" H               show or hide dotfiles          "
 " zc              close the fold                 "
 " zo              open the fold                  "
 " za              toggle the fold                "

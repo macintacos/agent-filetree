@@ -10,6 +10,7 @@ mod git;
 mod grep;
 mod guard;
 mod help;
+mod hidden;
 mod insert_path;
 mod inspect;
 mod jump;
@@ -187,7 +188,9 @@ struct Focused {
 }
 
 impl App {
-    pub fn new(tree: Tree, glyphs: GlyphSet, sections: Sections) -> Self {
+    pub fn new(mut tree: Tree, glyphs: GlyphSet, sections: Sections) -> Self {
+        tree.set_name_filter(sections.tree.name_filter());
+
         // The preview and inspect draw in one place, so their diffs share its width.
         let width = Arc::default();
         Self {
@@ -418,6 +421,7 @@ impl App {
             .or_else(|| shimmer::perform(self, action))
             .or_else(|| sort::perform(self, action))
             .or_else(|| toggles::perform(self, action))
+            .or_else(|| hidden::perform(self, action))
             .or_else(|| preview::perform(self, action))
             .or_else(|| search::perform(self, action, count, fs))
             .or_else(|| grep::perform(self, action))
@@ -548,6 +552,10 @@ pub enum Notice {
     AutoCollapse(bool),
     /// The tree started following the agent's directory (`true`) or stopped.
     FollowAgent(bool),
+    /// Dotfiles were shown (`true`) or hidden.
+    Dotfiles(bool),
+    /// A key asked for a path the tree hides by its name.
+    HiddenName,
     /// The shown family wrote its first file outside its project.
     WroteOutside,
 }
@@ -676,6 +684,7 @@ pub fn actions() -> Vec<&'static Action> {
         shimmer::ACTIONS,
         sort::ACTIONS,
         toggles::ACTIONS,
+        hidden::ACTIONS,
         preview::ACTIONS,
         search::ACTIONS,
         grep::ACTIONS,
@@ -1289,6 +1298,18 @@ mod tests {
             "",
             "I",
             "Redraw agent-filetree cursor=0 .git offset=0 rows=17 details=hidden",
+        ),
+        (
+            "toggle_dotfiles",
+            "",
+            "H",
+            "Redraw agent-filetree cursor=0 crates offset=0 rows=16 notice=Dotfiles(false)",
+        ),
+        (
+            "toggle_dotfiles",
+            "H",
+            "H",
+            "Redraw agent-filetree cursor=1 crates offset=0 rows=17 notice=Dotfiles(true)",
         ),
         (
             "grep",

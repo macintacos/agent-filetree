@@ -507,10 +507,9 @@ impl Counts {
     }
 }
 
-/// The footer's right-hand status: the mark count, shaded like marked rows, the guard count,
-/// the files written outside the project, the files attached as context, then the notice; `None`
-/// when there is none of them.
-fn status_line(counts: Counts, notice: Option<Notice>) -> Option<Line<'static>> {
+/// The mark count, shaded like marked rows, the guard count, the files written outside the
+/// project, then the files attached as context, leaving out those with nothing to count.
+fn count_spans(counts: Counts) -> Vec<Span<'static>> {
     let Counts {
         marked,
         guarded,
@@ -532,6 +531,13 @@ fn status_line(counts: Counts, notice: Option<Notice>) -> Option<Line<'static>> 
         Some(n) => spans.push(Span::styled(format!(" context: {n} files"), theme::MUTED)),
         None => {}
     }
+
+    spans
+}
+
+/// The footer's right-hand status: the counts, then the notice; `None` when there is none of them.
+fn status_line(counts: Counts, notice: Option<Notice>) -> Option<Line<'static>> {
+    let mut spans = count_spans(counts);
     let not_updated =
         |why: &str| Span::styled(format!(" context not updated: {why}"), theme::ERROR);
     match notice {
@@ -604,6 +610,16 @@ fn status_line(counts: Counts, notice: Option<Notice>) -> Option<Line<'static>> 
             spans.push(Span::styled(" not following the agent", theme::MUTED));
         }
         Some(Notice::WroteOutside) => spans.push(Span::raw(" wrote outside the project")),
+        Some(Notice::Dotfiles(true)) => {
+            spans.push(Span::styled(" dotfiles shown", theme::MUTED));
+        }
+        Some(Notice::Dotfiles(false)) => {
+            spans.push(Span::styled(" dotfiles hidden", theme::MUTED));
+        }
+        Some(Notice::HiddenName) => spans.push(Span::styled(
+            " not in the tree: its name is hidden",
+            theme::ERROR,
+        )),
         None => {}
     }
 
@@ -1236,6 +1252,19 @@ mod tests {
     }
 
     #[test]
+    fn the_footer_says_what_the_tree_hides() {
+        for (notice, text) in [
+            (Notice::Dotfiles(true), "dotfiles shown"),
+            (Notice::Dotfiles(false), "dotfiles hidden"),
+            (Notice::HiddenName, "not in the tree: its name is hidden"),
+        ] {
+            let line = status_line(Counts::default(), Some(notice)).unwrap_or_default();
+
+            assert_eq!(line.to_string().trim(), text);
+        }
+    }
+
+    #[test]
     fn the_footer_counts_the_files_attached_as_context() {
         let text = |n| {
             status_line(
@@ -1344,7 +1373,7 @@ mod tests {
     fn the_footer_hints_only_the_help_key() {
         for (config, hint) in [
             ("", "?"),
-            ("[keymap]\nhelp = [\"H\"]\n", "H"),
+            ("[keymap]\nhelp = [\"W\"]\n", "W"),
             ("[keymap]\nhelp = []\n", ""),
         ] {
             let mut app = app_with_config(test_fs::fixture(), config);

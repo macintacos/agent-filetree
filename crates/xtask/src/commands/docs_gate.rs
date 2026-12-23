@@ -35,6 +35,7 @@ pub const USER_VISIBLE: &[Surface] = &[
             "crates/agent-filetree/src/config.rs",
             "crates/agent-filetree/src/launch.rs",
             "crates/agent-filetree/src/preview.rs",
+            "crates/agent-filetree/src/tree/filter.rs",
         ],
     },
     Surface {

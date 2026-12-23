@@ -415,7 +415,7 @@ impl App {
 
     /// Reveals in the tree the first path the line under the feed's cursor names other than the
     /// root and its ancestors; a line with no such path, or one the tree cannot reveal, changes
-    /// nothing.
+    /// nothing, though the footer explains a path the tree hides.
     fn open_feed_line(&mut self, fs: &impl Fs) -> Flow {
         let Some(path) = self
             .feed_line()
@@ -426,7 +426,7 @@ impl App {
 
         match self.tree.reveal(&path, fs) {
             Ok(Some(_)) => {}
-            Ok(None) => return Flow::Continue,
+            Ok(None) => return self.note_hidden(&path),
             Err(error) => {
                 tracing::warn!(path = %path.display(), %error, "listing a folder failed");
                 return Flow::Continue;
@@ -454,7 +454,7 @@ pub(super) mod tests {
     use ratatui::{Terminal, backend::TestBackend};
 
     use crate::app::tests::{app, feed as press, relative_cursor_path};
-    use crate::app::{App, AppEvent, flow_for_event, flow_for_mouse};
+    use crate::app::{App, AppEvent, Flow, Notice, flow_for_event, flow_for_mouse};
     use crate::test_fs::{self, ROOT};
 
     pub(in crate::app) fn call(id: &str, paths: &[&str]) -> Activity {
@@ -534,6 +534,18 @@ pub(super) mod tests {
         press(&mut app, "<C-w>j<CR>", &fs);
 
         assert_eq!(relative_cursor_path(&app), Path::new("crates/core"));
+    }
+
+    #[test]
+    fn enter_on_a_line_for_a_hidden_file_says_why_nothing_opens() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app_with(vec![call("1", &[".git/config"])]);
+
+        let flow = press(&mut app, "H<C-w>j<CR>", &fs);
+
+        assert_eq!(flow, Flow::Redraw);
+        assert_eq!(app.notice(), Some(Notice::HiddenName));
+        assert_eq!(relative_cursor_path(&app), Path::new("crates"));
     }
 
     #[test]

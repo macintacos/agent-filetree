@@ -231,7 +231,8 @@ impl App {
 
     /// Reveals the hit under the list's cursor in the tree, shows it in the preview at its line
     /// and closes the palette. For a hit the tree cannot reveal, the palette, the cursor and the
-    /// preview stay, but the folders above the file may open.
+    /// preview stay, but the folders above the file may open. The footer explains one the tree
+    /// hides.
     fn open_hit(&mut self, fs: &impl Fs) -> Flow {
         let Some(list) = &self.grep.list else {
             return Flow::Continue;
@@ -245,6 +246,7 @@ impl App {
             Ok(true) => self.clear_grep(),
             Ok(false) => {
                 tracing::warn!(path = %path.display(), "a hit is not in the tree");
+                self.note_hidden(&path);
             }
             Err(error) => {
                 tracing::warn!(path = %path.display(), %error, "listing a folder failed");
@@ -567,6 +569,22 @@ mod tests {
             assert_eq!(relative_cursor_path(&app), cursor, "{path}");
             assert!(!app.is_preview_visible(), "{path}");
         }
+    }
+
+    #[test]
+    fn a_hit_in_a_hidden_file_keeps_the_palette_open_and_says_why() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app();
+        feed(&mut app, "Hg/config<CR>", &fs);
+        let job = app.take_grep_job().unwrap();
+        inject(&mut app, &job, vec![hit(".git/config", 1)]);
+
+        let flow = feed(&mut app, "<CR>", &fs);
+
+        assert_eq!(flow, Flow::Redraw);
+        assert_eq!(app.notice(), Some(Notice::HiddenName));
+        assert!(app.grep().is_list_open());
+        assert!(!app.is_preview_visible());
     }
 
     #[test]

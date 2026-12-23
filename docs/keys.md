@@ -37,6 +37,7 @@ the action's name, which is its key under `[keymap]`.
 | `gx` | open with the default app | `default_app` |
 | `<Space>` | Quick Look | `quick_look` |
 | `I` | show or hide details: size, lines, age | `toggle_details` |
+| `H` | show or hide dotfiles | `toggle_dotfiles` |
 
 ## Folds
 
@@ -228,7 +229,8 @@ As soon as a search starts, its hits have the keys, even while more arrive:
 - `<CR>` closes the palette, reveals the hit's file in the tree and opens the preview at
   its line. On a hit the tree can't show, such as a file deleted since the search, the
   palette stays open and the cursor and the preview stay where they are, though the
-  folders above the file may open.
+  folders above the file may open. When the tree
+  [hides the file by its name](config.md#config-keys), the footer says so.
 - `/` returns to the query line, keeping the query and the hits.
 - `g/` starts over with an empty query.
 - `?`, `q`, `<C-c>`, `<C-x>d` or `<Esc>` closes the palette. After typed keys or a count,
@@ -297,7 +299,8 @@ The filter line always has the keys:
 - `<CR>` closes the picker and goes to the row under the cursor:
   - Under `zi`, it roots the tree at the folder.
   - Under `go`, it roots the tree at the file's folder, with the tree's cursor on the
-    file.
+    file. When the tree hides the file by its name, the cursor goes to the first row and
+    the footer says why.
   - Under `gr`, it puts the tree's cursor on the file and opens the preview at the line.
     The keys stay in the tree. For a file outside the tree's root, it first roots the tree
     at the file's folder, and the tree
@@ -340,7 +343,8 @@ or the companion didn't load them all. While the feed holds the keys, after `<C-
   feed, `<Space>` is Quick Look.
 - `O` hides the lines of edits that name only files outside the project, or shows them
   again.
-- `l` or `<CR>` reveals the line's first file or folder in the tree.
+- `l` or `<CR>` reveals the line's first file or folder in the tree. When the tree
+  [hides it by its name](config.md#config-keys), the footer says so instead.
 - `h`, `<Esc>`, `<Tab>`, `<C-w>w`, `<C-w>j`, `q`, `<C-c>` or `<C-x>d` hands the keys back
   to the tree, rather than quitting. While inspect is open, `<Esc>` only closes inspect.
 

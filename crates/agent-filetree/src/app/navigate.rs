@@ -193,21 +193,26 @@ impl App {
         }
     }
 
-    /// Re-roots the tree at `dir`, with the cursor on `keep` when the new tree holds it, else on
-    /// the first row; the old tree's expansion and git statuses are not carried over. Logs and
-    /// returns false, leaving the tree as it is, when `dir` cannot be listed.
+    /// Re-roots the tree at `dir`, with the cursor on `keep` when the new tree shows it, else on
+    /// the first row; the sort order and name filter carry over, the old tree's expansion and git
+    /// statuses don't. Logs and returns false, leaving the tree as it is, when `dir` cannot be
+    /// listed.
     // ponytail: `root_at_agent` reopens folders for the agent's moves; do the same here if users
     // miss them. The watcher's git folder stays the startup worktree's, so after a re-root into
     // another worktree or repo only the git poll sees commits made outside the agent.
     pub(super) fn re_root(&mut self, dir: &Path, keep: Option<&Path>, fs: &impl Fs) -> bool {
-        let tree = match Tree::new(dir, self.tree.sort(), fs) {
+        let mut tree = match Tree::new(dir, self.tree.sort(), fs) {
             Ok(tree) => tree,
             Err(error) => {
                 tracing::warn!(path = %dir.display(), %error, "listing a folder failed");
                 return false;
             }
         };
-        let keep = keep.and_then(|path| tree.find(path));
+        tree.set_name_filter(self.tree.name_filter().clone());
+        let keep = keep
+            .filter(|path| !tree.hides(path))
+            .and_then(|path| tree.find(path));
+        self.search.drop_hidden(&tree);
         self.tree = tree;
         self.repo = None;
         self.request_git();

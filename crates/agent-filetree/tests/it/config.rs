@@ -47,6 +47,14 @@ fn bad_config_exits_naming_the_key_and_line() {
             "[tree]\nlong_file_lines = \"on\"\n",
             &["line 2", "long_file_lines", "above 0, or \"off\""],
         ),
+        (
+            "[tree]\nshow_dotfiles = \"no\"\n",
+            &["line 2", "show_dotfiles"],
+        ),
+        (
+            "[tree]\nignore = [\"src/gen\"]\n",
+            &["line 2", "ignore", "a file or folder name", "src/gen"],
+        ),
         ("[theme.palette]\npink = \"#ff80bf\"\n", &["line 2", "pink"]),
         (
             "[theme.palette]\nred = \"#fff\"\n",

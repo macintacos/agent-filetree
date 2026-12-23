@@ -33,6 +33,7 @@ shell = ["t"]
 default_app = ["gx"]
 quick_look = ["<Space>"]
 toggle_details = ["I"]
+toggle_dotfiles = ["H"]
 fold_close = ["zc"]
 fold_open = ["zo"]
 fold_toggle = ["za"]
@@ -79,6 +80,8 @@ glyphs = "nerd"
 [tree]
 columns = ["size", "lines", "modified", "git"]
 long_file_lines = 500
+show_dotfiles = true
+ignore = []
 
 [feed]
 height = 5
@@ -116,6 +119,8 @@ command = "nvim"
 | `theme.palette.<colour>` | your terminal's own colour | `#` and six hex digits; `<colour>` is one of the 16 names in [Palette overrides](#palette-overrides) | `src/theme.rs` |
 | `tree.columns` | all four | a list of the columns the tree may show: any of `size`, `lines`, `modified`, `git`; `git` covers the git status and the `+n -n` counts of added and deleted lines; the order you list them in changes nothing; `[]` hides all four and leaves only the badges beside the name | `src/app/columns.rs` |
 | `tree.long_file_lines` | `500` | a whole number above 0, or `"off"`; a file with more lines than the number shows its line count in red, but folders and git-ignored files never do; it needs the `lines` column, so no red shows when `tree.columns` leaves `lines` out, `I` hides it, or the pane is too narrow for it | `src/app/columns.rs` |
+| `tree.show_dotfiles` | `true` | `true`, `false` (the companion starts with every file and folder whose name starts with a dot hidden); `H` shows or hides them until the companion quits; hiding removes rows only, so a folder's size, line count, git status and touched glyph still count what is hidden inside it | `src/app/columns.rs` |
+| `tree.ignore` | `[]` | a list of file and folder names to hide, such as `["node_modules", "vendor"]`; a name matches exactly, at any depth, with no wildcards, and can't be empty or hold a `/`; `H` doesn't show them; as with dotfiles, only the rows go | `src/app/columns.rs` |
 | `feed.height` | `5` | a whole number of the feed's rows, its title rule included, at least 1 | `src/app/feed.rs` |
 | `shimmer.enabled` | `true` | `true`, `false` | `src/app/shimmer.rs` |
 | `auto_collapse.enabled` | `false` | `true`, `false` | `src/app/shimmer.rs` |
@@ -208,6 +213,7 @@ default keys; [keys.md](keys.md) lists them under the `?` palette's groups:
 | `default_app` | `gx` | opens the node under the cursor with the system's default app: `open` on macOS, `xdg-open` on Linux |
 | `quick_look` | `<Space>` | shows the node under the cursor in Quick Look; macOS only |
 | `toggle_details` | `I` | shows or hides whichever of the tree's Size, Lines and Modified columns `tree.columns` allows, until the companion quits; they start shown, and a pane too narrow for them still leaves them out |
+| `toggle_dotfiles` | `H` | shows or hides files and folders whose names start with a dot, until the companion quits; the footer says which; `tree.show_dotfiles` sets how they start |
 | `fold_close` | `zc` | collapses the folder under the cursor, or its parent folder and moves there |
 | `fold_open` | `zo` | expands the folder under the cursor |
 | `fold_toggle` | `za` | expands or collapses the folder under the cursor; on a file, as `zc` |
@@ -315,9 +321,10 @@ instead: "guards not changed: the guard file is invalid", "guards not changed: c
 them here", "guards not saved" or "guards not changed: nothing here to guard". A guard
 file that can't be opened shows no count and no locks until `x` says why. When the agent's
 edit is denied, its row flashes for two seconds, or the nearest folder shown when the edit
-would have created a file, and the feed shows the reason. Guards live in the guards
-plugin's guard file, one per worktree outside the worktree, so they survive a companion
-restart.
+would have created a file, and the feed shows the reason. When the tree hides the file by
+its name, the nearest folder shown flashes instead, and nothing flashes for a hidden file
+directly under the root. Guards live in the guards plugin's guard file, one per worktree
+outside the worktree, so they survive a companion restart.
 
 ## Edits outside the project
 
@@ -450,8 +457,9 @@ search and moves to the next match; `<Esc>` or `<C-c>` clears it.
 folders on the way and wrapping around at the ends. `n`, `N` and `<CR>` move the tree
 cursor even while the preview is the active region, and the preview follows it. A match
 the tree cannot show, such as a file created after its folder was opened, is skipped and
-drops out of the count. The search honours `.gitignore` and never enters `.git`,
-`node_modules` or `target`.
+drops out of the count. Names the tree hides, as dotfiles or through `tree.ignore`, never
+match, and neither does anything inside a hidden folder. The search honours `.gitignore`
+and never enters `.git`, `node_modules` or `target`.
 
 ## Content search
 
@@ -476,10 +484,11 @@ first 200 hits and says so when there were more.
 
 Once the search has started, the Move keys move between hits. `<CR>` closes the palette,
 reveals the hit's file in the tree and opens the preview at its line, so `e` then opens
-the file at that line. `/` returns to the query, `g/` starts over, and `?`, `q` or `<Esc>`
-closes the palette. Every other key does nothing.
-[keys.md § Content search](keys.md#content-search) lists the keys of the query line and
-the hits.
+the file at that line. Hits in files the tree hides are listed, but `<CR>` can't open one:
+the palette stays open and the footer says `not in the tree: its name is hidden`. `/`
+returns to the query, `g/` starts over, and `?`, `q` or `<Esc>` closes the palette. Every
+other key does nothing. [keys.md § Content search](keys.md#content-search) lists the keys
+of the query line and the hits.
 
 ## Key notation
 

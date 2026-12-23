@@ -240,7 +240,8 @@ fn pick_folder(app: &mut App, dir: PathBuf, fs: &impl Fs) {
 }
 
 /// Re-roots at `file`'s folder with the cursor on `file`; says whether it did. On success stops
-/// following the agent, drops the old root's searches and returns the keys to the tree.
+/// following the agent, drops the old root's searches and returns the keys to the tree. The
+/// footer explains a `file` the tree hides.
 fn pick_file(app: &mut App, file: &Path, fs: &impl Fs) -> bool {
     let Some(parent) = file.parent() else {
         return false;
@@ -251,6 +252,8 @@ fn pick_file(app: &mut App, file: &Path, fs: &impl Fs) -> bool {
 
     app.claim_root();
     app.clear_root_views();
+    // Last, so it replaces the notice `claim_root` sets.
+    app.note_hidden(file);
 
     true
 }
@@ -682,6 +685,20 @@ mod tests {
         assert!(!app.is_feed_active());
         assert_eq!(app.take_recent_jobs(), []);
         assert_eq!(app.outside_writes(), 1);
+    }
+
+    #[test]
+    fn enter_on_a_hidden_outside_file_says_why_the_cursor_is_not_on_it() {
+        let mut fs = elsewhere_fs();
+        let files = fs.dirs.get_mut(Path::new("/elsewhere")).unwrap();
+        files.push(test_fs::file(".env", 1, 1));
+        let mut app = app_that_wrote(&["/elsewhere/.env"], &fs);
+
+        feed(&mut app, "Hjgo<CR>", &fs);
+
+        assert_eq!(app.root(), Path::new("/elsewhere"));
+        assert_eq!(app.cursor(), 0);
+        assert_eq!(app.notice(), Some(Notice::HiddenName));
     }
 
     #[test]

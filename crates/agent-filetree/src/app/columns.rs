@@ -1,15 +1,17 @@
 //! The tree columns the config allows, and which of them the tree may show now. Also the line
-//! count over which a file is long.
+//! count over which a file is long, and the names the tree starts out hiding.
 
 use std::num::NonZeroU64;
 
 use agent_filetree::config::Section;
+use agent_filetree::tree::NameFilter;
+use serde::de::Error;
 use serde::{Deserialize, Deserializer};
 
 use super::App;
 
 /// `[tree]`: which columns the tree may show, before `toggle_details` or a narrow pane hides
-/// some, and which files count as long.
+/// some, which files count as long, and which names the tree hides.
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct TreeSection {
@@ -17,6 +19,11 @@ pub struct TreeSection {
     /// A file with more lines than this is long; `None` flags no file.
     #[serde(deserialize_with = "count_or_off")]
     pub long_file_lines: Option<NonZeroU64>,
+    /// Whether dotfiles start shown, before `toggle_dotfiles` flips it.
+    pub show_dotfiles: bool,
+    /// The exact file and folder names the tree hides, at any depth.
+    #[serde(deserialize_with = "entry_names")]
+    pub ignore: Vec<String>,
 }
 
 impl Default for TreeSection {
@@ -29,12 +36,24 @@ impl Default for TreeSection {
                 ColumnChoice::Git,
             ],
             long_file_lines: NonZeroU64::new(500),
+            show_dotfiles: true,
+            ignore: Vec::new(),
         }
     }
 }
 
 impl Section for TreeSection {
     const NAME: &'static str = "tree";
+}
+
+impl TreeSection {
+    /// The filter the first tree starts with.
+    pub(super) fn name_filter(&self) -> NameFilter {
+        NameFilter {
+            dotfiles: !self.show_dotfiles,
+            names: self.ignore.clone(),
+        }
+    }
 }
 
 /// A count above 0, or `None` for `"off"`.
@@ -57,6 +76,21 @@ fn count_or_off<'de, D: Deserializer<'de>>(
         CountOrOff::Count(count) => Some(count),
         CountOrOff::Off(Off::Off) => None,
     })
+}
+
+/// Names an entry can have; an empty one or a path could never match.
+fn entry_names<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
+    let names = Vec::<String>::deserialize(deserializer)?;
+
+    match names
+        .iter()
+        .find(|name| name.is_empty() || name.contains('/'))
+    {
+        Some(name) => Err(D::Error::custom(format!(
+            "expected a file or folder name, not {name:?}"
+        ))),
+        None => Ok(names),
+    }
 }
 
 /// A tree column the config can show or hide.
@@ -153,12 +187,37 @@ mod tests {
     }
 
     #[test]
-    fn a_bad_column_names_its_line() {
-        let error = Config::new("[tree]\ncolumns = [\"date\"]\n")
-            .section::<TreeSection>()
-            .unwrap_err()
-            .to_string();
+    fn reads_which_names_to_hide() {
+        for (text, show_dotfiles, ignore) in [
+            ("", true, vec![]),
+            ("[tree]\nshow_dotfiles = false\n", false, vec![]),
+            (
+                "[tree]\nignore = [\"node_modules\", \".DS_Store\"]\n",
+                true,
+                vec!["node_modules", ".DS_Store"],
+            ),
+        ] {
+            let section = Config::new(text).section::<TreeSection>().unwrap();
 
-        assert!(error.contains("line 2"), "{error}");
+            assert_eq!(section.show_dotfiles, show_dotfiles, "{text:?}");
+            assert_eq!(section.ignore, ignore, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_bad_value_names_its_line() {
+        for (text, value) in [
+            ("[tree]\ncolumns = [\"date\"]\n", "date"),
+            ("[tree]\nignore = [\"src/gen\"]\n", "\"src/gen\""),
+            ("[tree]\nignore = [\"\"]\n", "\"\""),
+        ] {
+            let error = Config::new(text)
+                .section::<TreeSection>()
+                .expect_err(text)
+                .to_string();
+
+            assert!(error.contains("line 2"), "{text:?}: {error}");
+            assert!(error.contains(value), "{text:?}: {error}");
+        }
     }
 }
