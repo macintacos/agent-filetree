@@ -1102,6 +1102,28 @@ fn follows_the_panes_focus() {
     companion.wait_for("abcd5678");
 }
 
+/// Writes `test-pane`'s state file under `state`, naming a Claude Code `session` in `directory`.
+fn focus_claude_pane(state: &Path, session: &str, directory: &Path) {
+    let state_file = channel_paths(state, "test-pane").unwrap().state_file;
+    fs::create_dir_all(state_file.parent().unwrap()).unwrap();
+
+    fs::write(
+        &state_file,
+        serde_json::json!({
+            "agent": "claude-code",
+            "pane": "test-pane",
+            "sessionId": session,
+            "rootSessionId": session,
+            "directory": directory,
+            "pid": std::process::id(),
+            "at": 1,
+            "multiplexer": "rex",
+        })
+        .to_string(),
+    )
+    .unwrap();
+}
+
 #[test]
 fn follows_a_claude_code_panes_session_file() {
     let mut companion = Companion::start(
@@ -1112,24 +1134,8 @@ fn follows_a_claude_code_panes_session_file() {
     let followed = sandbox.join("followed-root");
     fs::create_dir(&followed).unwrap();
     let state = sandbox.join("state/agent-filetree");
-    let paths = channel_paths(&state, "test-pane").unwrap();
     let session = "0123abcd-5678-4ef0-9abc-def012345678";
-    fs::create_dir_all(paths.state_file.parent().unwrap()).unwrap();
-    fs::write(
-        &paths.state_file,
-        serde_json::json!({
-            "agent": "claude-code",
-            "pane": "test-pane",
-            "sessionId": session,
-            "rootSessionId": session,
-            "directory": followed,
-            "pid": std::process::id(),
-            "at": 1,
-            "multiplexer": "rex",
-        })
-        .to_string(),
-    )
-    .unwrap();
+    focus_claude_pane(&state, session, &followed);
     let read: Activity = serde_json::from_value(serde_json::json!({
         "agent": "claude-code",
         "sessionId": session,
@@ -1170,7 +1176,6 @@ fn follows_the_agent_into_the_folder_a_cd_left_it_in() {
     fs::write(followed.join("ROOT_MARK.txt"), "").unwrap();
     fs::write(api.join("API_MARK.txt"), "").unwrap();
     let state = sandbox.join("state/agent-filetree");
-    let paths = channel_paths(&state, "test-pane").unwrap();
     let session = "0123abcd-5678-4ef0-9abc-def012345678";
     let append = |record: serde_json::Value| {
         let mut activity = serde_json::json!({
@@ -1199,22 +1204,7 @@ fn follows_the_agent_into_the_folder_a_cd_left_it_in() {
         "phase": "succeeded",
         "at": 1,
     }));
-    fs::create_dir_all(paths.state_file.parent().unwrap()).unwrap();
-    fs::write(
-        &paths.state_file,
-        serde_json::json!({
-            "agent": "claude-code",
-            "pane": "test-pane",
-            "sessionId": session,
-            "rootSessionId": session,
-            "directory": followed,
-            "pid": std::process::id(),
-            "at": 1,
-            "multiplexer": "rex",
-        })
-        .to_string(),
-    )
-    .unwrap();
+    focus_claude_pane(&state, session, &followed);
     companion.wait_for("ROOT_MARK.txt");
 
     for (phase, location, at) in [("started", &followed, 2), ("succeeded", &api, 3)] {
@@ -1242,24 +1232,8 @@ fn sends_context_to_a_claude_code_panes_session() {
     fs::create_dir(&followed).unwrap();
     fs::write(followed.join("a.rs"), "").unwrap();
     let state = sandbox.join("state/agent-filetree");
-    let paths = channel_paths(&state, "test-pane").unwrap();
     let session = "0123abcd-5678-4ef0-9abc-def012345678";
-    fs::create_dir_all(paths.state_file.parent().unwrap()).unwrap();
-    fs::write(
-        &paths.state_file,
-        serde_json::json!({
-            "agent": "claude-code",
-            "pane": "test-pane",
-            "sessionId": session,
-            "rootSessionId": session,
-            "directory": followed,
-            "pid": std::process::id(),
-            "at": 1,
-            "multiplexer": "rex",
-        })
-        .to_string(),
-    )
-    .unwrap();
+    focus_claude_pane(&state, session, &followed);
     let context_file = claude::context_file(
         &state.join("claude"),
         &SessionId::try_from(session.to_owned()).unwrap(),

@@ -74,6 +74,7 @@ mod tests {
                 id: "ses_a".into(),
                 root: "ses_a".into(),
             }),
+            at: 0,
         };
         flow_for_event(app, AppEvent::Followed(Followed::Target(target)), fs);
     }

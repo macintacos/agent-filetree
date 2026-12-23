@@ -22,8 +22,8 @@ const FOLLOW_AGENT: Action = Action {
 pub(super) const ACTIONS: &[&Action] = &[&FOLLOW_AGENT];
 
 /// Performs `action` when it is this module's: takes the tree to the agent's directory and
-/// follows it from there, or stops following and leaves the tree. Does nothing until a session
-/// has shown.
+/// follows it from there, or stops following and leaves the tree. Does nothing while no session
+/// shows.
 pub(super) fn perform(app: &mut App, action: &Action, fs: &impl Fs) -> Option<Flow> {
     if action != &FOLLOW_AGENT {
         return None;
@@ -45,14 +45,16 @@ pub(super) fn perform(app: &mut App, action: &Action, fs: &impl Fs) -> Option<Fl
 /// Where the shown family's root session works.
 #[derive(Debug)]
 pub(super) struct AgentDirectory {
-    /// The root session's id, and the directory its Focus named.
+    /// The root session's id.
     root: String,
+    /// The directory its Focus named, which tells a repeated Focus from a move.
     session_directory: PathBuf,
     /// Where it works now, canonical.
     current: PathBuf,
-    /// When the newest record that showed `current` happened, in epoch milliseconds.
+    /// When the Focus, or the newest record since, showed where it works, in epoch milliseconds.
+    /// An older record shows nothing.
     shown_at: u64,
-    // ponytail: OpenCode sends no turn ends, so its calls stay until another session shows; drop
+    // ponytail: OpenCode sends no turn ends, so its calls stay as long as the session shows; drop
     // the oldest past a cap if a long session's ever weigh.
     /// The root session's calls since its last turn end, by call id.
     calls: HashMap<String, Call>,
@@ -69,16 +71,18 @@ pub(super) struct AgentDirectory {
 struct Call {
     /// Where it was first heard.
     first: PathBuf,
+    /// When it was first heard, in epoch milliseconds.
+    at: u64,
     has_ended: bool,
 }
 
 impl AgentDirectory {
-    fn new(root: &str, directory: &Path) -> Self {
+    fn new(root: &str, directory: &Path, shown_at: u64) -> Self {
         Self {
             root: root.to_owned(),
             session_directory: directory.to_path_buf(),
             current: directory.to_path_buf(),
-            shown_at: 0,
+            shown_at,
             calls: HashMap::new(),
             is_due: false,
             is_followed: true,
@@ -86,45 +90,46 @@ impl AgentDirectory {
         }
     }
 
-    /// Whether `activity` shows where the root session works.
-    fn is_shown_by(&mut self, activity: &Activity) -> bool {
+    /// Hears a record of the root session's calls. Returns the directory it shows the agent
+    /// working in, `None` when it shows none.
+    fn hear<'a>(&mut self, activity: &'a Activity) -> Option<&'a Path> {
         if activity.root_session_id != self.root || activity.session_id != self.root {
-            return false;
+            return None;
         }
         let is_end = activity.phase != Phase::Started;
 
         // A call that ran beside a `cd` can end after it and still name the old directory, so a
-        // call's end counts only when it is somewhere else than its start.
+        // call's end counts only when it is somewhere else than its start. Only its first end
+        // record says where it ended; the rest can name where git ran.
         let is_shown = match self.calls.entry(activity.call_id.clone()) {
             Entry::Occupied(mut call) => {
                 let call = call.get_mut();
                 let had_ended = std::mem::replace(&mut call.has_ended, is_end);
-                // A git action names where git ran, which is where the call ended only when no
-                // plain record came first.
-                let names_the_end = activity.git_action.is_none() || !had_ended;
-                names_the_end && call.first != activity.location
+                !had_ended && call.first != activity.location
             }
             Entry::Vacant(call) => {
                 call.insert(Call {
                     first: activity.location.clone(),
+                    at: activity.at,
                     has_ended: is_end,
                 });
                 !activity.commands.is_empty()
             }
         };
         if !is_shown || activity.at < self.shown_at {
-            return false;
+            return None;
         }
 
         self.shown_at = activity.at;
-        true
+        Some(&activity.location)
     }
 }
 
 impl App {
-    /// Records that the family of `root`, whose session runs in `directory`, shows. Returns
-    /// whether the tree goes there: the family is new, or its directory is and the tree follows.
-    pub(super) fn show_agent(&mut self, root: &str, directory: &Path) -> bool {
+    /// Records that the family of `root`, whose session runs in `directory`, shows since `at`, in
+    /// epoch milliseconds. Returns whether the tree goes there: the family is new, or its
+    /// directory is and the tree follows.
+    pub(super) fn show_agent(&mut self, root: &str, directory: &Path, at: u64) -> bool {
         match &mut self.agent_directory {
             Some(agent) if agent.root == root => {
                 if agent.session_directory == directory {
@@ -137,7 +142,7 @@ impl App {
                 agent.is_followed
             }
             agent => {
-                *agent = Some(AgentDirectory::new(root, directory));
+                *agent = Some(AgentDirectory::new(root, directory, at));
 
                 true
             }
@@ -150,11 +155,14 @@ impl App {
         let Some(agent) = &mut self.agent_directory else {
             return;
         };
-        if !agent.is_shown_by(activity) || activity.location == agent.current {
+        let Some(location) = agent.hear(activity) else {
+            return;
+        };
+        if location == agent.current {
             return;
         }
         // A folder deleted since does not resolve.
-        let Ok(directory) = fs.canonicalize(&activity.location) else {
+        let Ok(directory) = fs.canonicalize(location) else {
             return;
         };
         if directory == agent.current {
@@ -166,12 +174,12 @@ impl App {
         agent.is_due = true;
     }
 
-    /// Forgets the calls of the family of `root`, whose turn ended.
-    pub(super) fn forget_agent_calls(&mut self, root: &str) {
+    /// Forgets the calls of the family of `root` that started by `at`, when its turn ended.
+    pub(super) fn forget_agent_calls(&mut self, root: &str, at: u64) {
         if let Some(agent) = &mut self.agent_directory
             && agent.root == root
         {
-            agent.calls.clear();
+            agent.calls.retain(|_, call| call.at > at);
         }
     }
 
@@ -188,7 +196,7 @@ impl App {
 
     /// Roots the tree at the agent's directory once a move there is due and the user's hands are
     /// off. Returns whether it re-rooted.
-    pub fn follow_agent(&mut self, now: SystemTime, fs: &impl Fs) -> bool {
+    pub fn make_agent_move(&mut self, now: SystemTime, fs: &impl Fs) -> bool {
         self.next_agent_move(now) == Some(Duration::ZERO) && self.root_at_agent(fs)
     }
 
@@ -218,6 +226,8 @@ impl App {
             return false;
         }
         self.clear_root_views();
+        // The new tree has yet to reveal the files touched lately.
+        self.shimmer.revealed.clear();
         self.repo = branch.map(|branch| RepoView::new(branch, HashMap::new()));
         self.restore_folds(cursor.as_deref(), fs);
 
@@ -245,13 +255,16 @@ impl App {
     fn restore_folds(&mut self, cursor: Option<&Path>, fs: &impl Fs) {
         let folds = self
             .agent_directory
-            .as_ref()
-            .map_or_default(|agent| agent.folds.clone());
-        // A folder sorts before those below it, so one that is not found is under a closed one.
+            .as_mut()
+            .map_or_default(|agent| std::mem::take(&mut agent.folds));
+        // Parents sort first, so each folder is looked up after the one above it is open.
         for folder in &folds {
             if let Some(id) = self.tree.find(folder) {
                 self.expand(id, fs);
             }
+        }
+        if let Some(agent) = &mut self.agent_directory {
+            agent.folds = folds;
         }
 
         let keep = cursor.and_then(|path| path.ancestors().find_map(|path| self.tree.find(path)));
@@ -280,18 +293,20 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use agent_filetree::follow::Followed;
+    use agent_filetree::follow::{Followed, SessionIds, Target};
     use agent_filetree::git_status::{Branch, GitRead, Head, LineCounts, Repo};
     use agent_filetree::recent::{Place, Ranking};
+    use agent_filetree::shell::{Finish, parse, succeeded_activities};
     use agent_filetree_core::{GitAction, Kind};
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 
     use super::*;
     use crate::app::outside::tests::{app_in, edit, worktrees_fs};
     use crate::app::preview::tests::cursor_path;
-    use crate::app::tests::{FailingFs, app_with_config, feed as press};
+    use crate::app::shimmer::tests::{AUTO_COLLAPSE_ON, docs_opened_by_activity};
+    use crate::app::tests::{FailingFs, app, feed as press};
     use crate::app::{AppEvent, flow_for_event};
-    use crate::test_fs::{self, MemFs, NOW_MS, ROOT};
+    use crate::test_fs::{self, MemFs, ROOT};
 
     const SECOND: Duration = Duration::from_secs(1);
 
@@ -331,12 +346,11 @@ mod tests {
 
     /// Has the root session start a shell call in `location`.
     fn work_in(app: &mut App, location: impl Into<PathBuf>, fs: &impl Fs) {
-        let call = shell("work", Phase::Started, location);
-        // A new id, because a call's first record is the one that shows where it starts.
-        let call = Activity {
-            call_id: call.location.display().to_string(),
-            ..call
-        };
+        let calls = app
+            .agent_directory
+            .as_ref()
+            .map_or(0, |agent| agent.calls.len());
+        let call = shell(&calls.to_string(), Phase::Started, location);
         follow(app, Followed::Activity(vec![call]), fs);
     }
 
@@ -451,6 +465,82 @@ mod tests {
         }
     }
 
+    /// The records of a shell call that ran `command` at [`ROOT`], ended there and exited `0`.
+    fn shell_call(command: &str) -> Vec<Activity> {
+        let finish = Finish {
+            exited_cleanly: true,
+            output: Vec::new(),
+        };
+        let end = shell("1", Phase::Succeeded, ROOT);
+
+        let mut records = vec![shell("1", Phase::Started, ROOT)];
+        records.extend(succeeded_activities(
+            end,
+            parse(command, Path::new(ROOT)),
+            &finish,
+        ));
+        records
+    }
+
+    #[test]
+    fn a_call_that_ends_where_it_started_shows_no_move_wherever_its_git_ran() {
+        let fs = test_fs::fixture_fs();
+
+        for command in [
+            "git -C /work/other push && git push",
+            "git -C /work/other push && touch notes.md",
+            "cd crates && git commit -m a && cd .. && git push",
+        ] {
+            let mut app = app_in(ROOT, &fs);
+
+            follow(&mut app, Followed::Activity(shell_call(command)), &fs);
+
+            let current = app.agent_directory.unwrap().current;
+            assert_eq!(current, Path::new(ROOT), "{command}");
+        }
+    }
+
+    #[test]
+    fn edits_in_a_worktree_only_git_ran_in_are_outside() {
+        let fs = worktrees_fs();
+        let mut app = app_in(ROOT, &fs);
+
+        let mut records = shell_call("git -C /work/other push && git push");
+        records.push(edit("2", "/work/other/a.rs", Phase::Succeeded));
+        follow(&mut app, Followed::Activity(records), &fs);
+
+        assert_eq!(app.outside_writes(), 1);
+    }
+
+    #[test]
+    fn a_turn_end_keeps_the_calls_that_started_after_it() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app_in(ROOT, &fs);
+        let at = |at, call| Activity { at, ..call };
+
+        let started = vec![
+            at(11, shell("slow", Phase::Started, ROOT)),
+            at(11, shell("cd", Phase::Started, ROOT)),
+        ];
+        follow(&mut app, Followed::Activity(started), &fs);
+        let turn_end = Followed::TurnEnds {
+            root: "ses_a".into(),
+            ats: vec![10],
+        };
+        follow(&mut app, turn_end, &fs);
+        let ended = vec![
+            at(12, shell("cd", Phase::Succeeded, under_root("crates"))),
+            at(13, shell("slow", Phase::Succeeded, ROOT)),
+        ];
+        follow(&mut app, Followed::Activity(ended), &fs);
+
+        assert_eq!(
+            app.agent_directory.unwrap().current,
+            under_root("crates"),
+            "the slow call ended in the old folder after the `cd`"
+        );
+    }
+
     #[test]
     fn the_tree_goes_where_the_agent_goes() {
         let fs = test_fs::fixture_fs();
@@ -461,21 +551,19 @@ mod tests {
             work_in(&mut app, &folder, &fs);
             app.take_git_request();
 
-            assert!(app.follow_agent(now, &fs), "{}", folder.display());
+            assert!(app.make_agent_move(now, &fs), "{}", folder.display());
             assert_eq!(app.root(), folder);
             assert_eq!(app.take_git_request(), Some(folder));
             assert_eq!(app.next_agent_move(now), None);
-            assert!(!app.follow_agent(now, &fs));
+            assert!(!app.make_agent_move(now, &fs));
         }
     }
 
     /// Has the agent work in `folder`, and takes the tree there.
     fn move_to(app: &mut App, folder: impl Into<PathBuf>, fs: &impl Fs) {
-        // `work_in` gives a second call in one folder the first one's id.
-        app.forget_agent_calls("ses_a");
         work_in(app, folder, fs);
 
-        assert!(app.follow_agent(test_fs::now(), fs));
+        assert!(app.make_agent_move(test_fs::now(), fs));
     }
 
     fn put_cursor_on(app: &mut App, path: &Path) {
@@ -545,15 +633,7 @@ mod tests {
     #[test]
     fn a_folder_auto_collapse_would_close_is_not_reopened() {
         let fs = test_fs::fixture_fs();
-        let mut app = app_with_config("[auto_collapse]\nenabled = true\n");
-        follow(&mut app, test_fs::shows("ses_a", ROOT), &fs);
-        let read = Activity {
-            paths: vec![under_root("docs/config.md")],
-            at: NOW_MS,
-            ..test_fs::activity("read", Kind::Read, Phase::Succeeded)
-        };
-        follow(&mut app, Followed::Activity(vec![read]), &fs);
-        app.advance(test_fs::now(), &fs);
+        let mut app = docs_opened_by_activity(AUTO_COLLAPSE_ON);
         let users = ["crates", "crates/core"].map(under_root);
         let [crates, core] = users.clone();
         assert_open(&app, [crates, core, under_root("docs")]);
@@ -562,6 +642,18 @@ mod tests {
         move_to(&mut app, ROOT, &fs);
 
         assert_open(&app, users);
+    }
+
+    #[test]
+    fn a_file_touched_just_before_a_move_shows_in_the_new_tree() {
+        let fs = test_fs::fixture_fs();
+        let mut app = docs_opened_by_activity(AUTO_COLLAPSE_ON);
+
+        move_to(&mut app, "/work/other", &fs);
+        move_to(&mut app, ROOT, &fs);
+        app.advance(test_fs::now() + SECOND, &fs);
+
+        assert_open(&app, ["crates", "crates/core", "docs"].map(under_root));
     }
 
     #[test]
@@ -616,12 +708,12 @@ mod tests {
         work_in(&mut app, under_root("crates"), &fs);
         assert_eq!(app.next_agent_move(now), Some(5 * SECOND));
         assert_eq!(app.next_agent_move(now + 4 * SECOND), Some(SECOND));
-        assert!(!app.follow_agent(now + 4 * SECOND, &fs));
+        assert!(!app.make_agent_move(now + 4 * SECOND, &fs));
         assert_eq!(app.root(), Path::new(ROOT));
 
         work_in(&mut app, under_root("docs"), &fs);
         assert_eq!(app.next_agent_move(now + 5 * SECOND), Some(Duration::ZERO));
-        assert!(app.follow_agent(now + 5 * SECOND, &fs));
+        assert!(app.make_agent_move(now + 5 * SECOND, &fs));
         assert_eq!(app.root(), under_root("docs"));
     }
 
@@ -643,11 +735,11 @@ mod tests {
             work_in(&mut app, under_root("crates"), &fs);
 
             assert_eq!(app.next_agent_move(now), None, "{case}");
-            assert!(!app.follow_agent(now, &fs), "{case}");
+            assert!(!app.make_agent_move(now, &fs), "{case}");
             assert_eq!(app.root(), Path::new(ROOT), "{case}");
 
             press(&mut app, close, &fs);
-            assert!(app.follow_agent(now, &fs), "{case}");
+            assert!(app.make_agent_move(now, &fs), "{case}");
             assert_eq!(app.root(), under_root("crates"), "{case}");
         }
     }
@@ -656,15 +748,7 @@ mod tests {
     fn the_loop_wakes_for_the_sooner_of_a_collapse_and_a_move() {
         let fs = test_fs::fixture_fs();
         let now = test_fs::now();
-        let mut app = app_with_config("[auto_collapse]\nenabled = true\n");
-        follow(&mut app, test_fs::shows("ses_a", ROOT), &fs);
-        let read = Activity {
-            paths: vec![under_root("docs/config.md")],
-            at: NOW_MS,
-            ..test_fs::activity("read", Kind::Read, Phase::Succeeded)
-        };
-        follow(&mut app, Followed::Activity(vec![read]), &fs);
-        app.advance(now, &fs);
+        let mut app = docs_opened_by_activity(AUTO_COLLAPSE_ON);
         assert_eq!(app.next_wake(now), Some(10 * SECOND));
 
         press_key_at(&mut app, now);
@@ -689,7 +773,7 @@ mod tests {
         work_in(&mut app, &crates, &fs);
         assert_eq!(app.next_agent_move(now), Some(Duration::ZERO));
 
-        assert!(!app.follow_agent(now, &failing));
+        assert!(!app.make_agent_move(now, &failing));
 
         assert_eq!(app.root(), Path::new(ROOT));
         assert_eq!(app.next_agent_move(now), None);
@@ -701,11 +785,80 @@ mod tests {
         let now = test_fs::now();
         let mut app = app_in(ROOT, &fs);
         work_in(&mut app, under_root("crates"), &fs);
-        app.follow_agent(now, &fs);
+        app.make_agent_move(now, &fs);
 
         follow(&mut app, test_fs::shows("ses_a", ROOT), &fs);
 
         assert_eq!(app.root(), under_root("crates"));
+    }
+
+    #[test]
+    fn a_resumed_session_starts_at_its_focus_whatever_its_history_shows() {
+        let fs = test_fs::fixture_fs();
+        let now = test_fs::now();
+        let target = |session: Option<&str>, at| {
+            Followed::Target(Target {
+                directory: ROOT.into(),
+                session: session.map(|id| SessionIds {
+                    id: id.into(),
+                    root: id.into(),
+                }),
+                at,
+            })
+        };
+        let history = || {
+            Followed::Activity(vec![
+                Activity {
+                    at: 10,
+                    ..shell("cd", Phase::Started, ROOT)
+                },
+                Activity {
+                    at: 11,
+                    ..shell("cd", Phase::Succeeded, under_root("crates"))
+                },
+            ])
+        };
+
+        // In a companion that opens on the resumed session.
+        let mut app = app();
+        follow(&mut app, target(Some("ses_a"), 20), &fs);
+        follow(&mut app, history(), &fs);
+        assert_eq!(app.next_agent_move(now), None);
+
+        let call = Activity {
+            at: 21,
+            ..shell("new", Phase::Started, under_root("docs"))
+        };
+        follow(&mut app, Followed::Activity(vec![call]), &fs);
+        assert!(app.make_agent_move(now, &fs));
+        assert_eq!(app.root(), under_root("docs"));
+
+        // In the same companion, once the session ended and came back.
+        follow(&mut app, target(None, 30), &fs);
+        follow(&mut app, target(Some("ses_a"), 40), &fs);
+        assert_eq!(app.root(), Path::new(ROOT));
+        follow(&mut app, history(), &fs);
+        assert_eq!(app.next_agent_move(now), None);
+    }
+
+    #[test]
+    fn a_session_behind_the_home_screen_leaves_the_tree() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app_in(ROOT, &fs);
+
+        let home = Followed::Target(Target {
+            directory: ROOT.into(),
+            session: None,
+            at: 1,
+        });
+        follow(&mut app, home, &fs);
+        let call = Activity {
+            at: 2,
+            ..shell("1", Phase::Started, under_root("crates"))
+        };
+        follow(&mut app, Followed::Activity(vec![call]), &fs);
+
+        assert_eq!(app.next_agent_move(test_fs::now()), None);
     }
 
     #[test]
@@ -715,7 +868,7 @@ mod tests {
         for (session, directory) in [("ses_a", under_root("docs")), ("ses_b", ROOT.into())] {
             let mut app = app_in(ROOT, &fs);
             work_in(&mut app, under_root("crates"), &fs);
-            app.follow_agent(test_fs::now(), &fs);
+            app.make_agent_move(test_fs::now(), &fs);
             work_in(&mut app, "/work/other", &fs);
 
             follow(&mut app, test_fs::shows(session, &directory), &fs);
@@ -755,7 +908,7 @@ mod tests {
 
             work_in(&mut app, under_root("crates"), &fs);
             assert_eq!(app.next_agent_move(test_fs::now()), None, "{keys}");
-            assert!(!app.follow_agent(test_fs::now(), &fs), "{keys}");
+            assert!(!app.make_agent_move(test_fs::now(), &fs), "{keys}");
         }
     }
 
@@ -773,7 +926,7 @@ mod tests {
 
         assert_eq!(app.notice, None);
         work_in(&mut app, under_root("crates"), &fs);
-        assert!(app.follow_agent(test_fs::now(), &fs));
+        assert!(app.make_agent_move(test_fs::now(), &fs));
     }
 
     #[test]
@@ -817,7 +970,7 @@ mod tests {
             ..shell("1", Phase::Started, under_root("docs"))
         };
         follow(&mut app, Followed::Activity(vec![call]), &fs);
-        assert!(app.follow_agent(test_fs::now(), &fs));
+        assert!(app.make_agent_move(test_fs::now(), &fs));
         assert_eq!(app.root(), under_root("docs"));
     }
 

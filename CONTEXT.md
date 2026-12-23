@@ -174,8 +174,9 @@ act on them. _Avoid_: Selection, bookmark
 **Recent folder**: A folder the jump picker offers under `zi` to root the tree at, ranked
 by zoxide when it is installed, otherwise by the root history. _Avoid_: Bookmark
 
-**Root history**: The companion's own file of the roots it showed, most recent first,
-which ranks recent folders when zoxide lists none. _Avoid_: Record, recents
+**Root history**: The companion's own file of the root it started at and the folders
+picked under `zi`, most recent first, which ranks recent folders when zoxide lists none.
+_Avoid_: Record, recents
 
 **Context**: The paths `a` sent to the focused session: the marked paths, or else the
 cursor row's. For OpenCode, the instructions entry under the key `agent-filetree`; for

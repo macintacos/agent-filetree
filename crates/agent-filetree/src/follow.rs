@@ -105,6 +105,9 @@ pub struct Target {
     pub directory: PathBuf,
     /// `None` on the agent's home screen, or once its session has ended.
     pub session: Option<SessionIds>,
+    /// When the agent showed the session, in epoch milliseconds; `0` when the companion chose it
+    /// in a manual run.
+    pub at: u64,
 }
 
 /// A session and the root of its family.
@@ -135,6 +138,7 @@ impl From<Focus> for Target {
         Self {
             directory: focus.directory,
             session,
+            at: focus.at,
         }
     }
 }
@@ -204,6 +208,7 @@ mod tests {
         let target = Target::from(focus(false));
 
         assert_eq!(target.session, Some(SessionIds::root("s1".to_owned())));
+        assert_eq!(target.at, 1);
     }
 
     fn focus_of(agent: &str, session: &str) -> Focus {

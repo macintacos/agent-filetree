@@ -126,15 +126,16 @@ fn last_end_below(family: Option<&Family>, folder: &Path, last_touch: u64) -> u6
         .fold(last_touch, u64::max)
 }
 
-/// How long after a key press or click the tree leaves the view where the user put it.
+/// How long after a key press or click the tree leaves the view where the user put it and keeps
+/// its root.
 const HANDS_OFF: Duration = Duration::from_secs(5);
 
 /// What the live activity remembers between frames.
 #[derive(Debug)]
 pub(super) struct ShimmerState {
     /// Each recent path revealed, with the `at` of the touch that revealed it; dropped once
-    /// `FOLLOW_FOR` passes.
-    revealed: HashMap<PathBuf, u64>,
+    /// `FOLLOW_FOR` passes, or when the tree moves to the agent's directory.
+    pub(super) revealed: HashMap<PathBuf, u64>,
     /// The last key press, click, drag or wheel turn.
     last_input: Option<SystemTime>,
     /// `Some` while auto-collapse is on: each folder activity opened, with the `at` of the
@@ -185,8 +186,8 @@ impl App {
     }
 
     /// How long until the next folder that activity opened is due to close; `None` while none
-    /// waits, so the loop sets no timer.
-    pub fn next_collapse(&self, now: SystemTime) -> Option<Duration> {
+    /// waits.
+    pub(super) fn next_collapse(&self, now: SystemTime) -> Option<Duration> {
         let delay = self.collapse_delay();
         let family = self.shown_family();
         self.shimmer
@@ -429,7 +430,7 @@ fn in_root<'a>(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::num::NonZeroU64;
     use std::path::Path;
 
@@ -462,6 +463,7 @@ mod tests {
                 id: "ses_a".into(),
                 root: "ses_a".into(),
             }),
+            at: 0,
         });
         flow_for_event(app, AppEvent::Followed(target), &fs);
         flow_for_event(
@@ -677,7 +679,7 @@ mod tests {
         docs_opened_by_activity("[shimmer]\nenabled = false\n");
     }
 
-    const AUTO_COLLAPSE_ON: &str = "[auto_collapse]\nenabled = true\n";
+    pub(in crate::app) const AUTO_COLLAPSE_ON: &str = "[auto_collapse]\nenabled = true\n";
 
     fn secs(seconds: u64) -> Duration {
         Duration::from_secs(seconds)
@@ -698,7 +700,8 @@ mod tests {
         app
     }
 
-    fn docs_opened_by_activity(config: &str) -> App {
+    /// An app with `config` showing `ses_a` at [`ROOT`], whose read at `NOW_MS` opened `docs`.
+    pub(in crate::app) fn docs_opened_by_activity(config: &str) -> App {
         docs_opened_by(config, read_of("docs/config.md", NOW_MS))
     }
 
@@ -1097,6 +1100,7 @@ mod tests {
                 id: "ses_b".into(),
                 root: "ses_b".into(),
             }),
+            at: 0,
         });
         flow_for_event(&mut app, AppEvent::Followed(ses_b), &fs);
 

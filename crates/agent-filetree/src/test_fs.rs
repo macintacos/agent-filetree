@@ -139,6 +139,7 @@ pub fn shows(id: &str, directory: impl Into<PathBuf>) -> Followed {
             id: id.into(),
             root: id.into(),
         }),
+        at: 0,
     })
 }
 

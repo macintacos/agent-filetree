@@ -39,9 +39,10 @@ and draws each frame.
   `Scanner`.
 - **Guard I/O may run on the loop.** `event_loop::submit_guards` runs `guards::open` on
   each re-root, one `git rev-parse`, two stats of the root and a small file read, and
-  `guards::toggle` on each `x`, one small file write and rename. Both are rare and small;
-  the `ponytail:` note on `submit_guards` names the move to a worker thread if a slow disk
-  or git stalls the UI.
+  `guards::toggle` on each `x`, one small file write and rename. A re-root also follows
+  the agent, up to once per call that changes its directory. Both stay on the loop because
+  each one is small; the `ponytail:` note on `submit_guards` names the move to a worker
+  thread if a slow disk or git stalls the UI.
 - **Resolving edited paths may run on the loop.** `OutsideWrites::record` resolves each
   path an edit names, up to 2,000 calls each time a session's history loads, and `follow`
   looks for a `.git` in each folder above a new session's directory. When a session starts

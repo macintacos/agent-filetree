@@ -1,11 +1,12 @@
-//! The filesystem seam the tree reads through.
+//! The filesystem seam the tree and the git folder lookup read through.
 
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-/// Directory listing and path resolution, as the tree needs them.
+/// Directory listing, path resolution and small file reads, for the tree and for finding a
+/// folder's repository.
 pub trait Fs {
     /// Lists `dir` without following symlinks.
     ///

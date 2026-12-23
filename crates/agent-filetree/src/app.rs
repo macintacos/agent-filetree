@@ -129,7 +129,7 @@ pub struct App {
     outside: outside::OutsideWrites,
     connection: Option<ConnectionState>,
     session: Option<Focused>,
-    /// `None` until a session shows.
+    /// `None` while no session shows.
     agent_directory: Option<agent_directory::AgentDirectory>,
     git_requested: bool,
     /// `Some` only while the root is in a repo.

@@ -67,8 +67,8 @@ pub(super) fn followed(app: &mut App, followed: Followed, fs: &impl Fs) -> Flow 
         Followed::TurnEnds { root, ats } => {
             for at in ats {
                 app.store.turn_ended(&root, at);
+                app.forget_agent_calls(&root, at);
             }
-            app.forget_agent_calls(&root);
             Flow::Redraw
         }
         Followed::Truncated(root) => {
@@ -99,6 +99,8 @@ fn show(app: &mut App, target: Target, fs: &impl Fs) {
 
     let Some(session) = target.session else {
         app.session = None;
+        // The next Focus is a fresh start, also for the same session.
+        app.agent_directory = None;
         return;
     };
     app.session = Some(Focused {
@@ -111,7 +113,7 @@ fn show(app: &mut App, target: Target, fs: &impl Fs) {
     }
 
     // A repeated Focus leaves the tree where the agent took it.
-    let goes_there = app.show_agent(&session.root, &target.directory);
+    let goes_there = app.show_agent(&session.root, &target.directory, target.at);
     if goes_there && target.directory != app.root() && app.re_root(&target.directory, None, fs) {
         app.clear_root_views();
     }
@@ -157,6 +159,7 @@ mod tests {
                 id: id.into(),
                 root: id.into(),
             }),
+            at: 0,
         })
     }
 

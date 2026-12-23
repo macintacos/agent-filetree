@@ -386,7 +386,8 @@ impl<C: Fn() -> Instant> Batcher<C> {
 
 /// The git dir of the repo holding `root`: the nearest `.git` folder at or above it, or the
 /// folder a `.git` file's `gitdir:` line names, canonicalized.
-// ponytail: found once at startup; re-find it on re-root if a re-root above the repo matters.
+// ponytail: the watcher's is found once at startup; re-find it on re-root if a re-root above the
+// repo or into another worktree matters.
 #[must_use]
 pub fn git_dir(root: &Path, fs: &impl Fs) -> Option<PathBuf> {
     let (folder, dot_git) = root.ancestors().find_map(|folder| {
@@ -408,7 +409,8 @@ pub fn git_dir(root: &Path, fs: &impl Fs) -> Option<PathBuf> {
 }
 
 /// The git folder that every worktree of a repository shares: the one `git_dir`'s `commondir`
-/// file names, or `git_dir` itself, since the main worktree's has no such file.
+/// file names, or `git_dir` itself, since the main worktree's has no such file. `None` when the
+/// folder it names does not resolve.
 #[must_use]
 pub fn common_dir(git_dir: &Path, fs: &impl Fs) -> Option<PathBuf> {
     let Ok(common) = fs.read_to_string(&git_dir.join("commondir")) else {

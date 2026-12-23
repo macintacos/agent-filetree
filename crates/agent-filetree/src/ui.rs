@@ -818,6 +818,7 @@ mod tests {
                 id: "ses_a".into(),
                 root: "ses_a".into(),
             }),
+            at: 0,
         };
         for followed in [Followed::Target(target), Followed::Activity(vec![edit])] {
             flow_for_event(&mut app, AppEvent::Followed(followed), &fs);
@@ -1291,6 +1292,7 @@ mod tests {
                 id: "ses_a".into(),
                 root: "ses_a".into(),
             }),
+            at: 0,
         };
         flow_for_event(&mut app, AppEvent::Followed(Followed::Target(target)), &fs);
         flow_for_event(
@@ -1524,6 +1526,7 @@ mod tests {
                 id: id.into(),
                 root: id.into(),
             }),
+            at: 0,
         })
     }
 

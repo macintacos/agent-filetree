@@ -117,6 +117,7 @@ fn focus_line(session: Option<&str>, root: Option<&str>, dir: &str) -> String {
     .to_string()
 }
 
+/// The Target a pane's Focus becomes.
 fn target(dir: &str, session: Option<&str>, root: Option<&str>) -> Target {
     Target {
         directory: PathBuf::from(dir),
@@ -124,6 +125,15 @@ fn target(dir: &str, session: Option<&str>, root: Option<&str>) -> Target {
             id: id.to_owned(),
             root: root.to_owned(),
         }),
+        at: 1,
+    }
+}
+
+/// The Target of root session `id`, which a manual run chose.
+fn chosen(dir: &str, id: &str) -> Target {
+    Target {
+        at: 0,
+        ..target(dir, Some(id), Some(id))
     }
 }
 
@@ -359,10 +369,7 @@ async fn manual_run_follows_the_latest_root_under_the_root() {
     let server = FakeOpenCode::start_with_routes(PASSWORD, b"", routes);
     let mut run = start(&server, Follow::Under(root), unreadable).await;
 
-    assert_eq!(
-        next_target(&mut run.out).await,
-        target(&project, Some("ses_old"), Some("ses_old"))
-    );
+    assert_eq!(next_target(&mut run.out).await, chosen(&project, "ses_old"));
 }
 
 #[tokio::test]
@@ -392,10 +399,7 @@ async fn manual_run_switches_to_a_newly_active_root() {
         &read_call("ses_new", &project, "call_new", 10)[..2],
     );
 
-    assert_eq!(
-        next_target(&mut run.out).await,
-        target(&project, Some("ses_new"), Some("ses_new"))
-    );
+    assert_eq!(next_target(&mut run.out).await, chosen(&project, "ses_new"));
     assert_eq!(
         calls(&activity_until(&mut run.out, "call_new").await),
         ["call_new"]
@@ -537,14 +541,8 @@ async fn manual_run_follows_the_root_of_a_child_seen_first() {
 
     push_all(&server, &read_call("ses_c2", &project, "call_c2", 10));
 
-    assert_eq!(
-        next_target(&mut run.out).await,
-        target(&project, Some("ses_c2"), Some("ses_c2"))
-    );
-    assert_eq!(
-        next_target(&mut run.out).await,
-        target(&project, Some("ses_r2"), Some("ses_r2"))
-    );
+    assert_eq!(next_target(&mut run.out).await, chosen(&project, "ses_c2"));
+    assert_eq!(next_target(&mut run.out).await, chosen(&project, "ses_r2"));
     let activity = activity_until(&mut run.out, "call_c2").await;
     assert!(activity.iter().all(|a| a.root_session_id == "ses_r2"));
 }

@@ -133,7 +133,7 @@ default keys; [keys.md](keys.md) lists them under the `?` palette's groups:
 | `close_node` | `h` | collapses the folder under the cursor, or moves to its parent folder; in the preview, returns to the tree |
 | `open` | `l`, `<CR>` | expands the folder under the cursor; on a file or a symlink, shows the preview and moves the keys into it |
 | `navigate_up` | `-` | roots the tree one folder up; does nothing at `/` |
-| `follow_agent` | `_` | roots the tree at the agent's directory and follows it from there, or stops following it; the footer says which; does nothing until the companion has shown a session; see [Following the agent's directory](#following-the-agents-directory) |
+| `follow_agent` | `_` | roots the tree at the agent's directory and follows it from there, or stops following it; the footer says which; does nothing while no session shows; see [Following the agent's directory](#following-the-agents-directory) |
 | `jump` | `zi` | opens the jump picker, a palette that lists up to 10 recent folders and filters them as you type; `<CR>` roots the tree at the one under the cursor; see [Jumping to a recent folder](#jumping-to-a-recent-folder) |
 | `jump_outside` | `go` | opens the jump picker on the files the session's edits wrote outside its project, newest first, and filters them as you type; `<CR>` roots the tree at the folder of the one under the cursor, with the cursor on the file; see [Edits outside the project](#edits-outside-the-project) |
 | `edit` | `e` | opens the node under the cursor in `editor.command`, in a Rex split below the companion, at the preview cursor's line while the preview holds the keys on that file, or at the line of the content-search hit `<CR>` just showed; outside Rex it does nothing and logs why |
@@ -294,6 +294,10 @@ follow the agent again. While the tree follows the agent, `_` stops it and leave
 where it is. The footer says `not following the agent` when you stop it, and
 `following the agent` when `_` resumes it. Switching to another session, other than one of
 its subagents', also makes the tree follow again, without a footer message.
+
+While no session shows, on OpenCode's home screen or after a session ends, the tree stays
+where it is and `_` does nothing. When a session shows again, even the same one, the tree
+goes to its folder and follows the agent, also if you had picked a root.
 
 Moving the tree doesn't change which edits count as
 [outside the project](#edits-outside-the-project), except that another worktree of the

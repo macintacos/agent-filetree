@@ -95,7 +95,7 @@ impl Workers {
     /// Starts a turn of the loop: takes the tree to the agent's directory when that is due, then
     /// queues the git read and opens the guards a re-root asked for. Returns whether the tree moved.
     fn start_turn(&self, app: &mut App) -> bool {
-        let has_moved = app.follow_agent(SystemTime::now(), &RealFs);
+        let has_moved = app.make_agent_move(SystemTime::now(), &RealFs);
         self.submit_git(app);
         self.submit_guards(app);
 
