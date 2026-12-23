@@ -596,9 +596,12 @@ dispatch a key press takes. `src/app/toggles.rs` holds what each toggle runs and
 `toggle_details` action, and `src/ui/toggles.rs` draws the toggles. `Mouse` in
 `src/app/mouse.rs` keeps the pointer's last position until a key press or until the
 terminal reports that the pane lost focus. A move redraws only when the hovered target
-changes. `hint` in `src/ui/toggles.rs` words what a click on the hovered toggle does at
-each draw. `src/app/context.rs` queues a `ContextJob` that `event_loop::spawn_context`
-starts both sinks and returns `ContextSinks`, which routes each job by the agent watch
+changes. What a click, a drag of the rule and the wheel do to the feed is in
+`src/app/feed.rs`; a feed that doesn't hold the keys stays on its newest line at each draw
+until the wheel scrolls it back, which is its `Mode::Scrolled`. `hint` in
+`src/ui/toggles.rs` words what a click on the hovered toggle does at each draw.
+`src/app/context.rs` queues a `ContextJob` that `event_loop::spawn_context` starts both
+sinks and returns `ContextSinks`, which routes each job by the agent watch
 `main.rs::spawn_follower` sets whenever the pane's Focus changes agent. For OpenCode,
 `opencode::send_context` debounces the job and puts or removes the session's
 `agent-filetree` instructions entry. For Claude Code, `claude::context::write_context`

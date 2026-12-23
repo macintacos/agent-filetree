@@ -119,9 +119,10 @@ fn show(app: &mut App, target: Target, fs: &impl Fs) {
         id: session.id,
         directory: target.directory.clone(),
     });
-    // Feed lines are indexed per family, so a new family hands the keys back.
+    // Feed lines are indexed per family, so a new family hands the keys back and starts at its
+    // newest line.
     if app.store.shown_root() != Some(session.root.as_str()) {
-        app.leave_feed();
+        app.show_newest_activity();
     }
 
     // A repeated Focus leaves the tree where the agent took it.

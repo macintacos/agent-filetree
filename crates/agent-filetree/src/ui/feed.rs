@@ -42,26 +42,34 @@ pub(super) struct LineContext<'a> {
     pub now: SystemTime,
 }
 
-/// The rule, then the lines that fit: the newest, or from the cursor's offset while the feed holds
-/// the keys; a quiet notice when it has none to show.
+/// The rule, then the lines that fit from `offset`; a quiet notice when it has none to show. Lines
+/// are counted among those `filter` shows.
 #[derive(Debug)]
 pub(super) struct FeedView<'a> {
     pub family: Option<&'a Family>,
     /// Which lines show, and which of them are marked as outside edits.
     pub filter: FeedFilter<'a>,
     pub context: LineContext<'a>,
-    /// Some while the feed holds the keys.
-    pub cursor: Option<FeedCursor>,
+    /// The first line on screen.
+    pub offset: usize,
+    /// The line the cursor is on; `None` unless the feed holds the keys.
+    pub cursor: Option<usize>,
+    /// The line the pointer rests on.
+    pub hovered: Option<usize>,
+    /// Whether the pointer rests on the rule or holds it.
+    pub is_rule_lit: bool,
     pub shades: Shades,
     /// What the cursor row draws on.
     pub cursor_ground: Ground,
 }
 
-/// The active feed's first shown line and cursor, as indices into the lines `filter` shows.
-#[derive(Debug, Clone, Copy)]
-pub(super) struct FeedCursor {
-    pub offset: usize,
-    pub cursor: usize,
+/// The rows of a feed drawn in `area` that hold its lines, under its rule.
+pub(super) fn lines_area(area: Rect) -> Rect {
+    Rect {
+        y: area.y.saturating_add(1),
+        height: area.height.saturating_sub(1),
+        ..area
+    }
 }
 
 impl Widget for FeedView<'_> {
@@ -75,18 +83,10 @@ impl Widget for FeedView<'_> {
             .flat_map(|family| self.filter.shown_lines(&family.feed))
             .map(|(_, line)| line)
             .collect();
-        let body = Rect {
-            y: area.y + 1,
-            height: area.height - 1,
-            ..area
-        };
-        let first_shown = match self.cursor {
-            Some(cursor) => cursor.offset,
-            None => lines.len().saturating_sub(usize::from(body.height)),
-        };
+        let body = lines_area(area);
         let subagents = subagents(lines.iter().copied(), self.context.now);
 
-        let notes = self.notes(&subagents, first_shown);
+        let notes = self.notes(&subagents);
         self.rule(notes, usize::from(area.width))
             .render(Rect { height: 1, ..area }, buf);
 
@@ -94,7 +94,7 @@ impl Widget for FeedView<'_> {
             let quiet = Style::new().fg(self.shades.ink(Ink::Quiet));
             Span::styled(self.empty_text(), quiet).render(body, buf);
         } else {
-            self.draw_lines(&lines, first_shown, &subagents, body, buf);
+            self.draw_lines(&lines, &subagents, body, buf);
         }
     }
 }
@@ -117,10 +117,10 @@ impl FeedView<'_> {
 
     /// What the rule has to say, the most wanted last: that calls older than the first line were
     /// not loaded, how many subagents are at work, and how many outside edits are hidden.
-    fn notes(&self, subagents: &[Subagent], first_shown: usize) -> Vec<String> {
+    fn notes(&self, subagents: &[Subagent]) -> Vec<String> {
         let is_truncated = self.family.is_some_and(|family| family.truncated);
         let older =
-            (is_truncated && first_shown == 0).then(|| "older activity not loaded".to_owned());
+            (is_truncated && self.offset == 0).then(|| "older activity not loaded".to_owned());
 
         let hidden = self
             .filter
@@ -142,7 +142,9 @@ impl FeedView<'_> {
         let glyphs = self.context.glyphs;
         let edge = glyphs.border.horizontal_top;
         let quiet = Style::new().fg(self.shades.ink(Ink::Quiet));
-        let style = if self.cursor.is_some() {
+        let style = if self.is_rule_lit {
+            Style::new().fg(self.shades.ink(Ink::Rest))
+        } else if self.cursor.is_some() {
             theme::ACTIVE_BORDER
         } else {
             Style::new().fg(self.shades.ink(Ink::Faint))
@@ -168,7 +170,6 @@ impl FeedView<'_> {
     fn draw_lines(
         &self,
         lines: &[&FeedLine],
-        first_shown: usize,
         subagents: &[Subagent],
         body: Rect,
         buf: &mut Buffer,
@@ -176,7 +177,7 @@ impl FeedView<'_> {
         let shown = lines
             .iter()
             .enumerate()
-            .skip(first_shown)
+            .skip(self.offset)
             .take(usize::from(body.height));
         let rails = Lanes::new(
             subagents.iter().map(|subagent| subagent.rail),
@@ -211,8 +212,10 @@ impl FeedView<'_> {
             {
                 labelled.push(subagent.id);
             }
-            if self.cursor.is_some_and(|cursor| cursor.cursor == index) {
+            if self.cursor == Some(index) {
                 ground::lay(buf, row, &self.shades, self.cursor_ground);
+            } else if self.hovered == Some(index) {
+                ground::lay(buf, row, &self.shades, Ground::Hover);
             }
         }
     }
@@ -710,9 +713,7 @@ mod tests {
     use ratatui::backend::TestBackend;
     use ratatui::style::{Color, Modifier, Style};
 
-    use super::{
-        CallText, FeedCursor, FeedView, LineContext, Rail, Subagent, last_git_call, subagents, verb,
-    };
+    use super::{CallText, FeedView, LineContext, Rail, Subagent, last_git_call, subagents, verb};
     use crate::app::{ActivitySection, FeedFilter};
     use crate::test_fs::{self, ROOT};
     use crate::ui::tests::{row_text, van_helsing_shades};
@@ -744,6 +745,13 @@ mod tests {
         store
     }
 
+    /// Where a feed that holds the keys is scrolled to, and its cursor.
+    #[derive(Debug, Clone, Copy)]
+    struct FeedCursor {
+        offset: usize,
+        cursor: usize,
+    }
+
     fn draw(
         store: &Store,
         cursor: Option<FeedCursor>,
@@ -759,13 +767,29 @@ mod tests {
         cursor: Option<FeedCursor>,
         size: (u16, u16),
     ) -> Terminal<TestBackend> {
-        draw_view(
-            FeedView {
-                cursor,
-                ..view(set, store)
+        let view = view(set, store);
+        let view = match cursor {
+            Some(FeedCursor { offset, cursor }) => FeedView {
+                offset,
+                cursor: Some(cursor),
+                ..view
             },
-            size,
-        )
+            None => FeedView {
+                offset: newest_offset(&view, size.1),
+                ..view
+            },
+        };
+
+        draw_view(view, size)
+    }
+
+    /// The first line on screen of a feed `height` rows tall that shows its newest.
+    fn newest_offset(view: &FeedView<'_>, height: u16) -> usize {
+        let len = view
+            .family
+            .map_or(0, |family| view.filter.shown_lines(&family.feed).count());
+
+        (len + 1).saturating_sub(usize::from(height))
     }
 
     fn view(set: GlyphSet, store: &Store) -> FeedView<'_> {
@@ -781,7 +805,10 @@ mod tests {
                 glyphs: set.glyphs(),
                 now: test_fs::now(),
             },
+            offset: 0,
             cursor: None,
+            hovered: None,
+            is_rule_lit: false,
             shades: Shades::default(),
             cursor_ground: Ground::Band,
         }
@@ -1153,10 +1180,7 @@ mod tests {
 
         let terminal = draw_view(
             FeedView {
-                cursor: Some(FeedCursor {
-                    offset: 0,
-                    cursor: 0,
-                }),
+                cursor: Some(0),
                 shades,
                 cursor_ground: Ground::Band,
                 ..view(GlyphSet::Text, &store)
@@ -1377,7 +1401,7 @@ mod tests {
             opencode_read("ses_b", "a.rs", 600),
             opencode_read("ses_a", "b.rs", 540),
             opencode_read("ses_b", "c.rs", 480),
-            opencode_read("ses_a", "d.rs", 420),
+            opencode_read("ses_b", "d.rs", 420),
         ]);
 
         for set in [GlyphSet::Nerd, GlyphSet::Plain, GlyphSet::Text] {
@@ -1411,7 +1435,7 @@ mod tests {
         };
 
         assert_eq!(rail_below(59), ['|', '|']);
-        assert_eq!(rail_below(60), ['`', ' ']);
+        assert_eq!(rail_below(60), [' ', ' ']);
     }
 
     #[test]
@@ -1449,7 +1473,7 @@ mod tests {
 
         assert_eq!(
             drawn(&calls, None, (34, 4)).map_trimmed(),
-            [", R a.rs  explore", "` R b.rs", "  R c.rs"]
+            [", R a.rs  explore", "  R b.rs", "  R c.rs"]
         );
         assert_eq!(
             drawn(&calls, None, (34, 3)).map_trimmed(),
@@ -1498,7 +1522,7 @@ mod tests {
 
         let text = draw(&store, None, 64, 3).backend().to_string();
 
-        assert!(text.contains("+ R a.rs"), "{text}");
+        assert!(text.contains("` R a.rs"), "{text}");
     }
 
     #[test]

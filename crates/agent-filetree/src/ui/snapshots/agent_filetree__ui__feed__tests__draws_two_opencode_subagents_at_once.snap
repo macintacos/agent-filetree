@@ -6,6 +6,6 @@ expression: terminal.backend()
 "    R README.md                                              15m"
 ",   R app.rs  subagent                                       10m"
 "| , R ui.rs  subagent                                         9m"
-"+ | R tree.rs  src                                            8m"
-"` + R theme.rs  src                                          now"
+"` | R tree.rs  src                                            8m"
+"  + R theme.rs  src                                          now"
 "  | R Cargo.toml                                             now"

@@ -32,28 +32,37 @@ impl Rail {
     fn segment(self, index: usize, caller: Option<Rail>) -> Segment {
         if index == self.first {
             Segment::Start
-        } else if caller == Some(self) {
-            Segment::Call
-        } else if index < self.first {
+        } else if index < self.first || index > self.end() {
             Segment::Blank
-        } else if index < self.end() {
+        } else if caller != Some(self) {
             Segment::Through
-        } else if index == self.last + 1 {
+        } else if index == self.end() {
             Segment::End
         } else {
-            Segment::Blank
+            Segment::Call
         }
     }
 }
 
-/// What one lane draws on one line. Where two rails share a lane, the greater is drawn.
+/// What one lane draws on one line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Segment {
     Blank,
-    End,
     Through,
+    End,
     Call,
     Start,
+}
+
+impl Segment {
+    /// What a lane draws where two rails share it: the greater, except that a rail ending on one
+    /// that runs on joins it.
+    fn over(self, other: Self) -> Self {
+        match self.max(other) {
+            Self::End if self.min(other) == Self::Through => Self::Call,
+            greater => greater,
+        }
+    }
 }
 
 /// Every rail in the feed and the lane it takes.
@@ -102,7 +111,7 @@ impl Lanes {
         let mut segments = vec![Segment::Blank; self.count];
         for &(rail, lane) in &self.rails {
             let segment = rail.segment(index, caller);
-            segments[lane] = segments[lane].max(segment);
+            segments[lane] = segments[lane].over(segment);
         }
 
         segments
@@ -157,26 +166,26 @@ mod tests {
     }
 
     #[test]
-    fn a_rail_starts_calls_passes_other_lines_and_ends_after_its_last() {
-        assert_eq!(gutters(".a.a..", ""), ["  ", "╭ ", "│ ", "├ ", "╰ ", "  "]);
+    fn a_rail_passes_other_lines_and_ends_on_its_subagents_last() {
+        assert_eq!(gutters(".aa.a.", ""), ["  ", "╭ ", "├ ", "│ ", "╰ ", "  "]);
     }
 
     #[test]
     fn an_active_subagents_rail_runs_to_the_newest_line() {
-        assert_eq!(gutters("a..", "a"), ["╭ ", "│ ", "│ "]);
+        assert_eq!(gutters("a.a.", "a"), ["╭ ", "│ ", "├ ", "│ "]);
     }
 
     #[test]
     fn two_subagents_at_once_take_a_lane_each() {
         assert_eq!(
             gutters("ab.ab.", ""),
-            ["╭   ", "│ ╭ ", "│ │ ", "├ │ ", "╰ ├ ", "  ╰ "]
+            ["╭   ", "│ ╭ ", "│ │ ", "╰ │ ", "  ╰ ", "    "]
         );
     }
 
     #[test]
     fn a_finished_lane_frees_for_the_next_subagent_even_on_the_line_below() {
-        assert_eq!(gutters("aabb", ""), ["╭ ", "├ ", "╭ ", "├ "]);
+        assert_eq!(gutters("aabb", ""), ["╭ ", "╰ ", "╭ ", "╰ "]);
     }
 
     #[test]
@@ -194,21 +203,21 @@ mod tests {
                 "│ │ ╭ ",
                 "│ │ ╭ ",
                 "│ │ ├ ",
-                "│ │ ├ ",
-                "├ │ ╰ ",
-                "╰ ├   ",
-                "╭ ╰   ",
-                "╰     ",
+                "│ │ ╰ ",
+                "╰ │   ",
+                "  ╰   ",
+                "╭     ",
+                "      ",
             ]
         );
     }
 
     #[test]
     fn a_narrow_pane_has_fewer_lanes_to_share() {
-        assert_eq!(gutters_in(1, "abab", ""), ["╭ ", "╭ ", "├ ", "├ "]);
+        assert_eq!(gutters_in(1, "abab", ""), ["╭ ", "╭ ", "├ ", "╰ "]);
         assert_eq!(
             gutters_in(2, "abcabc", ""),
-            ["╭   ", "│ ╭ ", "│ ╭ ", "├ │ ", "╰ ├ ", "  ├ "]
+            ["╭   ", "│ ╭ ", "│ ╭ ", "╰ │ ", "  ├ ", "  ╰ "]
         );
         assert_eq!(
             [34, 39, 40, 59, 60, 200].map(most_lanes),

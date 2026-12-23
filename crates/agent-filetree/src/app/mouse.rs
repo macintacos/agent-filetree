@@ -1,5 +1,5 @@
-//! Clicks, the wheel and the pointer's moves: what a mouse event does to the header's toggles,
-//! the tree, the preview and inspect.
+//! Clicks, drags, the wheel and the pointer's moves: what a mouse event does to the header's
+//! toggles, the tree, the preview, inspect and the feed.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
@@ -25,6 +25,12 @@ pub enum Target {
     Key(&'static Action),
     /// The tree's row at this index.
     Row(usize),
+    /// The open feed, which shows where no line lies over it.
+    Feed,
+    /// The rule above the feed, which a drag moves.
+    FeedRule,
+    /// The line at this index of those the feed shows.
+    FeedLine(usize),
 }
 
 /// What clicks, the wheel and hovering need from earlier frames and mouse events.
@@ -71,7 +77,7 @@ impl Mouse {
 }
 
 /// The longest gap between two clicks on one row that opens it.
-const DOUBLE_CLICK: Duration = Duration::from_millis(500);
+pub(super) const DOUBLE_CLICK: Duration = Duration::from_millis(500);
 /// How many rows one turn of the wheel scrolls.
 const WHEEL_ROWS: usize = 3;
 /// How long a control of the header or the footer counts as hovered after the last mouse event,
@@ -81,14 +87,31 @@ const HOVER_FOR: Duration = Duration::from_secs(3);
 /// A move, with or without a button held, hovers the target under the pointer, and a left click
 /// on a header toggle does what its key does, whatever is open over the tree. A left click on a
 /// tree row moves the cursor there (Ctrl toggles its mark, Shift extends the range to it, and a
-/// second click within `DOUBLE_CLICK` opens it); the wheel scrolls the region under the pointer.
+/// second click within `DOUBLE_CLICK` opens it), and one on a feed line moves the feed's cursor
+/// there. A drag that starts on the feed's rule moves it. The wheel scrolls the region under the
+/// pointer.
 /// Anything else, and everything but a move or a toggle click while a search prompt or a palette
 /// is open, is ignored. A click or a wheel turn also clears the notice; `now` times
 /// double-clicks.
 pub fn flow_for_mouse(app: &mut App, event: MouseEvent, fs: &impl Fs, now: Instant) -> Flow {
     let at = Position::new(event.column, event.row);
-    if let MouseEventKind::Moved | MouseEventKind::Drag(_) = event.kind {
-        return app.move_pointer(Some(at));
+    match event.kind {
+        MouseEventKind::Drag(_) => {
+            let pointer_flow = app.move_pointer(Some(at));
+            return app.drag_feed_rule(at.y).unwrap_or(pointer_flow);
+        }
+        MouseEventKind::Moved => {
+            // A release outside the pane is never reported, but no button is down by now.
+            let release_flow = app.release_feed_rule();
+            let pointer_flow = app.move_pointer(Some(at));
+            return if release_flow == Flow::Redraw {
+                release_flow
+            } else {
+                pointer_flow
+            };
+        }
+        MouseEventKind::Up(_) => return app.release_feed_rule(),
+        _ => {}
     }
 
     if event.kind == MouseEventKind::Down(MouseButton::Left)
@@ -128,6 +151,8 @@ pub fn flow_for_mouse(app: &mut App, event: MouseEvent, fs: &impl Fs, now: Insta
         MouseEventKind::Down(MouseButton::Left) => {
             clearing_notice(app, |app| match app.mouse.target_at(at) {
                 Some((Target::Row(index), _)) => app.click(index, event.modifiers, now, fs),
+                Some((Target::FeedLine(index), _)) => app.click_feed_line(index, now, fs),
+                Some((Target::FeedRule, _)) => app.hold_feed_rule(),
                 _ => Flow::Continue,
             })
         }
@@ -185,19 +210,29 @@ impl App {
         )
     }
 
-    /// Whether the pointer rests on `target`.
-    pub fn is_hovered(&self, target: Target) -> bool {
-        self.mouse
-            .hovered()
-            .is_some_and(|(hovered, _)| hovered == target)
+    /// What the pointer rests on, if anything.
+    pub(super) fn hovered_target(&self) -> Option<Target> {
+        self.mouse.hovered().map(|(target, _)| target)
     }
 
-    /// Whether the pointer rests on a control of the header or the footer, both of which change
-    /// under it.
+    /// Whether the pointer rests on `target`.
+    pub fn is_hovered(&self, target: Target) -> bool {
+        self.hovered_target() == Some(target)
+    }
+
+    /// Whether the pointer rests on something that is not a row of a list, and so changes under
+    /// it.
     fn is_control_hovered(&self) -> bool {
-        self.mouse
-            .hovered()
-            .is_some_and(|(target, _)| !matches!(target, Target::Row(_)))
+        match self.hovered_target() {
+            Some(
+                Target::Header
+                | Target::Toggle(_)
+                | Target::Corner
+                | Target::Key(_)
+                | Target::FeedRule,
+            ) => true,
+            Some(Target::Row(_) | Target::Feed | Target::FeedLine(_)) | None => false,
+        }
     }
 
     pub(super) fn note_mouse(&mut self, now: SystemTime) {
@@ -283,6 +318,11 @@ impl App {
     }
 
     fn wheel(&mut self, at: Position, direction: Direction) -> Flow {
+        if let Some((Target::Feed | Target::FeedRule | Target::FeedLine(_), _)) =
+            self.mouse.target_at(at)
+        {
+            return self.wheel_feed(direction, WHEEL_ROWS);
+        }
         let Some(region) = self.mouse.region_at(at) else {
             return Flow::Continue;
         };

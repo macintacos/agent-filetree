@@ -34,7 +34,7 @@ use ratatui::text::{Line, Span};
 use ratatui_image::{FilterType, Resize, StatefulImage};
 
 use crate::app::{App, Region};
-use crate::ui::feed::{FeedCursor, FeedView, LineContext};
+use crate::ui::feed::{FeedView, LineContext};
 use crate::ui::inspect::InspectView;
 use crate::ui::preview_view::PreviewView;
 use crate::ui::tree_view::TreeView;
@@ -187,29 +187,31 @@ fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
 }
 
 /// Draws the shown family's feed in `area` while it is open, or its empty state when no line
-/// shows, recording its rows with `App::set_feed_rows` and how many of them hold a line with
-/// `App::set_feed_viewport`.
+/// shows, recording its area with `App::set_feed_area`, how many of its rows hold a line with
+/// `App::set_feed_viewport` and which with `App::place_feed_lines`.
 fn draw_feed(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
     if area.is_empty() {
         return;
     }
-    app.set_feed_rows(area.height);
+    app.set_feed_area(area);
     let air = u16::from(frame.area().height >= TALL && area.height > 2);
     let area = Rect {
         height: area.height - air,
         ..area
     };
 
-    app.set_feed_viewport(usize::from(area.height.saturating_sub(1)));
+    let lines = feed::lines_area(area);
+    app.set_feed_viewport(usize::from(lines.height));
+    app.place_feed_lines(lines);
     frame.render_widget(
         FeedView {
             family: app.shown_family(),
             filter: app.feed_filter(),
             context: line_context(app, now),
-            cursor: app.is_feed_active().then(|| FeedCursor {
-                offset: app.feed_offset(),
-                cursor: app.feed_cursor(),
-            }),
+            offset: app.feed_offset(),
+            cursor: app.is_feed_active().then(|| app.feed_cursor()),
+            hovered: app.hovered_feed_line(),
+            is_rule_lit: app.is_feed_rule_lit(),
             shades: app.shades(),
             cursor_ground: app.cursor_ground(),
         },
@@ -371,7 +373,7 @@ fn saturate(n: usize) -> u16 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::HashMap;
     use std::num::NonZeroUsize;
     use std::path::{Path, PathBuf};
@@ -434,7 +436,7 @@ mod tests {
     }
 
     /// The grounds and inks on Van Helsing, a dark theme.
-    pub(super) fn van_helsing_shades() -> Shades {
+    pub(crate) fn van_helsing_shades() -> Shades {
         Shades::new(&TerminalColours {
             foreground: [0xf8, 0xf8, 0xf2],
             background: [0x0b, 0x0d, 0x0f],

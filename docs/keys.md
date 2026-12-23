@@ -424,8 +424,15 @@ file.
 - A Shift-click extends the marked range to the row, though your terminal may keep
   Shift-click for its own selection.
 - A second click on the same row within 500 ms opens it, as `l` does.
-- The wheel scrolls the tree, the preview or inspect, whichever is under the pointer,
-  three rows a turn.
+- A click on [an activity line](#the-feed) moves the feed's cursor there and gives the
+  feed the keys. A second click on it within 500 ms reveals the call's file, as `l` does.
+- A drag of the rule above the activity resizes it, as `<C-w>+` and `<C-w>-` do. The rule
+  brightens under the pointer.
+- The wheel scrolls the tree, the preview, inspect or the activity, whichever is under the
+  pointer, three rows a turn. Activity scrolled back stays there as new calls arrive,
+  until you scroll to its newest line again or close it.
+- A click on the footer's `?` opens the palette, and one on [its corner](#the-corner)
+  opens and closes the activity.
 
 ### The header
 
@@ -455,7 +462,8 @@ cover: the branch's whole name, how it stands, and the agent's last git command,
 The toggles leave when the pointer moves off the header, on any key, when the pane loses
 focus, and after 3 seconds without a mouse event, because a pointer that leaves the pane
 says nothing. They also work while a search prompt or a palette is open, and a click
-leaves it open. The mouse does nothing else there.
+leaves it open. The mouse does nothing else in the tree, the preview or the activity
+there.
 
 To select text in the pane, hold Shift while you drag in most terminals, or Option in
 iTerm2.

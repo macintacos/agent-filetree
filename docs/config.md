@@ -289,13 +289,15 @@ through OSC 52, so it needs a terminal that allows OSC 52 clipboard writes.
 With the mouse, a click on a tree row moves the cursor there, a Ctrl-click marks or
 unmarks the row, and a Shift-click extends the range to it, though the terminal may keep
 Shift-click for its own selection. A second click on the same row within 500 ms opens it,
-as `l` does. The wheel scrolls the tree, the preview or inspect, whichever is under the
-pointer, three rows a turn. The pointer on [the header](keys.md#the-header), the
-companion's top row, shows the tree's toggles there: a click on one runs its key's action,
-and resting the pointer on one shows what a click does and its key. The toggles also work
-while a search prompt or a palette is open, and a click leaves it open; the mouse does
-nothing else there. To select text in the pane anyway, hold Shift while dragging in most
-terminals, or Option in iTerm2.
+as `l` does. A click on an activity line moves the feed's cursor there, a second one
+reveals its file, and a drag of the rule above the lines resizes the feed. The wheel
+scrolls the tree, the preview, inspect or the feed, whichever is under the pointer, three
+rows a turn. The pointer on [the header](keys.md#the-header), the companion's top row,
+shows the tree's toggles there: a click on one runs its key's action, and resting the
+pointer on one shows what a click does and its key. The toggles also work while a search
+prompt or a palette is open, and a click leaves it open; the mouse does nothing else
+there. To select text in the pane anyway, hold Shift while dragging in most terminals, or
+Option in iTerm2.
 
 `a` sends the marked paths, or else the cursor row's, to the focused session, OpenCode or
 Claude Code, as context the agent sees on its next turn, and `gc` removes it. For Claude
