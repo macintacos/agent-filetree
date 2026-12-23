@@ -594,7 +594,7 @@ Add new entries at the top, dated.
   pager the other repository's config names.
 - **Settled since:** inspect is the page of a feed line, by "Look at a file: the row, the
   pane, the window", above. The one column and `outside the tree` still hold. The rule is
-  now the words `diff now`.
+  now the words `changes since the last commit`.
 
 ## 2026-12-21: Feed rails and labels
 
@@ -615,7 +615,7 @@ Add new entries at the top, dated.
   each made one call would share a lane if only the last line counted. A reason is the
   only thing on its line that says what went wrong, while the title rule also names each
   subagent's type where it fits.
-- **Settled since:** `╰` goes on the subagent's own last call, and a pane under 40 columns
+- **Settled since:** `╰` goes on the subagent's own last call, and a pane under 42 columns
   has one lane. See "Feed lines say what happened with a glyph, and trouble in words",
   above.
 

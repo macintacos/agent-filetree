@@ -2,7 +2,7 @@
 
 use std::ffi::OsStr;
 
-use super::printable;
+use super::{cells, printable};
 
 /// What names a shell command: its program's file name and its arguments, without the variables
 /// set before it and the redirects after it.
@@ -56,11 +56,11 @@ impl CommandName {
         self.0.join(" ")
     }
 
-    /// The whole name, then ever shorter ones, down to the program alone. Each drops whole words
-    /// from the end, and a flag goes with the value it lost.
-    pub fn forms(&self) -> Vec<String> {
+    /// Those that fit `room` cells of the whole name and ever shorter ones, down to the program
+    /// alone. Each drops whole words from the end, and a flag goes with the value it lost.
+    pub fn forms(&self, room: usize) -> Vec<String> {
         let words = &self.0;
-        let is_whole = |&end: &usize| {
+        let is_whole = |end: usize| {
             let kept = words[end - 1].as_str();
             end == 1
                 || words.get(end).is_none_or(|dropped| {
@@ -68,11 +68,24 @@ impl CommandName {
                 })
         };
 
-        (1..=words.len())
-            .rev()
-            .filter(is_whole)
-            .map(|end| words[..end].join(" "))
-            .collect()
+        let mut forms = Vec::new();
+        let mut form = String::new();
+        // From the program on, so a command of many words costs no more than those that fit.
+        for (end, word) in (1..).zip(words) {
+            if end > 1 {
+                form.push(' ');
+            }
+            form.push_str(word);
+            if cells(&form) > room {
+                break;
+            }
+            if is_whole(end) {
+                forms.push(form.clone());
+            }
+        }
+        forms.reverse();
+
+        forms
     }
 }
 
@@ -190,7 +203,7 @@ mod tests {
         let commands: Vec<String> = commands.iter().map(|&c| c.to_owned()).collect();
         CommandName::all(&commands)
             .iter()
-            .map(|name| name.forms().swap_remove(0))
+            .map(CommandName::whole)
             .collect()
     }
 
@@ -253,7 +266,21 @@ mod tests {
         ] {
             let name = &CommandName::all(&[command.to_owned()])[0];
 
-            assert_eq!(name.forms(), forms);
+            assert_eq!(name.forms(usize::MAX), forms);
+        }
+    }
+
+    #[test]
+    fn only_the_forms_that_fit_the_room_are_made() {
+        let name = &CommandName::all(&["cargo test -p orbit".to_owned()])[0];
+
+        for (room, forms) in [
+            (19, vec!["cargo test -p orbit", "cargo test", "cargo"]),
+            (18, vec!["cargo test", "cargo"]),
+            (5, vec!["cargo"]),
+            (4, vec![]),
+        ] {
+            assert_eq!(name.forms(room), forms, "{room}");
         }
     }
 

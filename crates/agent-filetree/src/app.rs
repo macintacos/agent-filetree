@@ -63,7 +63,7 @@ pub use marks::{MAX_MARKS, Marks};
 pub use menu::{MENU, MenuButton};
 pub use mouse::{Target, flow_for_mouse};
 pub use outside::FeedFilter;
-pub use page::{Body, PageRow, Part};
+pub use page::{Body, Gutter, PageRow, Part};
 pub use palette::PaletteSection;
 pub use peek::{PeekRow, Place};
 pub use preview::Region;
@@ -282,6 +282,29 @@ enum PaneFocus {
     Unfocused,
 }
 
+/// Where the keys go, to a row under a cursor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CursorState {
+    /// To the cursor.
+    Keys,
+    /// To the row's open menu.
+    MenuOpen,
+    /// To another region or pane.
+    Away,
+}
+
+impl CursorState {
+    /// What the row lies on: the fainter hover ground while the keys are away, so the cursor never
+    /// outshines the agent's work.
+    pub fn ground(self) -> Ground {
+        match self {
+            Self::Keys => Ground::Band,
+            Self::MenuOpen => Ground::Open,
+            Self::Away => Ground::Hover,
+        }
+    }
+}
+
 /// The focused session and the directory its relative paths resolve against.
 #[derive(Debug)]
 struct Focused {
@@ -293,7 +316,7 @@ impl App {
     pub fn new(mut tree: Tree, glyphs: GlyphSet, sections: Sections) -> Self {
         tree.set_name_filter(sections.tree.name_filter());
 
-        // The preview and inspect draw in one place, so their diffs share its width.
+        // A file's page and inspect's draw in one place, so their diffs share its width.
         let width = Arc::default();
         Self {
             rows: tree.visible_rows(),
@@ -478,39 +501,43 @@ impl App {
         self.colour_output = colour_output;
     }
 
-    /// What a cursor's row lies on: the band, or while the pane is known to be out of focus the
-    /// fainter hover ground, so the cursor never outshines the agent's work.
-    pub fn cursor_ground(&self) -> Ground {
+    /// The cursor of whatever has the pane's keys, which are away while the pane is known to be out
+    /// of focus.
+    fn cursor_state(&self) -> CursorState {
         match self.pane_focus {
-            PaneFocus::Unreported | PaneFocus::Focused => Ground::Band,
-            PaneFocus::Unfocused => Ground::Hover,
+            PaneFocus::Unreported | PaneFocus::Focused => CursorState::Keys,
+            PaneFocus::Unfocused => CursorState::Away,
         }
     }
 
-    /// What the tree cursor's row lies on: its own ground while its menu is open, else the fainter
-    /// one while the feed, the preview or a palette has the keys, unless a press is on it.
-    pub fn tree_cursor_ground(&self) -> Ground {
+    /// What the row of that cursor lies on.
+    pub fn cursor_ground(&self) -> Ground {
+        self.cursor_state().ground()
+    }
+
+    /// The tree's cursor, whose keys are away while the feed, the page or a palette has them,
+    /// unless a press is on its row.
+    pub fn tree_cursor_state(&self) -> CursorState {
         if self.menu.is_some() {
-            return Ground::Open;
+            return CursorState::MenuOpen;
         }
 
         let has_keys = !self.is_palette_shown()
             && !self.is_feed_active()
             && self.active_region() == Region::Tree;
         if has_keys || self.is_row_pressed() {
-            self.cursor_ground()
+            self.cursor_state()
         } else {
-            Ground::Hover
+            CursorState::Away
         }
     }
 
-    /// What the feed cursor's line lies on: the fainter ground while the page of its call has the
-    /// keys.
-    pub fn feed_cursor_ground(&self) -> Ground {
+    /// The feed's cursor, whose keys are away while the page of its call has them.
+    pub fn feed_cursor_state(&self) -> CursorState {
         if self.inspected().is_some() {
-            Ground::Hover
+            CursorState::Away
         } else {
-            self.cursor_ground()
+            self.cursor_state()
         }
     }
 
@@ -882,6 +909,8 @@ pub enum Notice {
     WroteOutside,
     /// There is no agent's pane to go to.
     NoAgentPane,
+    /// Rex did not open the editor's floating pane.
+    FloatFailed,
     /// `zi` has no folder to offer.
     NoRecentFolders,
     /// `go` has no file to offer.
@@ -943,9 +972,9 @@ pub enum Flow {
 pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
     match input {
         Event::Key(key) if key.kind == KeyEventKind::Press => {
-            let tip_flow = app.move_pointer(None);
+            let hint_flow = app.move_pointer(None);
             match clearing_notice(app, |app| flow_for_key(app, key, fs)) {
-                Flow::Continue => tip_flow,
+                Flow::Continue => hint_flow,
                 flow => flow,
             }
         }
@@ -958,6 +987,7 @@ pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
         Event::FocusGained => {
             app.focus_source = FocusSource::Terminal;
             app.request_colours();
+            app.unzoom_again();
             app.set_pane_focus(PaneFocus::Focused)
         }
         &Event::Resize(columns, _) => {
@@ -970,8 +1000,8 @@ pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
 }
 
 /// While the keys sheet is open, it takes the press; while the name search's prompt is open,
-/// the press edits it; while the `g/` palette, the jump picker or a row's menu is open, that takes it;
-/// otherwise it goes through the keymap to [`dispatch`].
+/// the press edits it; while the `g/` palette, the jump picker or a row's menu is open, that
+/// takes it; otherwise it goes through the keymap to [`dispatch`].
 fn flow_for_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     if app.is_help_open() {
         return help::type_key(app, key, fs);
@@ -1095,7 +1125,7 @@ pub fn flow_for_event(app: &mut App, event: AppEvent, fs: &impl Fs) -> Flow {
         }
         AppEvent::Previewed(done) => app.apply_preview(done),
         AppEvent::Found(found) => search::found(app, found, fs),
-        AppEvent::Grepped(grepped) => grep::grepped(app, grepped, fs),
+        AppEvent::Grepped(grepped) => grep::grepped(app, grepped),
         AppEvent::Changed(changes) => app.apply_changes(&changes, fs),
         AppEvent::Ranked(ranking) => jump::ranked(app, ranking),
         AppEvent::ParentExited | AppEvent::Terminated => Flow::Quit,
@@ -1156,6 +1186,12 @@ mod tests {
         (0..app.rows().len())
             .filter(|&row| app.marks().contains(&app.tree().path(app.rows()[row].id)))
             .collect()
+    }
+
+    /// Whether `folder`, relative to the root or absolute, is open in the tree.
+    pub(in crate::app) fn is_open(app: &App, folder: &str) -> bool {
+        let id = app.tree().find(&app.root().join(folder)).unwrap();
+        app.tree().node(id).is_expanded()
     }
 
     /// The path of the tree's cursor row, relative to the fixture's root.

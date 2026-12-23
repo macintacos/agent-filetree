@@ -59,7 +59,11 @@ impl<'a> Body<'a> {
     /// The columns its line numbers take on a page `width` columns wide, or would where a line says
     /// why it has none; 0 under [`PAGER_MIN_WIDTH`], where the footer says the number of the
     /// cursor's line alone, and in the diff of a file that is gone.
-    pub fn number_width(self, width: u16) -> usize {
+    fn number_width(self, width: u16) -> usize {
+        if width < PAGER_MIN_WIDTH {
+            return 0;
+        }
+
         let largest = match self {
             Self::Text(lines) => lines.len(),
             Self::Patch(lines) => {
@@ -78,28 +82,41 @@ impl<'a> Body<'a> {
             Self::Paged(_) | Self::Empty => return 0,
         };
 
-        if width < PAGER_MIN_WIDTH {
-            0
-        } else {
-            largest.to_string().len().max(MIN_NUMBER_WIDTH)
-        }
+        largest.to_string().len().max(MIN_NUMBER_WIDTH)
     }
 
-    /// The column its code starts at on a page `width` columns wide, past the numbers and signs.
-    pub fn code_x(self, width: u16) -> u16 {
-        let numbers = match self.number_width(width) {
+    /// What comes before its code on a page `width` columns wide. Looks at every line of a diff.
+    fn gutter(self, width: u16) -> Gutter {
+        let numbers = self.number_width(width);
+        let past_numbers = match numbers {
             0 => 0,
             columns => u16::try_from(columns + 1).unwrap_or(u16::MAX),
         };
-
-        match self {
-            Self::Text(_) if numbers > 0 => numbers,
+        let code_x = match self {
+            Self::Text(_) if numbers > 0 => past_numbers,
             Self::Text(_) | Self::Patch(_) | Self::Notice | Self::Loading => {
-                numbers.saturating_add(SIGN_WIDTH)
+                past_numbers.saturating_add(SIGN_WIDTH)
             }
             Self::Paged(_) | Self::Empty => 0,
-        }
+        };
+
+        Gutter { numbers, code_x }
     }
+
+    /// The column its code starts at on a page `width` columns wide, past the numbers and signs.
+    /// Looks at every line of a diff, so a frame takes a laid out page's from its [`Gutter`].
+    pub fn code_x(self, width: u16) -> u16 {
+        self.gutter(width).code_x
+    }
+}
+
+/// The columns before a page's code.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Gutter {
+    /// How many the line numbers take, 0 where there are none.
+    pub numbers: usize,
+    /// The column the code starts at, past the numbers and signs.
+    pub code_x: u16,
 }
 
 /// One row of a page.
@@ -160,12 +177,12 @@ struct Setting {
 }
 
 impl Setting {
-    /// For `body` on a page `width` columns wide, each line at its own indent.
-    fn of(body: Body<'_>, width: u16) -> Self {
+    /// For code after `gutter` on a page `width` columns wide, each line at its own indent.
+    fn of(gutter: Gutter, width: u16) -> Self {
         Self {
-            width: usize::from(width.saturating_sub(body.code_x(width))),
+            width: usize::from(width.saturating_sub(gutter.code_x)),
             is_narrow: width < PAGER_MIN_WIDTH,
-            is_numbered: body.number_width(width) > 0,
+            is_numbered: gutter.numbers > 0,
             depths: Depths::of_file(Unit::KEPT),
         }
     }
@@ -193,6 +210,7 @@ impl Rows {
     // ponytail: lays out all of the body at once, 35 ms for 1 MiB; lay out only what shows if
     // longer ones turn up.
     fn new(body: Body<'_>, shape: Shape) -> Self {
+        let gutter = body.gutter(shape.width);
         let mut rows = Self {
             rows: (0..shape.fields).map(PageRow::Field).collect(),
             changes: Vec::new(),
@@ -208,8 +226,8 @@ impl Rows {
         }
 
         match body {
-            Body::Text(lines) => rows.push_file(lines, Setting::of(body, shape.width)),
-            Body::Patch(lines) => rows.push_patch(lines, Setting::of(body, shape.width)),
+            Body::Text(lines) => rows.push_file(lines, Setting::of(gutter, shape.width)),
+            Body::Patch(lines) => rows.push_patch(lines, Setting::of(gutter, shape.width)),
             Body::Paged(lines) => {
                 for (index, text) in lines.iter().enumerate() {
                     rows.push_whole(Source {
@@ -439,6 +457,8 @@ pub(super) enum Landing {
 pub(super) struct Page {
     pub(super) view: View,
     rows: Rows,
+    /// What comes before the code in `rows`, kept because working it out reads a whole diff.
+    gutter: Gutter,
     /// What `rows` were laid out for; `None` once the content changed.
     laid_for: Option<Shape>,
     /// Where the cursor goes once the content is laid out; `None` keeps it on its line.
@@ -450,6 +470,7 @@ impl Page {
         Self {
             view: View::new(),
             rows: Rows::default(),
+            gutter: Gutter::default(),
             laid_for: None,
             landing: None,
         }
@@ -457,6 +478,10 @@ impl Page {
 
     pub(super) fn rows(&self) -> &[PageRow] {
         &self.rows.rows
+    }
+
+    pub(super) fn gutter(&self) -> Gutter {
+        self.gutter
     }
 
     /// The view and its row count, for the Move keys.
@@ -499,6 +524,7 @@ impl Page {
         let line = cursor.saturating_sub(self.view.offset());
 
         self.rows = Rows::new(body, shape);
+        self.gutter = body.gutter(shape.width);
         self.laid_for = Some(shape);
         let len = self.rows.rows.len();
         self.view.set_height(height, len);
@@ -625,14 +651,7 @@ mod tests {
     use agent_filetree::preview::{Highlighter, Patch};
 
     use super::*;
-
-    fn line(kind: LineKind, number: usize, text: &str) -> PatchLine {
-        PatchLine {
-            kind,
-            number: NonZeroUsize::new(number),
-            text: Line::raw(text.to_owned()),
-        }
-    }
+    use crate::test_fs::patch_line as line;
 
     /// Two changes of a file: one after two lines of context, the other a lone added line.
     fn patch() -> Vec<PatchLine> {

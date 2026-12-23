@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 /// is read at once.
 const AHEAD: Duration = Duration::from_secs(1);
 
-/// The longest wait for a poll, in shortest ones.
+/// The longest wait for a poll, as a multiple of the shortest.
 const LONGEST: u32 = 60;
 /// The same while the pane has the focus.
 const LONGEST_FOCUSED: u32 = 6;

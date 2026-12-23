@@ -1,6 +1,5 @@
-//! The preview: the start of the file under the tree cursor, read and highlighted (or
-//! decoded, when it is a picture), or the path's git diff, off the UI thread, and the
-//! `[preview]` config section.
+//! What a peek or a page shows: the start of a file, read and highlighted (or decoded, when it is
+//! a picture), or a path's git diff, off the UI thread, and the `[preview]` config section.
 
 mod ansi;
 mod diff;
@@ -33,7 +32,7 @@ pub const MAX_BYTES: usize = 1024 * 1024;
 /// this much on a line of code beside its numbers. A narrower one shows the companion's own.
 pub const PAGER_MIN_WIDTH: u16 = 60;
 
-/// `[preview]`: where the preview opens, and the order of a folder's diff.
+/// `[preview]`: where a page goes in a wide pane, and the order of a folder's diff.
 #[derive(Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Preview {
@@ -45,7 +44,7 @@ impl Section for Preview {
     const NAME: &'static str = "preview";
 }
 
-/// Where the preview opens; `Auto` picks by pane width.
+/// Where a page goes in a pane wide enough for it and the tree; `Auto` is `Beside`.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum PreviewPosition {

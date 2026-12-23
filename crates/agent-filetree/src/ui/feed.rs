@@ -19,7 +19,7 @@ use super::command::{CommandName, commit_subject};
 use super::lanes::{Lanes, Rail, most_lanes};
 use super::tree_view::{ShownName, format_age};
 use super::{cut_end, ground, printable, saturate};
-use crate::app::FeedFilter;
+use crate::app::{CursorState, FeedFilter};
 
 /// The widest age, such as `16m`.
 const AGE_WIDTH: usize = 3;
@@ -70,8 +70,7 @@ pub(super) struct FeedView<'a> {
     pub hovered: Option<usize>,
     /// Whether the pointer rests on the rule or holds it.
     pub is_rule_lit: bool,
-    /// What the cursor row draws on.
-    pub cursor_ground: Ground,
+    pub cursor_state: CursorState,
 }
 
 /// The rows of a feed drawn in `area` that hold its lines, under its rule.
@@ -212,8 +211,9 @@ impl FeedView<'_> {
             let rail = caller.map(|subagent| subagent.rail);
             let gutter = has_gutter.then(|| rails.gutter(index, rail, self.context.glyphs));
             let is_hovered = self.hovered == Some(index);
-            let ground = if self.cursor == Some(index) {
-                self.cursor_ground
+            let has_cursor = self.cursor == Some(index);
+            let ground = if has_cursor {
+                self.cursor_state.ground()
             } else if is_hovered {
                 Ground::Hover
             } else {
@@ -229,7 +229,7 @@ impl FeedView<'_> {
                     .filter(|subagent| !labelled.contains(&subagent.id))
                     .map(|subagent| subagent.agent_type.as_deref().unwrap_or(UNTYPED)),
                 is_outside: self.filter.marks(line),
-                stands_out: is_hovered || ground == Ground::Band,
+                stands_out: is_hovered || (has_cursor && self.cursor_state == CursorState::Keys),
             };
             let fitted = view.fit(usize::from(row.width));
             fitted.line.render(row, buf);
@@ -780,7 +780,7 @@ mod tests {
     use ratatui::style::{Color, Modifier, Style};
 
     use super::{CallText, FeedView, LineContext, Rail, Subagent, last_git_call, subagents};
-    use crate::app::{ActivitySection, FeedFilter};
+    use crate::app::{ActivitySection, CursorState, FeedFilter};
     use crate::test_fs::{self, ROOT};
     use crate::ui::tests::{row_text, van_helsing_shades};
 
@@ -878,7 +878,7 @@ mod tests {
             cursor: None,
             hovered: None,
             is_rule_lit: false,
-            cursor_ground: Ground::Band,
+            cursor_state: CursorState::Keys,
         }
     }
 
@@ -894,7 +894,7 @@ mod tests {
     fn the_name_under_the_pointer_or_the_focused_cursor_is_bright() {
         let store = folded(&every_call());
         let shades = van_helsing_shades();
-        let name_colour = |hovered, cursor, cursor_ground| {
+        let name_colour = |hovered, cursor, cursor_state| {
             let view = view(GlyphSet::Text, &store);
             let view = FeedView {
                 context: LineContext {
@@ -903,7 +903,7 @@ mod tests {
                 },
                 hovered,
                 cursor,
-                cursor_ground,
+                cursor_state,
                 ..view
             };
             // Under the rule, past the glyph and its blank.
@@ -915,13 +915,16 @@ mod tests {
         };
         let bright = Color::Rgb(0xf8, 0xf8, 0xf2);
 
-        assert_eq!(name_colour(Some(0), None, Ground::Band), bright);
-        assert_eq!(name_colour(None, Some(0), Ground::Band), bright);
+        assert_eq!(name_colour(Some(0), None, CursorState::Keys), bright);
+        assert_eq!(name_colour(None, Some(0), CursorState::Keys), bright);
         assert_eq!(
-            name_colour(None, Some(0), Ground::Hover),
+            name_colour(None, Some(0), CursorState::Away),
             grey_on(Ground::Hover)
         );
-        assert_eq!(name_colour(None, None, Ground::Band), shades.ink(Ink::Rest));
+        assert_eq!(
+            name_colour(None, None, CursorState::Keys),
+            shades.ink(Ink::Rest)
+        );
     }
 
     fn render(calls: &[Activity], width: u16, height: u16) -> Terminal<TestBackend> {
@@ -1328,7 +1331,7 @@ mod tests {
                     shades: van_helsing_shades(),
                     ..view.context
                 },
-                cursor_ground: Ground::Band,
+                cursor_state: CursorState::Keys,
                 ..view
             },
             (48, 3),

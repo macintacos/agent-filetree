@@ -13,7 +13,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Clear;
 
-use super::{cut_end, feed, ground, printable, root_name, saturate, toggles};
+use super::{cells, cut_end, feed, ground, printable, root_name, saturate, toggles};
 use crate::app::{App, Target, Toggle};
 
 /// The fewest cells of a cut branch's name worth showing.
@@ -235,10 +235,6 @@ fn covered(app: &App, width: usize, now: SystemTime) -> Line<'static> {
     }
 
     line
-}
-
-fn cells(text: &str) -> usize {
-    Span::raw(text).width()
 }
 
 #[cfg(test)]

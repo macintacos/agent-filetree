@@ -30,7 +30,8 @@ many features touch are where rebases conflict.
 
 - **Register keys and config in the feature's own module.** Each feature adds its own key
   bindings and its own config section where the feature lives, rather than editing a
-  central table.
+  central table. The one exception is the keys sheet, whose order is curated: a new action
+  also takes a row in `SHEET` in `crates/agent-filetree/src/app/help.rs`.
 - **Append to `docs/ARCHITECTURE.md`; don't rewrite it.** Keep each edit small: add or
   extend your component's section, and leave the other sections as they are.
 

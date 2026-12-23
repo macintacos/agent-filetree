@@ -1,12 +1,13 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use agent_filetree::commits::run_git;
 use agent_filetree::git_status::{
-    GitRead, GitReader, Head, LineCounts, MAX_COUNTED_FILES, Repo, read,
+    Attention, GitRead, GitReader, Head, LineCounts, MAX_COUNTED_FILES, Repo, read,
 };
 use agent_filetree::tree::GitStatus;
 
@@ -387,6 +388,40 @@ fn the_poll_reads_again_without_a_request() {
 
     let read = reads.recv_timeout(Duration::from_secs(1)).unwrap();
     assert_eq!(status_of(&read, "README.md"), Some(GitStatus::Modified));
+}
+
+/// Answers as git does in a repo with nothing changed, until `dir` holds a file `broken`; then
+/// each `git status` fails and adds a byte to that file.
+fn breakable_git(dir: &Path, args: &[&str]) -> anyhow::Result<Vec<u8>> {
+    if args.contains(&"rev-parse") {
+        return Ok(b"\n".to_vec());
+    }
+    if let Ok(mut broken) = fs::OpenOptions::new().append(true).open(dir.join("broken")) {
+        broken.write_all(b"x")?;
+        anyhow::bail!("broken");
+    }
+
+    Ok(Vec::new())
+}
+
+#[test]
+fn polls_that_keep_failing_come_less_often() {
+    let dir = tempfile::tempdir().unwrap();
+    let poll = Duration::from_millis(10);
+    let (mut reader, reads) = GitReader::spawn(poll, breakable_git, Instant::now);
+    reader.attend(Attention {
+        is_focused: false,
+        is_watched: true,
+    });
+    reader.submit(dir.path().to_path_buf());
+    reads.recv_timeout(Duration::from_secs(20)).unwrap();
+
+    fs::write(dir.path().join("broken"), "").unwrap();
+
+    assert!(reads.recv_timeout(Duration::from_secs(1)).is_err());
+    let failed = fs::read(dir.path().join("broken")).unwrap().len();
+    // Waits of 10, 20, 40, … ms fit 7 polls in a second; steady ones fit up to 100.
+    assert!((1..=8).contains(&failed), "{failed}");
 }
 
 #[test]

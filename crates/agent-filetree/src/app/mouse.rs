@@ -194,8 +194,8 @@ impl Mouse {
 
 /// The longest gap between two clicks on one row that pairs them.
 pub(super) const DOUBLE_CLICK: Duration = Duration::from_millis(500);
-/// How long after the rows or the feed's lines moved under the pointer a press still goes to the one that was there:
-/// too short a time to have seen the change and aimed again.
+/// How long after the rows or the feed's lines moved under the pointer a press still goes to the
+/// one that was there: too short a time to have seen the change and aimed again.
 const SHIFT_GRACE: Duration = Duration::from_millis(200);
 /// How many rows one turn of the wheel scrolls.
 const WHEEL_ROWS: usize = 3;
@@ -205,11 +205,11 @@ const HOVER_FOR: Duration = Duration::from_secs(3);
 
 /// A move, with or without a button held, hovers the target under the pointer; a drag from a tree
 /// row marks the rows it crosses, and one from the feed's rule moves it. A left press lights its
-/// target, and releasing it over the same cells clicks it. The wheel scrolls the open palette's list, or else the region under the
-/// pointer. A right press opens the menu for its row. A click, a drag or the menu on the tree, and a
-/// click on the feed, close the search prompt and keep its query. Anything else, and everything on
-/// the header, the tree and the feed while a palette is open, is ignored. A press or a wheel turn also clears
-/// the notice.
+/// target, and releasing it over the same cells clicks it. The wheel scrolls the open palette's
+/// list, or else the region under the pointer. A right press opens the menu for its row. A click, a
+/// drag or the menu on the tree, and a click on the feed, close the search prompt and keep its
+/// query. Anything else, and everything on the header, the tree and the feed while a palette is
+/// open, is ignored. A press or a wheel turn also clears the notice.
 pub fn flow_for_mouse(app: &mut App, event: MouseEvent, fs: &impl Fs, now: SystemTime) -> Flow {
     let at = app.mouse.text_cell(Position::new(event.column, event.row));
     app.mouse.moved_at = Some(now);
@@ -894,8 +894,8 @@ impl App {
         click
     }
 
-    /// Moves the hover to `at`, and the feed's rule when the pointer holds it, or marks the rows from
-    /// the pressed one to the one there.
+    /// Moves the hover to `at`, and the feed's rule when the pointer holds it, or marks the rows
+    /// from the pressed one to the one there.
     fn drag(&mut self, at: Position) -> Flow {
         let pointer_flow = self.move_pointer(Some(at));
         if let Some(flow) = self.drag_feed_rule(at.y) {
@@ -1001,13 +1001,15 @@ pub(crate) mod tests {
 
     use agent_filetree::rex::Request;
     use agent_filetree::watch::Changes;
+    use agent_filetree_core::{Activity, WriteKind};
     use crossterm::event::Event;
 
     use super::*;
     use agent_filetree::tree::{SortOrder, Tree};
 
     use crate::app::preview::tests::{done, launched_edit};
-    use crate::app::tests::{app, app_with_tree, feed, marked, relative_cursor_path};
+    use crate::app::shimmer::tests::{ended_edit_of, touch};
+    use crate::app::tests::{app, app_with_tree, feed, is_open, marked, relative_cursor_path};
     use crate::app::{AppEvent, Notice, flow_for_event, flow_for_input};
     use crate::test_fs;
 
@@ -1070,12 +1072,7 @@ pub(crate) mod tests {
         unreachable!("the release returns")
     }
 
-    fn is_open(app: &App, folder: &str) -> bool {
-        let id = app.tree().find(Path::new(folder)).unwrap();
-        app.tree().node(id).is_expanded()
-    }
-
-    /// The fixture app, five tree rows tall, drawn at `TREE` with no preview.
+    /// The fixture app, five tree rows tall, drawn at `TREE` with no page.
     pub(in crate::app) fn mouse_app() -> App {
         let mut app = app();
         app.set_viewport(5);
@@ -1083,7 +1080,7 @@ pub(crate) mod tests {
         app
     }
 
-    /// An app over `fs`'s `/w`, five tree rows tall, drawn at `TREE` with no preview.
+    /// An app over `fs`'s `/w`, five tree rows tall, drawn at `TREE` with no page.
     fn flat_mouse_app(fs: &test_fs::MemFs) -> App {
         let mut app = app_with_tree(Tree::new(Path::new("/w"), SortOrder::default(), fs).unwrap());
         app.set_viewport(5);
@@ -1201,6 +1198,27 @@ pub(crate) mod tests {
         assert_eq!(marked(&app), [1, 2]);
         assert_eq!(app.cursor(), 2);
         assert!(is_open(&app, "crates"));
+    }
+
+    #[test]
+    fn a_drag_from_a_deleted_files_row_unmarks_the_rows_it_goes_back_over() {
+        let mut app = mouse_app();
+        let deleted = Activity {
+            write_kind: Some(WriteKind::Deleted),
+            ..ended_edit_of("gone.rs", test_fs::NOW_MS)
+        };
+        touch(&mut app, deleted);
+        app.advance(test_fs::now(), &test_fs::fixture_fs());
+        draw_rows(&mut app);
+        let gone = app.cursor();
+        assert_eq!(relative_cursor_path(&app), Path::new("gone.rs"));
+
+        send(&mut app, PRESS, (NAME, 5), 0);
+        send(&mut app, DRAG, (NAME, 2), 10);
+        assert_eq!(marked(&app), [gone - 3, gone - 2, gone - 1, gone]);
+        send(&mut app, DRAG, (NAME, 4), 20);
+
+        assert_eq!(marked(&app), [gone - 1, gone]);
     }
 
     #[test]

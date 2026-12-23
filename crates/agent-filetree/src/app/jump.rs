@@ -1,6 +1,6 @@
 //! The jump picker, which typing filters: recent folders under `zi` or files edited outside the
 //! project under `go`, whose pick re-roots the tree, or lines the agent's replies named under
-//! `gr`, whose pick opens the preview there.
+//! `gr`, whose pick opens the file's page there.
 
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
@@ -800,7 +800,7 @@ mod tests {
 
     const LIB: &str = "/work/agent-filetree/crates/core/lib.rs";
 
-    /// The file the preview shows and the line it was opened at.
+    /// The file the page shows and the line it was opened at.
     fn previewed(app: &App) -> Option<(&Path, usize)> {
         let path = app.preview_path()?;
         Some((path, app.preview_line(path)?.get()))

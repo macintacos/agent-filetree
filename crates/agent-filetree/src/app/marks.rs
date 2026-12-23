@@ -31,7 +31,7 @@ const EXTEND_UP: Action = Action {
 pub(super) const CLEAR_MARKS: Action = Action {
     name: "clear_marks",
     default_keys: &["<Esc>"],
-    description: "clear the marks, or end the search",
+    description: "clear the marks, end the search, or close the file",
 };
 /// The key actions this module performs.
 pub(super) const ACTIONS: &[&Action] =
@@ -190,11 +190,7 @@ impl App {
         };
         let row = row.min(last_row);
 
-        let anchor_row = self
-            .marks
-            .anchor()
-            .and_then(|anchor| self.tree.find(anchor))
-            .and_then(|id| self.rows.iter().position(|r| r.id == id));
+        let anchor_row = self.marks.anchor().and_then(|anchor| self.row_of(anchor));
         let anchor_row = if let Some(anchor_row) = anchor_row {
             anchor_row
         } else {

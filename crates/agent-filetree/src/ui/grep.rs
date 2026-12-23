@@ -25,8 +25,8 @@ pub(super) fn hit_rows(app: &App, list_area: Rect) -> usize {
 }
 
 /// The `g/` palette: the query, then the lines that `list_area` fits from the list's offset on, the
-/// last one blank in place of a heading whose hits don't show. No line is the cursor's while the query has the keys, so a marked one always means `<CR>` acts on
-/// it.
+/// last one blank in place of a heading whose hits don't show. No line is the cursor's while the
+/// query has the keys, so a marked one always means `<CR>` acts on it.
 pub(super) fn palette(app: &App, list_area: Rect) -> Palette<'_> {
     let grep = app.grep();
     let rows = hit_rows(app, list_area);

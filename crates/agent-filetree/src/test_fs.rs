@@ -3,12 +3,15 @@
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use agent_filetree::follow::{Followed, SessionIds, Target};
+use agent_filetree::preview::{LineKind, PatchLine};
 use agent_filetree::tree::{DirEntry, EntryKind, Fs, GitStatus, ScanDone, SortOrder, Totals, Tree};
 use agent_filetree_core::{Activity, Agent, Kind, Phase};
+use ratatui::text::Line;
 
 use crate::app::Sections;
 
@@ -149,6 +152,25 @@ pub fn activity(call_id: &str, kind: Kind, phase: Phase) -> Activity {
         error: None,
         truncated: None,
         at: 0,
+    }
+}
+
+/// An edit of `Cargo.lock` that a guard denied at [`NOW_MS`].
+pub fn denied_lock() -> Activity {
+    Activity {
+        paths: vec![Path::new(ROOT).join("Cargo.lock")],
+        reason: Some("Cargo.lock is guarded".into()),
+        at: NOW_MS,
+        ..activity("denied", Kind::Write, Phase::Denied)
+    }
+}
+
+/// A line of a diff, `number` 0 for one that has none.
+pub fn patch_line(kind: LineKind, number: usize, text: &str) -> PatchLine {
+    PatchLine {
+        kind,
+        number: NonZeroUsize::new(number),
+        text: Line::from(text.to_owned()),
     }
 }
 

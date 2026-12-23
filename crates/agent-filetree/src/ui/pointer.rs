@@ -44,8 +44,6 @@ pub(super) fn line(app: &App, room: usize, now: SystemTime) -> Option<Line<'stat
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use agent_filetree::follow::Followed;
     use agent_filetree::theme::GlyphSet;
     use agent_filetree_core::{Activity, Kind, Phase};
@@ -129,12 +127,6 @@ mod tests {
 
     #[test]
     fn a_denied_edit_or_a_failure_has_the_corner_before_the_agents_file() {
-        let denied = Activity {
-            paths: vec![Path::new(test_fs::ROOT).join("Cargo.lock")],
-            reason: Some("Cargo.lock is guarded".into()),
-            at: test_fs::NOW_MS,
-            ..test_fs::activity("denied", Kind::Write, Phase::Denied)
-        };
         let failed = Activity {
             commands: vec!["cargo test".into()],
             error: Some("exit code 101".into()),
@@ -142,7 +134,7 @@ mod tests {
             ..test_fs::activity("failed", Kind::Shell, Phase::Failed)
         };
         for (trouble, expected) in [
-            (denied, "?          Cargo.lock - guarded  !"),
+            (test_fs::denied_lock(), "?          Cargo.lock - guarded  !"),
             (failed, "?         cargo test - exit 101  x"),
         ] {
             let mut app = working_below("README.md", GlyphSet::Text);

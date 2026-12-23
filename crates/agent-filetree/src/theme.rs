@@ -198,7 +198,7 @@ pub struct Glyphs {
     /// The generic file icon, and the fallback for unknown file types.
     pub file: &'static str,
     pub symlink: &'static str,
-    /// Sits between a symlink's name and its link text, and between two sort orders in a tip.
+    /// Sits between a symlink's name and its link text, and between two sort orders in a hint.
     pub link_arrow: &'static str,
     /// Marks an instruction file the agent loads.
     pub instruction: &'static str,
@@ -706,14 +706,15 @@ impl TerminalColours {
 }
 
 /// What a row lies on.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum Ground {
     /// The terminal's own background.
     #[default]
     Plain,
-    /// The row under the pointer, and the cursor's row while the pane is out of focus.
+    /// The row under the pointer, a marked row, a peek, and the cursor's row while the keys go to
+    /// another region or pane.
     Hover,
-    /// The cursor's row while the pane has the focus.
+    /// The row of the cursor that has the keys.
     Band,
     /// A row with its menu open.
     Open,
@@ -727,11 +728,12 @@ pub enum Ground {
     Removed,
 }
 
-/// How far each step of [`Ground::layers`] lies from a dark background toward the text colour, in
-/// percent.
-const STEPS_ON_DARK: [u16; 6] = [0, 7, 7, 10, 14, 24];
+/// How far each of [`Ground::STEPS`] lies from a dark background toward the text colour, in
+/// percent. An open row and a hovered one are alike on purpose, so [`Shades::layers_of`] answers
+/// `Open` for both.
+const STEPS_ON_DARK: [u16; Ground::STEPS.len()] = [0, 7, 7, 10, 14, 24];
 /// As [`STEPS_ON_DARK`], from a light background, where the same steps make a menu a heavy block.
-const STEPS_ON_LIGHT: [u16; 6] = [0, 5, 7, 10, 12, 21];
+const STEPS_ON_LIGHT: [u16; Ground::STEPS.len()] = [0, 5, 7, 10, 12, 21];
 
 /// The slots that tint no line, an added one and a removed one.
 const TINTS: [Option<usize>; 3] = [None, Some(2), Some(1)];
@@ -752,18 +754,27 @@ impl Ground {
         Self::Removed,
     ];
 
-    /// Its places in the steps, such as [`STEPS_ON_DARK`], and in [`TINTS`].
-    const fn layers(self) -> (usize, usize) {
-        match self {
-            Self::Plain => (0, 0),
-            Self::Open => (1, 0),
-            Self::Hover => (2, 0),
-            Self::Band => (3, 0),
-            Self::Menu => (4, 0),
-            Self::Picked => (5, 0),
-            Self::Added => (0, 1),
-            Self::Removed => (0, 2),
-        }
+    /// The steps from the terminal's background toward its text colour, lowest first.
+    const STEPS: [Self; 6] = [
+        Self::Plain,
+        Self::Open,
+        Self::Hover,
+        Self::Band,
+        Self::Menu,
+        Self::Picked,
+    ];
+
+    /// Its places in [`Ground::STEPS`] and in [`TINTS`], each 0 where it has none.
+    #[must_use]
+    pub fn layers(self) -> (usize, usize) {
+        let step = Self::STEPS.iter().position(|&step| step == self);
+        let tint = match self {
+            Self::Added => 1,
+            Self::Removed => 2,
+            _ => 0,
+        };
+
+        (step.unwrap_or(0), tint)
     }
 }
 
@@ -866,17 +877,12 @@ impl Shades {
             })
         };
 
-        [
-            Ground::Plain,
-            Ground::Hover,
-            Ground::Band,
-            Ground::Open,
-            Ground::Menu,
-            Ground::Picked,
-        ]
-        .into_iter()
-        .flat_map(|step| [Ground::Plain, Ground::Added, Ground::Removed].map(|tint| (step, tint)))
-        .find(shows)
+        Ground::STEPS
+            .into_iter()
+            .flat_map(|step| {
+                [Ground::Plain, Ground::Added, Ground::Removed].map(|tint| (step, tint))
+            })
+            .find(shows)
     }
 
     /// What `ground` draws in over `under`. `None` while the terminal's colours are unknown.
@@ -1092,7 +1098,7 @@ pub const WORKING: Color = Color::Cyan;
 const CASCADE_STEP: Duration = Duration::from_millis(120);
 
 /// How long after the first row of one commit the last starts to shimmer, at most.
-const CASCADE_SPREAD: Duration = Duration::from_millis(1_200);
+pub const CASCADE_SPREAD: Duration = Duration::from_millis(1_200);
 
 /// How long after the row above it each of `rows` rows starts to shimmer when one commit lights
 /// them all.
@@ -1501,7 +1507,7 @@ mod tests {
         [red, green, blue]
     }
 
-    fn van_helsing() -> TerminalColours {
+    pub(super) fn van_helsing() -> TerminalColours {
         TerminalColours {
             foreground: rgb(0xf8_f8f2),
             background: rgb(0x0b_0d0f),

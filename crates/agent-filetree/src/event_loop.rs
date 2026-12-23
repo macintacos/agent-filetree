@@ -69,7 +69,7 @@ pub struct Workers {
 
 impl Workers {
     /// Queues what `app` asked for since the last call: the tree's new scans, the file or diff
-    /// the preview or inspect waits on, the name search's new walk, the content search's job
+    /// a peek or a page waits on, the name search's new walk, the content search's job
     /// and the recent-folder work, points the watcher at the folders whose listings show, and
     /// queues the launch, the context send or clear, the paste and the Rex requests a key asked
     /// for, and tells the context sinks which session shows.
@@ -234,7 +234,7 @@ pub async fn run(
             Some(event) = events.recv() => {
                 log_event(&event);
                 if let AppEvent::Changed(changes) = &event {
-                    workers.watcher.rewatch(&changes.folders());
+                    workers.watcher.rewatch(changes);
                 }
                 flow_for_event(app, event, &RealFs)
             }

@@ -115,18 +115,18 @@ _Avoid_: External edit, outside change (Outside change is already a term)
 to its last, or on to the newest line while the subagent looks active, labelled once with
 the subagent's type. _Avoid_: Thread, track
 
-**Lane**: One of up to three places side by side in the feed's gutter, between the age and
-the call, where a rail is drawn. Rails share the third when more subagents work at once.
+**Lane**: One of up to three places side by side in the feed's gutter, at the left of the
+line, where a rail is drawn. Rails share the third when more subagents work at once.
 _Avoid_: Column, swimlane
 
 **Slot**: One of the terminal's 16 ANSI colours, numbered 0 to 15. Views name a slot
 rather than a hex value, and `[theme.palette]` can override it. _Avoid_: Palette (Palette
 is already a term), palette index
 
-**Cursor band**: The background a cursor row and the header's hovered toggle draw on, a
-tenth of the way from the terminal's background to its text colour, worked out from the
-colours the terminal last reported. Without them both draw in reverse video. _Avoid_:
-Highlight, selection, cursor bar
+**Cursor band**: The background a cursor row and a pressed control draw on, a tenth of the
+way from the terminal's background to its text colour, worked out from the colours the
+terminal last reported. Without them both draw in reverse video. _Avoid_: Highlight,
+selection, cursor bar
 
 **Inspect**: The page of the call under the feed's cursor: its details, then the current
 git diff of its first file or folder. _Avoid_: Details pane (Pane is already a term),
@@ -139,6 +139,9 @@ and one is open at a time. _Avoid_: Preview, tooltip, expansion
 **Page**: The view that gives one file, or one call of the feed, everything but the
 footer, or from 100 columns a frame beside the tree. It has its own header and holds the
 keys. _Avoid_: Preview, viewer, detail view
+
+**Look**: The page across the whole Rex window, beside the tree at its own width, until it
+is dismissed. _Avoid_: Zoom, full screen, Quick Look (a macOS launch)
 
 **Trail**: The calls the agent made on one file, oldest first, each as a glyph and an age,
 on the first row of its peek and in its page's header. _Avoid_: History, log
@@ -218,7 +221,7 @@ _Avoid_: Record, recents
 **Context**: The paths `a` sent to the focused session: the marked paths, or else the
 cursor row's. For OpenCode, the instructions entry under the key `agent-filetree`; for
 Claude Code, the Context file the plugin's mod adds to each turn's system prompt. The
-agent sees it from its next turn, and `A` removes it. _Avoid_: Attachment, selection
+agent sees it from its next turn, and `gc` removes it. _Avoid_: Attachment, selection
 
 **Context file**: The file holding a Claude Code session's Context and the companion's
 pid, at `<state>/agent-filetree/claude/<session_id>.context`; the companion writes it and
@@ -252,6 +255,6 @@ search's hits, and the jump picker lists recent folders under `zi`, the files of
 writes under `go`, or References under `gr`. _Avoid_: Help overlay, cheat sheet, help
 screen
 
-**Launch**: Opening the node under the cursor outside the companion: in the editor or a
-shell in a Rex split below it, with the default app, or in Quick Look. _Avoid_: Open (the
-`l` key action), external open
+**Launch**: Opening the node under the cursor outside the companion: in the editor, in a
+pane floating over the window, in a shell in a Rex split below it, with the default app,
+or in Quick Look. _Avoid_: Open (the `l` key action), external open

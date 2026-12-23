@@ -51,6 +51,9 @@ and draws each frame.
   `App::note_agent_directory` canonicalizes a call's directory when it differs from the
   last one, up to once per call of a history that loads. The `ponytail:` note on `record`
   names the move into `follow::forward`'s `spawn_blocking` if it ever stalls the UI.
+- **Naming the main checkout may run on the loop.** `main_checkout` in `app/git.rs` reads
+  the root's `.git` file and a `commondir` file when the first read of git after a re-root
+  arrives. Both are small.
 - **Always restore the terminal.** Every exit path, including errors and panics, calls
   `ratatui::try_restore()` so the user's shell gets its normal mode back. Never
   `restore()`, which panics once the pane is gone.

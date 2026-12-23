@@ -149,7 +149,7 @@ fn a_folder_made_again_is_still_watched_after_a_rewatch() {
     fs::create_dir(&sub).unwrap();
     let (mut watcher, changes) = watching(Backend::Native, &root, &[&sub]);
 
-    let mut named = BTreeSet::new();
+    let mut last = Changes::default();
     let remade = repeat_until(
         &changes,
         |_| {
@@ -157,12 +157,12 @@ fn a_folder_made_again_is_still_watched_after_a_rewatch() {
             fs::create_dir(&sub).unwrap();
         },
         |batch| {
-            named = batch.folders();
+            last = batch.clone();
             batch.folders().contains(&root)
         },
     );
     assert!(remade, "remake");
-    watcher.rewatch(&named);
+    watcher.rewatch(&last);
     while changes.recv_timeout(WINDOW * 2).is_ok() {}
 
     let written = repeat_until(
@@ -311,6 +311,32 @@ fn moving_a_branch_with_no_file_changed_asks_for_git() {
             "{}",
             root.display()
         );
+    }
+}
+
+#[test]
+fn a_new_config_or_exclude_asks_for_git_in_every_work_tree() {
+    let (_dir, holder) = canonical_tempdir();
+    let main = holder.join("root");
+    fs::create_dir(&main).unwrap();
+    two_commits(&main);
+    let linked = add_worktree(&main, &holder);
+
+    for root in [&main, &linked] {
+        let (_watcher, changes) = watching(Backend::Native, root, &[]);
+        for file in ["config", "info/exclude"] {
+            let path = main.join(".git").join(file);
+            let text = fs::read_to_string(&path).unwrap();
+
+            let asks = repeat_until(
+                &changes,
+                |attempt| fs::write(&path, format!("{text}# {attempt}\n")).unwrap(),
+                |batch| batch.git,
+            );
+
+            assert!(asks, "{file} in {}", root.display());
+            while changes.recv_timeout(WINDOW * 2).is_ok() {}
+        }
     }
 }
 

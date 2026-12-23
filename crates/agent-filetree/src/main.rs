@@ -14,6 +14,7 @@ use std::fs;
 use std::io::{self, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{ExitCode, Stdio};
+use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant, SystemTime};
 
 use agent_filetree::config::{self, Config};
@@ -335,7 +336,7 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, stores: Stores) -> anyhow
         .enable_all()
         .build()
         .context("building the async runtime")?;
-    let _runtime_guard = runtime.enter();
+    let runtime_guard = runtime.enter();
 
     // Before ratatui::try_init: no signal meets a raw terminal without a handler, and a failure here exits before the terminal changes.
     let (events_tx, mut events) = mpsc::channel(64);
@@ -380,8 +381,8 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, stores: Stores) -> anyhow
     let git = spawn_git_reader(&mut producers, events_tx.clone());
     let own_block = OwnBlock::new(env::var_os("REX_BLOCK"));
     let agent_pane = AgentPane::new(cli.pane.clone(), own_block.as_ref());
-    // Lives until run_tui returns, after the terminal is restored; dropping it stops each
-    // worker, which ends its forwarder.
+    // Lives until the terminal is restored; dropping it stops each worker, which ends its
+    // forwarder.
     let mut workers = event_loop::Workers {
         scanner,
         previewer,
@@ -435,21 +436,42 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, stores: Stores) -> anyhow
     ));
 
     restore_terminal(terminal, corners);
-    hand_back_rex(app, &workers, cli.pane.as_deref());
+    hand_back_rex(app, &workers);
+
+    // Dropping the runtime would wait for its blocking tasks, which end with the workers and the
+    // events they send.
+    drop((events, producers, runtime_guard));
+    let deadline = Instant::now() + rex::CALL_LIMIT;
+    stop_workers(workers, deadline);
+    runtime.shutdown_timeout(deadline.saturating_duration_since(Instant::now()));
 
     result
 }
 
-/// Puts back the layout an open look changed, then, after a quit the user asked for, the focus to
-/// `pane`, the one the companion was opened from.
-fn hand_back_rex(app: &mut App, workers: &event_loop::Workers, pane: Option<&str>) {
+/// Puts back the layout an open look changed, then, after a quit the user asked for, gives the
+/// focus to the pane the companion was opened from. `workers` does both in that order once it
+/// is dropped, at the latest.
+fn hand_back_rex(app: &mut App, workers: &event_loop::Workers) {
     app.close_look();
     workers.submit_rex(app);
 
-    if app.quit_by_user()
-        && let Some(pane) = pane
-    {
-        workers.launcher.focus(pane);
+    if app.quit_by_user() {
+        workers.rex.submit(rex::Request::GoToAgent);
+    }
+}
+
+/// Drops `workers`, which finishes their queued calls of `rex`, and waits for that until
+/// `deadline`: a stuck Rex server would take its limit for each call.
+fn stop_workers(workers: event_loop::Workers, deadline: Instant) {
+    let (stopped, is_stopped) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        drop(workers);
+        drop(stopped);
+    });
+
+    let left = deadline.saturating_duration_since(Instant::now());
+    if is_stopped.recv_timeout(left) == Err(RecvTimeoutError::Timeout) {
+        tracing::warn!("exiting with calls of rex unfinished");
     }
 }
 

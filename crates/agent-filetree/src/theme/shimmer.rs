@@ -122,6 +122,16 @@ fn pass(width: u16) -> f32 {
     (f32::from(width) + 2.0 * REACH) / SPEED
 }
 
+/// The most cells a file's name can take, which is no more than its bytes: macOS allows 255 UTF-16
+/// units, of up to three bytes each.
+const LONGEST_NAME: u16 = 255 * 3;
+
+/// The longest a shimmer can outlast its call, on a row its light reaches at once.
+#[must_use]
+pub fn longest_light() -> Duration {
+    Duration::from_secs_f32(pass(ICON_WIDTH + LONGEST_NAME) + FADE + SETTLE)
+}
+
 /// How cell `cell` of an icon and name `width` cells wide looks `age` after its edit was denied.
 #[must_use]
 pub fn flash(age: Duration, cell: u16, width: u16) -> Look {
@@ -278,7 +288,6 @@ fn rgb(colour: Color, reset: Rgb) -> Rgb {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::theme::TerminalColours;
 
     /// The icon and name of `src`, of `session.rs`, and of a name that fills a narrow pane.
     const WIDTHS: [u16; 3] = [5, 12, 32];
@@ -339,6 +348,16 @@ mod tests {
                 assert!(most > 0.95, "{most} on cell {cell} of {width}");
             }
         }
+    }
+
+    #[test]
+    fn no_light_outlasts_its_call_by_more_than_the_longest() {
+        for ran in [Duration::ZERO, ms(5_000), LONG] {
+            assert!(!shimmer(ran + longest_light(), ran).is_lit(ICON_WIDTH + LONGEST_NAME));
+        }
+
+        let nearly = longest_light().mul_f32(0.98);
+        assert!(shimmer(nearly, Duration::ZERO).is_lit(ICON_WIDTH + LONGEST_NAME));
     }
 
     #[test]
@@ -444,20 +463,7 @@ mod tests {
 
     /// The shades on Van Helsing, a dark theme of pale colours.
     fn van_helsing() -> Shades {
-        let mut slots = [[0; 3]; 16];
-        slots[1..7].copy_from_slice(&[
-            [0xff, 0x95, 0x80],
-            [0x8a, 0xff, 0x80],
-            [0xff, 0xff, 0x80],
-            [0x95, 0x80, 0xff],
-            [0xff, 0x80, 0xbf],
-            [0x80, 0xff, 0xea],
-        ]);
-        Shades::new(&TerminalColours {
-            foreground: [0xf8, 0xf8, 0xf2],
-            background: [0x0b, 0x0d, 0x0f],
-            slots,
-        })
+        Shades::new(&crate::theme::tests::van_helsing())
     }
 
     const FULL: Look = Look {

@@ -650,8 +650,9 @@ impl Tree {
     }
 
     /// Orders two paths as their rows would show once revealed, exactly once every folder
-    /// above both is listed. Below a folder not listed yet, names decide; a path its
-    /// listed folder lacks sorts after that folder's rows. Paths take the forms
+    /// above both is listed. Below a folder not listed yet, a name its path goes on past is
+    /// a folder and comes first, then names decide; a path its listed folder lacks sorts
+    /// after that folder's rows. Paths take the forms
     /// [`Tree::find`] takes; a path outside the root sorts after every path under it.
     #[must_use]
     pub fn row_order(&self, a: &Path, b: &Path) -> Ordering {
@@ -662,10 +663,10 @@ impl Tree {
     }
 
     /// An ancestor comes first; at the first differing name, listed names in their
-    /// folder's order, then unlisted names by name.
+    /// folder's order, then unlisted ones, folders first, by name.
     fn order_components(&self, a: &[&OsStr], b: &[&OsStr]) -> Ordering {
         let mut dir = Some(ROOT);
-        for (x, y) in a.iter().zip(b) {
+        for (depth, (x, y)) in a.iter().zip(b).enumerate() {
             if x != y {
                 let position = |name: &OsStr| {
                     self.children(dir?)
@@ -676,7 +677,12 @@ impl Tree {
                     (Some(i), Some(j)) => i.cmp(&j),
                     (Some(_), None) => Ordering::Less,
                     (None, Some(_)) => Ordering::Greater,
-                    (None, None) => sort::compare_names(x, y),
+                    (None, None) => {
+                        let is_folder = |path: &[&OsStr]| path.len() > depth + 1;
+                        is_folder(b)
+                            .cmp(&is_folder(a))
+                            .then_with(|| sort::compare_names(x, y))
+                    }
                 };
             }
             dir = dir.and_then(|dir| self.child(dir, x));

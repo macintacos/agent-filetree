@@ -73,9 +73,9 @@ the OpenCode `try tui`, it starts Claude Code in the directory it was run from, 
 Then check by hand:
 
 1. `/filetree` opens the companion beside Claude Code.
-2. Ask for a turn that reads one file and edits another: both show in the tree and the
-   feed.
-3. Select a file and press `a`: the next turn knows it. `A` clears it.
+2. Press `A` to open the feed, then ask for a turn that reads one file and edits another:
+   both show in the tree and the feed.
+3. Select a file and press `a`: the next turn knows it. `gc` clears it.
 4. Guard a file with `x`, then ask Claude Code to edit it: the edit is denied, and the
    feed shows the denial.
 

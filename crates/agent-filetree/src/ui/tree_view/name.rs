@@ -6,6 +6,8 @@ use std::ops::Range;
 use ratatui::style::Style;
 use ratatui::text::Span;
 
+use crate::ui::{cells, saturate};
+
 /// The least room, in cells, that leaves something of a name's end beside the ellipsis.
 const MIDDLE_CUT_MIN: u16 = 4;
 
@@ -116,7 +118,7 @@ fn bytes_within<'a>(characters: impl Iterator<Item = &'a &'a str>, room: u16) ->
 
 /// The width of `text` in cells.
 pub(super) fn width(text: &str) -> u16 {
-    u16::try_from(Span::raw(text).width()).unwrap_or(u16::MAX)
+    saturate(cells(text))
 }
 
 #[cfg(test)]

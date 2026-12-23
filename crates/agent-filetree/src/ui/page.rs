@@ -22,9 +22,10 @@ use super::feed::time_ago;
 use super::trail::{reason, trail};
 use super::tree_view::{counts_text, format_size};
 use super::{
-    MARGIN, code, cut_end, expander, ground, inspect, line_context, printable, root_name, saturate,
+    MARGIN, cells, code, cut_end, expander, ground, inspect, line_context, printable, root_name,
+    saturate,
 };
-use crate::app::{App, Body, ChangedFile, DiffBody, NEXT_CHANGED, PageRow, Part, Target};
+use crate::app::{App, Body, ChangedFile, DiffBody, Gutter, NEXT_CHANGED, PageRow, Part, Target};
 
 /// The column a page's header and fields start at, past the back chevron.
 const TEXT_X: u16 = 2;
@@ -184,10 +185,6 @@ fn standing(app: &App, room: usize) -> String {
 fn draw_end(frame: &mut Frame, words: String, style: Style, row: Rect) {
     let words = Line::from(Span::styled(words, style));
     frame.render_widget(words.right_aligned(), row);
-}
-
-fn cells(text: &str) -> usize {
-    Span::raw(text).width()
 }
 
 /// `+4 −9  3/5`, less what is not known.
@@ -436,7 +433,7 @@ fn draw_line(frame: &mut Frame, app: &App, part: &Part, area: Rect) {
     let kind = part.kind;
 
     let shown = code::slice(line, &part.text);
-    let numbers = body.number_width(area.width);
+    let Gutter { numbers, code_x } = app.page_gutter();
     if kind == LineKind::Hunk {
         let number = part
             .number
@@ -446,19 +443,14 @@ fn draw_line(frame: &mut Frame, app: &App, part: &Part, area: Rect) {
         let words: Vec<String> = number.into_iter().chain(scope).collect();
         let words = words.join(&format!(" {} ", app.glyphs().separator));
 
-        let x = if numbers == 0 {
-            0
-        } else {
-            body.code_x(area.width)
-        }
-        .min(area.width);
+        let x = if numbers == 0 { 0 } else { code_x }.min(area.width);
         let room = area.width - x;
         let words = cut_end(&words, usize::from(room), app.glyphs().ellipsis);
         buf.set_span(area.x + x, area.y, &Span::styled(words, quiet), room);
         return;
     }
     if kind == LineKind::Note && !matches!(body, Body::Paged(_)) {
-        let x = body.code_x(area.width).min(area.width);
+        let x = code_x.min(area.width);
         let shown = shown.patch_style(quiet);
         buf.set_line(area.x + x, area.y, &shown, area.width - x);
         return;
@@ -490,10 +482,7 @@ fn draw_line(frame: &mut Frame, app: &App, part: &Part, area: Rect) {
         };
         code::draw_sign(buf, sign, kind);
     }
-    let x = body
-        .code_x(area.width)
-        .saturating_add(part.indent)
-        .min(area.width);
+    let x = code_x.saturating_add(part.indent).min(area.width);
     buf.set_line(area.x + x, area.y, &shown, area.width - x);
     code::lay_kind(buf, area, &shades, kind, Ground::Plain);
 }
@@ -666,19 +655,11 @@ mod tests {
 
     use super::*;
     use crate::app::{AppEvent, flow_for_event};
-    use crate::test_fs::{self, ROOT};
+    use crate::test_fs::{self, ROOT, patch_line as line};
     use crate::ui::tests::{
         app_with_an_edit, band_rows, click_at, locate, move_to, press, render_after, render_pane,
         render_sized, row_text, typed, van_helsing_shades,
     };
-
-    fn line(kind: LineKind, number: usize, text: &str) -> PatchLine {
-        PatchLine {
-            kind,
-            number: NonZeroUsize::new(number),
-            text: Line::from(text.to_owned()),
-        }
-    }
 
     /// Two changes to a file, the second with a line too long for a narrow page.
     fn edited() -> Content {

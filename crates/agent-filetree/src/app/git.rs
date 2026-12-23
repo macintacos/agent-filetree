@@ -80,6 +80,7 @@ pub(super) fn refreshed(app: &mut App, read: GitRead, fs: &impl Fs) -> Flow {
     }
 
     let keep = app.cursor_node();
+    // One read per root: a re-root clears `repo`.
     if app.repo.is_none() {
         app.main_checkout = main_checkout(app.root(), fs);
     }

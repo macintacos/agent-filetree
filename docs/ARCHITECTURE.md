@@ -498,11 +498,12 @@ glyph set without half blocks. `Ground::Band` means the cursor or a press and
 `Ground::Hover` the pointer: `App::control_ground` picks one for a control, which
 `ground::lay_control` also makes bold. The cursor's ground is the fainter one while the
 pane is out of focus, and in the tree while another region or a palette has the keys
-(`App::tree_cursor_ground`). A row with its menu open lies on `Ground::Open`, the menu on
-`Ground::Menu` and the item under its cursor on `Ground::Picked`, each a step above the
-last. Their steps are smaller on a light background. The picked item is a `Rounded` too,
-inside the menu's. The tree view, `src/ui/tree_view.rs`, draws only the rows on screen, so
-a large tree scrolls at the same cost as a small one.
+(`App::tree_cursor_state`, whose `CursorState::ground` gives the ground). A row with its
+menu open lies on `Ground::Open`, the menu on `Ground::Menu` and the item under its cursor
+on `Ground::Picked`, each a step above the last. Their steps are smaller on a light
+background. The picked item is a `Rounded` too, inside the menu's. The tree view,
+`src/ui/tree_view.rs`, draws only the rows on screen, so a large tree scrolls at the same
+cost as a small one.
 
 The tree view draws a hue only for what the agent did, and an `Ink` for the rest. For each
 row on screen it gathers a `Subject`, the row with its badge, guard coverage, denial and
@@ -865,32 +866,34 @@ on cancel or past 200 hits. `Grepped` messages come back through `event_loop::fo
 while the search runs. Each is `Progress::Searching` with every hit so far, and the last
 is `Progress::Done` with the search's result. `App::sort_hits` puts the hits of each in
 order before `HitList::show` lists them: the files with a badge other than a read first,
-then `Tree::row_order`, which needs the folders above each hit listed. `show` finds the
-cursor's hit again by its path and line, and holds it on its screen row as far as the
+then `Tree::row_order`, which follows the tree's rows as far as the tree has listed and,
+below a folder it has not listed, puts folders first and then goes by name. `show` finds
+the cursor's hit again by its path and line, and holds it on its screen row as far as the
 lines allow. Opening a hit calls `App::open_at`, which reveals its file and opens its page
 at the line, and closes the palette.
 
 Outside changes: the library's `watch` module (`src/watch.rs`) watches the folders whose
 listings show, plus the git files a read of git depends on, which `GitDirs::is_read`
-names: the work tree's `HEAD`, its log and its `index`, and the remotes' branches, which
-the worktrees of a repo share. Each new root brings its own git dirs. On FSEvents it
-watches the root once, recursively; on inotify and polling it watches each folder on its
-own and releases it when the folder collapses. On inotify `Watcher::rewatch`, which
-`event_loop::run` calls before applying a batch, watches a folder again when the batch
-names its parent, because a folder deleted and made again at the same path is a new inode.
-A `Watcher` polls instead when the native backend cannot start or inotify runs out of
-watches. One thread batches events for 200 ms from the first and sends `Changes`, naming
-each changed path, back through `event_loop::forward` as `AppEvent::Changed`.
-`App::apply_changes` lists the folder of each path again with `Tree::relist`, which skips
-a folder whose listing doesn't show and keeps the nodes of entries still there; after lost
-events it lists every shown folder. Before each draw `Workers::submit` hands the watcher
-`Tree::shown_folders`, and expanding a collapsed folder lists it again. On a git change, a
-changed path or a rescan that changes a listing, `App::apply_changes` asks `GitReader` for
-a fresh read, unless `Tree::is_ignored` says that git ignores everything that changed, as
-during a build or an install. FSEvents can lose an event without saying so, so on FSEvents
-the batching thread also asks for a rescan every 10 s (`RESCAN_INTERVAL`), alone or on the
-batch it is sending. That rescan leaves `Changes::git` unset, so one that finds nothing
-new neither redraws nor reads git.
+names: the work tree's `HEAD`, its log and its `index`, and what the worktrees of a repo
+share, which is the remotes' branches, `packed-refs`, `config` and `info/exclude`. Each
+new root brings its own git dirs. On FSEvents it watches the root once, recursively; on
+inotify and polling it watches each folder on its own and releases it when the folder
+collapses. On inotify `Watcher::rewatch`, which `event_loop::run` calls before applying a
+batch, watches a folder again when the batch names its parent, because a folder deleted
+and made again at the same path is a new inode. A `Watcher` polls instead when the native
+backend cannot start or inotify runs out of watches. One thread batches events for 200 ms
+from the first and sends `Changes`, naming each changed path, back through
+`event_loop::forward` as `AppEvent::Changed`. `App::apply_changes` lists the folder of
+each path again with `Tree::relist`, which skips a folder whose listing doesn't show and
+keeps the nodes of entries still there; after lost events it lists every shown folder.
+Before each draw `Workers::submit` hands the watcher `Tree::shown_folders`, and expanding
+a collapsed folder lists it again. On a git change, a changed path or a rescan that
+changes a listing, `App::apply_changes` asks `GitReader` for a fresh read, unless
+`Tree::is_ignored` says that git ignores everything that changed, as during a build or an
+install. FSEvents can lose an event without saying so, so on FSEvents the batching thread
+also asks for a rescan every 10 s (`RESCAN_INTERVAL`), alone or on the batch it is
+sending. That rescan leaves `Changes::git` unset, so one that finds nothing new neither
+redraws nor reads git.
 
 Git status: the library's `git_status` module (`src/git_status.rs`) runs up to four git
 calls through `commits::run_git`, which strips inherited `GIT_*` variables.
@@ -916,21 +919,22 @@ burst of requests into one read of the newest root, and sends a polled read only
 changed. `src/git_status/pace.rs` says when it reads. A change after a quiet time is read
 at once. In a burst, reading rests until it has taken no more than a fifth of the time, or
 a twentieth while the pane is out of focus. The poll is for changes no event tells of. It
-starts at 5 s (`GIT_POLL` in `main.rs`) and doubles each time it finds nothing, up to 30 s
-with the focus and 5 minutes without, and getting the focus catches up at once. While the
-focused pane's root is a folder inside its work tree, or the watcher is not FSEvents, the
-poll stays at 5 s, because `Watcher::sees_work_tree` says that a change can go unseen.
-Results come back as `AppEvent::GitRead` tagged with the root they read, and `app/git.rs`
-drops one for another root and ignores one that matches what is already shown. Reads are
-asked for at startup, on a re-root, on outside changes, a `Gap` or a git rescan; the event
-loop submits a raised request at the top of each turn. When a write, shell or git Activity
-ends, it brings the next poll forward to 5 s, in case an event was lost, or reads at once
-when the watcher does not see the whole work tree. In a repo, the header shows the branch
-or detached short commit, `⇡N ⇣N` ahead and behind and `N changed`, its hint adds the
-shown family's newest git or gh call, such as `committed 16m ago`, and, when
-`[tree] columns` lists `git`, the tree view ends a changed file's row, and a closed
-folder's, with its line counts. Outside a repo all of these hide. `App::main_checkout`
-names the project by its main checkout's folder when the root is in a linked worktree.
+starts at 5 s (`GIT_POLL` in `main.rs`) and doubles each time it finds nothing or fails,
+up to 30 s with the focus and 5 minutes without, and getting the focus catches up at once.
+While the focused pane's root is a folder inside its work tree, or the watcher is not
+FSEvents, the poll stays at 5 s, because `Watcher::sees_work_tree` says that a change can
+go unseen. Results come back as `AppEvent::GitRead` tagged with the root they read, and
+`app/git.rs` drops one for another root and ignores one that matches what is already
+shown. Reads are asked for at startup, on a re-root, on outside changes, a `Gap` or a git
+rescan; the event loop submits a raised request at the top of each turn. When a write,
+shell or git Activity ends, it brings the next poll forward to 5 s, in case an event was
+lost, or reads at once when the watcher does not see the whole work tree. In a repo, the
+header shows the branch or detached short commit, `⇡N ⇣N` ahead and behind and
+`N changed`, its hint adds the shown family's newest git or gh call, such as
+`committed 16m ago`, and, when `[tree] columns` lists `git`, the tree view ends a changed
+file's row, and a closed folder's, with its line counts. Outside a repo all of these hide.
+`App::main_checkout` names the project by its main checkout's folder when the root is in a
+linked worktree.
 
 `src/app/git.rs` also owns the `[branch_row]` section. `App::shown_upstream` returns the
 upstream's name when the `upstream` key is on, and the header's hint draws it after the
@@ -947,9 +951,11 @@ unset or empty means the companion is not in Rex. `launch::spawn` starts the arg
 own process group with no terminal and reaps it on a detached thread. It keeps stderr only
 for `rex`, whose message names a bad block or flag, and discards it for the openers, whose
 apps would inherit the pipe. Every failure goes to the log. A user `quit` records its
-intent on `App`; after restoring the terminal, `run_tui` calls `Launcher::focus`, which
-inside Rex runs `rex block focus <--pane>` and waits for it, so focus returns to the pane
-the companion opened from.
+intent on `App`; after restoring the terminal, `run_tui` calls `hand_back_rex`, which
+queues `Request::GoToAgent` on `rex::Link`, after the `Unzoom` of an open look, so focus
+returns to the pane the companion opened from once the layout is back. `stop_workers` then
+waits up to `rex::CALL_LIMIT` in all for the queued calls, pastes included, and leaves
+behind one still running.
 
 Adding a path to the prompt: `app/insert_path.rs` binds `@` and stores the text
 `pane_paste::paste_text` builds, one paste per path, because OpenCode collapses a long
@@ -958,22 +964,25 @@ Before the next draw, `Workers::submit` queues it on the library's `pane_paste::
 (`src/pane_paste.rs`), one thread that runs `rex send -b <pane> -- <text>` for each paste
 in order. A failure comes back as `AppEvent::PasteFailed` for the footer. `rex send`
 without `-b` falls back to another pane, so the pane is a type, `AgentPane`, built only
-from a non-empty `--pane` and an `OwnBlock`, and nothing is sent without one. `Paster` and
-`Launcher::focus` both run rex through `rex::run`, which waits and returns why it failed.
+from a non-empty `--pane` and an `OwnBlock`, and nothing is sent without one. `Paster`
+runs rex through `rex::run`, which waits and returns why it failed.
 
 Rex: `rex::Link` (`src/rex/link.rs`) is one thread that runs `rex` for the companion's own
 pane, so the loop never waits on it. `App` queues each `rex::Request`, `Workers::submit`
-hands them over, and what Rex answers comes back as `AppEvent::Rex`. `Request::Locate`
-reads `session.view`, which `src/rex/place.rs` turns into the pane's `Place`: its window,
-its share of the window's width, whether it is zoomed and whether it has the focus. The
-loop asks once at start, after focus reporting is on, so a companion opened beside the
-agent draws out of focus at once; a focus change the terminal reports outranks the answer.
-Zooming goes by window, because `rex zoom -b` also focuses the pane and shows its window.
-`Unzoom` first checks that the companion's pane is the one zoomed, and answers with the
-place the pane has after it. `Float` wraps its program in a shell that focuses the
-companion's pane once the program is done, because Rex picks the next pane by its place in
-the layout. While a look is open, the thread reads the agent's `program_status` every
-second (`STATUS_POLL`), and `src/rex/status.rs` picks the record to show.
+hands them over, and what Rex answers comes back as `AppEvent::Rex`. Each call, a paste's
+included, runs in its own process group, which is killed after `rex::CALL_LIMIT`, 5 s, and
+the call then fails like any other. `Request::Locate` reads `session.view`, which
+`src/rex/place.rs` turns into the pane's `Place`: its window, its share of the window's
+width, whether it is zoomed and whether it has the focus. The loop asks once at start,
+after focus reporting is on, so a companion opened beside the agent draws out of focus at
+once; a focus change the terminal reports outranks the answer. Zooming goes by window,
+because `rex zoom -b` also focuses the pane and shows its window. `Unzoom` first checks
+that the companion's pane is the one zoomed, and answers with the place the pane has after
+it. `Float` wraps its program in a shell that focuses the companion's pane once the
+program is done, because Rex picks the next pane by its place in the layout; one that
+can't open comes back as `News::FloatFailed` for the footer. While a look is open, the
+thread reads the agent's `program_status` every second (`STATUS_POLL`), and
+`src/rex/status.rs` picks the record to show.
 
 The look: `src/app/look.rs` binds Space and `ga` and holds the look's stage. Space asks
 where the pane sits, then asks for the zoom, and the look opens on the `Event::Resize`
@@ -982,16 +991,19 @@ until the pane narrows, so no frame shows the tree elsewhere. The file stays dra
 it for as long: `App::keep_look` holds the cells and the round grounds of the look's last
 frame, which `App::show_kept_look` draws again. No resize comes when Rex refuses or has
 nothing to undo, so the place that answers `Unzoom` also ends the wait, unless it says the
-pane is now only part of the window. `App::look_areas` gives `ui::draw` the tree's column,
-the file's place beside it and the row `src/ui/look.rs` draws the agent's status in. A
-pane that narrows by itself, as when Rex focuses another pane, closes the look. `Asked`
-says who asked: Space leaves the keys where they are and falls back to the pane, while the
-rung above a page (`App::climb`) gives the page the keys and does nothing without room.
-Such a page's `Back::BeforeLook` makes going back from it close the look. `App::expander`
-says what the control on an open file does, from the last place Rex gave, which a new
-width of the pane asks for again, and `src/ui/expander.rs` draws that control on a page's
-header, its frame and a peek's last row. `run_tui` closes a look on the way out, before
-the focus goes back.
+pane is now only part of the window. Rex leaves the pane zoomed while another pane, such
+as the editor's floating one, has the window's focus, so `LookState::unzooming` remembers
+the zoom until Rex says it is gone, and `App::unzoom_again` asks again when the pane gets
+the focus. A zoom the user made is never undone. `App::look_areas` gives `ui::draw` the
+tree's column, the file's place beside it and the row `src/ui/look.rs` draws the agent's
+status in. A pane that narrows by itself, as when Rex focuses another pane, closes the
+look. `Asked` says who asked: Space leaves the keys where they are and falls back to the
+pane, while the rung above a page (`App::climb`) gives the page the keys and does nothing
+without room. Such a page's `Back::BeforeLook` makes going back from it close the look.
+`App::expander` says what the control on an open file does, from the last place Rex gave,
+which a new width of the pane asks for again, and `src/ui/expander.rs` draws that control
+on a page's header, its frame and a peek's last row. `run_tui` closes a look on the way
+out, before the focus goes back.
 
 Recent folders: `zi` opens the jump picker and queues a `recent::RecentJob::Rank` for the
 library's `recent` worker (`src/recent.rs`). `app/jump.rs` holds the picker's palette and

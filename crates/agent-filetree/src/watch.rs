@@ -88,12 +88,15 @@ impl GitDirs {
             )
     }
 
-    /// The folders of the files `is_read` names.
-    fn watched(&self) -> [(PathBuf, RecursiveMode); 5] {
+    /// The folders of the files `is_read` names. The main checkout's own come twice, which a
+    /// watcher takes as one watch.
+    fn watched(&self) -> [(PathBuf, RecursiveMode); 7] {
         [
             (self.own.clone(), RecursiveMode::NonRecursive),
             (self.own.join("logs"), RecursiveMode::NonRecursive),
             (self.own.join("reftable"), RecursiveMode::NonRecursive),
+            (self.shared.clone(), RecursiveMode::NonRecursive),
+            (self.shared.join("info"), RecursiveMode::NonRecursive),
             (self.shared.join("reftable"), RecursiveMode::NonRecursive),
             (self.shared.join("refs/remotes"), RecursiveMode::Recursive),
         ]
@@ -310,9 +313,9 @@ impl Watcher {
         running.is_some_and(|running| running.source.recursive())
     }
 
-    /// Watches again each stored folder whose parent `changed` names, on inotify only:
+    /// Watches again each stored folder whose parent holds one of `changes`, on inotify only:
     /// inotify drops a folder's watch when it is deleted, so one made again goes unwatched.
-    pub fn rewatch(&mut self, changed: &BTreeSet<PathBuf>) {
+    pub fn rewatch(&mut self, changes: &Changes) {
         let inotify = self.running.as_ref().is_some_and(|running| {
             matches!(running.source, Source::Native(_)) && !running.source.recursive()
         });
@@ -320,13 +323,14 @@ impl Watcher {
             return;
         }
 
+        let parents = changes.folders();
         let children_of_changed: Vec<PathBuf> = self
             .folders
             .iter()
             .filter(|folder| {
                 folder
                     .parent()
-                    .is_some_and(|parent| changed.contains(parent))
+                    .is_some_and(|parent| parents.contains(parent))
             })
             .cloned()
             .collect();

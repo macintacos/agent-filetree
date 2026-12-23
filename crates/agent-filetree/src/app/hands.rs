@@ -99,8 +99,8 @@ impl Next {
 }
 
 impl App {
-    /// Records `input` at `now` when it is a key press or a mouse event other than a move, redrawing
-    /// when that ends the corner's word on the files the last turn changed.
+    /// Records `input` at `now` when it is a key press or a mouse event other than a move,
+    /// redrawing when that ends the corner's word on the files the last turn changed.
     pub fn note_input(&mut self, input: &Event, now: SystemTime) -> Flow {
         let is_input = match input {
             Event::Key(key) => key.kind == KeyEventKind::Press,
@@ -111,14 +111,16 @@ impl App {
             self.hands.last_input = Some(now);
         }
 
-        let before = self.changed_last_turn();
         let is_act = match input {
             Event::Mouse(mouse) => matches!(mouse.kind, MouseEventKind::Up(_)),
             _ => is_input,
         };
-        if is_act {
-            self.hands.last_act = Some(now);
+        if !is_act {
+            return Flow::Continue;
         }
+
+        let before = self.changed_last_turn();
+        self.hands.last_act = Some(now);
 
         if self.changed_last_turn() == before {
             Flow::Continue
@@ -366,10 +368,9 @@ pub fn epoch_millis(at: SystemTime) -> u64 {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
     use std::time::Duration;
 
-    use agent_filetree::follow::{Followed, SessionIds, Target};
     use agent_filetree::rex::News;
     use agent_filetree::theme::GlyphSet;
     use agent_filetree::watch::Changes;
@@ -829,15 +830,8 @@ pub(crate) mod tests {
         };
         hear(&mut app, read);
 
-        let target = Followed::Target(Target {
-            directory: PathBuf::from(ROOT),
-            session: Some(SessionIds {
-                id: "ses_b".into(),
-                root: "ses_b".into(),
-            }),
-            at: 0,
-        });
-        flow_for_event(&mut app, AppEvent::Followed(target), &test_fs::fixture_fs());
+        let shown = AppEvent::Followed(test_fs::shows("ses_b", ROOT));
+        flow_for_event(&mut app, shown, &test_fs::fixture_fs());
         advance(&mut app, 1_000);
 
         assert_cursor(&app, "README.md");

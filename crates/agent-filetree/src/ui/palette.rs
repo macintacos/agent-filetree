@@ -24,8 +24,8 @@ pub(super) struct Palette<'a> {
     pub lit: Option<(usize, Ground)>,
     /// Drawn on the line after the last one.
     pub notice: Option<Line<'static>>,
-    /// What the cursor's line draws on; `None` draws it in reverse video.
     pub shades: Shades,
+    /// What the cursor's line lies on.
     pub cursor_ground: Ground,
 }
 

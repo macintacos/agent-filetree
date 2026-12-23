@@ -96,7 +96,7 @@ its key under `[keymap]`.
 | `V` | start a marked range | `mark_range` |
 | `J` | extend the range down | `extend_down` |
 | `K` | extend the range up | `extend_up` |
-| `<Esc>` | clear the marks, or end the search | `clear_marks` |
+| `<Esc>` | clear the marks, end the search, or close the file | `clear_marks` |
 | `y` | copy the relative path | `yank_relative` |
 | `Y` | copy the absolute path | `yank_absolute` |
 | `a` | send to the agent as context | `send_context` |
@@ -790,8 +790,9 @@ The footer is the companion's last row. From left to right:
   page's line no room, the line goes.
 
 A message about the key you pressed takes the row up to the corner's icon until your next
-key press, click or wheel turn. It is red when the key could not do what you asked. The
-`/` prompt takes the whole row while you type in it.
+key press, click or wheel turn. It is red when the key could not do what you asked, as in
+`Rex couldn't open it` when `e` can't open its pane. The `/` prompt takes the whole row
+while you type in it.
 
 ### The corner
 

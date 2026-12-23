@@ -3,7 +3,7 @@
 
 use std::ffi::OsStr;
 
-use agent_filetree::keymap::{Action, Keymap};
+use agent_filetree::keymap::Action;
 use agent_filetree::rex::{AgentState, AgentStatus};
 use agent_filetree::theme::{self, Glyphs, Ink, Shades};
 use ratatui::Frame;
@@ -18,8 +18,9 @@ use crate::app::{App, GO_TO_AGENT, LOOK, LookAreas, Target};
 /// The blank cells before each key.
 const HINT_GAP: u16 = 2;
 
-/// Finishes what a look shows beside the tree with its line, and keeps it. Once the look is closed, it
-/// shows on until the pane narrows, so nothing blank flashes up between the file and the agent's pane.
+/// Finishes what a look shows beside the tree with its line, and keeps it. Once the look is
+/// closed, it shows on until the pane narrows, so nothing blank flashes up between the file and
+/// the agent's pane.
 pub(super) fn draw_beside(frame: &mut Frame, app: &mut App, look: LookAreas) {
     let area = look.beside();
     if app.is_look_open() {
@@ -89,24 +90,14 @@ fn hints(app: &App, shades: &Shades) -> Vec<(&'static Action, Line<'static>)> {
     .into_iter()
     .flatten()
     .filter_map(|(action, what)| {
+        let key = app.keymap().keys(action).first()?;
         let hint = Line::from(vec![
-            Span::styled(key_name(app.keymap(), action)?, theme::HELP_KEY),
+            Span::styled(key.label(app.glyphs().enter), theme::HELP_KEY),
             Span::styled(format!(" {what}"), shades.ink(Ink::Quiet)),
         ]);
         Some((action, hint))
     })
     .collect()
-}
-
-/// The first key bound to `action`, a lone named key without its brackets.
-fn key_name(keymap: &Keymap, action: &Action) -> Option<String> {
-    let keys = keymap.keys(action).first()?.to_string();
-    let name = keys
-        .strip_prefix('<')
-        .and_then(|keys| keys.strip_suffix('>'))
-        .filter(|name| !name.contains('<'));
-
-    Some(name.map_or_else(|| keys.clone(), str::to_owned))
 }
 
 /// Whether the agent goes on only once the user answers it.
@@ -387,7 +378,7 @@ mod tests {
                 AgentState::NeedsPermission | AgentState::NeedsUser | AgentState::Failed
             );
             assert_eq!(line.contains("ga answer"), answers, "{state:?}: {line}");
-            assert!(line.ends_with("Space back"), "{state:?}: {line}");
+            assert!(line.ends_with("space back"), "{state:?}: {line}");
         }
     }
 
@@ -413,7 +404,7 @@ mod tests {
         let line = line(&render_pane(&mut app, 113, 16));
 
         assert!(line.contains("needs permission: [31mlong words"), "{line}");
-        assert!(line.ends_with("~  ga answer  Space back"), "{line}");
+        assert!(line.ends_with("~  ga answer  space back"), "{line}");
     }
 
     #[test]
@@ -426,7 +417,7 @@ mod tests {
         let line = line(&render_pane(&mut app, 113, 16));
 
         assert!(
-            line.ends_with(" F2 back") && !line.contains("answer"),
+            line.ends_with(" f2 back") && !line.contains("answer"),
             "{line}"
         );
     }
@@ -476,7 +467,7 @@ mod tests {
         click(&mut app, "ga");
         assert_eq!(app.take_rex_requests(), [Request::GoToAgent]);
 
-        click(&mut app, "Space");
+        click(&mut app, "space");
         assert!(!app.is_look_open());
     }
 

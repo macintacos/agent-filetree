@@ -9,7 +9,7 @@ use notify::{EventKindMask, RecommendedWatcher, RecursiveMode, Watcher};
 use tokio::sync::Notify;
 use tokio::time::timeout;
 
-/// The longest wait without an event, in shortest ones.
+/// The longest wait without an event, as a multiple of the shortest.
 const LONGEST: u32 = 25;
 
 /// Waits for a change to files of one folder.

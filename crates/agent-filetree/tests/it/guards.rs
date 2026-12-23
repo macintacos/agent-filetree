@@ -7,7 +7,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agent_filetree::commits::{self, run_git};
 use agent_filetree::follow::{ConnectionState, Followed};
-use agent_filetree::guards::decide::{Action, Decision, Effect, GuardList, Scope, decide};
+use agent_filetree::guards::decide::{
+    Action, Decision, Effect, GuardList, Scope, decide, guarded_path,
+};
 use agent_filetree::guards::paths::{PathCase, realpath_deep};
 use agent_filetree::guards::{Change, GuardError, GuardToggle, Guards, guard_file, open, toggle};
 use agent_filetree::opencode::{self, Follow, FollowConfig, StreamLimits, follow_session};
@@ -309,6 +311,23 @@ fn decides_every_contract_case() {
     .collect();
 
     assert!(mismatches.is_empty(), "{mismatches:#?}");
+}
+
+// The plugins' `decide.ts` writes the same messages, so this holds its wording to the parser too.
+#[test]
+fn a_contract_message_names_a_guarded_path_only_when_a_guard_denied_an_edit() {
+    let cases = lines(include_str!(
+        "../../../../tests/fixtures/contracts/guard-decisions.jsonl"
+    ));
+    for case in cases.filter(|case| !case["decision"].is_null()) {
+        let name = case["case"].as_str().unwrap();
+        let is_guards_denial =
+            case["decision"]["effect"] == "deny" && !name.starts_with("guard directory");
+
+        let message = case["decision"]["message"].as_str().unwrap();
+
+        assert_eq!(guarded_path(message).is_some(), is_guards_denial, "{name}");
+    }
 }
 
 fn epoch_ms() -> u64 {

@@ -17,4 +17,4 @@ expression: looking.backend()
 "|                                                                           |   @ link-out -> /etc/hosts         "
 "|                                                                           |   . modified.rs                    "
 "+---------------------------------------------------------------------------+   . README.md                      "
-"  . Claude Code: Reading lib.rs                                  Space back     ?                              ^ "
+"  . Claude Code: Reading lib.rs                                  space back     ?                              ^ "

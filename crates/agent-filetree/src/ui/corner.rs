@@ -146,7 +146,8 @@ impl Corner {
     fn of(app: &App, room: u16, now: SystemTime) -> Self {
         let glyphs = app.glyphs();
         let quiet = Style::new().fg(app.shades().ink(Ink::Quiet));
-        let wording = Wording { glyphs, quiet };
+        let room = usize::from(room);
+        let wording = Wording::new(app, room);
         let icons = &glyphs.corner;
         if app.is_feed_shown() {
             return Self {
@@ -172,7 +173,7 @@ impl Corner {
             AgentState::Running(_)
             | AgentState::Working
             | AgentState::Ready { .. }
-            | AgentState::Idle => pointer::line(app, usize::from(room), now),
+            | AgentState::Idle => pointer::line(app, room, now),
         };
         let (forms, icon) = match state {
             AgentState::Waiting(agent) => (
@@ -251,9 +252,19 @@ impl Corner {
 struct Wording<'a> {
     glyphs: &'a Glyphs,
     quiet: Style,
+    /// The cells the words have.
+    room: usize,
 }
 
-impl Wording<'_> {
+impl<'a> Wording<'a> {
+    fn new(app: &'a App, room: usize) -> Self {
+        Self {
+            glyphs: app.glyphs(),
+            quiet: Style::new().fg(app.shades().ink(Ink::Quiet)),
+            room,
+        }
+    }
+
     fn plain(self, forms: impl IntoIterator<Item = impl Into<String>>) -> Vec<Line<'static>> {
         forms
             .into_iter()
@@ -264,7 +275,7 @@ impl Wording<'_> {
     /// `cargo test · 9s · 2 subagents`: the program is named even where the agents have no room. A
     /// command that has ended keeps the time it took.
     fn running(self, line: &FeedLine, agents: usize, now: SystemTime) -> Vec<Line<'static>> {
-        let names = subjects(line);
+        let names = subjects(line, self.room);
         let until = if line.outcome == Outcome::InProgress {
             now
         } else {
@@ -310,7 +321,7 @@ impl Wording<'_> {
             feed::trouble(&line.outcome).unwrap_or_default(),
             theme::ERROR,
         );
-        let mut forms: Vec<Line> = subjects(line)
+        let mut forms: Vec<Line> = subjects(line, self.room)
             .into_iter()
             .map(|subject| {
                 let subject = Span::styled(subject, self.quiet);
@@ -323,11 +334,11 @@ impl Wording<'_> {
     }
 }
 
-/// What `line`'s call was about, from its longest form to its shortest: its command, else its
-/// file's name.
-fn subjects(line: &FeedLine) -> Vec<String> {
+/// What `line`'s call was about, from its longest form to its shortest: its command, in those that
+/// fit `room` cells, else its file's name.
+fn subjects(line: &FeedLine, room: usize) -> Vec<String> {
     if let Some(command) = CommandName::all(&line.commands).first() {
-        return command.forms();
+        return command.forms(room);
     }
 
     let guarded = match &line.outcome {
@@ -464,12 +475,7 @@ mod tests {
 
     #[test]
     fn the_words_stay_over_a_page_whose_line_gives_way_to_them() {
-        let denied = Activity {
-            paths: vec![Path::new(test_fs::ROOT).join("Cargo.lock")],
-            reason: Some("Cargo.lock is guarded".into()),
-            at: NOW_MS,
-            ..test_fs::activity("denied", Kind::Write, Phase::Denied)
-        };
+        let denied = test_fs::denied_lock();
         let failed = command("cargo test -p orbit", Phase::Failed);
         for (call, width, expected) in [
             (denied.clone(), 34, "?  line 1  Cargo.lock - guarded  !"),
@@ -742,14 +748,8 @@ mod tests {
 
     #[test]
     fn a_click_on_the_words_for_a_call_opens_the_activity_with_the_keys_on_its_line() {
-        let denied = Activity {
-            paths: vec![Path::new(test_fs::ROOT).join("Cargo.lock")],
-            reason: Some("Cargo.lock is guarded".into()),
-            at: NOW_MS,
-            ..test_fs::activity("denied", Kind::Write, Phase::Denied)
-        };
         for (call, line) in [
-            (denied, "! Cargo.lock  guarded"),
+            (test_fs::denied_lock(), "! Cargo.lock  guarded"),
             (command("cargo test", Phase::Failed), "x cargo test  failed"),
             (command("cargo test", Phase::Started), "$ cargo test"),
         ] {

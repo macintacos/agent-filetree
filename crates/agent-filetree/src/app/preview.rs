@@ -22,7 +22,7 @@ use ratatui_image::protocol::StatefulProtocol;
 
 use super::indent::{Depths, Indent, Unit};
 use super::loader::{Applied, Loader};
-use super::page::{Body, Landing, Page, PageRow, Shape};
+use super::page::{Body, Gutter, Landing, Page, PageRow, Shape};
 use super::peek::{self, Calls, Peek, PeekBody};
 use super::row_lines::{Block, RowLines};
 use super::step::Direction;
@@ -143,6 +143,8 @@ pub(super) struct PreviewState {
     picked_by: PickedBy,
     /// Each change's lines in the loaded diff.
     hunks: Vec<Range<usize>>,
+    /// What the loaded file, or the file of the loaded diff, indents a level by.
+    unit: Unit,
     /// The change the peek is at.
     change: usize,
     /// The peek's parts, once its content is loaded.
@@ -168,6 +170,7 @@ impl PreviewState {
             loader: Loader::new(PreviewKind::File, width),
             picked_by: PickedBy::Key,
             hunks: Vec::new(),
+            unit: Unit::KEPT,
             change: 0,
             peek: None,
             page: Page::new(),
@@ -246,12 +249,23 @@ impl PreviewState {
 
     /// Finds the changes of the content that loaded, and makes a picture's terminal image.
     fn take_in_content(&mut self) {
-        self.hunks = self.patch().map_or_default(|patch| patch.hunks().collect());
+        self.find_changes();
         self.image = match self.loader.content() {
             Some(Content::Picture(picture)) => Some(Box::new(ImageState(
                 self.picker.new_resize_protocol(picture.image.clone()),
             ))),
             _ => None,
+        };
+    }
+
+    /// Finds the changes of the content that loaded and the unit it is indented by, both of which
+    /// take reading all of it.
+    fn find_changes(&mut self) {
+        self.hunks = self.patch().map_or_default(|patch| patch.hunks().collect());
+        self.unit = match self.loader.content() {
+            Some(Content::Text { lines, .. }) => Unit::of_file(lines),
+            Some(Content::Diff { patch, .. }) => Unit::of_diff(&patch.lines),
+            _ => Unit::KEPT,
         };
     }
 
@@ -328,7 +342,7 @@ impl App {
         }
     }
 
-    /// Whether the page of a file, or of a feed line, has the keys, or only the feed under it does.
+    /// Whether a page has the keys, or the feed below a call's page does.
     pub fn is_page_open(&self) -> bool {
         self.active_region() == Region::Page || self.inspected().is_some()
     }
@@ -455,6 +469,11 @@ impl App {
         self.page().rows()
     }
 
+    /// The columns before the code of the page that shows, as last laid out.
+    pub fn page_gutter(&self) -> Gutter {
+        self.page().gutter()
+    }
+
     /// The rows of the line under the page's cursor.
     pub fn page_cursor_rows(&self) -> Range<usize> {
         self.page().cursor_rows()
@@ -501,7 +520,7 @@ impl App {
             width,
             fields: 0,
             is_committed: self.committed().is_some(),
-            has_next: self.next_changed_file().is_some(),
+            has_next: self.has_next_changed_file(),
         };
         let preview = &mut self.preview;
         preview.loader.set_width(width);
@@ -847,17 +866,17 @@ impl App {
         else {
             return Vec::new();
         };
+        let unit = self.preview.unit;
 
         match self.preview.loader.content() {
             Some(Content::Text { lines, .. }) => {
-                Depths::of_file(Unit::of_file(lines)).indents(&lines[shown.clone()])
+                Depths::of_file(unit).indents(&lines[shown.clone()])
             }
             Some(Content::Diff { patch, .. }) => {
                 let Some(hunk) = self.preview.hunks.get(self.preview.change) else {
                     return Vec::new();
                 };
-                let depths =
-                    Depths::of_hunk(Unit::of_diff(&patch.lines), &patch.lines[hunk.clone()]);
+                let depths = Depths::of_hunk(unit, &patch.lines[hunk.clone()]);
                 let to_last = patch.lines[hunk.start..shown.end].iter();
                 depths
                     .indents(to_last.map(|line| &line.text))
@@ -1169,9 +1188,7 @@ impl App {
     /// staying where it is.
     fn place_refreshed(&mut self, older: Option<&Patch>) {
         let preview = &mut self.preview;
-        preview.hunks = preview
-            .patch()
-            .map_or_default(|patch| patch.hunks().collect());
+        preview.find_changes();
 
         let newest = preview
             .patch()

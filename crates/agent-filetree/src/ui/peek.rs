@@ -223,19 +223,11 @@ mod tests {
 
     use super::*;
     use crate::app::{AppEvent, flow_for_event, flow_for_input};
-    use crate::test_fs;
+    use crate::test_fs::{self, patch_line as line};
     use crate::ui::tests::{
         app_with_an_edit, click_at, locate, move_to, press, render_pane, render_sized, row_text,
         typed, van_helsing_shades,
     };
-
-    fn line(kind: LineKind, number: usize, text: &str) -> PatchLine {
-        PatchLine {
-            kind,
-            number: NonZeroUsize::new(number),
-            text: Line::from(text.to_owned()),
-        }
-    }
 
     /// Two changes, the first inside a function.
     fn edited() -> Content {

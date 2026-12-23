@@ -83,7 +83,7 @@ mod tests {
     use super::*;
     use crate::app::preview::tests::cursor_path;
     use crate::app::shimmer::tests::{AUTO_COLLAPSE_ON, docs_opened_by_activity};
-    use crate::app::tests::{app, feed as press};
+    use crate::app::tests::{app, feed as press, is_open};
     use crate::app::{AppEvent, Flow, flow_for_event};
     use crate::test_fs::{self, NOW_MS, ROOT};
 
@@ -117,11 +117,6 @@ mod tests {
 
     fn advance(app: &mut App) {
         app.advance(test_fs::now(), &test_fs::fixture_fs());
-    }
-
-    fn is_open(app: &App, folder: &str) -> bool {
-        let id = app.tree().find(&under_root(folder)).unwrap();
-        app.tree().node(id).is_expanded()
     }
 
     #[test]

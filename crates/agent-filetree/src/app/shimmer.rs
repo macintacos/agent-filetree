@@ -19,7 +19,7 @@ use super::corner::next_count;
 use super::row_lines::LineAt;
 use super::{App, Flow, Notice, ShownTouches, epoch_millis};
 
-/// `[shimmer]`: whether rows the agent touches shimmer.
+/// `[shimmer]`: whether rows the agent touches shimmer, and whether a row's menu grows open.
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Shimmer {
@@ -112,9 +112,11 @@ fn widest_name(name: &OsStr) -> u16 {
 /// cursor to a row that has yet to come.
 const FOLLOW_FOR: Duration = Duration::from_secs(3);
 
-/// More than any light outlasts its call, in milliseconds: one takes 43 seconds to cross the longest
-/// name a file can have, and waits for its row no longer than `FOLLOW_FOR`.
-const LONGEST_LIGHT_MS: u64 = 60_000;
+/// The longest any light can outlast its call: it may first wait for its row to come, or for a
+/// commit's light to reach it.
+fn longest_light() -> Duration {
+    FOLLOW_FOR + theme::CASCADE_SPREAD + theme::shimmer::longest_light()
+}
 
 /// Whether `touch` still opens folders at `now`.
 fn is_followed(touch: &Touch, now: SystemTime) -> bool {
@@ -453,7 +455,7 @@ impl App {
         }
     }
 
-    /// Whether the rows the agent touches shimmer.
+    /// Whether the rows the agent touches shimmer, and whether a row's menu grows open.
     pub fn is_shimmer_on(&self) -> bool {
         self.sections.shimmer.enabled
     }
@@ -482,7 +484,7 @@ fn late_touches<'a>(
     root: &'a Path,
     now: SystemTime,
 ) -> impl Iterator<Item = (&'a PathBuf, &'a Touch)> {
-    let oldest = epoch_millis(now).saturating_sub(LONGEST_LIGHT_MS);
+    let oldest = epoch_millis(now - longest_light());
 
     in_root(touches.rows, root)
         .flat_map(|(path, row)| row.iter().map(move |touch| (path, touch)))
@@ -1244,14 +1246,7 @@ pub(super) mod tests {
         let fs = test_fs::fixture_fs();
         let now = test_fs::now();
         let mut app = docs_opened_by(AUTO_COLLAPSE_ON, started_edit_of("docs/config.md", NOW_MS));
-        let ses_b = Followed::Target(Target {
-            directory: PathBuf::from(ROOT),
-            session: Some(SessionIds {
-                id: "ses_b".into(),
-                root: "ses_b".into(),
-            }),
-            at: 0,
-        });
+        let ses_b = test_fs::shows("ses_b", ROOT);
         flow_for_event(&mut app, AppEvent::Followed(ses_b), &fs);
 
         app.advance(now + Duration::from_millis(9_999), &fs);

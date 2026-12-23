@@ -267,7 +267,7 @@ it's already open. It runs no model turn, and it runs at once, even mid-turn. It
 Rex. The companion quits with Claude Code.
 
 While the companion runs, the plugin adds the files you send it with `a` to each turn's
-system prompt, from the next turn on; `A` removes them.
+system prompt, from the next turn on; `gc` removes them.
 
 The plugin takes three options. Claude Code asks for them when you install the plugin and
 lists them in `/config`. An invalid value falls back to its default.
@@ -450,7 +450,7 @@ does, and the action's name, which you use to remap it.
 | `V` | start a marked range | `mark_range` |
 | `J` | extend the range down | `extend_down` |
 | `K` | extend the range up | `extend_up` |
-| `<Esc>` | clear the marks, or end the search | `clear_marks` |
+| `<Esc>` | clear the marks, end the search, or close the file | `clear_marks` |
 | `y` | copy the relative path | `yank_relative` |
 | `Y` | copy the absolute path | `yank_absolute` |
 | `a` | send to the agent as context | `send_context` |

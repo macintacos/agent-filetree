@@ -576,11 +576,12 @@ impl App {
         Flow::Redraw
     }
 
-    /// Takes hold of the feed's rule, for the pointer's next moves to drag.
+    /// Whether the pointer holds the feed's rule.
     pub(super) fn is_feed_rule_held(&self) -> bool {
         self.feed.is_rule_held
     }
 
+    /// Takes hold of the feed's rule, for the pointer's next moves to drag.
     pub(super) fn hold_feed_rule(&mut self) -> Flow {
         self.feed.is_rule_held = true;
         Flow::Redraw

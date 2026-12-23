@@ -88,11 +88,11 @@ Ask: "Use a subagent to read README.md and src/main.rs and summarise them." Look
 ## An agent search
 
 1. Ask: "Use your grep tool to search the src folder for println." Look for: the `src` row
-   rippling cyan while the search runs, then src/main.rs rippling, or `src` again if it is
-   closed, which it stays; and a feed line reading `src +1` after the search glyph.
+   shimmering cyan while the search runs, then src/main.rs shimmering, or `src` again if
+   it is closed, which it stays; and a feed line reading `src +1` after the search glyph.
 2. Ask: "Use your glob tool to find every Markdown file in the repo." Look for: no row
-   rippling until the search ends, a `glob` feed line while it runs, then README.md
-   rippling and the feed line reading `README.md`; `<CR>` on it reveals README.md.
+   shimmering until the search ends, a `glob` feed line while it runs, then README.md
+   shimmering and the feed line reading `README.md`; `<CR>` on it reveals README.md.
 
 ## Edit, write and patch
 
@@ -133,7 +133,7 @@ Ask: "Commit everything with the message 'Scratch changes', then push in a separ
 command." Look for:
 
 - a feed line reading `Scratch changes` after the commit glyph, then one for the push;
-- the committed files' names rippling one after another from the top of the tree down;
+- the committed files' names shimmering one after another from the top of the tree down;
 - in the companion, `<C-w>j`, `k` up to the commit's line, then `<Space>` on it, opening a
   page with the commit's SHA, when it started on your clock and how long it took, `<Esc>`
   closing it, and a second `<Esc>` handing the keys back to the tree;
@@ -186,11 +186,13 @@ command." Look for:
    gone, `src` still open, and `dotfiles hidden` in the footer. Press `H` again. Look for:
    `.editorconfig` back, and `dotfiles shown` in the footer.
 2. Press `q`. In `${XDG_CONFIG_HOME:-~/.config}/agent-filetree/config.toml`, set
-   `kinds = ["write"]` under `[activity]`, then type `/filetree` in OpenCode. Ask the
-   agent to read README.md, then to add a line to it. Look for: no feed line, read badge
-   or shimmer for the read, then a feed line, an edited badge and a shimmer for the edit.
-3. Press `q` in the tree, put `kinds` back as it was, and type `/filetree` again. Look
-   for: the read's line in the feed. Expand `src` for the next steps.
+   `kinds = ["write"]` under `[activity]`, then type `/filetree` in OpenCode and press `A`
+   in the companion. Ask the agent to read README.md, then to add a line to it. Look for:
+   no feed line, read badge or shimmer for the read, then a feed line, an edited badge and
+   a shimmer for the edit.
+3. Press `q` in the tree, put `kinds` back as it was, type `/filetree` again and press
+   `A`. Look for: the read's line in the feed. Press `A` to close it, and expand `src` for
+   the next steps.
 
 ## Send to the agent
 
@@ -323,7 +325,7 @@ the release.
 
 ## Clean up
 
-1. Quit OpenCode, and close the nvim and shell splits.
+1. Quit OpenCode and nvim, and close the shell split.
 
 2. Set `autoOpen` back if you changed it.
 

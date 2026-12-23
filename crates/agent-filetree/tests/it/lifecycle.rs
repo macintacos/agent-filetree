@@ -96,7 +96,8 @@ impl Companion {
             .args(args)
             .env("XDG_STATE_HOME", sandbox.path().join("state"))
             .env("XDG_CONFIG_HOME", sandbox.path().join("config"))
-            // Inside Rex, an inherited block would let `e` split the developer's own session.
+            // Inside Rex, an inherited block would let `e` and `t` open panes in the developer's
+            // own session.
             .env_remove("REX_BLOCK")
             .env_remove("NO_COLOR")
             .envs(env.iter().copied())
@@ -1026,38 +1027,81 @@ fn e_opens_the_file_under_the_cursor_over_the_rex_window() {
     assert_eq!(request["window_id"], "window:W");
 }
 
-#[test]
-fn space_shows_the_file_across_the_window_and_exiting_puts_the_layout_back() {
-    let bin = tempfile::tempdir().unwrap();
-    let view = bin.path().join("view");
+/// The arguments of the call that zooms the window's focused pane, or puts the layout back.
+fn zoom_call(on: bool) -> [String; 5] {
+    [
+        "--autostart=false".to_owned(),
+        "api".to_owned(),
+        "call".to_owned(),
+        "session.zoom_block".to_owned(),
+        format!(r#"{{"session_id":"session:S","window_id":"window:W","zoom":{on}}}"#),
+    ]
+}
+
+/// A companion with a look open across the window, its fake `rex` in `bin`, and the file of
+/// rex's calls, whose first five lines are the zoom's.
+fn start_with_look(bin: &Path) -> (Companion, PathBuf) {
+    let view = bin.join("view");
     fs::write(&view, rex_view("block:T", None)).unwrap();
     fs::write(
-        bin.path().join("status"),
+        bin.join("status"),
         r#"{"records":[{"state":"blocked","kind":"permission","effective_app":"claude-code"}]}"#,
     )
     .unwrap();
-    let (mut companion, calls) = start_from_origin_pane(bin.path(), "block:T");
+    let (mut companion, calls) = start_from_origin_pane(bin, "block:T");
     companion.wait_for(ROOT_FILE);
-    let zoom = |on: bool| {
-        [
-            "--autostart=false".to_owned(),
-            "api".to_owned(),
-            "call".to_owned(),
-            "session.zoom_block".to_owned(),
-            format!(r#"{{"session_id":"session:S","window_id":"window:W","zoom":{on}}}"#),
-        ]
-    };
 
     companion.press(b"j ");
-    assert_eq!(wait_for_recorded(&companion, &calls, 5), zoom(true));
+    assert_eq!(wait_for_recorded(&companion, &calls, 5), zoom_call(true));
 
     fs::write(&view, rex_view("block:T", Some("block:T"))).unwrap();
     companion.resize(200);
     companion.wait_for("permission");
 
+    (companion, calls)
+}
+
+#[test]
+fn space_shows_the_file_across_the_window_and_exiting_puts_the_layout_back() {
+    let bin = tempfile::tempdir().unwrap();
+    let (mut companion, calls) = start_with_look(bin.path());
+
     companion.signal(Signal::SIGTERM);
+
     assert!(companion.wait_for_exit(LIMIT).success());
-    assert_eq!(recorded(&calls)[5..], zoom(false));
+    assert_eq!(recorded(&calls)[5..], zoom_call(false));
+}
+
+#[test]
+fn quitting_from_a_look_puts_the_layout_back_before_it_hands_over_the_focus() {
+    let bin = tempfile::tempdir().unwrap();
+    let (mut companion, calls) = start_with_look(bin.path());
+
+    companion.press(b"qq");
+
+    assert!(companion.wait_for_exit(LIMIT).success());
+    let calls = recorded(&calls);
+    assert_eq!(calls[5..10], zoom_call(false));
+    assert_eq!(calls[10..], ["block", "focus", "block:O"]);
+}
+
+#[test]
+fn a_rex_that_never_answers_holds_up_quitting_for_one_call_at_most() {
+    let bin = tempfile::tempdir().unwrap();
+    // Outlasts the limit by little, because the last call outlives the companion.
+    let search_path = path_with_fake(bin.path(), "rex", "sleep 8");
+    let mut companion = Companion::start(
+        &["--pane", "block:O"],
+        &[("PATH", &search_path), ("REX_BLOCK", "block:T")],
+    );
+    companion.wait_for(ROOT_FILE);
+
+    // Two pastes and two requests of the Rex link, each of which would take its whole limit.
+    companion.press(b"@@gagaq");
+
+    // One call's limit is 5 s; the rest is for a slow machine.
+    let status = companion.wait_for_exit(Duration::from_secs(9));
+    assert!(status.success(), "{status:?}");
 }
 
 #[test]

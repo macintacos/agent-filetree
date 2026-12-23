@@ -39,11 +39,11 @@ const PIECE: usize = 1 << 20;
 type Sent = Result<(), SendError<Followed>>;
 
 /// Follows the session the Focus names, tailing its session file, until `out` or the Focus
-/// closes. Sends `Target` per Focus, `Exited` after an ended one's, `Connection(Tailing | NoSessionFile)` on change, each
-/// read's Activity sorted by `at`, then one `TurnEnds` holding the turn ends it read, if any,
-/// one `Prompts` holding the files its prompts named, if any, one `Replies` holding the lines its
-/// replies named, if any, and `Truncated` after a capped attach. A Focus with no session drops
-/// the tail.
+/// closes. Sends `Target` per Focus, `Exited` after an ended one's,
+/// `Connection(Tailing | NoSessionFile)` on change, each read's Activity sorted by `at` within
+/// each piece, then one `TurnEnds` holding the turn ends it read, if any, one `Prompts` holding
+/// the files its prompts named, if any, one `Replies` holding the lines its replies named, if
+/// any, and `Truncated` after a capped attach. A Focus with no session drops the tail.
 pub async fn follow_session(config: FollowConfig, out: mpsc::Sender<Followed>) {
     Follower {
         config,
@@ -196,7 +196,7 @@ enum Polled {
 /// What one read of the session file gained.
 #[derive(Debug, Default)]
 struct Gained {
-    /// The new Activity, sorted by `at`.
+    /// The new Activity, sorted by `at` within each [`PIECE`] of the read.
     batch: Vec<Activity>,
     /// Each turn end's `at`, in file order; the attach cap keeps them all.
     turn_ends: Vec<u64>,

@@ -15,7 +15,7 @@ pub(super) enum Direction {
 
 /// The least path after `from` in `order`, wrapping to the least overall; `Prev` mirrors it.
 pub(super) fn step<'a>(
-    paths: &'a [PathBuf],
+    paths: &'a [impl AsRef<Path>],
     from: &Path,
     direction: Direction,
     order: impl Fn(&Path, &Path) -> Ordering,
@@ -24,7 +24,7 @@ pub(super) fn step<'a>(
         Direction::Next => order(a, b),
         Direction::Prev => order(b, a),
     };
-    let paths = || paths.iter().map(PathBuf::as_path);
+    let paths = || paths.iter().map(AsRef::as_ref);
 
     paths()
         .filter(|path| order(path, from).is_gt())

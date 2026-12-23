@@ -503,7 +503,8 @@ fn read_when_due(
 
         let started = clock();
         let found = read(root, git);
-        let is_news = is_asked || found.as_ref().ok() != last_sent.as_ref();
+        let has_changed = matches!(&found, Ok(repo) if last_sent.as_ref() != Some(repo));
+        let is_news = is_asked || has_changed;
         pace.note_read(started, clock(), is_news);
         is_asked = false;
 

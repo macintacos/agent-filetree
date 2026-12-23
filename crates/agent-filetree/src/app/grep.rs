@@ -288,14 +288,14 @@ fn type_over_hits(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
 
 /// Shows what the current search has found so far in the open list; a stale search's message is
 /// dropped.
-pub(super) fn grepped(app: &mut App, mut grepped: Grepped, fs: &impl Fs) -> Flow {
+pub(super) fn grepped(app: &mut App, mut grepped: Grepped) -> Flow {
     if grepped.generation != app.grep.generation {
         return Flow::Continue;
     }
 
     if let Progress::Searching(hits) | Progress::Done(Ok(Hits { hits, .. })) = &mut grepped.progress
     {
-        app.sort_hits(hits, fs);
+        app.sort_hits(hits);
     }
     if let Some(list) = &mut app.grep.list {
         list.show(grepped.progress);
@@ -359,15 +359,8 @@ impl App {
     }
 
     /// Orders `hits` by file, those the agent changed first and each part as the tree orders its
-    /// rows, then by line. Lists the folders above them, because only a listed one has an order.
-    fn sort_hits(&mut self, hits: &mut [Hit], fs: &impl Fs) {
-        for file in hits.chunk_by(|a, b| a.path == b.path) {
-            let path = &file[0].path;
-            if let Err(error) = self.tree.load_ancestors(path, fs) {
-                tracing::warn!(path = %path.display(), %error, "listing a folder failed");
-            }
-        }
-
+    /// rows, then by line.
+    fn sort_hits(&self, hits: &mut [Hit]) {
         let badges = self.shown_badges().unwrap_or_default();
         let is_unchanged = |path: &Path| {
             let file = badges.get(path);
@@ -412,12 +405,13 @@ impl App {
 mod tests {
     use std::io;
     use std::num::NonZeroUsize;
+    use std::path::PathBuf;
     use std::sync::Arc;
 
     use agent_filetree::grep::Tool;
     use agent_filetree::preview::{Content, Outcome, PreviewDone, PreviewKind};
     use agent_filetree::search::Syntax;
-    use agent_filetree::tree::{SortOrder, Tree};
+    use agent_filetree::tree::{DirEntry, SortOrder, Tree};
     use ratatui::text::Line;
 
     use super::*;
@@ -451,7 +445,24 @@ mod tests {
             generation: job.generation,
             progress,
         };
-        flow_for_event(app, AppEvent::Grepped(grepped), &test_fs::fixture_fs())
+        flow_for_event(app, AppEvent::Grepped(grepped), &UnreadableFs)
+    }
+
+    /// Fails every read, which hits must not need: they arrive on the UI loop.
+    struct UnreadableFs;
+
+    impl Fs for UnreadableFs {
+        fn read_dir(&self, _dir: &Path) -> io::Result<Vec<DirEntry>> {
+            Err(io::ErrorKind::PermissionDenied.into())
+        }
+
+        fn canonicalize(&self, _path: &Path) -> io::Result<PathBuf> {
+            Err(io::ErrorKind::PermissionDenied.into())
+        }
+
+        fn read_to_string(&self, _path: &Path) -> io::Result<String> {
+            Err(io::ErrorKind::PermissionDenied.into())
+        }
     }
 
     /// An app whose palette lists `hits` after `g/config<CR>`.

@@ -287,7 +287,7 @@ fn draw_tree(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
             shimmers: app.is_shimmer_on(),
             cascades: app.cascades(),
             shades: app.shades(),
-            cursor_ground: app.tree_cursor_ground(),
+            cursor_state: app.tree_cursor_state(),
         },
         area,
     );
@@ -330,7 +330,7 @@ fn draw_feed(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
             cursor: app.shown_feed_cursor(),
             hovered: app.hovered_feed_line(),
             is_rule_lit: app.is_feed_rule_lit(),
-            cursor_ground: app.feed_cursor_ground(),
+            cursor_state: app.feed_cursor_state(),
         },
         area,
     );
@@ -352,19 +352,24 @@ fn split(area: Rect, position: PreviewPosition) -> [Rect; 2] {
     }
 }
 
+/// How many cells `text` takes.
+pub(super) fn cells(text: &str) -> usize {
+    Span::raw(text).width()
+}
+
 /// `text`, or its longest start that fits `room` columns with `ellipsis` after it.
 pub(super) fn cut_end(text: &str, room: usize, ellipsis: &str) -> String {
-    if Span::raw(text).width() <= room {
+    if cells(text) <= room {
         return text.to_owned();
     }
-    let Some(room) = room.checked_sub(Span::raw(ellipsis).width()) else {
+    let Some(room) = room.checked_sub(cells(ellipsis)) else {
         return String::new();
     };
 
     let end = text
         .char_indices()
         .map(|(i, c)| i + c.len_utf8())
-        .take_while(|&end| Span::raw(&text[..end]).width() <= room)
+        .take_while(|&end| cells(&text[..end]) <= room)
         .last()
         .unwrap_or(0);
 

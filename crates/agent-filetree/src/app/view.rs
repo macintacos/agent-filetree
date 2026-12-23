@@ -1,5 +1,5 @@
 //! A scrolling region's or list's cursor and scroll position, which keep the cursor on screen
-//! except after the wheel. Inspect never draws its cursor.
+//! except after the wheel.
 
 use std::num::NonZeroUsize;
 

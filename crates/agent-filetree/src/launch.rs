@@ -2,7 +2,7 @@
 //! Rex window, in a shell in a Rex split below, with the default app, or in Quick Look, and the
 //! `[editor]` config section.
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::fmt;
 use std::io;
 use std::num::NonZeroUsize;
@@ -13,7 +13,7 @@ use std::process::{Command, Stdio};
 use serde::Deserialize;
 
 use crate::config::Section;
-use crate::rex::{self, Float, OwnBlock};
+use crate::rex::{Float, OwnBlock};
 
 /// `[editor]`: the program the edit key runs in a floating pane, as `<command> [+<line>] <file>`.
 #[derive(Debug, Default, Deserialize, PartialEq, Eq)]
@@ -192,8 +192,7 @@ pub fn argv(launch: &Launch, block: Option<&OwnBlock>, os: Os) -> Result<Argv, U
     }
 }
 
-/// Starts launches below the companion's own Rex block and hands focus back to a pane,
-/// logging any that can't run.
+/// Starts launches below the companion's own Rex block, logging any that can't run.
 #[derive(Debug)]
 pub struct Launcher {
     block: Option<OwnBlock>,
@@ -214,17 +213,6 @@ impl Launcher {
                 }
             }
             Err(why) => tracing::warn!(%why, ?launch, "can't launch here"),
-        }
-    }
-
-    /// Asks Rex to focus `pane` and blocks until rex answers, logging rather than failing
-    /// when it can't; does nothing outside Rex.
-    pub fn focus(&self, pane: &str) {
-        if self.block.is_none() {
-            return;
-        }
-        if let Err(error) = rex::run(OsStr::new("rex"), &["block", "focus", pane]) {
-            tracing::warn!(error = format!("{error:#}"), "rex block focus failed");
         }
     }
 }
@@ -275,6 +263,7 @@ pub fn spawn(
 #[cfg(test)]
 mod tests {
     use std::assert_matches;
+    use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
 
     use super::*;

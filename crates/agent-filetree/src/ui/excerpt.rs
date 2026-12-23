@@ -7,6 +7,8 @@ use agent_filetree::theme;
 use ratatui::style::Style;
 use ratatui::text::Span;
 
+use super::cells;
+
 /// The part of a text that fits its cells, with an ellipsis for each end that is cut.
 #[derive(Debug)]
 pub(super) struct Excerpt<'a> {
@@ -19,13 +21,13 @@ pub(super) struct Excerpt<'a> {
 impl<'a> Excerpt<'a> {
     /// As much of `text` as fits `room` columns, from its start.
     pub(super) fn from_start(text: &'a str, room: usize, ellipsis: &'a str) -> Self {
-        let end = if width(text) <= room {
+        let end = if cells(text) <= room {
             text.len()
         } else {
-            let room = room.saturating_sub(width(ellipsis));
+            let room = room.saturating_sub(cells(ellipsis));
             text.char_indices()
                 .map(|(i, _)| i)
-                .take_while(|&i| width(&text[..i]) <= room)
+                .take_while(|&i| cells(&text[..i]) <= room)
                 .last()
                 .unwrap_or(0)
         };
@@ -39,13 +41,13 @@ impl<'a> Excerpt<'a> {
 
     /// As much of `text` as fits `room` columns, up to its end.
     pub(super) fn to_end(text: &'a str, room: usize, ellipsis: &'a str) -> Self {
-        let start = if width(text) <= room {
+        let start = if cells(text) <= room {
             0
         } else {
-            let room = room.saturating_sub(width(ellipsis));
+            let room = room.saturating_sub(cells(ellipsis));
             text.char_indices()
                 .map(|(i, _)| i)
-                .find(|&i| width(&text[i..]) <= room)
+                .find(|&i| cells(&text[i..]) <= room)
                 .unwrap_or(text.len())
         };
 
@@ -64,10 +66,10 @@ impl<'a> Excerpt<'a> {
             return from_start;
         }
 
-        let lead = room.saturating_sub(2 * width(ellipsis)) / 3;
+        let lead = room.saturating_sub(2 * cells(ellipsis)) / 3;
         let start = start_before(text, at.start, lead);
-        let room_after = room.saturating_sub(width(ellipsis));
-        if width(&text[start..]) <= room_after {
+        let room_after = room.saturating_sub(cells(ellipsis));
+        if cells(&text[start..]) <= room_after {
             return Self::to_end(text, room, ellipsis);
         }
         let rest = Self::from_start(&text[start..], room_after, ellipsis);
@@ -125,15 +127,11 @@ fn start_before(text: &str, at: usize, lead: usize) -> usize {
         .char_indices()
         .rev()
         .take_while(|&(i, c)| {
-            used += width(&text[i..i + c.len_utf8()]);
+            used += cells(&text[i..i + c.len_utf8()]);
             used <= lead
         })
         .last()
         .map_or(at, |(i, _)| i)
-}
-
-fn width(text: &str) -> usize {
-    Span::raw(text).width()
 }
 
 #[cfg(test)]
@@ -159,11 +157,11 @@ mod tests {
     #[test]
     fn wide_characters_never_overflow_the_room() {
         let text = "写真を保存する関数";
-        for room in 2..=width(text) {
+        for room in 2..=cells(text) {
             for (i, c) in text.char_indices() {
                 let at = i..i + c.len_utf8();
                 let cut = Excerpt::around(text, &at, room, "~").to_string();
-                assert!(width(&cut) <= room, "{cut} in {room}");
+                assert!(cells(&cut) <= room, "{cut} in {room}");
             }
         }
     }

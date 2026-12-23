@@ -27,8 +27,8 @@ use ratatui::text::Span;
 use ratatui::widgets::Widget;
 
 use crate::app::{
-    Cascades, ColumnChoice, LineAt, Marks, MenuButton, RepoView, RowLines, ShownTouches,
-    epoch_millis, is_searched,
+    Cascades, ColumnChoice, CursorState, LineAt, Marks, MenuButton, RepoView, RowLines,
+    ShownTouches, epoch_millis, is_searched,
 };
 use crate::ui::feed::elapsed;
 pub(super) use crate::ui::tree_view::name::ShownName;
@@ -105,8 +105,7 @@ pub struct TreeView<'a> {
     /// How long each row of a commit waits for its light.
     pub cascades: &'a Cascades,
     pub shades: Shades,
-    /// What the cursor's row lies on: the band while the pane has the focus.
-    pub cursor_ground: Ground,
+    pub cursor_state: CursorState,
 }
 
 /// How many cells each level of depth indents a row whose text has `width` cells.
@@ -225,8 +224,8 @@ struct Subject<'a> {
 enum Pointed {
     No,
     Hover,
-    /// The cursor is on it, drawn on this ground.
-    Cursor(Ground),
+    /// The cursor is on it.
+    Cursor(CursorState),
 }
 
 /// Where a denied edit stands on the row it named, or on the closed folder that hides it.
@@ -261,14 +260,17 @@ impl Subject<'_> {
 
     /// Whether the cursor is on it and the keys act on it, or on its open menu.
     fn has_keys(&self) -> bool {
-        matches!(self.pointed, Pointed::Cursor(Ground::Band | Ground::Open))
+        matches!(
+            self.pointed,
+            Pointed::Cursor(CursorState::Keys | CursorState::MenuOpen)
+        )
     }
 
     /// A mark lies on the pointer's ground, and on the band once it is pointed at, so the cursor
     /// still shows among marks.
     fn ground(&self) -> Ground {
         match (self.is_marked, self.pointed) {
-            (_, Pointed::Cursor(Ground::Open)) => Ground::Open,
+            (_, Pointed::Cursor(CursorState::MenuOpen)) => Ground::Open,
             (true, Pointed::No) => Ground::Hover,
             (true, Pointed::Hover | Pointed::Cursor(_)) => Ground::Band,
             (false, _) => self.unmarked_ground(),
@@ -281,7 +283,7 @@ impl Subject<'_> {
         match self.pointed {
             Pointed::No => Ground::Plain,
             Pointed::Hover => Ground::Hover,
-            Pointed::Cursor(ground) => ground,
+            Pointed::Cursor(state) => state.ground(),
         }
     }
 }
@@ -290,7 +292,7 @@ impl<'a> TreeView<'a> {
     /// The guide of the cursor's folder: the one it is on when that is open, else the one that
     /// holds it. `None` at the root, which has no row, and while keys go to another pane.
     fn guide(&self, indent: u16) -> Option<Guide> {
-        if self.cursor_ground == Ground::Hover {
+        if self.cursor_state == CursorState::Away {
             return None;
         }
         let row = self.rows.get(self.cursor)?;
@@ -320,7 +322,7 @@ impl<'a> TreeView<'a> {
         let node = self.tree.node(row.id);
         let path = self.tree.path(row.id);
         let pointed = if index == self.cursor {
-            Pointed::Cursor(self.cursor_ground)
+            Pointed::Cursor(self.cursor_state)
         } else if Some(index) == self.hovered {
             Pointed::Hover
         } else {
@@ -1170,7 +1172,7 @@ mod tests {
                 shimmers: true,
                 cascades: &self.cascades,
                 shades: Shades::default(),
-                cursor_ground: Ground::Band,
+                cursor_state: CursorState::Keys,
             }
         }
 
@@ -1754,7 +1756,7 @@ mod tests {
             });
             let unfocused = scene.draw(22, |view| TreeView {
                 cursor: row,
-                cursor_ground: Ground::Hover,
+                cursor_state: CursorState::Away,
                 ..view
             });
 
@@ -1892,10 +1894,10 @@ mod tests {
     #[test]
     fn the_guide_runs_beside_the_cursors_folder() {
         let scene = busy();
-        let guided = |cursor: &str, cursor_ground| {
+        let guided = |cursor: &str, cursor_state| {
             let drawn = scene.draw(34, |view| TreeView {
                 cursor: scene.index(cursor),
-                cursor_ground,
+                cursor_state,
                 ..view
             });
             let guided = drawn.rows.iter().filter_map(|path| {
@@ -1908,26 +1910,29 @@ mod tests {
         let in_auth = ["mod.rs", "session.rs", "token.rs"].map(|name| format!("src/auth/{name}"));
 
         let beside_auth: Vec<_> = in_auth.iter().map(|path| (path.clone(), 1)).collect();
-        assert_eq!(guided("src/auth/session.rs", Ground::Band), beside_auth);
-        assert_eq!(guided("src/auth", Ground::Band), beside_auth);
+        assert_eq!(
+            guided("src/auth/session.rs", CursorState::Keys),
+            beside_auth
+        );
+        assert_eq!(guided("src/auth", CursorState::Keys), beside_auth);
 
         let mut beside_src = vec![("src/auth".to_owned(), 0)];
         beside_src.extend(in_auth.iter().map(|path| (path.clone(), 0)));
         beside_src.push(("src/main.rs".to_owned(), 0));
-        assert_eq!(guided("src/main.rs", Ground::Band), beside_src);
+        assert_eq!(guided("src/main.rs", CursorState::Keys), beside_src);
 
-        assert_eq!(guided("LICENSE", Ground::Band), []);
-        assert_eq!(guided("src/main.rs", Ground::Hover), []);
+        assert_eq!(guided("LICENSE", CursorState::Keys), []);
+        assert_eq!(guided("src/main.rs", CursorState::Away), []);
     }
 
     impl Scene {
         /// It with icons on Van Helsing's colours, `ms` after `NOW_MS`, the cursor on `cursor`.
-        fn with_icons(&self, cursor: &str, ms: u64, cursor_ground: Ground) -> Drawn {
+        fn with_icons(&self, cursor: &str, ms: u64, cursor_state: CursorState) -> Drawn {
             self.draw(34, |view| TreeView {
                 glyphs: GlyphSet::Nerd.glyphs(),
                 now: after_ms(ms),
                 cursor: self.index(cursor),
-                cursor_ground,
+                cursor_state,
                 shades: van_helsing_shades(),
                 ..view
             })
@@ -1951,8 +1956,8 @@ mod tests {
         let scene = busy();
         let line = van_helsing_shades().ink(Ink::Line);
 
-        for cursor_ground in [Ground::Band, Ground::Hover] {
-            let drawn = scene.with_icons("LICENSE", 0, cursor_ground);
+        for cursor_state in [CursorState::Keys, CursorState::Away] {
+            let drawn = scene.with_icons("LICENSE", 0, cursor_state);
 
             for (path, folders) in [
                 ("src", 0),
@@ -1973,8 +1978,8 @@ mod tests {
         let shades = van_helsing_shades();
         let [faint, line] = [Ink::Faint, Ink::Line].map(|ink| shades.ink(ink));
 
-        for (cursor_ground, own) in [(Ground::Band, faint), (Ground::Hover, line)] {
-            let drawn = scene.with_icons("src/main.rs", 0, cursor_ground);
+        for (cursor_state, own) in [(CursorState::Keys, faint), (CursorState::Away, line)] {
+            let drawn = scene.with_icons("src/main.rs", 0, cursor_state);
 
             assert_eq!(drawn.lines("src/auth"), [own]);
             assert_eq!(drawn.lines("src/auth/mod.rs"), [own, line]);
@@ -1993,7 +1998,7 @@ mod tests {
         let yellow = on(Ground::Plain, Color::Yellow);
         let [faint, line] = [Ink::Faint, Ink::Line].map(|ink| shades.ink(ink));
         let beside = |ms| {
-            let drawn = scene.with_icons("LICENSE", ms, Ground::Band);
+            let drawn = scene.with_icons("LICENSE", ms, CursorState::Keys);
             assert_eq!(drawn.lines("src/auth/mod.rs"), [line, line], "{ms}");
             let lines = drawn.lines("src/auth/session.rs");
             assert_eq!(lines[0], line, "{ms}");
@@ -2007,7 +2012,7 @@ mod tests {
         assert!(![line, yellow].contains(&beside(1_600)));
         assert_eq!(beside(2_000), line);
 
-        let under_the_cursor = scene.with_icons("src/auth/session.rs", 800, Ground::Band);
+        let under_the_cursor = scene.with_icons("src/auth/session.rs", 800, CursorState::Keys);
         assert_eq!(
             under_the_cursor.lines("src/auth/session.rs"),
             [line, Color::Yellow].map(|colour| on(Ground::Band, colour))
@@ -2023,7 +2028,7 @@ mod tests {
         tree.expand(src, &fs).unwrap();
         let scene = Scene::of(tree).after(&[started("src/auth/session.rs", ActivityKind::Read)]);
 
-        let drawn = scene.with_icons("LICENSE", 550, Ground::Band);
+        let drawn = scene.with_icons("LICENSE", 550, CursorState::Keys);
 
         let blue = van_helsing_shades().on(Ground::Plain, Color::Blue).unwrap();
         assert_eq!(drawn.lines("src/auth"), [blue.fg.unwrap()]);
@@ -2077,7 +2082,7 @@ mod tests {
         for path in ["docs", "LICENSE"] {
             let drawn = scene.draw(34, |view| TreeView {
                 cursor: scene.index(path),
-                cursor_ground: Ground::Open,
+                cursor_state: CursorState::MenuOpen,
                 shades: van_helsing_shades(),
                 ..view
             });
@@ -2094,7 +2099,7 @@ mod tests {
 
         let drawn = scene.draw(34, |view| TreeView {
             cursor: scene.index("LICENSE"),
-            cursor_ground: Ground::Open,
+            cursor_state: CursorState::MenuOpen,
             ..view
         });
 
@@ -2126,7 +2131,7 @@ mod tests {
         let drawn = scene.draw(34, |view| TreeView {
             cursor: scene.index("LICENSE"),
             shades: van_helsing_shades(),
-            cursor_ground: Ground::Hover,
+            cursor_state: CursorState::Away,
             ..view
         });
 
@@ -2174,11 +2179,11 @@ mod tests {
         let scene = marked(Scene::new(), "v");
         let (hover, band) = (Color::Rgb(0x1c, 0x1d, 0x1f), Color::Rgb(0x23, 0x24, 0x26));
         let docs = scene.index("docs");
-        let draw = |cursor, hovered, cursor_ground| {
+        let draw = |cursor, hovered, cursor_state| {
             scene.draw(34, |view| TreeView {
                 cursor,
                 hovered,
-                cursor_ground,
+                cursor_state,
                 shades: van_helsing_shades(),
                 ..view
             })
@@ -2187,25 +2192,25 @@ mod tests {
         for (case, drawn, ground, modifier) in [
             (
                 "marked",
-                draw(usize::MAX, None, Ground::Band),
+                draw(usize::MAX, None, CursorState::Keys),
                 hover,
                 Modifier::empty(),
             ),
             (
                 "hovered",
-                draw(usize::MAX, Some(docs), Ground::Band),
+                draw(usize::MAX, Some(docs), CursorState::Keys),
                 band,
                 Modifier::empty(),
             ),
             (
                 "cursor",
-                draw(docs, None, Ground::Band),
+                draw(docs, None, CursorState::Keys),
                 band,
                 Modifier::BOLD,
             ),
             (
                 "unfocused",
-                draw(docs, None, Ground::Hover),
+                draw(docs, None, CursorState::Away),
                 band,
                 Modifier::empty(),
             ),
@@ -2646,7 +2651,11 @@ mod tests {
                             now: after_ms(ms),
                             hovered: (ground == Ground::Hover).then_some(row),
                             cursor: if has_cursor { row } else { 0 },
-                            cursor_ground: if has_cursor { ground } else { Ground::Band },
+                            cursor_state: if ground == Ground::Open {
+                                CursorState::MenuOpen
+                            } else {
+                                CursorState::Keys
+                            },
                             flash: is_flashing
                                 .then_some((denied.as_path(), Duration::from_millis(ms)))
                                 .into_iter()

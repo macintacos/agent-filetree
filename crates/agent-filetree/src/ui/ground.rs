@@ -1,5 +1,7 @@
 //! What a row lies on, drawn alike in every view: the cursor's band and the pointer's.
 
+use std::cmp;
+
 use agent_filetree::corners::Rounded;
 use agent_filetree::theme::{self, Glyphs, Ground, Shades};
 use ratatui::Frame;
@@ -63,7 +65,8 @@ fn lit_runs(buf: &Buffer, text: Rect, shades: &Shades) -> Vec<Rounded> {
         .map(|row| {
             let [start, end] = layers_at_ends(buf, row, shades);
             // A control pressed at one end is a step above its row.
-            (row, start.min(end))
+            let lower = cmp::min_by_key(start, end, |(step, tint)| (step.layers(), tint.layers()));
+            (row, lower)
         })
         .collect();
 

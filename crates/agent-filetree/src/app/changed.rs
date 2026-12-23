@@ -49,7 +49,7 @@ pub(super) fn perform(
         _ => return None,
     };
     app.leave_feed();
-    let files = app.changed_files();
+    let files = owned(&app.changed_files());
     if files.is_empty() {
         app.notice = Some(Notice::NoAgentFile);
         return Some(Flow::Redraw);
@@ -94,7 +94,7 @@ impl App {
         }
 
         if is_open || !self.is_cursor_changed() {
-            let files = self.changed_files();
+            let files = owned(&self.changed_files());
             if files.is_empty() {
                 self.notice = Some(Notice::NoAgentFile);
                 return Flow::Redraw;
@@ -111,15 +111,20 @@ impl App {
 
     /// The place of `path` among the files `w` visits; `None` when it is not one of them.
     pub fn changed_place(&self, path: &Path) -> Option<ChangedFile> {
-        let mut files = self.changed_files();
-        files.sort_by(|a, b| self.tree.row_order(a, b));
-        let index = files.iter().position(|file| file == path)?;
+        let files = self.changed_files();
+        let is_before = |file: &&&Path| self.tree.row_order(file, path).is_lt();
 
-        Some(ChangedFile {
+        files.contains(&path).then(|| ChangedFile {
             path: path.to_path_buf(),
-            nth: index + 1,
+            nth: 1 + files.iter().filter(is_before).count(),
             of: files.len(),
         })
+    }
+
+    /// Whether `w` goes to another file from the page's.
+    pub(super) fn has_next_changed_file(&self) -> bool {
+        self.shown_path()
+            .is_some_and(|from| self.changed_files().iter().any(|&file| file != from))
     }
 
     /// The file `w` goes to from the page's; `None` when it would stay.
@@ -134,15 +139,18 @@ impl App {
     }
 
     /// The files under the root the agent changed, or those it read when it changed none.
-    fn changed_files(&self) -> Vec<PathBuf> {
-        let badges = self.shown_badges().unwrap_or_default();
-        let (read, changed): (Vec<_>, Vec<_>) = badges
-            .iter()
+    fn changed_files(&self) -> Vec<&Path> {
+        // The family's own badges, since `shown_badges` may own the ones it returns.
+        let (read, changed): (Vec<_>, Vec<_>) = self
+            .shown_family()
+            .into_iter()
+            .flat_map(|family| &family.badges)
+            .filter(|(_, file)| self.sections.activity.shows_badge(file.badge))
             .filter(|(path, _)| self.has_place_for(path))
             .partition(|(_, file)| file.badge == Badge::Read);
         let files = if changed.is_empty() { read } else { changed };
 
-        files.into_iter().map(|(path, _)| path.clone()).collect()
+        files.into_iter().map(|(path, _)| path.as_path()).collect()
     }
 
     /// How many files under the root the agent changed in its last turn; `None` when it changed
@@ -170,6 +178,10 @@ impl App {
     fn has_place_for(&self, path: &Path) -> bool {
         path.starts_with(self.root()) && !self.tree.hides(path)
     }
+}
+
+fn owned(files: &[&Path]) -> Vec<PathBuf> {
+    files.iter().map(|file| file.to_path_buf()).collect()
 }
 
 #[cfg(test)]
@@ -356,5 +368,17 @@ mod tests {
             (next.path, next.nth),
             (app.root().join("docs/config.md"), 1)
         );
+        assert!(app.has_next_changed_file());
+    }
+
+    #[test]
+    fn the_page_of_the_only_changed_file_has_no_next_one() {
+        let mut app = app();
+        touch(&mut app, ended_edit_of("README.md", NOW_MS));
+
+        feed(&mut app, "G<CR>", &test_fs::fixture_fs());
+
+        assert_eq!(app.next_changed_file(), None);
+        assert!(!app.has_next_changed_file());
     }
 }

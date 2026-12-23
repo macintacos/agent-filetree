@@ -50,6 +50,8 @@ pub enum News {
     ZoomFailed,
     /// There is no agent's pane to go to.
     NoAgentPane,
+    /// The floating pane did not open.
+    FloatFailed,
     /// The agent's new status; `None` while it reports none.
     Agent(Option<AgentStatus>),
 }
@@ -176,6 +178,7 @@ impl Desk {
                         ?float,
                         "opening a float failed"
                     );
+                    self.tell(News::FloatFailed);
                 }
             }
             Request::WatchAgent | Request::UnwatchAgent => {
@@ -263,6 +266,8 @@ impl Desk {
                 "bounds": FLOAT_BOUNDS,
                 "focus": true,
                 "layout": {"block": {
+                    // Rex's own name for a pane that runs a command, from
+                    // `rex api describe session.new_layer`.
                     "flavor": "com.superlogical.terminal.shell",
                     "label": float.label,
                     "options": {"command": command, "cwd": float.directory},
@@ -390,6 +395,11 @@ mod tests {
             Request::Zoom(window()),
             Request::Unzoom,
             Request::GoToAgent,
+            Request::Float(Float {
+                label: "a.rs".into(),
+                command: vec!["nvim".into(), "/r/a.rs".into()],
+                directory: "/r".into(),
+            }),
             Request::WatchAgent,
         ] {
             link.submit(request);
@@ -403,6 +413,7 @@ mod tests {
                 News::ZoomFailed,
                 News::Place(None),
                 News::NoAgentPane,
+                News::FloatFailed,
                 News::Agent(None)
             ]
         );

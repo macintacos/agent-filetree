@@ -173,7 +173,8 @@ pub(super) fn perform(
 
 /// Edits the open prompt: characters type, `<BS>` deletes (closing an empty prompt), `<CR>`
 /// keeps the search and the cursor's match (or moves to the first to arrive, before any has),
-/// `<Esc>` and `<C-c>` clear it and put the cursor and the page back; the regex and folder keys toggle.
+/// `<Esc>` and `<C-c>` clear it and put the cursor and the page back; the regex and folder keys
+/// toggle.
 ///
 /// The editing keys are fixed, as in vim's cmdline; only the two toggles go through the keymap.
 pub(super) fn type_key(app: &mut App, key: &KeyEvent) -> Flow {
@@ -407,7 +408,7 @@ mod tests {
     use ratatui::layout::Rect;
 
     use super::*;
-    use crate::app::tests::{app, app_with_config, app_with_tree, feed};
+    use crate::app::tests::{app, app_with_config, app_with_tree, feed, is_open};
     use crate::app::{AppEvent, Region, flow_for_event};
     use crate::test_fs::{self, Folders, MemFs, SyntheticFs};
 
@@ -469,11 +470,6 @@ mod tests {
         feed(app, keys, &test_fs::fixture_fs());
         let job = app.take_search_job().unwrap();
         inject(app, &job, relative, true);
-    }
-
-    fn is_open(app: &App, folder: &str) -> bool {
-        let id = app.tree().find(Path::new(folder)).unwrap();
-        app.tree().node(id).is_expanded()
     }
 
     #[test]
