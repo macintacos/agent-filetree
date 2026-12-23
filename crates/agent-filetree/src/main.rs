@@ -55,8 +55,9 @@ use tokio::task::JoinSet;
 use crate::app::{App, AppEvent, ColourOutput, Sections};
 use crate::cli::{Cli, Command};
 
-/// How long the cursor rests on a file before the preview loads it.
-const PREVIEW_DEBOUNCE: Duration = Duration::from_millis(100);
+/// How long after one file is read another waits for the cursor to rest, so a held key reads only
+/// the first and the last.
+const PREVIEW_PAUSE: Duration = Duration::from_millis(100);
 /// How often git status is read again with no request; the backstop for missed changes.
 const GIT_POLL: Duration = Duration::from_secs(5);
 /// How long `OpenCode` context sends rest before the latest goes out; each one adds a session
@@ -344,7 +345,7 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, stores: Stores) -> anyhow
     let (scanner, scan_results) = Scanner::spawn(ScanLimits::DEFAULT, Instant::now);
     event_loop::spawn_scan_results(&mut producers, scan_results, events_tx.clone());
     let diffs = DiffReader::new(diff_config(env::var("GIT_PAGER").ok(), app.diff_groups()));
-    let (previewer, preview_results) = Previewer::spawn(PREVIEW_DEBOUNCE, diffs);
+    let (previewer, preview_results) = Previewer::spawn(PREVIEW_PAUSE, diffs);
     producers.spawn_blocking(event_loop::forward(
         preview_results,
         events_tx.clone(),

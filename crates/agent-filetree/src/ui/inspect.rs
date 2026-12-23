@@ -66,15 +66,17 @@ pub(super) fn diff_heading(width: u16) -> &'static str {
     }
 }
 
-/// What stands in the place of that heading for a path without a diff.
+/// What a page or a peek with `width` columns for it says in place of an empty diff.
 pub(super) fn unchanged(width: u16) -> &'static str {
-    let whole = "unchanged since the last commit";
+    let forms = [
+        "unchanged since the last commit",
+        "unchanged since last commit",
+    ];
 
-    if usize::from(width) < whole.len() {
-        "unchanged since last commit"
-    } else {
-        whole
-    }
+    forms
+        .into_iter()
+        .find(|form| form.len() <= usize::from(width))
+        .unwrap_or("unchanged")
 }
 
 /// What the details say of a call.

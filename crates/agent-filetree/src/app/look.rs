@@ -485,6 +485,11 @@ impl App {
         self.look.stage = Stage::Open { spot, before };
     }
 
+    /// How many columns the last frame had.
+    pub(super) fn frame_columns(&self) -> u16 {
+        self.look.frame_columns
+    }
+
     /// The look's places in `frame`, or `None` when the pane's usual contents take all of it.
     pub fn look_areas(&mut self, frame: Rect) -> Option<LookAreas> {
         // The pane can widen before the loop reads its resize.

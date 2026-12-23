@@ -769,10 +769,12 @@ pub(crate) mod tests {
     fn the_wheel_over_a_calls_page_scrolls_it_and_not_the_file_it_hides() {
         let mut app = app_with_an_edit("G");
         render_pane(&mut app, 100, 16);
-        press(&mut app, "d");
-        land_diff(&mut app, 50);
-        press(&mut app, "<C-w>j<Space>");
-        land_diff(&mut app, 50);
+        for open in ["d", "<C-w>j<Space>"] {
+            press(&mut app, open);
+            assert!(app.take_preview_request().is_none());
+            render_pane(&mut app, 100, 16);
+            land_diff(&mut app, 50);
+        }
         let wheel = MouseEvent {
             kind: MouseEventKind::ScrollDown,
             column: 80,

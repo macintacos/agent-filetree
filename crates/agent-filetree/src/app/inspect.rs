@@ -80,6 +80,13 @@ impl App {
         shown_paths(line, self.root()).next().map(PathBuf::as_path)
     }
 
+    /// Whether git ignores the file or folder the page that shows is about.
+    pub fn is_page_ignored(&self) -> bool {
+        self.page_path()
+            .and_then(|path| self.row_of(path))
+            .is_some_and(|row| self.rows[row].dimmed)
+    }
+
     /// The file or folder the page that shows is about.
     pub(super) fn page_path(&self) -> Option<&Path> {
         if self.inspected().is_some() {
@@ -178,6 +185,7 @@ impl App {
             self.inspect.page = Page::new();
         }
         if self.inspect.call_id.replace(call_id).is_none() {
+            self.preview.waits_since = None;
             self.preview.loader.suspend();
         }
 

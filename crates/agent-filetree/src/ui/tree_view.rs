@@ -130,6 +130,14 @@ impl Widget for TreeView<'_> {
         let columns = Columns::new(area.width, &self.columns);
         let guide = self.guide(columns.indent);
 
+        if self.rows.is_empty()
+            && let Some(row_area) = area.rows().next()
+        {
+            let quiet = Style::new().fg(self.shades.ink(Ink::Quiet));
+            let name = clamped(row_area, ICON_WIDTH..row_area.width);
+            Span::styled(self.empty_text(), quiet).render(name, buf);
+        }
+
         for (line, row_area) in (self.offset..).zip(area.rows()) {
             let index = match self.lines.at(line) {
                 Some(LineAt::Row(index)) => index,
@@ -362,6 +370,14 @@ impl<'a> TreeView<'a> {
                 continue;
             };
             buf[(area.x + x, area.y)].set_symbol(glyph).set_fg(colour);
+        }
+    }
+
+    fn empty_text(&self) -> &'static str {
+        if self.tree.is_empty() {
+            "empty folder"
+        } else {
+            "only hidden files"
         }
     }
 
@@ -931,7 +947,9 @@ mod tests {
     use super::*;
     use crate::app::flow_for_input;
     use crate::test_fs::{self, MemFs, NOW_MS, SyntheticFs, dir, file, link};
-    use crate::ui::tests::{alucard_shades, app_with_config, van_helsing_shades};
+    use crate::ui::tests::{
+        alucard_shades, app_with_config, press, render_sized, row_text, van_helsing_shades,
+    };
 
     const ROOT: &str = "/w";
     const MINUTE_MS: u64 = 60_000;
@@ -2992,6 +3010,28 @@ mod tests {
         assert!(
             slowest < Duration::from_millis(16),
             "slowest frame {slowest:?}"
+        );
+    }
+
+    #[test]
+    fn a_tree_without_a_row_says_why() {
+        let words = |files: Vec<_>, keys| {
+            let fs = MemFs {
+                dirs: HashMap::from([(ROOT.into(), files)]),
+                ..MemFs::default()
+            };
+            let tree = Tree::new(Path::new(ROOT), SortOrder::default(), &fs).unwrap();
+            let mut app = app_with_config(tree, "");
+            press(&mut app, keys);
+
+            let terminal = render_sized(&mut app, 28, 16);
+            row_text(&terminal, 1).trim_end().to_owned()
+        };
+
+        assert_eq!(words(vec![], ""), "  empty folder");
+        assert_eq!(
+            words(vec![file(".env", 1, DAY)], "H"),
+            "  only hidden files"
         );
     }
 }

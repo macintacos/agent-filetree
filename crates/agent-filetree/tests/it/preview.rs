@@ -21,6 +21,8 @@ use ratatui::style::Modifier;
 use crate::support::{fixture_repo, git, isolated_git};
 
 const WAIT: Duration = Duration::from_secs(10);
+/// A worker's pause that no test sits out, so whatever arrives never waited for it.
+const NEVER_OVER: Duration = Duration::from_mins(10);
 
 /// Diffs with no user config, drawn through `git_pager` on a clock that never advances, so
 /// a slow draw is never named and a hung pager never times out.
@@ -150,14 +152,73 @@ fn an_empty_file_has_no_lines() {
 }
 
 #[test]
-fn the_worker_previews_the_last_of_quick_jobs() {
+fn the_worker_previews_the_first_and_the_last_of_quick_jobs_after_every_pause() {
     let repo = fixture_repo();
-    let (previewer, done) = Previewer::spawn(Duration::from_millis(50), built_in());
+    let paths = ["README.md", "binary.bin", "image.png", "src/main.rs"];
+    let paths = paths.map(|name| repo.path().join(name));
+    let (previewer, done) = Previewer::spawn(Duration::from_millis(100), built_in());
 
-    previewer.submit(job(&repo.path().join("README.md")));
-    previewer.submit(job(&repo.path().join("src/main.rs")));
+    for _ in 0..2 {
+        for path in &paths {
+            previewer.submit(job(path));
+        }
 
-    assert_eq!(next(&done).path, repo.path().join("src/main.rs"));
+        assert_eq!(
+            [next(&done).path, next(&done).path],
+            [paths[0].as_path(), paths[3].as_path()]
+        );
+        assert!(done.recv_timeout(Duration::from_secs(1)).is_err());
+    }
+}
+
+#[test]
+fn another_view_of_the_file_just_read_never_waits() {
+    let (_repo, readme) = edited_repo();
+    let (previewer, done) = Previewer::spawn(NEVER_OVER, built_in());
+
+    previewer.submit(diff_job(&readme, Reading::Open));
+    assert_eq!(next(&done).kind, PreviewKind::Diff);
+    previewer.submit(job(&readme));
+
+    assert_eq!(next(&done).kind, PreviewKind::File);
+}
+
+#[test]
+fn a_file_that_opens_never_waits_for_a_refresh() {
+    let (repo, readme) = edited_repo();
+    let main = repo.path().join("src/main.rs");
+    let (previewer, done) = Previewer::spawn(NEVER_OVER, built_in());
+
+    previewer.submit(diff_job(&readme, Reading::Refresh));
+    previewer.submit(job(&main));
+
+    assert_eq!(next(&done).path, main);
+}
+
+#[test]
+fn a_refresh_holds_up_no_file_that_opens_after_it() {
+    let (repo, readme) = edited_repo();
+    let [binary, main] = ["binary.bin", "src/main.rs"].map(|name| repo.path().join(name));
+    let (previewer, done) = Previewer::spawn(Duration::from_millis(100), built_in());
+    previewer.submit(diff_job(&readme, Reading::Refresh));
+    loaded(&done);
+
+    previewer.submit(job(&binary));
+    previewer.submit(job(&main));
+
+    assert_eq!([next(&done).path, next(&done).path], [binary, main]);
+}
+
+#[test]
+fn quick_refreshes_read_once() {
+    let (_repo, readme) = edited_repo();
+    let (previewer, done) = Previewer::spawn(Duration::from_millis(100), built_in());
+
+    for _ in 0..3 {
+        previewer.submit(diff_job(&readme, Reading::Refresh));
+    }
+
+    assert_matches!(&*loaded(&done), Content::Diff { .. });
     assert!(done.recv_timeout(Duration::from_secs(1)).is_err());
 }
 
@@ -196,17 +257,16 @@ fn a_diff_job_reads_again_after_an_edit() {
 }
 
 #[test]
-fn a_cancelled_job_sends_nothing_and_the_next_still_runs() {
+fn a_cancelled_job_sends_nothing_and_the_next_runs_at_once() {
     let repo = fixture_repo();
-    let (previewer, done) = Previewer::spawn(Duration::from_millis(1), built_in());
+    let (previewer, done) = Previewer::spawn(NEVER_OVER, built_in());
     // A binary, which never polls the job's cancel while loading.
     let cancelled = job(&repo.path().join("binary.bin"));
     cancelled.cancel.cancel();
 
     previewer.submit(cancelled);
-    assert!(done.recv_timeout(Duration::from_secs(2)).is_err());
-
     previewer.submit(job(&repo.path().join("src/main.rs")));
+
     assert_eq!(next(&done).path, repo.path().join("src/main.rs"));
 }
 
@@ -546,21 +606,20 @@ fn a_pager_that_timed_out_on_one_path_still_draws_another() {
 }
 
 #[test]
-fn quick_diff_jobs_run_the_pager_once() {
+fn quick_diff_jobs_run_the_pager_on_the_first_and_the_last() {
     let (repo, readme, runs, command) = counted_pager("cat");
-    let main = repo.path().join("src/main.rs");
+    let [main, new] = ["src/main.rs", "new.rs"].map(|name| repo.path().join(name));
     fs::write(&main, "fn main() {}\n// edited\n").unwrap();
+    fs::write(&new, "new\n").unwrap();
     let (previewer, done) = Previewer::spawn(Duration::from_millis(100), reader(Some(&command)));
 
-    for path in [&readme, &main, &readme, &main] {
+    for path in [&readme, &new, &main] {
         previewer.submit(diff_job(path, Reading::Open));
     }
 
-    let last = next(&done);
-    assert_eq!(last.path, main);
-    assert_matches!(last.outcome, Outcome::Loaded(_));
+    assert_eq!([next(&done).path, next(&done).path], [readme, main]);
     assert!(done.recv_timeout(Duration::from_secs(1)).is_err());
-    assert_eq!(run_count(&runs), 1);
+    assert_eq!(run_count(&runs), 2);
 }
 
 /// The fixture repo with `README.md` edited, a pager that starts each line with the word in

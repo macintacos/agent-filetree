@@ -11,7 +11,7 @@ use agent_filetree::preview::{
 use agent_filetree::theme::{self, Glyphs, Ground, Ink};
 use agent_filetree_core::{Badge, FeedLine};
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Layout, Offset, Rect};
+use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Block;
@@ -332,7 +332,17 @@ fn draw_loading(frame: &mut Frame, app: &App, body: Rect) {
     let text = format!("{what}{}", app.glyphs().ellipsis);
 
     let quiet = app.shades().ink(Ink::Quiet);
-    frame.render_widget(Span::styled(text, quiet), past_chevron(row));
+    frame.render_widget(Span::styled(text, quiet), code_area(Body::Loading, row));
+}
+
+/// The cells of `row` that the code of `body` takes.
+fn code_area(body: Body<'_>, row: Rect) -> Rect {
+    let x = body.code_x(row.width).min(row.width);
+    Rect {
+        x: row.x + x,
+        width: row.width - x,
+        ..row
+    }
 }
 
 /// Draws the rows of the page in `body` from its first shown, with the cursor's row on its ground
@@ -391,23 +401,20 @@ fn draw_row(
             frame.render_widget(Span::styled(heading, quiet), area);
         }
         PageRow::Notice => {
+            // On a call's page it stands in for the heading over the diff.
+            let area = if app.inspected().is_some() {
+                area
+            } else {
+                code_area(Body::Notice, area)
+            };
             if let Some(notice) = page_notice(app, area.width, now) {
-                let area = if app.inspected().is_some() {
-                    area
-                } else {
-                    past_chevron(area)
-                };
                 frame.render_widget(Span::styled(notice, quiet), area);
             }
         }
         PageRow::Committed => {
-            let x = shown_body(app, area.width).code_x(area.width);
+            let area = code_area(shown_body(app, area.width), area);
             let words = committed(app, now).unwrap_or_default();
-            let words = Span::styled(words, quiet);
-            frame.render_widget(
-                words,
-                area.offset(Offset::new(i32::from(x), 0)).intersection(area),
-            );
+            frame.render_widget(Span::styled(words, quiet), area);
         }
         PageRow::Line(part) => draw_line(frame, app, part, area),
         PageRow::Next => draw_next(frame, app, area),
@@ -547,60 +554,65 @@ fn committed(app: &App, now: SystemTime) -> Option<String> {
     Some(format!("{verb} {}", time_ago(file.at, now)))
 }
 
-/// Why the page that shows has no lines.
+/// Why the page that shows has no lines, in at most `width` columns where it has a shorter form;
+/// `None` when a call named no file, or its diff is not slow yet.
 fn page_notice(app: &App, width: u16, now: SystemTime) -> Option<String> {
     let glyphs = app.glyphs();
-    match app.inspect_diff() {
-        None => match app.shown_content() {
-            Some(Content::Diff { patch, .. }) if patch.lines.is_empty() => {
-                Some(committed(app, now).unwrap_or_else(|| "no changes".to_owned()))
-            }
-            content => notice(content, app.preview_drawing(), glyphs),
-        },
-        Some(DiffBody::Absent) => None,
-        Some(DiffBody::OutsideTree) => Some("outside the tree".to_owned()),
-        Some(DiffBody::Loading { drawing }) => notice(None, drawing, glyphs),
-        Some(DiffBody::Loaded(Content::Diff { patch, .. })) if patch.lines.is_empty() => {
-            Some(inspect::unchanged(width).to_owned())
+    let content = match app.inspect_diff() {
+        None => app.shown_content()?,
+        Some(DiffBody::Loaded(content)) => content,
+        Some(DiffBody::Absent) => return None,
+        Some(DiffBody::OutsideTree) => return Some("outside the tree".to_owned()),
+        Some(DiffBody::Loading { drawing }) => {
+            let what = drawing.or_else(|| app.is_page_slow(now).then_some("loading"))?;
+            return Some(format!("{what}{}", glyphs.ellipsis));
         }
-        Some(DiffBody::Loaded(content)) => notice(Some(content), None, glyphs),
+    };
+
+    if matches!(content, Content::Diff { patch, .. } if patch.lines.is_empty()) {
+        if app.is_page_ignored() {
+            return Some("ignored by git".to_owned());
+        }
+        if app.inspected().is_none()
+            && let Some(committed) = committed(app, now)
+        {
+            return Some(committed);
+        }
     }
+    notice(content, width, glyphs)
 }
 
-/// What stands in for the lines of `content` that has none, or, while there is none, for the slow
-/// pager still `drawing` it; `None` when there are lines or a picture, or nothing to say yet.
-pub(super) fn notice(
-    content: Option<&Content>,
-    drawing: Option<&str>,
-    glyphs: &Glyphs,
-) -> Option<String> {
+/// What stands in for the lines of `content` that has none, in at most `width` columns where it has
+/// a shorter form; `None` when there are lines.
+pub(super) fn notice(content: &Content, width: u16, glyphs: &Glyphs) -> Option<String> {
     let text = match content {
-        None => format!("{}{}", drawing?, glyphs.ellipsis),
-        Some(Content::Diff { patch, .. }) if patch.lines.is_empty() => "no changes".to_owned(),
-        Some(Content::Diff { patch, .. }) if patch.is_of_empty_file() => "empty file".to_owned(),
-        Some(Content::Text { lines, .. }) if lines.is_empty() => "empty file".to_owned(),
-        Some(Content::Diff { .. } | Content::Text { .. }) => return None,
-        Some(Content::Picture(picture)) => {
+        Content::Diff { patch, .. } if patch.lines.is_empty() => {
+            inspect::unchanged(width).to_owned()
+        }
+        Content::Diff { patch, .. } if patch.is_of_empty_file() => "empty file".to_owned(),
+        Content::Text { lines, .. } if lines.is_empty() => "empty file".to_owned(),
+        Content::Diff { .. } | Content::Text { .. } => return None,
+        Content::Picture(picture) => {
             format!("picture ({}×{})", picture.width, picture.height)
         }
-        Some(Content::NotARepo) => "not in a git repository".to_owned(),
-        Some(Content::NoCommits) => "no commits yet".to_owned(),
-        Some(Content::DiffFailed) => "can't read the diff".to_owned(),
-        Some(Content::Binary { len }) => {
+        Content::NotARepo => "not in a git repository".to_owned(),
+        Content::NoCommits => "no commits yet".to_owned(),
+        Content::DiffFailed => "can't read the diff".to_owned(),
+        Content::Binary { len } => {
             let size = format_size(*len);
             let digits = size.trim_end_matches(char::is_alphabetic);
             let unit = size[digits.len()..].trim_end_matches('B');
             format!("binary {} {digits} {unit}B", glyphs.separator)
         }
-        Some(Content::Special) => "not a regular file".to_owned(),
-        Some(Content::Unreadable(ErrorKind::NotFound)) => "not on disk".to_owned(),
-        Some(Content::Unreadable(kind)) => format!("can't read: {kind}"),
-        Some(Content::TooLarge(Oversize::Bytes(len))) => format!(
+        Content::Special => "not a regular file".to_owned(),
+        Content::Unreadable(ErrorKind::NotFound) => "not on disk".to_owned(),
+        Content::Unreadable(kind) => format!("can't read: {kind}"),
+        Content::TooLarge(Oversize::Bytes(len)) => format!(
             "image over {} MiB ({}), not shown",
             MAX_PICTURE_BYTES / (1024 * 1024),
             format_size(*len)
         ),
-        Some(Content::TooLarge(Oversize::Pixels { width, height })) => format!(
+        Content::TooLarge(Oversize::Pixels { width, height }) => format!(
             "image over {} MP ({width}×{height}), not shown",
             MAX_PICTURE_PIXELS / 1_000_000
         ),
@@ -1006,7 +1018,7 @@ mod tests {
             truncated: None,
         };
         for (content, expected) in [
-            (diff(Vec::new()), "no changes"),
+            (diff(Vec::new()), "unchanged since the last commit"),
             (empty, "empty file"),
             (diff(vec![line(LineKind::File, 0, "A a.rs")]), "empty file"),
             (Content::Binary { len: 2_300_000 }, "binary - 2.1 MB"),
@@ -1035,6 +1047,87 @@ mod tests {
         }
     }
 
+    /// The page of the folder `crates` in a pane of `columns`, over `content`.
+    fn folder_page(content: Content, columns: u16) -> Terminal<TestBackend> {
+        let mut app = typed("jd");
+        render_pane(&mut app, columns, 20);
+        land(&mut app, content);
+
+        render_pane(&mut app, columns, 20)
+    }
+
+    /// The first cell of `text` on screen.
+    fn cell_of(terminal: &Terminal<TestBackend>, text: &str) -> (u16, u16) {
+        let buffer = terminal.backend().buffer();
+        (0..buffer.area.height)
+            .find_map(|y| {
+                let row: Vec<&str> = (0..buffer.area.width)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect();
+                let x = (0..row.len()).find(|&x| row[x..].concat().starts_with(text))?;
+                Some((saturate(x), y))
+            })
+            .unwrap_or_else(|| panic!("no {text}:\n{}", terminal.backend()))
+    }
+
+    #[test]
+    fn an_unchanged_folder_says_so_where_its_code_would_start() {
+        for columns in [34, 110] {
+            let (code, _) = cell_of(&folder_page(edited(), columns), "// end");
+
+            let unchanged = folder_page(diff(Vec::new()), columns);
+
+            assert_eq!(cell_of(&unchanged, "unchanged since").0, code, "{columns}");
+        }
+    }
+
+    #[test]
+    fn draws_an_unchanged_folders_page() {
+        insta::assert_snapshot!(folder_page(diff(Vec::new()), 36).backend());
+    }
+
+    #[test]
+    fn a_page_beside_the_tree_says_of_each_folder_the_cursor_is_on_that_it_is_unchanged() {
+        let mut app = typed("7j<CR>");
+        app.set_shades(&van_helsing_shades());
+        render_pane(&mut app, 110, 20);
+        land(&mut app, whole_file());
+        press(&mut app, "<Tab>ggj");
+        land(&mut app, diff(Vec::new()));
+
+        let terminal = render_pane(&mut app, 110, 20);
+
+        let words = cell_of(&terminal, "unchanged since the last commit");
+        let ink = terminal.backend().buffer()[words].fg;
+        assert_eq!(ink, app.shades().ink(Ink::Quiet));
+    }
+
+    #[test]
+    fn an_unchanged_folder_says_so_in_whole_words() {
+        for (columns, words) in [
+            (35, "unchanged since the last commit"),
+            (34, "unchanged since last commit"),
+            (31, "unchanged since last commit"),
+            (28, "unchanged"),
+        ] {
+            let terminal = folder_page(diff(Vec::new()), columns);
+
+            let row = row_text(&terminal, cell_of(&terminal, "unchanged").1);
+            assert_eq!(row.trim(), words, "{columns}");
+        }
+    }
+
+    #[test]
+    fn a_page_of_what_git_ignores_says_so() {
+        let mut app = typed("10jd");
+        land(&mut app, diff(Vec::new()));
+
+        let terminal = render_sized(&mut app, 34, 20);
+
+        assert_eq!(row_text(&terminal, 0).trim_end(), "< ignored.log");
+        cell_of(&terminal, "ignored by git");
+    }
+
     #[test]
     fn what_git_says_of_a_file_is_quiet_and_starts_where_its_code_does() {
         for (width, column) in [(34, 2), (72, 6)] {
@@ -1055,22 +1148,39 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_page_says_when_the_agent_committed_the_file_it_shows() {
-        let commit = Activity {
+    /// README.md's commit, two minutes ago.
+    fn commit() -> AppEvent {
+        AppEvent::Followed(Followed::Activity(vec![Activity {
             git_action: Some(GitAction::Commit),
             paths: vec![Path::new(ROOT).join("README.md")],
             at: 1_699_999_880_000,
             ..test_fs::activity("2", Kind::Git, Phase::Succeeded)
-        };
+        }]))
+    }
+
+    #[test]
+    fn a_call_on_a_committed_file_says_that_the_file_is_unchanged() {
+        let mut app = app_with_an_edit("G");
+        flow_for_event(&mut app, commit(), &test_fs::fixture_fs());
+        press(&mut app, "<CR>");
+        land(&mut app, whole_file());
+        press(&mut app, "<C-w>j<CR>");
+        land(&mut app, diff(Vec::new()));
+
+        let terminal = render_sized(&mut app, 34, 30);
+
+        cell_of(&terminal, "unchanged since the last commit");
+    }
+
+    #[test]
+    fn a_page_says_when_the_agent_committed_the_file_it_shows() {
         let whole = || Content::Text {
             lines: vec![Line::raw("# Readme")],
             truncated: None,
         };
         let committed = |keys: &str, content| {
             let mut app = app_with_an_edit("G");
-            let batch = AppEvent::Followed(Followed::Activity(vec![commit.clone()]));
-            flow_for_event(&mut app, batch, &test_fs::fixture_fs());
+            flow_for_event(&mut app, commit(), &test_fs::fixture_fs());
             press(&mut app, keys);
             land(&mut app, content);
             let terminal = render_sized(&mut app, 34, 20);
@@ -1103,7 +1213,8 @@ mod tests {
         render_sized(&mut app, 72, 20);
         let terminal = render_after(&mut app, (72, 20), Duration::from_millis(200));
 
-        assert_eq!(row_text(&terminal, 3).trim(), "delta~");
+        let row = row_text(&terminal, 3);
+        assert_eq!(row.trim_end(), format!("{:6}delta~", ""));
     }
 
     #[test]
@@ -1388,6 +1499,25 @@ mod tests {
             let row = row_text(&terminal, cell_row(&terminal, "tool") + 2);
             assert_eq!(row.trim_end(), reason);
         }
+    }
+
+    #[test]
+    fn a_calls_page_says_that_its_diff_is_loading_once_that_is_slow() {
+        let mut app = app_with_an_edit("<C-w>j<Space>");
+        let under_the_fields = |terminal: &Terminal<TestBackend>| {
+            let row = row_text(terminal, cell_row(terminal, "tool") + 2);
+            row.trim_end().to_owned()
+        };
+
+        assert_eq!(under_the_fields(&render_sized(&mut app, 34, 20)), "");
+        let slow = render_after(&mut app, (34, 20), Duration::from_millis(200));
+        assert_eq!(under_the_fields(&slow), "loading~");
+
+        // The next page to open starts its own wait.
+        press(&mut app, "h<C-w>kG<CR>");
+        app.take_preview_request();
+        let opened = render_after(&mut app, (34, 20), Duration::from_secs(9));
+        assert!(!opened.backend().to_string().contains("loading"));
     }
 
     #[test]

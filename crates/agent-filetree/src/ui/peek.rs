@@ -114,7 +114,7 @@ impl PeekView<'_> {
             }
             PeekRow::Line(index) => kind = self.draw_code(index, indent, area, buf),
             PeekRow::Notice => {
-                if let Some(notice) = page::notice(Some(self.content), None, glyphs) {
+                if let Some(notice) = page::notice(self.content, text.width, glyphs) {
                     let notice = Line::styled(notice, quiet);
                     buf.set_line(text.x, text.y, &notice, text.width);
                 }
