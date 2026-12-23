@@ -74,7 +74,7 @@ use agent_filetree::git_status::GitRead;
 use agent_filetree::grep::Grepped;
 use agent_filetree::guards::{Change, GuardError, GuardToggle, Guards};
 use agent_filetree::keymap::{Action, Fired, Keymap, Pending};
-use agent_filetree::launch::Launch;
+use agent_filetree::launch::{Launch, Os};
 use agent_filetree::opencode::{ContextDone, ContextError, ContextJob};
 use agent_filetree::pane_paste::PasteError;
 use agent_filetree::preview::PreviewDone;
@@ -131,6 +131,8 @@ pub struct App {
     /// what it deleted.
     rows: Vec<Row>,
     view: view::View,
+    /// The system it runs on, which decides what the row's menu offers.
+    os: Os,
     pending: Pending,
     /// Some while the keys sheet is open.
     help: Option<Help>,
@@ -256,6 +258,7 @@ impl App {
             guards_request: Some(tree.root().to_path_buf()),
             tree,
             view: view::View::new(),
+            os: Os::HOST,
             pending: Pending::default(),
             help: None,
             preview: preview::PreviewState::new(Arc::clone(&width)),
@@ -367,6 +370,11 @@ impl App {
         self.shades
     }
 
+    #[cfg(test)]
+    pub fn set_os(&mut self, os: Os) {
+        self.os = os;
+    }
+
     pub fn set_shades(&mut self, shades: Shades) {
         self.shades = shades;
     }
@@ -385,6 +393,17 @@ impl App {
         match self.pane_focus {
             PaneFocus::Unreported | PaneFocus::Focused => Ground::Band,
             PaneFocus::Unfocused => Ground::Hover,
+        }
+    }
+
+    /// What the tree cursor's row lies on: the fainter ground while other keys than the tree's
+    /// are in use, unless a press is on it.
+    pub fn tree_cursor_ground(&self) -> Ground {
+        let has_keys = !self.is_feed_active() && self.active_region() == Region::Tree;
+        if has_keys || self.is_row_pressed() {
+            self.cursor_ground()
+        } else {
+            Ground::Hover
         }
     }
 
@@ -800,10 +819,20 @@ fn flow_for_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
     fired.map_or(Flow::Continue, |fired| dispatch(app, &fired, fs))
 }
 
+/// The actions that leave the cursor with whoever has it: giving it away, and ways to look that
+/// move nothing.
+const KEEP_HOLDER: [&Action; 5] = [
+    &HELP,
+    &hands::GO_TO_AGENT_FILE,
+    &TOGGLE_FEED,
+    &feed::FEED_TALLER,
+    &feed::FEED_SHORTER,
+];
+
 /// Performs `fired` as whatever holds the keys does: the feed, else the tree and the preview. Every
-/// action makes the cursor the user's, but for listing the keys and giving the cursor away.
+/// action but `KEEP_HOLDER`'s makes the cursor the user's.
 fn dispatch(app: &mut App, fired: &Fired, fs: &impl Fs) -> Flow {
-    if ![&HELP, &hands::GO_TO_AGENT_FILE].contains(&fired.action) {
+    if !KEEP_HOLDER.contains(&fired.action) {
         app.give_to_user();
     }
 

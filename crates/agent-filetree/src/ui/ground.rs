@@ -26,6 +26,12 @@ pub(super) fn lay(buf: &mut Buffer, area: Rect, shades: &Shades, ground: Ground)
     }
 }
 
+/// Lays `ground` under a control in `area`, which is bold under the pointer as well as pressed.
+pub(super) fn lay_control(buf: &mut Buffer, area: Rect, shades: &Shades, ground: Ground) {
+    lay(buf, area, shades, ground);
+    buf.set_style(area, Modifier::BOLD);
+}
+
 /// Lays `ground` under what `area` already holds and steps its colours until they read there,
 /// leaving their weight. The terminal's own background takes no fill. Does nothing while the
 /// terminal's colours are unknown.

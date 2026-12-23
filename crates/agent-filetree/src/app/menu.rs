@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use agent_filetree::guards::Coverage;
 use agent_filetree::keymap::{Action, Fired};
+use agent_filetree::launch::Os;
 use agent_filetree::tree::{Fs, Kind};
 use crossterm::event::{KeyCode, KeyEvent};
 
@@ -11,6 +12,7 @@ use super::context::SEND_CONTEXT;
 use super::guard::TOGGLE_GUARD;
 use super::insert_path::INSERT_PATH;
 use super::launch::{EDIT, QUICK_LOOK, SHELL};
+use super::look::LOOK;
 use super::navigate::{CLOSE_NODE, OPEN};
 use super::palette::{Lines, List, Pressed};
 use super::view::View;
@@ -184,7 +186,8 @@ impl App {
         [
             Some((open, open_label.to_owned())),
             is_file.then(|| (&EDIT, "edit".to_owned())),
-            (!row.ghost).then(|| (&QUICK_LOOK, "Quick Look".to_owned())),
+            is_file.then(|| (&LOOK, "the whole window".to_owned())),
+            (!row.ghost && self.os == Os::MacOs).then(|| (&QUICK_LOOK, "Quick Look".to_owned())),
             Some((&SEND_CONTEXT, format!("give{marked} to the agent"))),
             Some((&INSERT_PATH, format!("name{marked} in the prompt"))),
             Some((&TOGGLE_GUARD, guard)),
@@ -244,6 +247,7 @@ mod tests {
                 [
                     "> open",
                     "edit",
+                    "the whole window",
                     "Quick Look",
                     "give to the agent",
                     "name in the prompt",
@@ -279,15 +283,33 @@ mod tests {
             ),
         ] {
             let mut app = app();
+            app.set_os(Os::MacOs);
             feed(&mut app, keys, &fs);
             assert_eq!(labels(&app), expected, "{keys}");
         }
     }
 
     #[test]
+    fn quick_look_is_offered_on_macos_alone() {
+        for (os, is_offered) in [(Os::MacOs, true), (Os::Linux, false)] {
+            let mut app = app();
+            app.set_os(os);
+
+            feed(&mut app, "Gm", &test_fs::fixture_fs());
+
+            let labels = labels(&app);
+            assert_eq!(
+                labels.iter().any(|label| label == "Quick Look"),
+                is_offered,
+                "{os:?}"
+            );
+        }
+    }
+
+    #[test]
     fn an_items_key_or_enter_on_it_runs_it_and_closes_the_menu() {
         let fs = test_fs::fixture_fs();
-        for keys in ["Gmt", "Gm7j<CR>", "GmG<CR>"] {
+        for keys in ["Gmt", "Gm9j<CR>", "GmG<CR>"] {
             let mut app = app();
             feed(&mut app, keys, &fs);
 

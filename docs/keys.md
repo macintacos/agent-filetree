@@ -137,8 +137,9 @@ goes to each file it reads or changes, opening the folders above it. A search mo
 nothing, because it names no one file.
 
 - **You take over** with any key, click or wheel turn. The agent then neither scrolls the
-  tree nor opens a folder in it. Three things leave the cursor to the agent: resting the
-  pointer on a row, opening `?`, and clicking a folder's icon.
+  tree nor opens a folder in it. These leave the cursor to the agent: resting the pointer
+  on a row, opening `?`, clicking a folder's icon, and showing, hiding or resizing the
+  feed. Moving inside the feed with a key, or clicking one of its lines, takes the cursor.
 - **You hand it back** with `f`, which also goes to the agent's file, or by leaving the
   pane. When you leave with the preview, the feed, a list, marks or a search still up, the
   cursor stays yours, so you can read a file while you talk to the agent. The cursor goes
@@ -162,9 +163,10 @@ read when it has changed none. An open preview follows along.
 ## The menu for a row
 
 `m` opens a menu for the cursor's row, and a right-click opens it for the row under the
-pointer. It lists what else you can do there, each with its key: open or close, edit,
-Quick Look, give it to the agent, name it in the prompt, guard it, copy its path, or open
-a shell there. While rows are marked, the four that take marks say how many they act on.
+pointer. It lists what else you can do there, each with its key: open or close, edit, show
+a file across the whole window, Quick Look on macOS, give it to the agent, name it in the
+prompt, guard it, copy its path, or open a shell there. While rows are marked, the four
+that take marks say how many they act on.
 
 Press an item's key, click it, or press `<CR>` on it to run it. `<Esc>`, `q`, `m` or a
 click elsewhere closes the menu.
@@ -560,9 +562,13 @@ To call a click off, let go somewhere else.
 - A click on the footer's `?` opens the keys sheet, and one on [its corner](#the-corner)
   opens and closes the activity.
 
+What the pointer rests on lies on a faint ground, and on the cursor's brighter band while
+you press it. A control is bold as well. It stays lit until the pointer moves, you press a
+key or the pane loses the focus.
+
 The row under the pointer stays there while files come and go above it. When something
-else moves the rows, the highlight goes until you move the pointer, and a press within 200
-ms still goes to the row that was there.
+else moves the rows, or a new call moves the feed's lines, the highlight goes until you
+move the pointer, and a press within 200 ms still goes to the row or line that was there.
 
 ### The header
 
@@ -591,8 +597,8 @@ cover: the branch's whole name, how it stands, and the agent's last git command,
 
 The toggles leave when the pointer moves off the header, on any key, when the pane loses
 focus, and after 3 seconds without a mouse event, because a pointer that leaves the pane
-says nothing. They also work while a search prompt or a palette is open, and a click
-leaves it open.
+says nothing. They also work while the `/` prompt is open, and a click leaves it open.
+While a palette, the keys sheet or a row's menu is open, the header stays as it is.
 
 To select text in the pane, hold Shift while you drag in most terminals, or Option in
 iTerm2.

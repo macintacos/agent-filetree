@@ -476,9 +476,12 @@ an overridden slot. `Shades`, also there, works out from the terminal's own colo
 ground. `App` holds it, and `ground::lay` in `src/ui/ground.rs` draws every view's cursor
 row and hover with it; `ground::tint` does the same for a tree row and leaves its weight
 alone. When the terminal doesn't report its colours, the cursor row is reverse video and a
-hovered row is underlined. The cursor's ground is fainter while the pane is out of focus.
-The tree view, `src/ui/tree_view.rs`, draws only the rows on screen, so a large tree
-scrolls at the same cost as a small one.
+hovered row is underlined from its icon on. `Ground::Band` means the cursor or a press and
+`Ground::Hover` the pointer: `App::control_ground` picks one for a control, which
+`ground::lay_control` also makes bold. The cursor's ground is the fainter one while the
+pane is out of focus, and in the tree while another region has the keys
+(`App::tree_cursor_ground`). The tree view, `src/ui/tree_view.rs`, draws only the rows on
+screen, so a large tree scrolls at the same cost as a small one.
 
 The tree view draws a hue only for what the agent did, and an `Ink` for the rest. For each
 row on screen it gathers a `Subject`, the row with its badge, guard coverage, denial and
@@ -501,15 +504,15 @@ badges and ghosts swap with the shown family and come back with it until the sto
 the family.
 
 `src/app/hands.rs` holds whose the tree's cursor is, the agent's or the user's.
-`app::dispatch` gives it to the user on every action but `help` and `go_to_agent_file`, as
-do a click on a row and the wheel in `src/app/mouse.rs`. `App::hand_back` gives it back on
-a focus loss, unless `App::has_users_view` finds something the user opened still up, and
-so does 30 s without input in a terminal that never reported focus or reports it
-elsewhere. `App::agent_turn_in` is the one answer to whether the agent may move the tree
-now: `None` while only input can let it, else how long to wait, for a pointer that just
-moved over the tree or a prompt's file that just took the cursor. `Next` says which file
-takes the cursor next. `App::agent_pointer` names the file off screen that
-`src/ui/pointer.rs` words for the footer's corner.
+`app::dispatch` gives it to the user on every action but `KEEP_HOLDER`'s, as do a click on
+a row and the wheel in `src/app/mouse.rs`. `App::hand_back` gives it back on a focus loss,
+unless `App::has_users_view` finds something the user opened still up, and so does 30 s
+without input in a terminal that never reported focus or reports it elsewhere.
+`App::agent_turn_in` is the one answer to whether the agent may move the tree now: `None`
+while only input can let it, else how long to wait, for a pointer that just moved over the
+tree or a prompt's file that just took the cursor. `Next` says which file takes the cursor
+next. `App::agent_pointer` names the file off screen that `src/ui/pointer.rs` words for
+the footer's corner.
 
 `src/app/step.rs` moves the cursor through a set of files in row order and opens the
 folders above each, for `n` and `N` in `src/app/search.rs` and for `w` and `b` in
@@ -612,9 +615,9 @@ end and what the agent is doing beside it, which `App::agent_state` in `app/corn
 works out from the connection and the shown family's feed, or the pointer to its file off
 screen, or the keys sheet's own line; `ui/command.rs` shortens the command it names. Each
 control draws within cells that do not depend on what it says, so nothing moves under the
-pointer. `App::next_agent_change` and the 3 s limit on a resting pointer join
-`App::next_wake`, so the loop redraws when a running command's seconds or a line's age
-change and nothing else would wake it.
+pointer. `App::next_agent_change` and the 3 s limit on a pointer resting on the header
+join `App::next_wake`, so the loop redraws when a running command's seconds or a line's
+age change and nothing else would wake it.
 
 Marks, copying and the mouse: `src/app/marks.rs` holds `Marks`, the marked absolute paths,
 which `App::marks()` exposes to the tree view and the footer. `App::picked_paths()` gives
@@ -631,17 +634,17 @@ loop sets to the root's name after the first frame that shows it. The loop route
 on, it places a `Target` over its cells with `App::place_target`, and a later target lies
 over an earlier one. `App::set_areas` places the tree's rows and each folder's icon, and
 `App::place_toggles` the header's toggles. A new control adds a `Target` variant and its
-arm in `App::click_target`. A left press records its target and the row's path, and the
-release clicks it when it is over the same cells, by path, because the rows can change in
-between. Nothing moves a row under the pointer: `App::refresh_rows` holds the pointed row
-on its line with `View::hold`, and `App::note_shift`, at the end of `App::advance`, clears
-the hover when something else slid another row there. A press within `SHIFT_GRACE` of that
-goes to the row that was there before. The wheel scrolls the tree with `View::wheel`,
-which leaves the cursor behind until something moves it. `App::reachable_at` leaves out
-the targets a palette or the menu covers, for a press and for a hover alike, so nothing
-lights that a click cannot use. `Mouse::spent` remembers the last clicked key or list item
-until the pointer moves, so what its click uncovers neither lights nor takes the second
-click of a double-click.
+arm in `App::click_target`. A left press records its target and what the row or feed line
+shows, a path or a call, and the release clicks that when it is over the same cells,
+because the rows can change in between. Nothing moves a row under the pointer:
+`App::refresh_rows` holds the pointed row on its line with `View::hold`, and
+`App::note_shift`, at the end of `App::advance`, clears the hover when something else slid
+another row or feed line there. A press within `SHIFT_GRACE` of that goes to the one that
+was there before. The wheel scrolls the tree with `View::wheel`, which leaves the cursor
+behind until something moves it. `App::reachable_at` leaves out the targets a palette or
+the menu covers, for a press and for a hover alike, so nothing lights that a click cannot
+use. `Mouse::spent` remembers the last clicked key or list item until the pointer moves,
+so what its click uncovers neither lights nor takes the second click of a double-click.
 
 What a click, a drag of the rule and the wheel do to the feed is in `src/app/feed.rs`. The
 rule is the one control that acts on the press. A feed that doesn't hold the keys stays on
@@ -691,7 +694,7 @@ background and ANSI slots 0–15, and `src/terminal_colours.rs` reads the replie
 200 ms. The request ends with DA1 (Primary Device Attributes), a query every terminal
 answers, so its reply ends the read early. `main.rs` doesn't ask when stdin or stdout
 isn't a terminal, or when `NO_COLOR` is set. Without an answer for every colour there is
-no cursor band, and cursor rows and the hovered toggle draw in reverse video. `main.rs`
+no cursor band, and cursor rows and a pressed control draw in reverse video. `main.rs`
 asks before the image query, because a late DA1 reply to the image query could otherwise
 end the colour read early. The image query drops colour replies that arrive while it runs,
 so a terminal that slow gets its band the next time the pane gains focus. Both this read

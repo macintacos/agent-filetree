@@ -7,7 +7,7 @@ use std::time::SystemTime;
 
 use agent_filetree::guards::decide::guarded_path;
 use agent_filetree::keymap::Action;
-use agent_filetree::theme::{self, Glyphs, Ground, Ink};
+use agent_filetree::theme::{self, Glyphs, Ink};
 use agent_filetree_core::{Agent, FeedLine, Outcome};
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -68,7 +68,8 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime
             icons.closed
         }));
         frame.render_widget(hint, cells);
-        ground::lay(frame.buffer_mut(), cells, &app.shades(), Ground::Band);
+        let ground = app.control_ground(Target::Corner);
+        ground::lay_control(frame.buffer_mut(), cells, &app.shades(), ground);
     } else {
         frame.render_widget(words, right_end(area, 1 + words_width));
         frame.render_widget(icon, right_end(area, 1));
@@ -310,7 +311,7 @@ mod tests {
     use agent_filetree::opencode::TESTED_VERSION;
     use agent_filetree::theme::{GlyphSet, Ink};
     use agent_filetree_core::{Activity, Agent, Kind, Phase};
-    use crossterm::event::MouseEventKind;
+    use crossterm::event::{MouseButton, MouseEventKind};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::style::{Color, Modifier};
@@ -588,24 +589,27 @@ mod tests {
     }
 
     #[test]
-    fn the_hovered_corner_is_bold_on_the_band() {
+    fn the_corner_is_bold_on_the_hover_ground_and_on_the_band_while_pressed() {
         let mut app = after([]);
         app.set_shades(van_helsing_shades());
         drawn(&mut app, 34, 0);
-        mouse_at(&mut app, MouseEventKind::Moved, 33, 11);
+        let (hover, band) = (Color::Rgb(0x17, 0x19, 0x1a), Color::Rgb(0x23, 0x24, 0x26));
 
-        let terminal = drawn(&mut app, 34, 0);
+        for (kind, ground) in [
+            (MouseEventKind::Moved, hover),
+            (MouseEventKind::Down(MouseButton::Left), band),
+        ] {
+            mouse_at(&mut app, kind, 33, 11);
 
-        let on_band = |x: u16| {
-            let cell = &terminal.backend().buffer()[(x, 11)];
-            (
-                cell.bg == Color::Rgb(0x23, 0x24, 0x26),
-                cell.modifier.contains(Modifier::BOLD),
-            )
-        };
-        assert_eq!(on_band(15), (false, false));
-        assert_eq!(on_band(16), (true, true), "the blank before the words");
-        assert_eq!(on_band(33), (true, true), "the icon");
+            let terminal = drawn(&mut app, 34, 0);
+            let is_lit = |x: u16| {
+                let cell = &terminal.backend().buffer()[(x, 11)];
+                cell.bg == ground && cell.modifier.contains(Modifier::BOLD)
+            };
+            assert!(!is_lit(15), "{kind:?}");
+            assert!(is_lit(16), "the blank before the words, {kind:?}");
+            assert!(is_lit(33), "the icon, {kind:?}");
+        }
     }
 
     #[test]

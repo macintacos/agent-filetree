@@ -11,7 +11,7 @@ use agent_filetree::config::Section;
 use agent_filetree::keymap::{Action, Fired};
 use agent_filetree::tree::Fs;
 use agent_filetree_core::{Activity, FeedLine};
-use ratatui::layout::Rect;
+use ratatui::layout::{Position, Rect};
 use serde::Deserialize;
 
 use super::marks::CLEAR_MARKS;
@@ -49,12 +49,12 @@ pub const TOGGLE_FEED: Action = Action {
     default_keys: &["A"],
     description: "show or hide the activity",
 };
-const FEED_TALLER: Action = Action {
+pub(super) const FEED_TALLER: Action = Action {
     name: "feed_taller",
     default_keys: &["<C-w>+"],
     description: "grow the feed",
 };
-const FEED_SHORTER: Action = Action {
+pub(super) const FEED_SHORTER: Action = Action {
     name: "feed_shorter",
     default_keys: &["<C-w>-"],
     description: "shrink the feed",
@@ -127,6 +127,8 @@ pub(super) struct FeedState {
     height: Height,
     /// Where the last frame drew it, which a resize starts from.
     drawn: Rect,
+    /// Where the last frame drew its lines.
+    lines_drawn: Rect,
     /// Indexes `App::feed_lines`; `App::keep_feed_cursor` keeps it on its call.
     view: View,
     outside_hidden: bool,
@@ -149,6 +151,7 @@ impl FeedState {
             },
             height: Height::AtMost(config.height),
             drawn: Rect::new(0, 0, 0, config.height.get()),
+            lines_drawn: Rect::ZERO,
             view: View::new(),
             outside_hidden: false,
             is_rule_held: false,
@@ -303,9 +306,33 @@ impl App {
 
     /// Places a target on each line the feed shows in `area`.
     pub fn place_feed_lines(&mut self, area: Rect) {
+        self.feed.lines_drawn = area;
         for (index, row) in (self.feed_offset()..self.feed_len()).zip(area.rows()) {
             self.place_target(row, Target::FeedLine(index));
         }
+    }
+
+    /// The line drawn at `at`, as an index into those the feed shows, if any.
+    pub(super) fn feed_line_at(&self, at: Position) -> Option<usize> {
+        let area = self.feed.lines_drawn;
+        if !self.is_feed_shown() || !area.contains(at) {
+            return None;
+        }
+        let index = self.feed_offset() + usize::from(at.y - area.y);
+
+        (index < self.feed_len()).then_some(index)
+    }
+
+    /// The ID of the call the line at `index` is for.
+    pub(super) fn feed_call(&self, index: usize) -> Option<String> {
+        self.feed_lines()
+            .nth(index)
+            .map(|line| line.call_id.clone())
+    }
+
+    /// The index of the line for the call `id`, if the feed shows one.
+    pub(super) fn feed_line_of(&self, id: &str) -> Option<usize> {
+        self.feed_lines().position(|line| line.call_id == id)
     }
 
     /// The line the pointer rests on, as an index into those the feed shows, if any.
@@ -386,6 +413,7 @@ impl App {
                 app.notice = Some(Notice::WroteOutside);
             }
         });
+        self.follow_newest_line();
     }
 
     /// Records that the shown family of `root` runs in `directory`. A worktree that joins its
@@ -585,7 +613,13 @@ impl App {
     pub fn set_feed_viewport(&mut self, rows: usize) {
         let len = self.feed_len();
         self.feed.view.set_height(rows, len);
+        self.follow_newest_line();
+    }
+
+    /// Scrolls the feed to its newest line until something scrolls it or hands it the keys.
+    fn follow_newest_line(&mut self) {
         if self.feed.mode == Mode::Shown {
+            let len = self.feed_len();
             self.feed.view.move_to(len.saturating_sub(1), len);
         }
     }
@@ -1472,6 +1506,73 @@ pub(super) mod tests {
             assert_eq!(is_on_file, is_revealed, "row {second_row} after {gap} ms");
             assert!(app.is_feed_active());
         }
+    }
+
+    /// Brings `app` up to `now`, as the loop does before a frame, and draws it.
+    fn advance(app: &mut App, now: SystemTime) {
+        app.advance(now, &test_fs::fixture_fs());
+        drawn(app);
+    }
+
+    #[test]
+    fn lines_that_slide_under_the_pointer_clear_the_hover_until_it_moves() {
+        let mut app = app_with_open_feed(12);
+        let now = test_fs::now();
+        mouse(&mut app, MouseEventKind::Moved, FIRST_LINE + 3, now);
+        advance(&mut app, now);
+        assert_eq!(app.hovered_feed_line(), Some(7));
+
+        follow(
+            &mut app,
+            Followed::Activity(vec![call("a", &["README.md"])]),
+        );
+        advance(&mut app, now);
+        assert_eq!(app.hovered_feed_line(), None);
+
+        mouse(&mut app, MouseEventKind::ScrollUp, FIRST_LINE + 3, now);
+        advance(&mut app, now);
+        assert_eq!(
+            app.hovered_feed_line(),
+            Some(5),
+            "the wheel lights what it brings"
+        );
+    }
+
+    #[test]
+    fn a_press_just_after_the_lines_slid_goes_to_the_line_that_was_there() {
+        for (gap, expected) in [(200, 7), (201, 8)] {
+            let mut app = app_with_open_feed(12);
+            let start = test_fs::now();
+            mouse(&mut app, MouseEventKind::Moved, FIRST_LINE + 3, start);
+            advance(&mut app, start);
+
+            follow(
+                &mut app,
+                Followed::Activity(vec![call("a", &["README.md"])]),
+            );
+            advance(&mut app, start);
+            click(&mut app, FIRST_LINE + 3, start + Duration::from_millis(gap));
+
+            assert_eq!(app.feed_cursor(), expected, "after {gap} ms");
+        }
+    }
+
+    #[test]
+    fn a_click_goes_to_the_line_that_was_pressed_when_the_feed_drops_its_oldest() {
+        let mut app = app_with_open_feed(FEED_LINES);
+        let now = test_fs::now();
+        let row = FIRST_LINE + 3;
+        let pressed = FEED_LINES - 5;
+        mouse(&mut app, MouseEventKind::Down(MouseButton::Left), row, now);
+
+        follow(
+            &mut app,
+            Followed::Activity(vec![call("a", &["README.md"])]),
+        );
+        advance(&mut app, now);
+        mouse(&mut app, MouseEventKind::Up(MouseButton::Left), row, now);
+
+        assert_eq!(app.feed_cursor(), pressed - 1);
     }
 
     #[test]

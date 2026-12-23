@@ -241,8 +241,8 @@ mod tests {
     use crate::app::{App, AppEvent, Flow, Toggle, flow_for_event, flow_for_input};
     use crate::test_fs::{self, MemFs};
     use crate::ui::tests::{
-        app_with_an_edit, app_with_config, app_with_glyphs, auto_reveal, band_rows, follow_a_push,
-        in_repo, mouse_at, on_branch, press, render_sized, row_text, typed, van_helsing_shades,
+        app_with_an_edit, app_with_config, app_with_glyphs, auto_reveal, follow_a_push, in_repo,
+        mouse_at, on_branch, press, render_sized, row_text, typed, van_helsing_shades,
     };
 
     fn on_main(ahead_behind: Option<(u64, u64)>, dirty: usize) -> App {
@@ -460,25 +460,38 @@ mod tests {
     }
 
     #[test]
-    fn the_hovered_toggle_lies_on_the_band_or_in_reverse_video() {
+    fn a_toggle_is_bold_on_the_hover_ground_and_on_the_band_while_pressed() {
         let mut app = typed("");
-        hover(&mut app, 40, column_of(Toggle::Folds, 40));
-
-        let terminal = render_sized(&mut app, 40, 24);
-        let reversed: Vec<u16> = (0..40)
-            .filter(|&x| {
-                let cell = &terminal.backend().buffer()[(x, 0)];
-                cell.modifier.contains(Modifier::REVERSED)
-            })
-            .collect();
-        assert_eq!(reversed, [28, 29, 30]);
-
         app.set_shades(van_helsing_shades());
-        let terminal = render_sized(&mut app, 40, 24);
-        let on_band: Vec<u16> = (0..40)
-            .filter(|&x| band_rows(&terminal, x).contains(&0))
-            .collect();
-        assert_eq!(on_band, [28, 29, 30]);
+        let toggle = column_of(Toggle::Folds, 40);
+        hover(&mut app, 40, toggle);
+        let lit = |app: &mut App, ground| -> Vec<u16> {
+            let terminal = render_sized(app, 40, 24);
+            let buffer = terminal.backend().buffer();
+            (0..40)
+                .filter(|&x| buffer[(x, 0)].bg == ground)
+                .filter(|&x| buffer[(x, 0)].modifier.contains(Modifier::BOLD))
+                .collect()
+        };
+
+        assert_eq!(lit(&mut app, Color::Rgb(0x17, 0x19, 0x1a)), [28, 29, 30]);
+        mouse_at(&mut app, MouseEventKind::Down(MouseButton::Left), toggle, 0);
+        assert_eq!(lit(&mut app, Color::Rgb(0x23, 0x24, 0x26)), [28, 29, 30]);
+    }
+
+    #[test]
+    fn without_colours_the_hovered_toggle_is_underlined_and_the_pressed_one_reversed() {
+        let mut app = typed("");
+        let toggle = column_of(Toggle::Folds, 40);
+        hover(&mut app, 40, toggle);
+        let look = |app: &mut App| {
+            let terminal = render_sized(app, 40, 24);
+            terminal.backend().buffer()[(toggle, 0)].modifier
+        };
+
+        assert_eq!(look(&mut app), Modifier::UNDERLINED | Modifier::BOLD);
+        mouse_at(&mut app, MouseEventKind::Down(MouseButton::Left), toggle, 0);
+        assert!(look(&mut app).contains(Modifier::REVERSED));
     }
 
     #[test]
@@ -730,25 +743,29 @@ mod tests {
     }
 
     #[test]
-    fn the_toggles_and_their_hints_work_above_every_prompt_and_palette() {
-        type IsOpen = fn(&App) -> bool;
-        let overlays: [(&str, IsOpen); 5] = [
-            ("?", App::is_help_open),
-            ("/", |app| app.search().prompt().is_open()),
-            ("g/", |app| app.grep().prompt().is_open()),
-            ("g/x<CR>", |app| app.grep().is_list_open()),
-            ("zi", |app| app.jump().is_some()),
-        ];
+    fn the_toggles_and_their_hints_work_above_the_name_search() {
+        let mut app = typed("/");
+        hover(&mut app, 40, column_of(Toggle::Sort, 40));
+        assert_eq!(hint(&mut app, 40).trim(), "sort: name -> git og");
 
-        for (keys, is_open) in overlays {
+        click_toggle(&mut app, Toggle::Sort);
+
+        assert_eq!(app.tree().sort(), SortOrder::GitStatus);
+        assert!(app.search().prompt().is_open());
+    }
+
+    #[test]
+    fn the_header_ignores_the_pointer_above_a_list_the_sheet_or_a_menu() {
+        for keys in ["?", "g/", "g/x<CR>", "zi", "m"] {
             let mut app = typed(keys);
+            let before = render_sized(&mut app, 40, 24);
+
             hover(&mut app, 40, column_of(Toggle::Sort, 40));
-            assert_eq!(hint(&mut app, 40).trim(), "sort: name -> git og", "{keys}");
 
+            let after = render_sized(&mut app, 40, 24);
+            assert_eq!(after.backend(), before.backend(), "{keys}");
             click_toggle(&mut app, Toggle::Sort);
-
-            assert_eq!(app.tree().sort(), SortOrder::GitStatus, "{keys}");
-            assert!(is_open(&app), "{keys}");
+            assert_eq!(app.tree().sort(), SortOrder::Name, "{keys}");
         }
     }
 

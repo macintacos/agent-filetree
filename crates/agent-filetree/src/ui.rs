@@ -119,7 +119,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     menu::draw(frame, app, tree, body);
 
     if let Some((cells, ground)) = app.lit_key() {
-        ground::lay(frame.buffer_mut(), cells, &app.shades(), ground);
+        ground::lay_control(frame.buffer_mut(), cells, &app.shades(), ground);
     }
 
     // After the tree and the palettes, which may already have drawn on this row.
@@ -233,7 +233,7 @@ fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
             flash: app.flashed(now),
             touches: app.touches(),
             shades: app.shades(),
-            cursor_ground: app.cursor_ground(),
+            cursor_ground: app.tree_cursor_ground(),
         },
         area,
     );
@@ -656,17 +656,6 @@ pub(crate) mod tests {
             })),
         };
         flow_for_event(app, AppEvent::Previewed(done), &test_fs::fixture_fs());
-    }
-
-    #[test]
-    fn the_feeds_cursor_row_is_on_the_band() {
-        let mut app = app_with_an_edit("<C-w>j");
-        app.set_shades(van_helsing_shades());
-
-        let terminal = render_sized(&mut app, 60, 12);
-
-        // The tree's cursor row, then the feed's one line, under its rule.
-        assert_eq!(band_rows(&terminal, 0), [1, 8]);
     }
 
     #[test]
@@ -1127,6 +1116,26 @@ pub(crate) mod tests {
             assert_eq!(flow_for_input(&mut app, &event, &fs), flow, "{event:?}");
             assert_eq!(cursor_row(&mut app), expected, "{event:?}");
         }
+    }
+
+    #[test]
+    fn only_the_region_with_the_keys_has_its_cursor_on_the_band() {
+        let (hover, band) = (Color::Rgb(0x17, 0x19, 0x1a), Color::Rgb(0x23, 0x24, 0x26));
+        let grounds = |app: &mut App, ground| -> Vec<u16> {
+            let terminal = render_sized(app, 34, 24);
+            let buffer = terminal.backend().buffer();
+            (0..24).filter(|&y| buffer[(33, y)].bg == ground).collect()
+        };
+        let mut app = app_with_an_edit("A");
+        app.set_shades(van_helsing_shades());
+        assert_eq!(grounds(&mut app, band), [2]);
+
+        press(&mut app, "<C-w>j");
+        assert_eq!(grounds(&mut app, hover), [2], "the tree's");
+        assert_eq!(grounds(&mut app, band), [16], "the activity's");
+
+        mouse_at(&mut app, MouseEventKind::Down(MouseButton::Left), 20, 4);
+        assert_eq!(grounds(&mut app, band), [4, 16], "a press in the tree");
     }
 
     #[test]

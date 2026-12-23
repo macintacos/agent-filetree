@@ -351,7 +351,7 @@ impl<'a> TreeView<'a> {
             .map(|range| shown.cells(&range))
             .map(|cells| clamped(area, name_x + cells.start..name_x + cells.end))
             .collect();
-        self.lay_ground(subject, area, &matches, buf);
+        self.lay_ground(subject, area, icon_x, &matches, buf);
         if subject.pointed == Pointed::Cursor(Ground::Band) && self.knows_colours() {
             buf.set_style(
                 clamped(area, name_x..name_end),
@@ -360,8 +360,16 @@ impl<'a> TreeView<'a> {
         }
     }
 
-    /// Lays the row's ground under what it holds, and a lighter one under each of `matches`.
-    fn lay_ground(&self, subject: &Subject<'_>, area: Rect, matches: &[Rect], buf: &mut Buffer) {
+    /// Lays the ground of a row whose icon is at `icon_x` under what it holds, and a lighter one
+    /// under each of `matches`.
+    fn lay_ground(
+        &self,
+        subject: &Subject<'_>,
+        area: Rect,
+        icon_x: u16,
+        matches: &[Rect],
+        buf: &mut Buffer,
+    ) {
         let greys = [Ink::Rest, Ink::Quiet].map(|ink| self.shades.ink(ink));
         let under_matches: Vec<(Position, Color)> = matches
             .iter()
@@ -376,7 +384,10 @@ impl<'a> TreeView<'a> {
         if self.knows_colours() {
             ground::tint(buf, area, &self.shades, subject.ground());
         } else {
-            ground::lay(buf, area, &self.shades, subject.unmarked_ground());
+            // An underline starts at the icon, so it leaves the guide alone.
+            let ground = subject.unmarked_ground();
+            let from = if ground == Ground::Hover { icon_x } else { 0 };
+            ground::lay(buf, clamped(area, from..area.width), &self.shades, ground);
         }
 
         for (position, colour) in under_matches {
@@ -1778,6 +1789,23 @@ mod tests {
             marks: app.marks().clone(),
             ..scene
         }
+    }
+
+    #[test]
+    fn without_colours_a_hover_underlines_the_row_from_its_icon() {
+        let scene = Scene::new();
+        let hovered = scene.index("src/main.rs");
+        let drawn = scene.draw(34, |view| TreeView {
+            cursor: scene.index("src"),
+            hovered: Some(hovered),
+            ..view
+        });
+
+        let y = u16::try_from(hovered).unwrap();
+        let guide = &drawn.buffer[(0, y)];
+        assert_eq!(guide.symbol(), GlyphSet::Text.glyphs().guide);
+        assert!(!guide.modifier.contains(Modifier::UNDERLINED));
+        assert!(drawn.buffer[(1, y)].modifier.contains(Modifier::UNDERLINED));
     }
 
     #[test]

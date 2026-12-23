@@ -1,6 +1,6 @@
 //! The header's toggles: a glyph each for the state it is in, and what a click on one does.
 
-use agent_filetree::theme::{Ground, Ink, Switch};
+use agent_filetree::theme::{Ink, Switch};
 use agent_filetree::tree::SortOrder;
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -8,10 +8,10 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use super::{cut_end, ground};
-use crate::app::{App, ColumnChoice, Toggle};
+use crate::app::{App, ColumnChoice, Target, Toggle};
 
-/// Draws the toggles side by side in `strip`, which a narrow pane clips, the hovered one on the
-/// cursor's band, and places a target on each.
+/// Draws the toggles side by side in `strip`, which a narrow pane clips, the hovered one on its
+/// ground, and places a target on each.
 pub(super) fn draw(frame: &mut Frame, app: &mut App, strip: Rect) {
     let glyphs: Line = Toggle::ALL
         .into_iter()
@@ -20,8 +20,9 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, strip: Rect) {
     frame.render_widget(glyphs, strip);
     app.place_toggles(strip);
 
-    if let Some((_, cells)) = app.hovered_toggle() {
-        ground::lay(frame.buffer_mut(), cells, &app.shades(), Ground::Band);
+    if let Some((toggle, cells)) = app.hovered_toggle() {
+        let ground = app.control_ground(Target::Toggle(toggle));
+        ground::lay_control(frame.buffer_mut(), cells, &app.shades(), ground);
     }
 }
 
