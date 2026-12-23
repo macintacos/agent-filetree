@@ -64,7 +64,7 @@ mod tests {
     use crate::app::{AppEvent, flow_for_event};
     use crate::test_fs::{self, MemFs, dir, file};
 
-    /// `/w` and its folders, each holding a dotfile and a `vendor` folder.
+    /// `/w` and `/w/app`, each holding a dotfile and a `vendor` folder, and `/w/.config`.
     fn small_fs() -> MemFs {
         MemFs {
             dirs: HashMap::from([

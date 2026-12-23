@@ -520,10 +520,11 @@ impl Tree {
         self.rows(&HashMap::new())
     }
 
-    /// [`Tree::visible_rows`] plus a ghost row for each of the paths given that sits under
-    /// the root in a listed folder that no longer lists it, after that folder's listed
-    /// rows, by name. A path seen for the first time gets a file node outside its folder's
-    /// children, kept for the tree's life, so a ghost's id is stable across calls.
+    /// [`Tree::visible_rows`] plus a ghost row for each of the paths given that the name
+    /// filter shows and that sits under the root in a listed folder that no longer lists
+    /// it, after that folder's listed rows, by name. A path seen for the first time gets a
+    /// file node outside its folder's children, kept for the tree's life, so a ghost's id
+    /// is stable across calls.
     pub fn rows_with_ghosts<'a>(
         &mut self,
         deleted: impl IntoIterator<Item = &'a Path>,

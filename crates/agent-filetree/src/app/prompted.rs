@@ -24,7 +24,7 @@ impl App {
         Flow::Redraw
     }
 
-    /// Reveals the files the newest prompt named, with the cursor on the first the tree holds,
+    /// Reveals the files the newest prompt named, with the cursor on the first the tree shows,
     /// as if the user had moved it there. Drops the prompt instead when it is stale or the user
     /// is busy in the companion, because a late jump is worse than none.
     pub(super) fn reveal_prompted(&mut self, now: SystemTime, fs: &impl Fs) {
