@@ -27,7 +27,9 @@ use agent_filetree_core::Agent;
 use anyhow::Context;
 use crossterm::event::{self, Event};
 use crossterm::style::Print;
-use crossterm::terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate, SetTitle, window_size};
+use crossterm::terminal::{
+    BeginSynchronizedUpdate, EndSynchronizedUpdate, SetTitle, WindowSize, window_size,
+};
 use crossterm::{execute, queue};
 use futures_util::{Stream, StreamExt};
 use nix::errno::Errno;
@@ -181,6 +183,8 @@ pub async fn run(
     frame_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut colour_tick = interval(COLOUR_POLL);
     colour_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    // Kept between resizes, because asking for it opens the terminal's device.
+    let mut window = window_size().ok();
     let mut title = String::new();
     let mut needs_redraw = true;
     // The tick keys off the last drawn frame's time, not the clock's, so a frame that showed a
@@ -192,7 +196,8 @@ pub async fn run(
             drawn_at = SystemTime::now();
             app.advance(drawn_at, &RealFs);
             workers.submit(app);
-            match draw(terminal, app, corners.as_deref_mut(), drawn_at) {
+            let corners = corners.as_deref_mut().zip(window.as_ref());
+            match draw(terminal, app, corners, drawn_at) {
                 Ok(()) => {}
                 Err(error) if hung_up(io::stdout()) => {
                     tracing::info!(%error, "terminal gone");
@@ -210,6 +215,9 @@ pub async fn run(
             input = input.next() => match input {
                 Some(input) => {
                     let input = input.context("reading terminal input")?;
+                    if matches!(input, Event::Resize(..)) {
+                        window = window_size().ok();
+                    }
                     let now = SystemTime::now();
                     let noted = app.note_input(&input, now);
                     let flow = match input {
@@ -262,7 +270,7 @@ pub async fn run(
 fn draw(
     terminal: &mut DefaultTerminal,
     app: &mut App,
-    corners: Option<&mut Corners>,
+    corners: Option<(&mut Corners, &WindowSize)>,
     now: SystemTime,
 ) -> io::Result<()> {
     queue!(terminal.backend_mut(), BeginSynchronizedUpdate)?;
@@ -281,8 +289,7 @@ fn draw(
     let knows_colours = app.shades().colour(Ground::Plain, Ground::Plain).is_some();
     let pictures = corners
         .filter(|_| knows_colours)
-        .zip(window_size().ok())
-        .map(|(corners, window)| corners.show(app.rounded(), &app.shades(), &window));
+        .map(|(corners, window)| corners.show(app.rounded(), &app.shades(), window));
     execute!(
         terminal.backend_mut(),
         Print(pictures.unwrap_or_default()),
