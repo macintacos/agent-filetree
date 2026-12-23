@@ -1776,13 +1776,15 @@ mod tests {
 
     #[test]
     fn a_palette_override_replaces_its_slot_in_every_cell() {
-        let config = "[theme.palette]\ncyan = \"#010203\"\nbright_black = \"#040506\"\n";
+        let palette_config = "[theme.palette]\ncyan = \"#010203\"\nbright_black = \"#040506\"\n";
         let slots = [Color::Cyan, Color::DarkGray];
         let overrides = [Color::Rgb(1, 2, 3), Color::Rgb(4, 5, 6)];
 
         // A marked row's fill is cyan, and so are the keys in the `?` palette.
         for keys in ["v", "?"] {
-            for (config, drawn, absent) in [("", slots, overrides), (config, overrides, slots)] {
+            for (config, drawn, absent) in
+                [("", slots, overrides), (palette_config, overrides, slots)]
+            {
                 let mut app = app_with_config(test_fs::fixture(), config);
                 press(&mut app, keys);
 

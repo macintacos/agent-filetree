@@ -216,7 +216,7 @@ mod tests {
                 &format!("[tree]\ncolumns = {columns}\n"),
             );
 
-            for (keys, (expected_tip, colour)) in ["", "I"].into_iter().zip(states) {
+            for (keys, (expected_tip, expected_colour)) in ["", "I"].into_iter().zip(states) {
                 press(&mut app, keys);
 
                 let glyph = glyph(&app, Toggle::Details);
@@ -225,7 +225,7 @@ mod tests {
                         tip(&app, Toggle::Details).as_str(),
                         glyph.style.fg.unwrap_or_default()
                     ),
-                    (expected_tip, colour),
+                    (expected_tip, expected_colour),
                     "{columns} after {keys:?}"
                 );
             }
