@@ -451,9 +451,10 @@ While the focused session family's agent reads, writes, searches, runs a command
 commits, each row it touches shimmers: a soft light crosses the icon and name, lifting the
 ground under them, and starts again until the call ends. It moves at one speed, so it
 crosses a three-letter name in just under a second and a ten-letter one in 1.3 seconds.
-The first crossing always finishes, however quick the call. After that, the light fades
-where it is within 0.3 seconds of the call's end, and the name settles into its resting
-colour. While the call runs, the name is bold and in the colour of the light.
+The first crossing always finishes, however quick the call, and on a new file it starts
+when the file's row appears. After that, the light fades where it is within 0.3 seconds of
+the call's end, and the name settles into its resting colour. While the call runs, the
+name is bold and in the colour of the light.
 
 The light takes the colour of the badge the call leaves: blue read, yellow edited, green
 created, red deleted, your text colour committed or pushed. A search, a shell command or
@@ -478,9 +479,9 @@ The companion draws about 30 frames a second while a row is lit, and none otherw
 for its 0.7 seconds. A row's running seconds still count.
 
 While [the cursor is the agent's](keys.md#following-the-agents-files), it goes to each
-file the agent reads or changes, and one touched in the last three seconds inside a closed
-folder is revealed, with the shimmer on or off, unless the tree hides its name or
-[`activity.kinds`](#activity-kinds) leaves out the call.
+file the agent reads or changes. A file inside a closed folder is revealed while its call
+runs and for three seconds after, with the shimmer on or off, unless the tree hides its
+name or [`activity.kinds`](#activity-kinds) leaves out the call.
 
 With `[auto_collapse] enabled = true`, or once `zA` turns it on, a folder that activity
 opened closes `delay_seconds` after the last call below it ends, so it stays open while a

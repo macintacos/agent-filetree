@@ -117,7 +117,8 @@ naming one of them.
    notes.txt left as a ghost row, its name red and struck through, with the deleted badge.
    Look for the names from step 1 too: no longer yellow, though their pencils still are.
 5. With a model whose tools include `patch`, ask for a patch that only adds src/util.rs.
-   Look for: a feed line with the created glyph, in green, and src/util.rs badged.
+   Look for: a feed line with the created glyph, in green, and src/util.rs badged, with
+   the tree's cursor on it.
 6. Ask for one patch that changes both README.md and src/lib.rs. Look for: one feed line
    naming one of them with `+1`, and both files badged.
 7. In the same OpenCode session, press `ctrl+x`, then `b`, if the sidebar is hidden. Look

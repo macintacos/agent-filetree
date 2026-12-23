@@ -1,4 +1,5 @@
-//! A commit's light running down the tree: how long each row on screen waits for it.
+//! Lights that start later than their calls: a commit's, which runs down the tree, and a new
+//! file's, which waits for the file's row.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -7,19 +8,25 @@ use std::time::{Duration, SystemTime};
 use agent_filetree::theme;
 use agent_filetree_core::{Badge, Touch};
 
-use super::shimmer::shimmer_of;
+use super::hands::file_touches;
+use super::shimmer::{age_at, shimmer_of};
 use super::{App, ShownTouches};
 
-/// For each commit that still shimmers, how long each row that was on screen when it landed waits
-/// for its light.
+/// How long the rows of the calls that still shimmer wait for their light.
 #[derive(Debug, Default)]
-pub struct Cascades(HashMap<String, HashMap<PathBuf, Duration>>);
+pub struct Cascades {
+    /// By call, each row that was on screen when a commit landed, and each that came after its
+    /// call touched it.
+    delays: HashMap<String, HashMap<PathBuf, Duration>>,
+    /// The rows yet to come, each with the call that touches it, and when that touch started.
+    awaited: HashMap<(String, PathBuf), u64>,
+}
 
 impl Cascades {
     /// How long the shimmer of `call_id` waits on the row at `path`: not at all on a row that was
     /// off screen, which joins the pass under way.
     pub fn delay(&self, call_id: &str, path: &Path) -> Duration {
-        let rows = self.0.get(call_id);
+        let rows = self.delays.get(call_id);
         rows.and_then(|rows| rows.get(path))
             .copied()
             .unwrap_or_default()
@@ -28,7 +35,7 @@ impl Cascades {
     /// Whether `touch` still lights the row its light reaches last at `now`, or has yet to reach
     /// it. An icon and name there take `width` cells at most.
     pub(super) fn is_lit(&self, touch: &Touch, width: u16, now: SystemTime) -> bool {
-        let rows = self.0.get(&touch.call_id).into_iter().flatten();
+        let rows = self.delays.get(&touch.call_id).into_iter().flatten();
         let longest = rows.map(|(_, delay)| *delay).max().unwrap_or_default();
 
         shimmer_of(touch, now)
@@ -43,7 +50,7 @@ impl App {
     }
 
     /// Times the light of each commit that landed since the last frame down the rows on screen,
-    /// and forgets each commit whose light is out.
+    /// starts the light of each awaited row that came, and forgets each call whose light is out.
     pub(super) fn note_cascades(&mut self, now: SystemTime) {
         let Some(touches) = self.shown_touches().filter(|_| self.is_shimmer_on()) else {
             self.cascades = Cascades::default();
@@ -55,18 +62,45 @@ impl App {
             .iter()
             .filter(|touch| touch.badge == Some(Badge::Committed))
             .map(|touch| touch.call_id.as_str())
-            .filter(|&call_id| !self.cascades.0.contains_key(call_id))
+            .filter(|&call_id| !self.cascades.delays.contains_key(call_id))
             .collect();
         let landed: Vec<_> = landed
             .into_iter()
             .map(|call_id| (call_id.to_owned(), self.delays_down(call_id, &touches)))
             .collect();
         let still_lit: HashSet<String> = lit.iter().map(|touch| touch.call_id.clone()).collect();
+        let awaited = self.awaited_rows(&touches, now);
+        let came: Vec<_> = self
+            .cascades
+            .awaited
+            .iter()
+            .filter(|((_, path), _)| !self.lacks_row(path))
+            .map(|((call_id, path), &at)| (call_id.clone(), path.clone(), age_at(at, now)))
+            .collect();
 
-        self.cascades
-            .0
-            .retain(|call_id, _| still_lit.contains(call_id));
-        self.cascades.0.extend(landed);
+        let delays = &mut self.cascades.delays;
+        delays.retain(|call_id, _| still_lit.contains(call_id));
+        delays.extend(landed);
+        for (call_id, path, delay) in came {
+            delays.entry(call_id).or_default().insert(path, delay);
+        }
+        self.cascades.awaited = awaited;
+    }
+
+    /// Each row that a touch waits for at `now`: its file's, and those of the new folders above.
+    fn awaited_rows(
+        &self,
+        touches: &ShownTouches<'_>,
+        now: SystemTime,
+    ) -> HashMap<(String, PathBuf), u64> {
+        file_touches(touches, self.root())
+            .filter(|(path, touch)| self.awaits_row(path, touch, now))
+            .flat_map(|(path, touch)| {
+                path.ancestors()
+                    .take_while(|path| self.lacks_row(path))
+                    .map(|path| ((touch.call_id.clone(), path.to_path_buf()), touch.at))
+            })
+            .collect()
     }
 
     /// How long each row on screen that `call_id` touches waits for its light, the top one not at
@@ -98,8 +132,9 @@ mod tests {
     use agent_filetree_core::{Activity, GitAction, Kind, Phase};
 
     use super::*;
+    use crate::app::hands::tests::{creation_of, fs_with, rescan};
     use crate::app::preview::tests::{answer, diff_of};
-    use crate::app::shimmer::tests::touch;
+    use crate::app::shimmer::tests::{hear, touch};
     use crate::app::tests::{app, app_with_tree, feed};
     use crate::test_fs::{self, MemFs, NOW_MS, ROOT};
 
@@ -223,6 +258,49 @@ mod tests {
         app.advance(at(4_000), &long_fs());
 
         assert_eq!(delay_ms(&app, &long_file(19)), 0);
+    }
+
+    /// An app whose agent creates `file` in a call that starts at the fixture's now and ends
+    /// `end` ms later, before the watcher has said so.
+    fn created(file: &str, end: u64) -> App {
+        let mut app = app();
+        app.set_viewport(20);
+        touch(&mut app, creation_of(&[file], Phase::Started, NOW_MS));
+        app.advance(at(0), &test_fs::fixture_fs());
+        hear(
+            &mut app,
+            creation_of(&[file], Phase::Succeeded, NOW_MS + end),
+        );
+        app.advance(at(end), &test_fs::fixture_fs());
+        app
+    }
+
+    #[test]
+    fn a_created_files_light_crosses_its_row_from_when_the_row_comes() {
+        for end in [50, 60_000] {
+            let mut app = created("lib/new.rs", end);
+            app.advance(at(end + 250), &test_fs::fixture_fs());
+
+            rescan(&mut app, &fs_with(&["lib/new.rs"]), end + 260);
+
+            // 1.11 s to cross 8 cells, and 0.45 s to settle.
+            assert!(app.is_animating(at(end + 1_810)), "ended after {end} ms");
+            assert!(!app.is_animating(at(end + 1_830)), "ended after {end} ms");
+        }
+    }
+
+    #[test]
+    fn a_new_folder_the_user_keeps_closed_lights_from_when_its_row_comes() {
+        let mut app = created("lib/new.rs", 60_000);
+        app.give_to_user();
+        app.advance(at(60_250), &test_fs::fixture_fs());
+
+        rescan(&mut app, &fs_with(&["lib/new.rs"]), 60_260);
+
+        let call_id = creation_of(&["lib/new.rs"], Phase::Started, 0).call_id;
+        let lib = Path::new(ROOT).join("lib");
+        let delay = app.cascades().delay(&call_id, &lib);
+        assert_eq!(delay, Duration::from_millis(60_260));
     }
 
     #[test]

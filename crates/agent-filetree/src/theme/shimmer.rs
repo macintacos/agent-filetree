@@ -59,7 +59,8 @@ impl Shimmer {
     #[must_use]
     pub fn after(self, delay: Duration) -> Option<Self> {
         let age = self.age.checked_sub(delay)?;
-        Some(Self { age, ..self })
+        let ran = self.ran.saturating_sub(delay);
+        Some(Self { age, ran, ..self })
     }
 
     /// Whether it still changes an icon and name `width` cells wide.

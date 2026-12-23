@@ -88,6 +88,17 @@ pub(super) enum Next {
     After(u64),
 }
 
+impl Next {
+    /// Whether the file of `touch` may take the cursor at `now`.
+    fn takes(self, touch: &Touch, now: SystemTime) -> bool {
+        match self {
+            Self::Current => true,
+            Self::Running => touch.is_running(epoch_millis(now)),
+            Self::After(at) => touch.at > at,
+        }
+    }
+}
+
 impl App {
     /// Records `input` at `now` when it is a key press or a mouse event other than a move, redrawing
     /// when that ends the corner's word on the files the last turn changed.
@@ -211,7 +222,7 @@ impl App {
     }
 
     /// Reveals the files the agent touched and takes the cursor to the next of them, when the
-    /// tree is the agent's to move at `now`.
+    /// tree is the agent's to move at `now`. One whose row has yet to come keeps its turn.
     pub(super) fn follow_agent(&mut self, now: SystemTime, fs: &impl Fs) {
         self.hand_back_when_idle(now);
         if self.agent_turn_in(now) != Some(Duration::ZERO) {
@@ -221,7 +232,7 @@ impl App {
         self.reveal_recent(now, fs);
 
         let file = self.next_agent_file(now);
-        self.hands.next = self.newest_touch().map_or(Next::Current, Next::After);
+        self.hands.next = self.newest_met(now).map_or(Next::Current, Next::After);
         if let Some((path, at)) = file {
             self.reveal_touched(&path, at, fs);
             if let Some(row) = self.row_of(&path) {
@@ -233,21 +244,29 @@ impl App {
 
     /// The path and start of the touch that takes the cursor next, if one does.
     fn next_agent_file(&self, now: SystemTime) -> Option<(PathBuf, u64)> {
-        let now = epoch_millis(now);
         let next = self.hands.next;
         let touches = self.shown_touches()?;
 
         file_touches(&touches, self.root())
-            .filter(|(_, touch)| match next {
-                Next::Current => true,
-                Next::Running => touch.is_running(now),
-                Next::After(at) => touch.at > at,
-            })
+            .filter(|(_, touch)| next.takes(touch, now))
+            .filter(|(path, touch)| !self.awaits_row(path, touch, now))
             .max_by_key(|(path, touch)| {
-                let is_running = next == Next::Current && touch.is_running(now);
+                let is_running = next == Next::Current && touch.is_running(epoch_millis(now));
                 (is_running, touch.at, Reverse(*path))
             })
             .map(|(path, touch)| (path.clone(), touch.at))
+    }
+
+    /// The start of the newest touch that had its turn with the cursor at `now`: every one but
+    /// those the cursor goes to once their rows come.
+    fn newest_met(&self, now: SystemTime) -> Option<u64> {
+        let next = self.hands.next;
+        let touches = self.shown_touches()?;
+
+        file_touches(&touches, self.root())
+            .filter(|(path, touch)| !(next.takes(touch, now) && self.awaits_row(path, touch, now)))
+            .map(|(_, touch)| touch.at)
+            .max()
     }
 
     /// The file a call runs on while the cursor is the user's and neither a row on screen nor the
@@ -291,20 +310,14 @@ impl App {
         }
     }
 
-    fn newest_touch(&self) -> Option<u64> {
-        let touches = self.shown_touches()?;
-        file_touches(&touches, self.root())
-            .map(|(_, touch)| touch.at)
-            .max()
-    }
-
     fn has_agent_file(&self) -> bool {
-        self.newest_touch().is_some()
+        self.shown_touches()
+            .is_some_and(|touches| file_touches(&touches, self.root()).next().is_some())
     }
 }
 
 /// The shown touches under `root` whose calls read or changed a file, by path.
-fn file_touches<'a>(
+pub(super) fn file_touches<'a>(
     touches: &'a ShownTouches<'_>,
     root: &'a Path,
 ) -> impl Iterator<Item = (&'a PathBuf, &'a Touch)> {
@@ -332,7 +345,8 @@ pub(crate) mod tests {
     use agent_filetree::follow::{Followed, SessionIds, Target};
     use agent_filetree::rex::News;
     use agent_filetree::theme::GlyphSet;
-    use agent_filetree_core::Activity;
+    use agent_filetree::watch::Changes;
+    use agent_filetree_core::{Activity, Kind, Phase, WriteKind};
     use crossterm::event::{Event, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
     use ratatui::layout::Rect;
 
@@ -340,7 +354,7 @@ pub(crate) mod tests {
     use crate::app::shimmer::tests::{ended_edit_of, hear, read_of, started_edit_of, touch};
     use crate::app::tests::{app, app_with_tree, feed, relative_cursor_path};
     use crate::app::{self, App, AppEvent, Notice, flow_for_event, flow_for_input, flow_for_mouse};
-    use crate::test_fs::{self, NOW_MS, ROOT};
+    use crate::test_fs::{self, MemFs, NOW_MS, ROOT};
 
     const SECOND: Duration = Duration::from_secs(1);
 
@@ -450,8 +464,6 @@ pub(crate) mod tests {
 
     #[test]
     fn a_folder_the_agent_searches_never_takes_the_cursor() {
-        use agent_filetree_core::{Kind, Phase};
-
         let mut app = following();
         hear(
             &mut app,
@@ -805,8 +817,6 @@ pub(crate) mod tests {
 
     #[test]
     fn a_deleted_file_takes_the_cursor_on_its_row() {
-        use agent_filetree_core::WriteKind;
-
         let mut app = app_with_tree(test_fs::fixture());
         app.set_viewport(12);
         touch(
@@ -821,5 +831,188 @@ pub(crate) mod tests {
         advance(&mut app, 0);
 
         assert_cursor(&app, "gone.rs");
+    }
+
+    /// The fixture's folders once `files` are in them, each with the folders above it.
+    pub(in crate::app) fn fs_with(files: &[&str]) -> MemFs {
+        let mut fs = test_fs::fixture_fs();
+        for file in files {
+            let mut entry = test_fs::file("", 1, 0);
+            for path in Path::new(file).ancestors() {
+                let (Some(name), Some(folder)) = (path.file_name(), path.parent()) else {
+                    break;
+                };
+                entry.name = name.to_owned();
+                let listing = fs.dirs.entry(Path::new(ROOT).join(folder)).or_default();
+                if listing.iter().all(|listed| listed.name != entry.name) {
+                    listing.push(entry);
+                }
+                entry = test_fs::dir("", 0);
+            }
+        }
+        fs
+    }
+
+    /// A call that creates `files`, in `phase` since `at`.
+    pub(in crate::app) fn creation_of(files: &[&str], phase: Phase, at: u64) -> Activity {
+        Activity {
+            write_kind: Some(WriteKind::Created),
+            paths: files
+                .iter()
+                .map(|file| Path::new(ROOT).join(file))
+                .collect(),
+            at,
+            ..test_fs::activity(&format!("call_{files:?}"), Kind::Write, phase)
+        }
+    }
+
+    /// Brings `app` up to `millis` after the fixture's now, as the watcher reports what `fs` holds.
+    pub(in crate::app) fn rescan(app: &mut App, fs: &MemFs, millis: u64) {
+        let changes = Changes {
+            rescan: true,
+            ..Changes::default()
+        };
+        flow_for_event(app, AppEvent::Changed(changes), fs);
+        app.advance(test_fs::now() + Duration::from_millis(millis), fs);
+    }
+
+    /// Hears a call that creates `files` start and end, `millis` after the fixture's now, each
+    /// followed by a frame that has yet to hear from the watcher.
+    fn create(app: &mut App, files: &[&str], [start, end]: [u64; 2]) {
+        for (phase, millis) in [(Phase::Started, start), (Phase::Succeeded, end)] {
+            hear(app, creation_of(files, phase, NOW_MS + millis));
+            advance(app, millis);
+        }
+    }
+
+    #[test]
+    fn the_cursor_goes_to_a_created_file_when_its_row_comes() {
+        for file in ["new.rs", "crates/new.rs", "src/parser/new.rs"] {
+            for [start, end] in [[1_000, 1_050], [1_000, 60_000]] {
+                let mut app = following();
+                create(&mut app, &[file], [start, end]);
+                assert_cursor(&app, "modified.rs");
+
+                rescan(&mut app, &fs_with(&[file]), end + 250);
+
+                assert_cursor(&app, file);
+            }
+        }
+    }
+
+    #[test]
+    fn the_cursor_starts_on_the_file_a_session_creates_first() {
+        let mut app = app();
+        app.set_viewport(12);
+        let start = creation_of(&["src/new.rs"], Phase::Started, NOW_MS);
+        touch(&mut app, start);
+        advance(&mut app, 0);
+
+        rescan(&mut app, &fs_with(&["src/new.rs"]), 250);
+
+        assert_cursor(&app, "src/new.rs");
+    }
+
+    #[test]
+    fn the_cursor_ends_on_the_newest_of_the_files_created_whichever_row_comes_first() {
+        for (first, last) in [("a/old.rs", "b/new.rs"), ("b/new.rs", "a/old.rs")] {
+            let mut app = following();
+            create(&mut app, &["a/old.rs"], [1_000, 1_050]);
+            create(&mut app, &["b/new.rs"], [1_100, 1_150]);
+
+            rescan(&mut app, &fs_with(&[first]), 1_300);
+            assert_cursor(&app, first);
+
+            rescan(&mut app, &fs_with(&[first, last]), 1_500);
+            assert_cursor(&app, "b/new.rs");
+        }
+    }
+
+    #[test]
+    fn a_call_that_creates_several_files_takes_the_cursor_to_the_first() {
+        let files = ["src/b.rs", "src/a.rs", "tests/c.rs"];
+        let mut app = following();
+        create(&mut app, &files, [1_000, 1_050]);
+
+        rescan(&mut app, &fs_with(&files), 1_300);
+
+        assert_cursor(&app, "src/a.rs");
+        for file in files {
+            assert!(app.row_of(&Path::new(ROOT).join(file)).is_some(), "{file}");
+        }
+    }
+
+    #[test]
+    fn a_file_that_goes_before_its_row_comes_is_waited_for_no_longer_than_three_seconds() {
+        let mut app = following();
+        create(&mut app, &["src/scratch.rs"], [1_000, 1_050]);
+
+        rescan(&mut app, &test_fs::fixture_fs(), 1_300);
+        advance(&mut app, 4_050);
+        let now = test_fs::now() + Duration::from_millis(4_050);
+        assert!(!app.is_animating(now));
+
+        rescan(&mut app, &fs_with(&["src/scratch.rs"]), 4_100);
+        assert_cursor(&app, "modified.rs");
+
+        hear(&mut app, read_of("README.md", NOW_MS + 5_000));
+        advance(&mut app, 5_000);
+        assert_cursor(&app, "README.md");
+    }
+
+    #[test]
+    fn a_missing_file_leaves_the_cursor_to_the_other_files_touched() {
+        let mut app = following();
+        hear(&mut app, read_of("README.md", NOW_MS + 1_000));
+        create(&mut app, &["scratch.rs"], [1_010, 1_050]);
+
+        assert_cursor(&app, "README.md");
+    }
+
+    #[test]
+    fn a_user_who_takes_the_cursor_before_the_row_comes_keeps_it() {
+        for leaves in [false, true] {
+            let mut app = following();
+            create(&mut app, &["src/new.rs"], [1_000, 1_050]);
+            press(&mut app, "gg");
+            let cursor = relative_cursor_path(&app);
+            if leaves {
+                blur(&mut app);
+                advance(&mut app, 1_200);
+            }
+
+            rescan(&mut app, &fs_with(&["src/new.rs"]), 1_300);
+
+            assert_eq!(relative_cursor_path(&app), cursor, "leaves: {leaves}");
+        }
+    }
+
+    #[test]
+    fn leaving_the_pane_goes_to_the_file_a_call_is_creating_when_its_row_comes() {
+        let mut app = following();
+        press(&mut app, "gg");
+        let start = creation_of(&["src/new.rs"], Phase::Started, NOW_MS + 1_000);
+        hear(&mut app, start);
+        advance(&mut app, 1_000);
+
+        blur(&mut app);
+        advance(&mut app, 2_000);
+        rescan(&mut app, &fs_with(&["src/new.rs"]), 3_000);
+
+        assert_cursor(&app, "src/new.rs");
+    }
+
+    #[test]
+    fn f_goes_to_the_file_being_created_when_its_row_comes() {
+        let mut app = following();
+        create(&mut app, &["src/new.rs"], [1_000, 1_050]);
+        press(&mut app, "gg");
+
+        press(&mut app, "f");
+        advance(&mut app, 1_100);
+        assert_cursor(&app, "modified.rs");
+
+        rescan(&mut app, &fs_with(&["src/new.rs"]), 1_300);
+        assert_cursor(&app, "src/new.rs");
     }
 }
