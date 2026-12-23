@@ -214,11 +214,12 @@ and a broken link. Everything else is grey.
 - **The name** takes the badge's colour when the agent edited, created or deleted the file
   in its latest turn. A deleted file keeps a row, struck through. An ignored one is
   slanted.
-- **The right end** shows the lines added and deleted since the last commit, `conflict`
-  while a merge is stopped there, or git's letter for a changed file whose lines aren't
-  counted. A lock marks a guard, and a check a [mark](#marks). A closed folder shows the
-  sum of its files' counts, and the badge of what the agent did inside: a pencil when it
-  changed files in more than one way.
+- **The right end** shows `denied` when a guard stopped an edit there in the agent's
+  current turn, else the lines added and deleted since the last commit, `conflict` while a
+  merge is stopped there, or git's letter for a changed file whose lines aren't counted. A
+  lock marks a guard, and a check a [mark](#marks). A closed folder shows the sum of its
+  files' counts, and the badge of what the agent did inside: a pencil when it changed
+  files in more than one way.
 - **The row you point at**, with the cursor or the mouse, says one more thing when its
   right end is empty: `ignored`, `untracked`, or how long ago the agent touched it, else
   how long ago it changed.

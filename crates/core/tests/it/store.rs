@@ -636,28 +636,6 @@ fn an_opencode_turn_end_leaves_a_background_subagents_call_running() {
 }
 
 #[test]
-fn a_denied_edit_keeps_its_newest_time_on_each_file() {
-    let denied = |call: &str, list: &[&str], at| Activity {
-        kind: Kind::Write,
-        paths: paths(list),
-        at,
-        ..record("r", call, Phase::Denied)
-    };
-
-    let store = fold(&[
-        denied("c1", &["/w/a", "/w/b"], 4),
-        denied("c2", &["/w/a"], 9),
-        denied("c1", &["/w/a", "/w/b"], 4),
-        write("/w/c", 5),
-    ]);
-
-    assert_eq!(
-        family(&store).denied,
-        BTreeMap::from([("/w/a".into(), 9), ("/w/b".into(), 4)])
-    );
-}
-
-#[test]
 fn a_turn_end_ends_the_calls_still_running() {
     let mut store = fold(&[started_write("r", "c1", "/w/a", 1)]);
 

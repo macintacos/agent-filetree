@@ -354,11 +354,12 @@ it says why instead: "guard file is invalid", "can't read guards here", "guards 
 or "nothing here to guard". A guard file that can't be opened shows no count and no locks
 until `x` says why. When the agent's edit is denied, its row ripples red for two seconds,
 or the nearest folder shown when the edit would have created a file, the footer's corner
-names the file, and the feed shows the reason. A guarded file then ends with "denied" and
-a red lock until the agent's next turn. When the tree hides the file by its name, the
-nearest folder shown ripples instead, and nothing ripples for a hidden file directly under
-the root. Guards live in the guards plugin's guard file, one per worktree outside the
-worktree, so they survive a companion restart.
+names the file, and the feed shows the reason. The file then ends with "denied", and its
+lock turns red, until the agent's next turn or until an edit of it lands. This holds for a
+denial from before the companion started too. When the tree hides the file by its name,
+the nearest folder shown ripples instead, and nothing ripples for a hidden file directly
+under the root. Guards live in the guards plugin's guard file, one per worktree outside
+the worktree, so they survive a companion restart.
 
 ## Edits outside the project
 

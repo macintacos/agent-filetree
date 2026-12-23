@@ -248,7 +248,7 @@ fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
             marks: app.marks(),
             repo: app.repo(),
             badges: badges.as_deref(),
-            denied: family.map(|family| &family.denied),
+            denied: app.denied_files(),
             turn_start: family.and_then(Family::turn_start),
             columns: app.columns(),
             says_age: app.allows(ColumnChoice::Modified),

@@ -5,7 +5,7 @@ mod name;
 mod right_end;
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::num::NonZeroU64;
 use std::ops::{Bound, Range};
 use std::path::{Path, PathBuf};
@@ -74,9 +74,8 @@ pub struct TreeView<'a> {
     /// The shown family's badges that `[activity] kinds` shows, by absolute path; `None` while no
     /// family shows.
     pub badges: Option<&'a BTreeMap<PathBuf, FileBadge>>,
-    /// The files the shown family was denied, by absolute path, with the newest denial's time in
-    /// epoch milliseconds.
-    pub denied: Option<&'a BTreeMap<PathBuf, u64>>,
+    /// The files a guard denied an edit of in the shown family's newest turn, by absolute path.
+    pub denied: BTreeSet<&'a Path>,
     /// When the shown family's newest turn began, in epoch milliseconds: a file changed since is
     /// lit. `None` counts the whole session as one turn.
     pub turn_start: Option<u64>,
@@ -441,9 +440,9 @@ impl<'a> TreeView<'a> {
             return Some(Denial::Flashing(ago));
         }
 
-        let denied_at = *self.denied?.get(&subject.path)?;
-        let is_guarded = subject.coverage != Coverage::Unguarded;
-        (is_guarded && self.is_this_turn(denied_at)).then_some(Denial::ThisTurn)
+        self.denied
+            .contains(subject.path.as_path())
+            .then_some(Denial::ThisTurn)
     }
 
     /// What ripples along the row: a denial while it flashes, else the newest call that still
@@ -966,7 +965,7 @@ mod tests {
         tree: Tree,
         rows: Vec<Row>,
         badges: BTreeMap<PathBuf, FileBadge>,
-        denied: BTreeMap<PathBuf, u64>,
+        denied: BTreeSet<PathBuf>,
         touches: BTreeMap<PathBuf, Vec<Touch>>,
         repo: RepoView,
         guards: Guards,
@@ -1000,7 +999,7 @@ mod tests {
             Self {
                 rows: tree.visible_rows(),
                 badges: BTreeMap::new(),
-                denied: BTreeMap::new(),
+                denied: BTreeSet::new(),
                 touches: BTreeMap::new(),
                 repo: RepoView::new(branch, HashMap::new()),
                 guards: Guards {
@@ -1069,8 +1068,8 @@ mod tests {
             self
         }
 
-        fn denied(mut self, path: &str, denied_at: u64) -> Self {
-            self.denied.insert(at(path), denied_at);
+        fn denied(mut self, path: &str) -> Self {
+            self.denied.insert(at(path));
             self
         }
 
@@ -1108,7 +1107,7 @@ mod tests {
                 marks: &self.marks,
                 repo: Some(&self.repo),
                 badges: Some(&self.badges),
-                denied: Some(&self.denied),
+                denied: self.denied.iter().map(PathBuf::as_path).collect(),
                 turn_start: Some(TURN_START),
                 columns: vec![ColumnChoice::Git],
                 says_age: true,
@@ -1651,36 +1650,27 @@ mod tests {
     }
 
     #[test]
-    fn an_edit_a_guard_denied_says_so_until_the_turn_is_over() {
-        for (denied_at, text, lock) in [
-            (THIS_TURN, "  . mod.rs  denied #", Color::Red),
-            (EARLIER, "  . mod.rs         #", Color::Reset),
+    fn a_denied_file_says_so_with_or_without_a_lock() {
+        let denied = Scene::new().denied("src/auth/mod.rs");
+        let locked = Scene::new()
+            .guarded("src/auth/mod.rs")
+            .denied("src/auth/mod.rs");
+        for (scene, text) in [
+            (denied, "  . mod.rs    denied"),
+            (locked, "  . mod.rs  denied #"),
         ] {
-            let scene = Scene::new()
-                .guarded("src/auth/mod.rs")
-                .denied("src/auth/mod.rs", denied_at);
-
             let drawn = scene.draw(20, |view| view);
 
             assert_eq!(drawn.text("src/auth/mod.rs"), text);
-            assert_eq!(drawn.colour("src/auth/mod.rs", "#"), lock);
+            let end = text.rsplit(' ').next().unwrap();
+            assert_eq!(drawn.colour("src/auth/mod.rs", end), Color::Red);
         }
     }
 
     #[test]
-    fn an_edit_the_user_refused_leaves_no_mark() {
-        let scene = Scene::new().denied("src/auth/mod.rs", THIS_TURN);
-
-        assert_eq!(
-            scene.draw(20, |view| view).text("src/auth/mod.rs"),
-            "  . mod.rs"
-        );
-    }
-
-    #[test]
     fn a_denied_edit_flashes_red_behind_a_lock_where_a_guard_stopped_it() {
-        let guarded = Scene::new().guarded("LICENSE").denied("LICENSE", NOW_MS);
-        let refused = Scene::new().denied("LICENSE", NOW_MS);
+        let guarded = Scene::new().guarded("LICENSE").denied("LICENSE");
+        let refused = Scene::new();
         for (scene, text) in [(guarded, "# LICENSE"), (refused, ". LICENSE")] {
             let license = at("LICENSE");
 
@@ -2370,7 +2360,7 @@ mod tests {
         let scene = marked(
             busy()
                 .after(&[started("src/main.rs", ActivityKind::Write)])
-                .denied("Cargo.lock", THIS_TURN),
+                .denied("Cargo.lock"),
             "vjjV",
         );
         let matcher = literal("s");
