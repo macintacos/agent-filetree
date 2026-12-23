@@ -5,233 +5,382 @@ people who maintain its design direction.*
 
 Each pattern names the module that builds it. Build a new element by extending that
 module's pattern, so the companion keeps one way of doing each thing. Module paths are
-relative to `crates/agent-filetree/src/`. "Today" is what the code draws; "Direction" is
-what a redesign changes.
+relative to `crates/agent-filetree/src/`. [`docs/keys.md`](../docs/keys.md) says what each
+key and click does; this file says how the result looks and why it gives way as it does.
+
+From top to bottom, the pane holds the header, a blank row, the tree, the activity feed
+while it is open, another blank row, and the footer. The blank rows need a pane of 24
+rows. A page covers the header and the tree.
+
+The widths in this file count the pane's columns. The code measures the text area, which
+is two narrower, because the pane's first and last column hold no text.
 
 ## Tree rows
 
-`ui/tree_view.rs` builds each row: the file-type icon, the name, then the columns in muted
-text (size, lines and age while details are on, and the `+n -n` diff count), the git
-status letter, and the badges at the row's right end. `[tree] columns` picks which of
-`size`, `lines`, `modified` (the age) and `git` a row may show. `git` covers both the diff
-count and the status letter. A badged row's icon and name, an instruction file's brain
-included, rest in its badge's colour, never dimmed, and a ghost row's name rests red and
-struck through; `resting` picks both, and `name_line` draws them. Folders take the default
-text colour, indent guides are muted, ignored rows are dimmed, except on the cursor band
-(one that rests in a colour dims only past its name), and a guarded row carries a lock.
+`ui/tree_view.rs` builds each row, left to right:
 
-A file with more lines than `[tree] long_file_lines` shows its line count in
-`theme::LONG_FILE`, red, instead of muted. Folders' counts and ignored files' counts never
-turn red, however large.
+1. **Indent.** One cell a level in a pane under 44 columns, and two from 44.
+2. **Lines.** One runs down from the chevron of every open folder, beside everything in
+   it, in `Ink::Line` (`TreeView::draw_lines`). The line of the cursor's folder is the
+   stronger `Ink::Faint` while the tree has the keys. Beside a row that shimmers, the line
+   of the folder that holds it takes the shimmer's colour, for that one row and only while
+   it shimmers. No other line does, so three calls light three cells. A peek covers the
+   lines. In the `Text` set, or when the terminal reports no colours, only the cursor's
+   folder has one, and it stays grey.
+3. **Icon.** A folder's chevron, or a file's type icon in `Ink::Faint`. A file the agent
+   touched shows its badge there instead, so the badge takes no cells of its own.
+4. **Name**, in `Ink::Rest` unless the agent changed the file this turn. A name git
+   ignores is slanted and `Ink::Quiet`. A deleted file's name is struck through.
+5. **Right end.** Each row fills its own, with no columns. In order: the line counts
+   (`+4 −9`), or a word in their place, such as `conflict`, `denied` or the letter of
+   git's status, then on a closed folder the badge of what changed inside, then the lock
+   of a guard, then a mark's check.
 
-A touched row's icon and name ripple ([Touch motion](#touch-motion)).
+`TreeView::facts` ranks what the right end says, and `ui/tree_view/right_end.rs` fits it:
+a fact shows only while the name still fits beside it. The counts or the word give way
+first, then the badge, the lock and the check. When the name alone is too long, one glyph
+still shows, the last of them to give way. `ui/tree_view/name.rs` cuts a name that is
+still too long in its middle, so its end and extension stay. From 58 columns the right end
+stops moving out, so the facts stay near their names.
+
+The row under the cursor or the pointer says one more thing when its right end is empty:
+`ignored`, `untracked` or its age. While a call runs on a row, or inside a closed folder,
+the call's seconds take the place of the age, in cyan.
+
+`I` shows size, lines and age as columns, for the pane widths that hold them. They start
+hidden. The count of a file over `[tree] long_file_lines` is bold, in `Ink::Quiet`.
+
+When something other than `j`, `k` or a scroll moves the cursor, `App::show_folder` in
+`app/navigate.rs` brings the row of the file's folder on screen too, when both fit. A file
+name alone doesn't say which `mod.rs` it is.
+
+## Row states
+
+| State | Icon | Name | Ground |
+| --- | --- | --- | --- |
+| a call is running | the badge the call leaves, or the file's own icon | bold, shimmering | none |
+| changed this turn | badge in its colour | the badge's colour | none |
+| read, or changed in an earlier turn | badge in its colour | `Rest` | none |
+| committed or pushed | its glyph in `Rest` | `Rest` | none |
+| a guard denied an edit | lock, red, while it flashes | one red flash, then `denied` at the right until the next turn or an edit that lands | none |
+| cursor, while the tree has the keys | as its state | bold | `Band` |
+| its menu is open | as its state | bold | `Open` |
+| cursor, while a list, the feed or another pane has the keys | as its state | as its state, its folder's line no stronger | `Hover` |
+| under the pointer | as its state | as its state, brighter if grey | `Hover` |
+| pressed | as its state | as its state | `Band` |
+| marked | as its state | as its state, with a check | `Hover`, and `Band` under the pointer |
+| matches the search | as its state | the matched letters underlined | a lighter patch |
+
+`ui/ground.rs` puts a `theme::Ground` under what a view has drawn. `ground::lay` makes the
+band bold, and `ground::tint` leaves the weight of the text to the view, as the tree
+needs. When the terminal reports no colours, the band is reverse video and a hover is an
+underline.
+
+`ground::draw_ends` runs each ground half a column into the pane's first and last column,
+so that no text touches its edge. The header, the footer, the feed and the lists line up
+with the rows.
+
+A ground has slightly round corners where the terminal shows pictures (Kitty graphics),
+and square ones elsewhere. `corners.rs` lays a small picture over the cell of each. To
+round a new ground:
+
+- **Whole rows in an area:** `ground::draw_ends` rounds each run of rows lit alike, so
+  marked rows that touch are one shape.
+- **A row with what opened from it:** `ground::round_card`, as for a menu and a peek.
+- **Anything else:** `App::round`. Call `App::cover_rounded` first when it hides a round
+  ground, but not when it lies inside one, as the menu's picked item does.
+
+A diff's tinted lines, and the small controls in a header, a footer or a frame's title,
+stay square.
 
 ## Touch motion
 
-`theme::Ripple` and `draw_ripple` in `ui/tree_view.rs` draw a touched row's ripple. A
-light crosses the icon and name once a `RIPPLE_PASS` while the call runs, at least once,
-finishing the pass in progress. The head is a two-cell block of the call's colour on the
-name's letters, white over the icon and the space after it, with a bright-variant cell and
-then a bold colour cell either side. The name is bold while the call runs. One more pass
-hands the name back when the ripple's colour differs from the resting colour. A row two
-calls touch at once ripples until the last ends. Nothing ripples `RIPPLE_CAP` after its
-start. On the cursor row the head stays a block of its colour on the cursor band, and any
-ripple colour with too little contrast there steps toward the text colour
-([`tokens.md`](tokens.md#colour)). On a terminal that doesn't report its colours, the
-cursor inverts the ripple cell by cell instead, so the head draws un-reversed, a gap in
-the reversed bar.
+`ui/tree_view/light.rs` draws the light on a touched row last, over everything else in the
+row. It changes the ground and the letters, never the layout.
 
-## Badges
+- **The shimmer** is a soft light, six cells to each side of its middle, that crosses the
+  icon and name at one speed whatever the name's length. The row's letters take the call's
+  colour, in bold, as it arrives. The first pass always finishes, so a quick call is still
+  seen. After that the light fades where it is when the call ends, and the name settles
+  into the colour it rests in.
+- **Two calls on one row** both draw, the newer on top.
+- **A closed folder** shimmers for a call inside it. A search lights the nearest folder on
+  screen and opens none, because it names no one file.
+- **A commit of several files** starts each row a little after the row above
+  (`app/cascade.rs`), so one light runs down the tree.
+- **A denied edit** flashes red once, all at the same time, so a refusal never looks like
+  work.
+- **Without the terminal's colours, or with `NO_COLOR`,** the name is bold and an
+  underline three letters wide moves along it. A denied name is in reverse video while it
+  flashes.
 
-`badge_cell` in `ui/tree_view.rs` draws a row's badges, with `theme::badge_color` and the
-`Glyphs` sets. Each badge (read, edited, created, deleted, committed, pushed) has its own
-glyph. Committed and pushed share the default text colour, so their glyphs tell them
-apart. A badged row's icon and name take the badge's colour. A collapsed folder with a
-badge below it shows the touched dot.
+A menu opening is the only other animation. Nothing else moves unless the user moves it,
+apart from counts of seconds.
 
-## Title row
+## Header
 
-`ui.rs` draws the title row, the companion's top row: the root's name, two blank cells,
-the toggles, and then, at the row's right end, the session and the connection as a
-middle-dot meta string, such as `following · Claude Code`. A row too narrow for all of it
-leaves out the session and the connection together. A root name still too long is cut with
-the ellipsis, so the toggles stay visible.
+`ui/header.rs` draws one row: the project, the branch, and at the right end `5 changed`,
+or `±5` where the words don't fit, with `⇡1 ⇣2` when the branch and its upstream differ.
+The project is in the default text colour, and the rest is `Ink::Quiet`. In a linked
+worktree the project is the main checkout's folder name, because the worktree's own folder
+mostly repeats the branch.
 
-`ui/toggles.rs` draws the toggles: sort, folds, auto-collapse, the preview, the feed and
-details, left to right. Each is two cells wide, its glyph and a blank one, and both take
-its clicks. Each state has its own glyph. Sort's shows the current order. Folds' shows
-what a click does: collapse all while a folder directly under the root is open, otherwise
-expand all. The other four show on or off, and an off one is dark grey. Details is always
-off when `[tree] columns` lists no details, and its tip then says so. Every other glyph
-takes the default text colour.
+In a pane with a blank row under the header, that row shows the path of the cursor's
+folder once the folder's own row has scrolled off, in `Ink::Quiet` and cut from the left.
 
-`draw_tip` in `ui/toggles.rs` draws the hovered toggle's tip, such as
-`sort: name → git (og)`: what a click does, then the keys that do the same. The tip takes
-the whole branch row, or outside a git repository the first row under the title row, over
-whatever is there. The tip starts under its toggle, or only as far left as it must to fit.
-A tip wider than the pane is cut with the ellipsis. It takes the default text colour and
-never animates. Its words come from the toggle's state and the keymap at each draw, so a
-click rewords it. The hovered toggle's two cells draw on the cursor band.
+What gives way, in order: the words of the right end, the right end, the end of the
+branch, the branch, and last the end of the project.
 
-## Branch row
-
-`ui.rs` draws the branch row under the title row, in a git repository. It shows the branch
-glyph and name, the ahead and behind arrows, the dirty count, and the agent's last git
-call, such as `main ⇡1 · 4 changed · committed 16m ago`. `last_git_call` in `ui/feed.rs`
-words the call, its verb in the feed's outcome style and its age muted. A row too narrow
-for all of it leaves out the whole git call.
-
-With `[branch_row] upstream` on, the upstream's name follows the branch name, muted, as in
-`main origin/main ⇡1 · 4 changed`. It gets a narrow row's room before the git call does:
-it shows whole when it fits beside the branch, the arrows and the dirty count, and
-otherwise not at all. The git call then shows if it still fits, so an upstream too long
-for the row leaves its room to the git call.
-
-## Feed
-
-`ui/feed.rs` titles the feed with a `── Activity ──` rule. Each line holds the age, a
-gutter, the kind's glyph, the verb, and the path or command. The age counts from the
-call's start, and the pending glyph takes its place while the call runs. The age is at
-most three cells wide, so ten months up to a year reads `1y`. The kind's glyph says which
-kind of call it was, and its colour what the call did: cyan while it runs, red when it
-failed or was denied, and otherwise the colour of the badge it left, or the default text
-colour when it left none. The verb takes its call's outcome style: the default text colour
-when the call succeeded, red when it failed or was denied, and muted while it runs or when
-its outcome is unknown. A failed or denied call's reason takes the verb's red.
-
-An edit that names a file outside the session's project carries the outside glyph and a
-space before its path, in the default text colour whatever the edit's outcome. The two
-cells come out of the path's room. While `O` hides the edits that name only files outside
-the project, the title rule counts them at its right, such as `2 outside edits hidden`, or
-`0 outside edits hidden` when there are none. A narrow title drops the subagents' counts
-first, then `older activity not loaded`, and keeps the hidden count.
-
-`[activity] kinds` picks which kinds of call have a line. A call also has one when it
-leaves a badge the setting shows, as a shell command that writes a file does under
-`write`. The hidden count leaves out edits of a kind the setting doesn't list. With no
-line to draw, the body reads one muted text:
-
-- `Only outside edits, hidden` when the hidden count is above zero
-- `Only other kinds, hidden` when the agent has made calls, but the setting shows none
-- `No activity yet` when it has made none
-
-The gutter, worked out in `ui/lanes.rs`, gives each subagent a muted rail: `╭` on its
-first line, `├` on each later one, `│` on the lines between that are not its own, and `╰`
-on the line after its last. While the subagent looks active, by the title rule's 60-second
-guess, its rail runs on to the newest line instead. Each lane is two cells wide, and the
-gutter has as many as the lines the feed shows use, on screen or not, up to three. A
-finished lane frees for the next subagent, and a fourth subagent at once shares the third
-lane. A subagent's label, its type or `subagent`, shows once, muted, at the right of its
-first line on screen; a narrow pane cuts it short, and one under about 30 columns leaves
-it out. A denied or failed call's reason comes first, and the label takes only the room it
-leaves.
-
-## Inspect
-
-`ui/inspect.rs` draws the feed cursor's call in the preview's place, in the preview's
-rounded frame. The title holds the kind's glyph in its feed colour, the verb, and the name
-of the call's first file or folder, or its tool when it has none, with `inspect`, muted,
-at the frame's right. The frame stays muted, because the feed holds the keys and its title
-rule already carries the accent.
-
-Each field is a row: a muted label in a nine-cell column, then the value in the default
-text colour. The rows are `tool`, `path`, `command`, `commit`, `outcome`, `started` and
-`agent`, in that order, and a field the call has nothing for leaves its row out. `path`
-lists the first four paths, then a count of the rest, such as `+2 more`. A value too long
-for its row wraps under itself, after a space where it can. The outcome is in the default
-text colour when the call succeeded, cyan while it runs, red with its whole reason when it
-failed or was denied, and muted when its end never arrived. `started` is a middle-dot meta
-string, such as `14:02:09 · 2m ago · took 0.3s`, on a 24-hour clock in the system's time
-zone, and a running call's pending glyph takes the place of `took`.
-
-Under the fields, a muted `── diff now · path ──` rule heads the current git diff of the
-call's first file or folder, drawn as [the preview](#preview) draws it. A path too long
-for the rule is cut from the left, and a call that named no file leaves the path out.
-Where there is no diff, one muted line says why: `the call named no file`,
-`outside the tree`, or the preview's own notice, such as `no changes`. While a slow pager
-draws, that line names it, as in the preview.
-
-The fields, the rule and the diff are one column and scroll together, with no cursor
-drawn. Each call starts at its top. The bottom border shows, muted, the diff's notes (a
-pager that failed, or that only the diff's start shows), then the count of rows below. A
-middle dot joins them, as in `delta timed out · 12 more rows`.
-
-## Preview
-
-`ui/preview_view.rs` draws a rounded frame titled with the file's name, with `diff` at the
-frame's right when it shows the git diff. The frame turns accent when it has focus. A node
-git reports changed opens in the diff view, and any other node in the file view.
-
-The diff is drawn by the pager the user's git config names for `git diff`, such as delta,
-at the preview's width. Only its text, colours and styles reach the screen. With no such
-pager, or when it fails, the companion draws the diff itself: added lines green, deleted
-lines red, the `@@` line cyan, and the file path bold. The frame's bottom border names a
-pager that failed, muted, such as `delta timed out`. While a slow pager draws, the empty
-body names it, muted and still, such as `delta…`.
-
-## Palette
-
-`ui/palette.rs` draws a palette: a filter line, then one row per result, with a cursor. It
-has no frame or title. It covers the whole area between the branch row and the footer,
-however few rows match the filter. In a pane at least 60 columns wide, a row can carry a
-label at its right edge, and the row's text is cut to leave two blank cells before the
-label. A narrower pane drops the labels. The cursor row is bold on the cursor band across
-its whole width, or reversed on a terminal that doesn't report its colours; `ground::lay`
-in `ui/ground.rs` draws it, as it does every view's.
-
-With `[palette] spacing` on, a blank row goes above and below the filter line of every
-palette. A palette under five rows tall leaves both out, to keep its rows for results. The
-name search's `/` prompt is in the footer and takes no blank rows.
-
-`ui/help.rs` builds the `?` palette's rows from the keymap: the keys in the accent, what
-the action does in the default text colour, and its group as a muted label. The keys
-column fits the widest keys of every action, so filtering never shifts it. An action with
-no keys shows a muted `unbound`, and one that can't run now is muted throughout. The
-filter line starts with `/`, drawn as the footer's search line is, and a filter that
-matches nothing leaves a muted `no matches` under it.
-
-`ui/grep.rs` builds the `g/` palette's rows, one per hit: a blank cell, then
-`path:line: snippet`, with `:line:` muted and no label. Its filter line is the search
-query and starts with `g/`. The line's right end shows, muted, `regex` and `in <folder>/`
-when they are on, then the pending glyph and the count so far while the search runs, and
-the count and the tool once it ends, such as `2 hits  rg`. No row is the cursor's while
-the query has the keys, so a cursor row always means `<CR>` acts on that hit, not on the
-query. One notice at a time takes the line after the last hit, and always keeps that line:
-`invalid regex` or the tool's error in red, or the pending glyph and `searching`,
-`no matches` or `only the first 200 hits are shown`, muted.
-
-`ui/jump.rs` builds the jump picker's rows, under `zi` one per recent folder: the folder
-glyph, the parent path muted, and the folder's name in the folder colour. A path too long
-for its row is cut from the left, so the name stays. The filter line starts with `zi` and
-a space, and its right end reads `recent folders`, muted. With no row to show, a muted
-notice reads `ranking…`, `no recent folders` or `no matches`.
-
-Under `go` the same rows list the files edited outside the project: the file-type icon,
-the parent path and the file's name. The parent path is muted, and the icon and name take
-the default text colour. The filter line starts with `go` and a space, and its right end
-reads `edited outside`, muted. With no row to show, the notice reads
-`no files edited outside` or `no matches`.
-
-Under `gr` they list the lines named in replies, drawn as under `go`, with `:line` after
-the file's name in the same colour, so a cut row keeps both. The path starts from the
-tree's root, or is absolute for a file outside it. The filter line starts with `gr` and a
-space, and its right end reads `named in replies`, muted. With no row to show, the notice
-reads `no lines named in replies` or `no matches`.
-
-## Prompts
-
-`ui/search.rs` draws the name search's prompt in the footer, and the line every palette
-starts with: a sigil and the typed text, then a status at the right end, which drops when
-the text leaves it no room. `name_spans` in `ui/tree_view.rs` draws a name search's match:
-reverse video over the name's own colours, which stays while the row ripples. It stays on
-the cursor band too, in the name's colour as the band draws it. On a terminal that doesn't
-report its colours, the cursor inverts the match, so it draws un-reversed, a gap in the
-reversed bar.
+While the pointer is on the header, `ui/toggles.rs` draws five toggles in place of the
+branch: sort, folds, auto-collapse, keeping a peek open, and details. Each is three cells
+wide. The row below says what a click on the pointed one does and its key, such as
+`collapse every folder zM`. With the pointer beside the toggles, that row says what the
+header had to cut, then the last git call. The toggles leave with the pointer, on a key,
+when the pane loses the focus, or three seconds after the last mouse event.
 
 ## Footer
 
-`ui.rs` draws the footer: `?` alone on the left, then marks, the guard count, the outside
-count, the attached context, and notices. With `[footer] key_hint` off, the left is blank
-except while a name search is active, when it holds the search line. The outside count,
-such as `2 outside`, and the first outside write's notice, `wrote outside the project`,
-take the default text colour.
+`ui/footer.rs` draws the help key, `?`, then the counts joined by middle dots, such as
+`2 marked · 1 outside`. Over a page, the line the cursor is on comes before them, as in
+`?  line 8`. Whole facts drop from the right when they don't fit. Over the tree the
+corner's words shorten before a fact drops, and over a page the facts go first. A notice
+takes the place of both: `Ink::Quiet` for news and red for a key that could not act. Keep
+a notice within 23 cells, so that it shows whole at 28 columns. While the user types a
+search, the prompt has the whole row. A search kept with `<CR>` shrinks to its text and
+count, such as `/ses 4`, in the help key's place.
+
+## Corner
+
+`ui/corner.rs` draws the right end of the footer: one icon in the last column, which opens
+and closes the activity, and words beside it only for what the tree can't show. The first
+state that holds wins:
+
+| State | Words |
+| --- | --- |
+| the keys sheet is open | `press one to run it` |
+| the pointer is on the icon, or on words that have no click of their own | `show activity` or `hide activity`, and its key |
+| the activity is open | none |
+| no agent, or it has exited | `waiting for Claude Code`, `Claude Code has exited` |
+| OpenCode's service is down, or being found again | `OpenCode isn't running`, `reconnecting to OpenCode` |
+| a guard denied an edit | `Cargo.lock · guarded` |
+| a call failed in the last five seconds, or the last call did | `cargo test · exit 101` |
+| the agent works off screen and the user has the cursor | the arrow, badge and name of its file, and `f` |
+| a command has run for two seconds | `cargo nextest run · 14s · 1 subagent` |
+| the agent is working | none, or `2 subagents`; the icon turns cyan |
+| the turn ended, and the user has not acted since | `4 files changed  w` |
+| the agent has made no call yet | `Claude Code ready`, or its version and `untested` |
+| the agent is idle | none |
+
+A failure gives way to a command that reaches two seconds after it. Words that name a call
+stay for at least 1.5 s, so they can be read. A click on them opens the activity at that
+call, and a click on the other words does what they say. Red is for `guarded` and the
+failure alone. The words fall back to shorter forms, then go; the icon stays. The icon
+never moves, so a second click undoes the first.
+
+An open page changes none of this, so the corner still says what the agent does. The file
+the agent works on has no arrow there, because no row shows to point at, and no words when
+the page is that file's own.
+
+## Activity feed
+
+`ui/feed.rs` draws a bare rule, then one line for each call, newest at the bottom: the
+glyph, the name, the side text and the age. The glyph says what happened, in the badge's
+colour, in cyan while the call runs and in red when it failed or was denied. There is no
+verb.
+
+- **Name:** the last part of the path, a command from its start, or a commit's subject. A
+  path or a command too long loses its middle, as in the tree, and a subject its end,
+  because it is a sentence. The running call's name is bold.
+- **Side text:** the first that applies of the trouble in red (`denied`, `exit 101`), the
+  subagent's type, and the parent folder, cut at a slash from the left. The type shows on
+  the subagent's first line on screen with room for it, unless the rule already names it.
+- **Age:** at most three cells, from `<1m`. A running call counts its seconds, in cyan.
+- **Rule:** cyan while the feed holds the keys. It carries words only when they say
+  something, such as `general-purpose` for a lone subagent, `2 subagents` or
+  `2 outside edits hidden`.
+
+With no line to draw, the body reads one quiet text: `No activity yet`,
+`Only outside edits, hidden`, or `Only other kinds, hidden`.
+
+`ui/lanes.rs` works out the gutter, which shows only while a subagent's line is on screen.
+Each subagent has a rail: `╭` on its first call, `├` on the next, `│` past calls that
+aren't its own, and `╰` on its last. The gutter holds one lane under 42 columns, two under
+62 and three from there. A subagent that finds every lane taken shares the last.
+
+The feed takes at most a third of the rows, up to `feed.height`, until the user drags its
+rule or resizes it with a key.
+
+## Peek
+
+`ui/peek.rs` draws a few lines of a file under its row: the change the agent made, or the
+start of a file with none. It has no frame. It lies on `Hover` across the whole width,
+over the lines, so that it reads as part of its row. The file keeps its icon, because a
+chevron means a folder.
+
+The peek folds while its row's menu is open, and while its page is in a frame beside it.
+Going back from a page to a changed file's peek always shows the diff, at the change
+nearest the line the page was on.
+
+A peek takes a third of the tree's rows, at least 4 and at most 12, and fewer when it has
+less to show. The cursor passes over it. Its rows, from the top:
+
+1. **Trail**, from `ui/trail.rs`: the calls on the file, oldest first, each as its glyph
+   in its feed colour and its age in `Ink::Quiet`. A running call reads `now`, in cyan.
+   The oldest calls leave first. Peeks under 6 rows leave out the trail and the trouble.
+2. **Trouble:** why the last call was denied or failed, in red, such as
+   `edit denied · guarded`.
+3. **Code:** the sign in column 1 and the code in column 3, indented as on a page. A long
+   line is cut with `…`, because a peek shows what changed and the page shows all of it.
+4. **Place**, in `Ink::Quiet`: `line 41 · 1 of 2 changes`, or `81 more lines`. At its
+   right end stand the enter key's glyph, because a click anywhere on the peek opens the
+   page, and the control that gives the file the whole window.
+
+## Page
+
+`ui/page.rs` draws a file over the header and the tree, with no frame. Its rows from the
+top:
+
+1. The back chevron, the bold name, and at the right end the line counts and the file's
+   place among those the agent changed, as in `+4 −9  3/6`. The row goes back, apart from
+   the control at its end.
+2. The folder, then the trail, then any trouble.
+3. A blank row, then the file or its diff. After its last line come the key and name of
+   the next changed file, with its own counts and place.
+
+The first file opened is read at once, and a file opened within `PREVIEW_PAUSE` of another
+waits for the cursor to rest, so a held key reads only the first and the last.
+
+A step to another file keeps the old page, header included, until the new one can draw
+whole, so nothing blanks. After 200 ms the new header shows over a quiet `loading…`.
+
+A page with fewer than 16 rows of its own keeps only the first of the header's rows. The
+activity opens under a page as it does under the tree, and whichever of the two lacks the
+keys keeps its cursor on `Hover`.
+
+The companion draws the diff itself, with `ui/code.rs`, on a page with fewer than 60
+columns of text. Over the tree that is a pane under 62 columns, and a frame beside the
+tree needs a wider one. A peek shares the sign, the ground and the syntax colours:
+
+- **Sign:** `+` or `-` in column 0, in green or red. The code starts in column 2.
+- **Ground:** `Ground::Added` or `Ground::Removed`, which the cursor's band steps over.
+  Where the terminal reports no colours, the code is green or red instead.
+- **Code:** in its syntax colours, on every line, so that a changed line still reads as
+  code.
+- **Hunks:** a blank row, then where the change is, in `Ink::Quiet`, such as
+  `line 48 · impl Sessions`. `preview/scope.rs` keeps git's scope text only when it opens
+  a function or a type, because git also names an import. It starts the text at the word
+  that opens it, so `pub(crate) async fn load` reads `fn load` and fits 28 columns.
+- **Indent:** a hunk drops the indent its lines share, and each level takes two columns
+  whatever the file spends on one. `app/indent.rs` finds the file's level. A wider page
+  keeps the file's own indent.
+- **Long lines** wrap, and their later rows hang two columns past the line's own indent.
+  `app/wrap.rs` ends a row at a space, else after a bracket or a separator, else inside a
+  path, and inside a name only when the name is wider than the row. The cursor's band
+  covers every row of the line, and `j` and `k` take the line as one. A count with `gg` or
+  `G` goes to that line of the file, or in a diff to the nearest one it shows.
+
+There is no gutter of line numbers there, because it costs 4 or 5 of 34 cells. The hunks
+and the footer give the numbers. In a wider page the user's own pager draws the diff, and
+the companion draws the numbers where no pager does.
+
+A view always says why it is empty. A file or folder with nothing to draw says why in
+`Ink::Quiet` where its code would start: `empty file`, `binary · 10 KB`, `not on disk`,
+`ignored by git` or `unchanged since the last commit`. A tree with no rows says
+`empty folder` or `only hidden files`. A file whose changes the agent has committed opens
+on its lines, under `committed 2m ago`.
+
+**Frame:** from 100 columns a page sits beside the tree, or below it with
+`preview.position = "below"`, in the rounded frame. Its title is the page's first row,
+`session.rs  +3 −5  3/6`, with a quiet `diff` at the top right and the cursor's line on
+the bottom border. The border is in the accent while the page has the keys. Without them,
+the page follows the tree's cursor.
+
+## A call's page
+
+`ui/inspect.rs` fills the same page for a line of the activity. Its first row is the back
+chevron, then the glyph and the name of its line in the feed. While the call runs, a verb
+comes before the name, as in `editing session.rs`.
+
+Each field is a row: a quiet label in a nine-cell column, then the value. What the call
+did comes first and how it was made last: `outcome`, `command`, `path`, `commit`,
+`started`, `took`, `agent` and `tool`. A field the call has nothing for leaves its row
+out. A value too long for its row wraps under itself, where code would break. The outcome
+is quiet when the call succeeded or its end never arrived, cyan while it runs, and red
+with its whole reason when it failed or was denied. `started` is a middle-dot meta string,
+such as `14:02:09 · 2m ago`.
+
+Under the fields, a quiet `changes since the last commit` heads the current git diff of
+the call's first file or folder. This heading and `unchanged since the last commit` drop
+their `the` in a narrow pane. The heading says so because the diff holds every change, not
+only this call's. A path without one reads `unchanged since the last commit`, and a denied
+call has neither line, because it changed nothing. The fields and the diff are one column
+and scroll together. The cursor's band shows on the diff alone, because no key acts on a
+field.
+
+## Look
+
+A look gives a file the whole Rex window. `app/look.rs` asks Rex to zoom the pane, and the
+tree keeps its width, its side and its scroll, so nothing the user was reading moves. The
+page fills the rest, in its frame, with the user's own pager where it has the width for
+one.
+
+It is the last of three steps: `l` goes from the row to its peek, to its page, to the
+whole window, and `h` goes back one step at a time. `<Space>` goes straight to the window
+from the tree and leaves the keys there. `ui/expander.rs` draws the control that does the
+same for the pointer, at the end of a page's header, a frame's title and a peek's last
+row. It shows only where Rex can give the pane the window. Without that room, `<Space>`
+opens the page in the pane and `l` stops at the page. Every way out puts the panes back as
+they were, and the file stays drawn until they are, so the pane never stands empty.
+
+`ui/look.rs` draws the row under the frame. At the left it says what the agent in the
+covered pane is doing, or what it needs. At the right are the keys that go back, and
+`ga answer` while the agent waits. In a narrow window the status loses its end before a
+key goes.
+
+## Keys sheet
+
+`ui/help.rs` draws the sheet `?` opens, from the `SHEET` table in `app/help.rs`. Its rows
+are grouped under bold headings, and each pairs related keys, such as `j k  down, up`.
+Keep a row's text within 18 cells, so that nothing is cut at 28 columns. A test fails when
+an action has no row. Keys are in the accent, and a key that can't act now is quiet.
+Pressing a key on the sheet runs it. `/` filters the sheet to one action a row.
+
+## Lists
+
+`ui/palette.rs` lays out every list alike: a filter line, then the rows, with the cursor's
+row on `Band` and the pointer's on `Hover`. A list with something to show covers the area
+between the header and the footer, however few rows its filter leaves. One with nothing to
+show does not open, and a footer notice says so, such as `no edits outside`. A heading is
+never the last row on screen: that row stays blank. A list of 17 rows or more has a blank
+row below its filter line, and `[palette] spacing` puts one above and below it at any
+height. `ui/excerpt.rs` cuts a row's text around its match, so the match stays in view. A
+match is cyan and underlined.
+
+- **`ui/grep.rs`, `g/`:** a query line over the tree, then the hits grouped by file, those
+  the agent changed first and the rest in the tree's order. A heading holds the file's
+  icon, name and folder. Under it each hit has its line number, right-aligned, and its
+  text. The filter line ends with the count, such as `7 in 3 files`. Unlike the other
+  lists it opens with nothing to show, and leaves the tree on screen until its first hits.
+  One notice at a time takes the line after the last hit.
+- **`ui/jump.rs`, `zi`, `go` and `gr`:** the name first, then its folder in `Ink::Quiet`,
+  because the name is what the user looks for. The list's title stands in the empty filter
+  line.
+
+## A row's menu
+
+`ui/menu.rs` draws a row's actions with their keys, over the rows below its own, or above
+it where there is no room below. The row and the menu share one outline, so they read as
+one card. The row lies on `Open` and the items on the stronger `Menu`. The item `<CR>`
+runs is bold, on a pill of `Picked` half a cell in from each side. The menu grows out of
+its row, and closes at once.
+
+`Glyphs::menu` is its button, at the right end of the row under the pointer. Lit, it lies
+on the menu's own ground. It takes its two cells from the row's facts, then from the
+middle of the name, and never from the name's end. After a click on it, the footer says
+that a right-click or `m` opens the menu too.
+
+## Prompts
+
+`ui/search.rs` draws the line a search is typed in: a sigil, the text, and at the right
+end the options that are on and the count. The options can be clicked. In a narrow pane
+the ones that are off go first, then those that are on, then the count.

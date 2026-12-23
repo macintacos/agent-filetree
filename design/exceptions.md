@@ -11,23 +11,37 @@ reviewer read the departure as intended.
 - **Key hints: `?` in the footer, not on each control.** The default shows each control's
   key on the control itself. A file tree's rows are its controls, so a key on each would
   crowd every row. The footer shows `?` alone, unless `[footer] key_hint` is off, and `?`
-  opens every key in the `?` palette. The title row's toggles carry no key either, because
-  six would crowd out the root's name. Resting the pointer on one shows its key in a tip.
-- **Motion: the touch ripple outlasts `/taste`'s motion timings.** The default gives a
-  routine state change 150–300 ms. A ripple runs as long as its call runs, one pass each
-  `theme::RIPPLE_PASS`, up to `RIPPLE_CAP`, and a quick call still lights for a full pass,
-  two when it hands back, because the user glances over from the agent's pane and would
-  miss a short flash.
-- **Meta strings: middle dots earned back.** The default refuses `A · B · C` meta strings
-  as decorative chrome. The maintainer's own taste earns them back, and the title row, the
-  branch row and inspect's `started` row use them.
+  opens the keys sheet. The pointer brings the others: the header's toggles and the corner
+  show their key while the pointer is on them, and a row's menu lists its keys.
+- **Hidden controls: the header's toggles show only under the pointer.** The default keeps
+  a control in view. Five toggles would take 15 of 34 cells from the project and its
+  branch. Each one also has a key, which the keys sheet lists.
+- **Icons without words: work that went well.** The default pairs an icon with a word. A
+  feed line shows the call's glyph alone, because the verb took 12 cells from the name.
+  Trouble keeps its word.
+- **Motion: the shimmer outlasts `/taste`'s motion timings.** The default gives a routine
+  state change 150–300 ms. A shimmer runs for as long as its call does, up to `RUN_CAP`,
+  and a quick call still gets one full pass, because the user glances over from the
+  agent's pane and would miss a short flash.
+- **Colour: the ground under a shimmer is a mixed colour.** The default stays within the
+  terminal's ANSI slots. `Shades::light` mixes the call's slot into the row's ground as
+  far as the text still reads at 4.5:1, then gives back the saturation the mixing took,
+  because yellow turned olive without it.
+- **Contrast: the tree's lines stand at 1.8:1.** The default holds a shape that carries
+  meaning to 3:1. A line says what the indent beside it already says, and at 3:1 the lines
+  of four open folders outweigh the names. The line of the cursor's folder keeps 3:1, and
+  so does one lit by a call.
+- **Meta strings: middle dots allowed.** The default refuses `A · B · C` meta strings as
+  decorative chrome. The maintainer's own taste allows them, and the header's hint, the
+  footer, the corner, a peek's last row and the `started` row of a call's page use them.
 - **Themes: from the terminal, not the app.** The default is an app with a light and a
   dark theme. A TUI on ANSI slots gets both from the terminal's theme, so agent-filetree
   ships no theme of its own.
 - **Palette overrides: hex values the user sets.** The default stays within the terminal's
   ANSI slots. `[theme.palette]` lets the user replace a slot's colour with a hex value.
   Those colours are the user's choice, not a palette of agent-filetree's own. The
-  companion adjusts an override's contrast only on the cursor band.
+  companion adjusts an override's contrast only in the tree, in the code of a peek and a
+  page, and wherever a ground lies.
 - **The diff: in the user's diff pager's colours.** The default stays within the
   terminal's ANSI slots. A diff drawn by the user's pager, such as delta, keeps that
   pager's colours and styles, 24-bit colours included, because the user already reads
@@ -36,24 +50,24 @@ reviewer read the departure as intended.
   not a palette of agent-filetree's own. So are the pager's markers and layout: a pager
   set up to mark added and removed lines by colour alone is the user's own setup. The
   built-in diff the companion falls back to keeps its `+` and `-`.
-- **The cursor band: the first colours not taken from an ANSI slot.** The default stays
-  within the terminal's ANSI slots, but on Alucard, the maintainer's light theme, no slot
-  is a shade off the background: slot 0 is the background itself. So the companion works
-  out the band under a cursor row and the title row's hovered toggle from the colours the
-  terminal reports. A text colour with less than 4.5:1 contrast on the band steps toward
-  the terminal's text colour until it reaches that ratio. These are the first such colours
-  the companion picks itself, since a diff pager's are the user's. They follow the
-  terminal's theme, so they are no palette of agent-filetree's own. On the cursor row a
-  diff pager's background gives way to the band, and its text colours step too. The
-  pager's 256-colour text (indexes 16–255) keeps its colour, because the companion doesn't
-  ask the terminal for those colours, so that text can fall under 4.5:1 on the band.
+- **Greys and grounds: the first colours not taken from an ANSI slot.** The default stays
+  within the terminal's ANSI slots. No slot is a shade off the background on Alucard, the
+  maintainer's light theme, where slot 0 is the background itself. Its slot 8, the usual
+  grey, is violet, and close to the blue that means read. So the companion works out four
+  greys, `Rest`, `Quiet`, `Faint` and `Line`, and the ground under a hovered row, the
+  cursor and a match, as steps between the background and the text colour the terminal
+  reports. A slot's colour with less than 4.5:1 contrast on its ground steps toward the
+  text colour until it reaches that ratio. The greys and grounds follow the terminal's
+  theme, so they are no palette of agent-filetree's own. On the cursor row a diff pager's
+  background gives way to the band, and its text colours step too. The pager's 256-colour
+  text (indexes 16–255) keeps its colour, because the companion doesn't ask the terminal
+  for those colours, so that text can fall under 4.5:1 on the band.
 
 ## Refused
 
 These stay out of agent-filetree:
 
-- **The eyebrow**, a small label above a heading. The code has none: the feed's
-  `── Activity ──` rule titles a region and is not a label above a heading. Don't add one.
+- **The eyebrow**, a small label above a heading. The code has none. Don't add one.
 - **A palette of agent-filetree's own**, fixed hex values independent of the terminal's
   theme.
 - **The travelling sheen bar** across a touched row, at the maintainer's request.

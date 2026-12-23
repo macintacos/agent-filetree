@@ -10,61 +10,79 @@ picked but not yet in code is listed under [Pending](#pending) until it lands.
 
 ## Colour
 
-Every colour is an ANSI slot, such as `Color::Cyan`, so the terminal's theme draws it. A
-cursor row's colours are an exception, worked out from the ones the terminal reports
+Every hue is an ANSI slot, such as `Color::Cyan`, so the terminal's theme draws it. The
+greys and the grounds are worked out from the colours the terminal reports
 ([`exceptions.md`](exceptions.md)). `theme.rs` defines no hex value. `Color::Reset` is the
 terminal's default text colour.
 
 The user's `[theme.palette]` can replace a slot's colour. `SlotOverrides` holds the
 replacements. `App::shades_for` applies them to the grounds and greys, and `ui::draw`
 applies them to everything else after every view has drawn, so tokens still name slots.
+With `NO_COLOR` set, the same step drops every colour instead.
 
-- **Styles:** `ACCENT`, the one accent `Color`, and the `Style` consts that follow it
-  through `BRANCH_DIRTY`. Each style names its role, such as `FOLDER`, `GHOST`, `MUTED`,
-  `SEARCH_MATCH`, `DIFF_HUNK` and `GUARDED`.
-- **Search match:** `SEARCH_MATCH` is patched over the name's own style, so a match keeps
-  its name's colours.
-- **Grounds and greys:** `Shades` holds what the companion works out from
-  `TerminalColours`, the colours the terminal last reported. A `Ground` is what a row lies
-  on: `Band` under the cursor of a focused pane, and the fainter `Hover` under the pointer
-  and under the cursor of an unfocused one. An `Ink` is a grey that keeps one contrast on
-  every ground: `Rest` for names, `Quiet` for facts and `Faint` for shapes. Text in any
-  other colour steps toward the terminal's text colour until it reads on its ground.
-  `CURSOR_ROW`, reverse video, stands in for the band when the terminal's colours are
-  unknown, and an underline for the hover ground.
-- **Feed glyphs:** a feed line's kind glyph takes `WORKING` while its call runs, `ERROR`
-  when the call failed or was denied, and otherwise the `badge_color` of the badge the
-  call left. A call that left no badge, such as a search, takes the default text colour.
-- **Ripples:** `ripple_color` gives a call's ripple colour: its badge's colour, and
-  `WORKING` for a search, shell or other call, or one that failed or was denied. Its light
-  uses each colour's bright variant (`bright`), and white where the head crosses the icon.
+- **Greys:** `Ink`, from `Shades::ink`. `Rest` is for names, `Quiet` for facts, `Faint`
+  for shapes and `Line` for the lines beside what an open folder holds. Each keeps its
+  contrast on every ground: 8:1, 4.5:1, 3:1 and 1.8:1. Never use slot 8,
+  `Color::DarkGray`: on some themes it is a hue, or too faint to read. When the terminal
+  reports no colours, every ink but `Rest` falls back to it.
+
+- **Grounds:** `Ground` names what a row lies on. `STEPS_ON_DARK` and `STEPS_ON_LIGHT` say
+  how far each lies from the background, because a step that reads as raised in dark is a
+  heavy grey block in light. `Shades::on` steps a text colour until it reads on its
+  ground.
+
+  | Ground | Under |
+  | --- | --- |
+  | `Band` | the cursor of the region with the keys, and a pressed row |
+  | `Hover` | the pointer, a mark, a peek, and the cursor of a region without the keys |
+  | `Open` | a row whose menu is open |
+  | `Menu` | the menu's items |
+  | `Picked` | the item picked in the menu |
+  | `Added`, `Removed` | a diff's changed lines, 1.35:1 off what they lie on in every theme |
+
+  `Band` and `Hover` step on top of a tint, never in its place.
+
+- **Round corners:** a ground's corner has a radius of a quarter of the cell's height, and
+  never more than half its width. `Picture::coverage` in `corners.rs` holds the rule.
+
+- **Matches:** `Shades::matched` for a name in the tree, and `LIST_MATCH` in a list.
+
+- **Styles:** `ACCENT`, the one accent `Color`, and the `Style` consts after it. Each
+  names its role, such as `HELP_KEY`, `DIFF_FILE`, `ERROR` and `WARNING`.
+
+- **Badges:** `badge_color` gives each badge its colour. Committed and pushed share the
+  default text colour, so their glyphs tell them apart.
+
 - **Working:** `WORKING`, cyan, marks where the agent is working now.
-- **Badges:** `badge_color` gives each badge its colour, which a badged row's icon and
-  name also rest in. Committed and pushed share the default text colour, so their glyphs
-  tell them apart.
-- **Git status:** `git_status_glyph` gives each status its porcelain letter and style.
-- **Symlinks:** `symlink_style` colours a link by whether its target is in the root,
-  outside it, or broken.
+
+- **Calls:** `call_color` gives the colour of a call's shimmer: its badge's colour, or
+  `WORKING` for a call that leaves none.
+
 - **Indexed colours:** `palette` maps an ANSI palette index to a colour.
 
-`decisions.md` lists where one slot means two things today, for the redesigns to resolve.
+What each slot means to a user is the table in
+[`docs/config.md`](../docs/config.md).
 
 ## Motion
 
-- **The ripple:** `RIPPLE_PASS` is how long the light takes to cross a row once; `Ripple`
-  gives each cell's style at a moment; nothing ripples past `RIPPLE_CAP`, from
-  `agent_filetree_core`.
+- **The shimmer:** the constants at the top of `theme/shimmer.rs` set how wide its light
+  is, how fast it moves, and how long it takes to fade and settle. `Shimmer` says how far
+  it has taken each cell at a moment, and `Shades::light` turns that into colours. Nothing
+  shimmers past `RUN_CAP`, from `agent_filetree_core`.
+- **The flash of a denied edit:** `shimmer::flash`, for `FLASH`.
+- **A row's menu:** it opens over `MENU_OPENS`, on the ease-out curve in `menu_opened`, a
+  whole row at a time.
+- **A commit's cascade:** `cascade_step` says how long each row of one commit waits after
+  the row above it, from `CASCADE_STEP` and `CASCADE_SPREAD`.
 
 ## Glyphs
 
-The `Glyphs` struct holds every glyph a view draws, such as file-type icons, folders,
-links, the lock, the feed's outside glyph (`outside`), guides, the feed's rails, the
-branch row's arrows, each badge, each activity kind and each state of the title row's
-toggles. Its `Toggles` struct holds the toggles' glyphs, with a `Switch` pairing the on
-and off glyphs of each toggle that has them; an off glyph takes `MUTED`. Three sets fill
-it: `NERD` for Nerd Font icons, `PLAIN` for Unicode symbols, and `TEXT` for ASCII. The
-config's `[theme] glyphs` picks one, Nerd by default. Only its `auto` value runs
-`GlyphSet::detect`, which picks from the terminal's environment.
+The `Glyphs` struct holds every glyph a view draws, with a comment on each that says what
+it stands for. Its `Corner` struct holds the footer corner's icons, and its `Toggles`
+struct the header's, with a `Switch` pairing the on and off glyphs of each toggle that has
+them. Three sets fill it: `NERD` for Nerd Font icons, `PLAIN` for Unicode symbols, and
+`TEXT` for ASCII. The config's `[theme] glyphs` picks one, Nerd by default. Only its
+`auto` value runs `GlyphSet::detect`, which picks from the terminal's environment.
 
 ## Pending
 
