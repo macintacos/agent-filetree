@@ -8,6 +8,7 @@ use agent_filetree::guards::{Change, GuardError, GuardToggle, Guards};
 use agent_filetree::keymap::Action;
 use agent_filetree_core::{Activity, GuardPath, Phase};
 
+use super::corner::is_guard_denial;
 use super::{App, Flow, Notice};
 
 pub(super) const TOGGLE_GUARD: Action = Action {
@@ -102,6 +103,26 @@ impl App {
         self.guards.as_ref().ok()
     }
 
+    /// The files whose edits a guard denied in the shown family's newest turn, by absolute path,
+    /// less those the agent has changed since.
+    pub fn denied_files(&self) -> BTreeSet<&Path> {
+        let Some(family) = self.shown_family() else {
+            return BTreeSet::new();
+        };
+
+        let turn_start = family.turn_start();
+        let changed_at = |path: &Path| family.badges.get(path).and_then(|file| file.changed_at);
+        family
+            .feed
+            .iter()
+            .filter(|line| turn_start.is_none_or(|start| line.at > start))
+            .filter(|line| is_guard_denial(&line.outcome))
+            .flat_map(|line| line.paths.iter().map(|path| (path.as_path(), line.at)))
+            .filter(|&(path, denied_at)| changed_at(path).is_none_or(|at| at < denied_at))
+            .map(|(path, _)| path)
+            .collect()
+    }
+
     fn toggle_guard(&mut self) {
         let guards = match &self.guards {
             Ok(guards) => guards,
@@ -137,11 +158,13 @@ fn ends(at: u64) -> SystemTime {
 mod tests {
     use std::collections::HashMap;
 
+    use agent_filetree::follow::Followed;
     use agent_filetree::tree::{SortOrder, Tree};
 
     use super::*;
-    use crate::app::outside::tests::{edit, fold};
+    use crate::app::outside::tests::{app_in, edit, fold};
     use crate::app::tests::{app, app_with_tree, feed};
+    use crate::app::{AppEvent, flow_for_event};
     use crate::test_fs::{self, MemFs, ROOT};
 
     fn guard_path(path: &str) -> GuardPath {
@@ -197,6 +220,71 @@ mod tests {
 
             assert_eq!(app.flashed(test_fs::now()), flashed, "{denied}");
         }
+    }
+
+    /// An app without a guard list that showed `ses_a` after an edit of README.md was denied at
+    /// 100, for `reason`.
+    fn app_after_a_denial(reason: &str, fs: &MemFs) -> App {
+        let mut app = app_in(ROOT, fs);
+        let denied = Activity {
+            at: 100,
+            reason: Some(reason.into()),
+            ..edit("1", readme(), Phase::Denied)
+        };
+        fold(&mut app, denied, fs);
+        app
+    }
+
+    fn readme() -> PathBuf {
+        Path::new(ROOT).join("README.md")
+    }
+
+    const GUARDED: &str = "agent-filetree: README.md is guarded; ask the user before changing it";
+
+    #[test]
+    fn a_guards_denial_stays_on_its_file_until_the_next_turn() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app_after_a_denial(GUARDED, &fs);
+        let mut denied = vec![app.denied_files().len()];
+
+        let ends = Followed::TurnEnds {
+            root: "ses_a".into(),
+            ats: vec![200],
+        };
+        flow_for_event(&mut app, AppEvent::Followed(ends), &fs);
+        denied.push(app.denied_files().len());
+        let next = Activity {
+            at: 300,
+            ..edit("2", Path::new(ROOT).join("modified.rs"), Phase::Succeeded)
+        };
+        fold(&mut app, next, &fs);
+        denied.push(app.denied_files().len());
+
+        assert_eq!(denied, [1, 1, 0]);
+    }
+
+    #[test]
+    fn the_users_refusal_of_an_edit_denies_no_file() {
+        let fs = test_fs::fixture_fs();
+
+        let app = app_after_a_denial("The user doesn't want to proceed", &fs);
+
+        assert_eq!(app.denied_files(), BTreeSet::new());
+    }
+
+    #[test]
+    fn a_file_the_agent_changes_after_a_denial_is_not_denied() {
+        let fs = test_fs::fixture_fs();
+        let mut app = app_after_a_denial(GUARDED, &fs);
+        assert_eq!(app.denied_files(), BTreeSet::from([readme().as_path()]));
+
+        let landed = Activity {
+            at: 150,
+            ..edit("2", readme(), Phase::Succeeded)
+        };
+        fold(&mut app, landed, &fs);
+
+        assert_eq!(app.denied_files(), BTreeSet::new());
     }
 
     #[test]

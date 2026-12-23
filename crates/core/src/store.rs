@@ -52,8 +52,6 @@ pub struct Family {
     /// Whether `feed` is missing older calls: left out when the family's history was loaded, or
     /// dropped past [`FEED_LINES`].
     pub truncated: bool,
-    /// Each file a denied call named, with the newest such denial's time, in epoch milliseconds.
-    pub denied: BTreeMap<PathBuf, u64>,
     /// When each of the family's turns ended, in epoch milliseconds.
     turn_ends: BTreeSet<u64>,
     /// The agent of the family's first record; lost events end calls only in its agent's
@@ -294,7 +292,6 @@ impl Store {
             touches: BTreeMap::new(),
             feed: VecDeque::new(),
             truncated: false,
-            denied: BTreeMap::new(),
             turn_ends: BTreeSet::new(),
             agent: activity.agent,
             used: 0,
@@ -305,7 +302,6 @@ impl Store {
         family.record(activity);
         family.light(activity);
         family.mark(activity);
-        family.note_denied(activity);
     }
 
     /// The family rooted at `root_session_id`, once it has activity.
@@ -406,18 +402,6 @@ impl Family {
     #[must_use]
     pub fn last_turn_end(&self) -> Option<u64> {
         self.turn_ends.last().copied()
-    }
-
-    /// Records when each path of a denied call was refused.
-    fn note_denied(&mut self, activity: &Activity) {
-        if activity.phase != Phase::Denied {
-            return;
-        }
-
-        for path in &activity.paths {
-            let newest = self.denied.entry(path.clone()).or_default();
-            *newest = activity.at.max(*newest);
-        }
     }
 
     /// Sets every call still in progress to `Unknown`, and ends each running touch at its start.

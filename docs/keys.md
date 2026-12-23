@@ -214,11 +214,12 @@ and a broken link. Everything else is grey.
 - **The name** takes the badge's colour when the agent edited, created or deleted the file
   in its latest turn. A deleted file keeps a row, struck through. An ignored one is
   slanted.
-- **The right end** shows the lines added and deleted since the last commit, `conflict`
-  while a merge is stopped there, or git's letter for a changed file whose lines aren't
-  counted. A lock marks a guard, and a check a [mark](#marks). A closed folder shows the
-  sum of its files' counts, and the badge of what the agent did inside: a pencil when it
-  changed files in more than one way.
+- **The right end** shows `denied` when a guard stopped an edit there in the agent's
+  current turn, else the lines added and deleted since the last commit, `conflict` while a
+  merge is stopped there, or git's letter for a changed file whose lines aren't counted. A
+  lock marks a guard, and a check a [mark](#marks). A closed folder shows the sum of its
+  files' counts, and the badge of what the agent did inside: a pencil when it changed
+  files in more than one way.
 - **The row you point at**, with the cursor or the mouse, says one more thing when its
   right end is empty: `ignored`, `untracked`, or how long ago the agent touched it, else
   how long ago it changed.
@@ -279,7 +280,8 @@ its line. The next file the cursor lands on picks its own view again.
 The diff is what `git diff HEAD` shows, untracked files included. In a peek, and on a page
 narrower than 60 columns, the companion draws it itself: added and deleted lines lie on a
 green and a red ground, and a grey line above each group of changes gives its line number.
-Where the terminal doesn't report its colours, the lines' text is green and red instead.
+The cursor's band keeps the green or the red of the line under it. Where the terminal
+doesn't report its colours, the lines' text is green and red instead.
 
 A page wraps a long line at a space, or beside its punctuation when no space fits, and
 starts the rest two columns further in. On a page narrower than 60 columns, each level of
@@ -357,8 +359,9 @@ The file's page opens in the pane instead when:
 `/` opens the name search's prompt in the footer. In it:
 
 - Type to edit the query. The cursor goes to the first match at or below where it was when
-  you pressed `/`, opening the folders above the match. `<BS>` deletes a character, and on
-  an empty query closes the prompt.
+  you pressed `/`, opening the folders above the match. A file git ignores is found while
+  its row is in the tree. `<BS>` deletes a character, and on an empty query closes the
+  prompt.
 - `<C-r>` switches between literal text and a regex.
 - `<C-f>` limits the search to the folder the cursor was in when you pressed `/`, or lifts
   the limit.

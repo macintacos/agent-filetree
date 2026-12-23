@@ -211,7 +211,7 @@ mod tests {
     fn the_key_searches_again_for_a_kept_query() {
         let fs = small_fs();
         let mut app = app_at("/w", "", &fs);
-        feed(&mut app, "/a<CR>", &fs);
+        feed(&mut app, "/z<CR>", &fs);
 
         let mut counts = Vec::new();
         for keys in ["", "H", "H"] {

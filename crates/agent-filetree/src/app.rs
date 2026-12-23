@@ -69,7 +69,7 @@ pub use peek::{PeekRow, Place};
 pub use preview::Region;
 pub use prompt::{Prompt, Query, SEARCH_FOLDER, SEARCH_REGEX};
 pub use row_lines::{LineAt, RowLines};
-pub use search::Search;
+pub use search::{Search, is_searched};
 pub use shimmer::{AutoCollapse, Shimmer, ripple_of};
 pub use toggles::Toggle;
 pub use view::Direction;
@@ -659,6 +659,7 @@ impl App {
                 .map(|(path, _)| path.as_path())
         });
         self.rows = self.tree.rows_with_ghosts(deleted);
+        self.search.note_rows(&self.tree, &self.rows);
 
         let row = std::iter::successors(keep, |&id| self.tree.parent(id))
             .find_map(|id| self.rows.iter().position(|row| row.id == id))

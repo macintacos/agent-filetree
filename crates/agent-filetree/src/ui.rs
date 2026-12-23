@@ -244,10 +244,11 @@ fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
             glyphs: app.glyphs(),
             now,
             matcher: app.search().matcher(),
+            searched: app.search().folder(),
             marks: app.marks(),
             repo: app.repo(),
             badges: badges.as_deref(),
-            denied: family.map(|family| &family.denied),
+            denied: app.denied_files(),
             turn_start: family.and_then(Family::turn_start),
             columns: app.columns(),
             says_age: app.allows(ColumnChoice::Modified),
@@ -392,7 +393,7 @@ pub(crate) mod tests {
     use agent_filetree::keymap::KeySequence;
     use agent_filetree::preview::PreviewPosition;
     use agent_filetree::recent::{Place, PlaceKind, Ranking};
-    use agent_filetree::theme::{self, GlyphSet, Shades, TerminalColours};
+    use agent_filetree::theme::{self, GlyphSet, Ground, Shades, TerminalColours};
     use agent_filetree::tree::Tree;
     use agent_filetree_core::{Activity, GitAction, Kind, Phase};
     use crossterm::event::{
@@ -597,17 +598,23 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_pages_cursor_row_is_on_the_band() {
+    fn the_pages_cursor_row_is_on_the_band_and_keeps_its_lines_tint() {
+        let shades = van_helsing_shades();
         let mut app = app_with_an_edit("d");
         land_diff(&mut app, 3);
         render_sized(&mut app, 100, 16);
         press(&mut app, "j");
-        app.set_shades(&van_helsing_shades());
+        app.set_shades(&shades);
 
         let terminal = render_sized(&mut app, 100, 16);
 
-        // A column of the page, beside the tree: its second line, under the border.
-        assert_eq!(band_rows(&terminal, 60), [3]);
+        // A column of the page, beside the tree: its three added lines, under the border.
+        let drawn = [2, 3, 4].map(|y| terminal.backend().buffer()[(60, y)].bg);
+        let added = [Ground::Plain, Ground::Band, Ground::Plain].map(|step| {
+            let style = shades.over(Ground::Added, step, Color::Reset);
+            style.unwrap().bg.unwrap()
+        });
+        assert_eq!(drawn, added);
     }
 
     #[test]

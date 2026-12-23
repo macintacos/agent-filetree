@@ -273,7 +273,10 @@ mod tests {
 
         let terminal = render_sized(&mut app, 34, 30);
 
-        let ground = |ground| shades.on(ground, Color::Reset).unwrap().bg.unwrap();
+        let ground = |ground| {
+            let style = shades.over(Ground::Hover, ground, Color::Reset);
+            style.unwrap().bg.unwrap()
+        };
         let grounds: Vec<Color> = peek_rows(&mut app, &terminal)
             .iter()
             .map(|&(y, _)| terminal.backend().buffer()[(33, y)].bg)
