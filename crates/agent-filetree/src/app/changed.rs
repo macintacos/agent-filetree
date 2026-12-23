@@ -60,7 +60,7 @@ pub(super) fn perform(
     Some(Flow::Redraw)
 }
 
-/// A file among those the agent changed.
+/// A file among those `w` visits.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangedFile {
     pub path: PathBuf,
@@ -70,8 +70,8 @@ pub struct ChangedFile {
 }
 
 impl App {
-    /// Goes to the next change of the page or the peek under the cursor, then to the next file the
-    /// agent changed. With neither open, starts at the cursor's file if it has changes.
+    /// Goes to the next change of the page or the peek under the cursor, then to the next file `w`
+    /// visits. With neither open, starts at the cursor's file if it has changes.
     fn step_change(&mut self, direction: Direction, fs: &impl Fs) -> Flow {
         if self.inspected().is_some() {
             self.step_page(direction);

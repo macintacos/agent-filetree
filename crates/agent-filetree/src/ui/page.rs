@@ -496,7 +496,7 @@ fn shown_body(app: &App, width: u16) -> Body<'_> {
     }
 }
 
-/// Draws the key and the name of the next file the agent changed, with its counts and place.
+/// Draws the key and the name of the next file `w` goes to, with its counts and place.
 fn draw_next(frame: &mut Frame, app: &App, area: Rect) {
     let Some(next) = app.next_changed_file() else {
         return;

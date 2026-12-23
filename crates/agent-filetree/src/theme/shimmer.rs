@@ -305,7 +305,7 @@ mod tests {
         }
     }
 
-    /// Every cell the light can reach, one moment after `ran` ms of a call began.
+    /// How each cell the light can reach looks, `age` into a call that ran `ran`.
     fn looks(age: Duration, ran: Duration, width: u16) -> Vec<Look> {
         (0..width + SPILL)
             .map(|cell| shimmer(age, ran).look(cell, width))

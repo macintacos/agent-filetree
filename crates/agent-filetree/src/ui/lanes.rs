@@ -134,8 +134,8 @@ mod tests {
 
     use super::{Lanes, Rail, most_lanes};
 
-    /// Draws `callers`' feed in `most` lanes with the Plain glyphs, one line's gutter per entry. Each letter
-    /// is the subagent that made the line's call, `.` the main agent, and `active` the
+    /// Draws `callers`' feed in `most` lanes with the Plain glyphs, one line's gutter per entry.
+    /// Each letter is the subagent that made the line's call, `.` the main agent, and `active` the
     /// subagents that look active.
     fn gutters_in(most: usize, callers: &str, active: &str) -> Vec<String> {
         let mut ids: Vec<char> = Vec::new();

@@ -2556,7 +2556,7 @@ mod tests {
         assert_eq!(underlined(750), "......___");
     }
 
-    /// `after` drawn on Van Helsing's colours, `ms` after `NOW_MS`, the cursor out of the way.
+    /// `scene` drawn on Van Helsing's colours, `ms` after `NOW_MS`, the cursor out of the way.
     fn lit_after(scene: &Scene, ms: u64) -> Drawn {
         scene.draw(34, |view| TreeView {
             now: after_ms(ms),
