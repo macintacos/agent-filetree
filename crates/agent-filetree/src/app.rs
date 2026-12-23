@@ -42,7 +42,7 @@ mod sort;
 mod step;
 mod toggles;
 mod view;
-mod wrap;
+pub(crate) mod wrap;
 mod yank;
 
 pub use activity::{ActivitySection, ShownTouches};

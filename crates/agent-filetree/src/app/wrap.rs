@@ -22,7 +22,7 @@ struct Cell {
 /// A row ends at the last space that fits, else at the last punctuation, and inside a word only
 /// when the word is wider than the row. The spaces at a break belong to neither row. Measured with
 /// `cell_width`, as ratatui places text.
-pub(super) fn wrap(text: &str, first: usize, rest: usize) -> Vec<Range<usize>> {
+pub(crate) fn wrap(text: &str, first: usize, rest: usize) -> Vec<Range<usize>> {
     // No text takes more columns than bytes.
     if text.len() <= first || rest == 0 {
         return std::iter::once(0..text.len()).collect();
@@ -149,7 +149,8 @@ fn break_at(text: &str, at: usize) -> Option<Break> {
         '>' => after.starts_with(['.', ':', '<']),
         '"' => !opens_string(&before[..at - 1]) && carries_on(last, after),
         ')' | ']' | '}' => carries_on(last, after),
-        _ => is_name_char(last) && carries_on(last, after),
+        // Inside a name nothing carries on, and testing every operator there is slow.
+        _ => is_name_char(last) && !after.starts_with(is_name_char) && carries_on(last, after),
     };
     let kind = if last == '>' || is_name_char(last) {
         Break::InPath

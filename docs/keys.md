@@ -620,6 +620,9 @@ what it is doing while it runs, as in `editing session.rs`. The rows below give:
   the companion didn't see the call start or end.
 - The agent that made it, and its tool.
 
+A value too long for its row goes on in the next one. It breaks at a space, or beside its
+punctuation when no space fits, so a path breaks after a `/`.
+
 Under `changes since the last commit` comes the current git diff of the call's first file
 or folder. It is what `git diff HEAD` shows for that path now, untracked files included,
 not what the call changed, so an edit since committed shows

@@ -9,12 +9,12 @@ use agent_filetree::theme::{self, Ink};
 use agent_filetree_core::{FeedLine, Kind, Outcome};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use ratatui::buffer::CellWidth;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use super::feed::{LineContext, call_title, glyph, glyph_style, subagent_label, time_ago};
 use super::{printable, short_id};
+use crate::app::wrap::wrap;
 
 /// The widest label, `command`, and the two spaces after it.
 const LABEL_WIDTH: usize = 9;
@@ -38,8 +38,8 @@ pub(super) fn title(line: &FeedLine, context: &LineContext<'_>, width: usize) ->
 
 /// `line`'s call, one labelled field after another, its start time in `time_zone`, its values
 /// wrapped to `width` columns.
-// ponytail: wraps the whole call each frame to count the rows below, 8 ms for a 1 MiB command;
-// keep the rows between frames if longer ones turn up.
+// ponytail: wraps the whole call each frame to count the rows below, 10 to 31 ms for a 1 MiB
+// command; keep the rows between frames if longer ones turn up.
 pub(super) fn details(
     line: &FeedLine,
     context: &LineContext<'_>,
@@ -110,7 +110,7 @@ impl Fields<'_> {
                 let labels = iter::once(label).chain(iter::repeat(""));
                 let values = values
                     .into_iter()
-                    .flat_map(move |value| wrap(&value, value_width));
+                    .flat_map(move |value| wrapped(value, value_width));
                 labels.zip(values).map(move |(label, value)| {
                     Line::from(vec![
                         Span::styled(format!("{label:<LABEL_WIDTH$}"), quiet),
@@ -239,31 +239,11 @@ fn printable_lines(text: &str) -> impl Iterator<Item = String> {
         .map(|line| printable(OsStr::new(&line.replace('\t', "    "))))
 }
 
-/// `text` in rows at most `width` columns wide, broken after the last space that fits, or
-/// inside a word longer than a row. A space at a break hangs past the row's end. Measured with
-/// `cell_width`, as ratatui places text: `Span::width` is less for half-width katakana marks.
-fn wrap(text: &str, width: usize) -> Vec<String> {
-    let mut rows = Vec::new();
-    let mut row = String::new();
-    let mut used = 0;
-    for grapheme in Span::raw(text).styled_graphemes(Style::new()) {
-        let columns = usize::from(grapheme.symbol.cell_width());
-        if used + columns > width && grapheme.symbol != " " && !row.is_empty() {
-            let rest = match row.rfind(' ') {
-                Some(space) if usize::from(row[space + 1..].cell_width()) + columns <= width => {
-                    row.split_off(space + 1)
-                }
-                _ => String::new(),
-            };
-            used = usize::from(rest.cell_width());
-            rows.push(std::mem::replace(&mut row, rest));
-        }
-        row.push_str(grapheme.symbol);
-        used += columns;
-    }
-    rows.push(row);
+/// `value` in rows at most `width` columns wide.
+fn wrapped(value: String, width: usize) -> impl Iterator<Item = String> {
+    let rows = wrap(&value, width, width);
 
-    rows
+    rows.into_iter().map(move |row| value[row].to_owned())
 }
 
 /// The time of day at `at`, in milliseconds since the epoch, in `time_zone`; `None` past the
@@ -288,6 +268,7 @@ fn duration(ms: u64) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::iter;
     use std::path::{Path, PathBuf};
 
     use agent_filetree::theme::{self, GlyphSet, Ink};
@@ -302,7 +283,7 @@ mod tests {
     use ratatui::style::Color;
     use ratatui::text::Text;
 
-    use super::{LineContext, clock, details, duration, title, wrap};
+    use super::{LABEL_WIDTH, LineContext, clock, details, duration, title};
     use crate::test_fs::{self, ROOT};
     use crate::ui::tests::{row_text, van_helsing_shades};
 
@@ -355,14 +336,18 @@ mod tests {
         draw_line(&folded(records), width, height)
     }
 
-    /// The title and the fields of `line`, five and a half hours east of UTC.
-    fn draw_line(line: &FeedLine, width: u16, height: u16) -> Terminal<TestBackend> {
-        let context = LineContext {
+    fn context() -> LineContext<'static> {
+        LineContext {
             root: Path::new(ROOT),
             glyphs: GlyphSet::Text.glyphs(),
             shades: van_helsing_shades(),
             now: test_fs::now(),
-        };
+        }
+    }
+
+    /// The title and the fields of `line`, five and a half hours east of UTC.
+    fn draw_line(line: &FeedLine, width: u16, height: u16) -> Terminal<TestBackend> {
+        let context = context();
         let time_zone = TimeZone::fixed(Offset::from_seconds(19_800).unwrap());
         let mut lines = vec![title(line, &context, width.into())];
         lines.extend(details(line, &context, &time_zone, width.into()));
@@ -376,6 +361,26 @@ mod tests {
 
     fn drawn(records: &[Activity], width: u16, height: u16) -> String {
         draw(records, width, height).backend().to_string()
+    }
+
+    /// The rows of `field`'s value on the page of `line`, `room` columns wide.
+    fn value_rows(line: &FeedLine, field: &str, room: usize) -> Vec<String> {
+        let rows = details(line, &context(), &TimeZone::UTC, LABEL_WIDTH + room);
+        let mut rows = rows.iter().map(|row| {
+            let [label, value] = &row.spans[..] else {
+                panic!("a label and a value in {row:?}")
+            };
+            (
+                label.content.trim_end().to_owned(),
+                value.content.to_string(),
+            )
+        });
+
+        let (_, first) = rows.find(|(label, _)| label == field).unwrap();
+        let rest = rows.take_while(|(label, _)| label.is_empty());
+        iter::once(first)
+            .chain(rest.map(|(_, value)| value))
+            .collect()
     }
 
     fn edit() -> Activity {
@@ -647,30 +652,94 @@ mod tests {
     }
 
     #[test]
-    fn wrapping_breaks_after_spaces_and_inside_long_words() {
-        for (text, width, rows) in [
-            ("", 5, vec![""]),
-            ("cargo test -p core", 9, vec!["cargo ", "test -p ", "core"]),
-            ("cargo test", 5, vec!["cargo ", "test"]),
-            ("run abcdefgh", 6, vec!["run ", "abcdef", "gh"]),
-            ("漢字漢字", 5, vec!["漢字", "漢字"]),
-            (" abcd漢字", 5, vec![" abcd", "漢字"]),
-            ("ab", 0, vec!["a", "b"]),
+    fn a_long_value_breaks_where_code_breaks() {
+        let path = |path: &str| Activity {
+            paths: vec![at(path)],
+            ..edit()
+        };
+        let command = |command: &str| Activity {
+            commands: vec![command.into()],
+            ..started(Kind::Shell, "Bash")
+        };
+        let denied = Activity {
+            reason: Some(
+                "agent-filetree: crates/api/.env is guarded; ask the user before changing it"
+                    .into(),
+            ),
+            ..ended(&edit(), Phase::Denied, 1)
+        };
+
+        for (call, field, rows) in [
+            (
+                path("crates/api/src/auth/session.rs"),
+                "path",
+                &["crates/api/src/", "auth/session.rs"][..],
+            ),
+            (
+                path("web/src/hooks/use-session.ts"),
+                "path",
+                &["web/src/hooks/", "use-session.ts"],
+            ),
+            (
+                path("docs/認証/セッション.md"),
+                "path",
+                &["docs/認証/", "セッション.md"],
+            ),
+            (
+                command("cargo test -p orbit-api --test auth_flow -- --nocapture"),
+                "command",
+                &[
+                    "cargo test -p",
+                    "orbit-api --test",
+                    "auth_flow --",
+                    "--nocapture",
+                ],
+            ),
+            (
+                command("git commit -m \"Refresh the sessions\""),
+                "command",
+                &["git commit -m", "\"Refresh the", "sessions\""],
+            ),
+            (
+                denied,
+                "outcome",
+                &[
+                    "denied",
+                    "agent-filetree:",
+                    "crates/api/.env",
+                    "is guarded; ask",
+                    "the user before",
+                    "changing it",
+                ],
+            ),
         ] {
-            assert_eq!(wrap(text, width), rows, "{text}");
+            // A pane of 28 columns has 17 for a value.
+            assert_eq!(value_rows(&folded(&[call]), field, 17), rows);
         }
     }
 
     proptest! {
         // From 3 columns, the most ratatui gives one of these graphemes: `ﾊﾟ`.
         #[test]
-        fn wrapped_rows_fit_and_lose_nothing(text in "([ a漢]|ﾊﾟ){0,30}", width in 3_u16..12) {
-            let rows = wrap(&text, usize::from(width));
+        fn a_value_fits_its_column_and_loses_only_the_spaces_at_a_break(
+            text in "([ a漢/.\"-]|ﾊﾟ){1,30}",
+            room in 3_usize..12,
+        ) {
+            let call = Activity {
+                commands: vec![text.clone()],
+                ..started(Kind::Shell, "Bash")
+            };
 
-            prop_assert_eq!(rows.concat(), text);
+            let rows = value_rows(&folded(&[call]), "command", room);
+
+            let mut left = text.as_str();
             for row in &rows {
-                prop_assert!(row.trim_end_matches(' ').cell_width() <= width, "{rows:?}");
+                prop_assert!(usize::from(row.cell_width()) <= room, "{rows:?}");
+                let after = left.strip_prefix(row.as_str());
+                prop_assert!(after.is_some(), "{left:?} in {rows:?}");
+                left = after.unwrap().trim_start_matches(' ');
             }
+            prop_assert_eq!(left, "");
         }
     }
 
