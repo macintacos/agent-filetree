@@ -106,6 +106,23 @@ mod tests {
     }
 
     #[test]
+    fn a_double_click_on_the_words_opens_no_activity_in_the_place_they_left() {
+        let mut app = working_below("README.md", GlyphSet::Text);
+        footer(&mut app, 34);
+        let words = (25, HEIGHT - 1);
+
+        click_at(&mut app, words, 0);
+        app.advance(test_fs::now(), &test_fs::fixture_fs());
+        assert_eq!(footer(&mut app, 34), "?                                *");
+        click_at(&mut app, words, 200);
+        assert!(!app.is_feed_shown());
+
+        footer(&mut app, 34);
+        click_at(&mut app, words, 900);
+        assert!(app.is_feed_shown());
+    }
+
+    #[test]
     fn a_denied_edit_has_the_corner_before_the_agents_file() {
         let mut app = working_below("README.md", GlyphSet::Text);
         let denied = Activity {

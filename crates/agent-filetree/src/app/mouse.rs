@@ -80,6 +80,8 @@ pub(super) struct Mouse {
     /// The left press yet to be released.
     press: Option<Press>,
     last_click: Option<LastClick>,
+    /// The key or item last clicked, until the pointer moves.
+    spent: Option<Spent>,
 }
 
 /// A left press on a target.
@@ -113,6 +115,14 @@ struct LastClick {
     at: SystemTime,
 }
 
+/// A clicked key or item, whose click can take it away and leave something else in its cells.
+#[derive(Debug)]
+struct Spent {
+    target: Target,
+    cells: Rect,
+    at: SystemTime,
+}
+
 impl Mouse {
     /// The region drawn at `at`, if any.
     fn region_at(&self, at: Position) -> Option<Region> {
@@ -129,6 +139,14 @@ impl Mouse {
     fn target_at(&self, at: Position) -> Option<(Target, Rect)> {
         let (area, target) = self.targets.iter().rfind(|(area, _)| area.contains(at))?;
         Some((*target, *area))
+    }
+
+    /// The last click, when it left something other than what it clicked at `at`.
+    fn uncovered(&self, at: Position) -> Option<&Spent> {
+        let now_there = self.target_at(at).map(|(target, _)| target);
+        self.spent
+            .as_ref()
+            .filter(|spent| spent.cells.contains(at) && now_there != Some(spent.target))
     }
 }
 
@@ -247,9 +265,15 @@ impl App {
         })
     }
 
-    /// The target under the pointer that a press can reach, if any, and the cells it was drawn in.
+    /// The target under the pointer that a press can reach, if any, and the cells it was drawn in;
+    /// none that a click just put there, which the user has not pointed at.
     fn hovered(&self) -> Option<(Target, Rect)> {
-        self.reachable_at(self.mouse.pointer?)
+        let at = self.mouse.pointer?;
+        if self.mouse.uncovered(at).is_some() {
+            return None;
+        }
+
+        self.reachable_at(at)
     }
 
     /// Whether the pointer rests on the header, its toggles included.
@@ -399,6 +423,9 @@ impl App {
     /// Puts the pointer at `to`, or nowhere, redrawing only when that changes the hovered target.
     pub(super) fn move_pointer(&mut self, to: Option<Position>) -> Flow {
         let before = self.hovered();
+        if self.mouse.pointer != to {
+            self.mouse.spent = None;
+        }
         self.mouse.pointer = to;
         self.rest_pointer();
         let hovered = self.hovered();
@@ -470,6 +497,15 @@ impl App {
         });
         self.move_pointer(Some(at));
 
+        let is_second_click = self.mouse.uncovered(at).is_some_and(|spent| {
+            now.duration_since(spent.at)
+                .is_ok_and(|gap| gap <= DOUBLE_CLICK)
+        });
+        if is_second_click {
+            return Flow::Continue;
+        }
+        self.mouse.spent = None;
+
         let on_control = self.reachable_at(at);
         let is_on_item = matches!(on_control, Some((Target::Item(_), _)));
         let has_closed_menu = !is_on_item && self.menu.take().is_some();
@@ -540,7 +576,14 @@ impl App {
             };
         };
 
-        if let Some((target, _)) = pressed {
+        if let Some((target, cells)) = pressed {
+            if matches!(target, Target::Key(_) | Target::Item(_)) {
+                self.mouse.spent = Some(Spent {
+                    target,
+                    cells,
+                    at: now,
+                });
+            }
             self.click_target(target, press.modifiers, fs, now)
         } else {
             Flow::Redraw

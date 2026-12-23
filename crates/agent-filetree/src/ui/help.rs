@@ -266,6 +266,24 @@ mod tests {
     }
 
     #[test]
+    fn a_double_click_on_a_key_leaves_the_tree_the_sheet_covered_alone() {
+        let mut app = typed("?");
+        let sheet = render_sized(&mut app, 34, 24);
+        let row = (0..24)
+            .find(|&y| row_text(&sheet, y).starts_with(" P "))
+            .unwrap();
+        let rows = app.rows().len();
+
+        for millis in [0, 200] {
+            click_at(&mut app, (1, row), millis);
+            render_sized(&mut app, 34, 24);
+        }
+
+        assert!(app.is_preview_visible() && !app.is_help_open());
+        assert_eq!((app.cursor(), app.rows().len()), (0, rows));
+    }
+
+    #[test]
     fn the_footer_says_how_to_run_a_key_in_place_of_the_counts() {
         let mut app = typed("vjv?");
         for (keys, expected) in [

@@ -266,6 +266,7 @@ fn draw_feed(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
             filter: app.feed_filter(),
             context: line_context(app, now),
             offset: app.feed_offset(),
+            is_active: app.is_feed_active(),
             cursor: app.shown_feed_cursor(),
             hovered: app.hovered_feed_line(),
             is_rule_lit: app.is_feed_rule_lit(),

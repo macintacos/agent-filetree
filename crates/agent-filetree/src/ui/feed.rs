@@ -59,7 +59,9 @@ pub(super) struct FeedView<'a> {
     pub context: LineContext<'a>,
     /// The first line on screen.
     pub offset: usize,
-    /// The line the cursor is on; `None` unless the feed holds the keys.
+    /// Whether the feed holds the keys.
+    pub is_active: bool,
+    /// The line to draw the cursor on, if any.
     pub cursor: Option<usize>,
     /// The line the pointer rests on.
     pub hovered: Option<usize>,
@@ -150,7 +152,7 @@ impl FeedView<'_> {
         let quiet = self.context.ink(Ink::Quiet);
         let style = if self.is_rule_lit {
             self.context.ink(Ink::Rest)
-        } else if self.cursor.is_some() {
+        } else if self.is_active {
             theme::ACTIVE_BORDER
         } else {
             self.context.ink(Ink::Faint)
@@ -772,6 +774,7 @@ mod tests {
         let view = match cursor {
             Some(FeedCursor { offset, cursor }) => FeedView {
                 offset,
+                is_active: true,
                 cursor: Some(cursor),
                 ..view
             },
@@ -808,6 +811,7 @@ mod tests {
                 now: test_fs::now(),
             },
             offset: 0,
+            is_active: false,
             cursor: None,
             hovered: None,
             is_rule_lit: false,
@@ -1209,6 +1213,7 @@ mod tests {
 
         let terminal = draw_view(
             FeedView {
+                is_active: true,
                 cursor: Some(0),
                 context: LineContext {
                     shades: van_helsing_shades(),

@@ -1632,9 +1632,12 @@ pub(super) mod tests {
         let band = Color::Rgb(0x23, 0x24, 0x26);
         let is_lit = |app: &mut App| drawn(app)[(20, FIRST_LINE + 1)].bg == band;
 
+        let rule = drawn(&mut app)[(0, RULE)].fg;
+
         let press = MouseEventKind::Down(MouseButton::Left);
         mouse(&mut app, press, FIRST_LINE + 1, now);
         assert!(is_lit(&mut app) && !app.is_feed_active());
+        assert_eq!(drawn(&mut app)[(0, RULE)].fg, rule);
 
         let drag = MouseEventKind::Drag(MouseButton::Left);
         mouse(&mut app, drag, FIRST_LINE + 3, now);

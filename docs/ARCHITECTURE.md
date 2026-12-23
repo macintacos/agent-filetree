@@ -631,7 +631,9 @@ the hover when something else slid another row there. A press within `SHIFT_GRAC
 goes to the row that was there before. The wheel scrolls the tree with `View::wheel`,
 which leaves the cursor behind until something moves it. `App::reachable_at` leaves out
 the targets a palette or the menu covers, for a press and for a hover alike, so nothing
-lights that a click cannot use.
+lights that a click cannot use. `Mouse::spent` remembers the last clicked key or list item
+until the pointer moves, so what its click uncovers neither lights nor takes the second
+click of a double-click.
 
 What a click, a drag of the rule and the wheel do to the feed is in `src/app/feed.rs`. The
 rule is the one control that acts on the press. A feed that doesn't hold the keys stays on
