@@ -1,6 +1,7 @@
 //! A page: one file, its diff, or a feed line's call, over everything but the open feed and the
 //! footer, or in a frame beside the tree where there is room for both.
 
+use std::io::ErrorKind;
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -565,6 +566,7 @@ pub(super) fn notice(
             format!("binary {} {digits} {unit}B", glyphs.separator)
         }
         Some(Content::Special) => "not a regular file".to_owned(),
+        Some(Content::Unreadable(ErrorKind::NotFound)) => "not on disk".to_owned(),
         Some(Content::Unreadable(kind)) => format!("can't read: {kind}"),
         Some(Content::TooLarge(Oversize::Bytes(len))) => format!(
             "image over {} MiB ({}), not shown",
@@ -954,6 +956,7 @@ mod tests {
             (Content::Binary { len: 2_300_000 }, "binary - 2.1 MB"),
             (Content::Binary { len: 12 }, "binary - 12 B"),
             (Content::Special, "not a regular file"),
+            (Content::Unreadable(io::ErrorKind::NotFound), "not on disk"),
             (
                 Content::Unreadable(io::ErrorKind::PermissionDenied),
                 "can't read: permission denied",
