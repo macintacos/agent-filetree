@@ -203,7 +203,7 @@ impl Widget for ShownLine<'_> {
 impl ShownLine<'_> {
     /// The columns the call keeps before the label gets any: all of its reason, when it has one.
     fn kept_call_width(&self) -> usize {
-        let unmarked = self
+        let unmarked_width = self
             .reason
             .as_deref()
             .map_or(LABELLED_CALL_WIDTH, |reason| {
@@ -211,7 +211,7 @@ impl ShownLine<'_> {
                 CALL_PREFIX_WIDTH + MIN_TARGET + more_paths_width + Span::raw(reason).width()
             });
 
-        unmarked + self.mark_width()
+        unmarked_width + self.mark_width()
     }
 
     fn mark_width(&self) -> usize {
@@ -302,23 +302,23 @@ fn title_rule(
     let rule = glyphs.border.horizontal_top;
     let title = " Activity ";
     let title_width = 2 + title.len() + 2;
-    let older = if notes.truncated {
+    let older_note = if notes.truncated {
         " older activity not loaded "
     } else {
         ""
     };
-    let hidden = notes.hidden_edits.map_or_default(|count| {
+    let hidden_note = notes.hidden_edits.map_or_default(|count| {
         let edits = if count == 1 { "edit" } else { "edits" };
         format!(" {count} outside {edits} hidden ")
     });
-    let both_fit = title_width + older.len() + hidden.len() <= width;
-    let note = if hidden.is_empty() || both_fit {
-        format!("{older}{hidden}")
+    let both_notes_fit = title_width + older_note.len() + hidden_note.len() <= width;
+    let note = if hidden_note.is_empty() || both_notes_fit {
+        format!("{older_note}{hidden_note}")
     } else {
-        hidden
+        hidden_note
     };
 
-    let mut summary = if both_fit {
+    let mut summary = if both_notes_fit {
         summary_spans(subagents)
     } else {
         Vec::new()

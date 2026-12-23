@@ -150,7 +150,7 @@ pub(super) fn perform(app: &mut App, action: &Action, count: Option<NonZeroUsize
         a if a == &TOGGLE_FEED => app.toggle_feed(),
         a if a == &ENTER_FEED => app.enter_feed(),
         a if a == &INSPECT => return Some(app.toggle_inspect()),
-        a if a == &HIDE_OUTSIDE => app.toggle_outside(),
+        a if a == &HIDE_OUTSIDE => app.toggle_outside_edits(),
         a if a == &FEED_TALLER && shown => app.feed.grow(count, tree_rows),
         a if a == &FEED_SHORTER && shown => app.feed.shrink(count),
         a if a == &FEED_TALLER || a == &FEED_SHORTER => return Some(Flow::Continue),
@@ -289,7 +289,7 @@ impl App {
 
     /// Hides the family's edits outside its project, or shows them again, the feed's cursor
     /// staying on its call, or landing on the newest line when none was shown.
-    fn toggle_outside(&mut self) {
+    fn toggle_outside_edits(&mut self) {
         let cursor_call = self.cursor_call();
         self.feed.outside_hidden = !self.feed.outside_hidden;
 
