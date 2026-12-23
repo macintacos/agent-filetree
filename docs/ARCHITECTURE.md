@@ -1112,6 +1112,24 @@ back to the install, and checks afterwards that Claude Code stored them. Before 
 plugin that has saved options or is disabled, it prints the `claude plugin` commands that
 finish the move by hand, because an interrupted run would otherwise lose the options.
 
+## What the companion may cost
+
+The companion stays open beside an agent all day, so a change to it keeps to these limits.
+The tests count what is done instead of timing it, so a busy machine doesn't fail them.
+
+| While | The companion may | Tests |
+| --- | --- | --- |
+| it starts | list the folders it shows and read `git` once, and read no file for its size or lines until `I` shows them | `scans_are_queued_only_while_a_column_they_fill_shows`, `a_read_asks_git_for_the_lines_of_the_changed_files_alone` |
+| nothing happens | wake about 4 times a second, half of that inside `notify`, draw nothing, and run `git` every 30 s with the focus and every 5 minutes without | `a_quiet_hour_polls_less_and_less`, `a_quiet_hour_wakes_the_pane_a_few_times_a_minute` |
+| other programs change files | spend a fifth of the time in `git`, or a twentieth without the focus | `a_long_burst_leaves_reading_its_share_of_the_time` |
+| a row glows | draw 30 frames a second that look only at the rows on screen, and none while the row is off screen | `a_frame_over_20000_rows_looks_only_at_the_rows_it_shows`, `a_light_off_screen_asks_for_no_frames_until_its_row_scrolls_into_view` |
+| the user types a search | look at no row for a letter, and compare a batch of matches with one other | `a_letter_typed_over_20000_rows_looks_at_none_of_them`, `a_batch_is_compared_with_the_match_shown_and_the_last_with_every_one` |
+| a session grows | keep 500 feed lines and one entry for each file touched, and read the session file 1 MiB at a time | `a_read_holds_the_lock_for_one_piece_of_a_long_file` |
+| Claude Code calls a tool | run `git` in the hook only once a guard file exists | `an_edit_asks_git_nothing_until_a_guard_file_exists` |
+
+It never takes the lock on git's index, which `reading_leaves_the_index_untouched` and the
+two like it in `tests/it/git_diff.rs` hold.
+
 ## Internal CLI: `crates/xtask`
 
 `xtask` holds the logic behind the repo's mise tasks as subcommands of one `clap` CLI. It
