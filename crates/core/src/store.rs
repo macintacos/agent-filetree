@@ -384,8 +384,6 @@ impl Store {
 }
 
 impl Family {
-    // ponytail: scans up to FEED_LINES lines per call; keep the newest start if a frame ever
-    // shows it.
     /// When the turn of the family's newest call began: at the last turn end before that call, in
     /// epoch milliseconds, so the last turn's work still counts while the agent is idle. `None`
     /// while that turn is the family's first, or its agent reports no turn ends.

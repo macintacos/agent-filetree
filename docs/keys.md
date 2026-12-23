@@ -147,7 +147,8 @@ The tree stays where it is when:
 
 ## What a tree row shows
 
-A colour in the tree means the agent did it. Everything else is grey.
+A colour in the tree means the agent did it, except red, which also marks a merge conflict
+and a broken link. Everything else is grey.
 
 - **The icon** is the file's type until the agent touches the file, then the badge of what
   it did: read, edited, created, deleted, committed or pushed. A folder keeps its chevron.
@@ -165,8 +166,9 @@ A colour in the tree means the agent did it. Everything else is grey.
 
 `I` adds the age of every row, its lines from 44 columns and its size from 52. A name too
 long for the pane loses its middle, and what doesn't fit beside a whole name goes, counts
-first. A thin line runs beside the rows in the cursor's folder while the companion has the
-keys.
+first. OpenCode doesn't report when a turn ends, so there the latest turn is the whole
+session. A thin line runs beside the rows in the cursor's folder while the companion has
+the keys.
 
 ## The preview
 
