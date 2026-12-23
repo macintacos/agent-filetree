@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use agent_filetree::theme::Light;
-use agent_filetree::theme::shimmer::{self, Look, STRIKE, Shimmer};
+use agent_filetree::theme::shimmer::{self, Lighting, STRIKE, Shimmer};
 use agent_filetree_core::{Badge, Touch};
 use ratatui::buffer::{Buffer, Cell};
 use ratatui::layout::Rect;
@@ -49,7 +49,7 @@ impl Lights<'_> {
     }
 
     /// Each light's colour, and how far it has taken cell `cell`, the newest call's last.
-    fn looks(&self, cell: u16) -> Vec<(Color, Look)> {
+    fn looks(&self, cell: u16) -> Vec<(Color, Lighting)> {
         match &self.kind {
             Kind::Flash(age) => vec![(Color::Red, shimmer::flash(*age, cell, self.width))],
             Kind::Shimmers(shimmers) => shimmers
@@ -141,7 +141,7 @@ impl TreeView<'_> {
 
         if subject.row.depth > 0 && self.has_lines() {
             let looks = lights.looks(0).into_iter();
-            let looks = looks.map(|(colour, look)| (colour, Look { glow: 0.0, ..look }));
+            let looks = looks.map(|(colour, look)| (colour, Lighting { glow: 0.0, ..look }));
             let x = icon_x - columns.indent;
             if x < area.right() {
                 lay(&mut buf[(x, area.y)], looks, &colours, lights.mark());
@@ -163,7 +163,7 @@ impl TreeView<'_> {
 /// unknown the text takes the look's own colour in bold, and `mark` where the look is marked.
 fn lay(
     cell: &mut Cell,
-    looks: impl Iterator<Item = (Color, Look)>,
+    looks: impl Iterator<Item = (Color, Lighting)>,
     lights: &[Option<Light>],
     mark: Modifier,
 ) {

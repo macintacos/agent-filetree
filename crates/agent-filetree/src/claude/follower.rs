@@ -49,7 +49,7 @@ pub async fn follow_session(config: FollowConfig, out: mpsc::Sender<Followed>) {
         config,
         out,
         tail: None,
-        written: None,
+        file_watch: None,
         state: None,
     }
     .run()
@@ -61,7 +61,7 @@ struct Follower {
     out: mpsc::Sender<Followed>,
     tail: Option<Tail>,
     /// Hears of writes to `tail`'s file.
-    written: Option<FileWatch>,
+    file_watch: Option<FileWatch>,
     state: Option<ConnectionState>,
 }
 
@@ -75,7 +75,7 @@ impl Follower {
                         return;
                     }
                 }
-                () = written(self.written.as_mut()) => {}
+                () = written(self.file_watch.as_mut()) => {}
                 () = self.out.closed() => return,
             }
 
@@ -106,7 +106,7 @@ impl Follower {
         }
 
         self.tail = root.and_then(|root| tail_of(root, &self.config.sessions_dir));
-        self.written = self
+        self.file_watch = self
             .tail
             .as_ref()
             .map(|tail| FileWatch::new(&[&tail.path], self.config.poll));

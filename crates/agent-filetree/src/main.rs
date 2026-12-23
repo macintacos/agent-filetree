@@ -463,14 +463,14 @@ fn hand_back_rex(app: &mut App, workers: &event_loop::Workers) {
 /// Drops `workers`, which finishes their queued calls of `rex`, and waits for that until
 /// `deadline`: a stuck Rex server would take its limit for each call.
 fn stop_workers(workers: event_loop::Workers, deadline: Instant) {
-    let (stopped, is_stopped) = std::sync::mpsc::channel::<()>();
+    let (stopped, workers_done) = std::sync::mpsc::channel::<()>();
     std::thread::spawn(move || {
         drop(workers);
         drop(stopped);
     });
 
     let left = deadline.saturating_duration_since(Instant::now());
-    if is_stopped.recv_timeout(left) == Err(RecvTimeoutError::Timeout) {
+    if workers_done.recv_timeout(left) == Err(RecvTimeoutError::Timeout) {
         tracing::warn!("exiting with calls of rex unfinished");
     }
 }

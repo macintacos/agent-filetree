@@ -77,7 +77,7 @@ const TALL: u16 = 24;
 /// `App::set_areas`, and every row and control drawn with `App::place_target`, so a click and the
 /// pointer know what they hit. Records each ground with round corners with `App::round`.
 pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
-    let look = app.look_areas(frame.area());
+    let look = app.lay_out_look(frame.area());
     let pane = look.map_or(frame.area(), |look| look.tree);
     let text = pane.inner(MARGIN);
     let is_tall = pane.height >= TALL;

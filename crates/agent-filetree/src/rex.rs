@@ -18,7 +18,7 @@ mod status;
 
 pub use link::{Blocks, Float, Link, News, Request};
 pub use place::{Focus, Place, Share, Side, Window};
-pub use status::{AgentState, AgentStatus};
+pub use status::{AgentStatus, ReportedState};
 
 /// How long one call of `rex` may take. Each returns as soon as Rex has done what it asks, so past
 /// this the server is stuck.

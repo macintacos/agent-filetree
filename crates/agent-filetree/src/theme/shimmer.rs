@@ -44,7 +44,7 @@ pub struct Shimmer {
 
 /// How far a light has taken one cell, each from 0 to 1.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct Look {
+pub struct Lighting {
     /// How far the text has gone from the row's own colour to the light's.
     pub tint: f32,
     /// How far the ground has gone to the light's own.
@@ -77,7 +77,7 @@ impl Shimmer {
 
     /// How cell `cell` of an icon and name `width` cells wide looks.
     #[must_use]
-    pub fn look(&self, cell: u16, width: u16) -> Look {
+    pub fn look(&self, cell: u16, width: u16) -> Lighting {
         let (age, ran) = (self.age.as_secs_f32(), self.ran.as_secs_f32());
         let (pass, out_at) = (pass(width), self.out_at(width));
         let x = f32::from(cell) + 0.5;
@@ -103,7 +103,7 @@ impl Shimmer {
             0.0
         };
 
-        Look {
+        Lighting {
             tint: arrived * (1.0 - settled),
             glow: falloff(x - middle) * left * envelope(cell, width),
             is_marked: left > 0.0 && (x - middle).abs() < 1.5 && is_letter(cell, width),
@@ -134,12 +134,12 @@ pub fn longest_light() -> Duration {
 
 /// How cell `cell` of an icon and name `width` cells wide looks `age` after its edit was denied.
 #[must_use]
-pub fn flash(age: Duration, cell: u16, width: u16) -> Look {
+pub fn flash(age: Duration, cell: u16, width: u16) -> Lighting {
     let [age, strike, flash] = [age, STRIKE, FLASH].map(|time| time.as_secs_f32());
     let left = 1.0 - (age - strike) / (flash - strike);
     let force = (age / strike).min(left.max(0.0).powf(1.8));
 
-    Look {
+    Lighting {
         tint: smooth(force * 2.5),
         glow: force * envelope(cell, width),
         is_marked: age < flash && is_letter(cell, width),
@@ -211,7 +211,7 @@ impl Light {
     /// How `cell` draws under the light, on a row whose own ground is `row`. The light covers any
     /// other already on the cell as its own colour arrives.
     #[must_use]
-    pub fn over(&self, look: Look, cell: &Cell, row: Color) -> Style {
+    pub fn over(&self, look: Lighting, cell: &Cell, row: Color) -> Style {
         let (tint, glow) = (percent(look.tint), percent(look.glow));
         let row_ground = rgb(row, self.ground);
         let own = rgb(cell.fg, self.text);
@@ -306,20 +306,20 @@ mod tests {
     }
 
     /// How each cell the light can reach looks, `age` into a call that ran `ran`.
-    fn looks(age: Duration, ran: Duration, width: u16) -> Vec<Look> {
+    fn looks(age: Duration, ran: Duration, width: u16) -> Vec<Lighting> {
         (0..width + SPILL)
             .map(|cell| shimmer(age, ran).look(cell, width))
             .collect()
     }
 
     /// The looks of the first `for_ms` of a call that ran `ran`, 33 ms apart.
-    fn frames(for_ms: u64, ran: Duration, width: u16) -> Vec<Vec<Look>> {
+    fn frames(for_ms: u64, ran: Duration, width: u16) -> Vec<Vec<Lighting>> {
         (0..for_ms / 33)
             .map(|frame| looks(ms(frame * 33), ran, width))
             .collect()
     }
 
-    fn brightest(frames: &[Vec<Look>], cell: u16) -> f32 {
+    fn brightest(frames: &[Vec<Lighting>], cell: u16) -> f32 {
         frames
             .iter()
             .map(|looks| looks[usize::from(cell)].glow)
@@ -402,7 +402,7 @@ mod tests {
             for ran in [40, 900, 4_000].map(ms) {
                 for age in (33..8_000).step_by(33).map(ms) {
                     let looks = looks(age, ran, width);
-                    let changes = looks.iter().any(|look| *look != Look::default());
+                    let changes = looks.iter().any(|look| *look != Lighting::default());
                     let is_lit = shimmer(age, ran).is_lit(width);
 
                     assert_eq!(is_lit, changes, "{ran:?} on {width} cells at {age:?}");
@@ -431,12 +431,12 @@ mod tests {
     #[test]
     fn a_three_letter_name_glows_and_dims_as_one() {
         let frames = frames(3_000, LONG, 5);
-        let letters = |looks: &Vec<Look>| [2, 3, 4].map(|cell: usize| looks[cell].glow);
+        let letters = |looks: &Vec<Lighting>| [2, 3, 4].map(|cell: usize| looks[cell].glow);
 
         let glows = frames
             .iter()
             .filter(|looks| letters(looks).iter().all(|&glow| glow > 0.85));
-        let is_dark = |looks: &&Vec<Look>| letters(looks).iter().all(|&glow| glow < 0.1);
+        let is_dark = |looks: &&Vec<Lighting>| letters(looks).iter().all(|&glow| glow < 0.1);
 
         assert!(glows.count() > 3);
         assert!(frames[30..].iter().filter(is_dark).count() > 3);
@@ -466,7 +466,7 @@ mod tests {
         Shades::new(&crate::theme::tests::van_helsing())
     }
 
-    const FULL: Look = Look {
+    const FULL: Lighting = Lighting {
         tint: 1.0,
         glow: 1.0,
         is_marked: false,
@@ -505,7 +505,7 @@ mod tests {
         let light = van_helsing().light(Ground::Plain, Color::Yellow).unwrap();
 
         for glow in [0.0, 0.3, 0.6] {
-            let letter = light.over(Look { glow, ..FULL }, &Cell::new("a"), Color::Reset);
+            let letter = light.over(Lighting { glow, ..FULL }, &Cell::new("a"), Color::Reset);
 
             assert_eq!(letter.fg, Some(Color::Rgb(0xff, 0xff, 0x80)), "{glow}");
         }

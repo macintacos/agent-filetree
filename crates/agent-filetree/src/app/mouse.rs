@@ -601,10 +601,10 @@ impl App {
         }
         self.mouse.spent = None;
 
-        let on_control = self.reachable_at(at);
-        let is_on_item = matches!(on_control, Some((Target::Item(_), _)));
+        let reached = self.reachable_at(at);
+        let is_on_item = matches!(reached, Some((Target::Item(_), _)));
         let has_closed_menu = !is_on_item && self.menu.take().is_some();
-        let Some((target, cells)) = on_control else {
+        let Some((target, cells)) = reached else {
             return if has_closed_menu {
                 Flow::Redraw
             } else {
@@ -1411,7 +1411,7 @@ pub(crate) mod tests {
     #[test]
     fn a_click_gives_the_keys_to_the_tree_or_to_the_page_beside_it() {
         let mut app = tall_app();
-        app.look_areas(Rect::new(0, 0, 110, 40));
+        app.lay_out_look(Rect::new(0, 0, 110, 40));
         feed(&mut app, "7j<CR>", &test_fs::fixture_fs());
         load_and_draw(&mut app);
         app.lay_out_page(58, 18);

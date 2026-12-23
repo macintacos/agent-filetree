@@ -47,7 +47,7 @@ mod yank;
 
 pub use activity::{ActivitySection, ShownTouches};
 pub use cascade::Cascades;
-pub use changed::{ChangedFile, NEXT_CHANGED};
+pub use changed::{FileToVisit, NEXT_CHANGED};
 pub use columns::{ColumnChoice, TreeSection};
 pub use corner::AgentState;
 pub use feed::{FEED_ONLY, Feed, TOGGLE_FEED};
@@ -263,12 +263,12 @@ enum GitNeed {
 impl GitNeed {
     /// Clears this and returns whether it was `need`.
     fn take_if(&mut self, need: Self) -> bool {
-        let is_it = *self == need;
-        if is_it {
+        let is_needed = *self == need;
+        if is_needed {
             *self = Self::None;
         }
 
-        is_it
+        is_needed
     }
 }
 

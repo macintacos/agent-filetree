@@ -180,12 +180,12 @@ impl App {
     /// Whether to name the quicker ways to open a menu: its button opened this one, and the user
     /// has used no other way yet.
     pub fn hints_at_menu_shortcuts(&self) -> bool {
-        let is_by_button = self
+        let is_opened_by_button = self
             .menu
             .as_ref()
             .is_some_and(|menu| menu.opener == Opener::Button);
 
-        is_by_button && self.menu_shortcuts == Shortcuts::Untried
+        is_opened_by_button && self.menu_shortcuts == Shortcuts::Untried
     }
 
     /// How long the menu has been opening, at most `MENU_OPENS`, which is all of it at once while

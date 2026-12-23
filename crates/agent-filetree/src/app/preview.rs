@@ -520,7 +520,7 @@ impl App {
             width,
             fields: 0,
             is_committed: self.committed().is_some(),
-            has_next: self.has_next_changed_file(),
+            has_next: self.has_next_file_to_visit(),
         };
         let preview = &mut self.preview;
         preview.loader.set_width(width);
@@ -689,8 +689,9 @@ impl App {
     /// change nearest `line`.
     fn peek_near(&mut self, line: Option<NonZeroUsize>) {
         let node = self.peeked_row().map(|row| self.rows[row].id);
-        let picked = self.preview.picked_by == PickedBy::Key;
-        if let Some(id) = node.filter(|&id| picked && self.opening_kind(id) != self.preview_kind())
+        let is_picked_by_key = self.preview.picked_by == PickedBy::Key;
+        if let Some(id) =
+            node.filter(|&id| is_picked_by_key && self.opening_kind(id) != self.preview_kind())
         {
             self.show_node(id, None);
             if let Some(line) = line {
@@ -1392,7 +1393,7 @@ pub(super) mod tests {
     /// An app 110 columns wide with the cursor on its first file, after `keys`.
     fn wide(keys: &str) -> App {
         let mut app = on_first_file("");
-        app.look_areas(Rect::new(0, 0, 110, 41));
+        app.lay_out_look(Rect::new(0, 0, 110, 41));
         press(&mut app, keys);
         app
     }
@@ -1839,7 +1840,7 @@ pub(super) mod tests {
         ] {
             for (back, width) in [("", 34), ("l", 34), ("", 110)] {
                 let mut app = on_first_file("");
-                app.look_areas(Rect::new(0, 0, width, 41));
+                app.lay_out_look(Rect::new(0, 0, width, 41));
                 press(&mut app, back);
                 press(&mut app, "<CR>");
                 answer(&mut app, lines(100));

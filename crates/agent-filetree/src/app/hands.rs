@@ -672,7 +672,7 @@ pub(crate) mod tests {
     fn leaving_the_pane_keeps_the_cursor_while_a_look_is_open() {
         let fs = test_fs::fixture_fs();
         let mut app = following();
-        app.look_areas(Rect::new(0, 0, 120, 40));
+        app.lay_out_look(Rect::new(0, 0, 120, 40));
         press(&mut app, "gg<Space>");
         flow_for_event(&mut app, AppEvent::Rex(News::Place(None)), &fs);
         assert!(app.is_look_open());

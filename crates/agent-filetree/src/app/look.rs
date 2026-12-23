@@ -522,7 +522,7 @@ impl App {
     /// waited for this width, which queues requests of Rex, and notes the frame's columns and the
     /// tree's. Returns the look's places, or `None` when the pane's usual contents take all of
     /// the frame.
-    pub fn look_areas(&mut self, frame: Rect) -> Option<LookAreas> {
+    pub fn lay_out_look(&mut self, frame: Rect) -> Option<LookAreas> {
         // The pane can widen before the loop reads its resize.
         if let Stage::Widening { tree, .. } = self.look.stage
             && frame.width > self.look.frame_columns
@@ -616,7 +616,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use agent_filetree::follow::Followed;
-    use agent_filetree::rex::{AgentState, Window};
+    use agent_filetree::rex::{ReportedState, Window};
     use crossterm::event::Event;
 
     use super::*;
@@ -665,13 +665,13 @@ mod tests {
     fn resize(app: &mut App, frame: Rect) -> Option<LookAreas> {
         let resized = Event::Resize(frame.width, frame.height);
         flow_for_input(app, &resized, &test_fs::fixture_fs());
-        app.look_areas(frame)
+        app.lay_out_look(frame)
     }
 
     /// The fixture app, drawn in a pane 34 columns wide, with the cursor on a file.
     fn narrow_app() -> App {
         let mut app = app();
-        app.look_areas(NARROW);
+        app.lay_out_look(NARROW);
         press(&mut app, "7j");
         app
     }
@@ -693,12 +693,12 @@ mod tests {
 
         assert_eq!(press(&mut app, "<Space>"), Flow::Redraw);
         assert_eq!(app.take_rex_requests(), [Request::Locate]);
-        assert_eq!(app.look_areas(NARROW), None);
+        assert_eq!(app.lay_out_look(NARROW), None);
 
         hear(&mut app, News::Place(Some(place(RIGHT))));
         assert_eq!(app.take_rex_requests(), [Request::Zoom(window())]);
         assert!(!app.is_page_shown(), "nothing shows until the pane widens");
-        assert_eq!(app.look_areas(NARROW), None);
+        assert_eq!(app.lay_out_look(NARROW), None);
 
         assert_eq!(
             resize(&mut app, WIDE),
@@ -743,12 +743,12 @@ mod tests {
                 [Request::UnwatchAgent, Request::Unzoom],
                 "{key}"
             );
-            let areas = app.look_areas(WIDE).expect("the pane is still wide");
+            let areas = app.lay_out_look(WIDE).expect("the pane is still wide");
             assert_eq!(areas.tree, Rect::new(84, 0, 34, 41), "{key}");
 
             assert_eq!(resize(&mut app, NARROW), None, "{key}");
             assert_eq!(
-                app.look_areas(WIDE),
+                app.lay_out_look(WIDE),
                 None,
                 "{key}: a later widening is plain"
             );
@@ -857,7 +857,7 @@ mod tests {
     #[test]
     fn a_wide_pane_without_a_window_to_fill_shows_the_file_beside_its_tree() {
         let mut app = narrow_app();
-        app.look_areas(WIDE);
+        app.lay_out_look(WIDE);
         press(&mut app, "<Space>");
 
         hear(&mut app, News::Place(None));
@@ -871,7 +871,7 @@ mod tests {
     #[test]
     fn a_pane_the_user_zoomed_stays_zoomed_after_the_look() {
         let mut app = narrow_app();
-        app.look_areas(WIDE);
+        app.lay_out_look(WIDE);
         press(&mut app, "<Space>");
         app.take_rex_requests();
         let zoomed = Place {
@@ -883,13 +883,13 @@ mod tests {
 
         assert_eq!(app.take_rex_requests(), [Request::WatchAgent]);
         assert_eq!(
-            app.look_areas(WIDE).unwrap().tree,
+            app.lay_out_look(WIDE).unwrap().tree,
             Rect::new(83, 0, 35, 41),
             "30% of the window"
         );
         press(&mut app, "<Space>");
         assert_eq!(app.take_rex_requests(), [Request::UnwatchAgent]);
-        assert_eq!(app.look_areas(WIDE), None);
+        assert_eq!(app.lay_out_look(WIDE), None);
     }
 
     #[test]
@@ -941,7 +941,7 @@ mod tests {
         let mut app = looking_app();
         for _ in 0..3 {
             press(&mut app, "<Space>");
-            assert_eq!(app.look_areas(WIDE).unwrap().tree.width, 34);
+            assert_eq!(app.lay_out_look(WIDE).unwrap().tree.width, 34);
             assert!(!app.is_look_open());
         }
         assert_eq!(resize(&mut app, NARROW), None);
@@ -949,7 +949,7 @@ mod tests {
         let mut app = looking_app();
         press(&mut app, "<Space><Space>");
         hear(&mut app, News::Place(Some(place(RIGHT))));
-        assert_eq!(app.look_areas(WIDE).unwrap().tree.width, 34);
+        assert_eq!(app.lay_out_look(WIDE).unwrap().tree.width, 34);
         assert!(!app.is_look_open(), "the zoom of before");
         resize(&mut app, NARROW);
 
@@ -974,18 +974,18 @@ mod tests {
         for found in [None, Some(refused), Some(floating), Some(place(whole))] {
             let mut app = looking_app();
             press(&mut app, "<Space>");
-            assert!(app.look_areas(WIDE).is_some());
+            assert!(app.lay_out_look(WIDE).is_some());
 
             assert_eq!(hear(&mut app, News::Place(found.clone())), Flow::Redraw);
 
-            assert_eq!(app.look_areas(WIDE), None, "{found:?}");
+            assert_eq!(app.lay_out_look(WIDE), None, "{found:?}");
         }
 
         let mut app = looking_app();
         press(&mut app, "<Space>");
-        app.look_areas(WIDE);
+        app.lay_out_look(WIDE);
         hear(&mut app, News::Place(Some(place(RIGHT))));
-        assert!(app.look_areas(WIDE).is_some());
+        assert!(app.lay_out_look(WIDE).is_some());
         assert_eq!(resize(&mut app, NARROW), None);
     }
 
@@ -1005,7 +1005,7 @@ mod tests {
         let mut app = looking_app();
         press(&mut app, "<Space>");
         hear(&mut app, News::Place(None));
-        app.look_areas(WIDE);
+        app.lay_out_look(WIDE);
         app.take_rex_requests();
 
         resize(&mut app, NARROW);
@@ -1022,7 +1022,7 @@ mod tests {
 
         hear(&mut app, News::ZoomFailed);
 
-        assert_eq!(app.look_areas(WIDE), None);
+        assert_eq!(app.lay_out_look(WIDE), None);
     }
 
     #[test]
@@ -1030,9 +1030,9 @@ mod tests {
         let mut app = narrow_app();
         press(&mut app, "<Space>");
         hear(&mut app, News::Place(Some(place(RIGHT))));
-        app.look_areas(NARROW);
+        app.lay_out_look(NARROW);
 
-        assert!(app.look_areas(WIDE).is_some());
+        assert!(app.lay_out_look(WIDE).is_some());
 
         assert!(app.is_look_across_window() && app.is_page_shown());
     }
@@ -1044,7 +1044,7 @@ mod tests {
             app: Some("claude-code".into()),
             message: None,
         };
-        let working = News::Agent(Some(status(AgentState::Working)));
+        let working = News::Agent(Some(status(ReportedState::Working)));
 
         let mut closed = narrow_app();
         assert_eq!(hear(&mut closed, working.clone()), Flow::Continue);
@@ -1052,7 +1052,7 @@ mod tests {
 
         let mut app = looking_app();
         assert_eq!(hear(&mut app, working), Flow::Redraw);
-        assert_eq!(app.agent_status(), Some(&status(AgentState::Working)));
+        assert_eq!(app.agent_status(), Some(&status(ReportedState::Working)));
         press(&mut app, "<Space>");
         assert_eq!(app.agent_status(), None);
     }
@@ -1246,7 +1246,7 @@ mod tests {
         let mut app = app_left_zoomed();
 
         assert_eq!(app.take_rex_requests(), [Request::Unzoom]);
-        assert_eq!(app.look_areas(WIDE).unwrap().tree.width, 34);
+        assert_eq!(app.lay_out_look(WIDE).unwrap().tree.width, 34);
         hear(&mut app, News::Place(Some(place(RIGHT))));
         assert_eq!(resize(&mut app, NARROW), None);
 
@@ -1367,7 +1367,7 @@ mod tests {
     #[test]
     fn a_pane_the_user_zoomed_has_nothing_larger_to_offer() {
         let mut app = narrow_app();
-        app.look_areas(WIDE);
+        app.lay_out_look(WIDE);
         let zoomed = Place {
             is_zoomed: true,
             ..place(RIGHT)
@@ -1417,7 +1417,7 @@ mod tests {
             width: 0.5,
         };
         let mut app = narrow_app();
-        app.look_areas(PANE);
+        app.lay_out_look(PANE);
         hear(&mut app, News::Place(Some(place(half))));
         press(&mut app, "<CR><Tab>");
         assert_eq!(app.active_region(), Region::Tree);
@@ -1496,7 +1496,7 @@ mod tests {
             width: 0.5,
         };
         let mut app = narrow_app();
-        app.look_areas(PANE);
+        app.lay_out_look(PANE);
         hear(&mut app, News::Place(Some(place(half))));
         press(&mut app, "<CR>");
         assert!(app.is_page_open() && !app.is_page_covering());

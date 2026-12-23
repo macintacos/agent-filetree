@@ -25,7 +25,7 @@ use super::{
     MARGIN, cells, code, cut_end, expander, ground, inspect, line_context, printable, root_name,
     saturate,
 };
-use crate::app::{App, Body, ChangedFile, DiffBody, Gutter, NEXT_CHANGED, PageRow, Part, Target};
+use crate::app::{App, Body, DiffBody, FileToVisit, Gutter, NEXT_CHANGED, PageRow, Part, Target};
 
 /// The column a page's header and fields start at, past the back chevron.
 const TEXT_X: u16 = 2;
@@ -168,7 +168,7 @@ fn standing(app: &App, room: usize) -> String {
     let Some(path) = app.shown_path() else {
         return String::new();
     };
-    let place = app.changed_place(path);
+    let place = app.file_to_visit(path);
     let counts = counts(app, path);
     let forms = [
         end_words(counts.as_deref(), place.as_ref()),
@@ -188,7 +188,7 @@ fn draw_end(frame: &mut Frame, words: String, style: Style, row: Rect) {
 }
 
 /// `+4 −9  3/5`, less what is not known.
-fn end_words(counts: Option<&str>, place: Option<&ChangedFile>) -> String {
+fn end_words(counts: Option<&str>, place: Option<&FileToVisit>) -> String {
     let place = place.map(|place| format!("{}/{}", place.nth, place.of));
     let words: Vec<&str> = counts.into_iter().chain(place.as_deref()).collect();
 
@@ -498,7 +498,7 @@ fn shown_body(app: &App, width: u16) -> Body<'_> {
 
 /// Draws the key and the name of the next file `w` goes to, with its counts and place.
 fn draw_next(frame: &mut Frame, app: &App, area: Rect) {
-    let Some(next) = app.next_changed_file() else {
+    let Some(next) = app.next_file_to_visit() else {
         return;
     };
     let quiet = Style::new().fg(app.shades().ink(Ink::Quiet));

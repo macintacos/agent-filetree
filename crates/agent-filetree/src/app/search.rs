@@ -950,7 +950,7 @@ mod tests {
         let fs = test_fs::fixture_fs();
         let mut app = app();
         // A pane with room for a page beside the tree.
-        app.look_areas(Rect::new(0, 0, 120, 40));
+        app.lay_out_look(Rect::new(0, 0, 120, 40));
         feed(&mut app, "7j<CR>", &fs);
         assert_eq!(app.active_region(), Region::Page);
         app.take_preview_request();

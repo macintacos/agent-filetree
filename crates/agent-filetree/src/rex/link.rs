@@ -297,7 +297,7 @@ mod tests {
 
     use super::*;
     use crate::rex::place::tests::{view, window_of};
-    use crate::rex::{AgentState, Focus};
+    use crate::rex::{Focus, ReportedState};
 
     const POLL: Duration = Duration::from_millis(5);
     /// Long enough for a loaded machine to start a script.
@@ -566,9 +566,9 @@ mod tests {
         assert_eq!(next(), None, "the first read is always reported");
 
         rex.answers("status", record("working"));
-        assert_eq!(next(), Some(AgentState::Working));
+        assert_eq!(next(), Some(ReportedState::Working));
         rex.answers("status", record("done"));
-        assert_eq!(next(), Some(AgentState::Done));
+        assert_eq!(next(), Some(ReportedState::Done));
 
         link.submit(Request::UnwatchAgent);
         // Answered after the unwatch, so no later read can come before it.

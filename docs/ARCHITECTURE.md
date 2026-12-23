@@ -994,7 +994,7 @@ nothing to undo, so the place that answers `Unzoom` also ends the wait, unless i
 pane is now only part of the window. Rex leaves the pane zoomed while another pane, such
 as the editor's floating one, has the window's focus, so `LookState::unzooming` remembers
 the zoom until Rex says it is gone, and `App::unzoom_again` asks again when the pane gets
-the focus. A zoom the user made is never undone. `App::look_areas` gives `ui::draw` the
+the focus. A zoom the user made is never undone. `App::lay_out_look` gives `ui::draw` the
 tree's column, the file's place beside it and the row `src/ui/look.rs` draws the agent's
 status in. A pane that narrows by itself, as when Rex focuses another pane, closes the
 look. `Asked` says who asked: Space leaves the keys where they are and falls back to the

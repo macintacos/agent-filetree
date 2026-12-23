@@ -49,7 +49,7 @@ pub(super) fn perform(
         _ => return None,
     };
     app.leave_feed();
-    let files = owned(&app.changed_files());
+    let files = owned(&app.files_to_visit());
     if files.is_empty() {
         app.notice = Some(Notice::NoAgentFile);
         return Some(Flow::Redraw);
@@ -62,7 +62,7 @@ pub(super) fn perform(
 
 /// A file among those `w` visits.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ChangedFile {
+pub struct FileToVisit {
     pub path: PathBuf,
     /// Its place among them in row order, from 1.
     pub nth: usize,
@@ -94,7 +94,7 @@ impl App {
         }
 
         if is_open || !self.is_cursor_changed() {
-            let files = owned(&self.changed_files());
+            let files = owned(&self.files_to_visit());
             if files.is_empty() {
                 self.notice = Some(Notice::NoAgentFile);
                 return Flow::Redraw;
@@ -110,11 +110,11 @@ impl App {
     }
 
     /// The place of `path` among the files `w` visits; `None` when it is not one of them.
-    pub fn changed_place(&self, path: &Path) -> Option<ChangedFile> {
-        let files = self.changed_files();
+    pub fn file_to_visit(&self, path: &Path) -> Option<FileToVisit> {
+        let files = self.files_to_visit();
         let is_before = |file: &&&Path| self.tree.row_order(file, path).is_lt();
 
-        files.contains(&path).then(|| ChangedFile {
+        files.contains(&path).then(|| FileToVisit {
             path: path.to_path_buf(),
             nth: 1 + files.iter().filter(is_before).count(),
             of: files.len(),
@@ -122,24 +122,24 @@ impl App {
     }
 
     /// Whether `w` goes to another file from the page's.
-    pub(super) fn has_next_changed_file(&self) -> bool {
+    pub(super) fn has_next_file_to_visit(&self) -> bool {
         self.shown_path()
-            .is_some_and(|from| self.changed_files().iter().any(|&file| file != from))
+            .is_some_and(|from| self.files_to_visit().iter().any(|&file| file != from))
     }
 
     /// The file `w` goes to from the page's; `None` when it would stay.
-    pub fn next_changed_file(&self) -> Option<ChangedFile> {
+    pub fn next_file_to_visit(&self) -> Option<FileToVisit> {
         let from = self.shown_path()?;
-        let files = self.changed_files();
+        let files = self.files_to_visit();
         let next = step(&files, from, Direction::Next, |a, b| {
             self.tree.row_order(a, b)
         })?;
 
-        (next != from).then(|| self.changed_place(next)).flatten()
+        (next != from).then(|| self.file_to_visit(next)).flatten()
     }
 
     /// The files under the root the agent changed, or those it read when it changed none.
-    fn changed_files(&self) -> Vec<&Path> {
+    fn files_to_visit(&self) -> Vec<&Path> {
         // The family's own badges, since `shown_badges` may own the ones it returns.
         let (read, changed): (Vec<_>, Vec<_>) = self
             .shown_family()
@@ -360,15 +360,15 @@ mod tests {
     fn a_pages_file_knows_its_place_and_the_next_one() {
         let app = on_a_diff("G<CR>");
 
-        let here = app.changed_place(&app.root().join("README.md")).unwrap();
-        let next = app.next_changed_file().unwrap();
+        let here = app.file_to_visit(&app.root().join("README.md")).unwrap();
+        let next = app.next_file_to_visit().unwrap();
 
         assert_eq!((here.nth, here.of), (2, 2));
         assert_eq!(
             (next.path, next.nth),
             (app.root().join("docs/config.md"), 1)
         );
-        assert!(app.has_next_changed_file());
+        assert!(app.has_next_file_to_visit());
     }
 
     #[test]
@@ -378,7 +378,7 @@ mod tests {
 
         feed(&mut app, "G<CR>", &test_fs::fixture_fs());
 
-        assert_eq!(app.next_changed_file(), None);
-        assert!(!app.has_next_changed_file());
+        assert_eq!(app.next_file_to_visit(), None);
+        assert!(!app.has_next_file_to_visit());
     }
 }

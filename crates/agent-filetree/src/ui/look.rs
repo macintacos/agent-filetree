@@ -4,7 +4,7 @@
 use std::ffi::OsStr;
 
 use agent_filetree::keymap::Action;
-use agent_filetree::rex::{AgentState, AgentStatus};
+use agent_filetree::rex::{AgentStatus, ReportedState};
 use agent_filetree::theme::{self, Glyphs, Ink, Shades};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
@@ -101,10 +101,10 @@ fn hints(app: &App, shades: &Shades) -> Vec<(&'static Action, Line<'static>)> {
 }
 
 /// Whether the agent goes on only once the user answers it.
-fn waits(state: AgentState) -> bool {
+fn waits(state: ReportedState) -> bool {
     match state {
-        AgentState::NeedsPermission | AgentState::NeedsUser | AgentState::Failed => true,
-        AgentState::Working | AgentState::Done | AgentState::Idle => false,
+        ReportedState::NeedsPermission | ReportedState::NeedsUser | ReportedState::Failed => true,
+        ReportedState::Working | ReportedState::Done | ReportedState::Idle => false,
     }
 }
 
@@ -124,13 +124,13 @@ fn said(
         .as_deref()
         .map(|message| printable(OsStr::new(message)));
     let (mark, does, style) = match status.state {
-        AgentState::Working if message.is_some() => (glyphs.pending, "", quiet),
-        AgentState::Working => (glyphs.pending, " is working", quiet),
-        AgentState::NeedsPermission => (glyphs.asks, " needs permission", theme::WARNING),
-        AgentState::NeedsUser => (glyphs.asks, " needs you", theme::WARNING),
-        AgentState::Failed => (glyphs.asks, " hit an error", theme::ERROR),
-        AgentState::Done => ("", " is done", quiet),
-        AgentState::Idle => return None,
+        ReportedState::Working if message.is_some() => (glyphs.pending, "", quiet),
+        ReportedState::Working => (glyphs.pending, " is working", quiet),
+        ReportedState::NeedsPermission => (glyphs.asks, " needs permission", theme::WARNING),
+        ReportedState::NeedsUser => (glyphs.asks, " needs you", theme::WARNING),
+        ReportedState::Failed => (glyphs.asks, " hit an error", theme::ERROR),
+        ReportedState::Done => ("", " is done", quiet),
+        ReportedState::Idle => return None,
     };
     let (mark_style, style, message_style) = if waits(status.state) {
         let style = style.add_modifier(Modifier::BOLD);
@@ -163,7 +163,7 @@ fn app_name(app: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use agent_filetree::rex::{AgentState, AgentStatus, News, Request};
+    use agent_filetree::rex::{AgentStatus, News, ReportedState, Request};
     use agent_filetree::theme::{self, Ground};
     use crossterm::event::{Event, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
     use ratatui::Terminal;
@@ -207,7 +207,7 @@ mod tests {
         app
     }
 
-    fn says(app: &mut App, state: AgentState, message: Option<&str>) {
+    fn says(app: &mut App, state: ReportedState, message: Option<&str>) {
         hear(
             app,
             News::Agent(Some(AgentStatus {
@@ -236,7 +236,7 @@ mod tests {
 
         look_with(&mut app, "<Space>");
         app.take_preview_request();
-        says(&mut app, AgentState::Working, Some("Reading lib.rs"));
+        says(&mut app, ReportedState::Working, Some("Reading lib.rs"));
         let looking = render_pane(&mut app, 113, 16);
 
         let (narrow, wide) = (narrow.backend().buffer(), looking.backend().buffer());
@@ -264,7 +264,7 @@ mod tests {
             locate(&mut app);
             let before = render_pane(&mut app, PANE, 16);
             look_with(&mut app, "<Space>");
-            says(&mut app, AgentState::Working, Some("Reading lib.rs"));
+            says(&mut app, ReportedState::Working, Some("Reading lib.rs"));
             let looking = render_pane(&mut app, 113, 16);
 
             press(&mut app, "<Space>");
@@ -348,21 +348,21 @@ mod tests {
     #[test]
     fn the_line_says_what_the_agent_does_or_needs() {
         let cases = [
-            (AgentState::Working, None, ". Claude Code is working"),
+            (ReportedState::Working, None, ". Claude Code is working"),
             (
-                AgentState::Working,
+                ReportedState::Working,
                 Some("Reading lib.rs"),
                 ". Claude Code: Reading lib.rs",
             ),
             (
-                AgentState::NeedsPermission,
+                ReportedState::NeedsPermission,
                 Some("Edit Cargo.lock?"),
                 "! Claude Code needs permission: Edit Cargo.lock?",
             ),
-            (AgentState::NeedsUser, None, "! Claude Code needs you"),
-            (AgentState::Failed, None, "! Claude Code hit an error"),
-            (AgentState::Done, None, "Claude Code is done"),
-            (AgentState::Idle, None, ""),
+            (ReportedState::NeedsUser, None, "! Claude Code needs you"),
+            (ReportedState::Failed, None, "! Claude Code hit an error"),
+            (ReportedState::Done, None, "Claude Code is done"),
+            (ReportedState::Idle, None, ""),
         ];
         for (state, message, expected) in cases {
             let mut app = looking_app();
@@ -375,7 +375,7 @@ mod tests {
             assert_eq!(said, expected, "{state:?}");
             let answers = matches!(
                 state,
-                AgentState::NeedsPermission | AgentState::NeedsUser | AgentState::Failed
+                ReportedState::NeedsPermission | ReportedState::NeedsUser | ReportedState::Failed
             );
             assert_eq!(line.contains("ga answer"), answers, "{state:?}: {line}");
             assert!(line.ends_with("space back"), "{state:?}: {line}");
@@ -386,7 +386,7 @@ mod tests {
     fn an_agent_that_waits_stands_out_in_bold() {
         let mut app = looking_app();
         app.set_shades(&van_helsing_shades());
-        says(&mut app, AgentState::NeedsPermission, Some("Edit?"));
+        says(&mut app, ReportedState::NeedsPermission, Some("Edit?"));
 
         let terminal = render_pane(&mut app, 113, 16);
         let cell = &terminal.backend().buffer()[(4, 15)];
@@ -399,7 +399,7 @@ mod tests {
     fn a_long_message_is_cut_before_the_keys_and_loses_its_control_characters() {
         let mut app = looking_app();
         let message = format!("\u{1b}[31m{}", "long words ".repeat(20));
-        says(&mut app, AgentState::NeedsPermission, Some(&message));
+        says(&mut app, ReportedState::NeedsPermission, Some(&message));
 
         let line = line(&render_pane(&mut app, 113, 16));
 
@@ -412,7 +412,7 @@ mod tests {
         let config = "[keymap]\nlook = [\"<F2>\"]\ngo_to_agent = []\n";
         let mut app = app_with_config(test_fs::fixture(), config);
         look_with(&mut app, "<F2>");
-        says(&mut app, AgentState::NeedsUser, None);
+        says(&mut app, ReportedState::NeedsUser, None);
 
         let line = line(&render_pane(&mut app, 113, 16));
 
@@ -437,7 +437,7 @@ mod tests {
     #[test]
     fn a_key_can_be_pressed_with_the_pointer() {
         let mut app = looking_app();
-        says(&mut app, AgentState::NeedsUser, None);
+        says(&mut app, ReportedState::NeedsUser, None);
         let terminal = render_pane(&mut app, 113, 16);
         let line = line(&terminal);
         let mouse = |kind, text: &str| MouseEvent {
@@ -520,7 +520,7 @@ mod tests {
         for width in [1, 2, 95, 96, 97, 200] {
             for height in [1, 2, 3, 41] {
                 let mut app = looking_app();
-                says(&mut app, AgentState::NeedsUser, Some("Which one?"));
+                says(&mut app, ReportedState::NeedsUser, Some("Which one?"));
 
                 let resized = Event::Resize(width, height);
                 flow_for_input(&mut app, &resized, &test_fs::fixture_fs());

@@ -742,8 +742,8 @@ mod tests {
         }
 
         let row = footer(&mut app, 34, 3);
-        let blank = row.trim_start_matches('?').trim_start().len();
-        (app, 34 - u16::try_from(blank).unwrap())
+        let words_len = row.trim_start_matches('?').trim_start().len();
+        (app, 34 - u16::try_from(words_len).unwrap())
     }
 
     #[test]

@@ -7,7 +7,7 @@ use serde::Deserialize;
 /// The agent's latest report.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentStatus {
-    pub state: AgentState,
+    pub state: ReportedState,
     /// The program's name as it reported it, such as `claude-code`.
     pub app: Option<String>,
     /// One line on what it is doing or asking, never blank.
@@ -15,7 +15,7 @@ pub struct AgentStatus {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AgentState {
+pub enum ReportedState {
     Working,
     /// Waiting for the user's permission.
     NeedsPermission,
@@ -26,7 +26,7 @@ pub enum AgentState {
     Idle,
 }
 
-impl AgentState {
+impl ReportedState {
     fn waits_for_user(self) -> bool {
         matches!(self, Self::NeedsPermission | Self::NeedsUser)
     }
@@ -65,12 +65,12 @@ struct Record {
 impl From<Record> for AgentStatus {
     fn from(record: Record) -> Self {
         let state = match (record.state.as_str(), record.kind.as_deref()) {
-            ("working", _) => AgentState::Working,
-            ("blocked", Some("permission")) => AgentState::NeedsPermission,
-            ("blocked", _) => AgentState::NeedsUser,
-            ("error", _) => AgentState::Failed,
-            ("done", _) => AgentState::Done,
-            _ => AgentState::Idle,
+            ("working", _) => ReportedState::Working,
+            ("blocked", Some("permission")) => ReportedState::NeedsPermission,
+            ("blocked", _) => ReportedState::NeedsUser,
+            ("error", _) => ReportedState::Failed,
+            ("done", _) => ReportedState::Done,
+            _ => ReportedState::Idle,
         };
 
         Self {
@@ -87,7 +87,7 @@ mod tests {
 
     use super::*;
 
-    fn state(record: &str) -> AgentState {
+    fn state(record: &str) -> ReportedState {
         let records = format!(r#"{{"records":[{{{record},"updated_at":"now"}}]}}"#);
         parse(records.as_bytes()).unwrap().unwrap().state
     }
@@ -101,7 +101,7 @@ mod tests {
         assert_eq!(
             parse(records).unwrap(),
             Some(AgentStatus {
-                state: AgentState::Working,
+                state: ReportedState::Working,
                 app: Some("claude-code".into()),
                 message: Some("Running the tests".into()),
             })
@@ -111,19 +111,19 @@ mod tests {
     #[test]
     fn every_state_reads_and_an_unknown_one_is_idle() {
         let cases = [
-            (r#""state":"working""#, AgentState::Working),
-            (r#""state":"done""#, AgentState::Done),
-            (r#""state":"error""#, AgentState::Failed),
-            (r#""state":"idle""#, AgentState::Idle),
-            (r#""state":"dreaming""#, AgentState::Idle),
-            (r#""state":"blocked""#, AgentState::NeedsUser),
+            (r#""state":"working""#, ReportedState::Working),
+            (r#""state":"done""#, ReportedState::Done),
+            (r#""state":"error""#, ReportedState::Failed),
+            (r#""state":"idle""#, ReportedState::Idle),
+            (r#""state":"dreaming""#, ReportedState::Idle),
+            (r#""state":"blocked""#, ReportedState::NeedsUser),
             (
                 r#""state":"blocked","kind":"question""#,
-                AgentState::NeedsUser,
+                ReportedState::NeedsUser,
             ),
             (
                 r#""state":"blocked","kind":"permission""#,
-                AgentState::NeedsPermission,
+                ReportedState::NeedsPermission,
             ),
         ];
         for (record, expected) in cases {
@@ -141,7 +141,7 @@ mod tests {
 
         let status = parse(records).unwrap().unwrap();
 
-        assert_eq!(status.state, AgentState::NeedsPermission);
+        assert_eq!(status.state, ReportedState::NeedsPermission);
         assert_eq!(status.message.as_deref(), Some("Edit it?"));
     }
 
