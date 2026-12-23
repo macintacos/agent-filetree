@@ -27,7 +27,7 @@ use agent_filetree::opencode::{Follow, StreamLimits};
 use agent_filetree::pane_paste::{AgentPane, PasteError, Paster};
 use agent_filetree::preview::{DiffConfig, DiffGroups, DiffReader, PAGER_TIMEOUT, Previewer};
 use agent_filetree::recent::{self, Recent, RecentJob, Sources};
-use agent_filetree::rex::OwnBlock;
+use agent_filetree::rex::{self, OwnBlock};
 use agent_filetree::search::{SearchLimits, Searcher};
 use agent_filetree::theme::TerminalColours;
 use agent_filetree::tree::{RealFs, ScanLimits, Scanner, SortOrder, Tree};
@@ -41,6 +41,7 @@ use crossterm::event::{
 };
 use crossterm::execute;
 use crossterm::style::Colored;
+use crossterm::terminal::SetTitle;
 use futures_util::future::FutureExt;
 use jiff::tz::TimeZone;
 use nix::unistd::Pid;
@@ -60,6 +61,8 @@ const GIT_POLL: Duration = Duration::from_secs(5);
 /// How long `OpenCode` context sends rest before the latest goes out; each one adds a session
 /// history item.
 const CONTEXT_DEBOUNCE: Duration = Duration::from_secs(1);
+/// How often a look reads the status of the agent it covers.
+const STATUS_POLL: Duration = Duration::from_secs(1);
 /// How long the terminal has to report its colours.
 const COLOUR_QUERY_TIMEOUT: Duration = Duration::from_millis(200);
 /// How long the terminal has to say which image protocol it speaks.
@@ -384,10 +387,16 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, stores: Stores) -> anyhow
         grepper,
         recent,
         watcher,
-        launcher: Launcher::new(own_block),
+        launcher: Launcher::new(own_block.clone()),
         git,
         context,
         paster: spawn_paster(&mut producers, agent_pane, events_tx.clone()),
+        rex: spawn_rex_link(
+            &mut producers,
+            own_block,
+            cli.pane.clone(),
+            events_tx.clone(),
+        ),
         state_home,
     };
 
@@ -407,13 +416,9 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, stores: Stores) -> anyhow
     app.set_image_picker(query_image_picker());
 
     app.set_time_zone(system_time_zone());
-    if let Err(error) = execute!(
-        terminal.backend_mut(),
-        EnableMouseCapture,
-        EnableFocusChange
-    ) {
-        tracing::warn!(%error, "mouse capture and focus reporting not enabled");
-    }
+    enable_reports(&mut terminal);
+    // After focus reporting is on, so a change of focus after Rex answers is always heard.
+    workers.rex.submit(rex::Request::Locate);
 
     // Lets tests/it/lifecycle.rs force a panic while the terminal is raw.
     #[cfg(debug_assertions)]
@@ -432,14 +437,33 @@ fn run_tui(cli: &Cli, app: &mut App, session: Session, stores: Stores) -> anyhow
     ));
 
     restore_terminal(terminal);
+    hand_back_rex(app, &workers, cli.pane.as_deref());
+
+    result
+}
+
+/// Puts back the layout an open look changed, then, after a quit the user asked for, the focus to
+/// `pane`, the one the companion was opened from.
+fn hand_back_rex(app: &mut App, workers: &event_loop::Workers, pane: Option<&str>) {
+    app.close_look();
+    workers.submit_rex(app);
 
     if app.quit_by_user()
-        && let Some(pane) = &cli.pane
+        && let Some(pane) = pane
     {
         workers.launcher.focus(pane);
     }
+}
 
-    result
+/// Asks the terminal to report the mouse and changes of focus.
+fn enable_reports(terminal: &mut DefaultTerminal) {
+    if let Err(error) = execute!(
+        terminal.backend_mut(),
+        EnableMouseCapture,
+        EnableFocusChange
+    ) {
+        tracing::warn!(%error, "mouse capture and focus reporting not enabled");
+    }
 }
 
 /// Gives the shell its terminal back on a normal exit; `logging::log_panics` does it on a panic.
@@ -447,7 +471,8 @@ fn restore_terminal(mut terminal: DefaultTerminal) {
     if let Err(error) = execute!(
         terminal.backend_mut(),
         DisableFocusChange,
-        DisableMouseCapture
+        DisableMouseCapture,
+        SetTitle("")
     )
     .and(terminal.show_cursor())
     .and(ratatui::try_restore())
@@ -464,6 +489,24 @@ fn spawn_git_reader(producers: &mut JoinSet<()>, events: mpsc::Sender<AppEvent>)
     producers.spawn_blocking(event_loop::forward(reads, events, AppEvent::GitRead));
 
     git
+}
+
+/// Starts the Rex worker for the companion's `own` block and the agent's `pane`, and forwards what
+/// Rex answers into the loop's events.
+fn spawn_rex_link(
+    producers: &mut JoinSet<()>,
+    own: Option<OwnBlock>,
+    pane: Option<String>,
+    events: mpsc::Sender<AppEvent>,
+) -> rex::Link {
+    let blocks = rex::Blocks {
+        own,
+        agent: pane.filter(|pane| !pane.is_empty()),
+    };
+    let (link, news) = rex::Link::spawn("rex".into(), blocks, STATUS_POLL);
+    producers.spawn_blocking(event_loop::forward(news, events, AppEvent::Rex));
+
+    link
 }
 
 /// Starts the paste worker and forwards its failures into the loop's events.

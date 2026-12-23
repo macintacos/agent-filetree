@@ -174,6 +174,7 @@ fn each_surface_claims_its_paths() {
         ("crates/agent-filetree/src/setup/claude.rs", "the installer"),
         ("crates/agent-filetree/src/ui/tree_view.rs", "the badges"),
         ("crates/agent-filetree/src/ui/feed.rs", "the feed"),
+        ("crates/agent-filetree/src/ui/look.rs", "the look"),
         ("crates/agent-filetree/src/ui/ground.rs", "the cursor row"),
         ("crates/agent-filetree/src/ui.rs", "the footer"),
         ("crates/agent-filetree/src/ui/header.rs", "the header"),

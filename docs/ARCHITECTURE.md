@@ -381,10 +381,10 @@ the variant in `flow_for_event`; a producer that fails ends the loop with an err
 input thread is the exception: it can't be joined, so it sends to the channel directly.
 The log goes to `${XDG_STATE_HOME:-~/.local/state}/agent-filetree/logs/`.
 
-`Previewer`, `Searcher`, `Grepper`, `GitReader`, `Recent` and `Paster`, described below,
-each own a `Worker` (`src/worker.rs`), one background thread and its job queue. Dropping
-one cancels its token, closes the queue and joins the thread: the first three stop their
-running job, and the other three ignore the token and finish what is queued.
+`Previewer`, `Searcher`, `Grepper`, `GitReader`, `Recent`, `Paster` and `rex::Link`,
+described below, each own a `Worker` (`src/worker.rs`), one background thread and its job
+queue. Dropping one cancels its token, closes the queue and joins the thread: the first
+three stop their running job, and the others ignore the token and finish what is queued.
 
 With `--pane`, `focus::follow_pane` (`src/focus.rs`) reads the pane's Focus from the
 reporter's socket, reconnecting every 300 ms, and between connections falls back to the
@@ -562,18 +562,17 @@ details line up at the right, each from the pane width `Columns::new` in
 `Keymap::press` matches each key against `App`'s pending keys and count, and fires an
 action once a sequence completes; `App::perform` hands the action to each feature module
 in turn. While the feed holds the keys, `Keymap::press_in_feed` matches the actions in
-`app::FEED_ONLY` first, so `inspect` can share `<Space>` with Quick Look.
-`src/app/help.rs` holds the `?` palette's state and runs the picked entry through the
-dispatch a key press takes, except `quit`, which always quits. `src/ui/help.rs` builds its
-rows from the keymap's bindings, and `src/ui/palette.rs` draws them, as it draws the `g/`
-palette's and the jump picker's rows. `src/app/palette.rs` holds the keys the palettes
-share: moving in all three, and returning to the filter line and closing from the results
-in `?` and `g/`. It also owns the `[palette]` section, whose `spacing` key
-`App::palette_gap` turns into a number of blank rows. `areas` in `src/ui/palette.rs`
-places the filter line and the results. With `spacing` on, it leaves a blank row above and
-below the filter line, unless the palette is under five rows tall. Before each redraw, the
-event loop submits the tree's new scan requests, so folders a key or event expands get
-their sizes and line counts.
+`app::FEED_ONLY` first, so `inspect` can share `<Space>` with the look. `src/app/help.rs`
+holds the `?` palette's state and runs the picked entry through the dispatch a key press
+takes, except `quit`, which always quits. `src/ui/help.rs` builds its rows from the
+keymap's bindings, and `src/ui/palette.rs` draws them, as it draws the `g/` palette's and
+the jump picker's rows. `src/app/palette.rs` holds the keys the palettes share: moving in
+all three, and returning to the filter line and closing from the results in `?` and `g/`.
+It also owns the `[palette]` section, whose `spacing` key `App::palette_gap` turns into a
+number of blank rows. `areas` in `src/ui/palette.rs` places the filter line and the
+results. With `spacing` on, it leaves a blank row above and below the filter line, unless
+the palette is under five rows tall. Before each redraw, the event loop submits the tree's
+new scan requests, so folders a key or event expands get their sizes and line counts.
 
 `src/app/help.rs` also owns the `[footer]` section: `ui/footer.rs` asks
 `App::is_key_hint_shown`, which reads `key_hint`, whether to draw the help key.
@@ -595,14 +594,15 @@ the marked paths, or the cursor row's when nothing is marked, to `src/app/contex
 `src/app/guard.rs`, `src/app/insert_path.rs` and `src/app/yank.rs`. `src/app/yank.rs`
 fills `App::take_clipboard`, which the loop writes as OSC 52 through `src/clipboard.rs`.
 `main.rs` turns mouse capture and focus reporting on, and every restore path, normal exit
-and the panic hook in `logging.rs`, turns both off. The loop routes `Event::Mouse` to
-`app::flow_for_mouse` with its clock and every other input to `flow_for_input`; `ui::draw`
-records the areas it hit-tests with `App::set_areas`, and each control's cells with
-`App::place_target`, as a `Target`. `flow_for_mouse` tests the targets before it ignores
-clicks under a prompt or a palette, and runs a clicked control's action through the
-dispatch a key press takes. `src/app/toggles.rs` holds what each toggle runs and the
-`toggle_details` action, and `src/ui/toggles.rs` draws the toggles. `Mouse` in
-`src/app/mouse.rs` keeps the pointer's last position until a key press or until the
+and the panic hook in `logging.rs`, turns both off and clears the pane's title, which the
+loop sets to the root's name after the first frame that shows it. The loop routes
+`Event::Mouse` to `app::flow_for_mouse` with its clock and every other input to
+`flow_for_input`; `ui::draw` records the areas it hit-tests with `App::set_areas`, and
+each control's cells with `App::place_target`, as a `Target`. `flow_for_mouse` tests the
+targets before it ignores clicks under a prompt or a palette, and runs a clicked control's
+action through the dispatch a key press takes. `src/app/toggles.rs` holds what each toggle
+runs and the `toggle_details` action, and `src/ui/toggles.rs` draws the toggles. `Mouse`
+in `src/app/mouse.rs` keeps the pointer's last position until a key press or until the
 terminal reports that the pane lost focus. A move redraws only when the hovered target
 changes. What a click, a drag of the rule and the wheel do to the feed is in
 `src/app/feed.rs`; a feed that doesn't hold the keys stays on its newest line at each draw
@@ -664,9 +664,11 @@ switch. It writes the queries between frames, where they can't land inside an es
 sequence ratatui is writing, and without DA1, whose reply crossterm would keep queued.
 `ReplyFilter` reads the answer from its key presses, rather than `terminal_colours::read`
 from the terminal, so no key or click is lost. Without an answer the band stays as it was.
-Focus is the only trigger: the terminal's own notice of a colour-scheme change (mode 2031)
-stays off, because crossterm 0.29 can't read its report and swallows the keys typed after
-it.
+While the pane is out of focus the loop asks every 5 s (`COLOUR_POLL`), so a tree beside
+the agent follows the system's appearance; with the focus it never asks on a timer, so no
+typed key can meet a reply. The terminal's own notice of a colour-scheme change (mode
+2031) stays off, because crossterm 0.29 can't read its report and swallows the keys typed
+after it.
 
 Diffs: a node the tree's git status marks changed opens in its git diff against HEAD.
 `PreviewKind::opening` decides from that status alone, with no git call of its own. The
@@ -766,7 +768,8 @@ upstream's name when the `upstream` key is on, and the header's hint draws it af
 branch. The name shows whole or not at all, and gets a narrow row's room before the git
 call does.
 
-Launching: `app/launch.rs` binds `e`, `t`, `gx` and Space, which store a `Launch` for the
+Launching: `app/launch.rs` binds `e`, `t`, `gx` and `gq`. `e` asks `rex::Link`, below, for
+a floating pane that `launch::editor_float` describes; the others store a `Launch` for the
 node under the cursor. Before the next draw, `Workers::submit` hands it to the library's
 `launch::Launcher` (`src/launch.rs`), which resolves it with `launch::argv`: a Rex split
 below the companion's own block; `open` or `xdg-open`; or `qlmanage -p`. The companion's
@@ -788,6 +791,28 @@ in order. A failure comes back as `AppEvent::PasteFailed` for the footer. `rex s
 without `-b` falls back to another pane, so the pane is a type, `AgentPane`, built only
 from a non-empty `--pane` and an `OwnBlock`, and nothing is sent without one. `Paster` and
 `Launcher::focus` both run rex through `rex::run`, which waits and returns why it failed.
+
+Rex: `rex::Link` (`src/rex/link.rs`) is one thread that runs `rex` for the companion's own
+pane, so the loop never waits on it. `App` queues each `rex::Request`, `Workers::submit`
+hands them over, and what Rex answers comes back as `AppEvent::Rex`. `Request::Locate`
+reads `session.view`, which `src/rex/place.rs` turns into the pane's `Place`: its window,
+its share of the window's width, whether it is zoomed and whether it has the focus. The
+loop asks once at start, after focus reporting is on, so a companion opened beside the
+agent draws out of focus at once; a focus change the terminal reports outranks the answer.
+Zooming goes by window, because `rex zoom -b` also focuses the pane and shows its window.
+`Unzoom` first checks that the companion's pane is the one zoomed. `Float` wraps its
+program in a shell that focuses the companion's pane once the program is done, because Rex
+picks the next pane by its place in the layout. While a look is open, the thread reads the
+agent's `program_status` every second (`STATUS_POLL`), and `src/rex/status.rs` picks the
+record to show.
+
+The look: `src/app/look.rs` binds Space and `ga` and holds the look's stage. Space asks
+where the pane sits, then asks for the zoom, and the look opens on the `Event::Resize`
+that widens the pane; closing asks for the zoom's end and keeps the tree in its column
+until the pane narrows, so no frame shows the tree elsewhere. `App::look_areas` gives
+`ui::draw` the tree's column, the preview's place beside it and the row `src/ui/look.rs`
+draws the agent's status in. A pane that narrows by itself, as when Rex focuses another
+pane, closes the look. `run_tui` closes it on the way out, before the focus goes back.
 
 Recent folders: `zi` opens the jump picker and queues a `recent::RecentJob::Rank` for the
 library's `recent` worker (`src/recent.rs`). `app/jump.rs` holds the picker's palette and

@@ -11,6 +11,7 @@ mod help;
 mod inspect;
 mod jump;
 mod lanes;
+mod look;
 mod palette;
 mod preview_view;
 mod search;
@@ -51,6 +52,8 @@ const TALL: u16 = 24;
 ///   corner). A pane of `TALL` rows sets the header and the feed apart with a blank row each.
 /// - The preview beside or below the tree while it shows, a loaded picture drawn into its body;
 ///   inspect in the preview's place while it is open.
+/// - During a look, all of the above but the preview in the tree's own column, and the preview over
+///   the rest of the frame, with the agent's status under it.
 /// - The `?` palette, the `g/` palette or the jump picker, when open, over everything between the
 ///   header and the footer.
 /// - The header's hint, over whatever is on the row under it, while the pointer is on the header.
@@ -63,15 +66,16 @@ const TALL: u16 = 24;
 /// `App::set_areas`, and every row and control drawn with `App::place_target`, so a click and the
 /// pointer know what they hit.
 pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
-    let area = frame.area();
-    let is_tall = area.height >= TALL;
+    let look = app.look_areas(frame.area());
+    let pane = look.map_or(frame.area(), |look| look.tree);
+    let is_tall = pane.height >= TALL;
     let [header, air, body, footer] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(u16::from(is_tall)),
         Constraint::Fill(1),
         Constraint::Length(1),
     ])
-    .areas(area);
+    .areas(pane);
     let feed_rows = app
         .feed_rows(air.height + body.height)
         .min(body.height.saturating_sub(1));
@@ -81,15 +85,20 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     app.clear_targets();
     header::draw(frame, app, header);
 
+    let beside_tree = |app: &App| match look {
+        Some(look) => [tree, look.preview],
+        None => split(tree, app.preview_position()),
+    };
     let (tree, preview) = if app.inspected().is_some() {
-        let [tree, inspect] = split(tree, app.preview_position());
+        let [tree, inspect] = beside_tree(app);
         draw_inspect(frame, app, inspect, now);
         (tree, Some(inspect))
-    } else if app.is_preview_visible() {
-        let [tree, preview] = split(tree, app.preview_position());
+    } else if app.is_preview_visible() && (look.is_some() || !app.is_look_across_window()) {
+        let [tree, preview] = beside_tree(app);
         draw_preview(frame, app, preview);
         (tree, Some(preview))
     } else {
+        // Also in the frame between a look's pane narrowing and the resize that closes the look.
         (tree, None)
     };
 
@@ -97,6 +106,9 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     app.set_areas(tree, preview);
     draw_tree(frame, app, tree, now);
     draw_feed(frame, app, feed, now);
+    if let Some(look) = look.filter(|_| app.is_look_open()) {
+        look::draw_line(frame, app, look.line);
+    }
 
     footer::draw(frame, app, footer, now);
     draw_palette(frame, app, air.union(body));
@@ -372,7 +384,7 @@ fn short_id(id: &str) -> String {
 }
 
 /// The root's final component (the whole path for `/`), printable.
-pub(crate) fn root_name(root: &Path) -> String {
+pub fn root_name(root: &Path) -> String {
     printable(root.file_name().unwrap_or(root.as_os_str()))
 }
 

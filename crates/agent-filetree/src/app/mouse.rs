@@ -85,7 +85,7 @@ const WHEEL_ROWS: usize = 3;
 const HOVER_FOR: Duration = Duration::from_secs(3);
 
 /// A move, with or without a button held, hovers the target under the pointer, and a left click
-/// on a header toggle does what its key does, whatever is open over the tree. A left click on a
+/// on a header toggle or a drawn key does what the key does, whatever is open over the tree. A left click on a
 /// tree row moves the cursor there (Ctrl toggles its mark, Shift extends the range to it, and a
 /// second click within `DOUBLE_CLICK` opens it), and one on a feed line moves the feed's cursor
 /// there. A drag that starts on the feed's rule moves it. The wheel scrolls the region under the
@@ -114,17 +114,10 @@ pub fn flow_for_mouse(app: &mut App, event: MouseEvent, fs: &impl Fs, now: Insta
         _ => {}
     }
 
-    if event.kind == MouseEventKind::Down(MouseButton::Left)
-        && let Some((Target::Toggle(toggle), _)) = app.mouse.target_at(at)
-    {
-        let fired = Fired {
-            action: toggle.action(app),
-            count: None,
-        };
-        return clearing_notice(app, |app| dispatch(app, &fired, fs));
-    }
     if event.kind == MouseEventKind::Down(MouseButton::Left) {
-        match app.mouse.target_at(at) {
+        let pressed = match app.mouse.target_at(at) {
+            Some((Target::Toggle(toggle), _)) => Some(toggle.action(app)),
+            Some((Target::Key(action), _)) => Some(action),
             Some((Target::Header, _)) => return app.move_pointer(Some(at)),
             Some((Target::Corner, _)) => {
                 return clearing_notice(app, |app| {
@@ -132,14 +125,14 @@ pub fn flow_for_mouse(app: &mut App, event: MouseEvent, fs: &impl Fs, now: Insta
                     Flow::Redraw
                 });
             }
-            Some((Target::Key(action), _)) => {
-                let fired = Fired {
-                    action,
-                    count: None,
-                };
-                return clearing_notice(app, |app| dispatch(app, &fired, fs));
-            }
-            _ => {}
+            _ => None,
+        };
+        if let Some(action) = pressed {
+            let fired = Fired {
+                action,
+                count: None,
+            };
+            return clearing_notice(app, |app| dispatch(app, &fired, fs));
         }
     }
 
@@ -258,6 +251,14 @@ impl App {
     pub fn hovered_toggle(&self) -> Option<(Toggle, Rect)> {
         match self.mouse.hovered()? {
             (Target::Toggle(toggle), cells) => Some((toggle, cells)),
+            _ => None,
+        }
+    }
+
+    /// The cells of the drawn key the pointer rests on, if any.
+    pub fn hovered_key(&self) -> Option<Rect> {
+        match self.mouse.hovered()? {
+            (Target::Key(_), cells) => Some(cells),
             _ => None,
         }
     }

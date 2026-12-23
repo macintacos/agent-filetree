@@ -201,6 +201,8 @@ pub struct Glyphs {
     pub ignored: &'static str,
     /// Marks an edit outside the session's project in the feed.
     pub outside: &'static str,
+    /// An agent that waits for the user.
+    pub asks: &'static str,
     /// Runs down beside the children of the cursor's folder.
     pub guide: &'static str,
     /// A subagent's first line, on its rail in the feed's gutter.
@@ -350,6 +352,7 @@ static NERD: Glyphs = Glyphs {
     minus: "\u{2212}",          // minus sign
     ignored: "",
     outside: "\u{f08e}",      // nf-fa-external_link
+    asks: "\u{f0f3}",         // nf-fa-bell
     guide: "\u{2502}",        // box drawings light vertical
     rail_start: "\u{256d}",   // box drawings light arc down and right
     rail_call: "\u{251c}",    // box drawings light vertical and right
@@ -446,6 +449,7 @@ static PLAIN: Glyphs = Glyphs {
     minus: "\u{2212}",          // minus sign
     ignored: "",
     outside: "\u{2197}",      // north east arrow
+    asks: "!",                // exclamation mark
     guide: "\u{2502}",        // box drawings light vertical
     rail_start: "\u{256d}",   // box drawings light arc down and right
     rail_call: "\u{251c}",    // box drawings light vertical and right
@@ -517,6 +521,7 @@ static TEXT: Glyphs = Glyphs {
     minus: "-",
     ignored: "!",
     outside: "!",
+    asks: "!",
     guide: "|",
     rail_start: ",",
     rail_call: "+",

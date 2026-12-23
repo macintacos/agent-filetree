@@ -204,6 +204,7 @@ fn say(notice: Notice) -> Said {
             GuardError::NotSaved => "guards not saved",
         }),
         Notice::HiddenName => trouble("hidden by its name"),
+        Notice::NoAgentPane => trouble("no agent pane to go to"),
     }
 }
 

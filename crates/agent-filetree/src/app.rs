@@ -18,6 +18,7 @@ mod inspect;
 mod jump;
 mod launch;
 mod loader;
+mod look;
 mod marks;
 mod mouse;
 mod navigate;
@@ -44,6 +45,7 @@ pub use guard::FLASH;
 pub use help::{Entry, FooterSection, Help};
 pub use inspect::{DiffBody, InspectDiff};
 pub use jump::{Jump, Offer};
+pub use look::{GO_TO_AGENT, LOOK};
 pub use marks::{MAX_MARKS, Marks};
 pub use mouse::{Target, flow_for_mouse};
 pub use outside::FeedFilter;
@@ -71,6 +73,7 @@ use agent_filetree::opencode::{ContextDone, ContextError, ContextJob};
 use agent_filetree::pane_paste::PasteError;
 use agent_filetree::preview::PreviewDone;
 use agent_filetree::recent::{Ranking, RecentJob};
+use agent_filetree::rex;
 use agent_filetree::search::Found;
 use agent_filetree::theme::{
     GlyphSet, Glyphs, Ground, Shades, SlotOverrides, TerminalColours, Theme,
@@ -129,6 +132,9 @@ pub struct App {
     help: Option<Help>,
     preview: preview::PreviewState,
     inspect: inspect::InspectState,
+    look: look::LookState,
+    /// What to ask of Rex next, oldest first.
+    rex_requests: Vec<rex::Request>,
     feed: feed::FeedState,
     search: Search,
     grep: Grep,
@@ -144,6 +150,7 @@ pub struct App {
     /// The default until the terminal reports its colours.
     shades: Shades,
     pane_focus: PaneFocus,
+    focus_source: FocusSource,
     colour_reread: ColourReread,
     colour_output: ColourOutput,
     sections: Sections,
@@ -204,6 +211,16 @@ pub enum ColourOutput {
     None,
 }
 
+/// Where the pane's focus is known from.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum FocusSource {
+    /// A guess, or what Rex said at start.
+    #[default]
+    Start,
+    /// The terminal, which reports every change.
+    Terminal,
+}
+
 /// Whether keys reach the companion's pane or another one, such as the agent's.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 enum PaneFocus {
@@ -234,6 +251,8 @@ impl App {
             help: None,
             preview: preview::PreviewState::new(Arc::clone(&width)),
             inspect: inspect::InspectState::new(width),
+            look: look::LookState::default(),
+            rex_requests: Vec::new(),
             feed: feed::FeedState::new(&sections.feed),
             search: Search::default(),
             grep: Grep::default(),
@@ -247,6 +266,7 @@ impl App {
             time_zone: TimeZone::UTC,
             shades: Shades::default(),
             pane_focus: PaneFocus::default(),
+            focus_source: FocusSource::default(),
             colour_reread: ColourReread::default(),
             colour_output: ColourOutput::default(),
             shimmer: shimmer::ShimmerState::new(sections.auto_collapse.enabled),
@@ -402,8 +422,14 @@ impl App {
         requested
     }
 
+    /// Whether to keep asking for the colours: no focus gain will, and no key can cross the
+    /// replies.
+    pub fn polls_colours(&self) -> bool {
+        self.colour_reread != ColourReread::Never && self.pane_focus == PaneFocus::Unfocused
+    }
+
     /// Queues a request for the terminal's colours, unless re-reading is off.
-    fn request_colours(&mut self) {
+    pub fn request_colours(&mut self) {
         if self.colour_reread == ColourReread::OnFocus {
             self.colour_reread = ColourReread::Requested;
         }
@@ -468,6 +494,10 @@ impl App {
     }
 
     fn perform(&mut self, action: &Action, count: Option<NonZeroUsize>, fs: &impl Fs) -> Flow {
+        // Before the rest, because an open look takes the keys that would close or quit.
+        if let Some(flow) = look::perform(self, action) {
+            return flow;
+        }
         if action == &QUIT {
             self.quit_by_user = true;
             return Flow::Quit;
@@ -621,6 +651,8 @@ pub enum Notice {
     HiddenName,
     /// The shown family wrote its first file outside its project.
     WroteOutside,
+    /// There is no agent's pane to go to.
+    NoAgentPane,
 }
 
 /// What the loop hears besides terminal input.
@@ -652,6 +684,8 @@ pub enum AppEvent {
     PasteFailed(PasteError),
     /// The terminal reported its colours.
     TerminalColours(TerminalColours),
+    /// Rex answered a request.
+    Rex(rex::News),
 }
 
 /// What the loop does after one input, event or frame tick.
@@ -668,7 +702,7 @@ pub enum Flow {
 /// A key press clears the hovered toggle's tip and the notice, and goes to `flow_for_key`; losing
 /// focus clears the tip and dims the cursor; gaining it lights the cursor and requests the
 /// terminal's colours, once `App::reread_colours_on_focus` turned that on; a resize redraws, asking again for a shown diff
-/// its pager drew to the old width; anything else, mouse events included (the loop sends those
+/// its pager drew to the old width, and opens or closes the look the new width is for; anything else, mouse events included (the loop sends those
 /// to `flow_for_mouse`), is ignored.
 pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
     match input {
@@ -680,14 +714,17 @@ pub fn flow_for_input(app: &mut App, input: &Event, fs: &impl Fs) -> Flow {
             }
         }
         Event::FocusLost => {
+            app.focus_source = FocusSource::Terminal;
             app.move_pointer(None);
             app.set_pane_focus(PaneFocus::Unfocused)
         }
         Event::FocusGained => {
+            app.focus_source = FocusSource::Terminal;
             app.request_colours();
             app.set_pane_focus(PaneFocus::Focused)
         }
-        Event::Resize(..) => {
+        &Event::Resize(columns, _) => {
+            app.resize_look(columns);
             app.refresh_diff();
             Flow::Redraw
         }
@@ -751,6 +788,7 @@ pub fn actions() -> Vec<&'static Action> {
         sort::ACTIONS,
         toggles::ACTIONS,
         hidden::ACTIONS,
+        look::ACTIONS,
         preview::ACTIONS,
         search::ACTIONS,
         grep::ACTIONS,
@@ -773,7 +811,7 @@ pub fn actions() -> Vec<&'static Action> {
 /// signal quits; the followed session's news goes to `follow::followed`; a git read of the
 /// shown root stamps its statuses on the tree; a finished context send or clear, or a failed
 /// paste, updates the footer; the terminal's colours move the grounds and greys, redrawing only
-/// when they changed.
+/// when they changed; what Rex answered goes to `look::heard`.
 pub fn flow_for_event(app: &mut App, event: AppEvent, fs: &impl Fs) -> Flow {
     match event {
         AppEvent::Scanned(batch) => {
@@ -791,6 +829,7 @@ pub fn flow_for_event(app: &mut App, event: AppEvent, fs: &impl Fs) -> Flow {
         AppEvent::Context(done) => context::done(app, done),
         AppEvent::PasteFailed(error) => insert_path::failed(app, error),
         AppEvent::TerminalColours(colours) => app.recolour(&colours),
+        AppEvent::Rex(news) => look::heard(app, news),
     }
 }
 
@@ -852,9 +891,10 @@ mod tests {
 
     /// The state a case checks: the flow, the root's name, the cursor's index and
     /// root-relative path, the offset, the visible row count, whether help and the preview
-    /// show, whether the diff view shows, and which region is active, the search, the launch
-    /// a key asked for, the mark count, queued paste and notice when there are any, the feed's
-    /// state when it shows, with its height once resized, and whether the details show.
+    /// show, whether a look is open, whether the diff view shows, and which region is active,
+    /// the search, the launch or the last thing asked of Rex, the mark count, queued paste and
+    /// notice when there are any, the feed's state when it shows, with its height once resized,
+    /// and whether the details show.
     pub(super) fn summary(app: &App, flow: &Flow) -> String {
         let root = app.root().file_name().unwrap().to_string_lossy();
         let path = app.rows().get(app.cursor()).map_or_default(|row| {
@@ -868,6 +908,7 @@ mod tests {
             (true, PreviewKind::File) => " preview",
             (true, PreviewKind::Diff) => " preview diff",
         };
+        let look = if app.is_look_open() { " look" } else { "" };
         let active = if app.active_region() == preview::Region::Preview {
             " active"
         } else {
@@ -876,7 +917,7 @@ mod tests {
         let search = search_summary(app);
         let launch = launch_summary(app);
         let mut out = format!(
-            "{flow:?} {root} cursor={} {path} offset={} rows={}{help}{jump}{preview}{active}{search}{launch}",
+            "{flow:?} {root} cursor={} {path} offset={} rows={}{help}{jump}{look}{preview}{active}{search}{launch}",
             app.cursor(),
             app.offset(),
             app.rows().len(),
@@ -909,19 +950,32 @@ mod tests {
         out
     }
 
+    /// The path and line an editor's float opens.
+    pub(super) fn edited(float: &rex::Float) -> (PathBuf, Option<NonZeroUsize>) {
+        let (path, options) = float.command[1..].split_last().unwrap();
+        let line = options
+            .first()
+            .map(|line| line.strip_prefix('+').unwrap().parse().unwrap());
+
+        (path.into(), line)
+    }
+
     fn launch_summary(app: &App) -> String {
-        app.launch.as_ref().map_or_default(|launch| {
-            let relative =
-                |path: &Path| path.strip_prefix(app.root()).unwrap().display().to_string();
-            match launch {
-                Launch::Edit { path, line, .. } => {
-                    let line = line.map_or_default(|line| format!(":{line}"));
-                    format!(" launch=edit {}{line}", relative(path))
-                }
-                Launch::Shell { dir } => format!(" launch=shell {}", relative(dir)),
-                Launch::DefaultApp { path } => format!(" launch=default-app {}", relative(path)),
-                Launch::QuickLook { path } => format!(" launch=quick-look {}", relative(path)),
+        let relative = |path: &Path| path.strip_prefix(app.root()).unwrap().display().to_string();
+        match app.rex_requests.last() {
+            Some(rex::Request::Float(float)) => {
+                let (path, line) = edited(float);
+                let line = line.map_or_default(|line| format!(":{line}"));
+                return format!(" launch=edit {}{line}", relative(&path));
             }
+            Some(request) => return format!(" rex={request:?}"),
+            None => {}
+        }
+
+        app.launch.as_ref().map_or_default(|launch| match launch {
+            Launch::Shell { dir } => format!(" launch=shell {}", relative(dir)),
+            Launch::DefaultApp { path } => format!(" launch=default-app {}", relative(path)),
+            Launch::QuickLook { path } => format!(" launch=quick-look {}", relative(path)),
         })
     }
 
@@ -1339,6 +1393,18 @@ mod tests {
             "Redraw agent-filetree cursor=5 crates/Cargo.toml offset=1 rows=17 launch=edit crates/Cargo.toml",
         ),
         (
+            "look",
+            "5j",
+            "<Space>",
+            "Redraw agent-filetree cursor=5 crates/Cargo.toml offset=1 rows=17 rex=Locate",
+        ),
+        (
+            "go_to_agent",
+            "",
+            "ga",
+            "Redraw agent-filetree cursor=0 .git offset=0 rows=17 rex=GoToAgent",
+        ),
+        (
             "shell",
             "5j",
             "t",
@@ -1353,7 +1419,7 @@ mod tests {
         (
             "quick_look",
             "5j",
-            "<Space>",
+            "gq",
             "Redraw agent-filetree cursor=5 crates/Cargo.toml offset=1 rows=17 launch=quick-look crates/Cargo.toml",
         ),
         (
