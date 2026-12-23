@@ -149,7 +149,8 @@ fn break_at(text: &str, at: usize) -> Option<Break> {
         '>' => after.starts_with(['.', ':', '<']),
         '"' => !opens_string(&before[..at - 1]) && carries_on(last, after),
         ')' | ']' | '}' => carries_on(last, after),
-        _ => is_name_char(last) && carries_on(last, after),
+        // Inside a name nothing carries on, and testing every operator there is slow.
+        _ => is_name_char(last) && !after.starts_with(is_name_char) && carries_on(last, after),
     };
     let kind = if last == '>' || is_name_char(last) {
         Break::InPath

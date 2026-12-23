@@ -38,8 +38,8 @@ pub(super) fn title(line: &FeedLine, context: &LineContext<'_>, width: usize) ->
 
 /// `line`'s call, one labelled field after another, its start time in `time_zone`, its values
 /// wrapped to `width` columns.
-// ponytail: wraps the whole call each frame to count the rows below, 40 ms for a 1 MiB command and
-// 110 ms for one of a single word; keep the rows between frames if such calls turn up.
+// ponytail: wraps the whole call each frame to count the rows below, 10 to 31 ms for a 1 MiB
+// command; keep the rows between frames if longer ones turn up.
 pub(super) fn details(
     line: &FeedLine,
     context: &LineContext<'_>,
