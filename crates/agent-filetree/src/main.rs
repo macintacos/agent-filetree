@@ -50,7 +50,7 @@ use ratatui_image::picker::cap_parser::QueryStdioOptions;
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 
-use crate::app::{App, AppEvent, Sections};
+use crate::app::{App, AppEvent, ColourOutput, Sections};
 use crate::cli::{Cli, Command};
 
 /// How long the cursor rests on a file before the preview loads it.
@@ -494,10 +494,11 @@ fn diff_config(git_pager: Option<String>, groups: DiffGroups) -> DiffConfig {
 /// even if the terminal didn't answer now. Does neither when stdin or stdout isn't a terminal,
 /// or under `NO_COLOR`, when crossterm writes no colours.
 fn start_reading_colours(app: &mut App) {
-    if !io::stdin().is_terminal()
-        || !io::stdout().is_terminal()
-        || Colored::ansi_color_disabled_memoized()
-    {
+    if Colored::ansi_color_disabled_memoized() {
+        app.set_colour_output(ColourOutput::None);
+        return;
+    }
+    if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         return;
     }
 

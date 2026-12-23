@@ -143,6 +143,7 @@ pub struct App {
     shades: Shades,
     pane_focus: PaneFocus,
     colour_reread: ColourReread,
+    colour_output: ColourOutput,
     sections: Sections,
     launch: Option<Launch>,
     store: agent_filetree_core::Store,
@@ -186,6 +187,15 @@ enum ColourReread {
     OnFocus,
     /// The pane gained focus, and the loop has yet to ask.
     Requested,
+}
+
+/// Whether frames carry colours.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum ColourOutput {
+    #[default]
+    Colours,
+    /// `NO_COLOR` is set.
+    None,
 }
 
 /// Whether keys reach the companion's pane or another one, such as the agent's.
@@ -232,6 +242,7 @@ impl App {
             shades: Shades::default(),
             pane_focus: PaneFocus::default(),
             colour_reread: ColourReread::default(),
+            colour_output: ColourOutput::default(),
             shimmer: shimmer::ShimmerState::new(sections.auto_collapse.enabled),
             sections,
             launch: None,
@@ -319,6 +330,14 @@ impl App {
 
     pub fn set_shades(&mut self, shades: Shades) {
         self.shades = shades;
+    }
+
+    pub fn colour_output(&self) -> ColourOutput {
+        self.colour_output
+    }
+
+    pub fn set_colour_output(&mut self, colour_output: ColourOutput) {
+        self.colour_output = colour_output;
     }
 
     /// What a cursor's row lies on: the band while the pane has the focus, and otherwise the

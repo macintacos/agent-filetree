@@ -492,6 +492,18 @@ fn no_color_leaves_the_terminal_unasked() {
 }
 
 #[test]
+fn no_color_keeps_the_cursor_row_in_reverse_video() {
+    let mut companion = Companion::start(&[], &[("NO_COLOR", "1")]);
+    companion.wait_for("\x1b[7m");
+    companion.wait_for(ROOT_FILE);
+
+    let text = companion.text();
+    let (_, reversed) = text.split_once("\x1b[7m").unwrap();
+    let (reversed, _) = reversed.split_once('\x1b').unwrap();
+    assert!(reversed.contains("folder"), "{text:?}");
+}
+
+#[test]
 fn quits_on_a_remapped_quit_key() {
     let config_home = config_home("[keymap]\nquit = [\"x\"]\ntoggle_guard = []\n");
     let config_home = config_home.path().to_str().unwrap();

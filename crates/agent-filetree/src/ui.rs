@@ -31,11 +31,12 @@ use agent_filetree_core::Family;
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::Color;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui_image::{FilterType, Resize, StatefulImage};
 
-use crate::app::{self, App, ColumnChoice, MAX_MARKS, Notice, Region};
+use crate::app::{self, App, ColourOutput, ColumnChoice, MAX_MARKS, Notice, Region};
 use crate::ui::feed::{FeedCursor, FeedView, LineContext};
 use crate::ui::inspect::InspectView;
 use crate::ui::preview_view::PreviewView;
@@ -128,7 +129,19 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
         toggles::draw_tip(frame, app, row);
     }
 
-    override_slots(frame.buffer_mut(), app.slot_overrides());
+    match app.colour_output() {
+        ColourOutput::Colours => override_slots(frame.buffer_mut(), app.slot_overrides()),
+        ColourOutput::None => drop_colours(frame.buffer_mut()),
+    }
+}
+
+/// Takes every colour out of the frame. Under `NO_COLOR` crossterm writes a change of colour as an
+/// empty code, which resets a cell's reverse video, weight and strike-through too.
+fn drop_colours(buf: &mut Buffer) {
+    for cell in &mut buf.content {
+        cell.fg = Color::Reset;
+        cell.bg = Color::Reset;
+    }
 }
 
 /// Swaps each overridden slot's colour for its override in every cell.
