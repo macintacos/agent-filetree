@@ -47,7 +47,7 @@ pub(super) struct LineContext<'a> {
 }
 
 /// The title rule, then the lines that fit: the newest, or from the cursor's offset while the
-/// feed holds the keys; a muted empty state before the family has any.
+/// feed holds the keys; a muted notice when it has none to show.
 #[derive(Debug)]
 pub(super) struct FeedView<'a> {
     pub family: Option<&'a Family>,
@@ -596,7 +596,7 @@ const MIN_TARGET: usize = 16;
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use std::collections::BTreeSet;
     use std::path::{Path, PathBuf};
 
     use agent_filetree::theme::{self, GlyphSet};
@@ -1422,9 +1422,9 @@ mod tests {
     }
 
     /// Paths outside the project, as an `OutsideFilter` holds them.
-    fn outside_files() -> BTreeMap<PathBuf, Option<u64>> {
+    fn outside_files() -> BTreeSet<PathBuf> {
         ["/home/me/.config/tool/config.toml", "/tmp/notes.md"]
-            .map(|path| (PathBuf::from(path), None))
+            .map(PathBuf::from)
             .into()
     }
 

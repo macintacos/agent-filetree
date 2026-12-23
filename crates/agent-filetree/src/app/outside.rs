@@ -1,10 +1,12 @@
-//! Which files the agent's edit tools wrote outside the session's project.
+//! Which files the agent's edit tools wrote outside the session's project, and which feed lines
+//! name one.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use agent_filetree::guards::paths::realpath_deep;
+use agent_filetree::shell::normalize;
 use agent_filetree::tree::Fs;
 use agent_filetree_core::{Activity, FeedLine, Kind, Phase};
 
@@ -13,33 +15,39 @@ use super::App;
 /// How the feed treats the shown family's edits outside its project.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct OutsideFilter<'a> {
-    /// The paths outside its project the family's edits named, whatever became of each edit;
-    /// `None` for a family never followed.
-    pub(crate) files: Option<&'a BTreeMap<PathBuf, Option<u64>>>,
+    /// The paths outside its project the family's edits named, as each call spelled them and
+    /// whatever became of it; `None` for a family never followed.
+    pub(crate) files: Option<&'a BTreeSet<PathBuf>>,
     pub(crate) hidden: bool,
 }
 
 impl OutsideFilter<'_> {
     /// Whether `line` is an edit call that names a path outside the project.
     pub fn marks(self, line: &FeedLine) -> bool {
-        // As in `OutsideWrites::record`, a call with commands is a shell call.
-        line.kind == Kind::Write
-            && line.commands.is_empty()
-            && line.paths.iter().any(|path| self.is_outside(path))
+        is_edit(line.kind, &line.commands) && line.paths.iter().any(|path| self.is_outside(path))
     }
 
     /// Whether the feed shows `line`: always, unless outside edits are hidden and every path it
     /// names is outside.
     pub fn shows(self, line: &FeedLine) -> bool {
-        !self.hidden || !self.marks(line) || !line.paths.iter().all(|path| self.is_outside(path))
+        let only_outside = self.marks(line) && line.paths.iter().all(|path| self.is_outside(path));
+
+        !(self.hidden && only_outside)
     }
 
     fn is_outside(self, path: &Path) -> bool {
-        self.files.is_some_and(|files| files.contains_key(path))
+        self.files.is_some_and(|files| files.contains(path))
     }
 }
 
-/// Session families' edits outside their projects, by root session id.
+/// Whether a call is an edit tool's. A shell call's proven write is a `Kind::Write` too, told
+/// apart by its commands.
+fn is_edit(kind: Kind, commands: &[String]) -> bool {
+    kind == Kind::Write && commands.is_empty()
+}
+
+/// Session families' edits outside their projects, by root session id. Unlike the core's `Store`,
+/// it never evicts a family, because one that came back would show its notice again.
 #[derive(Debug, Default)]
 pub(super) struct OutsideWrites {
     families: HashMap<String, FamilyRecord>,
@@ -49,14 +57,17 @@ pub(super) struct OutsideWrites {
 struct FamilyRecord {
     /// The git worktree holding the session's directory, or that directory outside git.
     project: PathBuf,
-    /// Each path outside `project` an edit call named, as the call spelled it, and when a call
-    /// last wrote it, in epoch milliseconds; `None` while none has succeeded.
-    files: BTreeMap<PathBuf, Option<u64>>,
+    /// Each path outside `project` an edit call named, as the call spelled it.
+    named: BTreeSet<PathBuf>,
+    /// The realpath of each file outside `project` an edit wrote, and when one last did, in epoch
+    /// milliseconds.
+    written: BTreeMap<PathBuf, u64>,
 }
 
 impl OutsideWrites {
     /// Starts a record for the family of `root`, whose session runs in `directory`. A known
-    /// family keeps its project when its session changes directory.
+    /// family keeps its project when its session changes directory. `directory` is canonical,
+    /// because edits are compared with it as realpaths.
     pub(super) fn follow(&mut self, root: &str, directory: &Path, fs: &impl Fs) {
         if self.families.contains_key(root) {
             return;
@@ -64,56 +75,62 @@ impl OutsideWrites {
 
         let family = FamilyRecord {
             project: project_of(directory, fs).to_path_buf(),
-            files: BTreeMap::new(),
+            named: BTreeSet::new(),
+            written: BTreeMap::new(),
         };
         self.families.insert(root.to_owned(), family);
     }
 
     /// Records the paths `batch`'s edit calls name outside their family's project. A family
     /// never followed has no project, so its calls are skipped.
-    // ponytail: one realpath per path an edit names, on the loop, including a Backfill's up to
-    // 2,000 calls; cache verdicts per path if attaching ever hitches.
+    // ponytail: at least one realpath per path an edit names, on the loop, and again for up to
+    // 2,000 calls each time a family's history reloads (a session switch, a reconnect); resolve
+    // them in `follow::forward`'s `spawn_blocking` if that ever hitches.
     pub(super) fn record(&mut self, batch: &[Activity], fs: &impl Fs) {
-        // A shell call's proven write is a `Kind::Write` too, told apart by its commands.
         let edits = batch
             .iter()
-            .filter(|activity| activity.kind == Kind::Write && activity.commands.is_empty());
+            .filter(|activity| is_edit(activity.kind, &activity.commands));
         for edit in edits {
             let Some(family) = self.families.get_mut(&edit.root_session_id) else {
                 continue;
             };
 
             for path in &edit.paths {
-                let real = realpath_deep(path, |path| fs.canonicalize(path));
+                let real = realpath_deep(&normalize(path), |path| fs.canonicalize(path));
                 if real.starts_with(&family.project) {
                     continue;
                 }
 
-                let written = family.files.entry(path.clone()).or_default();
+                family.named.insert(path.clone());
                 if edit.phase == Phase::Succeeded {
-                    *written = (*written).max(Some(edit.at));
+                    let written_at = family.written.entry(real).or_default();
+                    *written_at = (*written_at).max(edit.at);
                 }
             }
         }
     }
 
-    /// The files outside its project that the family of `root` wrote, newest first.
+    /// The realpaths of the files outside its project that the family of `root` wrote, newest
+    /// first.
     pub(super) fn written(&self, root: &str) -> Vec<&Path> {
-        let mut written: Vec<(u64, &Path)> = self
+        let mut written: Vec<(&PathBuf, &u64)> = self
             .families
             .get(root)
             .into_iter()
-            .flat_map(|family| &family.files)
-            .filter_map(|(path, at)| Some(((*at)?, path.as_path())))
+            .flat_map(|family| &family.written)
             .collect();
-        written.sort_by_key(|&(at, _)| Reverse(at));
+        written.sort_by_key(|&(_, at)| Reverse(at));
 
-        written.into_iter().map(|(_, path)| path).collect()
+        written
+            .into_iter()
+            .map(|(path, _)| path.as_path())
+            .collect()
     }
 }
 
 /// The git worktree holding `directory`, or `directory` itself outside git. A worktree's `.git`
-/// can be a file, so any `.git` that resolves marks one.
+/// can be a file, so any `.git` that resolves marks one. `guards::paths::worktree_root` runs git,
+/// which would block the UI loop this runs on.
 fn project_of<'a>(directory: &'a Path, fs: &impl Fs) -> &'a Path {
     directory
         .ancestors()
@@ -125,26 +142,25 @@ impl App {
     /// How the feed treats the shown family's edits outside its project.
     pub fn outside_filter(&self) -> OutsideFilter<'_> {
         OutsideFilter {
-            files: self
-                .store
-                .shown_root()
-                .and_then(|root| self.outside.families.get(root))
-                .map(|family| &family.files),
+            files: self.outside_record().map(|family| &family.named),
             hidden: self.feed.is_outside_hidden(),
         }
     }
 
     /// How many files outside its project the shown family's edits wrote.
     pub fn outside_writes(&self) -> usize {
-        self.store
-            .shown_root()
-            .map_or(0, |root| self.outside.written(root).len())
+        self.outside_record()
+            .map_or(0, |family| family.written.len())
+    }
+
+    fn outside_record(&self) -> Option<&FamilyRecord> {
+        self.outside.families.get(self.store.shown_root()?)
     }
 }
 
 #[cfg(test)]
 pub(super) mod tests {
-    use agent_filetree::follow::{Followed, SessionIds, Target};
+    use agent_filetree::follow::Followed;
     use agent_filetree_core::WriteKind;
 
     use super::*;
@@ -162,14 +178,8 @@ pub(super) mod tests {
     }
 
     fn show(app: &mut App, session: &str, directory: impl Into<PathBuf>, fs: &MemFs) {
-        let target = Target {
-            directory: directory.into(),
-            session: Some(SessionIds {
-                id: session.into(),
-                root: session.into(),
-            }),
-        };
-        flow_for_event(app, AppEvent::Followed(Followed::Target(target)), fs);
+        let followed = test_fs::shows(session, directory);
+        flow_for_event(app, AppEvent::Followed(followed), fs);
     }
 
     pub(in crate::app) fn fold(app: &mut App, activity: Activity, fs: &MemFs) {
@@ -233,7 +243,8 @@ pub(super) mod tests {
 
     #[test]
     fn the_filter_marks_edits_that_name_an_outside_path_and_hides_those_that_name_no_other() {
-        let fs = test_fs::fixture_fs();
+        let climbing = Path::new(ROOT).join("../outside.txt");
+        let fs = linked_fs([(climbing.clone(), Some("/work/outside.txt".into()))]);
         let inside = Path::new(ROOT).join("README.md");
         let patch = Activity {
             paths: vec![inside.clone(), OUTSIDE.into()],
@@ -252,6 +263,12 @@ pub(super) mod tests {
             ("outside", edit("1", OUTSIDE, Phase::Succeeded), true, false),
             ("running", edit("1", OUTSIDE, Phase::Started), true, false),
             ("denied", edit("1", OUTSIDE, Phase::Denied), true, false),
+            (
+                "spelled with `..`",
+                edit("1", climbing, Phase::Succeeded),
+                true,
+                false,
+            ),
             ("inside too", patch, true, true),
             ("inside", edit("1", inside, Phase::Succeeded), false, true),
             ("a shell call's proven write", shell, false, true),
@@ -282,6 +299,35 @@ pub(super) mod tests {
 
         fold(&mut app, edit("1", OUTSIDE, Phase::Succeeded), &fs);
         fold(&mut app, edit("2", OUTSIDE, Phase::Succeeded), &fs);
+
+        assert_eq!(app.outside_writes(), 1);
+    }
+
+    #[test]
+    fn two_spellings_of_a_file_count_once() {
+        let real = "/work/outside.txt";
+        for (case, spelled) in [
+            ("a `..`", format!("{ROOT}/../outside.txt")),
+            ("a symlink", "/alias/outside.txt".into()),
+        ] {
+            let fs = linked_fs([(PathBuf::from(&spelled), Some(real.into()))]);
+            let mut app = app_in(ROOT, &fs);
+
+            fold(&mut app, edit("1", spelled, Phase::Succeeded), &fs);
+            fold(&mut app, edit("2", real, Phase::Succeeded), &fs);
+
+            assert_eq!(app.outside_writes(), 1, "{case}");
+        }
+    }
+
+    #[test]
+    fn an_edit_that_climbs_out_through_a_missing_folder_counts() {
+        let climb = Path::new(ROOT).join("newdir/../..");
+        let gone = climb.join("gone.txt");
+        let fs = linked_fs([(climb, None), (gone.clone(), None)]);
+        let mut app = app_in(ROOT, &fs);
+
+        fold(&mut app, edit("1", gone, Phase::Succeeded), &fs);
 
         assert_eq!(app.outside_writes(), 1);
     }

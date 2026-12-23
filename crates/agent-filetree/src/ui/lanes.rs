@@ -5,7 +5,7 @@ use agent_filetree::theme::Glyphs;
 /// The most lanes the gutter holds; a subagent that finds them all taken shares the last.
 const MAX_LANES: usize = 3;
 
-/// The feed lines one subagent's rail covers, as indices into the feed.
+/// The feed lines one subagent's rail covers, as indices into the lines the feed shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Rail {
     pub first: usize,

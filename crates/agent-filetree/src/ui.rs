@@ -51,8 +51,8 @@ use crate::ui::tree_view::TreeView;
 ///   is active, with the terminal cursor in its open prompt, else the key hint.
 /// - The preview beside or below the tree while it shows, a loaded picture drawn into its body;
 ///   inspect in the preview's place while it is open.
-/// - The `?`, `g/` or `zi` palette, when open, over everything between the branch row and the
-///   footer.
+/// - The `?` palette, the `g/` palette or the jump picker, when open, over everything between the
+///   branch row and the footer.
 /// - The hovered toggle's tip, over whatever is on the row under the title row.
 ///
 /// Records the page sizes scrolling needs with `App::set_viewport`, `App::set_feed_viewport`,
@@ -126,9 +126,9 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     }
 }
 
-/// Draws the open palette over `area`, `?`, else `g/`, else `zi`, with the terminal cursor in
-/// its focused filter line, recording how many results each shows with `App::set_help_viewport`,
-/// `App::set_grep_viewport` and `App::set_jump_viewport`.
+/// Draws the open palette over `area`, `?`, else `g/`, else the jump picker, with the terminal
+/// cursor in its focused filter line, recording how many results each shows with
+/// `App::set_help_viewport`, `App::set_grep_viewport` and `App::set_jump_viewport`.
 fn draw_palette(frame: &mut Frame, app: &mut App, area: Rect) {
     let list_rows = palette::list_height(area);
     let hit_rows = grep::hit_rows(app, area);
@@ -1168,19 +1168,15 @@ mod tests {
     fn draws_the_outside_count_and_the_first_writes_notice_in_the_footer() {
         let fs = test_fs::fixture_fs();
         let mut app = app(test_fs::fixture());
-        let target = Target {
-            directory: PathBuf::from(test_fs::ROOT),
-            session: Some(SessionIds {
-                id: "ses_a".into(),
-                root: "ses_a".into(),
-            }),
-        };
         let write = Activity {
             paths: vec![PathBuf::from("/elsewhere/notes.md")],
             at: test_fs::NOW_MS,
             ..test_fs::activity("call_1", Kind::Write, Phase::Succeeded)
         };
-        for followed in [Followed::Target(target), Followed::Activity(vec![write])] {
+        for followed in [
+            test_fs::shows("ses_a", test_fs::ROOT),
+            Followed::Activity(vec![write]),
+        ] {
             flow_for_event(&mut app, AppEvent::Followed(followed), &fs);
         }
 

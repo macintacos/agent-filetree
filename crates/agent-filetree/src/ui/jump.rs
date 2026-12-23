@@ -8,7 +8,7 @@ use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
-use crate::app::{App, Jump, Source};
+use crate::app::{App, Jump, Offer};
 use crate::ui::palette::{self, Palette, Row};
 use crate::ui::printable;
 use crate::ui::search::PromptLine;
@@ -16,9 +16,9 @@ use crate::ui::search::PromptLine;
 /// The jump picker over `area`: the filter, then the matching places from `jump`'s offset on.
 pub(super) fn palette<'a>(app: &'a App, jump: &'a Jump, area: Rect) -> Palette<'a> {
     let glyphs = app.glyphs();
-    let (sigil, status) = match jump.source() {
-        Source::RecentFolders => ("zi ", "recent folders"),
-        Source::OutsideFiles => ("go ", "edited outside"),
+    let (sigil, status) = match jump.offer() {
+        Offer::Ranking | Offer::RecentFolders(_) => ("zi ", "recent folders"),
+        Offer::OutsideFiles(_) => ("go ", "edited outside"),
     };
     let rows: Vec<Row> = jump
         .matching()
@@ -26,11 +26,11 @@ pub(super) fn palette<'a>(app: &'a App, jump: &'a Jump, area: Rect) -> Palette<'
         .take(palette::list_height(area))
         .map(|place| {
             let label = printable(OsStr::new(&place.label));
-            let (icon, style) = match jump.source() {
-                Source::RecentFolders => (glyphs.folder_closed, theme::FOLDER),
-                Source::OutsideFiles => {
-                    let name = label.rsplit('/').next().unwrap_or_default();
-                    (glyphs.file_icon(name), Style::new())
+            let (icon, style) = match jump.offer() {
+                Offer::Ranking | Offer::RecentFolders(_) => (glyphs.folder_closed, theme::FOLDER),
+                Offer::OutsideFiles(_) => {
+                    let name = printable(place.path.file_name().unwrap_or_default());
+                    (glyphs.file_icon(&name), Style::new())
                 }
             };
             Row {
@@ -60,11 +60,11 @@ pub(super) fn palette<'a>(app: &'a App, jump: &'a Jump, area: Rect) -> Palette<'
 
 /// Why no place shows.
 fn notice(glyphs: &Glyphs, jump: &Jump) -> Line<'static> {
-    let text = match (jump.places(), jump.source()) {
-        (None, _) => format!("ranking{}", glyphs.ellipsis),
-        (Some([]), Source::RecentFolders) => "no recent folders".to_owned(),
-        (Some([]), Source::OutsideFiles) => "no files edited outside".to_owned(),
-        (Some(_), _) => "no matches".to_owned(),
+    let text = match jump.offer() {
+        Offer::Ranking => format!("ranking{}", glyphs.ellipsis),
+        Offer::RecentFolders(places) if places.is_empty() => "no recent folders".to_owned(),
+        Offer::OutsideFiles(places) if places.is_empty() => "no files edited outside".to_owned(),
+        Offer::RecentFolders(_) | Offer::OutsideFiles(_) => "no matches".to_owned(),
     };
 
     Line::styled(text, theme::MUTED)
@@ -106,7 +106,7 @@ pub(super) fn fit(label: &str, room: usize, ellipsis: &str) -> String {
 mod tests {
     use std::path::PathBuf;
 
-    use agent_filetree::follow::{Followed, SessionIds, Target};
+    use agent_filetree::follow::Followed;
     use agent_filetree::recent::{Place, Ranking};
     use agent_filetree::theme::GlyphSet;
     use agent_filetree_core::{Activity, Kind, Phase};
@@ -181,13 +181,6 @@ mod tests {
     /// The app after `keys`, following a session whose agent wrote `paths` in order.
     fn wrote_outside(paths: &[&str], glyphs: GlyphSet, keys: &str) -> App {
         let mut app = app_with_glyphs(test_fs::fixture(), glyphs, "");
-        let target = Target {
-            directory: PathBuf::from(test_fs::ROOT),
-            session: Some(SessionIds {
-                id: "ses_a".into(),
-                root: "ses_a".into(),
-            }),
-        };
         let writes = paths
             .iter()
             .zip(1..)
@@ -197,7 +190,10 @@ mod tests {
                 ..test_fs::activity(path, Kind::Write, Phase::Succeeded)
             })
             .collect();
-        for followed in [Followed::Target(target), Followed::Activity(writes)] {
+        for followed in [
+            test_fs::shows("ses_a", test_fs::ROOT),
+            Followed::Activity(writes),
+        ] {
             flow_for_event(
                 &mut app,
                 AppEvent::Followed(followed),

@@ -242,7 +242,7 @@ filter line, then one row per place to jump to. Two keys open it:
 - `zi` lists recent folders, with `~` for your home folder.
 - `go` lists the files the agent's edits wrote
   [outside the project](config.md#edits-outside-the-project), newest first, by their
-  absolute paths.
+  absolute paths with symlinks resolved.
 
 The filter line always has the keys:
 

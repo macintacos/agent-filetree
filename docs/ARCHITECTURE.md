@@ -414,10 +414,10 @@ in turn. While the feed holds the keys, `Keymap::press_in_feed` matches the acti
 `src/app/help.rs` holds the `?` palette's state and runs the picked entry through the
 dispatch a key press takes, except `quit`, which always quits. `src/ui/help.rs` builds its
 rows from the keymap's bindings, and `src/ui/palette.rs` draws them, as it draws the `g/`
-and `zi` palettes' rows. `src/app/palette.rs` holds the keys the palettes share: moving in
-all three, and returning to the filter line and closing from the results in `?` and `g/`.
-Before each redraw, the event loop submits the tree's new scan requests, so folders a key
-or event expands get their sizes and line counts.
+palette's and the jump picker's rows. `src/app/palette.rs` holds the keys the palettes
+share: moving in all three, and returning to the filter line and closing from the results
+in `?` and `g/`. Before each redraw, the event loop submits the tree's new scan requests,
+so folders a key or event expands get their sizes and line counts.
 
 Marks, copying and the mouse: `src/app/marks.rs` holds `Marks`, the marked absolute paths,
 which `App::marks()` exposes to the tree view and the footer. `App::picked_paths()` gives
@@ -586,7 +586,7 @@ from a non-empty `--pane` and an `OwnBlock`, and nothing is sent without one. `P
 
 Recent folders: `zi` opens the jump picker and queues a `recent::RecentJob::Rank` for the
 library's `recent` worker (`src/recent.rs`). `app/jump.rs` holds the picker's palette and
-filters its folders, and `ui/jump.rs` builds its rows. The worker runs
+filters its places, and `ui/jump.rs` builds its rows. The worker runs
 `zoxide query --list --exclude <root>` and, when zoxide lists none, ranks the root
 history, the file `roots` under the state folder (`recent::history_file`), then sends up
 to 10 folders back as `AppEvent::Ranked`. `main.rs` records the startup root, and a pick
@@ -594,39 +594,43 @@ queues `RecentJob::Record`, which rewrites the file through a rename. Every root
 goes through `App::re_root` in `app/navigate.rs`, which `-` and the picker share and
 `app/follow.rs` calls on a session switch.
 
-The picker's `Source` says what it offers. Under `go` it is `OutsideFiles`: the picker
-opens already filled from `app/outside.rs`'s record, with no job for the worker. The list
-is a copy, so a write that lands while the picker is open doesn't move its rows. A pick
-re-roots at the file's folder with the cursor on the file, because the tree can't reveal a
-path outside its root. The root history doesn't record the pick.
+The picker's `Offer` holds what it lists: `Ranking` until the worker answers `zi`, then
+`RecentFolders`. Under `go` it is `OutsideFiles`: the picker opens already filled from
+`app/outside.rs`'s record, with no job for the worker. The list is a copy, so a write that
+lands while the picker is open doesn't move its rows. A pick re-roots at the file's folder
+with the cursor on the file, because the tree can't reveal a path outside its root. The
+root history doesn't record the pick.
 
 Activity feed: `ui/feed.rs` draws a title rule, then one line per call, newest at the
 bottom, each with the age of its start, its gutter, kind glyph, verb, target, the reason a
 call was denied or failed, and its subagent's label on that subagent's first line on
 screen; the target and its `+N` count skip the tree's root and its ancestors.
-`ui/lanes.rs` gives each subagent's rail one of the gutter's lanes, worked out from the
-whole feed each frame. Every drawn string is stripped of control characters. The rule
-counts the subagents in the feed and their calls; one is active while it has a call in
-progress or one under 60 s old. `feed::last_git_call` words the newest git or gh call for
-the branch row: its outcome or git action, else `ran`, in the feed's outcome style.
-`app/feed.rs` holds the feed's runtime state, its keys and its `[feed]` config section:
-the feed can be shown, hidden, resized, and given the keys with `enter_feed` (`<C-w>j`).
-While it holds the keys it is the active region, and a key reveals the selected line's
-first path other than the root and its ancestors; the feed hands the keys back when the
-shown family changes. `App::fold_activity` keeps the feed's cursor on the same call when a
-full feed drops its oldest lines, or on the oldest line left once that call's own line
-drops.
+`ui/lanes.rs` gives each subagent's rail one of the gutter's lanes, worked out each frame
+from every line the feed shows, on screen or not. Every drawn string is stripped of
+control characters. The rule counts the subagents in those lines and their calls; one is
+active while it has a call in progress or one under 60 s old. `feed::last_git_call` words
+the newest git or gh call for the branch row: its outcome or git action, else `ran`, in
+the feed's outcome style. `app/feed.rs` holds the feed's runtime state, its keys and its
+`[feed]` config section: the feed can be shown, hidden, resized, and given the keys with
+`enter_feed` (`<C-w>j`). While it holds the keys it is the active region, and a key
+reveals the selected line's first path other than the root and its ancestors; the feed
+hands the keys back when the shown family changes. `App::keep_feed_cursor` keeps the
+feed's cursor on the same call when a full feed drops its oldest lines or `O` hides or
+shows lines. When that call's own line is hidden, the cursor goes to the nearest shown
+line before it; when there is none, or the call's line dropped, to the oldest line shown.
 
 Outside edits: `app/outside.rs` records, per session family, each path an edit tool named
-outside the family's project, and when an edit last wrote it. The project is the git
-worktree holding the session's directory, or that directory outside git, fixed when the
-companion first follows the family. Paths are compared as realpaths. `App::fold_activity`
-fills the record from every batch, and the footer's count and `go`'s list read the files
-an edit wrote. The record is apart from the feed because the feed drops its oldest lines,
-and apart from the core's `Store` because the core doesn't know a session's project.
-`OutsideFilter`, in the same file, decides which feed lines get the outside glyph and
-which `O` hides. The feed's cursor in `app/feed.rs` and `ui/feed.rs`'s `FeedView` share
-it, so the cursor always indexes the lines on screen.
+outside the family's project, as the call spelled it, and the realpath of each file an
+edit wrote there, with when one last did. The project is the git worktree holding the
+session's directory, or that directory outside git, fixed when the companion first follows
+the family. A path's `..`s are folded, then its symlinks resolved, before it is compared
+with the project. `App::fold_activity` fills the record from every batch. The footer's
+count and `go`'s list read the realpaths, so a file spelled two ways counts once, and the
+feed's lines are matched by the spelled paths. The record is apart from the feed because
+the feed drops its oldest lines, and apart from the core's `Store` because the core
+doesn't know a session's project. `OutsideFilter`, in the same file, decides which feed
+lines get the outside glyph and which `O` hides. The feed's cursor in `app/feed.rs` and
+`ui/feed.rs`'s `FeedView` share it, so the cursor always indexes the lines on screen.
 
 Inspect: a mode of the feed, `Mode::Inspecting` in `app/feed.rs`, so whatever hides or
 leaves the feed closes it; any other session switch closes it in `follow.rs`'s `show`.

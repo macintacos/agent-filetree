@@ -32,7 +32,7 @@ pub use git::RepoView;
 pub use grep::Grep;
 pub use help::{Entry, Help};
 pub use inspect::{DiffBody, InspectDiff};
-pub use jump::{Jump, Source};
+pub use jump::{Jump, Offer};
 pub use marks::{MAX_MARKS, Marks};
 pub use mouse::flow_for_mouse;
 pub use outside::OutsideFilter;
@@ -275,7 +275,7 @@ impl App {
         self.help.is_some()
     }
 
-    /// Whether the `?`, `g/` or `zi` palette is open.
+    /// Whether the `?` palette, the `g/` palette or the jump picker is open.
     pub fn is_palette_open(&self) -> bool {
         self.is_help_open() || self.grep.is_active() || self.jump.is_some()
     }

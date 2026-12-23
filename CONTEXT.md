@@ -167,8 +167,8 @@ changes. _Avoid_: Open folder, visible folder, watched folder
 cleared; yank copies the marked paths, and guards, the context send and the prompt paste
 act on them. _Avoid_: Selection, bookmark
 
-**Recent folder**: A folder the `zi` palette offers to root the tree at, ranked by zoxide
-when it is installed, otherwise by the root history. _Avoid_: Bookmark
+**Recent folder**: A folder the jump picker offers under `zi` to root the tree at, ranked
+by zoxide when it is installed, otherwise by the root history. _Avoid_: Bookmark
 
 **Root history**: The companion's own file of the roots it showed, most recent first,
 which ranks recent folders when zoxide lists none. _Avoid_: Record, recents

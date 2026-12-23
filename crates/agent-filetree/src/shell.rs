@@ -185,7 +185,8 @@ fn proven_by_exit(segments: &[Segment]) -> Vec<bool> {
 }
 
 /// `path` with `.` and `..` folded lexically, as the shell's own `cd` folds them.
-pub(crate) fn normalize(path: &Path) -> PathBuf {
+#[must_use]
+pub fn normalize(path: &Path) -> PathBuf {
     let mut folded = PathBuf::new();
     for component in path.components() {
         match component {

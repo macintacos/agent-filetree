@@ -99,11 +99,12 @@ The gutter, worked out in `ui/lanes.rs`, gives each subagent a muted rail: `╭`
 first line, `├` on each later one, `│` on the lines between that are not its own, and `╰`
 on the line after its last. While the subagent looks active, by the title rule's 60-second
 guess, its rail runs on to the newest line instead. Each lane is two cells wide, and the
-gutter has as many as the whole feed uses, up to three. A finished lane frees for the next
-subagent, and a fourth subagent at once shares the third lane. A subagent's label, its
-type or `subagent`, shows once, muted, at the right of its first line on screen; a narrow
-pane cuts it short, and one under about 30 columns leaves it out. A denied or failed
-call's reason comes first, and the label takes only the room it leaves.
+gutter has as many as the lines the feed shows use, on screen or not, up to three. A
+finished lane frees for the next subagent, and a fourth subagent at once shares the third
+lane. A subagent's label, its type or `subagent`, shows once, muted, at the right of its
+first line on screen; a narrow pane cuts it short, and one under about 30 columns leaves
+it out. A denied or failed call's reason comes first, and the label takes only the room it
+leaves.
 
 ## Inspect
 
@@ -175,11 +176,11 @@ query. One notice at a time takes the line after the last hit, and always keeps 
 `invalid regex` or the tool's error in red, or the pending glyph and `searching`,
 `no matches` or `only the first 200 hits are shown`, muted.
 
-`ui/jump.rs` builds the `zi` palette's rows, one per recent folder: the folder glyph, the
-parent path muted, and the folder's name in the folder colour. A path too long for its row
-is cut from the left, so the name stays. The filter line starts with `zi` and a space, and
-its right end reads `recent folders`, muted. With no row to show, a muted notice reads
-`ranking…`, `no recent folders` or `no matches`.
+`ui/jump.rs` builds the jump picker's rows, under `zi` one per recent folder: the folder
+glyph, the parent path muted, and the folder's name in the folder colour. A path too long
+for its row is cut from the left, so the name stays. The filter line starts with `zi` and
+a space, and its right end reads `recent folders`, muted. With no row to show, a muted
+notice reads `ranking…`, `no recent folders` or `no matches`.
 
 Under `go` the same rows list the files edited outside the project: the file-type icon,
 the parent path and the file's name. The parent path is muted, and the icon and name take

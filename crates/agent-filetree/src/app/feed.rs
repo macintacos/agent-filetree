@@ -1,5 +1,5 @@
-//! Showing, hiding and resizing the activity feed, handing it the keys, inspecting a line's
-//! call, and revealing its first file or folder in the tree.
+//! Showing, hiding and resizing the activity feed, handing it the keys, hiding its outside edits,
+//! inspecting a line's call, and revealing its first file or folder in the tree.
 
 use std::num::{NonZeroU16, NonZeroUsize};
 
@@ -93,7 +93,8 @@ enum Mode {
     Inspecting,
 }
 
-/// Whether the feed shows and holds the keys, its rows, title rule included, and its cursor.
+/// Whether the feed shows and holds the keys, its rows, title rule included, its cursor, and
+/// whether outside edits are hidden.
 #[derive(Debug)]
 pub(super) struct FeedState {
     mode: Mode,
@@ -219,7 +220,7 @@ impl App {
             .filter(move |line| outside.shows(line))
     }
 
-    /// The line under the feed's cursor; `None` when the shown family has none.
+    /// The line under the feed's cursor; `None` when the feed shows none.
     fn feed_line(&self) -> Option<&FeedLine> {
         self.feed_lines().nth(self.feed_cursor())
     }

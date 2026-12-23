@@ -10,7 +10,7 @@ draws:
 - the tree, its rows and their badges
 - the activity feed, and inspect, the view of one of its calls
 - the file preview
-- the `?`, `g/` and `zi` palettes, and the name search's prompt
+- the `?` and `g/` palettes, the jump picker, and the name search's prompt
 - the title row and its toggles, the branch row and the footer
 
 [`CONTEXT.md`](../CONTEXT.md) defines the domain terms these files use, such as activity,

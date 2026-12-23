@@ -29,39 +29,34 @@ const JUMP_OUTSIDE: Action = Action {
 pub(super) const ACTIONS: &[&Action] = &[&JUMP, &JUMP_OUTSIDE];
 
 /// What the open picker offers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Source {
-    RecentFolders,
-    OutsideFiles,
+#[derive(Debug, PartialEq, Eq)]
+pub enum Offer {
+    /// Recent folders, still being ranked.
+    Ranking,
+    RecentFolders(Vec<Place>),
+    OutsideFiles(Vec<Place>),
 }
 
-/// The open picker: its places (`None` while ranking), its filter line, which always has focus,
-/// and the view over the places that match it.
+/// The open picker: what it offers, its filter line, which always has focus, and the view over
+/// the places that match it.
 #[derive(Debug)]
 pub struct Jump {
-    source: Source,
-    places: Option<Vec<Place>>,
+    offer: Offer,
     filter: Prompt,
     view: View,
 }
 
 impl Jump {
-    fn new(source: Source, places: Option<Vec<Place>>) -> Self {
+    fn new(offer: Offer) -> Self {
         Self {
-            source,
-            places,
+            offer,
             filter: empty_filter(),
             view: View::new(),
         }
     }
 
-    pub fn source(&self) -> Source {
-        self.source
-    }
-
-    /// Every place, before the filter, or `None` while recent folders are being ranked.
-    pub fn places(&self) -> Option<&[Place]> {
-        self.places.as_deref()
+    pub fn offer(&self) -> &Offer {
+        &self.offer
     }
 
     pub fn filter(&self) -> &Prompt {
@@ -80,9 +75,13 @@ impl Jump {
     /// The places whose label the filter finds, in the order the cursor indexes them; none
     /// while recent folders are being ranked.
     pub fn matching(&self) -> impl Iterator<Item = &Place> {
-        self.places
+        let places: &[Place] = match &self.offer {
+            Offer::Ranking => &[],
+            Offer::RecentFolders(places) | Offer::OutsideFiles(places) => places,
+        };
+
+        places
             .iter()
-            .flatten()
             .filter(|place| self.filter.query().admits(&place.label))
     }
 
@@ -139,12 +138,12 @@ impl App {
 /// the files written outside so far.
 pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
     if action == &JUMP {
-        app.jump = Some(Jump::new(Source::RecentFolders, None));
+        app.jump = Some(Jump::new(Offer::Ranking));
         app.recent_jobs.push(RecentJob::Rank {
             root: app.root().to_path_buf(),
         });
     } else if action == &JUMP_OUTSIDE {
-        app.jump = Some(Jump::new(Source::OutsideFiles, Some(app.outside_places())));
+        app.jump = Some(Jump::new(Offer::OutsideFiles(app.outside_places())));
     } else {
         return None;
     }
@@ -172,11 +171,12 @@ pub(super) fn type_key(app: &mut App, key: &KeyEvent, fs: &impl Fs) -> Flow {
                 return Flow::Continue;
             };
             let path = place.path.clone();
-            let source = jump.source;
+            let is_file = matches!(jump.offer, Offer::OutsideFiles(_));
             app.jump = None;
-            match source {
-                Source::RecentFolders => pick_folder(app, path, fs),
-                Source::OutsideFiles => pick_file(app, &path, fs),
+            if is_file {
+                pick_file(app, &path, fs);
+            } else {
+                pick_folder(app, path, fs);
             }
             return Flow::Redraw;
         }
@@ -219,11 +219,11 @@ pub(super) fn ranked(app: &mut App, ranking: Ranking) -> Flow {
     let Some(jump) = &mut app.jump else {
         return Flow::Continue;
     };
-    if !root_matches || jump.places.is_some() {
+    if !root_matches || jump.offer != Offer::Ranking {
         return Flow::Continue;
     }
 
-    jump.places = Some(ranking.folders);
+    jump.offer = Offer::RecentFolders(ranking.folders);
 
     Flow::Redraw
 }
@@ -270,7 +270,7 @@ mod tests {
         let flow = feed(&mut app, "zi", &test_fs::fixture_fs());
 
         assert_eq!(flow, Flow::Redraw);
-        assert!(app.jump().unwrap().places().is_none());
+        assert_eq!(app.jump().unwrap().offer(), &Offer::Ranking);
         assert_eq!(
             app.take_recent_jobs(),
             [RecentJob::Rank {
@@ -287,8 +287,8 @@ mod tests {
         rank(&mut app, &[CRATES, OTHER]);
 
         assert_eq!(
-            app.jump().unwrap().places().unwrap(),
-            [place(CRATES), place(OTHER)]
+            app.jump().unwrap().offer(),
+            &Offer::RecentFolders(vec![place(CRATES), place(OTHER)])
         );
     }
 
@@ -309,7 +309,7 @@ mod tests {
 
         rank_for(&mut app, Path::new(CRATES), &[OTHER]);
 
-        assert!(app.jump().unwrap().places().is_none());
+        assert_eq!(app.jump().unwrap().offer(), &Offer::Ranking);
     }
 
     #[test]
@@ -323,7 +323,10 @@ mod tests {
         rank(&mut app, &[OTHER]);
 
         let jump = app.jump().unwrap();
-        assert_eq!(jump.places().unwrap(), [place(CRATES), place(OTHER)]);
+        assert_eq!(
+            jump.offer(),
+            &Offer::RecentFolders(vec![place(CRATES), place(OTHER)])
+        );
         assert_eq!(jump.cursor(), 1);
     }
 
@@ -534,10 +537,31 @@ mod tests {
 
         assert_eq!(flow, Flow::Redraw);
         assert_eq!(
-            app.jump().unwrap().places().unwrap(),
-            [place(DRAFT), place(NOTES)]
+            app.jump().unwrap().offer(),
+            &Offer::OutsideFiles(vec![place(DRAFT), place(NOTES)])
         );
         assert_eq!(app.take_recent_jobs(), []);
+    }
+
+    #[test]
+    fn an_outside_file_spelled_with_dots_lists_once_and_roots_at_its_real_folder() {
+        let real = "/work/outside.txt";
+        let climbing = format!("{ROOT}/../outside.txt");
+        let mut fs = test_fs::fixture_fs();
+        fs.links.insert(climbing.clone().into(), Some(real.into()));
+        let mut app = app_that_wrote(&[&climbing, real], &fs);
+
+        feed(&mut app, "go", &fs);
+        assert_eq!(
+            app.jump().unwrap().offer(),
+            &Offer::OutsideFiles(vec![place(real)])
+        );
+
+        feed(&mut app, "<CR>", &fs);
+        assert_eq!(app.root(), Path::new("/work"));
+
+        feed(&mut app, "-", &fs);
+        assert_eq!(app.root(), Path::new("/"));
     }
 
     #[test]
