@@ -312,9 +312,9 @@ selection, and a click on the empty space below the rows clears the marks.
 [The mouse](keys.md#the-mouse) lists what the other clicks, the feed's rule and the wheel
 do. The pointer on [the header](keys.md#the-header), the companion's top row, shows the
 tree's toggles there: a click on one runs its key's action, and resting the pointer on one
-shows what a click does and its key. The toggles also work while a search prompt or a
-palette is open, and a click leaves it open. To select text in the pane, hold Shift while
-dragging in most terminals, or Option in iTerm2.
+shows what a click does and its key. The toggles also work while the `/` prompt is open,
+and a click leaves it open. To select text in the pane, hold Shift while dragging in most
+terminals, or Option in iTerm2.
 
 `a` sends the marked paths, or else the cursor row's, to the focused session, OpenCode or
 Claude Code, as context the agent sees on its next turn, and `gc` removes it. For Claude

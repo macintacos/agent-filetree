@@ -297,7 +297,7 @@ pub(crate) mod tests {
     use super::Direction;
     use crate::app::shimmer::tests::{ended_edit_of, hear, read_of, started_edit_of, touch};
     use crate::app::tests::{app, app_with_tree, feed, relative_cursor_path};
-    use crate::app::{App, AppEvent, Notice, flow_for_event, flow_for_input, flow_for_mouse};
+    use crate::app::{self, App, AppEvent, Notice, flow_for_event, flow_for_input, flow_for_mouse};
     use crate::test_fs::{self, NOW_MS, ROOT};
 
     const SECOND: Duration = Duration::from_secs(1);
@@ -457,14 +457,28 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn help_hovering_and_a_folders_icon_leave_the_cursor_to_the_agent() {
+    fn ways_to_look_leave_the_cursor_to_the_agent() {
         type Act = fn(&mut App);
-        let acts: [(&str, Act); 3] = [
+        let acts: [(&str, Act); 7] = [
             ("help", |app| press(app, "?<Esc>")),
             ("hovering", |app| {
                 mouse(app, MouseEventKind::Moved, (20, 1), 0);
             }),
             ("an icon", |app| click(app, (0, 1), 0)),
+            ("opening the activity", |app| press(app, "A")),
+            ("resizing the activity", |app| press(app, "A<C-w>+<C-w>-")),
+            ("the corner", |app| {
+                app.place_target(Rect::new(39, 20, 1, 1), app::Target::Corner);
+                click(app, (39, 20), 0);
+                assert!(app.is_feed_shown());
+            }),
+            ("the activity's rule", |app| {
+                press(app, "A");
+                app.set_feed_area(Rect::new(0, 12, 40, 8));
+                mouse(app, MouseEventKind::Down(MouseButton::Left), (5, 12), 0);
+                mouse(app, MouseEventKind::Drag(MouseButton::Left), (5, 10), 0);
+                mouse(app, MouseEventKind::Up(MouseButton::Left), (5, 10), 0);
+            }),
         ];
 
         for (name, act) in acts {

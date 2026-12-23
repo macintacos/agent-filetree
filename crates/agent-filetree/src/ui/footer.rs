@@ -221,6 +221,7 @@ fn paths(n: usize) -> String {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+    use std::time::Duration;
 
     use agent_filetree::follow::Followed;
     use agent_filetree::guards::{Change, GuardError, Guards};
@@ -228,6 +229,7 @@ mod tests {
     use agent_filetree::pane_paste::PasteError;
     use agent_filetree::theme::Ink;
     use agent_filetree_core::{Activity, GuardPath, Kind, Phase};
+    use crossterm::event::MouseEventKind;
     use ratatui::style::Color;
 
     use super::{Said, say};
@@ -235,7 +237,7 @@ mod tests {
     use crate::app::{App, AppEvent, Flow, Notice, flow_for_event};
     use crate::test_fs;
     use crate::ui::tests::{
-        app_with_config, press, render_sized, row_text, typed, van_helsing_shades,
+        app_with_config, mouse_at, press, render_sized, row_text, typed, van_helsing_shades,
     };
 
     fn footer(app: &mut App, width: u16) -> String {
@@ -327,6 +329,20 @@ mod tests {
         assert_eq!(click_at(&mut app, (0, 11), 0), Flow::Redraw);
 
         assert!(app.is_help_open());
+    }
+
+    #[test]
+    fn the_help_key_stays_lit_as_long_as_the_pointer_rests_on_it() {
+        let mut app = typed("");
+        footer(&mut app, 34);
+        mouse_at(&mut app, MouseEventKind::Moved, 0, 11);
+        assert!(app.lit_key().is_some());
+
+        let later = test_fs::now() + Duration::from_secs(60);
+        assert_eq!(app.next_wake(later), None);
+        app.advance(later, &test_fs::fixture_fs());
+
+        assert!(app.lit_key().is_some());
     }
 
     #[test]

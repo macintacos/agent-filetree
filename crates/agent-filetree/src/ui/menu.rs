@@ -103,6 +103,8 @@ fn place(within: Rect, row: u16, len: u16) -> Rect {
 
 #[cfg(test)]
 mod tests {
+    use agent_filetree::launch::Os;
+
     use super::*;
     use crate::test_fs;
     use crate::ui::tests::{app_with_config, press, render_sized};
@@ -125,6 +127,7 @@ mod tests {
     #[test]
     fn the_menu_lies_over_the_rows_under_its_row() {
         let mut app = app_with_config(test_fs::fixture(), "");
+        app.set_os(Os::MacOs);
         press(&mut app, "3jm");
 
         insta::assert_snapshot!(render_sized(&mut app, 34, 24).backend());
@@ -134,6 +137,7 @@ mod tests {
     fn a_menu_too_tall_for_the_pane_points_at_the_items_it_hides() {
         let screen = |keys| {
             let mut app = app_with_config(test_fs::fixture(), "");
+            app.set_os(Os::MacOs);
             press(&mut app, &format!("Gm{keys}"));
             render_sized(&mut app, 28, 8).backend().to_string()
         };
