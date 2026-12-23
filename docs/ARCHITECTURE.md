@@ -374,10 +374,10 @@ the variant in `flow_for_event`; a producer that fails ends the loop with an err
 input thread is the exception: it can't be joined, so it sends to the channel directly.
 The log goes to `${XDG_STATE_HOME:-~/.local/state}/agent-filetree/logs/`.
 
-`Previewer`, `Searcher`, `Grepper`, `GitReader`, `Recent` and `Paster`, described below,
-each own a `Worker` (`src/worker.rs`), one background thread and its job queue. Dropping
-one cancels its token, closes the queue and joins the thread: the first three stop their
-running job, and the other three ignore the token and finish what is queued.
+`Previewer`, `Searcher`, `Grepper`, `GitReader`, `Recent`, `Paster` and `rex::Link`,
+described below, each own a `Worker` (`src/worker.rs`), one background thread and its job
+queue. Dropping one cancels its token, closes the queue and joins the thread: the first
+three stop their running job, and the others ignore the token and finish what is queued.
 
 With `--pane`, `focus::follow_pane` (`src/focus.rs`) reads the pane's Focus from the
 reporter's socket, reconnecting every 300 ms, and between connections falls back to the
@@ -754,6 +754,20 @@ in order. A failure comes back as `AppEvent::PasteFailed` for the footer. `rex s
 without `-b` falls back to another pane, so the pane is a type, `AgentPane`, built only
 from a non-empty `--pane` and an `OwnBlock`, and nothing is sent without one. `Paster` and
 `Launcher::focus` both run rex through `rex::run`, which waits and returns why it failed.
+
+Rex: `rex::Link` (`src/rex/link.rs`) is one thread that runs `rex` for the companion's own
+pane, so the loop never waits on it. `App` queues each `rex::Request`, `Workers::submit`
+hands them over, and what Rex answers comes back as `AppEvent::Rex`. `Request::Locate`
+reads `session.view`, which `src/rex/place.rs` turns into the pane's `Place`: its window,
+its share of the window's width, whether it is zoomed and whether it has the focus. The
+loop asks once at start, after focus reporting is on, so a companion opened beside the
+agent draws out of focus at once; a focus change the terminal reports outranks the answer.
+Zooming goes by window, because `rex zoom -b` also focuses the pane and shows its window.
+`Unzoom` first checks that the companion's pane is the one zoomed. `Float` wraps its
+program in a shell that focuses the companion's pane once the program is done, because Rex
+picks the next pane by its place in the layout. While a look is open, the thread reads the
+agent's `program_status` every second (`STATUS_POLL`), and `src/rex/status.rs` picks the
+record to show.
 
 Recent folders: `zi` opens the jump picker and queues a `recent::RecentJob::Rank` for the
 library's `recent` worker (`src/recent.rs`). `app/jump.rs` holds the picker's palette and
