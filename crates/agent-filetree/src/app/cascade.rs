@@ -7,16 +7,16 @@ use std::time::{Duration, SystemTime};
 use agent_filetree::theme;
 use agent_filetree_core::{Badge, Touch};
 
-use super::shimmer::ripple_of;
+use super::shimmer::shimmer_of;
 use super::{App, ShownTouches};
 
-/// For each commit that still ripples, how long each row that was on screen when it landed waits
+/// For each commit that still shimmers, how long each row that was on screen when it landed waits
 /// for its light.
 #[derive(Debug, Default)]
 pub struct Cascades(HashMap<String, HashMap<PathBuf, Duration>>);
 
 impl Cascades {
-    /// How long the ripple of `call_id` waits on the row at `path`: not at all on a row that was
+    /// How long the shimmer of `call_id` waits on the row at `path`: not at all on a row that was
     /// off screen, which joins the pass under way.
     pub fn delay(&self, call_id: &str, path: &Path) -> Duration {
         let rows = self.0.get(call_id);
@@ -25,14 +25,15 @@ impl Cascades {
             .unwrap_or_default()
     }
 
-    /// Whether `touch` still ripples at `now` on the row its light reaches last, or has yet to
-    /// reach it.
-    pub(super) fn is_lit(&self, touch: &Touch, now: SystemTime) -> bool {
+    /// Whether `touch` still lights the row its light reaches last at `now`, or has yet to reach
+    /// it. An icon and name there take `width` cells at most.
+    pub(super) fn is_lit(&self, touch: &Touch, width: u16, now: SystemTime) -> bool {
         let rows = self.0.get(&touch.call_id).into_iter().flatten();
         let longest = rows.map(|(_, delay)| *delay).max().unwrap_or_default();
-        let ripple = ripple_of(touch, now, None);
 
-        ripple.after(longest).is_none_or(|ripple| ripple.is_lit())
+        shimmer_of(touch, now)
+            .after(longest)
+            .is_none_or(|shimmer| shimmer.is_lit(width))
     }
 }
 
@@ -48,10 +49,7 @@ impl App {
             self.cascades = Cascades::default();
             return;
         };
-        let lit: Vec<&Touch> = touches
-            .within(self.root())
-            .filter(|touch| self.cascades.is_lit(touch, now))
-            .collect();
+        let lit: Vec<&Touch> = self.lit_touches(&touches, now).collect();
 
         let landed: HashSet<&str> = lit
             .iter()
@@ -206,16 +204,16 @@ mod tests {
     }
 
     #[test]
-    fn the_frames_last_until_the_last_row_has_rippled() {
+    fn the_frames_last_until_the_last_row_is_at_rest() {
         let mut app = app();
         app.set_viewport(20);
         let files = ["README.md", "AGENTS.md"].map(|file| Path::new(ROOT).join(file));
         touch(&mut app, commit(files.to_vec()));
         app.advance(at(0), &test_fs::fixture_fs());
 
-        // One pass, and one to hand the name back.
-        assert!(app.is_animating(at(2_119)));
-        assert!(!app.is_animating(at(2_120)));
+        // 120 ms after the first, 1.28 s to cross 11 cells, and 0.45 s to settle.
+        assert!(app.is_animating(at(1_840)));
+        assert!(!app.is_animating(at(1_860)));
     }
 
     #[test]

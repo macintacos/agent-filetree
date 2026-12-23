@@ -272,7 +272,7 @@ fn draw_tree(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
             guards: app.guards(),
             flash: app.flashed(now),
             touches: app.shown_touches(),
-            ripples: app.is_shimmer_on(),
+            shimmers: app.is_shimmer_on(),
             cascades: app.cascades(),
             shades: app.shades(),
             cursor_ground: app.tree_cursor_ground(),
@@ -1042,7 +1042,7 @@ pub(crate) mod tests {
             .unwrap();
         assert!(
             row.iter()
-                .any(|cell| cell.fg == theme::ripple_color(Some(agent_filetree_core::Badge::Read)))
+                .any(|cell| cell.fg == theme::call_color(Some(agent_filetree_core::Badge::Read)))
         );
     }
 
@@ -1099,8 +1099,8 @@ pub(crate) mod tests {
     fn a_commits_light_crosses_each_name_120_ms_after_the_one_above() {
         let resting = look_after_commit("README.md", 10_000);
 
-        assert_eq!(look_after_commit("README.md", 119), resting);
-        for ms in [150, 500, 900] {
+        assert_eq!(look_after_commit("README.md", 300), resting);
+        for ms in [300, 600, 800] {
             let above = look_after_commit("AGENTS.md", ms);
             assert_ne!(above, resting, "{ms} ms");
             assert_eq!(look_after_commit("README.md", ms + 120), above, "{ms} ms");

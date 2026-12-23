@@ -1,6 +1,7 @@
 //! The file tree: one row per visible node, with its icon, its name, and what there is to say
 //! about it at the right end. In the tree a hue means the agent did it; everything else is grey.
 
+mod light;
 mod name;
 mod right_end;
 
@@ -26,8 +27,8 @@ use ratatui::text::Span;
 use ratatui::widgets::Widget;
 
 use crate::app::{
-    Cascades, ColumnChoice, FLASH, LineAt, Marks, RepoView, RowLines, ShownTouches, epoch_millis,
-    is_searched, ripple_of,
+    Cascades, ColumnChoice, LineAt, Marks, RepoView, RowLines, ShownTouches, epoch_millis,
+    is_searched,
 };
 use crate::ui::feed::elapsed;
 pub(super) use crate::ui::tree_view::name::ShownName;
@@ -39,8 +40,7 @@ use crate::ui::{ground, printable, saturate};
 /// near its name.
 const EDGE_MAX: u16 = 56;
 
-/// An icon and the blank after it.
-pub const ICON_WIDTH: u16 = 2;
+pub use agent_filetree::theme::ICON_WIDTH;
 
 /// The least room, in cells, a symlink's arrow and link text are worth drawing in.
 const LINK_MIN: u16 = 5;
@@ -93,8 +93,8 @@ pub struct TreeView<'a> {
     /// The shown family's touches by absolute path, less those of calls `[activity] kinds` hides;
     /// `None` while no family shows.
     pub touches: Option<ShownTouches<'a>>,
-    /// Whether a touched row ripples.
-    pub ripples: bool,
+    /// Whether a touched row shimmers, and a flash dies away. Without it nothing moves.
+    pub shimmers: bool,
     /// How long each row of a commit waits for its light.
     pub cascades: &'a Cascades,
     pub shades: Shades,
@@ -178,7 +178,6 @@ struct Subject<'a> {
     file: Option<FileBadge>,
     coverage: Coverage,
     denial: Option<Denial>,
-    lit: Option<Lit>,
 }
 
 /// Whether the user is on a row, and how.
@@ -197,13 +196,6 @@ enum Denial {
     Flashing(Duration),
     /// A guard denied it earlier in this turn.
     ThisTurn,
-}
-
-/// A row's ripple, and the badge the call behind it leaves.
-#[derive(Debug, Clone, Copy)]
-struct Lit {
-    ripple: theme::Ripple,
-    badge: Option<Badge>,
 }
 
 impl Subject<'_> {
@@ -301,16 +293,13 @@ impl<'a> TreeView<'a> {
             file: self.badges.and_then(|badges| badges.get(&path)).copied(),
             coverage,
             denial: None,
-            lit: None,
             path,
         };
         subject.denial = self.denial(&subject);
-        subject.lit = self.lit(&subject);
         subject
     }
 
-    /// Draws the lines down from the chevrons of the folders a row is in. What ripples along the
-    /// row colours the line of the folder that holds it, and no other. `guide` is the line of the
+    /// Draws the lines down from the chevrons of the folders a row is in. `guide` is the line of the
     /// cursor's folder, the only one to show where the rest could not be fainter.
     fn draw_lines(
         &self,
@@ -320,28 +309,25 @@ impl<'a> TreeView<'a> {
         area: Rect,
         buf: &mut Buffer,
     ) {
-        let has_lines = self.knows_colours() && !self.glyphs.line.is_empty();
-
         for folder in 0..subject.row.depth {
             let x = columns.indent.saturating_mul(saturate(folder));
             if x >= columns.facts_end {
                 break;
             }
-            let lit = subject
-                .lit
-                .as_ref()
-                .filter(|_| has_lines && folder + 1 == subject.row.depth);
-            let (glyph, colour) = if let Some(lit) = lit {
-                (self.glyphs.line, lit.ripple.colour)
-            } else if guide.is_some_and(|guide| guide.x == x) {
+            let (glyph, colour) = if guide.is_some_and(|guide| guide.x == x) {
                 (self.glyphs.guide, self.shades.ink(Ink::Faint))
-            } else if has_lines {
+            } else if self.has_lines() {
                 (self.glyphs.line, self.shades.ink(Ink::Line))
             } else {
                 continue;
             };
             buf[(area.x + x, area.y)].set_symbol(glyph).set_fg(colour);
         }
+    }
+
+    /// Whether every open folder has a line, not only the cursor's.
+    fn has_lines(&self) -> bool {
+        self.knows_colours() && !self.glyphs.line.is_empty()
     }
 
     fn draw_row(&self, subject: &Subject<'_>, columns: &Columns, area: Rect, buf: &mut Buffer) {
@@ -355,10 +341,11 @@ impl<'a> TreeView<'a> {
         };
 
         let name = printable(subject.node.name());
-        let name_style = self.name_style(subject);
-        let (icon, icon_color) = self.icon(subject);
         let end = RightEnd::fit(self.facts(subject), width(&name), room);
         let shown = ShownName::new(&name, room - end.width, self.glyphs.ellipsis);
+        let lights = self.lights(subject, ICON_WIDTH + shown.width());
+        let name_style = self.styled_name(subject, lights.hue(self.hue(subject)));
+        let (icon, icon_color) = self.icon(subject, lights.badge());
         if icon_x < columns.facts_end {
             put(icon_x, icon, Style::new().fg(icon_color));
         }
@@ -386,11 +373,6 @@ impl<'a> TreeView<'a> {
             put(cells.end.saturating_sub(width(&text)), &text, style);
         }
 
-        let icon_and_name = clamped(area, icon_x..name_end);
-        if let Some(lit) = &subject.lit {
-            draw_ripple(buf, icon_and_name, &lit.ripple);
-        }
-
         let matches: Vec<Rect> = self
             .matcher
             .filter(|_| is_searched(self.searched, &subject.path))
@@ -406,6 +388,8 @@ impl<'a> TreeView<'a> {
                 Style::new().add_modifier(Modifier::BOLD),
             );
         }
+
+        self.draw_lights(&lights, subject, columns, area, buf);
     }
 
     /// Lays the ground of a row whose icon is at `icon_x` under what it holds, and a lighter one
@@ -476,52 +460,28 @@ impl<'a> TreeView<'a> {
             .then_some(Denial::ThisTurn)
     }
 
-    /// What ripples along the row: a denial while it flashes, else the newest call that still
-    /// lights it, or that lights something inside it while it is a closed folder.
-    fn lit(&self, subject: &Subject<'_>) -> Option<Lit> {
-        if let Some(Denial::Flashing(age)) = subject.denial {
-            // Resting in its own colour, it has no third pass to outlast the flash.
-            let ripple = theme::Ripple {
-                colour: Color::Red,
-                age,
-                ran: FLASH,
-                rest: Some(Color::Red),
-            };
-            return Some(Lit {
-                ripple,
-                badge: None,
-            });
-        }
-
-        let rest = self.name_style(subject).fg.unwrap_or_default();
-        self.touches_on(subject)
-            .filter(|_| self.ripples)
-            .filter_map(|touch| {
-                let delay = self.cascades.delay(&touch.call_id, &subject.path);
-                let ripple = ripple_of(touch, self.now, Some(rest)).after(delay)?;
-                ripple.is_lit().then_some((touch, ripple))
-            })
-            .max_by_key(|(touch, _)| touch.at)
-            .map(|(touch, ripple)| Lit {
-                ripple,
-                badge: touch.badge,
-            })
-    }
-
     fn touches_on(&self, subject: &Subject<'_>) -> impl Iterator<Item = &Touch> {
         self.touches
             .iter()
             .flat_map(|touches| touches.on_row(subject.node, &subject.path))
     }
 
-    /// Lit in its badge's colour by a change of this turn, else grey.
-    fn name_style(&self, subject: &Subject<'_>) -> Style {
+    /// The colour a change of this turn gives the name.
+    fn hue(&self, subject: &Subject<'_>) -> Option<Color> {
         let changed_at = subject.file.and_then(|file| file.changed_at);
-        let hue = subject
+        subject
             .badge()
             .filter(|badge| matches!(badge, Badge::Edited | Badge::Created | Badge::Deleted))
             .filter(|_| changed_at.is_some_and(|at| self.is_this_turn(at)))
-            .map(theme::badge_color);
+            .map(theme::badge_color)
+    }
+
+    fn name_style(&self, subject: &Subject<'_>) -> Style {
+        self.styled_name(subject, self.hue(subject))
+    }
+
+    /// The name in `hue`, else grey.
+    fn styled_name(&self, subject: &Subject<'_>, hue: Option<Color>) -> Style {
         let is_ignored = subject.row.dimmed && !subject.row.ghost;
         let grey = if subject.stands_out() {
             Color::Reset
@@ -541,23 +501,18 @@ impl<'a> TreeView<'a> {
         }
     }
 
-    /// A folder's chevron; on a file, the badge of the call that lights it, else its own, else
-    /// its type.
-    fn icon(&self, subject: &Subject<'_>) -> (&'static str, Color) {
-        let lit = subject.lit.as_ref();
-        let badge = lit.and_then(|lit| lit.badge).or(subject.badge());
+    /// A folder's chevron; on a file, `lit`, the badge of the call whose light is on it, else its
+    /// own, else its type.
+    fn icon(&self, subject: &Subject<'_>, lit: Option<Badge>) -> (&'static str, Color) {
         if subject.is_folder() {
             let chevron = if subject.node.is_expanded() {
                 self.glyphs.chevron_open
             } else {
                 self.glyphs.chevron_closed
             };
-            let colour = match (lit, badge) {
-                (Some(lit), _) => lit.ripple.colour,
-                (None, Some(badge)) => self.badge_ink(badge),
-                (None, None) => self.shades.ink(Ink::Quiet),
-            };
-            return (chevron, colour);
+            let badge = subject.badge();
+            let colour = badge.map(|badge| self.badge_ink(badge));
+            return (chevron, colour.unwrap_or(self.shades.ink(Ink::Quiet)));
         }
         if matches!(subject.denial, Some(Denial::Flashing(_))) {
             let glyph = if subject.coverage == Coverage::Unguarded {
@@ -565,10 +520,10 @@ impl<'a> TreeView<'a> {
             } else {
                 self.glyphs.lock
             };
-            return (glyph, Color::Red);
+            return (glyph, self.shades.ink(Ink::Faint));
         }
 
-        match badge {
+        match lit.or(subject.badge()) {
             _ if subject.is_peeked => {
                 let name = self.name_style(subject).fg.unwrap_or_default();
                 (self.glyphs.chevron_open, name)
@@ -829,16 +784,6 @@ fn clamped(area: Rect, cells: Range<u16>) -> Rect {
     Rect::new(area.x + start, area.y, end.saturating_sub(start), 1)
 }
 
-/// Styles each cell of a row's icon, the blank after it, and its name as `ripple` lights it,
-/// leaving the cells it does not light.
-fn draw_ripple(buf: &mut Buffer, icon_and_name: Rect, ripple: &theme::Ripple) {
-    for cell in 0..icon_and_name.width {
-        if let Some(style) = ripple.cell(cell, icon_and_name.width, ICON_WIDTH) {
-            buf[(icon_and_name.x + cell, icon_and_name.y)].set_style(style);
-        }
-    }
-}
-
 /// `+added −deleted`, each side left out when zero.
 pub(super) fn counts_text(counts: LineCounts, glyphs: &Glyphs) -> String {
     let LineCounts { added, deleted } = counts;
@@ -921,7 +866,7 @@ fn is_instruction_file(tree: &Tree, id: NodeId) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
+    use std::collections::{HashMap, VecDeque};
     use std::time::Instant;
 
     use agent_filetree::git_status::{Branch, Head};
@@ -929,7 +874,7 @@ mod tests {
     use agent_filetree::search::Syntax;
     use agent_filetree::theme::{GlyphSet, TerminalColours};
     use agent_filetree::tree::{ScanDone, SortOrder};
-    use agent_filetree_core::{Activity, GuardPath, Kind as ActivityKind, Phase, Store};
+    use agent_filetree_core::{Activity, FeedLine, GuardPath, Kind as ActivityKind, Phase, Store};
     use agent_filetree_core::{GitAction, WriteKind};
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     use ratatui::buffer::Cell;
@@ -1000,6 +945,7 @@ mod tests {
         badges: BTreeMap<PathBuf, FileBadge>,
         denied: BTreeSet<PathBuf>,
         touches: BTreeMap<PathBuf, Vec<Touch>>,
+        feed: VecDeque<FeedLine>,
         repo: RepoView,
         guards: Guards,
         marks: Marks,
@@ -1034,6 +980,7 @@ mod tests {
                 badges: BTreeMap::new(),
                 denied: BTreeSet::new(),
                 touches: BTreeMap::new(),
+                feed: VecDeque::new(),
                 repo: RepoView::new(branch, HashMap::new()),
                 guards: Guards {
                     dir: ROOT.into(),
@@ -1112,7 +1059,9 @@ mod tests {
             for record in records {
                 store.apply(record);
             }
-            self.touches = store.family("ses_a").unwrap().touches.clone();
+            let family = store.family("ses_a").unwrap();
+            self.touches = family.touches.clone();
+            self.feed = family.feed.clone();
             self
         }
 
@@ -1149,9 +1098,10 @@ mod tests {
                 flash: Vec::new(),
                 touches: Some(ShownTouches {
                     rows: &self.touches,
+                    feed: &self.feed,
                     hidden_calls: HashSet::new(),
                 }),
-                ripples: true,
+                shimmers: true,
                 cascades: &self.cascades,
                 shades: Shades::default(),
                 cursor_ground: Ground::Band,
@@ -1709,14 +1659,14 @@ mod tests {
             let license = at("LICENSE");
 
             let drawn = scene.draw(34, |view| TreeView {
-                flash: vec![(license.as_path(), Duration::from_millis(990))],
+                flash: vec![(license.as_path(), Duration::from_millis(690))],
                 ..view
             });
 
             assert_eq!(drawn.text("LICENSE"), text);
-            for cell in drawn.part("LICENSE", text) {
-                assert_eq!((cell.fg, cell.modifier), (Color::Red, Modifier::BOLD));
-            }
+            let struck = Modifier::BOLD | Modifier::REVERSED;
+            assert_eq!(drawn.look("LICENSE", &text[..1]).0, Color::Red);
+            assert_eq!(drawn.look("LICENSE", "LICENSE"), (Color::Red, struck));
         }
     }
 
@@ -1726,7 +1676,7 @@ mod tests {
         let inside = at("docs/guide.md");
 
         let drawn = scene.draw(34, |view| TreeView {
-            flash: vec![(inside.as_path(), Duration::from_millis(1_500))],
+            flash: vec![(inside.as_path(), Duration::from_millis(300))],
             ..view
         });
 
@@ -1868,33 +1818,37 @@ mod tests {
     }
 
     #[test]
-    fn a_call_colours_the_line_beside_its_row_while_it_ripples() {
-        let scene = Scene::new()
-            .changed("src/auth/session.rs", Badge::Edited, THIS_TURN)
-            .after(&short_call(
-                "src/auth/session.rs",
-                ActivityKind::Write,
-                Phase::Succeeded,
-            ));
+    fn the_line_beside_a_row_takes_its_calls_colour_as_the_name_does() {
+        let scene = Scene::new().after(&short_call(
+            "src/auth/session.rs",
+            ActivityKind::Write,
+            Phase::Succeeded,
+        ));
         let shades = van_helsing_shades();
         let on = |ground, colour| shades.on(ground, colour).unwrap().fg.unwrap();
         let yellow = on(Ground::Plain, Color::Yellow);
         let [faint, line] = [Ink::Faint, Ink::Line].map(|ink| shades.ink(ink));
+        let beside = |ms| {
+            let drawn = scene.with_icons("LICENSE", ms, Ground::Band);
+            assert_eq!(drawn.lines("src/auth/mod.rs"), [line, line], "{ms}");
+            let lines = drawn.lines("src/auth/session.rs");
+            assert_eq!(lines[0], line, "{ms}");
+            lines[1]
+        };
 
-        let rippling = scene.with_icons("LICENSE", 550, Ground::Band);
-        assert_eq!(rippling.lines("src/auth/session.rs"), [line, yellow]);
-        assert_eq!(rippling.lines("src/auth/mod.rs"), [line, line]);
-        assert_eq!(rippling.lines("src/auth"), [line]);
+        // Arriving, there, settling and at rest.
+        assert_eq!(beside(0), line);
+        assert!(![line, yellow].contains(&beside(200)));
+        assert_eq!(beside(800), yellow);
+        assert!(![line, yellow].contains(&beside(1_600)));
+        assert_eq!(beside(2_000), line);
 
-        let under_the_cursor = scene.with_icons("src/auth/session.rs", 550, Ground::Band);
+        let under_the_cursor = scene.with_icons("src/auth/session.rs", 800, Ground::Band);
         assert_eq!(
             under_the_cursor.lines("src/auth/session.rs"),
             [line, Color::Yellow].map(|colour| on(Ground::Band, colour))
         );
         assert_eq!(under_the_cursor.lines("src/auth/mod.rs"), [line, faint]);
-
-        let at_rest = scene.with_icons("LICENSE", 2_000, Ground::Band);
-        assert_eq!(at_rest.lines("src/auth/session.rs"), [line, line]);
     }
 
     #[test]
@@ -2283,14 +2237,14 @@ mod tests {
                 columns: vec![ColumnChoice::Modified],
                 ..view
             });
-            let without_ripples = scene.draw(34, |view| TreeView {
+            let without_shimmers = scene.draw(34, |view| TreeView {
                 now: after_ms(ms),
                 columns: vec![ColumnChoice::Modified],
-                ripples: false,
+                shimmers: false,
                 ..view
             });
 
-            for drawn in [pointed_at, in_its_column, without_ripples] {
+            for drawn in [pointed_at, in_its_column, without_shimmers] {
                 assert!(
                     drawn.text(path).ends_with(&format!(" {said}")),
                     "{path} at {ms} ms"
@@ -2343,7 +2297,7 @@ mod tests {
     }
 
     #[test]
-    fn a_running_call_ripples_behind_the_badge_it_leaves() {
+    fn a_running_call_lights_its_row_behind_the_badge_it_leaves() {
         let started = |kind| started("LICENSE", kind);
         for (record, icon, colour) in [
             (started(ActivityKind::Read), "R", Color::Blue),
@@ -2371,117 +2325,297 @@ mod tests {
             let drawn = draw_after(&scene, 2_990);
 
             assert_eq!(drawn.text("LICENSE"), format!("{icon} LICENSE"));
-            let look = drawn.look("LICENSE", "LICEN");
-            assert_eq!(look, (colour, Modifier::BOLD), "{icon}");
+            for cell in drawn.part("LICENSE", "LICENSE") {
+                assert_eq!(cell.fg, colour, "{icon}");
+                assert!(cell.modifier.contains(Modifier::BOLD), "{icon}");
+            }
         }
     }
 
     #[test]
-    fn the_light_is_a_block_on_two_letters() {
+    fn without_colours_the_light_underlines_three_letters() {
         let scene = Scene::new().after(&[started("LICENSE", ActivityKind::Write)]);
+        let underlined = |ms| {
+            let drawn = draw_after(&scene, ms);
+            let cells = drawn.part("LICENSE", "E LICENSE");
+            let marks = cells
+                .iter()
+                .map(|cell| cell.modifier.contains(Modifier::UNDERLINED));
+            marks
+                .map(|is_marked| if is_marked { '_' } else { '.' })
+                .collect::<String>()
+        };
 
-        let drawn = draw_after(&scene, 550);
+        // The light's middle starts six cells to the left and moves 18 cells a second.
+        assert_eq!(underlined(300), ".........");
+        assert_eq!(underlined(400), ".._......");
+        assert_eq!(underlined(583), "...___...");
+        assert_eq!(underlined(750), "......___");
+    }
 
-        let cells = drawn.part("LICENSE", "E LICENSE");
-        let looks: Vec<_> = cells.iter().map(|cell| (cell.fg, cell.modifier)).collect();
-        let body = (Color::Yellow, Modifier::BOLD);
-        let light = (Color::LightYellow, Modifier::BOLD);
-        let block = (Color::Yellow, Modifier::BOLD | Modifier::REVERSED);
-        let ahead = (Color::Reset, Modifier::empty());
+    /// `after` drawn on Van Helsing's colours, `ms` after `NOW_MS`, the cursor out of the way.
+    fn lit_after(scene: &Scene, ms: u64) -> Drawn {
+        scene.draw(34, |view| TreeView {
+            now: after_ms(ms),
+            cursor: scene.index("target"),
+            shades: van_helsing_shades(),
+            ..view
+        })
+    }
+
+    /// The WCAG 2 contrast ratio of two colours.
+    fn contrast(one: Color, other: Color) -> f64 {
+        let luminance = |colour: Color| {
+            let Color::Rgb(red, green, blue) = colour else {
+                panic!("{colour:?} is not in red, green and blue");
+            };
+            let linear = [red, green, blue].map(|channel| {
+                let channel = f64::from(channel) / 255.0;
+                if channel <= 0.04045 {
+                    channel / 12.92
+                } else {
+                    ((channel + 0.055) / 1.055).powf(2.4)
+                }
+            });
+            0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+        };
+        let (one, other) = (luminance(one), luminance(other));
+        (one.max(other) + 0.05) / (one.min(other) + 0.05)
+    }
+
+    #[test]
+    fn every_letter_reads_in_every_frame_of_a_light() {
+        let or = |colour: Color, reset| {
+            if colour == Color::Reset {
+                reset
+            } else {
+                colour
+            }
+        };
+        let dark = (
+            van_helsing_shades(),
+            Color::Rgb(0xf8, 0xf8, 0xf2),
+            Color::Rgb(0x0b, 0x0d, 0x0f),
+        );
+        let light = (
+            alucard_shades(),
+            Color::Rgb(0x1f, 0x1f, 0x1f),
+            Color::Rgb(0xf7, 0xf5, 0xf2),
+        );
+        let created = |phase| Activity {
+            write_kind: Some(WriteKind::Created),
+            ..call("LICENSE", "LICENSE", NOW_MS, phase, ActivityKind::Write)
+        };
+        let deleted = Activity {
+            write_kind: Some(WriteKind::Deleted),
+            ..started("LICENSE", ActivityKind::Write)
+        };
+        let commit = Activity {
+            git_action: Some(GitAction::Commit),
+            ..started("LICENSE", ActivityKind::Git)
+        };
+        let newer = |at, phase| call("new", "LICENSE", at, phase, ActivityKind::Read);
+        let two_at_once = vec![
+            started("LICENSE", ActivityKind::Write),
+            newer(NOW_MS + 700, Phase::Started),
+            newer(NOW_MS + 900, Phase::Succeeded),
+        ];
+        let is_denied = [true, false];
+        let calls = [
+            short_call("LICENSE", ActivityKind::Read, Phase::Succeeded).to_vec(),
+            vec![started("LICENSE", ActivityKind::Write)],
+            vec![created(Phase::Started)],
+            vec![deleted],
+            vec![started("LICENSE", ActivityKind::Search)],
+            vec![commit],
+            two_at_once,
+        ];
+
+        let denied = at("LICENSE");
+        for (shades, text, background) in [dark, light] {
+            for records in &calls {
+                let scene = Scene::new().after(records);
+                let row = scene.index("LICENSE");
+                for (ground, is_denied) in [Ground::Plain, Ground::Hover, Ground::Band]
+                    .into_iter()
+                    .flat_map(|ground| is_denied.map(|is_denied| (ground, is_denied)))
+                {
+                    for ms in (0..2_600).step_by(33) {
+                        let is_flashing = is_denied && ms < 700;
+                        let drawn = scene.draw(34, |view| TreeView {
+                            now: after_ms(ms),
+                            hovered: (ground == Ground::Hover).then_some(row),
+                            cursor: if ground == Ground::Band { row } else { 0 },
+                            flash: is_flashing
+                                .then_some((denied.as_path(), Duration::from_millis(ms)))
+                                .into_iter()
+                                .collect(),
+                            shades,
+                            ..view
+                        });
+
+                        for cell in drawn.part("LICENSE", "LICENSE") {
+                            let ratio = contrast(or(cell.fg, text), or(cell.bg, background));
+                            assert!(
+                                ratio >= 4.5,
+                                "{ratio} at {ms} ms on {ground:?}, {records:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_light_lifts_the_ground_under_a_name_and_a_little_past_it() {
+        let resting = busy();
+        let records = ["src/main.rs", "docs/guide.md", "LICENSE"]
+            .map(|path| started(path, ActivityKind::Write));
+        let lit = busy().after(&records);
+
+        let mut has_glowed = false;
+        for ms in (0..3_000).step_by(33) {
+            let (lit, resting) = (lit_after(&lit, ms), lit_after(&resting, ms));
+            for (path, name_end) in [("src/main.rs", 10), ("docs", 6), ("LICENSE", 9)] {
+                let (lit, resting) = (lit.cells(path), resting.cells(path));
+                assert_eq!(
+                    lit[name_end + 2..],
+                    resting[name_end + 2..],
+                    "{path} at {ms}"
+                );
+                has_glowed |= lit[name_end - 1].bg != resting[name_end - 1].bg;
+            }
+        }
+        assert!(has_glowed);
+    }
+
+    #[test]
+    fn a_row_ends_as_it_rests_once_its_light_is_out() {
+        for (kind, phase) in [
+            (ActivityKind::Search, Phase::Succeeded),
+            (ActivityKind::Read, Phase::Succeeded),
+            (ActivityKind::Write, Phase::Failed),
+        ] {
+            let resting = || Scene::new().changed("LICENSE", Badge::Edited, THIS_TURN);
+            let scene = resting().after(&short_call("LICENSE", kind, phase));
+
+            let is_at_rest = |ms| {
+                lit_after(&scene, ms).cells("LICENSE") == lit_after(&resting(), ms).cells("LICENSE")
+            };
+
+            assert!(!is_at_rest(1_300), "{kind:?}");
+            assert!(is_at_rest(1_700), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn a_quick_change_colours_the_name_only_where_its_light_has_been() {
+        let edit = || short_call("LICENSE", ActivityKind::Write, Phase::Succeeded);
+        let edited = || Scene::new().changed("LICENSE", Badge::Edited, NOW_MS + 100);
+        let grey = van_helsing_shades().ink(Ink::Rest);
+        let yellow = Color::Rgb(0xff, 0xff, 0x80);
+        let last_letter = |scene: &Scene, ms| lit_after(scene, ms).cells("LICENSE")[8].fg;
+
+        let first = edited().after(&edit());
+        assert_eq!(last_letter(&first, 130), grey);
+        assert_eq!(last_letter(&first, 1_000), yellow);
+        assert_eq!(last_letter(&first, 3_000), yellow);
+
+        let mut records = vec![call(
+            "earlier",
+            "LICENSE",
+            THIS_TURN,
+            Phase::Succeeded,
+            ActivityKind::Write,
+        )];
+        records.extend(edit());
+        let second = edited().after(&records);
+        assert_eq!(last_letter(&second, 130), yellow);
+    }
+
+    #[test]
+    fn a_denied_call_is_dark_once_its_flash_is_over() {
+        let denied = Scene::new().after(&short_call("LICENSE", ActivityKind::Write, Phase::Denied));
+
+        let row = lit_after(&denied, 800);
+
         assert_eq!(
-            looks,
-            [body, body, body, light, block, block, light, body, ahead]
+            row.cells("LICENSE"),
+            lit_after(&Scene::new(), 800).cells("LICENSE")
         );
     }
 
     #[test]
-    fn the_lights_edge_reads_on_a_light_theme() {
-        let scene = Scene::new().after(&[started("LICENSE", ActivityKind::Write)]);
-        let shades = alucard_shades();
+    fn a_flash_holds_still_with_the_shimmer_off() {
+        let scene = Scene::new();
+        let denied = at("LICENSE");
+        let flashing = |ms, shimmers| {
+            scene.draw(34, |view| TreeView {
+                flash: vec![(denied.as_path(), Duration::from_millis(ms))],
+                shades: van_helsing_shades(),
+                shimmers,
+                ..view
+            })
+        };
 
-        let drawn = scene.draw(34, |view| TreeView {
-            now: after_ms(550),
-            cursor: scene.index("target"),
-            shades,
-            ..view
-        });
-
-        let edge = drawn.part("LICENSE", "E LICENSE")[3];
-        let bright = shades.on(Ground::Plain, Color::LightYellow).unwrap().fg;
-        assert_eq!(Some(edge.fg), bright);
-        assert_eq!(edge.bg, Color::Reset);
+        let (early, late) = (flashing(0, false), flashing(690, false));
+        assert_eq!(early.cells("LICENSE"), late.cells("LICENSE"));
+        assert_ne!(
+            flashing(100, true).cells("LICENSE"),
+            flashing(400, true).cells("LICENSE")
+        );
     }
 
     #[test]
-    fn a_ripple_hands_its_row_back_as_it_rests() {
-        let search = short_call("LICENSE", ActivityKind::Search, Phase::Succeeded);
-        let read = short_call("LICENSE", ActivityKind::Read, Phase::Succeeded);
-        let failed = short_call("LICENSE", ActivityKind::Write, Phase::Failed);
-        for (records, colour) in [
-            (search, theme::WORKING),
-            (read, Color::Blue),
-            (failed, theme::WORKING),
-        ] {
-            let resting = Scene::new().changed("LICENSE", Badge::Edited, THIS_TURN);
-            let at_rest = draw_after(&resting, 2_000).text("LICENSE");
-            let scene = Scene::new()
-                .changed("LICENSE", Badge::Edited, THIS_TURN)
-                .after(&records);
-
-            let hand_back = draw_after(&scene, 1_620);
-            let name = hand_back.part("LICENSE", "LICENSE");
-            assert_eq!([name[0].fg, name[6].fg], [Color::Yellow, colour]);
-
-            let rested = draw_after(&scene, 2_000);
-            assert_eq!(rested.text("LICENSE"), at_rest);
-            assert_eq!(
-                rested.look("LICENSE", "LICENSE"),
-                (Color::Yellow, Modifier::empty())
-            );
-        }
-    }
-
-    #[test]
-    fn a_row_ripples_for_its_newest_call() {
-        let search = [
-            call(
-                "new",
-                "LICENSE",
-                NOW_MS + 100,
-                Phase::Started,
-                ActivityKind::Search,
-            ),
-            call(
-                "new",
-                "LICENSE",
-                NOW_MS + 150,
-                Phase::Succeeded,
-                ActivityKind::Search,
-            ),
-        ];
-        let mut records = vec![started("LICENSE", ActivityKind::Write)];
-        records.extend(search);
-        let scene = Scene::new().after(&records);
+    fn a_row_shimmers_for_its_newest_call() {
+        let search = |at, phase| call("new", "LICENSE", at, phase, ActivityKind::Search);
+        let scene = Scene::new().after(&[
+            started("LICENSE", ActivityKind::Write),
+            search(NOW_MS + 100, Phase::Started),
+            search(NOW_MS + 150, Phase::Succeeded),
+        ]);
         let colours = |ms| {
             let drawn = draw_after(&scene, ms);
             let cells = drawn.part("LICENSE", "LICENSE");
             cells.iter().map(|cell| cell.fg).collect::<Vec<_>>()
         };
 
-        let both = colours(1_550);
-        assert!(
-            both.contains(&theme::WORKING) && !both.contains(&Color::Yellow),
-            "{both:?}"
-        );
-        let older = colours(2_550);
-        assert!(
-            older.contains(&Color::Yellow) && !older.contains(&theme::WORKING),
-            "{older:?}"
-        );
+        assert_eq!(colours(1_000), [theme::WORKING; 7]);
+        assert_eq!(colours(2_550), [Color::Yellow; 7]);
     }
 
     #[test]
-    fn a_closed_folder_ripples_for_a_call_inside_it() {
+    fn a_newer_calls_light_covers_an_older_ones_without_a_jump() {
+        let read = |at, phase| call("new", "LICENSE", at, phase, ActivityKind::Read);
+        let scene = Scene::new().after(&[
+            started("LICENSE", ActivityKind::Write),
+            // Its light reaches each cell just as the older one's middle does.
+            read(NOW_MS + 330, Phase::Started),
+            read(NOW_MS + 380, Phase::Succeeded),
+        ]);
+        let grounds = |ms| {
+            let drawn = lit_after(&scene, ms);
+            let cells = drawn.part("LICENSE", "LICENSE");
+            let ground = |cell: &&Cell| match cell.bg {
+                Color::Rgb(r, g, b) => [r, g, b],
+                _ => [0x0b, 0x0d, 0x0f],
+            };
+            cells.iter().map(ground).collect::<Vec<_>>()
+        };
+
+        let frames: Vec<_> = (0..4_000).step_by(33).map(grounds).collect();
+
+        for (at, pair) in frames.windows(2).enumerate() {
+            for (one, next) in pair[0].iter().zip(&pair[1]) {
+                let step = one.iter().zip(next).map(|(one, next)| one.abs_diff(*next));
+                assert!(step.max() < Some(40), "{one:?} to {next:?} in frame {at}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_closed_folder_shimmers_for_a_call_inside_it() {
         let scene = Scene::new().after(&[
             started("docs/guide.md", ActivityKind::Write),
             started("src/auth/session.rs", ActivityKind::Read),
@@ -2489,37 +2623,15 @@ mod tests {
 
         let drawn = draw_after(&scene, 2_990);
 
-        assert_eq!(drawn.cells("docs")[0].fg, Color::Yellow);
-        assert_eq!(drawn.look("docs", "do"), (Color::Yellow, Modifier::BOLD));
+        for cell in drawn.part("docs", "+ docs") {
+            assert_eq!(cell.fg, Color::Yellow);
+        }
         assert_eq!(drawn.look("src", "src"), (Color::Reset, Modifier::empty()));
         assert_eq!(
             drawn.look("src/auth", "auth"),
             (Color::Reset, Modifier::empty())
         );
         assert_eq!(drawn.colour("src/auth/session.rs", "session"), Color::Blue);
-    }
-
-    #[test]
-    fn a_ripple_leaves_the_right_end_alone() {
-        let records = ["src/main.rs", "docs/guide.md", "LICENSE"]
-            .map(|path| started(path, ActivityKind::Write));
-        let rippling = busy().after(&records);
-
-        for ms in [200, 550, 1_500, 2_500] {
-            let (lit, resting) = (draw_after(&rippling, ms), draw_after(&busy(), ms));
-            for path in ["src/main.rs", "docs", "LICENSE"] {
-                let name_end = busy()
-                    .draw(34, |view| view)
-                    .text(path)
-                    .find("  ")
-                    .unwrap_or(9);
-                assert_eq!(
-                    lit.cells(path)[name_end..],
-                    resting.cells(path)[name_end..],
-                    "{path} at {ms}ms"
-                );
-            }
-        }
     }
 
     #[test]

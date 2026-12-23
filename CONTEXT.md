@@ -98,8 +98,9 @@ recent
 grey, or its badge's colour. _Avoid_: Idle colour, base colour
 
 **Shimmer**: The transient animation on a row while activity on it is live, coloured by
-the badge its call leaves, or cyan for a call that leaves none, drawn as a ripple: a light
-crossing the row's icon and name once each pass. _Avoid_: Highlight, flash, glow
+the badge its call leaves, or cyan for a call that leaves none: a light that crosses the
+row's icon and name, pass after pass, and lifts the ground under them. A denied edit's row
+flashes instead, red and once. _Avoid_: Ripple, highlight, glow
 
 **Feed**: The list of the agent's recent tool calls, one line each, updated in place as
 each call finishes, at the bottom of the companion. _Avoid_: Log, history, timeline

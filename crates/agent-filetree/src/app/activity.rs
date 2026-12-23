@@ -1,12 +1,12 @@
 //! Which kinds of the agent's calls the feed and the tree show.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 use agent_filetree::config::Section;
 use agent_filetree::tree::{Kind as NodeKind, Node};
-use agent_filetree_core::{Badge, FeedLine, FileBadge, Kind, Touch};
+use agent_filetree_core::{Badge, FeedLine, FileBadge, Kind, Outcome, Touch};
 use serde::Deserialize;
 
 use super::App;
@@ -58,6 +58,8 @@ impl ActivitySection {
 pub struct ShownTouches<'a> {
     /// Every touch, by absolute path, those of hidden calls too.
     pub(crate) rows: &'a BTreeMap<PathBuf, Vec<Touch>>,
+    /// The newest calls, oldest first, hidden ones too.
+    pub(crate) feed: &'a VecDeque<FeedLine>,
     pub(crate) hidden_calls: HashSet<&'a str>,
 }
 
@@ -84,6 +86,29 @@ impl ShownTouches<'_> {
     pub(super) fn shows(&self, touch: &Touch) -> bool {
         !self.hidden_calls.contains(touch.call_id.as_str())
     }
+
+    /// Whether the call behind `touch` was denied, so its row flashes instead of shimmering.
+    pub fn is_denied(&self, touch: &Touch) -> bool {
+        self.feed
+            .iter()
+            .rfind(|line| line.call_id == touch.call_id)
+            .is_some_and(|line| matches!(line.outcome, Outcome::Denied { .. }))
+    }
+
+    /// Whether a call other than `touch`'s changed the file at `path` after `since`.
+    pub fn is_changed_by_another(&self, path: &Path, touch: &Touch, since: Option<u64>) -> bool {
+        self.feed
+            .iter()
+            .filter(|line| line.call_id != touch.call_id && line.outcome == Outcome::Succeeded)
+            .filter(|line| since.is_none_or(|since| line.at > since))
+            .filter(|line| {
+                matches!(
+                    line.badge,
+                    Some(Badge::Edited | Badge::Created | Badge::Deleted)
+                )
+            })
+            .any(|line| line.paths.iter().any(|changed| changed == path))
+    }
 }
 
 impl App {
@@ -106,7 +131,7 @@ impl App {
     }
 
     // ponytail: the store drops a row's ended touch when a newer one starts, so an unlisted read
-    // straight after a listed write can cut the write's ripple short; put a kind on `Touch` if
+    // straight after a listed write can cut the write's shimmer short; put a kind on `Touch` if
     // that shows.
     /// The shown family's touches, less those of calls the feed holds and `[activity] kinds`
     /// hides.
@@ -121,6 +146,7 @@ impl App {
 
         Some(ShownTouches {
             rows: &family.touches,
+            feed: &family.feed,
             hidden_calls,
         })
     }
