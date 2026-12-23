@@ -715,12 +715,13 @@ open on each re-root for the loop, and holds the guards and a denied edit's flas
 The preview's core is the library's `preview` module (`src/preview.rs` and
 `src/preview/`). It reads at most the first 1 MiB of a file, spots binaries by a NUL in
 the first 8 KiB, highlights with syntect and two-face's `ansi` theme, and renders control
-characters inert in caret notation. One `Previewer` thread debounces requests, previewing
-only the latest, and caches file results by path, length and modified time. The app
-requests a file as its peek or page opens; a folder or a broken symlink names nothing to
-load unless its diff shows (see Diffs below). The loop submits the request before drawing,
-and once more after a draw that changed the page's width, and results come back as
-`AppEvent::Previewed`.
+characters inert in caret notation. One `Previewer` thread reads the first path that opens
+at once, and of those that follow within `PREVIEW_PAUSE`, 100 ms, only the last (`Jobs` in
+`src/preview/worker.rs`). It caches file results by path, length and modified time. The
+app requests a file as its peek or page opens, and for a folder its diff. The loop submits
+the request before drawing and once more after it, and results come back as
+`AppEvent::Previewed`. In a pane wide enough for a pager, the first diff goes out after
+the draw, because its pager needs the page's width.
 
 A file's peek and page: `src/app/preview.rs` holds which of them shows (`Mode`), what
 going back from a page returns to (`Back`), and the one `Loader` both read, so opening a
@@ -728,16 +729,16 @@ second file closes the first. `App::show_on_page(path, line)` is what `App::open
 after moving the tree cursor onto the file, for content search and `gr`, and `gr` calls
 after re-rooting at the folder of a file outside the root. With `P` on,
 `App::follow_cursor` moves the peek under the cursor once before each draw, so a held key
-asks for one file a frame and the `Previewer` keeps only the last.
+asks for one file a frame and the `Previewer` reads only the first and the last.
 
 A step never blanks the page. When the page goes to another file or view, `PreviewState`
 holds the one on screen as a `Shown`, its content and its laid-out `Page`, until
 `App::apply_preview` takes in the next. `App::shown_path`, `shown_kind` and
 `shown_content` give what is on screen, for drawing, and `App::preview_path` and the
 `Loader` what was asked for. `App::time_page` starts a clock at the first frame that waits
-and drops the held page after `SLOW`, 200 ms, and `App::next_wake` wakes the loop then.
-`/` sets the page aside the same way, as a `PageAside` in the search's `Start`, for
-`<Esc>` to put back.
+and drops the held page after `SLOW`, 200 ms, and `App::next_wake` wakes the loop then. A
+call's page runs the same clock to say that its diff is loading. `/` sets the page aside
+the same way, as a `PageAside` in the search's `Start`, for `<Esc>` to put back.
 
 A peek puts lines under a tree row that are no row, so the tree's scroll counts lines and
 its cursor counts rows. `src/app/row_lines.rs` alone turns one into the other: `RowLines`
@@ -803,16 +804,16 @@ Diffs: a node the tree's git status marks changed opens in its git diff against 
 `PreviewKind::opening` decides from that status alone, with no git call of its own. The
 snapshot marks a wholly untracked folder but not the files in it, so a node with no status
 whose nearest folder with one is untracked, with no changed path under that folder, counts
-as untracked (`Tree::in_untracked_folder`). `d` switches the node on screen between its
-diff and its file. `src/git_diff.rs` reads the diff with plumbing only, `diff-index` and
-`ls-files --others`, through `commits::run_git`; it never runs porcelain `git diff`, which
-rewrites the index and would set the watcher off. The `Previewer` thread runs diff jobs
-beside file jobs but reads each diff again, since a diff changes when the index or HEAD
-moves. `src/preview/diff.rs` styles the result into a `Patch` (`src/preview/patch.rs`),
-whose lines each know their kind and their number in the new file, and a git read of the
-root reloads a shown diff. `git_diff::list` sets the file order for both the built-in diff
-and the pager's patch, and `DiffConfig` carries `[preview] diff_groups` to the `Previewer`
-thread.
+as untracked (`Tree::in_untracked_folder`). `d` switches the file on screen between its
+diff and its lines, and a folder has only its diff. `src/git_diff.rs` reads the diff with
+plumbing only, `diff-index` and `ls-files --others`, through `commits::run_git`; it never
+runs porcelain `git diff`, which rewrites the index and would set the watcher off. The
+`Previewer` thread runs diff jobs beside file jobs but reads each diff again, since a diff
+changes when the index or HEAD moves. `src/preview/diff.rs` styles the result into a
+`Patch` (`src/preview/patch.rs`), whose lines each know their kind and their number in the
+new file, and a git read of the root reloads a shown diff. `git_diff::list` sets the file
+order for both the built-in diff and the pager's patch, and `DiffConfig` carries
+`[preview] diff_groups` to the `Previewer` thread.
 
 Diff pager: `preview::DiffReader` is the one way to read a diff for the screen, for a file
 and for the page of a feed line. It always builds the `Patch`, and runs a pager over the
@@ -824,8 +825,9 @@ keeps only SGR (Select Graphic Rendition) colours and styles and drops every oth
 With no pager, or one that fails or times out, the page draws the `Patch`. Each job says
 whether it opens a node or refreshes the diff on screen: only a refresh reuses the last
 draw, while its path, command, width and patch bytes all match, so a git read doesn't
-rerun the pager. A path the pager timed out on is remembered, and that pager never runs on
-it again.
+rerun the pager. A refresh also always waits out the pause, since the diff it replaces is
+on screen. A path the pager timed out on is remembered, and that pager never runs on it
+again.
 
 Name search: `app/search.rs` owns the `/` prompt and its matches. Each query change
 cancels the last walk and queues a `SearchJob` tagged with a new generation; `Searcher`
@@ -1046,11 +1048,11 @@ recorded width, which the diff is drawn to.
 `app/inspect.rs` holds inspect's `Page` and its diff, and `app/preview.rs` the file's.
 Each loads through a `Loader` of its own (`app/loader.rs`), which asks for one path's file
 or diff and keeps only the results it still waits on. Both feed the one `Previewer`, which
-runs only the newest job and sends no result for one it drops, so only one of them asks at
-a time. Before each draw, `App::take_preview_request` calls `App::follow_feed`, which
-points inspect's loader at the feed cursor's call. Opening inspect suspends the file's
-loader: its jobs stop, and what it shows stays. Closing inspect resumes it, which asks
-again for a file or diff still loading, or for a fresh copy of a shown diff.
+drops every waiting job but the newest and sends no result for it, so only one of them
+asks at a time. Before each draw, `App::take_preview_request` calls `App::follow_feed`,
+which points inspect's loader at the feed cursor's call. Opening inspect suspends the
+file's loader: its jobs stop, and what it shows stays. Closing inspect resumes it, which
+asks again for a file or diff still loading, or for a fresh copy of a shown diff.
 `Tree::reaches` refuses a path outside the tree, so inspect doesn't ask for its diff, nor
 for a denied call's. `App::move_by_fields` scrolls the page's fields under `j` and `k` and
 hands the cursor to the diff, since `App::is_page_cursor_shown` hides it above that. A

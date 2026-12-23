@@ -12,9 +12,10 @@ use std::time::{Duration, SystemTime};
 
 use agent_filetree::keymap::Action;
 use agent_filetree::preview::{
-    Content, DiffGroups, Patch, PreviewDone, PreviewJob, PreviewKind, PreviewPosition,
+    Content, DiffGroups, PAGER_MIN_WIDTH, Patch, PreviewDone, PreviewJob, PreviewKind,
+    PreviewPosition,
 };
-use agent_filetree::tree::{Fs, GitStatus, Kind, NodeId, SymlinkTarget};
+use agent_filetree::tree::{Fs, GitStatus, Kind, NodeId};
 use agent_filetree_core::{Badge, FeedLine, FileBadge, Outcome};
 use ratatui_image::picker::Picker;
 use ratatui_image::protocol::StatefulProtocol;
@@ -26,7 +27,7 @@ use super::peek::{self, Calls, Peek, PeekBody};
 use super::row_lines::{Block, RowLines};
 use super::step::Direction;
 use super::view::View;
-use super::{App, Flow};
+use super::{App, DiffBody, Flow};
 use crate::ui::shown_paths;
 
 pub(super) const TOGGLE_PREVIEW: Action = Action {
@@ -149,8 +150,8 @@ pub(super) struct PreviewState {
     page: Page,
     /// The page before, which stays on screen with its `image` until this one loads or is slow to.
     held: Option<Shown>,
-    /// When the page first drew without the content it waits on.
-    waits_since: Option<SystemTime>,
+    /// When the page that shows, a file's or a call's, first drew without the content it waits on.
+    pub(super) waits_since: Option<SystemTime>,
     /// Draws pictures in the terminal's image protocol; half-blocks until main.rs asks.
     picker: Picker,
     /// The terminal image of a loaded `Content::Picture`, which drawing resizes and encodes.
@@ -380,9 +381,13 @@ impl App {
     }
 
     /// Times how long the page has waited for its content, and gives up the page held in its place
-    /// once that is slow. A frame that draws a file's page calls it first.
+    /// once that is slow. A frame that draws a page calls it first.
     pub fn time_page(&mut self, now: SystemTime) {
-        if !self.is_file_loading() {
+        let is_waiting = match self.inspect_diff() {
+            Some(body) => matches!(body, DiffBody::Loading { .. }),
+            None => self.is_file_loading(),
+        };
+        if !is_waiting {
             self.preview.waits_since = None;
             return;
         }
@@ -510,18 +515,25 @@ impl App {
 
     /// Points inspect at the feed cursor's call while it is open, or else the peek or the page at
     /// its node, then hands over the job that view waits on, once; the loop calls it before each
-    /// draw, and after one that changed the page's width, and submits the job to the `Previewer`.
+    /// draw and after it, and submits the job to the `Previewer`. In a pane wide enough for the
+    /// user's pager, a page's diff goes after the draw that gives the page its width.
     pub fn take_preview_request(&mut self) -> Option<PreviewJob> {
-        if self.follow_feed() {
-            return self.inspect.diff.take_request();
-        }
+        let has_room_for_pager = self.frame_columns() >= PAGER_MIN_WIDTH;
+        let loader = if self.follow_feed() {
+            &mut self.inspect.diff
+        } else {
+            self.follow_cursor();
+            if self.preview.mode == Mode::Peek {
+                self.preview.loader.set_width(0);
+            }
+            self.lay_out_peek();
+            &mut self.preview.loader
+        };
 
-        self.follow_cursor();
-        if self.preview.mode == Mode::Peek {
-            self.preview.loader.set_width(0);
+        if has_room_for_pager && loader.awaits_width() {
+            return None;
         }
-        self.lay_out_peek();
-        self.preview.loader.take_request()
+        loader.take_request()
     }
 
     /// Shows `path` on its page, or on the one beside the tree, with the cursor on `line`, centred,
@@ -1033,25 +1045,24 @@ impl App {
     }
 
     /// The view node `id` opens in: the one for its git status, but the diff for a file the agent
-    /// changed since the last git read, and for a folder on a page.
+    /// changed since the last git read, and for a folder, which has no lines of its own.
     fn opening_kind(&self, id: NodeId) -> PreviewKind {
-        let is_page_of_folder =
-            self.active_region() == Region::Page && self.tree.node(id).kind() == &Kind::Dir;
+        let is_folder = self.tree.node(id).kind() == &Kind::Dir;
 
-        if is_page_of_folder || self.is_changed_by_agent(&self.tree.path(id)) {
+        if is_folder || self.is_changed_by_agent(&self.tree.path(id)) {
             PreviewKind::Diff
         } else {
             PreviewKind::opening(self.git_status_of(id))
         }
     }
 
-    /// Shows node `id` in `picked`, or else in the view it opens in. Any node's diff is requested;
-    /// for the file, a file or a resolving symlink is requested, and a folder or a broken link is
-    /// named with nothing to load.
+    /// Shows node `id` in `picked`, or else in the view it opens in, which is a folder's only one.
     /// The page on screen stays until that has loaded.
     fn show_node(&mut self, id: NodeId, picked: Option<PreviewKind>) {
         let path = self.tree.path(id);
-        let kind = picked.unwrap_or_else(|| self.opening_kind(id));
+        let kind = picked
+            .filter(|_| self.tree.node(id).kind() != &Kind::Dir)
+            .unwrap_or_else(|| self.opening_kind(id));
 
         self.reflow(|app| {
             if app.is_page_shown() {
@@ -1063,23 +1074,7 @@ impl App {
         let status = self.git_status_of(id);
         self.preview.picked_by = picked.map_or(PickedBy::Status(status), |_| PickedBy::Key);
 
-        let loads = match self.tree.node(id).kind() {
-            Kind::File
-            | Kind::Symlink {
-                target: SymlinkTarget::InRoot | SymlinkTarget::OutOfRoot,
-                ..
-            } => true,
-            Kind::Dir
-            | Kind::Symlink {
-                target: SymlinkTarget::Broken,
-                ..
-            } => false,
-        };
-        if kind == PreviewKind::Diff || loads {
-            self.preview.loader.request(path, None);
-        } else {
-            self.preview.loader.name(path);
-        }
+        self.preview.loader.request(path, None);
     }
 
     /// Whether the agent changed `path` and has not committed it since.
@@ -1714,6 +1709,31 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_folder_on_a_page_always_shows_its_diff() {
+        let mut beside = wide("<CR>");
+        answer(&mut beside, lines(100));
+        beside.lay_out_page(62, 10);
+        press(&mut beside, "<Tab>ggj");
+        assert_eq!(diff_request(&mut beside), cursor_path(&beside));
+
+        let mut covering = on_first_file("ggjd");
+        diff_request(&mut covering);
+        press(&mut covering, "d");
+        assert_eq!(diff_request(&mut covering), cursor_path(&covering));
+    }
+
+    #[test]
+    fn a_broken_link_is_read_like_a_file_so_that_its_view_says_why_it_is_empty() {
+        for open in ["l", "<CR>"] {
+            let mut app = on_first_file(&format!("5j{open}"));
+
+            let path = file_request(&mut app);
+
+            assert_eq!(path.file_name(), Some("link-broken".as_ref()), "{open}");
+        }
+    }
+
+    #[test]
     fn d_switches_an_open_peek_or_page_and_leaves_the_next_file_its_own_view() {
         for open in ["l", "<CR>"] {
             let mut app = on_first_file(open);
@@ -1911,7 +1931,36 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_page_that_grows_wide_enough_for_the_pager_asks_for_its_diff_again() {
+    fn a_diff_in_a_wide_pane_is_asked_for_once_a_frame_has_sized_its_page() {
+        let mut app = wide("d");
+        assert!(app.take_preview_request().is_none());
+        app.lay_out_page(62, 10);
+        answer(&mut app, diff_of(&["one"]));
+        assert!(app.take_preview_request().is_none());
+
+        // The next page is as wide as the last.
+        press(&mut app, "dd");
+        assert_eq!(diff_request(&mut app), cursor_path(&app));
+
+        // One too narrow for the pager is sized too.
+        app.lay_out_page(56, 10);
+        press(&mut app, "dd");
+        assert!(app.take_preview_request().is_none());
+        app.lay_out_page(56, 10);
+        assert_eq!(diff_request(&mut app), cursor_path(&app));
+    }
+
+    #[test]
+    fn a_file_or_a_peek_in_a_wide_pane_is_asked_for_before_the_frame() {
+        let mut app = wide("<CR>");
+        assert_eq!(file_request(&mut app), cursor_path(&app));
+
+        let mut app = wide("ld");
+        assert_eq!(diff_request(&mut app), cursor_path(&app));
+    }
+
+    #[test]
+    fn a_page_that_grows_wide_enough_for_the_pager_opens_its_diff_again() {
         let mut app = on_first_file("d");
         app.lay_out_page(40, 10);
         let path = diff_request(&mut app);
@@ -1921,6 +1970,20 @@ pub(super) mod tests {
 
         app.lay_out_page(60, 10);
 
+        let job = app.take_preview_request().expect("a request");
+        assert_eq!((job.path, job.reading), (path, Reading::Open));
+    }
+
+    #[test]
+    fn a_page_that_grows_while_its_diff_loads_asks_for_it_again_once_it_lands() {
+        let mut app = on_first_file("d");
+        app.lay_out_page(40, 10);
+        let path = diff_request(&mut app);
+
+        app.lay_out_page(60, 10);
+        assert!(app.take_preview_request().is_none());
+
+        app.apply_preview(diff_done(path.clone(), 3));
         assert_eq!(diff_request(&mut app), path);
     }
 

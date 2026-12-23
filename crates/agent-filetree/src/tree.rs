@@ -200,6 +200,12 @@ impl Tree {
         self.node(id).parent
     }
 
+    /// Whether its folder lists nothing at all, hidden or not.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.children(ROOT).is_empty()
+    }
+
     #[must_use]
     pub fn sort(&self) -> SortOrder {
         self.sort

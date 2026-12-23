@@ -56,9 +56,9 @@ impl<'a> Body<'a> {
         }
     }
 
-    /// The columns its line numbers take on a page `width` columns wide; 0 under
-    /// [`PAGER_MIN_WIDTH`], where the footer says the number of the cursor's line alone, and in the
-    /// diff of a file that is gone.
+    /// The columns its line numbers take on a page `width` columns wide, or would where a line says
+    /// why it has none; 0 under [`PAGER_MIN_WIDTH`], where the footer says the number of the
+    /// cursor's line alone, and in the diff of a file that is gone.
     pub fn number_width(self, width: u16) -> usize {
         let largest = match self {
             Self::Text(lines) => lines.len(),
@@ -74,7 +74,8 @@ impl<'a> Body<'a> {
                     None => return 0,
                 }
             }
-            Self::Paged(_) | Self::Empty | Self::Notice | Self::Loading => return 0,
+            Self::Notice | Self::Loading => 0,
+            Self::Paged(_) | Self::Empty => return 0,
         };
 
         if width < PAGER_MIN_WIDTH {
@@ -93,8 +94,10 @@ impl<'a> Body<'a> {
 
         match self {
             Self::Text(_) if numbers > 0 => numbers,
-            Self::Text(_) | Self::Patch(_) => numbers.saturating_add(SIGN_WIDTH),
-            Self::Paged(_) | Self::Empty | Self::Notice | Self::Loading => 0,
+            Self::Text(_) | Self::Patch(_) | Self::Notice | Self::Loading => {
+                numbers.saturating_add(SIGN_WIDTH)
+            }
+            Self::Paged(_) | Self::Empty => 0,
         }
     }
 }

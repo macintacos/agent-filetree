@@ -251,6 +251,8 @@ or inside a closed folder, the line beside that row takes the call's colour. Wit
 [`theme.glyphs`](config.md#config-keys) set to `text`, or when the terminal doesn't report
 its colours, only the cursor's folder has a line, and it stays grey.
 
+A project without a row to show says `empty folder`, or `only hidden files`.
+
 ## A file's peek and page
 
 A file opens the way a folder does, a step at a time. `l` unfolds a peek under its row,
@@ -319,6 +321,9 @@ the keys to the tree and leaves the page there, where it shows the file under th
 from the tree too, and `h` does from the page.
 
 `<CR>` on a folder opens and closes it; `d` on a folder opens the page of its whole diff.
+A page beside the tree shows that diff too when the cursor is on a folder. A folder
+without changes says `unchanged since the last commit`, and one git ignores says
+`ignored by git`.
 
 ### The diff and the file
 
@@ -667,9 +672,10 @@ punctuation when no space fits, so a path breaks after a `/`.
 Under `changes since the last commit` comes the current git diff of the call's first file
 or folder. It is what `git diff HEAD` shows for that path now, untracked files included,
 not what the call changed, so an edit since committed shows
-`unchanged since the last commit`. When the call was denied, or named no file, or only the
-tree's root or a folder above it, there is no diff. `outside the tree` means the path
-isn't under the tree's root, or is behind a symlinked folder.
+`unchanged since the last commit`. A diff that takes over 200 ms says `loading…` until it
+is there. When the call was denied, or named no file, or only the tree's root or a folder
+above it, there is no diff. `outside the tree` means the path isn't under the tree's root,
+or is behind a symlinked folder.
 
 The cursor shows only on the diff. `j` scrolls the call's rows until the diff is in view,
 then puts the cursor on it, `]c` and `[c` go between the changes, and `42G` goes to line
