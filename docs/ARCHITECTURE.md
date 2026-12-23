@@ -72,23 +72,22 @@ guard-file examples and repo-key vectors.
 
 `src/store.rs` folds Activity into what the companion draws for each session family, keyed
 by root session id: a badge per file with the times the family last touched and last
-changed it, the feed of recent calls, each row's touches, one per call, and the newest
-denial of each file a denied call named. A call's phases share one feed line, joined by
-call id. A call still in progress when the agent's events may have been lost, or when the
-companion shows another family, ends as unknown. A Gap from a dropped event stream ends
-calls; one for a commit whose files could not be read lost no events and ends none. A
-successful commit badges the files its Activity lists, and a successful push promotes the
-family's committed files to pushed. Records may arrive out of time order. A succeeded
-record older than one already folded refolds the family's badges in time order, within the
-newest `MARKS`, 64, succeeded records; badges of records that left that window stay as
-they were. A record older than the whole window folds alone, so a badge newer than that
-record keeps its own time. The feed keeps first-seen order. Folding a family's records
-again, in order, changes nothing, so a backfill can replay history the store holds. A step
-a call repeats, as in `rm a && touch a && rm a`, counts where it last ran, so whatever
-delivers history again must repeat every succeeded record of each time it covers, in
-order. Two calls that end in one millisecond take the order they were last delivered in.
-The store keeps `FEED_LINES`, 500, feed lines per family and the `FAMILIES`, 20, most
-recently used families, and reads no clock.
+changed it, the feed of recent calls, and each row's touches, one per call. A call's
+phases share one feed line, joined by call id. A call still in progress when the agent's
+events may have been lost, or when the companion shows another family, ends as unknown. A
+Gap from a dropped event stream ends calls; one for a commit whose files could not be read
+lost no events and ends none. A successful commit badges the files its Activity lists, and
+a successful push promotes the family's committed files to pushed. Records may arrive out
+of time order. A succeeded record older than one already folded refolds the family's
+badges in time order, within the newest `MARKS`, 64, succeeded records; badges of records
+that left that window stay as they were. A record older than the whole window folds alone,
+so a badge newer than that record keeps its own time. The feed keeps first-seen order.
+Folding a family's records again, in order, changes nothing, so a backfill can replay
+history the store holds. A step a call repeats, as in `rm a && touch a && rm a`, counts
+where it last ran, so whatever delivers history again must repeat every succeeded record
+of each time it covers, in order. Two calls that end in one millisecond take the order
+they were last delivered in. The store keeps `FEED_LINES`, 500, feed lines per family and
+the `FAMILIES`, 20, most recently used families, and reads no clock.
 
 A `FeedLine` takes its `agent_type` and `subagent` from the call's first record:
 `subagent` is the record's agent id, else its session id when the call ran in a child
@@ -473,15 +472,18 @@ applies in two steps that share the slot as their key: `App::shades_for` builds 
 with the overridden slots replaced, and `ui::draw` ends by redrawing every cell drawn in
 an overridden slot. `Shades`, also there, works out from the terminal's own colours each
 `Ground` a row can lie on and each `Ink`, a grey between background and text, on every
-ground. `App` holds it, and `ground::lay` in `src/ui/ground.rs` draws every view's cursor
-row and hover with it; `ground::tint` does the same for a tree row and leaves its weight
-alone. When the terminal doesn't report its colours, the cursor row is reverse video and a
-hovered row is underlined from its icon on. `Ground::Band` means the cursor or a press and
-`Ground::Hover` the pointer: `App::control_ground` picks one for a control, which
-`ground::lay_control` also makes bold. The cursor's ground is the fainter one while the
-pane is out of focus, and in the tree while another region, a palette or the row's menu
-has the keys (`App::tree_cursor_ground`). The tree view, `src/ui/tree_view.rs`, draws only
-the rows on screen, so a large tree scrolls at the same cost as a small one.
+ground. `Ground::Added` and `Ground::Removed` tint what a diff's line lies on, each until
+it stands off that by the same contrast, and `Shades::over` gives a tint together with the
+hover or the band. `App` holds it, and `ground::lay` in `src/ui/ground.rs` draws every
+view's cursor row and hover with it, over any tint already there; `ground::tint` does the
+same for a tree row and leaves its weight alone. When the terminal doesn't report its
+colours, the cursor row is reverse video and a hovered row is underlined from its icon on.
+`Ground::Band` means the cursor or a press and `Ground::Hover` the pointer:
+`App::control_ground` picks one for a control, which `ground::lay_control` also makes
+bold. The cursor's ground is the fainter one while the pane is out of focus, and in the
+tree while another region, a palette or the row's menu has the keys
+(`App::tree_cursor_ground`). The tree view, `src/ui/tree_view.rs`, draws only the rows on
+screen, so a large tree scrolls at the same cost as a small one.
 
 The tree view draws a hue only for what the agent did, and an `Ink` for the rest. For each
 row on screen it gathers a `Subject`, the row with its badge, guard coverage, denial and
@@ -492,9 +494,10 @@ cuts the middle out of a name too long for the row and maps a search match throu
 cut.
 
 `ui::draw` hands the tree view the shown family's badges that `[activity] kinds` shows
-(`App::shown_badges`), with its denied files and `Family::turn_start`, which tells this
-turn's changes, lit in their badge's colour, from earlier ones. A closed folder takes its
-badge from the files below it. `App::refresh_rows` builds its rows with
+(`App::shown_badges`), with the files a guard denied this turn (`App::denied_files`, from
+the feed's lines and their reasons) and `Family::turn_start`, which tells this turn's
+changes, lit in their badge's colour, from earlier ones. A closed folder takes its badge
+from the files below it. `App::refresh_rows` builds its rows with
 `Tree::rows_with_ghosts`, which adds a ghost row, a file node outside its folder's
 children, for each file the shown family deleted that its shown folder no longer lists,
 unless `[activity] kinds` hides its badge; the ghost keeps the file's badge through the
@@ -621,17 +624,18 @@ new scan requests, so folders a key or event expands get their sizes and line co
 The header, the footer and the corner: `ui/header.rs` draws the project and its branch, or
 the toggles of `ui/toggles.rs` while the pointer is on it, then its hint over the row
 below, where a tall pane otherwise shows `App::folder_above`, the cursor's folder once its
-row has scrolled off. `ui/footer.rs` draws the help key or the kept search, and the
-counts, or a notice in their place, and words every `Notice`. `ui/corner.rs` draws the
-icon at the footer's right end and what the agent is doing beside it, which
-`App::agent_state` in `app/corner.rs` works out from the connection and the shown family's
-feed, or the pointer to its file off screen, or the keys sheet's own line; `ui/command.rs`
-shortens the command it names. `App::advance` notes which call the corner names, so that a
-name stays for 1.5 seconds, and `App::note_input` ends its word on the files the last turn
-changed. Each control draws within cells that do not depend on what it says, so nothing
-moves under the pointer. `App::next_agent_change` and the 3 s limit on a pointer resting
-on the header join `App::next_wake`, so the loop redraws when a running command's seconds
-or a line's age change and nothing else would wake it.
+row has scrolled off. `ui/footer.rs` draws the help key or the kept search, the line of a
+page over the pane where `corner::width` leaves it room, and the counts, or a notice in
+their place, and words every `Notice`. `ui/corner.rs` draws the icon at the footer's right
+end and what the agent is doing beside it, which `App::agent_state` in `app/corner.rs`
+works out from the connection and the shown family's feed, or the pointer to its file off
+screen, or the keys sheet's own line; `ui/command.rs` shortens the command it names.
+`App::advance` notes which call the corner names, so that a name stays for 1.5 seconds,
+and `App::note_input` ends its word on the files the last turn changed. Each control draws
+within cells that do not depend on what it says, so nothing moves under the pointer.
+`App::next_agent_change` and the 3 s limit on a pointer resting on the header join
+`App::next_wake`, so the loop redraws when a running command's seconds or a line's age
+change and nothing else would wake it.
 
 Marks, copying and the mouse: `src/app/marks.rs` holds `Marks`, the marked absolute paths,
 which `App::marks()` exposes to the tree view and the footer. `App::picked_paths()` gives
@@ -717,9 +721,10 @@ one. A row says which bytes of its line it shows and at which column, so the con
 the file's own text. `ui/peek.rs` and `ui/page.rs` draw them, `ui/trail.rs` draws the
 calls on the file, and `ui/code.rs` slices a styled line and puts a changed line on its
 ground. While a page covers the pane, `ui::draw` draws neither the tree nor the header,
-and leaves the tree's height alone, so going back finds its scroll. From
-`BESIDE_MIN_WIDTH`, 100 columns, the page draws in a frame that `ui::split` puts beside or
-below the tree.
+only the open feed under the page, and leaves the tree's height alone, so going back finds
+its scroll. The feed can hold the keys under a page: `App::are_keys_on_feed_lines` says
+so, and the page's cursor then lies on the fainter ground. From `BESIDE_MIN_WIDTH`, 100
+columns, the page draws in a frame that `ui::split` puts beside or below the tree.
 
 Pictures: PNG and JPEG files, spotted by their magic bytes, become pictures instead of
 text. `src/preview/picture.rs` refuses one over 50 MiB, or over 50 MP by its header,
@@ -788,10 +793,12 @@ Name search: `app/search.rs` owns the `/` prompt and its matches. Each query cha
 cancels the last walk and queues a `SearchJob` tagged with a new generation; `Searcher`
 (`src/search.rs`) walks that one folder on its own thread with the scanner's
 `tree::walker`, streaming `Found` batches back through `event_loop::forward`, and batches
-from an older generation are dropped. While the prompt is open, `Search` keeps the cursor,
-the scroll and the folders opened since, so that each query's first match is found from
-where the prompt opened and `<Esc>` puts all three back. `n` and `N` list a pick's folders
-with `Tree::load_ancestors` so `Tree::row_order` orders it exactly, reveal it with
+from an older generation are dropped. Once a walk is done, `Search::note_rows` adds the
+matching names on the tree's rows that it left out, such as an ignored file's, and again
+whenever the rows change. While the prompt is open, `Search` keeps the cursor, the scroll
+and the folders opened since, so that each query's first match is found from where the
+prompt opened and `<Esc>` puts all three back. `n` and `N` list a pick's folders with
+`Tree::load_ancestors` so `Tree::row_order` orders it exactly, reveal it with
 `Tree::reveal`, and drop a match the tree cannot reveal, so the count shows what `n` can
 reach. Before each draw, the loop's `event_loop::Workers::submit` queues the walk along
 with the scans and the preview's request, and `main.rs` keeps the workers until the
@@ -982,12 +989,12 @@ cursor in `app/feed.rs` and `ui/feed.rs`'s `FeedView` share it, so the cursor al
 indexes the lines on screen.
 
 Inspect, the page of a feed line: a mode of the feed, `Mode::Inspecting` in `app/feed.rs`,
-so whatever hides or leaves the feed closes it; any other session switch closes it in
-`follow.rs`'s `show`. `App::inspected` gives the line under the feed's cursor, and while
-there is one `ui::draw` draws it with `ui/page.rs` in place of a file's page: the details
-`ui/inspect.rs` builds, as the page's first rows, then the current git diff of the call's
-first path other than the root and its ancestors. Both share one recorded width, which the
-diff is drawn to.
+which stays under it, so whatever hides or leaves the feed closes it; any other session
+switch closes it in `follow.rs`'s `show`. `App::inspected` gives the line under the feed's
+cursor, and while there is one `ui::draw` draws it with `ui/page.rs` in place of a file's
+page: the details `ui/inspect.rs` builds, as the page's first rows, then the current git
+diff of the call's first path other than the root and its ancestors. Both share one
+recorded width, which the diff is drawn to.
 
 `app/inspect.rs` holds inspect's `Page` and its diff, and `app/preview.rs` the file's.
 Each loads through a `Loader` of its own (`app/loader.rs`), which asks for one path's file
@@ -997,7 +1004,9 @@ a time. Before each draw, `App::take_preview_request` calls `App::follow_feed`, 
 points inspect's loader at the feed cursor's call. Opening inspect suspends the file's
 loader: its jobs stop, and what it shows stays. Closing inspect resumes it, which asks
 again for a file or diff still loading, or for a fresh copy of a shown diff.
-`Tree::reaches` refuses a path outside the tree, so inspect doesn't ask for its diff. A
+`Tree::reaches` refuses a path outside the tree, so inspect doesn't ask for its diff, nor
+for a denied call's. `App::move_by_fields` scrolls the page's fields under `j` and `k` and
+hands the cursor to the diff, since `App::is_page_cursor_shown` hides it above that. A
 path behind a symlinked folder the tree hasn't listed yet still passes.
 
 `main.rs` reads the system's time zone with `jiff` and hands it to `App::set_time_zone`;

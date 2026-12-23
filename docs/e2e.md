@@ -105,13 +105,14 @@ naming one of them.
    write tool. Look for: a feed line with a yellow pencil for each, the same pencil in
    place of both files' icons, and both names resting yellow, with the lines added and
    deleted at the right.
-2. In the companion, press `<C-w>j`, move to the `edited` line for src/lib.rs with `j` and
-   `k`, and press `<Space>`. Look for: a page over the whole pane with the call's details,
-   then `diff now` above the file's current git diff.
-3. Press `<C-d>` until the diff ends, then scroll back up with the wheel. Look for: the
-   details and the diff scrolling together, and the footer naming the line the cursor is
-   on. Press `<Esc>`. Look for: the feed again, its cursor where it was. Press `<Esc>`
-   again to return to the tree.
+2. In the companion, press `<C-w>j`, move to the line for src/lib.rs with `j` and `k`, and
+   press `<Space>`. Look for: a page over the tree with the call's details, the feed still
+   below it, no cursor on them, then `changes since the last commit` above the file's
+   current git diff.
+3. Press `j`. Look for: the cursor on the diff's first row. Press `<C-d>` until the diff
+   ends, then scroll back up with the wheel. Look for: the details and the diff scrolling
+   together, and the footer naming the line the cursor is on. Press `<Esc>`. Look for: the
+   feed again, its cursor where it was. Press `<Esc>` again to return to the tree.
 4. Ask: "Delete notes.txt with rm." Look for: a feed line with the deleted glyph, and
    notes.txt left as a ghost row, its name red and struck through, with the deleted badge.
    Look for the names from step 1 too: no longer yellow, though their pencils still are.
@@ -234,15 +235,21 @@ command." Look for:
    footer, with its name, its line counts and its folder at the top. Press `d`. Look for:
    the whole file. Press `d` again for the diff, then `h` twice. Look for: the peek, then
    the tree where you left it.
-3. Ask the agent to add a line to src/lib.rs without committing it, then press `]c` a few
+3. Press `<CR>` on README.md, move down a few lines and press `A`. Look for: the activity
+   below the page, which stays on its line, as the footer's left end says. Press `<C-w>j`,
+   then `<Space>`. Look for: the call's page in its place. Press `h` twice. Look for:
+   README.md's page again, then the keys back on it. Press `A`, then ask the agent for an
+   edit to another file. Look for: that file's name in the footer's corner while it runs.
+   Press `h`.
+4. Ask the agent to add a line to src/lib.rs without committing it, then press `]c` a few
    times. Look for: a peek at each change in turn, in one file and then the next, and back
    at the first after the last.
-4. Press `h` until only the tree shows. Press `P`, then `j` and `k` over a few files. Look
+5. Press `h` until only the tree shows. Press `P`, then `j` and `k` over a few files. Look
    for: a peek that follows the cursor. Rest the pointer on the header. Look for: five
    toggles in place of the branch. Rest it on the fourth. Look for: what a click does and
    `P`, in the row below. Click it. Look for: the peek folding.
-5. Press `d` on `src`. Look for: a page of the folder's diff. Press `h`.
-6. Widen the pane to 110 columns and press `<CR>` on README.md. Look for: the page in a
+6. Press `d` on `src`. Look for: a page of the folder's diff. Press `h`.
+7. Widen the pane to 110 columns and press `<CR>` on README.md. Look for: the page in a
    frame beside the tree, drawn by your git pager if you have one. Press `<Tab>`, then
    `j`. Look for: the frame's accent leaving with the keys, and the page following the
    tree's cursor. Press `<Esc>` and make the pane narrow again.

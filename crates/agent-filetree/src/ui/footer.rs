@@ -1,5 +1,5 @@
-//! The footer: the help key or the kept search, and the counts, or a notice in their place, and
-//! the corner, or what a page over the pane says of itself.
+//! The footer: the help key or the kept search, what a page over the pane says of itself, and the
+//! counts, or a notice in their place, and the corner.
 
 use std::time::SystemTime;
 
@@ -35,7 +35,7 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, row: Rect, now: SystemTime)
         frame.render_widget(notice_line(app, notice, beside_icon.width), beside_icon);
         row.width.saturating_sub(1)
     } else {
-        draw_resting(frame, app, row)
+        draw_resting(frame, app, row, now)
     };
 
     let corner = Rect {
@@ -43,24 +43,7 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, row: Rect, now: SystemTime)
         width: row.width - used,
         ..row
     };
-    if app.is_page_covering() {
-        draw_page_status(frame, app, corner);
-    } else {
-        corner::draw(frame, app, corner, now);
-    }
-}
-
-/// Draws what the page over the pane says of itself at the right end of `area`, where the corner
-/// speaks for the tree.
-fn draw_page_status(frame: &mut Frame, app: &App, area: Rect) {
-    let room = usize::from(area.width);
-    let status = page::status(app)
-        .into_iter()
-        .find(|status| Span::raw(status.as_str()).width() <= room)
-        .unwrap_or_default();
-
-    let quiet = Style::new().fg(app.shades().ink(Ink::Quiet));
-    frame.render_widget(Line::styled(status, quiet).right_aligned(), area);
+    corner::draw(frame, app, corner, now);
 }
 
 /// Draws the search and places a target on each of its options that a click turns on or off.
@@ -82,9 +65,10 @@ fn draw_search(frame: &mut Frame, app: &mut App, area: Rect) {
     }
 }
 
-/// Draws the kept search, or the help key without one, and as many whole counts as fit, and returns
-/// the cells they take, the blank ones after them included.
-fn draw_resting(frame: &mut Frame, app: &mut App, row: Rect) -> u16 {
+/// Draws the kept search, or the help key without one, and as many whole facts as fit, and returns
+/// the cells they take, the blank ones after them included. Over a page the facts lead with its
+/// line, and the corner's words come first, because the line is only a place.
+fn draw_resting(frame: &mut Frame, app: &mut App, row: Rect, now: SystemTime) -> u16 {
     let quiet = Style::new().fg(app.shades().ink(Ink::Quiet));
     let room = usize::from(row.width.saturating_sub(1 + GAP));
     let search = search::kept(app, usize::from(row.width / 2));
@@ -94,20 +78,29 @@ fn draw_resting(frame: &mut Frame, app: &mut App, row: Rect) -> u16 {
         .filter(|lead| lead.width() <= room);
     let lead_width = lead.as_ref().map_or(0, Line::width);
 
-    let counts_start = if lead.is_some() {
+    let lead_end = saturate(lead_width) + u16::from(lead_width > 0);
+    let facts_start = if lead.is_some() {
         lead_width + usize::from(GAP)
     } else {
         0
     };
-    // The sheet's own line has the counts' place.
-    let mut counts = if app.is_help_open() {
+    let facts_end = if app.is_page_covering() {
+        let corner = corner::width(app, row.width.saturating_sub(lead_end), now);
+        usize::from(row.width.saturating_sub(corner + GAP))
+    } else {
+        room
+    };
+    // The sheet's own line has the facts' place.
+    let mut facts = if app.is_help_open() {
         Vec::new()
     } else {
-        counts(app, quiet)
+        let mut facts = place(app, quiet);
+        facts.extend(counts(app, quiet));
+        facts
     };
-    let counts = loop {
-        let line = join(counts.clone(), app.glyphs(), quiet);
-        if counts.pop().is_none() || counts_start + line.width() <= room {
+    let facts = loop {
+        let line = join(facts.clone(), app.glyphs(), quiet);
+        if facts.pop().is_none() || facts_start + line.width() <= facts_end {
             break line;
         }
     };
@@ -123,19 +116,31 @@ fn draw_resting(frame: &mut Frame, app: &mut App, row: Rect) -> u16 {
             app.place_target(area, Target::Key(&HELP));
         }
     }
-    if counts.width() == 0 {
-        return saturate(lead_width) + u16::from(lead_width > 0);
+    if facts.width() == 0 {
+        return lead_end;
     }
 
-    let counts_end = saturate(counts_start + counts.width());
     let area = Rect {
-        x: row.x + saturate(counts_start),
-        width: saturate(counts.width()),
+        x: row.x + saturate(facts_start),
+        width: saturate(facts.width()),
         ..row
     };
-    frame.render_widget(counts, area);
+    frame.render_widget(facts, area);
 
-    counts_end + GAP
+    saturate(facts_start) + area.width + GAP
+}
+
+/// The line the cursor is on in a page over the pane, then what the page is short of.
+fn place(app: &App, quiet: Style) -> Vec<Span<'static>> {
+    if !app.is_page_covering() {
+        return Vec::new();
+    }
+
+    page::line(app)
+        .into_iter()
+        .chain(page::shortfalls(app))
+        .map(|fact| Span::styled(fact, quiet))
+        .collect()
 }
 
 /// The help action's first key; `None` when it has none or `[footer]` leaves it out.

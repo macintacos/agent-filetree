@@ -1,12 +1,13 @@
 //! Vim-style name search: a `/` prompt in the footer, and `n` / `N` to reveal the matches.
 
+use std::collections::HashSet;
 use std::mem;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
 use agent_filetree::keymap::Action;
 use agent_filetree::search::{Found, Matcher, SearchJob};
-use agent_filetree::tree::{CancelToken, Fs, Tree};
+use agent_filetree::tree::{CancelToken, Fs, Row, Tree};
 use crossterm::event::KeyEvent;
 
 use super::preview::PageAside;
@@ -60,8 +61,11 @@ struct Start {
 #[derive(Debug, Default)]
 struct Walk {
     cancel: CancelToken,
-    /// Absolute, in arrival order.
-    matches: Vec<PathBuf>,
+    /// Absolute.
+    matches: HashSet<PathBuf>,
+    /// The matching names on the tree's rows that the finished walk left out, such as one git
+    /// ignores; absolute.
+    left_out: Vec<PathBuf>,
     done: bool,
     /// Set by <CR> before any match arrived: the first batch with a match reveals it.
     reveal_on_first: bool,
@@ -93,7 +97,12 @@ impl Search {
     }
 
     pub fn match_count(&self) -> usize {
-        self.walk.matches.len()
+        self.walk.matches.len() + self.walk.left_out.len()
+    }
+
+    /// The one folder searched, when the search is limited to one.
+    pub fn folder(&self) -> Option<&Path> {
+        self.prompt.folder()
     }
 
     /// Whether the walk has sent its last batch.
@@ -105,6 +114,27 @@ impl Search {
     pub(super) fn drop_hidden(&mut self, tree: &Tree) {
         self.walk.matches.retain(|path| !tree.hides(path));
     }
+
+    /// Looks for the matching names on `rows` that the walk left out, once it is done.
+    pub(super) fn note_rows(&mut self, tree: &Tree, rows: &[Row]) {
+        let Some(matcher) = self.matcher().filter(|_| self.walk.done) else {
+            return;
+        };
+
+        let left_out = rows
+            .iter()
+            .filter(|row| matcher.is_match(&tree.node(row.id).name().to_string_lossy()))
+            .map(|row| tree.path(row.id))
+            .filter(|path| is_searched(self.folder(), path))
+            .filter(|path| !self.walk.matches.contains(path))
+            .collect();
+        self.walk.left_out = left_out;
+    }
+}
+
+/// Whether a search looks at the name of `path`: it lies in `folder`, or the search has no limit.
+pub fn is_searched(folder: Option<&Path>, path: &Path) -> bool {
+    folder.is_none_or(|folder| path != folder && path.starts_with(folder))
 }
 
 /// Performs `action` when it is one of this module's.
@@ -195,13 +225,14 @@ pub(super) fn found(app: &mut App, found: Found, fs: &impl Fs) -> Flow {
     let shown = found.paths.into_iter().filter(|path| !app.tree.hides(path));
     app.search.walk.matches.extend(shown);
     app.search.walk.done = found.done;
+    app.search.note_rows(&app.tree, &app.rows);
 
     if app.search.prompt.is_open() {
         app.show_first_match(fs);
-    } else if app.search.walk.reveal_on_first && !app.search.walk.matches.is_empty() {
+    } else if app.search.walk.reveal_on_first && app.search.match_count() > 0 {
         app.reveal_match(Direction::Next, 1, fs);
         // Stays armed when every match in the batch failed to reveal and was dropped.
-        app.search.walk.reveal_on_first = app.search.walk.matches.is_empty();
+        app.search.walk.reveal_on_first = app.search.match_count() == 0;
     }
 
     Flow::Redraw
@@ -265,7 +296,8 @@ impl App {
         let Some(start) = &self.search.start else {
             return;
         };
-        if !self.search.walk.matches.contains(&start.cursor) {
+        let walk = &self.search.walk;
+        if !walk.matches.contains(&start.cursor) && !walk.left_out.contains(&start.cursor) {
             self.reveal_match(Direction::Next, 1, fs);
         }
     }
@@ -321,10 +353,16 @@ impl App {
     /// Goes to the match `count` steps from the cursor in `direction`, dropping each match the
     /// tree cannot show.
     fn reveal_match(&mut self, direction: Direction, count: usize, fs: &impl Fs) -> Flow {
-        let mut matches = mem::take(&mut self.search.walk.matches);
-        let flow = self.step_through(&mut matches, direction, count, fs);
-        self.search.walk.matches = matches;
+        let walk = &self.search.walk;
+        let mut paths: Vec<PathBuf> = walk.matches.iter().chain(&walk.left_out).cloned().collect();
+        let before = paths.len();
 
+        let flow = self.step_through(&mut paths, direction, count, fs);
+
+        if paths.len() < before {
+            let kept: HashSet<PathBuf> = paths.into_iter().collect();
+            self.search.walk.matches.retain(|path| kept.contains(path));
+        }
         flow
     }
 }
@@ -351,6 +389,8 @@ mod tests {
         relative.iter().map(|p| Path::new(ROOT).join(p)).collect()
     }
 
+    /// Delivers a batch of `job`'s walk. A test that types a query no row's name matches leaves
+    /// the matches to this batch alone.
     fn inject(app: &mut App, job: &SearchJob, relative: &[&str], done: bool) -> Flow {
         let found = Found {
             generation: job.generation,
@@ -414,7 +454,7 @@ mod tests {
         let start = cursor_path(&app);
         assert!(!is_open(&app, "docs"));
 
-        search_for(&mut app, "/c", &["README.md", "docs/config.md"]);
+        search_for(&mut app, "/z", &["README.md", "docs/config.md"]);
         assert_eq!(cursor_path(&app), Path::new("docs/config.md"));
 
         search_for(&mut app, "a", &["README.md"]);
@@ -444,7 +484,7 @@ mod tests {
     #[test]
     fn a_nearer_match_that_arrives_later_takes_the_cursor() {
         let mut app = app();
-        feed(&mut app, "/e", &test_fs::fixture_fs());
+        feed(&mut app, "/z", &test_fs::fixture_fs());
         let job = app.take_search_job().unwrap();
 
         inject(&mut app, &job, &["README.md"], false);
@@ -514,7 +554,7 @@ mod tests {
     fn n_and_shift_n_wrap_around_in_row_order() {
         let fs = test_fs::fixture_fs();
         let mut app = app();
-        feed(&mut app, "/e", &fs);
+        feed(&mut app, "/z", &fs);
         let job = app.take_search_job().unwrap();
         inject(
             &mut app,
@@ -549,7 +589,7 @@ mod tests {
     fn a_match_the_tree_cannot_reveal_is_dropped() {
         let fs = test_fs::fixture_fs();
         let mut app = app();
-        feed(&mut app, "/e", &fs);
+        feed(&mut app, "/z", &fs);
         let job = app.take_search_job().unwrap();
         inject(&mut app, &job, &["docs/ghost.md", "README.md"], true);
 
@@ -563,7 +603,7 @@ mod tests {
     fn hidden_names_never_match() {
         let fs = test_fs::fixture_fs();
         let mut app = app();
-        feed(&mut app, "H/e", &fs);
+        feed(&mut app, "H/ead", &fs);
         let job = app.take_search_job().unwrap();
 
         inject(&mut app, &job, &[".git/HEAD", "README.md"], true);
@@ -600,6 +640,110 @@ mod tests {
 
         assert_eq!(app.root(), Path::new("/w"));
         assert_eq!(app.search().match_count(), 0);
+    }
+
+    /// A root whose `out` folder git ignores, so no walk looks in it.
+    fn with_an_ignored_folder() -> MemFs {
+        MemFs {
+            dirs: HashMap::from([
+                (
+                    "/w".into(),
+                    vec![
+                        test_fs::dir("out", 0),
+                        test_fs::dir("src", 0),
+                        test_fs::file("a.log", 1, 0),
+                        test_fs::file("b.log", 1, 0),
+                    ],
+                ),
+                ("/w/out".into(), vec![test_fs::file("c.log", 1, 0)]),
+                ("/w/src".into(), vec![test_fs::file("d.log", 1, 0)]),
+            ]),
+            ..MemFs::default()
+        }
+    }
+
+    fn app_on(fs: &MemFs) -> App {
+        app_with_tree(Tree::new(Path::new("/w"), SortOrder::default(), fs).unwrap())
+    }
+
+    fn finish(app: &mut App, found: &[&str], fs: &MemFs) {
+        let found = Found {
+            generation: app.take_search_job().unwrap().generation,
+            paths: found.iter().map(PathBuf::from).collect(),
+            done: true,
+        };
+        flow_for_event(app, AppEvent::Found(found), fs);
+    }
+
+    fn row_name(app: &App) -> String {
+        let node = app.tree().node(app.rows()[app.cursor()].id);
+        node.name().to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn a_row_the_walk_leaves_out_is_counted_and_visited() {
+        let fs = with_an_ignored_folder();
+        let mut app = app_on(&fs);
+
+        feed(&mut app, "/log<CR>", &fs);
+        finish(&mut app, &["/w/b.log"], &fs);
+
+        assert_eq!(app.search().match_count(), 2);
+        let mut visits = vec![row_name(&app)];
+        for _ in 0..2 {
+            feed(&mut app, "n", &fs);
+            visits.push(row_name(&app));
+        }
+        assert_eq!(visits, ["a.log", "b.log", "a.log"]);
+    }
+
+    #[test]
+    fn typing_the_name_of_an_ignored_file_moves_to_it() {
+        let fs = with_an_ignored_folder();
+        let mut app = app_on(&fs);
+
+        feed(&mut app, "/a.l", &fs);
+        finish(&mut app, &[], &fs);
+
+        assert_eq!(row_name(&app), "a.log");
+    }
+
+    #[test]
+    fn an_ignored_row_that_matches_keeps_the_cursor() {
+        let fs = with_an_ignored_folder();
+        let mut app = app_on(&fs);
+
+        feed(&mut app, "G/log", &fs);
+        finish(&mut app, &[], &fs);
+
+        assert_eq!(row_name(&app), "b.log");
+    }
+
+    #[test]
+    fn an_ignored_folder_is_searched_only_while_it_is_open() {
+        let fs = with_an_ignored_folder();
+        let mut app = app_on(&fs);
+        feed(&mut app, "/c.log<CR>", &fs);
+        finish(&mut app, &[], &fs);
+
+        let mut counts = vec![app.search().match_count()];
+        for keys in ["ggl", "h"] {
+            feed(&mut app, keys, &fs);
+            counts.push(app.search().match_count());
+        }
+
+        assert_eq!(counts, [0, 1, 0]);
+    }
+
+    #[test]
+    fn a_search_of_one_folder_leaves_out_the_rows_outside_it() {
+        let fs = with_an_ignored_folder();
+        let mut app = app_on(&fs);
+
+        feed(&mut app, "jl/<C-f>log", &fs);
+        finish(&mut app, &["/w/src/d.log"], &fs);
+
+        assert_eq!(app.search().match_count(), 1);
     }
 
     #[test]

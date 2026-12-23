@@ -214,11 +214,12 @@ and a broken link. Everything else is grey.
 - **The name** takes the badge's colour when the agent edited, created or deleted the file
   in its latest turn. A deleted file keeps a row, struck through. An ignored one is
   slanted.
-- **The right end** shows the lines added and deleted since the last commit, `conflict`
-  while a merge is stopped there, or git's letter for a changed file whose lines aren't
-  counted. A lock marks a guard, and a check a [mark](#marks). A closed folder shows the
-  sum of its files' counts, and the badge of what the agent did inside: a pencil when it
-  changed files in more than one way.
+- **The right end** shows `denied` when a guard stopped an edit there in the agent's
+  current turn, else the lines added and deleted since the last commit, `conflict` while a
+  merge is stopped there, or git's letter for a changed file whose lines aren't counted. A
+  lock marks a guard, and a check a [mark](#marks). A closed folder shows the sum of its
+  files' counts, and the badge of what the agent did inside: a pencil when it changed
+  files in more than one way.
 - **The row you point at**, with the cursor or the mouse, says one more thing when its
   right end is empty: `ignored`, `untracked`, or how long ago the agent touched it, else
   how long ago it changed.
@@ -241,7 +242,8 @@ show. The cursor passes over it. Its rows are, from the top:
 
 - The calls the agent made on the file, oldest first, each as its badge and how long ago.
   The oldest leave when the pane is narrow, and the whole row in a pane of few rows. When
-  the last call was denied or failed, the next row says why in red.
+  the last call was denied or failed, the next row says why in red, as in
+  `edit denied · guarded`.
 - The lines around a change, starting with the first, or the start of a file with no
   changes. A long line is cut.
 - Where that is, as in `line 41 · 1 of 2 changes`, or how many lines follow.
@@ -252,19 +254,23 @@ stops that. While the cursor follows the agent, the kept peek shows each edit as
 
 ### The page
 
-The page covers everything but the footer. Its header takes the place of the project's:
-the file's name, the lines added and deleted, and the file's place among those `w` visits.
-Its folder and the calls on it come next. A pane of 16 rows or fewer shows only the
-header.
+The page covers everything but the footer and, while it's open, [the activity](#the-feed).
+Its header takes the place of the project's: the file's name, the lines added and deleted,
+and the file's place among those `w` visits. Its folder and the calls on it come next. A
+pane of 16 rows or fewer shows only the header.
 
 - The Move keys move the page's cursor and scroll it. The footer gives the line it is on,
-  and `e` edits the file there.
+  as in `line 8`, and `e` edits the file there.
 - `]c` and `[c` go to the next and previous change, then on to the next and previous
   changed file. In a diff the pager draws they go from file to file.
 - `w` and `b` go to the next and previous changed file. The page's last row names the next
   one, and a click on it goes there.
 - `h`, `<Esc>`, `q` or `<Tab>` goes back to the tree, which has kept its scroll, or to the
   peek the page came from.
+- `A`, or a click on [the corner's](#the-corner) icon, opens the activity below the page,
+  which keeps its line. `<C-w>j` moves the keys to the activity, and again back to the
+  page. `<Space>` on a line there opens [the call's page](#a-calls-page), and going back
+  from that shows the file's page again.
 
 From 100 columns the page sits in a frame beside the tree, or below it when
 [`preview.position`](config.md#config-keys) is `"below"`. `<CR>` on a folder opens and
@@ -279,7 +285,8 @@ its line. The next file the cursor lands on picks its own view again.
 The diff is what `git diff HEAD` shows, untracked files included. In a peek, and on a page
 narrower than 60 columns, the companion draws it itself: added and deleted lines lie on a
 green and a red ground, and a grey line above each group of changes gives its line number.
-Where the terminal doesn't report its colours, the lines' text is green and red instead.
+The cursor's band keeps the green or the red of the line under it. Where the terminal
+doesn't report its colours, the lines' text is green and red instead.
 
 A page wraps a long line at a space, or beside its punctuation when no space fits, and
 starts the rest two columns further in. On a page narrower than 60 columns, each level of
@@ -357,8 +364,9 @@ The file's page opens in the pane instead when:
 `/` opens the name search's prompt in the footer. In it:
 
 - Type to edit the query. The cursor goes to the first match at or below where it was when
-  you pressed `/`, opening the folders above the match. `<BS>` deletes a character, and on
-  an empty query closes the prompt.
+  you pressed `/`, opening the folders above the match. A file git ignores is found while
+  its row is in the tree. `<BS>` deletes a character, and on an empty query closes the
+  prompt.
 - `<C-r>` switches between literal text and a regex.
 - `<C-f>` limits the search to the folder the cursor was in when you pressed `/`, or lifts
   the limit.
@@ -560,7 +568,7 @@ While the feed holds the keys, after `<C-w>j`:
 - `l` reveals the line's first file or folder in the tree. When the tree
   [hides it by its name](config.md#config-keys), the footer says so instead.
 - `h`, `<Esc>`, `<Tab>`, `<C-w>w`, `<C-w>j`, `q`, `<C-c>` or `<C-x>d` hands the keys back
-  to the tree, rather than quitting.
+  to the tree or the page above, rather than quitting.
 
 Every other key works as usual.
 
@@ -581,20 +589,27 @@ rule's count of outside edits leaves out calls of an unlisted kind.
 ### A call's page
 
 `<Space>` or `<CR>` on a line opens the page of its call, laid out as
-[a file's](#the-page). It shows the call's tool, its first four paths, its commands, its
-commit, its outcome with the whole reason, its start time in your system's time zone, how
-long it took, and the agent that made it. The duration is missing when the companion
-didn't see the call start or end.
+[a file's](#the-page). Its first row names the call as its line in the feed does, after
+what it is doing while it runs, as in `editing session.rs`. The rows below give:
 
-Under `diff now` comes the current git diff of the call's first file or folder. It is what
-`git diff HEAD` shows for that path now, untracked files included, not what the call
-changed, so an edit since committed shows `no changes`. When the call named no file, or
-only the tree's root or a folder above it, there is no diff. `outside the tree` means the
-path isn't under the tree's root, or is behind a symlinked folder.
+- How it ended, with the whole reason when it was denied or failed.
+- Its commands, its first four paths and its commit.
+- When it started, in your system's time zone, and how long it took. That is missing when
+  the companion didn't see the call start or end.
+- The agent that made it, and its tool.
 
-The Move keys move the page's cursor, and `]c` and `[c` go between the changes. `h`,
-`<Esc>`, `q` or `<Space>` goes back to the feed, and `l` to the file in the tree. Hiding
-or leaving the feed closes the page, and so does switching sessions. `P` and `d` close it
+Under `changes since the last commit` comes the current git diff of the call's first file
+or folder. It is what `git diff HEAD` shows for that path now, untracked files included,
+not what the call changed, so an edit since committed shows
+`unchanged since the last commit`. When the call was denied, or named no file, or only the
+tree's root or a folder above it, there is no diff. `outside the tree` means the path
+isn't under the tree's root, or is behind a symlinked folder.
+
+The cursor shows only on the diff. `j` scrolls the call's rows until the diff is in view,
+then puts the cursor on it, and `]c` and `[c` go between the changes. The feed stays below
+the page, and a click on another of its lines shows that call instead. `h`, `<Esc>`, `q`,
+`<Space>` or `<C-w>j` goes back to the feed, and `l` to the file in the tree. Hiding or
+leaving the feed closes the page, and so does switching sessions. `P` and `d` close it
 too, then do what they always do.
 
 ## The mouse
@@ -682,9 +697,12 @@ The footer is the companion's last row. From left to right:
 
 - `?`, which opens [the keys sheet](#the-keys-sheet) on a click, or in its place a
   [search you kept](#search-prompt).
+- Over a page, the line its cursor is on, then what the page is short of, such as
+  `first 1 MiB of 1.0M`.
 - How many files are `marked`, `in context`, written `outside` the project and `guarded`,
   each only when there are any. A narrow pane drops whole counts from the right.
-- The corner.
+- The corner, which says the same over a page as over the tree. When its words leave the
+  page's line no room, the line goes.
 
 A message about the key you pressed takes the row up to the corner's icon until your next
 key press, click or wheel turn. It is red when the key could not do what you asked. The
@@ -704,7 +722,7 @@ the agent is doing:
 | the connection to OpenCode's service broke | `reconnecting to OpenCode` |
 | a guard denied an edit in the agent's current turn | `Cargo.lock · guarded` |
 | a call failed in the last 5 seconds, or the agent's last call did | `cargo test · exit 101` |
-| the cursor is yours and a call runs on a file off screen; a click on the words, or `f`, [goes there](#following-the-agents-files) | `↑ ✎ session.rs  f` |
+| the cursor is yours and a call runs on a file off screen; a click on the words, or `f`, [goes there](#following-the-agents-files) | `↑ ✎ session.rs  f`, or `✎ session.rs  f` over another file's page |
 | a command has run for 2 seconds or longer; `2 subagents` counts those at work | `cargo nextest run · 14s · 2 subagents` |
 | the agent made a call in the last 10 seconds | the icon alone, in cyan |
 | the agent's turn has ended and it changed files, until your next key or click or its next call; a click on the words, or `w`, goes to the next of them | `4 files changed  w` |

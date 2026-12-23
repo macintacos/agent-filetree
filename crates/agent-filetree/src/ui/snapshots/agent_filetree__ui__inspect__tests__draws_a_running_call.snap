@@ -2,9 +2,9 @@
 source: crates/agent-filetree/src/ui/inspect.rs
 expression: "drawn(&[search], 58, 6)"
 ---
-"? searched Grep                                           "
-"tool     Grep - search                                    "
-"path     .                                                "
+"? running Grep                                            "
 "outcome  running                                          "
-"started  03:26:40 - 16m ago - .                           "
+"path     .                                                "
+"started  03:26:40 - 16m ago                               "
 "agent    main agent                                       "
+"tool     Grep - search                                    "

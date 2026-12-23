@@ -3,8 +3,9 @@
 use std::ffi::OsStr;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use agent_filetree::guards::decide::guarded_path;
 use agent_filetree::theme::{self, Glyphs};
-use agent_filetree_core::{FeedLine, Outcome};
+use agent_filetree_core::{FeedLine, Kind, Outcome};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
@@ -54,7 +55,8 @@ pub(super) fn trail(
     line
 }
 
-/// Why `call` was denied or failed, in at most `width` cells; `None` when it was neither.
+/// Why `call` was denied or failed, in at most `width` cells; `None` when it was neither. A guard's
+/// own reason only names the file, which the row above already does, so it says what was refused.
 pub(super) fn reason(call: &FeedLine, width: usize, glyphs: &Glyphs) -> Option<Span<'static>> {
     let word = trouble(&call.outcome)?;
     let said = match &call.outcome {
@@ -62,9 +64,17 @@ pub(super) fn reason(call: &FeedLine, width: usize, glyphs: &Glyphs) -> Option<S
         Outcome::Failed { error } => error.as_deref(),
         Outcome::InProgress | Outcome::Succeeded | Outcome::Unknown => None,
     };
-    let text = said
-        .and_then(|said| said.lines().find(|line| !line.trim().is_empty()))
-        .map_or(word, |line| printable(OsStr::new(line.trim())));
+    let text = if said.and_then(guarded_path).is_some() {
+        let refused = if call.kind == Kind::Write {
+            "edit denied"
+        } else {
+            "denied"
+        };
+        format!("{refused} {} {word}", glyphs.separator)
+    } else {
+        said.and_then(|said| said.lines().find(|line| !line.trim().is_empty()))
+            .map_or(word, |line| printable(OsStr::new(line.trim())))
+    };
 
     Some(Span::styled(
         cut_end(&text, width, glyphs.ellipsis),
@@ -89,6 +99,31 @@ mod tests {
         });
 
         store.family("ses_a").unwrap().feed[0].clone()
+    }
+
+    #[test]
+    fn a_guards_denial_does_not_repeat_the_files_name() {
+        let refused = |kind, reason: &str| {
+            let mut store = Store::default();
+            store.apply(&Activity {
+                reason: Some(reason.to_owned()),
+                ..activity("1", kind, Phase::Denied)
+            });
+            let line = store.family("ses_a").unwrap().feed[0].clone();
+            reason_of(&line, 60).unwrap()
+        };
+        let guard = "agent-filetree: Cargo.lock is guarded; ask the user before changing it";
+
+        assert_eq!(refused(Kind::Write, guard), "edit denied - guarded");
+        assert_eq!(refused(Kind::Shell, guard), "denied - guarded");
+        assert_eq!(
+            refused(Kind::Write, "lock files are generated"),
+            "lock files are generated"
+        );
+    }
+
+    fn reason_of(line: &FeedLine, width: usize) -> Option<String> {
+        reason(line, width, GlyphSet::Text.glyphs()).map(|reason| reason.content.into_owned())
     }
 
     #[test]

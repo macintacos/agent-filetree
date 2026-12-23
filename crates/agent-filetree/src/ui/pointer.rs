@@ -12,16 +12,18 @@ use crate::app::{App, Direction, GO_TO_AGENT_FILE};
 /// The fewest cells of a cut name worth showing.
 const LEAST_NAME: usize = 6;
 
-/// `<arrow> <badge> <name>  <key>` in at most `room` cells, where the key goes to the file; `None`
-/// when there is nothing to point at or no room to name it.
+/// `<arrow> <badge> <name>  <key>` in at most `room` cells, where the key goes to the file, without
+/// the arrow over a page; `None` when there is nothing to point at or no room to name it.
 pub(super) fn line(app: &App, room: usize, now: SystemTime) -> Option<Line<'static>> {
     let pointer = app.agent_pointer(now)?;
     let glyphs = app.glyphs();
-    let arrow = match pointer.direction {
-        Direction::Up => glyphs.above,
-        Direction::Down => glyphs.below,
-    };
-    let lead = format!("{arrow} {} ", glyphs.badge(pointer.badge));
+    let arrow = pointer
+        .direction
+        .map_or_default(|direction| match direction {
+            Direction::Up => format!("{} ", glyphs.above),
+            Direction::Down => format!("{} ", glyphs.below),
+        });
+    let lead = format!("{arrow}{} ", glyphs.badge(pointer.badge));
     let key = app
         .keymap()
         .keys(&GO_TO_AGENT_FILE)
@@ -55,6 +57,7 @@ mod tests {
     use crate::app::{App, AppEvent, flow_for_event};
     use crate::test_fs;
     use crate::ui;
+    use crate::ui::tests::press;
 
     const HEIGHT: u16 = 8;
 
@@ -83,6 +86,20 @@ mod tests {
             let mut app = working_below(file, GlyphSet::Text);
 
             assert_eq!(footer(&mut app, width), expected, "{width}");
+        }
+    }
+
+    #[test]
+    fn over_a_page_the_corner_names_the_agents_file_unless_it_is_the_pages() {
+        for (keys, width, expected) in [
+            ("7j<CR>", 34, "?                E README.md  f  *"),
+            ("G<CR>", 34, "?                                *"),
+        ] {
+            let mut app = working_below("README.md", GlyphSet::Text);
+            press(&mut app, keys);
+            app.take_preview_request();
+
+            assert_eq!(footer(&mut app, width), expected, "{keys}");
         }
     }
 

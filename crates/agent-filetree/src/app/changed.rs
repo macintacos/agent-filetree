@@ -129,7 +129,7 @@ impl App {
 
     /// The file `w` goes to from the page's; `None` when it would stay.
     pub fn next_changed_file(&self) -> Option<ChangedFile> {
-        let from = self.page_path()?;
+        let from = self.shown_path()?;
         let files = self.changed_files();
         let next = step(&files, from, Direction::Next, |a, b| {
             self.tree.row_order(a, b)

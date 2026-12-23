@@ -669,7 +669,10 @@ impl App {
                     self.enter_page();
                 }
             }
-            Target::PageHeader => return self.click_key(&CLOSE_NODE, fs),
+            Target::PageHeader => {
+                self.take_keys_to_page();
+                return self.click_key(&CLOSE_NODE, fs);
+            }
             Target::PageRow(row) => return self.click_page_row(row, now, fs),
             // The rule acts on the press, and the other two only show where the pointer is.
             Target::Header | Target::Feed | Target::FeedRule => {}
@@ -720,12 +723,17 @@ impl App {
         self.leave_feed();
     }
 
-    /// Gives the page the keys and moves its cursor to `row`; the second click on a file's line edits
-    /// it there.
-    fn click_page_row(&mut self, row: usize, now: SystemTime, fs: &impl Fs) -> Flow {
+    /// Takes the keys to the file's page that shows, from the feed under it or the tree beside it.
+    fn take_keys_to_page(&mut self) {
         if self.inspected().is_none() && self.is_page_shown() {
+            self.leave_feed();
             self.enter_page();
         }
+    }
+
+    /// Moves the page's cursor to `row`; the second click on a file's line edits it there.
+    fn click_page_row(&mut self, row: usize, now: SystemTime, fs: &impl Fs) -> Flow {
+        self.take_keys_to_page();
         let (view, len) = self.page_view();
         view.move_to(row, len);
 

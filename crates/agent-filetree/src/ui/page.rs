@@ -1,5 +1,5 @@
-//! A page: one file, its diff, or a feed line's call, over everything but the footer, or in a frame
-//! beside the tree where there is room for both.
+//! A page: one file, its diff, or a feed line's call, over everything but the open feed and the
+//! footer, or in a frame beside the tree where there is room for both.
 
 use std::path::Path;
 use std::time::SystemTime;
@@ -62,7 +62,7 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, area: Rect, spot: Spot, now
         draw_frame(frame, app, area, now);
     }
     draw_rows(frame, app, body, &fields, now);
-    if app.inspected().is_none() && app.page_content().is_none() && app.is_page_slow(now) {
+    if app.inspected().is_none() && app.shown_content().is_none() && app.is_page_slow(now) {
         draw_loading(frame, app, body);
     }
     draw_picture(frame, app, body);
@@ -138,7 +138,7 @@ fn draw_name(frame: &mut Frame, app: &App, row: Rect, now: SystemTime) {
 /// The line counts of the page's file and its place among the files the agent changed, as much of
 /// them as fits `room` columns.
 fn standing(app: &App, room: usize) -> String {
-    let Some(path) = app.page_path() else {
+    let Some(path) = app.shown_path() else {
         return String::new();
     };
     let place = app.changed_place(path);
@@ -182,7 +182,7 @@ fn counts(app: &App, path: &Path) -> Option<String> {
 
 /// The folder of the page's file, the calls on it, and why the last of them failed.
 fn file_rows(app: &App, width: usize, now: SystemTime) -> Vec<Line<'static>> {
-    let Some(path) = app.page_path() else {
+    let Some(path) = app.shown_path() else {
         return Vec::new();
     };
     let glyphs = app.glyphs();
@@ -219,7 +219,7 @@ fn fields(app: &App, width: u16, now: SystemTime) -> Vec<Line<'static>> {
 }
 
 fn shown_name(app: &App) -> String {
-    app.page_path()
+    app.shown_path()
         .and_then(Path::file_name)
         .map_or_default(printable)
 }
@@ -228,7 +228,7 @@ fn shown_name(app: &App) -> String {
 fn draw_frame(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
     let glyphs = app.glyphs();
     let ink = |ink| Style::new().fg(app.shades().ink(ink));
-    let (border, name) = if app.is_page_open() {
+    let (border, name) = if app.is_page_open() && !app.are_keys_on_feed_lines() {
         (theme::ACTIVE_BORDER, theme::ACTIVE_BORDER)
     } else {
         (ink(Ink::Faint), ink(Ink::Rest))
@@ -240,7 +240,7 @@ fn draw_frame(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
         let title = inspect::title(line, &line_context(app, now), room);
         (title, None)
     } else {
-        let mark = if app.page_kind() == PreviewKind::Diff {
+        let mark = if app.shown_kind() == PreviewKind::Diff {
             " diff "
         } else {
             ""
@@ -265,34 +265,31 @@ fn draw_frame(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
     if let Some(mark) = mark.filter(|mark| mark.width() > 0) {
         block = block.title(mark.right_aligned());
     }
-    if let Some(status) = status(app).into_iter().next() {
+    let status: Vec<String> = shortfalls(app).into_iter().chain(line(app)).collect();
+    if !status.is_empty() {
+        let status = status.join(&format!(" {} ", glyphs.separator));
         let status = Line::styled(format!(" {status} "), ink(Ink::Quiet));
         block = block.title_bottom(status.right_aligned());
     }
     frame.render_widget(block, area);
 }
 
-/// What the page says of itself, longest first: what its content is short of, then the number of
-/// the cursor's line. A frame says it on its bottom border, and the footer for a page over the pane.
-pub(super) fn status(app: &App) -> Vec<String> {
+/// `line 8`, where the cursor of a page with the keys is. A frame says it on its bottom border, and
+/// the footer for a page over the pane.
+pub(super) fn line(app: &App) -> Option<String> {
+    let line = app.page_line().filter(|_| app.is_page_open())?;
+    Some(format!("line {line}"))
+}
+
+/// What the page's content is short of, said beside its line.
+pub(super) fn shortfalls(app: &App) -> Vec<String> {
     let content = match app.inspect_diff() {
         Some(DiffBody::Loaded(content)) => Some(content),
         Some(_) => None,
-        None => app.page_content(),
+        None => app.shown_content(),
     };
-    let line = app
-        .page_line()
-        .filter(|_| app.is_page_open())
-        .map(|line| format!("line {line}"));
-    let notes = content.map_or_default(notes);
-    let whole: Vec<String> = notes.into_iter().chain(line.clone()).collect();
 
-    let whole = whole.join(&format!(" {} ", app.glyphs().separator));
-    [Some(whole), line]
-        .into_iter()
-        .flatten()
-        .filter(|status| !status.is_empty())
-        .collect()
+    content.map_or_default(notes)
 }
 
 /// Says that the page's file is still loading, or which pager is still drawing its diff.
@@ -324,7 +321,7 @@ fn draw_rows(
         .skip(app.page_offset())
         .take(usize::from(body.height))
         .collect();
-    let has_keys = app.is_page_open() && app.menu().is_none();
+    let shows_cursor = app.is_page_open() && app.is_page_cursor_shown() && app.menu().is_none();
     let lit = app.page_cursor_rows();
     let is_file = app.inspected().is_none();
 
@@ -334,8 +331,9 @@ fn draw_rows(
             _ => Target::PageRow(index),
         };
         draw_row(frame, app, &row, area, fields, now);
-        if has_keys && lit.contains(&index) {
-            ground::lay(frame.buffer_mut(), area, &app.shades(), app.cursor_ground());
+        if shows_cursor && lit.contains(&index) {
+            let ground = app.page_cursor_ground();
+            ground::lay(frame.buffer_mut(), area, &app.shades(), ground);
         }
         app.place_target(area, target);
     }
@@ -357,10 +355,18 @@ fn draw_row(
                 frame.render_widget(field, past_chevron(area));
             }
         }
-        PageRow::DiffNow => frame.render_widget(Span::styled("diff now", quiet), area),
+        PageRow::DiffNow => {
+            let heading = inspect::diff_heading(area.width);
+            frame.render_widget(Span::styled(heading, quiet), area);
+        }
         PageRow::Notice => {
-            if let Some(notice) = page_notice(app, now) {
-                frame.render_widget(Span::styled(notice, quiet), past_chevron(area));
+            if let Some(notice) = page_notice(app, area.width, now) {
+                let area = if app.inspected().is_some() {
+                    area
+                } else {
+                    past_chevron(area)
+                };
+                frame.render_widget(Span::styled(notice, quiet), area);
             }
         }
         PageRow::Committed => {
@@ -462,7 +468,7 @@ fn shown_body(app: &App, width: u16) -> Body<'_> {
     match app.inspect_diff() {
         Some(DiffBody::Loaded(content)) => Body::of(Some(content), width),
         Some(_) => Body::Empty,
-        None => Body::of(app.page_content(), width),
+        None => Body::of(app.shown_content(), width),
     }
 }
 
@@ -514,18 +520,21 @@ fn committed(app: &App, now: SystemTime) -> Option<String> {
 }
 
 /// Why the page that shows has no lines.
-fn page_notice(app: &App, now: SystemTime) -> Option<String> {
+fn page_notice(app: &App, width: u16, now: SystemTime) -> Option<String> {
     let glyphs = app.glyphs();
     match app.inspect_diff() {
-        None => match app.page_content() {
+        None => match app.shown_content() {
             Some(Content::Diff { patch, .. }) if patch.lines.is_empty() => {
                 Some(committed(app, now).unwrap_or_else(|| "no changes".to_owned()))
             }
             content => notice(content, app.preview_drawing(), glyphs),
         },
-        Some(DiffBody::NoPath) => None,
+        Some(DiffBody::Absent) => None,
         Some(DiffBody::OutsideTree) => Some("outside the tree".to_owned()),
         Some(DiffBody::Loading { drawing }) => notice(None, drawing, glyphs),
+        Some(DiffBody::Loaded(Content::Diff { patch, .. })) if patch.lines.is_empty() => {
+            Some(inspect::unchanged(width).to_owned())
+        }
         Some(DiffBody::Loaded(content)) => notice(Some(content), None, glyphs),
     }
 }
@@ -1031,9 +1040,9 @@ mod tests {
             height: 3024,
         });
         for (content, width, expected) in [
-            (start(), 48, "first 1 MiB of 1.0M - line 2"),
-            (start(), 28, "line 2"),
-            (picture, 48, "4032×3024"),
+            (start(), 48, "?  line 2 - first 1 MiB of 1.0M  "),
+            (start(), 28, "?  line 2   "),
+            (picture, 48, "?  4032×3024   "),
         ] {
             let mut app = typed("7j<CR>");
             land(&mut app, content);
@@ -1043,7 +1052,7 @@ mod tests {
             let terminal = render_sized(&mut app, width, 20);
 
             let footer = row_text(&terminal, 19);
-            assert!(footer.ends_with(expected), "{footer}");
+            assert!(footer.starts_with(expected), "{footer}");
         }
     }
 
@@ -1135,14 +1144,130 @@ mod tests {
         insta::assert_snapshot!(render_sized(&mut app, 34, 30).backend());
     }
 
+    /// The first row of the feed, its rule.
+    fn feed_top(terminal: &Terminal<TestBackend>) -> Option<u16> {
+        let height = terminal.backend().buffer().area.height;
+        (1..height).find(|&y| row_text(terminal, y).starts_with("----"))
+    }
+
+    #[test]
+    fn draws_the_activity_under_a_page_and_the_band_where_the_keys_are() {
+        let mut app = on_readme(edited());
+        render_sized(&mut app, 34, 30);
+        press(&mut app, "kA<C-w>j");
+        insta::assert_snapshot!(render_sized(&mut app, 34, 30).backend());
+
+        app.set_shades(&van_helsing_shades());
+        let terminal = render_sized(&mut app, 34, 30);
+        let feed = feed_top(&terminal).unwrap();
+        assert_eq!(band_rows(&terminal, 5), [feed + 1]);
+
+        press(&mut app, "<C-w>j");
+        let terminal = render_sized(&mut app, 34, 30);
+        let cursor = cell_row(&terminal, "pub fn load");
+        assert_eq!(band_rows(&terminal, 5), [cursor]);
+
+        press(&mut app, "<C-w>j<Space>");
+        let terminal = render_sized(&mut app, 34, 30);
+        assert!(row_text(&terminal, 0).starts_with("< E README.md"));
+        assert_eq!(band_rows(&terminal, 5), [0; 0]);
+    }
+
+    #[test]
+    fn a_click_on_the_corner_or_a_line_leaves_a_page_over_the_activity() {
+        let mut app = on_readme(edited());
+        render_sized(&mut app, 34, 30);
+        press(&mut app, "2j");
+        let line = app.page_line();
+
+        click_at(&mut app, (33, 29), 0);
+        let feed = feed_top(&render_sized(&mut app, 34, 30)).unwrap();
+        assert!(app.is_page_covering() && !app.is_feed_active());
+        assert_eq!(app.page_line(), line);
+
+        click_at(&mut app, (5, feed + 1), 1_000);
+        assert!(app.is_page_covering() && app.is_feed_active());
+
+        // A row of the page takes the keys back, and its header closes it.
+        let terminal = render_sized(&mut app, 34, 30);
+        click_at(&mut app, (5, cell_row(&terminal, "}")), 2_000);
+        assert!(app.is_page_covering() && !app.is_feed_active());
+
+        press(&mut app, "<C-w>j");
+        render_sized(&mut app, 34, 30);
+        click_at(&mut app, (5, 0), 3_000);
+        assert!(!app.is_page_covering());
+        assert!(app.is_feed_shown() && !app.is_feed_active());
+    }
+
+    #[test]
+    fn the_activity_under_a_page_resizes_as_far_as_it_does_under_the_tree() {
+        let mut app = on_readme(edited());
+        press(&mut app, "A");
+        let feed = feed_top(&render_sized(&mut app, 34, 30));
+
+        press(&mut app, "2<C-w>+");
+        assert_eq!(
+            feed_top(&render_sized(&mut app, 34, 30)),
+            feed.map(|y| y - 2)
+        );
+
+        // The header, the blank row under it and one more stay.
+        press(&mut app, "99<C-w>+");
+        assert_eq!(feed_top(&render_sized(&mut app, 34, 30)), Some(3));
+    }
+
     #[test]
     fn a_calls_page_says_why_it_has_no_diff() {
+        for (content, width, reason) in [
+            (Content::NotARepo, 48, "not in a git repository"),
+            (diff(Vec::new()), 34, "unchanged since the last commit"),
+            (diff(Vec::new()), 28, "unchanged since last commit"),
+        ] {
+            let mut app = app_with_an_edit("<C-w>j<Space>");
+            land(&mut app, content);
+
+            let terminal = render_sized(&mut app, width, 20);
+
+            let row = row_text(&terminal, cell_row(&terminal, "tool") + 2);
+            assert_eq!(row.trim_end(), reason);
+        }
+    }
+
+    #[test]
+    fn a_calls_page_heads_its_diff_with_what_it_is() {
+        for (width, heading) in [
+            (34, "changes since the last commit"),
+            (28, "changes since last commit"),
+        ] {
+            let mut app = app_with_an_edit("<C-w>j<Space>");
+            land(&mut app, edited());
+
+            let terminal = render_sized(&mut app, width, 30);
+
+            let row = row_text(&terminal, cell_row(&terminal, "tool") + 2);
+            assert_eq!(row.trim_end(), heading);
+        }
+    }
+
+    #[test]
+    fn a_calls_page_shows_its_cursor_only_on_the_diff() {
         let mut app = app_with_an_edit("<C-w>j<Space>");
-        land(&mut app, Content::NotARepo);
+        land(&mut app, edited());
+        app.set_shades(&van_helsing_shades());
+        let band = app.shades().on(Ground::Band, Color::Reset).unwrap().bg;
+        let mut banded_rows = |keys| {
+            press(&mut app, keys);
+            let terminal = render_sized(&mut app, 34, 30);
+            let buffer = terminal.backend().buffer();
+            let rows = (0..30).filter(|&y| buffer[(33, y)].style().bg == band);
+            rows.map(|y| row_text(&terminal, y).trim_end().to_owned())
+                .collect::<Vec<String>>()
+        };
 
-        let screen = render_sized(&mut app, 48, 20).backend().to_string();
-
-        assert!(screen.contains("not in a git repository"), "{screen}");
+        assert_eq!(banded_rows(""), [""; 0]);
+        assert_eq!(banded_rows("j"), ["line 41 - impl SessionStore"]);
+        assert_eq!(banded_rows("k"), [""; 0]);
     }
 
     #[test]

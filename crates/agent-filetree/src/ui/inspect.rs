@@ -1,4 +1,5 @@
-//! What the page of a feed line says of its call: a title, and one labelled field after another.
+//! What the page of a feed line says of its call: a title, one labelled field after another, and
+//! what the diff under them is.
 
 use std::ffi::OsStr;
 use std::iter;
@@ -12,8 +13,7 @@ use ratatui::buffer::CellWidth;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
-use super::feed::{LineContext, glyph, glyph_style, shown_paths, subagent_label, time_ago, verb};
-use super::jump::fit;
+use super::feed::{LineContext, call_title, glyph, glyph_style, subagent_label, time_ago};
 use super::{printable, short_id};
 
 /// The widest label, `command`, and the two spaces after it.
@@ -22,20 +22,16 @@ const LABEL_WIDTH: usize = 9;
 /// How many paths are listed before the rest are only counted.
 const MAX_PATHS: usize = 4;
 
-/// `○ edited app.rs`: the call's first file or folder, else its tool, cut to fit `width` columns.
+/// `✎ app.rs`, or `✎ editing app.rs` while the call runs: the glyph and the name of its feed line,
+/// cut to fit `width` columns.
 pub(super) fn title(line: &FeedLine, context: &LineContext<'_>, width: usize) -> Line<'static> {
     let glyphs = context.glyphs;
-    let name = shown_paths(line, context.root)
-        .next()
-        .and_then(|path| path.file_name())
-        .map_or_else(|| printable(OsStr::new(&line.tool)), printable);
-
     let mut title = Line::from(vec![
         Span::styled(glyph(line, glyphs), glyph_style(line)),
-        Span::raw(format!(" {} ", verb(line))),
+        Span::raw(" "),
     ]);
     let room = width.saturating_sub(title.width());
-    title.push_span(fit(&name, room, glyphs.ellipsis));
+    title.push_span(call_title(line, context.root, room, glyphs.ellipsis));
 
     title
 }
@@ -58,6 +54,29 @@ pub(super) fn details(
     fields.rows(width)
 }
 
+/// What the diff under a call's details is, whatever the call did, in `width` cells where the pane
+/// has room for the words at all.
+pub(super) fn diff_heading(width: u16) -> &'static str {
+    let whole = "changes since the last commit";
+
+    if usize::from(width) < whole.len() {
+        "changes since last commit"
+    } else {
+        whole
+    }
+}
+
+/// What stands in the place of that heading for a path without a diff.
+pub(super) fn unchanged(width: u16) -> &'static str {
+    let whole = "unchanged since the last commit";
+
+    if usize::from(width) < whole.len() {
+        "unchanged since last commit"
+    } else {
+        whole
+    }
+}
+
 /// What the details say of a call.
 struct Fields<'a> {
     line: &'a FeedLine,
@@ -69,20 +88,22 @@ impl Fields<'_> {
     /// Every field's rows, `width` columns wide, its label on the first. A field the call has
     /// nothing for has none.
     fn rows(&self, width: usize) -> Vec<Line<'static>> {
+        let value_width = width.saturating_sub(LABEL_WIDTH);
+        let facts = |parts| self.facts(parts, value_width);
         let (outcome, outcome_style) = self.outcome();
         let plain = Style::new();
         let quiet = self.context.ink(Ink::Quiet);
         let fields = [
-            ("tool", vec![self.tool()], plain),
-            ("path", self.paths(), plain),
-            ("command", self.commands(), plain),
-            ("commit", self.commit(), plain),
             ("outcome", outcome, outcome_style),
-            ("started", vec![self.started()], plain),
-            ("agent", vec![self.agent()], plain),
+            ("command", self.commands(), plain),
+            ("path", self.paths(), plain),
+            ("commit", self.commit(), plain),
+            ("started", facts(self.started()), plain),
+            ("took", self.took().into_iter().collect(), plain),
+            ("agent", facts(self.agent()), plain),
+            ("tool", facts(self.tool()), plain),
         ];
 
-        let value_width = width.saturating_sub(LABEL_WIDTH);
         fields
             .into_iter()
             .flat_map(|(label, values, style)| {
@@ -100,8 +121,26 @@ impl Fields<'_> {
             .collect()
     }
 
-    /// `Bash · shell`.
-    fn tool(&self) -> String {
+    /// `parts` in rows at most `width` columns wide, as many to a row as fit, with the separator
+    /// only between two on the same row.
+    fn facts(&self, parts: Vec<String>, width: usize) -> Vec<String> {
+        let mut rows: Vec<String> = Vec::new();
+        for part in parts {
+            let joined = rows
+                .last()
+                .map(|row| format!("{row} {} {part}", self.context.glyphs.separator))
+                .filter(|joined| Span::raw(joined).width() <= width);
+            match (joined, rows.last_mut()) {
+                (Some(joined), Some(row)) => *row = joined,
+                _ => rows.push(part),
+            }
+        }
+
+        rows
+    }
+
+    /// `Bash` and `shell`.
+    fn tool(&self) -> Vec<String> {
         let kind = match self.line.kind {
             Kind::Read => "read",
             Kind::Write => "write",
@@ -111,7 +150,7 @@ impl Fields<'_> {
             Kind::Other => "other",
         };
 
-        self.joined([printable(OsStr::new(&self.line.tool)), kind.to_owned()])
+        vec![printable(OsStr::new(&self.line.tool)), kind.to_owned()]
     }
 
     /// The first paths, relative to the root when under it, then how many more there are.
@@ -141,7 +180,7 @@ impl Fields<'_> {
     fn outcome(&self) -> (Vec<String>, Style) {
         let (word, reason, style) = match &self.line.outcome {
             Outcome::InProgress => ("running", None, Style::new().fg(theme::WORKING)),
-            Outcome::Succeeded => ("succeeded", None, Style::new()),
+            Outcome::Succeeded => ("succeeded", None, self.context.ink(Ink::Quiet)),
             Outcome::Failed { error } => ("failed", error.as_deref(), theme::ERROR),
             Outcome::Denied { reason } => ("denied", reason.as_deref(), theme::ERROR),
             Outcome::Unknown => (
@@ -157,37 +196,30 @@ impl Fields<'_> {
         (rows, style)
     }
 
-    /// `21:56:40 · 16m ago · took 0.3s`. A running call has the pending glyph in place of how
-    /// long it took; one whose start or end was never seen has neither.
-    fn started(&self) -> String {
-        let line = self.line;
-        let took = match (&line.outcome, line.at.saturating_sub(line.started_at)) {
-            (Outcome::InProgress, _) => Some(self.context.glyphs.pending.to_owned()),
-            // A call seen only at its end starts when it ends.
-            (Outcome::Unknown, _) | (_, 0) => None,
-            (_, ms) => Some(format!("took {}", duration(ms))),
-        };
-        let ago = time_ago(line.started_at, self.context.now);
+    /// `21:56:40` and `16m ago`.
+    fn started(&self) -> Vec<String> {
+        let at = self.line.started_at;
+        let ago = time_ago(at, self.context.now);
 
-        self.joined(
-            clock(line.started_at, self.time_zone)
-                .into_iter()
-                .chain([ago])
-                .chain(took),
-        )
+        clock(at, self.time_zone).into_iter().chain([ago]).collect()
     }
 
-    /// `main agent`, or `explore · 1f2e3d4c`: the subagent's label and short id.
-    fn agent(&self) -> String {
-        match self.line.subagent.as_deref() {
-            None => "main agent".to_owned(),
-            Some(id) => self.joined([subagent_label(self.line), short_id(id)]),
+    /// How long the call took; `None` while it runs, or when its start or end was never seen.
+    fn took(&self) -> Option<String> {
+        let line = self.line;
+        match (&line.outcome, line.at.saturating_sub(line.started_at)) {
+            // A call seen only at its end starts when it ends.
+            (Outcome::InProgress | Outcome::Unknown, _) | (_, 0) => None,
+            (_, ms) => Some(duration(ms)),
         }
     }
 
-    fn joined(&self, parts: impl IntoIterator<Item = String>) -> String {
-        let parts: Vec<_> = parts.into_iter().collect();
-        parts.join(&format!(" {} ", self.context.glyphs.separator))
+    /// `main agent`, or a subagent's label, such as `explore`, and its short id.
+    fn agent(&self) -> Vec<String> {
+        match self.line.subagent.as_deref() {
+            None => vec!["main agent".to_owned()],
+            Some(id) => vec![subagent_label(self.line), short_id(id)],
+        }
     }
 }
 
@@ -272,7 +304,7 @@ mod tests {
 
     use super::{LineContext, clock, details, duration, title, wrap};
     use crate::test_fs::{self, ROOT};
-    use crate::ui::tests::van_helsing_shades;
+    use crate::ui::tests::{row_text, van_helsing_shades};
 
     /// 21:56:40 UTC, 16 minutes before `test_fs::now()`.
     const AT: u64 = 1_699_999_000_000;
@@ -432,26 +464,51 @@ mod tests {
     fn how_long_a_call_took_needs_its_start_and_its_end() {
         let start = edit();
         let cases = [
-            (
-                folded(std::slice::from_ref(&start)),
-                "03:26:40 - 16m ago - .",
-            ),
+            (folded(std::slice::from_ref(&start)), None),
             (
                 folded(&[start.clone(), ended(&start, Phase::Denied, 300)]),
-                "03:26:40 - 16m ago - took 0.3s",
+                Some("0.3s"),
             ),
-            (
-                folded(&[ended(&start, Phase::Succeeded, 0)]),
-                "03:26:40 - 16m ago",
-            ),
-            (cut_off(&start), "03:26:40 - 16m ago"),
+            (folded(&[ended(&start, Phase::Succeeded, 0)]), None),
+            (cut_off(&start), None),
         ];
         for (line, expected) in cases {
-            let text = draw_line(&line, 60, 8).backend().to_string();
-            let row = text.lines().find(|row| row.contains("started")).unwrap();
-            let value = row.split("started").nth(1).unwrap();
-            assert_eq!(value.trim_matches(['|', '"', ' ']), expected);
+            let terminal = draw_line(&line, 60, 9);
+            let took = (0..9)
+                .map(|y| row_text(&terminal, y))
+                .find_map(|row| Some(row.strip_prefix("took")?.trim().to_owned()));
+
+            assert_eq!(took.as_deref(), expected);
         }
+    }
+
+    #[test]
+    fn facts_too_wide_for_one_row_take_one_each_without_a_loose_separator() {
+        let read = Activity {
+            agent: Agent::ClaudeCode,
+            agent_id: Some("a1b2c3d4e5f60718".into()),
+            agent_type: Some("general-purpose".into()),
+            ..started(Kind::Read, "Read")
+        };
+        let end = ended(&read, Phase::Succeeded, 300);
+
+        // A pane of 28 columns has 26 for the fields.
+        let terminal = draw(&[read, end], 26, 8);
+
+        let rows: Vec<String> = (2..8)
+            .map(|y| row_text(&terminal, y).trim_end().to_owned())
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                "started  03:26:40",
+                "         16m ago",
+                "took     0.3s",
+                "agent    general-purpose",
+                "         e5f60718",
+                "tool     Read - read",
+            ]
+        );
     }
 
     #[test]
@@ -468,7 +525,7 @@ mod tests {
                 folded(&[ended(&start, Phase::Succeeded, 0)]),
                 Color::Yellow,
                 "succeeded",
-                Color::Reset,
+                van_helsing_shades().ink(Ink::Quiet),
             ),
             (
                 folded(&[ended(&start, Phase::Denied, 0)]),
@@ -488,8 +545,8 @@ mod tests {
             let buffer = terminal.backend().buffer();
 
             assert_eq!(buffer[(0, 0)].fg, glyph_colour, "{outcome}");
-            assert_eq!(buffer[(9, 3)].symbol(), &outcome[..1]);
-            assert_eq!(buffer[(9, 3)].fg, outcome_colour, "{outcome}");
+            assert_eq!(buffer[(9, 1)].symbol(), &outcome[..1]);
+            assert_eq!(buffer[(9, 1)].fg, outcome_colour, "{outcome}");
         }
     }
 
@@ -517,7 +574,8 @@ mod tests {
                 .all(|cell| !cell.symbol().contains(char::is_control))
         );
         let text = terminal.backend().to_string();
-        assert_eq!(text.matches("a[31mbc2Jd").count(), 7, "{text}");
+        // The title names the command, whose words the carriage return parts.
+        assert_eq!(text.matches("a[31mbc2Jd").count(), 6, "{text}");
     }
 
     #[test]
@@ -531,16 +589,54 @@ mod tests {
     }
 
     #[test]
-    fn a_long_name_is_cut_from_the_left() {
+    fn the_title_names_the_call_as_the_feed_does_and_says_what_a_running_one_is_doing() {
+        let shell = |command: &str| Activity {
+            commands: vec![command.into()],
+            ..started(Kind::Shell, "Bash")
+        };
+        let commit = Activity {
+            git_action: Some(GitAction::Commit),
+            ..shell("git commit -m 'Refresh sessions'")
+        };
+        let delete = Activity {
+            write_kind: Some(WriteKind::Deleted),
+            ..edit()
+        };
+        let read = Activity {
+            paths: vec![at("src/app.rs")],
+            ..started(Kind::Read, "Read")
+        };
+        for (call, name, doing) in [
+            (edit(), "app.rs", "editing app.rs"),
+            (delete, "app.rs", "deleting app.rs"),
+            (read, "app.rs", "reading app.rs"),
+            (shell("cargo test"), "cargo test", "running cargo test"),
+            (commit, "Refresh sessions", "committing Refresh sessions"),
+            (started(Kind::Search, "Grep"), "Grep", "running Grep"),
+        ] {
+            let end = ended(&call, Phase::Succeeded, 300);
+            let title = |records: &[Activity]| {
+                let row = row_text(&draw(records, 40, 1), 0);
+                row.trim_end()[2..].to_owned()
+            };
+
+            assert_eq!(title(&[call.clone(), end]), name);
+            assert_eq!(title(&[call]), doing);
+        }
+    }
+
+    #[test]
+    fn a_long_name_loses_its_middle() {
         let edit = Activity {
             paths: vec![at("a_file_with_a_very_long_name_that_overflows.rs")],
             ..edit()
         };
 
-        let text = drawn(&[edit], 40, 8);
+        let end = ended(&edit, Phase::Succeeded, 300);
+        let text = drawn(&[edit, end], 40, 8);
 
         let title = text.lines().next().unwrap();
-        assert_eq!(title, "\"E edited ~ry_long_name_that_overflows.rs\"");
+        assert_eq!(title, "\"E a_file_with_a_very_~_that_overflows.rs\"");
     }
 
     #[test]

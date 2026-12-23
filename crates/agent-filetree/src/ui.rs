@@ -91,12 +91,11 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
     app.clear_targets();
     if app.is_page_covering() {
         let over = Rect {
-            height: pane.height - footer.height,
+            height: pane.height - footer.height - feed.height,
             ..pane
         };
         // The tree keeps the viewport it had, so going back finds it where it was.
         app.set_areas(Rect::ZERO, Some(over));
-        app.place_feed_lines(Rect::ZERO);
         page::draw(frame, app, over, Spot::Cover, now);
     } else {
         header::draw(frame, app, header);
@@ -119,8 +118,8 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
             page::draw(frame, app, beside, Spot::Frame, now);
         }
         draw_tree(frame, app, rows, now);
-        draw_feed(frame, app, feed, now);
     }
+    draw_feed(frame, app, feed, now);
     if let Some(look) = look.filter(|_| app.is_look_open()) {
         look::draw_line(frame, app, look.line);
     }
@@ -250,10 +249,11 @@ fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
             glyphs: app.glyphs(),
             now,
             matcher: app.search().matcher(),
+            searched: app.search().folder(),
             marks: app.marks(),
             repo: app.repo(),
             badges: badges.as_deref(),
-            denied: family.map(|family| &family.denied),
+            denied: app.denied_files(),
             turn_start: family.and_then(Family::turn_start),
             columns: app.columns(),
             says_age: app.allows(ColumnChoice::Modified),
@@ -299,11 +299,11 @@ fn draw_feed(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
             filter: app.feed_filter(),
             context: line_context(app, now),
             offset: app.feed_offset(),
-            is_active: app.is_feed_active(),
+            is_active: app.are_keys_on_feed_lines(),
             cursor: app.shown_feed_cursor(),
             hovered: app.hovered_feed_line(),
             is_rule_lit: app.is_feed_rule_lit(),
-            cursor_ground: app.cursor_ground(),
+            cursor_ground: app.feed_cursor_ground(),
         },
         area,
     );
@@ -399,7 +399,7 @@ pub(crate) mod tests {
     use agent_filetree::keymap::KeySequence;
     use agent_filetree::preview::PreviewPosition;
     use agent_filetree::recent::{Place, PlaceKind, Ranking};
-    use agent_filetree::theme::{self, GlyphSet, Shades, TerminalColours};
+    use agent_filetree::theme::{self, GlyphSet, Ground, Shades, TerminalColours};
     use agent_filetree::tree::Tree;
     use agent_filetree_core::{Activity, GitAction, Kind, Phase};
     use crossterm::event::{
@@ -590,7 +590,7 @@ pub(crate) mod tests {
     }
 
     /// Lands a diff of `count` lines, `line 1` on, for the view that waits on one.
-    fn land_diff(app: &mut App, count: usize) {
+    pub(super) fn land_diff(app: &mut App, count: usize) {
         let job = app.take_preview_request().expect("a request");
         let lines = (1..=count).map(|n| PatchLine {
             kind: LineKind::Added,
@@ -613,17 +613,23 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_pages_cursor_row_is_on_the_band() {
+    fn the_pages_cursor_row_is_on_the_band_and_keeps_its_lines_tint() {
+        let shades = van_helsing_shades();
         let mut app = app_with_an_edit("d");
         land_diff(&mut app, 3);
         render_sized(&mut app, 100, 16);
         press(&mut app, "j");
-        app.set_shades(&van_helsing_shades());
+        app.set_shades(&shades);
 
         let terminal = render_sized(&mut app, 100, 16);
 
-        // A column of the page, beside the tree: its second line, under the border.
-        assert_eq!(band_rows(&terminal, 60), [3]);
+        // A column of the page, beside the tree: its three added lines, under the border.
+        let drawn = [2, 3, 4].map(|y| terminal.backend().buffer()[(60, y)].bg);
+        let added = [Ground::Plain, Ground::Band, Ground::Plain].map(|step| {
+            let style = shades.over(Ground::Added, step, Color::Reset);
+            style.unwrap().bg.unwrap()
+        });
+        assert_eq!(drawn, added);
     }
 
     #[test]
@@ -638,7 +644,7 @@ pub(crate) mod tests {
             press(&mut app, "<C-e>");
         }
 
-        for row in ["tool ", "agent ", "diff now", "line 1 ", "line 30 "] {
+        for row in ["tool ", "agent ", "changes since", "line 1 ", "line 30 "] {
             assert!(screens.contains(row), "{row}");
         }
     }

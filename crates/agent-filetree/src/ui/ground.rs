@@ -5,12 +5,14 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier};
 
-/// Lays `ground` under what `area` already holds, in bold on the band. While the terminal's
-/// colours are unknown, the band is reverse video and the hover ground underlines the text.
+/// Lays `ground` under what `area` already holds, in bold on the band, keeping the tint of a
+/// diff's changed line. While the terminal's colours are unknown, the band is reverse video and
+/// the hover ground underlines the text.
 pub(super) fn lay(buf: &mut Buffer, area: Rect, shades: &Shades, ground: Ground) {
     for position in area.positions() {
         let cell = &mut buf[position];
-        match (shades.on(ground, cell.fg), ground) {
+        let under = shades.tint_of(cell.bg);
+        match (shades.over(under, ground, cell.fg), ground) {
             (_, Ground::Plain) => return,
             (Some(style), Ground::Hover | Ground::Added | Ground::Removed) => {
                 cell.set_style(style);
@@ -37,12 +39,23 @@ pub(super) fn lay_control(buf: &mut Buffer, area: Rect, shades: &Shades, ground:
 /// leaving their weight. The terminal's own background takes no fill. Does nothing while the
 /// terminal's colours are unknown.
 pub(super) fn tint(buf: &mut Buffer, area: Rect, shades: &Shades, ground: Ground) {
+    tint_over(buf, area, shades, Ground::Plain, ground);
+}
+
+/// As [`tint`], where `area` lies on `under`.
+pub(super) fn tint_over(
+    buf: &mut Buffer,
+    area: Rect,
+    shades: &Shades,
+    under: Ground,
+    ground: Ground,
+) {
     for position in area.positions() {
         let cell = &mut buf[position];
-        let Some(mut style) = shades.on(ground, cell.fg) else {
+        let Some(mut style) = shades.over(under, ground, cell.fg) else {
             return;
         };
-        if ground == Ground::Plain {
+        if (under, ground) == (Ground::Plain, Ground::Plain) {
             if cell.fg == Color::Reset {
                 continue;
             }

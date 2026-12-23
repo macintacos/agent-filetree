@@ -325,12 +325,12 @@ impl App {
         }
     }
 
-    /// Whether the page of a file, or of a feed line, has the keys.
+    /// Whether the page of a file, or of a feed line, has the keys, or only the feed under it does.
     pub fn is_page_open(&self) -> bool {
         self.active_region() == Region::Page || self.inspected().is_some()
     }
 
-    /// Whether an open page takes the whole pane but the footer.
+    /// Whether an open page takes the whole pane but the open feed and the footer.
     pub fn is_page_covering(&self) -> bool {
         self.is_page_open() && !self.is_look_across_window() && !self.has_room_beside()
     }
@@ -353,24 +353,24 @@ impl App {
         self.preview.loader.drawing()
     }
 
-    /// The path of the page on screen, which stays the one before while the next loads.
-    pub fn page_path(&self) -> Option<&Path> {
+    /// The path of the file's page on screen, which stays the one before while the next loads.
+    pub fn shown_path(&self) -> Option<&Path> {
         match &self.preview.held {
             Some(held) => Some(&held.path),
             None => self.preview_path(),
         }
     }
 
-    /// The view of the page on screen.
-    pub fn page_kind(&self) -> PreviewKind {
+    /// The view of the file's page on screen.
+    pub fn shown_kind(&self) -> PreviewKind {
         match &self.preview.held {
             Some(held) => held.kind,
             None => self.preview_kind(),
         }
     }
 
-    /// The content of the page on screen.
-    pub fn page_content(&self) -> Option<&Content> {
+    /// The content of the file's page on screen.
+    pub fn shown_content(&self) -> Option<&Content> {
         match &self.preview.held {
             Some(held) => Some(&held.content),
             None => self.preview_content(),
@@ -433,7 +433,7 @@ impl App {
     /// The badge that the commit of the page's file or its push left; `None` while git sees changes
     /// in it.
     pub fn committed(&self) -> Option<FileBadge> {
-        let path = self.page_path()?;
+        let path = self.shown_path()?;
         let file = *self.store.shown()?.badges.get(path)?;
         let is_clean = self
             .tree
@@ -644,7 +644,7 @@ impl App {
     fn shown_line(&self) -> Option<NonZeroUsize> {
         self.page()
             .line_number()
-            .filter(|_| self.is_page_shown() && self.page_path() == self.preview_path())
+            .filter(|_| self.is_page_shown() && self.shown_path() == self.preview_path())
     }
 
     /// Puts the peek in the view its file opens in, whichever a key picked on the page, and at the

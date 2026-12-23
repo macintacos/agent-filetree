@@ -310,7 +310,7 @@ fn is_failure(line: &FeedLine) -> bool {
     matches!(line.outcome, Outcome::Failed { .. })
 }
 
-fn is_guard_denial(outcome: &Outcome) -> bool {
+pub(super) fn is_guard_denial(outcome: &Outcome) -> bool {
     match outcome {
         Outcome::Denied { reason } => reason.as_deref().and_then(guarded_path).is_some(),
         _ => false,

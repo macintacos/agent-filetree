@@ -122,16 +122,27 @@ pub(super) fn perform(
     count: Option<NonZeroUsize>,
     fs: &impl Fs,
 ) -> Option<Flow> {
-    let direction = match action {
+    let step = count.map_or(1, NonZeroUsize::get);
+    let moved_by_fields = match action {
+        a if a == &DOWN => app.move_by_fields(Direction::Down, step),
+        a if a == &UP => app.move_by_fields(Direction::Up, step),
+        _ => false,
+    };
+    if moved_by_fields {
+        return Some(Flow::Redraw);
+    }
+
+    let line_step = match action {
         a if a == &DOWN => Some(step::Direction::Next),
         a if a == &UP => Some(step::Direction::Prev),
         _ => None,
     };
-    if let Some(direction) = direction.filter(|_| app.is_page_open()) {
-        let count = count.map_or(1, NonZeroUsize::get);
-        app.page_mut().step_lines(direction, count);
+    let is_page_moving = app.is_page_open() && !app.are_keys_on_feed_lines();
+    if let Some(direction) = line_step.filter(|_| is_page_moving) {
+        app.page_mut().step_lines(direction, step);
         return Some(Flow::Redraw);
     }
+
     let (view, lines) = app.active_view();
     if move_view(view, lines, action, count) {
         return Some(Flow::Redraw);

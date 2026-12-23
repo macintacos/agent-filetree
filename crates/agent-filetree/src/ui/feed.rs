@@ -299,11 +299,7 @@ impl LineView<'_> {
             .as_deref()
             .map_or(0, |trouble| GAP + Span::raw(trouble).width());
         let name_room = room.saturating_sub(trouble_width);
-        let name = if text.is_subject {
-            cut_end(&text.name, name_room, glyphs.ellipsis)
-        } else {
-            ShownName::new(&text.name, saturate(name_room), glyphs.ellipsis).text
-        };
+        let name = text.fit(name_room, glyphs.ellipsis);
         let spare = room.saturating_sub(Span::raw(name.as_str()).width() + GAP);
         let name_style = if self.line.outcome == Outcome::InProgress {
             Style::new().fg(Color::Reset).add_modifier(Modifier::BOLD)
@@ -371,13 +367,51 @@ pub(super) fn fit_folder(folder: &str, room: usize, ellipsis: &str) -> Option<St
     std::iter::once(folder.to_owned()).chain(shorter).find(fits)
 }
 
+/// What `line` names its call by, in at most `width` cells, behind what the call is doing while it
+/// runs: `session.rs`, or `editing session.rs`.
+pub(super) fn call_title(line: &FeedLine, root: &Path, width: usize, ellipsis: &str) -> String {
+    let text = CallText::of(line, root);
+    let doing = if line.outcome == Outcome::InProgress {
+        format!("{} ", doing(line, text.named))
+    } else {
+        String::new()
+    };
+    let name_width = width.saturating_sub(Span::raw(doing.as_str()).width());
+
+    doing + &text.fit(name_width, ellipsis)
+}
+
+/// What a running call is doing to what its line names.
+fn doing(line: &FeedLine, named: Named) -> &'static str {
+    match (named, line.write_kind, line.kind) {
+        (Named::Subject, ..) => "committing",
+        (Named::Command | Named::Tool, ..) => "running",
+        (Named::Path, Some(WriteKind::Created), _) => "creating",
+        (Named::Path, Some(WriteKind::Deleted), _) => "deleting",
+        (Named::Path, Some(WriteKind::Modified | WriteKind::Moved), _)
+        | (Named::Path, None, Kind::Write) => "editing",
+        (Named::Path, None, Kind::Read) => "reading",
+        (Named::Path, None, Kind::Search) => "searching",
+        (Named::Path, None, Kind::Shell | Kind::Git | Kind::Other) => "working on",
+    }
+}
+
+/// What a line takes its call's name from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Named {
+    /// The path's last part.
+    Path,
+    Command,
+    /// A commit's subject, prose that reads from its start.
+    Subject,
+    Tool,
+}
+
 /// What a line's call was about.
 #[derive(Debug, PartialEq, Eq)]
 struct CallText {
-    /// The path's last part, the command, a commit's subject, or the tool.
     name: String,
-    /// Whether `name` is a commit's subject, prose that reads from its start.
-    is_subject: bool,
+    named: Named,
     /// The folder of the path `name` comes from, relative to the root when under it; `None` for
     /// the root itself.
     folder: Option<String>,
@@ -387,9 +421,9 @@ struct CallText {
 
 impl CallText {
     fn of(line: &FeedLine, root: &Path) -> Self {
-        let alone = |name| Self {
+        let alone = |source, name| Self {
             name,
-            is_subject: false,
+            named: source,
             folder: None,
             more: 0,
         };
@@ -397,10 +431,7 @@ impl CallText {
             && trouble(&line.outcome).is_none()
             && let Some(name) = commit_name(line)
         {
-            return Self {
-                is_subject: true,
-                ..alone(name)
-            };
+            return alone(Named::Subject, name);
         }
 
         let command = command_name(line);
@@ -409,10 +440,10 @@ impl CallText {
             .map(|path| path.strip_prefix(root).unwrap_or(path));
 
         match (command, path) {
-            (Some(command), _) if names_command(line) => alone(command),
+            (Some(command), _) if names_command(line) => alone(Named::Command, command),
             (_, Some(path)) => Self {
                 name: printable(path.file_name().unwrap_or(path.as_os_str())),
-                is_subject: false,
+                named: Named::Path,
                 folder: path
                     .parent()
                     .filter(|folder| !folder.as_os_str().is_empty())
@@ -423,8 +454,18 @@ impl CallText {
                     shown_paths(line, root).count() - 1
                 },
             },
-            (Some(command), None) => alone(command),
-            (None, None) => alone(printable(OsStr::new(&line.tool))),
+            (Some(command), None) => alone(Named::Command, command),
+            (None, None) => alone(Named::Tool, printable(OsStr::new(&line.tool))),
+        }
+    }
+
+    /// The name in at most `room` cells: a subject loses its end, anything else its middle.
+    fn fit(&self, room: usize, ellipsis: &str) -> String {
+        match self.named {
+            Named::Subject => cut_end(&self.name, room, ellipsis),
+            Named::Path | Named::Command | Named::Tool => {
+                ShownName::new(&self.name, saturate(room), ellipsis).text
+            }
         }
     }
 
@@ -489,25 +530,6 @@ pub(super) fn glyph(line: &FeedLine, glyphs: &Glyphs) -> &'static str {
             (Some(WriteKind::Modified | WriteKind::Moved), _) => glyphs.badge(Badge::Edited),
             (None, kind) => glyphs.kind(kind),
         }
-    }
-}
-
-/// What the call did, in the past tense: its outcome when it did not succeed, then its git
-/// action, then its write, then its kind.
-pub(super) fn verb(line: &FeedLine) -> &'static str {
-    if let Some(verb) = outcome_or_git_verb(line) {
-        return verb;
-    }
-
-    // A shell call's kind comes from its first record and its writes join later, so the
-    // write names it: `rm foo` deleted.
-    match (line.write_kind, line.kind) {
-        (Some(WriteKind::Created), _) => "created",
-        (Some(WriteKind::Deleted), _) => "deleted",
-        (Some(WriteKind::Modified | WriteKind::Moved), _) | (None, Kind::Write) => "edited",
-        (None, Kind::Read) => "read",
-        (None, Kind::Search) => "searched",
-        (None, Kind::Shell | Kind::Git | Kind::Other) => "ran",
     }
 }
 
@@ -757,7 +779,7 @@ mod tests {
     use ratatui::backend::TestBackend;
     use ratatui::style::{Color, Modifier, Style};
 
-    use super::{CallText, FeedView, LineContext, Rail, Subagent, last_git_call, subagents, verb};
+    use super::{CallText, FeedView, LineContext, Rail, Subagent, last_git_call, subagents};
     use crate::app::{ActivitySection, FeedFilter};
     use crate::test_fs::{self, ROOT};
     use crate::ui::tests::{row_text, van_helsing_shades};
@@ -1119,13 +1141,6 @@ mod tests {
             drawn(&[ran, failed], None, (34, 2)),
             [row("x rm foo  failed", "16m")]
         );
-    }
-
-    #[test]
-    fn a_shell_writes_verb_is_its_writes() {
-        let store = folded(&shell_deletion());
-
-        assert_eq!(verb(&store.family("ses_a").unwrap().feed[0]), "deleted");
     }
 
     #[test]
