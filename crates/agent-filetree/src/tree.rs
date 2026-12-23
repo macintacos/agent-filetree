@@ -240,7 +240,7 @@ impl Tree {
     }
 
     /// Finds a loaded node by its root-relative path, or an absolute path under the root
-    /// or the canonical root.
+    /// or the canonical root. A node the name filter hides is found too; see [`Tree::hides`].
     #[must_use]
     pub fn find(&self, path: &Path) -> Option<NodeId> {
         self.relative_components(path)?

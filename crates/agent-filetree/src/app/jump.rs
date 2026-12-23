@@ -274,9 +274,11 @@ fn pick_reference(app: &mut App, file: PathBuf, line: NonZeroUsize, fs: &impl Fs
                 app.show_in_preview(file, Some(line));
             }
         }
+        Ok(false) if app.tree.hides(&file) => {
+            app.note_hidden(&file);
+        }
         Ok(false) => {
             tracing::warn!(path = %file.display(), "a referenced file is not in the tree");
-            app.note_hidden(&file);
         }
         Err(error) => {
             tracing::warn!(path = %file.display(), %error, "listing a folder failed");

@@ -19,7 +19,7 @@ use super::jump::fit;
 use super::lanes::{Lanes, Rail};
 use super::tree_view::format_age;
 use super::{printable, saturate};
-use crate::app::OutsideFilter;
+use crate::app::FeedFilter;
 
 /// The widest age, such as `16m`.
 const AGE_WIDTH: usize = 3;
@@ -52,7 +52,7 @@ pub(super) struct LineContext<'a> {
 pub(super) struct FeedView<'a> {
     pub family: Option<&'a Family>,
     /// Which lines show, and which of them are marked as outside edits.
-    pub outside: OutsideFilter<'a>,
+    pub filter: FeedFilter<'a>,
     pub context: LineContext<'a>,
     /// Some while the feed holds the keys.
     pub cursor: Option<FeedCursor>,
@@ -60,7 +60,7 @@ pub(super) struct FeedView<'a> {
     pub band: Option<&'a CursorBand>,
 }
 
-/// The active feed's first shown line and cursor, as indices into the lines `outside` shows.
+/// The active feed's first shown line and cursor, as indices into the lines `filter` shows.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct FeedCursor {
     pub offset: usize,
@@ -81,15 +81,15 @@ impl Widget for FeedView<'_> {
         let lines: Vec<&FeedLine> = self
             .family
             .into_iter()
-            .flat_map(|family| self.outside.shown_lines(&family.feed))
+            .flat_map(|family| self.filter.shown_lines(&family.feed))
             .map(|(_, line)| line)
             .collect();
         let hidden_count = self
             .family
-            .map_or(0, |family| self.outside.hidden_edits(&family.feed));
+            .map_or(0, |family| self.filter.hidden_edits(&family.feed));
         let notes = TitleNotes {
             truncated: self.family.is_some_and(|family| family.truncated),
-            hidden_edits: self.outside.hidden.then_some(hidden_count),
+            hidden_edits: self.filter.hides_outside.then_some(hidden_count),
         };
         let subagents = subagents(lines.iter().copied(), self.context.now);
         title_rule(self.context.glyphs, notes, &subagents, rule_style, width)
@@ -142,7 +142,7 @@ impl Widget for FeedView<'_> {
                     .filter(|_| !labelled_above)
                     .map(|subagent| subagent.label.as_str()),
                 mark: self
-                    .outside
+                    .filter
                     .marks(line)
                     .then(|| format!("{} ", self.context.glyphs.outside)),
                 reason: reason(&line.outcome).map(|reason| format!(": {reason}")),
@@ -601,6 +601,7 @@ const MIN_TARGET: usize = 16;
 mod tests {
     use std::collections::BTreeSet;
     use std::path::{Path, PathBuf};
+    use std::sync::LazyLock;
 
     use agent_filetree::theme::{self, GlyphSet};
     use agent_filetree_core::{Activity, Agent, Badge, GitAction, Kind, Phase, Store, WriteKind};
@@ -612,11 +613,13 @@ mod tests {
         FeedCursor, FeedView, LineContext, Rail, SubagentCalls, last_git_call, subagents, target,
         verb,
     };
-    use crate::app::{ActivitySection, OutsideFilter};
+    use crate::app::{ActivitySection, FeedFilter};
     use crate::test_fs::{self, ROOT};
     use crate::ui::tests::van_helsing_band;
 
     const AT: u64 = 1_699_999_000_000;
+
+    static EVERY_KIND: LazyLock<ActivitySection> = LazyLock::new(ActivitySection::default);
 
     /// A guard's denial, as long as the guards plugin's real ones.
     const GUARD_REASON: &str =
@@ -668,7 +671,11 @@ mod tests {
     fn view(set: GlyphSet, store: &Store) -> FeedView<'_> {
         FeedView {
             family: store.family("ses_a"),
-            outside: OutsideFilter::default(),
+            filter: FeedFilter {
+                activity: &EVERY_KIND,
+                outside: None,
+                hides_outside: false,
+            },
             context: LineContext {
                 root: Path::new(ROOT),
                 glyphs: set.glyphs(),
@@ -1424,7 +1431,7 @@ mod tests {
         assert_eq!(target(line, &Path::new(ROOT).join("crates")), "a.rs");
     }
 
-    /// Paths outside the project, as an `OutsideFilter` holds them.
+    /// Paths outside the project, as a `FeedFilter` holds them.
     fn outside_files() -> BTreeSet<PathBuf> {
         ["/home/me/.config/tool/config.toml", "/tmp/notes.md"]
             .map(PathBuf::from)
@@ -1466,27 +1473,27 @@ mod tests {
         hidden: bool,
         size: (u16, u16),
     ) -> Terminal<TestBackend> {
-        draw_listing(set, store, hidden, None, size)
+        draw_listing(set, store, hidden, &EVERY_KIND, size)
     }
 
-    /// Draws `store`'s feed with only the `activity` kinds listed, or every kind for `None`.
+    /// Draws `store`'s feed with only the `activity` kinds listed.
     fn draw_listing(
         set: GlyphSet,
         store: &Store,
         hidden: bool,
-        activity: Option<&ActivitySection>,
+        activity: &ActivitySection,
         size: (u16, u16),
     ) -> Terminal<TestBackend> {
         let files = outside_files();
-        let outside = OutsideFilter {
-            files: Some(&files),
-            hidden,
+        let filter = FeedFilter {
             activity,
+            outside: Some(&files),
+            hides_outside: hidden,
         };
 
         draw_view(
             FeedView {
-                outside,
+                filter,
                 ..view(set, store)
             },
             size,
@@ -1599,13 +1606,7 @@ mod tests {
         ] {
             let section = ActivitySection { kinds };
 
-            let terminal = draw_listing(
-                GlyphSet::Text,
-                &folded(&calls),
-                hidden,
-                Some(&section),
-                (64, 2),
-            );
+            let terminal = draw_listing(GlyphSet::Text, &folded(&calls), hidden, &section, (64, 2));
 
             let text = terminal.backend().to_string();
             assert!(text.contains(body), "{section:?}: {text}");

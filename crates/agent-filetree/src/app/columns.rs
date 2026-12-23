@@ -50,8 +50,8 @@ impl TreeSection {
     /// The filter the first tree starts with.
     pub(super) fn name_filter(&self) -> NameFilter {
         NameFilter {
-            dotfiles: !self.show_dotfiles,
-            names: self.ignore.clone(),
+            hides_dotfiles: !self.show_dotfiles,
+            hidden_names: self.ignore.clone(),
         }
     }
 }

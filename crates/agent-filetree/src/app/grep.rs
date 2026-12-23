@@ -244,9 +244,11 @@ impl App {
 
         match self.open_at(&path, line, fs) {
             Ok(true) => self.clear_grep(),
+            Ok(false) if self.tree.hides(&path) => {
+                self.note_hidden(&path);
+            }
             Ok(false) => {
                 tracing::warn!(path = %path.display(), "a hit is not in the tree");
-                self.note_hidden(&path);
             }
             Err(error) => {
                 tracing::warn!(path = %path.display(), %error, "listing a folder failed");

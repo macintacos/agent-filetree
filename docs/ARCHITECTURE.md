@@ -495,17 +495,18 @@ nothing is lit, flashing or waiting.
 
 `src/app/activity.rs` owns the `[activity]` section, whose `kinds` picks which kinds of
 call the feed and the tree show. `ActivitySection::shows` decides for one feed line: it
-shows when the badge its call leaves is shown, or when the kind the call ran as is listed.
-A read badge shows under `read`, and an edited, created or deleted badge under `write`. A
-committed or pushed badge shows under `write` or `git`, because a committed file was
-usually written first. A shell command that writes a file therefore shows under `shell` or
-`git` from its start, and under `write` once it ends. `App::shown_touches` finds a touch's
-feed line by call id and drops the touch when that line is hidden, so a hidden call
-neither ripples, opens folders nor scrolls the tree. A touch whose line has left the feed
-still shows, because only the line says what kind of call it was. A badge outlives its
-call's line, so `App::shown_badges` goes by the badge alone. Auto-collapse's timing, the
-branch row, the footer's count of files written outside the project, the `go` palette,
-following the agent's directory and a denied edit's flash read the unfiltered activity.
+shows when the badge its call leaves is shown, or when the kind of the call's first record
+is listed. A read badge shows under `read`, and an edited, created or deleted badge under
+`write`. A committed or pushed badge shows under `write` or `git`, because a committed
+file was usually written first. A shell command that writes a file therefore shows under
+`shell` or `git` from its start, and under `write` once it ends. `App::shown_touches`
+returns `ShownTouches`, a borrowed view of the family's touches that finds a touch's feed
+line by call id and skips the touch when that line is hidden, so a hidden call neither
+ripples, opens folders nor scrolls the tree. A touch whose line has left the feed still
+shows, because only the line says what kind of call it was. A badge outlives its call's
+line, so `App::shown_badges` goes by the badge alone. Auto-collapse's timing, the branch
+row, the footer's count of files written outside the project, the `go` palette, following
+the agent's directory and a denied edit's flash read the unfiltered activity.
 
 `src/app/prompted.rs` reveals the files a prompt named. `src/mentions.rs`, in the library,
 finds them for both adapters: only the file system knows where the path ends in
@@ -766,9 +767,10 @@ the agent's directory.
 The picker's `Offer` holds what it lists: `Ranking` until the worker answers `zi`, then
 `RecentFolders`. Under `go` it is `OutsideFiles`: the picker opens already filled from
 `app/outside.rs`'s record, with no job for the worker. The list is a copy, so a write that
-lands while the picker is open doesn't move its rows. A pick re-roots at the file's folder
-with the cursor on the file, because the tree can't reveal a path outside its root. The
-root history doesn't record the pick.
+lands while the picker is open doesn't move its rows. A pick re-roots at the file's
+folder, because the tree can't reveal a path outside its root, with the cursor on the
+file, or on the first row when the tree hides it. The root history doesn't record the
+pick.
 
 Under `gr` it is `References`, a copy of `app/references.rs`'s list. A pick goes through
 `App::open_at`, which content search's hits share: it reveals the file and shows it in the
@@ -807,8 +809,8 @@ folded, then its symlinks resolved, before it is compared with `projects`.
 read the realpaths, so a file spelled two ways counts once, and the feed's lines are
 matched by the paths they hold. The record is apart from the feed because the feed drops
 its oldest lines, and apart from the core's `Store` because the core doesn't know a
-session's project. `OutsideFilter`, in the same file, decides which feed lines get the
-outside glyph and which are hidden, by `[activity] kinds` first and then by `O`. Its
+session's project. `FeedFilter`, in the same file, decides which lines the feed shows, by
+`[activity] kinds` first and then by `O`, and which get the outside glyph. Its
 `hidden_edits` counts only the lines `O` hides, for the title rule. The feed's cursor in
 `app/feed.rs` and `ui/feed.rs`'s `FeedView` share it, so the cursor always indexes the
 lines on screen.

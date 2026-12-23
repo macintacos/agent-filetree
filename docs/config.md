@@ -221,7 +221,7 @@ default keys; [keys.md](keys.md) lists them under the `?` palette's groups:
 | `fold_close` | `zc` | collapses the folder under the cursor, or its parent folder and moves there |
 | `fold_open` | `zo` | expands the folder under the cursor |
 | `fold_toggle` | `za` | expands or collapses the folder under the cursor; on a file, as `zc` |
-| `expand_all` | `zR` | expands every folder, within the depth and folder limits |
+| `expand_all` | `zR` | expands every folder the tree shows except `.git`, within the depth and folder limits |
 | `collapse_all` | `zM` | collapses every folder |
 | `toggle_auto_collapse` | `zA` | turns auto-collapse on or off until the companion quits; the footer says which; see [Shimmer and auto-collapse](#shimmer-and-auto-collapse) |
 | `sort_by_name` | `on` | sorts by name |
@@ -429,7 +429,8 @@ its feed line names the tool. The name is bold while the call runs, and one more
 hands it back to its resting colour when the colours differ. A row two calls touch at once
 ripples until the last ends. A call whose end never arrives stops after two minutes. A
 subagent's touches ripple too. A file touched in the last three seconds inside a closed
-folder is revealed, and the newest such row scrolls into view, moving the cursor only as
+folder is revealed, unless the tree hides its name or [`activity.kinds`](#activity-kinds)
+leaves out the call, and the newest such row scrolls into view, moving the cursor only as
 far as it must to stay on screen, unless the preview shows, or a key, click, wheel turn or
 a prompt's reveal came in the last five seconds. The companion draws about 30 frames a
 second while a row ripples or a denied edit flashes, and none otherwise.

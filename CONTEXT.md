@@ -187,8 +187,9 @@ of from the filesystem rather than from an agent's activity, such as an edit in 
 shell, a build's output or a git checkout. _Avoid_: External change, file event
 
 **Shown folder**: The root, or an expanded folder whose ancestors are all expanded: a
-folder whose listing shows as rows, and the only folders the companion watches for outside
-changes. _Avoid_: Open folder, visible folder, watched folder
+folder whose listing shows as rows, unless its name or an ancestor's is hidden, and the
+only folders the companion watches for outside changes. _Avoid_: Open folder, visible
+folder, watched folder
 
 **Mark**: A path the user picked in the tree with the mark keys or the mouse, kept until
 cleared; yank copies the marked paths, and guards, the context send and the prompt paste

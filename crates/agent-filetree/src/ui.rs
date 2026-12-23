@@ -182,7 +182,6 @@ fn line_context(app: &App, now: SystemTime) -> LineContext<'_> {
 /// any denied edit's flash.
 fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
     let badges = app.shown_badges();
-    let touches = app.touches();
 
     frame.render_widget(
         TreeView {
@@ -200,21 +199,21 @@ fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
             long_file_lines: app.long_file_lines(),
             guards: app.guards(),
             flash: app.flashed(now),
-            touches: touches.as_deref(),
+            touches: app.touches(),
             band: app.cursor_band(),
         },
         area,
     );
 }
 
-/// Draws the shown family's feed in `area`, or its empty state before any activity, recording
-/// how many lines it shows with `App::set_feed_viewport`.
+/// Draws the shown family's feed in `area`, or its empty state when no line shows, recording how
+/// many lines it shows with `App::set_feed_viewport`.
 fn draw_feed(frame: &mut Frame, app: &mut App, area: Rect, now: SystemTime) {
     app.set_feed_viewport(usize::from(area.height.saturating_sub(1)));
     frame.render_widget(
         FeedView {
             family: app.shown_family(),
-            outside: app.outside_filter(),
+            filter: app.feed_filter(),
             context: line_context(app, now),
             cursor: app.is_feed_active().then(|| FeedCursor {
                 offset: app.feed_offset(),

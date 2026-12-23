@@ -6,14 +6,17 @@ use std::ffi::OsStr;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NameFilter {
     /// Whether names that start with a dot are hidden.
-    pub dotfiles: bool,
+    pub hides_dotfiles: bool,
     /// The exact names hidden.
-    pub names: Vec<String>,
+    pub hidden_names: Vec<String>,
 }
 
 impl NameFilter {
     pub(super) fn hides(&self, name: &OsStr) -> bool {
-        (self.dotfiles && name.as_encoded_bytes().starts_with(b"."))
-            || self.names.iter().any(|hidden| name == hidden.as_str())
+        (self.hides_dotfiles && name.as_encoded_bytes().starts_with(b"."))
+            || self
+                .hidden_names
+                .iter()
+                .any(|hidden| name == hidden.as_str())
     }
 }

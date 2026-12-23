@@ -222,7 +222,7 @@ mod tests {
             let mut app = following();
             press(&mut app, "jzc", &test_fs::fixture_fs());
             let mut filter = app.tree.name_filter().clone();
-            filter.names = vec!["config.md".into()];
+            filter.hidden_names = vec!["config.md".into()];
             app.tree.set_name_filter(filter);
 
             prompt(&mut app, "ses_a", NOW_MS, &paths);

@@ -33,7 +33,7 @@ mod toggles;
 mod view;
 mod yank;
 
-pub use activity::ActivitySection;
+pub use activity::{ActivitySection, ShownTouches};
 pub use columns::{ColumnChoice, TreeSection};
 pub use feed::{FEED_ONLY, Feed};
 pub use git::{BranchRowSection, RepoView};
@@ -43,7 +43,7 @@ pub use inspect::{DiffBody, InspectDiff};
 pub use jump::{Jump, Offer};
 pub use marks::{MAX_MARKS, Marks};
 pub use mouse::flow_for_mouse;
-pub use outside::OutsideFilter;
+pub use outside::FeedFilter;
 pub use palette::PaletteSection;
 pub use preview::Region;
 pub use prompt::{Prompt, Query};
@@ -113,9 +113,10 @@ pub struct Sections {
 /// The state views read.
 pub struct App {
     tree: Tree,
-    /// `tree.rows_with_ghosts(…)` over the shown family's deleted files; refresh with
-    /// `refresh_rows` after anything that changes which nodes show, their order, depth or
-    /// git status (`Row::dimmed`), or which family shows and what it deleted.
+    /// `tree.rows_with_ghosts(…)` over the shown family's deleted files whose badges
+    /// `[activity] kinds` shows; refresh with `refresh_rows` after anything that changes which
+    /// nodes show, their order, depth or git status (`Row::dimmed`), or which family shows and
+    /// what it deleted.
     rows: Vec<Row>,
     view: view::View,
     pending: Pending,
@@ -455,9 +456,9 @@ impl App {
         }
     }
 
-    /// Refreshes `rows` from the tree and the shown family's deleted files, puts the cursor on
-    /// `keep` or its nearest visible ancestor, and scrolls it into view; otherwise the cursor
-    /// keeps its index, clamped to the rows.
+    /// Refreshes `rows` from the tree and the shown family's deleted files whose badges
+    /// `[activity] kinds` shows, puts the cursor on `keep` or its nearest visible ancestor, and
+    /// scrolls it into view; otherwise the cursor keeps its index, clamped to the rows.
     fn refresh_rows(&mut self, keep: Option<NodeId>) {
         let deleted = self.store.shown().into_iter().flat_map(|family| {
             family
@@ -839,7 +840,7 @@ mod tests {
         if app.is_feed_active() {
             out.push_str(" feed-active");
         }
-        if app.outside_filter().hidden {
+        if app.feed_filter().hides_outside {
             out.push_str(" outside=hidden");
         }
         if !app.are_details_shown() {

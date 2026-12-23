@@ -1,7 +1,6 @@
 //! The live activity on the tree: rows the agent is touching shimmer, reveal and scroll into
 //! view, and folders activity opened close again.
 
-use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::num::NonZeroU64;
 use std::ops::Bound;
@@ -17,7 +16,7 @@ use crossterm::event::{Event, KeyEventKind, MouseEventKind};
 use ratatui::style::Color;
 use serde::Deserialize;
 
-use super::{App, Flow, Notice};
+use super::{App, Flow, Notice, ShownTouches};
 
 /// `[shimmer]`: whether rows the agent touches shimmer.
 #[derive(Debug, Deserialize, PartialEq, Eq)]
@@ -309,13 +308,13 @@ impl App {
     /// The shown family's touches under the root that started within `FOLLOW_FOR` of `now`,
     /// oldest first, whether or not the shimmer draws, less those `[activity] kinds` hides.
     fn recent(&self, now: SystemTime) -> Vec<(PathBuf, u64)> {
-        let touches = self.shown_touches();
-        let mut recent: Vec<_> = touches
-            .as_deref()
-            .into_iter()
-            .flat_map(|touches| in_root(touches, self.root()))
+        let Some(touches) = self.shown_touches() else {
+            return Vec::new();
+        };
+        let mut recent: Vec<_> = in_root(touches.rows, self.root())
             .filter_map(|(path, row)| {
-                let at = row.iter().map(|touch| touch.at).max()?;
+                let shown = row.iter().filter(|touch| touches.shows(touch));
+                let at = shown.map(|touch| touch.at).max()?;
                 is_followed(at, now).then(|| (path.clone(), at))
             })
             .collect();
@@ -332,13 +331,12 @@ impl App {
     /// Whether a shown touch under the root, other than one on the root itself, ripples at
     /// `now`.
     pub(super) fn any_lit(&self, now: SystemTime) -> bool {
-        let touches = self.touches();
-        touches.as_deref().is_some_and(|touches| {
-            in_root(touches, self.root())
+        self.touches().is_some_and(|touches| {
+            in_root(touches.rows, self.root())
                 // The root has no row to ripple.
                 .filter(|(path, _)| path.as_path() != self.root())
                 .flat_map(|(_, row)| row)
-                .any(|touch| ripple_of(touch, now, None).is_lit())
+                .any(|touch| touches.shows(touch) && ripple_of(touch, now, None).is_lit())
         })
     }
 
@@ -424,7 +422,7 @@ impl App {
     }
 
     /// The touches [`App::shown_touches`] gives, while the shimmer is on.
-    pub fn touches(&self) -> Option<Cow<'_, BTreeMap<PathBuf, Vec<Touch>>>> {
+    pub fn touches(&self) -> Option<ShownTouches<'_>> {
         if !self.sections.shimmer.enabled {
             return None;
         }

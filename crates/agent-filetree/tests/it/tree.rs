@@ -918,15 +918,15 @@ fn a_ghost_follows_its_folder_when_the_folder_is_listed_anew() {
 
 fn hide_dotfiles() -> NameFilter {
     NameFilter {
-        dotfiles: true,
-        names: Vec::new(),
+        hides_dotfiles: true,
+        hidden_names: Vec::new(),
     }
 }
 
 fn hide_names(names: &[&str]) -> NameFilter {
     NameFilter {
-        dotfiles: false,
-        names: names.iter().map(|&name| name.to_owned()).collect(),
+        hides_dotfiles: false,
+        hidden_names: names.iter().map(|&name| name.to_owned()).collect(),
     }
 }
 
@@ -956,8 +956,8 @@ fn hidden_names_leave_the_rows_at_any_depth_and_come_back_with_their_folds() {
     assert_eq!(all.len(), 9);
 
     tree.set_name_filter(NameFilter {
-        dotfiles: true,
-        names: vec!["vendor".to_owned()],
+        hides_dotfiles: true,
+        hidden_names: vec!["vendor".to_owned()],
     });
     assert_eq!(names(&tree), ["src", "lib.rs", "top.txt"]);
 
@@ -1094,8 +1094,8 @@ fn hidden_files_and_folders_are_not_scanned() {
     let (dir, mut tree) = dotfile_tree();
     tree.expand_all(&RealFs).unwrap();
     tree.set_name_filter(NameFilter {
-        dotfiles: true,
-        names: vec!["vendor".to_owned()],
+        hides_dotfiles: true,
+        hidden_names: vec!["vendor".to_owned()],
     });
 
     let mut paths: Vec<PathBuf> = tree

@@ -409,7 +409,7 @@ on a toggle, or on the blank cell after it, runs its key's action. From left to 
 | Toggle | Keys | Its icon shows |
 | --- | --- | --- |
 | Sort | `on`, `og`, `om` | the sort order; a click moves from name to git status to modified, then back to name |
-| Folds | `zM`, `zR` | what a click does: collapse all while a folder directly under the root is open, otherwise expand all |
+| Folds | `zM`, `zR` | what a click does: collapse all while a folder shown directly under the root is open, otherwise expand all |
 | Auto-collapse | `zA` | on, or off in dark grey |
 | Preview | `P` | on, or off in dark grey |
 | Feed | `F` | on, or off in dark grey |

@@ -1,5 +1,5 @@
-//! Which files the agent's edit tools wrote outside the session's project, and which feed lines
-//! name one.
+//! Which files the agent's edit tools wrote outside the session's project, which lines the feed
+//! shows, and which of them name such a file.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
@@ -15,18 +15,18 @@ use super::{ActivitySection, App};
 
 /// Which of the shown family's lines the feed shows, by their kind and by whether they edit only
 /// files outside its project, and which it marks as outside edits.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct OutsideFilter<'a> {
+#[derive(Debug, Clone, Copy)]
+pub struct FeedFilter<'a> {
+    /// The kinds of call the feed shows.
+    pub(crate) activity: &'a ActivitySection,
     /// The paths outside its project the family's edits named, as their feed lines hold them
     /// and whatever became of the edits; `None` for a family never followed.
-    pub(crate) files: Option<&'a BTreeSet<PathBuf>>,
+    pub(crate) outside: Option<&'a BTreeSet<PathBuf>>,
     /// Whether edits that name only outside files are hidden.
-    pub(crate) hidden: bool,
-    /// The kinds of call listed; `None` lists every kind.
-    pub(crate) activity: Option<&'a ActivitySection>,
+    pub(crate) hides_outside: bool,
 }
 
-impl OutsideFilter<'_> {
+impl FeedFilter<'_> {
     /// Whether `line` is an edit call that names a path outside the project.
     pub fn marks(self, line: &FeedLine) -> bool {
         is_edit(line.kind, &line.commands) && line.paths.iter().any(|path| self.is_outside(path))
@@ -43,30 +43,33 @@ impl OutsideFilter<'_> {
             .filter(move |(_, line)| self.shows(line))
     }
 
-    /// How many lines of `feed` are hidden as outside edits; one whose kind isn't listed is not.
+    /// How many lines of `feed` are hidden as outside edits, leaving out those `[activity] kinds`
+    /// already hides.
     pub fn hidden_edits(self, feed: &VecDeque<FeedLine>) -> usize {
         feed.iter()
-            .filter(|line| self.lists(line) && self.hides_edit(line))
+            .filter(|line| self.shows_kind(line) && self.hides_edit(line))
             .count()
     }
 
-    /// Whether the feed shows `line`: `[activity] kinds` lists it, and it is not a hidden outside
+    /// Whether the feed shows `line`: `[activity] kinds` shows it, and it is not a hidden outside
     /// edit.
     fn shows(self, line: &FeedLine) -> bool {
-        self.lists(line) && !self.hides_edit(line)
+        self.shows_kind(line) && !self.hides_edit(line)
     }
 
-    fn lists(self, line: &FeedLine) -> bool {
-        self.activity.is_none_or(|activity| activity.shows(line))
+    fn shows_kind(self, line: &FeedLine) -> bool {
+        self.activity.shows(line)
     }
 
     /// Whether outside edits are hidden and `line` is one that names no other path.
     fn hides_edit(self, line: &FeedLine) -> bool {
-        self.hidden && self.marks(line) && line.paths.iter().all(|path| self.is_outside(path))
+        self.hides_outside
+            && self.marks(line)
+            && line.paths.iter().all(|path| self.is_outside(path))
     }
 
     fn is_outside(self, path: &Path) -> bool {
-        self.files.is_some_and(|files| files.contains(path))
+        self.outside.is_some_and(|outside| outside.contains(path))
     }
 }
 
@@ -234,11 +237,11 @@ fn realpath(path: &Path, fs: &impl Fs) -> PathBuf {
 
 impl App {
     /// Which of the shown family's lines the feed shows and marks.
-    pub fn outside_filter(&self) -> OutsideFilter<'_> {
-        OutsideFilter {
-            files: self.outside_record().map(|family| &family.named),
-            hidden: self.feed.is_outside_hidden(),
-            activity: Some(&self.sections.activity),
+    pub fn feed_filter(&self) -> FeedFilter<'_> {
+        FeedFilter {
+            activity: &self.sections.activity,
+            outside: self.outside_record().map(|family| &family.named),
+            hides_outside: self.feed.is_outside_hidden(),
         }
     }
 
@@ -375,16 +378,16 @@ pub(super) mod tests {
             fold(&mut app, activity, &fs);
 
             let line = app.store.shown().unwrap().feed.back().unwrap();
-            let showing = app.outside_filter();
-            let hiding = OutsideFilter {
-                hidden: true,
+            let showing = app.feed_filter();
+            let hiding = FeedFilter {
+                hides_outside: true,
                 ..showing
             };
             let reads = ActivitySection {
                 kinds: vec![Kind::Read],
             };
-            let listing_reads = OutsideFilter {
-                activity: Some(&reads),
+            let listing_reads = FeedFilter {
+                activity: &reads,
                 ..showing
             };
 
@@ -407,10 +410,10 @@ pub(super) mod tests {
 
         for (kind, count) in [(Kind::Write, 1), (Kind::Read, 0)] {
             let section = ActivitySection { kinds: vec![kind] };
-            let filter = OutsideFilter {
-                hidden: true,
-                activity: Some(&section),
-                ..app.outside_filter()
+            let filter = FeedFilter {
+                hides_outside: true,
+                activity: &section,
+                ..app.feed_filter()
             };
 
             assert_eq!(filter.hidden_edits(feed), count, "{kind:?}");
@@ -597,7 +600,7 @@ pub(super) mod tests {
         let mut app = app_in(ROOT, &fs);
         let is_marked = |app: &App| {
             let line = app.store.shown().unwrap().feed.back().unwrap();
-            app.outside_filter().marks(line)
+            app.feed_filter().marks(line)
         };
 
         fold(

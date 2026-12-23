@@ -211,12 +211,12 @@ impl App {
 
     /// The shown family's lines that the feed shows, oldest first.
     fn feed_lines(&self) -> impl Iterator<Item = &FeedLine> {
-        let outside = self.outside_filter();
+        let filter = self.feed_filter();
 
         self.store
             .shown()
             .into_iter()
-            .flat_map(move |family| outside.shown_lines(&family.feed))
+            .flat_map(move |family| filter.shown_lines(&family.feed))
             .map(|(_, line)| line)
     }
 
@@ -324,7 +324,7 @@ impl App {
     fn cursor_call(&self) -> Option<CursorCall> {
         let family = self.store.shown()?;
         let (index, line) = self
-            .outside_filter()
+            .feed_filter()
             .shown_lines(&family.feed)
             .nth(self.feed_cursor())?;
 
@@ -341,7 +341,7 @@ impl App {
         let Some(family) = self.store.shown() else {
             return;
         };
-        let outside = self.outside_filter();
+        let filter = self.feed_filter();
 
         // A line further back is a new one: the call's own dropped before a later record of it.
         let index = family
@@ -350,7 +350,7 @@ impl App {
             .take(call.index + 1)
             .position(|line| line.call_id == call.id);
         let new_cursor = index.map_or(0, |call_index| {
-            outside
+            filter
                 .shown_lines(&family.feed)
                 .take_while(|&(shown_index, _)| shown_index <= call_index)
                 .count()

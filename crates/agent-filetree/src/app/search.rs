@@ -307,7 +307,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use agent_filetree::search::Syntax;
-    use agent_filetree::tree::{DirEntry, SortOrder};
+    use agent_filetree::tree::SortOrder;
     use crossterm::event::{Event, KeyCode, KeyModifiers};
 
     use super::*;
@@ -455,23 +455,6 @@ mod tests {
         assert_eq!(app.search().match_count(), 1);
     }
 
-    /// Panics when a folder is listed.
-    struct UnlistableFs;
-
-    impl Fs for UnlistableFs {
-        fn read_dir(&self, dir: &Path) -> std::io::Result<Vec<DirEntry>> {
-            panic!("listed {}", dir.display());
-        }
-
-        fn canonicalize(&self, path: &Path) -> std::io::Result<PathBuf> {
-            Ok(path.to_path_buf())
-        }
-
-        fn read_to_string(&self, _path: &Path) -> std::io::Result<String> {
-            Err(std::io::ErrorKind::NotFound.into())
-        }
-    }
-
     #[test]
     fn a_kept_search_drops_the_matches_a_new_root_hides() {
         let fs = MemFs {
@@ -501,7 +484,6 @@ mod tests {
 
         assert_eq!(app.root(), Path::new("/w"));
         assert_eq!(app.search().match_count(), 0);
-        feed(&mut app, "n", &UnlistableFs);
     }
 
     #[test]

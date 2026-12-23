@@ -5,7 +5,6 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use agent_filetree::config::Section;
-use agent_filetree::shell;
 use agent_filetree_core::{Badge, FeedLine, FileBadge, Kind, Touch};
 use serde::Deserialize;
 
@@ -21,14 +20,7 @@ pub struct ActivitySection {
 impl Default for ActivitySection {
     fn default() -> Self {
         Self {
-            kinds: vec![
-                Kind::Read,
-                Kind::Write,
-                Kind::Search,
-                Kind::Shell,
-                Kind::Git,
-                Kind::Other,
-            ],
+            kinds: Kind::ALL.to_vec(),
         }
     }
 }
@@ -42,9 +34,10 @@ impl ActivitySection {
         self.kinds.contains(&kind)
     }
 
-    /// Whether `line` shows: the badge it leaves is shown, or the kind its call ran as is listed.
+    /// Whether `line` shows: the badge it leaves is shown, or the kind its call started as is
+    /// listed.
     pub(super) fn shows(&self, line: &FeedLine) -> bool {
-        line.badge.is_some_and(|badge| self.shows_badge(badge)) || self.lists(ran_as(line))
+        line.badge.is_some_and(|badge| self.shows_badge(badge)) || self.lists(line.kind)
     }
 
     /// Whether the tree shows `badge`. A committed file was usually written first, so `write`
@@ -58,19 +51,27 @@ impl ActivitySection {
     }
 }
 
-/// The kind `line`'s call started as. A shell call loaded from history can begin with the write
-/// it made, so its commands say whether it ran git, as the adapters decide for a live call.
-fn ran_as(line: &FeedLine) -> Kind {
-    if line.kind != Kind::Write || line.commands.is_empty() {
-        return line.kind;
+/// The shown family's touches, less those of the calls `[activity] kinds` hides.
+#[derive(Debug)]
+pub struct ShownTouches<'a> {
+    /// Every touch, by absolute path, those of hidden calls too.
+    pub(crate) rows: &'a BTreeMap<PathBuf, Vec<Touch>>,
+    pub(crate) hidden_calls: HashSet<&'a str>,
+}
+
+impl ShownTouches<'_> {
+    /// The touches shown on `path`.
+    pub fn on(&self, path: &Path) -> impl Iterator<Item = &Touch> {
+        self.rows
+            .get(path)
+            .into_iter()
+            .flatten()
+            .filter(|touch| self.shows(touch))
     }
 
-    let ran_git = line
-        .commands
-        .iter()
-        .flat_map(|command| shell::parse(command, Path::new("/")))
-        .any(|sub| sub.runs_git);
-    if ran_git { Kind::Git } else { Kind::Shell }
+    pub(super) fn shows(&self, touch: &Touch) -> bool {
+        !self.hidden_calls.contains(touch.call_id.as_str())
+    }
 }
 
 impl App {
@@ -95,57 +96,38 @@ impl App {
     // ponytail: the store drops a row's ended touch when a newer one starts, so an unlisted read
     // straight after a listed write can cut the write's ripple short; put a kind on `Touch` if
     // that shows.
-    /// The shown family's touches by absolute path, less those of calls the feed holds and
-    /// `[activity] kinds` hides; borrowed while it hides none.
-    pub(super) fn shown_touches(&self) -> Option<Cow<'_, BTreeMap<PathBuf, Vec<Touch>>>> {
+    /// The shown family's touches, less those of calls the feed holds and `[activity] kinds`
+    /// hides.
+    pub(super) fn shown_touches(&self) -> Option<ShownTouches<'_>> {
         let family = self.shown_family()?;
-        let hidden_calls: HashSet<&str> = family
+        let hidden_calls = family
             .feed
             .iter()
             .filter(|line| !self.sections.activity.shows(line))
             .map(|line| line.call_id.as_str())
             .collect();
-        if hidden_calls.is_empty() {
-            return Some(Cow::Borrowed(&family.touches));
-        }
 
-        let shown = family
-            .touches
-            .iter()
-            .filter_map(|(path, row)| {
-                let row: Vec<Touch> = row
-                    .iter()
-                    .filter(|touch| !hidden_calls.contains(touch.call_id.as_str()))
-                    .cloned()
-                    .collect();
-                (!row.is_empty()).then(|| (path.clone(), row))
-            })
-            .collect();
-
-        Some(Cow::Owned(shown))
+        Some(ShownTouches {
+            rows: &family.touches,
+            hidden_calls,
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use agent_filetree::config::Config;
-    use agent_filetree_core::{Activity, GitAction, Phase, Store};
+    use agent_filetree::follow::Followed;
+    use agent_filetree_core::{Activity, FEED_LINES, GitAction, Phase, Store};
 
     use super::*;
+    use crate::app::tests::app_with_config;
+    use crate::app::{AppEvent, flow_for_event};
     use crate::test_fs::{self, ROOT};
-
-    const KINDS: [Kind; 6] = [
-        Kind::Read,
-        Kind::Write,
-        Kind::Search,
-        Kind::Shell,
-        Kind::Git,
-        Kind::Other,
-    ];
 
     /// The kinds that show something when each is the only one listed.
     fn kinds_showing(shows: impl Fn(&ActivitySection) -> bool) -> Vec<Kind> {
-        KINDS
+        Kind::ALL
             .into_iter()
             .filter(|&kind| shows(&ActivitySection { kinds: vec![kind] }))
             .collect()
@@ -206,19 +188,14 @@ mod tests {
                 vec![Kind::Write, Kind::Git],
             ),
         ] {
-            let every_record: Vec<&Activity> = std::iter::once(&started).chain(&ended).collect();
-            let end_records = ended.iter().collect();
-
-            for (seen, records) in [("live", every_record), ("from history", end_records)] {
-                let mut store = Store::default();
-                for record in records {
-                    store.apply(record);
-                }
-
-                let line = &store.family("ses_a").unwrap().feed[0];
-                let showing = kinds_showing(|section| section.shows(line));
-                assert_eq!(showing, expected, "{case}, {seen}");
+            let mut store = Store::default();
+            for record in std::iter::once(&started).chain(&ended) {
+                store.apply(record);
             }
+
+            let line = &store.family("ses_a").unwrap().feed[0];
+            let showing = kinds_showing(|section| section.shows(line));
+            assert_eq!(showing, expected, "{case}");
         }
     }
 
@@ -249,10 +226,52 @@ mod tests {
         }
     }
 
+    /// The ids of the calls whose touches show on `a.rs` once `records` fold into an app that
+    /// lists only writes.
+    fn calls_shown_on_a_file(records: Vec<Activity>) -> Vec<String> {
+        let fs = test_fs::fixture_fs();
+        let mut app = app_with_config("[activity]\nkinds = [\"write\"]\n");
+        for followed in [test_fs::shows("ses_a", ROOT), Followed::Activity(records)] {
+            flow_for_event(&mut app, AppEvent::Followed(followed), &fs);
+        }
+
+        app.shown_touches()
+            .unwrap()
+            .on(&Path::new(ROOT).join("a.rs"))
+            .map(|touch| touch.call_id.clone())
+            .collect()
+    }
+
+    #[test]
+    fn a_row_keeps_a_listed_calls_touch_beside_an_unlisted_calls() {
+        let edit = call(Kind::Write, Phase::Started);
+        let read = Activity {
+            call_id: "2".into(),
+            at: 1,
+            ..call(Kind::Read, Phase::Started)
+        };
+
+        assert_eq!(calls_shown_on_a_file(vec![edit, read]), ["1"]);
+    }
+
+    #[test]
+    fn a_touch_whose_line_left_the_feed_shows_whatever_its_kind() {
+        let read = call(Kind::Read, Phase::Started);
+        // One is unlisted, so the feed still holds a call to hide.
+        let newer = (0..FEED_LINES).map(|n| {
+            let kind = if n == 0 { Kind::Read } else { Kind::Write };
+            test_fs::activity(&format!("newer {n}"), kind, Phase::Started)
+        });
+
+        let records = std::iter::once(read).chain(newer).collect();
+
+        assert_eq!(calls_shown_on_a_file(records), ["1"]);
+    }
+
     #[test]
     fn reads_the_activity_section() {
         for (text, expected) in [
-            ("", KINDS.to_vec()),
+            ("", Kind::ALL.to_vec()),
             ("[activity]\nkinds = []\n", vec![]),
             (
                 "[activity]\nkinds = [\"git\", \"read\"]\n",

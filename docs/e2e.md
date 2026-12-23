@@ -160,6 +160,19 @@ command." Look for:
    tree rooted at the repo again, and `following the agent` in the footer. Expand `src`
    for the next steps.
 
+## What the tree and the feed show
+
+1. In the tree, press `H`. Look for: the `.git` row gone, `src` still open, and
+   `dotfiles hidden` in the footer. Press `H` again. Look for: `.git` back, and
+   `dotfiles shown` in the footer.
+2. Press `q`. In `${XDG_CONFIG_HOME:-~/.config}/agent-filetree/config.toml`, set
+   `kinds = ["write"]` under `[activity]`, then type `/filetree` in OpenCode. Ask the
+   agent to read README.md, then to add a line to it. Look for: no feed line, read badge
+   or ripple for the read, then an `edited` feed line, an edited badge and a ripple for
+   the edit.
+3. Press `q` in the tree, put `kinds` back as it was, and type `/filetree` again. Look
+   for: the read's line in the feed. Expand `src` for the next steps.
+
 ## Send to the agent
 
 1. Mark README.md and src/lib.rs with `v`, then press `a`. Look for: `context: 2 files` in

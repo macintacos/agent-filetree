@@ -15,16 +15,16 @@ const TOGGLE_DOTFILES: Action = Action {
 /// The key actions this module performs.
 pub(super) const ACTIONS: &[&Action] = &[&TOGGLE_DOTFILES];
 
-/// Performs `action` when it is this module's: shows dotfiles, or hides them, searches again for
-/// a kept name search, and says which way in the footer.
+/// Performs `action` when it is this module's: shows or hides dotfiles, says which in the footer,
+/// and searches again for a kept name search.
 pub(super) fn perform(app: &mut App, action: &Action) -> Option<Flow> {
     if action != &TOGGLE_DOTFILES {
         return None;
     }
     let keep = app.cursor_node();
     let mut filter = app.tree.name_filter().clone();
-    filter.dotfiles = !filter.dotfiles;
-    let shown = !filter.dotfiles;
+    let shown = filter.hides_dotfiles;
+    filter.hides_dotfiles = !shown;
     app.tree.set_name_filter(filter);
 
     app.refresh_rows(keep);
@@ -50,7 +50,6 @@ impl App {
 mod tests {
     use std::collections::HashMap;
     use std::path::PathBuf;
-    use std::time::SystemTime;
 
     use agent_filetree::follow::Followed;
     use agent_filetree::recent::{Place, PlaceKind, Ranking};
@@ -149,7 +148,7 @@ mod tests {
             ..test_fs::activity("1", Kind::Shell, Phase::Started)
         };
         follow(app, Followed::Activity(vec![call]), fs);
-        assert!(app.make_agent_move(SystemTime::now(), fs));
+        assert!(app.make_agent_move(test_fs::now(), fs));
     }
 
     #[test]
