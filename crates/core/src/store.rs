@@ -72,7 +72,7 @@ struct Marks {
 /// Where [`Marks::place`] put a record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Placed {
-    /// Already in the window; nothing changed.
+    /// Already in the window, last among the records of its time; nothing changed.
     Repeat,
     /// After every record in the window.
     Newest,
@@ -83,13 +83,19 @@ enum Placed {
 }
 
 impl Marks {
-    /// Inserts `activity` in `at` order unless it is a repeat, moving the oldest record into
-    /// `settled` past [`MARKS`].
+    /// Inserts `activity` in `at` order, moving the oldest record into `settled` past
+    /// [`MARKS`]. An equal record gives up its earlier place, so a step its call ran again
+    /// counts where it last ran, and replaying the whole call restores the same order.
     fn place(&mut self, activity: &Activity) -> Placed {
         let same_at = self.window.partition_point(|mark| mark.at < activity.at);
-        let end = self.window.partition_point(|mark| mark.at <= activity.at);
-        if self.window.range(same_at..end).any(|mark| mark == activity) {
-            return Placed::Repeat;
+        let mut end = self.window.partition_point(|mark| mark.at <= activity.at);
+        if let Some(earlier) = (same_at..end).find(|&index| self.window[index] == *activity) {
+            if earlier + 1 == end {
+                return Placed::Repeat;
+            }
+
+            self.window.remove(earlier);
+            end -= 1;
         }
 
         if end == 0 && self.window.len() == MARKS {
@@ -525,7 +531,8 @@ impl Family {
     }
 
     /// Folds a succeeded record into the badges. A record older than the newest mark refolds
-    /// every mark in time order; a record already marked changes nothing.
+    /// every mark in time order; one already marked last among its time's records changes
+    /// nothing.
     fn mark(&mut self, activity: &Activity) {
         if activity.phase != Phase::Succeeded {
             return;

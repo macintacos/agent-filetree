@@ -1569,3 +1569,19 @@ fn a_late_call_that_repeats_a_step_folds_before_newer_records() {
         badge(Badge::Pushed, 20)
     );
 }
+
+#[test]
+fn replayed_records_leave_room_for_a_late_one() {
+    let history = [push(20), write("/w/b", 20)];
+    let mut store = Store::default();
+    for activity in std::iter::repeat_n(&history, MARKS).flatten() {
+        store.apply(activity);
+    }
+
+    store.apply(&commit(&["/w/a"], 10));
+
+    assert_eq!(
+        family(&store).badges[&PathBuf::from("/w/a")],
+        badge(Badge::Pushed, 20)
+    );
+}

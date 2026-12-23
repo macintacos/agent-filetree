@@ -78,8 +78,10 @@ within the newest `MARKS`, 64, succeeded records; badges of records that left th
 stay as they were. A record older than the whole window folds alone, so a badge newer than
 that record keeps its own time. The feed keeps first-seen order. Folding a call's records
 again, in order, changes nothing, so a backfill can replay history the store already
-holds. The store keeps `FEED_LINES`, 500, feed lines per family and the `FAMILIES`, 20,
-most recently used families, and reads no clock.
+holds. A step a call repeats, as in `rm a && touch a && rm a`, counts where it last ran,
+so whatever delivers a call again must repeat all its succeeded records in order. The
+store keeps `FEED_LINES`, 500, feed lines per family and the `FAMILIES`, 20, most recently
+used families, and reads no clock.
 
 A `FeedLine` takes its `agent_type` and `subagent` from the call's first record:
 `subagent` is the record's agent id, else its session id when the call ran in a child
