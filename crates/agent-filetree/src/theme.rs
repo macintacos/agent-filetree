@@ -677,7 +677,7 @@ impl Ground {
     const fn percent(self) -> u16 {
         match self {
             Self::Plain => 0,
-            Self::Hover => 5,
+            Self::Hover => 7,
             Self::Band => 10,
         }
     }
@@ -1443,12 +1443,12 @@ mod tests {
     fn each_ground_and_ink_steps_from_the_background_to_the_text() {
         let van_helsing_steps = [
             (Ground::Plain, 0x0b_0d0f, [0xa7_a8a5, 0x7a_7b7a, 0x5e_5f5e]),
-            (Ground::Hover, 0x17_191a, [0xaf_afac, 0x82_8280, 0x65_6665]),
+            (Ground::Hover, 0x1c_1d1f, [0xb3_b4b0, 0x84_8583, 0x67_6968]),
             (Ground::Band, 0x23_2426, [0xba_bbb7, 0x8b_8c8a, 0x6f_706e]),
         ];
         let alucard_steps = [
             (Ground::Plain, 0xf7_f5f2, [0x4a_4a49, 0x71_706f, 0x8f_8e8d]),
-            (Ground::Hover, 0xec_eae7, [0x44_4343, 0x68_6867, 0x87_8684]),
+            (Ground::Hover, 0xe8_e6e3, [0x42_4141, 0x66_6665, 0x82_8180]),
             (Ground::Band, 0xe1_e0dd, [0x3d_3d3d, 0x64_6363, 0x80_7f7e]),
         ];
 

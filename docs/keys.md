@@ -569,8 +569,8 @@ To call a click off, let go somewhere else.
   opens and closes the activity.
 
 What the pointer rests on lies on a faint ground, and on the cursor's brighter band while
-you press it. A control is bold as well. It stays lit until the pointer moves, you press a
-key or the pane loses the focus.
+you press it. The name on a row or an activity line brightens, and a control is bold. It
+stays lit until the pointer moves, you press a key or the pane loses the focus.
 
 The row under the pointer stays there while files come and go above it. When something
 else moves the rows, or a new call moves the feed's lines, the highlight goes until you

@@ -474,7 +474,7 @@ mod tests {
                 .collect()
         };
 
-        assert_eq!(lit(&mut app, Color::Rgb(0x17, 0x19, 0x1a)), [28, 29, 30]);
+        assert_eq!(lit(&mut app, Color::Rgb(0x1c, 0x1d, 0x1f)), [28, 29, 30]);
         mouse_at(&mut app, MouseEventKind::Down(MouseButton::Left), toggle, 0);
         assert_eq!(lit(&mut app, Color::Rgb(0x23, 0x24, 0x26)), [28, 29, 30]);
     }

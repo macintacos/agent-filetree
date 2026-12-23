@@ -32,8 +32,8 @@ const ROOT_NAME: &str = "tree-root";
 /// A file in the root, which the tree lists.
 const ROOT_FILE: &str = "root-file.txt";
 /// The ground of an unfocused pane's cursor row in Van Helsing, and in Alucard.
-const VAN_HELSING_HOVER: &str = "48;2;23;25;26";
-const ALUCARD_HOVER: &str = "48;2;236;234;231";
+const VAN_HELSING_HOVER: &str = "48;2;28;29;31";
+const ALUCARD_HOVER: &str = "48;2;232;230;227";
 /// How long to wait for something that must happen; long, because a busy machine is slow.
 const LIMIT: Duration = Duration::from_secs(30);
 

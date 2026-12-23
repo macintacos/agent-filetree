@@ -1128,7 +1128,7 @@ pub(crate) mod tests {
             let cell = render_at(app, 84).backend().buffer()[(2, 1)].clone();
             (cell.bg, cell.modifier.contains(Modifier::BOLD))
         };
-        let (hover, band) = (Color::Rgb(0x17, 0x19, 0x1a), Color::Rgb(0x23, 0x24, 0x26));
+        let (hover, band) = (Color::Rgb(0x1c, 0x1d, 0x1f), Color::Rgb(0x23, 0x24, 0x26));
         assert_eq!(cursor_row(&mut app), (band, true));
 
         for (event, flow, expected) in [
@@ -1143,7 +1143,7 @@ pub(crate) mod tests {
 
     #[test]
     fn only_the_region_with_the_keys_has_its_cursor_on_the_band() {
-        let (hover, band) = (Color::Rgb(0x17, 0x19, 0x1a), Color::Rgb(0x23, 0x24, 0x26));
+        let (hover, band) = (Color::Rgb(0x1c, 0x1d, 0x1f), Color::Rgb(0x23, 0x24, 0x26));
         let grounds = |app: &mut App, ground| -> Vec<u16> {
             let terminal = render_sized(app, 34, 24);
             let buffer = terminal.backend().buffer();
@@ -1172,7 +1172,7 @@ pub(crate) mod tests {
         let terminal = render_at(&mut app, 84);
         let buffer = terminal.backend().buffer();
         let hovered: Vec<u16> = (0..buffer.area.height)
-            .filter(|&y| buffer[(0, y)].bg == Color::Rgb(0x17, 0x19, 0x1a))
+            .filter(|&y| buffer[(0, y)].bg == Color::Rgb(0x1c, 0x1d, 0x1f))
             .collect();
         assert_eq!((flow, hovered), (Flow::Redraw, vec![3]));
         assert_eq!(band_rows(&terminal, 0), [1], "the cursor keeps its band");

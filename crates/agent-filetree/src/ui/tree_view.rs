@@ -1789,13 +1789,13 @@ mod tests {
         });
 
         assert_eq!(drawn.look(".env", ".env"), (text, Modifier::ITALIC));
-        assert_eq!(drawn.ground(".env"), Color::Rgb(0x17, 0x19, 0x1a));
+        assert_eq!(drawn.ground(".env"), Color::Rgb(0x1c, 0x1d, 0x1f));
     }
 
     #[test]
     fn the_cursor_out_of_focus_is_neither_bold_nor_forward() {
         let scene = Scene::new();
-        let on_hover = Color::Rgb(0xaf, 0xaf, 0xac);
+        let on_hover = Color::Rgb(0xb3, 0xb4, 0xb0);
 
         let drawn = scene.draw(34, |view| TreeView {
             cursor: scene.index("LICENSE"),
@@ -1846,7 +1846,7 @@ mod tests {
     #[test]
     fn a_marked_row_is_checked_and_lies_a_step_up_from_where_it_would() {
         let scene = marked(Scene::new(), "v");
-        let (hover, band) = (Color::Rgb(0x17, 0x19, 0x1a), Color::Rgb(0x23, 0x24, 0x26));
+        let (hover, band) = (Color::Rgb(0x1c, 0x1d, 0x1f), Color::Rgb(0x23, 0x24, 0x26));
         let docs = scene.index("docs");
         let draw = |cursor, hovered, cursor_ground| {
             scene.draw(34, |view| TreeView {
