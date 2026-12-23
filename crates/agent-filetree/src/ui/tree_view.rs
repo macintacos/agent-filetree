@@ -1,6 +1,7 @@
 //! The file tree: one row per visible node, with icons, guides and right-aligned columns.
 
 use std::collections::BTreeMap;
+use std::num::NonZeroU64;
 use std::ops::Bound;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -43,6 +44,8 @@ pub struct TreeView<'a> {
     pub badges: Option<&'a BTreeMap<PathBuf, FileBadge>>,
     /// The columns to offer beside Badge, in any order; `Git` stands for Git and Diff.
     pub columns: Vec<ColumnChoice>,
+    /// Flags the line count of a file with more lines; `None` flags none.
+    pub long_file_lines: Option<NonZeroU64>,
     /// Locks the guarded rows; `None` draws no locks.
     pub guards: Option<&'a Guards>,
     /// Rows a denied edit flashes; a collapsed folder flashes for a path inside it.
@@ -298,7 +301,14 @@ impl TreeView<'_> {
             (Column::Size, _) if row.ghost => muted(String::new()),
             (Column::Size, Kind::File) => muted(format_size(node.size())),
             (Column::Size, _) => muted(scanned(|totals| format_size(totals.bytes))),
-            (Column::Lines, _) => muted(scanned(|totals| format_lines(totals.lines))),
+            (Column::Lines, _) => {
+                let style = if self.is_long_file(id) {
+                    theme::LONG_FILE
+                } else {
+                    theme::MUTED
+                };
+                Line::styled(scanned(|totals| format_lines(totals.lines)), style)
+            }
             (Column::Modified, _) => muted(
                 node.modified()
                     .map_or_default(|modified| format_age(modified, self.now)),
@@ -315,6 +325,15 @@ impl TreeView<'_> {
                 .and_then(|repo| repo.line_counts.get(&self.tree.relative_path(id)))
                 .map_or_default(|&counts| diff_line(counts)),
             (Column::Diff(_), _) => Line::default(),
+        }
+    }
+
+    /// Whether the node is a file whose finished scan counted more lines than the limit.
+    fn is_long_file(&self, id: NodeId) -> bool {
+        let node = self.tree.node(id);
+        match (self.long_file_lines, node.kind(), node.scan()) {
+            (Some(limit), Kind::File, ScanState::Done(totals)) => totals.lines > limit.get(),
+            _ => false,
         }
     }
 
@@ -583,6 +602,7 @@ mod tests {
             repo: None,
             badges: None,
             columns: ALL.to_vec(),
+            long_file_lines: None,
             guards: None,
             flash: Vec::new(),
             touches: None,
@@ -606,6 +626,7 @@ mod tests {
     fn repo_view(line_counts: HashMap<PathBuf, LineCounts>) -> RepoView {
         let branch = Branch {
             head: Head::Branch("main".into()),
+            upstream: None,
             ahead_behind: None,
             dirty: 0,
         };

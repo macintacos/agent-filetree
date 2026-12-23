@@ -450,7 +450,9 @@ offers besides badges: the columns `[tree] columns` allows, without size, lines 
 modified while `I` hides them. `offered` in `src/ui/tree_view.rs` adds the badge column
 while a family shows. It draws `git` as two columns: the status, only in a repo, and the
 `+n -n` counts, only when a file has some. The tree view then drops the columns that don't
-fit the pane's width.
+fit the pane's width. `App::long_file_lines` returns the `long_file_lines` limit, or
+`None` for `"off"`. The tree view draws a file's line count in red when it is over that
+limit.
 
 `app::actions()` collects each feature module's `ACTIONS` for `Keymap::load`.
 `Keymap::press` matches each key against `App`'s pending keys and count, and fires an
@@ -462,8 +464,16 @@ dispatch a key press takes, except `quit`, which always quits. `src/ui/help.rs` 
 rows from the keymap's bindings, and `src/ui/palette.rs` draws them, as it draws the `g/`
 palette's and the jump picker's rows. `src/app/palette.rs` holds the keys the palettes
 share: moving in all three, and returning to the filter line and closing from the results
-in `?` and `g/`. Before each redraw, the event loop submits the tree's new scan requests,
-so folders a key or event expands get their sizes and line counts.
+in `?` and `g/`. It also owns the `[palette]` section, whose `spacing` key
+`App::palette_gap` turns into a number of blank rows. `areas` in `src/ui/palette.rs`
+places the filter line and the results. With `spacing` on, it leaves a blank row above and
+below the filter line, unless the palette is under five rows tall. Before each redraw, the
+event loop submits the tree's new scan requests, so folders a key or event expands get
+their sizes and line counts.
+
+`src/app/help.rs` also owns the `[footer]` section: `ui::draw` asks
+`App::is_key_hint_shown`, which reads `key_hint`, whether to draw the help key in the
+footer.
 
 Marks, copying and the mouse: `src/app/marks.rs` holds `Marks`, the marked absolute paths,
 which `App::marks()` exposes to the tree view and the footer. `App::picked_paths()` gives
@@ -626,6 +636,10 @@ detached short commit, `⇡N ⇣N` ahead and behind, `· N changed`, and the sho
 newest git or gh call, such as `· committed 16m ago`, left out whole when the row is too
 narrow) and, when `[tree] columns` lists `git`, the tree view adds a Git column and a Diff
 column of `+added -deleted`. Outside a repo the row and both columns hide.
+
+`src/app/git.rs` also owns the `[branch_row]` section. `App::shown_upstream` returns the
+upstream's name when the `upstream` key is on, and `ui::draw` draws it after the branch.
+The name shows whole or not at all, and gets a narrow row's room before the git call does.
 
 Launching: `app/launch.rs` binds `e`, `t`, `gx` and Space, which store a `Launch` for the
 node under the cursor. Before the next draw, `Workers::submit` hands it to the library's

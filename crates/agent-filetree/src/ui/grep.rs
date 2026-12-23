@@ -9,14 +9,14 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 
 use crate::app::{App, Grep, Query};
-use crate::ui::palette::{self, Palette, Row};
+use crate::ui::palette::{Palette, Row};
 use crate::ui::printable;
 use crate::ui::search::{PromptLine, flags};
 
-/// How many of `area`'s lines show hits: all under the query, less the notice's.
-pub(super) fn hit_rows(app: &App, area: Rect) -> usize {
+/// How many of `list_area`'s lines show hits: all but the notice's.
+pub(super) fn hit_rows(app: &App, list_area: Rect) -> usize {
     let notice = notice(app.grep(), app.glyphs());
-    palette::list_height(area).saturating_sub(usize::from(notice.is_some()))
+    usize::from(list_area.height).saturating_sub(usize::from(notice.is_some()))
 }
 
 /// The `g/` palette: the query, then `rows` hits from the list's offset on. No row is the

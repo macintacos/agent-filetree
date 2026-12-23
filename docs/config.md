@@ -77,6 +77,7 @@ glyphs = "nerd"
 
 [tree]
 columns = ["size", "lines", "modified", "git"]
+long_file_lines = 500
 
 [feed]
 height = 5
@@ -87,6 +88,15 @@ enabled = true
 [auto_collapse]
 enabled = false
 delay_seconds = 10
+
+[footer]
+key_hint = true
+
+[branch_row]
+upstream = false
+
+[palette]
+spacing = false
 
 [preview]
 position = "auto"
@@ -104,10 +114,14 @@ command = "nvim"
 | `theme.glyphs` | `"nerd"` | `nerd` (Nerd Font icons), `plain` (Unicode symbols, for a terminal without a Nerd Font), `text` (ASCII), `auto` (`text` when `TERM` is `dumb` or `linux` or the locale isn't UTF-8, otherwise `nerd`) | `src/theme.rs` |
 | `theme.palette.<colour>` | your terminal's own colour | `#` and six hex digits; `<colour>` is one of the 16 names in [Palette overrides](#palette-overrides) | `src/theme.rs` |
 | `tree.columns` | all four | a list of the columns the tree may show: any of `size`, `lines`, `modified`, `git`; `git` covers the git status and the `+n -n` counts of added and deleted lines; the order you list them in changes nothing; `[]` hides all four and leaves only the badges beside the name | `src/app/columns.rs` |
+| `tree.long_file_lines` | `500` | a whole number above 0, or `"off"`; a file with more lines than the number shows its line count in red, but folders and git-ignored files never do; it needs the `lines` column, so no red shows when `tree.columns` leaves `lines` out, `I` hides it, or the pane is too narrow for it | `src/app/columns.rs` |
 | `feed.height` | `5` | a whole number of the feed's rows, its title rule included, at least 1 | `src/app/feed.rs` |
 | `shimmer.enabled` | `true` | `true`, `false` | `src/app/shimmer.rs` |
 | `auto_collapse.enabled` | `false` | `true`, `false` | `src/app/shimmer.rs` |
 | `auto_collapse.delay_seconds` | `10` | whole seconds, at least 1 | `src/app/shimmer.rs` |
+| `footer.key_hint` | `true` | `true` (the footer shows the first key bound to `help`, `?` by default), `false` (it doesn't; the key still works) | `src/app/help.rs` |
+| `branch_row.upstream` | `false` | `true` (the branch row names the branch's upstream, such as `origin/main`, after the branch name; a branch without one shows none, a row too narrow for the whole name leaves it out, and the agent's last git call shows only if it fits in the room left), `false` (it doesn't) | `src/app/git.rs` |
+| `palette.spacing` | `false` | `true` (the `?`, `g/`, `zi` and `go` palettes draw a blank row above and below their filter or query line, unless the palette is under five rows tall; the `/` prompt in the footer never takes any), `false` (they don't) | `src/app/palette.rs` |
 | `preview.position` | `"auto"` | `auto` (beside the tree at 100 columns or wider, below otherwise), `below`, `beside` | `src/preview.rs` |
 | `preview.diff_groups` | `"off"` | `off` (a folder's diff lists its files in path order), `kind` ([tests, builds and generated files](keys.md#the-preview) come after the rest) | `src/git_diff.rs` |
 | `editor.command` | `"nvim"` | a program's name or path, never blank, passed as one argument and never split, as `<command> [+<line>] <file>` in a Rex split; Rex starts it with your login shell's environment, so it must be on that `PATH`; put arguments in a wrapper script | `src/launch.rs` |
@@ -139,14 +153,14 @@ describes.
 | Key | ANSI slot | What the companion draws in it |
 | --- | --- | --- |
 | `black` | 0 | text on a marked row, on the footer's mark count, and on a row flashing for a denied edit |
-| `red` | 1 | deleted files and lines, errors, conflicts, broken links, and the fill of a denied edit's flash |
+| `red` | 1 | deleted files and lines, files' line counts over `tree.long_file_lines`, errors, conflicts, broken links, and the fill of a denied edit's flash |
 | `green` | 2 | created, added and untracked files, and added lines |
 | `yellow` | 3 | edited, modified and renamed files, links that lead out of the root, warnings, and the branch row's changed count |
 | `blue` | 4 | read files |
 | `magenta` | 5 | the branch row's glyph and branch name |
 | `cyan` | 6 | the accent: running calls, keys in the `?` palette, the active region's border, instruction files, a marked row's fill, and a diff's hunk headers |
 | `white` | 7 | the glyph on a closed folder with a touched file inside |
-| `bright_black` | 8 | muted text: indent guides, sizes, line counts, ages, toggles that are off, ignored files, and the lock on a row under a guarded folder |
+| `bright_black` | 8 | muted text: indent guides, sizes, line counts (except those `tree.long_file_lines` turns red), ages, the branch row's upstream, toggles that are off, ignored files, and the lock on a row under a guarded folder |
 | `bright_red` | 9 | the bright edges of a red ripple |
 | `bright_green` | 10 | the bright edges of a green ripple |
 | `bright_yellow` | 11 | the bright edges of a yellow ripple |

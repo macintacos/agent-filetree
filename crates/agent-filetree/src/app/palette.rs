@@ -1,13 +1,33 @@
 //! The keys the palettes share: moving over the results in all three, and returning to the
-//! filter line and closing from the results in `?` and `g/`.
+//! filter line and closing from the results in `?` and `g/`. Also their `[palette]` section.
 
+use agent_filetree::config::Section;
 use agent_filetree::keymap::{Action, Fired, Keymap, Pending};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use serde::Deserialize;
 
 use super::navigate::{DOWN, UP, move_view};
 use super::search::SEARCH;
 use super::view::View;
-use super::{HELP, QUIT};
+use super::{App, HELP, QUIT};
+
+/// `[palette]`: whether a blank row goes above and below a palette's filter line.
+#[derive(Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct PaletteSection {
+    pub spacing: bool,
+}
+
+impl Section for PaletteSection {
+    const NAME: &'static str = "palette";
+}
+
+impl App {
+    /// The blank rows `[palette] spacing` puts above and below a palette's filter line.
+    pub fn palette_gap(&self) -> u16 {
+        u16::from(self.sections.palette.spacing)
+    }
+}
 
 /// A palette's results: the view over them, and how many there are.
 #[derive(Debug)]

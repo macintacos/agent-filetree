@@ -20,6 +20,10 @@ struck through; `resting` picks both, and `name_line` draws them. Folders take t
 text colour, indent guides are muted, ignored rows are dimmed, except on the cursor band
 (one that rests in a colour dims only past its name), and a guarded row carries a lock.
 
+A file with more lines than `[tree] long_file_lines` shows its line count in
+`theme::LONG_FILE`, red, instead of muted. Folders' counts and ignored files' counts never
+turn red, however large.
+
 A touched row's icon and name ripple ([Touch motion](#touch-motion)).
 
 ## Touch motion
@@ -76,6 +80,12 @@ glyph and name, the ahead and behind arrows, the dirty count, and the agent's la
 call, such as `main ⇡1 · 4 changed · committed 16m ago`. `last_git_call` in `ui/feed.rs`
 words the call, its verb in the feed's outcome style and its age muted. A row too narrow
 for all of it leaves out the whole git call.
+
+With `[branch_row] upstream` on, the upstream's name follows the branch name, muted, as in
+`main origin/main ⇡1 · 4 changed`. It gets a narrow row's room before the git call does:
+it shows whole when it fits beside the branch, the arrows and the dirty count, and
+otherwise not at all. The git call then shows if it still fits, so an upstream too long
+for the row leaves its room to the git call.
 
 ## Feed
 
@@ -161,6 +171,10 @@ label. A narrower pane drops the labels. The cursor row is bold on the cursor ba
 its whole width, or reversed on a terminal that doesn't report its colours;
 `draw_cursor_row` in `ui/cursor_row.rs` draws it, as it does every view's.
 
+With `[palette] spacing` on, a blank row goes above and below the filter line of every
+palette. A palette under five rows tall leaves both out, to keep its rows for results. The
+name search's `/` prompt is in the footer and takes no blank rows.
+
 `ui/help.rs` builds the `?` palette's rows from the keymap: the keys in the accent, what
 the action does in the default text colour, and its group as a muted label. The keys
 column fits the widest keys of every action, so filtering never shifts it. An action with
@@ -203,5 +217,7 @@ reversed bar.
 ## Footer
 
 `ui.rs` draws the footer: `?` alone on the left, then marks, the guard count, the outside
-count, the attached context, and notices. The outside count, such as `2 outside`, and the
-first outside write's notice, `wrote outside the project`, take the default text colour.
+count, the attached context, and notices. With `[footer] key_hint` off, the left is blank
+except while a name search is active, when it holds the search line. The outside count,
+such as `2 outside`, and the first outside write's notice, `wrote outside the project`,
+take the default text colour.

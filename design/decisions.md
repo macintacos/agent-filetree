@@ -6,6 +6,45 @@ people who maintain its design direction.*
 Each entry records one design pick: what was asked, what was compared, what won, and why.
 Add new entries at the top, dated.
 
+## 2026-12-23: Search spacing in the palettes only
+
+- **Asked:** where claude-code-filetree's search spacing setting, a blank row above and
+  below its search bar, applies here, and whether it is on by default (EXC-2519). This was
+  picked while planning the change, with no mockup.
+- **Compared:** spacing the palettes alone, or the footer's `/` prompt too; and on by
+  default, as in claude-code-filetree, or off.
+- **Won:** `[palette] spacing`, off by default. On, it spaces the filter line of the `?`,
+  `g/`, `zi` and `go` palettes. The name search's `/` prompt takes no blank rows.
+- **Why:** a palette's filter line sits above its results, as claude-code-filetree's
+  search bar sits above its tree. The `/` prompt is in the one-row footer, so blank rows
+  around it would shift the tree each time the prompt opened. Off keeps the look the
+  maintainer already picked for the palettes, and leaves two more rows for results.
+
+## 2026-12-23: A long file's line count in red
+
+- **Asked:** how the tree flags a file with more lines than `[tree] long_file_lines`
+  (EXC-2519). This was picked while planning the change, with no mockup.
+- **Compared:** only the colour claude-code-filetree uses, red. No other style was tried.
+- **Won:** red on the count in the Lines column, for a file strictly over the limit. A
+  folder's total stays muted, and a git-ignored file stays dimmed.
+- **Why:** the count is already on the row, so the flag takes no room, and a reader who
+  can't see the colour still has the number. Red also means deleted, as in the `-n` count
+  of deleted lines. That count has its own column and a minus sign, which tell the two
+  apart.
+
+## 2026-12-23: The upstream before the git call
+
+- **Asked:** which gives way on a narrow branch row, the upstream's name that
+  `[branch_row] upstream` turns on or the agent's last git call (EXC-2519). This was
+  picked while planning the change, with no mockup.
+- **Compared:** the upstream gets the room first, or the git call does.
+- **Won:** the upstream. It shows whole when it fits beside the branch, the arrows and the
+  dirty count, and otherwise not at all. The git call then shows whole if it still fits.
+- **Why:** the user asked for the upstream by turning the setting on. Whether it shows
+  depends only on the pane's width and the branch's state, so it never comes and goes as
+  the agent's calls arrive and age. An upstream too long for the row leaves its room to
+  the git call.
+
 ## 2026-12-23: Palette overrides by slot
 
 - **Asked:** what a `[theme.palette]` key names, and how an override reaches the screen

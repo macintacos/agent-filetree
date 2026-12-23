@@ -17,7 +17,7 @@ pub type GitRunner = fn(&Path, &[&str]) -> anyhow::Result<Vec<u8>>;
 /// root-relative.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Repo {
-    /// HEAD, its upstream distance and the count of changed entries.
+    /// HEAD, its upstream's name and distance, and the count of changed entries.
     pub branch: Branch,
     /// Root-relative; a folder carries its strongest entry's status.
     pub statuses: HashMap<PathBuf, GitStatus>,
@@ -29,7 +29,9 @@ pub struct Repo {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Branch {
     pub head: Head,
-    /// Commits (ahead, behind) the upstream; `None` without one.
+    /// The upstream's short name, such as origin/main; set even when its branch is gone.
+    pub upstream: Option<String>,
+    /// Commits (ahead, behind) the upstream; `None` without one, or when its branch is gone.
     pub ahead_behind: Option<(u64, u64)>,
     /// Every changed, untracked and conflicted entry in the repo; ignored ones don't count.
     pub dirty: usize,
@@ -54,7 +56,8 @@ pub struct LineCounts {
 /// `git status --porcelain=v2 -z --branch` output: the branch and each entry, repo-relative.
 #[must_use]
 pub fn parse_status(porcelain: &[u8]) -> (Branch, Vec<(PathBuf, GitStatus)>) {
-    let (mut oid, mut name, mut ahead_behind) = (String::new(), None, None);
+    let (mut oid, mut branch_name) = (String::new(), None);
+    let (mut upstream, mut ahead_behind) = (None, None);
     let mut entries = Vec::new();
     let mut dirty = 0;
 
@@ -65,7 +68,9 @@ pub fn parse_status(porcelain: &[u8]) -> (Branch, Vec<(PathBuf, GitStatus)>) {
             if let Some(value) = header.strip_prefix("branch.oid ") {
                 oid = value.chars().take(7).collect();
             } else if let Some(value) = header.strip_prefix("branch.head ") {
-                name = Some(value.to_owned());
+                branch_name = Some(value.to_owned());
+            } else if let Some(value) = header.strip_prefix("branch.upstream ") {
+                upstream = Some(value.to_owned());
             } else if let Some(value) = header.strip_prefix("branch.ab +")
                 && let Some((ahead, behind)) = value.split_once(" -")
             {
@@ -95,14 +100,15 @@ pub fn parse_status(porcelain: &[u8]) -> (Branch, Vec<(PathBuf, GitStatus)>) {
         entries.push((path_from(path), status));
     }
 
-    let head = match name {
-        Some(name) if name != "(detached)" => Head::Branch(name),
+    let head = match branch_name {
+        Some(branch_name) if branch_name != "(detached)" => Head::Branch(branch_name),
         _ => Head::Detached(oid),
     };
 
     (
         Branch {
             head,
+            upstream,
             ahead_behind,
             dirty,
         },
@@ -410,6 +416,7 @@ u UU N... 100644 100644 100644 100644 eeee ffff 0000 conflict.txt\0\
             parse_status(SAMPLE).0,
             Branch {
                 head: Head::Branch("main".into()),
+                upstream: Some("origin/main".into()),
                 ahead_behind: Some((2, 1)),
                 dirty: 7,
             }
@@ -421,12 +428,15 @@ u UU N... 100644 100644 100644 100644 eeee ffff 0000 conflict.txt\0\
             Head::Detached("1234567".into())
         );
 
-        let no_upstream = replace(
-            &replace(SAMPLE, "# branch.upstream origin/main\0", ""),
-            "# branch.ab +2 -1\0",
-            "",
-        );
-        assert_eq!(parse_status(&no_upstream).0.ahead_behind, None);
+        let upstream_gone = replace(SAMPLE, "# branch.ab +2 -1\0", "");
+        let branch = parse_status(&upstream_gone).0;
+        assert_eq!(branch.upstream.as_deref(), Some("origin/main"));
+        assert_eq!(branch.ahead_behind, None);
+
+        let no_upstream = replace(&upstream_gone, "# branch.upstream origin/main\0", "");
+        let branch = parse_status(&no_upstream).0;
+        assert_eq!(branch.upstream, None);
+        assert_eq!(branch.ahead_behind, None);
     }
 
     #[test]

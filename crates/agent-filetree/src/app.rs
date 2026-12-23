@@ -31,14 +31,15 @@ mod yank;
 
 pub use columns::{ColumnChoice, TreeSection};
 pub use feed::{FEED_ONLY, Feed};
-pub use git::RepoView;
+pub use git::{BranchRowSection, RepoView};
 pub use grep::Grep;
-pub use help::{Entry, Help};
+pub use help::{Entry, FooterSection, Help};
 pub use inspect::{DiffBody, InspectDiff};
 pub use jump::{Jump, Offer};
 pub use marks::{MAX_MARKS, Marks};
 pub use mouse::flow_for_mouse;
 pub use outside::OutsideFilter;
+pub use palette::PaletteSection;
 pub use preview::Region;
 pub use prompt::{Prompt, Query};
 pub use search::Search;
@@ -97,6 +98,9 @@ pub struct Sections {
     pub editor: agent_filetree::launch::Editor,
     pub shimmer: Shimmer,
     pub auto_collapse: AutoCollapse,
+    pub footer: FooterSection,
+    pub branch_row: BranchRowSection,
+    pub palette: PaletteSection,
 }
 
 /// The state views read.

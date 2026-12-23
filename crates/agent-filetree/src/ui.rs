@@ -49,7 +49,7 @@ use crate::ui::tree_view::TreeView;
 ///   while the root is in a repo (ending with the agent's last git call), the tree (with its git
 ///   columns only in a repo and its badge column while a family shows), the activity feed (the
 ///   shown family's calls, while the feed shows) and the footer: the `/` line while a name search
-///   is active, with the terminal cursor in its open prompt, else the key hint.
+///   is active, with the terminal cursor in its open prompt, else the key hint, if it is on.
 /// - The preview beside or below the tree while it shows, a loaded picture drawn into its body;
 ///   inspect in the preview's place while it is open.
 /// - The `?` palette, the `g/` palette or the jump picker, when open, over everything between the
@@ -117,7 +117,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: SystemTime) {
             frame.set_cursor_position(cursor);
         }
         frame.render_widget(line, footer);
-    } else {
+    } else if app.is_key_hint_shown() {
         frame.render_widget(Paragraph::new(key_hint(app.keymap())), footer);
     }
 
@@ -147,8 +147,9 @@ fn override_slots(buf: &mut Buffer, overrides: &SlotOverrides) {
 /// cursor in its focused filter line, recording how many results each shows with
 /// `App::set_help_viewport`, `App::set_grep_viewport` and `App::set_jump_viewport`.
 fn draw_palette(frame: &mut Frame, app: &mut App, area: Rect) {
-    let list_rows = palette::list_height(area);
-    let hit_rows = grep::hit_rows(app, area);
+    let areas = palette::areas(area, app.palette_gap());
+    let list_rows = usize::from(areas.list.height);
+    let hit_rows = grep::hit_rows(app, areas.list);
     app.set_help_viewport(list_rows);
     app.set_grep_viewport(hit_rows);
     app.set_jump_viewport(list_rows);
@@ -158,15 +159,15 @@ fn draw_palette(frame: &mut Frame, app: &mut App, area: Rect) {
     } else if app.grep().is_active() {
         grep::palette(app, hit_rows)
     } else if let Some(jump) = app.jump() {
-        jump::palette(app, jump, area)
+        jump::palette(app, jump, areas.list)
     } else {
         return;
     };
 
-    if let Some(cursor) = palette.filter.cursor(area) {
+    if let Some(cursor) = palette.filter.cursor(areas.filter) {
         frame.set_cursor_position(cursor);
     }
-    frame.render_widget(palette, area);
+    palette.render(areas, frame.buffer_mut());
 }
 
 fn line_context(app: &App, now: SystemTime) -> LineContext<'_> {
@@ -193,6 +194,7 @@ fn draw_tree(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
             repo: app.repo(),
             badges: app.shown_family().map(|family| &family.badges),
             columns: app.columns(),
+            long_file_lines: app.long_file_lines(),
             guards: app.guards(),
             flash: app.flashed(now),
             touches: app.touches(),
@@ -411,19 +413,24 @@ fn title_row_labels(
     Line::from(spans)
 }
 
-/// Draws the root's branch, then the shown family's newest git call, left out whole when the
-/// row is too narrow for both; nothing outside a repo.
+/// Draws the root's branch, naming its upstream when that is on, then the shown family's newest
+/// git call; nothing outside a repo. In a narrow row the upstream has first claim on the room,
+/// and each of the two is left out whole when it does not fit.
 fn draw_branch_row(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
     let Some(repo) = app.repo() else {
         return;
     };
-    let mut row = branch_line(app.glyphs(), &repo.branch);
+    let width = usize::from(area.width);
+    let mut row = branch_line(app.glyphs(), &repo.branch, app.shown_upstream());
+    if row.width() > width {
+        row = branch_line(app.glyphs(), &repo.branch, None);
+    }
 
     let git_call = app
         .shown_family()
         .and_then(|family| feed::last_git_call(&family.feed, app.glyphs(), now));
     if let Some(git_call) = git_call
-        && row.width() + git_call.width() <= usize::from(area.width)
+        && row.width() + git_call.width() <= width
     {
         row.extend(git_call);
     }
@@ -431,9 +438,10 @@ fn draw_branch_row(frame: &mut Frame, app: &App, area: Rect, now: SystemTime) {
     frame.render_widget(row, area);
 }
 
-/// The branch name, or the detached marker and short commit; then commits ahead and behind
-/// the upstream and the count of changed entries, each left out when zero.
-fn branch_line(glyphs: &Glyphs, branch: &Branch) -> Line<'static> {
+/// The branch name, or the detached marker and short commit, then `upstream`, if given; then
+/// commits ahead and behind the upstream and the count of changed entries, each left out when
+/// zero.
+fn branch_line(glyphs: &Glyphs, branch: &Branch, upstream: Option<&str>) -> Line<'static> {
     let (mark, name) = match &branch.head {
         Head::Branch(name) => (glyphs.branch, name),
         Head::Detached(commit) => (glyphs.detached, commit),
@@ -442,6 +450,13 @@ fn branch_line(glyphs: &Glyphs, branch: &Branch) -> Line<'static> {
         format!("{mark} {}", printable(OsStr::new(name))),
         theme::BRANCH,
     )];
+
+    if let Some(upstream) = upstream {
+        spans.push(Span::styled(
+            format!(" {}", printable(OsStr::new(upstream))),
+            theme::MUTED,
+        ));
+    }
 
     let (ahead, behind) = branch.ahead_behind.unwrap_or_default();
     for (glyph, count) in [(glyphs.ahead, ahead), (glyphs.behind, behind)] {
@@ -664,8 +679,8 @@ mod tests {
     use ratatui_image::picker::{Picker, ProtocolType};
 
     use super::{
-        ConnectionState, Counts, TESTED_VERSION, draw, root_name, split, status_line, theme,
-        title_row_labels,
+        ConnectionState, Counts, Span, TESTED_VERSION, branch_line, draw, root_name, split,
+        status_line, theme, title_row_labels,
     };
     use agent_filetree::follow::{Followed, SessionIds, Target};
     use agent_filetree::guards::{Change, GuardError, Guards};
@@ -746,6 +761,8 @@ mod tests {
             flow_for_input(app, &Event::Key(key), &test_fs::fixture_fs());
         }
     }
+
+    pub(super) const SPACING_ON: &str = "[palette]\nspacing = true\n";
 
     /// The fixture app after `keys`.
     pub(super) fn typed(keys: &str) -> App {
@@ -1330,12 +1347,27 @@ mod tests {
             ("[keymap]\nhelp = [\"H\"]\n", "H"),
             ("[keymap]\nhelp = []\n", ""),
         ] {
-            let terminal = render(&mut app_with_config(test_fs::fixture(), config));
+            let mut app = app_with_config(test_fs::fixture(), config);
 
-            let screen = terminal.backend().to_string();
-            let footer = screen.lines().last().unwrap();
-            assert_eq!(footer.trim_matches(['"', ' ']), hint, "{config:?}");
+            assert_eq!(footer_text(&mut app), hint, "{config:?}");
         }
+    }
+
+    #[test]
+    fn hints_off_leaves_the_footer_without_the_help_key() {
+        let mut app = app_with_config(test_fs::fixture(), "[footer]\nkey_hint = false\n");
+        assert_eq!(footer_text(&mut app), "");
+
+        press(&mut app, "/");
+        assert_eq!(footer_text(&mut app), "/");
+
+        press(&mut app, "<Esc>?");
+        assert!(app.is_help_open());
+    }
+
+    /// The trimmed footer of `app`, drawn 40 columns wide.
+    fn footer_text(app: &mut App) -> String {
+        row_text(&render(app), 11).trim().to_owned()
     }
 
     #[test]
@@ -1426,6 +1458,34 @@ mod tests {
 
             let row = readme_row(&mut app);
             assert_eq!(shows_details(&row), expected, "after {keys:?}: {row:?}");
+        }
+    }
+
+    #[test]
+    fn a_file_over_the_long_limit_shows_its_lines_in_red() {
+        let muted = theme::MUTED.fg.unwrap();
+        let cases = [
+            ("long_file_lines = 99", "Cargo.toml", "100", Color::Red),
+            ("long_file_lines = 100", "Cargo.toml", "100", muted),
+            ("long_file_lines = \"off\"", "Cargo.toml", "100", muted),
+            ("", "Cargo.toml", "100", muted),
+            ("long_file_lines = 99", "- core", "1.2k", muted),
+            ("long_file_lines = 99", "lib.rs", ".", muted),
+            ("long_file_lines = 99", "ignored.log", "100", muted),
+        ];
+
+        for (setting, name, lines, colour) in cases {
+            let mut app = app_with_config(test_fs::fixture(), &format!("[tree]\n{setting}\n"));
+            let terminal = render_sized(&mut app, 80, 30);
+            let buffer = terminal.backend().buffer();
+            let text = |y, columns: std::ops::Range<u16>| -> String {
+                columns.map(|x| buffer[(x, y)].symbol()).collect()
+            };
+            let y = (0..30).find(|&y| text(y, 0..80).contains(name)).unwrap();
+
+            // The Lines column's five cells, before Modified's gap and four.
+            assert_eq!(text(y, 70..75).trim(), lines, "{name} with {setting:?}");
+            assert_eq!(buffer[(74, y)].fg, colour, "{name} with {setting:?}");
         }
     }
 
@@ -1676,7 +1736,7 @@ mod tests {
     }
 
     /// The cells of row `y`, trailing blanks included.
-    fn row_text(terminal: &Terminal<TestBackend>, y: u16) -> String {
+    pub(super) fn row_text(terminal: &Terminal<TestBackend>, y: u16) -> String {
         let buffer = terminal.backend().buffer();
         (0..buffer.area.width)
             .map(|x| buffer[(x, y)].symbol())
@@ -1997,9 +2057,10 @@ mod tests {
         }
     }
 
-    /// The app with the `g/` palette full of hits.
-    fn app_with_full_hits() -> App {
-        let mut app = typed("g/x<CR>");
+    /// The app on `config` with the `g/` palette full of hits.
+    fn app_with_full_hits(config: &str) -> App {
+        let mut app = app_with_config(test_fs::fixture(), config);
+        press(&mut app, "g/x<CR>");
         let hit = Hit {
             path: Path::new(test_fs::ROOT).join("README.md"),
             line: NonZeroUsize::MIN,
@@ -2017,9 +2078,10 @@ mod tests {
         app
     }
 
-    /// The app with ten folders in the `zi` palette.
-    fn app_with_ten_folders() -> App {
-        let mut app = typed("zi");
+    /// The app on `config` with ten folders in the `zi` palette.
+    fn app_with_ten_folders(config: &str) -> App {
+        let mut app = app_with_config(test_fs::fixture(), config);
+        press(&mut app, "zi");
         let ranking = Ranking {
             root: app.root().to_path_buf(),
             folders: (0..10)
@@ -2034,12 +2096,68 @@ mod tests {
     }
 
     #[test]
+    fn a_spaced_palette_scrolls_its_last_result_into_view() {
+        let mut help = app_with_config(test_fs::fixture(), SPACING_ON);
+        press(&mut help, "?G");
+        let mut jump = app_with_ten_folders(SPACING_ON);
+        press(&mut jump, &"<Down>".repeat(9));
+
+        for (mut app, last) in [(help, " quit "), (jump, "/work/9")] {
+            let terminal = render_sized(&mut app, 60, 12);
+
+            let bottom_row = row_text(&terminal, 10);
+            assert!(bottom_row.contains(last), "{bottom_row:?}");
+        }
+    }
+
+    #[test]
+    fn a_spaced_grep_palette_scrolls_its_last_hit_to_above_the_notice() {
+        let mut app = app_with_full_hits(SPACING_ON);
+        app.set_cursor_band(Some(van_helsing_band()));
+        press(&mut app, "G");
+
+        let terminal = render_sized(&mut app, 60, 12);
+
+        let bottom_row = row_text(&terminal, 10);
+        assert!(bottom_row.contains("only the first"), "{bottom_row:?}");
+        assert_eq!(band_rows(&terminal, 0), [9]);
+    }
+
+    #[test]
+    fn a_spaced_grep_palette_four_rows_tall_shows_hits_above_its_notice() {
+        let mut app = app_with_full_hits(SPACING_ON);
+
+        // The title row and the footer take the other two rows.
+        let terminal = render_sized(&mut app, 60, 6);
+
+        let rows = [2, 3, 4].map(|y| row_text(&terminal, y));
+        assert!(rows[0].contains("README.md:1: x"), "{rows:?}");
+        assert!(rows[1].contains("README.md:1: x"), "{rows:?}");
+        assert!(rows[2].contains("only the first"), "{rows:?}");
+    }
+
+    #[test]
+    fn a_spaced_palettes_results_start_under_its_second_blank_row() {
+        for (mut app, first) in [
+            (app_with_full_hits(SPACING_ON), "README.md:1: x"),
+            (app_with_ten_folders(SPACING_ON), "/work/0"),
+        ] {
+            let terminal = render_sized(&mut app, 60, 12);
+
+            let blank = " ".repeat(60);
+            assert_eq!([1, 3].map(|y| row_text(&terminal, y)), [&*blank, &*blank]);
+            let first_row = row_text(&terminal, 4);
+            assert!(first_row.contains(first), "{first_row:?}");
+        }
+    }
+
+    #[test]
     fn a_palette_in_a_short_pane_leaves_the_title_row_and_takes_the_clicks_under_it() {
         type Open = fn() -> App;
         let palettes: [(&str, Open); 3] = [
             ("?", || typed("?")),
-            ("g/", app_with_full_hits),
-            ("zi", app_with_ten_folders),
+            ("g/", || app_with_full_hits("")),
+            ("zi", || app_with_ten_folders("")),
         ];
 
         for (name, open) in palettes {
@@ -2144,17 +2262,25 @@ mod tests {
         assert_eq!(root_name(Path::new("/work/evil\u{9b}2Jname")), "evil2Jname");
     }
 
-    /// The fixture app after a read that puts it in a repo on `head`.
+    /// The fixture app after a read that puts it in a repo on `head`. It tracks `origin/main` when
+    /// it has counts, so the snapshots also show that the row doesn't name an upstream by default.
     fn in_repo(head: Head, ahead_behind: Option<(u64, u64)>, dirty: usize) -> App {
-        let mut app = app(test_fs::fixture());
+        let branch = Branch {
+            head,
+            upstream: ahead_behind.map(|_| "origin/main".into()),
+            ahead_behind,
+            dirty,
+        };
+        on_branch(branch, "")
+    }
+
+    /// The fixture app with `config`, after a read that puts it in a repo on `branch`.
+    fn on_branch(branch: Branch, config: &str) -> App {
+        let mut app = app_with_config(test_fs::fixture(), config);
         let read = GitRead {
             root: PathBuf::from(test_fs::ROOT),
             repo: Some(Repo {
-                branch: Branch {
-                    head,
-                    ahead_behind,
-                    dirty,
-                },
+                branch,
                 statuses: HashMap::from([(PathBuf::from("modified.rs"), GitStatus::Modified)]),
                 line_counts: HashMap::from([(
                     PathBuf::from("modified.rs"),
@@ -2220,14 +2346,72 @@ mod tests {
     /// The fixture app on a changed `main`, following a session whose only call is a push.
     fn in_repo_after_a_push(phase: Phase, reason: Option<&str>) -> App {
         let mut app = in_repo(Head::Branch("main".into()), Some((2, 1)), 3);
-        for followed in [session(Some("ses_a")), git_push(phase, reason)] {
-            flow_for_event(
-                &mut app,
-                AppEvent::Followed(followed),
-                &test_fs::fixture_fs(),
-            );
-        }
+        follow_a_push(&mut app, phase, reason);
         app
+    }
+
+    /// Follows a session whose only call is a push.
+    fn follow_a_push(app: &mut App, phase: Phase, reason: Option<&str>) {
+        for followed in [session(Some("ses_a")), git_push(phase, reason)] {
+            flow_for_event(app, AppEvent::Followed(followed), &test_fs::fixture_fs());
+        }
+    }
+
+    /// The fixture app with `[branch_row] upstream` on, on a changed `main` that tracks
+    /// `upstream`.
+    fn naming_upstream(upstream: &str) -> App {
+        let branch = Branch {
+            head: Head::Branch("main".into()),
+            upstream: Some(upstream.into()),
+            ahead_behind: Some((2, 1)),
+            dirty: 3,
+        };
+        on_branch(branch, "[branch_row]\nupstream = true\n")
+    }
+
+    /// The trimmed branch row of `app`, drawn `width` columns wide.
+    fn branch_row_text(app: &mut App, width: u16) -> String {
+        row_text(&render_at(app, width), 1).trim_end().to_owned()
+    }
+
+    #[test]
+    fn the_branch_row_names_the_upstream() {
+        let mut app = naming_upstream("origin/main");
+
+        insta::assert_snapshot!(render_at(&mut app, 60).backend());
+    }
+
+    /// The drawn screen can't show this: ratatui drops control characters as it draws.
+    #[test]
+    fn the_upstreams_name_is_inert() {
+        let app = naming_upstream("origin/\u{1b}[2Jmain");
+        let branch = &app.repo().unwrap().branch;
+
+        let line = branch_line(app.glyphs(), branch, app.shown_upstream());
+
+        assert_eq!(line.spans[1], Span::styled(" origin/[2Jmain", theme::MUTED));
+    }
+
+    #[test]
+    fn the_upstream_takes_the_branch_rows_room_before_the_git_call() {
+        let mut app = naming_upstream("origin/main");
+        follow_a_push(&mut app, Phase::Succeeded, None);
+
+        for (width, row) in [
+            (54, "git main origin/main ^2 v1 - 3 changed - pushed 2m ago"),
+            (53, "git main origin/main ^2 v1 - 3 changed"),
+            (38, "git main origin/main ^2 v1 - 3 changed"),
+            (37, "git main ^2 v1 - 3 changed"),
+        ] {
+            assert_eq!(branch_row_text(&mut app, width), row, "{width}");
+        }
+
+        let mut app = naming_upstream(&format!("origin/{}", "x".repeat(33)));
+        follow_a_push(&mut app, Phase::Succeeded, None);
+        assert_eq!(
+            branch_row_text(&mut app, 50),
+            "git main ^2 v1 - 3 changed - pushed 2m ago"
+        );
     }
 
     #[test]
@@ -2257,14 +2441,12 @@ mod tests {
     #[test]
     fn a_narrow_branch_row_drops_the_git_call_whole() {
         let mut app = in_repo_after_a_push(Phase::Succeeded, None);
-        let mut branch_row = |width| {
-            let text = render_at(&mut app, width).backend().to_string();
-            let row = text.lines().nth(1).unwrap();
-            row.trim_matches('"').trim_end().to_owned()
-        };
 
-        assert_eq!(branch_row(42), "git main ^2 v1 - 3 changed - pushed 2m ago");
-        assert_eq!(branch_row(41), "git main ^2 v1 - 3 changed");
+        assert_eq!(
+            branch_row_text(&mut app, 42),
+            "git main ^2 v1 - 3 changed - pushed 2m ago"
+        );
+        assert_eq!(branch_row_text(&mut app, 41), "git main ^2 v1 - 3 changed");
     }
 
     #[test]

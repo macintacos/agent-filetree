@@ -663,6 +663,7 @@ mod tests {
         let mut app = app_in(ROOT, &fs);
         let branch = Branch {
             head: Head::Branch("main".into()),
+            upstream: None,
             ahead_behind: Some((1, 0)),
             dirty: 1,
         };

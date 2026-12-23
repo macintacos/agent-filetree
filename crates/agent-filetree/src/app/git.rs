@@ -1,12 +1,26 @@
-//! Git status reads landing in the tree and refreshing a shown diff.
+//! Git status reads landing in the tree and refreshing a shown diff. Also the `[branch_row]`
+//! section.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+use agent_filetree::config::Section;
 use agent_filetree::git_status::{Branch, GitRead, LineCounts};
+use serde::Deserialize;
 
 use super::{App, Flow};
 use crate::ui::diff_line;
+
+/// `[branch_row]`: whether the branch row names the branch's upstream.
+#[derive(Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct BranchRowSection {
+    pub upstream: bool,
+}
+
+impl Section for BranchRowSection {
+    const NAME: &'static str = "branch_row";
+}
 
 /// What the last read of the shown root found, less the statuses the tree holds.
 #[derive(Debug, PartialEq, Eq)]
@@ -29,6 +43,18 @@ impl RepoView {
             line_counts,
             diff_width,
         }
+    }
+}
+
+impl App {
+    /// The upstream's name for the branch row to show; `None` without one, or while
+    /// `[branch_row] upstream` is off.
+    pub fn shown_upstream(&self) -> Option<&str> {
+        let branch = &self.repo.as_ref()?.branch;
+        branch
+            .upstream
+            .as_deref()
+            .filter(|_| self.sections.branch_row.upstream)
     }
 }
 
@@ -79,6 +105,7 @@ mod tests {
             repo: statuses.map(|statuses| Repo {
                 branch: Branch {
                     head: Head::Branch("main".into()),
+                    upstream: None,
                     ahead_behind: None,
                     dirty: statuses.len(),
                 },
@@ -200,6 +227,7 @@ mod tests {
     fn the_diff_width_is_the_widest_files_counts() {
         let branch = Branch {
             head: Head::Branch("main".into()),
+            upstream: None,
             ahead_behind: None,
             dirty: 2,
         };
