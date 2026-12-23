@@ -374,8 +374,14 @@ impl App {
         requested
     }
 
+    /// Whether to keep asking for the colours: no focus gain will, and no key can cross the
+    /// replies.
+    pub fn polls_colours(&self) -> bool {
+        self.colour_reread != ColourReread::Never && self.pane_focus == PaneFocus::Unfocused
+    }
+
     /// Queues a request for the terminal's colours, unless re-reading is off.
-    fn request_colours(&mut self) {
+    pub fn request_colours(&mut self) {
         if self.colour_reread == ColourReread::OnFocus {
             self.colour_reread = ColourReread::Requested;
         }

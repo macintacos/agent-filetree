@@ -30,8 +30,15 @@ const DISABLE_FOCUS: &str = "\x1b[?1004l";
 const ROOT_NAME: &str = "tree-root";
 /// A file in the root, which the tree lists.
 const ROOT_FILE: &str = "root-file.txt";
+/// The ground of an unfocused pane's cursor row in Alucard.
+const ALUCARD_HOVER: &str = "48;2;236;234;231";
 /// How long to wait for something that must happen; long, because a busy machine is slow.
 const LIMIT: Duration = Duration::from_secs(30);
+
+/// The sequence that sets the terminal's title to `text`.
+fn title(text: &str) -> String {
+    format!("\x1b]0;{text}\x07")
+}
 
 /// The companion running under a pseudo-terminal, with everything it writes collected.
 struct Companion {
@@ -288,6 +295,21 @@ fn quits_on_q_and_restores_the_terminal() {
 }
 
 #[test]
+fn the_pane_is_titled_with_the_projects_name_until_it_quits() {
+    let mut companion = Companion::start(&[], &[]);
+    companion.wait_for(&title(ROOT_NAME));
+
+    companion.press(b"q");
+
+    assert!(companion.wait_for_exit(LIMIT).success());
+    let text = companion.text();
+    assert!(
+        text.rfind(&title("")) > text.rfind(&title(ROOT_NAME)),
+        "{text:?}"
+    );
+}
+
+#[test]
 fn falls_back_to_halfblocks_when_the_terminal_does_not_answer() {
     assert_quits_and_restores(Companion::start(&[], &[]), |c| {
         c.wait_for_log("protocol=Halfblocks", LIMIT);
@@ -371,6 +393,20 @@ fn the_cursor_band_follows_a_theme_switch_on_focus() {
     companion.press(b"q");
     let status = companion.wait_for_exit(LIMIT);
     assert!(status.success(), "{status:?}");
+}
+
+#[test]
+fn an_unfocused_tree_keeps_asking_for_the_colours() {
+    let mut companion = start_in_van_helsing(&[]);
+
+    companion.press(b"\x1b[O");
+    for _ in 0..2 {
+        companion.wait_for("\x1b]4;15;?");
+        companion.output.clear();
+    }
+    companion.press(alucard_replies().as_bytes());
+
+    companion.wait_for(ALUCARD_HOVER);
 }
 
 #[test]
@@ -665,6 +701,7 @@ fn restores_the_terminal_after_a_forced_panic() {
     assert!(!companion.wait_for_exit(LIMIT).success());
 
     let text = companion.text();
+    let untitled = text.find(&title("")).expect("title not cleared");
     let restored = text
         .find(LEAVE_ALTERNATE_SCREEN)
         .expect("terminal not restored");
@@ -677,6 +714,7 @@ fn restores_the_terminal_after_a_forced_panic() {
     let panicked = text
         .find("AGENT_FILETREE_TEST_PANIC is set")
         .expect("panic message missing");
+    assert!(untitled < panicked, "{text:?}");
     assert!(restored < panicked, "{text:?}");
     assert!(mouse_released < panicked, "{text:?}");
     assert!(focus_released < panicked, "{text:?}");

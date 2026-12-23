@@ -2,7 +2,7 @@
 
 use std::io;
 use std::os::fd::AsFd;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use agent_filetree::claude::{self, context::ContextFile};
@@ -23,6 +23,8 @@ use agent_filetree::watch::Watcher;
 use agent_filetree_core::Agent;
 use anyhow::Context;
 use crossterm::event::{self, Event};
+use crossterm::execute;
+use crossterm::terminal::SetTitle;
 use futures_util::{Stream, StreamExt};
 use nix::errno::Errno;
 use nix::unistd::Pid;
@@ -37,6 +39,9 @@ use crate::{clipboard, ui};
 
 const FRAME: Duration = Duration::from_millis(33);
 const PARENT_POLL: Duration = Duration::from_millis(500);
+/// How often a pane without the focus asks for the terminal's colours, which can change with the
+/// system's appearance at any moment.
+const COLOUR_POLL: Duration = Duration::from_secs(5);
 
 /// The background workers the loop queues the app's requests on.
 #[derive(Debug)]
@@ -130,7 +135,9 @@ impl Workers {
 /// app's new requests, a reveal's included, are queued on `workers`; at the top of every turn
 /// a due move re-roots the tree, then a git read request goes out, and guards are opened and
 /// toggled. A yank goes to the terminal as OSC 52, and a request for its colours as queries, as
-/// soon as the input that made it.
+/// soon as the input that made it; the colours are also asked for every `COLOUR_POLL` while the
+/// pane is out of focus. The pane's title is the root's name, set after the frame that first shows
+/// it.
 pub async fn run(
     terminal: &mut DefaultTerminal,
     app: &mut App,
@@ -141,6 +148,9 @@ pub async fn run(
 ) -> anyhow::Result<()> {
     let mut frame_tick = interval(FRAME);
     frame_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    let mut colour_tick = interval(COLOUR_POLL);
+    colour_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    let mut title = String::new();
     let mut needs_redraw = true;
     // The tick keys off the last drawn frame's time, not the clock's, so a frame that showed a
     // flash or a lit row always gets one more tick to clear it.
@@ -160,6 +170,7 @@ pub async fn run(
                 Err(error) => return Err(error).context("drawing the frame"),
             }
             needs_redraw = false;
+            show_title(terminal.backend_mut(), &mut title, app.root());
         }
         let wake_in = app.next_wake(SystemTime::now());
         let flow = tokio::select! {
@@ -220,6 +231,10 @@ pub async fn run(
             () = tokio::time::sleep(wake_in.unwrap_or_default()), if wake_in.is_some() => {
                 Flow::Redraw
             }
+            _ = colour_tick.tick(), if app.polls_colours() => {
+                app.request_colours();
+                Flow::Continue
+            }
         };
         if let Some(text) = app.take_clipboard() {
             clipboard::copy(terminal.backend_mut(), &text);
@@ -233,6 +248,19 @@ pub async fn run(
             Flow::Continue => {}
         }
     }
+}
+
+/// Titles the pane with the name of `root`, when that is not the title `shown`.
+fn show_title(out: &mut impl io::Write, shown: &mut String, root: &Path) {
+    let title = ui::root_name(root);
+    if *shown == title {
+        return;
+    }
+
+    if let Err(error) = execute!(out, SetTitle(&title)) {
+        tracing::warn!(%error, "pane not titled");
+    }
+    *shown = title;
 }
 
 /// Logs what the follower sent, and only the size of a batch.

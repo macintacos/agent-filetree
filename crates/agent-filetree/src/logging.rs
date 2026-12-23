@@ -53,7 +53,8 @@ pub fn log_panics() {
         let _ = crossterm::execute!(
             std::io::stdout(),
             crossterm::event::DisableFocusChange,
-            crossterm::event::DisableMouseCapture
+            crossterm::event::DisableMouseCapture,
+            crossterm::terminal::SetTitle("")
         );
         let _ = ratatui::try_restore();
         default_hook(info);

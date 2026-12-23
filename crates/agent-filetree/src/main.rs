@@ -41,6 +41,7 @@ use crossterm::event::{
 };
 use crossterm::execute;
 use crossterm::style::Colored;
+use crossterm::terminal::SetTitle;
 use futures_util::future::FutureExt;
 use jiff::tz::TimeZone;
 use nix::unistd::Pid;
@@ -447,7 +448,8 @@ fn restore_terminal(mut terminal: DefaultTerminal) {
     if let Err(error) = execute!(
         terminal.backend_mut(),
         DisableFocusChange,
-        DisableMouseCapture
+        DisableMouseCapture,
+        SetTitle("")
     )
     .and(terminal.show_cursor())
     .and(ratatui::try_restore())

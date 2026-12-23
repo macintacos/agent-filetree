@@ -651,7 +651,7 @@ fn key_hint(keymap: &Keymap) -> String {
 }
 
 /// The root's final component (the whole path for `/`), printable.
-fn root_name(root: &Path) -> String {
+pub fn root_name(root: &Path) -> String {
     printable(root.file_name().unwrap_or(root.as_os_str()))
 }
 
