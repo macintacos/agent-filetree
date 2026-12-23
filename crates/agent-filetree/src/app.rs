@@ -365,7 +365,12 @@ impl App {
         self.session.as_ref().map(|s| s.id.as_str())
     }
 
+    /// The scans the Size and Lines columns wait on; none when `[tree] columns` allows neither.
     pub fn take_scan_requests(&mut self) -> Vec<ScanJob> {
+        if !self.allows(ColumnChoice::Size) && !self.allows(ColumnChoice::Lines) {
+            return Vec::new();
+        }
+
         self.tree.take_scan_requests()
     }
 
@@ -1476,6 +1481,29 @@ mod tests {
 
         feed(&mut app, "-", &fs);
         assert!(!app.take_scan_requests().is_empty());
+    }
+
+    #[test]
+    fn scans_are_queued_only_when_the_config_allows_a_column_they_fill() {
+        let fs = test_fs::fixture_fs();
+
+        for (columns, keys, is_queued) in [
+            (r#"["modified", "git"]"#, "6jzo", false),
+            (r#"["size"]"#, "6jzo", true),
+            (r#"["lines"]"#, "6jzo", true),
+            // `I` hides the column, and its totals are still wanted for when it returns.
+            (r#"["size"]"#, "I6jzo", true),
+        ] {
+            let mut app = app_with_config(&format!("[tree]\ncolumns = {columns}\n"));
+
+            feed(&mut app, keys, &fs);
+
+            assert_eq!(
+                !app.take_scan_requests().is_empty(),
+                is_queued,
+                "{columns} {keys}"
+            );
+        }
     }
 
     #[test]

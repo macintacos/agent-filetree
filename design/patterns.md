@@ -57,7 +57,8 @@ the ellipsis, so the toggles stay visible.
 details, left to right. Each is two cells wide, its glyph and a blank one, and both take
 its clicks. Each state has its own glyph. Sort's shows the current order. Folds' shows
 what a click does: collapse all while a folder directly under the root is open, otherwise
-expand all. The other four show on or off, and an off one is dark grey. Every other glyph
+expand all. The other four show on or off, and an off one is dark grey. Details is always
+off when `[tree] columns` lists no details, and its tip then says so. Every other glyph
 takes the default text colour.
 
 `draw_tip` in `ui/toggles.rs` draws the hovered toggle's tip, such as

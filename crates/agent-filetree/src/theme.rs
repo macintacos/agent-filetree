@@ -11,7 +11,7 @@ use serde::Deserialize;
 use crate::config::Section;
 use crate::tree::{GitStatus, SymlinkTarget};
 
-/// `[theme]`: how views draw.
+/// `[theme]`: the glyph set views draw with, and the colours that replace the terminal's.
 #[derive(Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Theme {
@@ -63,7 +63,8 @@ impl SlotOverrides {
     }
 }
 
-/// A slot by the name terminal themes give it, in slot order.
+/// A slot by the name terminal themes give it, in slot order. Ratatui names two differently:
+/// its `Gray` is `White` here, and its `White` is `BrightWhite`.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 enum Slot {
@@ -129,7 +130,7 @@ impl GlyphChoice {
     }
 }
 
-/// Which glyphs the terminal can show.
+/// A set of glyphs views draw with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GlyphSet {
     /// Nerd Font icons.
@@ -612,7 +613,8 @@ pub struct TerminalColours {
     pub slots: [Rgb; 16],
 }
 
-/// The colours of every cursor row and of the hovered toggle, derived from the terminal's own.
+/// The colours of every cursor row and of the hovered toggle, derived from the terminal's own
+/// and any slot overrides.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CursorBand {
     band: Rgb,

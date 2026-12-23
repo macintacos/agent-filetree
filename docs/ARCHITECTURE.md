@@ -394,7 +394,7 @@ folder at a time on the caller's thread, so `reveal` can return a row; recursive
 on the two scan threads.
 
 The scans cover visible files as well as folders, so a file's row shows its own bytes and
-lines.
+lines. No scan is queued when `[tree] columns` lists neither `size` nor `lines`.
 
 The theme tokens live in the library's `src/theme.rs`: the palette, the glyph sets, a
 glyph per activity kind, the badge glyphs, a colour per badge, the touched glyph and the
@@ -527,7 +527,7 @@ and the one on focus, below, build the band through `App::band_for`, which puts
 `[theme.palette]`'s overrides in place of the reported slots first. The band's contrast
 steps then cover the overrides, and an override survives a theme switch. `ui::draw`'s last
 step can't do this for the band, because band cells already hold RGB values rather than
-slots; it overrides every other cell.
+slots; it handles every other cell drawn in a slot.
 
 Each time the pane gains focus, the loop asks for the colours again
 (`terminal_colours::ask_again`), unless start-up didn't ask, so the band follows a theme
@@ -624,8 +624,8 @@ write, shell or git Activity ends; the event loop submits a raised request at th
 each turn. In a repo, `ui::draw` shows a branch row under the title row (the branch or
 detached short commit, `⇡N ⇣N` ahead and behind, `· N changed`, and the shown family's
 newest git or gh call, such as `· committed 16m ago`, left out whole when the row is too
-narrow) and the tree view adds a Git column and a Diff column of `+added -deleted`.
-Outside a repo the row and both columns hide.
+narrow) and, when `[tree] columns` lists `git`, the tree view adds a Git column and a Diff
+column of `+added -deleted`. Outside a repo the row and both columns hide.
 
 Launching: `app/launch.rs` binds `e`, `t`, `gx` and Space, which store a `Launch` for the
 node under the cursor. Before the next draw, `Workers::submit` hands it to the library's

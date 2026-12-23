@@ -100,7 +100,7 @@ fn tip(app: &App, toggle: Toggle) -> String {
 }
 
 /// What a click on the Details toggle does, naming the details the config allows in the order
-/// the tree draws them.
+/// the tree draws them, or that the config allows none.
 fn details_effect(app: &App) -> String {
     let allowed: Vec<&str> = [
         (ColumnChoice::Size, "size"),

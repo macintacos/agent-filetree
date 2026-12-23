@@ -112,8 +112,10 @@ command = "nvim"
 | `preview.diff_groups` | `"off"` | `off` (a folder's diff lists its files in path order), `kind` ([tests, builds and generated files](keys.md#the-preview) come after the rest) | `src/git_diff.rs` |
 | `editor.command` | `"nvim"` | a program's name or path, never blank, passed as one argument and never split, as `<command> [+<line>] <file>` in a Rex split; Rex starts it with your login shell's environment, so it must be on that `PATH`; put arguments in a wrapper script | `src/launch.rs` |
 
-`theme.glyphs = "auto"` can't tell whether your terminal has a Nerd Font, so set `"plain"`
-if it doesn't.
+`theme.glyphs = "nerd"`, the default, checks nothing about your terminal. If icons show as
+boxes or blanks, it has no Nerd Font: set `"plain"`. On a terminal without UTF-8, or where
+`TERM` is `dumb` or `linux`, set `"text"`, or `"auto"` to have the companion pick `text`
+there. `auto` can't detect a missing Nerd Font either.
 
 No config key picks the diff's pager. The preview uses the pager your git config names for
 `git diff`, such as delta, as [keys.md](keys.md#the-preview) describes.
@@ -136,7 +138,7 @@ describes.
 
 | Key | ANSI slot | What the companion draws in it |
 | --- | --- | --- |
-| `black` | 0 | text on a marked row, and on a row flashing for a denied edit |
+| `black` | 0 | text on a marked row, on the footer's mark count, and on a row flashing for a denied edit |
 | `red` | 1 | deleted files and lines, errors, conflicts, broken links, and the fill of a denied edit's flash |
 | `green` | 2 | created, added and untracked files, and added lines |
 | `yellow` | 3 | edited, modified and renamed files, links that lead out of the root, warnings, and the branch row's changed count |
